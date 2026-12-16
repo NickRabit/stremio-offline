@@ -35,7 +35,7 @@ metadata store, or scheduler for each platform.
 
 | Order | Current opportunity | What remains |
 | --- | --- | --- |
-| 1 (next) | Trakt done; Simkl remains | Trakt shipped in four slices ([trakt-simkl-spec.md](trakt-simkl-spec.md)): connect and send on the web and desktop (0.7.246); history import with a sync every three hours and **Sync now**, the watchlist as a synced list pinned to Home, and connecting from the Android TV settings with a code and QR (0.7.254). Simkl is last, after Trakt has run in daily use. Later, not planned: live scrobbling, adding to the Trakt watchlist from here, ratings, *Mark unwatched* as a history removal, a one-time Stremio import. See [Trakt and Simkl](#trakt-and-simkl). |
+| 1 (next) | Trakt done; Simkl remains | Trakt shipped in six slices ([trakt-simkl-spec.md](trakt-simkl-spec.md)): connect and send on the web and desktop (0.7.246); history import with a sync every three hours and **Sync now**, the watchlist as a synced list pinned to Home, and connecting from the Android TV settings with a code and QR (0.7.254); *Mark unwatched* as a history removal, editing the watchlist from here and live scrobbling (0.7.258). Simkl is last, after Trakt has run in daily use. Later, not planned: ratings, a one-time Stremio import. See [Trakt and Simkl](#trakt-and-simkl). |
 | Implemented | Collections, lists and smarter Home rows | Four steps in the order the owner set on 2026-12-04: film series in the title detail (shipped in 0.7.187 on the web and the Android TV catalogue detail) and then optionally grouped in the library (0.7.188, web); lists an adult shares read-only and pins to Home, with one list as a child's fourth Home row chosen by an administrator (0.7.189, web and Android TV); a "Because you watched" row from TMDB recommendations of a recently finished title, local copies first (0.7.190, web and Android TV); Home rows from a filter (0.7.191, edited on the web, drawn on both). Since 0.7.194, **To list** sits in the library menus as well. Still open: Jellyfin and Emby libraries in filter rows, an automatic MDBList Home row, and missing films of a series. Linked MDBList lists already reach Home by pinning. [Specification](collections-lists-spec.md); see also [Collections and lists](#collections-and-lists) and [Smarter Home rows](#smarter-home-rows). |
 | Implemented | Notifications | ntfy (0.7.177) and Web Push in desktop browsers, Android Chrome and the iPhone home-screen app (0.7.185). The owner closed this track on 2026-12-03: no Telegram or desktop system notifications are planned. See [Notifications](#notifications). |
 | Implemented | Following a series from the television | A bell on the Android TV catalogue detail follows a series, only to be told or with automatic downloads (start, rules, audio wait, library), and shows, changes, pauses or ends an existing follow (0.7.186). See [Android TV](#android-tv). |
@@ -101,10 +101,12 @@ proposed changes.
 
 Shipped in `main`; implementation details live in the linked guides.
 
-- **Trakt** (0.7.246, 0.7.254): each adult account connects its own Trakt
-  with a code on the web, desktop or Android TV; finished films and episodes
-  are sent, the history is imported and read again every three hours, show
-  pointers move with it, and the watchlist is a list pinned to Home.
+- **Trakt** (0.7.246, 0.7.254, 0.7.258): each adult account connects its own
+  Trakt with a code on the web, desktop or Android TV; finished films and
+  episodes are sent and *Mark unwatched* removes them, the history is imported
+  and read again every three hours, show pointers move with it, the watchlist
+  is a list pinned to Home whose titles can be changed here, and Trakt shows
+  what is playing as "watching now".
   [trakt-simkl-spec.md](trakt-simkl-spec.md).
 - **Direct play on iPhone and iPad** (0.7.234, 0.7.236, 0.7.238): Safari and
   every other iOS browser read a debrid film in bounded pieces; the server now
@@ -773,7 +775,9 @@ first; it shipped in 0.7.235 (web, desktop and Android TV) and 0.7.237 (the
 library's own details). On 2026-12-12 the owner made Trakt the next item.
 Slices 1 to 4 of the [slice plan](trakt-simkl-spec.md#slice-plan) have
 shipped: connect and send (0.7.246), then import and sync, the watchlist list
-and connecting on Android TV (0.7.254). Next is slice 5, Simkl. A few
+and connecting on Android TV (0.7.254), then slice 6: *Mark unwatched* as a
+history removal, editing the watchlist from here and live scrobbling
+(0.7.258). Next is slice 5, Simkl. A few
 [open questions](trakt-simkl-spec.md#open-questions-to-settle-in-slice-1)
 are still unmeasured against Trakt's live API.
 

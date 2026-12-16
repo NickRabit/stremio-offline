@@ -12,6 +12,8 @@ export interface TrackerWorkerDeps {
   client: TraktClient;
   gate: LifecycleGate;
   accountActive(userId: string): boolean;
+  watchlistDropped?(userId: string, entries: readonly OutboxEntry[]): Promise<void>;
+  watchlistDelivered?(userId: string): void;
   clock?: () => number;
   setTimer?: (fn: () => void, ms: number) => unknown;
 }
@@ -33,7 +35,7 @@ const BATCH_LIMIT = 100;
 export async function ensureFreshTokens(
   deps: {
     links: TrackerLinkStore;
-    client: TraktClient;
+    client: Pick<TraktClient, "refresh">;
     clock: () => number;
     activeLink(userId: string, provider: TrackerProvider, signal: AbortSignal): TrackerLink | undefined;
     beforeRequest?: () => Promise<void>;
@@ -253,12 +255,17 @@ export class TrackerWorker {
       return;
     }
 
-    const current = Object.entries(outboxOf(this.deps.store.userData(userId)))
+    const sorted = Object.entries(outboxOf(this.deps.store.userData(userId)))
       .filter(([, entry]) => entry.provider === provider)
       .sort(([leftId, left], [rightId, right]) =>
-        Date.parse(left.queuedAt) - Date.parse(right.queuedAt) || leftId.localeCompare(rightId))
-      .slice(0, BATCH_LIMIT);
-    if (!current.length) return;
+        Date.parse(left.queuedAt) - Date.parse(right.queuedAt) || leftId.localeCompare(rightId));
+    if (!sorted.length) return;
+    const action = sorted[0]![1].action ?? "add";
+    const current: Array<[string, OutboxEntry]> = [];
+    for (const candidate of sorted) {
+      if (current.length >= BATCH_LIMIT || (candidate[1].action ?? "add") !== action) break;
+      current.push(candidate);
+    }
     const callNow = this.clock();
     if (callNow - state.lastCallAt < MIN_CALL_GAP_MS) {
       this.schedule(MIN_CALL_GAP_MS - (callNow - state.lastCallAt));
@@ -274,24 +281,41 @@ export class TrackerWorker {
     }
     currentLink = this.activeLink(userId, provider, signal);
     if (!currentLink) return;
-    const batch = current.map(([, entry]) => entry) as OutboxEntry[];
-    const ids = current.map(([id]) => id);
+    // A mark changed while the tokens were read replaces its queued row: send only what is still queued.
+    const live = outboxOf(this.deps.store.userData(userId));
+    const still = current.filter(([id]) => (live[id]?.action ?? "add") === action && live[id] !== undefined);
+    if (!still.length) {
+      this.schedule(0);
+      return;
+    }
+    const batch = still.map(([, entry]) => entry) as OutboxEntry[];
+    const ids = still.map(([id]) => id);
     state.lastCallAt = this.clock();
-    let sent: { added: number; notFound: number };
+    let sent: { notFound: number; notFoundEntries?: readonly OutboxEntry[] };
     try {
-      sent = await this.deps.client.addHistory(tokens.accessToken, batch, signal);
+      if (action === "remove") {
+        sent = await this.deps.client.removeHistory(tokens.accessToken, batch, signal);
+      } else if (action === "watchlist-add") {
+        sent = await this.deps.client.addWatchlist(tokens.accessToken, batch, signal);
+      } else if (action === "watchlist-remove") {
+        sent = await this.deps.client.removeWatchlist(tokens.accessToken, batch, signal);
+      } else {
+        sent = await this.deps.client.addHistory(tokens.accessToken, batch, signal);
+      }
     } catch (error) {
       if (this.stopping || signal.aborted) return;
       if (error instanceof TraktError) {
         if (error.code === "unauthorized") {
           await this.markState(userId, provider, "needs-sign-in", signal);
-        } else if (error.code === "limit") {
+        } else if (error.code === "limit" && action !== "watchlist-add") {
           await this.markState(userId, provider, "limit", signal);
           this.holdForLimit(userId);
-        } else if (error.code === "rejected") {
+        } else if (error.code === "rejected" || error.code === "limit") {
+          // A full Trakt watchlist answers 420 too; that is about the list, not the app link.
           if (!this.activeLink(userId, provider, signal)) return;
           await this.remove(userId, provider, ids);
           state.couldNotSend += ids.length;
+          if (action === "watchlist-add") await this.deps.watchlistDropped?.(userId, batch);
         } else {
           this.retry(userId, error);
         }
@@ -307,6 +331,12 @@ export class TrackerWorker {
     state.attempts = 0;
     state.nextAt = 0;
     if (currentLink.state === "limit") await this.deps.links.setState(userId, provider, "ok");
+    if (action === "watchlist-add" && sent.notFoundEntries?.length) {
+      await this.deps.watchlistDropped?.(userId, sent.notFoundEntries);
+    }
+    if (action === "watchlist-add" || action === "watchlist-remove") {
+      this.deps.watchlistDelivered?.(userId);
+    }
     const left = Object.values(outboxOf(this.deps.store.userData(userId))).some((entry) => entry.provider === provider);
     if (left) this.schedule(MIN_CALL_GAP_MS);
   }

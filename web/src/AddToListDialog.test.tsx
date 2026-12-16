@@ -8,7 +8,8 @@ import type { ListSummary } from "./types";
 
 const list = (id: string, name: string, own = true): ListSummary => ({
   id, name, sort: "manual", own, owner: { id: own ? "me" : "other", name: own ? "Me" : "Other" },
-  pinned: false, count: 0, posters: [], updatedAt: "2026-01-01T00:00:00.000Z", ...(own ? { shares: [] } : {}),
+  editable: true, pinned: false, count: 0, posters: [], updatedAt: "2026-01-01T00:00:00.000Z",
+  ...(own ? { shares: [] } : {}),
 });
 
 const title: AddToListTitle = {
@@ -59,12 +60,21 @@ describe("AddToListDialog", () => {
     expect(checkbox("Shared")).toBeUndefined();
   });
 
-  it("leaves linked lists out", async () => {
+  it("offers an editable Trakt list and leaves a read-only MDBList out", async () => {
+    const trakt = list("trakt", "Trakt watchlist");
+    trakt.source = { kind: "trakt", url: "https://trakt.tv/users/ada/watchlist" };
     const linked = list("linked", "MDBList");
+    linked.editable = false;
     linked.source = { kind: "mdblist", url: "https://mdblist.com/lists/ada/weekend" };
-    vi.mocked(api.lists).mockResolvedValueOnce({ lists: [linked, list("own", "Own")], available: true, mdblist: true, tmdb: true });
+    vi.mocked(api.lists).mockResolvedValueOnce({
+      lists: [linked, trakt, list("own", "Own")],
+      available: true,
+      mdblist: true,
+      tmdb: true,
+    });
     await render();
     expect(checkbox("MDBList")).toBeUndefined();
+    expect(checkbox("Trakt watchlist")).toBeDefined();
     expect(checkbox("Own")).toBeDefined();
   });
 

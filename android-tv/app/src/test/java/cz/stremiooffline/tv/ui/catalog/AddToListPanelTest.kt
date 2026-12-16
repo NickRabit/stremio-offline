@@ -44,6 +44,7 @@ class AddToListPanelTest {
     id = id,
     name = if (own) "Family films" else "Shared",
     own = own,
+    editable = true,
     owner = ListOwner("owner", "Ada"),
     count = 0,
   )
@@ -151,9 +152,10 @@ class AddToListPanelTest {
   }
 
   @Test
-  fun `a linked own list is not offered for adding titles`() {
+  fun `a read-only linked own list is not offered for adding titles`() {
     val linked = list().copy(
       name = "MDBList weekend",
+      editable = false,
       source = ListSource(kind = "mdblist", url = "https://mdblist.com/lists/ada/weekend"),
     )
     val fake = api(linked)
@@ -163,6 +165,44 @@ class AddToListPanelTest {
 
     compose.onNodeWithTag(addToListOptionTag("own")).assertDoesNotExist()
     compose.onNodeWithTag(TagAddToListCreateOnWeb).assertExists()
+  }
+
+  @Test
+  fun `an editable linked Trakt list is offered for adding titles`() {
+    val linked = list().copy(
+      name = "Trakt watchlist",
+      editable = true,
+      source = ListSource(kind = "trakt", url = "https://trakt.tv/users/ada/watchlist"),
+    )
+    val fake = api(linked)
+    mount(fake)
+    openPanel()
+    waitForOption("own")
+
+    compose.onNodeWithTag(addToListOptionTag("own")).assertExists()
+  }
+
+  @Test
+  fun `an older server without editable still offers unlinked own lists`() {
+    val own = ListSummary(
+      id = "own",
+      name = "Family films",
+      own = true,
+      owner = ListOwner("owner", "Ada"),
+      count = 0,
+    )
+    val linked = own.copy(
+      id = "linked",
+      name = "Trakt watchlist",
+      source = ListSource(kind = "trakt", url = "https://trakt.tv/users/ada/watchlist"),
+    )
+    val fake = api(own, linked)
+    mount(fake)
+    openPanel()
+    waitForOption("own")
+
+    compose.onNodeWithTag(addToListOptionTag("own")).assertExists()
+    compose.onNodeWithTag(addToListOptionTag("linked")).assertDoesNotExist()
   }
 
   @Test

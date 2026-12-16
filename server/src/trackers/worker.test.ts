@@ -29,6 +29,15 @@ interface Harness {
   writes: () => number;
   stateWrites: () => Array<{ state: string; expiresAt: string }>;
   addCalls: () => Array<{ token: string; entries: readonly OutboxEntry[] }>;
+  removeCalls: () => Array<{ token: string; entries: readonly OutboxEntry[] }>;
+  watchlistAddCalls: () => Array<{ token: string; entries: readonly OutboxEntry[] }>;
+  watchlistRemoveCalls: () => Array<{ token: string; entries: readonly OutboxEntry[] }>;
+  watchlistDeliveredCalls: () => string[];
+  watchlistDroppedCalls: () => Array<{
+    userId: string;
+    entries: readonly OutboxEntry[];
+    outboxAtCall: string[];
+  }>;
   replaceCalls: () => TrackerTokens[];
   refreshCalls: () => number;
   accountActive: { value: boolean };
@@ -40,6 +49,11 @@ function harness(options: {
   entries?: Record<string, OutboxEntry>;
   expiresAt?: string;
   addHistory?: TrackerWorkerDeps["client"]["addHistory"];
+  removeHistory?: TrackerWorkerDeps["client"]["removeHistory"];
+  addWatchlist?: TrackerWorkerDeps["client"]["addWatchlist"];
+  removeWatchlist?: TrackerWorkerDeps["client"]["removeWatchlist"];
+  watchlistDelivered?: TrackerWorkerDeps["watchlistDelivered"];
+  watchlistDropped?: TrackerWorkerDeps["watchlistDropped"];
   refresh?: TrackerWorkerDeps["client"]["refresh"];
   replaceTokens?: (tokens: TrackerTokens) => void;
   setTimer?: TrackerWorkerDeps["setTimer"];
@@ -65,6 +79,15 @@ function harness(options: {
   let writes = 0;
   const stateWrites: Array<{ state: string; expiresAt: string }> = [];
   const addCalls: Array<{ token: string; entries: readonly OutboxEntry[] }> = [];
+  const removeCalls: Array<{ token: string; entries: readonly OutboxEntry[] }> = [];
+  const watchlistAddCalls: Array<{ token: string; entries: readonly OutboxEntry[] }> = [];
+  const watchlistRemoveCalls: Array<{ token: string; entries: readonly OutboxEntry[] }> = [];
+  const watchlistDeliveredCalls: string[] = [];
+  const watchlistDroppedCalls: Array<{
+    userId: string;
+    entries: readonly OutboxEntry[];
+    outboxAtCall: string[];
+  }> = [];
   const replaceCalls: TrackerTokens[] = [];
   let refreshCalls = 0;
   const accountActive = { value: true };
@@ -102,6 +125,18 @@ function harness(options: {
       addCalls.push({ token, entries });
       return { added: entries.length, notFound: 0 };
     }),
+    removeHistory: options.removeHistory ?? (async (token: string, entries: readonly OutboxEntry[]) => {
+      removeCalls.push({ token, entries });
+      return { removed: entries.length, notFound: 0 };
+    }),
+    addWatchlist: options.addWatchlist ?? (async (token: string, entries: readonly OutboxEntry[]) => {
+      watchlistAddCalls.push({ token, entries });
+      return { added: entries.length, notFound: 0, notFoundEntries: [] };
+    }),
+    removeWatchlist: options.removeWatchlist ?? (async (token: string, entries: readonly OutboxEntry[]) => {
+      watchlistRemoveCalls.push({ token, entries });
+      return { removed: entries.length, notFound: 0 };
+    }),
     refresh: options.refresh ?? (async () => {
       refreshCalls += 1;
       return { accessToken: "new-access", refreshToken: "new-refresh", expiresAt: "2099-02-01T00:00:00.000Z" };
@@ -113,6 +148,14 @@ function harness(options: {
     client: client as unknown as TrackerWorkerDeps["client"],
     gate: new LifecycleGate(),
     accountActive: () => accountActive.value,
+    watchlistDelivered: (userId) => {
+      watchlistDeliveredCalls.push(userId);
+      options.watchlistDelivered?.(userId);
+    },
+    watchlistDropped: async (userId, entries) => {
+      watchlistDroppedCalls.push({ userId, entries, outboxAtCall: Object.keys(data.trackerOutbox ?? {}) });
+      await options.watchlistDropped?.(userId, entries);
+    },
     clock: options.clock ?? (() => options.now ?? Date.parse("2026-01-02T00:00:00.000Z")),
     setTimer: options.setTimer,
   });
@@ -123,6 +166,11 @@ function harness(options: {
     writes: () => writes,
     stateWrites: () => stateWrites,
     addCalls: () => addCalls,
+    removeCalls: () => removeCalls,
+    watchlistAddCalls: () => watchlistAddCalls,
+    watchlistRemoveCalls: () => watchlistRemoveCalls,
+    watchlistDeliveredCalls: () => watchlistDeliveredCalls,
+    watchlistDroppedCalls: () => watchlistDroppedCalls,
     replaceCalls: () => replaceCalls,
     refreshCalls: () => refreshCalls,
     accountActive,
@@ -136,6 +184,120 @@ test("2xx removes the batch with one store write", async () => {
   assert.equal(fixture.addCalls().length, 1);
   assert.deepEqual(fixture.data.trackerOutbox, {});
   assert.equal(fixture.writes(), 1);
+});
+
+test("delivery sends each leading action run in queue order", async () => {
+  const calls: Array<{ action: "add" | "remove"; ids: string[] }> = [];
+  let now = Date.parse("2026-01-02T00:00:00.000Z");
+  const fixture = harness({
+    entries: {
+      first: entry("tt1", { queuedAt: "2026-01-01T00:00:00.000Z" }),
+      second: entry("tt2", { queuedAt: "2026-01-01T00:00:01.000Z" }),
+      removal: entry("tt3", { queuedAt: "2026-01-01T00:00:02.000Z", action: "remove" }),
+      third: entry("tt4", { queuedAt: "2026-01-01T00:00:03.000Z" }),
+    },
+    clock: () => now,
+    setTimer: () => undefined,
+    addHistory: async (_token, entries) => {
+      calls.push({ action: "add", ids: entries.map((item) => item.ids.imdb!) });
+      return { added: entries.length, notFound: 0 };
+    },
+    removeHistory: async (_token, entries) => {
+      calls.push({ action: "remove", ids: entries.map((item) => item.ids.imdb!) });
+      return { removed: entries.length, notFound: 0 };
+    },
+  });
+
+  await fixture.worker.deliverOnce(USER);
+  now += 1_000;
+  await fixture.worker.deliverOnce(USER);
+  now += 1_000;
+  await fixture.worker.deliverOnce(USER);
+
+  assert.deepEqual(calls, [
+    { action: "add", ids: ["tt1", "tt2"] },
+    { action: "remove", ids: ["tt3"] },
+    { action: "add", ids: ["tt4"] },
+  ]);
+  assert.deepEqual(fixture.data.trackerOutbox, {});
+});
+
+test("delivery sends watchlist adds, history adds and watchlist removes in order", async () => {
+  const calls: string[] = [];
+  let now = Date.parse("2026-01-02T00:00:00.000Z");
+  const fixture = harness({
+    entries: {
+      watchlist: entry("tt1", { queuedAt: "2026-01-01T00:00:00.000Z", action: "watchlist-add" }),
+      history: entry("tt2", { queuedAt: "2026-01-01T00:00:01.000Z" }),
+      removal: entry("tt3", {
+        kind: "show",
+        queuedAt: "2026-01-01T00:00:02.000Z",
+        action: "watchlist-remove",
+      }),
+    },
+    clock: () => now,
+    setTimer: () => undefined,
+    addWatchlist: async (_token, entries) => {
+      calls.push(`watchlist-add:${entries.map((item) => item.ids.imdb).join(",")}`);
+      return { added: entries.length, notFound: 0, notFoundEntries: [] };
+    },
+    addHistory: async (_token, entries) => {
+      calls.push(`history-add:${entries.map((item) => item.ids.imdb).join(",")}`);
+      return { added: entries.length, notFound: 0 };
+    },
+    removeWatchlist: async (_token, entries) => {
+      calls.push(`watchlist-remove:${entries.map((item) => item.ids.imdb).join(",")}`);
+      return { removed: entries.length, notFound: 0 };
+    },
+  });
+
+  await fixture.worker.deliverOnce(USER);
+  now += 1_000;
+  await fixture.worker.deliverOnce(USER);
+  now += 1_000;
+  await fixture.worker.deliverOnce(USER);
+
+  assert.deepEqual(calls, [
+    "watchlist-add:tt1",
+    "history-add:tt2",
+    "watchlist-remove:tt3",
+  ]);
+  assert.deepEqual(fixture.data.trackerOutbox, {});
+});
+
+test("successful watchlist deliveries notify sync, while history deliveries do not", async () => {
+  for (const action of ["watchlist-add", "watchlist-remove"] as const) {
+    const fixture = harness({
+      entries: { item: entry("tt1", { kind: "movie", action }) },
+    });
+    await fixture.worker.deliverOnce(USER);
+    assert.deepEqual(fixture.watchlistDeliveredCalls(), [USER]);
+  }
+
+  const history = harness();
+  await history.worker.deliverOnce(USER);
+  assert.deepEqual(history.watchlistDeliveredCalls(), []);
+});
+
+test("401 on a removal marks needs-sign-in and keeps the rows", async () => {
+  let calls = 0;
+  const fixture = harness({
+    entries: { first: entry("tt1", { action: "remove" }) },
+    setTimer: () => undefined,
+    removeHistory: async () => {
+      calls += 1;
+      throw new TraktError(401, "unauthorized");
+    },
+  });
+
+  await fixture.worker.deliverOnce(USER);
+  await fixture.worker.deliverOnce(USER);
+
+  assert.equal(fixture.state.link.state, "needs-sign-in");
+  assert.ok(fixture.data.trackerOutbox?.first);
+  assert.equal(calls, 1);
+  assert.equal(fixture.addCalls().length, 0);
+  assert.equal(fixture.writes(), 0);
 });
 
 test("a server failure retries without writing", async () => {
@@ -182,6 +344,86 @@ test("429 schedules Retry-After and 420 marks the account limit", async () => {
   limit.worker.kick(USER);
   await limit.worker.deliverOnce(USER);
   assert.equal(limitCalls, 1);
+});
+
+test("a removal replaced by an add while the tokens are read is not sent", async () => {
+  const removals: number[] = [];
+  let fixture!: Harness;
+  fixture = harness({
+    entries: { unwatch: entry("tt1", { action: "remove" }) },
+    setTimer: () => undefined,
+    removeHistory: async (_token, entries) => { removals.push(entries.length); return { removed: entries.length, notFound: 0 }; },
+  });
+  const tokens = fixture.state.tokens;
+  const links = (fixture.worker as unknown as { deps: { links: { tokens: () => Promise<unknown> } } }).deps.links;
+  let reads = 0;
+  // The second read is the one between the snapshot and the call; the first refreshes the link.
+  links.tokens = async () => {
+    reads += 1;
+    if (reads === 2) fixture.data.trackerOutbox = { again: entry("tt1", { queuedAt: "2026-01-01T00:00:01.000Z" }) };
+    return { ...tokens };
+  };
+  await fixture.worker.deliverOnce(USER);
+  assert.deepEqual(removals, []);
+  assert.ok(fixture.data.trackerOutbox?.again);
+});
+
+test("a full Trakt watchlist drops the watchlist add without marking the app link limited", async () => {
+  const fixture = harness({
+    entries: { full: entry("tt1", { kind: "movie", action: "watchlist-add" }) },
+    addWatchlist: async () => { throw new TraktError(420, "limit"); },
+  });
+  await fixture.worker.deliverOnce(USER);
+  assert.equal(fixture.state.link.state, "ok");
+  assert.deepEqual(fixture.data.trackerOutbox, {});
+  assert.equal(fixture.worker.couldNotSend(USER), 1);
+});
+
+for (const [code, kind] of [[409, "rejected"], [420, "limit"]] as const) {
+  test(`a ${kind} watchlist add reports the dropped entries after removing them`, async () => {
+    const fixture = harness({
+      entries: { full: entry("tt1", { kind: "movie", action: "watchlist-add" }) },
+      addWatchlist: async () => { throw new TraktError(code, kind); },
+    });
+
+    await fixture.worker.deliverOnce(USER);
+
+    assert.equal(fixture.watchlistDroppedCalls().length, 1);
+    assert.equal(fixture.watchlistDroppedCalls()[0]!.userId, USER);
+    assert.deepEqual(fixture.watchlistDroppedCalls()[0]!.entries.map((item) => item.ids), [{ imdb: "tt1" }]);
+    assert.deepEqual(fixture.watchlistDroppedCalls()[0]!.outboxAtCall, []);
+  });
+}
+
+test("a successful watchlist add does not report a dropped title", async () => {
+  const fixture = harness({
+    entries: { added: entry("tt1", { kind: "movie", action: "watchlist-add" }) },
+  });
+
+  await fixture.worker.deliverOnce(USER);
+
+  assert.equal(fixture.watchlistAddCalls().length, 1);
+  assert.deepEqual(fixture.watchlistDroppedCalls(), []);
+});
+
+test("a successful watchlist add reports only the entries Trakt did not find", async () => {
+  const fixture = harness({
+    entries: {
+      added: entry("tt1", { kind: "movie", queuedAt: "2026-01-01T00:00:00.000Z", action: "watchlist-add" }),
+      missing: entry("tt2", { kind: "movie", queuedAt: "2026-01-01T00:00:01.000Z", action: "watchlist-add" }),
+    },
+    addWatchlist: async (_token, entries) => ({
+      added: 1,
+      notFound: 1,
+      notFoundEntries: [entries.find((item) => item.ids.imdb === "tt2")!],
+    }),
+  });
+
+  await fixture.worker.deliverOnce(USER);
+
+  assert.equal(fixture.watchlistDroppedCalls().length, 1);
+  assert.deepEqual(fixture.watchlistDroppedCalls()[0]!.entries.map((item) => item.ids), [{ imdb: "tt2" }]);
+  assert.deepEqual(fixture.watchlistDroppedCalls()[0]!.outboxAtCall, []);
 });
 
 test("400 drops the batch and counts it", async () => {

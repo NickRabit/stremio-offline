@@ -103,11 +103,16 @@ const parseWatchKey = (stored: string): WatchKey => {
 const validOutboxEntry = (value: unknown): boolean => {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const entry = value as Record<string, unknown>;
-  if (entry.provider !== "trakt" || (entry.kind !== "movie" && entry.kind !== "episode")
+  if (entry.provider !== "trakt" || (entry.kind !== "movie" && entry.kind !== "episode" && entry.kind !== "show")
     || !entry.ids || typeof entry.ids !== "object" || Array.isArray(entry.ids)
     || !Number.isInteger(entry.season) || !Number.isInteger(entry.episode)
     || (typeof entry.watchedAt !== "string" && entry.watchedAt !== "released")
-    || typeof entry.queuedAt !== "string") return false;
+    || typeof entry.queuedAt !== "string"
+    || (entry.action !== undefined && entry.action !== "remove"
+      && entry.action !== "watchlist-add" && entry.action !== "watchlist-remove")) return false;
+  const watchlist = entry.action === "watchlist-add" || entry.action === "watchlist-remove";
+  if (entry.kind === "show" && !watchlist) return false;
+  if (watchlist && (entry.kind === "episode" || entry.season !== 0 || entry.episode !== 0)) return false;
   const ids = entry.ids as Record<string, unknown>;
   return (ids.imdb === undefined || (typeof ids.imdb === "string" && /^tt\d+$/.test(ids.imdb)))
     && (ids.tmdb === undefined || (Number.isInteger(ids.tmdb) && Number(ids.tmdb) >= 0))

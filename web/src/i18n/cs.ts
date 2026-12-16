@@ -2266,6 +2266,7 @@ export const cs: Catalog = {
   "err.listItemOrigin": "Tento titul odsud přidat nelze.",
   "err.listOrder": "Pořadí neodpovídá seznamu.",
   "err.listLinked": "Tento seznam sleduje MDBList; tituly upravíte po zrušení propojení.",
+  "err.traktWatchlistUnsupported": "Tento titul nejde přidat do watchlistu Traktu.",
   "err.listNotLinked": "Tento seznam není propojený s MDBList.",
   "err.mdblistNoKey": "MDBList potřebuje klíč v Nastavení → Služby.",
   "err.mdblistListNotFound": "Nebyl nalezen žádný veřejný seznam MDBList.",

@@ -70,6 +70,7 @@ export interface ListSummary {
   description?: string;
   sort: ListSort;
   own: boolean;
+  editable: boolean;
   owner: { id: string; name: string };
   pinned: boolean;
   count: number;

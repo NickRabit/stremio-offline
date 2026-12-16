@@ -11,6 +11,7 @@ const list = (over: Partial<ListSummary> = {}): ListSummary => ({
   name: "Weekend",
   sort: "manual",
   own: true,
+  editable: true,
   owner: { id: "me", name: "Ada" },
   pinned: false,
   count: 2,

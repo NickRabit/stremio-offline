@@ -177,6 +177,8 @@ import { traktClientId } from "./trackers/client-id.js";
 import { TrackerConnect } from "./trackers/connect.js";
 import { LifecycleGate } from "./trackers/lifecycle-gate.js";
 import { TrackerLinkStore } from "./trackers/link-store.js";
+import { outboxOf, queueWatchlistChange, watchlistRowsToDrop } from "./trackers/outbox.js";
+import { TrackerScrobbler } from "./trackers/scrobble.js";
 import { TrackerService } from "./trackers/service.js";
 import { TrackerSync } from "./trackers/sync.js";
 import { TraktClient } from "./trackers/trakt-client.js";
@@ -327,6 +329,26 @@ const trackerWorker = new TrackerWorker({
   client: trackerClient,
   gate: trackerGate,
   accountActive: trackerAccountActive,
+  watchlistDelivered: (userId) => {
+    if (trackerSync.running(userId)) trackerSync.request(userId);
+  },
+  watchlistDropped: async (userId, entries) => {
+    const listId = trackerLinks.link(userId, "trakt")?.watchlistListId;
+    if (listId === undefined) return;
+    const list = listStore.get(listId);
+    if (!list || list.source?.kind !== "trakt") return;
+    const outbox = outboxOf(store.userData(userId));
+    const rows = watchlistRowsToDrop(list, listStore.items(listId), entries, outbox);
+    if (!rows.length) return;
+    const now = new Date().toISOString();
+    for (const item of rows) await listStore.removeItem(listId, item.type, item.titleId, now);
+  },
+});
+const trackerScrobbler = new TrackerScrobbler({
+  links: trackerLinks,
+  client: trackerClient,
+  gate: trackerGate,
+  accountActive: trackerAccountActive,
 });
 let trackerSync!: TrackerSync;
 let trackerService: TrackerService;
@@ -370,6 +392,7 @@ trackerService = new TrackerService({
   connect: trackerConnect,
   lists: listStore,
   accountActive: trackerAccountActive,
+  forgetScrobble: (userId) => trackerScrobbler.forget(userId),
 });
 if (trackerLinks.enabled() && !testInstance()) {
   trackerWorker.start();
@@ -2209,6 +2232,27 @@ registerListRoutes(app, {
   tmdb: () => tmdbConfigOf(prefsOf().uiLanguage),
   listSync,
   trackerSync,
+  traktWatchlist: {
+    listId: (userId) => (trackerAccountActive(userId) ? trackerLinks.link(userId, "trakt")?.watchlistListId : undefined),
+    queue: async (userId, item, action) => {
+      let queued = false;
+      await store.update((state) => {
+        const data = state.userData?.[userId];
+        if (!data) return false;
+        const identity = titleIdentity(item.type, item.titleId);
+        const added = queueWatchlistChange(data, trackerLinks.providers(userId), {
+          type: item.type,
+          titleId: identity.canonical,
+          aliases: identity.aliases,
+        }, action, new Date());
+        if (!added) return false;
+        queued = true;
+      });
+      if (!queued) return false;
+      if (!testInstance()) trackerWorker.kick(userId);
+      return true;
+    },
+  },
   newId: newListId,
 });
 /** `stale` is for a caller that only renders what it gets: it may be answered with the last
@@ -3023,15 +3067,11 @@ function scheduleFolderArtwork(key: string, shape: ArtShape = "poster") {
   });
 }
 
-/** Browsing a library also drives the maintenance pass -- the same non-overlapping path the
- *  interval uses -- but at most once an hour, so a burst of page loads cannot turn into a
- *  burst of disk walks. */
+/** Browsing a library can start the same non-overlapping maintenance pass the interval uses,
+ *  when no pass has started within the last hour. */
 const BROWSE_SWEEP_MIN_MS = 60 * 60_000;
-let lastBrowseSweep = 0;
 async function sweepArtwork() {
-  if (Date.now() - lastBrowseSweep < BROWSE_SWEEP_MIN_MS) return;
-  lastBrowseSweep = Date.now();
-  await maintenance.run();
+  await maintenance.runIfIdleFor(BROWSE_SWEEP_MIN_MS);
 }
 
 /** A favourite is a flag on a path, and one title wears one star: a copy of a starred title is
@@ -3098,7 +3138,7 @@ const titleIdentity = (type: "movie" | "series", id: string): { canonical: strin
   }
   return { canonical: id, aliases: [] };
 };
-const personal = registerPersonalRoutes(app, { ...routeContext, attachBrowseMeta, cachedMeta, nestedHidden, dataOf, describeLibraryPath, libraryKey, libraryOfKey, libraryUnits: () => libraryUnits({ stale: true }), locateFileArtwork, locateFolderArtworkPair, markersOf, metaStore, posterOf, prefsOf, progressOf, scheduleFileArtwork, scheduleFolderArtwork, setLibraryFavorite, titleArtworkUrls: (key) => titleArtworkUrls(key), thumbUrl, updateData, updateDataLater, updateDataUnlessUnchanged, watchlistOf, wirePath, remotePersonal: mediaServerPersonal, authorityOf, watchHistoryEnabled: () => store.watchHistoryActive, titleIdentity, linkedTrackers: (userId) => (trackerAccountActive(userId) ? trackerLinks.providers(userId) : []), trackerQueued: (userId) => { if (!testInstance()) trackerWorker.kick(userId); } });
+const personal = registerPersonalRoutes(app, { ...routeContext, attachBrowseMeta, cachedMeta, nestedHidden, dataOf, describeLibraryPath, libraryKey, libraryOfKey, libraryUnits: () => libraryUnits({ stale: true }), locateFileArtwork, locateFolderArtworkPair, markersOf, metaStore, posterOf, prefsOf, progressOf, scheduleFileArtwork, scheduleFolderArtwork, setLibraryFavorite, titleArtworkUrls: (key) => titleArtworkUrls(key), thumbUrl, updateData, updateDataLater, updateDataUnlessUnchanged, watchlistOf, wirePath, remotePersonal: mediaServerPersonal, authorityOf, watchHistoryEnabled: () => store.watchHistoryActive, titleIdentity, linkedTrackers: (userId) => (trackerAccountActive(userId) ? trackerLinks.providers(userId) : []), trackerQueued: (userId) => { if (!testInstance()) trackerWorker.kick(userId); }, trackerScrobble: (userId, report) => { if (!testInstance()) trackerScrobbler.report(userId, report); } });
 
 /** The followed series: the daily check reads the owner's addons in the owner's language,
  *  past the cache, so a new episode is seen the day it appears. */
@@ -4002,12 +4042,14 @@ app.use((error: unknown, req: express.Request, res: express.Response, _next: exp
     log("DEBUG", "A search request was refused", { req: req.id, path: req.path, status, key: error.messageKey });
   } else {
     const cause = (error as { cause?: unknown }).cause;
-    log("ERROR", "Request failed", {
+    const fields = {
       req: req.id, method: req.method, path: logPath, status,
       user: currentUser(req)?.username, category, reason: message,
       stack: addonPath ? undefined : error instanceof Error ? error.stack : undefined,
       ...(isMediaServerError(cause) ? { upstream: cause.code } : failureCode(error) ? { cause: failureCode(error) } : {}),
-    });
+    };
+    if (mediaRead && category === "network") log("WARN", "A media source dropped during a read", fields);
+    else log("ERROR", "Request failed", fields);
   }
   if (mediaRead && answerMediaFailure(error, req, res)) return;
   const mediaRoute = addonPath || /^(?:\/api)?\/(?:media|playback|inspect|streams|subtitle|subtitles|device-download|library\/source)(?:\/|$)/.test(req.path);
@@ -4118,6 +4160,7 @@ const flushDatabaseStores = async () => {
   ]);
 };
 const trackerShutdown = async () => {
+  trackerScrobbler.stop();
   trackerConnect.stop();
   await Promise.all([trackerWorker.stop(), trackerSync.stop()]);
 };

@@ -2175,6 +2175,7 @@ export const ru: Catalog = {
   "err.listItemOrigin": "Это название нельзя добавить отсюда.",
   "err.listOrder": "Порядок не совпадает со списком.",
   "err.listLinked": "Этот список следует за MDBList; отвяжите его, чтобы изменить титулы.",
+  "err.traktWatchlistUnsupported": "Этот титул нельзя добавить в список отслеживания Trakt.",
   "err.listNotLinked": "Этот список не связан с MDBList.",
   "err.mdblistNoKey": "Для MDBList нужен ключ в Настройках → Сервисы.",
   "err.mdblistListNotFound": "Публичный список MDBList не найден.",

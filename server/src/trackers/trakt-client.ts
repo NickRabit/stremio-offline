@@ -1,6 +1,7 @@
 import type { FetchLike } from "../debrid.js";
 import { guardedFetch } from "../outbound.js";
 import { readLimitedBody, ResponseTooLargeError } from "../response-body.js";
+import { sharesId } from "./outbox.js";
 import type { OutboxEntry, TrackerTokens } from "./types.js";
 
 const AUTH_BASE = "https://auth.trakt.tv";
@@ -93,6 +94,64 @@ function tokenCount(value: unknown): number {
   if (!isRecord(value)) return 0;
   return Object.values(value).reduce<number>((sum, item) =>
     sum + (Array.isArray(item) ? item.length : typeof item === "number" && Number.isFinite(item) ? item : 0), 0);
+}
+
+function historyBody(entries: readonly OutboxEntry[], withWatchedAt: boolean) {
+  const movies: Array<{ ids: OutboxEntry["ids"]; watched_at?: string }> = [];
+  const shows = new Map<string, {
+    ids: OutboxEntry["ids"];
+    seasons: Map<number, Array<{ number: number; watched_at?: string }>>;
+  }>();
+  for (const entry of entries) {
+    const watchedAt = withWatchedAt ? { watched_at: entry.watchedAt } : {};
+    if (entry.kind === "movie") {
+      movies.push({ ids: entry.ids, ...watchedAt });
+      continue;
+    }
+    const key = JSON.stringify(entry.ids);
+    let show = shows.get(key);
+    if (!show) {
+      show = { ids: entry.ids, seasons: new Map() };
+      shows.set(key, show);
+    }
+    const episodes = show.seasons.get(entry.season) ?? [];
+    episodes.push({ number: entry.episode, ...watchedAt });
+    show.seasons.set(entry.season, episodes);
+  }
+  return {
+    movies,
+    shows: [...shows.values()].map((show) => ({
+      ids: show.ids,
+      seasons: [...show.seasons.entries()].map(([number, episodes]) => ({ number, episodes })),
+    })),
+  };
+}
+
+function watchlistBody(entries: readonly OutboxEntry[]) {
+  return {
+    movies: entries.filter((entry) => entry.kind === "movie").map((entry) => ({ ids: entry.ids })),
+    shows: entries.filter((entry) => entry.kind === "show").map((entry) => ({ ids: entry.ids })),
+  };
+}
+
+function watchlistNotFound(value: Record<string, unknown>, entries: readonly OutboxEntry[]): OutboxEntry[] {
+  const notFound = value.not_found;
+  if (!isRecord(notFound)) return [];
+  const matches: OutboxEntry[] = [];
+  for (const [field, kind] of [["movies", "movie"], ["shows", "show"]] as const) {
+    const items = notFound[field];
+    if (items === undefined) continue;
+    if (!Array.isArray(items)) return [];
+    for (const item of items) {
+      if (!isRecord(item)) return [];
+      const ids = idsOf(item.ids);
+      if (!ids) return [];
+      for (const entry of entries) {
+        if (entry.kind === kind && sharesId(entry.ids, ids) && !matches.includes(entry)) matches.push(entry);
+      }
+    }
+  }
+  return matches;
 }
 
 const finiteNonNegativeInteger = (value: unknown): value is number =>
@@ -505,33 +564,7 @@ export class TraktClient {
     signal?: AbortSignal,
   ): Promise<{ added: number; notFound: number }> {
     const clientId = this.clientId();
-    const movies: Array<{ ids: OutboxEntry["ids"]; watched_at: string }> = [];
-    const shows = new Map<string, {
-      ids: OutboxEntry["ids"];
-      seasons: Map<number, Array<{ number: number; watched_at: string }>>;
-    }>();
-    for (const entry of entries) {
-      if (entry.kind === "movie") {
-        movies.push({ ids: entry.ids, watched_at: entry.watchedAt });
-        continue;
-      }
-      const key = JSON.stringify(entry.ids);
-      let show = shows.get(key);
-      if (!show) {
-        show = { ids: entry.ids, seasons: new Map() };
-        shows.set(key, show);
-      }
-      const episodes = show.seasons.get(entry.season) ?? [];
-      episodes.push({ number: entry.episode, watched_at: entry.watchedAt });
-      show.seasons.set(entry.season, episodes);
-    }
-    const body = {
-      movies,
-      shows: [...shows.values()].map((show) => ({
-        ids: show.ids,
-        seasons: [...show.seasons.entries()].map(([number, episodes]) => ({ number, episodes })),
-      })),
-    };
+    const body = historyBody(entries, true);
     const response = await this.request(`${API_BASE}/sync/history`, {
       method: "POST",
       headers: this.headers(clientId, accessToken),
@@ -544,5 +577,105 @@ export class TraktClient {
       added: tokenCount(value.added),
       notFound: tokenCount(value.not_found),
     };
+  }
+
+  async removeHistory(
+    accessToken: string,
+    entries: readonly OutboxEntry[],
+    signal?: AbortSignal,
+  ): Promise<{ removed: number; notFound: number }> {
+    const clientId = this.clientId();
+    const body = historyBody(entries, false);
+    const response = await this.request(`${API_BASE}/sync/history/remove`, {
+      method: "POST",
+      headers: this.headers(clientId, accessToken),
+      body: JSON.stringify(body),
+    }, signal);
+    if (!response.ok) throw await this.error(response, signal);
+    const value = await this.json(response, signal);
+    if (!isRecord(value)) throw new TraktError(200, "server");
+    return {
+      removed: tokenCount(value.deleted),
+      notFound: tokenCount(value.not_found),
+    };
+  }
+
+  async addWatchlist(
+    accessToken: string,
+    entries: readonly OutboxEntry[],
+    signal?: AbortSignal,
+  ): Promise<{ added: number; notFound: number; notFoundEntries: OutboxEntry[] }> {
+    const clientId = this.clientId();
+    const response = await this.request(`${API_BASE}/sync/watchlist`, {
+      method: "POST",
+      headers: this.headers(clientId, accessToken),
+      body: JSON.stringify(watchlistBody(entries)),
+    }, signal);
+    if (!response.ok) throw await this.error(response, signal);
+    const value = await this.json(response, signal);
+    if (!isRecord(value)) throw new TraktError(200, "server");
+    return {
+      added: tokenCount(value.added),
+      notFound: tokenCount(value.not_found),
+      notFoundEntries: watchlistNotFound(value, entries),
+    };
+  }
+
+  async removeWatchlist(
+    accessToken: string,
+    entries: readonly OutboxEntry[],
+    signal?: AbortSignal,
+  ): Promise<{ removed: number; notFound: number }> {
+    const clientId = this.clientId();
+    const response = await this.request(`${API_BASE}/sync/watchlist/remove`, {
+      method: "POST",
+      headers: this.headers(clientId, accessToken),
+      body: JSON.stringify(watchlistBody(entries)),
+    }, signal);
+    if (!response.ok) throw await this.error(response, signal);
+    const value = await this.json(response, signal);
+    if (!isRecord(value)) throw new TraktError(200, "server");
+    return {
+      removed: tokenCount(value.deleted),
+      notFound: tokenCount(value.not_found),
+    };
+  }
+
+  async scrobble(
+    accessToken: string,
+    action: "start" | "pause",
+    item: {
+      kind: "movie" | "episode";
+      ids: OutboxEntry["ids"];
+      season: number;
+      episode: number;
+      title?: string;
+      year?: number;
+    },
+    progress: number,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const clientId = this.clientId();
+    const value = Math.round(Math.min(100, Math.max(0, progress)) * 100) / 100;
+    const body = item.kind === "movie"
+      ? {
+        movie: {
+          ids: item.ids,
+          ...(item.title === undefined ? {} : { title: item.title }),
+          ...(item.year === undefined ? {} : { year: item.year }),
+        },
+        progress: value,
+      }
+      : {
+        show: { ids: item.ids },
+        episode: { season: item.season, number: item.episode },
+        progress: value,
+      };
+    const response = await this.request(`${API_BASE}/scrobble/${action}`, {
+      method: "POST",
+      headers: this.headers(clientId, accessToken),
+      body: JSON.stringify(body),
+    }, signal);
+    if (!response.ok) throw await this.error(response, signal);
   }
 }

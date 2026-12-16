@@ -53,6 +53,7 @@ async function mount(t: TestContext, options: {
   fetchImpl?: FetchLike;
   listSync?: ListSync;
   trackerSync?: ListRouteDeps["trackerSync"];
+  traktWatchlist?: ListRouteDeps["traktWatchlist"];
 } = {}): Promise<Harness> {
   resetMdblistCache();
   outbound.closeAfterOutage(0);
@@ -111,6 +112,7 @@ async function mount(t: TestContext, options: {
       ? new ListSync(lists, () => options.mdblistKey, options.fetchImpl!, () => clock)
       : undefined),
     trackerSync: options.trackerSync,
+    traktWatchlist: options.traktWatchlist,
     now: () => new Date(clock++),
     newId: () => `lst_${(nextId++).toString(16).padStart(12, "0")}`,
   });
@@ -175,6 +177,7 @@ const summary = (value: unknown) => value as {
   posters: string[];
   pinned: boolean;
   own: boolean;
+  editable: boolean;
   shares?: Array<{ id: string; name: string }>;
 };
 
@@ -641,6 +644,135 @@ test("linked item edits are refused until unlink keeps the titles", async (t) =>
   harness.lists.setSource = async (...args) => { sourceWrites += 1; return setSource(...args); };
   assert.equal((await call(harness, owner, "PATCH", `/api/lists/${list.id}`, { source: null })).status, 200);
   assert.equal(sourceWrites, 0);
+});
+
+test("the linked Trakt watchlist edits and queues titles without changing other lists", async (t) => {
+  const queued: Array<{
+    userId: string;
+    item: { type: "movie" | "series"; titleId: string };
+    action: "watchlist-add" | "watchlist-remove";
+  }> = [];
+  let linkedId: string | undefined;
+  const harness = await mount(t, {
+    traktWatchlist: {
+      listId: (userId) => userId === owner.id ? linkedId : undefined,
+      queue: async (userId, item, action) => {
+        queued.push({ userId, item, action });
+        return true;
+      },
+    },
+  });
+  t.after(() => harness.close());
+  const linked = await harness.lists.create(
+    owner.id,
+    { name: "Trakt watchlist", sort: "manual" },
+    "2026-01-01T00:00:00.000Z",
+    "lst_aaaaaaaaaa01",
+    {
+      source: { kind: "trakt", id: 1, url: "https://trakt.tv/users/ada/watchlist" },
+      items: [{ type: "movie", titleId: "tt1", name: "One", origins: { catalog: true, remote: [] } }],
+    },
+  );
+  linkedId = linked.id;
+  const otherTrakt = await harness.lists.create(
+    owner.id,
+    { name: "Other Trakt list", sort: "manual" },
+    "2026-01-01T00:00:00.000Z",
+    "lst_aaaaaaaaaa02",
+    { source: { kind: "trakt", id: 1, url: "https://trakt.tv/users/ada/other" } },
+  );
+  const mdblist = await harness.lists.create(
+    owner.id,
+    { name: "MDBList", sort: "manual" },
+    "2026-01-01T00:00:00.000Z",
+    "lst_aaaaaaaaaa03",
+    { source: { kind: "mdblist", id: 4, url: "https://mdblist.com/lists/ada/weekend" } },
+  );
+
+  const add = await call(harness, owner, "POST", `/api/lists/${linked.id}/items`, {
+    type: "series", id: "tmdb:42", name: "Series", origin: { kind: "catalog" },
+  });
+  assert.equal(add.status, 201);
+  assert.equal((await call(harness, owner, "POST", `/api/lists/${linked.id}/items`, {
+    type: "series", id: "tmdb:42", name: "Series", origin: { kind: "catalog" },
+  })).status, 200);
+  assert.equal(queued.length, 1);
+  assert.deepEqual(harness.lists.items(linked.id).map((item) => item.titleId), ["tt1", "tmdb:42"]);
+
+  const beforeUnsupported = harness.lists.items(linked.id).map((item) => item.titleId);
+  const unsupported = await call(harness, owner, "POST", `/api/lists/${linked.id}/items`, {
+    type: "movie", id: "local:heat", name: "Heat", origin: { kind: "local" },
+  });
+  assert.equal(unsupported.status, 400);
+  assert.equal((unsupported.body as { messageKey?: string }).messageKey, "err.traktWatchlistUnsupported");
+  assert.deepEqual(harness.lists.items(linked.id).map((item) => item.titleId), beforeUnsupported);
+  assert.equal(queued.length, 1);
+
+  assert.equal((await call(harness, owner, "DELETE", `/api/lists/${linked.id}/items/series/tmdb:42`)).status, 204);
+  assert.equal((await call(harness, owner, "DELETE", `/api/lists/${linked.id}/items/series/tmdb:42`)).status, 204);
+  assert.equal(queued.length, 2);
+  assert.deepEqual(queued, [
+    { userId: owner.id, item: { type: "series", titleId: "tmdb:42" }, action: "watchlist-add" },
+    { userId: owner.id, item: { type: "series", titleId: "tmdb:42" }, action: "watchlist-remove" },
+  ]);
+
+  for (const [method, route, body] of [
+    ["POST", `/api/lists/${otherTrakt.id}/items`, { type: "movie", id: "tt2", origin: { kind: "catalog" } }],
+    ["DELETE", `/api/lists/${otherTrakt.id}/items/movie/tt1`, undefined],
+    ["POST", `/api/lists/${mdblist.id}/items`, { type: "movie", id: "tt2", origin: { kind: "catalog" } }],
+  ] as Array<[string, string, unknown]>) {
+    const answer = await call(harness, owner, method, route, body);
+    assert.equal(answer.status, 409, `${method} ${route}`);
+    assert.equal((answer.body as { messageKey?: string }).messageKey, "err.listLinked");
+  }
+  assert.equal(queued.length, 2);
+  assert.equal(harness.lists.items(otherTrakt.id).length, 0);
+  assert.equal(harness.lists.items(mdblist.id).length, 0);
+});
+
+test("list summaries expose which own lists may edit titles", async (t) => {
+  let linkedId: string | undefined;
+  const harness = await mount(t, {
+    traktWatchlist: {
+      listId: (userId) => userId === owner.id ? linkedId : undefined,
+      queue: async () => true,
+    },
+  });
+  t.after(() => harness.close());
+  const ordinary = await createList(harness.lists, "lst_bbbbbbbbbb01", "Ordinary");
+  const linked = await harness.lists.create(
+    owner.id,
+    { name: "Trakt watchlist", sort: "manual" },
+    "2026-01-01T00:00:00.000Z",
+    "lst_bbbbbbbbbb02",
+    { source: { kind: "trakt", id: 1, url: "https://trakt.tv/users/ada/watchlist" } },
+  );
+  linkedId = linked.id;
+  const otherTrakt = await harness.lists.create(
+    owner.id,
+    { name: "Unlinked", sort: "manual" },
+    "2026-01-01T00:00:00.000Z",
+    "lst_bbbbbbbbbb03",
+    { source: { kind: "trakt", id: 1, url: "https://trakt.tv/users/ada/other" } },
+  );
+  const mdblist = await harness.lists.create(
+    owner.id,
+    { name: "MDBList", sort: "manual" },
+    "2026-01-01T00:00:00.000Z",
+    "lst_bbbbbbbbbb04",
+    { source: { kind: "mdblist", id: 4, url: "https://mdblist.com/lists/ada/weekend" } },
+  );
+  await harness.lists.setShares(ordinary.id, [recipient.id], "2026-01-02T00:00:00.000Z");
+
+  const ownerLists = (await call(harness, owner, "GET", "/api/lists")).body as { lists: ReturnType<typeof summary>[] };
+  const byId = new Map(ownerLists.lists.map((list) => [list.id, list.editable]));
+  assert.equal(byId.get(ordinary.id), true);
+  assert.equal(byId.get(linked.id), true);
+  assert.equal(byId.get(otherTrakt.id), false);
+  assert.equal(byId.get(mdblist.id), false);
+  assert.equal(detail((await call(harness, owner, "GET", `/api/lists/${linked.id}`)).body).list.editable, true);
+  const recipientLists = (await call(harness, recipient, "GET", "/api/lists")).body as { lists: ReturnType<typeof summary>[] };
+  assert.equal(recipientLists.lists.find((list) => list.id === ordinary.id)?.editable, false);
 });
 
 test("a Trakt list reports its source, refuses edits and refreshes through TrackerSync", async (t) => {

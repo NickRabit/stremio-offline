@@ -2175,6 +2175,7 @@ export const pl: Catalog = {
   "err.listItemOrigin": "Tego tytułu nie można dodać stąd.",
   "err.listOrder": "Kolejność nie odpowiada liście.",
   "err.listLinked": "Ta lista śledzi MDBList; rozłącz ją, aby edytować tytuły.",
+  "err.traktWatchlistUnsupported": "Tego tytułu nie można dodać do watchlisty Trakt.",
   "err.listNotLinked": "Ta lista nie jest połączona z MDBList.",
   "err.mdblistNoKey": "MDBList wymaga klucza w Ustawieniach → Usługi.",
   "err.mdblistListNotFound": "Nie znaleziono publicznej listy MDBList.",

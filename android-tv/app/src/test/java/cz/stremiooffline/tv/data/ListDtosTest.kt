@@ -1,6 +1,7 @@
 package cz.stremiooffline.tv.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ListDtosTest {
@@ -14,5 +15,6 @@ class ListDtosTest {
     assertEquals("https://mdblist.com/lists/ada/weekend", list.source?.url)
     assertEquals("quota", list.source?.error)
     assertEquals(true, list.source?.truncated)
+    assertNull(list.editable)
   }
 }

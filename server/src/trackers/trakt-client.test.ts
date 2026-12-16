@@ -147,6 +147,174 @@ test("addHistory groups episodes by show and season and omits absent ids", async
   });
 });
 
+test("removeHistory groups episodes by show and season without watched_at", async () => {
+  let url = "";
+  let body: Record<string, any> | undefined;
+  const trakt = client(async (requestUrl, init) => {
+    url = requestUrl;
+    body = JSON.parse(String(init?.body));
+    return json({ deleted: { movies: 1, episodes: 3 }, not_found: { shows: [{}] } });
+  });
+
+  const result = await trakt.removeHistory("access", [
+    entry({ kind: "movie", ids: { tmdb: 10 }, watchedAt: "2026-01-03T00:00:00.000Z" }),
+    entry({ kind: "episode", ids: { imdb: "tt2", tmdb: 20 }, season: 1, episode: 1, watchedAt: "2026-01-04T00:00:00.000Z" }),
+    entry({ kind: "episode", ids: { imdb: "tt2", tmdb: 20 }, season: 1, episode: 2 }),
+    entry({ kind: "episode", ids: { imdb: "tt2", tmdb: 20 }, season: 2, episode: 1 }),
+  ]);
+
+  assert.equal(new URL(url).pathname, "/sync/history/remove");
+  assert.deepEqual(result, { removed: 4, notFound: 1 });
+  assert.deepEqual(body, {
+    movies: [{ ids: { tmdb: 10 } }],
+    shows: [{
+      ids: { imdb: "tt2", tmdb: 20 },
+      seasons: [
+        { number: 1, episodes: [{ number: 1 }, { number: 2 }] },
+        { number: 2, episodes: [{ number: 1 }] },
+      ],
+    }],
+  });
+  assert.equal(JSON.stringify(body).includes("watched_at"), false);
+});
+
+test("scrobble starts and pauses films and episodes with clamped rounded progress", async () => {
+  const calls: Array<{ path: string; init: RequestInit }> = [];
+  const trakt = client(async (url, init = {}) => {
+    calls.push({ path: new URL(url).pathname, init });
+    return new Response(null, { status: 201 });
+  });
+  const movie = {
+    kind: "movie" as const,
+    ids: { imdb: "tt0133093", tmdb: 603 },
+    season: 0,
+    episode: 0,
+    title: "The Matrix",
+    year: 1999,
+  };
+  const episode = {
+    kind: "episode" as const,
+    ids: { imdb: "tt1", tmdb: 20 },
+    season: 2,
+    episode: 3,
+    title: "Pilot",
+    year: 2020,
+  };
+
+  await trakt.scrobble("access", "start", movie, 12.345);
+  await trakt.scrobble("access", "pause", movie, 120);
+  await trakt.scrobble("access", "start", episode, -5);
+  await trakt.scrobble("access", "pause", episode, 42.345);
+
+  assert.deepEqual(calls.map(({ path }) => path), [
+    "/scrobble/start",
+    "/scrobble/pause",
+    "/scrobble/start",
+    "/scrobble/pause",
+  ]);
+  assert.deepEqual(calls.map(({ init }) => JSON.parse(String(init.body))), [
+    {
+      movie: { ids: { imdb: "tt0133093", tmdb: 603 }, title: "The Matrix", year: 1999 },
+      progress: 12.35,
+    },
+    {
+      movie: { ids: { imdb: "tt0133093", tmdb: 603 }, title: "The Matrix", year: 1999 },
+      progress: 100,
+    },
+    {
+      show: { ids: { imdb: "tt1", tmdb: 20 } },
+      episode: { season: 2, number: 3 },
+      progress: 0,
+    },
+    {
+      show: { ids: { imdb: "tt1", tmdb: 20 } },
+      episode: { season: 2, number: 3 },
+      progress: 42.35,
+    },
+  ]);
+  for (const { init } of calls) {
+    assert.equal(init.method, "POST");
+    const headers = init.headers as Record<string, string>;
+    assert.equal(headers.authorization, "Bearer access");
+  }
+});
+
+test("watchlist add and remove post movies and shows to their own endpoints", async () => {
+  const calls: Array<{ url: URL; init: RequestInit }> = [];
+  const trakt = client(async (url, init = {}) => {
+    calls.push({ url: new URL(url), init });
+    return new URL(url).pathname.endsWith("/remove")
+      ? json({ deleted: { movies: 1, shows: 1 }, not_found: { movies: [{}], shows: [] } })
+      : json({ added: { movies: 1, shows: 1 }, not_found: { movies: [{}], shows: [] } });
+  });
+  const entries = [
+    entry({
+      kind: "movie",
+      ids: { tmdb: 10 },
+      season: 0,
+      episode: 0,
+      action: "watchlist-add",
+    }),
+    entry({
+      kind: "show",
+      ids: { imdb: "tt2", tmdb: 20 },
+      season: 0,
+      episode: 0,
+      action: "watchlist-add",
+    }),
+  ];
+
+  assert.deepEqual(await trakt.addWatchlist("access", entries), {
+    added: 2,
+    notFound: 1,
+    notFoundEntries: [],
+  });
+  assert.deepEqual(await trakt.removeWatchlist("access", entries), { removed: 2, notFound: 1 });
+
+  assert.deepEqual(calls.map(({ url }) => url.pathname), ["/sync/watchlist", "/sync/watchlist/remove"]);
+  for (const { init } of calls) {
+    assert.equal(init.method, "POST");
+    assert.deepEqual(JSON.parse(String(init.body)), {
+      movies: [{ ids: { tmdb: 10 } }],
+      shows: [{ ids: { imdb: "tt2", tmdb: 20 } }],
+    });
+    assert.equal(String(init.body).includes("watched_at"), false);
+  }
+});
+
+test("addWatchlist maps not_found ids back to the matching batch entries", async () => {
+  const trakt = client(async () => json({
+    added: { movies: 1, shows: 0 },
+    not_found: {
+      movies: [{ ids: { tmdb: 603 } }],
+      shows: [{ ids: { imdb: "tt2" } }],
+    },
+  }));
+  const entries = [
+    entry({ kind: "movie", ids: { imdb: "tt0133093", tmdb: 603 }, action: "watchlist-add" }),
+    entry({ kind: "movie", ids: { imdb: "tt4" }, action: "watchlist-add" }),
+    entry({ kind: "show", ids: { imdb: "tt2", tmdb: 20 }, action: "watchlist-add" }),
+  ];
+
+  const result = await trakt.addWatchlist("access", entries);
+
+  assert.equal(result.notFound, 2);
+  assert.deepEqual(result.notFoundEntries, [entries[0], entries[2]]);
+});
+
+test("addWatchlist drops no entries when not_found has an unknown shape", async () => {
+  const trakt = client(async () => json({
+    added: { movies: 1 },
+    not_found: { movies: "unexpected" },
+  }));
+  const entries = [entry({ kind: "movie", action: "watchlist-add" })];
+
+  const result = await trakt.addWatchlist("access", entries);
+
+  assert.equal(result.notFound, 0);
+  assert.deepEqual(result.notFoundEntries, []);
+});
+
 test("read methods paginate, use API auth headers and drop malformed entries", async () => {
   const calls: Array<{ url: URL; init: RequestInit }> = [];
   const trakt = client(async (url, init = {}) => {
