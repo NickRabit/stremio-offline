@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { HomeCatalogCache, homeCatalogExtras, homeCatalogTargets, type HomeCatalogTarget } from "./home-catalogs.js";
-import type { AddonRecord, MetaItem } from "./types.js";
+import { HomeCatalogCache, homeCatalogExtras, homeCatalogOfferings, homeCatalogTargets, type HomeCatalogTarget } from "./home-catalogs.js";
+import type { AddonRecord, CatalogDefinition, MetaItem } from "./types.js";
 
-const addon = (key: string, catalogs: Array<{ type: string; id: string }>, patch: Partial<AddonRecord> = {}) => ({
+const addon = (key: string, catalogs: CatalogDefinition[], patch: Partial<AddonRecord> = {}) => ({
   key, manifestUrl: `https://${key}/manifest.json`, role: "catalog", enabled: true, globalSearch: true, showOnHome: true, addedAt: "",
   manifest: { id: key, name: key, version: "1", catalogs }, ...patch,
 }) as AddonRecord;
@@ -102,6 +102,16 @@ test("Home's targets follow the addon switches and the chosen feeds", () => {
     addon("source", [{ type: "movie", id: "top" }], { role: "source" }),
   ]);
   assert.deepEqual(targets.map(({ addon, definition }) => `${addon.key}/${definition.type}`), ["on/series"]);
+});
+
+test("Home's targets and offerings leave out catalogues pinned to a named extra", () => {
+  const record = addon("studio", [
+    { type: "movie", id: "top", name: "Top" },
+    { type: "movie", id: "studio", name: "Studio", extra: [{ name: "studio", isRequired: true }] },
+  ]);
+
+  assert.deepEqual(homeCatalogTargets([record]).map(({ definition }) => definition.id), ["top"]);
+  assert.deepEqual(homeCatalogOfferings([record]).map(({ definition }) => definition.id), ["top"]);
 });
 
 test("required extras take skip zero and the first declared option", () => {

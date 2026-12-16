@@ -585,6 +585,7 @@ export class ImageProxy {
   rewriteExtras<T extends {
     people: Array<{ photo?: string }>;
     related: Array<{ poster?: string }>;
+    rows?: Array<{ items: Array<{ poster?: string }> }>;
     videos?: Array<{ thumbnail?: string }>;
     seasons?: Array<{ poster?: string }>;
   }>(extras: T): T {
@@ -599,6 +600,14 @@ export class ImageProxy {
       if (typeof item.poster === "string") next.poster = this.proxied(item.poster);
       return next;
     });
+    const rows = extras.rows?.map((row) => ({
+      ...row,
+      items: row.items.map((item) => {
+        const next = { ...item };
+        if (typeof item.poster === "string") next.poster = this.proxied(item.poster);
+        return next;
+      }),
+    }));
     const videos = extras.videos?.map((video) => {
       const next = { ...video };
       if (typeof video.thumbnail === "string") next.thumbnail = this.proxied(video.thumbnail);
@@ -613,6 +622,7 @@ export class ImageProxy {
       ...extras,
       people,
       related,
+      ...(rows ? { rows } : {}),
       ...(videos ? { videos } : {}),
       ...(seasons ? { seasons } : {}),
     };
