@@ -114,6 +114,7 @@ export interface TitleVideo {
 export interface TitleExtras {
   people: TitlePerson[];
   related: RelatedTitle[];
+  relatedShape?: "landscape" | "square";
   ageRating?: string;
   /** The region the age rating was issued for, as an ISO region code. */
   ageRatingRegion?: string;
