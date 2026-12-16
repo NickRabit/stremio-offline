@@ -244,7 +244,7 @@ class TitleExtrasTest {
     val landscapeWidth = landscape.right - landscape.left
     val landscapeHeight = landscape.bottom - landscape.top
     assertEquals(168f, landscapeWidth.value, 0.01f)
-    assertTrue(landscapeHeight < landscapeWidth)
+    assertEquals(168f * 9f / 16f, landscapeHeight.value, 0.01f)
 
     state.extras = extras().copy(relatedShape = "square")
     compose.waitForIdle()
