@@ -9,16 +9,18 @@ needs VAAPI. See [Hardware acceleration](hardware-acceleration.md) for the setup
 
 ## Direction and delivery order
 
-Rechecked against `origin/main` at `54d8fbb1` (0.7.238) on 2026-12-12.
+Rechecked against `origin/main` at `4c80080f` (0.7.262) on 2026-12-16.
 The order the owner set on 2026-11-29 and 2026-12-04 is complete: notifications,
 following a series from the television, and collections, lists and smarter Home
 rows have all shipped, and the private addon for Stremio and Nuvio on a Samsung
 TV is built and works on a real television (owner, 2026-12-10). The watch
 history per film and episode, which the owner put first on 2026-12-10, shipped
 in 0.7.235 and 0.7.237. On 2026-12-12 the owner chose **Trakt** as the next
-item (row 1 below); its four Trakt slices shipped in 0.7.246 and 0.7.254, and
-only Simkl remains of it. The order after it is still the owner's choice among
-the **Proposed** rows. The rows marked **Proposed** come from a comparison with Plex, Jellyfin, Emby,
+item (row 1 below); its six Trakt slices shipped in 0.7.246, 0.7.254 and
+0.7.259, and only Simkl remains of it. Since then the device list (0.7.258),
+related titles sent by an addon (0.7.261) and, chosen by the owner on
+2026-12-16, subtitles after a skip back (0.7.262) have shipped. The order after
+them is still the owner's choice among the **Proposed** rows. The rows marked **Proposed** come from a comparison with Plex, Jellyfin, Emby,
 Stremio and Nuvio on 2026-11-05, extended on 2026-11-18, 2026-11-29 and 2026-12-03 (see
 [Ideas from comparable apps](#ideas-from-comparable-apps)); they have no order
 until the owner sets one. [Implementation risk](#implementation-risk) says
@@ -59,6 +61,7 @@ metadata store, or scheduler for each platform.
 | Implemented | Addon order per resource | Separate addon orders for sources, catalogs and search, with administrator defaults and ordinary-account overrides, edited in **Settings → Add-ons** (0.7.218). See [Rechecked on 2026-11-29](#rechecked-on-2026-11-29). |
 | Implemented | Plex as a third media server | Plex Media Server libraries beside Jellyfin and Emby, as one more kind of remote library: a plex.tv code instead of a password, servers the account owns, read-only, every byte through the NAS, the same grants, Home rows, detail, playback, progress and copies on the web, desktop and Android TV (0.7.212). Still open: a test with a plex.tv friend and a managed account. [Specification](plex-provider-spec.md); see also [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
 | Implemented | What a Continue watching card opens | Per account: open the title detail (default) or play at once, in **Settings → Appearance** on the web and desktop and in Settings on Android TV; the card menu offers the other one (0.7.203). See [Home page](home-spec.md#card-behaviour). |
+| Implemented | Related titles from an addon | An addon can send the related titles of a title page in its metadata, without IMDb or TMDB ids; a non-empty list replaces the TMDB one, and wide or square cards keep their shape on the web, desktop and Android TV (0.7.261). Planned next: studio, performer and collection rows with a see-all grid, starting with an analysis. [Agent task](addon-related-titles-agent-task.md), [title detail](title-detail-spec.md). |
 | Implemented | Subtitles after a skip back | With subtitles off or hidden, a skip back of up to 30 seconds shows them for the replayed seconds, as Emby 4.10.2 does, on the web, desktop and Android TV (0.7.262). An account setting turns it off. See [Audio tracks and subtitles](playback.md#audio-tracks-and-subtitles). |
 | Implemented | Episode ratings and season posters | A TMDB rating beside each episode and the season's own poster as the season choice in the full detail on the web, desktop and Android TV, and the rating on the TV player's Up next card (0.7.209). A rating appears only on an episode matched safely, and the spoiler setting hides it on unwatched episodes. [Specification](episode-ratings-spec.md); see also [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
 | Implemented | Import lists from other services | Bring an IMDb or Letterboxd list into [Collections and lists](#collections-and-lists), or link one from MDBList so it stays current (0.7.217). See [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
@@ -68,7 +71,7 @@ metadata store, or scheduler for each platform.
 | Implemented | Sign-in lifetime per account | An administrator sets each account's sign-in lifetime (1, 7, 30, 90 or 365 days, or no limit; 30 by default), and a session in use renews itself about once a day, so the lifetime acts as an idle timeout (0.7.181). See [Accounts](users.md#passwords-and-sessions). |
 | Implemented | Catalogue: panel or detail, one tile scale | Each account chooses whether a catalogue title opens the side panel (default, unchanged) or the full title detail with a full-width grid; children always get the detail (0.7.180). One tile width per size step on every page, with a new **Extra large** step (0.7.181), and the catalogue header folds on scroll at every window size (0.7.183). |
 | Implemented | Idle screen on the television | After a chosen time without input outside the player (off, 5, 10, 15 or 30 minutes; 10 by default), a slow slideshow of artwork from the account's Tonight and Recently added rows; OK opens the title, any other key returns, and the TV's own sleep settings still apply (0.7.230). See [Idle screen](android-tv-spec.md#idle-screen). |
-| Implemented | Device list per account | Each account sees the browsers, desktop apps and televisions signed in to it, renames them, signs one out remotely or signs out the other devices with the password; administrators see each account's devices with addresses. See [Device list](#device-list). |
+| Implemented | Device list per account | Each account sees the browsers, desktop apps and televisions signed in to it, renames them, signs one out remotely or signs out the other devices with the password; administrators see each account's devices with addresses (0.7.258). See [Device list](#device-list). |
 | Proposed, later | Send to the television; watch together | Pick a title on the phone and play it on the TV app with the phone as a remote; two devices playing in step. Larger work, after the items above. |
 | Implemented | Several authenticator apps | Up to five named authenticator apps per account for two-factor sign-in: add one with a code from another app or a recovery code, remove one without touching the rest. See [Accounts](users.md#two-factor-sign-in) and [two-factor-apps-spec.md](two-factor-apps-spec.md). |
 | Implemented | Two-factor sign-in | Authenticator-app codes with recovery codes, optional for adults and mandatory for administrators when chosen; recovery through `ADMIN_PASSWORD_RESET` and the desktop's **Recover an account…**, which since 0.7.176 needs the account's own one-time desktop recovery key. The Android TV app asks for the code itself after the password (0.7.174). See [Accounts](users.md#two-factor-sign-in). |
@@ -105,6 +108,13 @@ Shipped in `main`; implementation details live in the linked guides.
   skip back of up to 30 seconds shows them for the replayed seconds only, on
   the web, desktop and Android TV; a per-account setting turns it off.
   [playback.md](playback.md#audio-tracks-and-subtitles).
+- **Related titles from an addon** (0.7.261): the addon that supplied a
+  title's metadata can send its related titles, and the detail draws them as
+  wide or square cards when the addon says so, on the web, desktop and Android
+  TV. [addon-related-titles-agent-task.md](addon-related-titles-agent-task.md).
+- **Device list** (0.7.258): each account sees, renames and signs out the
+  devices signed in to it; administrators see every account's devices.
+  [users.md](users.md#signed-in-devices).
 - **Trakt** (0.7.246, 0.7.254, 0.7.259): each adult account connects its own
   Trakt with a code on the web, desktop or Android TV; finished films and
   episodes are sent and *Mark unwatched* removes them, the history is imported
