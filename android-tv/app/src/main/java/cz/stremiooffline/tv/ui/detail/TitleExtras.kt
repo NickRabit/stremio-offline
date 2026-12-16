@@ -820,6 +820,7 @@ fun TitleExtrasRows(
             } else {
               Modifier
             },
+            shape = extras.relatedShape,
           )
         }
       }
@@ -1275,17 +1276,24 @@ private fun RelatedCard(
   imageUrl: String?,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
+  shape: String? = null,
 ) {
   var focused by remember { mutableStateOf(false) }
   val scale by animateFloatAsState(if (focused) 1.06f else 1f, label = "related-card-scale")
-  val shape = RoundedCornerShape(10.dp)
+  val cardShape = RoundedCornerShape(10.dp)
   val libraryLabel = stringResource(R.string.detail_in_library)
-  Column(Modifier.width(110.dp)) {
+  val cardWidth = if (shape == "landscape") 168.dp else 110.dp
+  val cardSize = when (shape) {
+    "landscape" -> Modifier.aspectRatio(16f / 9f)
+    "square" -> Modifier.height(110.dp)
+    else -> Modifier.height(165.dp)
+  }
+  Column(Modifier.width(cardWidth)) {
     Surface(
       onClick = onClick,
       modifier = modifier
-        .width(110.dp)
-        .height(165.dp)
+        .width(cardWidth)
+        .then(cardSize)
         .graphicsLayer {
           scaleX = scale
           scaleY = scale
@@ -1293,14 +1301,14 @@ private fun RelatedCard(
         }
         .testTag(relatedTitleTag(title.id))
         .onFocusChanged { focused = it.isFocused },
-      shape = ClickableSurfaceDefaults.shape(shape),
+      shape = ClickableSurfaceDefaults.shape(cardShape),
       // The card scales itself from its top edge; the Surface's own centred focus scale on top of
       // that grew it down over its caption.
       scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
       glow = ClickableSurfaceDefaults.glow(focusedGlow = Glow(Tokens.Accent2.copy(alpha = 0.35f), 18.dp)),
       border = ClickableSurfaceDefaults.border(
         border = Border.None,
-        focusedBorder = Border(BorderStroke(2.dp, Tokens.Accent2), shape = shape),
+        focusedBorder = Border(BorderStroke(2.dp, Tokens.Accent2), shape = cardShape),
       ),
       colors = ClickableSurfaceDefaults.colors(
         containerColor = Tokens.Panel2,

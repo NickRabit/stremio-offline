@@ -252,6 +252,39 @@ describe("TitleExtrasRows", () => {
     expect(tiles[1]!.querySelector(".in-library")).toBeNull();
   });
 
+  it("draws the related row in the shape named by the extras answer", () => {
+    const related = {
+      type: "series" as const,
+      id: "mpa:test:r1.ab12.7",
+      name: "Opaque Related",
+      poster: "/opaque.jpg",
+    };
+    const extras = (relatedShape?: TitleExtras["relatedShape"]): TitleExtras => ({
+      ...cast,
+      related: [related],
+      ...(relatedShape ? { relatedShape } : {}),
+    });
+    const actions = mount(<TitleExtrasRows extras={extras()} loading={false}/>);
+    const relatedRow = () => [...host.querySelectorAll<HTMLElement>(".extras-row")]
+      .find((row) => row.querySelector(".related"))!;
+    expect(relatedRow().className).toBe("extras-row");
+
+    mount(<TitleExtrasRows extras={extras("landscape")} loading={false}/>, actions);
+    expect(relatedRow().classList.contains("related-landscape")).toBe(true);
+    expect(relatedRow().classList.contains("related-square")).toBe(false);
+    act(() => { relatedRow().querySelector<HTMLButtonElement>(".related")!.click(); });
+    expect(actions.openTitle).toHaveBeenCalledWith({
+      type: "series",
+      id: "mpa:test:r1.ab12.7",
+      name: "Opaque Related",
+      poster: "/opaque.jpg",
+    });
+
+    mount(<TitleExtrasRows extras={extras("square")} loading={false}/>, actions);
+    expect(relatedRow().classList.contains("related-square")).toBe(true);
+    expect(relatedRow().classList.contains("related-landscape")).toBe(false);
+  });
+
   it("searches a person from a cast or crew portrait, and opens a related title", () => {
     const actions = mount(<TitleExtrasRows extras={cast} loading={false}/>);
     const portrait = [...host.querySelectorAll<HTMLButtonElement>(".person")].find((button) => button.textContent?.includes("Grace Hopper"))!;

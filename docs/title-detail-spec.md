@@ -241,6 +241,10 @@ interface RelatedTitle {
 The answer is always 200 with whatever was found. A title nobody knows
 answers `{ people: [], related: [], source: "addon" }`.
 
+Related titles may come from the addon that supplied the title's metadata
+(extension `stremioOffline` v1); a non-empty addon list replaces TMDB related,
+and a list whose cards are all landscape or all square sets `relatedShape`.
+
 ### `GET /api/meta/series/:id/seasons/:season/ratings`
 
 TMDB ratings of one season's episodes, asked by the full detail for the season

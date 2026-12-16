@@ -153,6 +153,32 @@ test("the full detail settles in one step while its extras and sources are still
   expect(shift).toBeLessThan(0.03);
 });
 
+test("the full detail draws landscape related titles and restores the source title on Back", async ({ page }) => {
+  await page.route("**/api/meta/movie/*/extras*", (route) => route.fulfill({ json: {
+    source: "addon",
+    relatedShape: "landscape",
+    related: [
+      { type: "series", id: "tt-e2e-series", name: "Zkušební seriál" },
+      { type: "movie", id: "tt-e2e-related", name: "Další film" },
+    ],
+  } }));
+  await openCatalogue(page, /Filmy/);
+  await page.getByRole("button", { name: /Zkušební film/ }).click();
+  await info(page).click();
+  const main = page.locator("main.view-title-detail");
+  const relatedRow = main.locator(".title-extras .extras-row.related-landscape");
+  await expect(relatedRow).toHaveCount(1);
+  const art = relatedRow.locator(".related-art").first();
+  await expect(art).toBeVisible();
+  const box = (await art.boundingBox())!;
+  expect(box.width).toBeGreaterThan(box.height);
+
+  await relatedRow.locator(".related").first().click();
+  await expect(main.locator(".library-title-detail h2")).toHaveText("Zkušební seriál");
+  await main.locator(".browse-head .library-back").click();
+  await expect(main.locator(".library-title-detail h2")).toHaveText("Zkušební film");
+});
+
 test("the full detail shows every film series part and opens a part's detail", async ({ page }) => {
   await page.route("**/api/meta/movie/*/film-series*", (route) => route.fulfill({ json: {
     series: {

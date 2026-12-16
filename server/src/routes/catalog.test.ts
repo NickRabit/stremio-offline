@@ -915,6 +915,203 @@ const cachedMetadataLookup = (
   return { lookup, cached: () => cached };
 };
 
+const offlineRelatedAddon = (key = "related", enabled = true): AddonRecord => {
+  const record = addon(key, [{ type: "movie", id: "top" }], {
+    role: "both",
+    enabled,
+    resources: ["catalog"],
+  });
+  record.manifest.resources = ["catalog", { name: "meta", types: ["movie", "series"], idPrefixes: ["mpa:"] }];
+  return record;
+};
+
+test("GET extras serves an opaque title's addon related list without asking TMDB", async (t) => {
+  clearTitleExtrasCache();
+  t.after(clearTitleExtrasCache);
+  const record = offlineRelatedAddon();
+  const cached = cachedMetadataLookup([record]);
+  const harness = await mount([record], null, { cachedMeta: cached.lookup });
+  t.after(harness.close);
+  const requested: string[] = [];
+
+  await withStubbedAddons((raw) => {
+    requested.push(raw);
+    const url = new URL(raw);
+    if (url.hostname === "related.example" && url.pathname.startsWith("/meta/movie/")) {
+      return json({ meta: {
+        id: "mpa:test:1",
+        type: "movie",
+        name: "Opaque title",
+        description: "Description without an IMDb id",
+        stremioOffline: {
+          v: 1,
+          related: [
+            { type: "movie", id: "mpa:test:2", key: "second", name: "Second", posterShape: "landscape" },
+            { type: "movie", id: "mpa:test:3", key: "third", name: "Third", posterShape: "landscape" },
+            { type: "movie", id: "mpa:test:4", key: "fourth", name: "Fourth", posterShape: "landscape" },
+          ],
+        },
+      } });
+    }
+    throw new Error(`Unexpected request ${raw}`);
+  }, async () => {
+    const response = await api(harness.base, "/api/meta/movie/mpa:test:1/extras?language=en");
+    assert.equal(response.status, 200);
+    const body = await response.json() as {
+      related: Array<{ type: string; id: string; name: string }>;
+      relatedShape?: string;
+      source: string;
+    };
+    assert.deepEqual(body.related, [
+      { type: "movie", id: "mpa:test:2", name: "Second" },
+      { type: "movie", id: "mpa:test:3", name: "Third" },
+      { type: "movie", id: "mpa:test:4", name: "Fourth" },
+    ]);
+    assert.equal(body.relatedShape, "landscape");
+    assert.equal(body.source, "addon");
+  });
+
+  assert.equal(requested.length, 1);
+  assert.equal(requested.some((url) => url.includes("themoviedb")), false);
+});
+
+test("GET extras proxies addon related posters in secure mode without exposing their host", async (t) => {
+  clearTitleExtrasCache();
+  const record = offlineRelatedAddon();
+  const cached = cachedMetadataLookup([record]);
+  const { proxy } = await routeImages(t, async () => {
+    throw new Error("Only the image URL should be generated");
+  });
+  configureSecureMode(() => true);
+  const harness = await mount([record], null, { cachedMeta: cached.lookup, imageProxy: proxy });
+  t.after(async () => {
+    clearTitleExtrasCache();
+    configureSecureMode(() => true);
+    await harness.close();
+  });
+  const poster = "https://example.test/addon-poster.jpg";
+
+  await withStubbedAddons((raw) => {
+    const url = new URL(raw);
+    if (url.hostname === "related.example" && url.pathname.startsWith("/meta/movie/")) {
+      return json({ meta: {
+        id: "mpa:test:1",
+        type: "movie",
+        name: "Opaque title",
+        description: "Description",
+        stremioOffline: {
+          v: 1,
+          related: [{ type: "movie", id: "mpa:test:2", name: "Second", poster, posterShape: "landscape" }],
+        },
+      } });
+    }
+    throw new Error(`Unexpected request ${raw}`);
+  }, async () => {
+    const response = await api(harness.base, "/api/meta/movie/mpa:test:1/extras?language=en");
+    assert.equal(response.status, 200);
+    const raw = await response.text();
+    const body = JSON.parse(raw) as { related: Array<{ poster?: string }>; relatedShape?: string };
+    assert.match(body.related[0]?.poster ?? "", /^\/api\/image\//);
+    assert.equal(body.relatedShape, "landscape");
+    assert.equal(raw.includes("example.test"), false);
+  });
+});
+
+test("GET extras drops related titles when their supplying addon is disabled after caching the metadata", async (t) => {
+  clearTitleExtrasCache();
+  const record = offlineRelatedAddon();
+  const cached = cachedMetadataLookup([record]);
+  const harness = await mount([record], null, { cachedMeta: cached.lookup });
+  t.after(async () => {
+    clearTitleExtrasCache();
+    await harness.close();
+  });
+
+  await withStubbedAddons((raw) => {
+    const url = new URL(raw);
+    if (url.hostname === "related.example" && url.pathname.startsWith("/meta/movie/")) {
+      return json({ meta: {
+        id: "mpa:test:1",
+        type: "movie",
+        name: "Opaque title",
+        description: "Description",
+        stremioOffline: {
+          v: 1,
+          related: [{ type: "movie", id: "mpa:test:2", name: "Second" }],
+        },
+      } });
+    }
+    throw new Error(`Unexpected request ${raw}`);
+  }, async () => {
+    const enabled = await api(harness.base, "/api/meta/movie/mpa:test:1/extras?language=en");
+    assert.equal(enabled.status, 200);
+    assert.deepEqual((await enabled.json() as { related: unknown[] }).related, [
+      { type: "movie", id: "mpa:test:2", name: "Second" },
+    ]);
+
+    record.enabled = false;
+    const disabled = await api(harness.base, "/api/meta/movie/mpa:test:1/extras?language=en");
+    assert.equal(disabled.status, 200);
+    assert.deepEqual((await disabled.json() as { related: unknown[] }).related, []);
+    assert.ok(cached.cached(), "the route still received the previously cached metadata");
+  });
+});
+
+test("metadata and catalogue answers never expose offline related fields in either secure mode", async (t) => {
+  clearTitleExtrasCache();
+  clearTmdbCache();
+  const record = offlineRelatedAddon();
+  const cached = cachedMetadataLookup([record]);
+  const harness = await mount([record], null, { cachedMeta: cached.lookup });
+  t.after(async () => {
+    clearTitleExtrasCache();
+    clearTmdbCache();
+    configureSecureMode(() => true);
+    await harness.close();
+  });
+  const extension = { v: 1, related: [{ type: "movie", id: "mpa:test:2", name: "Second" }] };
+
+  await withStubbedAddons((raw) => {
+    const url = new URL(raw);
+    if (url.hostname === "related.example" && url.pathname.startsWith("/meta/movie/")) {
+      return json({ meta: {
+        id: "mpa:test:1",
+        type: "movie",
+        name: "Opaque title",
+        description: "Description",
+        stremioOffline: extension,
+      } });
+    }
+    if (url.hostname === "related.example" && url.pathname === "/catalog/movie/top.json") {
+      return json({ metas: [{
+        id: "mpa:test:1",
+        type: "movie",
+        name: "Opaque title",
+        stremioOffline: extension,
+        offlineRelated: { addon: record.key, extension },
+      }] });
+    }
+    throw new Error(`Unexpected request ${raw}`);
+  }, async () => {
+    for (const secure of [true, false]) {
+      configureSecureMode(() => secure);
+      const metaResponse = await api(harness.base, "/api/meta/movie/mpa:test:1");
+      assert.equal(metaResponse.status, 200);
+      const meta = await metaResponse.json() as MetaItem;
+      assert.equal(meta.name, "Opaque title");
+      assert.equal("stremioOffline" in meta, false);
+      assert.equal("offlineRelated" in meta, false);
+
+      const catalogResponse = await api(harness.base, "/api/catalog?addon=related&type=movie&id=top");
+      assert.equal(catalogResponse.status, 200);
+      const listing = await catalogResponse.json() as MetaItem[];
+      assert.equal(listing[0]?.name, "Opaque title");
+      assert.equal("stremioOffline" in listing[0]!, false);
+      assert.equal("offlineRelated" in listing[0]!, false);
+    }
+  });
+});
+
 const disconnectCases = [
   {
     name: "catalog",

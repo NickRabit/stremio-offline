@@ -6,6 +6,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isFocusable
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -229,6 +230,44 @@ class TitleExtrasTest {
     compose.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
     compose.waitForIdle()
     assertEquals("tt2", related?.id)
+  }
+
+  @Test
+  fun `related cards follow the server shape and landscape cards open their title`() {
+    var opened: RelatedTitleDto? = null
+    val state = TitleExtrasState().apply {
+      extras = extras().copy(relatedShape = "landscape")
+    }
+    mount(state, onRelated = { opened = it })
+
+    val landscape = compose.onNodeWithTag(relatedTitleTag("tt2")).getUnclippedBoundsInRoot()
+    val landscapeWidth = landscape.right - landscape.left
+    val landscapeHeight = landscape.bottom - landscape.top
+    assertEquals(168f, landscapeWidth.value, 0.01f)
+    assertEquals(168f * 9f / 16f, landscapeHeight.value, 0.01f)
+
+    state.extras = extras().copy(relatedShape = "square")
+    compose.waitForIdle()
+    val square = compose.onNodeWithTag(relatedTitleTag("tt2")).getUnclippedBoundsInRoot()
+    val squareWidth = square.right - square.left
+    val squareHeight = square.bottom - square.top
+    assertEquals(110f, squareWidth.value, 0.01f)
+    assertEquals(squareWidth.value, squareHeight.value, 0.01f)
+
+    state.extras = extras().copy(relatedShape = null)
+    compose.waitForIdle()
+    val poster = compose.onNodeWithTag(relatedTitleTag("tt2")).getUnclippedBoundsInRoot()
+    assertEquals(110f, (poster.right - poster.left).value, 0.01f)
+    assertEquals(165f, (poster.bottom - poster.top).value, 0.01f)
+
+    state.extras = extras().copy(relatedShape = "landscape")
+    compose.waitForIdle()
+    compose.onNodeWithTag(relatedTitleTag("tt2"))
+      .performSemanticsAction(SemanticsActions.RequestFocus)
+    compose.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
+    compose.waitForIdle()
+    assertEquals("tt2", opened?.id)
+    assertEquals("Toy Story 2", opened?.name)
   }
 
   @Test

@@ -741,6 +741,127 @@ test("without a TMDB key the addon names answer and no related titles are invent
   });
 });
 
+test("an all-landscape addon related list is served without TMDB and keeps its uniform shape", async (t) => {
+  fresh(t);
+  const related = [
+    { type: "movie", id: "mpa:test:2", key: "second", name: "Second", year: "2024", posterShape: "landscape" },
+    { type: "movie", id: "mpa:test:3", key: "third", name: "Third", posterShape: "landscape" },
+    { type: "movie", id: "mpa:test:4", key: "fourth", name: "Fourth", posterShape: "landscape" },
+  ];
+  const result = await titleExtras("movie", "mpa:test:1", "en", deps(async () => {
+    throw new Error("TMDB must not be requested");
+  }, {
+    tmdb: undefined,
+    meta: async () => ({
+      id: "mpa:test:1",
+      type: "movie",
+      name: "First",
+      offlineRelated: { addon: "related", extension: { v: 1, related } },
+    }),
+    claimsMeta: () => true,
+  }));
+
+  assert.deepEqual(result, {
+    people: [],
+    related: [
+      { type: "movie", id: "mpa:test:2", name: "Second", year: "2024" },
+      { type: "movie", id: "mpa:test:3", name: "Third" },
+      { type: "movie", id: "mpa:test:4", name: "Fourth" },
+    ],
+    relatedShape: "landscape",
+    ratings: {},
+    videos: [],
+    source: "addon",
+  });
+});
+
+test("a usable addon related list replaces TMDB while empty, invalid or unclaimed lists fall back", async (t) => {
+  fresh(t);
+  const fetchImpl: FetchLike = async (raw) => {
+    const url = new URL(raw);
+    if (url.pathname === "/3/movie/10") {
+      return json({
+        credits: { cast: [], crew: [] },
+        recommendations: { results: [{ id: 20, title: "TMDB related", release_date: "2020-01-01", poster_path: "/related-20.jpg" }] },
+        release_dates: { results: [] },
+      });
+    }
+    if (/^\/3\/movie\/20\/external_ids$/.test(url.pathname)) return externalId(20);
+    throw new Error(`Unexpected URL ${raw}`);
+  };
+  const extension = (related: unknown) => ({ id: "tmdb:10", type: "movie", name: "Source", offlineRelated: { addon: "related", extension: { v: 1, related } } });
+  const run = (meta: MetaItem, claimsMeta = () => true) => titleExtras("movie", "tmdb:10", "cs", deps(fetchImpl, {
+    meta: async () => meta,
+    claimsMeta,
+  }));
+
+  const replacement = await run(extension([
+    { type: "series", id: "mpa:test:2", key: "hidden-key", videoId: "mpa:episode:1", name: "Addon related", posterShape: "landscape" },
+  ]));
+  assert.deepEqual(replacement.related, [{ type: "series", id: "mpa:test:2", name: "Addon related" }]);
+  assert.equal(replacement.relatedShape, "landscape");
+  assert.equal(replacement.source, "tmdb");
+  assert.equal("key" in replacement.related[0]!, false);
+  assert.equal("videoId" in replacement.related[0]!, false);
+  assert.equal("posterShape" in replacement.related[0]!, false);
+
+  for (const fallback of [
+    await run(extension([])),
+    await run(extension([{ type: "movie", id: "https://invalid", name: "Invalid" }])),
+    await run(extension([{ type: "movie", id: "mpa:test:2", name: "Unclaimed" }]), () => false),
+    await run({
+      id: "tmdb:10",
+      type: "movie",
+      name: "Source",
+      stremioOffline: { v: 1, related: [{ type: "movie", id: "mpa:test:2", name: "Legacy" }] },
+    }),
+  ]) {
+    assert.deepEqual(fallback.related, [{
+      type: "movie",
+      id: "tt0000020",
+      name: "TMDB related",
+      year: "2020",
+      poster: "https://image.tmdb.org/t/p/w342/related-20.jpg",
+    }]);
+    assert.equal("relatedShape" in fallback, false);
+  }
+});
+
+test("one shared addon metadata answer marks inLibrary separately for each viewer", async (t) => {
+  fresh(t);
+  const meta: MetaItem = {
+    id: "mpa:test:1",
+    type: "movie",
+    name: "Source",
+    offlineRelated: {
+      addon: "related",
+      extension: { v: 1, related: [{ type: "movie", id: "mpa:test:2", name: "Related" }] },
+    },
+  };
+  const run = (hasCopy: boolean, lookups: string[]) => titleExtras("movie", "mpa:test:1", "en", deps(async () => {
+    throw new Error("TMDB must not be requested");
+  }, {
+    tmdb: undefined,
+    meta: async () => meta,
+    claimsMeta: () => true,
+    copies: async (type, id) => {
+      lookups.push(`${type}:${id}`);
+      return hasCopy ? [{}] : [];
+    },
+  }));
+
+  const firstLookups: string[] = [];
+  const secondLookups: string[] = [];
+  const withCopy = await run(true, firstLookups);
+  const withoutCopy = await run(false, secondLookups);
+
+  assert.equal(withCopy.related[0]?.inLibrary, true);
+  assert.equal(withoutCopy.related[0]?.inLibrary, undefined);
+  assert.notEqual(withCopy.related[0], withoutCopy.related[0]);
+  assert.deepEqual(firstLookups, ["movie:mpa:test:2"]);
+  assert.deepEqual(secondLookups, ["movie:mpa:test:2"]);
+});
+
 test("a TMDB failure answers addon data and is not requested again for ten minutes", async (t) => {
   fresh(t);
   let requests = 0;

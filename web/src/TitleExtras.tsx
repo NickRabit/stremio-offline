@@ -262,7 +262,7 @@ export function TitleExtrasRows({ extras, loading, filmSeries, secureMode = fals
       series={filmSeries}
       onOpen={(target) => remoteFirst ? actions.openTitle(target, { remoteFirst }) : actions.openTitle(target)}
     />}
-    {related.length > 0 && <div className="extras-row">
+    {related.length > 0 && <div className={`extras-row${extras?.relatedShape ? ` related-${extras.relatedShape}` : ""}`}>
       <h3>{translate("detail.related")}</h3>
       <ExtrasStrip>{related.map((title) => <RelatedTile key={`${title.type}:${title.id}`} title={title} onOpen={(target) => remoteFirst ? actions.openTitle(target, { remoteFirst }) : actions.openTitle(target)}/>)}</ExtrasStrip>
     </div>}

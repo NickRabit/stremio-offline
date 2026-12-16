@@ -70,6 +70,7 @@ data class MetaDto(
 data class TitleExtrasDto(
   val people: List<TitlePersonDto> = emptyList(),
   val related: List<RelatedTitleDto> = emptyList(),
+  val relatedShape: String? = null,
   val ageRating: String? = null,
   val ageRatingRegion: String? = null,
   val originalTitle: String? = null,
