@@ -47,7 +47,10 @@ not line numbers.
 
 - `GET /api/meta/:type/:id` (`server/src/routes/catalog.ts`) returns the
   aggregate addon answer from `metadata()` / `fillMissingMeta`
-  (`server/src/addons.ts`), cached six hours by `cachedMeta`. It already
+  (`server/src/addons.ts`), cached six hours by `cachedMeta`
+  (`server/src/cached-meta.ts`). Concurrent cold reads of one key share one
+  addon request, which is cancelled only once every waiting request has
+  gone. It already
   carries Cinemeta's `cast`, `director`, `writer` (plain name arrays, three
   actors at most), `imdbRating`, `released`, `country`, `awards`,
   `trailerStreams` and the episode `videos` with `released` dates.

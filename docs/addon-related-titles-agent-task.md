@@ -410,8 +410,9 @@ links for plain Stremio are therefore harmless here and need no change.
    placeholder comes into view (`HomeShelf` pattern). TV: a row loads when the
    row above it gets focus, so it is ready before the D-pad reaches it.
    A row whose items came inline needs no request.
-7. **Links:** no change. The cold-open duplicate meta read is a separate
-   issue, out of scope here.
+7. **Links:** no change. The cold-open duplicate meta read was a separate
+   issue, fixed in 0.7.263: concurrent reads of one key now share one addon
+   request.
 
 ### Step 4b: contract v2
 
