@@ -304,3 +304,70 @@ Existing TMDB related tests stay green.
   episode target opens its show.
 - **Offline.** A kept copy may still show addon cards while offline; opening
   one then degrades to the existing partial detail.
+
+## Later: more addon rows on the detail (planned, not in this pull request)
+
+Recorded so the v1 design leaves room for it; nothing here is built yet. Many
+addon sources show more than a related list on a title page: the studio or
+channel, the performers, sometimes a series or a playlist. The owner wants
+each of those as its own row on the catalogue detail, with a way to see more
+than the first page of videos. Several addons are expected to support it, so
+the contract stays generic and source names stay out of this repository.
+
+### Step 4a: analysis first
+
+Before any code, a written analysis in this file, checked by another agent:
+
+- **Client side.** Where extra rows sit on web and TV next to TMDB cast and
+  related; how many rows the TV detail can carry without hurting D-pad
+  navigation, and how each row stays its own composable (the detail is near the ART register limit that ends in a
+  `VerifyError`, see [title-detail-spec.md](title-detail-spec.md)). Whether
+  `PersonView` or the catalogue grid is the better "see all" target.
+- **Catalogue extras.** `/api/catalog` passes only `search`, `skip` and
+  `genre` today. A "see all" grid needs one more named extra, for example
+  `studio=<value>` or `cast=<value>`, declared by the addon on a catalogue
+  that requires it (`isRequired`), so the catalogue never shows on Home. Check
+  how `requiredExtras`, Home catalogues, search scopes and the catalogue page
+  cache key treat such a catalogue, and what the TV catalogue screen needs.
+- **Traffic.** A title page usually names the studio and performers but does
+  not list their videos. Rows that need another request load only when they
+  scroll into view, never on opening the detail. Measure how many addon
+  requests one detail visit makes with and without them.
+- **Plain Stremio.** The same studio and performers as `meta.links`
+  (categories such as "Cast" and a studio category) pointing at
+  `stremio:///discover/...` of the filtered catalogue.
+
+### Step 4b: contract v2 (sketch, to be settled by 4a)
+
+```json
+{
+  "stremioOffline": {
+    "v": 2,
+    "related": [],
+    "rows": [
+      {
+        "id": "studio",
+        "kind": "studio",
+        "title": "Example Studio",
+        "items": [],
+        "more": { "type": "movie", "catalog": "example-studio", "extra": { "studio": "example-studio" } }
+      }
+    ]
+  }
+}
+```
+
+- `kind` is `studio`, `cast` or `collection`; unknown kinds are ignored.
+- A row carries either `items` (validated exactly like `related` entries) or
+  only `more`, which the client loads lazily as the first catalogue page.
+- `more` names a catalogue of the same addon; the server checks it is
+  declared in that addon's manifest before using it. The last card of a row
+  opens that catalogue as a grid with endless paging.
+- At most a handful of rows (4a decides the number), each capped like
+  `related`. `v: 1` answers keep working unchanged.
+
+### Step 4c: implementation
+
+Server (validation, lazy row endpoint or reuse of `/api/catalog`, the named
+extra), web, then TV, as separate steps with the same review and test rules as
+steps 1 to 3, tested against the fake addon only.
