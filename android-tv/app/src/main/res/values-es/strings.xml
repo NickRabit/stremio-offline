@@ -400,6 +400,7 @@
   <string name="common_save">Guardar</string>
   <string name="tv_skip_segments_auto">Saltar automáticamente la introducción y el resumen</string>
   <string name="tv_hide_spoilers">Difuminar las imágenes de episodios no vistos</string>
+  <string name="tv_skip_back_subtitles">Subtítulos al retroceder</string>
   <string name="tv_back_to_source">Volver a la fuente anterior</string>
   <string name="library_mosaic_alt">Mosaico de carteles de %1$s películas</string>
   <string name="library_show_in_library">Mostrar en la biblioteca</string>

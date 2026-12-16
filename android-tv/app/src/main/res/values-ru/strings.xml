@@ -414,6 +414,7 @@
   <string name="common_save">Сохранить</string>
   <string name="tv_skip_segments_auto">Автоматически пропускать вступление и краткий обзор</string>
   <string name="tv_hide_spoilers">Размывать кадры непросмотренных серий</string>
+  <string name="tv_skip_back_subtitles">Субтитры после перемотки назад</string>
   <string name="tv_back_to_source">Вернуться к предыдущему источнику</string>
   <string name="library_mosaic_alt">Постерная мозаика из %1$s фильмов</string>
   <string name="library_show_in_library">Показать в библиотеке</string>

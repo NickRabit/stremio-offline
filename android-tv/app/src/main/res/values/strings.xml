@@ -400,6 +400,7 @@
   <string name="common_save">Save</string>
   <string name="tv_skip_segments_auto">Skip intro and recap automatically</string>
   <string name="tv_hide_spoilers">Blur unwatched episode images</string>
+  <string name="tv_skip_back_subtitles">Subtitles after a skip back</string>
   <string name="tv_back_to_source">Back to the previous source</string>
   <string name="library_mosaic_alt">Poster mosaic of %1$s films</string>
   <string name="library_show_in_library">Show in library</string>

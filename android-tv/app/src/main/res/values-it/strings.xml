@@ -400,6 +400,7 @@
   <string name="common_save">Salva</string>
   <string name="tv_skip_segments_auto">Salta automaticamente introduzione e riepilogo</string>
   <string name="tv_hide_spoilers">Sfoca le immagini degli episodi non visti</string>
+  <string name="tv_skip_back_subtitles">Sottotitoli dopo un salto indietro</string>
   <string name="tv_back_to_source">Torna alla sorgente precedente</string>
   <string name="library_mosaic_alt">Mosaico di poster di %1$s film</string>
   <string name="library_show_in_library">Mostra in biblioteca</string>

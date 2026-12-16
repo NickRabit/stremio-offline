@@ -400,6 +400,7 @@
   <string name="common_save">Enregistrer</string>
   <string name="tv_skip_segments_auto">Ignorer automatiquement l’introduction et le récapitulatif</string>
   <string name="tv_hide_spoilers">Flouter les images des épisodes non vus</string>
+  <string name="tv_skip_back_subtitles">Sous-titres après un retour en arrière</string>
   <string name="tv_back_to_source">Revenir à la source précédente</string>
   <string name="library_mosaic_alt">Mosaïque d\'affiches de %1$s films</string>
   <string name="library_show_in_library">Afficher dans la bibliothèque</string>
