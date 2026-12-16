@@ -346,6 +346,14 @@ export function fillMissingMeta(base: MetaItem, extra: MetaItem): MetaItem {
 
 export type MetaProvider = (type: string, id: string, signal?: AbortSignal) => Promise<MetaItem | null>;
 
+export interface OfflineRelatedSource {
+  /** `AddonRecord.key` of the addon whose meta answer carried the extension. */
+  addon: string;
+  /** The raw `stremioOffline` value, unchecked. */
+  extension: unknown;
+}
+export const OFFLINE_RELATED_FIELD = "offlineRelated";
+
 const throwIfCancelled = (signal?: AbortSignal) => {
   if (signal?.aborted) throw new OutboundError("cancelled");
 };
@@ -362,8 +370,19 @@ export async function addonMetadata(
   if (!addon.enabled || addon.role === "source" || !supports(addon, "meta", type, id)) return null;
   const response = await jsonFetch<{ meta?: MetaItem }>(resourceUrl(addon, "meta", type, id), TIMEOUT_MS, interactive, signal);
   if (!response.meta) return null;
+  let meta = response.meta;
+  if (response.meta.stremioOffline !== undefined) {
+    meta = {
+      ...response.meta,
+      [OFFLINE_RELATED_FIELD]: {
+        addon: addon.key,
+        extension: response.meta.stremioOffline,
+      } satisfies OfflineRelatedSource,
+    };
+    delete meta.stremioOffline;
+  }
   const language = addonMetadataLanguage(addon);
-  return { ...response.meta, ...(language ? { nameLanguage: language } : {}) };
+  return { ...meta, ...(language ? { nameLanguage: language } : {}) };
 }
 
 /** `requireArtwork` keeps the loop going past a description that carries no backdrop, so a

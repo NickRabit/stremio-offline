@@ -230,6 +230,36 @@ test("secure mode off leaves the payload as it came", async () => {
   } finally { configureSecureMode(() => true); }
 });
 
+test("metadata rewriting drops offline related fields in both secure mode states", async () => {
+  const { proxy } = await harness();
+  const privateMeta = {
+    id: "tt1",
+    type: "movie",
+    name: "Film",
+    stremioOffline: { v: 1, related: [] },
+    offlineRelated: { addon: "related", extension: { v: 1, related: [] } },
+  };
+
+  configureSecureMode(() => true);
+  try {
+    const secure = proxy.rewriteMeta(privateMeta);
+    assert.equal("stremioOffline" in secure, false);
+    assert.equal("offlineRelated" in secure, false);
+  } finally { configureSecureMode(() => true); }
+
+  configureSecureMode(() => false);
+  try {
+    const plain = { id: "tt1", type: "movie", name: "Film" };
+    assert.equal(proxy.rewriteMeta(plain), plain);
+    const open = proxy.rewriteMeta(privateMeta);
+    assert.notEqual(open, privateMeta);
+    assert.equal("stremioOffline" in open, false);
+    assert.equal("offlineRelated" in open, false);
+    assert.equal("stremioOffline" in privateMeta, true);
+    assert.equal("offlineRelated" in privateMeta, true);
+  } finally { configureSecureMode(() => true); }
+});
+
 test("a TV addon reader proxies artwork even with secure mode off", async () => {
   const { proxy } = await harness();
   configureSecureMode(() => false);

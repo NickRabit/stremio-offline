@@ -3,7 +3,7 @@ import { mkdtemp, readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { addonAllowed, addonMetadataLanguage, allowedAddons, fetchCatalogPage, metadata, orderFor, orderedForUser, resetImdbTargets, searchAll, searchableCatalogs, streamCandidates, subtitleTarget, subtitles, supportsSkip, type AddonOrderSource } from "./addons.js";
+import { addonAllowed, addonMetadataLanguage, allowedAddons, fetchCatalogPage, metadata, OFFLINE_RELATED_FIELD, orderFor, orderedForUser, resetImdbTargets, searchAll, searchableCatalogs, streamCandidates, subtitleTarget, subtitles, supportsSkip, type AddonOrderSource } from "./addons.js";
 import { flushLog, initLogger } from "./logger.js";
 import type { Viewer } from "./libraries.js";
 import { defaultDownloadSettings } from "./naming.js";
@@ -207,6 +207,30 @@ test("without a provider the first addon with a description ends the loop", asyn
     assert.deepEqual(result, { id: "tt2", type: "movie", name: "Name", description: "Description" });
   });
   assert.equal(calls.length, 1);
+});
+
+test("metadata keeps the first addon's offline related payload with its provider", async () => {
+  const first = { v: 1, related: [{ type: "movie", id: "mpa:test:2", name: "First provider" }] };
+  const second = { v: 1, related: [{ type: "movie", id: "mpa:test:3", name: "Second provider" }] };
+  const calls: string[] = [];
+  await withStubbedAddons((url) => {
+    calls.push(url);
+    const host = new URL(url).hostname;
+    return json({ meta: {
+      id: "mpa:test:1",
+      type: "movie",
+      name: host,
+      description: host,
+      ...(host === "second.example" ? { background: "https://img.example/background.jpg" } : {}),
+      stremioOffline: host === "first.example" ? first : second,
+    } });
+  }, async () => {
+    const result = await metadata([metaAddon("first"), metaAddon("second")], "movie", "mpa:test:1", undefined, undefined, false, true);
+    if (!result) throw new Error("expected metadata");
+    assert.deepEqual(result[OFFLINE_RELATED_FIELD], { addon: "first", extension: first });
+    assert.equal("stremioOffline" in result, false);
+  });
+  assert.deepEqual(calls.map((url) => new URL(url).hostname), ["first.example", "second.example"]);
 });
 
 test("a real provider failure still falls through to metadata addons", async () => {

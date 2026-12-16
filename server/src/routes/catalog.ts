@@ -1,6 +1,6 @@
 import type express from "express";
 import { readFile } from "node:fs/promises";
-import { allowedAddons, catalog, orderedForUser, orderFor, searchAll, searchableCatalogs, storeOrderSource, streamCandidates, streams, subtitleTarget, subtitles, type AddonOrderResource, type MetaProvider } from "../addons.js";
+import { allowedAddons, catalog, orderedForUser, orderFor, searchAll, searchableCatalogs, storeOrderSource, streamCandidates, streams, subtitleTarget, subtitles, supports, type AddonOrderResource, type MetaProvider } from "../addons.js";
 import { CatalogPageCache } from "../catalog-page-cache.js";
 import { OfflineError, type Connectivity } from "../connectivity.js";
 import { DetailGalleryCache } from "../detail-gallery.js";
@@ -227,12 +227,18 @@ export function registerCatalogRoutes(app: express.Application, deps: CatalogDep
       const viewer = viewerOf(currentUser(req));
       const apiKey = store.settings().tmdbApiKey;
       const mdblistApiKey = store.settings().mdblistApiKey?.trim();
+      const metaAddons = viewer ? allowedAddons(store.addons(), viewer) : store.addons();
       const extras = await titleExtras(type, id, language, {
         ...(apiKey ? { tmdb: { apiKey, language } } : {}),
         ...(mdblistApiKey ? { mdblist: { apiKey: mdblistApiKey } } : {}),
         meta: () => cachedMeta(type, id, language, viewer, { artwork: true, signal: disconnect.signal }),
         copies: (copyType, copyId) =>
           viewer ? localCopies(copyType, copyId, viewer) : Promise.resolve([]),
+        claimsMeta: (addonKey, targetType, targetId) => {
+          const addon = metaAddons.find((candidate) => candidate.key === addonKey);
+          return Boolean(addon && addon.enabled && addon.role !== "source"
+            && supports(addon, "meta", targetType, targetId));
+        },
         signal: disconnect.signal,
       });
       if (disconnect.signal.aborted) return;

@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { addonRelated, relatedShapeOf, type RelatedShape } from "./addon-related.js";
 import type { FetchLike } from "./debrid.js";
 import type { MetaItem } from "./types.js";
 import { OutboundError } from "./outbound.js";
@@ -60,6 +61,9 @@ export interface TitleVideo {
 export interface TitleExtras {
   people: TitlePerson[];
   related: RelatedTitle[];
+  /** The related row's card shape when the addon list owns the row and all of
+   *  it shares one non-poster shape. Absent means 2:3 posters. */
+  relatedShape?: RelatedShape;
   ratings: TitleRatings;
   videos: TitleVideo[];
   ageRating?: string;
@@ -80,6 +84,9 @@ export interface TitleExtrasDeps {
   fetchImpl?: FetchLike;
   meta: () => Promise<MetaItem | null>;
   copies: (type: string, id: string) => Promise<unknown[]>;
+  /** Whether the addon with this key is still enabled, allowed for this viewer
+   *  and claims `meta` for this target. Without it no addon related is used. */
+  claimsMeta?: (addonKey: string, type: string, id: string) => boolean;
   now?: () => number;
   signal?: AbortSignal;
 }
@@ -688,8 +695,22 @@ export async function titleExtras(
   }
   throwIfCancelled(deps.signal);
   const people = part?.people.length ? part.people : addonPeople(meta);
-  const related = await Promise.all((part?.related ?? []).map(async (item) => {
-    const copies = await deps.copies(type, item.id);
+  const addon = deps.claimsMeta ? addonRelated(meta, { type, id }) : undefined;
+  const addonEntries = addon && deps.claimsMeta
+    ? addon.entries.filter((entry) => deps.claimsMeta!(addon.addon, entry.type, entry.id))
+    : [];
+  const relatedShape = relatedShapeOf(addonEntries);
+  const relatedSource = addonEntries.length
+    ? addonEntries.map((entry) => ({
+        type: entry.type,
+        id: entry.id,
+        name: entry.name,
+        ...(entry.year ? { year: entry.year } : {}),
+        ...(entry.poster ? { poster: entry.poster } : {}),
+      }))
+    : part?.related ?? [];
+  const related = await Promise.all(relatedSource.map(async (item) => {
+    const copies = await deps.copies(item.type, item.id);
     return { ...item, ...(copies.length ? { inLibrary: true } : {}) };
   }));
   throwIfCancelled(deps.signal);
@@ -699,6 +720,7 @@ export async function titleExtras(
   return {
     people,
     related,
+    ...(addonEntries.length && relatedShape ? { relatedShape } : {}),
     ratings: {
       ...(imdb ? { imdb } : {}),
       ...(part?.tmdb != null ? { tmdb: part.tmdb } : {}),

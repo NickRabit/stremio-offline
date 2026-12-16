@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { chmod, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { OFFLINE_RELATED_FIELD } from "./addons.js";
 import { renameWithRetry } from "./fs-retry.js";
 import { log } from "./logger.js";
 import { ffmpegPath, killMediaChild, mediaStopping, runMedia } from "./media-tools.js";
@@ -541,8 +542,15 @@ export class ImageProxy {
     // portrait picture to draw. That is not a backdrop, so it is dropped here and the page falls
     // back to the gallery's own picture, the video frame, or its gradient.
     const duplicated = typeof item.background === "string" && item.background === item.poster;
+    const carriesPrivateMeta = OFFLINE_RELATED_FIELD in item || "stremioOffline" in item;
     // Secure mode off still narrows a background: the page then loads it from the CDN itself.
-    if (!always && !secureMode()) return background === item.background && !duplicated ? item : { ...item, background: duplicated ? undefined : background };
+    if (!always && !secureMode()) {
+      if (background === item.background && !duplicated && !carriesPrivateMeta) return item;
+      const next = { ...item, background: duplicated ? undefined : background };
+      delete next[OFFLINE_RELATED_FIELD];
+      delete next.stremioOffline;
+      return next;
+    }
     const videos = item.videos?.map((video) => {
       const next = { ...video };
       for (const key of ["thumbnail", "poster"]) if (typeof video[key] === "string") next[key] = this.proxied(video[key] as string, TILE_WIDTH, always);
@@ -561,6 +569,8 @@ export class ImageProxy {
     const safe = { ...item };
     delete safe.website;
     delete safe.links;
+    delete safe[OFFLINE_RELATED_FIELD];
+    delete safe.stremioOffline;
     return {
       ...safe,
       ...galleries,
