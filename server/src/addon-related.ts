@@ -1,4 +1,5 @@
 import type { MetaItem } from "./types.js";
+import { normalizeNamedExtra } from "./addons.js";
 
 export type RelatedShape = "landscape" | "square";
 
@@ -11,6 +12,17 @@ export interface AddonRelatedEntry {
   year?: string;
   poster?: string;
   posterShape: "poster" | "square" | "landscape";
+}
+
+export interface AddonRow {
+  kind: "studio" | "cast" | "collection";
+  name: string;
+  items: AddonRelatedEntry[];
+  more?: {
+    type: "movie" | "series";
+    catalog: string;
+    extra: Record<string, string>;
+  };
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -40,54 +52,123 @@ const validPoster = (value: unknown): value is string => {
   }
 };
 
+const sourceOf = (meta: MetaItem | null) => {
+  const source = meta?.offlineRelated;
+  if (!isRecord(source) || typeof source.addon !== "string" || source.addon.length === 0) return undefined;
+  return { addon: source.addon, extension: source.extension };
+};
+
+function checkedEntry(
+  value: unknown,
+  current: { type: string; id: string },
+  addon: string,
+  seen: Set<string>,
+): AddonRelatedEntry | undefined {
+  if (!isRecord(value)) return undefined;
+  const { type, id } = value;
+  if (type !== "movie" && type !== "series") return undefined;
+  if (!validId(id)) return undefined;
+  if (value.videoId !== undefined && (type !== "series" || !validId(value.videoId))) return undefined;
+  if (value.key !== undefined && (typeof value.key !== "string" || value.key.length === 0 || value.key.length > 256)) return undefined;
+  if (typeof value.name !== "string") return undefined;
+  const name = value.name.trim();
+  if (name.length === 0 || name.length > 200) return undefined;
+  if (value.year !== undefined && (typeof value.year !== "string" || !/^\d{4}$/.test(value.year))) return undefined;
+  if (value.poster !== undefined && !validPoster(value.poster)) return undefined;
+  if (value.posterShape !== undefined
+    && (typeof value.posterShape !== "string" || !POSTER_SHAPES.has(value.posterShape))) return undefined;
+  if (type === current.type && id === current.id) return undefined;
+
+  const key = value.key as string | undefined;
+  const identity = key === undefined ? `${type}\u0000${id}` : `${addon}\u0000${key}`;
+  if (seen.has(identity)) return undefined;
+  seen.add(identity);
+  return {
+    type,
+    id,
+    ...(key === undefined ? {} : { key: identity }),
+    ...(value.videoId === undefined ? {} : { videoId: value.videoId as string }),
+    name,
+    ...(value.year === undefined ? {} : { year: value.year as string }),
+    ...(value.poster === undefined ? {} : { poster: value.poster }),
+    posterShape: (value.posterShape as AddonRelatedEntry["posterShape"] | undefined) ?? "poster",
+  };
+}
+
+function checkedEntries(values: unknown[], current: { type: string; id: string }, addon: string): AddonRelatedEntry[] {
+  const entries: AddonRelatedEntry[] = [];
+  const seen = new Set<string>();
+  for (const value of values) {
+    const entry = checkedEntry(value, current, addon, seen);
+    if (!entry) continue;
+    entries.push(entry);
+    if (entries.length === 20) break;
+  }
+  return entries;
+}
+
 /** The source and its checked entries, or undefined when the meta carries no
- *  usable `offlineRelated` (absent, wrong shape, `v !== 1`, `related` not an
+ *  usable `offlineRelated` (absent, wrong shape, unsupported version, `related` not an
  *  array, or no entry left). */
 export function addonRelated(
   meta: MetaItem | null,
   current: { type: string; id: string },
 ): { addon: string; entries: AddonRelatedEntry[] } | undefined {
-  const source = meta?.offlineRelated;
-  if (!isRecord(source) || typeof source.addon !== "string" || source.addon.length === 0) return undefined;
-  const extension = source.extension;
-  if (!isRecord(extension) || extension.v !== 1 || !Array.isArray(extension.related)) return undefined;
+  const source = sourceOf(meta);
+  if (!source || !isRecord(source.extension)) return undefined;
+  const { extension } = source;
+  if ((extension.v !== 1 && extension.v !== 2) || !Array.isArray(extension.related)) return undefined;
 
-  const entries: AddonRelatedEntry[] = [];
-  const seen = new Set<string>();
-  for (const value of extension.related) {
+  const entries = checkedEntries(extension.related, current, source.addon);
+  return entries.length ? { addon: source.addon, entries } : undefined;
+}
+
+/** Validated v2 detail rows from the addon that supplied this meta. */
+export function addonRows(
+  meta: MetaItem | null,
+  current: { type: string; id: string },
+  isPinned: (addon: string, type: "movie" | "series", catalog: string, names: string[]) => boolean,
+): { addon: string; rows: AddonRow[] } | undefined {
+  const source = sourceOf(meta);
+  if (!source || !isRecord(source.extension)) return undefined;
+  const { extension } = source;
+  if (extension.v !== 2 || !Array.isArray(extension.rows)) return undefined;
+
+  const rows: AddonRow[] = [];
+  for (const value of extension.rows) {
     if (!isRecord(value)) continue;
-    const { type, id } = value;
-    if (type !== "movie" && type !== "series") continue;
-    if (!validId(id)) continue;
-    if (value.videoId !== undefined && (type !== "series" || !validId(value.videoId))) continue;
-    if (value.key !== undefined && (typeof value.key !== "string" || value.key.length === 0 || value.key.length > 256)) continue;
-    if (typeof value.name !== "string") continue;
+    if (value.kind !== "studio" && value.kind !== "cast" && value.kind !== "collection") continue;
+    if (typeof value.name !== "string" || CONTROL_CHARACTER.test(value.name)) continue;
     const name = value.name.trim();
     if (name.length === 0 || name.length > 200) continue;
-    if (value.year !== undefined && (typeof value.year !== "string" || !/^\d{4}$/.test(value.year))) continue;
-    if (value.poster !== undefined && !validPoster(value.poster)) continue;
-    if (value.posterShape !== undefined
-      && (typeof value.posterShape !== "string" || !POSTER_SHAPES.has(value.posterShape))) continue;
-    if (type === current.type && id === current.id) continue;
 
-    const key = value.key as string | undefined;
-    const identity = key === undefined ? `${type}\u0000${id}` : `${source.addon}\u0000${key}`;
-    if (seen.has(identity)) continue;
-    seen.add(identity);
-    entries.push({
-      type,
-      id,
-      ...(key === undefined ? {} : { key: identity }),
-      ...(value.videoId === undefined ? {} : { videoId: value.videoId as string }),
-      name,
-      ...(value.year === undefined ? {} : { year: value.year as string }),
-      ...(value.poster === undefined ? {} : { poster: value.poster }),
-      posterShape: (value.posterShape as AddonRelatedEntry["posterShape"] | undefined) ?? "poster",
-    });
-    if (entries.length === 20) break;
+    const items = Array.isArray(value.items) ? checkedEntries(value.items, current, source.addon) : [];
+    let more: AddonRow["more"];
+    if (isRecord(value.more) && (value.more.type === "movie" || value.more.type === "series")
+      && validId(value.more.catalog) && isRecord(value.more.extra)) {
+      const raw = Object.entries(value.more.extra);
+      if (raw.length >= 1 && raw.length <= 2) {
+        const extraEntries: Array<[string, string]> = [];
+        for (const [extraName, extraValue] of raw) {
+          const normalized = normalizeNamedExtra(extraName, extraValue);
+          if (!normalized) { extraEntries.length = 0; break; }
+          extraEntries.push([normalized.name, normalized.value]);
+        }
+        if (extraEntries.length) {
+          extraEntries.sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0);
+          const extra = Object.fromEntries(extraEntries);
+          if (isPinned(source.addon, value.more.type, value.more.catalog, Object.keys(extra))) {
+            more = { type: value.more.type, catalog: value.more.catalog, extra };
+          }
+        }
+      }
+    }
+
+    if (!items.length && !more) continue;
+    rows.push({ kind: value.kind, name, items, ...(more ? { more } : {}) });
+    if (rows.length === 3) break;
   }
-
-  return entries.length ? { addon: source.addon, entries } : undefined;
+  return rows.length ? { addon: source.addon, rows } : undefined;
 }
 
 /** `landscape` or `square` when every entry has that shape, else undefined. */

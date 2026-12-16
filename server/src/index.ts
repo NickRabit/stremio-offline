@@ -3880,6 +3880,7 @@ registerTvAddonRoutes(app, {
   mediaResources,
   airplayAccess,
   addonCatalog: async (addon, type, id, extra, signal) => {
+    // Pinned catalogues never reach the TV mirror, so this caller passes no named extras.
     const key = extra.search ? undefined : catalogPages.key(addon, {
       type,
       id,

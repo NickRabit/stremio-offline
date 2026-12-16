@@ -218,6 +218,23 @@ interface TitleExtras {
   seasons?: Array<{ season: number; poster?: string; episodes?: number }>;
   /** Where people and related came from, for the client's empty states. */
   source: "tmdb" | "addon";
+  /** Up to three more rows from the metadata addon (studio, cast, collection),
+   *  drawn after related; absent when the addon sends none. */
+  rows?: TitleRow[];
+}
+
+interface TitleRow {
+  kind: "studio" | "cast" | "collection";
+  /** The studio's, performer's or collection's name; the client builds the
+   *  heading ("Studio: {name}") in its own language. */
+  name: string;
+  /** Cards the addon sent with the title; empty when only `more` is set. */
+  items: RelatedTitle[];
+  shape?: "landscape" | "square";
+  /** A pinned catalogue of the same addon that lists the row in full. A row
+   *  without items asks its first page from `/api/catalog` only when the
+   *  viewer reaches it; "Show all" opens the whole catalogue as a grid. */
+  more?: { addon: string; type: string; catalog: string; extra: Record<string, string> };
 }
 
 interface TitlePerson {
@@ -245,8 +262,15 @@ The answer is always 200 with whatever was found. A title nobody knows
 answers `{ people: [], related: [], source: "addon" }`.
 
 Related titles may come from the addon that supplied the title's metadata
-(extension `stremioOffline` v1); a non-empty addon list replaces TMDB related,
+(extension `stremioOffline` v1 or v2); a non-empty addon list replaces TMDB related,
 and a list whose cards are all landscape or all square sets `relatedShape`.
+Version 2 adds `rows`. A row's `more` names a *pinned* catalogue: one that
+declares a required extra other than search, skip and genre. Pinned catalogues
+never appear on Home, in the catalogue lists or in the TV mirror, and
+`/api/catalog` answers 400 for one asked without its required extras. Named
+extras travel as `extra.<name>=<value>` (at most two, each declared by the
+catalogue) and are part of the catalogue page cache key. The server only
+accepts a `more` whose catalogue is pinned and takes every name it carries.
 
 ### `GET /api/meta/series/:id/seasons/:season/ratings`
 

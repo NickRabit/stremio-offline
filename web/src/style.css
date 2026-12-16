@@ -2841,6 +2841,18 @@ main.person-open > :not(.person-view){display:none!important}
 main.view-library.person-open > .person-view,
 main.view-catalog.person-open > .person-view,
 main.view-title-detail.person-open > .person-view{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+.addon-row-view{min-width:0;overflow-x:clip}
+.addon-row-view:focus{outline:none}
+main.row-open > :not(.addon-row-view){display:none!important}
+main.view-library.row-open > .addon-row-view,
+main.view-catalog.row-open > .addon-row-view,
+main.view-title-detail.row-open > .addon-row-view{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+.addon-row-view h3{margin:12px 0 16px;font-size:20px}
+.addon-row-view .poster-grid{overflow:visible}
+.addon-row-grid.related-landscape{--catalog-tile-aspect:16/9;--catalog-tile-min:var(--catalog-tile-wide)}
+.addon-row-grid.related-square{--catalog-tile-aspect:1/1}
+.addon-row-sentinel{height:1px;grid-column:1/-1}
+.row-show-all .related-art{display:grid;place-items:center;padding:9px;color:var(--accent2)}
 .person-view h3{margin:16px 0 12px;font-size:16px}
 .person-card{display:grid;grid-template-columns:64px minmax(0,1fr) auto;align-items:center;gap:8px 14px;margin:0 0 18px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--panel);min-width:0}
 .person-card>img,.person-card>span{width:64px;height:64px;border-radius:50%;object-fit:cover;background:var(--line)}

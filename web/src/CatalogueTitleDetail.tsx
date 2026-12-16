@@ -632,7 +632,7 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
       trailer={trailer ?? trailerFromExtras(titleExtras.extras, locale)}
       onTrailer={onTrailer}
       secureMode={secureMode}
-      extras={<TitleExtrasRows extras={titleExtras.extras} loading={titleExtras.loading} filmSeries={filmSeries} secureMode={secureMode} onTrailer={onTrailer} {...(name ? { titleName: name } : {})}/>}
+      extras={<TitleExtrasRows extras={titleExtras.extras} loading={titleExtras.loading} filmSeries={filmSeries} secureMode={secureMode} onTrailer={onTrailer} currentTitle={{ type, id }} {...(name ? { titleName: name } : {})}/>}
       {...(synopsisOf(snapshot?.description, titleExtras.extras) ? { description: synopsisOf(snapshot?.description, titleExtras.extras) } : {})}
       descriptionLoading={snapshot === null && !metaError}
       copyPending={copyPending}

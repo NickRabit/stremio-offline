@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { api } from "./api";
 import { setLocale, t } from "./i18n";
 import { ChildModeProvider } from "./child-mode";
 import { CrewLine } from "./detail-copy";
@@ -76,7 +77,7 @@ afterEach(() => {
 });
 
 const mount = (node: ReactNode, actions?: TitleExtrasActionsValue) => {
-  const value = actions ?? { searchPerson: vi.fn(), openTitle: vi.fn() };
+  const value = actions ?? { searchPerson: vi.fn(), openTitle: vi.fn(), openRow: vi.fn() };
   act(() => {
     root.render(<TitleExtrasActions.Provider value={value}>{node}</TitleExtrasActions.Provider>);
   });
@@ -84,7 +85,14 @@ const mount = (node: ReactNode, actions?: TitleExtrasActionsValue) => {
 };
 
 const mountChild = (node: ReactNode) => {
-  act(() => root.render(<ChildModeProvider child catalogue><TitleExtrasActions.Provider value={{ searchPerson: vi.fn(), openTitle: vi.fn() }}>{node}</TitleExtrasActions.Provider></ChildModeProvider>));
+  act(() => root.render(<ChildModeProvider child catalogue><TitleExtrasActions.Provider value={{ searchPerson: vi.fn(), openTitle: vi.fn(), openRow: vi.fn() }}>{node}</TitleExtrasActions.Provider></ChildModeProvider>));
+};
+
+const intersect = async (observer: RecordingIntersectionObserver) => {
+  await act(async () => {
+    observer.callback([{ isIntersecting: true } as IntersectionObserverEntry], observer as unknown as IntersectionObserver);
+    await Promise.resolve();
+  });
 };
 
 describe("TitleExtrasRows", () => {
@@ -283,6 +291,105 @@ describe("TitleExtrasRows", () => {
     mount(<TitleExtrasRows extras={extras("square")} loading={false}/>, actions);
     expect(relatedRow().classList.contains("related-square")).toBe(true);
     expect(relatedRow().classList.contains("related-landscape")).toBe(false);
+  });
+
+  it("draws addon rows with their tiles after related titles", () => {
+    const row = {
+      kind: "studio" as const,
+      name: "Example Studio",
+      shape: "landscape" as const,
+      items: [
+        { type: "movie" as const, id: "tt-row-1", name: "First From Studio", poster: "/first.jpg", year: "2024" },
+        { type: "series" as const, id: "tt-row-2", name: "Second From Studio", year: "2025" },
+      ],
+    };
+    mount(<TitleExtrasRows extras={{ ...cast, rows: [row] }} loading={false}/>);
+    const rows = [...host.querySelectorAll<HTMLElement>(".title-extras > .extras-row")];
+    const related = rows.find((element) => element.textContent?.includes("More like this"))!;
+    const addon = rows.find((element) => element.textContent?.includes("Studio: Example Studio"))!;
+    expect(related.compareDocumentPosition(addon) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(addon.classList.contains("related-landscape")).toBe(true);
+    expect([...addon.querySelectorAll(".related strong")].map((element) => element.textContent))
+      .toEqual(["First From Studio", "Second From Studio"]);
+  });
+
+  it("opens the grid from the Show all card", () => {
+    const actions = { searchPerson: vi.fn(), openTitle: vi.fn(), openRow: vi.fn() };
+    const currentTitle = { type: "series" as const, id: "tt-source" };
+    const row = {
+      kind: "cast" as const,
+      name: "Example Performer",
+      items: [{ type: "movie" as const, id: "tt-row-1", name: "First With Performer" }],
+      more: { addon: "example-addon", type: "movie" as const, catalog: "with-performer", extra: { cast: "example" } },
+    };
+    mount(<TitleExtrasRows extras={{ ...cast, rows: [row] }} loading={false} currentTitle={currentTitle}/>, actions);
+    const showAll = host.querySelector<HTMLButtonElement>(".row-show-all")!;
+    expect(showAll.textContent).toBe("Show all");
+    act(() => { showAll.click(); });
+    expect(actions.openRow).toHaveBeenCalledWith(row, currentTitle);
+  });
+
+  it("loads a row with only more after its placeholder nears the screen", async () => {
+    RecordingIntersectionObserver.instances = [];
+    vi.stubGlobal("IntersectionObserver", RecordingIntersectionObserver);
+    const page = vi.spyOn(api, "catalogPage").mockResolvedValue([
+      { type: "movie", id: "tt-source", name: "Source Film", posterShape: "landscape" },
+      { type: "movie", id: "tt-row-1", name: "First From Studio", poster: "/first.jpg", releaseInfo: "2024", posterShape: "landscape" },
+      { type: "series", id: "tt-row-2", name: "Second From Studio", releaseInfo: "2025", posterShape: "landscape" },
+    ]);
+    const row = {
+      kind: "studio" as const,
+      name: "Example Studio",
+      items: [],
+      more: { addon: "example-addon", type: "movie" as const, catalog: "studio", extra: { studio: "example" } },
+    };
+    const actions = mount(<TitleExtrasRows extras={{ ...cast, rows: [row] }} loading={false}
+      currentTitle={{ type: "movie", id: "tt-source" }}/>);
+    expect(page).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("Studio: Example Studio");
+    const observer = RecordingIntersectionObserver.instances.find((item) => item.rootMargin === "800px 0px")!;
+    await intersect(observer);
+    await vi.waitFor(() => expect(host.querySelectorAll(".addon-row .related:not(.row-show-all)")).toHaveLength(2));
+    expect(page).toHaveBeenCalledWith("example-addon", "movie", "studio", { studio: "example" }, 0, expect.any(AbortSignal));
+    const addon = host.querySelector<HTMLElement>(".addon-row")!;
+    expect(addon.classList.contains("related-landscape")).toBe(true);
+    expect([...addon.querySelectorAll(".related:not(.row-show-all) strong")].map((element) => element.textContent))
+      .toEqual(["First From Studio", "Second From Studio"]);
+    expect(addon.querySelector(".row-show-all")?.textContent).toBe("Show all");
+    act(() => { addon.querySelector<HTMLButtonElement>(".related")!.click(); });
+    expect(actions.openTitle).toHaveBeenCalledWith({ type: "movie", id: "tt-row-1", name: "First From Studio", poster: "/first.jpg" });
+  });
+
+  it("hides an addon row whose lazy first page fails", async () => {
+    RecordingIntersectionObserver.instances = [];
+    vi.stubGlobal("IntersectionObserver", RecordingIntersectionObserver);
+    vi.spyOn(api, "catalogPage").mockRejectedValue(new Error("failed"));
+    const row = {
+      kind: "collection" as const,
+      name: "Example Collection",
+      items: [],
+      more: { addon: "example-addon", type: "movie" as const, catalog: "collection", extra: { collection: "example" } },
+    };
+    mount(<TitleExtrasRows extras={{ ...cast, rows: [row] }} loading={false}/>);
+    await intersect(RecordingIntersectionObserver.instances.find((item) => item.rootMargin === "800px 0px")!);
+    await vi.waitFor(() => expect(host.textContent).not.toContain("Collection: Example Collection"));
+    expect(host.textContent).not.toContain(t("detail.row.failed"));
+  });
+
+  it("hides an addon row whose lazy first page is empty", async () => {
+    RecordingIntersectionObserver.instances = [];
+    vi.stubGlobal("IntersectionObserver", RecordingIntersectionObserver);
+    vi.spyOn(api, "catalogPage").mockResolvedValue([]);
+    const row = {
+      kind: "collection" as const,
+      name: "Empty Collection",
+      items: [],
+      more: { addon: "example-addon", type: "movie" as const, catalog: "collection", extra: { collection: "empty" } },
+    };
+    mount(<TitleExtrasRows extras={{ ...cast, rows: [row] }} loading={false}/>);
+    await intersect(RecordingIntersectionObserver.instances.find((item) => item.rootMargin === "800px 0px")!);
+    await vi.waitFor(() => expect(host.textContent).not.toContain("Collection: Empty Collection"));
+    expect(host.textContent).not.toContain(t("detail.row.empty"));
   });
 
   it("searches a person from a cast or crew portrait, and opens a related title", () => {

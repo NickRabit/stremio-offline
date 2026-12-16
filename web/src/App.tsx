@@ -67,6 +67,7 @@ import { ArtworkProximity } from "./artwork-proximity";
 import { Empty, Nav, Onboarding } from "./app-chrome";
 import { FavoritesView } from "./FavoritesView";
 import { CatalogueTitleDetail, catalogueStreamId, type CatalogueDetailTarget } from "./CatalogueTitleDetail";
+import { AddonRowView } from "./AddonRowView";
 import { DetailRatings, ratingsFrom } from "./detail-copy";
 import { episodeLine } from "./episode-code";
 import { TitleExtraFacts, TitleExtrasActions } from "./TitleExtras";
@@ -108,7 +109,7 @@ import { useLibrarySources } from "./library-sources";
 import { streamGroupLabel } from "./source-rows";
 import { playbackIdentity } from "./playback-identity";
 import { episodeWatched, useWatchedTitle } from "./watch-history";
-import type { Addon, Avatar, BuildInfo, BrowseItem, BrowseLibrary, BrowseSeries, DeviceTransfer, DownloadsViewPrefs, FavoriteCatalogItem, FavoriteFilter, FavoriteItem, FavoriteLibraryItem, FavoriteRemoteItem, FollowView, LibraryOp, LibraryOpsState, LibrarySort, LibraryView, LibraryViewPrefs, MediaServerProvider, NewEpisode, ProfileSelection, ProgressEntry, RemoteLibrary, ResumeFilter, SeriesBulkRequest, UserViews, WatchlistEntry, AddonDownloadSettings, Catalog, CatalogViewPrefs, Download as DownloadJob, DownloadSelection, Inspection, Meta, QueueHalt, ScanState, SearchableCatalog, Session, Settings as AppSettings, SettingsPatch, SiteLink, SourceProfile, Stream, Subtitle, Trailer, Video, SearchState } from "./types";
+import type { Addon, Avatar, BuildInfo, BrowseItem, BrowseLibrary, BrowseSeries, DeviceTransfer, DownloadsViewPrefs, FavoriteCatalogItem, FavoriteFilter, FavoriteItem, FavoriteLibraryItem, FavoriteRemoteItem, FollowView, LibraryOp, LibraryOpsState, LibrarySort, LibraryView, LibraryViewPrefs, MediaServerProvider, NewEpisode, ProfileSelection, ProgressEntry, RemoteLibrary, ResumeFilter, SeriesBulkRequest, UserViews, WatchlistEntry, AddonDownloadSettings, Catalog, CatalogViewPrefs, Download as DownloadJob, DownloadSelection, Inspection, Meta, QueueHalt, ScanState, SearchableCatalog, Session, Settings as AppSettings, SettingsPatch, SiteLink, SourceProfile, Stream, Subtitle, TitleRow, Trailer, Video, SearchState } from "./types";
 import type { DownloadDrainView, DownloadWindowState } from "../../server/src/api-types";
 import { AddonLogo } from "./AddonLogo";
 import { CatalogFilters, consumePickerFocusReturn } from "./CatalogFilters";
@@ -202,9 +203,17 @@ type CatalogueDetailState = CatalogueDetailTarget & {
   libraryFirst?: boolean;
   remoteFirst?: boolean;
 };
+type RowLayer = {
+  row: TitleRow;
+  source: Pick<CatalogueDetailTarget, "type" | "id">;
+  remoteFirst?: boolean;
+  catalogue?: true;
+  detailScroll?: number;
+};
 type DetailStackEntry =
   | { kind: "title"; target: CatalogueDetailState; scrollTop: number }
-  | { kind: "person"; person: PersonLayer; scroll: ScrollSnapshot };
+  | { kind: "person"; person: PersonLayer; scroll: ScrollSnapshot }
+  | { kind: "row"; row: RowLayer; scroll: ScrollSnapshot };
 /** One accessible remote library and the sources it reported for the title on screen. */
 type RemoteGroup = { libraryId: string; name: string; provider: MediaServerProvider; order: number; streams: Stream[]; error: string };
 /** What the open player plays under: the title a play was started from, with the picture and
@@ -1032,12 +1041,21 @@ export function App() {
   const personPageSnapshot = useRef<ScrollSnapshot | null>(null);
   const pendingPersonPageRestore = useRef(false);
   const personRestoreScroll = useRef<number | undefined>(undefined);
+  const [rowLayer, setRowLayer] = useState<RowLayer | null>(null);
+  const pendingRowReturn = useRef<number | null>(null);
+  const rowRestoreScroll = useRef<number | undefined>(undefined);
   const [personNameSearch, setPersonNameSearch] = useState<string | null>(null);
   const dropPersonLayer = () => {
     pendingPersonPageRestore.current = false;
     personRestoreScroll.current = undefined;
     setPersonLayer(null);
     detailStack.current = detailStack.current.filter((entry) => entry.kind !== "person");
+  };
+  const dropRowLayer = () => {
+    pendingRowReturn.current = null;
+    rowRestoreScroll.current = undefined;
+    setRowLayer(null);
+    detailStack.current = detailStack.current.filter((entry) => entry.kind !== "row");
   };
   const [liveState, setLiveState] = useState<LiveSearchState>("idle");
   // One debounce controller for the searchbox. It commits the draft to `submittedQuery`
@@ -1472,6 +1490,7 @@ export function App() {
   const resetCatalog = (pick?: { addonKey: string; type: string; id: string }) => {
     navigated.current = true;
     dropPersonLayer();
+    dropRowLayer();
     live.cancel();
     cancelRemoteWork();
     setRemoteGroups([]);
@@ -1545,6 +1564,7 @@ export function App() {
     navigated.current = true;
     setSearchReturn(false);
     dropPersonLayer();
+    dropRowLayer();
     // A shared detail is drawn over the section that opened it, and the menu is a way out of it:
     // the entry naming that very section only puts the section back, filters and position intact.
     if (catalogueDetail) {
@@ -1764,6 +1784,7 @@ export function App() {
    *  the way back to a position in the results is Back from the title that was opened. */
   const openSearch = (query?: string) => {
     dropPersonLayer();
+    dropRowLayer();
     scrollByView.current.search = 0;
     // The top-bar button passes its click through; only a real query string starts a search.
     if (typeof query === "string" && query.trim()) {
@@ -1785,6 +1806,7 @@ export function App() {
   const goToStart = () => {
     if (child) { requestView("home"); return; }
     dropPersonLayer();
+    dropRowLayer();
     if (!startHome) {
       if (tryUpdateReload("catalog", ++openViewTicket.current)) return;
       resetCatalog();
@@ -3690,6 +3712,7 @@ export function App() {
   /** The one way out of the shared detail: the breadcrumb's Back, the menu, and anything else
    *  that asks for the page the detail was drawn over. */
   const closeCatalogueDetail = () => {
+    dropRowLayer();
     detailStack.current = [];
     pendingCatalogueScroll.current = null;
     setCatalogueDetail(null);
@@ -3721,6 +3744,46 @@ export function App() {
       type: title.type, id: title.id, name: title.name, ...(title.poster ? { poster: title.poster } : {}),
     }, undefined, { keepStack: true, ...(options?.remoteFirst ? { remoteFirst: true } : {}) });
   };
+  const openRow = (row: TitleRow, source?: Pick<CatalogueDetailTarget, "type" | "id">) => {
+    const current = detailOnScreen();
+    const title = current ?? source;
+    if (!title) return;
+    rowRestoreScroll.current = undefined;
+    pendingRowReturn.current = null;
+    setRowLayer({
+      row,
+      source: { type: title.type, id: title.id },
+      ...(current?.remoteFirst ? { remoteFirst: true } : {}),
+      ...(current ? { catalogue: true as const, detailScroll: catalogueDetailScroll.current?.scrollTop ?? 0 } : {}),
+    });
+  };
+  const openTitleFromRow = (title: { type: "movie" | "series"; id: string; name: string; poster?: string }) => {
+    const layer = rowLayer;
+    if (!layer) return;
+    const under = detailOnScreen();
+    const scrollTop = catalogueDetailScroll.current?.scrollTop ?? 0;
+    const rowView = document.querySelector<HTMLElement>("main > .addon-row-view");
+    const rowScroll = captureScroll(rowView ?? document.querySelector("main") ?? document);
+    openCatalogueDetail({ type: title.type, id: title.id, name: title.name, ...(title.poster ? { poster: title.poster } : {}) },
+      undefined, { keepStack: true, ...(layer.remoteFirst ? { remoteFirst: true } : {}) });
+    if (under) {
+      if (detailStack.current.length >= 10) detailStack.current.shift();
+      detailStack.current.push({ kind: "title", target: under, scrollTop });
+    }
+    if (detailStack.current.length >= 10) detailStack.current.shift();
+    detailStack.current.push({ kind: "row", row: layer, scroll: rowScroll });
+    rowRestoreScroll.current = undefined;
+    setRowLayer(null);
+  };
+  const backFromRowLayer = () => {
+    const layer = rowLayer;
+    if (!layer) {
+      dropRowLayer();
+      return;
+    }
+    pendingRowReturn.current = layer.catalogue ? layer.detailScroll ?? 0 : null;
+    setRowLayer(null);
+  };
   const showCatalogueFromStack = (entry: { target: CatalogueDetailState; scrollTop: number }) => {
     pendingCatalogueScroll.current = entry.scrollTop;
     setDetailRead(null); setDetailSource(null); setDetailSourcePicked(false); setCatalogueFollow(null); setDetailFollowOpen(false);
@@ -3733,6 +3796,19 @@ export function App() {
       showCatalogueFromStack(previous);
       return;
     }
+    if (previous.kind === "row") {
+      const next = detailStack.current[detailStack.current.length - 1];
+      if (next?.kind === "title") {
+        detailStack.current.pop();
+        showCatalogueFromStack(next);
+      } else {
+        closeCatalogueDetail();
+      }
+      setPersonLayer(null);
+      rowRestoreScroll.current = snapshotScrollTop(previous.scroll);
+      setRowLayer(previous.row);
+      return;
+    }
     const next = detailStack.current[detailStack.current.length - 1];
     if (next?.kind === "title") {
       detailStack.current.pop();
@@ -3740,6 +3816,7 @@ export function App() {
     } else {
       closeCatalogueDetail();
     }
+    setRowLayer(null);
     personRestoreScroll.current = snapshotScrollTop(previous.scroll);
     setPersonLayer(previous.person);
   };
@@ -3802,6 +3879,7 @@ export function App() {
   };
   useEffect(() => {
     dropPersonLayer();
+    dropRowLayer();
   }, [view]);
   useEffect(() => {
     if (personLayer) return;
@@ -3813,6 +3891,17 @@ export function App() {
     const handle = requestAnimationFrame(() => restoreScroll(snapshot));
     return () => cancelAnimationFrame(handle);
   }, [personLayer]);
+  useEffect(() => {
+    if (rowLayer || pendingRowReturn.current == null) return;
+    const top = pendingRowReturn.current;
+    pendingRowReturn.current = null;
+    const apply = () => {
+      if (catalogueDetailScroll.current) catalogueDetailScroll.current.scrollTop = top;
+    };
+    apply();
+    const handle = requestAnimationFrame(apply);
+    return () => cancelAnimationFrame(handle);
+  }, [rowLayer]);
   // Back on the section the detail covered, its position is given back. The listing is read again
   // as the section mounts, so the offset is chased for as long as it may still be filling.
   useEffect(() => {
@@ -4218,7 +4307,7 @@ export function App() {
   // is the Following indicator: new episodes plus attention.
   const followingBadge = (newEpisodes.length + follows.reduce((sum, follow) => sum + follow.downloads.attention, 0)) || undefined;
   // The person layer is drawn like Search: no sidebar or bottom-bar entry stays lit for the page underneath.
-  const personCoversNav = personLayer !== null;
+  const personCoversNav = personLayer !== null || rowLayer !== null;
   const moreItems: MoreItem[] = [
     { key: "favorites", icon: <Star/>, label: t("nav.favorites"), active: !personCoversNav && view === "favorites", onSelect: () => requestView("favorites") },
     { key: "lists", icon: <ListVideo/>, label: t("nav.lists"), active: !personCoversNav && view === "lists", onSelect: () => requestView("lists") },
@@ -4251,7 +4340,7 @@ export function App() {
   const playerStreamKey = playingStream ? sourceIdentity(playingStream) : "none";
 
   return <ChildModeProvider child={child} catalogue={childCatalogue}>
-  <TitleExtrasActions.Provider value={{ searchPerson, openTitle: openRelatedTitle }}>
+  <TitleExtrasActions.Provider value={{ searchPerson, openTitle: openRelatedTitle, openRow }}>
   <div className={`app-shell${tilesKnown ? "" : " tiles-pending"} tile-size-${settings.tileSize} catalog-shape-${settings.catalogTileShape} library-shape-${settings.libraryTileShape} home-shape-${settings.homeTileShape}${sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
     <header className="topbar"><button className="brand brand-home" title={t(startHome ? "app.goToStart" : "app.goToCleanCatalog")} onClick={goToStart}><div className="brand-mark"><CirclePlay/></div><div><small>{t("auth.brandEyebrow")}</small><h1>Stremio <span>Offline</span></h1></div></button><div className="topbar-right">{restricted && <div className="restricted-chip">{t("restricted.chip")}</div>}{buildInfo?.searchEverywhere && <button className="topbar-search" aria-label={t("searchAll.open")} title={t("searchAll.open")} onClick={() => openSearch()}><Search/><span>{t("searchAll.open")}</span></button>}{internet.status === "offline"
         ? <div className="online offline" title={t("app.serverNoInternetHint")} role="status"><i/> {t("app.serverNoInternet")}</div>
@@ -4281,7 +4370,7 @@ export function App() {
       <MoreMenu items={moreItems} badge={followingBadge} active={moreActive}/>
       </>}
     </nav><div className="sidebar-bottom"><button className="sidebar-toggle" onClick={toggleSidebar} title={t(sidebarCollapsed ? "app.expandMenu" : "app.collapseMenu")} aria-label={t(sidebarCollapsed ? "app.expandMenu" : "app.collapseMenu")}>{sidebarCollapsed ? <PanelLeftOpen/> : <PanelLeftClose/>}<span>{t(sidebarCollapsed ? "app.expandMenu" : "app.collapseMenu")}</span></button><div className="addon-status"><small>{t("app.activeAddons")}</small><strong>{catalogsKnown ? addons.filter((a) => a.enabled).length : "–"}</strong><span>{t("app.catalogsAndSources")}</span></div></div></aside>
-    <main className={`view-${view}${catalogueDetail ? " view-title-detail" : ""}${personLayer ? " person-open" : ""}`}>
+    <main className={`view-${view}${catalogueDetail ? " view-title-detail" : ""}${personLayer ? " person-open" : ""}${rowLayer ? " row-open" : ""}`}>
       {personLayer && <ViewBoundary resetKey={String(personLayer.id)} fallbackClassName="person-view"><PersonView key={personLayer.id} person={personLayer} language={settings.uiLanguage} shape={settings.searchTileShape}
         onToggleShape={() => void toggleShape("searchTileShape")} onSearchText={searchTypedText}
         {...(personLayer.fromTitle ? { fromTitle: personLayer.fromTitle } : {})}
@@ -4314,6 +4403,13 @@ export function App() {
           if (notice === "noImdb") notify(t("person.noImdb"));
         }}
         onNotify={notify}/></ViewBoundary>}
+      {rowLayer && <ViewBoundary resetKey={`${rowLayer.row.kind}:${rowLayer.row.name}`} fallbackClassName="addon-row-view"><AddonRowView
+        key={`${rowLayer.source.type}:${rowLayer.source.id}:${rowLayer.row.kind}:${rowLayer.row.name}`}
+        row={rowLayer.row}
+        currentTitle={rowLayer.source}
+        {...(rowRestoreScroll.current != null ? { initialScroll: rowRestoreScroll.current } : {})}
+        onBack={backFromRowLayer}
+        onOpenTitle={openTitleFromRow}/></ViewBoundary>}
       {/* The shared catalogue detail is hosted over the page that opened it, so closing it simply
           puts that page back: Home is never turned into an unfiltered catalogue on the way. Its
           browse bar holds its place while the body inside the panel is the only thing that

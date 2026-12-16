@@ -11,6 +11,7 @@ import {
   isBrowsable,
   matchesQuery,
   needsSearch,
+  pinnedCatalog,
   recentCatalogs,
   refOf,
   requiredExtras,
@@ -146,6 +147,16 @@ describe("catalog capabilities", () => {
     expect(isBrowsable(catalog("a", "A", "movie", "genre", "Genre", [{ name: "genre", isRequired: true }]))).toBe(false);
     expect(isBrowsable(catalog("a", "A", "series", "videos", "Videos", undefined, ["lastVideosIds"]))).toBe(false);
     expect(needsSearch(catalog("a", "A", "movie", "search", "Search", [{ name: "search", isRequired: true }]))).toBe(true);
+  });
+
+  it("marks catalogues that require an extra other than search, skip or genre as pinned", () => {
+    expect(pinnedCatalog(catalog("a", "A", "movie", "studio", "Studio", [{ name: "studio", isRequired: true }]))).toBe(true);
+    expect(pinnedCatalog(catalog("a", "A", "movie", "studio", "Studio", undefined, ["studio"]))).toBe(true);
+    expect(pinnedCatalog(catalog("a", "A", "movie", "top", "Top", [
+      { name: "search", isRequired: true },
+      { name: "genre", isRequired: true },
+      { name: "skip", isRequired: true },
+    ]))).toBe(false);
   });
 
   it("identifies movie, series and other buckets and bucket presence", () => {

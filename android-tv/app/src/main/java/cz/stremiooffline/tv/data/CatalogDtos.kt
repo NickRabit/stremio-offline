@@ -61,6 +61,7 @@ data class MetaDto(
   val language: String? = null,
   val runtime: String? = null,
   val imdbRating: JsonElement? = null,
+  val posterShape: String? = null,
 ) {
   val yearText: String? get() = (releaseInfo ?: year?.text())?.take(4)?.takeIf { it.isNotEmpty() }
   val ratingText: String? get() = imdbRating?.text()?.trim()?.takeIf { Regex("^\\d+(\\.\\d+)?$").matches(it) }
@@ -71,6 +72,7 @@ data class TitleExtrasDto(
   val people: List<TitlePersonDto> = emptyList(),
   val related: List<RelatedTitleDto> = emptyList(),
   val relatedShape: String? = null,
+  val rows: List<TitleRowDto> = emptyList(),
   val ageRating: String? = null,
   val ageRatingRegion: String? = null,
   val originalTitle: String? = null,
@@ -80,6 +82,23 @@ data class TitleExtrasDto(
   val videos: List<TitleVideoDto> = emptyList(),
   val seasons: List<TitleSeasonDto> = emptyList(),
   val source: String = "",
+)
+
+@Serializable
+data class TitleRowDto(
+  val kind: String = "",
+  val name: String = "",
+  val items: List<RelatedTitleDto> = emptyList(),
+  val shape: String? = null,
+  val more: RowMoreDto? = null,
+)
+
+@Serializable
+data class RowMoreDto(
+  val addon: String = "",
+  val type: String = "",
+  val catalog: String = "",
+  val extra: Map<String, String> = emptyMap(),
 )
 
 @Serializable

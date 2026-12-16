@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { addonRelated, relatedShapeOf, type RelatedShape } from "./addon-related.js";
+import { addonRelated, addonRows, relatedShapeOf, type AddonRelatedEntry, type RelatedShape } from "./addon-related.js";
 import type { FetchLike } from "./debrid.js";
 import type { MetaItem } from "./types.js";
 import { OutboundError } from "./outbound.js";
@@ -39,6 +39,19 @@ export interface RelatedTitle {
   inLibrary?: boolean;
 }
 
+export interface TitleRow {
+  kind: "studio" | "cast" | "collection";
+  name: string;
+  items: RelatedTitle[];
+  shape?: RelatedShape;
+  more?: {
+    addon: string;
+    type: "movie" | "series";
+    catalog: string;
+    extra: Record<string, string>;
+  };
+}
+
 export interface TitleRatings {
   imdb?: string;
   tmdb?: number;
@@ -61,6 +74,7 @@ export interface TitleVideo {
 export interface TitleExtras {
   people: TitlePerson[];
   related: RelatedTitle[];
+  rows?: TitleRow[];
   /** The related row's card shape when the addon list owns the row and all of
    *  it shares one non-poster shape. Absent means 2:3 posters. */
   relatedShape?: RelatedShape;
@@ -87,6 +101,7 @@ export interface TitleExtrasDeps {
   /** Whether the addon with this key is still enabled, allowed for this viewer
    *  and claims `meta` for this target. Without it no addon related is used. */
   claimsMeta?: (addonKey: string, type: string, id: string) => boolean;
+  pinnedCatalogue?: (addonKey: string, type: string, catalog: string, names: string[]) => boolean;
   now?: () => number;
   signal?: AbortSignal;
 }
@@ -658,6 +673,21 @@ function mdblistPart(
   });
 }
 
+const mapRelated = async (
+  entries: Array<Pick<AddonRelatedEntry, "type" | "id" | "name" | "year" | "poster">>,
+  copies: TitleExtrasDeps["copies"],
+): Promise<RelatedTitle[]> => Promise.all(entries.map(async (item) => {
+  const held = await copies(item.type, item.id);
+  return {
+    type: item.type,
+    id: item.id,
+    name: item.name,
+    ...(item.year ? { year: item.year } : {}),
+    ...(item.poster ? { poster: item.poster } : {}),
+    ...(held.length ? { inLibrary: true } : {}),
+  };
+}));
+
 export async function titleExtras(
   type: string,
   id: string,
@@ -696,6 +726,9 @@ export async function titleExtras(
   throwIfCancelled(deps.signal);
   const people = part?.people.length ? part.people : addonPeople(meta);
   const addon = deps.claimsMeta ? addonRelated(meta, { type, id }) : undefined;
+  const addonRowsResult = deps.claimsMeta
+    ? addonRows(meta, { type, id }, deps.pinnedCatalogue ?? (() => false))
+    : undefined;
   const addonEntries = addon && deps.claimsMeta
     ? addon.entries.filter((entry) => deps.claimsMeta!(addon.addon, entry.type, entry.id))
     : [];
@@ -709,10 +742,24 @@ export async function titleExtras(
         ...(entry.poster ? { poster: entry.poster } : {}),
       }))
     : part?.related ?? [];
-  const related = await Promise.all(relatedSource.map(async (item) => {
-    const copies = await deps.copies(item.type, item.id);
-    return { ...item, ...(copies.length ? { inLibrary: true } : {}) };
-  }));
+  const related = await mapRelated(relatedSource, deps.copies);
+  const rows: TitleRow[] = addonRowsResult
+    ? await Promise.all(addonRowsResult.rows.map(async (row): Promise<TitleRow> => {
+        const claimed = deps.claimsMeta
+          ? row.items.filter((entry) => deps.claimsMeta!(addonRowsResult.addon, entry.type, entry.id))
+          : [];
+        const items = await mapRelated(claimed, deps.copies);
+        const shape = relatedShapeOf(claimed);
+        return {
+          kind: row.kind,
+          name: row.name,
+          items,
+          ...(shape ? { shape } : {}),
+          ...(row.more ? { more: { addon: addonRowsResult.addon, ...row.more } } : {}),
+        };
+      }))
+    : [];
+  const survivingRows = rows.filter((row) => row.items.length > 0 || row.more);
   throwIfCancelled(deps.signal);
   const nextEpisode = futureEpisode(meta, now);
   // The catalogue's own score first; a new title it has none for yet takes MDBList's.
@@ -720,6 +767,7 @@ export async function titleExtras(
   return {
     people,
     related,
+    ...(survivingRows.length ? { rows: survivingRows } : {}),
     ...(addonEntries.length && relatedShape ? { relatedShape } : {}),
     ratings: {
       ...(imdb ? { imdb } : {}),
