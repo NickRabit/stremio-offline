@@ -211,6 +211,22 @@ class CatalogApiTest {
   }
 
   @Test
+  fun `title extras decode known, missing and unknown related shapes`() = runTest {
+    server.enqueue(MockResponse().setBody("""{"relatedShape":"landscape"}"""))
+    server.enqueue(MockResponse().setBody("""{}"""))
+    server.enqueue(MockResponse().setBody("""{"relatedShape":"wide"}"""))
+    val client = client(start())
+
+    val landscape = client.titleExtras("movie", "tt1", "en")
+    val missing = client.titleExtras("movie", "tt1", "en")
+    val unknown = client.titleExtras("movie", "tt1", "en")
+
+    assertEquals("landscape", landscape.relatedShape)
+    assertNull(missing.relatedShape)
+    assertEquals("wide", unknown.relatedShape)
+  }
+
+  @Test
   fun `season ratings ask the encoded season route`() = runTest {
     server.enqueue(
       MockResponse().setBody(
