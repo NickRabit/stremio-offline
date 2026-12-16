@@ -470,6 +470,120 @@ describe("Player subtitle appearance", () => {
   });
 });
 
+describe("Player subtitles after a skip back", () => {
+  const subtitles = [
+    { subtitleId: "sub-cs", lang: "cs" },
+    { subtitleId: "sub-en", lang: "en" },
+  ];
+  const subtitleSelect = () => host.querySelector<HTMLSelectElement>('select[aria-label="Subtitles"]');
+  const chooseSubtitle = async (value: string) => {
+    await act(async () => {
+      const select = subtitleSelect()!;
+      select.value = value;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await flush();
+  };
+  const timeUpdate = async (position: number) => {
+    const video = host.querySelector<HTMLVideoElement>("video")!;
+    await act(async () => {
+      video.currentTime = position;
+      video.dispatchEvent(new Event("timeupdate", { bubbles: true }));
+    });
+    await flush();
+  };
+  const pressArrowLeft = async () => {
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+    });
+    await flush();
+  };
+
+  it("shows the preferred addon subtitle for the replay, then removes it without changing the choice", async () => {
+    await render({ subtitles, subtitleLanguage: "en", skipBackSubtitles: true });
+    await openSettings();
+    await chooseSubtitle("off");
+    await timeUpdate(100);
+
+    await pressArrowLeft();
+    expect(host.querySelector("track")?.getAttribute("src")).toContain("/api/subtitle/sub-en");
+
+    await timeUpdate(90);
+    expect(host.querySelector("track")?.getAttribute("src")).toContain("/api/subtitle/sub-en");
+
+    await timeUpdate(100);
+    expect(host.querySelector("track")).toBeNull();
+    expect(subtitleSelect()!.value).toBe("off");
+  });
+
+  it("does not mount a replay subtitle when the setting is off", async () => {
+    await render({ subtitles, subtitleLanguage: "en", skipBackSubtitles: false });
+    await openSettings();
+    await chooseSubtitle("off");
+    await timeUpdate(100);
+
+    await pressArrowLeft();
+
+    expect(host.querySelector("track")).toBeNull();
+  });
+
+  it("temporarily reveals a quick-hidden subtitle and hides it again after the replay", async () => {
+    const trackListeners = new Set<() => void>();
+    const track = {
+      mode: "showing",
+      activeCues: [{ text: "A line from before the skip" }],
+      addEventListener(event: string, listener: () => void) { if (event === "cuechange") trackListeners.add(listener); },
+      removeEventListener(event: string, listener: () => void) { trackListeners.delete(listener); },
+    };
+    Object.defineProperty(HTMLMediaElement.prototype, "textTracks", {
+      configurable: true,
+      get: () => Object.assign([track], {
+        length: 1,
+        addEventListener() {},
+        removeEventListener() {},
+        item: () => track,
+      }),
+    });
+    sessionShape = sidecarSession();
+    await render({ skipBackSubtitles: true });
+    await settle();
+    await timeUpdate(100);
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "c", bubbles: true }));
+    });
+    await flush();
+    const captions = () => host.querySelector<HTMLButtonElement>('button[aria-label="Show subtitles"]')!;
+    expect(captions().getAttribute("aria-pressed")).toBe("false");
+    expect(host.querySelector(".player-subtitles")).toBeNull();
+
+    await pressArrowLeft();
+    await timeUpdate(90);
+    for (const listener of trackListeners) listener();
+    await flush();
+    expect(host.querySelector(".player-subtitles")?.textContent).toBe("A line from before the skip");
+    expect(captions().getAttribute("aria-pressed")).toBe("false");
+
+    await timeUpdate(100);
+    expect(host.querySelector(".player-subtitles")).toBeNull();
+    expect(captions().getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("ends the replay when the viewer chooses a subtitle", async () => {
+    await render({ subtitles, subtitleLanguage: "en", skipBackSubtitles: true });
+    await openSettings();
+    await chooseSubtitle("off");
+    await timeUpdate(100);
+    await pressArrowLeft();
+    expect(host.querySelector("track")?.getAttribute("src")).toContain("/api/subtitle/sub-en");
+
+    await chooseSubtitle("addon:0");
+
+    expect(subtitleSelect()!.value).toBe("addon:0");
+    expect(host.querySelector("track")?.getAttribute("src")).toContain("/api/subtitle/sub-cs");
+    expect(host.querySelector("track")?.getAttribute("src")).not.toContain("/api/subtitle/sub-en");
+  });
+});
+
 describe("Player sidecar seeks", () => {
   it("polls readiness with probe while the track keeps the full VTT URL", async () => {
     sessionShape = sidecarSession();

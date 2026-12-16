@@ -27,6 +27,7 @@ import { activeSegment, fitSegments, introQueryOf, upNextPoint, type SegmentKind
 import type { Capabilities, IntroSegments, PlaybackChapter, PlaybackMode, PlaybackSession, SourceProfile, Stream, Subtitle, Track, UpNextAt } from "./types";
 import { toCssPx } from "./ui-scale";
 import { SubtitleText, effectiveSubtitleStyle, subtitleStyleVars, type SubtitleStyle } from "./subtitle-style";
+import { pickReplaySubtitle, replayAfterSkip, replayAtPosition, replayShowing, type SubtitleReplay } from "./subtitle-replay";
 
 const SIDECAR_SEEK_DEBOUNCE_MS = 600;
 const SIDECAR_SEEK_RETRY_MS = [1_000, 2_000, 4_000, 8_000, 15_000];
@@ -68,7 +69,7 @@ export interface PlayerSources {
   onSwitch: (stream: Stream, positionSeconds: number) => Promise<void> | void;
 }
 
-interface Props { previousTitle?: string; onPrevious?: () => Promise<boolean>; nextTitle?: string; nextBusy?: boolean; onNext?: () => Promise<boolean>; autoNext?: boolean; open: boolean; title: string; stream: Stream | null; subtitles: Subtitle[]; subtitleLanguage: string; audioLanguage: string; onPreferences?: (preferences: { audioLanguage?: string; subtitleLanguage?: string | null }) => void; progressKey?: string; progressPoster?: string; progressAddonKey?: string; favorite?: boolean; fromBeginning?: boolean; onToggleFavorite?: () => void; onDownload: () => Promise<boolean>; onSaveElsewhere?: () => void; onDeviceDownload: () => Promise<boolean>; onProgressSaved?: (key: string) => void; onClose: () => void; upNextAt?: UpNextAt; skipSegmentsAuto?: boolean; shuffle?: boolean;
+interface Props { previousTitle?: string; onPrevious?: () => Promise<boolean>; nextTitle?: string; nextBusy?: boolean; onNext?: () => Promise<boolean>; autoNext?: boolean; open: boolean; title: string; stream: Stream | null; subtitles: Subtitle[]; subtitleLanguage: string; audioLanguage: string; onPreferences?: (preferences: { audioLanguage?: string; subtitleLanguage?: string | null }) => void; progressKey?: string; progressPoster?: string; progressAddonKey?: string; favorite?: boolean; fromBeginning?: boolean; onToggleFavorite?: () => void; onDownload: () => Promise<boolean>; onSaveElsewhere?: () => void; onDeviceDownload: () => Promise<boolean>; onProgressSaved?: (key: string) => void; onClose: () => void; upNextAt?: UpNextAt; skipSegmentsAuto?: boolean; skipBackSubtitles?: boolean; shuffle?: boolean;
   /** The catalogue title on screen (`series:tt…:1:2`) when the progress key names a library file instead. */
   catalogueKey?: string;
   /** The playing title's sources; absent for a place that offers none at all. */
@@ -306,7 +307,7 @@ const SKIP_KEY: Record<SegmentKind, Key> = {
   outro: "player.skipOutro",
 };
 
-export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext, autoNext, open, title, stream, subtitles, subtitleLanguage, audioLanguage, onPreferences, progressKey, progressPoster, progressAddonKey, favorite, fromBeginning = false, onToggleFavorite, onDownload, onSaveElsewhere, onDeviceDownload, onProgressSaved, onClose, sources, startAtSeconds, sourceProfiles = null, defaultSort, upNextAt, skipSegmentsAuto = false, shuffle = false, catalogueKey, subtitleStyle, subtitleStyleHdr }: Props) {
+export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext, autoNext, open, title, stream, subtitles, subtitleLanguage, audioLanguage, onPreferences, progressKey, progressPoster, progressAddonKey, favorite, fromBeginning = false, onToggleFavorite, onDownload, onSaveElsewhere, onDeviceDownload, onProgressSaved, onClose, sources, startAtSeconds, sourceProfiles = null, defaultSort, upNextAt, skipSegmentsAuto = false, skipBackSubtitles = false, shuffle = false, catalogueKey, subtitleStyle, subtitleStyleHdr }: Props) {
   const { child } = useChildMode();
   // Subscribes the whole overlay to the language, so a switch behind it redraws every label.
   useI18n();
@@ -349,6 +350,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   nextBusyRef.current = nextBusy;
   const toggleRef = useRef<() => void>(() => undefined);
   const seekToRef = useRef<(target: number) => void>(() => undefined);
+  const skipBackRef = useRef<(seconds: number) => void>(() => undefined);
   const mediaOwnerRef = useRef(Symbol("player"));
   const mediaOpenedRef = useRef(false);
   const mediaHandlersCleanupRef = useRef<(() => void) | null>(null);
@@ -579,6 +581,13 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const [subtitlesHidden, setSubtitlesHidden] = useState(false);
   const subtitlesHiddenRef = useRef(false);
   const applySubtitleVisibilityRef = useRef<(() => void) | null>(null);
+  const [replay, setReplay] = useState<SubtitleReplay | null>(null);
+  const replayRef = useRef<SubtitleReplay | null>(null);
+  const updateReplay = (next: SubtitleReplay | null) => {
+    if (next === replayRef.current) return;
+    replayRef.current = next;
+    setReplay(next);
+  };
   const [mobileLandscape, setMobileLandscape] = useState(false);
   const [fullscreenSupported, setFullscreenSupported] = useState(false);
   const [fullscreenUnavailable, setFullscreenUnavailable] = useState(false);
@@ -652,6 +661,16 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   // projection says the account's right is there, and only an explicit refusal hides it.
   const canSaveToDevice = !child && (remoteSource ? stream?.capabilities?.downloadToDevice === true : stream?.capabilities?.downloadToDevice !== false);
   const addonSubtitles = [...(stream?.subtitles ?? []), ...subtitles];
+  const subtitleValue = session?.subtitleTrack !== null && session?.subtitleTrack !== undefined
+    ? `embedded:${session.subtitleTrack}`
+    : addonSubtitle ? `addon:${addonSubtitles.indexOf(addonSubtitle)}` : "off";
+  const replaySubtitle = pickReplaySubtitle(addonSubtitles, subtitleLanguage, session?.audioTracks[session.audioTrack]?.language);
+  const replaySource = (): "hidden" | "addon" | "none" => {
+    if (subtitlesHidden && (subtitleValue !== "off" || session?.sidecarUrl)) return "hidden";
+    if (subtitleValue === "off" && !session?.sidecarUrl && replaySubtitle) return "addon";
+    return "none";
+  };
+  const replayAddonSubtitle = replay !== null && replaySource() === "addon" ? replaySubtitle : null;
 
   useEffect(() => {
     const pending = pendingSubtitleRef.current;
@@ -753,12 +772,14 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       setSubtitleText("");
       setNativeSubtitles(false);
     };
-  }, [open, session?.id, addonSubtitle?.subtitleId]);
+  }, [open, session?.id, addonSubtitle?.subtitleId, replayAddonSubtitle?.subtitleId]);
 
+  // A replay's own addon track loads as soon as it is armed, but shows only for the replayed part.
+  const effectiveHidden = (subtitlesHidden || replayAddonSubtitle !== null) && !replayShowing(replay, time);
   useEffect(() => {
-    subtitlesHiddenRef.current = subtitlesHidden;
+    subtitlesHiddenRef.current = effectiveHidden;
     applySubtitleVisibilityRef.current?.();
-  }, [subtitlesHidden]);
+  }, [effectiveHidden]);
 
   useEffect(() => {
     const query = window.matchMedia("(max-width: 700px) and (orientation: portrait)");
@@ -1097,7 +1118,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     pendingSubtitleRef.current = handoff?.addonSubtitle && !handoffSubtitle && stream.sourceId
       ? { sourceId: stream.sourceId, addonSubtitle: handoff.addonSubtitle, addonSubtitleIndex: handoff.addonSubtitleIndex }
       : null;
-    setError(""); setUserPaused(false); setPlaybackFailed(false); setBuffering(true); setTime(0); setDuration(0); setOffset(0); setScrub(null); setSession(null); setAddonSubtitle(handoffSubtitle);
+    setError(""); setUserPaused(false); setPlaybackFailed(false); setBuffering(true); setTime(0); setDuration(0); setOffset(0); setScrub(null); setSession(null); setAddonSubtitle(handoffSubtitle); updateReplay(null);
     timeRef.current = 0; offsetRef.current = 0; probeDurationRef.current = 0; seekingRef.current = false; pendingSeekRef.current = null; seekBeganAtRef.current = null; seekResumedAtRef.current = null;
     reportRef.current = { position: 0, duration: 0 }; setResumedFrom(0);
     stallsRef.current = []; stallAdviceEpochRef.current += 1; setQualityHint(null); setSpeedHint(false); setDownloadState("idle");
@@ -1245,7 +1266,9 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     const video = videoRef.current; if (!video) return;
     cancelEarlyStall();
     const bounded = Math.max(0, duration ? Math.min(target, duration - 1) : target);
+    const previous = timeRef.current;
     setScrub(null); showTime(bounded);
+    if (bounded < previous) updateReplay(null);
     // A forced restart may be an escalation away from direct play, so it must reach the server.
     if (modeRef.current === "direct" && !forceRestart && !seekInFlightRef.current && !recoveryInFlightRef.current) {
       video.currentTime = bounded;
@@ -1392,6 +1415,14 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     }
   };
   seekToRef.current = (target) => { void seekTo(target); };
+  const skipBack = (seconds: number) => {
+    const from = timeRef.current;
+    const to = Math.max(0, from - seconds);
+    const previous = replayRef.current;
+    void seekTo(to);
+    updateReplay(skipBackSubtitles && replaySource() !== "none" ? replayAfterSkip(previous, from, to) : null);
+  };
+  skipBackRef.current = skipBack;
 
   const restartHere = (autoplay: boolean) => seekTo(timeRef.current, true, autoplay);
 
@@ -1629,6 +1660,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     // Touching the picker is an explicit instruction, so it always ends the quick hide:
     // the chosen track shows up right away and turning subtitles off clears the crossed icon.
     pendingSubtitleRef.current = null;
+    updateReplay(null);
     setSubtitlesHidden(false);
     if (value.startsWith("embedded:")) { setAddonSubtitle(null); await changeSubtitle(Number(value.slice(9))); return; }
     if (session?.subtitleTrack !== null && session !== null) await changeSubtitle(null);
@@ -1873,7 +1905,10 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     mediaHandlersCleanupRef.current = bindMediaSession(session, {
       play: () => { if (videoRef.current?.paused) toggleRef.current(); },
       pause: () => { if (videoRef.current && !videoRef.current.paused) toggleRef.current(); },
-      seekBy: (delta) => { void seekToRef.current(timeRef.current + delta); },
+      seekBy: (delta) => {
+        if (delta < 0) skipBackRef.current(-delta);
+        else void seekToRef.current(timeRef.current + delta);
+      },
       seekTo: (seconds) => { void seekToRef.current(seconds); },
       ...(onPrevious ? {
         previous: () => { if (!nextBusyRef.current) void onPreviousRef.current?.(); },
@@ -2146,6 +2181,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   };
 
   const closePlayer = () => {
+    updateReplay(null);
     const video = videoRef.current;
     if (video && inPictureInPicture(video)) void exitPictureInPicture(video).catch(() => undefined);
     video?.pause();
@@ -2232,9 +2268,9 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       }
       if (event.key === "Escape" && settingsOpen) { event.preventDefault(); setSettingsOpen(false); return; }
       if (event.key === " " || event.key === "k") { event.preventDefault(); toggle(); }
-      else if (event.key === "ArrowLeft") { event.preventDefault(); void seekTo(timeRef.current - 10); }
+      else if (event.key === "ArrowLeft") { event.preventDefault(); skipBackRef.current(10); }
       else if (event.key === "ArrowRight") { event.preventDefault(); void seekTo(timeRef.current + 10); }
-      else if (event.key === "c" || event.key === "t") { event.preventDefault(); setSubtitlesHidden((value) => !value); }
+      else if (event.key === "c" || event.key === "t") { event.preventDefault(); updateReplay(null); setSubtitlesHidden((value) => !value); }
       else if (event.key === "<") { event.preventDefault(); setSpeed(stepSpeed(speedRef.current, -1)); }
       else if (event.key === ">") { event.preventDefault(); setSpeed(stepSpeed(speedRef.current, 1)); }
       else if (event.key === ",") { event.preventDefault(); nudgeSubtitlesRef.current(-SUBTITLE_DELAY_STEP_S); }
@@ -2268,9 +2304,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const endAt = endsAt(Math.max(now, Date.now()), position, duration, speed);
   const segment = activeSegment(segments, position);
   const nextPoint = upNextPoint(upNextAt, duration, segments?.outro);
-  const subtitleValue = session?.subtitleTrack !== null && session?.subtitleTrack !== undefined
-    ? `embedded:${session.subtitleTrack}`
-    : addonSubtitle ? `addon:${addonSubtitles.indexOf(addonSubtitle)}` : "off";
+  const shownAddonSubtitle = replayAddonSubtitle ?? addonSubtitle;
   const pipLabel = t(pip ? "player.exitPictureInPicture" : "player.pictureInPicture");
 
   return <div ref={overlayRef} className={`player-overlay${nativeSubtitles ? " native-subtitles" : ""}${mobileLandscape ? " mobile-landscape" : ""}${pictureFilled ? " picture-filled" : ""}${controlsVisible ? "" : " controls-hidden"}${cursorHidden ? " cursor-hidden" : ""}${Object.keys(subtitleVars).length ? " custom-subtitles" : ""}`} style={subtitleVars} role="dialog" aria-modal="true" onPointerMove={(event) => { if (event.pointerType !== "touch") revealControls(); }} onPointerDown={(event) => { keyboardControlsRef.current = false; if (!(event.target as HTMLElement).closest(".player-host")) revealControls(); }} onFocusCapture={revealControls} onBlurCapture={revealControls}>
@@ -2309,6 +2343,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
         onEnded={() => { void playbackEnded(); }}
         onTimeUpdate={(event) => {
           const absolute = offsetRef.current + event.currentTarget.currentTime;
+          if (replayRef.current) updateReplay(replayAtPosition(replayRef.current, absolute));
           if (shortRestartFromRef.current !== null && absolute >= shortRestartFromRef.current + SHORT_END_PROGRESS_S) {
             shortEndsRef.current = 0;
             shortRestartFromRef.current = null;
@@ -2382,7 +2417,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
         }}>
         {sidecarReady && session?.sidecarUrl
           ? <track key={`${session.sidecarUrl}:${sidecarEpoch}:${sidecarPass}:${subtitleDelay}`} kind="subtitles" src={`${session.sidecarUrl}&pass=${sidecarPass}${subtitleDelay ? `&delay=${subtitleDelay.toFixed(2)}` : ""}`} srcLang={subtitleLanguage} label={t("player.subtitles")} default />
-          : addonSubtitle && <track key={`${addonSubtitle.subtitleId}:${offset}:${subtitleDelay}`} kind="subtitles" src={subtitleUrl(subtitleIds[addonSubtitle.subtitleId] ?? addonSubtitle.subtitleId, offset, subtitleDelay, addonSubtitle.lang || subtitleLanguage)} srcLang={addonSubtitle.lang || subtitleLanguage} label={label(addonSubtitle.lang)} default />}
+          : shownAddonSubtitle && <track key={`${shownAddonSubtitle.subtitleId}:${offset}:${subtitleDelay}`} kind="subtitles" src={subtitleUrl(subtitleIds[shownAddonSubtitle.subtitleId] ?? shownAddonSubtitle.subtitleId, offset, subtitleDelay, shownAddonSubtitle.lang || subtitleLanguage)} srcLang={shownAddonSubtitle.lang || subtitleLanguage} label={label(shownAddonSubtitle.lang)} default />}
       </video>
       {subtitleText && <div className="player-subtitles" aria-live="off"><SubtitleText text={subtitleText} style={subtitleStyleForSession}/></div>}
       {resumedFrom > 0 && <div className="player-resumed">{t("player.resumedAt", { time: fmt(resumedFrom) })}<button onClick={() => { setResumedFrom(0); void seekTo(0); }}>{t("player.playFromStart")}</button></div>}
@@ -2429,7 +2464,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
         {/* Playback is its own group: on a phone held upright it moves onto the picture, while the
             episode steps stay at the ends of the row below. */}
         <div className="transport-controls">
-          <button className="seek-step" onClick={() => void seekTo(timeRef.current - 10)}><RotateCcw /> 10</button>
+          <button className="seek-step" onClick={() => skipBack(10)}><RotateCcw /> 10</button>
           <button className="play-toggle" aria-label={paused ? t("player.play") : t("player.pause")} onClick={toggle}>{paused ? <Play /> : <Pause />}</button>
           <button className="seek-step" onClick={() => void seekTo(timeRef.current + 10)}>10 <RotateCw /></button>
         </div>
@@ -2438,7 +2473,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
         <input aria-label={t("player.volume")} className="volume" type="range" min="0" max="100" value={Math.round(volume * 100)}
           onChange={(event) => { const next = clampVolume(Number(event.target.value) / 100); setVolume(next); writeVolume(next); }} />
 
-        {((session?.subtitleTracks.length ?? 0) > 0 || addonSubtitles.length > 0 || session?.sidecarUrl) && <button disabled={subtitleValue === "off" && !session?.sidecarUrl} aria-label={subtitlesHidden ? t("player.showSubtitles") : t("player.hideSubtitles")} title={subtitlesHidden ? t("player.showSubtitlesKey") : t("player.hideSubtitlesKey")} aria-pressed={!subtitlesHidden} onClick={() => setSubtitlesHidden(!subtitlesHidden)}>{subtitlesHidden ? <CaptionsOff /> : <Captions />}</button>}
+        {((session?.subtitleTracks.length ?? 0) > 0 || addonSubtitles.length > 0 || session?.sidecarUrl) && <button disabled={subtitleValue === "off" && !session?.sidecarUrl} aria-label={subtitlesHidden ? t("player.showSubtitles") : t("player.hideSubtitles")} title={subtitlesHidden ? t("player.showSubtitlesKey") : t("player.hideSubtitlesKey")} aria-pressed={!subtitlesHidden} onClick={() => { updateReplay(null); setSubtitlesHidden(!subtitlesHidden); }}>{subtitlesHidden ? <CaptionsOff /> : <Captions />}</button>}
         <div className="player-view-controls">
           <button className="player-fill-toggle" aria-label={t("player.fillScreen")} title={t("player.fillScreen")} aria-pressed={pictureFilled} onClick={() => setPictureFilled(!pictureFilled)}><RectangleHorizontal /></button>
           {sources && <button className="player-action player-sources-toggle" aria-label={t("sources.heading")} title={t("sources.heading")} aria-expanded={sourcesOpen} aria-controls="player-sources" onClick={() => sourcesOpen ? setSourcesOpen(false) : openSources()}><ListVideo /> <span>{t("sources.heading")}</span></button>}
@@ -2486,7 +2521,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
 
       {((session?.subtitleTracks.length ?? 0) > 0 || addonSubtitles.length > 0) && <div className="track-picker">
         <button className={`picker-toggle${subtitlesHidden ? " off" : ""}`} disabled={subtitleValue === "off"}
-          onClick={() => setSubtitlesHidden(!subtitlesHidden)}
+          onClick={() => { updateReplay(null); setSubtitlesHidden(!subtitlesHidden); }}
           title={subtitleValue === "off" ? t("player.subtitles") : subtitlesHidden ? t("player.showSubtitlesKey") : t("player.hideSubtitlesKey")}
           aria-pressed={!subtitlesHidden} aria-label={subtitlesHidden ? t("player.showSubtitles") : t("player.hideSubtitles")}>
           {subtitlesHidden ? <CaptionsOff /> : <Captions />}
