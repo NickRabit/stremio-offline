@@ -43,8 +43,8 @@ The owner accepted the recommended answers on 2026-12-17; decision 9 stays open 
 | 10 | How long an account stays remembered | Exactly as long as its sign-in would last on that device: while it is active its session renews with use as today; from the moment the device switches away, the remaining time runs down without renewal. An expired account stays listed for 30 more days with a key and takes the password, which renews it; then it disappears. |
 | 11 | Limit | At most 10 remembered accounts on one device, expired ones included. |
 | 12 | Migration | The old group's faces stay listed on each device after the update, but the **first entry of each takes its password** (see [Migration](#migration)). |
-| 14 | Administrator shortcut | In **Settings → Users**, the account dialog has **Sign in on this device**. It opens the same *Add account* sign-in with the name filled in and locked; the account's own password (and second factor) is still required. No server route of its own: it is an ordinary sign-in on a known device. Not offered for the administrator's own account, a disabled account, or in restricted mode. |
 | 13 | Notifications | Reach only the account that is active on a device, as today (a switch already drops the browser subscription). An inactive remembered account receives none on that device. |
+| 14 | Administrator shortcut | In **Settings → Users**, the account dialog has **Sign in on this device**. It opens the same *Add account* sign-in with the name filled in and locked; the account's own password (and second factor) is still required. No server route of its own: it is an ordinary sign-in on a known device. Not offered for the administrator's own account, a disabled account, or in restricted mode. |
 
 ## What already exists
 
