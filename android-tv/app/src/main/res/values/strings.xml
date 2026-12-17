@@ -717,6 +717,7 @@
   <string name="profiles_password_for">Password for %1$s</string>
   <string name="profiles_use_password">Use password instead</string>
   <string name="profiles_pin_locked">The PIN is locked after too many wrong attempts. Enter the password.</string>
+  <string name="profiles_set_pin_to_switch">Set a PIN in Settings → Account and switching will ask only for the PIN.</string>
   <string name="profiles_submit">Switch</string>
   <string name="profiles_back">Back to profiles</string>
   <string name="profiles_pin_delete">Delete</string>

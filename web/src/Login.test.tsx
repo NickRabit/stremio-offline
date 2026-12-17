@@ -74,13 +74,13 @@ describe("AccountSettings profile PIN", () => {
 
   it("removes an existing PIN and reports the new state", async () => {
     const setPin = vi.spyOn(api, "setOwnPin").mockResolvedValue({ hasPin: false });
-    const { onSession, onNotify } = await render({ username: "bob", role: "user", hasPin: true });
+    const { onSession, onNotify } = await render({ username: "bob", role: "user", unlock: "pin", hasPin: true });
     const [password] = host.querySelectorAll<HTMLInputElement>(".profile-own-pin input");
     await fill(password, "account-password");
     await act(async () => { button("Remove PIN")!.click(); await Promise.resolve(); });
 
     expect(setPin).toHaveBeenCalledWith({ currentPassword: "account-password", pin: null });
-    expect(onSession).toHaveBeenCalledWith({ username: "bob", role: "user", hasPin: false });
+    expect(onSession).toHaveBeenCalledWith({ username: "bob", role: "user", unlock: "password", hasPin: false });
     expect(onNotify).toHaveBeenCalledWith("PIN removed.");
   });
 
@@ -107,26 +107,60 @@ describe("AccountSettings opening method", () => {
     const session: Session = { username: "bob", role: "user", unlock: "none", hasPin: true };
     const { onSession } = await render(session);
     const select = host.querySelector<HTMLSelectElement>('select[aria-label="Opening this account"]')!;
-    expect([...select.options].map((option) => option.textContent)).toEqual(["Nothing", "PIN", "Password"]);
+    expect([...select.options].map((option) => option.textContent)).toEqual(["Nothing", "PIN"]);
     const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
     await act(async () => {
-      setter.call(select, "password");
+      setter.call(select, "pin");
       select.dispatchEvent(new Event("change", { bubbles: true }));
     });
     const password = host.querySelector<HTMLInputElement>(".profile-own-pin input[autocomplete='current-password']")!;
     await fill(password, "account-password");
     await act(async () => { button("Save")!.click(); await Promise.resolve(); });
 
-    expect(setUnlock).toHaveBeenCalledWith({ currentPassword: "account-password", unlock: "password" });
-    expect(onSession).toHaveBeenCalledWith({ ...session, unlock: "password" });
+    expect(setUnlock).toHaveBeenCalledWith({ currentPassword: "account-password", unlock: "pin" });
+    expect(onSession).toHaveBeenCalledWith({ ...session, unlock: "pin" });
     expect(host.textContent).toContain("Saved.");
   });
 
-  it("does not offer Nothing to an administrator", async () => {
+  it("saves PIN without a PIN and keeps the password effective until one is set", async () => {
+    const setUnlock = vi.spyOn(api, "setOwnUnlock").mockResolvedValue();
+    const session: Session = { username: "bob", role: "user", unlock: "none", hasPin: false };
+    const { onSession } = await render(session);
+    const select = host.querySelector<HTMLSelectElement>('select[aria-label="Opening this account"]')!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
+    await act(async () => {
+      setter.call(select, "pin");
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const password = host.querySelector<HTMLInputElement>(".profile-own-pin input[autocomplete='current-password']")!;
+    await fill(password, "account-password");
+    await act(async () => { button("Save")!.click(); await Promise.resolve(); });
+
+    expect(setUnlock).toHaveBeenCalledWith({ currentPassword: "account-password", unlock: "pin" });
+    expect(onSession).toHaveBeenCalledWith({ ...session, unlock: "password" });
+  });
+
+  it("shows the always-PIN and no-PIN lines instead of a select for an administrator", async () => {
     await render({ username: "ada", role: "admin", unlock: "password", hasPin: false });
-    const choices = [...host.querySelectorAll<HTMLOptionElement>('select[aria-label="Opening this account"] option')]
-      .map((option) => option.textContent);
-    expect(choices).toEqual(["PIN", "Password"]);
+    expect(host.querySelector('select[aria-label="Opening this account"]')).toBeNull();
+    expect(host.textContent).toContain("This account always opens with its PIN.");
+    expect(host.textContent).toContain("Until a PIN is set, switching to this account asks for its password.");
+    expect(host.textContent).not.toContain("and the code from the authenticator app");
+  });
+
+  it("shows the two-factor no-PIN line instead of a select", async () => {
+    await render({ username: "ada", role: "user", twoFactor: true, unlock: "password", hasPin: false });
+    expect(host.querySelector('select[aria-label="Opening this account"]')).toBeNull();
+    expect(host.textContent).toContain("This account always opens with its PIN.");
+    expect(host.textContent).toContain("Until a PIN is set, switching to this account asks for its password and the code from the authenticator app.");
+  });
+
+  it("shows the no-PIN line under the select while the chosen PIN is pending", async () => {
+    await render({ username: "bob", role: "user", unlock: "password", hasPin: false });
+    const select = host.querySelector<HTMLSelectElement>('select[aria-label="Opening this account"]')!;
+    expect(select.value).toBe("pin");
+    expect([...select.options].map((option) => option.textContent)).toEqual(["Nothing", "PIN"]);
+    expect(host.textContent).toContain("Until a PIN is set, switching to this account asks for its password.");
   });
 });
 

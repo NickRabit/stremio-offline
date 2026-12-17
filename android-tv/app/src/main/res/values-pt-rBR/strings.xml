@@ -717,6 +717,7 @@
   <string name="profiles_password_for">Senha de %1$s</string>
   <string name="profiles_use_password">Usar a senha</string>
   <string name="profiles_pin_locked">O PIN foi bloqueado após muitas tentativas erradas. Digite a senha.</string>
+  <string name="profiles_set_pin_to_switch">Defina um PIN em Configurações → Conta e a mudança vai pedir apenas o PIN.</string>
   <string name="profiles_submit">Trocar</string>
   <string name="profiles_back">Voltar aos perfis</string>
   <string name="profiles_pin_delete">Apagar</string>

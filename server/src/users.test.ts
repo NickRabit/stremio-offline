@@ -105,29 +105,37 @@ test("PINs are four to eight ASCII digits", () => {
   for (const pin of ["123", "123456789", "123a", "１２３４", " 1234"]) assert.equal(PIN_PATTERN.test(pin), false, pin);
 });
 
-test("effective unlock defaults to none and repairs impossible stored combinations", () => {
-  const base = { role: "user" as const, pinHash: "scrypt$aa$bb" };
-  assert.equal(effectiveUnlock(base), "none");
-  assert.equal(effectiveUnlock({ ...base, unlock: "none" }), "none");
-  assert.equal(effectiveUnlock({ ...base, unlock: "pin" }), "pin");
-  assert.equal(effectiveUnlock({ ...base, unlock: "password" }), "password");
-  assert.equal(effectiveUnlock({ ...base, unlock: "pin", pinHash: undefined }), "password");
-  assert.equal(effectiveUnlock({ ...base, role: "admin", unlock: "none" }), "password");
-  assert.equal(effectiveUnlock({
-    ...base,
-    unlock: "none",
-    twoFactor: {
-      enabledAt: "2026-01-01T00:00:00.000Z",
-      apps: [{
-        id: "tfa_00000001",
-        name: "",
-        secret: "secret",
-        addedAt: "2026-01-01T00:00:00.000Z",
-        lastStep: 1,
-      }],
-      recovery: [],
-    },
-  }), "password");
+test("effective unlock always uses an existing PIN except for an open ordinary account", () => {
+  const twoFactor: NonNullable<UserRecord["twoFactor"]> = {
+    enabledAt: "2026-01-01T00:00:00.000Z",
+    apps: [{
+      id: "tfa_00000001",
+      name: "",
+      secret: "secret",
+      addedAt: "2026-01-01T00:00:00.000Z",
+      lastStep: 1,
+    }],
+    recovery: [],
+  };
+  const principals = [
+    { name: "ordinary", flags: { role: "user" as const }, alwaysProtected: false },
+    { name: "administrator", flags: { role: "admin" as const }, alwaysProtected: true },
+    { name: "two-step", flags: { role: "user" as const, twoFactor }, alwaysProtected: true },
+  ];
+  for (const { name, flags, alwaysProtected } of principals) {
+    for (const unlock of [undefined, "none", "pin", "password"] as const) {
+      for (const pinHash of [undefined, "scrypt$aa$bb"]) {
+        const expected = !alwaysProtected && (unlock === undefined || unlock === "none")
+          ? "none"
+          : pinHash ? "pin" : "password";
+        assert.equal(
+          effectiveUnlock({ ...flags, unlock, pinHash }),
+          expected,
+          `${name}, unlock=${String(unlock)}, pin=${Boolean(pinHash)}`,
+        );
+      }
+    }
+  }
 });
 
 test("the setup requirement applies only to unenrolled administrators", () => {

@@ -883,7 +883,7 @@ test("a session without a record lists itself, issues a pending credential, then
   assert.ok(harness.store.deviceAccounts()["dev-new"]!.credential);
 });
 
-test("a password switch into a two-factor account requires and spends a code", async (t) => {
+test("a two-factor account without a PIN still needs the password and a code", async (t) => {
   const alice = await account({ id: ALICE, username: "alice" });
   const bob = await account({
     id: BOB,
@@ -913,6 +913,42 @@ test("a password switch into a two-factor account requires and spends a code", a
   });
   assert.equal(entered.status, 200);
   assert.equal(findUserById(harness.store.users(), BOB)?.twoFactor?.apps[0]?.lastStep, step);
+});
+
+test("a two-factor account with a PIN switches with the PIN and no code", async (t) => {
+  const alice = await account({ id: ALICE, username: "alice" });
+  const bob = await account({
+    id: BOB,
+    username: "bob",
+    unlock: "password",
+    pinHash: await hashPassword("1234"),
+    twoFactor: factorRecord(FACTOR_SECRET, -1),
+  });
+  const harness = await mount([alice, bob], {
+    "dev-a": deviceRecord(
+      { [ALICE]: deviceEntry(alice), [BOB]: deviceEntry(bob) },
+      { active: slot(alice, "sid-pin-factor") },
+    ),
+  });
+  profileAttempts.succeed(BOB);
+  t.after(async () => {
+    profileAttempts.succeed(BOB);
+    await harness.close();
+  });
+  const session = sessionCookie(alice, "sid-pin-factor", "dev-a");
+
+  const listed = await api(harness.base, "/api/profiles", { session });
+  const listedBob = (await listed.json() as { profiles: Array<{ id: string; unlock: string }> }).profiles
+    .find((profile) => profile.id === BOB);
+  assert.equal(listedBob?.unlock, "pin");
+
+  const entered = await api(harness.base, "/api/profiles/switch", {
+    method: "POST",
+    session,
+    body: { id: BOB, pin: "1234" },
+  });
+  assert.equal(entered.status, 200);
+  assert.equal(findUserById(harness.store.users(), BOB)?.twoFactor?.apps[0]?.lastStep, -1);
 });
 
 test("a target PIN changed while its hash is checked is refused", async (t) => {

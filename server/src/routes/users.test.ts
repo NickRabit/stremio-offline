@@ -813,16 +813,33 @@ test("promotion repairs unlock none in the same write", async (t) => {
   assert.equal(response.status, 200);
   const promoted = findUserById(harness.store.users(), BOB)!;
   assert.equal(promoted.role, "admin");
-  assert.equal(promoted.unlock, "password");
+  assert.equal(promoted.unlock, "pin");
 });
 
-test("PATCH /api/users/:id refuses PIN unlock until the account has a PIN", async (t) => {
+test("PATCH /api/users/:id accepts PIN unlock without a PIN and keeps the password effective", async (t) => {
   const harness = await mount({ users: [admin, bob] });
   t.after(harness.close);
 
-  const missing = await api(harness.base, `/api/users/${BOB}`, { method: "PATCH", body: { unlock: "pin" } });
-  assert.equal(missing.status, 400);
-  assert.equal(await keyOf(missing), "err.pinRequired");
+  const response = await api(harness.base, `/api/users/${BOB}`, { method: "PATCH", body: { unlock: "pin" } });
+  assert.equal(response.status, 200);
+  const body = await response.json() as { unlock: string; hasPin: boolean };
+  assert.deepEqual([body.unlock, body.hasPin], ["password", false]);
+  assert.equal(findUserById(harness.store.users(), BOB)?.unlock, "pin");
+});
+
+test("PATCH /api/users/:id refuses password and unknown unlock methods", async (t) => {
+  const harness = await mount({ users: [admin, bob] });
+  t.after(harness.close);
+
+  for (const unlock of ["password", "face"]) {
+    const response = await api(harness.base, `/api/users/${BOB}`, { method: "PATCH", body: { unlock } });
+    assert.equal(response.status, 400);
+    assert.deepEqual(await response.json(), {
+      error: "The unlock method is none or pin.",
+      messageKey: "err.invalidRequest",
+    });
+  }
+  assert.equal(findUserById(harness.store.users(), BOB)?.unlock, undefined);
 });
 
 test("changing unlock does not bump permissionsVersion and ignores the retired switcher field", async (t) => {

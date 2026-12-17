@@ -751,6 +751,7 @@
   <string name="profiles_password_for">Heslo pro %1$s</string>
   <string name="profiles_use_password">Použít heslo</string>
   <string name="profiles_pin_locked">PIN je po příliš mnoha chybných pokusech zamčený. Zadejte heslo.</string>
+  <string name="profiles_set_pin_to_switch">Nastavte si PIN v Nastavení → Účet a přepnutí pak bude chtít jen PIN.</string>
   <string name="profiles_submit">Přepnout</string>
   <string name="profiles_back">Zpět na profily</string>
   <string name="profiles_pin_delete">Smazat</string>

@@ -32,7 +32,7 @@ The owner accepted the recommended answers on 2026-12-17; decision 9 stays open 
 | # | Question | Decision |
 | --- | --- | --- |
 | 1 | Who appears in the switcher on a device | The accounts **remembered on this device**: each signed in there with its password (and second factor), or by a pairing approved by that account. Nothing else. The administrator group is removed. |
-| 2 | What entering a remembered account takes | As today: **nothing**, a **PIN** or the **password**, a property of the **account**, so it applies on every device that remembers it. An administrator or an account with two-step sign-in never opens with nothing. The password is always accepted. |
+| 2 | What entering a remembered account takes | **Nothing** or a **PIN**, a property of the **account**, so it applies on every device that remembers it. An administrator or an account with two-step sign-in always uses the PIN; until one is set, that account opens with the password and, with two-step sign-in, its code. An ordinary account that chose a PIN but has none also opens with the password until a PIN is set. The password is always accepted, and a PIN never asks for the two-step code. |
 | 3 | Who chooses it | **The account itself** in Settings → Account, confirmed with its password; the administrator can set it for anyone. A child's is set by the administrator only. |
 | 4 | Default for an account that never chose | *Nothing* for an ordinary account without two-step sign-in, the password otherwise. Today's default is the password because the group reached every device; the device's own memory is a much smaller reach. An account that already stored a method keeps it. |
 | 5 | Adding an account | **Add account** in the switcher opens the ordinary sign-in screen (with a Back that returns to the account that was active). Any successful sign-in on a device the server already knows remembers the account there and enters it; there is no separate add mode in the API. |
@@ -362,9 +362,11 @@ Old clients:
   is drawn before one is entered.
 - **After a switch, add or sign-out**: clear the stored Home and reload, as today, and tell other
   tabs through a `BroadcastChannel` so they reload too instead of acting as the previous account.
-- **Settings → Account → Opening this account**: *Nothing*, *PIN*, *Password* with the PIN
-  field, confirmed with the current password. *Nothing* is absent for an administrator and with
-  two-step sign-in. A line says the choice applies on every device that remembers the account.
+- **Settings → Account → Opening this account**: *Nothing* or *PIN* with the PIN field,
+  confirmed with the current password. An administrator or an account with two-step sign-in has
+  no select and sees that it always opens with its PIN. Until a PIN is set, a status line says
+  that the password is asked for instead, with the authenticator code for two-step sign-in. A
+  line says the choice applies on every device that remembers the account.
 - **Settings → Users → account**: the *In the profile switcher* switch goes; method and PIN stay.
   **Sign in on this device** (decision 14) opens *Add account* with the name filled in.
 - **Settings → Account → Signed-in devices**: remembered devices appear with *Not active*.

@@ -166,6 +166,8 @@ fun ProfileSwitcherScreen(
         hint = when {
           step.expiredHint -> stringResource(R.string.profiles_expired_hint)
           step.lockedHint -> stringResource(R.string.profiles_pin_locked)
+          step.action != SwitcherAction.Remove && step.profile.unlock == "password" ->
+            stringResource(R.string.profiles_set_pin_to_switch)
           else -> null
         },
         submitText = stringResource(

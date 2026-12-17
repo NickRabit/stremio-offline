@@ -301,6 +301,11 @@ export function PasswordChangeRequired({ session, onSession }: {
   </div>;
 }
 
+type OpeningMethod = "none" | "pin";
+
+const openingMethod = (session: Session): OpeningMethod =>
+  session.role !== "admin" && !session.twoFactor && session.unlock === "none" ? "none" : "pin";
+
 export function AccountSettings({ session, onSession, onNotify, onError, restricted = false }: {
   session: Session; onSession: (session: Session) => void;
   onNotify: (text: string) => void; onError: (error: unknown) => void; restricted?: boolean;
@@ -314,11 +319,12 @@ export function AccountSettings({ session, onSession, onNotify, onError, restric
   const [pinPassword, setPinPassword] = useState("");
   const [newPin, setNewPin] = useState("");
   const [pinBusy, setPinBusy] = useState(false);
-  const defaultUnlock = session.unlock ?? (session.role === "admin" || session.twoFactor ? "password" : "none");
-  const [unlockDraft, setUnlockDraft] = useState<"none" | "pin" | "password">(defaultUnlock);
+  const defaultUnlock = openingMethod(session);
+  const alwaysPin = session.role === "admin" || Boolean(session.twoFactor);
+  const [unlockDraft, setUnlockDraft] = useState<OpeningMethod>(defaultUnlock);
   const [unlockBusy, setUnlockBusy] = useState(false);
   const [unlockSaved, setUnlockSaved] = useState(false);
-  const savedUnlock = useRef<"none" | "pin" | "password" | null>(null);
+  const savedUnlock = useRef<OpeningMethod | null>(null);
   const [avatarPicker, setAvatarPicker] = useState(false);
   const [factor, setFactor] = useState("");
   const [recovery, setRecovery] = useState(false);
@@ -334,7 +340,7 @@ export function AccountSettings({ session, onSession, onNotify, onError, restric
   const [desktopRecoveryOpen, setDesktopRecoveryOpen] = useState(false);
 
   useEffect(() => {
-    const next = session.unlock ?? (session.role === "admin" || session.twoFactor ? "password" : "none");
+    const next = openingMethod(session);
     if (savedUnlock.current === next) {
       savedUnlock.current = null;
       return;
@@ -409,7 +415,11 @@ export function AccountSettings({ session, onSession, onNotify, onError, restric
     setPinBusy(true);
     try {
       const answer = await api.setOwnPin({ currentPassword: pinPassword, pin: newPin });
-      onSession({ ...session, hasPin: answer.hasPin });
+      onSession({
+        ...session,
+        hasPin: answer.hasPin,
+        ...(answer.hasPin && session.unlock === "password" ? { unlock: "pin" as const } : {}),
+      });
       setPinPassword("");
       setNewPin("");
       onNotify(t("profiles.pinSaved"));
@@ -439,7 +449,10 @@ export function AccountSettings({ session, onSession, onNotify, onError, restric
     try {
       await api.setOwnUnlock({ currentPassword: pinPassword, unlock: unlockDraft });
       savedUnlock.current = unlockDraft;
-      onSession({ ...session, unlock: unlockDraft });
+      onSession({
+        ...session,
+        unlock: unlockDraft === "pin" && !session.hasPin ? "password" : unlockDraft,
+      });
       setPinPassword("");
       setUnlockSaved(true);
     } catch (error) { onError(error); }
@@ -568,25 +581,29 @@ export function AccountSettings({ session, onSession, onNotify, onError, restric
     {!restricted && !session.child && <section className="panel settings-section profile-own-pin">
       <SettingsSectionHead icon={<KeyRound/>} title={t("profiles.ownPin")} text={t("profiles.ownPinHint")}/>
       <SettingControl title={t("profiles.openWith")} text={t("profiles.openWithHint")}>
-        <div className="setting-actions">
-          <select
-            aria-label={t("profiles.openWith")}
-            value={unlockDraft}
-            disabled={unlockBusy || pinBusy}
-            onChange={(event) => {
-              setUnlockDraft(event.target.value as "none" | "pin" | "password");
-              setUnlockSaved(false);
-            }}
-          >
-            {session.role !== "admin" && !session.twoFactor && <option value="none">{t("users.unlockNone")}</option>}
-            <option value="pin" disabled={!session.hasPin}>{t("users.unlockPin")}</option>
-            <option value="password">{t("users.unlockPassword")}</option>
-          </select>
-          <button type="button" disabled={unlockBusy || pinBusy || !pinPassword || unlockDraft === defaultUnlock} onClick={() => void saveUnlock()}>
-            {t("common.save")}
-          </button>
-          {unlockSaved && <small role="status">{t("profiles.openWithSaved")}</small>}
-        </div>
+        {alwaysPin
+          ? <p className="identify-hint">{t("profiles.openWithAlwaysPin")}</p>
+          : <div className="setting-actions">
+              <select
+                aria-label={t("profiles.openWith")}
+                value={unlockDraft}
+                disabled={unlockBusy || pinBusy}
+                onChange={(event) => {
+                  setUnlockDraft(event.target.value as OpeningMethod);
+                  setUnlockSaved(false);
+                }}
+              >
+                <option value="none">{t("users.unlockNone")}</option>
+                <option value="pin">{t("users.unlockPin")}</option>
+              </select>
+              <button type="button" disabled={unlockBusy || pinBusy || !pinPassword || unlockDraft === defaultUnlock} onClick={() => void saveUnlock()}>
+                {t("common.save")}
+              </button>
+              {unlockSaved && <small role="status">{t("profiles.openWithSaved")}</small>}
+            </div>}
+        {session.unlock === "password" && <p className="identify-hint">
+          {t(session.twoFactor ? "profiles.noPinYetTwoFactor" : "profiles.noPinYet")}
+        </p>}
       </SettingControl>
       <SettingControl title={t("auth.currentPassword")} text={t("auth.currentPasswordHint")}>
         <PasswordInput value={pinPassword} onChange={(event) => { setPinPassword(event.target.value); setUnlockSaved(false); }} autoComplete="current-password"/>

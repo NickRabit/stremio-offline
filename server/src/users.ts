@@ -163,13 +163,10 @@ export interface PublicUser {
   avatar?: PublicAvatar;
 }
 
-/** Absent means "none", except for administrators and accounts with two-factor sign-in. The
- *  stored combinations this repairs are refused by every write. */
+/** Absent means "none", except for administrators and accounts with two-factor sign-in. */
 export function effectiveUnlock(user: Pick<UserRecord, "unlock" | "pinHash" | "role" | "twoFactor">): UnlockMethod {
-  if (user.unlock === "none") return user.role === "admin" || user.twoFactor ? "password" : "none";
-  if (user.unlock === "pin" && user.pinHash) return "pin";
-  if (user.unlock === "pin" || user.unlock === "password") return "password";
-  return user.role === "admin" || user.twoFactor ? "password" : "none";
+  if (user.role !== "admin" && !user.twoFactor && (user.unlock === "none" || user.unlock === undefined)) return "none";
+  return user.pinHash ? "pin" : "password";
 }
 
 export function twoFactorSetupRequired(

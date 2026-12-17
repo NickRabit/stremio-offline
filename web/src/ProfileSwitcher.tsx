@@ -403,6 +403,8 @@ export function ProfileSwitcher({ onClose, confirmStop, onSignOut, preselectId, 
                 onChange={(event) => setSecret(event.target.value)}
               />
             </label>
+            {mode === "password" && purpose === "switch" && selected.unlock === "password" && !selected.expired
+              && <p className="profile-hint">{t("profiles.setPinToSwitch")}</p>}
             {mode === "pin" && <button type="button" className="profile-link" disabled={busy} onClick={usePassword}>
               {t("profiles.usePassword")}
             </button>}

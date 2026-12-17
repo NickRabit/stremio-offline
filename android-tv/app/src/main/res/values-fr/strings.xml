@@ -717,6 +717,7 @@
   <string name="profiles_password_for">Mot de passe de %1$s</string>
   <string name="profiles_use_password">Utiliser le mot de passe</string>
   <string name="profiles_pin_locked">Le code PIN est bloqué après trop d’essais erronés. Saisissez le mot de passe.</string>
+  <string name="profiles_set_pin_to_switch">Définissez un code PIN dans Paramètres → Compte et le changement ne demandera plus que le code PIN.</string>
   <string name="profiles_submit">Changer</string>
   <string name="profiles_back">Retour aux profils</string>
   <string name="profiles_pin_delete">Effacer</string>

@@ -277,9 +277,9 @@ the password they see only the setup and **Sign out** until they finish it.
 Elsewhere:
 
 - **Profile switching.** Entering an account that has the factor with its
-  password also asks for its code. Entering it with a PIN works as before. On a shared
-  device, choose **Password** for a parent profile if entering it should require
-  the second factor. An account with the factor is never opened with **Nothing**.
+  password also asks for its code; entering it with its PIN asks only for the PIN.
+  An account with the factor always uses a PIN once one is set. Until then it
+  opens with the password and code, and it is never opened with **Nothing**.
 - **Android TV.** After the password the TV asks for the code from the app or
   a recovery code; **Sign in with phone** (below) works too. An administrator
   who still has to set up the factor is asked to do it in the web interface
@@ -409,20 +409,27 @@ its playback and device downloads stopped. Notifications reach only the account
 that is active on a device.
 
 What entering an account takes is a property of the account and applies on
-every device that remembers it: **Nothing**, a **PIN** or the **Password**. The
-account chooses in **Settings → Account → Opening this account**, confirmed
+every device that remembers it: **Nothing** or a **PIN**. An administrator and
+an account with two-step sign-in always use the PIN, and until one is set they
+open with the password (and code for two-step sign-in). Any other account opens
+with nothing or its PIN as chosen. If it chose the PIN but has none, or its PIN
+was removed, it opens with the password until a PIN is set; it never silently
+opens with nothing.
+
+The account chooses in **Settings → Account → Opening this account**, confirmed
 with its current password; an administrator can set it for anybody, and sets
 it for a child account. An account that never chose opens with *Nothing*,
-except an administrator or an account with two-step sign-in, which can never
-open with *Nothing* and use the password. The account's own password is always
-accepted instead of its PIN.
+except an administrator or an account with two-step sign-in, which never open
+with *Nothing*. The account's own password is always accepted instead of its
+PIN, including after a PIN lockout, for an expired entry and for the first
+entry of a migrated account.
 
 A PIN is 4 to 8 digits. The administrator can set or remove it in the account
 dialog without ever seeing it; the account can set, change or remove its own in
 **Settings → Account → Profile PIN**, confirmed with its current password.
-Removing a PIN from an account that opens with one moves it back to the
-password. A PIN protects against a slip, not against somebody who watched it
-being typed.
+Removing a PIN keeps the account's choice of PIN; it opens with the password
+until a new PIN is set. A PIN protects against a slip, not against somebody
+who watched it being typed.
 
 Where to switch:
 

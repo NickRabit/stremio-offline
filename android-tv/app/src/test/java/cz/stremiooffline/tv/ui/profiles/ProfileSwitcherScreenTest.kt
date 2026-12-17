@@ -345,6 +345,32 @@ class ProfileSwitcherScreenTest {
   }
 
   @Test
+  fun `a password switch for an account without a PIN suggests setting one`() {
+    val profiles = listOf(
+      ProfileDto("usr_ondra", "Ondra", "none", current = true),
+      ProfileDto("usr_password", "Password", "password"),
+    )
+    mount(FakeProfileApi(profiles))
+
+    press(Key.DirectionCenter)
+    compose.onNodeWithTag(TagProfilePassword).assertExists()
+    compose.onNodeWithText(context.getString(R.string.profiles_set_pin_to_switch)).assertExists()
+  }
+
+  @Test
+  fun `a PIN lockout password fallback does not suggest setting a PIN`() {
+    val profiles = listOf(
+      ProfileDto("usr_ondra", "Ondra", "none", current = true),
+      ProfileDto("usr_pin", "PIN", "pin", pinLocked = true),
+    )
+    mount(FakeProfileApi(profiles))
+
+    press(Key.DirectionCenter)
+    compose.onNodeWithTag(TagProfilePassword).assertExists()
+    compose.onNodeWithText(context.getString(R.string.profiles_set_pin_to_switch)).assertDoesNotExist()
+  }
+
+  @Test
   fun `Wait disables confirm`() {
     val api = FakeProfileApi(household, SwitchOutcome.Wait(30))
     mount(api)

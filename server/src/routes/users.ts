@@ -14,7 +14,7 @@ import type { TrackerProvider } from "../trackers/types.js";
 import {
   assertAdminRemains, effectiveUnlock, emptyUserData, findUser, findUserById, newUserPermissions, newUserId,
   checkNewPassword, PIN_PATTERN, publicUser, USERNAME_MIN,
-  type Role, type UnlockMethod, type UserPermissions, type UserRecord,
+  type Role, type UserPermissions, type UserRecord,
 } from "../users.js";
 import { asyncRoute, type RouteContext } from "./context.js";
 
@@ -223,10 +223,10 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
           );
         })();
     const unlockValue = req.body?.unlock;
-    if (unlockValue !== undefined && unlockValue !== "none" && unlockValue !== "pin" && unlockValue !== "password") {
-      throw new AppError("The unlock method is none, pin or password.", "err.invalidRequest", 400);
+    if (unlockValue !== undefined && unlockValue !== "none" && unlockValue !== "pin") {
+      throw new AppError("The unlock method is none or pin.", "err.invalidRequest", 400);
     }
-    const unlock = unlockValue as UnlockMethod | undefined;
+    const unlock = unlockValue as "none" | "pin" | undefined;
     // The body's rights are refused here; a key it leaves out keeps the value the record has
     // when the write lands, so the fallback is taken from the record inside the mutator.
     if (req.body?.permissions !== undefined) permissionsOf(req.body.permissions, newUserPermissions());
@@ -280,10 +280,7 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
           if (unlock === "none") {
             throw new AppError("An administrator cannot be opened without a secret.", "err.invalidRequest", 400);
           }
-          nextUnlock = "password";
-        }
-        if (nextUnlock === "pin" && !user.pinHash) {
-          throw new AppError("Set a PIN first.", "err.pinRequired", 400);
+          nextUnlock = "pin";
         }
         const permissions = permissionsOf(req.body?.permissions, user.permissions);
         // Switching an account off rotates its secret, so every token it holds stops working

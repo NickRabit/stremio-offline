@@ -319,7 +319,7 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
     });
   };
 
-  const patch = (body: { role?: UserRole; disabled?: boolean; permissions?: Partial<UserPermissions>; unlock?: "none" | "pin" | "password"; child?: boolean; catalogue?: boolean; homeList?: string | null; sessionDays?: number }) => {
+  const patch = (body: { role?: UserRole; disabled?: boolean; permissions?: Partial<UserPermissions>; unlock?: "none" | "pin"; child?: boolean; catalogue?: boolean; homeList?: string | null; sessionDays?: number }) => {
     if (!account) return Promise.resolve();
     return run(async () => { onUpdated(await api.updateUser(account.id, body)); });
   };
@@ -563,15 +563,19 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
           <p className="identify-hint">{t(creating ? "users.newAccountHint" : "users.passwordHint")} {currentRole === "admin" && t("auth.adminPasswordLength")}</p>
           {account && <section className="profile-block">
             <h3><Users/> {t("users.profileSwitching")}</h3>
-            <label className="user-edit-field profile-unlock-select">
-              <span>{t("users.unlock")}</span>
-              <select aria-label={t("users.unlock")} value={account.unlock} disabled={busy}
-                onChange={(event) => void patch({ unlock: event.target.value as "none" | "pin" | "password" })}>
-                {currentRole !== "admin" && <option value="none">{t("users.unlockNone")}</option>}
-                <option value="pin" disabled={!account.hasPin}>{t("users.unlockPin")}</option>
-                <option value="password">{t("users.unlockPassword")}</option>
-              </select>
-            </label>
+            {account.role === "admin" || account.twoFactor
+              ? <p className="identify-hint">{t("profiles.openWithAlwaysPin")}</p>
+              : <label className="user-edit-field profile-unlock-select">
+                  <span>{t("users.unlock")}</span>
+                  <select aria-label={t("users.unlock")} value={account.unlock === "none" ? "none" : "pin"} disabled={busy}
+                    onChange={(event) => void patch({ unlock: event.target.value as "none" | "pin" })}>
+                    <option value="none">{t("users.unlockNone")}</option>
+                    <option value="pin">{t("users.unlockPin")}</option>
+                  </select>
+                </label>}
+            {account.unlock === "password" && <p className="identify-hint">
+              {t(account.twoFactor ? "profiles.noPinYetTwoFactor" : "profiles.noPinYet")}
+            </p>}
             <div className="profile-pin-state">
               <span><KeyRound/> {t(account.hasPin ? "profiles.pinIsSet" : "profiles.pinNone")}</span>
               {!pinEditing && <>

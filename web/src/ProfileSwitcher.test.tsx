@@ -247,6 +247,55 @@ describe("ProfileSwitcher", () => {
     expect(document.body.querySelector(".profile-pin")).toBeNull();
     expect(document.body.querySelector<HTMLInputElement>(".profile-password")?.autocomplete).toBe("current-password");
     expect(document.body.textContent).toContain("The PIN is locked");
+    expect(document.body.textContent).not.toContain("Set a PIN in Settings → Account");
+  });
+
+  it("suggests setting a PIN under the password field when switching to a password-only account", async () => {
+    profilesMock.mockResolvedValue({ profiles: [
+      { id: "usr_a", username: "Alice", unlock: "password", current: false },
+      { id: "usr_b", username: "Bob", unlock: "none", current: true },
+    ], canAdd: false, canSignOut: true, canRemove: true });
+    await mount();
+    await choose("Alice");
+
+    const field = document.body.querySelector<HTMLInputElement>(".profile-password")!;
+    const hint = field.closest(".profile-field")?.nextElementSibling;
+    expect(hint?.classList.contains("profile-hint")).toBe(true);
+    expect(hint?.textContent).toBe("Set a PIN in Settings → Account and switching will ask only for the PIN.");
+  });
+
+  it("does not suggest setting a PIN after falling back from PIN to password", async () => {
+    await mount();
+    await choose("Alice");
+    await act(async () => { button("Use password instead")!.click(); await Promise.resolve(); });
+
+    expect(document.body.querySelector(".profile-password")).not.toBeNull();
+    expect(document.body.textContent).not.toContain("Set a PIN in Settings → Account");
+  });
+
+  it("does not suggest setting a PIN for an expired or removed account", async () => {
+    profilesMock.mockResolvedValue({ profiles: [
+      { id: "usr_a", username: "Alice", unlock: "password", current: false, expired: true },
+      { id: "usr_b", username: "Bob", unlock: "none", current: true },
+    ], canAdd: false, canSignOut: true, canRemove: true });
+    await mount();
+    await choose("Alice");
+    expect(document.body.querySelector(".profile-password")).not.toBeNull();
+    expect(document.body.textContent).not.toContain("Set a PIN in Settings → Account");
+
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    profilesMock.mockResolvedValue({ profiles: [
+      { id: "usr_a", username: "Alice", unlock: "password", current: false },
+      { id: "usr_b", username: "Bob", unlock: "none", current: true },
+    ], canAdd: false, canSignOut: true, canRemove: true });
+    await mount();
+    await act(async () => {
+      document.body.querySelector<HTMLButtonElement>('[aria-label="Remove Alice from this device"]')!.click();
+      await Promise.resolve();
+    });
+    expect(document.body.querySelector(".profile-password")).not.toBeNull();
+    expect(document.body.textContent).not.toContain("Set a PIN in Settings → Account");
   });
 
   it("preselects a named profile straight to its PIN step", async () => {

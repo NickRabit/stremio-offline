@@ -777,7 +777,7 @@ export const api = {
     request<void>("/api/profiles/forget", { method: "POST", body: JSON.stringify(body) }),
   setOwnPin: (body: { currentPassword: string; pin: string | null }) =>
     request<{ hasPin: boolean }>("/api/auth/pin", { method: "PATCH", body: JSON.stringify(body) }),
-  setOwnUnlock: (body: { currentPassword: string; unlock: "none" | "pin" | "password" }) =>
+  setOwnUnlock: (body: { currentPassword: string; unlock: "none" | "pin" }) =>
     request<void>("/api/auth/unlock", { method: "PATCH", body: JSON.stringify(body) }),
   /** The accounts an administrator manages. The grants themselves live on the resource:
    *  a library tick writes `visibleTo` through `updateLibrary`, an addon tick
@@ -785,7 +785,7 @@ export const api = {
   users: () => request<UserAccount[]>("/api/users"),
   createUser: (body: { username: string; password: string; role?: UserRole; permissions?: Partial<UserPermissions> }) =>
     request<UserAccount>("/api/users", { method: "POST", body: JSON.stringify(body) }),
-  updateUser: (id: string, patch: { role?: UserRole; disabled?: boolean; permissions?: Partial<UserPermissions>; unlock?: "none" | "pin" | "password"; child?: boolean; catalogue?: boolean; homeList?: string | null; sessionDays?: number }) =>
+  updateUser: (id: string, patch: { role?: UserRole; disabled?: boolean; permissions?: Partial<UserPermissions>; unlock?: "none" | "pin"; child?: boolean; catalogue?: boolean; homeList?: string | null; sessionDays?: number }) =>
     request<UserAccount>(`/api/users/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) }),
   setUserPassword: (id: string, password: string) =>
     request<UserAccount>(`/api/users/${encodeURIComponent(id)}/password`, { method: "PATCH", body: JSON.stringify({ password }) }),

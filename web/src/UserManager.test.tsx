@@ -382,7 +382,8 @@ it("does not show profile switching while creating an account", async () => {
 });
 
 it("has no switcher-group switch or badge and keeps the unlock choice enabled", async () => {
-  await mount({ session: admin, users: [account()] });
+  const row = account({ id: "usr_00000002", username: "bob", role: "user", unlock: "none" });
+  await mount({ session: admin, users: [row] });
   expect(host.textContent).not.toContain("Include in profile switching");
   expect(host.querySelector(".profile-marker")).toBeNull();
   await clickText("Edit");
@@ -392,7 +393,7 @@ it("has no switcher-group switch or badge and keeps the unlock choice enabled", 
 
 it("writes the unlock choice without a switcher-group mark", async () => {
   const writes: Array<Record<string, unknown>> = [];
-  const row = account({ id: "usr_00000002", username: "bob", role: "user", hasPin: true });
+  const row = account({ id: "usr_00000002", username: "bob", role: "user", unlock: "none", hasPin: true });
   await mount({
     session: admin,
     users: [row, account()],
@@ -506,20 +507,43 @@ it("sets and clears the Home list of a child account", async () => {
   expect(writes).toContainEqual({ homeList: null });
 });
 
-it("does not offer Nothing to an administrator", async () => {
+it("shows the always-PIN and no-PIN lines instead of a select for an administrator", async () => {
   await mount({ session: admin, users: [account()] });
   await clickText("Edit");
-  const choices = [...host.querySelectorAll<HTMLOptionElement>('select[aria-label="Switching to this profile requires"] option')]
-    .map((option) => option.textContent);
-  expect(choices).toEqual(["PIN", "Password"]);
+  expect(host.querySelector('select[aria-label="Switching to this profile requires"]')).toBeNull();
+  expect(host.textContent).toContain("This account always opens with its PIN.");
+  expect(host.textContent).toContain("Until a PIN is set, switching to this account asks for its password.");
+  expect(host.textContent).not.toContain("and the code from the authenticator app");
 });
 
-it("disables PIN until the account has one", async () => {
-  await mount({ session: admin, users: [account({ hasPin: false })] });
+it("offers Nothing and PIN to an ordinary account without a PIN and explains the fallback", async () => {
+  const row = account({ id: "usr_00000002", username: "bob", role: "user", unlock: "password", hasPin: false });
+  await mount({ session: admin, users: [row] });
   await clickText("Edit");
-  const pin = [...host.querySelectorAll<HTMLOptionElement>('select[aria-label="Switching to this profile requires"] option')]
-    .find((option) => option.textContent === "PIN");
-  expect(pin?.disabled).toBe(true);
+  const select = host.querySelector<HTMLSelectElement>('select[aria-label="Switching to this profile requires"]')!;
+  expect([...select.options].map((option) => option.textContent)).toEqual(["Nothing", "PIN"]);
+  expect([...select.options].find((option) => option.textContent === "PIN")?.disabled).toBe(false);
+  expect(select.value).toBe("pin");
+  expect(host.textContent).toContain("Until a PIN is set, switching to this account asks for its password.");
+});
+
+it("maps Nothing to the select value for an ordinary account", async () => {
+  const row = account({ id: "usr_00000002", username: "bob", role: "user", unlock: "none", hasPin: true });
+  await mount({ session: admin, users: [row] });
+  await clickText("Edit");
+  expect(host.querySelector<HTMLSelectElement>('select[aria-label="Switching to this profile requires"]')?.value).toBe("none");
+  expect(host.textContent).not.toContain("Until a PIN is set");
+});
+
+it("shows the two-factor no-PIN line instead of a select", async () => {
+  const row = account({
+    id: "usr_00000002", username: "bob", role: "user", twoFactor: true, unlock: "password", hasPin: false,
+  });
+  await mount({ session: admin, users: [row] });
+  await clickText("Edit");
+  expect(host.querySelector('select[aria-label="Switching to this profile requires"]')).toBeNull();
+  expect(host.textContent).toContain("This account always opens with its PIN.");
+  expect(host.textContent).toContain("Until a PIN is set, switching to this account asks for its password and the code from the authenticator app.");
 });
 
 it("sets and removes a profile PIN through the administrator route", async () => {

@@ -751,6 +751,7 @@
   <string name="profiles_password_for">Hasło dla %1$s</string>
   <string name="profiles_use_password">Użyj hasła</string>
   <string name="profiles_pin_locked">PIN jest zablokowany po zbyt wielu błędnych próbach. Wpisz hasło.</string>
+  <string name="profiles_set_pin_to_switch">Ustaw PIN w Ustawienia → Konto, a przełączanie będzie wymagać tylko PIN-u.</string>
   <string name="profiles_submit">Przełącz</string>
   <string name="profiles_back">Wróć do profili</string>
   <string name="profiles_pin_delete">Usuń</string>

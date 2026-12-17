@@ -1599,17 +1599,13 @@ export function registerAuthRoutes(
       throw new AppError("The current password is wrong.", "err.wrongCurrentPassword");
     }
     const unlock = req.body?.unlock;
-    if (unlock !== "none" && unlock !== "pin" && unlock !== "password") {
+    if (unlock !== "none" && unlock !== "pin") {
       accountFailures.release(attempt);
-      throw new AppError("The unlock method is none, pin or password.", "err.invalidRequest", 400);
+      throw new AppError("The unlock method is none or pin.", "err.invalidRequest", 400);
     }
     if (unlock === "none" && (account.role === "admin" || account.twoFactor)) {
       accountFailures.release(attempt);
       throw new AppError("This account cannot be opened without a secret.", "err.invalidRequest", 400);
-    }
-    if (unlock === "pin" && !account.pinHash) {
-      accountFailures.release(attempt);
-      throw new AppError("Set a PIN first.", "err.pinRequired", 400);
     }
     try {
       await ctx.store.update((state) => {
@@ -1620,9 +1616,6 @@ export function registerAuthRoutes(
         if (live.child) throw new AppError("This account may not do that.", "err.notAllowed", 403);
         if (unlock === "none" && (live.role === "admin" || live.twoFactor)) {
           throw new AppError("This account cannot be opened without a secret.", "err.invalidRequest", 400);
-        }
-        if (unlock === "pin" && !live.pinHash) {
-          throw new AppError("Set a PIN first.", "err.pinRequired", 400);
         }
         withUser(state, account.id, (user) => ({ ...user, unlock }));
       });

@@ -751,6 +751,7 @@
   <string name="profiles_password_for">Пароль для %1$s</string>
   <string name="profiles_use_password">Ввести пароль</string>
   <string name="profiles_pin_locked">PIN-код заблокирован после слишком многих неверных попыток. Введите пароль.</string>
+  <string name="profiles_set_pin_to_switch">Задайте PIN-код в разделе «Настройки → Аккаунт», и при переключении будет запрашиваться только PIN-код.</string>
   <string name="profiles_submit">Сменить</string>
   <string name="profiles_back">Назад к профилям</string>
   <string name="profiles_pin_delete">Стереть</string>
