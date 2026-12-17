@@ -3303,6 +3303,39 @@ describe("Player chapters, segments and next episode", () => {
         vi.useRealTimers();
       }
     });
+
+    it("answers the question when the title plays again behind it, and counts nothing down there", async () => {
+      fakeTimers();
+      try {
+        const onNext = await reachSecondOffer();
+        expect(host.querySelector(".player-still-watching")).not.toBeNull();
+        await startPlaying();
+        expect(host.querySelector(".player-still-watching")).toBeNull();
+        await act(async () => { vi.advanceTimersByTime(10_000); });
+        await flush();
+        expect(onNext).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("does not count a hand-over that failed", async () => {
+      fakeTimers();
+      const onNext = vi.fn(async () => false);
+      try {
+        await render({ onNext, autoNext: true, upNextAt: "end", stillWatching: "2" });
+        await startPlaying();
+        await endVideo();
+        await handOver();
+        expect(onNext).toHaveBeenCalledTimes(1);
+        await startPlaying();
+        await endVideo();
+        expect(host.querySelector(".player-still-watching")).toBeNull();
+        expect(host.querySelector(".player-up-next")).not.toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   it("restarts a converted stream that ended short instead of closing or offering the next episode", async () => {

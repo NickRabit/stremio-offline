@@ -364,7 +364,9 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     thresholdDismissedRef.current = true;
     cancelNext();
   };
-  const startNext = async () => {
+  /** `automatic`: the countdown ran out. Only a hand-off that really happened counts towards
+   *  Still watching?; one that failed or was already under way leaves the count alone. */
+  const startNext = async (automatic = false) => {
     const advance = onNextRef.current;
     if (advancingRef.current || !advance) return;
     advancingRef.current = true;
@@ -373,7 +375,10 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     // A hand-off that fails leaves the viewer where they are: closing the player behind their
     // back would take the error message with it, and the transport still has the button.
     try {
-      if (await advance()) return;
+      if (await advance()) {
+        if (automatic) autoAdvancesRef.current += 1;
+        return;
+      }
       report("WARN", "The next episode could not be started", { title, stream: stream?.kind });
       setError(t("player.noOtherSource"));
     } catch (failure) {
@@ -389,10 +394,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     const tick = () => {
       const remaining = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
       setUpNextSeconds(remaining);
-      if (remaining === 0) {
-        autoAdvancesRef.current += 1;
-        void startNext();
-      }
+      if (remaining === 0) void startNext(true);
     };
     tick();
     const timer = window.setInterval(tick, 200);
@@ -2397,6 +2399,9 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
           // A failed seek or track change leaves the lock off. Playing again means it recovered.
           setPlaybackFailed(false);
           cancelNext();
+          // Playing the title again from behind the question answers it: nothing may count down
+          // to the next title behind a dialog that is still on screen.
+          if (stillAsk) { setStillAsk(false); thresholdDismissedRef.current = true; }
         }} onPause={() => setPaused(true)} onSeeking={() => { seekBeganAtRef.current = Date.now(); seekResumedAtRef.current = null; cancelEarlyStall(); cancelNext(); }} onSeeked={reportSeek}
         onEnded={() => { void playbackEnded(); }}
         onTimeUpdate={(event) => {
@@ -2497,7 +2502,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
         <span>{t("player.stillWatchingBody")}</span>
         {nextTitle && <small>{t("player.upNext")} {nextTitle}</small>}
         <div>
-          <button className="primary" autoFocus disabled={nextBusy} onClick={() => { setStillAsk(false); void startNext(); }}>{t("player.stillWatchingContinue")}</button>
+          <button className="primary" autoFocus disabled={nextBusy} onClick={() => { noteInput(); setStillAsk(false); void startNext(); }}>{t("player.stillWatchingContinue")}</button>
           <button onClick={() => { setStillAsk(false); closePlayer(); }}>{t("player.stillWatchingStop")}</button>
         </div>
       </div> : upNext && <div className="player-up-next" role="status">
