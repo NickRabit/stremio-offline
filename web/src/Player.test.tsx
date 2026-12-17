@@ -637,6 +637,20 @@ describe("Player subtitle languages", () => {
     }
   });
 
+  it("fills an addon subtitle when the audio track names a language the viewer does not understand", async () => {
+    // The session reports French audio; the account understands Czech. The fill must compare the
+    // spoken French with Czech, not with the French the session itself now plays.
+    sessionShape = { subtitleTrack: null, audioTracks: [{ index: 0, codec: "aac", language: "fr" }], audioTrack: 0 };
+    await render({
+      stream: addonRow({ sourceId: "tagged-audio" }), subtitleLanguage: "cs", secondSubtitleLanguage: "en",
+      audioLanguage: "cs", subtitles: [{ subtitleId: "cs", lang: "cs" }],
+    });
+    await waitUntil(() => playbackPosts.length === 1);
+    await openSettings();
+
+    expect(subtitleSelect()!.value).toBe("addon:0");
+  });
+
   it("switches to a late first-language addon subtitle automatically, but never after a viewer choice", async () => {
     sessionShape = {
       subtitleTrack: 0,

@@ -337,6 +337,10 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const audioPreferenceRef = useRef(audioLanguage);
   const subtitlePreferenceRef = useRef<string | null>(subtitleLanguage);
   const autoSubtitleRef = useRef(true);
+  /** The audio language the start told the server the viewer understands. `applySession` moves
+   *  `audioPreferenceRef` to the language now playing, so an addon fill that read it afterwards
+   *  would always find the dialogue "understood" and never put a subtitle on. */
+  const startUnderstoodRef = useRef<string | undefined>(audioLanguage);
   const [allSubtitleLanguages, setAllSubtitleLanguages] = useState(false);
   const [upNext, setUpNext] = useState(false);
   const [upNextSeconds, setUpNextSeconds] = useState(5);
@@ -1201,6 +1205,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       // from the store the title keeps.
       const from = startAtSeconds !== undefined ? Math.max(0, startAtSeconds) : initialPlaybackPosition(saved, null, fromBeginning);
       if (from) setResumedFrom(from);
+      startUnderstoodRef.current = audioPreferenceRef.current;
       return { created: await api.startPlayback(stream, capabilities(), from, addonSubtitles.map((item) => item.subtitleId), {
         audioLanguage: audioPreferenceRef.current, subtitleLanguage: subtitlePreferenceRef.current, addonSubtitleLanguages,
         ...(handoff ? {
@@ -1231,7 +1236,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       if (!handoff && created.subtitleTrack === null && !created.sidecarUrl) {
         if (subtitlePreferenceRef.current !== null) setAddonSubtitle(pickAddonSubtitle(
           addonSubtitles, subtitlePreferenceRef.current ?? subtitleLanguage,
-          created.audioTracks[created.audioTrack]?.language, audioPreferenceRef.current, secondSubtitleLanguage,
+          created.audioTracks[created.audioTrack]?.language, startUnderstoodRef.current, secondSubtitleLanguage,
         ));
       }
     }).catch((value) => {
@@ -1588,7 +1593,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     // Late addon subtitles can only improve a choice the start made by itself: the language the
     // viewer reads before the second one, and never over dialogue they already understand.
     const spoken = session.audioTracks[session.audioTrack]?.language;
-    if (audioPreferenceRef.current && spoken === audioPreferenceRef.current) return;
+    if (startUnderstoodRef.current && spoken === startUnderstoodRef.current) return;
     const preferred = languageCode(subtitlePreferenceRef.current ?? undefined);
     const second = secondSubtitleLanguage === "none" || languageCode(secondSubtitleLanguage) === preferred
       ? ""
