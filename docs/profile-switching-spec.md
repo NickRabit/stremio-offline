@@ -1,6 +1,6 @@
 # Profile switching
 
-Status: implemented in 0.7.104; the behaviour as shipped is described in
+Status: **superseded** by [remembered-accounts-spec.md](remembered-accounts-spec.md): the administrator's switcher group is gone and each device remembers its own accounts. Kept for its history. Implemented in 0.7.104; the behaviour as shipped is described in
 [users.md](users.md#switching-profiles). Decided with the owner on 2026-11-14. The execution order is in
 [profile-switching-agent-task.md](profile-switching-agent-task.md); the visual
 study is in [profile-switching-prototype](profile-switching-prototype/README.md).
