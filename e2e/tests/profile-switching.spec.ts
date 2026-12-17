@@ -1,6 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
 import { openSettings } from "./nav";
 
+// One device holds one live session: signing in here as somebody else would revoke the shared
+// administrator session every later spec runs on, so these journeys start as a new device.
+test.use({ storageState: { cookies: [], origins: [] } });
+
 const admin = { username: "e2e-admin", password: "e2e-password" };
 const alpha = { username: "psw-alpha", password: "alpha-password" };
 const beta = { username: "psw-beta", password: "beta-password" };
