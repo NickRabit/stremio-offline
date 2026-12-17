@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { api } from "./api";
-import { setLocale, t } from "./i18n";
+import { localeTag, setLocale, t } from "./i18n";
 import { ChildModeProvider } from "./child-mode";
 import { CrewLine } from "./detail-copy";
 import { isTagLine, synopsisOf, TitleExtraFacts, TitleExtrasActions, TitleExtrasRows, trailerFromExtras, type TitleExtrasActionsValue } from "./TitleExtras";
@@ -614,6 +614,9 @@ describe("TitleExtraFacts", () => {
     const next = host.querySelector(".next-episode")!;
     expect(next.querySelector("b")!.textContent).toBe("S06E03 „The one“");
     expect(next.textContent).toContain("Next episode");
+    expect(next.querySelector(".next-episode-date")!.textContent).toBe(
+      new Date("2099-03-04").toLocaleDateString(localeTag("en"), { timeZone: "UTC" }),
+    );
   });
 
   it("returns nothing to draw when the extras carry none of the hero facts", () => {

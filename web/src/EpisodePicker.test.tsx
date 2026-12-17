@@ -11,16 +11,18 @@ const episodes: PickerEpisode[] = [
   { key: "/show/s02e01.mkv", season: 2, episode: 1, title: "Second season" },
 ];
 
-function Harness({ selected = null, onPick = vi.fn(), ratings, seasonPosters }: {
+function Harness({ selected = null, onPick = vi.fn(), ratings, seasonPosters, cards = false, rows = episodes }: {
   selected?: string | null;
   onPick?: (key: string) => void;
   ratings?: ReadonlyMap<string, EpisodeRating>;
   seasonPosters?: ReadonlyMap<number, string>;
+  cards?: boolean;
+  rows?: PickerEpisode[];
 }) {
   const [selectedKey, setSelectedKey] = useState(selected);
   const [season, setSeason] = useState<number | null>(null);
   return <EpisodePicker
-    episodes={episodes}
+    episodes={rows}
     selectedKey={selectedKey}
     onPick={(key) => { onPick(key); setSelectedKey(key); }}
     loading={false}
@@ -28,6 +30,7 @@ function Harness({ selected = null, onPick = vi.fn(), ratings, seasonPosters }: 
     onSeason={setSeason}
     ratings={ratings}
     seasonPosters={seasonPosters}
+    cards={cards}
   />;
 }
 
@@ -188,6 +191,49 @@ describe("EpisodePicker", () => {
     expect(host.querySelectorAll(".episode-list button")[1]!.querySelector(".episode-watched")).toBeNull();
   });
 
+  it("draws card frames, codes and synopses, and puts the code in an empty frame", async () => {
+    const rows = [
+      { key: "/with", season: 1, episode: 2, title: "With frame", still: "/frame.jpg", overview: "What happens." },
+      { key: "/without", season: 1, episode: 3, title: "Without frame" },
+    ];
+    await act(async () => { root.render(<Harness rows={rows} cards/>); });
+
+    const cards = host.querySelectorAll<HTMLButtonElement>(".episode-cards .episode-card-row");
+    expect(cards).toHaveLength(2);
+    expect(cards[0]!.querySelector(".episode-row-still img")!.getAttribute("src")).toBe("/frame.jpg");
+    expect(cards[0]!.querySelector(".episode-row-overview")!.textContent).toBe("What happens.");
+    expect(cards[0]!.querySelector(".episode-row-code")!.textContent).toBe("01×02");
+    expect(cards[1]!.querySelector(".episode-row-still img")).toBeNull();
+    expect(cards[1]!.querySelector(".episode-row-still b")!.textContent).toBe("01×03");
+  });
+
+  it("draws card length, rating and watched chips", async () => {
+    const rows = [{ key: "/a", season: 1, episode: 1, title: "A", runtimeMinutes: 49, watched: true }];
+    const ratings = new Map<string, EpisodeRating>([["/a", { rating: 8.4, votes: 1234 }]]);
+    await act(async () => { root.render(<Harness rows={rows} ratings={ratings} cards/>); });
+
+    const card = host.querySelector(".episode-card-row")!;
+    expect(card.querySelector(".episode-length")!.textContent).toBe(t("episodes.minutes", { minutes: 49 }));
+    expect(card.querySelector(".episode-rating")).not.toBeNull();
+    expect(card.querySelector(".episode-watched")).not.toBeNull();
+  });
+
+  it("picks a card in place and marks the chosen card as pressed", async () => {
+    const onPick = vi.fn();
+    const rows = [
+      { key: "/a", season: 1, episode: 1, title: "A" },
+      { key: "/b", season: 1, episode: 2, title: "B" },
+    ];
+    await act(async () => { root.render(<Harness rows={rows} cards selected="/a" onPick={onPick}/>); });
+
+    let cards = host.querySelectorAll<HTMLButtonElement>(".episode-card-row");
+    expect(cards[0]!.getAttribute("aria-pressed")).toBe("true");
+    await click(cards[1]!);
+    expect(onPick).toHaveBeenCalledWith("/b");
+    cards = host.querySelectorAll<HTMLButtonElement>(".episode-card-row");
+    expect(cards[1]!.getAttribute("aria-pressed")).toBe("true");
+  });
+
   it("offers season, up-to and show watched marks and calls their actions", async () => {
     const onSeason = vi.fn();
     const onUpTo = vi.fn();
@@ -198,6 +244,7 @@ describe("EpisodePicker", () => {
     });
 
     const trigger = host.querySelector<HTMLButtonElement>(".episode-watched-menu")!;
+    expect(trigger.getAttribute("aria-label")).toBe(t("episodes.watchedMenu"));
     const choose = async (label: string) => {
       await click(trigger);
       const item = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((button) => button.textContent === label);

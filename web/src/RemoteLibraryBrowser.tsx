@@ -74,6 +74,7 @@ interface Props {
   uiLanguage: string;
   /** Secure Mode, which decides how the trailer chip behaves. */
   secureMode: boolean;
+  hideSpoilers?: boolean;
   /** The app owns the trailer overlay; the chip only asks for it. */
   onTrailer: (trailer: Trailer) => void;
   /** Opens the app's gallery overlay with the pictures this detail already holds. */
@@ -254,7 +255,7 @@ const versionKey = (stream: Stream) => stream.name?.trim() ?? "";
 const episodeOrder = (left: RemoteItem, right: RemoteItem) =>
   (left.season ?? 0) - (right.season ?? 0) || (left.episode ?? 0) - (right.episode ?? 0) || left.name.localeCompare(right.name);
 
-export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLanguage, subtitleLanguage, secondSubtitleLanguage, subtitleMenuPreferredOnly, onError, libraryTileShape, onToggleLibraryShape, views, onPersistPrefs, onOpenChange, compact, onCompactChange, initialTarget, onPersonalChange, uiLanguage, secureMode, onTrailer, onGallery, resetSignal, downloadLibraries, onDownloadQueued, onCatalogueDownload, onSeriesBulk, onNotify, accountScope = "", addons = [], realDebridConfigured = false, sourceProfiles = null, defaultSort }: Props) {
+export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLanguage, subtitleLanguage, secondSubtitleLanguage, subtitleMenuPreferredOnly, onError, libraryTileShape, onToggleLibraryShape, views, onPersistPrefs, onOpenChange, compact, onCompactChange, initialTarget, onPersonalChange, uiLanguage, secureMode, hideSpoilers, onTrailer, onGallery, resetSignal, downloadLibraries, onDownloadQueued, onCatalogueDownload, onSeriesBulk, onNotify, accountScope = "", addons = [], realDebridConfigured = false, sourceProfiles = null, defaultSort }: Props) {
   useI18n();
   const { child } = useChildMode();
   // The listing effect must not restart when the shape changes. It still warms only the
@@ -1477,14 +1478,21 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
   };
   const episodePicker = series && detail && (detail.type === "series" || detail.type === "episode") ? <>
     <EpisodePicker
-      episodes={pickerEpisodes.map((episode) => ({
-        key: episode.id,
-        ...(episode.season != null ? { season: episode.season } : {}),
-        ...(episode.episode != null ? { episode: episode.episode } : {}),
-        title: episode.name,
-        ...(episode.durationTicks ? { runtimeMinutes: episode.durationTicks / 600_000_000 } : {}),
-        ...rowProgress(episode),
-      }))}
+      episodes={pickerEpisodes.map((episode) => {
+        const stored = itemStates[stateKey(selected?.id ?? "", episode.id)];
+        const spoilersVisible = !hideSpoilers || Boolean(stored?.watched) || (stored?.position ?? 0) > 0;
+        return {
+          key: episode.id,
+          ...(episode.season != null ? { season: episode.season } : {}),
+          ...(episode.episode != null ? { episode: episode.episode } : {}),
+          title: episode.name,
+          ...(episode.durationTicks ? { runtimeMinutes: episode.durationTicks / 600_000_000 } : {}),
+          ...rowProgress(episode),
+          ...(spoilersVisible && episode.wide ? { still: episode.wide } : {}),
+          ...(spoilersVisible && episode.overview && episode.overview.trim() !== episode.name.trim() ? { overview: episode.overview } : {}),
+        };
+      })}
+      cards
       selectedKey={detail.type === "episode" ? detail.id : null}
       onPick={(key) => {
         const episode = pickerEpisodes.find((candidate) => candidate.id === key);

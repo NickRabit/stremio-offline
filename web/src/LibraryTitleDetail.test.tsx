@@ -230,6 +230,34 @@ describe("LibraryTitleDetail sources", () => {
     expect(onGallery).toHaveBeenCalledWith(images, undefined);
   });
 
+  it("shows a portrait gallery beside the title and opens it from either poster", () => {
+    const onGallery = vi.fn();
+    const images = [poster("/poster.jpg"), still("/still.jpg")];
+    render({ gallery: images, onGallery });
+
+    expect(host.querySelector(".library-title-detail")!.classList.contains("has-poster")).toBe(true);
+    const column = host.querySelector<HTMLButtonElement>(".detail-poster")!;
+    const heading = host.querySelector<HTMLButtonElement>(".detail-heading-poster")!;
+    expect(column.querySelector("img")!.getAttribute("src")).toBe("/poster.jpg");
+    expect(heading.querySelector("img")!.getAttribute("src")).toBe("/poster.jpg");
+    click(column);
+    expect(onGallery).toHaveBeenCalledTimes(1);
+    expect(onGallery).toHaveBeenLastCalledWith(images, undefined);
+    onGallery.mockClear();
+    click(heading);
+    expect(onGallery).toHaveBeenCalledTimes(1);
+    expect(onGallery).toHaveBeenLastCalledWith(images, undefined);
+  });
+
+  it("keeps the corner gallery and no poster column when the first picture is wide", () => {
+    const images = [still("/wide.jpg"), poster("/poster.jpg")];
+    render({ gallery: images, onGallery: vi.fn() });
+
+    expect(host.querySelector(".library-title-detail")!.classList.contains("has-poster")).toBe(false);
+    expect(host.querySelector(".detail-poster")).toBeNull();
+    expect(host.querySelector(".gallery-open img")!.getAttribute("src")).toBe("/wide.jpg");
+  });
+
   it("falls back to the poster as the corner image when only a poster is known", () => {
     const onGallery = vi.fn();
     render({ poster: "/poster.jpg", onGallery });
@@ -1184,6 +1212,15 @@ describe("LibraryTitleDetail hero slots and the source that will play", () => {
     const line = host.querySelector(".library-detail-hero .meta-line")!;
     expect(line.textContent).toBe("1995 · Crime R");
     expect(line.querySelector(".age-badge")!.textContent).toBe("R");
+  });
+
+  it("draws facts as separate pieces without changing the line", () => {
+    const facts = "2017–2026 · Drama · 25 min";
+    render({ facts });
+    const line = host.querySelector(".library-detail-hero .meta-line")!;
+
+    expect(line.querySelectorAll(".meta-fact")).toHaveLength(3);
+    expect(line.textContent).toBe(facts);
   });
 
   it("names the source and the release file when the file name is not that source", () => {

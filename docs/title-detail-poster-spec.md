@@ -114,9 +114,9 @@ the finished branch: Grok, read-only, fresh context.
      on.
    - Local library series (`App.tsx`, the `EpisodePicker` passed as
      `episodes` to `LocalLibraryDetail`): `still` from `BrowseFile.wide`,
-     `overview` from `BrowseFile.description` (skip when equal to the series
-     synopsis or the episode name), progress from `BrowseFile.progress`,
-     `cards` on.
+     `overview` from `BrowseFile.description` (skip when equal to the episode
+     name; the list does not know the series synopsis, the chosen-episode card
+     still drops that one), progress from `BrowseFile.progress`, `cards` on.
    - Both under the same spoiler rule when the host has a hide-spoilers setting
      and a started/watched answer; where a host has none, show both.
 2. Tests for slice 0 and for 1, each one failing on `origin/main` first:
@@ -186,6 +186,13 @@ API 28, 31 and 34 emulators and the owner's Philips TV profile (minSdk 24).
   the poster column, the episode cards, the phone heading poster and the phone
   fixes; asked for slices B to D as separate PRs, implementers DeepSeek and
   Grok, no GPT.
+
+- **2026-12-17** -- Slice 1 (`DETAIL-CARDS-1`) implemented by DeepSeek in one
+  round: remote and local library details render episode cards with the
+  spoiler rule (remote reads `hideSpoilers` from a new prop and the stored item
+  state; local reads the watch marks and the file's progress). Tests added for
+  slices 0 and 1; the eight behaviour tests fail on `origin/main`. The local
+  path in `App.tsx` has no unit harness and is checked by hand.
 
 ## Next step
 

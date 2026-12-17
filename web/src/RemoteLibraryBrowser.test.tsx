@@ -1461,7 +1461,8 @@ describe("RemoteLibraryBrowser preferences and detail", () => {
     const show: RemoteItem = { id: "ser1", name: "Show", type: "series", providerIds: {} };
     browse = (url) => url.searchParams.get("type") === "episode"
       ? json(page([
-        { id: "e1", name: "Pilot", type: "episode", season: 1, episode: 1, seriesId: "ser1", providerIds: {} },
+        { id: "e1", name: "Pilot", type: "episode", season: 1, episode: 1, seriesId: "ser1", providerIds: {},
+          wide: "/episode-frame.jpg", overview: "A first flight." },
         { id: "e2", name: "Second", type: "episode", season: 1, episode: 2, seriesId: "ser1", providerIds: {} },
       ]))
       : json(page([show]));
@@ -1473,7 +1474,43 @@ describe("RemoteLibraryBrowser preferences and detail", () => {
     expect(episodes.searchParams.get("mode")).toBe("titles");
     expect(episodes.searchParams.get("limit")).toBe("60");
     expect(host.querySelector(".episode-card")!.textContent).toContain("Pilot");
-    expect(host.querySelectorAll(".episode-list button")).toHaveLength(2);
+    const cards = host.querySelectorAll(".episode-cards .episode-card-row");
+    expect(cards).toHaveLength(2);
+    expect(cards[0]!.querySelector(".episode-row-still img")!.getAttribute("src")).toBe("/episode-frame.jpg");
+    expect(cards[0]!.querySelector(".episode-row-overview")!.textContent).toBe("A first flight.");
+  });
+
+  it("hides remote episode frames and synopses until the stored state is watched or started", async () => {
+    const show: RemoteItem = { id: "ser1", name: "Show", type: "series", providerIds: {} };
+    const unseen: RemoteItem = {
+      id: "e1", name: "Pilot", type: "episode", season: 1, episode: 1, seriesId: "ser1", providerIds: {},
+      wide: "/unseen-frame.jpg", overview: "Not seen yet.",
+    };
+    const started: RemoteItem = {
+      id: "e2", name: "Started", type: "episode", season: 1, episode: 2, seriesId: "ser1", providerIds: {},
+      wide: "/started-frame.jpg", overview: "Already started.",
+    };
+    browse = (url) => json(page(url.searchParams.get("type") === "episode" ? [unseen, started] : [show]));
+    personal = () => json({ items: [{
+      kind: "remote", key: "remote:e2", title: "Started", provider: "jellyfin", libraryId: "rlib_a",
+      libraryName: "Music videos", itemId: "e2", itemType: "episode", season: 1, episode: 2,
+      progress: { position: 30, duration: 100 }, updatedAt: "2026-01-01T00:00:00.000Z",
+    }], total: 1 });
+    state = (url) => json({
+      key: "k", position: url.pathname.endsWith("/e2/state") ? 30 : 0, duration: 100,
+      favorite: false, watched: false,
+    });
+
+    await render({ hideSpoilers: true });
+    await click(host.querySelector(".remote-libraries .library-open")!);
+    await click(tileButtons()[0]!);
+    await untilBrowser(() => host.querySelector(".episode-card-row.selected .episode-row-still img") !== null);
+
+    const cards = host.querySelectorAll(".episode-card-row");
+    expect(cards[0]!.querySelector(".episode-row-still img")).toBeNull();
+    expect(cards[0]!.querySelector(".episode-row-overview")).toBeNull();
+    expect(cards[1]!.querySelector(".episode-row-still img")!.getAttribute("src")).toBe("/started-frame.jpg");
+    expect(cards[1]!.querySelector(".episode-row-overview")!.textContent).toBe("Already started.");
   });
 
   it("draws a series without episodes in the shared detail surface and opens its gallery", async () => {
