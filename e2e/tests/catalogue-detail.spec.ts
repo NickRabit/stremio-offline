@@ -210,7 +210,9 @@ test("an addon row loads near the screen and opens a paged grid layer", async ({
   await expect(tiles.nth(0)).toContainText("Studio First");
   await expect(tiles.nth(1)).toContainText("Studio Second");
 
-  await row.getByRole("button", { name: "Zobrazit vše", exact: true }).click();
+  // Two ways in: the heading button and the card at the end of the strip.
+  await expect(row.locator(".related.row-show-all")).toHaveText("Zobrazit vše");
+  await row.locator(".extras-row-head").getByRole("button", { name: "Zobrazit vše", exact: true }).click();
   const grid = main.locator(":scope > .addon-row-view");
   await expect(grid).toBeVisible();
   await expect(grid.locator("h3")).toHaveText("Studio: Example Studio");
@@ -223,6 +225,10 @@ test("an addon row loads near the screen and opens a paged grid layer", async ({
   await grid.getByRole("button", { name: "Zpět", exact: true }).click();
   await expect(main.locator(".addon-row-view")).toHaveCount(0);
   await expect(main.locator(".library-title-detail h2")).toHaveText("Zkušební film");
+
+  await row.locator(".related.row-show-all").click();
+  await expect(grid).toBeVisible();
+  await expect(grid.locator("h3")).toHaveText("Studio: Example Studio");
 });
 
 test("the full detail shows every film series part and opens a part's detail", async ({ page }) => {
