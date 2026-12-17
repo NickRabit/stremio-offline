@@ -339,7 +339,6 @@ export function ProfileSwitcher({ onClose, confirmStop, onSignOut, preselectId, 
               ? <div className="profile-row current" aria-current="true" key={profile.id}>
                   <Avatar name={profile.username} avatar={profile.avatar} size={42} className="profile-face"/>
                   <strong>{profile.username}</strong>
-                  {hintFor(profile) && <small>{hintFor(profile)}</small>}
                   <small>{t("profiles.current")}</small>
                 </div>
               : <div className="profile-row-wrap" key={profile.id}>
