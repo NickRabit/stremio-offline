@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addonRelated, addonRows, relatedShapeOf, type AddonRelatedEntry } from "./addon-related.js";
+import { addonRelated, addonRelatedMore, addonRows, relatedShapeOf, type AddonRelatedEntry } from "./addon-related.js";
 import type { MetaItem } from "./types.js";
 
 const withExtension = (extension: unknown): MetaItem => ({
@@ -78,6 +78,54 @@ test("addon related reads v1 and v2 and ignores unsupported versions and untouch
     name: "Source",
     stremioOffline: { v: 1, related },
   }, current), undefined);
+});
+
+test("addon relatedMore reads v1 and v2 and keeps a pinned target with sorted normalized extras", () => {
+  const calls: unknown[] = [];
+  for (const v of [1, 2]) {
+    const result = addonRelatedMore(withExtension({
+      v,
+      related: [{ type: "movie", id: "mpa:test:2", name: "Valid" }],
+      relatedMore: {
+        type: "series",
+        catalog: "example-related",
+        extra: { studio: "  example-studio  ", cast: "example-cast" },
+      },
+    }), (...args) => {
+      calls.push(args);
+      return true;
+    });
+
+    assert.deepEqual(result, {
+      addon: "related",
+      type: "series",
+      catalog: "example-related",
+      extra: { cast: "example-cast", studio: "example-studio" },
+    });
+  }
+  assert.deepEqual(calls, [
+    ["related", "series", "example-related", ["cast", "studio"]],
+    ["related", "series", "example-related", ["cast", "studio"]],
+  ]);
+});
+
+test("addon relatedMore rejects unpinned and invalid targets", () => {
+  const target = {
+    type: "movie",
+    catalog: "example-related",
+    extra: { related: "example-title" },
+  };
+  const run = (
+    more: unknown,
+    pinned = (_addon: string, _type: string, _catalog: string, _names: string[]) => true,
+  ) => addonRelatedMore(withExtension({ v: 1, related: [], relatedMore: more }), pinned);
+
+  assert.equal(run(target, () => false), undefined);
+  assert.equal(run({ ...target, type: "collection" }), undefined);
+  assert.equal(run({ ...target, catalog: "https://example.test/catalog" }), undefined);
+  assert.equal(run({ ...target, extra: { related: "one", cast: "two", genre: "three" } }), undefined);
+  assert.equal(run({ ...target, extra: { related: "bad\u0000title" } }), undefined);
+  assert.equal(addonRelatedMore(withExtension({ v: 3, related: [], relatedMore: target }), () => true), undefined);
 });
 
 test("relatedShapeOf only names a uniform landscape or square row", () => {

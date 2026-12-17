@@ -8,7 +8,7 @@ import { setLocale, t } from "./i18n";
 import { ChildModeProvider } from "./child-mode";
 import { CrewLine } from "./detail-copy";
 import { isTagLine, synopsisOf, TitleExtraFacts, TitleExtrasActions, TitleExtrasRows, trailerFromExtras, type TitleExtrasActionsValue } from "./TitleExtras";
-import type { FilmSeries, FilmSeriesPart, TitleExtras } from "./types";
+import type { FilmSeries, FilmSeriesPart, TitleExtras, TitleRow } from "./types";
 
 class RecordingIntersectionObserver {
   static instances: RecordingIntersectionObserver[] = [];
@@ -291,6 +291,47 @@ describe("TitleExtrasRows", () => {
     mount(<TitleExtrasRows extras={extras("square")} loading={false}/>, actions);
     expect(relatedRow().classList.contains("related-square")).toBe(true);
     expect(relatedRow().classList.contains("related-landscape")).toBe(false);
+  });
+
+  it("opens the related grid from the heading and end card when relatedMore is present", () => {
+    const actions = { searchPerson: vi.fn(), openTitle: vi.fn(), openRow: vi.fn() };
+    const currentTitle = { type: "series" as const, id: "tt-source" };
+    const relatedMore = {
+      addon: "example-addon",
+      type: "movie" as const,
+      catalog: "example-related",
+      extra: { related: "example-title" },
+    };
+    const row: TitleRow = {
+      kind: "related",
+      name: "",
+      items: [],
+      more: relatedMore,
+      shape: "landscape",
+    };
+    mount(<TitleExtrasRows extras={{ ...cast, relatedShape: "landscape", relatedMore }} loading={false} currentTitle={currentTitle}/>, actions);
+    const related = [...host.querySelectorAll<HTMLElement>(".title-extras > .extras-row")]
+      .find((element) => element.querySelector("h3")?.textContent === t("detail.related"))!;
+    const heading = related.querySelector<HTMLButtonElement>(".extras-row-head .row-head-show-all")!;
+    const endCard = related.querySelector<HTMLButtonElement>(".related.row-show-all")!;
+    expect(heading.textContent).toBe("Show all");
+    expect(endCard.textContent).toBe("Show all");
+
+    act(() => { heading.click(); });
+    expect(actions.openRow).toHaveBeenCalledWith(row, currentTitle);
+    actions.openRow.mockClear();
+    act(() => { endCard.click(); });
+    expect(actions.openRow).toHaveBeenCalledWith(row, currentTitle);
+  });
+
+  it("leaves the related row without grid entries when relatedMore is absent", () => {
+    mount(<TitleExtrasRows extras={cast} loading={false}/>);
+    const related = [...host.querySelectorAll<HTMLElement>(".title-extras > .extras-row")]
+      .find((element) => element.querySelector("h3")?.textContent === t("detail.related"))!;
+
+    expect(related.querySelector(".extras-row-head")).toBeNull();
+    expect(related.querySelector(".row-head-show-all")).toBeNull();
+    expect(related.querySelector(".row-show-all")).toBeNull();
   });
 
   it("draws addon rows with their tiles after related titles", () => {

@@ -66,8 +66,15 @@ class AddonRowsTest {
     api: FakeTvApi = FakeTvApi(),
     rows: List<TitleRowDto>,
     related: List<RelatedTitleDto> = listOf(this.related),
+    relatedMore: RowMoreDto? = null,
+    relatedShape: String? = null,
   ): TitleExtrasState {
-    api.titleExtrasValue = TitleExtrasDto(related = related, rows = rows)
+    api.titleExtrasValue = TitleExtrasDto(
+      related = related,
+      relatedShape = relatedShape,
+      relatedMore = relatedMore,
+      rows = rows,
+    )
     return TitleExtrasState().also { state ->
       runBlocking { state.load(api, "movie", "current", "en") }
     }
@@ -220,6 +227,89 @@ class AddonRowsTest {
     mount(state)
 
     compose.onNodeWithTag(addonRowShowAllTag(0)).assertDoesNotExist()
+  }
+
+  @Test
+  fun `related Show all requires both relatedMore and an opener`() {
+    var opener by mutableStateOf<((TitleRowDto, String) -> Unit)?>(null)
+    val state = loaded(rows = emptyList(), related = listOf(first))
+    compose.setContent {
+      CompositionLocalProvider(LocalAddonRowOpener provides opener) {
+        TitleExtrasRows(
+          state = state,
+          imageUrl = { null },
+          onPerson = {},
+          onRelated = {},
+          onUpFromRows = {},
+          videoResolver = { false },
+        )
+      }
+    }
+    compose.waitForIdle()
+    compose.onNodeWithTag(RELATED_SHOW_ALL_KEY).assertDoesNotExist()
+
+    compose.runOnIdle { opener = { _, _ -> } }
+    compose.waitForIdle()
+    compose.onNodeWithTag(RELATED_SHOW_ALL_KEY).assertDoesNotExist()
+
+    compose.runOnIdle {
+      state.extras = state.extras?.copy(
+        relatedMore = RowMoreDto(
+          addon = "example-addon",
+          type = "movie",
+          catalog = "example-related",
+          extra = mapOf("related" to "example-title"),
+        ),
+      )
+    }
+    compose.waitForIdle()
+    compose.onNodeWithTag(RELATED_SHOW_ALL_KEY).assertExists()
+  }
+
+  @Test
+  fun `related Show all follows the preview, is reachable with the D-pad and opens the related row`() {
+    val relatedTitles = (0 until 15).map {
+      RelatedTitleDto(type = "movie", id = "related-$it", name = "Related $it")
+    }
+    val relatedMore = RowMoreDto(
+      addon = "example-addon",
+      type = "movie",
+      catalog = "example-related",
+      extra = mapOf("related" to "example-title"),
+    )
+    var opened: Pair<TitleRowDto, String>? = null
+    val state = loaded(
+      rows = emptyList(),
+      related = relatedTitles,
+      relatedMore = relatedMore,
+      relatedShape = "landscape",
+    )
+    mount(state, opener = { row, key -> opened = row to key })
+
+    compose.onNodeWithTag(relatedTitleTag("related-0"))
+      .performSemanticsAction(SemanticsActions.RequestFocus)
+    for (index in 1 until AddonRowPreview) {
+      compose.onRoot().performKeyInput { pressKey(Key.DirectionRight) }
+      compose.waitForIdle()
+      compose.onNodeWithTag(relatedTitleTag("related-$index")).assertIsFocused()
+    }
+    compose.onRoot().performKeyInput { pressKey(Key.DirectionRight) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(RELATED_SHOW_ALL_KEY).assertIsFocused()
+
+    compose.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
+    compose.waitForIdle()
+    assertEquals(
+      TitleRowDto(
+        kind = "related",
+        name = "",
+        items = emptyList(),
+        shape = "landscape",
+        more = relatedMore,
+      ),
+      opened?.first,
+    )
+    assertEquals(RELATED_SHOW_ALL_KEY, opened?.second)
   }
 
   @Test

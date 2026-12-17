@@ -61,7 +61,7 @@ export function AddonRowView({ row, currentTitle, initialScroll, onBack, onOpenT
   onBack: () => void;
   onOpenTitle: (title: RelatedTitle) => void;
 }) {
-  useI18n();
+  const { t: translate } = useI18n();
   const more = row.more;
   const currentKey = currentTitle ? itemKey(currentTitle) : undefined;
   const cacheKey = rowCacheKey(row, currentTitle);
@@ -235,7 +235,9 @@ export function AddonRowView({ row, currentTitle, initialScroll, onBack, onOpenT
     return () => observer.disconnect();
   }, [hasMore, loadingMore, moreFailed, items.length, more?.addon, more?.type, more?.catalog, more?.extra, currentKey]);
 
-  const heading = t(`detail.row.${row.kind}`, { name: row.name });
+  const heading = row.kind === "related"
+    ? translate("detail.related")
+    : translate(`detail.row.${row.kind}`, { name: row.name });
   const failed = phase === "failed" || moreFailed;
 
   return <section ref={pageRef} className="addon-row-view" tabIndex={-1} aria-label={heading}>

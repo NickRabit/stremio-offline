@@ -106,6 +106,35 @@ describe("AddonRowView", () => {
     expect(page).toHaveBeenCalledTimes(3);
   });
 
+  it("shows the related heading and pages with the related extra", async () => {
+    const relatedRow: TitleRow = {
+      kind: "related",
+      name: "",
+      items: [],
+      more: {
+        addon: "example-addon",
+        type: "movie",
+        catalog: "example-related",
+        extra: { related: "example-title" },
+      },
+    };
+    const page = vi.spyOn(api, "catalogPage")
+      .mockResolvedValueOnce([meta("first", "First"), meta("second", "Second")])
+      .mockResolvedValueOnce([meta("third", "Third")]);
+    await mount(relatedRow);
+    await vi.waitFor(() => expect(host.querySelectorAll(".poster-card")).toHaveLength(2));
+    expect(host.querySelector("h3")?.textContent).toBe(t("detail.related"));
+    expect(page.mock.calls[0]?.slice(0, 5)).toEqual([
+      "example-addon", "movie", "example-related", { related: "example-title" }, 0,
+    ]);
+
+    await trigger();
+    await vi.waitFor(() => expect(host.querySelectorAll(".poster-card")).toHaveLength(3));
+    expect(page.mock.calls[1]?.slice(0, 5)).toEqual([
+      "example-addon", "movie", "example-related", { related: "example-title" }, 2,
+    ]);
+  });
+
   it("stops when a page adds nothing new", async () => {
     const page = vi.spyOn(api, "catalogPage")
       .mockResolvedValueOnce([meta("first", "First"), meta("second", "Second")])

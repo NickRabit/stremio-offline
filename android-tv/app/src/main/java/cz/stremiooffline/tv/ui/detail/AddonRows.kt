@@ -421,7 +421,7 @@ internal fun sharedPosterShape(metas: List<MetaDto>): String? {
 internal fun TitleExtrasDto.addonRows(): List<TitleRowDto> =
   rows.filter { it.kind in addonRowKinds }.take(3)
 
-private val ShowAllIcon: ImageVector = ImageVector.Builder(
+internal val ShowAllIcon: ImageVector = ImageVector.Builder(
   name = "ShowAll",
   defaultWidth = 24.dp,
   defaultHeight = 24.dp,

@@ -73,7 +73,7 @@ fun AddonRowScreen(
   onOpenTitle: (RelatedTitleDto, String) -> Unit,
   onBack: () -> Unit,
 ) {
-  if (args.row.kind !in addonRowKinds) return
+  if (args.row.kind !in addonRowKinds && args.row.kind != "related") return
   val more = args.row.more
   var retry by remember(args) { mutableIntStateOf(0) }
   var phase by remember(args) {
@@ -342,5 +342,6 @@ internal fun addonRowHeading(row: TitleRowDto): String? = when (row.kind) {
   "studio" -> stringResource(R.string.detail_row_studio, row.name)
   "cast" -> stringResource(R.string.detail_row_cast, row.name)
   "collection" -> stringResource(R.string.detail_row_collection, row.name)
+  "related" -> stringResource(R.string.detail_related)
   else -> null
 }

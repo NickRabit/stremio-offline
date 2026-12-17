@@ -231,6 +231,48 @@ test("an addon row loads near the screen and opens a paged grid layer", async ({
   await expect(grid.locator("h3")).toHaveText("Studio: Example Studio");
 });
 
+test("an addon related row opens its paged grid and returns with Back", async ({ page }) => {
+  await page.route("**/api/meta/movie/tt-e2e-movie/extras*", (route) => route.fulfill({ json: {
+    source: "addon",
+    related: [
+      { type: "movie", id: "tt-e2e-related-1", name: "Example Related First" },
+      { type: "movie", id: "tt-e2e-related-2", name: "Example Related Second" },
+    ],
+    relatedMore: {
+      addon: "example-addon",
+      type: "movie",
+      catalog: "example-related",
+      extra: { related: "example-title" },
+    },
+  } }));
+  await page.route((url) => url.pathname === "/api/catalog" && url.searchParams.get("extra.related") === "example-title",
+    (route) => route.fulfill({ json: [
+      { type: "movie", id: "tt-e2e-related-more-1", name: "Related More First", releaseInfo: "2024" },
+      { type: "movie", id: "tt-e2e-related-more-2", name: "Related More Second", releaseInfo: "2025" },
+    ] }));
+  await openCatalogue(page, /Filmy/);
+  await page.getByRole("button", { name: /Zkušební film/ }).click();
+  await info(page).click();
+  const main = page.locator("main.view-title-detail");
+  const row = main.locator(".title-extras .extras-row:has(.extras-row-head)");
+  await row.scrollIntoViewIfNeeded();
+  await expect(row.locator("h3")).toHaveText("Podobné tituly");
+  await expect(row.locator(".related.row-show-all")).toHaveText("Zobrazit vše");
+
+  await row.locator(".extras-row-head").getByRole("button", { name: "Zobrazit vše", exact: true }).click();
+  const grid = main.locator(":scope > .addon-row-view");
+  await expect(grid).toBeVisible();
+  await expect(grid.locator("h3")).toHaveText("Podobné tituly");
+  const cards = grid.locator(".poster-card");
+  await expect(cards).toHaveCount(2);
+  await expect(cards.nth(0)).toContainText("Related More First");
+  await expect(cards.nth(1)).toContainText("Related More Second");
+
+  await grid.getByRole("button", { name: "Zpět", exact: true }).click();
+  await expect(grid).toHaveCount(0);
+  await expect(main.locator(".library-title-detail h2")).toHaveText("Zkušební film");
+});
+
 test("the full detail shows every film series part and opens a part's detail", async ({ page }) => {
   await page.route("**/api/meta/movie/*/film-series*", (route) => route.fulfill({ json: {
     series: {

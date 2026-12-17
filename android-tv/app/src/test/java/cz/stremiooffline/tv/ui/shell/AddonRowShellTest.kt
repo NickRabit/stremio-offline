@@ -29,6 +29,7 @@ import cz.stremiooffline.tv.ui.FakeTvApi
 import cz.stremiooffline.tv.ui.catalog.TagCatalogPrimary
 import cz.stremiooffline.tv.ui.catalogPageKey
 import cz.stremiooffline.tv.ui.detail.TagAddonRowScreen
+import cz.stremiooffline.tv.ui.detail.RELATED_SHOW_ALL_KEY
 import cz.stremiooffline.tv.ui.detail.addonRowShowAllTag
 import cz.stremiooffline.tv.ui.detail.relatedTitleTag
 import org.junit.After
@@ -83,6 +84,19 @@ class AddonRowShellTest {
       catalogExtraPages[catalogPageKey("addon", "movie", "studio", extra)] =
         listOf(listOf(MetaDto(id = "tt2", type = "movie", name = "Pulp Fiction")))
     }
+  }
+
+  private fun relatedApi(): FakeTvApi = api().apply {
+    val extra = mapOf("related" to "example-title")
+    titleExtrasValue = TitleExtrasDto(
+      related = listOf(
+        RelatedTitleDto(type = "movie", id = "tt2", name = "Pulp Fiction"),
+        RelatedTitleDto(type = "movie", id = "tt3", name = "Related Other"),
+      ),
+      relatedMore = RowMoreDto("example-addon", "movie", "example-related", extra),
+    )
+    catalogExtraPages[catalogPageKey("example-addon", "movie", "example-related", extra)] =
+      listOf(listOf(MetaDto(id = "tt2", type = "movie", name = "Pulp Fiction")))
   }
 
   private fun launch(api: FakeTvApi) {
@@ -148,5 +162,23 @@ class AddonRowShellTest {
     compose.onNodeWithTag(TagAddonRowScreen).assertDoesNotExist()
     compose.onNodeWithTag(TagCatalogPrimary).assertExists()
     waitFocused(addonRowShowAllTag(0))
+  }
+
+  @Test
+  fun `Back from the related grid restores focus to its Show all card`() {
+    val api = relatedApi()
+    launch(api)
+    openDetail(api)
+
+    compose.onNodeWithTag(RELATED_SHOW_ALL_KEY)
+      .performSemanticsAction(SemanticsActions.RequestFocus)
+    press(Key.DirectionCenter)
+    compose.waitUntil(5_000) { api.catalogPageRequests.isNotEmpty() }
+    compose.onNodeWithTag(TagAddonRowScreen).assertExists()
+
+    back()
+    compose.onNodeWithTag(TagAddonRowScreen).assertDoesNotExist()
+    compose.onNodeWithTag(TagCatalogPrimary).assertExists()
+    waitFocused(RELATED_SHOW_ALL_KEY)
   }
 }

@@ -232,6 +232,26 @@ export function TitleExtrasRows({ extras, loading, filmSeries, secureMode = fals
   const seriesParts = filmSeries && filmSeries.parts.length >= 2 ? filmSeries.parts : [];
   if (!people.length && !related.length && !rows.length && !videos.length && !seriesParts.length) return null;
   const strip = peopleInStripOrder(people);
+  const relatedRow: TitleRow | undefined = extras?.relatedMore
+    ? {
+        kind: "related",
+        name: "",
+        items: [],
+        more: extras.relatedMore,
+        ...(extras.relatedShape ? { shape: extras.relatedShape } : {}),
+      }
+    : undefined;
+  const openRelatedRow = relatedRow
+    ? () => currentTitle ? actions.openRow(relatedRow, currentTitle) : actions.openRow(relatedRow)
+    : undefined;
+  const relatedHeading = openRelatedRow
+    ? <div className="extras-row-head">
+        <h3>{translate("detail.related")}</h3>
+        <button type="button" className="resume-show-all row-head-show-all" onClick={openRelatedRow}>
+          {translate("detail.row.showAll")}<ChevronRight aria-hidden="true"/>
+        </button>
+      </div>
+    : <h3>{translate("detail.related")}</h3>;
   const openVideo = (video: TitleVideo) => {
     const trailer: Trailer = { youtubeId: video.key, title: video.name, provider: "tmdb" };
     const action = trailerAction(trailer, secureMode);
@@ -269,8 +289,13 @@ export function TitleExtrasRows({ extras, loading, filmSeries, secureMode = fals
       onOpen={(target) => remoteFirst ? actions.openTitle(target, { remoteFirst }) : actions.openTitle(target)}
     />}
     {related.length > 0 && <div className={`extras-row${extras?.relatedShape ? ` related-${extras.relatedShape}` : ""}`}>
-      <h3>{translate("detail.related")}</h3>
-      <ExtrasStrip>{related.map((title) => <RelatedTile key={`${title.type}:${title.id}`} title={title} onOpen={(target) => remoteFirst ? actions.openTitle(target, { remoteFirst }) : actions.openTitle(target)}/>)}</ExtrasStrip>
+      {relatedHeading}
+      <ExtrasStrip>
+        {related.map((title) => <RelatedTile key={`${title.type}:${title.id}`} title={title} onOpen={(target) => remoteFirst ? actions.openTitle(target, { remoteFirst }) : actions.openTitle(target)}/>)}
+        {openRelatedRow && <button type="button" className="related row-show-all" onClick={openRelatedRow}>
+          <span className="related-art">{translate("detail.row.showAll")}</span>
+        </button>}
+      </ExtrasStrip>
     </div>}
     {rows.map((row, index) => <AddonRow key={`${currentTitle?.type ?? ""}:${currentTitle?.id ?? ""}:${row.kind}:${row.name}:${index}`} row={row} currentTitle={currentTitle} remoteFirst={remoteFirst}/>)}
   </section>;
@@ -337,7 +362,10 @@ function AddonRow({ row, currentTitle, remoteFirst }: {
   if (state === "failed") return null;
   const openRow = () => currentTitle ? actions.openRow(row, currentTitle) : actions.openRow(row);
   // The end tile sits past a full strip, so the heading carries the same way in, as Home rows do.
-  const title = <h3>{translate(`detail.row.${row.kind}`, { name: row.name })}</h3>;
+  const headingText = row.kind === "related"
+    ? translate("detail.related")
+    : translate(`detail.row.${row.kind}`, { name: row.name });
+  const title = <h3>{headingText}</h3>;
   const heading = row.more ? <div className="extras-row-head">
     {title}
     <button type="button" className="resume-show-all row-head-show-all" onClick={openRow}>{translate("detail.row.showAll")}<ChevronRight aria-hidden="true"/></button>
