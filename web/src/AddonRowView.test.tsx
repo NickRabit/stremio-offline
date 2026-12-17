@@ -85,6 +85,23 @@ const trigger = async (observer = RecordingIntersectionObserver.instances.at(-1)
 };
 
 describe("AddonRowView", () => {
+  it("leads back through the detail's breadcrumb bar, naming the title it came from", async () => {
+    vi.spyOn(api, "catalogPage").mockResolvedValue([meta("first", "First")]);
+    const onBack = vi.fn();
+    act(() => {
+      root.render(<AddonRowView row={row} sourceName="Source title" onBack={onBack} onOpenTitle={vi.fn()}/>);
+    });
+    const crumbs = host.querySelector(".browse-head nav.crumbs")!;
+    expect(crumbs).not.toBeNull();
+    expect(host.querySelector(".search-return")).toBeNull();
+    const buttons = [...crumbs.querySelectorAll("button")];
+    expect(buttons.map((button) => button.getAttribute("aria-label") ?? button.textContent)).toEqual(["Back", "Source title", "Studio: Example Studio"]);
+    expect(buttons[2]!.disabled).toBe(true);
+    act(() => buttons[0]!.click());
+    act(() => buttons[1]!.click());
+    expect(onBack).toHaveBeenCalledTimes(2);
+  });
+
   it("pages with skip and stops on an empty page", async () => {
     const page = vi.spyOn(api, "catalogPage")
       .mockResolvedValueOnce([meta("first", "First"), meta("second", "Second")])
@@ -104,6 +121,35 @@ describe("AddonRowView", () => {
     expect(page.mock.calls[2]?.slice(0, 5)).toEqual(["example-addon", "movie", "studio", { studio: "example" }, 3]);
     expect(host.querySelector(".addon-row-sentinel")).toBeNull();
     expect(page).toHaveBeenCalledTimes(3);
+  });
+
+  it("shows the related heading and pages with the related extra", async () => {
+    const relatedRow: TitleRow = {
+      kind: "related",
+      name: "",
+      items: [],
+      more: {
+        addon: "example-addon",
+        type: "movie",
+        catalog: "example-related",
+        extra: { related: "example-title" },
+      },
+    };
+    const page = vi.spyOn(api, "catalogPage")
+      .mockResolvedValueOnce([meta("first", "First"), meta("second", "Second")])
+      .mockResolvedValueOnce([meta("third", "Third")]);
+    await mount(relatedRow);
+    await vi.waitFor(() => expect(host.querySelectorAll(".poster-card")).toHaveLength(2));
+    expect(host.querySelector("h3")?.textContent).toBe(t("detail.related"));
+    expect(page.mock.calls[0]?.slice(0, 5)).toEqual([
+      "example-addon", "movie", "example-related", { related: "example-title" }, 0,
+    ]);
+
+    await trigger();
+    await vi.waitFor(() => expect(host.querySelectorAll(".poster-card")).toHaveLength(3));
+    expect(page.mock.calls[1]?.slice(0, 5)).toEqual([
+      "example-addon", "movie", "example-related", { related: "example-title" }, 2,
+    ]);
   });
 
   it("stops when a page adds nothing new", async () => {
@@ -133,6 +179,25 @@ describe("AddonRowView", () => {
     await vi.waitFor(() => expect(host.querySelectorAll(".poster-card")).toHaveLength(4));
     await vi.waitFor(() => expect(host.querySelector<HTMLElement>(".addon-row-view")!.scrollTop).toBe(240));
     expect(page).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks for a failed later page again after Back restores the grid", async () => {
+    const page = vi.spyOn(api, "catalogPage")
+      .mockResolvedValueOnce([meta("first", "First"), meta("second", "Second")])
+      .mockRejectedValueOnce(new Error("failed"))
+      .mockResolvedValueOnce([meta("third", "Third")]);
+    await mount();
+    await vi.waitFor(() => expect(host.querySelectorAll(".poster-card")).toHaveLength(2));
+    await trigger();
+    await vi.waitFor(() => expect(page).toHaveBeenCalledTimes(2));
+
+    act(() => { root.render(<></>); });
+    render(row, undefined, 120);
+    await vi.waitFor(() => expect(host.querySelectorAll(".poster-card")).toHaveLength(2));
+    expect(host.querySelector(".addon-row-sentinel")).not.toBeNull();
+    await trigger();
+    await vi.waitFor(() => expect(host.querySelectorAll(".poster-card")).toHaveLength(3));
+    expect(page.mock.calls.map((call) => call[4])).toEqual([0, 2, 2]);
   });
 
   it("starts from page zero when opened without an initial scroll", async () => {

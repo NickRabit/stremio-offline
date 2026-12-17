@@ -221,6 +221,8 @@ interface TitleExtras {
   /** Up to three more rows from the metadata addon (studio, cast, collection),
    *  drawn after related; absent when the addon sends none. */
   rows?: TitleRow[];
+  /** A pinned catalogue that lists the addon's related row in full. */
+  relatedMore?: { addon: string; type: string; catalog: string; extra: Record<string, string> };
 }
 
 interface TitleRow {
@@ -264,6 +266,8 @@ answers `{ people: [], related: [], source: "addon" }`.
 Related titles may come from the addon that supplied the title's metadata
 (extension `stremioOffline` v1 or v2); a non-empty addon list replaces TMDB related,
 and a list whose cards are all landscape or all square sets `relatedShape`.
+The extension's `relatedMore` opens that row's pinned catalogue when the addon
+owns the related row; it has the same shape and validation as a row's `more`.
 Version 2 adds `rows`. A row's `more` names a *pinned* catalogue: one that
 declares a required extra other than search, skip and genre. Pinned catalogues
 never appear on Home, in the catalogue lists or in the TV mirror, and

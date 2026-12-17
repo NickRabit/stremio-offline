@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { addonRelated, addonRows, relatedShapeOf, type AddonRelatedEntry, type RelatedShape } from "./addon-related.js";
+import { addonRelated, addonRelatedMore, addonRows, relatedShapeOf, type AddonRelatedEntry, type RelatedShape } from "./addon-related.js";
 import type { FetchLike } from "./debrid.js";
 import type { MetaItem } from "./types.js";
 import { OutboundError } from "./outbound.js";
@@ -78,6 +78,12 @@ export interface TitleExtras {
   /** The related row's card shape when the addon list owns the row and all of
    *  it shares one non-poster shape. Absent means 2:3 posters. */
   relatedShape?: RelatedShape;
+  relatedMore?: {
+    addon: string;
+    type: "movie" | "series";
+    catalog: string;
+    extra: Record<string, string>;
+  };
   ratings: TitleRatings;
   videos: TitleVideo[];
   ageRating?: string;
@@ -733,6 +739,9 @@ export async function titleExtras(
     ? addon.entries.filter((entry) => deps.claimsMeta!(addon.addon, entry.type, entry.id))
     : [];
   const relatedShape = relatedShapeOf(addonEntries);
+  const relatedMore = deps.claimsMeta && addonEntries.length > 0
+    ? addonRelatedMore(meta, deps.pinnedCatalogue ?? (() => false))
+    : undefined;
   const relatedSource = addonEntries.length
     ? addonEntries.map((entry) => ({
         type: entry.type,
@@ -769,6 +778,7 @@ export async function titleExtras(
     related,
     ...(survivingRows.length ? { rows: survivingRows } : {}),
     ...(addonEntries.length && relatedShape ? { relatedShape } : {}),
+    ...(relatedMore ? { relatedMore } : {}),
     ratings: {
       ...(imdb ? { imdb } : {}),
       ...(part?.tmdb != null ? { tmdb: part.tmdb } : {}),

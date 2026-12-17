@@ -400,10 +400,18 @@ links for plain Stremio are therefore harmless here and need no change.
    and the page-cache key at both callers.
 3. **Web "see all"** reuses the catalogue grid with a pinned launch context
    (addon, type, catalogue, extras, heading) that stays out of the picker and
-   the remembered catalogue; Back returns to the detail and its row.
+   the remembered catalogue; Back returns to the detail and its row. The way
+   in is a "Show all" button beside the row heading, as on Home rows, and a
+   card at the end of the strip. The heading button is there from the start,
+   before the row's first page loads; the end card alone sat about five
+   screens to the right and went unnoticed.
+   When the addon sends `relatedMore`, the related row gets the same two ways
+   into the grid.
 4. **TV "see all"** is a new Shell overlay destination with arguments, like
    `PersonScreen`, with its own small grid composable. `CatalogScreen` stays a
-   rail section.
+   rail section. The way in is the card at the end of the row, so a TV row
+   previews only 10 titles (`AddonRowPreview`) to keep that card a few presses
+   away.
 5. **At most three addon rows per detail**, after related, each its own
    composable outside `CatalogDetailScreen`, each joining the focus chain
    (related gains a down edge) and back-focus restoration.
@@ -422,6 +430,11 @@ links for plain Stremio are therefore harmless here and need no change.
   "stremioOffline": {
     "v": 2,
     "related": [],
+    "relatedMore": {
+      "type": "movie",
+      "catalog": "example-related",
+      "extra": { "related": "example-title" }
+    },
     "rows": [
       {
         "kind": "studio",
@@ -443,6 +456,9 @@ links for plain Stremio are therefore harmless here and need no change.
 - The server keeps `more` only when that addon's manifest declares the
   catalogue, the catalogue is pinned (decision 1) and declares every name in
   `extra` (one or two entries, short strings).
+- `relatedMore` has the same shape and validation as a row's `more`, and may
+  sit on a v1 or v2 extension. It is kept only when that same addon's related
+  list owns the related row.
 - At most three rows survive, in the addon's order; the rest are dropped.
 - The answer to the client carries the rows next to `related` in `/extras`,
   with `more` reduced to what `/api/catalog` needs. `v: 1` answers keep

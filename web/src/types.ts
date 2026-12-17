@@ -96,7 +96,7 @@ export interface RelatedTitle {
   inLibrary?: boolean;
 }
 export interface TitleRow {
-  kind: "studio" | "cast" | "collection";
+  kind: "studio" | "cast" | "collection" | "related";
   name: string;
   items: RelatedTitle[];
   shape?: "landscape" | "square";
@@ -128,6 +128,12 @@ export interface TitleExtras {
   related: RelatedTitle[];
   rows?: TitleRow[];
   relatedShape?: "landscape" | "square";
+  relatedMore?: {
+    addon: string;
+    type: "movie" | "series";
+    catalog: string;
+    extra: Record<string, string>;
+  };
   ageRating?: string;
   /** The region the age rating was issued for, as an ISO region code. */
   ageRatingRegion?: string;

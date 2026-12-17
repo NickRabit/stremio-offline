@@ -123,6 +123,41 @@ export function addonRelated(
   return entries.length ? { addon: source.addon, entries } : undefined;
 }
 
+function checkedMore(
+  value: unknown,
+  addon: string,
+  isPinned: (addon: string, type: "movie" | "series", catalog: string, names: string[]) => boolean,
+): AddonRow["more"] {
+  if (!isRecord(value)
+    || (value.type !== "movie" && value.type !== "series")
+    || !validId(value.catalog)
+    || !isRecord(value.extra)) return undefined;
+  const raw = Object.entries(value.extra);
+  if (raw.length < 1 || raw.length > 2) return undefined;
+  const extraEntries: Array<[string, string]> = [];
+  for (const [extraName, extraValue] of raw) {
+    const normalized = normalizeNamedExtra(extraName, extraValue);
+    if (!normalized) return undefined;
+    extraEntries.push([normalized.name, normalized.value]);
+  }
+  extraEntries.sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0);
+  const extra = Object.fromEntries(extraEntries);
+  if (!isPinned(addon, value.type, value.catalog, Object.keys(extra))) return undefined;
+  return { type: value.type, catalog: value.catalog, extra };
+}
+
+export function addonRelatedMore(
+  meta: MetaItem | null,
+  isPinned: (addon: string, type: "movie" | "series", catalog: string, names: string[]) => boolean,
+): { addon: string; type: "movie" | "series"; catalog: string; extra: Record<string, string> } | undefined {
+  const source = sourceOf(meta);
+  if (!source || !isRecord(source.extension)) return undefined;
+  const { extension } = source;
+  if (extension.v !== 1 && extension.v !== 2) return undefined;
+  const more = checkedMore(extension.relatedMore, source.addon, isPinned);
+  return more ? { addon: source.addon, ...more } : undefined;
+}
+
 /** Validated v2 detail rows from the addon that supplied this meta. */
 export function addonRows(
   meta: MetaItem | null,
@@ -143,26 +178,7 @@ export function addonRows(
     if (name.length === 0 || name.length > 200) continue;
 
     const items = Array.isArray(value.items) ? checkedEntries(value.items, current, source.addon) : [];
-    let more: AddonRow["more"];
-    if (isRecord(value.more) && (value.more.type === "movie" || value.more.type === "series")
-      && validId(value.more.catalog) && isRecord(value.more.extra)) {
-      const raw = Object.entries(value.more.extra);
-      if (raw.length >= 1 && raw.length <= 2) {
-        const extraEntries: Array<[string, string]> = [];
-        for (const [extraName, extraValue] of raw) {
-          const normalized = normalizeNamedExtra(extraName, extraValue);
-          if (!normalized) { extraEntries.length = 0; break; }
-          extraEntries.push([normalized.name, normalized.value]);
-        }
-        if (extraEntries.length) {
-          extraEntries.sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0);
-          const extra = Object.fromEntries(extraEntries);
-          if (isPinned(source.addon, value.more.type, value.more.catalog, Object.keys(extra))) {
-            more = { type: value.more.type, catalog: value.more.catalog, extra };
-          }
-        }
-      }
-    }
+    const more = checkedMore(value.more, source.addon, isPinned);
 
     if (!items.length && !more) continue;
     rows.push({ kind: value.kind, name, items, ...(more ? { more } : {}) });
