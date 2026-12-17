@@ -904,7 +904,8 @@ const currentDevice = (req: express.Request): DevicePrincipal | undefined => {
     devicePrincipals.set(req, null);
     return undefined;
   }
-  const record = store.deviceAccounts()[key];
+  const accounts = store.deviceAccounts();
+  const record = Object.hasOwn(accounts, key) ? accounts[key] : undefined;
   if (!record) {
     const principal: DevicePrincipal | undefined = session ? { key, record: undefined, session } : undefined;
     devicePrincipals.set(req, principal ?? null);
@@ -1353,7 +1354,7 @@ app.use("/api", async (req, _res, next) => {
   const hash = hashDeviceSecret(cookie.secret);
   try {
     await store.update((state) => {
-      const record = state.deviceAccounts?.[principal.key];
+      const record = new Map(Object.entries(state.deviceAccounts ?? {})).get(principal.key);
       if (!record) return false;
       if (record.credential && secretEquals(record.credential, hash)) return false;
       if (!record.pending?.some((entry) => entry.until > now && secretEquals(entry.hash, hash))) return false;

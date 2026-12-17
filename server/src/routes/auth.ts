@@ -1431,6 +1431,8 @@ export function registerAuthRoutes(
       ].slice(-MAX_PENDING_CREDENTIALS);
     });
     if (issueCookie) {
+      // codeql[js/clear-text-storage-of-sensitive-data]: this is the credential being delivered to
+      // the browser in an HttpOnly cookie; the server stores only its SHA-256 hash.
       res.append("set-cookie", deviceCookie(deviceCookieValue(key, secret), ctx.isSecure(req)));
     }
     res.status(204).end();
