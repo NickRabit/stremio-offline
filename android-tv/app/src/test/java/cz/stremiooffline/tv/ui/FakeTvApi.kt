@@ -864,6 +864,8 @@ open class FakeTvApi : TvApi {
       "subtitleLanguage" -> settingsValue.copy(subtitleLanguage = value)
       "streamSort" -> settingsValue.copy(streamSort = value)
       "startView" -> settingsValue.copy(startView = value)
+      "upNextAt" -> settingsValue.copy(upNextAt = value)
+      "stillWatching" -> settingsValue.copy(stillWatching = value)
       "resumeOpen" -> settingsValue.copy(resumeOpen = value)
       else -> settingsValue
     }

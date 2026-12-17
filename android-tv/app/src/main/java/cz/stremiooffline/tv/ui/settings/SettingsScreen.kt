@@ -75,6 +75,8 @@ import cz.stremiooffline.tv.data.TvPreferences
 import cz.stremiooffline.tv.diagnostics.AppLog
 import cz.stremiooffline.tv.playback.decodedLabels
 import cz.stremiooffline.tv.playback.passthroughLabels
+import cz.stremiooffline.tv.playback.STILL_WATCHING_DEFAULT
+import cz.stremiooffline.tv.playback.STILL_WATCHING_VALUES
 import cz.stremiooffline.tv.ui.catalog.PanelOption
 import cz.stremiooffline.tv.ui.catalog.SidePanel
 import cz.stremiooffline.tv.ui.catalog.ruleName
@@ -109,6 +111,7 @@ const val TagSettingsRowDeviceName = "settings_row_device_name"
 const val TagSettingsRowDeviceStreamSort = "settings_row_device_stream_sort"
 const val TagSettingsRowStartView = "settings_row_start_view"
 const val TagSettingsRowUpNext = "settings_row_up_next"
+const val TagSettingsRowStillWatching = "settings_row_still_watching"
 const val TagSettingsRowSkipSegments = "settings_row_skip_segments"
 const val TagSettingsRowHideSpoilers = "settings_row_hide_spoilers"
 const val TagSettingsRowSkipBackSubtitles = "settings_row_skip_back_subtitles"
@@ -137,7 +140,7 @@ fun settingsOptionTag(kind: String, code: String): String = "settings_${kind}_op
  *  else -- the same value drives the row's label, the panel's tint and the panel's focus. */
 private val START_VIEWS = listOf("home", "catalog", "library")
 
-private enum class SettingsPanel { SignOut, UiLanguage, AudioLanguage, SubtitleLanguage, SubtitleStyle, StreamSort, DeviceName, DeviceStreamSort, StartView, UpNext, HomeLayout, ClearHistory, Trakt }
+private enum class SettingsPanel { SignOut, UiLanguage, AudioLanguage, SubtitleLanguage, SubtitleStyle, StreamSort, DeviceName, DeviceStreamSort, StartView, UpNext, StillWatching, HomeLayout, ClearHistory, Trakt }
 
 private val UP_NEXT_VALUES = listOf("end", "pct97", "pct98", "pct99", "sec30", "sec60", "sec120", "sec180")
 
@@ -243,6 +246,7 @@ fun SettingsRoute(
     },
     onStartView = viewModel::setStartView,
     onUpNextAt = viewModel::setUpNextAt,
+    onStillWatching = viewModel::setStillWatching,
     onToggleSkipSegmentsAuto = viewModel::toggleSkipSegmentsAuto,
     onToggleHideSpoilers = viewModel::toggleHideSpoilers,
     onToggleSkipBackSubtitles = viewModel::toggleSkipBackSubtitles,
@@ -314,6 +318,7 @@ fun SettingsScreen(
   onDeviceStreamSort: (String?) -> Unit = {},
   onStartView: (String) -> Unit,
   onUpNextAt: (String) -> Unit,
+  onStillWatching: (String) -> Unit,
   onToggleSkipSegmentsAuto: () -> Unit,
   onToggleHideSpoilers: () -> Unit,
   onToggleSkipBackSubtitles: () -> Unit,
@@ -365,6 +370,7 @@ fun SettingsScreen(
   val deviceStreamSortFocus = remember { FocusRequester() }
   val startFocus = remember { FocusRequester() }
   val upNextFocus = remember { FocusRequester() }
+  val stillWatchingFocus = remember { FocusRequester() }
   val skipSegmentsFocus = remember { FocusRequester() }
   val hideSpoilersFocus = remember { FocusRequester() }
   val skipBackSubtitlesFocus = remember { FocusRequester() }
@@ -423,6 +429,7 @@ fun SettingsScreen(
   }
   val upNextAt = state.upNextAt?.takeIf { it in UP_NEXT_VALUES } ?: "end"
   val upNextName = upNextLabel(upNextAt)
+  val stillWatching = state.stillWatching?.takeIf { it in STILL_WATCHING_VALUES } ?: STILL_WATCHING_DEFAULT
   // The row explains an old server, or a read that failed for another reason and can be retried.
   val homeLayoutValue = when (homeLayout) {
     is HomeLayoutState.Unavailable -> stringResource(R.string.tv_home_layout_unavailable)
@@ -553,6 +560,12 @@ fun SettingsScreen(
         value = upNextName,
         onClick = { openPanel(SettingsPanel.UpNext, upNextFocus) },
         modifier = Modifier.testTag(TagSettingsRowUpNext).focusRequester(upNextFocus),
+      )
+      SettingsRow(
+        label = stringResource(R.string.settings_still_watching),
+        value = stillWatchingLabel(stillWatching),
+        onClick = { openPanel(SettingsPanel.StillWatching, stillWatchingFocus) },
+        modifier = Modifier.testTag(TagSettingsRowStillWatching).focusRequester(stillWatchingFocus),
       )
       ToggleRow(
         label = stringResource(R.string.tv_skip_segments_auto),
@@ -783,6 +796,24 @@ fun SettingsScreen(
         )
       }
     }
+    SettingsPanel.StillWatching -> SidePanel(
+      title = stringResource(R.string.settings_still_watching),
+      onClose = { closePanel() },
+      modifier = Modifier.testTag(TagSettingsPanel),
+      initialFocus = panelFocus,
+    ) {
+      val selected = STILL_WATCHING_VALUES.indexOf(stillWatching)
+      STILL_WATCHING_VALUES.forEachIndexed { index, value ->
+        PanelOption(
+          text = stillWatchingLabel(value),
+          selected = value == stillWatching,
+          onClick = { closePanel(); onStillWatching(value) },
+          modifier = Modifier
+            .testTag(settingsOptionTag("stillWatching", value))
+            .then(if (index == selected) Modifier.focusRequester(panelFocus) else Modifier),
+        )
+      }
+    }
     SettingsPanel.HomeLayout -> HomeLayoutPanel(
       state = homeLayout,
       onToggle = onToggleHomeRow,
@@ -896,6 +927,11 @@ private fun upNextLabel(value: String): String = when (value) {
   "sec120" -> stringResource(R.string.settings_up_next_minutes, 2)
   else -> stringResource(R.string.settings_up_next_minutes, 3)
 }
+
+@Composable
+private fun stillWatchingLabel(value: String): String =
+  if (value == "off") stringResource(R.string.settings_still_watching_off)
+  else stringResource(R.string.settings_still_watching_after, value)
 
 @Composable
 private fun ContentLanguagePanel(

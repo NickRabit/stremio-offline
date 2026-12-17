@@ -24,7 +24,8 @@ import { CHANNELS, playingBadges } from "./player-badges";
 import { chapterAt, chapterLabel } from "./player-chapters";
 import { endsAt, formatEndsAt } from "./player-clock";
 import { activeSegment, fitSegments, introQueryOf, upNextPoint, type SegmentKind } from "./player-segments";
-import type { Capabilities, IntroSegments, PlaybackChapter, PlaybackMode, PlaybackSession, SourceProfile, Stream, Subtitle, Track, UpNextAt } from "./types";
+import { shouldAskStillWatching, STILL_WATCHING_TIMEOUT_MS } from "./still-watching";
+import type { Capabilities, IntroSegments, PlaybackChapter, PlaybackMode, PlaybackSession, SourceProfile, StillWatching, Stream, Subtitle, Track, UpNextAt } from "./types";
 import { toCssPx } from "./ui-scale";
 import { SubtitleText, effectiveSubtitleStyle, subtitleStyleVars, type SubtitleStyle } from "./subtitle-style";
 import { pickReplaySubtitle, replayAfterSkip, replayAtPosition, replayShowing, type SubtitleReplay } from "./subtitle-replay";
@@ -69,7 +70,7 @@ export interface PlayerSources {
   onSwitch: (stream: Stream, positionSeconds: number) => Promise<void> | void;
 }
 
-interface Props { previousTitle?: string; onPrevious?: () => Promise<boolean>; nextTitle?: string; nextBusy?: boolean; onNext?: () => Promise<boolean>; autoNext?: boolean; open: boolean; title: string; stream: Stream | null; subtitles: Subtitle[]; subtitleLanguage: string; audioLanguage: string; onPreferences?: (preferences: { audioLanguage?: string; subtitleLanguage?: string | null }) => void; progressKey?: string; progressPoster?: string; progressAddonKey?: string; favorite?: boolean; fromBeginning?: boolean; onToggleFavorite?: () => void; onDownload: () => Promise<boolean>; onSaveElsewhere?: () => void; onDeviceDownload: () => Promise<boolean>; onProgressSaved?: (key: string) => void; onClose: () => void; upNextAt?: UpNextAt; skipSegmentsAuto?: boolean; skipBackSubtitles?: boolean; shuffle?: boolean;
+interface Props { previousTitle?: string; onPrevious?: () => Promise<boolean>; nextTitle?: string; nextBusy?: boolean; onNext?: () => Promise<boolean>; autoNext?: boolean; open: boolean; title: string; stream: Stream | null; subtitles: Subtitle[]; subtitleLanguage: string; audioLanguage: string; onPreferences?: (preferences: { audioLanguage?: string; subtitleLanguage?: string | null }) => void; progressKey?: string; progressPoster?: string; progressAddonKey?: string; favorite?: boolean; fromBeginning?: boolean; onToggleFavorite?: () => void; onDownload: () => Promise<boolean>; onSaveElsewhere?: () => void; onDeviceDownload: () => Promise<boolean>; onProgressSaved?: (key: string) => void; onClose: () => void; upNextAt?: UpNextAt; skipSegmentsAuto?: boolean; skipBackSubtitles?: boolean; stillWatching?: StillWatching; shuffle?: boolean;
   /** The catalogue title on screen (`series:tt…:1:2`) when the progress key names a library file instead. */
   catalogueKey?: string;
   /** The playing title's sources; absent for a place that offers none at all. */
@@ -307,7 +308,7 @@ const SKIP_KEY: Record<SegmentKind, Key> = {
   outro: "player.skipOutro",
 };
 
-export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext, autoNext, open, title, stream, subtitles, subtitleLanguage, audioLanguage, onPreferences, progressKey, progressPoster, progressAddonKey, favorite, fromBeginning = false, onToggleFavorite, onDownload, onSaveElsewhere, onDeviceDownload, onProgressSaved, onClose, sources, startAtSeconds, sourceProfiles = null, defaultSort, upNextAt, skipSegmentsAuto = false, skipBackSubtitles = false, shuffle = false, catalogueKey, subtitleStyle, subtitleStyleHdr }: Props) {
+export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext, autoNext, open, title, stream, subtitles, subtitleLanguage, audioLanguage, onPreferences, progressKey, progressPoster, progressAddonKey, favorite, fromBeginning = false, onToggleFavorite, onDownload, onSaveElsewhere, onDeviceDownload, onProgressSaved, onClose, sources, startAtSeconds, sourceProfiles = null, defaultSort, upNextAt, skipSegmentsAuto = false, skipBackSubtitles = false, stillWatching, shuffle = false, catalogueKey, subtitleStyle, subtitleStyleHdr }: Props) {
   const { child } = useChildMode();
   // Subscribes the whole overlay to the language, so a switch behind it redraws every label.
   useI18n();
@@ -337,11 +338,14 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const subtitlePreferenceRef = useRef<string | null>(subtitleLanguage);
   const [upNext, setUpNext] = useState(false);
   const [upNextSeconds, setUpNextSeconds] = useState(5);
+  const [stillAsk, setStillAsk] = useState(false);
   const [rawSegments, setSegments] = useState<IntroSegments | null>(null);
   const autoSkippedRef = useRef<Set<SegmentKind>>(new Set());
   const previousPositionRef = useRef(0);
   const thresholdDismissedRef = useRef(false);
   const advancingRef = useRef(false);
+  const autoAdvancesRef = useRef(0);
+  const noteInput = () => { autoAdvancesRef.current = 0; };
   const onNextRef = useRef(onNext);
   onNextRef.current = onNext;
   const onPreviousRef = useRef(onPrevious);
@@ -360,7 +364,9 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     thresholdDismissedRef.current = true;
     cancelNext();
   };
-  const startNext = async () => {
+  /** `automatic`: the countdown ran out. Only a hand-off that really happened counts towards
+   *  Still watching?; one that failed or was already under way leaves the count alone. */
+  const startNext = async (automatic = false) => {
     const advance = onNextRef.current;
     if (advancingRef.current || !advance) return;
     advancingRef.current = true;
@@ -369,7 +375,10 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     // A hand-off that fails leaves the viewer where they are: closing the player behind their
     // back would take the error message with it, and the transport still has the button.
     try {
-      if (await advance()) return;
+      if (await advance()) {
+        if (automatic) autoAdvancesRef.current += 1;
+        return;
+      }
       report("WARN", "The next episode could not be started", { title, stream: stream?.kind });
       setError(t("player.noOtherSource"));
     } catch (failure) {
@@ -385,7 +394,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     const tick = () => {
       const remaining = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
       setUpNextSeconds(remaining);
-      if (remaining === 0) void startNext();
+      if (remaining === 0) void startNext(true);
     };
     tick();
     const timer = window.setInterval(tick, 200);
@@ -397,6 +406,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     autoSkippedRef.current.clear();
     previousPositionRef.current = 0;
     thresholdDismissedRef.current = false;
+    setStillAsk(false);
   }, [stream, progressKey]);
 
   useEffect(() => {
@@ -415,8 +425,24 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   // its overlay, so both are dropped when it closes instead of following the viewer to the
   // next title.
   useEffect(() => {
-    if (open) return;
-    cancelNext();
+    if (!open) {
+      cancelNext();
+      setStillAsk(false);
+      return;
+    }
+    autoAdvancesRef.current = 0;
+  }, [open]);
+  useEffect(() => {
+    if (!open) return;
+    const overlay = overlayRef.current;
+    window.addEventListener("keydown", noteInput, true);
+    overlay?.addEventListener("pointerdown", noteInput);
+    overlay?.addEventListener("wheel", noteInput, { passive: true });
+    return () => {
+      window.removeEventListener("keydown", noteInput, true);
+      overlay?.removeEventListener("pointerdown", noteInput);
+      overlay?.removeEventListener("wheel", noteInput);
+    };
   }, [open]);
   // While closed, the next film starts from the account's languages. They can arrive after the
   // player is mounted (settings load after sign-in) or change in the settings meanwhile.
@@ -1907,18 +1933,19 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     if (!session) return;
     mediaHandlersCleanupRef.current?.();
     mediaHandlersCleanupRef.current = bindMediaSession(session, {
-      play: () => { if (videoRef.current?.paused) toggleRef.current(); },
-      pause: () => { if (videoRef.current && !videoRef.current.paused) toggleRef.current(); },
+      play: () => { noteInput(); if (videoRef.current?.paused) toggleRef.current(); },
+      pause: () => { noteInput(); if (videoRef.current && !videoRef.current.paused) toggleRef.current(); },
       seekBy: (delta) => {
+        noteInput();
         if (delta < 0) skipBackRef.current(-delta);
         else void seekToRef.current(timeRef.current + delta);
       },
-      seekTo: (seconds) => { void seekToRef.current(seconds); },
+      seekTo: (seconds) => { noteInput(); void seekToRef.current(seconds); },
       ...(onPrevious ? {
-        previous: () => { if (!nextBusyRef.current) void onPreviousRef.current?.(); },
+        previous: () => { noteInput(); if (!nextBusyRef.current) void onPreviousRef.current?.(); },
       } : {}),
       ...(onNext ? {
-        next: () => { if (!nextBusyRef.current) void onNextRef.current?.(); },
+        next: () => { noteInput(); if (!nextBusyRef.current) void onNextRef.current?.(); },
       } : {}),
     });
   }, [open, Boolean(onNext), Boolean(onPrevious)]);
@@ -2185,6 +2212,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   };
 
   const closePlayer = () => {
+    setStillAsk(false);
     updateReplay(null);
     const video = videoRef.current;
     if (video && inPictureInPicture(video)) void exitPictureInPicture(video).catch(() => undefined);
@@ -2200,13 +2228,43 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       void exitPlayerFullscreen();
     }, 80);
   };
+  // The timer outlives the render that set it: it closes through the newest closePlayer.
+  const closePlayerRef = useRef(closePlayer);
+  closePlayerRef.current = closePlayer;
+  useEffect(() => {
+    if (!stillAsk) return;
+    const timer = window.setTimeout(() => closePlayerRef.current(), STILL_WATCHING_TIMEOUT_MS);
+    return () => window.clearTimeout(timer);
+  }, [stillAsk]);
+
+  const offerNext = () => {
+    if (shouldAskStillWatching(stillWatching, autoAdvancesRef.current)) {
+      videoRef.current?.pause();
+      cancelNext();
+      setSettingsOpen(false);
+      setStillAsk(true);
+      revealControls();
+      return;
+    }
+    setSettingsOpen(false); setUpNextSeconds(5); setUpNext(true); revealControls();
+  };
 
   // Nothing plays on by itself, so the film is over: the player steps aside and leaves the detail
   // view on screen instead of sitting on the last frame. A film with another file beside it offers
   // that file on the transport, but never plays it on its own.
+  /** Continue on Still watching?: the next title when there still is one; otherwise the
+   *  current title plays on, or -- when it has already ended -- the player closes the way
+   *  the end of the last episode does. */
+  const continueWatching = () => {
+    if (onNextRef.current) { void startNext(); return; }
+    const video = videoRef.current;
+    if (!video || video.ended) { closePlayer(); return; }
+    void video.play().catch(() => undefined);
+  };
+
   const finishPlayback = () => {
     if (!onNext || !autoNext) return closePlayer();
-    setSettingsOpen(false); setUpNextSeconds(5); setUpNext(true); revealControls();
+    offerNext();
   };
 
   const playbackEnded = async () => {
@@ -2259,6 +2317,14 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     const onKey = (event: KeyboardEvent) => {
       const target = event.target;
       if (target instanceof Element && !overlayRef.current?.contains(target) && target.closest('[aria-modal="true"]')) return;
+      if (stillAsk) {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          setStillAsk(false);
+          thresholdDismissedRef.current = true;
+        }
+        return;
+      }
       keyboardControlsRef.current = true;
       if (event.target instanceof HTMLSelectElement) return;
       if (event.target instanceof HTMLInputElement && event.target.type !== "range") return;
@@ -2288,7 +2354,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, time, duration, browserFullscreen, settingsOpen]);
+  }, [open, time, duration, browserFullscreen, settingsOpen, stillAsk]);
 
   if (!open) return null;
   const toLibraryAction = <button className="player-action" disabled={downloadState === "busy"} onClick={() => void download()} title={t("save.toLibraryHint")} aria-label={t("save.toLibraryHint")}>
@@ -2343,6 +2409,9 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
           // A failed seek or track change leaves the lock off. Playing again means it recovered.
           setPlaybackFailed(false);
           cancelNext();
+          // Playing the title again from behind the question answers it: nothing may count down
+          // to the next title behind a dialog that is still on screen.
+          if (stillAsk) { setStillAsk(false); thresholdDismissedRef.current = true; }
         }} onPause={() => setPaused(true)} onSeeking={() => { seekBeganAtRef.current = Date.now(); seekResumedAtRef.current = null; cancelEarlyStall(); cancelNext(); }} onSeeked={reportSeek}
         onEnded={() => { void playbackEnded(); }}
         onTimeUpdate={(event) => {
@@ -2363,8 +2432,8 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
           }
           if (nextPoint !== undefined && onNext && autoNext
             && previousPosition < nextPoint && absolute >= nextPoint
-            && !pausedRef.current && !upNext && !thresholdDismissedRef.current) {
-            setSettingsOpen(false); setUpNextSeconds(5); setUpNext(true); revealControls();
+            && !pausedRef.current && !upNext && !stillAsk && !thresholdDismissedRef.current) {
+            offerNext();
           }
           if (nextPoint !== undefined && absolute < nextPoint) thresholdDismissedRef.current = false;
           previousPositionRef.current = absolute;
@@ -2438,7 +2507,15 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
         <button onClick={() => changeQuality(qualityHint)}>{t("player.lowerQualityTo", { height: qualityHint })}</button>
         <button className="icon-button" aria-label={t("player.hideHint")} onClick={() => { stallsRef.current = []; stallAdviceEpochRef.current += 1; setQualityHint(null); setSpeedHint(false); }}><X /></button>
       </div>}
-      {upNext && <div className="player-up-next" role="status">
+      {stillAsk ? <div className="player-still-watching" role="alertdialog" aria-labelledby="player-still-watching-title">
+        <strong id="player-still-watching-title">{t("player.stillWatchingTitle")}</strong>
+        <span>{t("player.stillWatchingBody")}</span>
+        {nextTitle && <small>{t("player.upNext")} {nextTitle}</small>}
+        <div>
+          <button className="primary" autoFocus disabled={nextBusy} onClick={() => { noteInput(); setStillAsk(false); continueWatching(); }}>{t("player.stillWatchingContinue")}</button>
+          <button onClick={() => { setStillAsk(false); closePlayer(); }}>{t("player.stillWatchingStop")}</button>
+        </div>
+      </div> : upNext && <div className="player-up-next" role="status">
         <small>{t("player.upNext")}</small>
         <strong>{nextTitle}</strong>
         <span>{t("player.upNextCountdown", { seconds: upNextSeconds })}</span>

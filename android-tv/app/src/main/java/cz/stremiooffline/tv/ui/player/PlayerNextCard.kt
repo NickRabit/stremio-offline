@@ -53,6 +53,7 @@ fun NextEpisodeOffer(
   onDismiss: () -> Unit,
   focus: FocusRequester? = null,
   rating: String? = null,
+  onTimeout: () -> Unit = onPlay,
 ) {
   var seconds by remember(title) { mutableIntStateOf(NEXT_EPISODE_COUNTDOWN_S) }
   BackHandler { onDismiss() }
@@ -61,7 +62,7 @@ fun NextEpisodeOffer(
       delay(1_000)
       seconds -= 1
     }
-    onPlay()
+    onTimeout()
   }
   NextEpisodeCard(title = title, seconds = seconds, onPlay = onPlay, focus = focus, rating = rating)
 }

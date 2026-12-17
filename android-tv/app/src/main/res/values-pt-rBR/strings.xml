@@ -247,6 +247,10 @@
   <string name="player_skip_outro">Pular créditos</string>
   <string name="player_up_next">PRÓXIMO</string>
   <string name="player_up_next_countdown">Começa em %1$ss</string>
+  <string name="player_still_watching_title">Ainda está assistindo?</string>
+  <string name="player_still_watching_body">Vários episódios tocaram em sequência sem nenhuma ação, por isso a reprodução está pausada.</string>
+  <string name="player_still_watching_continue">Continuar</string>
+  <string name="player_still_watching_stop">Parar</string>
   <string name="player_ends_at">Termina às %1$s</string>
   <string name="player_play_now">Jogue agora</string>
   <string name="player_next_episode">Próximo episódio</string>
@@ -401,6 +405,9 @@
   <string name="tv_skip_segments_auto">Pular introdução e resumo automaticamente</string>
   <string name="tv_hide_spoilers">Desfocar imagens de episódios não assistidos</string>
   <string name="tv_skip_back_subtitles">Legendas ao voltar</string>
+  <string name="settings_still_watching">Ainda está assistindo?</string>
+  <string name="settings_still_watching_off">Nunca</string>
+  <string name="settings_still_watching_after">Depois de %1$s episódios</string>
   <string name="tv_back_to_source">Voltar à fonte anterior</string>
   <string name="library_mosaic_alt">Mosaico de pôsteres de %1$s filmes</string>
   <string name="library_show_in_library">Mostrar na biblioteca</string>

@@ -253,6 +253,10 @@
   <string name="player_skip_outro">Preskočiť titulky</string>
   <string name="player_up_next">ĎALEJ HORE</string>
   <string name="player_up_next_countdown">Začína o %1$s s</string>
+  <string name="player_still_watching_title">Ešte pozeráte?</string>
+  <string name="player_still_watching_body">Niekoľko dielov prebehlo za sebou bez ovládania, preto je prehrávanie pozastavené.</string>
+  <string name="player_still_watching_continue">Pokračovať</string>
+  <string name="player_still_watching_stop">Ukončiť</string>
   <string name="player_ends_at">Skončí o %1$s</string>
   <string name="player_play_now">Hrajte teraz</string>
   <string name="player_next_episode">Ďalšia epizóda</string>
@@ -415,6 +419,9 @@
   <string name="tv_skip_segments_auto">Automaticky preskakovať úvod a rekapituláciu</string>
   <string name="tv_hide_spoilers">Rozmazať náhľady nepozretých dielov</string>
   <string name="tv_skip_back_subtitles">Titulky po skoku späť</string>
+  <string name="settings_still_watching">Ešte pozeráte?</string>
+  <string name="settings_still_watching_off">Nikdy</string>
+  <string name="settings_still_watching_after">Po %1$s dieloch</string>
   <string name="tv_back_to_source">Späť na predchádzajúci zdroj</string>
   <string name="library_mosaic_alt">Plagátová mozaika z %1$s filmov</string>
   <string name="library_show_in_library">Zobraziť v knižnici</string>

@@ -14,7 +14,7 @@ import { NotificationChannelSettings, NotificationSettings } from "./Notificatio
 import { Heading, normalizeSearchText, SettingControl, SettingsSectionHead, SettingsSectionTitle } from "./settings-ui";
 import { LOCALES, LOCALE_NAMES, languageName, localeTag, t, useI18n, type Key, type Locale } from "./i18n";
 import { sourceProfileName } from "./source-profile-copy";
-import type { Addon, BuildInfo, LibraryView, SearchState, Session, Settings as AppSettings, SettingsPatch, SourceProfile, UpNextAt } from "./types";
+import type { Addon, BuildInfo, LibraryView, SearchState, Session, Settings as AppSettings, SettingsPatch, SourceProfile, StillWatching, UpNextAt } from "./types";
 import { resolveSourceProfile } from "./SeriesDownloadDialog";
 import { SourceProfilesSettings } from "./SourceProfilesSettings";
 import { SourceSortOptions } from "./source-rows";
@@ -744,6 +744,12 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
           <SettingControl title={t("settings.upNextAt")} text={t("settings.upNextAtHint")}>
             <select aria-label={t("settings.upNextAtLabel")} disabled={restricted} value={settings.upNextAt ?? "end"} onChange={(event) => void onSave({ upNextAt: event.target.value as UpNextAt })}>
               {(["end", "pct97", "pct98", "pct99", "sec30", "sec60", "sec120", "sec180"] as const).map((value) => <option key={value} value={value}>{upNextLabel(value)}</option>)}
+            </select>
+          </SettingControl>
+          <SettingControl title={t("settings.stillWatching")} text={t("settings.stillWatchingHint")}>
+            <select aria-label={t("settings.stillWatchingLabel")} disabled={restricted} value={settings.stillWatching ?? "3"} onChange={(event) => void onSave({ stillWatching: event.target.value as StillWatching })}>
+              <option value="off">{t("settings.stillWatchingOff")}</option>
+              {(["2", "3", "4", "5"] as const).map((value) => <option key={value} value={value}>{t("settings.stillWatchingAfter", { count: value })}</option>)}
             </select>
           </SettingControl>
           <SettingControl title={t("settings.skipSegments")} text={t("settings.skipSegmentsHint")}>

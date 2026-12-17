@@ -1,7 +1,7 @@
 import type { AddonDownloadSettings, AddonRecord, AddonRole } from "./types.js";
 import { normalizeDownloadSettings } from "./naming.js";
 import { prepareMediaServerConfiguration, projectMediaServerConfiguration, type MediaServerConfigurationExport } from "./media-server-store.js";
-import { defaultSettings, UP_NEXT_AT, type Settings, type UpNextAt } from "./store.js";
+import { defaultSettings, STILL_WATCHING, UP_NEXT_AT, type Settings, type StillWatching, type UpNextAt } from "./store.js";
 import { isUiLanguage, normalizeLanguage } from "./language.js";
 import { AppError } from "./errors.js";
 import { normalizeRefreshHours } from "./addon-refresh.js";
@@ -143,6 +143,7 @@ function parseSettings(value: unknown): Settings {
   const followSourceProfile = typeof source.followSourceProfile === "string" ? source.followSourceProfile : "";
   const defaultRulesProfileId = typeof source.defaultRulesProfileId === "string" ? source.defaultRulesProfileId : "";
   const upNextAt = String(source.upNextAt ?? "");
+  const stillWatching = source.stillWatching;
   const subtitleStyle = normalizeSubtitleStyle(source.subtitleStyle);
   const subtitleStyleHdr = normalizeSubtitleStyle(source.subtitleStyleHdr);
   // A personal Home arrangement rides in the backup like every other personal setting; a
@@ -165,6 +166,9 @@ function parseSettings(value: unknown): Settings {
     skipSegmentsAuto: boolean("skipSegmentsAuto"),
     hideSpoilers: boolean("hideSpoilers"),
     skipBackSubtitles: boolean("skipBackSubtitles"),
+    stillWatching: STILL_WATCHING.includes(stillWatching as StillWatching)
+      ? stillWatching as StillWatching
+      : fallback.stillWatching,
     ...(subtitleStyle ? { subtitleStyle } : {}),
     ...(subtitleStyleHdr ? { subtitleStyleHdr } : {}),
     libraryAutoScan: boolean("libraryAutoScan"),
