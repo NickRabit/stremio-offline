@@ -4,10 +4,11 @@ import { test } from "node:test";
 import type { SessionInfo } from "./auth.js";
 import { secretTag } from "./devices.js";
 import {
-  accountCount, childPolicy, deviceCookieValue, effectiveUnlockFor, ensureRecord, enterActive,
-  entryState, EXPIRED_LISTING_MS, forgetEntry, hashDeviceSecret, leaveActive, listedEntries,
-  matchCredential, MAX_PENDING_CREDENTIALS, newDeviceSecret, observedExpiry, parseDeviceCookie,
-  PENDING_CREDENTIAL_MS, pruneRecord, type ActiveSlot, type DeviceEntry, type DeviceRecord,
+  accountCount, childMayLeave, childPolicy, deviceCookieValue, effectiveUnlockFor, ensureRecord,
+  enterActive, entryState, EXPIRED_LISTING_MS, forgetEntry, handOff, hashDeviceSecret, leaveActive,
+  listedEntries, matchCredential, MAX_PENDING_CREDENTIALS, newDeviceSecret, observedExpiry,
+  parseDeviceCookie, PENDING_CREDENTIAL_MS, pruneRecord, type ActiveSlot, type DeviceEntry,
+  type DeviceRecord,
 } from "./device-accounts.js";
 import type { State } from "./store.js";
 import { newUserPermissions, type UserRecord } from "./users.js";
@@ -128,6 +129,32 @@ test("child policy follows the latch or the active child", () => {
   assert.equal(childPolicy(record(), adult), false);
   assert.equal(childPolicy(record({ childLatch: true }), adult), true);
   assert.equal(childPolicy(record(), child), true);
+});
+
+test("a child may leave only while its observed account set is the active child alone", () => {
+  const child = user("child", { child: true });
+  const other = user("other");
+  const now = 10_000;
+  const device = record({
+    active: { userId: child.id, sid: "child-slot", expiresAt: now - 100, remember: true },
+    entries: {
+      [child.id]: entry(child, now - EXPIRED_LISTING_MS - 1),
+    },
+  });
+  const expiryOf = (sid: string) => sid === "child-slot" ? now + 2_000 : undefined;
+  assert.equal(childMayLeave(device, [child], now, expiryOf), true,
+    "the registry expiry refreshes the stale active entry in the observed view");
+
+  device.entries[other.id] = entry(other, now + 1_000);
+  assert.equal(childMayLeave(device, [child, other], now, expiryOf), false);
+
+  delete device.entries[other.id];
+  delete device.entries[child.id];
+  device.active = { ...device.active!, remember: false };
+  assert.equal(childMayLeave(device, [child], now, expiryOf), true, "a one-off slot counts as the child alone");
+
+  device.active = { userId: other.id, sid: "adult-slot", expiresAt: now + 1_000, remember: false };
+  assert.equal(childMayLeave(device, [child, other], now, () => undefined), false);
 });
 
 test("effective unlock is password for expired and legacy entries", () => {
@@ -336,4 +363,46 @@ test("pruning keeps the active account's entry even when its own expiry has long
   stateValue.deviceAccounts = { key: device };
   pruneRecord(stateValue, "key", now);
   assert.ok(stateValue.deviceAccounts?.key?.entries.active);
+});
+
+test("handOff treats a gone leftover entry as absent when checking the device limit", () => {
+  const others = Array.from({ length: 10 }, (_, index) => user(`other-${index}`));
+  const target = user("target");
+  const now = 10_000;
+  const device = record({
+    entries: {
+      ...Object.fromEntries(others.map((owner) => [owner.id, entry(owner, now + 1_000)])),
+      [target.id]: entry(target, now - EXPIRED_LISTING_MS - 1),
+    },
+  });
+  const stateValue = state([...others, target]);
+  stateValue.deviceAccounts = { key: device };
+  assert.throws(
+    () => handOff(stateValue, {
+      key: "key",
+      user: target,
+      sid: "new-sid",
+      expiresAt: now + 10_000,
+      remember: true,
+      description: "Test device",
+      proof: true,
+    }, now),
+    (error: unknown) => (error as { messageKey?: string; status?: number }).messageKey === "err.tooManyAccounts"
+      && (error as { status?: number }).status === 409,
+  );
+
+  device.entries[target.id] = entry(target, now - 1);
+  assert.deepEqual(
+    handOff(stateValue, {
+      key: "key",
+      user: target,
+      sid: "new-sid",
+      expiresAt: now + 10_000,
+      remember: true,
+      description: "Test device",
+      proof: true,
+    }, now),
+    { revoked: [] },
+  );
+  assert.equal(device.entries[target.id]?.expiresAt, now + 10_000);
 });

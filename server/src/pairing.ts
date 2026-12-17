@@ -24,6 +24,7 @@ interface Authority {
 interface PairingRecord {
   code: string;
   deviceLabel: string;
+  deviceKey?: string;
   pollDigest: string;
   createdAt: number;
   expiresAt: number;
@@ -51,6 +52,8 @@ export type PairingPoll =
     language: string;
     deviceLabel: string;
     token: string;
+    sid: string;
+    deviceKey: string;
     expiresAt: number;
     maxAgeSeconds: number;
     firstDelivery: boolean;
@@ -145,7 +148,7 @@ export class PairingRegistry {
     this.randomBytes = runtime.randomBytes ?? cryptoRandomBytes;
   }
 
-  start(deviceLabelValue: unknown): PairingStart {
+  start(deviceLabelValue: unknown, deviceKeyValue?: string): PairingStart {
     const deviceLabel = typeof deviceLabelValue === "string" ? deviceLabelValue.trim() : "";
     if (!deviceLabel || deviceLabel.length > 80 || CONTROL.test(deviceLabel)) {
       throw new PairingError("Enter a device name of at most 80 characters.", "err.invalidRequest", 400);
@@ -163,6 +166,7 @@ export class PairingRegistry {
     const record: PairingRecord = {
       code,
       deviceLabel,
+      ...(typeof deviceKeyValue === "string" && deviceKeyValue ? { deviceKey: deviceKeyValue } : {}),
       pollDigest: digest(pollToken),
       createdAt: now,
       expiresAt: now + PAIRING_TTL_MS,
@@ -173,7 +177,12 @@ export class PairingRegistry {
     return { code, pollToken, expiresIn: PAIRING_TTL_MS / 1000, interval: PAIRING_INTERVAL_MS / 1000 };
   }
 
-  poll(pollToken: unknown, users: readonly UserRecord[], languageOf: (userId: string) => string): PairingPoll {
+  poll(
+    pollToken: unknown,
+    users: readonly UserRecord[],
+    languageOf: (userId: string) => string,
+    issuedLive?: (deviceKey: string, sid: string) => boolean,
+  ): PairingPoll {
     if (typeof pollToken !== "string" || !POLL_TOKEN.test(pollToken)) throw invalid(400);
     const record = this.byPoll.get(digest(pollToken));
     if (!record || !sameDigest(record.pollDigest, digest(pollToken))) throw invalid();
@@ -215,7 +224,8 @@ export class PairingRegistry {
       const sid = this.randomBytes(12).toString("base64url");
       const lifetimeMs = sessionLifetimeMs(current);
       const expiresAt = now + lifetimeMs;
-      const token = createSession(current.secret, current.id, expiresAt, sid);
+      const deviceKey = record.deviceKey ?? sid;
+      const token = createSession(current.secret, current.id, expiresAt, sid, true, undefined, deviceKey);
       // Fixed at issue, so a replayed poll answers the very same cookie.
       record.issued = { token, sid, expiresAt, maxAgeSeconds: Math.floor(lifetimeMs / 1000) };
       record.state = "delivered";
@@ -227,6 +237,8 @@ export class PairingRegistry {
         language: languageOf(current.id),
         deviceLabel: record.deviceLabel,
         token,
+        sid,
+        deviceKey,
         expiresAt,
         maxAgeSeconds: record.issued.maxAgeSeconds,
         firstDelivery: true,
@@ -234,6 +246,9 @@ export class PairingRegistry {
     }
 
     const issued = record.issued;
+    if (issued && issuedLive && !issuedLive(record.deviceKey ?? issued.sid, issued.sid)) {
+      throw new PairingError("Not signed in.", "err.notSignedIn", 401);
+    }
     const verified = issued ? readSession(current.secret, issued.token) : undefined;
     if (
       !issued
@@ -255,6 +270,8 @@ export class PairingRegistry {
       language: languageOf(current.id),
       deviceLabel: record.deviceLabel,
       token: issued.token,
+      sid: issued.sid,
+      deviceKey: record.deviceKey ?? issued.sid,
       expiresAt: issued.expiresAt,
       maxAgeSeconds: issued.maxAgeSeconds,
       firstDelivery: false,
@@ -271,6 +288,25 @@ export class PairingRegistry {
       || (record.state !== "approved" && record.state !== "delivered")
     ) return undefined;
     return record.approval?.userId;
+  }
+
+  approvalStillValid(pollToken: unknown, users: readonly UserRecord[]): boolean {
+    if (typeof pollToken !== "string" || !POLL_TOKEN.test(pollToken)) return false;
+    const record = this.byPoll.get(digest(pollToken));
+    if (
+      !record
+      || !sameDigest(record.pollDigest, digest(pollToken))
+      || this.now() >= record.expiresAt
+      || (record.state !== "approved" && record.state !== "delivered")
+    ) return false;
+    const approval = record.approval;
+    if (!approval || approval.sessionExpiresAt <= this.now()) return false;
+    const current = liveUser(users, approval.userId);
+    return Boolean(
+      current
+      && sessionDigest(current) === approval.secretDigest
+      && !current.revoked?.[approval.sid],
+    );
   }
 
   /** Ends a request its own browser gave up on. The record stops answering at once but is kept

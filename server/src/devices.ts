@@ -71,6 +71,7 @@ export interface DeviceView {
   playing: boolean;
   current: boolean;
   expiresAt: number;
+  remembered?: boolean;
 }
 
 export interface FoundDevice {
@@ -312,6 +313,22 @@ export class DeviceRegistry {
     return views.sort((a, b) => Number(b.current) - Number(a.current) || b.lastSeenAt - a.lastSeenAt);
   }
 
+  nameOf(key: string): string | undefined {
+    const row = this.byKey.get(key);
+    return row?.customName ?? row?.reportedName ?? undefined;
+  }
+
+  validRows(users: readonly UserRecord[]): Array<{ key: string; userId: string; sid: string; expiresAt: number }> {
+    const now = this.now();
+    const rows: Array<{ key: string; userId: string; sid: string; expiresAt: number }> = [];
+    for (const row of this.byKey.values()) {
+      if (this.valid(row, users, now)) {
+        rows.push({ key: row.key, userId: row.userId, sid: row.sid, expiresAt: row.expiresAt });
+      }
+    }
+    return rows;
+  }
+
   /** The row of one account by its public id, if it still signs that account in. */
   find(userId: string, id: string, users: readonly UserRecord[]): FoundDevice | undefined {
     const now = this.now();
@@ -400,10 +417,10 @@ export class DeviceRegistry {
   }
 
   /** Every row of an account, except the device that asked, once its other sessions ended. */
-  forgetAccount(userId: string, keep?: string): void {
+  forgetAccount(userId: string, keep?: string | ReadonlySet<string>): void {
     const ids: string[] = [];
     for (const [key, row] of this.byKey) {
-      if (row.userId !== userId || key === keep) continue;
+      if (row.userId !== userId || (typeof keep === "string" ? key === keep : keep?.has(key))) continue;
       this.byKey.delete(key);
       this.recent.delete(key);
       ids.push(row.id);

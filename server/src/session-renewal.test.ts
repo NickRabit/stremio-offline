@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type express from "express";
 import {
-  createSession, parseCookies, readSession, SESSION_COOKIE, sessionLifetimeMs, type SessionInfo,
+  createSession, DEVICE_COOKIE, deviceCookie, parseCookies, readSession, SESSION_COOKIE,
+  sessionLifetimeMs, type SessionInfo,
 } from "./auth.js";
 import { sessionRenewal } from "./session-renewal.js";
 import type { UserRecord } from "./users.js";
@@ -21,7 +22,12 @@ const user = (sessionDays?: number): UserRecord => ({
   permissionsVersion: 0,
 });
 
-const run = (initialUser: UserRecord, remainingMs: number, remember = true) => {
+const run = (
+  initialUser: UserRecord,
+  remainingMs: number,
+  remember = true,
+  device?: { value: string; credential?: "current" | "pending" },
+) => {
   const expiresAt = Date.now() + remainingMs;
   const token = createSession(initialUser.secret, initialUser.id, expiresAt, "renewed-sid", remember, expiresAt);
   const info = readSession(initialUser.secret, token) as SessionInfo;
@@ -45,12 +51,17 @@ const run = (initialUser: UserRecord, remainingMs: number, remember = true) => {
   } as unknown as express.Response;
   const middleware = sessionRenewal({
     currentSession: () => info,
+    currentDevice: () => device ? { credential: device.credential } : undefined,
     users: () => [account],
     isSecure: () => false,
     adopt: (_req, value) => { adopted = value; },
   });
   middleware(
-    { headers: { cookie: `${SESSION_COOKIE}=${token}` } } as express.Request,
+    {
+      headers: {
+        cookie: `${SESSION_COOKIE}=${token}${device ? `; ${DEVICE_COOKIE}=${device.value}` : ""}`,
+      },
+    } as express.Request,
     response,
     () => { nextCalled = true; },
   );
@@ -137,4 +148,19 @@ test("a handler's own cookie is left alone", () => {
   result.writeHead(204);
   assert.equal(result.headers.get("set-cookie"), "session=handler");
   assert.deepEqual(result.originalCalls, [[204]]);
+});
+
+test("a renewed session refreshes a matching device cookie without writing state", () => {
+  const value = "device-key.device-secret";
+  const result = run(user(), 10 * DAY_MS, true, { value, credential: "current" });
+  assert.ok(result.adopted);
+  result.writeHead(200, {});
+  const cookies = result.headers.get("set-cookie") as string[];
+  assert.equal(cookies.length, 2);
+  assert.equal(parseCookies(cookies[0]!)[SESSION_COOKIE], result.adopted);
+  assert.equal(cookies[1], deviceCookie(value, false));
+
+  const pending = run(user(), 10 * DAY_MS, true, { value, credential: "pending" });
+  pending.writeHead(200, {});
+  assert.equal(typeof pending.headers.get("set-cookie"), "string");
 });

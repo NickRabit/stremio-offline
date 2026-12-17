@@ -4,8 +4,8 @@ import {
   DEVICE_COOKIE, parseCookies, sessionLifetimeMs, verifyPassword,
 } from "../auth.js";
 import {
-  accountCount, childPolicy, DEVICE_ACCOUNT_LIMIT, enterActive, forgetEntry, leaveActive,
-  listedEntries, matchCredential, observedExpiry, parseDeviceCookie, type DeviceRecord,
+  accountCount, childMayLeave, childPolicy, DEVICE_ACCOUNT_LIMIT, enterActive, forgetEntry,
+  leaveActive, listedEntries, matchCredential, observedExpiry, parseDeviceCookie, type DeviceRecord,
 } from "../device-accounts.js";
 import { secretTag } from "../devices.js";
 import { AppError, messageKeyOf } from "../errors.js";
@@ -156,7 +156,12 @@ export function registerProfilesRoutes(app: express.Application, ctx: RouteConte
         ...(state === "expired" ? { expired: true } : {}),
       })),
       canAdd: !policy && count < DEVICE_ACCOUNT_LIMIT,
-      canSignOut: !policy || count === 1,
+      canSignOut: !policy || childMayLeave(
+        record,
+        users,
+        now,
+        (sid) => ctx.devices?.expiryOf(principal.key, sid),
+      ),
     });
   });
 

@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { pruneRevoked, revocationExpiry, secretEquals, sessionLifetimeMs, type SessionInfo } from "./auth.js";
 import { deviceKeyOf, secretTag } from "./devices.js";
+import { AppError } from "./errors.js";
 import type { State } from "./store.js";
 import { effectiveUnlock, findUserById, type UserRecord } from "./users.js";
 
@@ -34,6 +35,18 @@ export interface DeviceRecord {
 
 export type DeviceAccounts = Record<string, DeviceRecord>;
 
+export interface Handoff {
+  key: string;
+  user: UserRecord;
+  sid: string;
+  expiresAt: number;
+  remember: boolean;
+  description: string;
+  proof: boolean;
+  presented?: SessionInfo;
+  registryExpiresAt?: number;
+}
+
 export const hashDeviceSecret = (secret: string): string =>
   createHash("sha256").update(secret).digest("hex");
 
@@ -57,6 +70,31 @@ export function matchCredential(record: DeviceRecord, secret: string, now: numbe
 
 export const observedExpiry = (slot: ActiveSlot, registryExpiresAt: number | undefined): number =>
   Math.max(slot.expiresAt, registryExpiresAt ?? 0);
+
+export function childMayLeave(
+  record: DeviceRecord | undefined,
+  users: readonly UserRecord[],
+  now: number,
+  expiryOf: (sid: string) => number | undefined,
+): boolean {
+  const slot = record?.active;
+  if (!record || !slot) return false;
+  const activeUser = users.find((user) => user.id === slot.userId);
+  if (!activeUser?.child) return false;
+  const entry = record.entries[slot.userId];
+  if (!entry) return !slot.remember && accountCount(record, now, users) === 1;
+  const expiresAt = observedExpiry(slot, expiryOf(slot.sid));
+  const observed = expiresAt > entry.expiresAt
+    ? {
+      ...record,
+      entries: {
+        ...record.entries,
+        [slot.userId]: { ...entry, expiresAt },
+      },
+    }
+    : record;
+  return accountCount(observed, now, users) === 1;
+}
 
 export function entryState(
   entry: DeviceEntry,
@@ -223,8 +261,50 @@ export function pruneRecord(state: State, key: string, now: number): void {
   if (!Object.keys(record.entries).length && !record.active) delete state.deviceAccounts?.[key];
 }
 
+export function removeAccountFromDevices(state: State, userId: string, now: number): void {
+  for (const [key, record] of Object.entries(state.deviceAccounts ?? {})) {
+    const touched = Object.prototype.hasOwnProperty.call(record.entries, userId)
+      || record.active?.userId === userId;
+    if (!touched) continue;
+    delete record.entries[userId];
+    if (record.active?.userId === userId) delete record.active;
+    pruneRecord(state, key, now);
+  }
+}
+
 export function ensureRecord(state: State, key: string, description: string): DeviceRecord {
   state.deviceAccounts ??= {};
   state.deviceAccounts[key] ??= { description, entries: {} };
   return state.deviceAccounts[key]!;
+}
+
+export function handOff(state: State, input: Handoff, now: number): { revoked: string[] } {
+  const existing = state.deviceAccounts?.[input.key];
+  const existingEntry = existing?.entries[input.user.id];
+  const hasEntry = Boolean(existingEntry && entryState(existingEntry, input.user, now) !== "gone");
+  const record = ensureRecord(state, input.key, input.description);
+  if (!hasEntry && accountCount(record, now, state.users ?? []) >= DEVICE_ACCOUNT_LIMIT) {
+    throw new AppError("Too many accounts on this device.", "err.tooManyAccounts", 409);
+  }
+  const revoked = leaveActive(
+    state,
+    input.key,
+    now,
+    input.registryExpiresAt,
+    input.presented,
+  );
+  enterActive(
+    state,
+    input.key,
+    input.user,
+    {
+      userId: input.user.id,
+      sid: input.sid,
+      expiresAt: input.expiresAt,
+      remember: input.remember,
+    },
+    { renewEntry: true, proof: input.proof },
+    now,
+  );
+  return { revoked };
 }

@@ -10,6 +10,7 @@ import { configureClientAddresses } from "../client-address.js";
 import { issueAddonInstallation, rememberAddonInstallation, revealAddonInstallation, resolveAddonInstallation } from "../addon-installation.js";
 import { AirPlayAccess } from "../airplay-access.js";
 import { createSession, hashPassword, parseCookies, readSession, SESSION_COOKIE, sessionUserId, verifyPassword, type SessionInfo } from "../auth.js";
+import { secretTag as deviceSecretTag } from "../devices.js";
 import { DownloadQueue, type DownloadJob } from "../downloads.js";
 import { messageKeyOf } from "../errors.js";
 import type { LibraryRecord } from "../libraries.js";
@@ -313,6 +314,12 @@ const api = (base: string, pathname: string, init: { method?: string; body?: unk
   });
 
 const keyOf = async (response: Response) => ((await response.json()) as { messageKey?: string }).messageKey;
+
+const deviceEntryFor = (user: UserRecord) => ({
+  secretTag: deviceSecretTag(user.secret),
+  expiresAt: Date.now() + 24 * 60 * 60 * 1000,
+  addedAt: Date.now(),
+});
 
 const exists = (file: string) => access(file).then(() => true, () => false);
 
@@ -1370,6 +1377,16 @@ test("a recovery key resets once, rejects a missing or wrong key, and cannot be 
   const passwordHash = await hashPassword("current-secret");
   const harness = await mount({ users: [admin, { ...bob, passwordHash }] });
   t.after(harness.close);
+  const liveBob = findUserById(harness.store.users(), BOB)!;
+  await harness.store.update((state) => {
+    state.deviceAccounts = {
+      "bob-device": {
+        description: "Living room TV",
+        entries: { [BOB]: deviceEntryFor(liveBob) },
+        active: { userId: BOB, sid: "bob-slot", expiresAt: Date.now() + 60_000, remember: true },
+      },
+    };
+  });
 
   const issued = await api(harness.base, "/api/auth/desktop-recovery-key", {
     method: "POST", user: BOB, body: { currentPassword: "current-secret" },
@@ -1396,6 +1413,7 @@ test("a recovery key resets once, rejects a missing or wrong key, and cannot be 
   const changed = findUserById(harness.store.users(), BOB)!;
   assert.equal(changed.desktopRecoveryKey, undefined);
   assert.equal(await verifyPassword("new-password", changed.passwordHash), true);
+  assert.equal(harness.store.deviceAccounts()["bob-device"], undefined);
   const afterReset = JSON.stringify(changed);
   await assert.rejects(
     harness.store.resetPasswordFromEnv("bob", "replayed-password", {
@@ -1417,4 +1435,97 @@ test("a child cannot provision a desktop recovery key", async (t) => {
     method: "POST", user: BOB, body: { currentPassword: "anything" },
   });
   assert.equal(issue.status, 403);
+});
+
+test("disabling an account or resetting its password removes its entries and slots", async (t) => {
+  for (const action of ["disable", "reset"] as const) {
+    const harness = await mount({ users: [admin, bob, carol] });
+    t.after(harness.close);
+    const liveBob = findUserById(harness.store.users(), BOB)!;
+    const liveCarol = findUserById(harness.store.users(), CAROL)!;
+    await harness.store.update((state) => {
+      state.deviceAccounts = {
+        "bob-device": {
+          description: "Living room TV",
+          entries: {
+            [BOB]: deviceEntryFor(liveBob),
+            [CAROL]: deviceEntryFor(liveCarol),
+          },
+          active: {
+            userId: BOB,
+            sid: "bob-slot",
+            expiresAt: Date.now() + 60_000,
+            remember: true,
+          },
+        },
+      };
+    });
+    const response = action === "disable"
+      ? await api(harness.base, `/api/users/${BOB}`, { method: "PATCH", body: { disabled: true } })
+      : await api(harness.base, `/api/users/${BOB}/password`, {
+        method: "PATCH",
+        body: { password: "administrator-chosen-password-42" },
+      });
+    assert.equal(response.status, 200, action);
+    const record = harness.store.deviceAccounts()["bob-device"]!;
+    assert.equal(record.active, undefined, action);
+    assert.equal(record.entries[BOB], undefined, action);
+    assert.ok(record.entries[CAROL], action);
+  }
+});
+
+test("administrator two-factor removal removes the account's device entries and slots", async (t) => {
+  const bobWithFactor = {
+    ...bob,
+    twoFactor: factorRecord("JBSWY3DPEHPK3PXP", 1),
+  };
+  const harness = await mount({ users: [admin, bobWithFactor] });
+  t.after(harness.close);
+  const liveBob = findUserById(harness.store.users(), BOB)!;
+  await harness.store.update((state) => {
+    state.deviceAccounts = {
+      "bob-device": {
+        description: "Living room TV",
+        entries: { [BOB]: deviceEntryFor(liveBob) },
+        active: {
+          userId: BOB,
+          sid: "bob-slot",
+          expiresAt: Date.now() + 60_000,
+          remember: true,
+        },
+      },
+    };
+  });
+  const response = await api(harness.base, `/api/users/${BOB}/two-factor`, { method: "DELETE" });
+  assert.equal(response.status, 200);
+  assert.equal(harness.store.deviceAccounts()["bob-device"], undefined);
+});
+
+test("deleting an account removes its entries everywhere and prunes empty records", async (t) => {
+  const harness = await mount({ users: [admin, bob, carol] });
+  t.after(harness.close);
+  const liveBob = findUserById(harness.store.users(), BOB)!;
+  const liveCarol = findUserById(harness.store.users(), CAROL)!;
+  await harness.store.update((state) => {
+    state.deviceAccounts = {
+      shared: {
+        description: "Shared TV",
+        active: { userId: BOB, sid: "bob-slot", expiresAt: Date.now() + 60_000, remember: true },
+        entries: {
+          [BOB]: deviceEntryFor(liveBob),
+          [CAROL]: deviceEntryFor(liveCarol),
+        },
+      },
+      lonely: {
+        description: "Bob's phone",
+        entries: { [BOB]: deviceEntryFor(liveBob) },
+      },
+    };
+  });
+  assert.equal((await api(harness.base, `/api/users/${BOB}`, { method: "DELETE" })).status, 204);
+  const shared = harness.store.deviceAccounts().shared!;
+  assert.equal(shared.active, undefined);
+  assert.equal(shared.entries[BOB], undefined);
+  assert.ok(shared.entries[CAROL], "another account on the device is untouched");
+  assert.equal(harness.store.deviceAccounts().lonely, undefined);
 });

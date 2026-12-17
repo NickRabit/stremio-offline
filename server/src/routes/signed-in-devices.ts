@@ -1,7 +1,14 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type express from "express";
-import { pruneRevoked, revocationExpiry, sessionLifetimeMs, verifyPassword } from "../auth.js";
-import { deviceKeyOf, type DeviceRegistry, type FoundDevice } from "../devices.js";
+import {
+  pruneRevoked, revocationExpiry, sessionLifetimeMs, verifyPassword, type SessionInfo,
+} from "../auth.js";
+import {
+  enterActive, entryState, forgetEntry, leaveActive, observedExpiry, removeAccountFromDevices,
+} from "../device-accounts.js";
+import {
+  deviceKeyOf, deviceKind, secretTag, type DeviceRegistry, type DeviceView, type FoundDevice,
+} from "../devices.js";
 import { AppError } from "../errors.js";
 import { log } from "../logger.js";
 import { RestrictedError, restrictedMode } from "../restricted.js";
@@ -36,8 +43,64 @@ export function registerSignedInDeviceRoutes(app: express.Application, deps: Dev
     return session;
   };
 
-  const listFor = (userId: string, currentKey?: string) =>
-    devices.list(userId, store.users(), { playing: deps.playingSids(), ...(currentKey ? { currentKey } : {}) });
+  const rememberedId = (key: string, userId: string) =>
+    `rem_${createHash("sha256").update(`${key}:${userId}`).digest("hex").slice(0, 16)}`;
+
+  const listFor = (userId: string, currentKey?: string): DeviceView[] => {
+    const listed = devices.list(userId, store.users(), {
+      playing: deps.playingSids(),
+      ...(currentKey ? { currentKey } : {}),
+    });
+    const user = findUserById(store.users(), userId);
+    if (!user) return listed;
+    const now = Date.now();
+    for (const [key, record] of Object.entries(store.deviceAccounts())) {
+      const entry = record.entries[userId];
+      if (!entry || entryState(entry, user, now) === "gone") continue;
+      const slot = record.active;
+      if (slot?.userId === userId
+        && !user.revoked?.[slot.sid]
+        && observedExpiry(slot, devices.expiryOf(key, slot.sid)) > now) continue;
+      listed.push({
+        id: rememberedId(key, userId),
+        name: devices.nameOf(key) ?? record.description,
+        customName: null,
+        reportedName: null,
+        description: record.description,
+        kind: deviceKind(record.description),
+        address: null,
+        home: null,
+        firstSeenAt: entry.addedAt,
+        lastSeenAt: entry.addedAt,
+        active: false,
+        playing: false,
+        current: false,
+        expiresAt: entry.expiresAt,
+        remembered: true,
+      });
+    }
+    return listed;
+  };
+
+  const rememberedKey = (userId: string, id: string): string | undefined => {
+    if (!id.startsWith("rem_")) return undefined;
+    for (const [key, record] of Object.entries(store.deviceAccounts())) {
+      if (record.entries[userId] && rememberedId(key, userId) === id) return key;
+    }
+    return undefined;
+  };
+
+  const forgetRemembered = async (userId: string, id: string): Promise<void> => {
+    const key = rememberedKey(userId, id);
+    if (!key) throw unknownDevice();
+    let recordLeft = false;
+    await store.update((state) => {
+      if (!state.deviceAccounts?.[key]?.entries[userId]) throw unknownDevice();
+      forgetEntry(state, key, userId, Date.now());
+      recordLeft = Boolean(state.deviceAccounts?.[key]);
+    });
+    if (!recordLeft) devices.forget(key);
+  };
 
   const nameOf = (value: unknown): string | null => {
     if (value === null) return null;
@@ -48,17 +111,41 @@ export function registerSignedInDeviceRoutes(app: express.Application, deps: Dev
   /** Revoking the one session ends it at its next request; stopping it reaches the film and
    *  the device download it is already holding. */
   const signOut = async (userId: string, found: FoundDevice) => {
+    let recordLeft = false;
+    let revoked: string[] = [];
     await store.update((state) => {
-      state.users = (state.users ?? []).map((user) => user.id === userId ? {
-        ...user,
-        revoked: {
-          ...pruneRevoked(user.revoked),
-          [found.sid]: revocationExpiry(found, sessionLifetimeMs(user), Date.now()),
-        },
-      } : user);
+      const now = Date.now();
+      const sids: string[] = [];
+      const record = state.deviceAccounts?.[found.key];
+      if (record?.active?.userId === userId) {
+        const presented: SessionInfo = {
+          userId,
+          sid: found.sid,
+          expiresAt: found.expiresAt,
+          maxExpiresAt: found.maxExpiresAt,
+          remember: true,
+          device: found.key,
+        };
+        sids.push(...leaveActive(state, found.key, now, found.expiresAt, presented));
+      } else {
+        const user = findUserById(state.users ?? [], userId);
+        if (user) {
+          state.users = (state.users ?? []).map((candidate) => candidate.id === userId ? {
+            ...candidate,
+            revoked: {
+              ...pruneRevoked(candidate.revoked, now),
+              [found.sid]: revocationExpiry(found, sessionLifetimeMs(candidate), now),
+            },
+          } : candidate);
+          sids.push(found.sid);
+        }
+      }
+      forgetEntry(state, found.key, userId, now);
+      recordLeft = Boolean(state.deviceAccounts?.[found.key]);
+      revoked = [...new Set(sids)];
     });
-    devices.forget(found.key);
-    await deps.stopOwnedPlayback(found.sid);
+    if (!recordLeft) devices.forget(found.key);
+    for (const sid of revoked) await deps.stopOwnedPlayback(sid);
     // Its browser notifications belong to the account, not the session; they end with it. A
     // failure here leaves the sign-out itself done.
     if (!found.pushEndpoint) return;
@@ -83,7 +170,14 @@ export function registerSignedInDeviceRoutes(app: express.Application, deps: Dev
 
   app.delete("/api/auth/devices/:id", asyncRoute(async (req, res) => {
     const { user, info } = adult(req);
-    const found = devices.find(user.id, String(req.params.id), store.users());
+    const id = String(req.params.id);
+    if (id.startsWith("rem_")) {
+      await forgetRemembered(user.id, id);
+      log("INFO", "Remembered device removed remotely", { username: user.username });
+      res.status(204).end();
+      return;
+    }
+    const found = devices.find(user.id, id, store.users());
     if (!found) throw unknownDevice();
     if (found.key === deviceKeyOf(info)) {
       throw new AppError("Use Sign out to sign out this device.", "err.deviceIsCurrent", 409);
@@ -98,7 +192,9 @@ export function registerSignedInDeviceRoutes(app: express.Application, deps: Dev
   app.post("/api/auth/devices/sign-out-others", asyncRoute(async (req, res) => {
     if (restrictedMode()) throw new RestrictedError();
     const { user, info } = adult(req);
+    const deviceKey = deps.currentDevice(req)?.key ?? deviceKeyOf(info);
     const nextSecret = randomBytes(32).toString("hex");
+    const issuedSid = randomBytes(12).toString("base64url");
     await verifyAccount(user.id, async () => {
       const currentPassword = typeof req.body?.currentPassword === "string" ? req.body.currentPassword : "";
       if (!await verifyPassword(currentPassword, user.passwordHash)) {
@@ -129,10 +225,25 @@ export function registerSignedInDeviceRoutes(app: express.Application, deps: Dev
           secret: nextSecret,
           revoked: {},
         } : record);
+        const record = state.deviceAccounts?.[deviceKey];
+        if (record) {
+          const entry = record.entries[live.id];
+          if (entry) record.entries[live.id] = { ...entry, secretTag: secretTag(nextSecret) };
+          enterActive(
+            state,
+            deviceKey,
+            findUserById(state.users ?? [], live.id)!,
+            { userId: live.id, sid: issuedSid, expiresAt: info.expiresAt, remember: info.remember },
+            { renewEntry: false, proof: false },
+            Date.now(),
+          );
+        }
       });
     });
-    sendRotatedSession(deps, req, res, nextSecret, info);
-    devices.forgetAccount(user.id, deviceKeyOf(info));
+    sendRotatedSession(deps, req, res, nextSecret, info, issuedSid);
+    const keepDevices = new Set(Object.keys(store.deviceAccounts()));
+    keepDevices.add(deviceKey);
+    devices.forgetAccount(user.id, keepDevices);
     await deps.stopUserSessions(user.id);
     const keep = typeof req.body?.pushEndpoint === "string" && req.body.pushEndpoint.length <= 1000 ? req.body.pushEndpoint : undefined;
     try {
@@ -173,7 +284,16 @@ export function registerSignedInDeviceRoutes(app: express.Application, deps: Dev
 
   app.delete("/api/users/:id/devices/:deviceId", asyncRoute(async (req, res) => {
     const { actor, user } = target(req);
-    const found = devices.find(user.id, String(req.params.deviceId), store.users());
+    const deviceId = String(req.params.deviceId);
+    if (deviceId.startsWith("rem_")) {
+      await forgetRemembered(user.id, deviceId);
+      log("INFO", "Remembered device removed by an administrator", {
+        actor: actor.username, actorId: actor.id, username: user.username, userId: user.id,
+      });
+      res.status(204).end();
+      return;
+    }
+    const found = devices.find(user.id, deviceId, store.users());
     if (!found) throw unknownDevice();
     const info = deps.currentSession(req);
     if (info && found.key === deviceKeyOf(info)) {
@@ -192,8 +312,9 @@ export function registerSignedInDeviceRoutes(app: express.Application, deps: Dev
       state.users = (state.users ?? []).map((record) => record.id === user.id
         ? { ...record, secret: randomBytes(32).toString("hex"), revoked: {} }
         : record);
+      removeAccountFromDevices(state, user.id, Date.now());
     });
-    devices.forgetAccount(user.id);
+    devices.forgetAccount(user.id, new Set(Object.keys(store.deviceAccounts())));
     await deps.stopUserSessions(user.id);
     try {
       await deps.forgetPush?.(user.id, { all: true });

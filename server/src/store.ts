@@ -39,7 +39,7 @@ import {
   type WatchedItem,
   type WatchedKind,
 } from "./watch-history.js";
-import type { DeviceAccounts } from "./device-accounts.js";
+import { removeAccountFromDevices, type DeviceAccounts } from "./device-accounts.js";
 
 /** `state.json` shape version. 2 is the libraries shape, 3 the accounts one; a state
  *  without a version predates both and is migrated on the way in. */
@@ -307,6 +307,8 @@ export interface State { schemaVersion?: number;
   /** One record per user: the personal settings and the personal maps. */
   userData?: Record<string, UserData>;
   deviceAccounts?: DeviceAccounts;
+  legacySeeds?: Record<string, { activeUserId: string; userIds: string[]; until: number }>;
+  deviceAccountsMigratedAt?: string;
   /** The `ADMIN_PASSWORD_RESET` value the server last acted on. */
   envReset?: EnvReset;
   /** The account object from before there was a list of accounts. `load()` migrates it
@@ -517,6 +519,8 @@ export class Store {
   userData(userId: string): UserData { return this.state.userData?.[userId] ?? emptyUserData(); }
   users() { return this.state.users ?? []; }
   deviceAccounts() { return this.state.deviceAccounts ?? {}; }
+  legacySeeds() { return this.state.legacySeeds ?? {}; }
+  deviceAccountsMigratedAt() { return this.state.deviceAccountsMigratedAt; }
   envReset() { return this.state.envReset; }
   /** The operator's password reset, applied only when the environment names a user and the
    *  value differs from the one this state acted on last, unless a manual recovery forces it. */
@@ -567,6 +571,7 @@ export class Store {
           revoked: {},
         };
       });
+      removeAccountFromDevices(state, target.id, Date.now());
       if (!options?.force) state.envReset = envResetApplied(target.id, passwordHash);
     });
     return outcome ?? { outcome: "unknown-account" };

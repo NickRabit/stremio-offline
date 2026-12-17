@@ -12,7 +12,7 @@ import {
   sessionLifetimeMs, sessionUserId, type SessionInfo,
 } from "../auth.js";
 import {
-  deviceCookieValue, hashDeviceSecret, matchCredential, parseDeviceCookie,
+  deviceCookieValue, EXPIRED_LISTING_MS, hashDeviceSecret, matchCredential, parseDeviceCookie,
   type ActiveSlot, type DeviceAccounts, type DeviceEntry, type DeviceRecord,
 } from "../device-accounts.js";
 import { deviceKeyOf, secretTag, type DeviceRegistry } from "../devices.js";
@@ -28,6 +28,7 @@ import { emptyUserData, findUserById, newUserPermissions, type UserRecord } from
 import { privateAuthResponses, registerAuthRoutes } from "./auth.js";
 import type { DevicePrincipal, RouteContext } from "./context.js";
 import { registerProfilesRoutes } from "./profiles.js";
+import { registerUsersRoutes } from "./users.js";
 
 const ALICE = "usr_00000001";
 const BOB = "usr_00000002";
@@ -200,6 +201,7 @@ const mount = async (users: UserRecord[], deviceAccounts: DeviceAccounts = {}): 
       deviceForgets.push(key);
       registry.delete(key);
     },
+    counts: () => new Map<string, number>(),
   } as unknown as DeviceRegistry;
 
   const ctx: RouteContext = {
@@ -260,6 +262,15 @@ const mount = async (users: UserRecord[], deviceAccounts: DeviceAccounts = {}): 
   app.use("/api/auth", privateAuthResponses);
   registerAuthRoutes(app, ctx);
   registerProfilesRoutes(app, ctx);
+  registerUsersRoutes(app, {
+    ...ctx,
+    deleteUserAccess: async () => undefined,
+    permissionsChanged: async () => undefined,
+    listOwner: () => undefined,
+    listName: () => undefined,
+    trackerSummary: () => [],
+    trackerDisconnect: async () => undefined,
+  });
   app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     const status = typeof (error as { status?: unknown }).status === "number" ? (error as { status: number }).status : 400;
     const vars = (error as { vars?: unknown }).vars;
@@ -624,6 +635,53 @@ test("a child sees only secret-protected adults, cannot forget or sign out, and 
   assert.equal((await api(harness.base, "/api/auth/logout", { method: "POST", device, body: {} })).status, 403);
 });
 
+test("a child alone may use only the default sign-out", async (t) => {
+  const child = await account({ id: ALICE, username: "child", child: true });
+  const secret = "child-only-device-secret";
+  const now = Date.now();
+  const harness = await mount([child], {
+    "child-only": deviceRecord(
+      { [ALICE]: deviceEntry(child, { expiresAt: now - EXPIRED_LISTING_MS - 100 }) },
+      {
+        active: slot(child, "sid-child", { expiresAt: now + 120_000 }),
+        childLatch: true,
+        credential: hashDeviceSecret(secret),
+      },
+    ),
+  });
+  t.after(harness.close);
+  harness.registry.set("child-only", { sid: "sid-child", expiresAt: now + 240_000 });
+  const session = sessionCookie(child, "sid-child", "child-only");
+  const device = deviceCookieValue("child-only", secret);
+
+  const listed = await api(harness.base, "/api/profiles", { session });
+  assert.equal(listed.status, 200);
+  assert.equal((await listed.json() as { canSignOut: boolean }).canSignOut, true);
+
+  for (const body of [{ device: true }, { everywhere: true }]) {
+    const refused = await api(harness.base, "/api/auth/logout", {
+      method: "POST",
+      session,
+      device,
+      body,
+    });
+    assert.equal(refused.status, 403);
+    assert.equal(await keyOf(refused), "err.notAllowed");
+    assert.equal(harness.store.deviceAccounts()["child-only"]?.active?.sid, "sid-child");
+  }
+
+  const left = await api(harness.base, "/api/auth/logout", {
+    method: "POST",
+    session,
+    device,
+    body: {},
+  });
+  assert.equal(left.status, 200);
+  assert.deepEqual(await left.json(), { remaining: 0 });
+  assert.equal(harness.store.deviceAccounts()["child-only"], undefined);
+  assert.equal(responseCookie(left, DEVICE_COOKIE), "");
+});
+
 test("sign-out forgets only the active entry and keeps the registry row until the last account", async (t) => {
   const alice = await account({ id: ALICE, username: "alice" });
   const bob = await account({ id: BOB, username: "bob" });
@@ -925,4 +983,65 @@ test("wrong profile secrets and device credentials never appear in response bodi
   ]) {
     assert.equal(everything.includes(forbidden), false, forbidden);
   }
+});
+
+test("marking the active account as a child sets the latch and filters a device-only profile list", async (t) => {
+  const alice = await account({ id: ALICE, username: "alice", role: "admin" });
+  const bob = await account({ id: BOB, username: "bob" });
+  const carol = await account({ id: CAROL, username: "carol", unlock: "none" });
+  const dave = await account({ id: DAVE, username: "dave", unlock: "password" });
+  const secret = "child-device-secret";
+  const harness = await mount([alice, bob, carol, dave], {
+    "child-device": deviceRecord(
+      {
+        [BOB]: deviceEntry(bob),
+        [CAROL]: deviceEntry(carol),
+        [DAVE]: deviceEntry(dave),
+      },
+      { active: slot(bob, "bob-sid"), credential: hashDeviceSecret(secret) },
+    ),
+  });
+  t.after(harness.close);
+  const adminSession = createSession(alice.secret, alice.id, Date.now() + 120_000, "admin-session");
+  const changed = await api(harness.base, `/api/users/${BOB}`, {
+    method: "PATCH",
+    session: adminSession,
+    body: { child: true },
+  });
+  assert.equal(changed.status, 200, await changed.clone().text());
+  assert.equal(harness.store.deviceAccounts()["child-device"]?.childLatch, true);
+
+  const listed = await api(harness.base, "/api/profiles", {
+    device: deviceCookieValue("child-device", secret),
+  });
+  assert.equal(listed.status, 200);
+  const body = await listed.json() as { profiles: Array<{ id: string }> };
+  assert.deepEqual(body.profiles.map((profile) => profile.id), [BOB, DAVE]);
+});
+
+test("a one-off slot is not remembered after switching away", async (t) => {
+  const alice = await account({ id: ALICE, username: "alice" });
+  const bob = await account({ id: BOB, username: "bob", unlock: "none" });
+  const secret = "one-off-device-secret";
+  const harness = await mount([alice, bob], {
+    "one-off-device": deviceRecord(
+      { [BOB]: deviceEntry(bob) },
+      {
+        active: slot(alice, "one-off-sid", { remember: false }),
+        credential: hashDeviceSecret(secret),
+      },
+    ),
+  });
+  t.after(harness.close);
+  const switched = await api(harness.base, "/api/profiles/switch", {
+    method: "POST",
+    device: deviceCookieValue("one-off-device", secret),
+    body: { id: BOB },
+  });
+  assert.equal(switched.status, 200);
+  const record = harness.store.deviceAccounts()["one-off-device"]!;
+  assert.equal(record.entries[ALICE], undefined);
+  assert.ok(record.entries[BOB]);
+  assert.equal(record.active?.userId, BOB);
+  assert.equal(record.active?.remember, true);
 });

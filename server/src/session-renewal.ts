@@ -1,9 +1,13 @@
 import type express from "express";
-import { createSession, renewedExpiry, sessionCookie, sessionLifetimeMs, type SessionInfo } from "./auth.js";
+import {
+  createSession, DEVICE_COOKIE, deviceCookie, parseCookies, renewedExpiry, sessionCookie, sessionLifetimeMs,
+  type SessionInfo,
+} from "./auth.js";
 import { findUserById, type UserRecord } from "./users.js";
 
 export const sessionRenewal = (deps: {
   currentSession(req: express.Request): SessionInfo | undefined;
+  currentDevice?(req: express.Request): { credential?: "current" | "pending" } | undefined;
   users(): UserRecord[];
   isSecure(req: express.Request): boolean;
   /** Makes the rest of this request run under the renewed token, so a stream it starts is
@@ -25,12 +29,18 @@ export const sessionRenewal = (deps: {
       if (!res.hasHeader("set-cookie")) {
         const current = findUserById(deps.users(), info.userId);
         if (current && !current.disabled && !current.revoked?.[info.sid] && current.secret === signedWith) {
-          res.setHeader("set-cookie", sessionCookie(
+          const cookie = sessionCookie(
             token,
             true,
             deps.isSecure(req),
             Math.floor((expiry - now) / 1000),
-          ));
+          );
+          const deviceValue = parseCookies(req.headers.cookie)[DEVICE_COOKIE];
+          if (deviceValue && deps.currentDevice?.(req)?.credential === "current") {
+            res.setHeader("set-cookie", [cookie, deviceCookie(deviceValue, deps.isSecure(req))]);
+          } else {
+            res.setHeader("set-cookie", cookie);
+          }
         }
       }
       return Reflect.apply(writeHead, this, args) as express.Response;

@@ -171,8 +171,9 @@ import { SourceAdmissionRejected } from "./source-admission.js";
 import { MediaServerManager, type MediaServerAuthority } from "./media-server-manager.js";
 import { plexDevOverrides, plexDevOverridesActive } from "./plex-dev.js";
 import { remoteDownloadAccessible } from "./media-server-download.js";
-import { SignInHistory } from "./sign-in-history.js";
+import { deviceDescription, SignInHistory } from "./sign-in-history.js";
 import { reconcilePendingSignIns } from "./sign-in-issuance.js";
+import { consumeLegacySeed, migrateRememberedAccounts } from "./remembered-accounts-migration.js";
 import { MediaServerPersonal } from "./media-server-personal.js";
 import { MediaServerPlaybackReporter, closePlaybackReporting } from "./media-server-playing.js";
 import { MediaServerPlaybackGuard, readMediaServerPlaybackConfig } from "./media-server-playback.js";
@@ -320,6 +321,7 @@ const notifications = new NotificationStore({
   timeZone: serverTimeZone,
 });
 await store.load();
+await migrateRememberedAccounts(store, devices);
 await trackerLinks.load();
 const trackerGate = new LifecycleGate();
 const trackerClient = new TraktClient({
@@ -1364,6 +1366,21 @@ app.use("/api", async (req, _res, next) => {
     next(error);
   }
 });
+app.use("/api", async (req, _res, next) => {
+  if (restrictedMode()) return next();
+  const info = currentSession(req);
+  const user = info ? currentUser(req) : undefined;
+  if (!info || !user) return next();
+  const key = deviceKeyOf(info);
+  if (store.deviceAccounts()[key] || !store.legacySeeds()[key]) return next();
+  try {
+    await consumeLegacySeed(store, info, user, deviceDescription(req.get("user-agent")));
+    devicePrincipals.delete(req);
+    next();
+  } catch (error) {
+    next(error);
+  }
+});
 const userForLimit = (req: express.Request) => currentUser(req)?.id ?? currentDevice(req)?.key;
 const authLimit = authRequestLimiter({ userId: userForLimit });
 app.use([
@@ -1406,6 +1423,7 @@ app.use("/api", restrictedMiddleware({
 }));
 app.use("/api", sessionRenewal({
   currentSession,
+  currentDevice,
   users: () => store.users(),
   isSecure,
   adopt: (req, token) => {

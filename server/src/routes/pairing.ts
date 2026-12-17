@@ -1,6 +1,11 @@
 import type express from "express";
-import { pruneRevoked, revocationExpiry, sessionCookie, sessionLifetimeMs } from "../auth.js";
+import {
+  deviceCookie, pruneRevoked, revocationExpiry, sessionCookie, sessionLifetimeMs,
+} from "../auth.js";
 import { clientAddress, clientAddressLabel } from "../client-address.js";
+import {
+  deviceCookieValue, ensureRecord, handOff, hashDeviceSecret, newDeviceSecret, PENDING_CREDENTIAL_MS,
+} from "../device-accounts.js";
 import { AppError } from "../errors.js";
 import { log } from "../logger.js";
 import { PairingError, PairingRegistry } from "../pairing.js";
@@ -8,6 +13,7 @@ import { authRequestLimiter } from "../request-limits.js";
 import { assertUnrestricted } from "../restricted.js";
 import { signInGuard } from "../sign-in-guard.js";
 import { SignInPolicyError } from "../sign-in-policy.js";
+import { findUserById } from "../users.js";
 import { sendSignInUnavailable, sendSourceBan } from "./auth.js";
 import { asyncRoute, type RouteContext } from "./context.js";
 
@@ -88,7 +94,7 @@ export function registerPairingRoutes(
       throw error;
     }
     if (ctx.needsSetup()) throw new AppError("No account has been created yet.", "err.noAccount", 409);
-    const started = registry.start(req.body?.deviceLabel);
+    const started = registry.start(req.body?.deviceLabel, ctx.currentDevice(req)?.key);
     res.status(201).json(publicUrl ? { ...started, publicUrl } : started);
   }));
 
@@ -124,7 +130,7 @@ export function registerPairingRoutes(
       type Decision =
         | { kind: "banned"; verdict: Extract<Awaited<ReturnType<typeof guard.sourceBan>>, { banned: true }> }
         | { kind: "pending" }
-        | { kind: "approved"; cookie: string; event?: string; result: Extract<ReturnType<typeof registry.poll>, { status: "approved" }> }
+        | { kind: "approved"; cookie: string; deviceCookie?: string; event?: string; result: Extract<ReturnType<typeof registry.poll>, { status: "approved" }> }
         | { kind: "unavailable" };
       const decision = await guard.run(async (gate): Promise<Decision> => {
         const verdict = await gate.sourceBan(client);
@@ -146,10 +152,48 @@ export function registerPairingRoutes(
           await cancel(req.body?.pollToken);
           throw new AppError("This browser is already signed in.", "err.pairAlreadySignedIn", 409);
         }
-        const result = registry.poll(req.body?.pollToken, ctx.store.users(), (id) => ctx.store.prefs(id).uiLanguage);
+        const result = registry.poll(
+          req.body?.pollToken,
+          ctx.store.users(),
+          (id) => ctx.store.prefs(id).uiLanguage,
+          (key, sid) => ctx.store.deviceAccounts()[key]?.active?.sid === sid,
+        );
         if (result.status === "pending") return { kind: "pending" };
+        let deviceCredential: string | undefined;
+        let revoked: string[] = [];
         let event: string | undefined;
         if (result.firstDelivery) {
+          const now = Date.now();
+          const secret = newDeviceSecret();
+          const hash = hashDeviceSecret(secret);
+          const presented = ctx.currentSession(req);
+          await ctx.store.update((state) => {
+            if (!registry.approvalStillValid(req.body?.pollToken, state.users ?? [])) {
+              throw new PairingError("This code is invalid or no longer available.", "err.pairInvalid", 410);
+            }
+            const live = findUserById(state.users ?? [], result.userId);
+            if (!live) throw new PairingError("This code is invalid or no longer available.", "err.pairInvalid", 410);
+            const existing = state.deviceAccounts?.[result.deviceKey];
+            revoked = handOff(state, {
+              key: result.deviceKey,
+              user: live,
+              sid: result.sid,
+              expiresAt: result.expiresAt,
+              remember: true,
+              description: result.deviceLabel,
+              proof: true,
+              ...(presented ? { presented } : {}),
+              ...(existing?.active
+                ? { registryExpiresAt: ctx.devices?.expiryOf(result.deviceKey, existing.active.sid) }
+                : {}),
+            }, now).revoked;
+            if (!existing) {
+              const record = ensureRecord(state, result.deviceKey, result.deviceLabel);
+              record.pending = [{ hash, until: now + PENDING_CREDENTIAL_MS }];
+              deviceCredential = deviceCookieValue(result.deviceKey, secret);
+            }
+          });
+          for (const sid of revoked) await ctx.stopOwnedPlayback(sid);
           try {
             event = await gate.record({
               outcome: "success",
@@ -169,6 +213,7 @@ export function registerPairingRoutes(
         return {
           kind: "approved",
           cookie: sessionCookie(result.token, true, ctx.isSecure(req), result.maxAgeSeconds),
+          ...(deviceCredential ? { deviceCookie: deviceCookie(deviceCredential, ctx.isSecure(req)) } : {}),
           event,
           result,
         };
@@ -176,7 +221,8 @@ export function registerPairingRoutes(
       if (decision.kind === "banned") return sendSourceBan(res, decision.verdict);
       if (decision.kind === "pending") return res.json({ status: "pending" });
       if (decision.kind === "unavailable") return sendSignInUnavailable(res);
-      res.setHeader("set-cookie", decision.cookie);
+      res.append("set-cookie", decision.cookie);
+      if (decision.deviceCookie) res.append("set-cookie", decision.deviceCookie);
       if (decision.result.firstDelivery) {
         log("INFO", "Sign-in", auditLogContext(decision.event, {
           username: decision.result.username,

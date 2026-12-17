@@ -1,6 +1,7 @@
 import type express from "express";
 import { randomBytes } from "node:crypto";
 import { DEFAULT_SESSION_DAYS, hashPassword, isSessionDays } from "../auth.js";
+import { removeAccountFromDevices } from "../device-accounts.js";
 import { withholdAddonInstallation } from "../addon-installation.js";
 import { AppError } from "../errors.js";
 import { log } from "../logger.js";
@@ -235,6 +236,8 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
     let before!: UserRecord;
     let after!: UserRecord;
     let profileChanged = false;
+    let cleanupDevices = false;
+    let setChildLatch = false;
     const securityChange: SecurityChange | undefined =
       role === "admin" && targetBefore.role === "user"
         ? "adminPromoted"
@@ -313,8 +316,16 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
           || next.catalogue !== Boolean(user.catalogue)
           || next.permissions.downloadToLibrary !== user.permissions.downloadToLibrary
           || next.permissions.downloadToDevice !== user.permissions.downloadToDevice;
+        cleanupDevices = cutOff || (disabled === true && next.disabled === true);
+        setChildLatch = child === true && nextChild;
         return changed ? { ...next, permissionsVersion: user.permissionsVersion + 1 } : next;
       });
+      if (setChildLatch) {
+        for (const record of Object.values(state.deviceAccounts ?? {})) {
+          if (record.active?.userId === id) record.childLatch = true;
+        }
+      }
+      if (cleanupDevices) removeAccountFromDevices(state, id, Date.now());
       after = findUserById(state.users ?? [], id)!;
     }));
     // The account that stops being an administrator is no longer reached by the alert itself.
@@ -365,6 +376,7 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
         const { desktopRecoveryKey: _removed, ...rest } = user;
         return { ...rest, passwordHash, secret, mustChangePassword: !user.child, revoked: {} };
       });
+      removeAccountFromDevices(state, id, Date.now());
     }));
     // The new secret stops the next request; the sweep reaches the film, the device ticket
     // and the AirPlay grant already in flight on that account's devices. The administrator's
@@ -427,6 +439,7 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
           revoked: {},
         };
       });
+      removeAccountFromDevices(state, id, Date.now());
     }));
     await stopUserSessions(id);
     audit("Two-factor sign-in turned off by an administrator", actor, before);
@@ -460,6 +473,7 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
       if (state.userData) delete state.userData[id];
       // A left-behind id is a dangling reference, and ids are never reused.
       sweepGrants(state, id);
+      removeAccountFromDevices(state, id, Date.now());
     }));
     // Before its destinations go with the account.
     if (before.role === "admin") await security?.farewellAccount("adminDeleted", id);

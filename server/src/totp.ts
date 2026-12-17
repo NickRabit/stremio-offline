@@ -120,6 +120,7 @@ export interface ChallengeClaims {
   secretTag: string;
   expiresAt: number;
   id: string;
+  deviceKey?: string;
 }
 
 /** The tag binds a challenge to the account's current session secret:
@@ -149,7 +150,7 @@ export class SignInChallenges {
     }
   }
 
-  issue(userId: string, remember: boolean, accountSecret: string): string {
+  issue(userId: string, remember: boolean, accountSecret: string, deviceKey?: string): string {
     this.prune();
     while (this.states.size >= MAX_CHALLENGES) {
       this.states.delete(this.states.keys().next().value!);
@@ -160,6 +161,7 @@ export class SignInChallenges {
       secretTag: secretTag(accountSecret),
       expiresAt: this.now() + this.ttlMs,
       id: randomBytes(16).toString("base64url"),
+      ...(deviceKey ? { deviceKey } : {}),
     };
     const payload = Buffer.from(JSON.stringify(claims)).toString("base64url");
     const signature = createHmac("sha256", this.key).update(payload).digest("base64url");
@@ -180,7 +182,8 @@ export class SignInChallenges {
         || typeof claims.remember !== "boolean"
         || typeof claims.secretTag !== "string"
         || typeof claims.expiresAt !== "number"
-        || typeof claims.id !== "string") return undefined;
+        || typeof claims.id !== "string"
+        || (claims.deviceKey !== undefined && (typeof claims.deviceKey !== "string" || !claims.deviceKey))) return undefined;
       const state = this.states.get(claims.id);
       if (!state || state.failures >= this.maxFailures || state.claims.expiresAt <= this.now()) return null;
       return state.claims;
