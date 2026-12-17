@@ -31,7 +31,7 @@ export interface LibrarySourcePanel {
    *  its source ids is read again. */
   renew?: () => void;
   /** Reads the group [row] came from again and answers the same version under the id it has now,
-   *  or null when the group no longer lists it. */
+   *  or null when no group lists it. Recovery may load a closed chooser's sources to do so. */
   refind?: (row: Stream) => Promise<Stream | null>;
 }
 
@@ -188,9 +188,8 @@ interface ScopedGroups { scope: string; groups: LibrarySourceGroup[] }
 interface DiscoveryJob { status: "loading" | "loaded" | "error"; error: string }
 
 /**
- * The extra sources of one native title, read the moment the viewer opens the chooser: every
- * addon that offers the title, and every other library the account may browse. Nothing here
- * reads an endpoint before that single intent, the answers are scoped to the title, library and
+ * The extra sources of one native title, read when the viewer opens the chooser, or on demand
+ * when playback must renew an expired source. The answers are scoped to the title, library and
  * account they were asked for -- a scope change aborts them all -- and a group that already
  * answered is never read again while the detail stays mounted.
  */
@@ -212,12 +211,38 @@ export function useLibrarySources(options: LibrarySourcesOptions): LibrarySource
   const answeredAt = useRef(new Map<string, number>());
   /** Callers waiting for one group's next answer, null when it failed or was dropped. */
   const waiters = useRef(new Map<string, Array<(streams: Stream[] | null) => void>>());
+  const discoveryWaiters = useRef(new Map<string, Array<() => void>>());
+  /** Recovery reads must be able to start their first group while the chooser stays closed. */
+  const forcedReads = useRef(new Map<number, number>());
+  const answerVersion = useRef(0);
+  const answeredVersion = useRef(new Map<string, number>());
+  const answeredRows = useRef(new Map<string, Stream[]>());
   const stateRef = useRef(state);
   stateRef.current = state;
   const settle = (key: string, streams: Stream[] | null) => {
     const waiting = waiters.current.get(key);
     waiters.current.delete(key);
     for (const resolve of waiting ?? []) resolve(streams);
+  };
+  const settleDiscovery = (key: string) => {
+    const waiting = discoveryWaiters.current.get(key);
+    discoveryWaiters.current.delete(key);
+    for (const resolve of waiting ?? []) resolve();
+  };
+  const waitForGroup = (key: string) => new Promise<Stream[] | null>((resolve) => {
+    waiters.current.set(key, [...(waiters.current.get(key) ?? []), resolve]);
+  });
+  const waitForDiscovery = (key: string) => new Promise<void>((resolve) => {
+    discoveryWaiters.current.set(key, [...(discoveryWaiters.current.get(key) ?? []), resolve]);
+  });
+  const holdReads = () => {
+    const mine = epoch.current;
+    forcedReads.current.set(mine, (forcedReads.current.get(mine) ?? 0) + 1);
+    return () => {
+      const count = forcedReads.current.get(mine) ?? 0;
+      if (count <= 1) forcedReads.current.delete(mine);
+      else forcedReads.current.set(mine, count - 1);
+    };
   };
 
   // The rows belong to the scope they were read for: another title's answers are refused here,
@@ -265,6 +290,11 @@ export function useLibrarySources(options: LibrarySourcesOptions): LibrarySource
     });
   };
 
+  const discoverAddons = (ref: CatalogueRef, signal: AbortSignal) => api.streamSources(ref.type, ref.id, signal)
+    .then((found) => { if (!signal.aborted) providers.current = found; });
+  const discoverLibraries = (signal: AbortSignal) => api.remoteLibraries({ timeoutMs: 3_000, signal })
+    .then((found) => { if (!signal.aborted) discovered.current = found; });
+
   const start = (key: string, kind: LibrarySourceGroup["kind"], request: (signal: AbortSignal) => Promise<Stream[]>) => {
     if (started.current.has(key) || running.current[kind] >= LIMITS[kind]) return;
     started.current.add(key);
@@ -280,18 +310,24 @@ export function useLibrarySources(options: LibrarySourcesOptions): LibrarySource
         release(key, controller);
         if (!live() || controller.signal.aborted) return;
         answeredAt.current.set(key, Date.now());
+        answeredVersion.current.set(key, ++answerVersion.current);
+        answeredRows.current.set(key, streams);
         setGroup(key, { status: "loaded", streams, error: "" });
         settle(key, streams);
       })
       .catch((error) => {
         release(key, controller);
         if (!live() || controller.signal.aborted || aborted(error)) return;
+        answeredVersion.current.set(key, ++answerVersion.current);
+        answeredRows.current.set(key, []);
         setGroup(key, { status: "error", streams: [], error: describeError(error) });
         settle(key, null);
       })
       .finally(() => {
-        if (live()) running.current[kind] -= 1;
-        pump();
+        if (live()) {
+          running.current[kind] -= 1;
+          pump();
+        }
       });
   };
 
@@ -317,31 +353,23 @@ export function useLibrarySources(options: LibrarySourcesOptions): LibrarySource
       .catch((error) => { if (aborted(error)) return; setJob({ status: "error", error: describeError(error) }); })
       .finally(() => {
         release(key, controller);
-        if (mine === epoch.current && scope === scopeRef.current) running.current.discovery -= 1;
-        pump();
+        if (mine === epoch.current && scope === scopeRef.current) {
+          running.current.discovery -= 1;
+          settleDiscovery(key);
+          pump();
+        }
       });
   };
 
   const pump = () => {
     const current = optionsRef.current;
-    if (!current.open || !current.catalogue) return;
-    const mine = epoch.current;
-    const scope = scopeRef.current;
-    const live = () => mine === epoch.current && scope === scopeRef.current;
+    if ((!current.open && !forcedReads.current.get(epoch.current)) || !current.catalogue) return;
     const ref = current.catalogue;
     if (!started.current.has(ADDONS_DISCOVERY)) {
-      startDiscovery(ADDONS_DISCOVERY, async (signal) => {
-        const found = await api.streamSources(ref.type, ref.id, signal);
-        if (!live()) return;
-        providers.current = found;
-      });
+      startDiscovery(ADDONS_DISCOVERY, (signal) => discoverAddons(ref, signal));
     }
     if (current.libraries === null && !started.current.has(LIBRARIES_DISCOVERY)) {
-      startDiscovery(LIBRARIES_DISCOVERY, async (signal) => {
-        const found = await api.remoteLibraries({ timeoutMs: 3_000, signal });
-        if (!live()) return;
-        discovered.current = found;
-      });
+      startDiscovery(LIBRARIES_DISCOVERY, discoverLibraries);
     }
     // Every group the plan already knows is asked on its own: the viewer's own copies and the
     // addons never wait for the library discovery, and a library that is still unknown is simply
@@ -368,7 +396,10 @@ export function useLibrarySources(options: LibrarySourcesOptions): LibrarySource
     providers.current = null;
     discovered.current = null;
     answeredAt.current.clear();
+    answeredVersion.current.clear();
+    answeredRows.current.clear();
     for (const key of [...waiters.current.keys()]) settle(key, null);
+    for (const key of [...discoveryWaiters.current.keys()]) settleDiscovery(key);
     setState((value) => value.scope === scope ? value : { scope, groups: [] });
   }, [scope]);
 
@@ -376,6 +407,8 @@ export function useLibrarySources(options: LibrarySourcesOptions): LibrarySource
     epoch.current += 1;
     for (const controller of controllers.current.values()) controller.abort();
     controllers.current.clear();
+    for (const key of [...waiters.current.keys()]) settle(key, null);
+    for (const key of [...discoveryWaiters.current.keys()]) settleDiscovery(key);
   }, []);
 
   const libraryKey = libraries === null ? "" : libraries.map((library) => library.id).join(",");
@@ -387,6 +420,8 @@ export function useLibrarySources(options: LibrarySourcesOptions): LibrarySource
   const retry = useCallback((key: string) => {
     started.current.delete(key);
     jobs.current.delete(key);
+    answeredVersion.current.delete(key);
+    answeredRows.current.delete(key);
     setGroup(key, { status: "idle", error: "" });
     pump();
   }, []);
@@ -395,6 +430,8 @@ export function useLibrarySources(options: LibrarySourcesOptions): LibrarySource
   const reread = (key: string) => {
     started.current.delete(key);
     answeredAt.current.delete(key);
+    answeredVersion.current.delete(key);
+    answeredRows.current.delete(key);
     setGroup(key, { status: "idle", streams: [], error: "" });
   };
 
@@ -409,21 +446,71 @@ export function useLibrarySources(options: LibrarySourcesOptions): LibrarySource
   }, []);
 
   const refind = useCallback(async (row: Stream): Promise<Stream | null> => {
-    if (stateRef.current.scope !== scopeRef.current) return null;
+    const mine = epoch.current;
+    const scope = scopeRef.current;
+    const current = optionsRef.current;
+    const live = () => mine === epoch.current && scope === scopeRef.current;
+    if (stateRef.current.scope !== scope || !current.catalogue) return null;
+    const answeredBefore = answerVersion.current;
+    const find = (rows: Stream[]) =>
+      (row.stableKey ? rows.find((stream) => stream.stableKey === row.stableKey) : undefined)
+      ?? rows.find((stream) => sameSource(row, stream)) ?? null;
     const loaded = stateRef.current.groups.filter((entry) => entry.kind !== "discovery" && entry.status === "loaded");
     const own = loaded.filter((entry) => entry.streams.some((stream) => stream.sourceId === row.sourceId));
-    // The row a play started with is handed over by the host and may stand in no group under the
-    // id it had then, so every answered group is asked for it.
-    const asked = own.length ? own : loaded;
-    const answers = asked.map((group) => new Promise<Stream[] | null>((resolve) => {
-      waiters.current.set(group.key, [...(waiters.current.get(group.key) ?? []), resolve]);
-    }));
-    for (const group of asked) reread(group.key);
-    pump();
-    const rows = (await Promise.all(answers)).flatMap((answer) => answer ?? []);
-    // Across several groups the server's own handle decides before the looser comparison may.
-    return (row.stableKey ? rows.find((stream) => stream.stableKey === row.stableKey) : undefined)
-      ?? rows.find((stream) => sameSource(row, stream)) ?? null;
+    if (own.length) {
+      const release = holdReads();
+      try {
+        const answers = own.map((group) => waitForGroup(group.key));
+        for (const group of own) reread(group.key);
+        pump();
+        const rows = (await Promise.all(answers)).flatMap((answer) => answer ?? []);
+        return live() ? find(rows) : null;
+      } finally {
+        release();
+      }
+    }
+
+    const discovery: Promise<void>[] = [];
+    if (!providers.current) {
+      if (!controllers.current.has(ADDONS_DISCOVERY)) {
+        started.current.delete(ADDONS_DISCOVERY);
+        jobs.current.delete(ADDONS_DISCOVERY);
+      }
+      discovery.push(waitForDiscovery(ADDONS_DISCOVERY));
+      startDiscovery(ADDONS_DISCOVERY, (signal) => discoverAddons(current.catalogue!, signal));
+    }
+    if (current.libraries === null && !discovered.current) {
+      if (!controllers.current.has(LIBRARIES_DISCOVERY)) {
+        started.current.delete(LIBRARIES_DISCOVERY);
+        jobs.current.delete(LIBRARIES_DISCOVERY);
+      }
+      discovery.push(waitForDiscovery(LIBRARIES_DISCOVERY));
+      startDiscovery(LIBRARIES_DISCOVERY, discoverLibraries);
+    }
+    if (discovery.length) await Promise.all(discovery);
+    if (!live()) return null;
+
+    syncPlan();
+    const groups = planGroups().filter((group) => group.kind !== "discovery");
+    const release = holdReads();
+    try {
+      const rows: Stream[] = [];
+      const answers: Promise<Stream[] | null>[] = [];
+      for (const group of groups) {
+        if ((answeredVersion.current.get(group.key) ?? 0) > answeredBefore) {
+          rows.push(...(answeredRows.current.get(group.key) ?? []));
+          continue;
+        }
+        const answer = waitForGroup(group.key);
+        if (!controllers.current.has(group.key)) reread(group.key);
+        answers.push(answer);
+      }
+      pump();
+      rows.push(...(await Promise.all(answers)).flatMap((answer) => answer ?? []));
+      return live() ? find(rows) : null;
+    } finally {
+      release();
+    }
   }, []);
 
   return {
