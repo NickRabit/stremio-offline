@@ -27,15 +27,14 @@ signing out removes that one person from it.
 
 ## Decisions
 
-Items marked **open** need the owner's answer before implementation; the text gives the
-recommendation.
+The owner accepted the recommended answers on 2026-12-17; decision 9 stays open for later.
 
 | # | Question | Decision |
 | --- | --- | --- |
 | 1 | Who appears in the switcher on a device | The accounts **remembered on this device**: each signed in there with its password (and second factor), or by a pairing approved by that account. Nothing else. The administrator group is removed. |
 | 2 | What entering a remembered account takes | As today: **nothing**, a **PIN** or the **password**, a property of the **account**, so it applies on every device that remembers it. An administrator or an account with two-step sign-in never opens with nothing. The password is always accepted. |
 | 3 | Who chooses it | **The account itself** in Settings → Account, confirmed with its password; the administrator can set it for anyone. A child's is set by the administrator only. |
-| 4 | Default for an account that never chose | **Open.** Recommended: *nothing* for an ordinary account without two-step sign-in, the password otherwise. Today's default is the password because the group reached every device; the device's own memory is a much smaller reach. An account that already stored a method keeps it. |
+| 4 | Default for an account that never chose | *Nothing* for an ordinary account without two-step sign-in, the password otherwise. Today's default is the password because the group reached every device; the device's own memory is a much smaller reach. An account that already stored a method keeps it. |
 | 5 | Adding an account | **Add account** in the switcher opens the ordinary sign-in screen (with a Back that returns to the account that was active). Any successful sign-in on a device the server already knows remembers the account there and enters it; there is no separate add mode in the API. |
 | 6 | *Keep me signed in* off (web) | Such a sign-in is **not remembered**: it is a one-off session, and switching away from it signs it out. |
 | 7 | Signing out | **Sign out** ends the active account's session **and forgets it on this device**. The device then shows the switcher with the accounts it still remembers, or the sign-in screen when none are left. **Sign out of all accounts on this device** forgets every one. |
@@ -43,7 +42,7 @@ recommendation.
 | 9 | Start-up | The account that was last active, as today. A "Who is watching?" screen at every start is **open** for a later per-device setting. |
 | 10 | How long an account stays remembered | Exactly as long as its sign-in would last on that device: while it is active its session renews with use as today; from the moment the device switches away, the remaining time runs down without renewal. An expired account stays listed for 30 more days with a key and takes the password, which renews it; then it disappears. |
 | 11 | Limit | At most 10 remembered accounts on one device, expired ones included. |
-| 12 | Migration | **Open.** Recommended: the old group's faces stay listed on each device after the update, but the **first entry of each takes its password** (see [Migration](#migration)). |
+| 12 | Migration | The old group's faces stay listed on each device after the update, but the **first entry of each takes its password** (see [Migration](#migration)). |
 | 13 | Notifications | Reach only the account that is active on a device, as today (a switch already drops the browser subscription). An inactive remembered account receives none on that device. |
 
 ## What already exists
@@ -328,7 +327,7 @@ New: `err.tooManyAccounts`. Existing: `err.profileUnavailable`, `err.badPin`, `e
 
 A numbered state migration adds `deviceAccounts` and runs once. It cannot seed entries directly:
 the registry knows which account is active on a device but not whether that session was
-remembered, and it knows nothing of the other accounts. **Recommended:**
+remembered, and it knows nothing of the other accounts. So:
 
 1. The migration writes `legacySeeds`: for every usable registry row whose account was in the
    switcher group, the device key, that account, and the accounts it could switch to under the
@@ -342,9 +341,6 @@ remembered, and it knows nothing of the other accounts. **Recommended:**
    Devices with a session but no seed get their record, slot, latch and credential the same way
    on their first request.
 3. A consumed seed is gone, so forgetting an entry later never brings it back.
-
-**Alternative:** no seeds. Strictly simpler; after the update each household member adds
-themselves once on each television.
 
 Old clients:
 
