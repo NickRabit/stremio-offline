@@ -237,6 +237,10 @@ player.skipRecap
 player.skipOutro
 player.upNext
 player.upNextCountdown
+player.stillWatchingTitle
+player.stillWatchingBody
+player.stillWatchingContinue
+player.stillWatchingStop
 player.endsAt
 player.playNow
 player.nextEpisode
@@ -379,6 +383,9 @@ common.save
 tv.skipSegmentsAuto
 tv.hideSpoilers
 tv.skipBackSubtitles
+settings.stillWatching
+settings.stillWatchingOff
+settings.stillWatchingAfter
 tv.backToSource
 library.mosaicAlt
 library.showInLibrary

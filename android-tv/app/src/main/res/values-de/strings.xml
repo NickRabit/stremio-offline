@@ -247,6 +247,10 @@
   <string name="player_skip_outro">Abspann überspringen</string>
   <string name="player_up_next">NÄCHSTES</string>
   <string name="player_up_next_countdown">Beginnt in %1$ss</string>
+  <string name="player_still_watching_title">Schauen Sie noch?</string>
+  <string name="player_still_watching_body">Mehrere Folgen liefen ohne Eingabe nacheinander, deshalb ist die Wiedergabe angehalten.</string>
+  <string name="player_still_watching_continue">Weiter</string>
+  <string name="player_still_watching_stop">Beenden</string>
   <string name="player_ends_at">Endet um %1$s</string>
   <string name="player_play_now">Jetzt spielen</string>
   <string name="player_next_episode">Nächste Folge</string>
@@ -401,6 +405,9 @@
   <string name="tv_skip_segments_auto">Intro und Rückblick automatisch überspringen</string>
   <string name="tv_hide_spoilers">Vorschaubilder ungesehener Folgen verwischen</string>
   <string name="tv_skip_back_subtitles">Untertitel nach dem Zurückspringen</string>
+  <string name="settings_still_watching">Schauen Sie noch?</string>
+  <string name="settings_still_watching_off">Nie</string>
+  <string name="settings_still_watching_after">Nach %1$s Folgen</string>
   <string name="tv_back_to_source">Zurück zur vorherigen Quelle</string>
   <string name="library_mosaic_alt">Postermosaik aus %1$s Filmen</string>
   <string name="library_show_in_library">In der Bibliothek anzeigen</string>
