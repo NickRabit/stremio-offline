@@ -56,6 +56,8 @@ import cz.stremiooffline.tv.data.PersonTitleResolutionDto
 import cz.stremiooffline.tv.data.PlaybackDescriptorDto
 import cz.stremiooffline.tv.data.ProgressDto
 import cz.stremiooffline.tv.data.ProgressEntryDto
+import cz.stremiooffline.tv.data.ProfileApi
+import cz.stremiooffline.tv.data.ProfilesDto
 import cz.stremiooffline.tv.data.ResumeFilter
 import cz.stremiooffline.tv.data.ResumePage
 import cz.stremiooffline.tv.data.RecentSearchDto
@@ -83,6 +85,8 @@ import cz.stremiooffline.tv.data.SidecarSeekDto
 import cz.stremiooffline.tv.data.SourceDto
 import cz.stremiooffline.tv.data.SourceProfileDto
 import cz.stremiooffline.tv.data.StreamDto
+import cz.stremiooffline.tv.data.ForgetOutcome
+import cz.stremiooffline.tv.data.SwitchOutcome
 import cz.stremiooffline.tv.data.StreamSourceDto
 import cz.stremiooffline.tv.data.TitleExtrasDto
 import cz.stremiooffline.tv.data.TrackChange
@@ -102,7 +106,27 @@ import kotlinx.serialization.json.JsonObject
 import okhttp3.OkHttpClient
 
 /** A `TvApi` that answers from memory, so a screen can be tested without a server. */
-open class FakeTvApi : TvApi {
+open class FakeTvApi : TvApi, ProfileApi {
+  var profilesValue: ProfilesDto = ProfilesDto()
+  var profilesFailure: Throwable? = null
+  val switchProfileCalls: MutableList<Triple<String, String?, String?>> = mutableListOf()
+  var switchProfileOutcome: SwitchOutcome = SwitchOutcome.Switched("demo", "en")
+  val forgetProfileCalls: MutableList<Triple<String, String?, String?>> = mutableListOf()
+  var forgetProfileOutcome: ForgetOutcome = ForgetOutcome.Forgotten
+
+  override suspend fun profiles(): ProfilesDto =
+    profilesFailure?.let { throw it } ?: profilesValue
+
+  override suspend fun switchProfile(id: String, pin: String?, password: String?): SwitchOutcome {
+    switchProfileCalls += Triple(id, pin, password)
+    return switchProfileOutcome
+  }
+
+  override suspend fun forgetProfile(id: String, pin: String?, password: String?): ForgetOutcome {
+    forgetProfileCalls += Triple(id, pin, password)
+    return forgetProfileOutcome
+  }
+
   var pages: MutableMap<String?, BrowseResult> = mutableMapOf()
   var progressValues: MutableMap<String, ProgressDto> = mutableMapOf()
   var watchedAnswers: MutableMap<String, WatchedTitleDto> = mutableMapOf()

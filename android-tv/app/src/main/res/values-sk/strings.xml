@@ -738,6 +738,15 @@
   <string name="profiles_current">Aktuálny</string>
   <string name="profiles_needs_pin">Otvára sa PIN-om</string>
   <string name="profiles_needs_password">Otvára sa heslom</string>
+  <string name="auth_add_account">Pridať účet</string>
+  <string name="profiles_add_account">Pridať účet</string>
+  <string name="profiles_who_is_watching">Kto sa pozerá?</string>
+  <string name="profiles_sign_out_device">Odhlásiť všetky účty na tomto zariadení</string>
+  <string name="profiles_remove_title">Odstrániť %1$s</string>
+  <string name="profiles_remove_confirm">Odstrániť %1$s z tohto zariadenia? Neskôr sa tu môže znova prihlásiť.</string>
+  <string name="profiles_remove">Odstrániť</string>
+  <string name="profiles_expired">Prihlásenie vypršalo</string>
+  <string name="profiles_expired_hint">Na pokračovanie zadajte heslo.</string>
   <string name="profiles_pin_for">PIN pre %1$s</string>
   <string name="profiles_password_for">Heslo pre %1$s</string>
   <string name="profiles_use_password">Použiť heslo</string>
@@ -746,7 +755,7 @@
   <string name="profiles_back">Späť na profily</string>
   <string name="profiles_pin_delete">Zmazať</string>
   <string name="profiles_pin_confirm">Potvrdiť</string>
-  <string name="profiles_empty">Nie je na ktorý profil prepnúť. Účty do prepínania profilov zaraďuje správca.</string>
+  <string name="profiles_empty">Na tomto zariadení nie je zapamätaný žiadny ďalší účet. Pridajte ho a potom sa naň môžete prepnúť.</string>
   <string name="common_close">Zavrieť</string>
   <string name="err_bad_pin">Nesprávny PIN.</string>
   <string name="err_pin_locked">Príliš veľa chybných PIN-ov. Použite heslo.</string>

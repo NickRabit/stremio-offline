@@ -704,6 +704,15 @@
   <string name="profiles_current">Actuel</string>
   <string name="profiles_needs_pin">S’ouvre avec un code PIN</string>
   <string name="profiles_needs_password">S’ouvre avec le mot de passe</string>
+  <string name="auth_add_account">Ajouter un compte</string>
+  <string name="profiles_add_account">Ajouter un compte</string>
+  <string name="profiles_who_is_watching">Qui regarde ?</string>
+  <string name="profiles_sign_out_device">Déconnecter tous les comptes sur cet appareil</string>
+  <string name="profiles_remove_title">Retirer %1$s</string>
+  <string name="profiles_remove_confirm">Retirer %1$s de cet appareil ? Cette personne pourra se reconnecter ici plus tard.</string>
+  <string name="profiles_remove">Retirer</string>
+  <string name="profiles_expired">Connexion expirée</string>
+  <string name="profiles_expired_hint">Saisissez le mot de passe pour continuer.</string>
   <string name="profiles_pin_for">Code PIN de %1$s</string>
   <string name="profiles_password_for">Mot de passe de %1$s</string>
   <string name="profiles_use_password">Utiliser le mot de passe</string>
@@ -712,7 +721,7 @@
   <string name="profiles_back">Retour aux profils</string>
   <string name="profiles_pin_delete">Effacer</string>
   <string name="profiles_pin_confirm">Valider</string>
-  <string name="profiles_empty">Aucun profil vers lequel basculer. Un administrateur ajoute les comptes au changement de profil.</string>
+  <string name="profiles_empty">Aucun autre compte n’est mémorisé sur cet appareil. Ajoutez-en un pour y basculer.</string>
   <string name="common_close">Fermer</string>
   <string name="err_bad_pin">Code PIN incorrect.</string>
   <string name="err_pin_locked">Trop de codes PIN erronés. Utilisez le mot de passe.</string>

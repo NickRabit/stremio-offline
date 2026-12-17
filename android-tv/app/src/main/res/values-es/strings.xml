@@ -704,6 +704,15 @@
   <string name="profiles_current">Actual</string>
   <string name="profiles_needs_pin">Se abre con un PIN</string>
   <string name="profiles_needs_password">Se abre con la contraseña</string>
+  <string name="auth_add_account">Añadir cuenta</string>
+  <string name="profiles_add_account">Añadir cuenta</string>
+  <string name="profiles_who_is_watching">¿Quién está viendo?</string>
+  <string name="profiles_sign_out_device">Cerrar sesión en todas las cuentas de este dispositivo</string>
+  <string name="profiles_remove_title">Quitar a %1$s</string>
+  <string name="profiles_remove_confirm">¿Quitar a %1$s de este dispositivo? Podrá volver a iniciar sesión aquí más adelante.</string>
+  <string name="profiles_remove">Quitar</string>
+  <string name="profiles_expired">Sesión caducada</string>
+  <string name="profiles_expired_hint">Introduce la contraseña para continuar.</string>
   <string name="profiles_pin_for">PIN de %1$s</string>
   <string name="profiles_password_for">Contraseña de %1$s</string>
   <string name="profiles_use_password">Usar la contraseña</string>
@@ -712,7 +721,7 @@
   <string name="profiles_back">Volver a los perfiles</string>
   <string name="profiles_pin_delete">Borrar</string>
   <string name="profiles_pin_confirm">Confirmar</string>
-  <string name="profiles_empty">No hay ningún perfil al que cambiar. Un administrador añade las cuentas al cambio de perfil.</string>
+  <string name="profiles_empty">No hay otra cuenta recordada en este dispositivo. Añade una para cambiar a ella.</string>
   <string name="common_close">Cerrar</string>
   <string name="err_bad_pin">PIN incorrecto.</string>
   <string name="err_pin_locked">Demasiados PIN incorrectos. Usa la contraseña.</string>

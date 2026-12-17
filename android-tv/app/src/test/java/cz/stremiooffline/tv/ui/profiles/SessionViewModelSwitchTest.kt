@@ -310,10 +310,190 @@ class SessionViewModelSwitchTest {
     assertNull(store.loadSession(address.origin))
   }
 
+  @Test
+  fun `a signed-in account without a device credential requests one once`() {
+    server.start()
+    val address = ServerAddress.parse(server.url("/").toString())!!
+    val store = MemoryStore(context).apply {
+      serverUrl = address.display
+      saveSession(address.origin, "token")
+    }
+    server.enqueue(
+      MockResponse().setBody("""{"username":"ondra","language":"cs","deviceCredential":false}"""),
+    )
+    server.enqueue(
+      MockResponse().setResponseCode(204)
+        .addHeader("Set-Cookie", "stremio_offline_device=nas.device; Path=/api; HttpOnly; Max-Age=3600"),
+    )
+    server.enqueue(MockResponse().setBody("""{"startView":"home"}"""))
+
+    val session = session(store)
+    signedIn(session)
+
+    val me = server.takeRequest()
+    val device = server.takeRequest()
+    val settings = server.takeRequest()
+    assertEquals("/api/auth/me", me.path)
+    assertEquals("/api/auth/device", device.path)
+    assertEquals("POST", device.method)
+    assertEquals("{}", device.body.readUtf8())
+    assertEquals("/api/settings", settings.path)
+    assertEquals(3, server.requestCount)
+    assertEquals("nas.device", store.loadDevice(address.origin))
+  }
+
+  @Test
+  fun `an expired session with remembered accounts opens the chooser using the device cookie`() {
+    server.start()
+    val address = ServerAddress.parse(server.url("/").toString())!!
+    val store = MemoryStore(context).apply {
+      serverUrl = address.display
+      saveSession(address.origin, "expired-session")
+      saveDevice(address.origin, "nas.device")
+    }
+    server.enqueue(MockResponse().setResponseCode(401).setBody("""{"messageKey":"err.notSignedIn"}"""))
+    server.enqueue(
+      MockResponse().setBody(
+        """{"profiles":[{"id":"usr_1","username":"Jana","unlock":"pin","current":false}],"canAdd":true,"canSignOut":true}""",
+      ),
+    )
+
+    val session = session(store)
+    val state = settle(session)
+
+    assertEquals(SessionState.Chooser(address.display), state)
+    server.takeRequest()
+    val profiles = server.takeRequest()
+    val header = profiles.getHeader("Cookie").orEmpty()
+    assertTrue(header.contains("stremio_offline_device=nas.device"))
+    assertFalse(header.contains("stremio_offline_session"))
+    assertNull(store.loadSession(address.origin))
+    assertEquals("nas.device", store.loadDevice(address.origin))
+  }
+
+  @Test
+  fun `an expired session without a listed account signs out`() {
+    server.start()
+    val address = ServerAddress.parse(server.url("/").toString())!!
+    val store = MemoryStore(context).apply {
+      serverUrl = address.display
+      saveSession(address.origin, "expired-session")
+      saveDevice(address.origin, "nas.device")
+    }
+    server.enqueue(MockResponse().setResponseCode(401).setBody("""{"messageKey":"err.notSignedIn"}"""))
+    server.enqueue(MockResponse().setBody("""{"profiles":[],"canAdd":false,"canSignOut":true}"""))
+
+    val state = settle(session(store))
+
+    assertTrue("expected signed out, was $state", state is SessionState.SignedOut)
+    assertEquals(ApiFailure.SessionExpired, (state as SessionState.SignedOut).error)
+    assertNull(store.loadSession(address.origin))
+  }
+
+  @Test
+  fun `a refused device profile listing signs out instead of opening the chooser`() {
+    server.start()
+    val address = ServerAddress.parse(server.url("/").toString())!!
+    val store = MemoryStore(context).apply {
+      serverUrl = address.display
+      saveSession(address.origin, "expired-session")
+      saveDevice(address.origin, "stale-device")
+    }
+    server.enqueue(MockResponse().setResponseCode(401).setBody("""{"messageKey":"err.notSignedIn"}"""))
+    server.enqueue(MockResponse().setResponseCode(401).setBody("""{"messageKey":"err.notSignedIn"}"""))
+
+    val state = settle(session(store))
+
+    assertTrue("expected signed out, was $state", state is SessionState.SignedOut)
+    assertEquals(ApiFailure.SessionExpired, (state as SessionState.SignedOut).error)
+  }
+
+  @Test
+  fun `signing out with another account remaining opens the chooser and keeps the device`() {
+    server.start()
+    val address = ServerAddress.parse(server.url("/").toString())!!
+    val store = MemoryStore(context).apply {
+      serverUrl = address.display
+      saveSession(address.origin, "session")
+      saveDevice(address.origin, "nas.device")
+    }
+    server.enqueue(MockResponse().setBody("""{"username":"ondra","language":"cs"}"""))
+    server.enqueue(MockResponse().setBody("""{"startView":"home"}"""))
+    val session = session(store)
+    signedIn(session)
+
+    server.enqueue(MockResponse().setBody("""{"remaining":1}"""))
+    session.signOut()
+    val state = settle(session)
+
+    val chooser = SessionState.Chooser(address.display)
+    assertEquals(chooser, state)
+    assertNull(store.loadSession(address.origin))
+    assertEquals("nas.device", store.loadDevice(address.origin))
+
+    session.addAccount()
+    assertEquals(chooser, (session.state as SessionState.AddAccount).previous)
+    session.cancelAddAccount()
+    assertEquals(chooser, session.state)
+  }
+
+  @Test
+  fun `signing out the last account clears the device and opens sign-in`() {
+    server.start()
+    val address = ServerAddress.parse(server.url("/").toString())!!
+    val store = MemoryStore(context).apply {
+      serverUrl = address.display
+      saveSession(address.origin, "session")
+      saveDevice(address.origin, "nas.device")
+    }
+    server.enqueue(MockResponse().setBody("""{"username":"ondra","language":"cs"}"""))
+    server.enqueue(MockResponse().setBody("""{"startView":"home"}"""))
+    val session = session(store)
+    signedIn(session)
+
+    server.enqueue(
+      MockResponse().setBody("""{"remaining":0}""")
+        .addHeader("Set-Cookie", "stremio_offline_device=; Path=/api; Max-Age=0")
+        .addHeader("Set-Cookie", "stremio_offline_session=; Path=/; Max-Age=0"),
+    )
+    session.signOut()
+    val state = settle(session)
+
+    assertTrue("expected signed out, was $state", state is SessionState.SignedOut)
+    assertNull(store.loadSession(address.origin))
+    assertNull(store.loadDevice(address.origin))
+  }
+
+  @Test
+  fun `cancelling add account restores the previous signed-in state`() {
+    server.start()
+    val address = ServerAddress.parse(server.url("/").toString())!!
+    val store = MemoryStore(context).apply {
+      serverUrl = address.display
+      saveSession(address.origin, "session")
+    }
+    server.enqueue(MockResponse().setBody("""{"username":"ondra","language":"cs"}"""))
+    server.enqueue(MockResponse().setBody("""{"startView":"home"}"""))
+    val session = session(store)
+    val before = signedIn(session)
+
+    session.addAccount()
+    val adding = session.state as SessionState.AddAccount
+    assertEquals(address.display, adding.address)
+    assertSame(before, adding.previous)
+
+    session.cancelAddAccount()
+
+    assertSame(before, session.state)
+    assertEquals(2, server.requestCount)
+  }
+
   private class MemoryStore(context: Context) : SessionStore(context) {
     override var serverUrl: String? = null
     private var origin: String? = null
     private var session: String? = null
+    private var deviceOrigin: String? = null
+    private var device: String? = null
 
     override fun loadSession(origin: String): String? = session.takeIf { this.origin == origin }
 
@@ -322,9 +502,21 @@ class SessionViewModelSwitchTest {
       session = value
     }
 
+    override fun loadDevice(origin: String): String? = device.takeIf { deviceOrigin == origin }
+
+    override fun saveDevice(origin: String, value: String?) {
+      deviceOrigin = origin
+      device = value
+    }
+
     override fun clearSession() {
       origin = null
       session = null
+    }
+
+    override fun clearDevice() {
+      deviceOrigin = null
+      device = null
     }
   }
 }

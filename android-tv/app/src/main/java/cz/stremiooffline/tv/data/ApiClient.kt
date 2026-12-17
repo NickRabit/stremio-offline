@@ -68,6 +68,7 @@ sealed interface MeResult {
     val child: Boolean = false,
     val catalogue: Boolean = false,
     val avatar: AvatarDto? = null,
+    val deviceCredential: Boolean = true,
   ) : MeResult
 }
 
@@ -134,6 +135,8 @@ class ApiClient(
   override val http: OkHttpClient get() = client
 
   fun currentSession(): String? = cookieStore.currentSession()
+
+  fun currentDevice(): String? = cookieStore.currentDevice()
 
   override val serverAddress: String get() = address.display
 
@@ -378,13 +381,14 @@ class ApiClient(
         child,
         child && parsed.catalogue,
         parsed.avatar,
+        parsed.deviceCredential,
       )
     }
   }
 
-  override suspend fun profiles(): List<ProfileDto> {
+  override suspend fun profiles(): ProfilesDto {
     val body = request(Request.Builder().url(address.resolve("/api/profiles")).get().build())
-    return body.decode<ProfilesResponse>()?.profiles ?: emptyList()
+    return body.decode<ProfilesDto>() ?: ProfilesDto()
   }
 
   override suspend fun avatarPresets(): List<String> =
@@ -442,6 +446,41 @@ class ApiClient(
     }
   }
 
+  override suspend fun forgetProfile(id: String, pin: String?, password: String?): ForgetOutcome {
+    val started = System.currentTimeMillis()
+    val payload = profileJson.encodeToString(SwitchProfileRequest.serializer(), SwitchProfileRequest(id, pin, password))
+    val request = Request.Builder()
+      .url(address.resolve("/api/profiles/forget"))
+      .post(payload.toRequestBody(mediaType))
+      .build()
+    return try {
+      call(request).closing { response ->
+        val body = readBody(response, log = false)
+        val error = body.decodeOrNull<ErrorBody>()
+        when {
+          response.isSuccessful -> ForgetOutcome.Forgotten
+          response.code == 401 && error?.messageKey == "err.badPin" -> ForgetOutcome.WrongPin
+          response.code == 401 && error?.messageKey == "err.badCredentials" -> ForgetOutcome.WrongPassword
+          response.code == 403 && error?.messageKey == "err.pinLocked" -> ForgetOutcome.PinLocked
+          response.code == 404 -> ForgetOutcome.Unavailable
+          response.code == 429 -> ForgetOutcome.Wait(error?.vars?.seconds ?: 0)
+          else -> {
+            AppLog.apiFailure("POST", "/api/profiles/forget", response.code, System.currentTimeMillis() - started)
+            ForgetOutcome.Failed(
+              when (response.code) {
+                401 -> ApiFailure.SessionExpired
+                403 -> ApiFailure.Forbidden
+                else -> ApiFailure.Generic
+              },
+            )
+          }
+        }
+      }
+    } catch (error: ApiError) {
+      ForgetOutcome.Failed(error.failure)
+    }
+  }
+
   override suspend fun settings(): SettingsResponse {
     val request = Request.Builder().url(address.resolve("/api/settings")).get().build()
     val started = System.currentTimeMillis()
@@ -494,11 +533,30 @@ class ApiClient(
       .decode() ?: throw ApiError(ApiFailure.Generic)
   }
 
-  suspend fun logout() {
-    try {
-      call(Request.Builder().url(address.resolve("/api/auth/logout")).post("{}".toRequestBody(mediaType)).build()).closing { }
+  suspend fun logout(device: Boolean = false): Int? {
+    val payload = if (device) """{"device":true}""" else "{}"
+    return try {
+      call(
+        Request.Builder()
+          .url(address.resolve("/api/auth/logout"))
+          .post(payload.toRequestBody(mediaType))
+          .build(),
+      ).closing { response ->
+        if (!response.isSuccessful) return@closing null
+        if (device) 0 else readBody(response).decodeOrNull<LogoutResponse>()?.remaining
+      }
     } catch (_: ApiError) {
+      null
     }
+  }
+
+  suspend fun deviceCredential() {
+    request(
+      Request.Builder()
+        .url(address.resolve("/api/auth/device"))
+        .post("{}".toRequestBody(mediaType))
+        .build(),
+    )
   }
 
   /** One page of the library tree. An unknown item kind is dropped rather than failing the page. */

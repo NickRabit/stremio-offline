@@ -738,6 +738,15 @@
   <string name="profiles_current">Bieżący</string>
   <string name="profiles_needs_pin">Otwierany kodem PIN</string>
   <string name="profiles_needs_password">Otwierany hasłem</string>
+  <string name="auth_add_account">Dodaj konto</string>
+  <string name="profiles_add_account">Dodaj konto</string>
+  <string name="profiles_who_is_watching">Kto teraz ogląda?</string>
+  <string name="profiles_sign_out_device">Wyloguj wszystkie konta na tym urządzeniu</string>
+  <string name="profiles_remove_title">Usuń %1$s</string>
+  <string name="profiles_remove_confirm">Usunąć %1$s z tego urządzenia? Ta osoba może później zalogować się tutaj ponownie.</string>
+  <string name="profiles_remove">Usuń</string>
+  <string name="profiles_expired">Logowanie wygasło</string>
+  <string name="profiles_expired_hint">Wpisz hasło, aby kontynuować.</string>
   <string name="profiles_pin_for">PIN dla %1$s</string>
   <string name="profiles_password_for">Hasło dla %1$s</string>
   <string name="profiles_use_password">Użyj hasła</string>
@@ -746,7 +755,7 @@
   <string name="profiles_back">Wróć do profili</string>
   <string name="profiles_pin_delete">Usuń</string>
   <string name="profiles_pin_confirm">Zatwierdź</string>
-  <string name="profiles_empty">Nie ma profilu, na który można się przełączyć. Konta do przełączania profili dodaje administrator.</string>
+  <string name="profiles_empty">Na tym urządzeniu nie zapamiętano innego konta. Dodaj konto, aby na nie przełączyć.</string>
   <string name="common_close">Zamknij</string>
   <string name="err_bad_pin">Nieprawidłowy PIN.</string>
   <string name="err_pin_locked">Zbyt wiele błędnych PIN-ów. Użyj hasła.</string>

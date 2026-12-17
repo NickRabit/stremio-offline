@@ -85,9 +85,9 @@ class SignInScreenTest {
     override fun onScreenLeave() {}
   }
 
-  private fun mount(actions: SignInActions = FakeActions(Ready)) {
+  private fun mount(actions: SignInActions = FakeActions(Ready), onBack: (() -> Unit)? = null) {
     compose.setContent {
-      SignInScreen(viewModel = actions, prefillAddress = "http://")
+      SignInScreen(viewModel = actions, prefillAddress = "http://", onBack = onBack)
     }
   }
 
@@ -98,6 +98,19 @@ class SignInScreenTest {
     compose.onNodeWithTag(TagAddress).assertIsFocused()
     // Nothing is editing yet, so the inner text field is not focusable.
     compose.onNodeWithTag(TagUsername).assertIsNotFocused()
+  }
+
+  @Test
+  fun `add account Back returns to the caller without signing out`() {
+    var backs = 0
+    val actions = FakeActions(Ready.copy(mode = SignInMode.AddAccount))
+    mount(actions, onBack = { backs += 1 })
+
+    compose.onNodeWithText(compose.activity.getString(cz.stremiooffline.tv.R.string.auth_add_account)).assertExists()
+    compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+
+    assertEquals(1, backs)
+    assertEquals(SignInMode.AddAccount, actions.state.mode)
   }
 
   @Test

@@ -262,6 +262,7 @@ fun Shell(
   onSwitched: () -> Unit = {},
   /** The switcher found nobody to switch to; the session re-reads whether it may still switch. */
   onProfilesGone: () -> Unit = {},
+  onAddAccount: (() -> Unit)? = null,
   onAvatarChanged: (AvatarDto?) -> Unit = {},
   idleNow: () -> Long = SystemClock::uptimeMillis,
 ) {
@@ -987,7 +988,7 @@ fun Shell(
   if (switcherOpen && profileApi != null) OverlayFocusTrap(fenced = true) {
     val switcher = viewModel<ProfileSwitcherViewModel>(
       key = "profile-switcher-$switcherGeneration",
-      factory = ProfileSwitcherViewModel.factory(profileApi, onNobody = onProfilesGone) {
+      factory = ProfileSwitcherViewModel.factory(profileApi, onNobody = onProfilesGone, child = child) {
         switcherOpen = false
         onSwitched()
       },
@@ -1001,6 +1002,12 @@ fun Shell(
         shellState.pick(Section.Account)
       }),
       onChangePicture = if (child) ({ switcherOpen = false; avatarPickerOpen = true }) else null,
+      onAddAccount = onAddAccount?.let {
+        {
+          switcherOpen = false
+          it()
+        }
+      },
     )
   }
 

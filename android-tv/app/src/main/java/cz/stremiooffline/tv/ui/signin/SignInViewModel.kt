@@ -54,6 +54,8 @@ sealed interface PairingState {
   data class Failed(val error: PairingErrorInfo) : PairingState
 }
 
+enum class SignInMode { SignIn, AddAccount }
+
 data class SignInState(
   val server: String = "http://",
   val username: String = "",
@@ -67,6 +69,7 @@ data class SignInState(
   /** The address the challenge came from; the code goes there and nowhere else. */
   val challengeServer: String? = null,
   val code: String = "",
+  val mode: SignInMode = SignInMode.SignIn,
 )
 
 fun ApiFailure.messageRes(): Int = when (this) {
@@ -110,28 +113,43 @@ fun PairingFailure.messageRes(): Int = when (this) {
 /** The TV-facing slice of a staging pairing API, kept small so polling races are testable. */
 interface PairingTransport {
   val api: ApiClient
+  fun seedDevice(device: String?) {}
   suspend fun start(deviceLabel: String): PairingStartOutcome
   suspend fun poll(pollToken: String): PairingPollOutcome
   suspend fun me(): MeResult = api.me()
   suspend fun settings(): SettingsResponse
   fun stagedSession(): String?
+  fun stagedDevice(): String? = null
 }
 
-private class StagedPairingTransport(override val api: ApiClient, private val cookies: CookieStore) : PairingTransport {
-  override suspend fun start(deviceLabel: String) = api.startPairing(deviceLabel)
-  override suspend fun poll(pollToken: String) = api.pollPairing(pollToken)
-  override suspend fun settings() = api.settings()
-  override fun stagedSession(): String? = cookies.currentSession()
+private class StagedPairingTransport(private val address: ServerAddress) : PairingTransport {
+  private val memory = MemorySessionPersistence()
+  private var cookies: CookieStore? = null
+  private var client: ApiClient? = null
+
+  private fun open(): ApiClient = client ?: run {
+    val store = CookieStore(address.origin, memory).also { cookies = it }
+    ApiClient(address, store).also { client = it }
+  }
+
+  override val api: ApiClient get() = open()
+
+  override fun seedDevice(device: String?) {
+    memory.saveDevice(address.origin, device)
+  }
+
+  override suspend fun start(deviceLabel: String) = open().startPairing(deviceLabel)
+  override suspend fun poll(pollToken: String) = open().pollPairing(pollToken)
+  override suspend fun settings() = open().settings()
+  override fun stagedSession(): String? = cookies?.currentSession()
+  override fun stagedDevice(): String? = cookies?.currentDevice()
 }
 
 fun interface PairingTransportFactory {
   fun open(address: ServerAddress): PairingTransport
 }
 
-private val defaultPairingTransport = PairingTransportFactory { address ->
-  val cookies = CookieStore(address.origin, MemorySessionPersistence())
-  StagedPairingTransport(ApiClient(address, cookies), cookies)
-}
+private val defaultPairingTransport = PairingTransportFactory { StagedPairingTransport(it) }
 
 /** The sign-in screen's state and actions, so the screen and polling races can be tested. */
 interface SignInActions {
@@ -168,9 +186,9 @@ class SignInViewModel(
   private var generation = 0L
 
   /** Called each time the sign-in screen is entered, with the address and error to show. */
-  fun reset(address: String, error: ApiFailure?) {
+  fun reset(address: String, error: ApiFailure?, mode: SignInMode = SignInMode.SignIn) {
     stopPairing()
-    state = SignInState(server = address, error = error)
+    state = SignInState(server = address, error = error.takeIf { mode == SignInMode.SignIn }, mode = mode)
   }
 
   /** A new address voids every attempt still out against the old one (the generation moves on),
@@ -326,14 +344,14 @@ class SignInViewModel(
     if (login.mustChangePassword) {
       api.logout()
       if (!isCurrent(mine)) return
-      store.clearSession()
+      if (state.mode != SignInMode.AddAccount) store.clearSession()
       fail(ApiFailure.MustChangePassword)
       return
     }
     if (login.twoFactorSetupRequired) {
       api.logout()
       if (!isCurrent(mine)) return
-      store.clearSession()
+      if (state.mode != SignInMode.AddAccount) store.clearSession()
       fail(ApiFailure.TwoFactorSetup)
       return
     }
@@ -367,6 +385,7 @@ class SignInViewModel(
     state = state.copy(busy = true, pairing = PairingState.Starting, error = null, errorSeconds = null)
     pairingJob = viewModelScope.launch {
       val transport = pairingFactory.open(address)
+      transport.seedDevice(store.loadDevice(address.origin))
       val started = transport.start(deviceName()?.takeIf { it.isNotBlank() } ?: deviceLabel)
       if (!isCurrent(currentGeneration)) return@launch
       when (started) {
@@ -443,6 +462,7 @@ class SignInViewModel(
             avatar = me.avatar,
             loadSettings = { transport.settings() },
             sessionToken = transport::stagedSession,
+            deviceToken = transport::stagedDevice,
           )
           return
         }
@@ -521,6 +541,7 @@ class SignInViewModel(
     avatar: AvatarDto? = null,
     loadSettings: (suspend () -> SettingsResponse)? = null,
     sessionToken: () -> String? = api::currentSession,
+    deviceToken: () -> String? = api::currentDevice,
   ): Boolean {
     if (!isCurrent(expectedGeneration)) return false
     // The settings call proves the staged cookie works with the same client before adoption.
@@ -532,7 +553,10 @@ class SignInViewModel(
       else pairingFailed(PairingErrorInfo(PairingFailure.Generic), expectedGeneration)
       return false
     }
+    val previousOrigin = store.serverUrl?.let(ServerAddress::parse)?.origin
+    if (previousOrigin != null && previousOrigin != address.origin) store.clearDevice()
     store.saveSession(address.origin, token)
+    store.saveDevice(address.origin, deviceToken())
     store.serverUrl = address.display
     val active = ApiClient(address, CookieStore(address.origin, store), deviceName = deviceName)
     SpoilerSetting.lastKnown = settings?.hideSpoilers ?: false
@@ -555,6 +579,7 @@ class SignInViewModel(
   private fun stagedClient(address: ServerAddress): ApiClient {
     val memory = MemorySessionPersistence()
     memory.saveSession(address.origin, store.loadSession(address.origin))
+    memory.saveDevice(address.origin, store.loadDevice(address.origin))
     return ApiClient(address, CookieStore(address.origin, memory))
   }
 

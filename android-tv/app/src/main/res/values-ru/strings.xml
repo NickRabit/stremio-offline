@@ -738,6 +738,15 @@
   <string name="profiles_current">Текущий</string>
   <string name="profiles_needs_pin">Открывается PIN-кодом</string>
   <string name="profiles_needs_password">Открывается паролем</string>
+  <string name="auth_add_account">Добавить аккаунт</string>
+  <string name="profiles_add_account">Добавить аккаунт</string>
+  <string name="profiles_who_is_watching">Кто сейчас смотрит?</string>
+  <string name="profiles_sign_out_device">Выйти из всех аккаунтов на этом устройстве</string>
+  <string name="profiles_remove_title">Удалить %1$s</string>
+  <string name="profiles_remove_confirm">Удалить %1$s с этого устройства? Позже этот аккаунт сможет снова войти здесь.</string>
+  <string name="profiles_remove">Удалить</string>
+  <string name="profiles_expired">Сеанс входа истёк</string>
+  <string name="profiles_expired_hint">Введите пароль, чтобы продолжить.</string>
   <string name="profiles_pin_for">PIN-код для %1$s</string>
   <string name="profiles_password_for">Пароль для %1$s</string>
   <string name="profiles_use_password">Ввести пароль</string>
@@ -746,7 +755,7 @@
   <string name="profiles_back">Назад к профилям</string>
   <string name="profiles_pin_delete">Стереть</string>
   <string name="profiles_pin_confirm">Подтвердить</string>
-  <string name="profiles_empty">Нет профиля, на который можно переключиться. Учётные записи в переключение профилей добавляет администратор.</string>
+  <string name="profiles_empty">На этом устройстве нет других запомненных аккаунтов. Добавьте аккаунт, чтобы переключиться на него.</string>
   <string name="common_close">Закрыть</string>
   <string name="err_bad_pin">Неверный PIN-код.</string>
   <string name="err_pin_locked">Слишком много неверных PIN-кодов. Используйте пароль.</string>

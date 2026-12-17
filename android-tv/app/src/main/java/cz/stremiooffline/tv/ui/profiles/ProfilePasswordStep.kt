@@ -26,9 +26,11 @@ import cz.stremiooffline.tv.ui.theme.Tokens
 @Composable
 fun ProfilePasswordStep(
   profile: ProfileDto,
+  title: String,
+  hint: String?,
+  submitText: String,
   password: String,
   onPasswordChange: (String) -> Unit,
-  lockedHint: Boolean,
   error: String?,
   confirmEnabled: Boolean,
   onSubmit: () -> Unit,
@@ -42,13 +44,13 @@ fun ProfilePasswordStep(
   ) {
     ProfileAvatar(profile = profile, onClick = {}, size = 96, interactive = false)
     Text(
-      stringResource(R.string.profiles_password_for, profile.username),
+      title,
       color = Tokens.Muted,
       fontSize = 14.sp,
     )
-    if (lockedHint) {
+    if (hint != null) {
       Text(
-        stringResource(R.string.profiles_pin_locked),
+        hint,
         color = Tokens.Muted,
         fontSize = 13.sp,
         modifier = Modifier.testTag("profile_locked_hint"),
@@ -70,7 +72,7 @@ fun ProfilePasswordStep(
       Text(error, color = Tokens.Red, fontSize = 13.sp, modifier = Modifier.testTag(TagProfileError))
     }
     FocusButton(
-      text = stringResource(R.string.profiles_submit),
+      text = submitText,
       onClick = onSubmit,
       enabled = confirmEnabled,
       kind = FocusButtonKind.Primary,

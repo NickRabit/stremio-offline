@@ -660,6 +660,15 @@ profiles.switch
 profiles.current
 profiles.needsPin
 profiles.needsPassword
+auth.addAccount
+profiles.addAccount
+profiles.whoIsWatching
+profiles.signOutDevice
+profiles.removeTitle
+profiles.removeConfirm
+profiles.remove
+profiles.expired
+profiles.expiredHint
 profiles.pinFor
 profiles.passwordFor
 profiles.usePassword

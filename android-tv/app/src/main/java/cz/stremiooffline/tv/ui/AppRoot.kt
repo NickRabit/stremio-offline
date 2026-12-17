@@ -74,14 +74,19 @@ import cz.stremiooffline.tv.ui.components.FocusButtonKind
 import cz.stremiooffline.tv.ui.detail.SpoilerSetting
 import cz.stremiooffline.tv.ui.home.ResumeOpenSetting
 import cz.stremiooffline.tv.ui.profiles.LocalProfileServer
+import cz.stremiooffline.tv.ui.profiles.ProfileSwitcherScreen
+import cz.stremiooffline.tv.ui.profiles.ProfileSwitcherViewModel
+import cz.stremiooffline.tv.ui.profiles.SwitcherMode
 import cz.stremiooffline.tv.ui.shell.Section
 import cz.stremiooffline.tv.ui.shell.Shell
 import cz.stremiooffline.tv.ui.shell.startSection
 import cz.stremiooffline.tv.ui.signin.SignInScreen
+import cz.stremiooffline.tv.ui.signin.SignInMode
 import cz.stremiooffline.tv.ui.signin.SignInViewModel
 import cz.stremiooffline.tv.ui.theme.Tokens
 import cz.stremiooffline.tv.ui.theme.appBackground
 import cz.stremiooffline.tv.watchnext.WatchNextPublisher
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -92,6 +97,8 @@ import kotlinx.coroutines.withContext
 sealed interface SessionState {
   data object Loading : SessionState
   data class SignedOut(val address: String, val error: ApiFailure?) : SessionState
+  data class Chooser(val address: String) : SessionState
+  data class AddAccount(val address: String, val previous: SessionState) : SessionState
   data class SignedIn(
     val username: String,
     val language: String?,
@@ -126,31 +133,14 @@ class SessionViewModel(
       state = SessionState.SignedOut(store.serverUrl ?: DEFAULT_ADDRESS, null)
       return
     }
-    // A server with no session left is not an expired one: someone signed out on purpose.
-    if (store.loadSession(address.origin) == null) {
+    if (store.loadSession(address.origin) == null && store.loadDevice(address.origin) == null) {
       state = SessionState.SignedOut(address.display, null)
       return
     }
     viewModelScope.launch {
       state = SessionState.Loading
       val api = ApiClient(address, CookieStore(address.origin, store), deviceName = deviceName)
-      try {
-        state = when (val me = api.me()) {
-          is MeResult.SignedIn -> signedInState(me, api)
-          MeResult.Setup -> {
-            store.clearSession()
-            SessionState.SignedOut(address.display, ApiFailure.NeedsSetup)
-          }
-        }
-      } catch (error: ApiError) {
-        if (error.failure == ApiFailure.Unreachable) {
-          state = SessionState.Offline(address.display)
-        } else {
-          if (error.failure == ApiFailure.TwoFactorSetup) api.logout()
-          store.clearSession()
-          state = SessionState.SignedOut(address.display, error.failure)
-        }
-      }
+      state = sessionState(api, address)
     }
   }
 
@@ -182,9 +172,13 @@ class SessionViewModel(
     val failure = (error as? ApiError)?.failure
     if (failure != ApiFailure.TwoFactorSetup && failure != ApiFailure.SessionExpired) return
     if ((state as? SessionState.SignedIn)?.api !== api) return
-    if (failure == ApiFailure.TwoFactorSetup) api.logout()
-    store.clearSession()
-    state = SessionState.SignedOut(address, failure)
+    if (failure == ApiFailure.TwoFactorSetup) {
+      api.logout()
+      store.clearSession()
+      state = SessionState.SignedOut(address, failure)
+    } else {
+      state = expiredState(ServerAddress.parse(address) ?: return)
+    }
   }
 
   /** Whether this account may switch is the administrator's choice and can change while the
@@ -198,6 +192,7 @@ class SessionViewModel(
         signOutRefused(error, api, api.serverAddress)
         return@launch
       }
+      ensureDeviceCredential(api, me)
       val current = state as? SessionState.SignedIn ?: return@launch
       if (current.api !== api) return@launch
       state = current.copy(
@@ -222,6 +217,7 @@ class SessionViewModel(
         signOutRefused(error, current.api, address.display)
         return@launch
       }
+      ensureDeviceCredential(current.api, me)
       val latest = state as? SessionState.SignedIn ?: return@launch
       if (latest.api !== current.api) return@launch
       val catalogue = me.child && me.catalogue
@@ -251,31 +247,28 @@ class SessionViewModel(
     val address = store.serverUrl?.let(ServerAddress::parse) ?: return
     viewModelScope.launch {
       val api = ApiClient(address, CookieStore(address.origin, store), deviceName = deviceName)
-      try {
-        when (val me = api.me()) {
-          is MeResult.SignedIn -> {
-            appContext?.let { WatchNextPublisher.clear(it) }
-            state = signedInState(me, api)
-          }
-          MeResult.Setup -> {
-            store.clearSession()
-            state = SessionState.SignedOut(address.display, ApiFailure.NeedsSetup)
-          }
-        }
-      } catch (error: ApiError) {
-        if (error.failure == ApiFailure.Unreachable) {
-          state = SessionState.Offline(address.display)
-        } else {
-          if (error.failure == ApiFailure.TwoFactorSetup) api.logout()
-          store.clearSession()
-          state = SessionState.SignedOut(address.display, error.failure)
-        }
-      }
+      appContext?.let { WatchNextPublisher.clear(it) }
+      state = sessionState(api, address)
     }
   }
 
   fun changeServer() {
     state = SessionState.SignedOut(store.serverUrl ?: DEFAULT_ADDRESS, null)
+  }
+
+  fun addAccount() {
+    val current = state
+    val address = when (current) {
+      is SessionState.SignedIn -> current.api.serverAddress
+      is SessionState.Chooser -> current.address
+      else -> return
+    }
+    state = SessionState.AddAccount(address, current)
+  }
+
+  fun cancelAddAccount() {
+    val current = state as? SessionState.AddAccount ?: return
+    state = current.previous
   }
 
   /** The interface language of this session: /api/auth/me answers it at first, a Settings pick
@@ -295,8 +288,28 @@ class SessionViewModel(
   fun signOut() {
     val address = store.serverUrl?.let(ServerAddress::parse)
     viewModelScope.launch {
-      if (address != null) ApiClient(address, CookieStore(address.origin, store)).logout()
+      val api = (state as? SessionState.SignedIn)?.api
+        ?: address?.let { ApiClient(it, CookieStore(it.origin, store)) }
+      val remaining = api?.logout()
       store.clearSession()
+      SpoilerSetting.lastKnown = false
+      ResumeOpenSetting.lastKnown = false
+      if (address != null && remaining != null && remaining > 0) {
+        state = SessionState.Chooser(address.display)
+      } else {
+        store.clearDevice()
+        state = SessionState.SignedOut(address?.display ?: DEFAULT_ADDRESS, null)
+      }
+    }
+  }
+
+  fun signOutDevice() {
+    val address = store.serverUrl?.let(ServerAddress::parse)
+    viewModelScope.launch {
+      val api = address?.let { ApiClient(it, CookieStore(it.origin, store)) }
+      api?.logout(device = true)
+      store.clearSession()
+      store.clearDevice()
       SpoilerSetting.lastKnown = false
       ResumeOpenSetting.lastKnown = false
       state = SessionState.SignedOut(address?.display ?: DEFAULT_ADDRESS, null)
@@ -318,6 +331,7 @@ class SessionViewModel(
     }
 
   private suspend fun signedInState(me: MeResult.SignedIn, api: ApiClient): SessionState.SignedIn {
+    ensureDeviceCredential(api, me)
     val startView = settingsOf(api)
     val start = if (me.child) Section.Home else startSection(startView)
     return SessionState.SignedIn(
@@ -330,6 +344,53 @@ class SessionViewModel(
       catalogue = me.child && me.catalogue,
       avatar = me.avatar,
     )
+  }
+
+  private suspend fun ensureDeviceCredential(api: ApiClient, me: MeResult.SignedIn) {
+    if (me.deviceCredential) return
+    try {
+      api.deviceCredential()
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+    }
+  }
+
+  private suspend fun sessionState(api: ApiClient, address: ServerAddress): SessionState = try {
+    when (val me = api.me()) {
+      is MeResult.SignedIn -> signedInState(me, api)
+      MeResult.Setup -> {
+        store.clearSession()
+        SessionState.SignedOut(address.display, ApiFailure.NeedsSetup)
+      }
+    }
+  } catch (error: ApiError) {
+    when (error.failure) {
+      ApiFailure.Unreachable -> SessionState.Offline(address.display)
+      ApiFailure.SessionExpired -> expiredState(address)
+      else -> {
+        if (error.failure == ApiFailure.TwoFactorSetup) api.logout()
+        store.clearSession()
+        SessionState.SignedOut(address.display, error.failure)
+      }
+    }
+  }
+
+  private suspend fun expiredState(address: ServerAddress): SessionState {
+    store.clearSession()
+    val deviceApi = ApiClient(address, CookieStore(address.origin, store), deviceName = deviceName)
+    val profiles = try {
+      deviceApi.profiles()
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      null
+    }
+    return if (!profiles?.profiles.isNullOrEmpty()) {
+      SessionState.Chooser(address.display)
+    } else {
+      SessionState.SignedOut(address.display, ApiFailure.SessionExpired)
+    }
   }
 
   companion object {
@@ -367,6 +428,58 @@ private fun AppContent() {
       val signIn = viewModel<SignInViewModel>(factory = SignInViewModel.factory(store, session::signedIn) { signInPreferences.deviceName })
       LaunchedEffect(state.address, state.error) { signIn.reset(state.address, state.error) }
       SignInScreen(signIn, prefillAddress = state.address)
+    }
+
+    is SessionState.AddAccount -> {
+      val signInPreferences = remember { TvPreferences(context.applicationContext) }
+      val signIn = viewModel<SignInViewModel>(
+        key = "sign-in-add",
+        factory = SignInViewModel.factory(
+          store,
+          onSignedIn = { username, language, start, api, child, catalogue, avatar ->
+            watchNextClearScope.launch {
+              WatchNextPublisher.clear(context.applicationContext)
+              withContext(Dispatchers.Main) {
+                session.signedIn(username, language, start, api, child, catalogue, avatar)
+              }
+            }
+          },
+          deviceName = { signInPreferences.deviceName },
+        ),
+      )
+      LaunchedEffect(state.address, state.previous) {
+        signIn.reset(state.address, null, SignInMode.AddAccount)
+      }
+      SignInScreen(signIn, prefillAddress = state.address, onBack = session::cancelAddAccount)
+    }
+
+    is SessionState.Chooser -> {
+      val address = ServerAddress.parse(state.address) ?: return
+      val chooserApi = remember(address, store) {
+        ApiClient(address, CookieStore(address.origin, store))
+      }
+      SessionContent(chooserApi) {
+        val chooser = viewModel<ProfileSwitcherViewModel>(
+          factory = ProfileSwitcherViewModel.factory(
+            chooserApi,
+            mode = SwitcherMode.Chooser,
+            onSwitched = session::switchedProfile,
+          ),
+        )
+        CompositionLocalProvider(LocalProfileServer provides state.address) {
+          ProfileSwitcherScreen(
+            viewModel = chooser,
+            onClose = {},
+            onAddAccount = session::addAccount,
+            onSignOutDevice = {
+              watchNextClearScope.launch {
+                WatchNextPublisher.clear(context.applicationContext)
+                withContext(Dispatchers.Main) { session.signOutDevice() }
+              }
+            },
+          )
+        }
+      }
     }
 
     is SessionState.SignedIn -> {
@@ -417,6 +530,7 @@ private fun AppContent() {
           profileApi = state.api,
           onSwitched = session::switchedProfile,
           onProfilesGone = session::refreshCanSwitch,
+          onAddAccount = session::addAccount,
           onSignOut = {
             watchNextClearScope.launch {
               WatchNextPublisher.clear(context.applicationContext)
@@ -468,6 +582,7 @@ fun SessionShell(
   profileApi: ProfileApi? = null,
   onSwitched: () -> Unit = {},
   onProfilesGone: () -> Unit = {},
+  onAddAccount: (() -> Unit)? = null,
   onAvatarChanged: (AvatarDto?) -> Unit = {},
 ) {
   SessionContent(api) {
@@ -486,6 +601,7 @@ fun SessionShell(
       profileApi = profileApi,
       onSwitched = onSwitched,
       onProfilesGone = onProfilesGone,
+      onAddAccount = onAddAccount,
       onAvatarChanged = onAvatarChanged,
     )
   }

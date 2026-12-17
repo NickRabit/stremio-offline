@@ -33,6 +33,7 @@ data class MeResponse(
   val catalogue: Boolean = false,
   val avatar: AvatarDto? = null,
   val twoFactorSetupRequired: Boolean = false,
+  val deviceCredential: Boolean = true,
 )
 
 @Serializable
@@ -79,6 +80,9 @@ data class LanguageDto(val code: String = "", val name: String? = null)
 
 @Serializable
 data class ErrorVars(val seconds: Int? = null)
+
+@Serializable
+data class LogoutResponse(val remaining: Int = 0)
 
 @Serializable
 data class ErrorBody(

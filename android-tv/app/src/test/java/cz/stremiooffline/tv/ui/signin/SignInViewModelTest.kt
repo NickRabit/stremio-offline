@@ -91,6 +91,57 @@ class SignInViewModelTest {
   }
 
   @Test
+  fun `pairing carries the stored device cookie and adopts a replacement`() {
+    Dispatchers.setMain(Dispatchers.Unconfined)
+    val server = MockWebServer()
+    server.start()
+    try {
+      val stored = ServerAddress.parse(server.url("/").toString())!!
+      val store = MemoryStore(context).apply {
+        saveDevice(stored.origin, "stored-device")
+      }
+      val pollToken = "p".repeat(43)
+      server.enqueue(
+        MockResponse().setResponseCode(201)
+          .setBody("""{"code":"ABCDEF23","pollToken":"$pollToken","expiresIn":300,"interval":5}"""),
+      )
+      server.enqueue(
+        MockResponse()
+          .addHeader("Set-Cookie", "stremio_offline_session=paired-session; Path=/; HttpOnly; Max-Age=3600")
+          .addHeader("Set-Cookie", "stremio_offline_device=replacement-device; Path=/api; HttpOnly; Max-Age=3600")
+          .setBody("""{"status":"approved","username":"owner","role":"user","language":"cs"}"""),
+      )
+      server.enqueue(MockResponse().setBody("""{"username":"owner","language":"cs"}"""))
+      server.enqueue(MockResponse().setBody("""{"startView":"home"}"""))
+      var signedIn = 0
+      val viewModel = SignInViewModel(
+        store,
+        { _, _, _, _, _, _, _ -> signedIn += 1 },
+        now = { 1_000L },
+        wait = {},
+        deviceLabel = "Test TV",
+      )
+
+      viewModel.reset(stored.display, null)
+      viewModel.startPairing()
+      settle(viewModel)
+
+      val start = server.takeRequest()
+      val poll = server.takeRequest()
+      assertEquals("/api/auth/pair/start", start.path)
+      assertTrue(start.getHeader("Cookie").orEmpty().contains("stremio_offline_device=stored-device"))
+      assertEquals("/api/auth/pair/poll", poll.path)
+      assertTrue(poll.getHeader("Cookie").orEmpty().contains("stremio_offline_device=stored-device"))
+      assertEquals("paired-session", store.loadSession(stored.origin))
+      assertEquals("replacement-device", store.loadDevice(stored.origin))
+      assertEquals(1, signedIn)
+    } finally {
+      server.shutdown()
+      Dispatchers.setMain(dispatcher)
+    }
+  }
+
+  @Test
   fun `pairing starts with the stored device name`() = runTest(dispatcher) {
     val transport = FakeTransport(polls = ArrayDeque(listOf(PairingPollOutcome.Approved("owner", "cs"))))
     val viewModel = SignInViewModel(
@@ -872,6 +923,8 @@ class SignInViewModelTest {
     override var serverUrl: String? = null
     private var origin: String? = null
     private var session: String? = null
+    private var deviceOrigin: String? = null
+    private var device: String? = null
 
     override fun loadSession(origin: String): String? = session.takeIf { this.origin == origin }
 
@@ -880,9 +933,21 @@ class SignInViewModelTest {
       session = value
     }
 
+    override fun loadDevice(origin: String): String? = device.takeIf { deviceOrigin == origin }
+
+    override fun saveDevice(origin: String, value: String?) {
+      deviceOrigin = origin
+      device = value
+    }
+
     override fun clearSession() {
       origin = null
       session = null
+    }
+
+    override fun clearDevice() {
+      deviceOrigin = null
+      device = null
     }
   }
 }
