@@ -154,11 +154,13 @@ test("the full detail draws the title's own chips, watch star and follow", async
   await dialog.locator(".dialog-foot").getByRole("button", { name: "Zrušit" }).click();
   await expect(dialog).toHaveCount(0);
 
-  // The row is the hero's own: the title block stands under it, not beside it.
+  // The row is the hero's own: the title block and the art beside the title stand under it, not
+  // beside it. The poster column, where there is one, runs beside the whole top block by design.
   const stacked = await main.locator(".library-title-detail").evaluate((surface) => {
     const row = surface.querySelector(".detail-chips")!.getBoundingClientRect();
     const heading = surface.querySelector("h2")!.getBoundingClientRect();
-    const art = surface.querySelector(".gallery-open")?.getBoundingClientRect();
+    const art = [...surface.querySelectorAll(".hero .gallery-open, .detail-heading-poster")]
+      .map((node) => node.getBoundingClientRect()).find((box) => box.width > 0);
     return { rowBottom: row.bottom, headingTop: heading.top, artTop: art?.top ?? null };
   });
   expect(stacked.headingTop).toBeGreaterThanOrEqual(stacked.rowBottom - 1);

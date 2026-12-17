@@ -149,9 +149,10 @@ test("a local detail opens the shared gallery and loads alternative artwork once
     } });
   });
   await openDetail(page);
-  const trigger = page.locator(".library-title-detail .gallery-open");
+  // The poster opens the gallery, beside the top block or beside the title, whichever the width allows.
+  const trigger = page.locator(".library-title-detail :is(.detail-poster, .detail-heading-poster):visible");
   await expect(trigger).toBeVisible();
-  // The detail reads the gallery once on opening, so the corner already counts the alternate.
+  // The detail reads the gallery once on opening, so the poster already counts the alternate.
   await expect(trigger).toContainText("3");
   expect(galleryRequests).toBe(1);
   await trigger.click();
@@ -232,7 +233,7 @@ test("saved-position controls remain usable across desktop and mobile viewports"
       expect(box!.x).toBeGreaterThanOrEqual(0);
       expect(box!.x + box!.width).toBeLessThanOrEqual(viewport.width + 1);
     }
-    await expect(detail.locator(".gallery-open")).toBeVisible();
+    await expect(detail.locator(":is(.detail-poster, .detail-heading-poster, .gallery-open):visible")).toHaveCount(1);
     await expect(detail.locator(".detail-ratings a")).toHaveCount(3);
     await checkDetailActions(page, detail);
     await detail.locator(".library-detail-actions").scrollIntoViewIfNeeded();
