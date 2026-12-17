@@ -25,7 +25,7 @@ export interface EpisodeEvidence {
 const TAG_EPISODE = /\bs\d{1,3}[\s._-]*e\d{1,4}\b[\s._-]*(.*)$/i;
 const CROSS_EPISODE = /\b\d{1,2}x\d{1,4}\b[\s._-]*(.*)$/i;
 const LEADING_EPISODE = /^\s*\d{1,4}\s*[-–.)]?\s*(.*)$/;
-const PLACEHOLDER_TITLE = /^(?:episode|epizoda)\s*\d+$/i;
+const PLACEHOLDER_TITLE = /^(?:(?:episode|epizoda)\s*\d+|\d+\.?\s*(?:episode|epizoda))$/i;
 
 function episodeTitle(relative: string): string | undefined {
   const stem = posixBase(relative).replace(/\.[^.]+$/, "");

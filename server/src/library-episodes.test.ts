@@ -13,6 +13,8 @@ test("a file's number and the name after it are the episode the disk states", ()
     "an episode without a name is still numbered");
   assert.deepEqual(diskEpisodes(["Peppa Pig/09 serie/27 - Episode 27.mp4"]), [{ season: 9, episode: 27 }],
     "a placeholder is not a title");
+  assert.deepEqual(diskEpisodes(["Show/Show S01E04 4. epizoda.mkv"]), [{ season: 1, episode: 4 }],
+    "nor is a number-first one");
 });
 
 test("at most limit files are read, spread evenly across the list", () => {
