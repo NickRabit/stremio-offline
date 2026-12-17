@@ -139,6 +139,8 @@ export type StartView = "catalog" | "home" | "library";
 export type LibraryShelf = "resume" | "episodes" | "favorites";
 export type UpNextAt = "end" | "pct97" | "pct98" | "pct99" | "sec30" | "sec60" | "sec120" | "sec180";
 export const UP_NEXT_AT: readonly UpNextAt[] = ["end", "pct97", "pct98", "pct99", "sec30", "sec60", "sec120", "sec180"];
+export type StillWatching = "off" | "2" | "3" | "4" | "5";
+export const STILL_WATCHING: readonly StillWatching[] = ["off", "2", "3", "4", "5"];
 /** Settings that belong to the instance. Only an administrator changes these. */
 export interface InstanceSettings {
   concurrentDownloads: number; parallelPerProvider: number;
@@ -199,6 +201,8 @@ export interface UserPrefs {
   hideSpoilers: boolean;
   /** Show subtitles after a short skip back while they are off or hidden. */
   skipBackSubtitles: boolean;
+  /** Ask whether anyone is still watching after this many automatic hand-overs. */
+  stillWatching: StillWatching;
   /** How this account's subtitles look; absent means the player's original appearance. */
   subtitleStyle?: SubtitleStyle;
   /** The HDR-specific appearance; absent follows `subtitleStyle`. */
@@ -323,7 +327,7 @@ export interface State { schemaVersion?: number;
   /** Set after the legacy watched maps have become rows and floors. */
   watchHistoryMigratedAt?: string }
 const baseInstanceSettings: InstanceSettings = { concurrentDownloads: 1, parallelPerProvider: 1, downloadSegments: 2, libraryAutoScan: true, libraryScanPauseOnDownload: false, secureMode: true, addonRefreshHours: 24, defaultMovieLibrary: "", defaultSeriesLibrary: "", realDebridToken: "", tmdbApiKey: "" };
-const basePrefs: UserPrefs = { uiLanguage: "en", audioLanguage: "en", subtitleLanguage: "en", downloadTitleLanguage: "ui", mergeByName: true, streamSort: "recommended", trackProgress: true, showResumeRow: true, tileSize: "medium", catalogOpen: "panel", resumeOpen: "detail", catalogTileShape: "poster", libraryTileShape: "poster", favoritesTileShape: "poster", resumeTileShape: "poster", followingTileShape: "poster", listsTileShape: "poster", homeTileShape: "wide", searchTileShape: "poster", startView: "home", libraryShelf: "resume", upNextAt: "end", skipSegmentsAuto: false, hideSpoilers: false, skipBackSubtitles: true };
+const basePrefs: UserPrefs = { uiLanguage: "en", audioLanguage: "en", subtitleLanguage: "en", downloadTitleLanguage: "ui", mergeByName: true, streamSort: "recommended", trackProgress: true, showResumeRow: true, tileSize: "medium", catalogOpen: "panel", resumeOpen: "detail", catalogTileShape: "poster", libraryTileShape: "poster", favoritesTileShape: "poster", resumeTileShape: "poster", followingTileShape: "poster", listsTileShape: "poster", homeTileShape: "wide", searchTileShape: "poster", startView: "home", libraryShelf: "resume", upNextAt: "end", skipSegmentsAuto: false, hideSpoilers: false, skipBackSubtitles: true, stillWatching: "3" };
 
 /** A fresh install starts with the one library the download directory has always been,
  *  so it never runs the migration an upgrade needs. */

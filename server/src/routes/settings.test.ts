@@ -637,14 +637,15 @@ test("the next-episode and segment choices survive a settings backup round trip"
   await api(source.base, "/api/settings", {
     method: "PATCH",
     user: "ada",
-    body: { upNextAt: "sec120", skipSegmentsAuto: true, hideSpoilers: true },
+    body: { upNextAt: "sec120", skipSegmentsAuto: true, hideSpoilers: true, stillWatching: "5" },
   });
   const backup = await (await api(source.base, "/api/settings/export", { user: "ada" })).json() as {
-    settings: { upNextAt: string; skipSegmentsAuto: boolean; hideSpoilers: boolean };
+    settings: { upNextAt: string; skipSegmentsAuto: boolean; hideSpoilers: boolean; stillWatching: string };
   };
   assert.equal(backup.settings.upNextAt, "sec120");
   assert.equal(backup.settings.skipSegmentsAuto, true);
   assert.equal(backup.settings.hideSpoilers, true);
+  assert.equal(backup.settings.stillWatching, "5");
 
   const target = await mount();
   t.after(target.close);
@@ -658,6 +659,7 @@ test("the next-episode and segment choices survive a settings backup round trip"
   assert.equal(target.state.userData?.[ADA]?.prefs.upNextAt, "sec120");
   assert.equal(target.state.userData?.[ADA]?.prefs.skipSegmentsAuto, true);
   assert.equal(target.state.userData?.[ADA]?.prefs.hideSpoilers, true);
+  assert.equal(target.state.userData?.[ADA]?.prefs.stillWatching, "5");
 });
 
 test("GET /api/settings defaults hideSpoilers to false and a patch stays with the caller", async (t) => {
@@ -703,6 +705,56 @@ test("GET /api/settings defaults skipBackSubtitles to true and a patch stays wit
   const bob = await (await api(harness.base, "/api/settings", { user: "bob" })).json() as { skipBackSubtitles: boolean };
   assert.equal(carol.skipBackSubtitles, false);
   assert.equal(bob.skipBackSubtitles, true);
+});
+
+test("GET /api/settings defaults stillWatching to three and a patch stays with the caller", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  delete (harness.state.userData![CAROL]!.prefs as Partial<UserPrefs>).stillWatching;
+
+  const before = await (await api(harness.base, "/api/settings", { user: "carol" })).json() as { stillWatching: string };
+  assert.equal(before.stillWatching, "3");
+
+  const response = await api(harness.base, "/api/settings", {
+    method: "PATCH",
+    user: "carol",
+    body: { stillWatching: "5" },
+  });
+
+  assert.equal(response.status, 200);
+  assert.equal(harness.state.userData?.[CAROL]?.prefs.stillWatching, "5");
+  assert.equal(harness.state.userData?.[BOB]?.prefs.stillWatching, "3");
+  assert.equal((await response.json() as { stillWatching: string }).stillWatching, "5");
+  const carol = await (await api(harness.base, "/api/settings", { user: "carol" })).json() as { stillWatching: string };
+  const bob = await (await api(harness.base, "/api/settings", { user: "bob" })).json() as { stillWatching: string };
+  assert.equal(carol.stillWatching, "5");
+  assert.equal(bob.stillWatching, "3");
+
+  const off = await api(harness.base, "/api/settings", {
+    method: "PATCH",
+    user: "carol",
+    body: { stillWatching: "off" },
+  });
+  assert.equal(off.status, 200);
+  assert.equal(harness.state.userData?.[CAROL]?.prefs.stillWatching, "off");
+});
+
+test("PATCH /api/settings refuses an unknown still-watching choice without writing", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.state.userData![CAROL]!.prefs.stillWatching = "2";
+
+  for (const stillWatching of ["7", 3]) {
+    const response = await api(harness.base, "/api/settings", {
+      method: "PATCH",
+      user: "carol",
+      body: { stillWatching },
+    });
+
+    assert.equal(response.status, 400);
+    assert.equal((await response.json() as { messageKey?: string }).messageKey, "err.invalidRequest");
+    assert.equal(harness.state.userData?.[CAROL]?.prefs.stillWatching, "2");
+  }
 });
 
 test("resumeOpen defaults to the detail, stays with the caller and survives a backup", async (t) => {

@@ -29,7 +29,7 @@ import {
   type TravelParameters,
 } from "../source-profiles.js";
 import type { DownloadRules } from "../download-rules.js";
-import { memberSettings, publicSettings, UP_NEXT_AT, type InstanceSettings, type Settings, type State, type StoredSourceProfile, type UpNextAt, type UserPrefs } from "../store.js";
+import { memberSettings, publicSettings, STILL_WATCHING, UP_NEXT_AT, type InstanceSettings, type Settings, type State, type StoredSourceProfile, type StillWatching, type UpNextAt, type UserPrefs } from "../store.js";
 import { normalizeStreamSort } from "../stream-sort.js";
 import { verifyTmdbKey } from "../tmdb.js";
 import { clearTrailerCache } from "../trailers.js";
@@ -231,7 +231,7 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
     const {
       uiLanguage, audioLanguage, subtitleLanguage, downloadTitleLanguage,
       mergeByName, streamSort, trackProgress, showResumeRow,
-      upNextAt, skipSegmentsAuto, hideSpoilers, skipBackSubtitles,
+      upNextAt, skipSegmentsAuto, hideSpoilers, skipBackSubtitles, stillWatching,
       subtitleStyle, subtitleStyleHdr,
       tileSize, catalogTileShape, catalogOpen, resumeOpen, libraryTileShape, favoritesTileShape, resumeTileShape, followingTileShape, listsTileShape, homeTileShape, searchTileShape, startView, libraryShelf,
       homeLayout, downloadSourceProfile, followSourceProfile, defaultRulesProfileId,
@@ -242,7 +242,7 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
       prefs: {
         uiLanguage, audioLanguage, subtitleLanguage, downloadTitleLanguage,
         mergeByName, streamSort, trackProgress, showResumeRow, tileSize,
-        upNextAt, skipSegmentsAuto, hideSpoilers, skipBackSubtitles,
+        upNextAt, skipSegmentsAuto, hideSpoilers, skipBackSubtitles, stillWatching,
         ...(subtitleStyle ? { subtitleStyle } : {}),
         ...(subtitleStyleHdr ? { subtitleStyleHdr } : {}),
         catalogTileShape, catalogOpen, resumeOpen, libraryTileShape, favoritesTileShape, resumeTileShape,
@@ -509,6 +509,9 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
     if (req.body.upNextAt !== undefined && !UP_NEXT_AT.includes(req.body.upNextAt as UpNextAt)) {
       throw new AppError("The request was not understood.", "err.invalidRequest", 400);
     }
+    if (req.body.stillWatching !== undefined && !STILL_WATCHING.includes(req.body.stillWatching as StillWatching)) {
+      throw new AppError("The request was not understood.", "err.invalidRequest", 400);
+    }
     // The shape is checked before the write so a malformed body is refused whole; a
     // well-formed one that names a feed the caller may not use has that feed dropped below.
     // A body whose arrays are larger than any account could arrange is refused too, so a
@@ -587,6 +590,7 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
       if (req.body.skipSegmentsAuto !== undefined) prefs.skipSegmentsAuto = Boolean(req.body.skipSegmentsAuto);
       if (req.body.hideSpoilers !== undefined) prefs.hideSpoilers = Boolean(req.body.hideSpoilers);
       if (req.body.skipBackSubtitles !== undefined) prefs.skipBackSubtitles = Boolean(req.body.skipBackSubtitles);
+      if (req.body.stillWatching !== undefined) prefs.stillWatching = req.body.stillWatching as StillWatching;
       if (subtitleStyle !== undefined) {
         if (subtitleStyle === null) delete prefs.subtitleStyle;
         else prefs.subtitleStyle = canonicalSubtitleStyle(subtitleStyle as SubtitleStyle);

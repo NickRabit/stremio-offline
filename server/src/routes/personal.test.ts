@@ -31,7 +31,7 @@ const BOB = "usr_00000002";
 const instancePrefs: UserPrefs = {
   uiLanguage: "en", audioLanguage: "en", subtitleLanguage: "en", downloadTitleLanguage: "ui",
   mergeByName: false, streamSort: "recommended", trackProgress: true, showResumeRow: true,
-  upNextAt: "end", skipSegmentsAuto: false, hideSpoilers: false, skipBackSubtitles: true,
+  upNextAt: "end", skipSegmentsAuto: false, hideSpoilers: false, skipBackSubtitles: true, stillWatching: "3",
   tileSize: "medium", catalogTileShape: "poster", catalogOpen: "panel", resumeOpen: "detail", libraryTileShape: "poster", favoritesTileShape: "poster", resumeTileShape: "poster", followingTileShape: "poster", listsTileShape: "poster", homeTileShape: "wide", searchTileShape: "poster",
   startView: "catalog",
   libraryShelf: "resume",
