@@ -43,6 +43,7 @@ The owner accepted the recommended answers on 2026-12-17; decision 9 stays open 
 | 10 | How long an account stays remembered | Exactly as long as its sign-in would last on that device: while it is active its session renews with use as today; from the moment the device switches away, the remaining time runs down without renewal. An expired account stays listed for 30 more days with a key and takes the password, which renews it; then it disappears. |
 | 11 | Limit | At most 10 remembered accounts on one device, expired ones included. |
 | 12 | Migration | The old group's faces stay listed on each device after the update, but the **first entry of each takes its password** (see [Migration](#migration)). |
+| 14 | Administrator shortcut | In **Settings → Users**, the account dialog has **Sign in on this device**. It opens the same *Add account* sign-in with the name filled in and locked; the account's own password (and second factor) is still required. No server route of its own: it is an ordinary sign-in on a known device. Not offered for the administrator's own account, a disabled account, or in restricted mode. |
 | 13 | Notifications | Reach only the account that is active on a device, as today (a switch already drops the browser subscription). An inactive remembered account receives none on that device. |
 
 ## What already exists
@@ -198,8 +199,9 @@ Before the `/api` gate, each request resolves to one of:
 - a **device** principal: no usable session, but a device credential that matches a device
   record. The
   web sends it in the cookie `stremio_offline_device` (`HttpOnly`, `SameSite=Strict`, `Path=/api`,
-  `Secure` on HTTPS, host-only, `Max-Age` 400 days); the television in the header
-  `X-Device: <deviceKey>.<secret>`, stored in `SessionStore` beside the session.
+  `Secure` on HTTPS, host-only, `Max-Age` 400 days); the television keeps the same cookie in
+  `CookieStore`, which today persists only the session cookie. The value is
+  `<deviceKey>.<secret>`.
 
 A device principal reaches exactly the routes marked *device* below and nothing else; it is never
 treated as `OPEN_PATHS`, and the restricted-mode and rate-limit gates apply to it (limited per
@@ -264,7 +266,7 @@ The completing step runs one `store.update` that:
 - clears the child latch when the account is not a child, sets it when it is.
 
 A sign-in from a device the server does not know starts a new device: a new device key, a new
-record and its first credential (a cookie on the web, a response field on the television). 
+record and its first credential, in the device cookie. 
 
 **Getting a credential later.** `GET /auth/me` says `deviceCredential: false` when the request
 carries a valid session of a known device but no matching credential (a record made by the
@@ -364,6 +366,7 @@ Old clients:
   field, confirmed with the current password. *Nothing* is absent for an administrator and with
   two-step sign-in. A line says the choice applies on every device that remembers the account.
 - **Settings → Users → account**: the *In the profile switcher* switch goes; method and PIN stay.
+  **Sign in on this device** (decision 14) opens *Add account* with the name filled in.
 - **Settings → Account → Signed-in devices**: remembered devices appear with *Not active*.
 - The desktop app's saved servers are unchanged; the child lock of the desktop shell keeps asking
   `GET /auth/me`.
@@ -378,8 +381,8 @@ Old clients:
   switcher with nothing changed.
 - **After a sign-out with accounts left**: the switcher full screen with **Add account** and
   **Sign out of all accounts**; Back does nothing there.
-- `CookieStore` keeps the device credential next to the session and sends it as `X-Device`;
-  clearing the app data forgets the device.
+- `CookieStore` keeps the device cookie next to the session cookie; clearing the app data forgets
+  the device.
 - Compatibility: minimum API stays; check on API 28 and API 31 with a remote only. Strings come
   from the web catalogue through `strings.keys`.
 
