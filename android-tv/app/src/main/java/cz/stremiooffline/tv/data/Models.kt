@@ -41,6 +41,8 @@ data class SettingsResponse(
   val uiLanguage: String? = null,
   val audioLanguage: String? = null,
   val subtitleLanguage: String? = null,
+  val secondSubtitleLanguage: String? = null,
+  val subtitleMenuPreferredOnly: Boolean = false,
   val streamSort: String? = null,
   val realDebridConfigured: Boolean = false,
   val downloadSourceProfile: String? = null,

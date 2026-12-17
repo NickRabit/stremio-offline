@@ -1,6 +1,8 @@
 package cz.stremiooffline.tv.catalog
 
 import cz.stremiooffline.tv.data.AddonSubtitleDto
+import cz.stremiooffline.tv.playback.normalizeLanguage
+import cz.stremiooffline.tv.playback.subtitleLanguageOrder
 
 /** The web's `web/src/languages.ts`, ported for the two things the catalogue needs: which
  *  languages a source is offered in, and the label to show for one. */
@@ -93,19 +95,20 @@ object Languages {
    * Which addon subtitle to offer when the file left a gap, the web's `pickAddonSubtitle`.
    * Addon subtitles are the whole film, never the forced lines alone, so they belong to a viewer
    * who cannot follow the dialogue: nothing while the audio is already the language they asked
-   * for, and otherwise their language, with English after it.
+   * for, and otherwise the first language they prefer, then their second.
    */
   fun pickAddonSubtitle(
     items: List<AddonSubtitleDto>,
     preferred: String,
     spoken: String?,
     understood: String?,
+    second: String?,
   ): AddonSubtitleDto? {
     if (understood != null && spoken == understood) return null
-    val wants = preferred.lowercase()
-    fun speaks(item: AddonSubtitleDto, language: String) =
-      item.lang.orEmpty().lowercase().startsWith(language)
-    return items.firstOrNull { speaks(it, wants) } ?: items.firstOrNull { speaks(it, "en") }
+    for (language in subtitleLanguageOrder(preferred, second)) {
+      items.firstOrNull { normalizeLanguage(it.lang) == language }?.let { return it }
+    }
+    return null
   }
 
   /** A guess from the text the addon sent. */

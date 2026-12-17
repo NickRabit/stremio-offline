@@ -34,6 +34,7 @@ class RemoteResumeTest {
       subtitleLanguage: String?,
       subtitleOff: Boolean,
       quality: Int?,
+      addonSubtitleLanguages: List<String>,
     ): PlaybackDescriptorDto {
       startedTimes += time
       return PlaybackDescriptorDto(id = "p1", url = "direct.mp4")

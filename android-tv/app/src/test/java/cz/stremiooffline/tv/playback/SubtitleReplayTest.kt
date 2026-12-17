@@ -18,9 +18,10 @@ class SubtitleReplayTest {
     tracks: List<DescriptorTrack> = emptyList(),
     addons: List<AddonSubtitleDto> = emptyList(),
     preferred: String? = null,
+    second: String? = null,
     spoken: String? = null,
     caps: ClientCapabilitiesDto = capabilities,
-  ): ReplaySource? = replaySource(subtitle, mode, sidecarUrl, tracks, addons, preferred, spoken, caps)
+  ): ReplaySource? = replaySource(subtitle, mode, sidecarUrl, tracks, addons, preferred, second, spoken, caps)
 
   @Test
   fun `a forward skip keeps the current replay`() {
@@ -102,6 +103,21 @@ class SubtitleReplayTest {
     assertEquals(ReplaySource.Embedded(0), source(tracks = tracks, preferred = "de", spoken = "cs"))
     assertEquals(ReplaySource.Addon(addons[1]), source(addons = addons, preferred = "en", spoken = "cs"))
     assertEquals(ReplaySource.Addon(addons[0]), source(addons = addons, preferred = "de", spoken = "cs"))
+  }
+
+  @Test
+  fun `the second language replays before the spoken language`() {
+    val tracks = listOf(DescriptorTrack(language = "de", codec = "subrip"))
+    val addon = AddonSubtitleDto(subtitleId = "sid-de", lang = "de")
+
+    assertEquals(
+      ReplaySource.Embedded(0),
+      source(tracks = tracks, preferred = "cs", second = "de", spoken = "en"),
+    )
+    assertEquals(
+      ReplaySource.Addon(addon),
+      source(addons = listOf(addon), preferred = "cs", second = "de", spoken = "en"),
+    )
   }
 
   @Test

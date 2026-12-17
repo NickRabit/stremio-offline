@@ -799,6 +799,7 @@ class ApiClientTest {
     val first = server.takeRequest().body.readUtf8()
     assertTrue(first, !first.contains("audioLanguage"))
     assertTrue(first, !first.contains("subtitleLanguage"))
+    assertTrue(first, !first.contains("addonSubtitleLanguages"))
 
     server.enqueue(MockResponse().setBody(DESCRIPTOR))
     api.startPlayback(
@@ -811,6 +812,20 @@ class ApiClientTest {
     val chosen = server.takeRequest().body.readUtf8()
     assertTrue(chosen, chosen.contains(""""audioLanguage":"cs""""))
     assertTrue(chosen, chosen.contains(""""subtitleLanguage":"cs""""))
+  }
+
+  @Test
+  fun `a start sends the languages of its addon subtitle offers`() = runTest {
+    server.enqueue(MockResponse().setBody(DESCRIPTOR))
+    client(start()).startPlayback(
+      "src",
+      ClientCapabilitiesDto(),
+      0.0,
+      addonSubtitleLanguages = listOf("cs", "de"),
+    )
+
+    val body = server.takeRequest().body.readUtf8()
+    assertTrue(body, body.contains(""""addonSubtitleLanguages":["cs","de"]"""))
   }
 
   @Test

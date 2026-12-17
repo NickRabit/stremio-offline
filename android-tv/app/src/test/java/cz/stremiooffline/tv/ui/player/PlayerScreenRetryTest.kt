@@ -126,6 +126,7 @@ class PlayerScreenRetryTest {
       subtitleLanguage: String?,
       subtitleOff: Boolean,
       quality: Int?,
+      addonSubtitleLanguages: List<String>,
     ): PlaybackDescriptorDto {
       starts += 1
       offered += subtitleIds
@@ -147,6 +148,7 @@ class PlayerScreenRetryTest {
       subtitleLanguage: String?,
       subtitleOff: Boolean,
       quality: Int?,
+      addonSubtitleLanguages: List<String>,
     ): PlaybackDescriptorDto {
       starts += 1
       if (starts == 1) {

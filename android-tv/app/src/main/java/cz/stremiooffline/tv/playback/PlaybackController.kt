@@ -67,6 +67,7 @@ interface PlaybackApi {
      *  absent field would let the account's own subtitle language put one back. */
     subtitleOff: Boolean = false,
     quality: Int? = null,
+    addonSubtitleLanguages: List<String> = emptyList(),
   ): PlaybackDescriptorDto
 
   suspend fun seekPlayback(id: String, time: Double): PlaybackDescriptorDto
@@ -231,6 +232,7 @@ class PlaybackController(
   private var audioTracks: List<DescriptorTrack> = emptyList()
   private var subtitleTracks: List<DescriptorTrack> = emptyList()
   private var subtitle: SubtitleChoice = SubtitleChoice.Off
+  private var autoSubtitle = true
   private var sidecarStart = Double.NEGATIVE_INFINITY
   private var sidecarCoverage = Double.NEGATIVE_INFINITY
   private var sidecarSeekSequence = 0L
@@ -268,6 +270,7 @@ class PlaybackController(
     val subtitles: List<AddonSubtitleDto>,
     val audioPreference: String?,
     val subtitlePreference: String?,
+    val secondSubtitlePreference: String?,
     val library: Boolean,
     /** The viewer's own track choices, named on the wire; null leaves them to the account's
      *  settings, which is what every start but a switch does. */
@@ -377,13 +380,14 @@ class PlaybackController(
     subtitles: List<AddonSubtitleDto>,
     audioPreference: String?,
     subtitlePreference: String?,
+    secondSubtitlePreference: String?,
     trackChoice: TrackPreferences? = null,
     stableKey: String? = null,
     mint: (suspend () -> String?)? = null,
     carrySubtitle: SubtitleChoice? = null,
     remote: RemoteItemContext? = null,
     shuffle: Boolean = false,
-  ) = StartPlan(sourceId, key, title, path, explicitTime, resume, poster, addonKey, subtitles, audioPreference, subtitlePreference, library = path != null, trackChoice = trackChoice, stableKey = stableKey, mint = mint, carrySubtitle = carrySubtitle, remote = remote, shuffle = shuffle)
+  ) = StartPlan(sourceId, key, title, path, explicitTime, resume, poster, addonKey, subtitles, audioPreference, subtitlePreference, secondSubtitlePreference, library = path != null, trackChoice = trackChoice, stableKey = stableKey, mint = mint, carrySubtitle = carrySubtitle, remote = remote, shuffle = shuffle)
 
   /**
    * Starts a session for [key]. [sourceId] is a source the server already handed out; when it is
@@ -401,6 +405,7 @@ class PlaybackController(
     subtitles: List<AddonSubtitleDto> = emptyList(),
     audioPreference: String? = null,
     subtitlePreference: String? = null,
+    secondSubtitlePreference: String? = null,
     at: Double? = null,
     remoteItem: RemoteItemContext? = null,
     mint: (suspend () -> String?)? = null,
@@ -415,7 +420,12 @@ class PlaybackController(
     if (released) return
     if (!keepRunning) hasPlayed = false
     endWakeWait()
-    val next = startPlan(sourceId, key, title, path, at, resume, poster, addonKey, subtitles, audioPreference, subtitlePreference, trackChoice = trackChoice, stableKey = stableKey, mint = mint, remote = remoteItem, shuffle = shuffle)
+    autoSubtitle = if (keepRunning) {
+      autoSubtitle && trackChoice?.subtitle == null
+    } else {
+      trackChoice?.let { it.subtitle == null && !it.subtitleOff } ?: true
+    }
+    val next = startPlan(sourceId, key, title, path, at, resume, poster, addonKey, subtitles, audioPreference, subtitlePreference, secondSubtitlePreference, trackChoice = trackChoice, stableKey = stableKey, mint = mint, remote = remoteItem, shuffle = shuffle)
     if (keepRunning) beginKeeping(next) else begin(next)
   }
 
@@ -432,19 +442,30 @@ class PlaybackController(
     plan = current.copy(subtitles = merged)
     val snapshot = _state.value
     if (!snapshot.started) return
-    val fill = if (subtitle == SubtitleChoice.Off && snapshot.sidecarUrl == null && current.trackChoice?.subtitleOff != true) {
-      current.subtitlePreference?.let { preferred ->
-        val spoken = audioTracks.getOrNull(snapshot.audioTrackIndex)?.language
-        Languages.pickAddonSubtitle(merged, preferred, spoken, current.audioPreference)
-      }
-    } else null
-    if (fill != null) subtitle = SubtitleChoice.Addon(fill.subtitleId)
-    _state.update {
-      it.copy(
-        addonSubtitles = merged,
-        subtitle = subtitle,
-        trackRevision = if (fill != null) it.trackRevision + 1 else it.trackRevision,
+    val currentLanguage = when (val shown = subtitle) {
+      is SubtitleChoice.Embedded -> subtitleTracks.getOrNull(shown.index)?.language
+      is SubtitleChoice.Addon -> snapshot.addonSubtitles.firstOrNull { it.subtitleId == shown.subtitleId }?.lang
+      SubtitleChoice.Off -> null
+    }
+    val canUpgrade = autoSubtitle &&
+      current.trackChoice?.subtitleOff != true &&
+      !(subtitle == SubtitleChoice.Off && snapshot.sidecarUrl != null)
+    val upgrade = if (canUpgrade) {
+      val spoken = audioTracks.getOrNull(snapshot.audioTrackIndex)?.language
+      upgradedAddon(
+        subtitle,
+        currentLanguage,
+        (subtitle as? SubtitleChoice.Embedded)?.let { subtitleTracks.getOrNull(it.index)?.forced } == true,
+        merged,
+        current.subtitlePreference,
+        current.secondSubtitlePreference,
+        spoken,
+        current.audioPreference,
       )
+    } else null
+    _state.update { it.copy(addonSubtitles = merged) }
+    if (upgrade != null) {
+      selectSubtitleInternal(SubtitleChoice.Addon(upgrade.subtitleId))
     }
   }
 
@@ -470,6 +491,7 @@ class PlaybackController(
     // Another title: nothing of this one has played, so Try again starts it from scratch.
     hasPlayed = false
     endWakeWait()
+    autoSubtitle = true
     begin(startPlan(
       sourceId,
       key,
@@ -482,6 +504,7 @@ class PlaybackController(
       emptyList(),
       current.audioPreference,
       current.subtitlePreference,
+      current.secondSubtitlePreference,
       stableKey = stableKey,
       mint = mint,
       remote = remoteItem,
@@ -497,6 +520,7 @@ class PlaybackController(
     subtitles: List<AddonSubtitleDto> = plan?.subtitles ?: emptyList(),
     audioPreference: String? = plan?.audioPreference,
     subtitlePreference: String? = plan?.subtitlePreference,
+    secondSubtitlePreference: String? = plan?.secondSubtitlePreference,
     /** The id the same row has now, when the server no longer knows the one the plan was made with. */
     sourceId: String? = null,
   ) {
@@ -513,6 +537,7 @@ class PlaybackController(
         subtitles = subtitles,
         audioPreference = audioPreference,
         subtitlePreference = subtitlePreference,
+        secondSubtitlePreference = secondSubtitlePreference,
         carrySubtitle = if (running) _state.value.subtitle else current.carrySubtitle,
         trackChoice = current.trackChoice ?: trackPreferences(),
         quality = if (running) quality else current.quality,
@@ -604,6 +629,7 @@ class PlaybackController(
             subtitleLanguage = choice?.subtitle,
             subtitleOff = choice?.subtitleOff == true,
             quality = next.quality,
+            addonSubtitleLanguages = addonSubtitleLanguages(next.subtitles),
           )
         }
       }
@@ -716,6 +742,7 @@ class PlaybackController(
           subtitleLanguage = choice?.subtitle,
           subtitleOff = choice?.subtitleOff == true,
           quality = next.quality,
+          addonSubtitleLanguages = addonSubtitleLanguages(next.subtitles),
         )
       }.getOrElse { error ->
         val failure = startErrorOf(error)
@@ -1006,6 +1033,7 @@ class PlaybackController(
     // playing from where the viewer is, not from where they chose.
     if (!canKeep()) restartAt = at
     AppLog.info("Source switch", mapOf("source" to sourceId))
+    autoSubtitle = autoSubtitle && trackChoice.subtitle == null
     beginKeeping(
       current.copy(
         sourceId = sourceId,
@@ -1046,6 +1074,12 @@ class PlaybackController(
 
   /** A chosen subtitle row. The four cases live in [subtitleRoute] and [subtitleNeedsServer]. */
   fun selectSubtitle(choice: SubtitleChoice) {
+    if (stopped || sessionId == null) return
+    autoSubtitle = false
+    selectSubtitleInternal(choice)
+  }
+
+  private fun selectSubtitleInternal(choice: SubtitleChoice) {
     if (stopped || sessionId == null) return
     val embedded = (choice as? SubtitleChoice.Embedded)?.let { subtitleTracks.getOrNull(it.index) }
     val route = subtitleRoute(mode, embedded, addon = choice is SubtitleChoice.Addon, capabilities = capabilities)
@@ -1545,7 +1579,7 @@ class PlaybackController(
     // A viewer who was reading this subtitle keeps it whatever the sound is; "the audio is already
     // in a language they know" is the account's own rule, and it governs only an automatic pick.
     val understood = if (choice != null) null else plan.audioPreference
-    return Languages.pickAddonSubtitle(addons, preferred, spoken, understood)
+    return Languages.pickAddonSubtitle(addons, preferred, spoken, understood, plan.secondSubtitlePreference)
   }
 
   private fun modeOf(value: String): PlaybackMode = when (value) {

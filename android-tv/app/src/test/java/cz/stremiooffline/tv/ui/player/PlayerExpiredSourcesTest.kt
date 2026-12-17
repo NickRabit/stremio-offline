@@ -89,6 +89,7 @@ class PlayerExpiredSourcesTest {
       subtitleLanguage: String?,
       subtitleOff: Boolean,
       quality: Int?,
+      addonSubtitleLanguages: List<String>,
     ): PlaybackDescriptorDto {
       startedSources += sourceId
       startedTimes += time
@@ -473,6 +474,7 @@ class PlayerExpiredSourcesTest {
       subtitleLanguage: String?,
       subtitleOff: Boolean,
       quality: Int?,
+      addonSubtitleLanguages: List<String>,
     ): PlaybackDescriptorDto {
       startedSources += sourceId
       if (sourceId == "srcA") {
@@ -557,6 +559,7 @@ class PlayerExpiredSourcesTest {
       subtitleLanguage: String?,
       subtitleOff: Boolean,
       quality: Int?,
+      addonSubtitleLanguages: List<String>,
     ): PlaybackDescriptorDto {
       startedSources += sourceId
       if (sourceId == "srcA") alphaAnswer.await()
@@ -771,6 +774,7 @@ class PlayerExpiredSourcesTest {
       subtitleLanguage: String?,
       subtitleOff: Boolean,
       quality: Int?,
+      addonSubtitleLanguages: List<String>,
     ): PlaybackDescriptorDto {
       startedSources += sourceId
       // A long standby: the id the file was minted under before the sleep is gone.
@@ -859,6 +863,7 @@ class PlayerExpiredSourcesTest {
       subtitleLanguage: String?,
       subtitleOff: Boolean,
       quality: Int?,
+      addonSubtitleLanguages: List<String>,
     ): PlaybackDescriptorDto {
       startedSources += sourceId
       startTimes += time

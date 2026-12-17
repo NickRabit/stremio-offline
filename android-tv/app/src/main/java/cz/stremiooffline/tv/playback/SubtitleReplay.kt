@@ -44,11 +44,15 @@ fun replaySource(
   subtitleTracks: List<DescriptorTrack>,
   addonSubtitles: List<AddonSubtitleDto>,
   preferred: String?,
+  second: String?,
   spoken: String?,
   capabilities: ClientCapabilitiesDto,
 ): ReplaySource? {
   if (subtitle != SubtitleChoice.Off) return null
-  val languages = listOfNotNull(normalizeLanguage(preferred), normalizeLanguage(spoken)).distinct()
+  val languages = (
+    subtitleLanguageOrder(preferred, second) +
+      listOfNotNull(normalizeLanguage(spoken))
+    ).distinct()
   if (mode == PlaybackMode.Direct && sidecarUrl == null) {
     for (language in languages) {
       val match = subtitleTracks.withIndex().firstOrNull { (_, track) ->
