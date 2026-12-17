@@ -400,10 +400,16 @@ links for plain Stremio are therefore harmless here and need no change.
    and the page-cache key at both callers.
 3. **Web "see all"** reuses the catalogue grid with a pinned launch context
    (addon, type, catalogue, extras, heading) that stays out of the picker and
-   the remembered catalogue; Back returns to the detail and its row.
+   the remembered catalogue; Back returns to the detail and its row. The way
+   in is a "Show all" button beside the row heading, as on Home rows, and a
+   card at the end of the strip. The heading button is there from the start,
+   before the row's first page loads; the end card alone sat about five
+   screens to the right and went unnoticed.
 4. **TV "see all"** is a new Shell overlay destination with arguments, like
    `PersonScreen`, with its own small grid composable. `CatalogScreen` stays a
-   rail section.
+   rail section. The way in is the card at the end of the row, so a TV row
+   previews only 10 titles (`AddonRowPreview`) to keep that card a few presses
+   away.
 5. **At most three addon rows per detail**, after related, each its own
    composable outside `CatalogDetailScreen`, each joining the focus chain
    (related gains a down edge) and back-focus restoration.

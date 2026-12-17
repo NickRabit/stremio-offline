@@ -329,6 +329,38 @@ describe("TitleExtrasRows", () => {
     expect(actions.openRow).toHaveBeenCalledWith(row, currentTitle);
   });
 
+  it("offers Show all in the heading before the row has loaded", () => {
+    RecordingIntersectionObserver.instances = [];
+    vi.stubGlobal("IntersectionObserver", RecordingIntersectionObserver);
+    const page = vi.spyOn(api, "catalogPage");
+    const actions = { searchPerson: vi.fn(), openTitle: vi.fn(), openRow: vi.fn() };
+    const currentTitle = { type: "movie" as const, id: "tt-source" };
+    const row = {
+      kind: "studio" as const,
+      name: "Example Studio",
+      items: [],
+      more: { addon: "example-addon", type: "movie" as const, catalog: "studio", extra: { studio: "example" } },
+    };
+    mount(<TitleExtrasRows extras={{ ...cast, rows: [row] }} loading={false} currentTitle={currentTitle}/>, actions);
+    const heading = host.querySelector<HTMLButtonElement>(".addon-row .extras-row-head .row-head-show-all")!;
+    expect(heading.textContent).toBe("Show all");
+    expect(host.querySelector(".addon-row h3")?.textContent).toBe("Studio: Example Studio");
+    expect(page).not.toHaveBeenCalled();
+    act(() => { heading.click(); });
+    expect(actions.openRow).toHaveBeenCalledWith(row, currentTitle);
+  });
+
+  it("leaves the heading without Show all when the row has no grid", () => {
+    const row = {
+      kind: "studio" as const,
+      name: "Example Studio",
+      items: [{ type: "movie" as const, id: "tt-row-1", name: "First From Studio" }],
+    };
+    mount(<TitleExtrasRows extras={{ ...cast, rows: [row] }} loading={false}/>);
+    expect(host.querySelector(".addon-row h3")?.textContent).toBe("Studio: Example Studio");
+    expect(host.querySelector(".row-head-show-all")).toBeNull();
+  });
+
   it("loads a row with only more after its placeholder nears the screen", async () => {
     RecordingIntersectionObserver.instances = [];
     vi.stubGlobal("IntersectionObserver", RecordingIntersectionObserver);

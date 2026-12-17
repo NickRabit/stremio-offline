@@ -130,6 +130,22 @@ class AddonRowsTest {
   }
 
   @Test
+  fun `a lazy row keeps a short preview so Show all stays near`() {
+    val api = FakeTvApi()
+    api.catalogExtraPages[catalogPageKey("addon", "movie", "studio", mapOf("studio" to "studio"))] =
+      listOf((0 until 15).map { MetaDto(id = "loaded$it", type = "movie", name = "Loaded $it") })
+    val state = loaded(api, rows = listOf(row(more = more())))
+    mount(state)
+
+    compose.runOnIdle { assertTrue(state.focusFirst()) }
+    compose.waitUntil(5_000) { state.addonRows.rows.single().load == AddonRowLoad.Ready }
+    assertEquals(
+      (0 until AddonRowPreview).map { "loaded$it" },
+      state.addonRows.rows.single().items.map { it.id },
+    )
+  }
+
+  @Test
   fun `a failed lazy row hides itself`() {
     val api = FakeTvApi().apply { failCatalog = true }
     val state = loaded(api, rows = listOf(row(more = more())))

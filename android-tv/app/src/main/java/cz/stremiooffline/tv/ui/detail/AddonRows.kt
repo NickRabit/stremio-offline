@@ -64,6 +64,9 @@ internal val LocalAddonRowTitleOpener =
 internal const val TagAddonRows = "addon_rows"
 
 internal fun addonRowTag(index: Int) = "addon_row_$index"
+/** Short enough that the show-all card at the end of the row is a few presses away on a remote. */
+internal const val AddonRowPreview = 10
+
 internal fun addonRowShowAllTag(index: Int) = "addon_row_show_all_$index"
 internal fun addonRowShowAllIconTag(index: Int) = "addon_row_show_all_icon_$index"
 private fun addonRowKey(index: Int) = "addon-row:$index"
@@ -202,7 +205,7 @@ class AddonRowsState {
       entry.items = answer
         .map { it.toAddonRelatedTitle(more.type) }
         .filterNot { it.type == sourceType && it.id == sourceId }
-        .take(20)
+        .take(AddonRowPreview)
       entry.shape = entry.row.shape ?: sharedPosterShape(answer)
       entry.load = AddonRowLoad.Ready
     } catch (cancelled: CancellationException) {

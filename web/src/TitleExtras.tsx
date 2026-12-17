@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { Play } from "lucide-react";
+import { ChevronRight, Play } from "lucide-react";
 import { api } from "./api";
 import { relatedTitleFromMeta, sharedPosterShape } from "./AddonRowView";
 import { ArtworkProximity, NearImage } from "./artwork-proximity";
@@ -335,20 +335,26 @@ function AddonRow({ row, currentTitle, remoteFirst }: {
   }, [visible, state, row.more, row.shape, currentKey]);
 
   if (state === "failed") return null;
-  const heading = translate(`detail.row.${row.kind}`, { name: row.name });
+  const openRow = () => currentTitle ? actions.openRow(row, currentTitle) : actions.openRow(row);
+  // The end tile sits past a full strip, so the heading carries the same way in, as Home rows do.
+  const title = <h3>{translate(`detail.row.${row.kind}`, { name: row.name })}</h3>;
+  const heading = row.more ? <div className="extras-row-head">
+    {title}
+    <button type="button" className="resume-show-all row-head-show-all" onClick={openRow}>{translate("detail.row.showAll")}<ChevronRight aria-hidden="true"/></button>
+  </div> : title;
   if (lazy) return <div ref={placeholder} className={`extras-row addon-row${shape ? ` related-${shape}` : ""}`}>
-    <h3>{heading}</h3>
+    {heading}
     <div className="extras-strip" aria-hidden="true"/>
   </div>;
   return <div className={`extras-row addon-row${shape ? ` related-${shape}` : ""}`}>
-    <h3>{heading}</h3>
+    {heading}
     <ExtrasStrip>
       {items.map((title) => <RelatedTile
         key={`${title.type}:${title.id}`}
         title={title}
         onOpen={(target) => remoteFirst ? actions.openTitle(target, { remoteFirst }) : actions.openTitle(target)}
       />)}
-      {row.more && <button type="button" className="related row-show-all" onClick={() => currentTitle ? actions.openRow(row, currentTitle) : actions.openRow(row)}>
+      {row.more && <button type="button" className="related row-show-all" onClick={openRow}>
         <span className="related-art">{translate("detail.row.showAll")}</span>
       </button>}
     </ExtrasStrip>
