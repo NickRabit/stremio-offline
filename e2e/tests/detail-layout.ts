@@ -33,9 +33,12 @@ export async function checkDetailActions(page: Page, detail: Locator) {
   for (const split of offsets.filter(entry => entry.wide)) expect(split.offset).toBeLessThanOrEqual(4);
   const progress = detail.locator(".library-detail-progress");
   if (await progress.count()) {
-    const reset = await progress.getByRole("button").boundingBox();
-    const bar = await progress.getByRole("progressbar").boundingBox();
-    expect(Math.abs(reset!.y + reset!.height / 2 - bar!.y - bar!.height / 2)).toBeLessThanOrEqual(1);
+    // Measured in one pass: a late progress answer swaps the row for its skeleton between two reads.
+    await expect.poll(() => progress.evaluate(row => {
+      const reset = row.querySelector("button")?.getBoundingClientRect();
+      const bar = row.querySelector("[role=progressbar]")?.getBoundingClientRect();
+      return reset && bar ? Math.abs(reset.top + reset.height / 2 - bar.top - bar.height / 2) : Infinity;
+    })).toBeLessThanOrEqual(1);
   }
   // The favourite is one of the labelled actions beside the splits, below the title, and the
   // top row repeats it beside the kind.
