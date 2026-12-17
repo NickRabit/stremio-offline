@@ -4132,10 +4132,10 @@ export function App() {
   };
 
   /** Whether the player's own Sources panel is open. The panel and the detail's chooser read the
-   *  same groups, and this flag is the hook's own `open`: nothing is asked for before it is set. */
+   *  same groups; recovery can also read them on demand while this stays closed. */
   const [playerSourcesOpen, setPlayerSourcesOpen] = useState(false);
   /** The playing title's other sources: the viewer's copies, the libraries and the addons. Read
-   *  the moment the panel opens, and only for the title the player is identified by. */
+   *  when the panel opens or recovery needs a fresh source, only for the title being played. */
   const playingSources = useLibrarySources({
     scope: `player:${playingCatalogue ? `${playingCatalogue.type}:${playingCatalogue.id}` : "-"}`,
     open: !child && playerOpen && playerSourcesOpen,

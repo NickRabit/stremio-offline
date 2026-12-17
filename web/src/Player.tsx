@@ -1348,6 +1348,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
               } : {}),
             });
           } catch (refused) {
+            if (epoch !== seekEpochRef.current) return;
             // The session was listed long ago, and so was its source: the server dropped both. The
             // same version is found in a fresh list and started where this one stopped.
             const refind = sources?.panel?.refind;

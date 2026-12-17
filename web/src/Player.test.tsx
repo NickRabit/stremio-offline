@@ -2313,6 +2313,44 @@ describe("Player lost playback session", () => {
     expect(host.querySelector(".player-error")).toBeNull();
   });
 
+  it("does not look for a source after a pending recovery was superseded", async () => {
+    hlsMock.enabled = false;
+    sessionShape = {};
+    const playing = { sourceId: "addon-1", kind: "remote", playable: true, name: "4K", addonKey: "cinema", addonName: "Cinema", stableKey: "cinema-4k" } as Stream;
+    const replacement = { ...playing, sourceId: "addon-2", stableKey: "cinema-2k" };
+    const refind = vi.fn(async () => ({ ...playing, sourceId: "addon-1b" }));
+    const onSwitch = vi.fn(async (_row: Stream, _at: number) => undefined);
+    const sources = { lead: [playing], leadLabel: "Sources", groups: [], onOpen: vi.fn(), onSwitch, panel: { groups: [], retry: vi.fn(), refind } };
+    await render({ stream: playing, sources });
+    const video = await at(42);
+    await act(async () => { video.dispatchEvent(new Event("playing")); });
+
+    let release: ((response: Response) => void) | undefined;
+    const base = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), "http://localhost").pathname;
+      if (path === "/api/playback" && init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        if (body.sourceId === playing.sourceId) {
+          playbackPosts.push(body);
+          return new Promise<Response>((resolve) => { release = resolve; });
+        }
+      }
+      return base(input, init);
+    }));
+    Object.defineProperty(video, "error", { configurable: true, get: () => ({ code: 4, message: "" }) });
+
+    await act(async () => { video.dispatchEvent(new Event("error")); });
+    await waitUntil(() => Boolean(release));
+    await rerender({ stream: replacement, sources });
+    await flushAll();
+    await act(async () => { release!(json({ error: "Media resource expired.", code: "RESOURCE_EXPIRED" }, 410)); });
+    await flushAll();
+
+    expect(refind).not.toHaveBeenCalled();
+    expect(onSwitch).not.toHaveBeenCalled();
+  });
+
   it("the 30 s ping sends the viewer's paused flag", async () => {
     hlsMock.enabled = false;
     sessionShape = {};
