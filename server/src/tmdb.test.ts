@@ -1067,6 +1067,8 @@ test("tmdbSeasonRatings passes the asked language's episode names and overviews,
       { id: 11, episode_number: 1, air_date: "2025-03-30", name: "Ten, kdo neutekl", overview: "  Harry řeší krizi.  " },
       { id: 12, episode_number: 2, air_date: "2025-04-06", name: "Epizoda 2", overview: "" },
       { id: 13, episode_number: 3, air_date: "2025-04-13", name: "Epizoda 7", overview: "" },
+      { id: 14, episode_number: 4, air_date: "2025-04-20", name: "4. epizoda", overview: "" },
+      { id: 15, episode_number: 5, air_date: "2025-04-27", name: "9. četa", overview: "" },
     ] : [{ id: 11, episode_number: 1, air_date: "2025-03-30", name: "Stick or Twist", overview: "Harry fixes a crisis." }] });
   };
   const czech = await tmdbSeasonRatings("tmdb:247718", 1, { ...config, language: "cs" }, reply("cs"));
@@ -1074,6 +1076,7 @@ test("tmdbSeasonRatings passes the asked language's episode names and overviews,
     { episode: 1, airDate: "2025-03-30", tmdbEpisodeId: 11, title: "Ten, kdo neutekl", overview: "Harry řeší krizi." },
     // A real name that only happens to end in a number other than its own stays.
     { episode: 3, airDate: "2025-04-13", tmdbEpisodeId: 13, title: "Epizoda 7" },
+    { episode: 5, airDate: "2025-04-27", tmdbEpisodeId: 15, title: "9. četa" },
   ]);
   // Another language is another read, never the cached Czech rows.
   const english = await tmdbSeasonRatings("tmdb:247718", 1, { ...config, language: "en" }, reply("en"));
