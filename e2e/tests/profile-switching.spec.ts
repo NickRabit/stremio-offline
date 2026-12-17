@@ -88,7 +88,7 @@ const journey = async (page: Page, mobile: boolean) => {
     await openMenu(page);
     await accountRow(page, alpha.username).click();
     const switcher = page.locator(".profile-switcher");
-    await expect(switcher.locator(".profile-row").filter({ hasText: alpha.username })).toBeVisible();
+    await expect(switcher.getByRole("heading", { name: alpha.username })).toBeVisible();
     await switcher.locator(".profile-pin").fill(pin);
     await waitForReload(page, () => switcher.locator("button[type='submit']").click());
 
