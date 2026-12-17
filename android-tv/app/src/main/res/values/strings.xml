@@ -247,6 +247,10 @@
   <string name="player_skip_outro">Skip credits</string>
   <string name="player_up_next">UP NEXT</string>
   <string name="player_up_next_countdown">Starts in %1$ss</string>
+  <string name="player_still_watching_title">Still watching?</string>
+  <string name="player_still_watching_body">Several episodes played one after another without any input, so playback is paused.</string>
+  <string name="player_still_watching_continue">Continue</string>
+  <string name="player_still_watching_stop">Stop</string>
   <string name="player_ends_at">Ends at %1$s</string>
   <string name="player_play_now">Play now</string>
   <string name="player_next_episode">Next episode</string>
@@ -401,6 +405,9 @@
   <string name="tv_skip_segments_auto">Skip intro and recap automatically</string>
   <string name="tv_hide_spoilers">Blur unwatched episode images</string>
   <string name="tv_skip_back_subtitles">Subtitles after a skip back</string>
+  <string name="settings_still_watching">Still watching?</string>
+  <string name="settings_still_watching_off">Never</string>
+  <string name="settings_still_watching_after">After %1$s episodes</string>
   <string name="tv_back_to_source">Back to the previous source</string>
   <string name="library_mosaic_alt">Poster mosaic of %1$s films</string>
   <string name="library_show_in_library">Show in library</string>

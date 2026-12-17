@@ -35,6 +35,7 @@ data class SettingsState(
   val streamSort: String? = null,
   val startView: String? = null,
   val upNextAt: String? = null,
+  val stillWatching: String? = null,
   val skipSegmentsAuto: Boolean = false,
   val hideSpoilers: Boolean = false,
   val skipBackSubtitles: Boolean = true,
@@ -145,6 +146,7 @@ class SettingsViewModel(
         streamSort = settings?.streamSort,
         startView = settings?.startView,
         upNextAt = settings?.upNextAt,
+        stillWatching = settings?.stillWatching,
         skipSegmentsAuto = settings?.skipSegmentsAuto ?: false,
         hideSpoilers = (settings?.hideSpoilers ?: false).also { if (settings != null) SpoilerSetting.lastKnown = it },
         skipBackSubtitles = settings?.skipBackSubtitles ?: true,
@@ -389,6 +391,19 @@ class SettingsViewModel(
         answer.upNextAt?.let { state = state.copy(upNextAt = it) }
       } catch (error: ApiError) {
         state = state.copy(upNextAt = before, error = error.failure)
+      }
+    }
+  }
+
+  fun setStillWatching(value: String) {
+    val before = state.stillWatching
+    state = state.copy(stillWatching = value, error = null)
+    viewModelScope.launch {
+      try {
+        val answer = api.updateSettings("stillWatching", value)
+        answer.stillWatching?.let { state = state.copy(stillWatching = it) }
+      } catch (error: ApiError) {
+        state = state.copy(stillWatching = before, error = error.failure)
       }
     }
   }

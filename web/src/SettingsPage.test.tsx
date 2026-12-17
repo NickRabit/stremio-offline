@@ -1171,6 +1171,19 @@ describe("SettingsPage playback options", () => {
     expect(onSave).toHaveBeenCalledWith({ skipSegmentsAuto: false });
   });
 
+  it("defaults Still watching to three and can turn it off", async () => {
+    const { onSave } = await render();
+    await selectTab("Playback and subtitles");
+    const select = host.querySelector<HTMLSelectElement>(`select[aria-label="${en["settings.stillWatchingLabel"]}"]`)!;
+    expect(select.value).toBe("3");
+
+    await act(async () => {
+      select.value = "off";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(onSave).toHaveBeenCalledWith({ stillWatching: "off" });
+  });
+
   it("saves a whole subtitle style when the size changes", async () => {
     const { onSave } = await render();
     await selectTab("Playback and subtitles");

@@ -4132,10 +4132,10 @@ export function App() {
   };
 
   /** Whether the player's own Sources panel is open. The panel and the detail's chooser read the
-   *  same groups, and this flag is the hook's own `open`: nothing is asked for before it is set. */
+   *  same groups; recovery can also read them on demand while this stays closed. */
   const [playerSourcesOpen, setPlayerSourcesOpen] = useState(false);
   /** The playing title's other sources: the viewer's copies, the libraries and the addons. Read
-   *  the moment the panel opens, and only for the title the player is identified by. */
+   *  when the panel opens or recovery needs a fresh source, only for the title being played. */
   const playingSources = useLibrarySources({
     scope: `player:${playingCatalogue ? `${playingCatalogue.type}:${playingCatalogue.id}` : "-"}`,
     open: !child && playerOpen && playerSourcesOpen,
@@ -5083,7 +5083,7 @@ export function App() {
       onClose={() => setAvatarPickerOpen(false)}
     />}
     <ViewBoundary resetKey={playerOpen ? `open:${playerStreamKey}` : "closed"} {...(playerOpen ? { onClose: stopPlayback } : {})}>
-    <Player nextTitle={playerNextTitle} nextBusy={nextBusy} onNext={playerOnNext} autoNext={playerAutoNext} previousTitle={playerPreviousTitle} onPrevious={playerOnPrevious} open={playerOpen} title={localStream ? localTitle : detailPlaying ? detailPlaying.title : playerSubject?.title || localTitle} stream={localStream ?? detailPlaying?.stream ?? selectedStream} subtitles={localStream ? fileSubtitles : detailPlaying ? detailPlaying.subtitles : subtitles} subtitleLanguage={settings.subtitleLanguage} audioLanguage={settings.audioLanguage} subtitleStyle={settings.subtitleStyle} subtitleStyleHdr={settings.subtitleStyleHdr} upNextAt={settings.upNextAt} skipSegmentsAuto={settings.skipSegmentsAuto} skipBackSubtitles={settings.skipBackSubtitles !== false} shuffle={shuffleActive} onPreferences={setPlaybackPreferences}
+    <Player nextTitle={playerNextTitle} nextBusy={nextBusy} onNext={playerOnNext} autoNext={playerAutoNext} previousTitle={playerPreviousTitle} onPrevious={playerOnPrevious} open={playerOpen} title={localStream ? localTitle : detailPlaying ? detailPlaying.title : playerSubject?.title || localTitle} stream={localStream ?? detailPlaying?.stream ?? selectedStream} subtitles={localStream ? fileSubtitles : detailPlaying ? detailPlaying.subtitles : subtitles} subtitleLanguage={settings.subtitleLanguage} audioLanguage={settings.audioLanguage} subtitleStyle={settings.subtitleStyle} subtitleStyleHdr={settings.subtitleStyleHdr} upNextAt={settings.upNextAt} skipSegmentsAuto={settings.skipSegmentsAuto} skipBackSubtitles={settings.skipBackSubtitles !== false} stillWatching={settings.stillWatching} shuffle={shuffleActive} onPreferences={setPlaybackPreferences}
       catalogueKey={localStream && playingCatalogue ? `${playingCatalogue.type}:${playingCatalogue.id}` : undefined}
       progressKey={localStream?.localPath ? `file:${localStream.localPath}` : detailPlaying ? `${detailPlaying.target.type}:${catalogueStreamId(detailPlaying.target)}` : playerSubject?.key ?? (playingCatalogue ? `${playingCatalogue.type}:${playingCatalogue.id}` : undefined)}
       progressPoster={localStream ? localPoster : detailPlaying ? detailPlaying.target.poster : playerSubject?.poster ?? localPoster}

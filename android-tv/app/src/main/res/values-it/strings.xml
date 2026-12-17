@@ -247,6 +247,10 @@
   <string name="player_skip_outro">Salta titoli di coda</string>
   <string name="player_up_next">AVANTI AVANTI</string>
   <string name="player_up_next_countdown">Inizia tra %1$s secondi</string>
+  <string name="player_still_watching_title">Stai ancora guardando?</string>
+  <string name="player_still_watching_body">Diversi episodi sono stati riprodotti di seguito senza alcuna azione, quindi la riproduzione è in pausa.</string>
+  <string name="player_still_watching_continue">Continua</string>
+  <string name="player_still_watching_stop">Interrompi</string>
   <string name="player_ends_at">Finisce alle %1$s</string>
   <string name="player_play_now">Gioca ora</string>
   <string name="player_next_episode">Prossimo episodio</string>
@@ -401,6 +405,9 @@
   <string name="tv_skip_segments_auto">Salta automaticamente introduzione e riepilogo</string>
   <string name="tv_hide_spoilers">Sfoca le immagini degli episodi non visti</string>
   <string name="tv_skip_back_subtitles">Sottotitoli dopo un salto indietro</string>
+  <string name="settings_still_watching">Stai ancora guardando?</string>
+  <string name="settings_still_watching_off">Mai</string>
+  <string name="settings_still_watching_after">Dopo %1$s episodi</string>
   <string name="tv_back_to_source">Torna alla sorgente precedente</string>
   <string name="library_mosaic_alt">Mosaico di poster di %1$s film</string>
   <string name="library_show_in_library">Mostra in biblioteca</string>

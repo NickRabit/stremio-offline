@@ -219,6 +219,19 @@ which shows the sources or the reason.
 known start of the end credits brings it forward further. **When the episode ends**
 keeps the behaviour above.
 
+**Settings → Playback → Still watching?** (per account, after 3 episodes by
+default; Never, or after 2–5) stops episodes running on to an empty room. When
+the player has moved on by itself that many times in a row with nobody touching
+anything -- the countdown ran out each time -- the next offer pauses the
+episode and asks **Still watching?** instead of counting down. **Continue**
+plays on and starts a new count; **Stop** closes the player. Any key, click,
+tap, scroll or media-key press counts as somebody watching and resets the
+count, and so does pressing Play behind the question. Escape on the web, or
+**Back** on Android TV, hides the question and leaves the title paused. Left
+unanswered for 10 minutes, the question closes the player. Only hand-overs that
+actually started the next episode count; a pointer moving over the web player
+does not.
+
 ### What is playing, chapters, intro and credits
 
 Under the title the player names what actually plays: the resolution (`4K`,

@@ -6,6 +6,7 @@ import type { PlayerSources } from "./Player";
 import { ChildModeProvider } from "./child-mode";
 import { setLocale } from "./i18n";
 import type { LibrarySourceGroup } from "./library-sources";
+import { STILL_WATCHING_TIMEOUT_MS } from "./still-watching";
 import type { SubtitleStyle } from "./subtitle-style";
 import type { RemoteCapabilities, Stream } from "./types";
 
@@ -2313,6 +2314,44 @@ describe("Player lost playback session", () => {
     expect(host.querySelector(".player-error")).toBeNull();
   });
 
+  it("does not look for a source after a pending recovery was superseded", async () => {
+    hlsMock.enabled = false;
+    sessionShape = {};
+    const playing = { sourceId: "addon-1", kind: "remote", playable: true, name: "4K", addonKey: "cinema", addonName: "Cinema", stableKey: "cinema-4k" } as Stream;
+    const replacement = { ...playing, sourceId: "addon-2", stableKey: "cinema-2k" };
+    const refind = vi.fn(async () => ({ ...playing, sourceId: "addon-1b" }));
+    const onSwitch = vi.fn(async (_row: Stream, _at: number) => undefined);
+    const sources = { lead: [playing], leadLabel: "Sources", groups: [], onOpen: vi.fn(), onSwitch, panel: { groups: [], retry: vi.fn(), refind } };
+    await render({ stream: playing, sources });
+    const video = await at(42);
+    await act(async () => { video.dispatchEvent(new Event("playing")); });
+
+    let release: ((response: Response) => void) | undefined;
+    const base = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), "http://localhost").pathname;
+      if (path === "/api/playback" && init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        if (body.sourceId === playing.sourceId) {
+          playbackPosts.push(body);
+          return new Promise<Response>((resolve) => { release = resolve; });
+        }
+      }
+      return base(input, init);
+    }));
+    Object.defineProperty(video, "error", { configurable: true, get: () => ({ code: 4, message: "" }) });
+
+    await act(async () => { video.dispatchEvent(new Event("error")); });
+    await waitUntil(() => Boolean(release));
+    await rerender({ stream: replacement, sources });
+    await flushAll();
+    await act(async () => { release!(json({ error: "Media resource expired.", code: "RESOURCE_EXPIRED" }, 410)); });
+    await flushAll();
+
+    expect(refind).not.toHaveBeenCalled();
+    expect(onSwitch).not.toHaveBeenCalled();
+  });
+
   it("the 30 s ping sends the viewer's paused flag", async () => {
     hlsMock.enabled = false;
     sessionShape = {};
@@ -3042,6 +3081,299 @@ describe("Player chapters, segments and next episode", () => {
     await startPlaying();
     await videoAt(3599);
     expect(host.querySelector(".player-up-next")).toBeNull();
+  });
+
+  describe("Still watching", () => {
+    const fakeTimers = () => {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+      vi.setSystemTime(0);
+    };
+    const handOver = async () => {
+      await act(async () => { vi.advanceTimersByTime(5_000); });
+      await flush();
+    };
+    /** `stream` in `over` is the second episode's; the first always plays the default row. */
+    const reachSecondOffer = async (over: Partial<Parameters<typeof Player>[0]> = {}) => {
+      const onNext = over.onNext ?? vi.fn(async () => true);
+      const { stream: second = addonRow({ sourceId: "addon-2" }), ...rest } = over;
+      const common = { onNext, autoNext: true, upNextAt: "end" as const, stillWatching: "2" as const, ...rest };
+      await render(common);
+      await startPlaying();
+      await endVideo();
+      expect(host.querySelector(".player-up-next")).not.toBeNull();
+      expect(host.querySelector(".player-still-watching")).toBeNull();
+      await handOver();
+      await rerender({ ...common, stream: second });
+      await startPlaying();
+      await endVideo();
+      return onNext;
+    };
+
+    it("asks before the next automatic hand-over and continues when confirmed", async () => {
+      fakeTimers();
+      const pause = vi.spyOn(HTMLMediaElement.prototype, "pause");
+      const onNext = vi.fn(async () => true);
+      try {
+        await render({ onNext, autoNext: true, upNextAt: "end", stillWatching: "2" });
+        await startPlaying();
+        await endVideo();
+        expect(host.querySelector(".player-up-next")).not.toBeNull();
+        await handOver();
+        expect(onNext).toHaveBeenCalledTimes(1);
+
+        pause.mockClear();
+        await rerender({ stream: addonRow({ sourceId: "addon-2" }), onNext, autoNext: true, upNextAt: "end", stillWatching: "2" });
+        await startPlaying();
+        await endVideo();
+
+        expect(host.querySelector(".player-up-next")).toBeNull();
+        const dialog = host.querySelector<HTMLElement>(".player-still-watching");
+        expect(dialog).not.toBeNull();
+        expect(pause).toHaveBeenCalled();
+        expect(onNext).toHaveBeenCalledTimes(1);
+        await click(dialog!.querySelector("button.primary")!);
+        expect(onNext).toHaveBeenCalledTimes(2);
+      } finally {
+        pause.mockRestore();
+        vi.useRealTimers();
+      }
+    });
+
+    it("closes on Continue when the next title went away while the question stood", async () => {
+      fakeTimers();
+      try {
+        const stream = addonRow({ sourceId: "addon-2" });
+        const onNext = await reachSecondOffer({ stream });
+        expect(host.querySelector(".player-still-watching")).not.toBeNull();
+        const video = host.querySelector("video")!;
+        Object.defineProperty(video, "ended", { configurable: true, get: () => true });
+        const value = await rerender({ stream, autoNext: true, upNextAt: "end", stillWatching: "2" });
+        expect(host.querySelector(".player-still-watching")).not.toBeNull();
+        await click(host.querySelector(".player-still-watching button.primary")!);
+        expect(onNext).toHaveBeenCalledTimes(1);
+        expect(value.onClose).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("plays the current title on Continue when there is no next one before its end", async () => {
+      fakeTimers();
+      const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+      try {
+        const stream = addonRow({ sourceId: "addon-2" });
+        await reachSecondOffer({ stream });
+        const value = await rerender({ stream, autoNext: true, upNextAt: "end", stillWatching: "2" });
+        expect(host.querySelector(".player-still-watching")).not.toBeNull();
+        play.mockClear();
+        await click(host.querySelector(".player-still-watching button.primary")!);
+        expect(play).toHaveBeenCalled();
+        expect(value.onClose).not.toHaveBeenCalled();
+      } finally {
+        play.mockRestore();
+        vi.useRealTimers();
+      }
+    });
+
+    it("counts a key press between episodes as viewer input", async () => {
+      fakeTimers();
+      const onNext = vi.fn(async () => true);
+      try {
+        await render({ onNext, autoNext: true, upNextAt: "end", stillWatching: "2" });
+        await startPlaying();
+        await endVideo();
+        await handOver();
+        await act(async () => {
+          window.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
+        });
+        await rerender({ stream: addonRow({ sourceId: "addon-2" }), onNext, autoNext: true, upNextAt: "end", stillWatching: "2" });
+        await startPlaying();
+        await endVideo();
+
+        expect(host.querySelector(".player-up-next")).not.toBeNull();
+        expect(host.querySelector(".player-still-watching")).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("does not count pointer movement as viewer input", async () => {
+      fakeTimers();
+      const onNext = vi.fn(async () => true);
+      try {
+        await render({ onNext, autoNext: true, upNextAt: "end", stillWatching: "2" });
+        await startPlaying();
+        await endVideo();
+        await handOver();
+        await rerender({ stream: addonRow({ sourceId: "addon-2" }), onNext, autoNext: true, upNextAt: "end", stillWatching: "2" });
+        await act(async () => {
+          host.querySelector(".player-overlay")!.dispatchEvent(new Event("pointermove", { bubbles: true }));
+        });
+        await startPlaying();
+        await endVideo();
+
+        expect(host.querySelector(".player-still-watching")).not.toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("never asks when the setting is off", async () => {
+      fakeTimers();
+      const onNext = vi.fn(async () => true);
+      try {
+        for (let handover = 0; handover < 5; handover += 1) {
+          if (handover === 0) {
+            await render({ onNext, autoNext: true, upNextAt: "end", stillWatching: "off" });
+          } else {
+            await rerender({ stream: addonRow({ sourceId: `addon-${handover + 1}` }), onNext, autoNext: true, upNextAt: "end", stillWatching: "off" });
+          }
+          await startPlaying();
+          await endVideo();
+          expect(host.querySelector(".player-up-next")).not.toBeNull();
+          expect(host.querySelector(".player-still-watching")).toBeNull();
+          await handOver();
+          expect(onNext).toHaveBeenCalledTimes(handover + 1);
+        }
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("asks at the third offer when the setting is absent", async () => {
+      fakeTimers();
+      const onNext = vi.fn(async () => true);
+      try {
+        await render({ onNext, autoNext: true, upNextAt: "end" });
+        await startPlaying();
+        await endVideo();
+        expect(host.querySelector(".player-up-next")).not.toBeNull();
+        await handOver();
+
+        await rerender({ stream: addonRow({ sourceId: "addon-2" }), onNext, autoNext: true, upNextAt: "end" });
+        await startPlaying();
+        await endVideo();
+        expect(host.querySelector(".player-up-next")).not.toBeNull();
+        await handOver();
+
+        await rerender({ stream: addonRow({ sourceId: "addon-3" }), onNext, autoNext: true, upNextAt: "end" });
+        await startPlaying();
+        await endVideo();
+        expect(host.querySelector(".player-up-next")).toBeNull();
+        expect(host.querySelector(".player-still-watching")).not.toBeNull();
+        expect(onNext).toHaveBeenCalledTimes(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("stops playback when Stop is clicked", async () => {
+      fakeTimers();
+      const onClose = vi.fn();
+      try {
+        const onNext = await reachSecondOffer({ onClose });
+        await click(host.querySelector(".player-still-watching button:not(.primary)")!);
+        expect(onClose).toHaveBeenCalledTimes(1);
+        expect(onNext).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("hides the question on Escape without closing or advancing", async () => {
+      fakeTimers();
+      const onClose = vi.fn();
+      try {
+        const onNext = await reachSecondOffer({ onClose });
+        await act(async () => {
+          window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        });
+        await flush();
+        expect(host.querySelector(".player-still-watching")).toBeNull();
+        expect(onClose).not.toHaveBeenCalled();
+        expect(onNext).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("closes after ten minutes without an answer", async () => {
+      fakeTimers();
+      const onClose = vi.fn();
+      const timeout = vi.spyOn(window, "setTimeout");
+      try {
+        await reachSecondOffer({ onClose });
+        expect(host.querySelector(".player-still-watching")).not.toBeNull();
+        const close = timeout.mock.calls.find(([, delay]) => delay === STILL_WATCHING_TIMEOUT_MS)?.[0];
+        expect(close).toBeTypeOf("function");
+        await act(async () => { (close as () => void)(); });
+        await flush();
+        expect(onClose).toHaveBeenCalledTimes(1);
+      } finally {
+        timeout.mockRestore();
+        vi.useRealTimers();
+      }
+    });
+
+    it("asks at the configured threshold instead of showing the countdown card", async () => {
+      fakeTimers();
+      const onNext = vi.fn(async () => true);
+      const pause = vi.spyOn(HTMLMediaElement.prototype, "pause");
+      try {
+        await render({ onNext, autoNext: true, upNextAt: "end", stillWatching: "2" });
+        await startPlaying();
+        await endVideo();
+        await handOver();
+        pause.mockClear();
+
+        await rerender({ stream: addonRow({ sourceId: "addon-2" }), onNext, autoNext: true, upNextAt: "sec60", stillWatching: "2" });
+        await startPlaying();
+        await videoAt(3539);
+        expect(host.querySelector(".player-still-watching")).toBeNull();
+        await videoAt(3541);
+
+        expect(host.querySelector(".player-up-next")).toBeNull();
+        expect(host.querySelector(".player-still-watching")).not.toBeNull();
+        expect(pause).toHaveBeenCalled();
+        expect(onNext).toHaveBeenCalledTimes(1);
+      } finally {
+        pause.mockRestore();
+        vi.useRealTimers();
+      }
+    });
+
+    it("answers the question when the title plays again behind it, and counts nothing down there", async () => {
+      fakeTimers();
+      try {
+        const onNext = await reachSecondOffer();
+        expect(host.querySelector(".player-still-watching")).not.toBeNull();
+        await startPlaying();
+        expect(host.querySelector(".player-still-watching")).toBeNull();
+        await act(async () => { vi.advanceTimersByTime(10_000); });
+        await flush();
+        expect(onNext).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("does not count a hand-over that failed", async () => {
+      fakeTimers();
+      const onNext = vi.fn(async () => false);
+      try {
+        await render({ onNext, autoNext: true, upNextAt: "end", stillWatching: "2" });
+        await startPlaying();
+        await endVideo();
+        await handOver();
+        expect(onNext).toHaveBeenCalledTimes(1);
+        await startPlaying();
+        await endVideo();
+        expect(host.querySelector(".player-still-watching")).toBeNull();
+        expect(host.querySelector(".player-up-next")).not.toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   it("restarts a converted stream that ended short instead of closing or offering the next episode", async () => {

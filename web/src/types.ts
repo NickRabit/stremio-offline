@@ -671,7 +671,7 @@ export interface ActiveStream {
 export interface Settings {
   concurrentDownloads: number; parallelPerProvider: number; downloadSegments: number; uiLanguage: Locale; audioLanguage: string; subtitleLanguage: string; downloadTitleLanguage: "ui" | string;
   mergeByName: boolean; streamSort: string; defaultRulesProfileId?: string; trackProgress: boolean; showResumeRow: boolean; libraryAutoScan: boolean; libraryScanPauseOnDownload: boolean;
-  upNextAt: UpNextAt; skipSegmentsAuto: boolean; hideSpoilers?: boolean; skipBackSubtitles?: boolean;
+  upNextAt: UpNextAt; skipSegmentsAuto: boolean; hideSpoilers?: boolean; skipBackSubtitles?: boolean; stillWatching?: StillWatching;
   /** This account's subtitle appearance; absent keeps the player's original look. */
   subtitleStyle?: SubtitleStyle;
   /** The HDR-specific subtitle appearance; absent follows `subtitleStyle`. */
@@ -731,6 +731,7 @@ export interface NotificationSettingsView { available: boolean; prefs: Notificat
 export interface NotificationAdminView { available: boolean; ntfy: { enabled: boolean; server: string; allowLan: boolean; tokenSet: boolean }; push: { enabled: boolean } }
 export interface Capabilities { h264: boolean; hevc: boolean; hevc10: boolean; vp8: boolean; vp9: boolean; av1: boolean; aac: boolean; mp3: boolean; opus: boolean; vorbis: boolean; ac3: boolean; eac3: boolean; flac: boolean }
 export type UpNextAt = "end" | "pct97" | "pct98" | "pct99" | "sec30" | "sec60" | "sec120" | "sec180";
+export type StillWatching = "off" | "2" | "3" | "4" | "5";
 export interface PlaybackChapter { start: number; end: number; title?: string }
 export interface PlaybackFacts {
   resolution?: number;

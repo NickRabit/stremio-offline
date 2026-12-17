@@ -606,6 +606,71 @@ describe("useLibrarySources: rows the server may have dropped", () => {
     expect(latest!.streams.some((row) => row.sourceId === found!.sourceId)).toBe(true);
   });
 
+  it("loads sources on demand when the chooser has never been opened", async () => {
+    await render({ open: false, libraries: null });
+    expect(calls.providers).toHaveLength(0);
+    expect(calls.libraries).toHaveLength(0);
+    expect(calls.addon).toHaveLength(0);
+    expect(calls.local).toHaveLength(0);
+    expect(calls.remote).toHaveLength(0);
+
+    const old = stream("listed-before-the-play", { stableKey: "key-b" });
+    let found: Stream | null = null;
+    await act(async () => { found = await latest!.refind(old); });
+
+    expect(found!.stableKey).toBe("key-b");
+    expect(found!.sourceId).not.toBe(old.sourceId);
+    expect(calls.providers).toHaveLength(1);
+    expect(calls.libraries).toHaveLength(1);
+    expect(calls.addon).toHaveLength(2);
+    expect(calls.local).toHaveLength(1);
+    expect(calls.remote).toHaveLength(1);
+
+    await render({ open: true, libraries: null });
+    await flush();
+    expect(calls.providers).toHaveLength(1);
+    expect(calls.libraries).toHaveLength(1);
+    expect(calls.addon).toHaveLength(2);
+    expect(calls.local).toHaveLength(1);
+    expect(calls.remote).toHaveLength(1);
+  });
+
+  it("renews an expired row while the chooser is closed", async () => {
+    await render({ open: true });
+    const old = latest!.streams.find((row) => row.stableKey === "key-a")!;
+    await render({ open: false });
+    let found: Stream | null = null;
+    await act(async () => { found = await latest!.refind(old); });
+    expect(found!.stableKey).toBe("key-a");
+    expect(found!.sourceId).not.toBe(old.sourceId);
+    expect(calls.addon).toHaveLength(3);
+    expect(calls.local).toHaveLength(1);
+    expect(calls.remote).toHaveLength(1);
+  });
+
+  it("reuses answers read while the chooser opens during recovery", async () => {
+    const libraries = deferred<Response>();
+    librariesReply = () => libraries.promise;
+    await render({ open: false, libraries: null });
+    let recovery!: Promise<Stream | null>;
+    act(() => { recovery = latest!.refind(stream("listed-before-the-play", { stableKey: "key-a" })); });
+    await flush();
+    await render({ open: true, libraries: null });
+    await flush();
+    expect(calls.local).toHaveLength(1);
+    expect(calls.addon).toHaveLength(2);
+
+    await act(async () => { libraries.resolve(json({ libraries: [library("rlib_a", "Origin"), library("rlib_b", "Second")] })); });
+    await flush();
+    let found: Stream | null | undefined;
+    await act(async () => { found = await recovery; });
+    expect(found!.stableKey).toBe("key-a");
+    expect(calls.providers).toHaveLength(1);
+    expect(calls.local).toHaveLength(1);
+    expect(calls.remote).toHaveLength(1);
+    expect(calls.addon).toHaveLength(2);
+  });
+
   it("asks every answered group for a row that stands in none of them under its old id", async () => {
     await render({ open: true });
     const listed = latest!.streams.find((row) => row.stableKey === "key-b")!;
@@ -624,5 +689,73 @@ describe("useLibrarySources: rows the server may have dropped", () => {
     let found: Stream | null | undefined;
     await act(async () => { found = await latest!.refind(old); });
     expect(found).toBeNull();
+  });
+
+  it("answers null when an on-demand read no longer lists the source", async () => {
+    await render({ open: false });
+    const old = stream("listed-before-the-play", { stableKey: "gone", addonKey: "b", addonName: "Beta", name: "Old" });
+    addonStreams = (url) => json(url.searchParams.get("addon") === "a"
+      ? [stream("different-source", { stableKey: "different", addonKey: "a", addonName: "Alpha", name: "Other" })]
+      : []);
+    localCopies = () => json([]);
+    remoteMatches = () => json({ streams: [] });
+    let found: Stream | null | undefined;
+    await act(async () => { found = await latest!.refind(old); });
+    expect(found).toBeNull();
+    expect(latest!.streams.map((row) => row.sourceId)).toEqual(["different-source"]);
+  });
+
+  it("aborts an on-demand read when the scope changes", async () => {
+    const held: Array<(response: Response) => void> = [];
+    addonStreams = () => new Promise<Response>((resolve) => held.push(resolve));
+    await render({ open: false, libraries: null });
+    let recovery!: Promise<Stream | null>;
+    act(() => { recovery = latest!.refind(stream("listed-before-the-play", { stableKey: "key-a" })); });
+    await flush();
+    const inFlight = seen.filter((entry) => entry.path.startsWith("/api/streams/")).map((entry) => entry.signal!);
+    expect(inFlight).toHaveLength(2);
+
+    localCopies = () => json([]);
+    remoteMatches = () => json({ streams: [] });
+    await render({ open: false, scope: "two", catalogue: { type: "movie", id: "tt6000" }, libraries: null });
+    expect(inFlight.every((signal) => signal.aborted)).toBe(true);
+    let found: Stream | null | undefined;
+    await act(async () => { found = await recovery; });
+    expect(found).toBeNull();
+    while (held.length) {
+      const release = held.shift()!;
+      await act(async () => { release(json([stream("late")])); });
+    }
+    await flush();
+    expect(latest!.streams).toEqual([]);
+  });
+
+  it("keeps the addon read limit during an on-demand search", async () => {
+    providers = () => json(["a", "b", "c", "d"].map((key) => ({ key, name: key.toUpperCase() })));
+    localCopies = () => json([]);
+    remoteMatches = () => json({ streams: [] });
+    let active = 0;
+    let peak = 0;
+    const held: Array<(response: Response) => void> = [];
+    addonStreams = () => new Promise<Response>((resolve) => {
+      active += 1;
+      peak = Math.max(peak, active);
+      held.push((response) => { active -= 1; resolve(response); });
+    });
+    await render({ open: false });
+    let recovery!: Promise<Stream | null>;
+    act(() => { recovery = latest!.refind(stream("old", { stableKey: "absent" })); });
+    await flush();
+    expect(active).toBe(2);
+    while (held.length) {
+      const release = held.shift()!;
+      await act(async () => { release(json([])); });
+      await flush();
+    }
+    let found: Stream | null | undefined;
+    await act(async () => { found = await recovery; });
+    expect(found).toBeNull();
+    expect(peak).toBe(2);
+    expect(calls.addon).toHaveLength(4);
   });
 });

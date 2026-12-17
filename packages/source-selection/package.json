@@ -1,7 +1,7 @@
 {
   "name": "@stremio-offline/source-selection",
   "private": true,
-  "version": "0.7.266",
+  "version": "0.7.268",
   "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",
@@ -20,8 +20,8 @@
     "test": "tsx --test --test-timeout=120000 src/index.test.ts"
   },
   "devDependencies": {
-    "@types/node": "26.6.11",
-    "tsx": "4.23.15",
+    "@types/node": "26.6.12",
+    "tsx": "4.23.16",
     "typescript": "7.0.2"
   }
 }
