@@ -68,6 +68,7 @@ const mount = async (options: {
     needsSetup: () => false,
     currentSession: () => undefined,
     currentUser: (req: express.Request) => (req.header("x-user") === "bob" ? bob : ada),
+    currentDevice: () => undefined,
     isSecure: () => false,
     stopOwnedPlayback: async () => undefined,
     stopUserSessions: async () => undefined,

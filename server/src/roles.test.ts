@@ -7,8 +7,8 @@ import type { Request, Response } from "express";
 import { RestrictedError, restrictedMiddleware } from "./restricted.js";
 import { AppError } from "./errors.js";
 import {
-  assertStillAdmin, CHILD_ALLOWED, CHILD_CATALOGUE_ALLOWED, ForbiddenError, MUST_CHANGE_ALLOWED, OPEN_PATHS,
-  TWO_FACTOR_SETUP_ALLOWED, USER_ALLOWED, isChildAllowed, isMustChangePathAllowed, isUserAllowed,
+  assertStillAdmin, CHILD_ALLOWED, CHILD_CATALOGUE_ALLOWED, DEVICE_PATHS, ForbiddenError, MUST_CHANGE_ALLOWED, OPEN_PATHS,
+  TWO_FACTOR_SETUP_ALLOWED, USER_ALLOWED, isChildAllowed, isDeviceAllowed, isMustChangePathAllowed, isUserAllowed,
   passwordChangeMiddleware, roleMiddleware, twoFactorSetupMiddleware,
 } from "./roles.js";
 import type { Role } from "./users.js";
@@ -19,6 +19,7 @@ const ALLOWED: Array<[string, string]> = [
   ["GET", "/auth/me"],
   ["POST", "/auth/login"],
   ["POST", "/auth/logout"],
+  ["POST", "/auth/device"],
   ["PATCH", "/auth/password"],
   ["PATCH", "/auth/pin"],
   ["GET", "/auth/two-factor"],
@@ -41,6 +42,7 @@ const ALLOWED: Array<[string, string]> = [
   ["GET", "/avatar/usr_0000000a"],
   ["GET", "/profiles"],
   ["POST", "/profiles/switch"],
+  ["POST", "/profiles/forget"],
   ["POST", "/auth/pair/start"],
   ["POST", "/auth/pair/poll"],
   ["POST", "/auth/pair/cancel"],
@@ -296,6 +298,7 @@ const CHILD_ALLOWED_PATHS: Array<[string, string]> = [
   ["POST", "/auth/logout"],
   ["GET", "/profiles"],
   ["POST", "/profiles/switch"],
+  ["POST", "/profiles/forget"],
   ["POST", "/notifications/pending"],
   ["PATCH", "/auth/avatar"],
   ["GET", "/avatar/presets"],
@@ -504,6 +507,7 @@ const CHILD_REFUSED: Array<[string, string]> = [
   ["PATCH", "/auth/devices/Ab3dE5fG7hJ9"],
   ["DELETE", "/auth/devices/Ab3dE5fG7hJ9"],
   ["POST", "/auth/devices/sign-out-others"],
+  ["POST", "/auth/device"],
   ["PUT", "/auth/avatar/image"],
   ["PUT", "/addons/order"],
   ["GET", "/addons/orders"],
@@ -545,6 +549,20 @@ test("USER_ALLOWED matches every allowed path and holds no orphan rule", () => {
       `orphan USER_ALLOWED ${rule.method} ${rule.pattern}`,
     );
   }
+});
+
+test("DEVICE_PATHS admits only its four exact device calls", () => {
+  const paths = [
+    ["GET", "/profiles"],
+    ["POST", "/profiles/switch"],
+    ["POST", "/profiles/forget"],
+    ["POST", "/auth/logout"],
+  ] as const;
+  for (const [method, path] of paths) assert.equal(isDeviceAllowed(method, path), true, `${method} ${path}`);
+  for (const [method, path] of [...REFUSED, ["POST", "/profiles"], ["GET", "/profiles/switch"], ["GET", "/auth/device"]] as Array<[string, string]>) {
+    assert.equal(isDeviceAllowed(method, path), false, `${method} ${path}`);
+  }
+  assert.equal(DEVICE_PATHS.length, paths.length);
 });
 
 test("an administrator passes every allowed path and the ones outside the table", () => {

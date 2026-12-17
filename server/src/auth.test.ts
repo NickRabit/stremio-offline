@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  createSession, DECOY_HASH, hashPassword, LoginThrottle, parseCookies, pruneRevoked, readSession,
-  renewedExpiry, revocationExpiry, rotatedSessionCookie, secretEquals, sessionCookie, sessionLifetimeMs,
-  SESSION_COOKIE, sessionUserId, verifyPassword,
+  clearedDeviceCookie, createSession, DECOY_HASH, DEVICE_COOKIE, deviceCookie, hashPassword, LoginThrottle,
+  parseCookies, pruneRevoked, readSession, renewedExpiry, revocationExpiry, rotatedSessionCookie, rotateSession,
+  secretEquals, sessionCookie, sessionLifetimeMs, SESSION_COOKIE, sessionUserId, verifyPassword,
 } from "./auth.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -85,6 +85,35 @@ test("a reissued token can retain the furthest expiry issued for its session", (
     remember: true,
   }, false);
   assert.equal(readSession("next-secret", parseCookies(rotated)[SESSION_COOKIE])?.maxExpiresAt, maxExpiresAt);
+});
+
+test("device cookies carry the long-lived credential, or clear it at the API path", () => {
+  assert.equal(
+    deviceCookie("key.secret", false),
+    "stremio_offline_device=key.secret; Path=/api; HttpOnly; SameSite=Strict; Max-Age=34560000",
+  );
+  assert.equal(
+    deviceCookie("key.secret", true),
+    "stremio_offline_device=key.secret; Path=/api; HttpOnly; SameSite=Strict; Max-Age=34560000; Secure",
+  );
+  assert.equal(clearedDeviceCookie(), "stremio_offline_device=; Path=/api; Max-Age=0");
+  assert.equal(parseCookies(`${DEVICE_COOKIE}=key.secret`)[DEVICE_COOKIE], "key.secret");
+});
+
+test("rotating a session accepts the id generated inside its write", () => {
+  const info = {
+    userId: "usr_a1b2c3d4",
+    sid: "old-sid",
+    expiresAt: Date.now() + 60_000,
+    maxExpiresAt: Date.now() + 60_000,
+    remember: true,
+    device: "device-key",
+  };
+  const rotated = rotateSession("secret", info, false, "new-sid");
+  assert.equal(rotated.sid, "new-sid");
+  const parsed = readSession("secret", parseCookies(rotated.cookie)[SESSION_COOKIE]);
+  assert.equal(parsed?.sid, "new-sid");
+  assert.equal(parsed?.device, "device-key");
 });
 
 test("renewal follows the daily threshold or shortens a lowered lifetime", () => {

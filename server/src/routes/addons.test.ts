@@ -120,6 +120,7 @@ const mount = async (records: AddonRecord[] = [addon("alpha")], options: MountOp
     needsSetup: () => false,
     currentSession: () => undefined,
     currentUser: userOf,
+    currentDevice: () => undefined,
     isSecure: () => false,
     stopOwnedPlayback: async () => undefined,
     stopUserSessions: async () => undefined,

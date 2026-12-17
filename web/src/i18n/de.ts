@@ -3004,6 +3004,7 @@ export const de: Catalog = {
   "users.sessionLifetime365": "1 Jahr",
   "users.sessionLifetime0": "Unbegrenzt",
   "err.profileUnavailable": "Dieses Profil ist nicht verfügbar.",
+  "err.tooManyAccounts": "Dieses Gerät speichert bereits die maximale Anzahl an Konten.",
   "err.badPin": "Falsche PIN.",
   "err.pinLocked": "Zu viele falsche PINs. Verwende das Passwort.",
   "err.pinRequired": "Lege zuerst eine PIN fest.",

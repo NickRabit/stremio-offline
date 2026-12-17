@@ -94,6 +94,7 @@ const mount = async (options: {
     needsSetup: () => !store.users().length,
     currentSession,
     currentUser,
+    currentDevice: () => undefined,
     isSecure: () => false,
     stopOwnedPlayback: async () => undefined,
     stopUserSessions: async () => undefined,

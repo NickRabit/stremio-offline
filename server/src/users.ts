@@ -64,6 +64,7 @@ export interface UserRecord {
    *  visibleTo / allowedUsers list this user enters or leaves. A request
    *  captures it and re-checks it before it issues a resource. */
   permissionsVersion: number;
+  /** Deprecated: retained so old state loads; never read. */
   switcher?: boolean;
   unlock?: UnlockMethod;
   pinHash?: string;
@@ -155,7 +156,6 @@ export interface PublicUser {
   createdAt: string;
   lastSeenAt?: string;
   permissions: UserPermissions;
-  switcher: boolean;
   unlock: UnlockMethod;
   hasPin: boolean;
   twoFactor: boolean;
@@ -163,12 +163,13 @@ export interface PublicUser {
   avatar?: PublicAvatar;
 }
 
-/** Absent means "password". The stored combinations this repairs are refused by every write,
- *  so the fallback only keeps an older or manually edited state usable. */
+/** Absent means "none", except for administrators and accounts with two-factor sign-in. The
+ *  stored combinations this repairs are refused by every write. */
 export function effectiveUnlock(user: Pick<UserRecord, "unlock" | "pinHash" | "role" | "twoFactor">): UnlockMethod {
   if (user.unlock === "none") return user.role === "admin" || user.twoFactor ? "password" : "none";
   if (user.unlock === "pin" && user.pinHash) return "pin";
-  return "password";
+  if (user.unlock === "pin" || user.unlock === "password") return "password";
+  return user.role === "admin" || user.twoFactor ? "password" : "none";
 }
 
 export function twoFactorSetupRequired(
@@ -176,24 +177,6 @@ export function twoFactorSetupRequired(
   settings: { requireAdminTwoFactor?: boolean },
 ): boolean {
   return settings.requireAdminTwoFactor === true && user.role === "admin" && !user.child && !user.twoFactor;
-}
-
-/** The closed group a member may list and enter, in account-list order. */
-export function switcherGroup(users: UserRecord[], callerId: string): UserRecord[] {
-  const caller = findUserById(users, callerId);
-  if (!caller?.switcher || caller.disabled || caller.mustChangePassword) return [];
-  return users.filter((user) => user.switcher === true && !user.disabled && !user.mustChangePassword);
-}
-
-/** The profiles this caller may enter. A child never sees a profile opened
- *  without a secret, nor another child. */
-export function switchTargets(users: UserRecord[], callerId: string): UserRecord[] {
-  const group = switcherGroup(users, callerId);
-  const caller = group.find((user) => user.id === callerId);
-  if (!caller?.child) return group;
-  return group.filter((user) =>
-    user.id === caller.id
-    || (!user.child && (effectiveUnlock(user) === "pin" || effectiveUnlock(user) === "password")));
 }
 
 export function publicUser(record: UserRecord): PublicUser {
@@ -208,7 +191,6 @@ export function publicUser(record: UserRecord): PublicUser {
     createdAt: record.createdAt,
     ...(record.lastSeenAt ? { lastSeenAt: record.lastSeenAt } : {}),
     permissions: { ...record.permissions },
-    switcher: Boolean(record.switcher),
     unlock: effectiveUnlock(record),
     hasPin: Boolean(record.pinHash),
     twoFactor: Boolean(record.twoFactor),

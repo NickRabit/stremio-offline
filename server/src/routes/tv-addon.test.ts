@@ -723,6 +723,7 @@ const mount = async (options: {
     needsSetup: () => false,
     currentSession: () => undefined,
     currentUser,
+    currentDevice: () => undefined,
     isSecure: () => false,
     stopOwnedPlayback: async (sid) => {
       stoppedSessions.push(sid);

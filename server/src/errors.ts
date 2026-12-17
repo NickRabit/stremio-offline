@@ -119,6 +119,7 @@ const TABLE: Record<string, ErrorClassification> = {
   "err.downloadLibraryNotAllowed": { category: "authentication", retry: "action" },
   "err.badCredentials": { category: "authentication", retry: "action" },
   "err.profileUnavailable": { category: "authentication", retry: "action" },
+  "err.tooManyAccounts": { category: "authentication", retry: "action" },
   "err.badPin": { category: "authentication", retry: "action" },
   "err.pinLocked": { category: "authentication", retry: "action" },
   "err.pinRequired": { category: "configuration", retry: "action" },

@@ -188,6 +188,7 @@ const mount = async (options: {
       const id = userOf(req);
       return id ? { id, username: id, role: roleOf(id), child: state.children.has(id), catalogue: state.catalogueChildren.has(id) } as unknown as UserRecord : undefined;
     },
+    currentDevice: () => undefined,
     isSecure: () => false,
     stopOwnedPlayback: async () => undefined,
     stopUserSessions: async () => undefined,

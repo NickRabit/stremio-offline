@@ -203,7 +203,6 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
     const targetBefore = requireUser(id);
     const role = req.body?.role === undefined ? undefined : roleOf(req.body.role);
     const disabled = req.body?.disabled === undefined ? undefined : flagOf(req.body.disabled, "disabled");
-    const switcher = req.body?.switcher === undefined ? undefined : flagOf(req.body.switcher, "switcher");
     const child = req.body?.child === undefined ? undefined : flagOf(req.body.child, "child");
     const catalogue = req.body?.catalogue === undefined ? undefined : flagOf(req.body.catalogue, "catalogue");
     const homeListValue = req.body?.homeList;
@@ -293,7 +292,6 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
           ...user,
           ...(role ? { role } : {}),
           ...(disabled === undefined ? {} : { disabled }),
-          ...(switcher === undefined ? {} : { switcher }),
           child: nextChild,
           catalogue: nextCatalogue,
           // The same reason as in the password route below: a child cannot pay that debt.
@@ -308,8 +306,7 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
         if (nextChild && !user.child) withholdAddonInstallation(next);
         if (sessionDays === DEFAULT_SESSION_DAYS) delete next.sessionDays;
         else if (sessionDays !== undefined) next.sessionDays = sessionDays;
-        profileChanged = Boolean(next.switcher) !== Boolean(user.switcher)
-          || (next.unlock ?? "password") !== (user.unlock ?? "password");
+        profileChanged = effectiveUnlock(next) !== effectiveUnlock(user);
         changed = next.role !== user.role
           || Boolean(next.disabled) !== Boolean(user.disabled)
           || next.child !== Boolean(user.child)
@@ -342,10 +339,7 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
       audit("Account sign-in lifetime changed", actor, after, { from: sessionDaysBefore, to: sessionDaysAfter });
     }
     if (profileChanged) {
-      audit("Profile switcher changed", actor, after, {
-        switcher: Boolean(after.switcher),
-        unlock: effectiveUnlock(after),
-      });
+      audit("Account unlock changed", actor, after, { unlock: effectiveUnlock(after) });
     }
     res.json(view(after));
   }));
@@ -365,7 +359,7 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
       () => store.update((state) => {
       assertStillAdmin(state.users ?? [], actor);
       // A child may not change its own password, so the one an administrator chose is final:
-      // owing a change would lock the account out of everything, the switcher included.
+      // owing a change would lock the account out of everything, profile switching included.
       withUser(state, id, (user) => {
         checkNewPassword(password, user.role, true);
         const { desktopRecoveryKey: _removed, ...rest } = user;

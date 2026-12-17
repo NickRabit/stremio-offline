@@ -7,6 +7,7 @@ import path from "node:path";
 import { test } from "node:test";
 import express from "express";
 import { createSession, parseCookies, readSession, SESSION_COOKIE, sessionUserId, type SessionInfo } from "../auth.js";
+import { deviceKeyOf } from "../devices.js";
 import { messageKeyOf } from "../errors.js";
 import type { OutgoingMessage, TransportResult } from "../notifications/sender.js";
 import { PushCollector } from "../notifications/push-collect.js";
@@ -157,11 +158,18 @@ async function mount(users: UserRecord[], available = true, options: MountOption
     const session = currentSession(req);
     return session ? findUserById(store.users(), session.userId) : undefined;
   };
+  const currentDevice = (req: express.Request) => {
+    const session = currentSession(req);
+    if (!session) return undefined;
+    const key = deviceKeyOf(session);
+    return { key, record: store.deviceAccounts()[key], session };
+  };
   const ctx: RouteContext = {
     store,
     needsSetup: () => false,
     currentSession,
     currentUser,
+    currentDevice,
     isSecure: () => false,
     stopOwnedPlayback: async () => undefined,
     stopUserSessions: async () => undefined,
@@ -1112,7 +1120,7 @@ test("sign-out removes only the caller's endpoint, while everywhere removes all 
     cookie: cookieFor(owner, "sid-logout-one"),
     body: { pushEndpoint: ownerOne },
   });
-  assert.equal(single.status, 204);
+  assert.equal(single.status, 200);
   assert.deepEqual(await harness.database!.all<{ endpoint: string }>(
     "SELECT endpoint FROM notification_destinations ORDER BY endpoint",
   ), [{ endpoint: ownerTwo }, { endpoint: otherOne }].sort((left, right) => left.endpoint.localeCompare(right.endpoint)));
@@ -1122,7 +1130,7 @@ test("sign-out removes only the caller's endpoint, while everywhere removes all 
     cookie: cookieFor(owner, "sid-logout-other-endpoint"),
     body: { pushEndpoint: otherOne },
   });
-  assert.equal(otherEndpoint.status, 204);
+  assert.equal(otherEndpoint.status, 200);
   assert.equal((await harness.database!.get<{ count: number }>(
     "SELECT COUNT(*) AS count FROM notification_destinations WHERE endpoint = ?",
     [otherOne],

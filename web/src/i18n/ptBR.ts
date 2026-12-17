@@ -3004,6 +3004,7 @@ export const ptBR: Catalog = {
   "users.sessionLifetime365": "1 ano",
   "users.sessionLifetime0": "Sem limite",
   "err.profileUnavailable": "Esse perfil não está disponível.",
+  "err.tooManyAccounts": "Este dispositivo já lembra o número máximo de contas.",
   "err.badPin": "PIN incorreto.",
   "err.pinLocked": "Muitos PINs errados. Use a senha.",
   "err.pinRequired": "Defina um PIN primeiro.",

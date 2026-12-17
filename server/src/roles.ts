@@ -14,6 +14,13 @@ export const OPEN_PATHS: ReadonlySet<string> = new Set([
   "/status", "/auth/login", "/auth/login/code", "/auth/me", "/auth/setup", "/auth/pair/start", "/auth/pair/poll", "/auth/pair/cancel",
 ]);
 
+export const DEVICE_PATHS: Rule[] = [
+  { method: "GET", pattern: /^\/profiles$/ },
+  { method: "POST", pattern: /^\/profiles\/switch$/ },
+  { method: "POST", pattern: /^\/profiles\/forget$/ },
+  { method: "POST", pattern: /^\/auth\/logout$/ },
+];
+
 /** What an ordinary user may reach. Anything not here is administrator-only:
  *  a route added later is refused until somebody decides otherwise, which is
  *  the safe direction for a gate whose failure mode is disclosure.
@@ -23,6 +30,7 @@ export const USER_ALLOWED: Rule[] = [
   { method: "GET", pattern: /^\/auth\/me$/ },
   { method: "POST", pattern: /^\/auth\/login$/ },
   { method: "POST", pattern: /^\/auth\/logout$/ },
+  { method: "POST", pattern: /^\/auth\/device$/ },
   { method: "PATCH", pattern: /^\/auth\/password$/ },
   { method: "PATCH", pattern: /^\/auth\/pin$/ },
   { method: "GET", pattern: /^\/auth\/two-factor$/ },
@@ -47,6 +55,7 @@ export const USER_ALLOWED: Rule[] = [
   { method: "GET", pattern: /^\/avatar\/usr_[0-9a-f]{8}$/ },
   { method: "GET", pattern: /^\/profiles$/ },
   { method: "POST", pattern: /^\/profiles\/switch$/ },
+  { method: "POST", pattern: /^\/profiles\/forget$/ },
   { method: "POST", pattern: /^\/auth\/pair\/start$/ },
   { method: "POST", pattern: /^\/auth\/pair\/poll$/ },
   { method: "POST", pattern: /^\/auth\/pair\/cancel$/ },
@@ -253,6 +262,7 @@ export const CHILD_ALLOWED: Rule[] = rulesFor([
   ["POST", "/auth/logout"],
   ["GET", "/profiles"],
   ["POST", "/profiles/switch"],
+  ["POST", "/profiles/forget"],
   ["POST", "/notifications/pending"],
   // A child picks a picture from the set; uploading its own stays refused.
   ["PATCH", "/auth/avatar"],
@@ -385,6 +395,7 @@ export const CHILD_CATALOGUE_ALLOWED: Rule[] = [
 ];
 
 export const isUserAllowed = (method: string, path: string) => match(USER_ALLOWED, method, path);
+export const isDeviceAllowed = (method: string, path: string) => match(DEVICE_PATHS, method, path);
 export const isChildAllowed = (method: string, path: string, catalogue: boolean) =>
   match(catalogue ? CHILD_CATALOGUE_ALLOWED : CHILD_ALLOWED, method, path);
 

@@ -120,6 +120,7 @@ const mount = async (libraries: LibraryRecord[] = [], backing?: Store): Promise<
       const id = userOf(req);
       return id ? { id, username: id, role: "user" } as unknown as UserRecord : undefined;
     },
+    currentDevice: () => undefined,
     isSecure: () => false,
     stopOwnedPlayback: async () => undefined,
     stopUserSessions: async () => undefined,

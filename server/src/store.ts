@@ -39,6 +39,7 @@ import {
   type WatchedItem,
   type WatchedKind,
 } from "./watch-history.js";
+import type { DeviceAccounts } from "./device-accounts.js";
 
 /** `state.json` shape version. 2 is the libraries shape, 3 the accounts one; a state
  *  without a version predates both and is migrated on the way in. */
@@ -305,6 +306,7 @@ export interface State { schemaVersion?: number;
   users?: UserRecord[];
   /** One record per user: the personal settings and the personal maps. */
   userData?: Record<string, UserData>;
+  deviceAccounts?: DeviceAccounts;
   /** The `ADMIN_PASSWORD_RESET` value the server last acted on. */
   envReset?: EnvReset;
   /** The account object from before there was a list of accounts. `load()` migrates it
@@ -514,6 +516,7 @@ export class Store {
   /** One person's data. A user nothing was written for yet answers the empty shape. */
   userData(userId: string): UserData { return this.state.userData?.[userId] ?? emptyUserData(); }
   users() { return this.state.users ?? []; }
+  deviceAccounts() { return this.state.deviceAccounts ?? {}; }
   envReset() { return this.state.envReset; }
   /** The operator's password reset, applied only when the environment names a user and the
    *  value differs from the one this state acted on last, unless a manual recovery forces it. */

@@ -1,6 +1,7 @@
 import type express from "express";
 import { rotateSession, type SessionInfo } from "../auth.js";
 import { deviceKeyOf } from "../devices.js";
+import type { DeviceRecord } from "../device-accounts.js";
 import type { Viewer } from "../libraries.js";
 import { ResourceError } from "../media-resources.js";
 import type { AccessNeed, StopContentOptions } from "../revocation.js";
@@ -10,6 +11,13 @@ import type { UserRecord } from "../users.js";
 import type { SecurityNotifier } from "../notifications/security-events.js";
 import type { SignInHistory } from "../sign-in-history.js";
 import type { SignInPolicy } from "../sign-in-policy.js";
+
+export interface DevicePrincipal {
+  key: string;
+  record: DeviceRecord | undefined;
+  session?: SessionInfo;
+  credential?: "current" | "pending";
+}
 
 /** What a route module needs from the server it is mounted on. Grows one field
  *  at a time as further areas move out of index.ts. */
@@ -22,6 +30,7 @@ export interface RouteContext {
   currentSession(req: express.Request): SessionInfo | undefined;
   /** The account the request speaks for, or nothing when it carries no usable session. */
   currentUser(req: express.Request): UserRecord | undefined;
+  currentDevice(req: express.Request): DevicePrincipal | undefined;
   isSecure(req: express.Request): boolean;
   /** Tears down the media, playback and device-download resources of one session.
    *  Another device of the same person is left alone. */
@@ -81,8 +90,9 @@ export function sendRotatedSession(
   res: express.Response,
   secret: string,
   info: SessionInfo,
+  sid?: string,
 ): void {
-  const next = rotateSession(secret, info, ctx.isSecure(req));
-  res.setHeader("set-cookie", next.cookie);
+  const next = rotateSession(secret, info, ctx.isSecure(req), sid);
+  res.append("set-cookie", next.cookie);
   ctx.devices?.adopt(deviceKeyOf(info), { userId: info.userId, sid: next.sid, secret, expiresAt: info.expiresAt, maxExpiresAt: info.maxExpiresAt });
 }

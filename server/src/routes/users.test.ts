@@ -232,6 +232,7 @@ const mount = async (options: {
     needsSetup: () => !store.users().length,
     currentSession,
     currentUser,
+    currentDevice: () => undefined,
     isSecure: () => false,
     stopOwnedPlayback: async () => undefined,
     stopUserSessions: (userId) => {
@@ -349,7 +350,7 @@ test("GET /api/users lists every account with its grants and none of its secrets
   assert.deepEqual(body[1], {
     id: BOB, username: "bob", role: "user", disabled: false, mustChangePassword: false,
     createdAt: "2026-01-01T00:00:00.000Z",
-    permissions: newUserPermissions(), child: false, catalogue: false, switcher: false, unlock: "password", hasPin: false,
+    permissions: newUserPermissions(), child: false, catalogue: false, unlock: "password", hasPin: false,
     twoFactor: true, sessionDays: 30,
     libraries: 1, addons: 1, remoteLibraries: 0, trackers: [],
   });
@@ -361,7 +362,7 @@ test("GET /api/users lists every account with its grants and none of its secrets
   // Every response goes through publicUser, not just the list.
   const created = await api(harness.base, "/api/users", { method: "POST", body: { username: "carol", password: "unique-test-password" } });
   const createdBody = await created.json() as Record<string, unknown>;
-  assert.deepEqual(Object.keys(createdBody).sort(), ["addons", "catalogue", "child", "createdAt", "disabled", "hasPin", "id", "libraries", "mustChangePassword", "permissions", "remoteLibraries", "role", "sessionDays", "switcher", "trackers", "twoFactor", "unlock", "username"]);
+  assert.deepEqual(Object.keys(createdBody).sort(), ["addons", "catalogue", "child", "createdAt", "disabled", "hasPin", "id", "libraries", "mustChangePassword", "permissions", "remoteLibraries", "role", "sessionDays", "trackers", "twoFactor", "unlock", "username"]);
 });
 
 test("POST /api/users creates an account with the defaults of a new user", async (t) => {
@@ -460,7 +461,7 @@ test("POST /api/users ignores catalogue browsing on a non-child account", async 
   assert.deepEqual([body.child, body.catalogue], [false, false]);
 });
 
-test("POST /api/users ignores profile-switcher fields", async (t) => {
+test("POST /api/users ignores the retired switcher field", async (t) => {
   const harness = await mount();
   t.after(harness.close);
 
@@ -474,8 +475,8 @@ test("POST /api/users ignores profile-switcher fields", async (t) => {
   assert.equal(created.unlock, undefined);
   assert.equal(created.pinHash, undefined);
   assert.deepEqual(await response.json().then((body) => {
-    const view = body as { switcher: boolean; unlock: string; hasPin: boolean };
-    return [view.switcher, view.unlock, view.hasPin];
+    const view = body as { switcher?: boolean; unlock: string; hasPin: boolean };
+    return ["switcher" in view, view.unlock, view.hasPin];
   }), [false, "password", false]);
 });
 
@@ -817,7 +818,7 @@ test("PATCH /api/users/:id refuses PIN unlock until the account has a PIN", asyn
   assert.equal(await keyOf(missing), "err.pinRequired");
 });
 
-test("changing switcher and unlock does not bump permissionsVersion", async (t) => {
+test("changing unlock does not bump permissionsVersion and ignores the retired switcher field", async (t) => {
   const harness = await mount({ users: [admin, { ...bob, pinHash: await hashPassword("1234") }] });
   t.after(harness.close);
 
@@ -825,11 +826,11 @@ test("changing switcher and unlock does not bump permissionsVersion", async (t) 
     method: "PATCH", body: { switcher: true, unlock: "pin" },
   });
   assert.equal(response.status, 200);
-  const body = await response.json() as { switcher: boolean; unlock: string; hasPin: boolean };
-  assert.deepEqual([body.switcher, body.unlock, body.hasPin], [true, "pin", true]);
+  const body = await response.json() as { switcher?: boolean; unlock: string; hasPin: boolean };
+  assert.deepEqual(["switcher" in body, body.unlock, body.hasPin], [false, "pin", true]);
   const updated = findUserById(harness.store.users(), BOB)!;
   assert.equal(updated.permissionsVersion, 0);
-  assert.equal(updated.switcher, true);
+  assert.equal(updated.switcher, undefined);
   assert.equal(updated.unlock, "pin");
 });
 

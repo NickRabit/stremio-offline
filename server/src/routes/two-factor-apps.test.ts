@@ -53,6 +53,7 @@ const mount = async (): Promise<Harness> => {
       const session = currentSession(req);
       return session ? findUserById(store.users(), session.userId) : undefined;
     },
+    currentDevice: () => undefined,
     isSecure: () => false,
     stopOwnedPlayback: async () => undefined,
     stopUserSessions: async () => undefined,

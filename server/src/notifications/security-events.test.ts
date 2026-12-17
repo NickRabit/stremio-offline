@@ -11,6 +11,7 @@ import {
   createSession, hashPassword, parseCookies, readSession, SESSION_COOKIE, sessionUserId, type SessionInfo,
 } from "../auth.js";
 import { desktopRecoveryDigest } from "../desktop-recovery.js";
+import { deviceKeyOf, secretTag as deviceSecretTag } from "../devices.js";
 import { applyEnvPasswordReset } from "../env-reset.js";
 import { roleMiddleware } from "../roles.js";
 import { openAppDatabase, type AppDatabase } from "../storage/app-database.js";
@@ -64,7 +65,7 @@ const twoFactor = (
 });
 
 const account = (id: string, username: string, role: Role) =>
-  user(id, username, role, { switcher: true });
+  user(id, username, role);
 
 const currentCode = (secret: string) => totpAt(secret, totpCounter(Date.now()));
 const codeAt = (secret: string, offset: number) => totpAt(secret, totpCounter(Date.now()) + offset);
@@ -512,12 +513,19 @@ async function routeFixture(
     const session = currentSession(req);
     return session ? findUserById(store.users(), session.userId) : undefined;
   };
+  const currentDevice = (req: express.Request) => {
+    const session = currentSession(req);
+    if (!session) return undefined;
+    const key = deviceKeyOf(session);
+    return { key, record: store.deviceAccounts()[key], session };
+  };
   const ctx: RouteContext = {
     store,
     security,
     needsSetup: () => !store.users().length,
     currentSession,
     currentUser,
+    currentDevice,
     isSecure: () => false,
     stopOwnedPlayback: async () => undefined,
     stopUserSessions: async () => undefined,
@@ -659,9 +667,32 @@ const recoveryLogin = async (harness: RouteHarness, target: UserRecord): Promise
 };
 
 const recoverySwitch = async (harness: RouteHarness, target: UserRecord): Promise<void> => {
+  const cookie = harness.cookie(A);
+  const token = parseCookies(cookie)[SESSION_COOKIE];
+  const actor = findUserById(harness.store.users(), A)!;
+  const session = readSession(actor.secret, token)!;
+  const expiresAt = Date.now() + 60_000;
+  await harness.store.update((state) => {
+    const entry = (user: UserRecord) => ({
+      secretTag: deviceSecretTag(user.secret),
+      expiresAt,
+      addedAt: Date.now(),
+    });
+    state.deviceAccounts = {
+      ...(state.deviceAccounts ?? {}),
+      [deviceKeyOf(session)]: {
+        active: { userId: A, sid: session.sid, expiresAt: session.expiresAt, remember: true },
+        description: "Security event test",
+        entries: {
+          [A]: entry(actor),
+          [target.id]: entry(target),
+        },
+      },
+    };
+  });
   const response = await api(harness.base, "/api/profiles/switch", {
     method: "POST",
-    cookie: harness.cookie(A),
+    cookie,
     body: { id: target.id, password: PASSWORD, recoveryCode: RECOVERY_CODE },
   });
   assert.equal(response.status, 200);
@@ -695,7 +726,7 @@ interface ChangeCase {
 }
 
 const ordinary = () => account(C, "cara", "user");
-const adminTarget = (over: Partial<UserRecord> = {}) => user(C, "cara", "admin", { ...over, switcher: true });
+const adminTarget = (over: Partial<UserRecord> = {}) => user(C, "cara", "admin", over);
 
 const cases = (): ChangeCase[] => [
   {
@@ -1186,7 +1217,6 @@ test("ordinary account changes stay silent and leave no intent", async (t) => {
     {
       name: "ordinary profile recovery sign-in",
       users: () => [account(A, "ada", "admin"), account(B, "bea", "admin"), user(C, "cara", "user", {
-        switcher: true,
         twoFactor: twoFactor([{ id: "tfa_00000001", secret: newTotpSecret() }]),
       })],
       run: async (harness, target) => recoverySwitch(harness, target!),

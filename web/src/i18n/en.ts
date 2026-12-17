@@ -2241,6 +2241,7 @@ export const en = {
   "err.signInRuleLimit": "The limit of active rules has been reached.",
   "err.signInRuleNotFound": "The rule or lock no longer exists.",
   "err.profileUnavailable": "That profile is not available.",
+  "err.tooManyAccounts": "This device already remembers the maximum number of accounts.",
   "err.badPin": "Wrong PIN.",
   "err.pinLocked": "Too many wrong PINs. Use the password.",
   "err.pinRequired": "Set a PIN first.",

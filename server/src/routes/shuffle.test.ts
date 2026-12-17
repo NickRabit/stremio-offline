@@ -82,6 +82,7 @@ const mount = async (): Promise<Harness> => {
       } : undefined;
     },
     currentUser: userOf,
+    currentDevice: () => undefined,
     isSecure: () => false,
     stopOwnedPlayback: async () => undefined,
     stopUserSessions: async () => undefined,

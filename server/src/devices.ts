@@ -377,6 +377,11 @@ export class DeviceRegistry {
     return { ...info, expiresAt: Math.max(info.expiresAt, row.expiresAt), maxExpiresAt: Math.max(info.maxExpiresAt, row.maxExpiresAt) };
   }
 
+  expiryOf(key: string, sid: string): number | undefined {
+    const row = this.byKey.get(key);
+    return row?.sid === sid ? row.expiresAt : undefined;
+  }
+
   /** A subscription the browser removed from this account belongs to no device of it any more. */
   unlinkPush(userId: string, endpoint: string): void {
     for (const row of this.byKey.values()) {

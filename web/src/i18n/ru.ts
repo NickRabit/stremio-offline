@@ -3021,6 +3021,7 @@ export const ru: Catalog = {
   "users.sessionLifetime365": "1 год",
   "users.sessionLifetime0": "Без ограничений",
   "err.profileUnavailable": "Этот профиль недоступен.",
+  "err.tooManyAccounts": "Это устройство уже запоминает максимальное число аккаунтов.",
   "err.badPin": "Неверный PIN-код.",
   "err.pinLocked": "Слишком много неверных PIN-кодов. Используйте пароль.",
   "err.pinRequired": "Сначала задайте PIN-код.",

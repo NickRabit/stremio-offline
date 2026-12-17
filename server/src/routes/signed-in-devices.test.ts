@@ -71,6 +71,7 @@ const mount = async (t: TestContext, options: { restricted?: boolean; pushFails?
     needsSetup: () => false,
     currentSession,
     currentUser,
+    currentDevice: () => undefined,
     isSecure: () => false,
     stopOwnedPlayback: async (sid) => { stopped.push(sid); },
     stopUserSessions: async (userId) => { stoppedUsers.push(userId); },

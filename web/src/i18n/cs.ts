@@ -2237,6 +2237,7 @@ export const cs: Catalog = {
   "err.signInRuleLimit": "Bylo dosaženo limitu aktivních pravidel.",
   "err.signInRuleNotFound": "Pravidlo nebo zámek už neexistuje.",
   "err.profileUnavailable": "Tento profil není k dispozici.",
+  "err.tooManyAccounts": "Toto zařízení si již pamatuje maximální počet účtů.",
   "err.badPin": "Nesprávný PIN.",
   "err.pinLocked": "Příliš mnoho chybných PINů. Použijte heslo.",
   "err.pinRequired": "Nejdřív nastavte PIN.",

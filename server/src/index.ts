@@ -39,7 +39,7 @@ import { publicAddon, publicAddonRestricted, restoreAddonHosts } from "./securit
 import { withProxiedArtwork } from "./addon-view.js";
 import { RestrictedError, restrictedMiddleware, restrictedMode } from "./restricted.js";
 import { heldTransports, testInstance } from "./test-instance.js";
-import { OPEN_PATHS, passwordChangeMiddleware, roleMiddleware, twoFactorSetupMiddleware } from "./roles.js";
+import { isDeviceAllowed, OPEN_PATHS, passwordChangeMiddleware, roleMiddleware, twoFactorSetupMiddleware } from "./roles.js";
 import { GuardRejection, guardedFetch, outbound } from "./outbound.js";
 import { deadArtwork } from "./dead-artwork.js";
 import { images } from "./images.js";
@@ -91,9 +91,15 @@ import { createLibraryProbe, type LibraryHealth } from "./library-probe.js";
 import { LibraryAutoScan } from "./library-autoscan.js";
 import { watchLibrary } from "./library-watch.js";
 import { ART_VARIANTS, ArtworkQueue, artNames, artOutput, artVariantKey, artworkBesideMedia, BACKDROP_OUTPUT, episodeArtName, fileMayUseFolderArtwork, findArtwork, type FolderListing, framePosition, galleryVariant, GALLERY_SIZE, pickArtwork, pictureShape, readFolderListing, POSTER_OUTPUT, saveBackdropPicture, saveFrame, savePicture, takePicture, saveGalleryPicture, type ArtShape, type ArtVariant, type Picture, type PictureOutcome, type PosterOutcome } from "./artwork.js";
-import { envCredentials, INTERNAL_TOKEN, parseCookies, readSession, sessionUserId, SESSION_COOKIE, type SessionInfo } from "./auth.js";
+import {
+  DEVICE_COOKIE, envCredentials, INTERNAL_TOKEN, parseCookies, readSession, secretEquals, sessionUserId,
+  SESSION_COOKIE, type SessionInfo,
+} from "./auth.js";
+import {
+  hashDeviceSecret, matchCredential, parseDeviceCookie,
+} from "./device-accounts.js";
 import { sessionRenewal } from "./session-renewal.js";
-import { DeviceRegistry, readDeviceNameHeader } from "./devices.js";
+import { deviceKeyOf, DeviceRegistry, readDeviceNameHeader } from "./devices.js";
 import { registerSignedInDeviceRoutes } from "./routes/signed-in-devices.js";
 import { RepeatFilter } from "./access-log.js";
 import { randomUUID } from "node:crypto";
@@ -131,7 +137,7 @@ import { registerAvatarRoutes } from "./routes/avatars.js";
 import { AvatarStore } from "./avatars.js";
 import { registerCatalogRoutes } from "./routes/catalog.js";
 import { registerContentRoutes } from "./routes/content.js";
-import { asyncRoute, viewerOf, type RouteContext } from "./routes/context.js";
+import { asyncRoute, viewerOf, type DevicePrincipal, type RouteContext } from "./routes/context.js";
 import { registerCurateRoutes } from "./routes/curate.js";
 import { registerDeviceRoutes } from "./routes/device.js";
 import { registerDiagnosticsRoutes } from "./routes/diagnostics.js";
@@ -885,6 +891,37 @@ const currentUser = (req: express.Request) => {
   const session = currentSession(req);
   return session ? findUserById(store.users(), session.userId) : undefined;
 };
+const devicePrincipals = new WeakMap<express.Request, DevicePrincipal | null>();
+const currentDevice = (req: express.Request): DevicePrincipal | undefined => {
+  const cached = devicePrincipals.get(req);
+  if (cached !== undefined) return cached ?? undefined;
+  const cookie = parseDeviceCookie(parseCookies(req.headers.cookie)[DEVICE_COOKIE]);
+  const session = currentSession(req);
+  const key = session ? deviceKeyOf(session) : cookie?.key;
+  if (!key) {
+    devicePrincipals.set(req, null);
+    return undefined;
+  }
+  const record = store.deviceAccounts()[key];
+  if (!record) {
+    const principal: DevicePrincipal | undefined = session ? { key, record: undefined, session } : undefined;
+    devicePrincipals.set(req, principal ?? null);
+    return principal;
+  }
+  const credential = cookie?.key === key ? matchCredential(record, cookie.secret, Date.now()) : undefined;
+  if (!session && !credential) {
+    devicePrincipals.set(req, null);
+    return undefined;
+  }
+  const principal: DevicePrincipal = {
+    key,
+    record,
+    ...(session ? { session } : {}),
+    ...(credential ? { credential } : {}),
+  };
+  devicePrincipals.set(req, principal);
+  return principal;
+};
 
 /** Which account a call speaks for. A request answers with the account its session names.
  *
@@ -1287,6 +1324,7 @@ app.use("/api", (req, res, next) => {
   if (OPEN_PATHS.has(req.path)) return next();
   if (internalMediaRequest(req) || airplayRequest(req)) return next();
   if (!currentUser(req)) {
+    if (isDeviceAllowed(req.method, req.path) && currentDevice(req)) return next();
     const client = clientAddress(req);
     // This one never reaches the error handler, so without a line here a run of refused
     // requests -- an expired session, or somebody trying the API from outside -- leaves no
@@ -1304,9 +1342,34 @@ app.use("/api", (req, res, next) => {
   }
   next();
 });
-const userForLimit = (req: express.Request) => currentUser(req)?.id;
+app.use("/api", async (req, _res, next) => {
+  const principal = currentDevice(req);
+  if (principal?.credential !== "pending") return next();
+  const cookie = parseDeviceCookie(parseCookies(req.headers.cookie)[DEVICE_COOKIE]);
+  if (!cookie) return next();
+  const now = Date.now();
+  const hash = hashDeviceSecret(cookie.secret);
+  try {
+    await store.update((state) => {
+      const record = state.deviceAccounts?.[principal.key];
+      if (!record) return false;
+      if (record.credential && secretEquals(record.credential, hash)) return false;
+      if (!record.pending?.some((entry) => entry.until > now && secretEquals(entry.hash, hash))) return false;
+      record.credential = hash;
+      delete record.pending;
+    });
+    devicePrincipals.delete(req);
+    next();
+  } catch (error) {
+    next(error);
+  }
+});
+const userForLimit = (req: express.Request) => currentUser(req)?.id ?? currentDevice(req)?.key;
 const authLimit = authRequestLimiter({ userId: userForLimit });
-app.use(["/api/auth/setup", "/api/auth/login", "/api/auth/password", "/api/auth/pin", "/api/profiles"], authLimit);
+app.use([
+  "/api/auth/setup", "/api/auth/login", "/api/auth/password", "/api/auth/pin", "/api/auth/logout",
+  "/api/auth/device", "/api/profiles",
+], authLimit);
 app.use("/api", apiRequestLimiter({
   userId: userForLimit,
   skip: (req) => internalMediaRequest(req) || Boolean(airplayRequest(req)) || isMediaTransferRequest(req),
@@ -1348,6 +1411,7 @@ app.use("/api", sessionRenewal({
   adopt: (req, token) => {
     req.headers.cookie = (req.headers.cookie ?? "").replace(new RegExp(`(^|;\\s*)${SESSION_COOKIE}=[^;]*`), `$1${SESSION_COOKIE}=${token}`);
     accessClaims.delete(req);
+    devicePrincipals.delete(req);
   },
 }));
 // Reads only memory; a row is written when something about the device changed, or once a day.
@@ -1384,7 +1448,7 @@ setInterval(() => {
 }, 1000).unref();
 
 const routeContext: RouteContext = {
-  store, signInHistory, signInPolicy, needsSetup, currentSession, currentUser, isSecure, stopOwnedPlayback, stopUserSessions,
+  store, signInHistory, signInPolicy, needsSetup, currentSession, currentUser, currentDevice, isSecure, stopOwnedPlayback, stopUserSessions,
   devices,
   forgetMediaPlayback: (userId) => mediaServers.forgetPlaybackAdmissions(userId),
   forgetPush: async (userId, target) => {

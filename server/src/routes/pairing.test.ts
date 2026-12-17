@@ -123,6 +123,7 @@ const mount = async (options: {
       const info = currentSession(req);
       return info ? findUserById(store.users(), info.userId) : undefined;
     },
+    currentDevice: () => undefined,
     isSecure: (req) => req.protocol === "https" || req.get("x-forwarded-proto") === "https",
     stopOwnedPlayback: async () => undefined,
     stopUserSessions: async () => undefined,

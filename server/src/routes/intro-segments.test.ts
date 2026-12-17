@@ -18,6 +18,7 @@ const mount = async (options: { secureMode?: boolean } = {}) => {
     needsSetup: () => false,
     currentSession: () => undefined,
     currentUser: () => undefined,
+    currentDevice: () => undefined,
     isSecure: () => false,
     stopOwnedPlayback: async () => undefined,
     stopUserSessions: async () => undefined,

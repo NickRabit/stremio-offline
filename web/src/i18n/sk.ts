@@ -3018,6 +3018,7 @@ export const sk: Catalog = {
   "users.sessionLifetime365": "1 rok",
   "users.sessionLifetime0": "Bez obmedzenia",
   "err.profileUnavailable": "Tento profil nie je k dispozícii.",
+  "err.tooManyAccounts": "Toto zariadenie si už pamätá maximálny počet účtov.",
   "err.badPin": "Nesprávny PIN.",
   "err.pinLocked": "Príliš veľa chybných PIN-ov. Použite heslo.",
   "err.pinRequired": "Najprv nastavte PIN.",
