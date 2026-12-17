@@ -141,8 +141,8 @@ internal fun FilmSeriesRow(
               true
             }
           }
-          Key.DirectionDown -> relatedShown &&
-            runCatching { state.relatedFocus.requestFocus() }.isSuccess
+          Key.DirectionDown -> (relatedShown && runCatching { state.relatedFocus.requestFocus() }.isSuccess) ||
+            state.addonRows.focusFirst(follow = true)
           else -> false
         }
       },

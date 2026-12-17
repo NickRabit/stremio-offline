@@ -189,6 +189,20 @@ test("GET /api/catalogs lists only enabled addons whose role is not source", asy
   ]);
 });
 
+test("GET /api/catalogs leaves out a catalogue requiring a studio extra", async (t) => {
+  const harness = await mount([
+    addon("catalog-addon", [
+      { type: "movie", id: "top", name: "Top" },
+      { type: "movie", id: "studio", name: "Studio", extra: [{ name: "studio", isRequired: true }] },
+    ]),
+  ]);
+  t.after(harness.close);
+
+  const response = await api(harness.base, "/api/catalogs");
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json() as Array<{ id: string }>).map((item) => item.id), ["top"]);
+});
+
 test("GET /api/searchable reports globalSearch per addon", async (t) => {
   const searchable = [{ type: "movie", id: "search", extra: [{ name: "search" }] }];
   const harness = await mount([
@@ -1014,6 +1028,71 @@ test("GET extras proxies addon related posters in secure mode without exposing t
     assert.match(body.related[0]?.poster ?? "", /^\/api\/image\//);
     assert.equal(body.relatedShape, "landscape");
     assert.equal(raw.includes("example.test"), false);
+  });
+});
+
+test("GET extras keeps a row's more target only when its addon declares a pinned catalogue and extras", async (t) => {
+  const record = offlineRelatedAddon();
+  record.manifest.catalogs = [
+    {
+      type: "movie",
+      id: "pinned",
+      extra: [{ name: "studio", isRequired: true }, { name: "year" }],
+    },
+    {
+      type: "movie",
+      id: "ordinary",
+      extra: [{ name: "studio" }],
+    },
+  ];
+  const item = { type: "movie", id: "mpa:test:2", name: "Second" };
+  const meta: MetaItem = {
+    id: "mpa:test:1",
+    type: "movie",
+    name: "Source",
+    offlineRelated: {
+      addon: record.key,
+      extension: {
+        v: 2,
+        rows: [
+          {
+            kind: "studio",
+            name: "Valid",
+            items: [item],
+            more: { type: "movie", catalog: "pinned", extra: { studio: "example-studio" } },
+          },
+          {
+            kind: "studio",
+            name: "Unpinned",
+            items: [item],
+            more: { type: "movie", catalog: "ordinary", extra: { studio: "example-studio" } },
+          },
+          {
+            kind: "studio",
+            name: "Undeclared",
+            items: [item],
+            more: { type: "movie", catalog: "pinned", extra: { other: "x" } },
+          },
+        ],
+      },
+    },
+  };
+  const harness = await mount([record], null, { cachedMeta: async () => meta });
+  t.after(harness.close);
+
+  const response = await api(harness.base, "/api/meta/movie/mpa:test:1/extras?language=en");
+  assert.equal(response.status, 200);
+  const body = await response.json() as { rows: Array<{ name: string; more?: unknown }> };
+  assert.deepEqual(body.rows.map((row) => [row.name, "more" in row]), [
+    ["Valid", true],
+    ["Unpinned", false],
+    ["Undeclared", false],
+  ]);
+  assert.deepEqual(body.rows[0]?.more, {
+    addon: record.key,
+    type: "movie",
+    catalog: "pinned",
+    extra: { studio: "example-studio" },
   });
 });
 
@@ -2996,4 +3075,91 @@ test("GET /api/catalog still checks access when the page comes from memory", asy
   t.after(user.close);
   const refused = await api(user.base, "/api/catalog?addon=private&type=movie&id=top");
   assert.equal(refused.status, 400, "a user the addon is not shared with is refused, cached page or not");
+});
+
+test("GET /api/catalog forwards a dotted named extra to the fake addon", async (t) => {
+  const records = [addon("named-forward", [{
+    type: "movie",
+    id: "example-studio",
+    extra: [{ name: "studio", isRequired: true }],
+  }])];
+  const harness = await mount(records);
+  t.after(harness.close);
+  const requested: string[] = [];
+
+  await withStubbedAddons((raw) => {
+    requested.push(new URL(raw).pathname);
+    return json({ metas: [] });
+  }, async () => {
+    const response = await api(harness.base, "/api/catalog?addon=named-forward&type=movie&id=example-studio&extra.studio=a");
+    assert.equal(response.status, 200);
+  });
+
+  assert.deepEqual(requested, ["/catalog/movie/example-studio/studio=a.json"]);
+});
+
+test("GET /api/catalog caches different named extra values apart", async (t) => {
+  const records = [addon("named-pages", [{
+    type: "movie",
+    id: "example-studio",
+    extra: [{ name: "studio", isRequired: true }],
+  }])];
+  const harness = await mount(records);
+  t.after(harness.close);
+  const requested: string[] = [];
+
+  await withStubbedAddons((raw) => {
+    const url = new URL(raw);
+    requested.push(url.pathname);
+    const value = url.pathname.endsWith("/studio=a.json") ? "a" : "b";
+    return json({ metas: [{ id: `mpa:example:${value}`, type: "movie", name: value.toUpperCase() }] });
+  }, async () => {
+    const page = async (value: string) => {
+      const response = await api(harness.base, `/api/catalog?addon=named-pages&type=movie&id=example-studio&extra.studio=${value}`);
+      assert.equal(response.status, 200);
+      return (await response.json() as Array<{ name: string }>)[0]?.name;
+    };
+
+    assert.equal(await page("a"), "A");
+    assert.equal(await page("b"), "B");
+    assert.equal(await page("a"), "A");
+  });
+
+  assert.deepEqual(requested, [
+    "/catalog/movie/example-studio/studio=a.json",
+    "/catalog/movie/example-studio/studio=b.json",
+  ]);
+});
+
+test("GET /api/catalog rejects undeclared, missing pinned and excess named extras without asking the addon", async (t) => {
+  const records = [addon("named-invalid", [
+    {
+      type: "movie",
+      id: "pinned",
+      extra: [{ name: "studio", isRequired: true }],
+    },
+    {
+      type: "movie",
+      id: "many",
+      extra: [{ name: "studio" }, { name: "country" }, { name: "year" }],
+    },
+  ])];
+  const harness = await mount(records);
+  t.after(harness.close);
+  let requests = 0;
+
+  await withStubbedAddons(() => {
+    requests += 1;
+    return json({ metas: [] });
+  }, async () => {
+    for (const pathname of [
+      "/api/catalog?addon=named-invalid&type=movie&id=many&extra.unknown=a",
+      "/api/catalog?addon=named-invalid&type=movie&id=pinned",
+      "/api/catalog?addon=named-invalid&type=movie&id=many&extra.studio=a&extra.country=b&extra.year=2020",
+    ]) {
+      assert.equal((await api(harness.base, pathname)).status, 400, pathname);
+    }
+  });
+
+  assert.equal(requests, 0);
 });

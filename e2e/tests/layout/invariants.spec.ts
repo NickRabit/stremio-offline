@@ -318,9 +318,9 @@ test.describe("layout invariants", () => {
     expect((await measure(".dl-menu-btn")).filter((entry) => entry.small), "download row menu buttons").toEqual([]);
 
     await goToView(page, "Domů");
-    const shelf = page.locator(".home-catalog-link").first();
+    const shelf = page.locator(".home-row .resume-show-all").first();
     if (await shelf.isVisible().catch(() => false)) {
-      expect((await measure(".home-catalog-link")).filter((entry) => entry.box.height < minimum), "Home shelf headings").toEqual([]);
+      expect((await measure(".home-row .resume-show-all")).filter((entry) => entry.small), "Home shelf Show all").toEqual([]);
     }
   });
 

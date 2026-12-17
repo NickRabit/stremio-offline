@@ -420,6 +420,12 @@ describe("query building", () => {
     expect(url()).toBe("/api/catalog?addon=alpha&type=movie&id=top&search=duna&skip=25&genre=sci-fi");
   });
 
+  it("sends named catalogue extras and their page offset", async () => {
+    fetchMock.mockResolvedValue(json([]));
+    await api.catalogPage("alpha", "movie", "studio", { studio: "example" }, 25);
+    expect(url()).toBe("/api/catalog?addon=alpha&type=movie&id=studio&extra.studio=example&skip=25");
+  });
+
   it("escapes identifiers that would otherwise break the path", async () => {
     fetchMock.mockResolvedValue(json({}));
     await api.meta("series", "tt123:1:2", "cs");

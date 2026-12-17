@@ -41,3 +41,17 @@ test("replacing a page counts its bytes once", () => {
   cache.clear();
   assert.equal(cache.bytes, 0);
 });
+
+test("page keys include named extra values independently of the order of their names", () => {
+  const cache = new CatalogPageCache();
+  const addon = {
+    key: "addon",
+    manifestUrl: "https://addon.example/manifest.json",
+    manifest: { id: "addon", name: "Addon", version: "1" },
+  };
+  const key = (extra?: Record<string, string>) => cache.key(addon, { type: "movie", id: "studio", skip: 0, extra });
+
+  assert.notEqual(key({ studio: "a" }), key({ studio: "b" }));
+  assert.notEqual(key({ studio: "a" }), key());
+  assert.equal(key({ studio: "a", year: "2020" }), key({ year: "2020", studio: "a" }));
+});

@@ -640,6 +640,12 @@
   <string name="detail_people">Obsada i twórcy</string>
   <string name="detail_people_hint_tv">OK wyszuka nazwisko</string>
   <string name="detail_related">Podobne tytuły</string>
+  <string name="detail_row_studio">Studio: %1$s</string>
+  <string name="detail_row_cast">Występuje: %1$s</string>
+  <string name="detail_row_collection">Kolekcja: %1$s</string>
+  <string name="detail_row_show_all">Pokaż wszystko</string>
+  <string name="detail_row_failed">Nie udało się wczytać tytułów.</string>
+  <string name="detail_row_empty">Nic tu nie ma.</string>
   <string name="film_series_title">Seria filmów</string>
   <string name="film_series_current">Ten film</string>
   <string name="film_series_local">W bibliotece</string>

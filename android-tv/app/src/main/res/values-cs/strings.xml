@@ -640,6 +640,12 @@
   <string name="detail_people">Herci a tvůrci</string>
   <string name="detail_people_hint_tv">OK vyhledá jméno v katalozích</string>
   <string name="detail_related">Podobné tituly</string>
+  <string name="detail_row_studio">Studio: %1$s</string>
+  <string name="detail_row_cast">Hraje: %1$s</string>
+  <string name="detail_row_collection">Kolekce: %1$s</string>
+  <string name="detail_row_show_all">Zobrazit vše</string>
+  <string name="detail_row_failed">Tituly se nepodařilo načíst.</string>
+  <string name="detail_row_empty">Nic tu není.</string>
   <string name="film_series_title">Filmová série</string>
   <string name="film_series_current">Tento film</string>
   <string name="film_series_local">V knihovně</string>

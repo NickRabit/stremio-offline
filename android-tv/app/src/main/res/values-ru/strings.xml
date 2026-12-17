@@ -640,6 +640,12 @@
   <string name="detail_people">Актёры и создатели</string>
   <string name="detail_people_hint_tv">OK ищет имя</string>
   <string name="detail_related">Похожие названия</string>
+  <string name="detail_row_studio">Студия: %1$s</string>
+  <string name="detail_row_cast">С участием: %1$s</string>
+  <string name="detail_row_collection">Коллекция: %1$s</string>
+  <string name="detail_row_show_all">Показать все</string>
+  <string name="detail_row_failed">Не удалось загрузить названия.</string>
+  <string name="detail_row_empty">Здесь ничего нет.</string>
   <string name="film_series_title">Серия фильмов</string>
   <string name="film_series_current">Этот фильм</string>
   <string name="film_series_local">В библиотеке</string>
