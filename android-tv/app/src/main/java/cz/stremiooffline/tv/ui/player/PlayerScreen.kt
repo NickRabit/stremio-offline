@@ -526,13 +526,13 @@ fun PlayerScreen(
     nextSubtitlesFor = nextTarget
   }
 
-  // Playing the title again from behind the question answers it (the remote's play key), so
-  // the ten-minute wait never closes a title someone is watching.
+  // The remote's play key answers the question, so the ten-minute wait never closes a title
+  // someone is watching: at the end it means "go on" and starts the next title, before the end
+  // it resumes this one.
   LaunchedEffect(wantsPlay) {
-    if (wantsPlay && stillAsk) {
-      stillAsk = false
-      upNextTrigger.dismiss()
-    }
+    if (!wantsPlay || !stillAsk) return@LaunchedEffect
+    stillAsk = false
+    if (ended && currentNext != null) startNext() else upNextTrigger.dismiss()
   }
 
   fun offerNext() {
@@ -1632,16 +1632,18 @@ fun PlayerScreen(
         }
       }
 
-      if (stillAsk && currentNext != null) {
+      // Shown for as long as the question stands, even if the next title is asked for again
+      // meanwhile (a session renewed after a wake): the paused player is never left without it.
+      if (stillAsk) {
         Box(
           Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)),
           contentAlignment = Alignment.Center,
         ) {
           StillWatchingPrompt(
-            nextTitle = currentNext!!.title,
+            nextTitle = currentNext?.title,
             onContinue = {
               stillAsk = false
-              startNext()
+              if (currentNext != null) startNext() else exoPlayer.play()
             },
             onStop = {
               stillAsk = false

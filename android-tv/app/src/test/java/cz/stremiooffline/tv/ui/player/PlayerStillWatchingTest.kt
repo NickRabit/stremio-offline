@@ -208,7 +208,7 @@ class PlayerStillWatchingTest {
   }
 
   @Test
-  fun `the remote's play key answers the prompt and keeps the title playing`() {
+  fun `the remote's play key at the end answers the prompt with the next episode`() {
     val api = series("2", 3)
     var exits = 0
     val player = mount(api) { exits += 1 }
@@ -218,6 +218,7 @@ class PlayerStillWatchingTest {
     compose.waitForIdle()
 
     compose.onNodeWithTag(TagStillWatching).assertDoesNotExist()
+    awaitNextStart(api, player, 3)
     assertTrue(player.playWhenReady)
     compose.mainClock.advanceTimeBy(STILL_WATCHING_TIMEOUT_MS + 100)
     compose.waitForIdle()
