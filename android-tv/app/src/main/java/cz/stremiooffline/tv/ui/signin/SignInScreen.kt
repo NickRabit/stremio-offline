@@ -128,6 +128,7 @@ fun SignInScreen(
   }
   BackHandler(enabled = state.pairing !is PairingState.Idle || (state.mode == SignInMode.AddAccount && onBack != null)) {
     when {
+      state.mode == SignInMode.AddAccount && state.busy -> Unit
       state.mode == SignInMode.AddAccount && onBack != null -> onBack()
       state.pairing !is PairingState.Idle -> viewModel.cancelPairing()
       state.challenge != null -> viewModel.cancelCode()

@@ -142,6 +142,126 @@ class SignInViewModelTest {
   }
 
   @Test
+  fun `add account password sign-in ignores the current session and logs in the typed account`() {
+    Dispatchers.setMain(Dispatchers.Unconfined)
+    val server = MockWebServer()
+    server.start()
+    try {
+      val stored = ServerAddress.parse(server.url("/").toString())!!
+      val store = MemoryStore(context).apply {
+        serverUrl = stored.display
+        saveSession(stored.origin, "current-session")
+        saveDevice(stored.origin, "nas.device")
+      }
+      var signedIn: String? = null
+      val viewModel = SignInViewModel(
+        store,
+        { username, _, _, _, _, _, _ -> signedIn = username },
+        deviceLabel = "Test TV",
+      )
+      server.enqueue(MockResponse().setBody("""{"status":"ok","version":"0.7.61"}"""))
+      server.enqueue(
+        MockResponse()
+          .addHeader("Set-Cookie", "stremio_offline_session=new-session; Path=/; HttpOnly; Max-Age=3600")
+          .addHeader("Set-Cookie", "stremio_offline_device=new-device; Path=/api; HttpOnly; Max-Age=3600")
+          .setBody("""{"username":"new","role":"user","mustChangePassword":false}"""),
+      )
+      server.enqueue(MockResponse().setBody("""{"username":"new","language":"cs"}"""))
+      server.enqueue(MockResponse().setBody("""{"startView":"home"}"""))
+
+      viewModel.reset(stored.display, null, SignInMode.AddAccount)
+      viewModel.onUsernameChange("new")
+      viewModel.onPasswordChange("secret")
+      viewModel.signIn()
+      settle(viewModel)
+
+      assertEquals("new", signedIn)
+      assertEquals("/api/status", server.takeRequest().path)
+      val login = server.takeRequest()
+      assertEquals("/api/auth/login", login.path)
+      val body = login.body.readUtf8()
+      assertTrue(body.contains("\"username\":\"new\""))
+      assertTrue(body.contains("\"password\":\"secret\""))
+      val cookie = login.getHeader("Cookie").orEmpty()
+      assertTrue(cookie.contains("stremio_offline_device=nas.device"))
+      assertTrue(!cookie.contains("stremio_offline_session="))
+      assertEquals("/api/auth/me", server.takeRequest().path)
+      assertEquals("/api/settings", server.takeRequest().path)
+      assertEquals("new-session", store.loadSession(stored.origin))
+      assertEquals("new-device", store.loadDevice(stored.origin))
+    } finally {
+      server.shutdown()
+      Dispatchers.setMain(dispatcher)
+    }
+  }
+
+  @Test
+  fun `add account two-step code also carries only the device cookie`() {
+    Dispatchers.setMain(Dispatchers.Unconfined)
+    val server = MockWebServer()
+    server.start()
+    try {
+      val stored = ServerAddress.parse(server.url("/").toString())!!
+      val store = MemoryStore(context).apply {
+        serverUrl = stored.display
+        saveSession(stored.origin, "current-session")
+        saveDevice(stored.origin, "nas.device")
+      }
+      var signedIn: String? = null
+      val viewModel = SignInViewModel(
+        store,
+        { username, _, _, _, _, _, _ -> signedIn = username },
+        deviceLabel = "Test TV",
+      )
+      server.enqueue(MockResponse().setBody("""{"status":"ok","version":"0.7.61"}"""))
+      server.enqueue(
+        MockResponse().setResponseCode(401)
+          .setBody("""{"messageKey":"err.secondFactorRequired","challenge":"tok"}"""),
+      )
+      server.enqueue(
+        MockResponse()
+          .addHeader("Set-Cookie", "stremio_offline_session=new-session; Path=/; HttpOnly; Max-Age=3600")
+          .addHeader("Set-Cookie", "stremio_offline_device=new-device; Path=/api; HttpOnly; Max-Age=3600")
+          .setBody("""{"username":"new","role":"user","mustChangePassword":false}"""),
+      )
+      server.enqueue(MockResponse().setBody("""{"username":"new","language":"cs"}"""))
+      server.enqueue(MockResponse().setBody("""{"startView":"home"}"""))
+
+      viewModel.reset(stored.display, null, SignInMode.AddAccount)
+      viewModel.onUsernameChange("new")
+      viewModel.onPasswordChange("secret")
+      viewModel.signIn()
+      settle(viewModel)
+
+      assertEquals("tok", viewModel.state.challenge)
+      assertEquals("/api/status", server.takeRequest().path)
+      val login = server.takeRequest()
+      assertEquals("/api/auth/login", login.path)
+      assertTrue(!login.getHeader("Cookie").orEmpty().contains("stremio_offline_session="))
+      assertEquals("current-session", store.loadSession(stored.origin))
+      assertEquals("nas.device", store.loadDevice(stored.origin))
+
+      viewModel.onCodeChange("123456")
+      viewModel.submitCode()
+      settle(viewModel)
+
+      assertEquals("new", signedIn)
+      val code = server.takeRequest()
+      assertEquals("/api/auth/login/code", code.path)
+      val cookie = code.getHeader("Cookie").orEmpty()
+      assertTrue(cookie.contains("stremio_offline_device=nas.device"))
+      assertTrue(!cookie.contains("stremio_offline_session="))
+      assertEquals("/api/auth/me", server.takeRequest().path)
+      assertEquals("/api/settings", server.takeRequest().path)
+      assertEquals("new-session", store.loadSession(stored.origin))
+      assertEquals("new-device", store.loadDevice(stored.origin))
+    } finally {
+      server.shutdown()
+      Dispatchers.setMain(dispatcher)
+    }
+  }
+
+  @Test
   fun `pairing starts with the stored device name`() = runTest(dispatcher) {
     val transport = FakeTransport(polls = ArrayDeque(listOf(PairingPollOutcome.Approved("owner", "cs"))))
     val viewModel = SignInViewModel(

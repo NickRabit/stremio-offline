@@ -542,8 +542,11 @@ class ApiClient(
           .post(payload.toRequestBody(mediaType))
           .build(),
       ).closing { response ->
-        if (!response.isSuccessful) return@closing null
-        if (device) 0 else readBody(response).decodeOrNull<LogoutResponse>()?.remaining
+        when (response.code) {
+          200 -> readBody(response).decodeOrNull<LogoutResponse>()?.remaining
+          204 -> 0
+          else -> null
+        }
       }
     } catch (_: ApiError) {
       null

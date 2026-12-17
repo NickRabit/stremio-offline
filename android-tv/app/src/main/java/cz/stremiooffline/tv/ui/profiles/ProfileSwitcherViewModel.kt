@@ -15,6 +15,7 @@ import cz.stremiooffline.tv.data.ForgetOutcome
 import cz.stremiooffline.tv.data.ProfileApi
 import cz.stremiooffline.tv.data.ProfileDto
 import cz.stremiooffline.tv.data.SwitchOutcome
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -47,6 +48,7 @@ class ProfileSwitcherViewModel(
   private val onNobody: () -> Unit = {},
   val mode: SwitcherMode = SwitcherMode.Normal,
   val child: Boolean = false,
+  private val onEmpty: () -> Unit = {},
 ) : ViewModel() {
 
   var profiles by mutableStateOf<List<ProfileDto>>(emptyList())
@@ -54,6 +56,8 @@ class ProfileSwitcherViewModel(
   var canAdd by mutableStateOf(false)
     private set
   var canSignOut by mutableStateOf(false)
+    private set
+  var canRemove by mutableStateOf(false)
     private set
   var step by mutableStateOf<SwitcherStep>(SwitcherStep.Choose)
     private set
@@ -95,7 +99,7 @@ class ProfileSwitcherViewModel(
   }
 
   fun remove(profile: ProfileDto) {
-    if (profile.current || child) return
+    if (profile.current || child || !canRemove) return
     start(profile, SwitcherAction.Remove)
   }
 
@@ -200,6 +204,8 @@ class ProfileSwitcherViewModel(
     viewModelScope.launch {
       val outcome = try {
         api.switchProfile(id, pin, password)
+      } catch (cancelled: CancellationException) {
+        throw cancelled
       } catch (_: Exception) {
         SwitchOutcome.Failed(ApiFailure.Generic)
       }
@@ -256,6 +262,8 @@ class ProfileSwitcherViewModel(
     viewModelScope.launch {
       val outcome = try {
         api.forgetProfile(profile.id, pin, password)
+      } catch (cancelled: CancellationException) {
+        throw cancelled
       } catch (_: Exception) {
         ForgetOutcome.Failed(ApiFailure.Generic)
       }
@@ -310,22 +318,35 @@ class ProfileSwitcherViewModel(
     nobody = false
     val answer = try {
       api.profiles()
+    } catch (cancelled: CancellationException) {
+      throw cancelled
     } catch (error: ApiError) {
+      if (mode == SwitcherMode.Chooser && (error.status == 401 || error.failure == ApiFailure.SessionExpired)) {
+        onEmpty()
+        return
+      }
       loadFailure = error.failure
       canAdd = false
       canSignOut = false
+      canRemove = false
       profiles = emptyList()
       return
     } catch (_: Exception) {
       loadFailure = ApiFailure.Generic
       canAdd = false
       canSignOut = false
+      canRemove = false
       profiles = emptyList()
+      return
+    }
+    if (mode == SwitcherMode.Chooser && answer.profiles.isEmpty()) {
+      onEmpty()
       return
     }
     profiles = answer.profiles
     canAdd = answer.canAdd
     canSignOut = answer.canSignOut
+    canRemove = answer.canRemove
     focusTarget = removedId?.let { neighbour(it, before) }
     val alone = profiles.none { !it.current }
     if (mode == SwitcherMode.Normal && alone && !(canAdd && !child)) {
@@ -374,9 +395,10 @@ class ProfileSwitcherViewModel(
       onNobody: () -> Unit = {},
       mode: SwitcherMode = SwitcherMode.Normal,
       child: Boolean = false,
+      onEmpty: () -> Unit = {},
       onSwitched: () -> Unit = {},
     ) = viewModelFactory {
-      initializer { ProfileSwitcherViewModel(api, onSwitched, onNobody, mode, child) }
+      initializer { ProfileSwitcherViewModel(api, onSwitched, onNobody, mode, child, onEmpty) }
     }
   }
 }

@@ -24,6 +24,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -302,6 +303,7 @@ class SessionViewModelSwitchTest {
     signedIn(session)
 
     server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":"Not signed in.","messageKey":"err.notSignedIn"}"""))
+    server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":"Not signed in.","messageKey":"err.notSignedIn"}"""))
     session.refreshPolicy()
     val state = settle(session)
 
@@ -435,6 +437,12 @@ class SessionViewModelSwitchTest {
     assertEquals(chooser, (session.state as SessionState.AddAccount).previous)
     session.cancelAddAccount()
     assertEquals(chooser, session.state)
+
+    session.noRememberedAccounts()
+    val gone = session.state
+    assertTrue("expected signed out, was $gone", gone is SessionState.SignedOut)
+    assertNull(store.loadSession(address.origin))
+    assertNull(store.loadDevice(address.origin))
   }
 
   @Test
@@ -486,6 +494,83 @@ class SessionViewModelSwitchTest {
 
     assertSame(before, session.state)
     assertEquals(2, server.requestCount)
+  }
+
+  @Test
+  fun `an unknown sign-out outcome checks the device accounts before choosing a screen`() {
+    server.start()
+    val address = ServerAddress.parse(server.url("/").toString())!!
+    val store = MemoryStore(context).apply {
+      serverUrl = address.display
+      saveSession(address.origin, "session")
+      saveDevice(address.origin, "nas.device")
+    }
+    server.enqueue(MockResponse().setBody("""{"username":"ondra","language":"cs"}"""))
+    server.enqueue(MockResponse().setBody("""{"startView":"home"}"""))
+    val session = session(store)
+    signedIn(session)
+
+    server.enqueue(MockResponse().setBody("{}"))
+    server.enqueue(
+      MockResponse().setBody(
+        """{"profiles":[{"id":"usr_1","username":"Jana","unlock":"pin","current":false}],"canAdd":true,"canSignOut":true,"canRemove":true}""",
+      ),
+    )
+    session.signOut()
+    val state = settle(session)
+
+    assertEquals(SessionState.Chooser(address.display), state)
+    assertNull(store.loadSession(address.origin))
+    assertEquals("nas.device", store.loadDevice(address.origin))
+  }
+
+  @Test
+  fun `an unknown sign-out outcome with no remembered account signs out without clearing the device`() {
+    server.start()
+    val address = ServerAddress.parse(server.url("/").toString())!!
+    val store = MemoryStore(context).apply {
+      serverUrl = address.display
+      saveSession(address.origin, "session")
+      saveDevice(address.origin, "nas.device")
+    }
+    server.enqueue(MockResponse().setBody("""{"username":"ondra","language":"cs"}"""))
+    server.enqueue(MockResponse().setBody("""{"startView":"home"}"""))
+    val session = session(store)
+    signedIn(session)
+
+    server.enqueue(MockResponse().setResponseCode(500))
+    server.enqueue(MockResponse().setBody("""{"profiles":[],"canAdd":false,"canSignOut":true,"canRemove":false}"""))
+    session.signOut()
+    val state = settle(session)
+
+    assertTrue("expected signed out, was $state", state is SessionState.SignedOut)
+    assertEquals(ApiFailure.SessionExpired, (state as SessionState.SignedOut).error)
+    assertNull(store.loadSession(address.origin))
+    assertEquals("nas.device", store.loadDevice(address.origin))
+  }
+
+  @Test
+  fun `an unknown sign-out outcome goes offline when the device listing cannot be reached`() {
+    server.start()
+    val address = ServerAddress.parse(server.url("/").toString())!!
+    val store = MemoryStore(context).apply {
+      serverUrl = address.display
+      saveSession(address.origin, "session")
+      saveDevice(address.origin, "nas.device")
+    }
+    server.enqueue(MockResponse().setBody("""{"username":"ondra","language":"cs"}"""))
+    server.enqueue(MockResponse().setBody("""{"startView":"home"}"""))
+    val session = session(store)
+    signedIn(session)
+
+    server.enqueue(MockResponse().setBody("{}"))
+    server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
+    session.signOut()
+    val state = settle(session)
+
+    assertEquals(SessionState.Offline(address.display), state)
+    assertNull(store.loadSession(address.origin))
+    assertEquals("nas.device", store.loadDevice(address.origin))
   }
 
   private class MemoryStore(context: Context) : SessionStore(context) {

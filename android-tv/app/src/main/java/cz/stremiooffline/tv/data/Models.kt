@@ -82,7 +82,7 @@ data class LanguageDto(val code: String = "", val name: String? = null)
 data class ErrorVars(val seconds: Int? = null)
 
 @Serializable
-data class LogoutResponse(val remaining: Int = 0)
+data class LogoutResponse(val remaining: Int? = null)
 
 @Serializable
 data class ErrorBody(

@@ -119,6 +119,7 @@ fun ProfileSwitcherScreen(
         profiles = viewModel.profiles,
         canAdd = viewModel.canAdd,
         canSignOut = viewModel.canSignOut,
+        canRemove = viewModel.canRemove,
         child = viewModel.child,
         mode = viewModel.mode,
         focusTarget = viewModel.focusTarget,
@@ -242,6 +243,7 @@ private fun ChooseStep(
   profiles: List<ProfileDto>,
   canAdd: Boolean,
   canSignOut: Boolean,
+  canRemove: Boolean,
   child: Boolean,
   mode: SwitcherMode,
   focusTarget: String?,
@@ -351,7 +353,7 @@ private fun ChooseStep(
         ProfileAvatar(
           profile = profile,
           onClick = { onChoose(profile) },
-          onLongClick = if (!profile.current) ({ if (!child) onRemove(profile) }) else null,
+          onLongClick = if (!profile.current) ({ if (!child && canRemove) onRemove(profile) }) else null,
           onLongPressStarted = onLongPressStarted,
           modifier = Modifier.focusRequester(requesters.getValue(profile.id)),
         )

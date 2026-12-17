@@ -86,8 +86,9 @@ class ProfileSwitcherScreenTest {
     onSignOutDevice: (() -> Unit)? = null,
     mode: SwitcherMode = SwitcherMode.Normal,
     child: Boolean = false,
+    onEmpty: () -> Unit = {},
   ): ProfileSwitcherViewModel {
-    val viewModel = ProfileSwitcherViewModel(api, onSwitched, onNobody, mode, child)
+    val viewModel = ProfileSwitcherViewModel(api, onSwitched, onNobody, mode, child, onEmpty)
     scenario.onActivity { activity ->
       activity.setContent {
         ProfileSwitcherScreen(
@@ -483,6 +484,51 @@ class ProfileSwitcherScreenTest {
     compose.onNodeWithTag(TagPinPad).assertDoesNotExist()
     compose.onNodeWithTag(TagProfileRemoveConfirm).assertDoesNotExist()
     assertTrue(api.forgetCalls.isEmpty())
+  }
+
+  @Test
+  fun `chooser ignores long press when the server does not allow removal`() {
+    val profiles = listOf(
+      ProfileDto("usr_jana", "Jana", "pin"),
+      ProfileDto("usr_kids", "Kids", "none"),
+    )
+    val api = FakeProfileApi(profiles, canSignOutValue = true, canRemoveValue = false)
+    mount(api, mode = SwitcherMode.Chooser, onSignOutDevice = {})
+
+    compose.onNodeWithTag(profileTag("usr_jana")).assertIsFocused()
+    longPress(profileTag("usr_jana"))
+
+    compose.onNodeWithTag(TagProfileSwitcher).assertExists()
+    compose.onNodeWithTag(TagPinPad).assertDoesNotExist()
+    compose.onNodeWithTag(TagProfileRemoveConfirm).assertDoesNotExist()
+    assertTrue(api.forgetCalls.isEmpty())
+  }
+
+  @Test
+  fun `chooser reports an empty account list`() {
+    var gone = 0
+    mount(
+      FakeProfileApi(emptyList(), canSignOutValue = true),
+      mode = SwitcherMode.Chooser,
+      onEmpty = { gone += 1 },
+    )
+
+    assertEquals(1, gone)
+  }
+
+  @Test
+  fun `chooser reports an unauthorized account list`() {
+    var gone = 0
+    val api = FakeProfileApi().apply {
+      profilesError = ApiError(ApiFailure.SessionExpired, status = 401)
+    }
+    mount(
+      api,
+      mode = SwitcherMode.Chooser,
+      onEmpty = { gone += 1 },
+    )
+
+    assertEquals(1, gone)
   }
 
   @Test

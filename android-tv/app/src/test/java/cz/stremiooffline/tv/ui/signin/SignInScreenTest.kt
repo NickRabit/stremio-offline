@@ -114,6 +114,22 @@ class SignInScreenTest {
   }
 
   @Test
+  fun `add account ignores Back until the sign-in is no longer busy`() {
+    var backs = 0
+    val actions = FakeActions(Ready.copy(mode = SignInMode.AddAccount, busy = true))
+    mount(actions, onBack = { backs += 1 })
+
+    compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+    compose.waitForIdle()
+    assertEquals(0, backs)
+
+    compose.runOnIdle { actions.state = actions.state.copy(busy = false) }
+    compose.waitForIdle()
+    compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+    assertEquals(1, backs)
+  }
+
+  @Test
   fun `down moves address to username to password to sign in without OK`() {
     mount()
 

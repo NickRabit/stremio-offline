@@ -298,7 +298,7 @@ class ApiClientTest {
 
     server.enqueue(
       MockResponse().setBody(
-        """{"profiles":[{"id":"usr_1","username":"Jana","unlock":"none","expired":true,"avatar":{"kind":"custom","url":"/api/avatar/usr_1?v=1"}}],"canAdd":true,"canSignOut":false}""",
+        """{"profiles":[{"id":"usr_1","username":"Jana","unlock":"none","expired":true,"avatar":{"kind":"custom","url":"/api/avatar/usr_1?v=1"}}],"canAdd":true,"canSignOut":false,"canRemove":true}""",
       ),
     )
     val profiles = client(start()).profiles()
@@ -307,6 +307,7 @@ class ApiClientTest {
     assertEquals(true, profile.expired)
     assertEquals(true, profiles.canAdd)
     assertEquals(false, profiles.canSignOut)
+    assertEquals(true, profiles.canRemove)
   }
 
   @Test
@@ -389,6 +390,10 @@ class ApiClientTest {
     val logout = server.takeRequest()
     assertEquals("/api/auth/logout", logout.path)
     assertEquals("{}", logout.body.readUtf8())
+
+    server.enqueue(MockResponse().setBody("{}"))
+    assertNull(api.logout())
+    assertEquals("/api/auth/logout", server.takeRequest().path)
 
     server.enqueue(MockResponse().setResponseCode(204))
     assertEquals(0, api.logout(device = true))

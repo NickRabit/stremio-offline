@@ -25,6 +25,7 @@ data class ProfilesDto(
   val profiles: List<ProfileDto> = emptyList(),
   val canAdd: Boolean = false,
   val canSignOut: Boolean = false,
+  val canRemove: Boolean = false,
 )
 
 @Serializable

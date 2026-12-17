@@ -284,7 +284,7 @@ Elsewhere:
   a recovery code; **Sign in with phone** (below) works too. An administrator
   who still has to set up the factor is asked to do it in the web interface
   first. A profile with the factor is not entered from the TV's switcher by
-  password: sign out and sign in as that account.
+  password: use **Add account** and sign in as that account.
 - **An administrator** can turn another account's factor off in **Settings →
   Users →** the account → **Turn off two-factor sign-in**, for a lost phone.
   The account is signed out everywhere.

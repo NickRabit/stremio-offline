@@ -232,7 +232,7 @@ class SignInViewModel(
     viewModelScope.launch {
       state = state.copy(check = ServerCheck.Checking)
       try {
-        val version = stagedClient(address).status().version
+        val version = stagedClient(address, includeSession = state.mode != SignInMode.AddAccount).status().version
         if (isCurrent(mine)) state = state.copy(check = ServerCheck.Found(version))
       } catch (error: ApiError) {
         if (isCurrent(mine)) state = state.copy(check = ServerCheck.Failed(error.failure))
@@ -252,32 +252,35 @@ class SignInViewModel(
     val username = state.username
     val password = state.password
     val server = state.server
+    val addAccount = state.mode == SignInMode.AddAccount
     val mine = generation
     viewModelScope.launch {
       state = state.copy(busy = true, error = null, errorSeconds = null, check = ServerCheck.Checking)
-      val api = stagedClient(address)
+      val api = stagedClient(address, includeSession = !addAccount)
       try {
         val version = api.status().version
         if (!isCurrent(mine)) return@launch
         state = state.copy(check = ServerCheck.Found(version))
-        val existing = runCatching { api.me() }.getOrNull()
-        if (!isCurrent(mine)) return@launch
-        when (val me = existing) {
-          MeResult.Setup -> return@launch fail(ApiFailure.NeedsSetup)
-          is MeResult.SignedIn -> {
-            succeed(
-              address,
-              me.username,
-              me.language,
-              api,
-              mine,
-              child = me.child,
-              catalogue = me.catalogue,
-              avatar = me.avatar,
-            )
-            return@launch
+        if (!addAccount) {
+          val existing = runCatching { api.me() }.getOrNull()
+          if (!isCurrent(mine)) return@launch
+          when (val me = existing) {
+            MeResult.Setup -> return@launch fail(ApiFailure.NeedsSetup)
+            is MeResult.SignedIn -> {
+              succeed(
+                address,
+                me.username,
+                me.language,
+                api,
+                mine,
+                child = me.child,
+                catalogue = me.catalogue,
+                avatar = me.avatar,
+              )
+              return@launch
+            }
+            null -> Unit
           }
-          null -> Unit
         }
         afterLogin(api, api.login(username, password, deviceName()), address, mine)
       } catch (error: ApiError) {
@@ -309,9 +312,10 @@ class SignInViewModel(
       return
     }
     val mine = generation
+    val addAccount = state.mode == SignInMode.AddAccount
     viewModelScope.launch {
       state = state.copy(busy = true, error = null, errorSeconds = null)
-      val api = stagedClient(address)
+      val api = stagedClient(address, includeSession = !addAccount)
       try {
         afterLogin(api, api.loginCode(challenge, code, deviceName()), address, mine)
       } catch (error: ApiError) {
@@ -576,9 +580,9 @@ class SignInViewModel(
 
   private fun isCurrent(expected: Long): Boolean = generation == expected
 
-  private fun stagedClient(address: ServerAddress): ApiClient {
+  private fun stagedClient(address: ServerAddress, includeSession: Boolean = true): ApiClient {
     val memory = MemorySessionPersistence()
-    memory.saveSession(address.origin, store.loadSession(address.origin))
+    memory.saveSession(address.origin, store.loadSession(address.origin).takeIf { includeSession })
     memory.saveDevice(address.origin, store.loadDevice(address.origin))
     return ApiClient(address, CookieStore(address.origin, memory))
   }

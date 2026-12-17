@@ -271,6 +271,14 @@ class SessionViewModel(
     state = current.previous
   }
 
+  fun noRememberedAccounts() {
+    store.clearSession()
+    store.clearDevice()
+    SpoilerSetting.lastKnown = false
+    ResumeOpenSetting.lastKnown = false
+    state = SessionState.SignedOut(store.serverUrl ?: DEFAULT_ADDRESS, null)
+  }
+
   /** The interface language of this session: /api/auth/me answers it at first, a Settings pick
    *  replaces it. It is the one place the app's language lives, so a locale change cannot
    *  re-apply an older one when the activity is recreated. */
@@ -294,11 +302,14 @@ class SessionViewModel(
       store.clearSession()
       SpoilerSetting.lastKnown = false
       ResumeOpenSetting.lastKnown = false
-      if (address != null && remaining != null && remaining > 0) {
-        state = SessionState.Chooser(address.display)
-      } else {
-        store.clearDevice()
-        state = SessionState.SignedOut(address?.display ?: DEFAULT_ADDRESS, null)
+      when {
+        address == null -> state = SessionState.SignedOut(DEFAULT_ADDRESS, null)
+        remaining == null -> state = expiredState(address)
+        remaining > 0 -> state = SessionState.Chooser(address.display)
+        else -> {
+          store.clearDevice()
+          state = SessionState.SignedOut(address.display, null)
+        }
       }
     }
   }
@@ -383,6 +394,9 @@ class SessionViewModel(
       deviceApi.profiles()
     } catch (cancelled: CancellationException) {
       throw cancelled
+    } catch (error: ApiError) {
+      if (error.failure == ApiFailure.Unreachable) return SessionState.Offline(address.display)
+      null
     } catch (_: Exception) {
       null
     }
@@ -463,6 +477,7 @@ private fun AppContent() {
           factory = ProfileSwitcherViewModel.factory(
             chooserApi,
             mode = SwitcherMode.Chooser,
+            onEmpty = session::noRememberedAccounts,
             onSwitched = session::switchedProfile,
           ),
         )
