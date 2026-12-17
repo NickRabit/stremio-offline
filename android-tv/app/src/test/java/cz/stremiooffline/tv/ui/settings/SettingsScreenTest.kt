@@ -120,6 +120,7 @@ class SettingsScreenTest {
     press(Key.DirectionDown); focusRow(TagSettingsRowDeviceStreamSort)
     press(Key.DirectionDown); focusRow(TagSettingsRowStartView)
     press(Key.DirectionDown); focusRow(TagSettingsRowUpNext)
+    press(Key.DirectionDown); focusRow(TagSettingsRowStillWatching)
     press(Key.DirectionDown); focusRow(TagSettingsRowSkipSegments)
     press(Key.DirectionDown); focusRow(TagSettingsRowHideSpoilers)
     press(Key.DirectionDown); focusRow(TagSettingsRowSkipBackSubtitles)
@@ -127,6 +128,7 @@ class SettingsScreenTest {
     press(Key.DirectionUp); focusRow(TagSettingsRowSkipBackSubtitles)
     press(Key.DirectionUp); focusRow(TagSettingsRowHideSpoilers)
     press(Key.DirectionUp); focusRow(TagSettingsRowSkipSegments)
+    press(Key.DirectionUp); focusRow(TagSettingsRowStillWatching)
     press(Key.DirectionUp); focusRow(TagSettingsRowUpNext)
   }
 
@@ -143,6 +145,8 @@ class SettingsScreenTest {
     // between and under them are not focusable.
     press(Key.DirectionDown)
     focusRow(TagSettingsRowUpNext)
+    press(Key.DirectionDown)
+    focusRow(TagSettingsRowStillWatching)
     press(Key.DirectionDown)
     focusRow(TagSettingsRowSkipSegments)
     press(Key.DirectionDown)
@@ -170,7 +174,7 @@ class SettingsScreenTest {
     val rows = listOf(
       TagSettingsRowServer, TagSettingsRowAccount, TagSettingsRowAvatar, TagSettingsRowUiLanguage, TagSettingsRowAudio,
       TagSettingsRowSubtitle, TagSettingsRowSubtitleStyle, TagSettingsRowStreamSort, TagSettingsRowDeviceName, TagSettingsRowDeviceStreamSort,
-      TagSettingsRowStartView, TagSettingsRowUpNext,
+      TagSettingsRowStartView, TagSettingsRowUpNext, TagSettingsRowStillWatching,
       TagSettingsRowSkipSegments, TagSettingsRowHideSpoilers, TagSettingsRowSkipBackSubtitles, TagSettingsRowResumeOpen,
       TagSettingsRowHomeLayout, TagSettingsRowPreferConversion,
       TagSettingsRowIdleScreen, TagSettingsRowDiagnostics,
@@ -201,6 +205,8 @@ class SettingsScreenTest {
     press(Key.DirectionDown)
     focusRow(TagSettingsRowUpNext)
     press(Key.DirectionDown)
+    focusRow(TagSettingsRowStillWatching)
+    press(Key.DirectionDown)
     focusRow(TagSettingsRowSkipSegments)
     press(Key.DirectionDown)
     focusRow(TagSettingsRowHideSpoilers)
@@ -231,6 +237,8 @@ class SettingsScreenTest {
     press(Key.DirectionUp)
     focusRow(TagSettingsRowSkipSegments)
     press(Key.DirectionUp)
+    focusRow(TagSettingsRowStillWatching)
+    press(Key.DirectionUp)
     focusRow(TagSettingsRowUpNext)
     press(Key.DirectionUp)
     focusRow(TagSettingsRowStartView)
@@ -240,7 +248,7 @@ class SettingsScreenTest {
   fun `OK on the Continue watching row switches to play at once and back, and Home follows`() {
     val api = fake()
     mount(api)
-    repeat(15) { press(Key.DirectionDown) }
+    repeat(16) { press(Key.DirectionDown) }
     focusRow(TagSettingsRowResumeOpen)
     compose.onNodeWithTag(TagSettingsRowResumeOpen).assertTextContains("Open the title detail", substring = true)
 
@@ -271,7 +279,7 @@ class SettingsScreenTest {
   fun `OK on the prefer conversion row flips it and stores it on the device`() {
     preferences().preferConversion = false
     mount(fake())
-    repeat(17) { press(Key.DirectionDown) }
+    repeat(18) { press(Key.DirectionDown) }
     focusRow(TagSettingsRowPreferConversion)
     compose.onNodeWithTag(TagSettingsRowPreferConversion).assertTextContains("Off", substring = true)
 
@@ -285,7 +293,7 @@ class SettingsScreenTest {
   fun `toggling the prefer conversion row writes nothing to the server`() {
     val api = fake()
     mount(api)
-    repeat(17) { press(Key.DirectionDown) }
+    repeat(18) { press(Key.DirectionDown) }
     focusRow(TagSettingsRowPreferConversion)
 
     press(Key.DirectionCenter)
@@ -509,7 +517,7 @@ class SettingsScreenTest {
     cz.stremiooffline.tv.diagnostics.AppLog.clear()
     cz.stremiooffline.tv.diagnostics.AppLog.record("WARN", "API GET /api/home", mapOf("status" to "403"))
     mount(api)
-    repeat(19) { press(Key.DirectionDown) }
+    repeat(20) { press(Key.DirectionDown) }
     focusRow(TagSettingsRowDiagnostics)
 
     press(Key.DirectionCenter)
@@ -528,7 +536,7 @@ class SettingsScreenTest {
     api.bundleFailure = ApiFailure.Forbidden
     api.bundleFailureMessage = "Client logs are turned off on this server."
     mount(api)
-    repeat(19) { press(Key.DirectionDown) }
+    repeat(20) { press(Key.DirectionDown) }
     focusRow(TagSettingsRowDiagnostics)
 
     press(Key.DirectionCenter)
@@ -543,7 +551,7 @@ class SettingsScreenTest {
     val api = fake()
     api.bundleFailure = ApiFailure.Unreachable
     mount(api)
-    repeat(19) { press(Key.DirectionDown) }
+    repeat(20) { press(Key.DirectionDown) }
     focusRow(TagSettingsRowDiagnostics)
 
     press(Key.DirectionCenter)

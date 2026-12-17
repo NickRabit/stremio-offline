@@ -92,6 +92,7 @@ import cz.stremiooffline.tv.playback.SubtitleDelay
 import cz.stremiooffline.tv.playback.VersionProgress
 import cz.stremiooffline.tv.playback.VttCue
 import cz.stremiooffline.tv.playback.SegmentKind
+import cz.stremiooffline.tv.playback.StillWatchingGate
 import cz.stremiooffline.tv.playback.fitSegments
 import cz.stremiooffline.tv.playback.UpNextTrigger
 import cz.stremiooffline.tv.playback.activeSegment
@@ -247,6 +248,8 @@ fun PlayerScreen(
   var restoreFocus by remember { mutableStateOf<FocusRequester?>(null) }
   var nextEpisode by remember { mutableStateOf<NextEpisode?>(null) }
   var nextCard by remember { mutableStateOf(false) }
+  val stillWatching = remember { StillWatchingGate() }
+  var stillAsk by remember { mutableStateOf(false) }
   // The picture reached its end; a seek back or the next session clears it.
   var ended by remember { mutableStateOf(false) }
   // The library is still being asked for a next episode, so an end now waits for its answer.
@@ -523,6 +526,24 @@ fun PlayerScreen(
     nextSubtitlesFor = nextTarget
   }
 
+  // Playing the title again from behind the question answers it (the remote's play key), so
+  // the ten-minute wait never closes a title someone is watching.
+  LaunchedEffect(wantsPlay) {
+    if (wantsPlay && stillAsk) {
+      stillAsk = false
+      upNextTrigger.dismiss()
+    }
+  }
+
+  fun offerNext() {
+    if (stillWatching.shouldAsk(settings.stillWatching)) {
+      exoPlayer.pause()
+      stillAsk = true
+    } else {
+      nextCard = true
+    }
+  }
+
   // The detail resolved the next catalogue episode: it replaces the ended one in this session, and
   // the sources the detail offers now belong to it.
   LaunchedEffect(nextTarget) {
@@ -555,6 +576,7 @@ fun PlayerScreen(
     addonSubtitles = emptyList()
     nextEpisode = null
     nextCard = false
+    stillAsk = false
     fileReplaced = false
     replacementSources = null
     replacementSourcesLoading = false
@@ -1137,7 +1159,7 @@ fun PlayerScreen(
   LaunchedEffect(ended, currentNext, nextPending, advancing, state.error) {
     if (!ended || advancing || state.error != null) return@LaunchedEffect
     when (endAction(currentNext != null, nextPending)) {
-      EndAction.OfferNext -> nextCard = true
+      EndAction.OfferNext -> offerNext()
       EndAction.Wait -> Unit
       EndAction.Leave -> leave()
     }
@@ -1166,7 +1188,7 @@ fun PlayerScreen(
       controller.seekTo(segment.range.end)
     }
     val nextPoint = upNextPoint(settings.upNextAt, state.duration, segments?.outro)
-    if (upNextTrigger.observe(position, nextPoint, playing && currentNext != null)) nextCard = true
+    if (!stillAsk && upNextTrigger.observe(position, nextPoint, playing && currentNext != null)) offerNext()
     previousPosition = position
   }
 
@@ -1399,7 +1421,7 @@ fun PlayerScreen(
     seekKept = state.seekKept,
     trackKept = state.trackKept,
     sourceKept = sourceKept,
-    modal = tracksOpen || diagnosticsOpen || sourcesOpen || qualityOpen || chaptersOpen || nextCard || state.error != null,
+    modal = tracksOpen || diagnosticsOpen || sourcesOpen || qualityOpen || chaptersOpen || nextCard || stillAsk || state.error != null,
     // The timeline takes the target at once: a press inside the next poll would otherwise be
     // counted from the old place.
     onSeek = {
@@ -1459,6 +1481,7 @@ fun PlayerScreen(
     speed = speed.effective,
     modifier = Modifier.onPreviewKeyEvent { event ->
       if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+      stillWatching.noteInput()
       mediaKey(event.key, exoPlayer, playing, onExit) ?: false
     },
     topLayer = {
@@ -1594,6 +1617,10 @@ fun PlayerScreen(
               title = currentNext!!.title,
               rating = currentNext!!.rating,
               onPlay = { startNext() },
+              onTimeout = {
+                stillWatching.autoAdvanced()
+                startNext()
+              },
               onDismiss = {
                 nextCard = false
                 upNextTrigger.dismiss()
@@ -1602,6 +1629,30 @@ fun PlayerScreen(
               focus = nextFocus,
             )
           }
+        }
+      }
+
+      if (stillAsk && currentNext != null) {
+        Box(
+          Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)),
+          contentAlignment = Alignment.Center,
+        ) {
+          StillWatchingPrompt(
+            nextTitle = currentNext!!.title,
+            onContinue = {
+              stillAsk = false
+              startNext()
+            },
+            onStop = {
+              stillAsk = false
+              leave()
+            },
+            onDismiss = {
+              stillAsk = false
+              upNextTrigger.dismiss()
+              restoreFocus = playFocus
+            },
+          )
         }
       }
 

@@ -74,6 +74,53 @@ class SettingsPlaybackSettingsTest {
   }
 
   @Test
+  fun `still watching shows the default when the server has no value`() {
+    mount(FakeTvApi())
+
+    compose.onNodeWithTag(TagSettingsRowStillWatching).performScrollTo()
+    compose.onNodeWithTag(TagSettingsRowStillWatching).assertTextContains("Still watching?", substring = true)
+    compose.onNodeWithTag(TagSettingsRowStillWatching).assertTextContains("After 3 episodes", substring = true)
+  }
+
+  @Test
+  fun `still watching can be off`() {
+    val api = FakeTvApi().apply {
+      settingsValue = SettingsResponse(stillWatching = "3")
+    }
+    mount(api)
+    compose.onNodeWithTag(TagSettingsRowStillWatching).requestFocus()
+    press(Key.DirectionCenter)
+    listOf("off", "2", "3", "4", "5").forEach {
+      compose.onNodeWithTag(settingsOptionTag("stillWatching", it)).assertExists()
+    }
+    compose.onNodeWithTag(settingsOptionTag("stillWatching", "3")).assertIsFocused()
+
+    repeat(2) { press(Key.DirectionUp) }
+    compose.onNodeWithTag(settingsOptionTag("stillWatching", "off")).assertIsFocused()
+    press(Key.DirectionCenter)
+
+    assertEquals(listOf("stillWatching" to "off"), api.settingsPatches)
+    assertEquals("off", api.settingsValue.stillWatching)
+    compose.onNodeWithTag(TagSettingsRowStillWatching).assertTextContains("Never", substring = true)
+  }
+
+  @Test
+  fun `a failed still watching save rolls the row back`() {
+    val api = FakeTvApi().apply {
+      settingsValue = SettingsResponse(stillWatching = "3")
+      settingsFailure = ApiFailure.Forbidden
+    }
+    mount(api)
+    compose.onNodeWithTag(TagSettingsRowStillWatching).requestFocus()
+    press(Key.DirectionCenter)
+    repeat(2) { press(Key.DirectionUp) }
+    press(Key.DirectionCenter)
+
+    assertEquals(listOf("stillWatching" to "off"), api.settingsPatches)
+    compose.onNodeWithTag(TagSettingsRowStillWatching).assertTextContains("After 3 episodes", substring = true)
+  }
+
+  @Test
   fun `the automatic skip toggle writes a JSON boolean`() {
     val api = FakeTvApi()
     mount(api)
