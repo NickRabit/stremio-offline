@@ -2252,6 +2252,16 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   // Nothing plays on by itself, so the film is over: the player steps aside and leaves the detail
   // view on screen instead of sitting on the last frame. A film with another file beside it offers
   // that file on the transport, but never plays it on its own.
+  /** Continue on Still watching?: the next title when there still is one; otherwise the
+   *  current title plays on, or -- when it has already ended -- the player closes the way
+   *  the end of the last episode does. */
+  const continueWatching = () => {
+    if (onNextRef.current) { void startNext(); return; }
+    const video = videoRef.current;
+    if (!video || video.ended) { closePlayer(); return; }
+    void video.play().catch(() => undefined);
+  };
+
   const finishPlayback = () => {
     if (!onNext || !autoNext) return closePlayer();
     offerNext();
@@ -2502,7 +2512,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
         <span>{t("player.stillWatchingBody")}</span>
         {nextTitle && <small>{t("player.upNext")} {nextTitle}</small>}
         <div>
-          <button className="primary" autoFocus disabled={nextBusy} onClick={() => { noteInput(); setStillAsk(false); void startNext(); }}>{t("player.stillWatchingContinue")}</button>
+          <button className="primary" autoFocus disabled={nextBusy} onClick={() => { noteInput(); setStillAsk(false); continueWatching(); }}>{t("player.stillWatchingContinue")}</button>
           <button onClick={() => { setStillAsk(false); closePlayer(); }}>{t("player.stillWatchingStop")}</button>
         </div>
       </div> : upNext && <div className="player-up-next" role="status">

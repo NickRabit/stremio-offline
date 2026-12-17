@@ -44,4 +44,12 @@ class StillWatchingTest {
     assertEquals(0, gate.autoAdvances)
     assertFalse(gate.shouldAsk("3"))
   }
+
+  @Test
+  fun `Continue plays the next title, resumes the current one, or leaves after its end`() {
+    assertEquals(StillWatchingContinue.NEXT, stillWatchingContinue(hasNext = true, ended = true))
+    assertEquals(StillWatchingContinue.NEXT, stillWatchingContinue(hasNext = true, ended = false))
+    assertEquals(StillWatchingContinue.RESUME, stillWatchingContinue(hasNext = false, ended = false))
+    assertEquals(StillWatchingContinue.LEAVE, stillWatchingContinue(hasNext = false, ended = true))
+  }
 }

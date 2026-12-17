@@ -92,7 +92,9 @@ import cz.stremiooffline.tv.playback.SubtitleDelay
 import cz.stremiooffline.tv.playback.VersionProgress
 import cz.stremiooffline.tv.playback.VttCue
 import cz.stremiooffline.tv.playback.SegmentKind
+import cz.stremiooffline.tv.playback.StillWatchingContinue
 import cz.stremiooffline.tv.playback.StillWatchingGate
+import cz.stremiooffline.tv.playback.stillWatchingContinue
 import cz.stremiooffline.tv.playback.fitSegments
 import cz.stremiooffline.tv.playback.UpNextTrigger
 import cz.stremiooffline.tv.playback.activeSegment
@@ -1616,7 +1618,10 @@ fun PlayerScreen(
             NextEpisodeOffer(
               title = currentNext!!.title,
               rating = currentNext!!.rating,
-              onPlay = { startNext() },
+              onPlay = {
+                stillWatching.noteInput()
+                startNext()
+              },
               onTimeout = {
                 stillWatching.autoAdvanced()
                 startNext()
@@ -1642,8 +1647,13 @@ fun PlayerScreen(
           StillWatchingPrompt(
             nextTitle = currentNext?.title,
             onContinue = {
+              stillWatching.noteInput()
               stillAsk = false
-              if (currentNext != null) startNext() else exoPlayer.play()
+              when (stillWatchingContinue(currentNext != null, ended)) {
+                StillWatchingContinue.NEXT -> startNext()
+                StillWatchingContinue.RESUME -> exoPlayer.play()
+                StillWatchingContinue.LEAVE -> leave()
+              }
             },
             onStop = {
               stillAsk = false
