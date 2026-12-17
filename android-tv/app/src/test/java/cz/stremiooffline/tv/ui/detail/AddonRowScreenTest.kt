@@ -67,6 +67,27 @@ class AddonRowScreenTest {
   }
 
   @Test
+  fun `a related row shows the related heading and loads its related extra`() {
+    val relatedExtra = mapOf("related" to "example-title")
+    val relatedMore = RowMoreDto("example-addon", "movie", "example-related", relatedExtra)
+    val relatedArgs = AddonRowArgs(
+      row = TitleRowDto(kind = "related", more = relatedMore),
+      type = "movie",
+      id = "current",
+    )
+    val api = FakeTvApi().apply {
+      catalogExtraPages[catalogPageKey("example-addon", "movie", "example-related", relatedExtra)] =
+        listOf(listOf(meta("m1")))
+    }
+
+    mount(api, relatedArgs)
+    compose.waitUntil(5_000) { api.catalogPageRequests.isNotEmpty() }
+    compose.onNodeWithText("More like this").assertExists()
+    compose.onNodeWithTag(relatedTitleTag("m1")).assertExists()
+    assertEquals(relatedExtra, api.catalogPageRequests.first().extra)
+  }
+
+  @Test
   fun `focus near the end pages with skip and stops when a page adds nothing new`() {
     val first = (0 until 8).map { meta("m$it") }
     val api = FakeTvApi().apply {

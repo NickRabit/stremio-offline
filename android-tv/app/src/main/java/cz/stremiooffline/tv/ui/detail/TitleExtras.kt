@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Glow
+import androidx.tv.material3.Icon
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
@@ -77,12 +78,14 @@ import cz.stremiooffline.tv.catalog.Languages
 import cz.stremiooffline.tv.catalog.Streams
 import cz.stremiooffline.tv.data.LibraryTitleDto
 import cz.stremiooffline.tv.data.RelatedTitleDto
+import cz.stremiooffline.tv.data.RowMoreDto
 import cz.stremiooffline.tv.data.AudioFactsDto
 import cz.stremiooffline.tv.data.FilmSeriesDto
 import cz.stremiooffline.tv.data.StreamDto
 import cz.stremiooffline.tv.data.UNKNOWN_MEDIA_SERVER_LABEL
 import cz.stremiooffline.tv.data.TitleExtrasDto
 import cz.stremiooffline.tv.data.TitlePersonDto
+import cz.stremiooffline.tv.data.TitleRowDto
 import cz.stremiooffline.tv.data.TitleVideoDto
 import cz.stremiooffline.tv.data.TvApi
 import cz.stremiooffline.tv.episodeCode
@@ -115,6 +118,7 @@ const val TagTitleExtrasMetacritic = "title_extras_metacritic"
 const val TagTitleExtrasLetterboxd = "title_extras_letterboxd"
 const val TagTitleExtrasVideos = "title_extras_videos"
 const val TagTitleTech = "title_tech"
+internal const val RELATED_SHOW_ALL_KEY = "related:show-all"
 
 fun titlePersonTag(name: String): String = "title_person_$name"
 fun relatedTitleTag(id: String): String = "related_title_$id"
@@ -618,6 +622,13 @@ fun TitleExtrasRows(
   }
   val relatedState = rememberLazyListState()
   val castState = rememberLazyListState()
+  val relatedMore = extras.relatedMore
+  val rowOpener = LocalAddonRowOpener.current
+  val showsRelatedAll = relatedMore != null && rowOpener != null
+  val relatedPreview = if (showsRelatedAll) extras.related.take(AddonRowPreview) else extras.related
+  val relatedShowAllFocus = remember { FocusRequester() }
+  val relatedRestoreKey = LocalAddonRowRestoreKey.current
+  var restoredRelatedKey by remember { mutableStateOf<String?>(null) }
   fun upFromRelated(): Boolean = when {
     state.focusFilmSeries() -> true
     videosShown -> runCatching { state.videoFocus.requestFocus() }.isSuccess
@@ -644,6 +655,19 @@ fun TitleExtrasRows(
       runCatching { state.relatedFocus.requestFocus() }
     }
     state.restoreRelatedId = null
+  }
+  LaunchedEffect(relatedRestoreKey, showsRelatedAll, relatedPreview.size) {
+    if (relatedRestoreKey == null) {
+      restoredRelatedKey = null
+      return@LaunchedEffect
+    }
+    if (!showsRelatedAll || relatedRestoreKey != RELATED_SHOW_ALL_KEY || restoredRelatedKey == relatedRestoreKey) {
+      return@LaunchedEffect
+    }
+    relatedState.scrollToItem(relatedPreview.size)
+    awaitFrame()
+    restoredRelatedKey = relatedRestoreKey
+    runCatching { relatedShowAllFocus.requestFocus() }
   }
   LaunchedEffect(cast, state.restorePersonKey) {
     val wanted = state.restorePersonKey ?: return@LaunchedEffect
@@ -834,7 +858,7 @@ fun TitleExtrasRows(
             }
           },
       ) {
-        itemsIndexed(extras.related, key = { index, title -> "${title.type}:${title.id}:$index" }) { index, title ->
+        itemsIndexed(relatedPreview, key = { index, title -> "${title.type}:${title.id}:$index" }) { index, title ->
           val restore = state.restoreRelatedId == title.id
           RelatedCard(
             title = title,
@@ -851,6 +875,16 @@ fun TitleExtrasRows(
             shape = extras.relatedShape,
           )
         }
+        if (showsRelatedAll && relatedMore != null && rowOpener != null) {
+          item(key = RELATED_SHOW_ALL_KEY) {
+            RelatedShowAllCard(
+              more = relatedMore,
+              shape = extras.relatedShape,
+              onClick = rowOpener,
+              modifier = Modifier.focusRequester(relatedShowAllFocus),
+            )
+          }
+        }
       }
     }
 
@@ -864,6 +898,44 @@ fun TitleExtrasRows(
       )
     }
   }
+}
+
+@Composable
+private fun RelatedShowAllCard(
+  more: RowMoreDto,
+  shape: String?,
+  onClick: (TitleRowDto, String) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val showAll = stringResource(R.string.detail_row_show_all)
+  RelatedCard(
+    title = RelatedTitleDto(name = showAll),
+    imageUrl = null,
+    onClick = {
+      onClick(
+        TitleRowDto(
+          kind = "related",
+          name = "",
+          items = emptyList(),
+          more = more,
+          shape = shape,
+        ),
+        RELATED_SHOW_ALL_KEY,
+      )
+    },
+    modifier = modifier,
+    shape = shape,
+    label = showAll,
+    tag = RELATED_SHOW_ALL_KEY,
+    face = {
+      Icon(
+        ShowAllIcon,
+        contentDescription = null,
+        tint = Tokens.Text,
+        modifier = Modifier.align(Alignment.Center).size(40.dp),
+      )
+    },
+  )
 }
 
 fun Modifier.downIntoExtras(state: TitleExtrasState): Modifier = onPreviewKeyEvent { event ->

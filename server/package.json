@@ -1,7 +1,7 @@
 {
   "name": "@stremio-offline/server",
   "private": true,
-  "version": "0.7.264",
+  "version": "0.7.265",
   "license": "MIT",
   "type": "module",
   "scripts": {

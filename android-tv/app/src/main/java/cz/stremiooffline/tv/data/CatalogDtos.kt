@@ -72,6 +72,7 @@ data class TitleExtrasDto(
   val people: List<TitlePersonDto> = emptyList(),
   val related: List<RelatedTitleDto> = emptyList(),
   val relatedShape: String? = null,
+  val relatedMore: RowMoreDto? = null,
   val rows: List<TitleRowDto> = emptyList(),
   val ageRating: String? = null,
   val ageRatingRegion: String? = null,
