@@ -9,7 +9,7 @@ needs VAAPI. See [Hardware acceleration](hardware-acceleration.md) for the setup
 
 ## Direction and delivery order
 
-Rechecked against `origin/main` at `4c80080f` (0.7.262) on 2026-12-16.
+Rechecked against `origin/main` at `0495e548` (0.7.266) on 2026-12-17.
 The order the owner set on 2026-11-29 and 2026-12-04 is complete: notifications,
 following a series from the television, and collections, lists and smarter Home
 rows have all shipped, and the private addon for Stremio and Nuvio on a Samsung
@@ -19,8 +19,11 @@ in 0.7.235 and 0.7.237. On 2026-12-12 the owner chose **Trakt** as the next
 item (row 1 below); its six Trakt slices shipped in 0.7.246, 0.7.254 and
 0.7.259, and only Simkl remains of it. Since then the device list (0.7.258),
 related titles sent by an addon (0.7.261) and, chosen by the owner on
-2026-12-16, subtitles after a skip back (0.7.262) have shipped. The order after
-them is still the owner's choice among the **Proposed** rows. The rows marked **Proposed** come from a comparison with Plex, Jellyfin, Emby,
+2026-12-16, subtitles after a skip back (0.7.262) have shipped, followed by
+addon rows on the detail (0.7.264 to 0.7.266). On 2026-12-17 the owner chose
+**Still watching?** as the next item (row 1 below), on by default and
+switchable per account. The order after it is still the owner's choice among
+the **Proposed** rows. The rows marked **Proposed** come from a comparison with Plex, Jellyfin, Emby,
 Stremio and Nuvio on 2026-11-05, extended on 2026-11-18, 2026-11-29 and 2026-12-03 (see
 [Ideas from comparable apps](#ideas-from-comparable-apps)); they have no order
 until the owner sets one. [Implementation risk](#implementation-risk) says
@@ -37,7 +40,8 @@ metadata store, or scheduler for each platform.
 
 | Order | Current opportunity | What remains |
 | --- | --- | --- |
-| 1 (next) | Trakt done; Simkl remains | Trakt shipped in six slices ([trakt-simkl-spec.md](trakt-simkl-spec.md)): connect and send on the web and desktop (0.7.246); history import with a sync every three hours and **Sync now**, the watchlist as a synced list pinned to Home, and connecting from the Android TV settings with a code and QR (0.7.254); *Mark unwatched* as a history removal, editing the watchlist from here and live scrobbling (0.7.259). Simkl is last, after Trakt has run in daily use. Later, not planned: ratings, a one-time Stremio import. See [Trakt and Simkl](#trakt-and-simkl). |
+| 1 (next) | Still watching? | After several episodes or random titles played one after another without any input, the player pauses and asks whether anyone is still watching, so a television left on does not stream all night from the NAS or a debrid service. Per account, on by default, on the web, desktop and Android TV. See [Rechecked on 2026-12-17](#rechecked-on-2026-12-17). |
+| 2 | Trakt done; Simkl remains | Trakt shipped in six slices ([trakt-simkl-spec.md](trakt-simkl-spec.md)): connect and send on the web and desktop (0.7.246); history import with a sync every three hours and **Sync now**, the watchlist as a synced list pinned to Home, and connecting from the Android TV settings with a code and QR (0.7.254); *Mark unwatched* as a history removal, editing the watchlist from here and live scrobbling (0.7.259). Simkl is last, after Trakt has run in daily use. Later, not planned: ratings, a one-time Stremio import. See [Trakt and Simkl](#trakt-and-simkl). |
 | Implemented | Collections, lists and smarter Home rows | Four steps in the order the owner set on 2026-12-04: film series in the title detail (shipped in 0.7.187 on the web and the Android TV catalogue detail) and then optionally grouped in the library (0.7.188, web); lists an adult shares read-only and pins to Home, with one list as a child's fourth Home row chosen by an administrator (0.7.189, web and Android TV); a "Because you watched" row from TMDB recommendations of a recently finished title, local copies first (0.7.190, web and Android TV); Home rows from a filter (0.7.191, edited on the web, drawn on both). Since 0.7.194, **To list** sits in the library menus as well. Still open: Jellyfin and Emby libraries in filter rows, an automatic MDBList Home row, and missing films of a series. Linked MDBList lists already reach Home by pinning. [Specification](collections-lists-spec.md); see also [Collections and lists](#collections-and-lists) and [Smarter Home rows](#smarter-home-rows). |
 | Implemented | Notifications | ntfy (0.7.177) and Web Push in desktop browsers, Android Chrome and the iPhone home-screen app (0.7.185). The owner closed this track on 2026-12-03: no Telegram or desktop system notifications are planned. See [Notifications](#notifications). |
 | Implemented | Following a series from the television | A bell on the Android TV catalogue detail follows a series, only to be told or with automatic downloads (start, rules, audio wait, library), and shows, changes, pauses or ends an existing follow (0.7.186). See [Android TV](#android-tv). |
@@ -61,7 +65,7 @@ metadata store, or scheduler for each platform.
 | Implemented | Addon order per resource | Separate addon orders for sources, catalogs and search, with administrator defaults and ordinary-account overrides, edited in **Settings → Add-ons** (0.7.218). See [Rechecked on 2026-11-29](#rechecked-on-2026-11-29). |
 | Implemented | Plex as a third media server | Plex Media Server libraries beside Jellyfin and Emby, as one more kind of remote library: a plex.tv code instead of a password, servers the account owns, read-only, every byte through the NAS, the same grants, Home rows, detail, playback, progress and copies on the web, desktop and Android TV (0.7.212). Still open: a test with a plex.tv friend and a managed account. [Specification](plex-provider-spec.md); see also [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
 | Implemented | What a Continue watching card opens | Per account: open the title detail (default) or play at once, in **Settings → Appearance** on the web and desktop and in Settings on Android TV; the card menu offers the other one (0.7.203). See [Home page](home-spec.md#card-behaviour). |
-| Implemented | Related titles from an addon | An addon can send the related titles of a title page in its metadata, without IMDb or TMDB ids; a non-empty list replaces the TMDB one, and wide or square cards keep their shape on the web, desktop and Android TV (0.7.261). Planned next: studio, performer and collection rows with a see-all grid, starting with an analysis. [Agent task](addon-related-titles-agent-task.md), [title detail](title-detail-spec.md). |
+| Implemented | Related titles from an addon | An addon can send the related titles of a title page in its metadata, without IMDb or TMDB ids; a non-empty list replaces the TMDB one, and wide or square cards keep their shape on the web, desktop and Android TV (0.7.261). Since 0.7.264 an addon can also send up to three studio, performer or collection rows, each opening its full list as a grid with **Show all** (0.7.265 and 0.7.266 put that button beside every row heading). [Agent task](addon-related-titles-agent-task.md), [title detail](title-detail-spec.md). |
 | Implemented | Subtitles after a skip back | With subtitles off or hidden, a skip back of up to 30 seconds shows them for the replayed seconds, as Emby 4.10.2 does, on the web, desktop and Android TV (0.7.262). An account setting turns it off. See [Audio tracks and subtitles](playback.md#audio-tracks-and-subtitles). |
 | Implemented | Episode ratings and season posters | A TMDB rating beside each episode and the season's own poster as the season choice in the full detail on the web, desktop and Android TV, and the rating on the TV player's Up next card (0.7.209). A rating appears only on an episode matched safely, and the spoiler setting hides it on unwatched episodes. [Specification](episode-ratings-spec.md); see also [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
 | Implemented | Import lists from other services | Bring an IMDb or Letterboxd list into [Collections and lists](#collections-and-lists), or link one from MDBList so it stays current (0.7.217). See [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
@@ -72,6 +76,9 @@ metadata store, or scheduler for each platform.
 | Implemented | Catalogue: panel or detail, one tile scale | Each account chooses whether a catalogue title opens the side panel (default, unchanged) or the full title detail with a full-width grid; children always get the detail (0.7.180). One tile width per size step on every page, with a new **Extra large** step (0.7.181), and the catalogue header folds on scroll at every window size (0.7.183). |
 | Implemented | Idle screen on the television | After a chosen time without input outside the player (off, 5, 10, 15 or 30 minutes; 10 by default), a slow slideshow of artwork from the account's Tonight and Recently added rows; OK opens the title, any other key returns, and the TV's own sleep settings still apply (0.7.230). See [Idle screen](android-tv-spec.md#idle-screen). |
 | Implemented | Device list per account | Each account sees the browsers, desktop apps and televisions signed in to it, renames them, signs one out remotely or signs out the other devices with the password; administrators see each account's devices with addresses (0.7.258). See [Device list](#device-list). |
+| Proposed | Second subtitle and audio language | A second preferred language used when the first is missing, and a subtitle menu that can show only the preferred languages (Stremio). See [Rechecked on 2026-12-17](#rechecked-on-2026-12-17). |
+| Proposed | Zoom and crop in the player | Fill a 16:9 screen with a 21:9 or 4:3 picture (Emby 4.10.3). See [Rechecked on 2026-12-17](#rechecked-on-2026-12-17). |
+| Proposed | Smaller player and library extras | A long press that turns subtitles on or off on the television, a status per title (watching, planned, finished, dropped) that filters the library and hides dropped series from Continue watching, premieres of unfollowed library series in the calendar, and a clock in the web player. See [Rechecked on 2026-12-17](#rechecked-on-2026-12-17). |
 | Proposed, later | Send to the television; watch together | Pick a title on the phone and play it on the TV app with the phone as a remote; two devices playing in step. Larger work, after the items above. |
 | Implemented | Several authenticator apps | Up to five named authenticator apps per account for two-factor sign-in: add one with a code from another app or a recovery code, remove one without touching the rest. See [Accounts](users.md#two-factor-sign-in) and [two-factor-apps-spec.md](two-factor-apps-spec.md). |
 | Implemented | Two-factor sign-in | Authenticator-app codes with recovery codes, optional for adults and mandatory for administrators when chosen; recovery through `ADMIN_PASSWORD_RESET` and the desktop's **Recover an account…**, which since 0.7.176 needs the account's own one-time desktop recovery key. The Android TV app asks for the code itself after the password (0.7.174). See [Accounts](users.md#two-factor-sign-in). |
@@ -115,6 +122,11 @@ Shipped in `main`; implementation details live in the linked guides.
 - **Device list** (0.7.258): each account sees, renames and signs out the
   devices signed in to it; administrators see every account's devices.
   [users.md](users.md#signed-in-devices).
+- **Addon rows on the detail** (0.7.264 to 0.7.266): besides its related
+  titles, an addon can send studio, performer and collection rows, each with a
+  **Show all** grid, on the web, desktop and Android TV; one cold detail now
+  asks the addon for its metadata once (0.7.263).
+  [addon-related-titles-agent-task.md](addon-related-titles-agent-task.md).
 - **Trakt** (0.7.246, 0.7.254, 0.7.259): each adult account connects its own
   Trakt with a code on the web, desktop or Android TV; finished films and
   episodes are sent and *Mark unwatched* removes them, the history is imported
@@ -1053,6 +1065,52 @@ desktop app (the owner does not want torrents handled here beyond the existing
 Real-Debrid hand-off), Usenet sources and a memory-only torrent cache (Nuvio),
 and Plex's new free live channels.
 
+### Rechecked on 2026-12-17
+
+Compared again with Stremio (Tech Updates #91 to #93, Web 6.2), NuvioTV
+(1.2.0 betas 5 to 8), Jellyfin 12.0, Emby 4.10.3 and Plex's 2026 summary, and
+checked against `main` at 0.7.266. Already here and not repeated: the finish
+time in the player, search suggestions, chapter marks, blurred unwatched
+episodes, play random and per-profile progress.
+
+Two proposed items gained weight: **automatic subtitle sync** shipped in
+Stremio on every platform (a button on the web and desktop, automatic on
+selecting a subtitle on Android TV) and in NuvioTV as a sync panel with
+audio-based alignment; Plex shipped **dialogue boost and volume
+normalization**. See [Subtitles](#subtitles) and [Player extras](#player-extras).
+
+New items; none exists in the code today unless the item says so:
+
+- **Still watching?** (Jellyfin 12.0) — chosen by the owner on 2026-12-17 as
+  the next item. When the player moves on by itself (the next episode, the
+  next random title) several times in a row with no input from the viewer, it
+  pauses and asks whether anyone is still watching; any answer or key
+  continues. Per account, on by default.
+- **A second subtitle and audio language** (Stremio Web 6.2): a second
+  preferred language for when the first is missing, for example Czech and then
+  English subtitles, and an option to list only the preferred languages in the
+  subtitle menu (the current track, a local file and Off stay). Today an
+  account has one audio and one subtitle language.
+- **Zoom and crop** (Emby 4.10.3 "smart cover" and custom zoom): fill the
+  screen with a 21:9 or 4:3 picture at the cost of its edges. Neither the web
+  nor the TV player offers it today.
+- **Subtitles on or off with a long press** (NuvioTV 1.2.0 beta 7): on the
+  television, without opening the tracks panel. Goes with
+  [Subtitles after a skip back](#rechecked-on-2026-12-03).
+- **A status per title** (NuvioTV 1.2.0 beta 7, Simkl): watching, planned,
+  finished or dropped, set from watching where it can be, used as a library
+  filter, and a dropped series leaves Continue watching. Fits beside Simkl,
+  whose lists use the same statuses.
+- **Premieres of library series that are not followed** (NuvioTV 1.2.0
+  beta 6): the calendar shows new episodes of series in a library even when
+  nobody follows them.
+- **A clock in the web player** (Stremio Web 6.2): the Android TV player
+  already shows the time; the web player shows only the finish time.
+
+Also noticed and declined: torrent loading statistics and Stremio's native
+streaming server (no torrents here), the community addons page, frame-by-frame
+stepping (Jellyfin 12.0), and Jellyfin's books and Live TV work.
+
 ### Two-factor sign-in
 
 Delivered; see [Done](#done) and [two-factor-spec.md](two-factor-spec.md). The
@@ -1304,7 +1362,7 @@ implements it too. Elsewhere a cheaper implementer with a clear task is enough.
 | --- | --- | --- |
 | Strongest model throughout | Library bulk rename, guided library split, the system audit and refactoring, send to the television and watch together | Moving files on the NAS together with metadata, favourites and progress must survive a crash and never delete on uncertainty; real-time sync spans three clients. |
 | Strongest model for design and review | Trakt and Simkl, Plex as a media server, NFO files, the remote bitrate cap, notifications, automatic subtitle sync, two-factor sign-in, sign-in security | Tokens and two-way sync conflicts; writes on the NAS; telling LAN from remote; never revealing a title an account or a child may not see; audio alignment that must not make subtitles worse; a second factor or a ban that must never lock the only administrator out, and a client address that must not be taken from a header nobody vouches for. |
-| Cheaper implementer | Finish time, progressive seeking, spoiler-safe Up next, interface scale, more ratings, subtitle styling on the TV, night audio, smarter Home rows, idle screen, collections, Home spotlight, media keys, addon order per resource, what Continue watching opens, subtitles after a skip back, episode ratings and season posters, list import |  Contained client or read-only server work with existing patterns to follow. |
+| Cheaper implementer | Finish time, progressive seeking, spoiler-safe Up next, interface scale, more ratings, subtitle styling on the TV, night audio, smarter Home rows, idle screen, collections, Home spotlight, media keys, addon order per resource, what Continue watching opens, subtitles after a skip back, still watching, a second subtitle and audio language, zoom and crop, the smaller player and library extras, episode ratings and season posters, list import |  Contained client or read-only server work with existing patterns to follow. |
 
 ## Engineering health
 
