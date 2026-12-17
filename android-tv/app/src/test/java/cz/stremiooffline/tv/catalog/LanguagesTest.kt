@@ -127,21 +127,87 @@ class LanguagesTest {
   @Test
   fun `pickAddonSubtitle stays silent over dialogue the viewer understands`() {
     val items = listOf(sub("a", "cs"), sub("b", "en"))
-    assertNull(Languages.pickAddonSubtitle(items, preferred = "cs", spoken = "cs", understood = "cs"))
+    assertNull(Languages.pickAddonSubtitle(items, preferred = "cs", spoken = "cs", understood = "cs", second = null))
   }
 
   @Test
-  fun `pickAddonSubtitle prefers the asked language and falls back to English`() {
+  fun `pickAddonSubtitle prefers the asked language`() {
     val items = listOf(sub("a", "de"), sub("b", "en"), sub("c", "cs"))
-    assertEquals("c", Languages.pickAddonSubtitle(items, preferred = "cs", spoken = "de", understood = "cs")?.subtitleId)
-    assertEquals("b", Languages.pickAddonSubtitle(items, preferred = "fr", spoken = "de", understood = "cs")?.subtitleId)
-    assertNull(Languages.pickAddonSubtitle(listOf(sub("a", "de")), preferred = "fr", spoken = "de", understood = "cs"))
+    assertEquals(
+      "c",
+      Languages.pickAddonSubtitle(items, preferred = "cs", spoken = "de", understood = "cs", second = "de")?.subtitleId,
+    )
+  }
+
+  @Test
+  fun `pickAddonSubtitle falls back to the second language`() {
+    val items = listOf(sub("a", "de"), sub("b", "en"))
+    assertEquals(
+      "a",
+      Languages.pickAddonSubtitle(items, preferred = "cs", spoken = "fr", understood = "cs", second = "de")?.subtitleId,
+    )
+  }
+
+  @Test
+  fun `pickAddonSubtitle has no second language when it is none`() {
+    val items = listOf(sub("a", "de"), sub("b", "en"))
+    assertNull(
+      Languages.pickAddonSubtitle(items, preferred = "cs", spoken = "fr", understood = "cs", second = "none"),
+    )
+  }
+
+  @Test
+  fun `pickAddonSubtitle skips a second language equal to the first`() {
+    val items = listOf(sub("a", "de"))
+    assertNull(
+      Languages.pickAddonSubtitle(items, preferred = "cs", spoken = "fr", understood = "cs", second = "cs"),
+    )
+  }
+
+  @Test
+  fun `pickAddonSubtitle normalises addon and preference aliases`() {
+    assertEquals(
+      "a",
+      Languages.pickAddonSubtitle(
+        listOf(sub("a", "cze")),
+        preferred = "fr",
+        spoken = "de",
+        understood = "cs",
+        second = "cs",
+      )?.subtitleId,
+    )
+    assertEquals(
+      "b",
+      Languages.pickAddonSubtitle(
+        listOf(sub("b", "cs-CZ")),
+        preferred = "cs",
+        spoken = "de",
+        understood = "fr",
+        second = null,
+      )?.subtitleId,
+    )
+  }
+
+  @Test
+  fun `pickAddonSubtitle does not fall back to English when the second language is German`() {
+    assertNull(
+      Languages.pickAddonSubtitle(
+        listOf(sub("a", "en")),
+        preferred = "cs",
+        spoken = "fr",
+        understood = "cs",
+        second = "de",
+      ),
+    )
   }
 
   @Test
   fun `pickAddonSubtitle matches a regional tag by its language`() {
     val items = listOf(sub("a", "pt-BR"))
-    assertEquals("a", Languages.pickAddonSubtitle(items, preferred = "pt", spoken = "en", understood = "cs")?.subtitleId)
+    assertEquals(
+      "a",
+      Languages.pickAddonSubtitle(items, preferred = "pt", spoken = "en", understood = "cs", second = null)?.subtitleId,
+    )
   }
 
   private fun sub(id: String, lang: String?) =

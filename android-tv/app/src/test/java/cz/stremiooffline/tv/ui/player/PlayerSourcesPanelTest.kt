@@ -636,6 +636,7 @@ class PlayerSourcesPanelTest {
       subtitleLanguage: String?,
       subtitleOff: Boolean,
       quality: Int?,
+      addonSubtitleLanguages: List<String>,
     ): PlaybackDescriptorDto {
       startedSources += sourceId
       startedTimes += time
@@ -665,6 +666,7 @@ class PlayerSourcesPanelTest {
       subtitleLanguage: String?,
       subtitleOff: Boolean,
       quality: Int?,
+      addonSubtitleLanguages: List<String>,
     ): PlaybackDescriptorDto {
       startedSources += sourceId
       startedTimes += time
@@ -688,6 +690,7 @@ class PlayerSourcesPanelTest {
       subtitleLanguage: String?,
       subtitleOff: Boolean,
       quality: Int?,
+      addonSubtitleLanguages: List<String>,
     ): PlaybackDescriptorDto {
       startedSources += sourceId
       startedTimes += time
@@ -708,6 +711,7 @@ class PlayerSourcesPanelTest {
       subtitleLanguage: String?,
       subtitleOff: Boolean,
       quality: Int?,
+      addonSubtitleLanguages: List<String>,
     ): PlaybackDescriptorDto {
       startedSources += sourceId
       startedTimes += time

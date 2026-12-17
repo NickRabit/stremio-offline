@@ -31,6 +31,8 @@ data class SettingsState(
   val uiLanguage: String? = null,
   val audioLanguage: String? = null,
   val subtitleLanguage: String? = null,
+  val secondSubtitleLanguage: String? = null,
+  val subtitleMenuPreferredOnly: Boolean = false,
   /** Wire value of the account's default source order: `rule:<id>`, a fixed order, or legacy `recommended`. */
   val streamSort: String? = null,
   val startView: String? = null,
@@ -143,6 +145,8 @@ class SettingsViewModel(
         uiLanguage = settings?.uiLanguage,
         audioLanguage = settings?.audioLanguage,
         subtitleLanguage = settings?.subtitleLanguage,
+        secondSubtitleLanguage = settings?.secondSubtitleLanguage,
+        subtitleMenuPreferredOnly = settings?.subtitleMenuPreferredOnly ?: false,
         streamSort = settings?.streamSort,
         startView = settings?.startView,
         upNextAt = settings?.upNextAt,
@@ -356,6 +360,19 @@ class SettingsViewModel(
     }
   }
 
+  fun setSecondSubtitleLanguage(code: String) {
+    val before = state.secondSubtitleLanguage
+    state = state.copy(secondSubtitleLanguage = code, error = null)
+    viewModelScope.launch {
+      try {
+        val answer = api.updateSettings("secondSubtitleLanguage", code)
+        answer.secondSubtitleLanguage?.let { state = state.copy(secondSubtitleLanguage = it) }
+      } catch (error: ApiError) {
+        state = state.copy(secondSubtitleLanguage = before, error = error.failure)
+      }
+    }
+  }
+
   fun setStreamSort(value: String) {
     val before = state.streamSort
     state = state.copy(streamSort = value, error = null)
@@ -447,6 +464,20 @@ class SettingsViewModel(
         state = state.copy(skipBackSubtitles = answer.skipBackSubtitles)
       } catch (error: ApiError) {
         state = state.copy(skipBackSubtitles = before, error = error.failure)
+      }
+    }
+  }
+
+  fun toggleSubtitleMenuPreferredOnly() {
+    val before = state.subtitleMenuPreferredOnly
+    val next = !before
+    state = state.copy(subtitleMenuPreferredOnly = next, error = null)
+    viewModelScope.launch {
+      try {
+        val answer = api.updateSettingFlag("subtitleMenuPreferredOnly", next)
+        state = state.copy(subtitleMenuPreferredOnly = answer.subtitleMenuPreferredOnly)
+      } catch (error: ApiError) {
+        state = state.copy(subtitleMenuPreferredOnly = before, error = error.failure)
       }
     }
   }

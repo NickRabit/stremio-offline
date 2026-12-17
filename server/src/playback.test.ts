@@ -13,6 +13,7 @@ import { mediaResources as registry, type ResourceOwner } from "./media-resource
 import { setFetchTransport } from "./security.js";
 import { mp4Patches, mp4SourceKey } from "./mp4-layout.js";
 import { flushLog, initLogger, readLog, setLevel } from "./logger.js";
+import { preferredSubtitleTrack } from "./subtitle-choice.js";
 
 process.env.LOG_STDOUT = "0";
 await initLogger(await mkdtemp(path.join(os.tmpdir(), "stremio-playback-log-")));
@@ -889,7 +890,7 @@ test("text subtitles behind a filtered-out PGS track use the real index", () => 
     subtitleTrack: 1,
   };
 
-  assert.equal(manager.preferredSubtitle(session.info.subtitleTracks, "cs"), 1);
+  assert.equal(preferredSubtitleTrack(session.info.subtitleTracks, { preferred: "cs", second: "en" }), 1);
   const args = manager.args(session, 0, tmp("output"), false) as string[];
   // WebVTT in the fMP4 mux dies with "timescale not set"; the track is extracted as a sidecar.
   assert.equal(args.includes("0:s:1?"), false);
@@ -3660,7 +3661,9 @@ test("audio in a language the viewer did not ask for brings the whole film subti
 });
 
 test("subtitles the viewer's language does not have fall back to English", async () => {
-  assert.equal(await subtitlePick("fallback", [english], { audioLanguage: "de", subtitleLanguage: "cs" }), 2);
+  assert.equal(await subtitlePick("fallback", [english], {
+    audioLanguage: "de", subtitleLanguage: "cs", secondSubtitleLanguage: "en",
+  }), 2);
 });
 
 test("a hardware attempt whose path was switched off meanwhile gets the software arguments", () => {

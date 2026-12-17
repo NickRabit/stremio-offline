@@ -20,9 +20,11 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import cz.stremiooffline.tv.data.ApiFailure
+import cz.stremiooffline.tv.data.LanguageDto
 import cz.stremiooffline.tv.data.SettingsResponse
 import cz.stremiooffline.tv.ui.FakeTvApi
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -207,5 +209,65 @@ class SettingsPlaybackSettingsTest {
 
     assertEquals(listOf("skipBackSubtitles" to false), api.settingFlagPatches)
     compose.onNodeWithTag(TagSettingsRowSkipBackSubtitles).assertTextContains("On", substring = true)
+  }
+
+  @Test
+  fun `second subtitle language and preferred-only rows show the account values`() {
+    val api = FakeTvApi().apply {
+      settingsValue = SettingsResponse(
+        secondSubtitleLanguage = "de",
+        subtitleMenuPreferredOnly = true,
+      )
+    }
+    mount(api)
+
+    compose.onNodeWithTag(TagSettingsRowSecondSubtitleLanguage).performScrollTo()
+    compose.onNodeWithTag(TagSettingsRowSecondSubtitleLanguage).assertTextContains("Second subtitle language", substring = true)
+    compose.onNodeWithTag(TagSettingsRowSecondSubtitleLanguage).assertTextContains("German", substring = true)
+    compose.onNodeWithTag(TagSettingsRowSubtitleMenuPreferredOnly).performScrollTo()
+    compose.onNodeWithTag(TagSettingsRowSubtitleMenuPreferredOnly)
+      .assertTextContains("Only my languages in the subtitle menu", substring = true)
+    compose.onNodeWithTag(TagSettingsRowSubtitleMenuPreferredOnly).assertTextContains("On", substring = true)
+  }
+
+  @Test
+  fun `second subtitle language puts none first and saves the picked code`() {
+    val api = FakeTvApi().apply {
+      settingsValue = SettingsResponse(secondSubtitleLanguage = "en")
+      languagesValue = listOf(
+        LanguageDto(code = "en", name = "English"),
+        LanguageDto(code = "de", name = "German"),
+      )
+    }
+    mount(api)
+    compose.onNodeWithTag(TagSettingsRowSecondSubtitleLanguage).performScrollTo()
+    compose.onNodeWithTag(TagSettingsRowSecondSubtitleLanguage).requestFocus()
+    press(Key.DirectionCenter)
+
+    compose.onNodeWithTag(settingsOptionTag("subtitle2", "none")).assertExists()
+    compose.onNodeWithTag(settingsOptionTag("subtitle2", "en")).assertExists()
+    val noneTop = compose.onNodeWithTag(settingsOptionTag("subtitle2", "none")).getBoundsInRoot().top.value
+    val englishTop = compose.onNodeWithTag(settingsOptionTag("subtitle2", "en")).getBoundsInRoot().top.value
+    assertTrue(noneTop < englishTop)
+
+    compose.onNodeWithTag(settingsOptionTag("subtitle2", "de")).requestFocus()
+    press(Key.DirectionCenter)
+
+    assertEquals(listOf("secondSubtitleLanguage" to "de"), api.settingsPatches)
+    compose.onNodeWithTag(TagSettingsRowSecondSubtitleLanguage).assertIsFocused()
+    compose.onNodeWithTag(TagSettingsRowSecondSubtitleLanguage).assertTextContains("German", substring = true)
+  }
+
+  @Test
+  fun `preferred-only subtitle menu toggle saves a JSON boolean`() {
+    val api = FakeTvApi()
+    mount(api)
+    compose.onNodeWithTag(TagSettingsRowSubtitleMenuPreferredOnly).performScrollTo()
+    compose.onNodeWithTag(TagSettingsRowSubtitleMenuPreferredOnly).requestFocus()
+
+    press(Key.DirectionCenter)
+
+    assertEquals(listOf("subtitleMenuPreferredOnly" to true), api.settingFlagPatches)
+    compose.onNodeWithTag(TagSettingsRowSubtitleMenuPreferredOnly).assertTextContains("On", substring = true)
   }
 }

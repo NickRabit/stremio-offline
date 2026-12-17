@@ -174,4 +174,42 @@ class SettingsViewModelTest {
     assertTrue(viewModel.state.skipBackSubtitles)
     assertEquals(ApiFailure.Forbidden, viewModel.state.error)
   }
+
+  @Test
+  fun `second subtitle language saves and rolls back on failure`() = runTest(dispatcher) {
+    val api = fake()
+    api.settingsValue = api.settingsValue.copy(secondSubtitleLanguage = "en")
+    val viewModel = SettingsViewModel(api, onLocale = {})
+    advanceUntilIdle()
+    assertEquals("en", viewModel.state.secondSubtitleLanguage)
+
+    viewModel.setSecondSubtitleLanguage("de")
+    advanceUntilIdle()
+    assertEquals(listOf("secondSubtitleLanguage" to "de"), api.settingsPatches)
+    assertEquals("de", viewModel.state.secondSubtitleLanguage)
+
+    api.settingsFailure = ApiFailure.Forbidden
+    viewModel.setSecondSubtitleLanguage("fr")
+    advanceUntilIdle()
+    assertEquals("de", viewModel.state.secondSubtitleLanguage)
+    assertEquals(ApiFailure.Forbidden, viewModel.state.error)
+  }
+
+  @Test
+  fun `preferred-only subtitle menu defaults off and rolls back a failed toggle`() = runTest(dispatcher) {
+    val api = fake()
+    val viewModel = SettingsViewModel(api, onLocale = {})
+    advanceUntilIdle()
+    assertFalse(viewModel.state.subtitleMenuPreferredOnly)
+
+    viewModel.toggleSubtitleMenuPreferredOnly()
+    advanceUntilIdle()
+    assertTrue(viewModel.state.subtitleMenuPreferredOnly)
+    assertEquals(listOf("subtitleMenuPreferredOnly" to true), api.settingFlagPatches)
+
+    api.settingsFailure = ApiFailure.Forbidden
+    viewModel.toggleSubtitleMenuPreferredOnly()
+    advanceUntilIdle()
+    assertTrue(viewModel.state.subtitleMenuPreferredOnly)
+  }
 }

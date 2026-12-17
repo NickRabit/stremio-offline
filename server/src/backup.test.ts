@@ -73,6 +73,18 @@ test("filtered Home rows survive a backup round trip", () => {
   assert.deepEqual(parsed, settings.homeLayout);
 });
 
+test("second subtitle preferences survive a backup and invalid values use the defaults", () => {
+  const settings = { ...defaultSettings(), secondSubtitleLanguage: "cs", subtitleMenuPreferredOnly: true };
+  const backup = JSON.parse(JSON.stringify(createSettingsBackup(settings, []))) as ReturnType<typeof createSettingsBackup>;
+  assert.equal(parseSettingsBackup(backup).settings.secondSubtitleLanguage, "cs");
+  assert.equal(parseSettingsBackup(backup).settings.subtitleMenuPreferredOnly, true);
+
+  backup.settings.secondSubtitleLanguage = "klingon";
+  backup.settings.subtitleMenuPreferredOnly = "yes" as unknown as boolean;
+  assert.equal(parseSettingsBackup(backup).settings.secondSubtitleLanguage, "en");
+  assert.equal(parseSettingsBackup(backup).settings.subtitleMenuPreferredOnly, false);
+});
+
 test("a download window survives backup and an invalid one is dropped", () => {
   const settings = { ...defaultSettings(), downloadWindow: { start: "22:00", end: "06:00" } };
   const backup = createSettingsBackup(settings, []);

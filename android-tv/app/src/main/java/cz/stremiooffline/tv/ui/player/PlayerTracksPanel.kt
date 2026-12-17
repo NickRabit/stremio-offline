@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -17,6 +18,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -42,6 +44,8 @@ import cz.stremiooffline.tv.data.ClientCapabilitiesDto
 import cz.stremiooffline.tv.playback.DescriptorTrack
 import cz.stremiooffline.tv.playback.SubtitleChoice
 import cz.stremiooffline.tv.playback.SubtitleDelay
+import cz.stremiooffline.tv.playback.normalizeLanguage
+import cz.stremiooffline.tv.playback.subtitleLanguageOrder
 import cz.stremiooffline.tv.ui.catalog.PanelOption
 import cz.stremiooffline.tv.ui.catalog.SidePanel
 import cz.stremiooffline.tv.ui.theme.Tokens
@@ -53,6 +57,7 @@ fun audioRowTag(index: Int) = "tracks_audio_$index"
 fun embeddedRowTag(index: Int) = "tracks_sub_e$index"
 fun addonRowTag(index: Int) = "tracks_sub_a$index"
 const val TagSubtitleOffRow = "tracks_sub_off"
+const val TagSubtitleMoreRow = "tracks_sub_more"
 const val TagNightAudioRow = "tracks_night_audio"
 
 /** The panel's "no value" mark, drawn wherever a value could not be read. */
@@ -184,16 +189,75 @@ fun PlayerTracksPanel(
   /** The sound goes to the amplifier untouched, so the switch would change nothing: the row says so. */
   nightAudioHeld: Boolean = false,
   onNightAudio: () -> Unit = {},
+  preferredOnly: Boolean = false,
+  preferred: String? = null,
+  second: String? = null,
 ) {
   val entry = tracksEntry(audioTracks, audioTrackIndex, subtitleTracks, subtitle, addonSubtitles)
   val addonLabels = addonSubtitleLabels(addonSubtitles)
   val listState = rememberLazyListState()
+  var showAll by rememberSaveable { mutableStateOf(false) }
+  var focusRevealed by remember { mutableStateOf(false) }
+  val revealFocus = remember { FocusRequester() }
+  val languages = subtitleLanguageOrder(preferred, second).toSet()
+
+  fun preferredEmbedded(index: Int, track: DescriptorTrack): Boolean {
+    val language = normalizeLanguage(track.language)
+    return language in languages ||
+      language == null ||
+      language == "und" ||
+      subtitle == SubtitleChoice.Embedded(index)
+  }
+
+  fun preferredAddon(index: Int, item: AddonSubtitleDto): Boolean {
+    val language = normalizeLanguage(item.lang)
+    return language in languages ||
+      language == null ||
+      language == "und" ||
+      subtitle == SubtitleChoice.Addon(item.subtitleId)
+  }
+
+  val hiddenEmbedded = if (preferredOnly) {
+    subtitleTracks.withIndex().filterNot { (index, track) -> preferredEmbedded(index, track) }
+  } else emptyList()
+  val hiddenAddons = if (preferredOnly) {
+    addonSubtitles.withIndex().filterNot { (index, item) -> preferredAddon(index, item) }
+  } else emptyList()
+  val embeddedRows = if (preferredOnly && !showAll) {
+    subtitleTracks.withIndex().filter { (index, track) -> preferredEmbedded(index, track) }
+  } else subtitleTracks.withIndex().toList()
+  val addonRows = if (preferredOnly && !showAll) {
+    addonSubtitles.withIndex().filter { (index, item) -> preferredAddon(index, item) }
+  } else addonSubtitles.withIndex().toList()
+  val hidden = hiddenEmbedded.isNotEmpty() || hiddenAddons.isNotEmpty()
+  val firstRevealedEmbedded = hiddenEmbedded.firstOrNull()?.index
+  val firstRevealedAddon = if (hiddenEmbedded.isEmpty()) hiddenAddons.firstOrNull()?.index else null
+
+  LaunchedEffect(showAll, focusRevealed) {
+    if (!showAll || !focusRevealed) return@LaunchedEffect
+    awaitFrame()
+    runCatching { revealFocus.requestFocus() }
+    focusRevealed = false
+  }
+
+  fun scrollIndex(target: TracksEntry): Int {
+    val embeddedStart = tracksRowIndex(TracksEntry.Off, audioTracks.size, embeddedRows.size) + 1
+    val addonStart = embeddedStart + embeddedRows.size
+    return when (target) {
+      is TracksEntry.Embedded -> embeddedStart + embeddedRows.indexOfFirst { it.index == target.index }
+      is TracksEntry.Addon -> addonStart + addonRows.indexOfFirst { it.index == target.index }
+      is TracksEntry.Audio, TracksEntry.Off -> tracksRowIndex(target, audioTracks.size, embeddedRows.size)
+    }
+  }
+
   // An addon can answer with hundreds of subtitles, so the rows are a lazy list: only what is on
   // screen is composed, and a focus move costs a row rather than hundreds. An off-screen row is
   // not laid out at all, so the entry row is scrolled to before the focus request lands.
-  LaunchedEffect(audioTracks, subtitleTracks, addonSubtitles) {
+  LaunchedEffect(audioTracks, subtitleTracks, addonSubtitles, preferredOnly, preferred, second) {
     val target = initialFocus ?: return@LaunchedEffect
-    runCatching { listState.scrollToItem(tracksRowIndex(entry, audioTracks.size, subtitleTracks.size)) }
+    val index = scrollIndex(entry)
+    if (index < 0) return@LaunchedEffect
+    runCatching { listState.scrollToItem(index) }
     awaitFrame()
     runCatching { target.requestFocus() }
   }
@@ -252,25 +316,51 @@ fun PlayerTracksPanel(
             .then(if (initialFocus != null && entry == TracksEntry.Off) Modifier.focusRequester(initialFocus) else Modifier),
         )
       }
-      itemsIndexed(subtitleTracks, key = { index, _ -> "subtitle-embedded-$index" }) { index, track ->
+      items(embeddedRows, key = { (index, _) -> "subtitle-embedded-$index" }) { (index, track) ->
         PanelOption(
           text = embeddedRowLabel(track),
           selected = subtitle == SubtitleChoice.Embedded(index),
           onClick = { onSubtitle(SubtitleChoice.Embedded(index)) },
           modifier = Modifier
             .testTag(embeddedRowTag(index))
-            .then(if (initialFocus != null && entry == TracksEntry.Embedded(index)) Modifier.focusRequester(initialFocus) else Modifier),
+            .then(
+              when {
+                focusRevealed && index == firstRevealedEmbedded -> Modifier.focusRequester(revealFocus)
+                initialFocus != null && entry == TracksEntry.Embedded(index) -> Modifier.focusRequester(initialFocus)
+                else -> Modifier
+              },
+            ),
         )
       }
-      itemsIndexed(addonSubtitles, key = { index, _ -> "subtitle-addon-$index" }) { index, item ->
+      items(addonRows, key = { (index, _) -> "subtitle-addon-$index" }) { (index, item) ->
         PanelOption(
           text = addonLabels[index],
           selected = subtitle == SubtitleChoice.Addon(item.subtitleId),
           onClick = { onSubtitle(SubtitleChoice.Addon(item.subtitleId)) },
           modifier = Modifier
             .testTag(addonRowTag(index))
-            .then(if (initialFocus != null && entry == TracksEntry.Addon(index)) Modifier.focusRequester(initialFocus) else Modifier),
+            .then(
+              when {
+                focusRevealed && index == firstRevealedAddon -> Modifier.focusRequester(revealFocus)
+                initialFocus != null && entry == TracksEntry.Addon(index) -> Modifier.focusRequester(initialFocus)
+                else -> Modifier
+              },
+            ),
         )
+      }
+
+      if (preferredOnly && !showAll && hidden) {
+        item(key = "subtitle-more") {
+          PanelOption(
+            text = stringResource(R.string.player_subtitles_more_languages),
+            selected = false,
+            onClick = {
+              showAll = true
+              focusRevealed = true
+            },
+            modifier = Modifier.testTag(TagSubtitleMoreRow),
+          )
+        }
       }
 
       item(key = "delay") { DelayRow(delay = delay, enabled = delayEnabled, onDelay = onDelay) }

@@ -120,6 +120,7 @@ class PlayerScreenErrorTest {
       subtitleLanguage: String?,
       subtitleOff: Boolean,
       quality: Int?,
+      addonSubtitleLanguages: List<String>,
     ): PlaybackDescriptorDto {
       gate.await()
       throw ApiError(ApiFailure.Unreachable)

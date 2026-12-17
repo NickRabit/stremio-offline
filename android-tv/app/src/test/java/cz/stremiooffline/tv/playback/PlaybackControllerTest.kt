@@ -96,6 +96,7 @@ class PlaybackControllerTest {
     var descriptor = PlaybackDescriptorDto(id = "p1", mode = "direct", url = "direct.mp4", offset = 0.0, duration = 1_000.0)
 
     val subtitleIds = mutableListOf<List<String>>()
+    val addonLanguages = mutableListOf<List<String>>()
     /** What each start named on the wire, in the order the starts arrived. */
     val languages = mutableListOf<StartLanguages>()
 
@@ -108,10 +109,12 @@ class PlaybackControllerTest {
       subtitleLanguage: String?,
       subtitleOff: Boolean,
       quality: Int?,
+      addonSubtitleLanguages: List<String>,
     ): PlaybackDescriptorDto {
       calls += "start"
       started += Triple(sourceId, capabilities, time)
       this.subtitleIds += subtitleIds
+      this.addonLanguages += addonSubtitleLanguages
       this.languages += StartLanguages(audioLanguage, subtitleLanguage, subtitleOff)
       if (startDelayMs > 0) delay(startDelayMs)
       if (failStart) throw IllegalStateException("the server said no")
@@ -1055,8 +1058,12 @@ class PlaybackControllerTest {
       override suspend fun startPlayback(
         sourceId: String, capabilities: ClientCapabilitiesDto, time: Double, subtitleIds: List<String>,
         audioLanguage: String?, subtitleLanguage: String?, subtitleOff: Boolean, quality: Int?,
+        addonSubtitleLanguages: List<String>,
       ): PlaybackDescriptorDto {
-        val answer = super.startPlayback(sourceId, capabilities, time, subtitleIds, audioLanguage, subtitleLanguage, subtitleOff, quality)
+        val answer = super.startPlayback(
+          sourceId, capabilities, time, subtitleIds, audioLanguage, subtitleLanguage, subtitleOff, quality,
+          addonSubtitleLanguages,
+        )
         if (refuse) throw ApiError(ApiFailure.NotFound, status = 404)
         return answer
       }
@@ -1293,6 +1300,41 @@ class PlaybackControllerTest {
   }
 
   @Test
+  fun `a start sends the distinct normalised addon languages`() = runTest {
+    val api = FakeApi()
+    val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
+    val subtitles = listOf(
+      AddonSubtitleDto(subtitleId = "a", lang = "cs-CZ"),
+      AddonSubtitleDto(subtitleId = "b", lang = "ces"),
+      AddonSubtitleDto(subtitleId = "c", lang = "ger"),
+      AddonSubtitleDto(subtitleId = "d", lang = " "),
+      AddonSubtitleDto(subtitleId = "e", lang = "und"),
+      AddonSubtitleDto(subtitleId = "f", lang = "cz"),
+    )
+
+    controller.start("src", "file:a", "A", "a", resume = false, subtitles = subtitles, subtitlePreference = "cs")
+    runCurrent()
+
+    assertEquals(listOf(listOf("cs", "de")), api.addonLanguages)
+  }
+
+  @Test
+  fun `a start that fills no addon subtitle names no addon languages`() = runTest {
+    // A source switch carries no subtitle preference, so nothing would fill the gap the server
+    // leaves for an addon subtitle: it has to choose among the file's own tracks as before.
+    val api = FakeApi()
+    val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
+
+    controller.start(
+      "src", "file:a", "A", "a", resume = false,
+      subtitles = listOf(AddonSubtitleDto(subtitleId = "a", lang = "cs")),
+    )
+    runCurrent()
+
+    assertEquals(listOf(emptyList<String>()), api.addonLanguages)
+  }
+
+  @Test
   fun `a next episode whose source cannot be minted reports the error instead of starting`() = runTest {
     val api = FakeApi()
     val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
@@ -1377,6 +1419,87 @@ class PlaybackControllerTest {
     val audio = api.tracks.single() as TrackChange.Audio
     assertTrue("The audio change tells the server to drop its own subtitle", audio.subtitleOff)
     assertEquals("The app keeps drawing the addon it chose", SubtitleChoice.Addon("sid"), controller.state.value.subtitle)
+  }
+
+  @Test
+  fun `a late first-language addon replaces an automatic embedded second-language track and turns it off`() = runTest {
+    val api = FakeApi()
+    api.descriptor = PlaybackDescriptorDto(
+      id = "p1",
+      mode = "remux",
+      url = "start.m3u8",
+      offset = 0.0,
+      duration = 600.0,
+      playlist = true,
+      audioTracks = trackList("""[{"index":0,"language":"en","codec":"aac","channels":2}]"""),
+      audioTrack = 0,
+      subtitleTracks = trackList("""[{"index":0,"language":"de","codec":"subrip"}]"""),
+      subtitleTrack = 0,
+      sidecarUrl = "/api/playback/p1/sidecar.vtt",
+    )
+    val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
+    val czech = AddonSubtitleDto(subtitleId = "cs", lang = "cs", addonName = "OpenSubtitles")
+
+    controller.start(
+      "src",
+      "file:a",
+      "A",
+      "a",
+      resume = false,
+      audioPreference = "cs",
+      subtitlePreference = "cs",
+      secondSubtitlePreference = "de",
+    )
+    runCurrent()
+    assertEquals(SubtitleChoice.Embedded(0), controller.state.value.subtitle)
+    api.trackAnswer = api.descriptor.copy(subtitleTrack = null, sidecarUrl = null)
+
+    controller.offerSubtitles("file:a", listOf(czech))
+    runCurrent()
+
+    assertEquals(SubtitleChoice.Addon("cs"), controller.state.value.subtitle)
+    assertEquals(listOf<TrackChange>(TrackChange.Subtitle(null, 0.0)), api.tracks)
+  }
+
+  @Test
+  fun `a late first-language addon does not replace a second-language track the viewer chose`() = runTest {
+    val api = FakeApi()
+    api.descriptor = PlaybackDescriptorDto(
+      id = "p1",
+      mode = "remux",
+      url = "start.m3u8",
+      offset = 0.0,
+      duration = 600.0,
+      playlist = true,
+      audioTracks = trackList("""[{"index":0,"language":"en","codec":"aac","channels":2}]"""),
+      audioTrack = 0,
+      subtitleTracks = trackList("""[{"index":0,"language":"de","codec":"subrip"}]"""),
+      subtitleTrack = 0,
+      sidecarUrl = "/api/playback/p1/sidecar.vtt",
+    )
+    val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
+    val czech = AddonSubtitleDto(subtitleId = "cs", lang = "cs", addonName = "OpenSubtitles")
+
+    controller.start(
+      "src",
+      "file:a",
+      "A",
+      "a",
+      resume = false,
+      audioPreference = "cs",
+      subtitlePreference = "cs",
+      secondSubtitlePreference = "de",
+    )
+    runCurrent()
+    controller.selectSubtitle(SubtitleChoice.Embedded(0))
+    runCurrent()
+    api.tracks.clear()
+
+    controller.offerSubtitles("file:a", listOf(czech))
+    runCurrent()
+
+    assertEquals(SubtitleChoice.Embedded(0), controller.state.value.subtitle)
+    assertTrue(api.tracks.isEmpty())
   }
 
   // The server's descriptor never names an app-drawn addon, so its seek answer must not turn the

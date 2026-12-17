@@ -82,6 +82,7 @@ class PlayerScreenNextRetryTest {
       subtitleLanguage: String?,
       subtitleOff: Boolean,
       quality: Int?,
+      addonSubtitleLanguages: List<String>,
     ): PlaybackDescriptorDto {
       startedSources += sourceId
       startedTimes += time

@@ -19,6 +19,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasTestTag
@@ -232,5 +233,74 @@ class PlayerTracksPanelTest {
 
     compose.onNodeWithTag(TagTracksPanel).assertDoesNotExist()
     assertTrue(compose.onAllNodes(hasTestTag("opener") and isFocused()).fetchSemanticsNodes().isNotEmpty())
+  }
+
+  private fun mountPreferredLanguages(preferredOnly: Boolean) {
+    compose.setContent {
+      PlayerTracksPanel(
+        audioTracks = emptyList(),
+        audioTrackIndex = 0,
+        subtitleTracks = listOf(
+          DescriptorTrack(index = 0, language = "de", codec = "subrip"),
+          DescriptorTrack(index = 1, language = " ", codec = "subrip"),
+        ),
+        subtitle = SubtitleChoice.Off,
+        addonSubtitles = listOf(
+          AddonSubtitleDto(subtitleId = "fr", lang = "fr", addonName = "French"),
+          AddonSubtitleDto(subtitleId = "blank", lang = " ", addonName = "Untagged"),
+        ),
+        capabilities = capabilities,
+        delay = 0.0,
+        delayEnabled = false,
+        onAudio = {},
+        onSubtitle = { subtitleCalls += it },
+        onDelay = {},
+        onClose = {},
+        preferredOnly = preferredOnly,
+        preferred = "cs",
+        second = "en",
+      )
+    }
+    compose.waitForIdle()
+  }
+
+  @Test
+  fun `preferred languages hide other rows and the more row reveals them with original indices`() {
+    mountPreferredLanguages(preferredOnly = true)
+
+    compose.onNodeWithTag(TagSubtitleOffRow).assertExists()
+    compose.onNodeWithTag(embeddedRowTag(0)).assertDoesNotExist()
+    compose.onNodeWithTag(addonRowTag(0)).assertDoesNotExist()
+    compose.onNodeWithTag(embeddedRowTag(1)).assertExists()
+    compose.onNodeWithTag(addonRowTag(1)).assertExists()
+    compose.onNodeWithTag(TagSubtitleMoreRow).assertExists()
+
+    compose.onNodeWithTag(TagSubtitleMoreRow).requestFocus()
+    compose.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
+    compose.waitForIdle()
+
+    compose.onNodeWithTag(TagSubtitleMoreRow).assertDoesNotExist()
+    compose.onNodeWithTag(embeddedRowTag(0)).assertExists().assertIsFocused()
+    compose.onNodeWithTag(addonRowTag(0)).requestFocus()
+    compose.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
+    compose.onNodeWithTag(embeddedRowTag(0)).requestFocus()
+    compose.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
+    compose.waitForIdle()
+
+    assertEquals(
+      listOf<SubtitleChoice>(SubtitleChoice.Addon("fr"), SubtitleChoice.Embedded(0)),
+      subtitleCalls,
+    )
+  }
+
+  @Test
+  fun `without preferred-only every subtitle row stays in the menu`() {
+    mountPreferredLanguages(preferredOnly = false)
+
+    compose.onNodeWithTag(embeddedRowTag(0)).assertExists()
+    compose.onNodeWithTag(addonRowTag(0)).assertExists()
+    compose.onNodeWithTag(embeddedRowTag(1)).assertExists()
+    compose.onNodeWithTag(addonRowTag(1)).assertExists()
+    compose.onNodeWithTag(TagSubtitleMoreRow).assertDoesNotExist()
   }
 }

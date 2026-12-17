@@ -129,6 +129,7 @@ class PlayerScreenLifecycleTest {
       subtitleLanguage: String?,
       subtitleOff: Boolean,
       quality: Int?,
+      addonSubtitleLanguages: List<String>,
     ): PlaybackDescriptorDto {
       started += Triple(sourceId, capabilities, time)
       return PlaybackDescriptorDto(id = "p1", url = "/stream.mp4")

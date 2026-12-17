@@ -229,9 +229,9 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
    *  to one of them and forgotten here fails the build. */
   const splitSettings = (flat: Settings): { instance: InstanceSettings; prefs: Partial<UserPrefs> } => {
     const {
-      uiLanguage, audioLanguage, subtitleLanguage, downloadTitleLanguage,
+      uiLanguage, audioLanguage, subtitleLanguage, secondSubtitleLanguage, downloadTitleLanguage,
       mergeByName, streamSort, trackProgress, showResumeRow,
-      upNextAt, skipSegmentsAuto, hideSpoilers, skipBackSubtitles, stillWatching,
+      upNextAt, skipSegmentsAuto, hideSpoilers, skipBackSubtitles, subtitleMenuPreferredOnly, stillWatching,
       subtitleStyle, subtitleStyleHdr,
       tileSize, catalogTileShape, catalogOpen, resumeOpen, libraryTileShape, favoritesTileShape, resumeTileShape, followingTileShape, listsTileShape, homeTileShape, searchTileShape, startView, libraryShelf,
       homeLayout, downloadSourceProfile, followSourceProfile, defaultRulesProfileId,
@@ -240,9 +240,9 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
     return {
       instance,
       prefs: {
-        uiLanguage, audioLanguage, subtitleLanguage, downloadTitleLanguage,
+        uiLanguage, audioLanguage, subtitleLanguage, secondSubtitleLanguage, downloadTitleLanguage,
         mergeByName, streamSort, trackProgress, showResumeRow, tileSize,
-        upNextAt, skipSegmentsAuto, hideSpoilers, skipBackSubtitles, stillWatching,
+        upNextAt, skipSegmentsAuto, hideSpoilers, skipBackSubtitles, subtitleMenuPreferredOnly, stillWatching,
         ...(subtitleStyle ? { subtitleStyle } : {}),
         ...(subtitleStyleHdr ? { subtitleStyleHdr } : {}),
         catalogTileShape, catalogOpen, resumeOpen, libraryTileShape, favoritesTileShape, resumeTileShape,
@@ -512,6 +512,14 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
     if (req.body.stillWatching !== undefined && !STILL_WATCHING.includes(req.body.stillWatching as StillWatching)) {
       throw new AppError("The request was not understood.", "err.invalidRequest", 400);
     }
+    let secondSubtitleLanguage: string | undefined;
+    if (req.body.secondSubtitleLanguage !== undefined) {
+      const posted = req.body.secondSubtitleLanguage;
+      if (typeof posted !== "string" || (posted !== "none" && !normalizeLanguage(posted))) {
+        throw new AppError("The request was not understood.", "err.invalidRequest", 400);
+      }
+      secondSubtitleLanguage = posted === "none" ? "none" : normalizeLanguage(posted)!;
+    }
     // The shape is checked before the write so a malformed body is refused whole; a
     // well-formed one that names a feed the caller may not use has that feed dropped below.
     // A body whose arrays are larger than any account could arrange is refused too, so a
@@ -582,6 +590,7 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
       if (req.body.uiLanguage !== undefined && isUiLanguage(req.body.uiLanguage)) prefs.uiLanguage = req.body.uiLanguage;
       if (req.body.audioLanguage !== undefined) prefs.audioLanguage = normalizeLanguage(String(req.body.audioLanguage)) ?? prefs.audioLanguage;
       if (req.body.subtitleLanguage !== undefined) prefs.subtitleLanguage = normalizeLanguage(String(req.body.subtitleLanguage)) ?? prefs.subtitleLanguage;
+      if (secondSubtitleLanguage !== undefined) prefs.secondSubtitleLanguage = secondSubtitleLanguage;
       if (req.body.downloadTitleLanguage !== undefined) prefs.downloadTitleLanguage = req.body.downloadTitleLanguage === "ui" ? "ui" : normalizeLanguage(String(req.body.downloadTitleLanguage)) ?? prefs.downloadTitleLanguage;
       if (req.body.mergeByName !== undefined) prefs.mergeByName = Boolean(req.body.mergeByName);
       if (req.body.trackProgress !== undefined) prefs.trackProgress = Boolean(req.body.trackProgress);
@@ -590,6 +599,7 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
       if (req.body.skipSegmentsAuto !== undefined) prefs.skipSegmentsAuto = Boolean(req.body.skipSegmentsAuto);
       if (req.body.hideSpoilers !== undefined) prefs.hideSpoilers = Boolean(req.body.hideSpoilers);
       if (req.body.skipBackSubtitles !== undefined) prefs.skipBackSubtitles = Boolean(req.body.skipBackSubtitles);
+      if (req.body.subtitleMenuPreferredOnly !== undefined) prefs.subtitleMenuPreferredOnly = Boolean(req.body.subtitleMenuPreferredOnly);
       if (req.body.stillWatching !== undefined) prefs.stillWatching = req.body.stillWatching as StillWatching;
       if (subtitleStyle !== undefined) {
         if (subtitleStyle === null) delete prefs.subtitleStyle;

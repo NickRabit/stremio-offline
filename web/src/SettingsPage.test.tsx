@@ -1184,6 +1184,24 @@ describe("SettingsPage playback options", () => {
     expect(onSave).toHaveBeenCalledWith({ stillWatching: "off" });
   });
 
+  it("renders and saves the second subtitle language and subtitle-menu filter", async () => {
+    const { onSave } = await render({ secondSubtitleLanguage: "en", subtitleMenuPreferredOnly: true });
+    await selectTab("Playback and subtitles");
+    const second = host.querySelector<HTMLSelectElement>(`select[aria-label="${en["settings.subtitleFallbackLabel"]}"]`)!;
+    const filter = host.querySelector<HTMLInputElement>(`input[aria-label="${en["settings.subtitleMenuPreferred"]}"]`)!;
+    expect(second.value).toBe("en");
+    expect(second.options[0]!.value).toBe("none");
+    expect(filter.checked).toBe(true);
+
+    await act(async () => {
+      second.value = "none";
+      second.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(onSave).toHaveBeenCalledWith({ secondSubtitleLanguage: "none" });
+    await act(async () => { filter.click(); });
+    expect(onSave).toHaveBeenCalledWith({ subtitleMenuPreferredOnly: false });
+  });
+
   it("saves a whole subtitle style when the size changes", async () => {
     const { onSave } = await render();
     await selectTab("Playback and subtitles");

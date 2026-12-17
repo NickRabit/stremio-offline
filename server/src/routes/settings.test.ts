@@ -637,15 +637,23 @@ test("the next-episode and segment choices survive a settings backup round trip"
   await api(source.base, "/api/settings", {
     method: "PATCH",
     user: "ada",
-    body: { upNextAt: "sec120", skipSegmentsAuto: true, hideSpoilers: true, stillWatching: "5" },
+    body: {
+      upNextAt: "sec120", skipSegmentsAuto: true, hideSpoilers: true, stillWatching: "5",
+      secondSubtitleLanguage: "cs", subtitleMenuPreferredOnly: true,
+    },
   });
   const backup = await (await api(source.base, "/api/settings/export", { user: "ada" })).json() as {
-    settings: { upNextAt: string; skipSegmentsAuto: boolean; hideSpoilers: boolean; stillWatching: string };
+    settings: {
+      upNextAt: string; skipSegmentsAuto: boolean; hideSpoilers: boolean; stillWatching: string;
+      secondSubtitleLanguage: string; subtitleMenuPreferredOnly: boolean;
+    };
   };
   assert.equal(backup.settings.upNextAt, "sec120");
   assert.equal(backup.settings.skipSegmentsAuto, true);
   assert.equal(backup.settings.hideSpoilers, true);
   assert.equal(backup.settings.stillWatching, "5");
+  assert.equal(backup.settings.secondSubtitleLanguage, "cs");
+  assert.equal(backup.settings.subtitleMenuPreferredOnly, true);
 
   const target = await mount();
   t.after(target.close);
@@ -660,6 +668,8 @@ test("the next-episode and segment choices survive a settings backup round trip"
   assert.equal(target.state.userData?.[ADA]?.prefs.skipSegmentsAuto, true);
   assert.equal(target.state.userData?.[ADA]?.prefs.hideSpoilers, true);
   assert.equal(target.state.userData?.[ADA]?.prefs.stillWatching, "5");
+  assert.equal(target.state.userData?.[ADA]?.prefs.secondSubtitleLanguage, "cs");
+  assert.equal(target.state.userData?.[ADA]?.prefs.subtitleMenuPreferredOnly, true);
 });
 
 test("GET /api/settings defaults hideSpoilers to false and a patch stays with the caller", async (t) => {
@@ -754,6 +764,61 @@ test("PATCH /api/settings refuses an unknown still-watching choice without writi
     assert.equal(response.status, 400);
     assert.equal((await response.json() as { messageKey?: string }).messageKey, "err.invalidRequest");
     assert.equal(harness.state.userData?.[CAROL]?.prefs.stillWatching, "2");
+  }
+});
+
+test("GET /api/settings defaults the second subtitle language and menu filter, and patches stay with the caller", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const stored = harness.state.userData![CAROL]!.prefs as Partial<UserPrefs>;
+  delete stored.secondSubtitleLanguage;
+  delete stored.subtitleMenuPreferredOnly;
+
+  const before = await (await api(harness.base, "/api/settings", { user: "carol" })).json() as {
+    secondSubtitleLanguage: string; subtitleMenuPreferredOnly: boolean;
+  };
+  assert.equal(before.secondSubtitleLanguage, "en");
+  assert.equal(before.subtitleMenuPreferredOnly, false);
+
+  const response = await api(harness.base, "/api/settings", {
+    method: "PATCH",
+    user: "carol",
+    body: { secondSubtitleLanguage: "cs", subtitleMenuPreferredOnly: true },
+  });
+  assert.equal(response.status, 200);
+  assert.equal(harness.state.userData?.[CAROL]?.prefs.secondSubtitleLanguage, "cs");
+  assert.equal(harness.state.userData?.[CAROL]?.prefs.subtitleMenuPreferredOnly, true);
+  assert.equal(harness.state.userData?.[BOB]?.prefs.secondSubtitleLanguage, "en");
+  assert.equal(harness.state.userData?.[BOB]?.prefs.subtitleMenuPreferredOnly, false);
+  assert.equal((await response.json() as { secondSubtitleLanguage: string }).secondSubtitleLanguage, "cs");
+
+  const none = await api(harness.base, "/api/settings", {
+    method: "PATCH",
+    user: "carol",
+    body: { secondSubtitleLanguage: "none" },
+  });
+  assert.equal(none.status, 200);
+  assert.equal(harness.state.userData?.[CAROL]?.prefs.secondSubtitleLanguage, "none");
+  assert.equal((await none.json() as { secondSubtitleLanguage: string }).secondSubtitleLanguage, "none");
+});
+
+test("PATCH /api/settings refuses an unknown second subtitle language without writing", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.state.userData![CAROL]!.prefs.secondSubtitleLanguage = "cs";
+  harness.state.userData![CAROL]!.prefs.subtitleMenuPreferredOnly = true;
+
+  for (const secondSubtitleLanguage of ["klingon", 5]) {
+    const response = await api(harness.base, "/api/settings", {
+      method: "PATCH",
+      user: "carol",
+      body: { secondSubtitleLanguage },
+    });
+
+    assert.equal(response.status, 400);
+    assert.equal((await response.json() as { messageKey?: string }).messageKey, "err.invalidRequest");
+    assert.equal(harness.state.userData?.[CAROL]?.prefs.secondSubtitleLanguage, "cs");
+    assert.equal(harness.state.userData?.[CAROL]?.prefs.subtitleMenuPreferredOnly, true);
   }
 });
 

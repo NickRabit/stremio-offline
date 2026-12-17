@@ -505,7 +505,11 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
   }));
   app.post("/api/playback", asyncRoute(async (req, res) => {
     const settings = prefsOf(req);
-    const options: PlaybackOptions = { audioLanguage: settings.audioLanguage, subtitleLanguage: settings.subtitleLanguage };
+    const options: PlaybackOptions = {
+      audioLanguage: settings.audioLanguage,
+      subtitleLanguage: settings.subtitleLanguage,
+      secondSubtitleLanguage: settings.secondSubtitleLanguage,
+    };
     if (req.body.audioLanguage !== undefined) options.audioLanguage = normalizeLanguage(String(req.body.audioLanguage)) ?? settings.audioLanguage;
     if (req.body.subtitleLanguage !== undefined) {
       if (req.body.subtitleLanguage === null) options.subtitleTrack = null;
@@ -513,6 +517,19 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     }
     if (req.body.audioTrack !== undefined) options.audioTrack = Number(req.body.audioTrack);
     if (req.body.subtitleTrack !== undefined) options.subtitleTrack = req.body.subtitleTrack === null ? null : Number(req.body.subtitleTrack);
+    const addonSubtitleLanguages: unknown = req.body.addonSubtitleLanguages;
+    if (addonSubtitleLanguages !== undefined) {
+      if (!Array.isArray(addonSubtitleLanguages)
+        || addonSubtitleLanguages.length > 100
+        || addonSubtitleLanguages.some((language: unknown) => typeof language !== "string")) {
+        throw new ResourceError(400, "INVALID_SUBTITLES");
+      }
+      options.addonSubtitleLanguages = [...new Set(
+        (addonSubtitleLanguages as string[])
+          .map((language) => normalizeLanguage(language))
+          .filter((language): language is string => typeof language === "string"),
+      )];
+    }
     if (req.body.time !== undefined) options.startTime = Math.max(0, Number(req.body.time) || 0);
     if (req.body.quality !== undefined) options.quality = req.body.quality === null ? null : Number(req.body.quality);
     const owner = ownerOf(req);

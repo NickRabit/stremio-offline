@@ -22,8 +22,10 @@ related titles sent by an addon (0.7.261) and, chosen by the owner on
 2026-12-16, subtitles after a skip back (0.7.262) have shipped, followed by
 addon rows on the detail (0.7.264 to 0.7.266). On 2026-12-17 the owner chose
 **Still watching?**, on by default and switchable per account; it shipped in
-0.7.268 on the web, desktop and Android TV. What comes next is the owner's
-choice among the **Proposed** rows. The rows marked **Proposed** come from a comparison with Plex, Jellyfin, Emby,
+0.7.268 on the web, desktop and Android TV. The owner then chose a **second
+subtitle language**, which shipped in 0.7.270 with a subtitle menu limited to
+the account's languages; a second audio language stays proposed. What comes
+next is the owner's choice among the **Proposed** rows. The rows marked **Proposed** come from a comparison with Plex, Jellyfin, Emby,
 Stremio and Nuvio on 2026-11-05, extended on 2026-11-18, 2026-11-29 and 2026-12-03 (see
 [Ideas from comparable apps](#ideas-from-comparable-apps)); they have no order
 until the owner sets one. [Implementation risk](#implementation-risk) says
@@ -76,7 +78,8 @@ metadata store, or scheduler for each platform.
 | Implemented | Catalogue: panel or detail, one tile scale | Each account chooses whether a catalogue title opens the side panel (default, unchanged) or the full title detail with a full-width grid; children always get the detail (0.7.180). One tile width per size step on every page, with a new **Extra large** step (0.7.181), and the catalogue header folds on scroll at every window size (0.7.183). |
 | Implemented | Idle screen on the television | After a chosen time without input outside the player (off, 5, 10, 15 or 30 minutes; 10 by default), a slow slideshow of artwork from the account's Tonight and Recently added rows; OK opens the title, any other key returns, and the TV's own sleep settings still apply (0.7.230). See [Idle screen](android-tv-spec.md#idle-screen). |
 | Implemented | Device list per account | Each account sees the browsers, desktop apps and televisions signed in to it, renames them, signs one out remotely or signs out the other devices with the password; administrators see each account's devices with addresses (0.7.258). See [Device list](#device-list). |
-| Proposed | Second subtitle and audio language | A second preferred language used when the first is missing, and a subtitle menu that can show only the preferred languages (Stremio). See [Rechecked on 2026-12-17](#rechecked-on-2026-12-17). |
+| Implemented | Second subtitle language | A second subtitle language per account (English by default, or none) used when the first is missing anywhere: the first language from the file or an addon wins over the second, the second over nothing. An optional subtitle menu that lists only the two languages, with Off, the current track, untagged tracks and a **More languages** row always there, on the web, desktop and Android TV (0.7.270). See [Audio tracks and subtitles](playback.md#audio-tracks-and-subtitles). |
+| Proposed | Second audio language | A second preferred audio language used when the first is missing (Stremio). See [Rechecked on 2026-12-17](#rechecked-on-2026-12-17). |
 | Proposed | Zoom and crop in the player | Fill a 16:9 screen with a 21:9 or 4:3 picture (Emby 4.10.3). See [Rechecked on 2026-12-17](#rechecked-on-2026-12-17). |
 | Proposed | Smaller player and library extras | A long press that turns subtitles on or off on the television, a status per title (watching, planned, finished, dropped) that filters the library and hides dropped series from Continue watching, premieres of unfollowed library series in the calendar, and a clock in the web player. See [Rechecked on 2026-12-17](#rechecked-on-2026-12-17). |
 | Proposed, later | Send to the television; watch together | Pick a title on the phone and play it on the TV app with the phone as a remote; two devices playing in step. Larger work, after the items above. |
@@ -111,6 +114,12 @@ proposed changes.
 
 Shipped in `main`; implementation details live in the linked guides.
 
+- **Second subtitle language** (0.7.270): a second subtitle language per
+  account, English by default, used when the first is missing from both the
+  file and the addons; Czech from an addon now wins over English inside the
+  file. An optional subtitle menu that lists only the account's two languages
+  keeps the rest behind **More languages**. On the web, desktop and Android TV.
+  [playback.md](playback.md#audio-tracks-and-subtitles).
 - **Still watching?** (0.7.268): after several episodes in a row that the
   player started by itself with nobody touching anything, it pauses and asks
   instead of moving on; Continue plays on, Stop or ten minutes without an
@@ -1091,7 +1100,9 @@ New items; none exists in the code today unless the item says so:
   next random title) several times in a row with no input from the viewer, it
   pauses and asks whether anyone is still watching; any answer or key
   continues. Per account, on by default.
-- **A second subtitle and audio language** (Stremio Web 6.2): a second
+- **A second subtitle and audio language** (Stremio Web 6.2) — the subtitle
+  half was chosen by the owner on 2026-12-17 and implemented in 0.7.270; the
+  audio half is still proposed. A second
   preferred language for when the first is missing, for example Czech and then
   English subtitles, and an option to list only the preferred languages in the
   subtitle menu (the current track, a local file and Off stay). Today an

@@ -58,6 +58,7 @@ class RemotePlaybackReportTest {
       subtitleLanguage: String?,
       subtitleOff: Boolean,
       quality: Int?,
+      addonSubtitleLanguages: List<String>,
     ): PlaybackDescriptorDto {
       starts += 1
       return PlaybackDescriptorDto(id = "p$starts", url = "direct.mp4", duration = 1_000.0)

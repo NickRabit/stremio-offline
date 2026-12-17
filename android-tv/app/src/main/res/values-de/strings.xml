@@ -280,6 +280,10 @@
   <string name="settings_ui_language">Schnittstellensprache</string>
   <string name="settings_audio_language">Audiosprache</string>
   <string name="settings_subtitle_language">Untertitelsprache</string>
+  <string name="settings_subtitle_fallback">Zweite Untertitelsprache</string>
+  <string name="settings_subtitle_fallback_none">Keine</string>
+  <string name="settings_subtitle_menu_preferred">Nur meine Sprachen im Untertitelmenü</string>
+  <string name="player_subtitles_more_languages">Weitere Sprachen…</string>
   <string name="settings_stream_sort">Standard-Quellreihenfolge</string>
   <string name="settings_default_rules_hint">„Empfohlen“ sortiert Quellen nach diesen Regeln, und Abspielen wählt die erste passende.</string>
   <string name="settings_stream_sort_device">Auf diesem Gerät</string>

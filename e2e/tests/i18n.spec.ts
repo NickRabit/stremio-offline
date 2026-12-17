@@ -16,7 +16,8 @@ test.describe("language", () => {
     await expect(page.getByRole("combobox", { name: "Jazyk rozhraní" })).toHaveValue("cs");
     await openSettingsSection(page, "Přehrávání a titulky");
     await expect(page.getByRole("combobox", { name: "Preferovaný jazyk zvuku" })).toHaveValue("cs");
-    await expect(page.getByRole("combobox", { name: "Preferovaný jazyk titulků" })).toHaveValue("cs");
+    // Exact: "Druhý preferovaný jazyk titulků" names the second-language select beside it.
+    await expect(page.getByRole("combobox", { name: "Preferovaný jazyk titulků", exact: true })).toHaveValue("cs");
   });
 
   test("switching the language applies at once and survives a reload", async ({ page }) => {

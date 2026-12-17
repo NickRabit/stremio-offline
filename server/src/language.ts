@@ -14,7 +14,7 @@ const ALIASES: Record<string, string[]> = {
   ja: ["ja", "jpn", "japanese"],
   ko: ["ko", "kor", "korean"],
   zh: ["zh", "chi", "zho", "chinese"],
-  pt: ["pt", "por", "portuguese"],
+  pt: ["pt", "por", "pob", "portuguese"],
   nl: ["nl", "dut", "nld", "dutch"],
   da: ["da", "dan", "danish"],
   sv: ["sv", "swe", "swedish"],

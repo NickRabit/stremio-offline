@@ -8,7 +8,7 @@ import { setLocale } from "./i18n";
 import type { LibrarySourceGroup } from "./library-sources";
 import { STILL_WATCHING_TIMEOUT_MS } from "./still-watching";
 import type { SubtitleStyle } from "./subtitle-style";
-import type { RemoteCapabilities, Stream } from "./types";
+import type { RemoteCapabilities, Stream, Subtitle } from "./types";
 
 const hlsMock = vi.hoisted(() => {
   type Listener = (event: string, data: unknown) => void;
@@ -94,6 +94,8 @@ let playbackStatusRequests: string[];
 let playbackStatusAnswer: unknown;
 /** While set, a playback status answer waits for it. */
 let playbackStatusGate: Promise<void> | undefined;
+/** Holds `POST /api/playback` until released, for what happens while a start is in flight. */
+let playbackStartGate: Promise<void> | undefined;
 let seekRequests: Array<{ path: string; time: number }>;
 let seekGone: boolean;
 let sidecarSeekRequests: Array<{ path: string; position: number; seekId: number }>;
@@ -199,6 +201,7 @@ beforeEach(() => {
   playbackPosts = [];
   heldWrite = null;
   sessionShape = {};
+  playbackStartGate = undefined;
   hlsMock.reset();
   host = document.createElement("div");
   document.body.appendChild(host);
@@ -209,6 +212,7 @@ beforeEach(() => {
     if (path === "/api/playback" && init?.method === "POST") {
       const body = JSON.parse(String(init.body)) as Record<string, unknown>;
       playbackPosts.push(body);
+      if (playbackStartGate) return playbackStartGate.then(() => json(session()));
       return Promise.resolve(json(session()));
     }
     if (/^\/api\/playback\/[^/]+$/.test(path) && init?.method === "DELETE") return Promise.resolve(new Response(null, { status: 204 }));
@@ -582,6 +586,236 @@ describe("Player subtitles after a skip back", () => {
     expect(subtitleSelect()!.value).toBe("addon:0");
     expect(host.querySelector("track")?.getAttribute("src")).toContain("/api/subtitle/sub-cs");
     expect(host.querySelector("track")?.getAttribute("src")).not.toContain("/api/subtitle/sub-en");
+  });
+});
+
+describe("Player subtitle languages", () => {
+  const subtitleSelect = () => host.querySelector<HTMLSelectElement>('select[aria-label="Subtitles"]');
+  const choose = async (value: string) => {
+    await act(async () => {
+      const select = subtitleSelect()!;
+      select.value = value;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await flush();
+  };
+
+  it("sends distinct normalized addon subtitle languages in the start body", async () => {
+    const stream = addonRow({
+      subtitles: [
+        { subtitleId: "cs-1", lang: "cze" },
+        { subtitleId: "cs-2", lang: "cs-CZ" },
+        { subtitleId: "en-1", lang: "en" },
+      ],
+    });
+    await render({
+      stream,
+      subtitles: [{ subtitleId: "de-1", lang: "de" }, { subtitleId: "blank", lang: "" }],
+      subtitleLanguage: "cs",
+      secondSubtitleLanguage: "en",
+    });
+    await waitUntil(() => playbackPosts.length > 0);
+
+    expect(playbackPosts[0]!.addonSubtitleLanguages).toEqual(["cs", "en", "de"]);
+  });
+
+  it("fills a server gap using the first language, then the second, and nothing when it is off", async () => {
+    const cases: Array<[string, string, Subtitle[], string]> = [
+      ["cs", "en", [{ subtitleId: "en", lang: "en" }, { subtitleId: "cs", lang: "cs" }], "addon:1"],
+      ["de", "en", [{ subtitleId: "en", lang: "en" }, { subtitleId: "cs", lang: "cs" }], "addon:0"],
+      ["cs", "none", [{ subtitleId: "en", lang: "en" }, { subtitleId: "cs-other", lang: "fr" }], "off"],
+    ];
+    for (const [index, [subtitleLanguage, secondSubtitleLanguage, subtitles, expected]] of cases.entries()) {
+      sessionShape = { subtitleTrack: null };
+      const shared = { subtitleLanguage, secondSubtitleLanguage, audioLanguage: "fr" };
+      await render({ ...shared, open: false, stream: null, subtitles: [] });
+      await render({ ...shared, stream: addonRow({ sourceId: `fill-${index}` }), subtitles });
+      await waitUntil(() => playbackPosts.length === index + 1);
+      await openSettings();
+
+      expect(subtitleSelect()!.value).toBe(expected);
+    }
+  });
+
+  it("fills an addon subtitle when the audio track names a language the viewer does not understand", async () => {
+    // The session reports French audio; the account understands Czech. The fill must compare the
+    // spoken French with Czech, not with the French the session itself now plays.
+    sessionShape = { subtitleTrack: null, audioTracks: [{ index: 0, codec: "aac", language: "fr" }], audioTrack: 0 };
+    await render({
+      stream: addonRow({ sourceId: "tagged-audio" }), subtitleLanguage: "cs", secondSubtitleLanguage: "en",
+      audioLanguage: "cs", subtitles: [{ subtitleId: "cs", lang: "cs" }],
+    });
+    await waitUntil(() => playbackPosts.length === 1);
+    await openSettings();
+
+    expect(subtitleSelect()!.value).toBe("addon:0");
+  });
+
+  it("switches to a late first-language addon subtitle automatically, but never after a viewer choice", async () => {
+    sessionShape = {
+      subtitleTrack: 0,
+      subtitleTracks: [{ index: 0, codec: "subrip", language: "en" }],
+    };
+    const stream = addonRow();
+    const shared = {
+      stream, subtitleLanguage: "cs", secondSubtitleLanguage: "en", audioLanguage: "cs",
+    };
+    await render({ ...shared, subtitles: [] });
+    await waitUntil(() => playbackPosts.length > 0);
+    await openSettings();
+    expect(subtitleSelect()!.value).toBe("embedded:0");
+
+    await rerender({ ...shared, subtitles: [{ subtitleId: "late-cs", lang: "cs" }] });
+    await waitUntil(() => trackRequests.length === 1);
+    await settle();
+
+    expect(trackRequests[0]!.subtitle).toBeNull();
+    expect(subtitleSelect()!.value).toBe("addon:0");
+
+    const manual = addonRow({ sourceId: "late-manual" });
+    const manualShared = {
+      stream: manual, subtitleLanguage: "cs", secondSubtitleLanguage: "en", audioLanguage: "cs",
+    };
+    await render({ ...manualShared, open: false, stream: null, subtitles: [] });
+    await render({ ...manualShared, subtitles: [] });
+    await waitUntil(() => playbackPosts.length === 2);
+    await openSettings();
+    await choose("embedded:0");
+    expect(trackRequests).toHaveLength(2);
+
+    await rerender({ ...manualShared, subtitles: [{ subtitleId: "late-manual-cs", lang: "cs" }] });
+    await settle();
+
+    expect(trackRequests).toHaveLength(2);
+    expect(subtitleSelect()!.value).toBe("embedded:0");
+  });
+
+  it("takes a first-language addon subtitle that answered while the start was in flight", async () => {
+    sessionShape = {
+      subtitleTrack: 0,
+      subtitleTracks: [{ index: 0, codec: "subrip", language: "en" }],
+    };
+    let release!: () => void;
+    playbackStartGate = new Promise<void>((resolve) => { release = resolve; });
+    const shared = {
+      stream: addonRow(), subtitleLanguage: "cs", secondSubtitleLanguage: "en", audioLanguage: "cs",
+    };
+    await render({ ...shared, subtitles: [] });
+    await waitUntil(() => playbackPosts.length > 0);
+    await rerender({ ...shared, subtitles: [{ subtitleId: "early-cs", lang: "cs" }] });
+    await settle();
+    expect(trackRequests).toHaveLength(0);
+
+    release();
+    await waitUntil(() => trackRequests.length === 1);
+    await settle();
+    await openSettings();
+
+    expect(trackRequests[0]!.subtitle).toBeNull();
+    expect(subtitleSelect()!.value).toBe("addon:0");
+  });
+
+  it("upgrades a late second-language addon, unless understood audio chose a forced first-language track", async () => {
+    sessionShape = { subtitleTrack: null };
+    const stream = addonRow();
+    const english = { subtitleId: "second-en", lang: "en" };
+    const shared = {
+      stream, subtitleLanguage: "cs", secondSubtitleLanguage: "en", audioLanguage: "cs",
+    };
+    await render({ ...shared, subtitles: [english] });
+    await waitUntil(() => playbackPosts.length > 0);
+    await openSettings();
+    expect(subtitleSelect()!.value).toBe("addon:0");
+
+    await rerender({ ...shared, subtitles: [english, { subtitleId: "first-cs", lang: "cs" }] });
+    await settle();
+
+    expect(trackRequests).toEqual([]);
+    expect(subtitleSelect()!.value).toBe("addon:1");
+
+    sessionShape = {
+      subtitleTrack: 0,
+      subtitleTracks: [{ index: 0, codec: "subrip", language: "cs", forced: true }],
+      audioTracks: [{ index: 0, codec: "aac", language: "cs" }],
+    };
+    const understoodStream = addonRow({ sourceId: "understood" });
+    const understood = {
+      stream: understoodStream, subtitleLanguage: "cs", secondSubtitleLanguage: "en", audioLanguage: "cs",
+    };
+    await render({ ...understood, open: false, stream: null, subtitles: [] });
+    await render({ ...understood, subtitles: [] });
+    await waitUntil(() => playbackPosts.length === 2);
+    await openSettings();
+
+    await rerender({ ...understood, subtitles: [{ subtitleId: "understood-late-cs", lang: "cs" }] });
+    await settle();
+
+    expect(trackRequests).toEqual([]);
+    expect(subtitleSelect()!.value).toBe("embedded:0");
+  });
+
+  it("does not report an automatically chosen second language as the subtitle preference", async () => {
+    sessionShape = {
+      subtitleTrack: 1,
+      subtitleTracks: [
+        { index: 0, codec: "subrip", language: "cs" },
+        { index: 1, codec: "subrip", language: "en" },
+      ],
+    };
+    const onPreferences = vi.fn();
+    await render({
+      onPreferences, subtitleLanguage: "cs", secondSubtitleLanguage: "en", audioLanguage: "fr",
+    });
+    await waitUntil(() => onPreferences.mock.calls.length > 0);
+
+    expect(onPreferences.mock.calls.at(-1)?.[0]).toMatchObject({ subtitleLanguage: "cs" });
+  });
+
+  it("filters the subtitle menu until asked for more, and lists every subtitle when the setting is off", async () => {
+    sessionShape = {
+      subtitleTrack: null,
+      subtitleTracks: [
+        { index: 0, codec: "subrip", language: "de" },
+        { index: 1, codec: "subrip", language: "cs" },
+        { index: 2, codec: "subrip", language: "en" },
+        { index: 3, codec: "subrip", language: "und" },
+        { index: 4, codec: "subrip" },
+      ],
+    };
+    const stream = addonRow({
+      subtitles: [
+        { subtitleId: "fr", lang: "fr" },
+        { subtitleId: "untagged-addon" },
+      ],
+    });
+    await render({
+      stream, subtitles: [], subtitleLanguage: "cs", secondSubtitleLanguage: "en",
+      subtitleMenuPreferredOnly: true, audioLanguage: "cs",
+    });
+    await waitUntil(() => playbackPosts.length > 0);
+    await openSettings();
+
+    expect([...subtitleSelect()!.options].map((option) => option.value))
+      .toEqual(["off", "embedded:1", "embedded:2", "embedded:3", "embedded:4", "addon:1", "more"]);
+
+    await choose("more");
+    expect([...subtitleSelect()!.options].map((option) => option.value))
+      .toEqual(["off", "embedded:0", "embedded:1", "embedded:2", "embedded:3", "embedded:4", "addon:0", "addon:1"]);
+    expect(subtitleSelect()!.value).toBe("off");
+    expect(trackRequests).toEqual([]);
+
+    const unfiltered = {
+      subtitleLanguage: "cs", secondSubtitleLanguage: "en", audioLanguage: "cs", subtitleMenuPreferredOnly: false,
+    };
+    await render({ ...unfiltered, open: false, stream: null, subtitles: [] });
+    await render({
+      ...unfiltered, stream: addonRow({ sourceId: "menu-off", subtitles: [{ subtitleId: "off-fr", lang: "fr" }] }),
+    });
+    await waitUntil(() => playbackPosts.length === 2);
+    await openSettings();
+
+    expect([...subtitleSelect()!.options].map((option) => option.value))
+      .toEqual(["off", "embedded:0", "embedded:1", "embedded:2", "embedded:3", "embedded:4", "addon:0"]);
   });
 });
 

@@ -179,7 +179,7 @@ export interface InstanceSettings {
 /** Settings that belong to the person. Each user has their own. The keys are the ones
  *  `PERSONAL_SETTINGS` names in `users.ts`; a test holds the two lists together. */
 export interface UserPrefs {
-  uiLanguage: UiLanguage; audioLanguage: string; subtitleLanguage: string; downloadTitleLanguage: "ui" | string;
+  uiLanguage: UiLanguage; audioLanguage: string; subtitleLanguage: string; secondSubtitleLanguage: string; downloadTitleLanguage: "ui" | string;
   mergeByName: boolean; streamSort: string; trackProgress: boolean; showResumeRow: boolean;
   tileSize: TileSize;
   catalogTileShape: TileShape; libraryTileShape: TileShape; favoritesTileShape: TileShape;
@@ -201,6 +201,8 @@ export interface UserPrefs {
   hideSpoilers: boolean;
   /** Show subtitles after a short skip back while they are off or hidden. */
   skipBackSubtitles: boolean;
+  /** Keep the player's subtitle menu to the first and second subtitle languages. */
+  subtitleMenuPreferredOnly: boolean;
   /** Ask whether anyone is still watching after this many automatic hand-overs. */
   stillWatching: StillWatching;
   /** How this account's subtitles look; absent means the player's original appearance. */
@@ -327,7 +329,7 @@ export interface State { schemaVersion?: number;
   /** Set after the legacy watched maps have become rows and floors. */
   watchHistoryMigratedAt?: string }
 const baseInstanceSettings: InstanceSettings = { concurrentDownloads: 1, parallelPerProvider: 1, downloadSegments: 2, libraryAutoScan: true, libraryScanPauseOnDownload: false, secureMode: true, addonRefreshHours: 24, defaultMovieLibrary: "", defaultSeriesLibrary: "", realDebridToken: "", tmdbApiKey: "" };
-const basePrefs: UserPrefs = { uiLanguage: "en", audioLanguage: "en", subtitleLanguage: "en", downloadTitleLanguage: "ui", mergeByName: true, streamSort: "recommended", trackProgress: true, showResumeRow: true, tileSize: "medium", catalogOpen: "panel", resumeOpen: "detail", catalogTileShape: "poster", libraryTileShape: "poster", favoritesTileShape: "poster", resumeTileShape: "poster", followingTileShape: "poster", listsTileShape: "poster", homeTileShape: "wide", searchTileShape: "poster", startView: "home", libraryShelf: "resume", upNextAt: "end", skipSegmentsAuto: false, hideSpoilers: false, skipBackSubtitles: true, stillWatching: "3" };
+const basePrefs: UserPrefs = { uiLanguage: "en", audioLanguage: "en", subtitleLanguage: "en", secondSubtitleLanguage: "en", downloadTitleLanguage: "ui", mergeByName: true, streamSort: "recommended", trackProgress: true, showResumeRow: true, tileSize: "medium", catalogOpen: "panel", resumeOpen: "detail", catalogTileShape: "poster", libraryTileShape: "poster", favoritesTileShape: "poster", resumeTileShape: "poster", followingTileShape: "poster", listsTileShape: "poster", homeTileShape: "wide", searchTileShape: "poster", startView: "home", libraryShelf: "resume", upNextAt: "end", skipSegmentsAuto: false, hideSpoilers: false, skipBackSubtitles: true, subtitleMenuPreferredOnly: false, stillWatching: "3" };
 
 /** A fresh install starts with the one library the download directory has always been,
  *  so it never runs the migration an upgrade needs. */

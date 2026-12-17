@@ -25,7 +25,8 @@ import { registerContentRoutes, type ContentDeps } from "./content.js";
 const instancePrefs: UserPrefs = {
   uiLanguage: "en", audioLanguage: "en", subtitleLanguage: "en", downloadTitleLanguage: "ui",
   mergeByName: false, streamSort: "recommended", trackProgress: true, showResumeRow: true,
-  upNextAt: "end", skipSegmentsAuto: false, hideSpoilers: false, skipBackSubtitles: true, stillWatching: "3",
+  upNextAt: "end", skipSegmentsAuto: false, hideSpoilers: false, skipBackSubtitles: true, subtitleMenuPreferredOnly: false, stillWatching: "3",
+  secondSubtitleLanguage: "en",
   tileSize: "medium", catalogTileShape: "poster", catalogOpen: "panel", resumeOpen: "detail", libraryTileShape: "poster", favoritesTileShape: "poster", resumeTileShape: "poster", followingTileShape: "poster", listsTileShape: "poster", homeTileShape: "wide", searchTileShape: "poster",
   startView: "catalog",
   libraryShelf: "resume",

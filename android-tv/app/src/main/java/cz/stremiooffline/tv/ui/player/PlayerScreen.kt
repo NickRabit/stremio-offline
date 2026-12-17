@@ -921,7 +921,13 @@ fun PlayerScreen(
       }
       // The TV went back to sleep while the row was looked up: the wake starts it, not this.
       if (parked) return@launch
-      controller.retry(addonSubtitles, settings.audioLanguage, settings.subtitleLanguage, sourceId = sourceId)
+      controller.retry(
+        addonSubtitles,
+        settings.audioLanguage,
+        settings.subtitleLanguage,
+        settings.secondSubtitleLanguage ?: "en",
+        sourceId = sourceId,
+      )
     }
   }
 
@@ -1017,6 +1023,7 @@ fun PlayerScreen(
       subtitles = addonSubtitles,
       audioPreference = settings.audioLanguage,
       subtitlePreference = settings.subtitleLanguage,
+      secondSubtitlePreference = settings.secondSubtitleLanguage ?: "en",
       remoteItem = episode.remoteItem,
       stableKey = episode.stableKey,
       shuffle = episode.shuffle != null && episode.remoteItem == null,
@@ -1439,6 +1446,7 @@ fun PlayerScreen(
           state.subtitleTracks,
           state.addonSubtitles,
           settings.subtitleLanguage,
+          settings.secondSubtitleLanguage ?: "en",
           state.audioTrack?.language,
           capabilities,
         ),
@@ -1514,6 +1522,9 @@ fun PlayerScreen(
             startPaused = !wantsPlay
             nightAudio.toggle()
           },
+          preferredOnly = settings.subtitleMenuPreferredOnly,
+          preferred = settings.subtitleLanguage,
+          second = settings.secondSubtitleLanguage ?: "en",
         )
       }
 
@@ -1693,7 +1704,14 @@ fun PlayerScreen(
                 playerRetry(
                   started = state.started || controller.hasPlayed,
                   readAccount = { readAccount() },
-                  restart = { controller.retry(addonSubtitles, settings.audioLanguage, settings.subtitleLanguage) },
+                  restart = {
+                    controller.retry(
+                      addonSubtitles,
+                      settings.audioLanguage,
+                      settings.subtitleLanguage,
+                      settings.secondSubtitleLanguage ?: "en",
+                    )
+                  },
                   startOver = { attempt++ },
                 )
               }

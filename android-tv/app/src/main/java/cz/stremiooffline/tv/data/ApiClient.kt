@@ -687,6 +687,7 @@ class ApiClient(
     subtitleLanguage: String?,
     subtitleOff: Boolean,
     quality: Int?,
+    addonSubtitleLanguages: List<String>,
   ): PlaybackDescriptorDto {
     val payload = json.encodeToString(
       PlaybackStartRequest.serializer(),
@@ -700,6 +701,7 @@ class ApiClient(
         // settings say. A null that means "the settings decide" is left out of the body entirely.
         subtitleLanguage = if (subtitleOff) JsonNull else subtitleLanguage?.let(::JsonPrimitive),
         quality = quality,
+        addonSubtitleLanguages = addonSubtitleLanguages,
       ),
     )
     return request(Request.Builder().url(address.resolve("/api/playback")).post(payload.toRequestBody(mediaType)).build(), playbackClient)
@@ -1554,6 +1556,8 @@ private data class PlaybackStartRequest(
   val subtitleLanguage: JsonElement? = null,
   @EncodeDefault(EncodeDefault.Mode.NEVER)
   val quality: Int? = null,
+  @EncodeDefault(EncodeDefault.Mode.NEVER)
+  val addonSubtitleLanguages: List<String> = emptyList(),
 )
 
 @Serializable

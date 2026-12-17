@@ -862,6 +862,7 @@ open class FakeTvApi : TvApi {
       "uiLanguage" -> settingsValue.copy(uiLanguage = value)
       "audioLanguage" -> settingsValue.copy(audioLanguage = value)
       "subtitleLanguage" -> settingsValue.copy(subtitleLanguage = value)
+      "secondSubtitleLanguage" -> settingsValue.copy(secondSubtitleLanguage = value)
       "streamSort" -> settingsValue.copy(streamSort = value)
       "startView" -> settingsValue.copy(startView = value)
       "upNextAt" -> settingsValue.copy(upNextAt = value)
@@ -879,6 +880,7 @@ open class FakeTvApi : TvApi {
       "skipSegmentsAuto" -> settingsValue.copy(skipSegmentsAuto = value)
       "hideSpoilers" -> settingsValue.copy(hideSpoilers = value)
       "skipBackSubtitles" -> settingsValue.copy(skipBackSubtitles = value)
+      "subtitleMenuPreferredOnly" -> settingsValue.copy(subtitleMenuPreferredOnly = value)
       else -> settingsValue
     }
     return settingsValue
@@ -1221,6 +1223,7 @@ open class FakeTvApi : TvApi {
     subtitleLanguage: String?,
     subtitleOff: Boolean,
     quality: Int?,
+    addonSubtitleLanguages: List<String>,
   ): PlaybackDescriptorDto {
     startedSources += sourceId
     startedTimes += time

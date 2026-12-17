@@ -50,7 +50,7 @@ interface Props {
   onRootPresenceChange?: (visible: boolean) => void;
   /** Drop the root library block while a local folder owns the page; only the roots hide. */
   hideRoots?: boolean;
-  audioLanguage: string; subtitleLanguage: string; onError: (error: unknown) => void;
+  audioLanguage: string; subtitleLanguage: string; secondSubtitleLanguage: string; subtitleMenuPreferredOnly: boolean; onError: (error: unknown) => void;
   /** The one library tile shape, so a remote tile sits in the same grid as a local one. */
   libraryTileShape: TileShape;
   /** Turns the shared shape over, the way the library toolbar's own switch does. */
@@ -254,7 +254,7 @@ const versionKey = (stream: Stream) => stream.name?.trim() ?? "";
 const episodeOrder = (left: RemoteItem, right: RemoteItem) =>
   (left.season ?? 0) - (right.season ?? 0) || (left.episode ?? 0) - (right.episode ?? 0) || left.name.localeCompare(right.name);
 
-export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLanguage, subtitleLanguage, onError, libraryTileShape, onToggleLibraryShape, views, onPersistPrefs, onOpenChange, compact, onCompactChange, initialTarget, onPersonalChange, uiLanguage, secureMode, onTrailer, onGallery, resetSignal, downloadLibraries, onDownloadQueued, onCatalogueDownload, onSeriesBulk, onNotify, accountScope = "", addons = [], realDebridConfigured = false, sourceProfiles = null, defaultSort }: Props) {
+export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLanguage, subtitleLanguage, secondSubtitleLanguage, subtitleMenuPreferredOnly, onError, libraryTileShape, onToggleLibraryShape, views, onPersistPrefs, onOpenChange, compact, onCompactChange, initialTarget, onPersonalChange, uiLanguage, secureMode, onTrailer, onGallery, resetSignal, downloadLibraries, onDownloadQueued, onCatalogueDownload, onSeriesBulk, onNotify, accountScope = "", addons = [], realDebridConfigured = false, sourceProfiles = null, defaultSort }: Props) {
   useI18n();
   const { child } = useChildMode();
   // The listing effect must not restart when the shape changes. It still warms only the
@@ -2191,6 +2191,8 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
         stream={playing.stream}
         subtitles={addon?.subtitles ?? playing.subtitles ?? []}
         subtitleLanguage={subtitleLanguage}
+        secondSubtitleLanguage={secondSubtitleLanguage}
+        subtitleMenuPreferredOnly={subtitleMenuPreferredOnly}
         audioLanguage={audioLanguage}
         previousTitle={shuffleActive ? (shuffleRun?.hasPrevious ? shuffleRun.previousTitle : undefined) : away ? undefined : playPrevious ? episodeTitle(playPrevious) : undefined}
         onPrevious={shuffleActive ? (shuffleRun?.hasPrevious ? previousRandom : undefined) : away ? undefined : playPrevious ? () => changeEpisode(playPrevious) : undefined}
