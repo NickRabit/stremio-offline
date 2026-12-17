@@ -102,7 +102,7 @@ there is one), and leaves both out under the spoiler rule above.
   select instead of a full-width bar.
 - The ratings row no longer has a negative margin beside the heading poster.
 
-## Slice 1 -- web, next
+## Slice 1 -- web, done
 
 Implementer: DeepSeek through ai-team, task id `DETAIL-CARDS-1`. Cold review of
 the finished branch: Grok, read-only, fresh context.
@@ -162,13 +162,140 @@ goes into a new composable in its own file, called with as few arguments as
 possible. TV episode rows already show frames (`SeriesRows.kt`). Verify on the
 API 28, 31 and 34 emulators and the owner's Philips TV profile (minSdk 24).
 
+## Design reference
+
+What the owner approved, with the values that came out of the review rounds.
+Change none of it without asking.
+
+### Full detail, wide (container `detail-top` >= 1000 px)
+
+```
++--------------------------------------------------------------------------+
+| [SERIES] [trailer] [IMDb] [TMDB] ...                          [i] [x]   | chip row, full width
+| +----------+  Title                                                      |
+| |          |  2017-2026 · Drama · 25 min            IMDb 8.1  TMDB 8.0   |
+| |  poster  |  Two-line synopsis, max 760 px wide ... more               |
+| | 140-220  |  Next episode 01x05 on 19. 12. 2026                         |
+| |   px     |  [01x04 chosen-episode card                       ]         |
+| |  (2:3)   |  [Play v] [To library v] [start over] [watched] [*][+]...  |
+| | [img] 18 |  source that will play ...                                  |
+| +----------+                                                             |
+| Season [1 v]  [Watched v]                     [Season ⇩] [Series ⇩]      | full width again
+| +---------+ 01x01  Title                                                 |
+| |  frame  | Synopsis line one                                            |
+| |  160px  | synopsis line two...                                         |
+| +---------+ [24 min] [★ 7.8] [✓ Watched]                                 |
+| ...                                                                      |
+| Cast, similar titles, ... unchanged                                      |
++--------------------------------------------------------------------------+
+```
+
+- Poster column width `clamp(140px, calc(100cqw - 866px), 220px)`, column gap
+  24 px. 2:3, 12 px corners, a soft shadow, accent border and a 2 px lift on hover or
+  focus; the picture count in small muted type under it
+  (`gallery.stillCount`). The whole poster is one button that opens the
+  gallery.
+- The backdrop stays behind everything; the gradient on the left is darker
+  than before (`.library-title-detail.has-poster::before`) so the synopsis
+  reads on a light backdrop. The synopsis is capped at 760 px.
+- Episode card: a dark rounded card (12 px), frame column 160 px (16:9,
+  `object-fit: cover`, 8 px corners), the code in the frame when there is no
+  picture, a 3 px accent progress bar along the frame's bottom edge. The code
+  in small bold accent type above the title, the title on one line, synopsis
+  muted and clamped to two lines, chips small, outlined and muted. The chosen
+  card keeps the list's existing selected style. Frames load lazily; a broken frame hides
+  itself.
+- Cast, similar titles and the rest below are unchanged (owner: "fine as they
+  are").
+
+### Full detail, narrower (container < 1000 px: tablet portrait, phone, narrow window)
+
+```
++-------------------------------------+
+| [SERIES] [trailer] [IMDb] ...   [x] |
+|                                     |  14 px gap
+| +-------+  Title (top-aligned)      |
+| |poster |  2017-2026 · Drama ·      |  facts break only between facts
+| |88-150 |  25 min                   |
+| |  px   |                           |
+| |   [18]|  IMDb 8.1  TMDB 8.0       |  ratings on the poster's bottom edge
+| +-------+                           |
+| Synopsis, full width ... more       |
+| Next episode 01x05 on               |
+| 19. 12. 2026                        |  date never split
+| [frame] 01x04 Title                 |  chosen-episode card: frame beside
+|         24 min · ★ 7.8              |  the title, synopsis under both
+| Synopsis of the chosen episode ...  |
+| [Play v] [To library v]             |
+| [start over] [watched] [*] [+] ...  |
+| [Watched v] [Season 1          v]   |  quiet menu button beside the select
+| [Season ⇩]  [Series ⇩]              |
+| [frame 112px] 01x01 Title ...       |
++-------------------------------------+
+```
+
+- Heading poster width `clamp(88px, 24cqw, 150px)`, gap 16 px, 14 px below the
+  chip row (owner: the chips must not touch the poster). The picture count is a
+  small badge in the poster's bottom-right corner; the separate "N pictures"
+  pill is gone.
+- Title aligned to the poster's top edge (`line-height: 1.1`), ratings pushed to
+  its bottom edge (`margin-top: auto`), all text left-aligned. Under 520 px the
+  title is 24 px, a title over 28 characters 19 px; a long title may run below
+  the poster's bottom edge, the poster stays at the top.
+- The ratings row keeps no negative margin (it used to overflow into the
+  poster). Checked at 390 and 360 px wide.
+- "Watched" in the episode header is a neutral button with a green check and a
+  muted chevron, accent only on hover or while open. It used to be a
+  full-width orange bar that read like a state rather than a menu.
+
+### Rejected or deliberately left out
+
+- Text-only action buttons, database links with their numeric ids, a numbered
+  list of creators: not taken.
+- Per-episode quality chips are PR C, and only for libraries whose files are
+  known; the catalogue does not know quality before sources load.
+
+## Handoff notes
+
+- **State.** PR A head `b725fbc1` on `feature/detail-poster-episode-cards`:
+  slice 0, slice 1, the e2e fix, this document. CI green at `8742a214`.
+- **What is left on PR A**: see **Next step**.
+- **Traps found so far.**
+  - `.detail-top` is a size container (`container-type: inline-size`). A size
+    container is the containing block for `position: fixed` descendants, so a
+    new overlay rendered inside the detail's top block must be portalled to
+    `document.body`. The existing dialogs reached from there were checked and
+    are fine.
+  - Any new CSS for a child of the detail's top block must use
+    `:is(.library-title-detail,.detail-main)>`; a plain
+    `.library-title-detail>` no longer reaches it.
+  - e2e tests that wait for `.gallery-open` fail whenever a poster exists; look
+    for `:is(.detail-poster, .detail-heading-poster, .gallery-open):visible`.
+  - The server unit suite fails two `tls-key-exchange` tests on a machine with
+    Node 22 (no hybrid post-quantum group). CI runs Node 24 and passes; it is
+    not caused by this work.
+  - Selected e2e specs can be run in Docker the way `test:e2e:docker` does it,
+    with spec paths after `npx playwright test`; a full run takes ten minutes.
+  - The local-library series path lives in `App.tsx` and has no unit harness;
+    check it by hand on a library with a scanned series.
+- **Workers.** DeepSeek through the ai-team scripts implements. The second
+  model for cold reviews is Grok, read-only; on macOS there is no `timeout`
+  command, so bound the run another way, and expect the provider to refuse
+  with a capacity error at busy times: retry later rather than in a loop. GPT is
+  not used on this chain.
+- **Owner preferences.** Talk to the owner in Czech. Keep rounds local and push
+  once per finished round. One PR for all of A; ask before marking it ready
+  only if something in the design changed.
+
 ## How to continue
 
-- Branch: `feature/detail-poster-episode-cards`, PR A. The owner wants one push
-  per finished round, not per tweak (CI minutes).
+- Branch: `feature/detail-poster-episode-cards`, PR A. Start from
+  `origin/feature/detail-poster-episode-cards`, not from a local copy of the
+  branch (older worktrees may hold a stale one).
 - ai-team task files live only on the owner's machine, in the main checkout:
-  `.ai-team/tasks/<ID>/` (specification, implementation reports, gates, review).
-  This document is the shared record; copy each slice's outcome here.
+  `.ai-team/tasks/<ID>/` (specification, implementation reports, gates, review,
+  design screenshots and the screenshot scripts). This document is the shared
+  record; copy each slice's outcome here.
 - Local preview without the owner's data: a throwaway server from the branch's
   `server/dist` on port 8080 with an empty `DATA_DIR`, and `vite` from the
   branch's `web` on another port (it proxies `/api` to 8080). Cinemeta is
