@@ -181,7 +181,7 @@ protects.
 
 `UserRecord.switcher` is no longer read (left in stored data); `PublicUser.switcher` goes. The new
 state map is added by a numbered state migration. `GET /auth/me` keeps `canSwitch` (another usable or expired entry on this device, or room
-to add one) and gains nothing else.
+to add one) and gains `deviceCredential` (see *Getting a credential later*).
 
 `DeviceRegistry` stays the source of a device's name and *Activity*. Its row is kept while the
 device remembers any account: a sign-out with entries left marks the row signed out instead of
