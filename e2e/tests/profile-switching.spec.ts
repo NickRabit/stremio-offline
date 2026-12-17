@@ -3,6 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 const admin = { username: "e2e-admin", password: "e2e-password" };
 const alpha = { username: "psw-alpha", password: "alpha-password" };
 const beta = { username: "psw-beta", password: "beta-password" };
+const pin = "2468";
 
 const login = async (page: Page, account: { username: string; password: string }) => {
   const response = await page.request.post("/api/auth/login", {
@@ -19,7 +20,10 @@ const createAccount = async (page: Page, account: { username: string; password: 
   return await response.json() as { id: string };
 };
 
-const openProfiles = async (page: Page, mobile: boolean) => {
+const accountRow = (page: Page, username: string) =>
+  page.locator(".account-menu [role='menuitem']").filter({ hasText: username });
+
+const openMenu = async (page: Page) => {
   await page.locator(".account-trigger").click();
   await expect(page.locator(".account-menu")).toBeVisible();
 };
@@ -33,67 +37,45 @@ const openFavorites = async (page: Page, mobile: boolean) => {
   }
 };
 
-const journey = async (page: Page, mobile: boolean) => {
+const waitForReload = async (page: Page, action: () => Promise<void>) => {
+  const reloaded = page.waitForNavigation();
+  await action();
+  await reloaded;
+};
 
+const journey = async (page: Page, mobile: boolean) => {
+  const second = await page.context().newPage();
   try {
     await login(page, admin);
-    const alphaId = await createAccount(page, alpha);
-    const betaId = await createAccount(page, beta);
+    const alphaAccount = await createAccount(page, alpha);
+    const betaAccount = await createAccount(page, beta);
 
-    expect((await page.request.patch(`/api/users/${alphaId.id}/pin`, { data: { pin: "2468" } })).ok()).toBe(true);
-    expect((await page.request.patch(`/api/users/${alphaId.id}`, {
-      data: { switcher: true, unlock: "pin" },
-    })).ok()).toBe(true);
-    expect((await page.request.patch(`/api/users/${betaId.id}`, {
-      data: { switcher: true },
-    })).ok()).toBe(true);
+    expect((await page.request.patch(`/api/users/${alphaAccount.id}/pin`, { data: { pin } })).ok()).toBe(true);
+    expect((await page.request.patch(`/api/users/${alphaAccount.id}`, { data: { unlock: "pin" } })).ok()).toBe(true);
+    expect((await page.request.patch(`/api/users/${betaAccount.id}`, { data: { unlock: "none" } })).ok()).toBe(true);
 
     await login(page, alpha);
     expect((await page.request.post("/api/watchlist", {
       data: { type: "series", id: "tt-e2e-series", favorite: true },
     })).ok()).toBe(true);
-
     await login(page, beta);
     expect((await page.request.post("/api/watchlist", {
       data: { type: "movie", id: "tt-e2e-movie", favorite: true },
     })).ok()).toBe(true);
-    await page.goto("/");
-    await expect(page.locator("aside.sidebar nav")).toBeVisible();
 
-    const menu = page.getByRole("menu").filter({ has: page.locator(".account-menu-head") });
-    const alphaItem = menu.getByRole("menuitem", { name: `Přepnout na ${alpha.username}` });
-    if (mobile) {
-      await openProfiles(page, mobile);
-      await expect(page.locator(".account-menu-head")).toContainText(beta.username);
-      await alphaItem.click();
-    } else {
-      await page.locator(".account-trigger").press("Enter");
-      const changePicture = menu.getByRole("menuitem", { name: "Změnit obrázek" });
-      await expect(changePicture).toBeFocused();
-      await expect(alphaItem).toBeVisible();
-      await page.keyboard.press("Home");
-      await expect(alphaItem).toBeFocused();
-      await page.keyboard.press("Enter");
-    }
+    await Promise.all([page.goto("/"), second.goto("/")]);
+    await expect(page.locator(".account-trigger")).toHaveAttribute("title", beta.username);
+    await expect(second.locator(".account-trigger")).toHaveAttribute("title", beta.username);
 
-    const dialog = page.getByRole("dialog", { name: "Přepnout profil" });
-    await dialog.getByLabel("PIN pro psw-alpha").fill("2468");
-    await Promise.all([
-      page.waitForNavigation(),
-      dialog.getByRole("button", { name: "Přepnout", exact: true }).click(),
-    ]);
-    await expect(page.locator("aside.sidebar nav")).toBeVisible();
+    await openMenu(page);
+    await accountRow(page, alpha.username).click();
+    const switcher = page.locator(".profile-switcher");
+    await expect(switcher.locator(".profile-row").filter({ hasText: alpha.username })).toBeVisible();
+    await switcher.locator(".profile-pin").fill(pin);
+    await waitForReload(page, () => switcher.locator("button[type='submit']").click());
 
-    await openProfiles(page, mobile);
-    await expect(page.locator(".account-menu-head")).toContainText(alpha.username);
-    await expect(page.locator(".account-menu-head")).not.toContainText(beta.username);
-
-    await page.locator(".account-menu").getByRole("menuitem", { name: "Změnit obrázek" }).click();
-    const picker = page.getByRole("dialog", { name: "Vyberte obrázek" });
-    await picker.getByRole("button", { name: "fox", exact: true }).click();
-    await expect(picker.getByRole("button", { name: "fox", exact: true })).toHaveAttribute("aria-pressed", "true");
-    await picker.getByRole("button", { name: "Zavřít" }).first().click();
-    await expect(page.locator('.account-trigger img[src="/avatars/fox.svg"]')).toBeVisible();
+    await expect(page.locator(".account-trigger")).toHaveAttribute("title", alpha.username);
+    await expect(second.locator(".account-trigger")).toHaveAttribute("title", alpha.username);
 
     await openFavorites(page, mobile);
     await expect(page.locator(".favorites-view")).toBeVisible();
@@ -102,6 +84,28 @@ const journey = async (page: Page, mobile: boolean) => {
     const favorites = await page.request.get("/api/favorites")
       .then((response) => response.json() as Promise<{ total: number }>);
     expect(favorites.total, "the previous account's favourite did not follow the switch").toBe(1);
+
+    await openMenu(page);
+    await page.locator(".account-menu [role='menuitem']").filter({ hasText: "Změnit obrázek" }).click();
+    const picker = page.getByRole("dialog", { name: "Vyberte obrázek" });
+    await picker.getByRole("button", { name: "fox", exact: true }).click();
+    await expect(picker.getByRole("button", { name: "fox", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await picker.getByRole("button", { name: "Zavřít" }).first().click();
+    await expect(page.locator('.account-trigger img[src="/avatars/fox.svg"]')).toBeVisible();
+
+    await openMenu(page);
+    const signOut = page.locator(".account-menu [role='menuitem']").last();
+    await waitForReload(page, () => signOut.click());
+
+    const chooser = page.locator(".profile-switcher-full");
+    await expect(chooser).toBeVisible();
+    await expect(chooser.locator(".profile-row").filter({ hasText: alpha.username })).toHaveCount(0);
+    const betaRow = chooser.locator("button.profile-row").filter({ hasText: beta.username });
+    await expect(betaRow).toBeVisible();
+    await waitForReload(page, () => betaRow.click());
+
+    await expect(page.locator(".account-trigger")).toHaveAttribute("title", beta.username);
+    await expect(second.locator(".account-trigger")).toHaveAttribute("title", beta.username);
   } finally {
     await login(page, admin).catch(() => undefined);
     const users = await page.request.get("/api/users")
@@ -110,17 +114,18 @@ const journey = async (page: Page, mobile: boolean) => {
     for (const account of users.filter((entry) => entry.username === alpha.username || entry.username === beta.username)) {
       await page.request.delete(`/api/users/${account.id}`).catch(() => undefined);
     }
+    await second.close();
   }
 };
 
-test("the account menu switches profiles and saves a preset picture", async ({ page }) => {
+test("remembered accounts switch, sign out to the chooser and keep another tab in step", async ({ page }) => {
   await journey(page, false);
 });
 
 test.describe("on a phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
-  test("the phone avatar opens the account menu and switches profiles", async ({ page }) => {
+  test("the phone can switch, sign out to the chooser and enter another remembered account", async ({ page }) => {
     await journey(page, true);
   });
 });

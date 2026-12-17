@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { KeyRound, Plus, RefreshCw, Trash2, Users, X } from "lucide-react";
+import { KeyRound, LogIn, Plus, RefreshCw, Trash2, Users, X } from "lucide-react";
 import { useDialogFocus } from "./dialog-focus";
 import { useDialogViewport } from "./dialog-viewport";
 import { UserDevicesDialog } from "./DeviceList";
@@ -49,12 +49,13 @@ const remoteGrantLabel = (remote: AdminRemoteLibrary, libraries: AdminRemoteLibr
 
 /** The accounts of this instance. Only an administrator renders it; an ordinary user is
  *  never shown the rows, let alone offered a control the API would refuse. */
-export function UserManager({ session, restricted = false, onChanged, onAccountsChanged, onAddonsChanged, onNotify, onError }: {
+export function UserManager({ session, restricted = false, onChanged, onAccountsChanged, onAddonsChanged, onSignInHere, onNotify, onError }: {
   session: Session; restricted?: boolean; onChanged?: () => void;
   /** An addon grant changed here: the shared addon list the Add-ons editor submits from must catch up. */
   onAddonsChanged?: () => void;
   /** An account was edited or removed: who may switch profiles, this session included, may have changed. */
   onAccountsChanged?: () => void;
+  onSignInHere?: (username: string) => void;
   onNotify: (message: string) => void; onError: (error: unknown) => void;
 }) {
   useI18n();
@@ -161,7 +162,6 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
             </div>
             <small className="user-admin-state">
               {roleLabel(account.role)}
-              {account.switcher && <i className="library-badge profile-marker" title={t("users.inSwitcherHint")}>{t("users.inSwitcherBadge")}</i>}
               {account.child && <i className="library-badge profile-marker" title={t("users.childHint")}>{t("users.childBadge")}</i>}
               {account.disabled && <i className="library-badge off">{t("users.disabled")}</i>}
               {account.mustChangePassword && <i className="library-badge warn">{t("users.mustChangePassword")}</i>}
@@ -194,7 +194,7 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
     {devicesOf && <UserDevicesDialog account={devicesOf} onClose={() => setDevicesOf(null)} onNotify={onNotify} onError={onError}
       onChanged={() => void api.users().then(setAccounts).catch(onError)}/>}
     {(creating || editing) && <UserEditDialog account={editing} accounts={accounts} libraries={libraries} remoteLibraries={remoteLibraries} addons={addons} grantsReady={loaded} onRetryGrants={() => void load().catch(onError)}
-      session={session} restricted={restricted} onClose={() => { setCreating(false); setEditingId(null); }}
+      session={session} restricted={restricted} onSignInHere={onSignInHere} onClose={() => { setCreating(false); setEditingId(null); }}
       onReloadAccounts={async () => { await load(); }}
       onCreated={async (created) => {
         setAccounts((rows) => [...rows, created]);
@@ -224,10 +224,11 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
 
 /** Everything an administrator decides about one person. Each block writes on its own, the
  *  way the rest of Settings does, so the dialog has no save button to press. */
-function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons, grantsReady, onRetryGrants, session, restricted = false, onClose, onCreated, onUpdated,
+function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons, grantsReady, onRetryGrants, session, restricted = false, onSignInHere, onClose, onCreated, onUpdated,
   onLibraryUpdated, onRemoteLibraryUpdated, onAddonUpdated, onChanged, onRemove, onNotify, onError, onReloadAccounts }: {
   account: UserAccount | null; accounts: UserAccount[]; libraries: LibraryView[];
   remoteLibraries: AdminRemoteLibrary[]; addons: Addon[]; session: Session; restricted?: boolean; grantsReady: boolean; onRetryGrants: () => void;
+  onSignInHere?: (username: string) => void;
   onClose: () => void; onCreated: (created: UserAccount) => Promise<void>; onUpdated: (next: UserAccount) => void;
   onLibraryUpdated: (library: LibraryView) => void; onRemoteLibraryUpdated: (remote: AdminRemoteLibrary) => void;
   onAddonUpdated: (addon: Addon) => void;
@@ -318,7 +319,7 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
     });
   };
 
-  const patch = (body: { role?: UserRole; disabled?: boolean; permissions?: Partial<UserPermissions>; switcher?: boolean; unlock?: "none" | "pin" | "password"; child?: boolean; catalogue?: boolean; homeList?: string | null; sessionDays?: number }) => {
+  const patch = (body: { role?: UserRole; disabled?: boolean; permissions?: Partial<UserPermissions>; unlock?: "none" | "pin" | "password"; child?: boolean; catalogue?: boolean; homeList?: string | null; sessionDays?: number }) => {
     if (!account) return Promise.resolve();
     return run(async () => { onUpdated(await api.updateUser(account.id, body)); });
   };
@@ -515,6 +516,11 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
             <button type="button" disabled={busy} onClick={() => setAvatarPicker(true)}>{t("avatar.change")}</button>
           </div>}
           {account && switchFor(t("users.enabled"), "", !account.disabled, locked, (value) => void patch({ disabled: !value }))}
+          {account && !self && !account.disabled && !restricted && <div className="setting-actions">
+            <button type="button" disabled={busy} onClick={() => onSignInHere?.(account.username)}>
+              <LogIn/> {t("users.signInHere")}
+            </button>
+          </div>}
           {locked && <p className="identify-hint">{t("users.lastAdminHint")}</p>}
           {account && currentRole === "user" && <>
             {switchFor(t("users.child"), t("users.childHint"), Boolean(account.child), false, (value) => void patch({ child: value }))}
@@ -557,11 +563,9 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
           <p className="identify-hint">{t(creating ? "users.newAccountHint" : "users.passwordHint")} {currentRole === "admin" && t("auth.adminPasswordLength")}</p>
           {account && <section className="profile-block">
             <h3><Users/> {t("users.profileSwitching")}</h3>
-            {switchFor(t("users.inSwitcher"), t("users.inSwitcherHint"), account.switcher, false,
-              (value) => void patch({ switcher: value }))}
             <label className="user-edit-field profile-unlock-select">
               <span>{t("users.unlock")}</span>
-              <select aria-label={t("users.unlock")} value={account.unlock} disabled={busy || !account.switcher}
+              <select aria-label={t("users.unlock")} value={account.unlock} disabled={busy}
                 onChange={(event) => void patch({ unlock: event.target.value as "none" | "pin" | "password" })}>
                 {currentRole !== "admin" && <option value="none">{t("users.unlockNone")}</option>}
                 <option value="pin" disabled={!account.hasPin}>{t("users.unlockPin")}</option>

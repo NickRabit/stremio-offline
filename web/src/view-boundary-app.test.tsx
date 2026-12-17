@@ -63,6 +63,9 @@ let root: Root;
 let host: HTMLDivElement;
 let consoleError: ReturnType<typeof vi.spyOn>;
 let statusBody: Record<string, unknown>;
+let authMeReply: () => Response;
+let profilesReply: () => Response;
+let deviceCredentialCalls: number;
 
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -73,6 +76,13 @@ beforeEach(() => {
   crash.filters = false;
   settings.startView = "catalog";
   statusBody = { status: "ok", version: "test", searchEverywhere: false };
+  authMeReply = () => json({ username: "alice", role: "admin", language: "en", canSwitch: true });
+  profilesReply = () => json({
+    profiles: [{ id: "alice", username: "alice", unlock: "none", current: true }],
+    canAdd: true,
+    canSignOut: true,
+  });
+  deviceCredentialCalls = 0;
   consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
   vi.stubGlobal("matchMedia", () => ({
     matches: false, media: "", onchange: null,
@@ -82,11 +92,15 @@ beforeEach(() => {
   vi.stubGlobal("scrollTo", vi.fn());
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   Element.prototype.scrollTo = () => undefined;
-  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), "http://test");
     if (url.pathname === "/api/status") return json(statusBody);
-    if (url.pathname === "/api/auth/me") return json({ username: "alice", role: "admin", language: "en", canSwitch: true });
-    if (url.pathname === "/api/profiles") return json({ profiles: [{ id: "alice", username: "alice", unlock: "none", current: true }] });
+    if (url.pathname === "/api/auth/me") return authMeReply();
+    if (url.pathname === "/api/profiles") return profilesReply();
+    if (url.pathname === "/api/auth/device" && init?.method === "POST") {
+      deviceCredentialCalls += 1;
+      return new Response(null, { status: 204 });
+    }
     if (url.pathname === "/api/addons") return json([]);
     if (url.pathname === "/api/catalogs") return json(catalogs);
     if (url.pathname === "/api/searchable") return json([]);
@@ -136,7 +150,7 @@ const flush = async () => {
 
 const until = async (ready: () => boolean, label: string) => {
   for (let step = 0; step < 80 && !ready(); step += 1) await flush();
-  expect(ready(), label).toBe(true);
+  expect(ready(), `${label}: ${host.textContent ?? ""}`).toBe(true);
 };
 
 const navButton = (label: string) =>
@@ -229,5 +243,43 @@ describe("header internet chip", () => {
     const chip = host.querySelector(".topbar .online")!;
     expect(chip.classList.contains("offline")).toBe(false);
     expect(chip.textContent).toContain(en["app.serverOnline"]);
+  });
+});
+
+describe("remembered accounts at start-up", () => {
+  const profiles = {
+    profiles: [{ id: "usr_bob", username: "Bob", unlock: "none", current: false }],
+    canAdd: true,
+    canSignOut: true,
+  };
+
+  it("renders the full-page chooser when an anonymous request still has remembered accounts", async () => {
+    authMeReply = () => json({ error: "Not signed in.", messageKey: "err.notSignedIn" }, 401);
+    profilesReply = () => json(profiles);
+    await act(async () => { root.render(<App/>); });
+    await until(() => document.body.querySelector(".profile-switcher-full") !== null, "remembered-account chooser");
+
+    expect(document.body.querySelector(".profile-switcher-full .identify-head h2")?.textContent).toBe(en["profiles.whoIsWatching"]);
+    expect(host.querySelector(".login-card")).toBeNull();
+    expect(document.body.textContent).toContain("Bob");
+  });
+
+  it("renders the ordinary sign-in screen when the remembered-account list is also unauthorized", async () => {
+    authMeReply = () => json({ error: "Not signed in.", messageKey: "err.notSignedIn" }, 401);
+    profilesReply = () => json({ error: "Not signed in.", messageKey: "err.notSignedIn" }, 401);
+    await act(async () => { root.render(<App/>); });
+    await until(() => host.querySelector(".login-card") !== null, "sign-in screen");
+
+    expect(document.body.querySelector(".profile-switcher")).toBeNull();
+    expect(host.textContent).toContain(en["auth.signInLead"]);
+  });
+
+  it("requests a missing device credential once after /auth/me succeeds", async () => {
+    authMeReply = () => json({ username: "alice", role: "admin", language: "en", canSwitch: true, deviceCredential: false });
+    await act(async () => { root.render(<App/>); });
+    await until(() => deviceCredentialCalls === 1, "device credential request");
+    await flush();
+
+    expect(deviceCredentialCalls).toBe(1);
   });
 });

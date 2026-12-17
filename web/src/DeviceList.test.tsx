@@ -75,6 +75,22 @@ describe("AccountDevices", () => {
     expect(row("old").textContent).toContain("3 days ago");
   });
 
+  it("shows a remembered account as inactive and offers Remove instead of Sign out", async () => {
+    vi.spyOn(api, "devices").mockResolvedValue({
+      devices: [
+        device({ id: "this", current: true }),
+        device({ id: "remembered", description: "Android TV app", kind: "tv", active: false, remembered: true }),
+      ],
+      persistent: true,
+    });
+    await act(async () => { root.render(<AccountDevices session={session()} onNotify={() => undefined} onError={() => undefined}/>); });
+    await flush();
+
+    expect(row("remembered").textContent).toContain("Remembered, not active");
+    expect(button(row("remembered"), "Remove")).toBeTruthy();
+    expect(button(row("remembered"), "Sign out")).toBeUndefined();
+  });
+
   it("tells two devices of one name apart by when each first came, in the list and the confirmation", async () => {
     const twins = [
       device({ id: "this", current: true, description: "Chrome · Windows", firstSeenAt: Date.UTC(2026, 8, 3, 10) }),

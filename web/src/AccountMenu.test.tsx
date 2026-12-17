@@ -36,12 +36,13 @@ const mount = async ({ session = { username: "Bob", role: "admin", canSwitch: tr
   allowAvatar?: boolean;
 } = {}) => {
   const onSwitchTo = vi.fn();
+  const onAddAccount = vi.fn();
   const onChangeAvatar = vi.fn();
   const onSignOut = vi.fn();
   await act(async () => {
-    root.render(<AccountMenu session={session} onSwitchTo={onSwitchTo} {...(allowAvatar ? { onChangeAvatar } : {})} onSettings={onSettings} onSignOut={onSignOut}/>);
+    root.render(<AccountMenu session={session} onSwitchTo={onSwitchTo} onAddAccount={onAddAccount} {...(allowAvatar ? { onChangeAvatar } : {})} onSettings={onSettings} onSignOut={onSignOut}/>);
   });
-  return { onSwitchTo, onChangeAvatar, onSignOut };
+  return { onSwitchTo, onAddAccount, onChangeAvatar, onSignOut };
 };
 const trigger = () => host.querySelector<HTMLButtonElement>(".account-trigger")!;
 const open = async () => {
@@ -51,7 +52,7 @@ const open = async () => {
 
 describe("AccountMenu", () => {
   it("shows the signed-in face, name and administrator badge in a non-focusable header", async () => {
-    vi.spyOn(api, "profiles").mockResolvedValue({ profiles });
+    vi.spyOn(api, "profiles").mockResolvedValue({ profiles, canAdd: false, canSignOut: true });
     await mount();
     await open();
     const header = document.querySelector(".account-menu-head")!;
@@ -61,12 +62,23 @@ describe("AccountMenu", () => {
   });
 
   it("lists the other profiles and switches by id", async () => {
-    vi.spyOn(api, "profiles").mockResolvedValue({ profiles });
+    vi.spyOn(api, "profiles").mockResolvedValue({
+      profiles: [
+        ...profiles,
+        { id: "usr_old", username: "Old", unlock: "password", current: false, expired: true },
+      ],
+      canAdd: false,
+      canSignOut: true,
+    });
     const { onSwitchTo } = await mount();
     await open();
     const row = document.querySelector<HTMLButtonElement>('[role="menuitem"][aria-label="Switch to Alice"]')!;
     expect(row.textContent).toContain("Alice");
     expect(row.querySelector("img")?.getAttribute("src")).toBe("/avatars/fox.svg");
+    expect(row.querySelector('[aria-label="Opens with a PIN"]')).not.toBeNull();
+    const expired = document.querySelector<HTMLButtonElement>('[role="menuitem"][aria-label="Switch to Old"]')!;
+    expect(expired.querySelector('[aria-label="Opens with the password"]')).not.toBeNull();
+    expect(expired.textContent).toContain("Sign-in expired");
     await act(async () => { row.click(); });
     expect(onSwitchTo).toHaveBeenCalledWith("usr_alice");
     expect(document.querySelector(".account-menu")).toBeNull();
@@ -82,8 +94,24 @@ describe("AccountMenu", () => {
     expect(onSwitchTo).toHaveBeenCalledWith(undefined);
   });
 
+  it("offers Add account only when the device can add one and calls the handler", async () => {
+    const profilesMock = vi.spyOn(api, "profiles").mockResolvedValue({ profiles, canAdd: true, canSignOut: true });
+    const { onAddAccount } = await mount();
+    await open();
+    const add = [...document.querySelectorAll<HTMLButtonElement>('.account-menu [role="menuitem"]')]
+      .find((entry) => entry.textContent === "Add account")!;
+    expect(add).toBeTruthy();
+    await act(async () => { add.click(); });
+    expect(onAddAccount).toHaveBeenCalledTimes(1);
+
+    profilesMock.mockResolvedValue({ profiles, canAdd: false, canSignOut: true });
+    await act(async () => { trigger().click(); });
+    await flush();
+    expect([...document.querySelectorAll('.account-menu [role="menuitem"]')].some((entry) => entry.textContent === "Add account")).toBe(false);
+  });
+
   it("leaves Settings out when no handler is available", async () => {
-    vi.spyOn(api, "profiles").mockResolvedValue({ profiles });
+    vi.spyOn(api, "profiles").mockResolvedValue({ profiles, canAdd: false, canSignOut: true });
     await mount();
     await open();
     expect([...document.querySelectorAll('.account-menu [role="menuitem"]')].some((entry) => entry.textContent === "Settings")).toBe(false);
@@ -117,7 +145,7 @@ describe("AccountMenu", () => {
   });
 
   it("closes on Escape and returns focus to the trigger", async () => {
-    vi.spyOn(api, "profiles").mockResolvedValue({ profiles });
+    vi.spyOn(api, "profiles").mockResolvedValue({ profiles, canAdd: false, canSignOut: true });
     await mount();
     await open();
     await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });

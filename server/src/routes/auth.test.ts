@@ -709,7 +709,7 @@ test("signing in as the migrated user works and the cookie names the user id", a
     id: owner!.id,
     username: "Ondra", role: "admin", language: "cs", mustChangePassword: false,
     child: false, catalogue: false, canSwitch: true, deviceCredential: false, hasPin: false, twoFactor: false,
-    twoFactorSetupRequired: false,
+    twoFactorSetupRequired: false, unlock: "password",
   });
   assert.deepEqual(harness.store.userData(owner?.id ?? "").progress, { "movie:tt1": { position: 12, duration: 100, title: "Neco", updatedAt: "2026-01-01T00:00:00.000Z" } });
 });
@@ -774,6 +774,7 @@ test("GET /api/auth/me reports device switching, credential state and whether th
     hasPin: true,
     twoFactor: false,
     twoFactorSetupRequired: false,
+    unlock: "password",
   });
 
   const withCredential = await api(harness.base, "/api/auth/me", {
@@ -828,6 +829,118 @@ test("PATCH /api/auth/pin refuses a wrong password and a malformed PIN", async (
     assert.equal(await keyOf(bad), "err.pinFormat");
   }
   assert.equal(findUserById(harness.store.users(), owner.id)?.pinHash, undefined);
+});
+
+test("PATCH /api/auth/unlock stores and reports the caller's opening method", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const owner = await seedUser(harness.store, { role: "user", password: "current-secret", unlock: "none" });
+  await harness.store.update((state) => {
+    state.users = (state.users ?? []).map((user) => user.id === owner.id
+      ? { ...user, pinHash: user.pinHash ?? "pin-hash" }
+      : user);
+  });
+  const cookie = `${SESSION_COOKIE}=${createSession(owner.secret, owner.id, Date.now() + 60_000, "sid-unlock-method")}`;
+
+  for (const unlock of ["none", "pin", "password"] as const) {
+    const response = await api(harness.base, "/api/auth/unlock", {
+      method: "PATCH", cookie, body: { currentPassword: "current-secret", unlock },
+    });
+    assert.equal(response.status, 204);
+    assert.equal(findUserById(harness.store.users(), owner.id)?.unlock, unlock);
+    const me = await api(harness.base, "/api/auth/me", { cookie });
+    assert.equal((await me.json() as { unlock: string }).unlock, unlock);
+  }
+});
+
+test("PATCH /api/auth/unlock refuses methods the account cannot use and children", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const admin = await seedUser(harness.store, { id: "usr_00000001", username: "admin", role: "admin", password: "current-secret" });
+  const twoFactor = await seedUser(harness.store, {
+    id: "usr_00000002", username: "two-factor", role: "user", password: "current-secret",
+    twoFactor: factorRecord("JBSWY3DPEHPK3PXP", -1),
+  });
+  const noPin = await seedUser(harness.store, { id: "usr_00000003", username: "no-pin", role: "user", password: "current-secret" });
+  const child = await seedUser(harness.store, { id: "usr_00000004", username: "child", role: "user", child: true, password: "current-secret" });
+  const cookie = (user: UserRecord, sid: string) => `${SESSION_COOKIE}=${createSession(user.secret, user.id, Date.now() + 60_000, sid)}`;
+
+  const adminNone = await api(harness.base, "/api/auth/unlock", {
+    method: "PATCH", cookie: cookie(admin, "sid-admin-unlock"), body: { currentPassword: "current-secret", unlock: "none" },
+  });
+  assert.equal(adminNone.status, 400);
+  assert.equal(await keyOf(adminNone), "err.invalidRequest");
+
+  const twoFactorNone = await api(harness.base, "/api/auth/unlock", {
+    method: "PATCH", cookie: cookie(twoFactor, "sid-factor-unlock"), body: { currentPassword: "current-secret", unlock: "none" },
+  });
+  assert.equal(twoFactorNone.status, 400);
+  assert.equal(await keyOf(twoFactorNone), "err.invalidRequest");
+
+  const pinMissing = await api(harness.base, "/api/auth/unlock", {
+    method: "PATCH", cookie: cookie(noPin, "sid-nopin-unlock"), body: { currentPassword: "current-secret", unlock: "pin" },
+  });
+  assert.equal(pinMissing.status, 400);
+  assert.equal(await keyOf(pinMissing), "err.pinRequired");
+
+  const invalid = await api(harness.base, "/api/auth/unlock", {
+    method: "PATCH", cookie: cookie(noPin, "sid-invalid-unlock"), body: { currentPassword: "current-secret", unlock: "face" },
+  });
+  assert.equal(invalid.status, 400);
+  assert.equal(await keyOf(invalid), "err.invalidRequest");
+
+  const childRefused = await api(harness.base, "/api/auth/unlock", {
+    method: "PATCH", cookie: cookie(child, "sid-child-unlock"), body: { currentPassword: "current-secret", unlock: "password" },
+  });
+  assert.equal(childRefused.status, 403);
+  assert.equal(await keyOf(childRefused), "err.notAllowed");
+
+  process.env.RESTRICTED_MODE = "1";
+  t.after(() => { delete process.env.RESTRICTED_MODE; });
+  const restricted = await api(harness.base, "/api/auth/unlock", {
+    method: "PATCH", cookie: cookie(noPin, "sid-restricted-unlock"), body: { currentPassword: "current-secret", unlock: "password" },
+  });
+  assert.equal(restricted.status, 403);
+  assert.equal(await keyOf(restricted), "err.restricted");
+});
+
+test("PATCH /api/auth/unlock shares the account password budget and re-checks the hash before writing", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const owner = await seedUser(harness.store, { role: "user", password: "current-secret", unlock: "none" });
+  const cookie = `${SESSION_COOKIE}=${createSession(owner.secret, owner.id, Date.now() + 60_000, "sid-unlock-budget")}`;
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    const wrong = await api(harness.base, "/api/auth/unlock", {
+      method: "PATCH", cookie, body: { currentPassword: "wrong", unlock: "password" },
+    });
+    assert.equal(wrong.status, 400);
+    assert.equal(await keyOf(wrong), "err.wrongCurrentPassword");
+  }
+  const blocked = await api(harness.base, "/api/auth/unlock", {
+    method: "PATCH", cookie, body: { currentPassword: "current-secret", unlock: "password" },
+  });
+  assert.equal(blocked.status, 429);
+  assert.equal(await keyOf(blocked), "err.tooManyAttempts");
+  assert.equal(findUserById(harness.store.users(), owner.id)?.unlock, "none");
+
+  const changed = await mount();
+  t.after(changed.close);
+  const account = await seedUser(changed.store, { role: "user", password: "current-secret", unlock: "none" });
+  const changedCookie = `${SESSION_COOKIE}=${createSession(account.secret, account.id, Date.now() + 60_000, "sid-unlock-race")}`;
+  const replacement = await hashPassword("new-secret");
+  changed.beforeNextUpdate(async () => {
+    await changed.store.update((state) => {
+      state.users = (state.users ?? []).map((user) => user.id === account.id
+        ? { ...user, passwordHash: replacement }
+        : user);
+    });
+  });
+  const stale = await api(changed.base, "/api/auth/unlock", {
+    method: "PATCH", cookie: changedCookie, body: { currentPassword: "current-secret", unlock: "password" },
+  });
+  assert.equal(stale.status, 401);
+  assert.equal(await keyOf(stale), "err.notSignedIn");
+  assert.equal(findUserById(changed.store.users(), account.id)?.unlock, "none");
 });
 
 test("signed-in credential and factor checks share one bounded account budget without writing state", async (t) => {

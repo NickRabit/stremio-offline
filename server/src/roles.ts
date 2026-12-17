@@ -33,6 +33,7 @@ export const USER_ALLOWED: Rule[] = [
   { method: "POST", pattern: /^\/auth\/device$/ },
   { method: "PATCH", pattern: /^\/auth\/password$/ },
   { method: "PATCH", pattern: /^\/auth\/pin$/ },
+  { method: "PATCH", pattern: /^\/auth\/unlock$/ },
   { method: "GET", pattern: /^\/auth\/two-factor$/ },
   { method: "POST", pattern: /^\/auth\/two-factor\/setup$/ },
   { method: "POST", pattern: /^\/auth\/two-factor\/enable$/ },

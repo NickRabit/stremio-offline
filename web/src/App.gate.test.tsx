@@ -54,7 +54,7 @@ beforeEach(() => {
     if (path === "/api/new-episodes") return json({ items: [] });
     if (path === "/api/remote-libraries") return json({ libraries: [] });
     if (path === "/api/library/browse") return json({ path: "", items: [], total: 0, pending: false });
-    if (path === "/api/profiles") return json({ profiles: [] });
+    if (path === "/api/profiles") return json({ profiles: [], canAdd: false, canSignOut: true });
     return json({});
   }));
   host = document.createElement("div");

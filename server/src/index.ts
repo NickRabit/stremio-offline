@@ -1384,7 +1384,7 @@ app.use("/api", async (req, _res, next) => {
 const userForLimit = (req: express.Request) => currentUser(req)?.id ?? currentDevice(req)?.key;
 const authLimit = authRequestLimiter({ userId: userForLimit });
 app.use([
-  "/api/auth/setup", "/api/auth/login", "/api/auth/password", "/api/auth/pin", "/api/auth/logout",
+  "/api/auth/setup", "/api/auth/login", "/api/auth/password", "/api/auth/pin", "/api/auth/unlock", "/api/auth/logout",
   "/api/auth/device", "/api/profiles",
 ], authLimit);
 app.use("/api", apiRequestLimiter({

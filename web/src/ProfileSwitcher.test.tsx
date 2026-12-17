@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { api, ApiError } from "./api";
 import { setLocale } from "./i18n";
 import { ProfileSwitcher } from "./ProfileSwitcher";
-import type { ProfileEntry } from "./types";
+import type { ProfileEntry, Session } from "./types";
 
 const viewerHooks = vi.hoisted(() => ({
   order: [] as string[],
@@ -13,9 +13,14 @@ const viewerHooks = vi.hoisted(() => ({
     return result;
   }),
   meIdentity: vi.fn(async () => null),
+  currentSubscription: vi.fn(async () => null),
+  messages: [] as unknown[],
 }));
 vi.mock("./push-viewer", () => ({ changeViewer: viewerHooks.changeViewer }));
-vi.mock("./push-subscription", () => ({ meIdentity: viewerHooks.meIdentity }));
+vi.mock("./push-subscription", () => ({
+  meIdentity: viewerHooks.meIdentity,
+  currentSubscription: viewerHooks.currentSubscription,
+}));
 
 const profiles = (over: Partial<ProfileEntry> = {}): ProfileEntry[] => [
   { id: "usr_a", username: "Alice", unlock: "pin", current: false, ...over },
@@ -33,8 +38,15 @@ beforeEach(() => {
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
-  profilesMock = vi.spyOn(api, "profiles").mockResolvedValue({ profiles: profiles() });
+  profilesMock = vi.spyOn(api, "profiles").mockResolvedValue({ profiles: profiles(), canAdd: false, canSignOut: true });
   switchMock = vi.spyOn(api, "switchProfile").mockResolvedValue({ username: "Alice", role: "user" });
+  viewerHooks.messages.length = 0;
+  vi.stubGlobal("BroadcastChannel", class {
+    onmessage: ((event: MessageEvent) => void) | null = null;
+    constructor(readonly name: string) {}
+    postMessage(message: unknown) { viewerHooks.messages.push({ name: this.name, message }); }
+    close() {}
+  });
   viewerHooks.order.length = 0;
   viewerHooks.changeViewer.mockReset();
   viewerHooks.changeViewer.mockImplementation(async <T,>(change: () => Promise<T>) => {
@@ -52,6 +64,7 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
@@ -95,23 +108,22 @@ describe("ProfileSwitcher", () => {
   });
 
   it("says so when there is nobody to switch to, instead of an empty dialog", async () => {
-    profilesMock.mockResolvedValue({ profiles: [] });
+    profilesMock.mockResolvedValue({ profiles: [], canAdd: false, canSignOut: true });
     await mount();
-    expect(document.body.textContent).toContain("There is no profile to switch to");
+    expect(document.body.textContent).toContain("No other account is remembered on this device. Add one to switch to it.");
 
     act(() => root.unmount());
     root = createRoot(host);
-    profilesMock.mockResolvedValue({ profiles: [{ id: "usr_b", username: "Bob", unlock: "password", current: true }] });
+    profilesMock.mockResolvedValue({ profiles: [{ id: "usr_b", username: "Bob", unlock: "password", current: true }], canAdd: false, canSignOut: true });
     await mount();
     expect(document.body.querySelector(".profile-row.current")?.textContent).toContain("Bob");
-    expect(document.body.textContent).toContain("There is no profile to switch to");
+    expect(document.body.textContent).toContain("No other account is remembered on this device. Add one to switch to it.");
   });
 
   it("puts Sign out after the profile list and calls it", async () => {
     const onSignOut = vi.fn();
     await mount(false, onSignOut);
-    const actions = [...document.body.querySelectorAll<HTMLButtonElement>(".dialog-body button")];
-    const action = actions.at(-1)!;
+    const action = document.body.querySelector<HTMLButtonElement>(".profile-signout")!;
     expect(action.textContent).toBe("Sign out");
     expect(action.classList.contains("profile-signout")).toBe(true);
     await act(async () => { action.click(); });
@@ -124,18 +136,18 @@ describe("ProfileSwitcher", () => {
   });
 
   it("uses Sign out as the main action when there is no switch target", async () => {
-    profilesMock.mockResolvedValue({ profiles: [] });
+    profilesMock.mockResolvedValue({ profiles: [], canAdd: false, canSignOut: true });
     const onSignOut = vi.fn();
     await mount(false, onSignOut);
     const action = document.body.querySelector<HTMLButtonElement>(".profile-signout-main")!;
     expect(action.textContent).toBe("Sign out");
-    expect(document.body.textContent).toContain("There is no profile to switch to");
+    expect(document.body.textContent).toContain("No other account is remembered on this device. Add one to switch to it.");
     await act(async () => { action.click(); });
     expect(onSignOut).toHaveBeenCalledTimes(1);
   });
 
   it("switches immediately to a profile that needs nothing", async () => {
-    profilesMock.mockResolvedValue({ profiles: profiles({ unlock: "none" }) });
+    profilesMock.mockResolvedValue({ profiles: profiles({ unlock: "none" }), canAdd: false, canSignOut: true });
     const { onSwitched } = await mount();
     await choose("Alice");
     await flush();
@@ -144,6 +156,7 @@ describe("ProfileSwitcher", () => {
     expect(viewerHooks.order).toEqual(["changeViewer", "switchProfile"]);
     expect(viewerHooks.changeViewer).toHaveBeenCalledWith(expect.any(Function), viewerHooks.meIdentity);
     expect(onSwitched).toHaveBeenCalledTimes(1);
+    expect(viewerHooks.messages).toContainEqual({ name: "stremio-offline-account", message: { type: "account-changed" } });
   });
 
   it("opens the PIN field with the required attributes and no auto-submit", async () => {
@@ -211,7 +224,7 @@ describe("ProfileSwitcher", () => {
   });
 
   it("opens a locked PIN directly with the password field and an explanation", async () => {
-    profilesMock.mockResolvedValue({ profiles: profiles({ pinLocked: true }) });
+    profilesMock.mockResolvedValue({ profiles: profiles({ pinLocked: true }), canAdd: false, canSignOut: true });
     await mount();
     await choose("Alice");
 
@@ -257,7 +270,7 @@ describe("ProfileSwitcher", () => {
     profilesMock.mockResolvedValue({ profiles: [
       { id: "usr_a", username: "Alice", unlock: "password", current: false },
       { id: "usr_b", username: "Bob", unlock: "none", current: true },
-    ] });
+    ], canAdd: false, canSignOut: true });
     switchMock.mockRejectedValueOnce(new ApiError(
       "Enter the code", 401, undefined, "err.secondFactorRequired", undefined, undefined, undefined, undefined, { challenge: "ch_1" },
     ));
@@ -273,5 +286,75 @@ describe("ProfileSwitcher", () => {
 
     expect(switchMock).toHaveBeenNthCalledWith(1, { id: "usr_a", password: "secret" });
     expect(switchMock).toHaveBeenNthCalledWith(2, { id: "usr_a", password: "secret", code: "123456" });
+  });
+
+  it("renders the full-page chooser without close and offers Add account and device sign-out", async () => {
+    profilesMock.mockResolvedValue({ profiles: profiles(), canAdd: true, canSignOut: true });
+    const onClose = vi.fn();
+    const onAddAccount = vi.fn();
+    await act(async () => {
+      root.render(<ProfileSwitcher fullPage confirmStop={false} onClose={onClose} onAddAccount={onAddAccount}/>);
+    });
+    await flush();
+
+    expect(document.body.querySelector(".identify-head h2")?.textContent).toBe("Who is watching?");
+    expect(document.body.querySelector('[aria-label="Close"]')).toBeNull();
+    await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
+    expect(onClose).not.toHaveBeenCalled();
+    const add = button("Add account")!;
+    expect(add).toBeTruthy();
+    await act(async () => { add.click(); });
+    expect(onAddAccount).toHaveBeenCalledTimes(1);
+    expect(button("Sign out of all accounts on this device")).toBeTruthy();
+  });
+
+  it("removes an account after its PIN and refreshes the listed accounts", async () => {
+    profilesMock
+      .mockResolvedValueOnce({ profiles: profiles(), canAdd: false, canSignOut: true })
+      .mockResolvedValueOnce({
+        profiles: [{ id: "usr_b", username: "Bob", unlock: "password", current: true }],
+        canAdd: true,
+        canSignOut: true,
+      });
+    const forget = vi.spyOn(api, "forgetProfile").mockResolvedValue();
+    await mount();
+
+    const remove = document.body.querySelector<HTMLButtonElement>('[aria-label="Remove Alice from this device"]')!;
+    expect(remove).toBeTruthy();
+    await act(async () => { remove.click(); });
+    expect(document.body.querySelector(".identify-head h2")?.textContent).toBe("Remove Alice");
+    await fill("2468");
+    await act(async () => { button("Remove")!.click(); await flush(); });
+
+    expect(forget).toHaveBeenCalledWith({ id: "usr_a", pin: "2468" });
+    expect(profilesMock).toHaveBeenCalledTimes(2);
+    expect(document.body.querySelector(".profile-row.current strong")?.textContent).toBe("Bob");
+    expect(document.body.textContent).not.toContain("Alice");
+    expect(viewerHooks.messages).toContainEqual({ name: "stremio-offline-account", message: { type: "account-changed" } });
+  });
+
+  it("confirms before removing an account that opens with nothing", async () => {
+    profilesMock.mockResolvedValue({ profiles: profiles({ unlock: "none" }), canAdd: false, canSignOut: true });
+    const forget = vi.spyOn(api, "forgetProfile").mockResolvedValue();
+    await mount();
+
+    await act(async () => {
+      document.body.querySelector<HTMLButtonElement>('[aria-label="Remove Alice from this device"]')!.click();
+    });
+    expect(document.body.querySelector(".profile-pin, .profile-password")).toBeNull();
+    expect(document.body.textContent).toContain("Remove Alice from this device? They can sign in here again later.");
+    await act(async () => { button("Remove")!.click(); await flush(); });
+    expect(forget).toHaveBeenCalledWith({ id: "usr_a" });
+  });
+
+  it("hides removal and Add account from a child session", async () => {
+    profilesMock.mockResolvedValue({ profiles: profiles(), canAdd: true, canSignOut: true });
+    const child: Session = { username: "kid", role: "user", child: true };
+    await act(async () => {
+      root.render(<ProfileSwitcher fullPage session={child} confirmStop={false} onAddAccount={vi.fn()}/>);
+    });
+    await flush();
+    expect(document.body.querySelector('[aria-label^="Remove "]')).toBeNull();
+    expect(button("Add account")).toBeUndefined();
   });
 });

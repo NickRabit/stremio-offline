@@ -45,9 +45,9 @@ const button = (text: string) =>
   [...host.querySelectorAll<HTMLButtonElement>("button")].find((entry) => entry.textContent?.trim() === text);
 
 describe("AccountSettings profile PIN", () => {
-  it("is hidden from an account that is not in the switcher", async () => {
+  it("is available to an ordinary adult account even when no other account is listed", async () => {
     await render({ username: "bob", role: "user" });
-    expect(host.textContent).not.toContain("Profile PIN");
+    expect(host.textContent).toContain("Profile PIN");
   });
 
   it("sets a PIN with the current password and updates the session", async () => {
@@ -89,6 +89,35 @@ describe("AccountSettings profile PIN", () => {
     root = createRoot(host);
     await render({ username: "bob", role: "user", hasPin: true }, true);
     expect(host.textContent).not.toContain("Profile PIN");
+  });
+});
+
+describe("AccountSettings opening method", () => {
+  it("saves the account's opening method with the current password and says so", async () => {
+    const setUnlock = vi.spyOn(api, "setOwnUnlock").mockResolvedValue();
+    const session: Session = { username: "bob", role: "user", unlock: "none", hasPin: true };
+    const { onSession } = await render(session);
+    const select = host.querySelector<HTMLSelectElement>('select[aria-label="Opening this account"]')!;
+    expect([...select.options].map((option) => option.textContent)).toEqual(["Nothing", "PIN", "Password"]);
+    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
+    await act(async () => {
+      setter.call(select, "password");
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const password = host.querySelector<HTMLInputElement>(".profile-own-pin input[autocomplete='current-password']")!;
+    await fill(password, "account-password");
+    await act(async () => { button("Save")!.click(); await Promise.resolve(); });
+
+    expect(setUnlock).toHaveBeenCalledWith({ currentPassword: "account-password", unlock: "password" });
+    expect(onSession).toHaveBeenCalledWith({ ...session, unlock: "password" });
+    expect(host.textContent).toContain("Saved.");
+  });
+
+  it("does not offer Nothing to an administrator", async () => {
+    await render({ username: "ada", role: "admin", unlock: "password", hasPin: false });
+    const choices = [...host.querySelectorAll<HTMLOptionElement>('select[aria-label="Opening this account"] option')]
+      .map((option) => option.textContent);
+    expect(choices).toEqual(["PIN", "Password"]);
   });
 });
 
@@ -363,5 +392,32 @@ describe("LoginScreen setup TMDB step", () => {
     await act(async () => { button("Create account")!.click(); await Promise.resolve(); });
     await flush();
     expect(onSession).toHaveBeenCalledWith(signedIn);
+  });
+});
+
+describe("LoginScreen add account", () => {
+  it("shows its heading and back control, locks a supplied name and skips first-run setup", async () => {
+    const onBack = vi.fn();
+    const onSession = vi.fn();
+    await act(async () => {
+      root.render(<LoginScreen
+        setup
+        signedOut
+        add={{ username: "carol", onBack }}
+        onSession={onSession}
+      />);
+    });
+
+    expect(host.querySelector(".login-add-head h2")?.textContent).toBe("Add account");
+    const back = host.querySelector<HTMLButtonElement>('[aria-label="Back to profiles"]')!;
+    await act(async () => { back.click(); });
+    expect(onBack).toHaveBeenCalledTimes(1);
+    const username = host.querySelector<HTMLInputElement>('input[autocomplete="username"]')!;
+    expect(username.value).toBe("carol");
+    expect(username.readOnly).toBe(true);
+    expect(button("Create account")).toBeUndefined();
+    expect(host.textContent).not.toContain("No account exists yet");
+    expect(host.textContent).not.toContain("This device was signed out");
+    expect(button("Sign in with phone")).toBeTruthy();
   });
 });

@@ -3,7 +3,7 @@ import type { MediaServerKindCapabilities } from "./media-server-kinds";
 import { noteServerVersion } from "./app-update";
 import { childRefuses, childSession } from "./child-policy";
 import type { SaveTarget } from "./save-target";
-import type { StatsActivityPage, ActiveStream, ActivityItem, CalendarItem, UndatedCalendarItem, BulkDownloadOrigin, BulkPrepareResponse, ClientLogBundle, ClientLogSummary, Diagnostics, BuildInfo, AuthStatus, Avatar, StatsSummary, AdminRemoteLibrary, Addon, AddonDownloadSettings, AddonOrdersView, Capabilities, Catalog, CatalogSearchPollResult, CatalogSearchRequest, CatalogSearchSnapshot, DesktopRecoveryKey, DesktopRecoveryKeyStatus, DeviceList, Download, DownloadBulkAction, DownloadBulkResponse, DownloadRules, DownloadSelection, DownloadSnapshot, FavoriteFilter, FavoriteItem, FilmSeriesResponse, FollowDefaults, FollowEpisodeRow, FollowPreview, FollowStartMode, FollowView, Inspection, BrowseResult, IdentityPreview, IntroSegments, LibraryFolder, LibraryMatchResult, LibraryOp, LibraryOpsState, ListItemView, ListSort, ListSummary, MarkWatchedRequest, MediaServerConnection, MediaServerProvider, NewEpisode, PlexPin, PlexPinStatus, NotificationAdminView, NotificationKind, NotificationSettingsView, PairingApproved, PairingInspection, PairingStart, PersonFilmography, PersonHit, ProfileEntry, ProfileSelection, ProgressEntry, ProviderLibrary, PushSaveBody, RemoteBrowseMode, RemoteBrowseOrder, RemoteBrowseSort, RemoteHomeCard, RemoteItem, RemoteItemPage, RemoteItemState, RemoteItemType, RemoteLibrary, ResumeCard, ResumeFilter, UserViews, WatchlistEntry, WatchedTitleAnswer, GrantBrowse, LibraryEstimate, LibraryGrant, LibrarySummary, LibraryType, LibraryView, SplitPlan, Meta, PlaybackSession, PlaybackStatus, ScanState, SearchMemberPage, SearchPollResult, SearchPreferences, SearchResult, SearchSnapshot, SearchStartBody, SearchState, SearchableCatalog, SeasonRatings, SiteLink, SuggestionRow, Session, Settings, SettingsBackup, SettingsPatch, SettingsView, SourceProfile, AdminSourceProfile, Stream, Subtitle, TitleExtras, TrackerConnectStatus, TrackerOverview, Trailer, TwoFactorAppSetup, TwoFactorSetup, TwoFactorStatus, UserAccount, UserPermissions, UserRole, RenamePlanRow, SignInOutcome, SignInSummary, SignInPage, BanRule, AllowEntry, SignInRules, SignInLock, BanDuration, Unavailable } from "./types";
+import type { StatsActivityPage, ActiveStream, ActivityItem, CalendarItem, UndatedCalendarItem, BulkDownloadOrigin, BulkPrepareResponse, ClientLogBundle, ClientLogSummary, Diagnostics, BuildInfo, AuthStatus, Avatar, StatsSummary, AdminRemoteLibrary, Addon, AddonDownloadSettings, AddonOrdersView, Capabilities, Catalog, CatalogSearchPollResult, CatalogSearchRequest, CatalogSearchSnapshot, DesktopRecoveryKey, DesktopRecoveryKeyStatus, DeviceList, Download, DownloadBulkAction, DownloadBulkResponse, DownloadRules, DownloadSelection, DownloadSnapshot, FavoriteFilter, FavoriteItem, FilmSeriesResponse, FollowDefaults, FollowEpisodeRow, FollowPreview, FollowStartMode, FollowView, Inspection, BrowseResult, IdentityPreview, IntroSegments, LibraryFolder, LibraryMatchResult, LibraryOp, LibraryOpsState, ListItemView, ListSort, ListSummary, MarkWatchedRequest, MediaServerConnection, MediaServerProvider, NewEpisode, PlexPin, PlexPinStatus, NotificationAdminView, NotificationKind, NotificationSettingsView, PairingApproved, PairingInspection, PairingStart, PersonFilmography, PersonHit, ProfileSelection, ProfilesAnswer, ProgressEntry, ProviderLibrary, PushSaveBody, RemoteBrowseMode, RemoteBrowseOrder, RemoteBrowseSort, RemoteHomeCard, RemoteItem, RemoteItemPage, RemoteItemState, RemoteItemType, RemoteLibrary, ResumeCard, ResumeFilter, UserViews, WatchlistEntry, WatchedTitleAnswer, GrantBrowse, LibraryEstimate, LibraryGrant, LibrarySummary, LibraryType, LibraryView, SplitPlan, Meta, PlaybackSession, PlaybackStatus, ScanState, SearchMemberPage, SearchPollResult, SearchPreferences, SearchResult, SearchSnapshot, SearchStartBody, SearchState, SearchableCatalog, SeasonRatings, SiteLink, SuggestionRow, Session, Settings, SettingsBackup, SettingsPatch, SettingsView, SourceProfile, AdminSourceProfile, Stream, Subtitle, TitleExtras, TrackerConnectStatus, TrackerOverview, Trailer, TwoFactorAppSetup, TwoFactorSetup, TwoFactorStatus, UserAccount, UserPermissions, UserRole, RenamePlanRow, SignInOutcome, SignInSummary, SignInPage, BanRule, AllowEntry, SignInRules, SignInLock, BanDuration, Unavailable } from "./types";
 import type { HomeLayoutResponse, HomeResponse, HomeRowId } from "../../server/src/home";
 import { deviceName } from "./device-name";
 import { markSignedOut } from "./signed-out-notice";
@@ -65,6 +65,41 @@ const earlyGets = new Map<string, Promise<unknown>>();
 const EARLY_GET_MS = 10_000;
 
 export const STARTUP_GETS = ["/api/auth/me", "/api/status", "/api/settings"] as const;
+
+export const ACCOUNT_CHANNEL = "stremio-offline-account";
+
+let accountChannel: BroadcastChannel | undefined;
+let accountListeners = 0;
+
+export function announceAccountChange(): void {
+  if (typeof BroadcastChannel === "undefined") return;
+  if (accountChannel) {
+    accountChannel.postMessage({ type: "account-changed" });
+    return;
+  }
+  const channel = new BroadcastChannel(ACCOUNT_CHANNEL);
+  channel.postMessage({ type: "account-changed" });
+  channel.close();
+}
+
+export function onAccountChange(listener: () => void): () => void {
+  if (typeof BroadcastChannel === "undefined") return () => undefined;
+  accountChannel ??= new BroadcastChannel(ACCOUNT_CHANNEL);
+  const channel = accountChannel;
+  const handle = (event: MessageEvent) => {
+    if (event.data?.type === "account-changed") listener();
+  };
+  channel.addEventListener("message", handle);
+  accountListeners += 1;
+  return () => {
+    channel.removeEventListener("message", handle);
+    accountListeners -= 1;
+    if (accountListeners === 0 && accountChannel === channel) {
+      channel.close();
+      accountChannel = undefined;
+    }
+  };
+}
 
 const requestPath = (url: string) => url.split(/[?#]/, 1)[0] ?? url;
 
@@ -699,10 +734,15 @@ export const api = {
   signOutUserDevice: (userId: string, id: string) =>
     request<void>(`/api/users/${encodeURIComponent(userId)}/devices/${encodeURIComponent(id)}`, { method: "DELETE" }),
   signOutUser: (userId: string) => request<void>(`/api/users/${encodeURIComponent(userId)}/sign-out`, { method: "POST" }),
-  logout: (everywhere = false, pushEndpoint?: string) => {
+  logout: async (everywhere = false, endpoint?: string, device = false): Promise<{ remaining?: number }> => {
     markSignedOut();
-    return request<void>("/api/auth/logout", { method: "POST", body: JSON.stringify({ everywhere, ...(pushEndpoint ? { pushEndpoint } : {}) }) });
+    const answer = await request<{ remaining?: number } | undefined>("/api/auth/logout", {
+      method: "POST",
+      body: JSON.stringify({ everywhere, ...(device ? { device: true } : {}), ...(endpoint ? { pushEndpoint: endpoint } : {}) }),
+    });
+    return answer ?? {};
   },
+  deviceCredential: () => request<void>("/api/auth/device", { method: "POST" }),
   changeCredentials: (payload: { username?: string; currentPassword?: string; newPassword: string; code?: string; recoveryCode?: string }) => request<Session>("/api/auth/password", { method: "PATCH", body: JSON.stringify(payload) }),
   twoFactor: () => request<TwoFactorStatus>("/api/auth/two-factor"),
   twoFactorSetup: (currentPassword: string) => request<TwoFactorSetup>("/api/auth/two-factor/setup", { method: "POST", body: JSON.stringify({ currentPassword }) }),
@@ -721,7 +761,7 @@ export const api = {
   desktopRecoveryKey: () => request<DesktopRecoveryKeyStatus>("/api/auth/desktop-recovery-key"),
   issueDesktopRecoveryKey: (body: { currentPassword: string; code?: string; recoveryCode?: string }) =>
     request<DesktopRecoveryKey>("/api/auth/desktop-recovery-key", { method: "POST", body: JSON.stringify(body) }),
-  profiles: () => request<{ profiles: ProfileEntry[] }>("/api/profiles"),
+  profiles: () => request<ProfilesAnswer>("/api/profiles"),
   avatarPresets: () => request<{ presets: string[] }>("/api/avatar/presets"),
   setAvatar: (preset: string | null) =>
     request<{ avatar: Avatar | null }>("/api/auth/avatar", { method: "PATCH", body: JSON.stringify({ preset }) }),
@@ -733,15 +773,19 @@ export const api = {
     }),
   switchProfile: (body: { id: string; pin?: string; password?: string; code?: string; recoveryCode?: string }) =>
     request<Session>("/api/profiles/switch", { method: "POST", body: JSON.stringify(body) }),
+  forgetProfile: (body: { id: string; pin?: string; password?: string }) =>
+    request<void>("/api/profiles/forget", { method: "POST", body: JSON.stringify(body) }),
   setOwnPin: (body: { currentPassword: string; pin: string | null }) =>
     request<{ hasPin: boolean }>("/api/auth/pin", { method: "PATCH", body: JSON.stringify(body) }),
+  setOwnUnlock: (body: { currentPassword: string; unlock: "none" | "pin" | "password" }) =>
+    request<void>("/api/auth/unlock", { method: "PATCH", body: JSON.stringify(body) }),
   /** The accounts an administrator manages. The grants themselves live on the resource:
    *  a library tick writes `visibleTo` through `updateLibrary`, an addon tick
    *  `allowedUsers` through `updateAddon`. */
   users: () => request<UserAccount[]>("/api/users"),
   createUser: (body: { username: string; password: string; role?: UserRole; permissions?: Partial<UserPermissions> }) =>
     request<UserAccount>("/api/users", { method: "POST", body: JSON.stringify(body) }),
-  updateUser: (id: string, patch: { role?: UserRole; disabled?: boolean; permissions?: Partial<UserPermissions>; switcher?: boolean; unlock?: "none" | "pin" | "password"; child?: boolean; catalogue?: boolean; homeList?: string | null; sessionDays?: number }) =>
+  updateUser: (id: string, patch: { role?: UserRole; disabled?: boolean; permissions?: Partial<UserPermissions>; unlock?: "none" | "pin" | "password"; child?: boolean; catalogue?: boolean; homeList?: string | null; sessionDays?: number }) =>
     request<UserAccount>(`/api/users/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) }),
   setUserPassword: (id: string, password: string) =>
     request<UserAccount>(`/api/users/${encodeURIComponent(id)}/password`, { method: "PATCH", body: JSON.stringify({ password }) }),

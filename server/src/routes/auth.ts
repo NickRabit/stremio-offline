@@ -34,7 +34,7 @@ import {
 } from "../two-factor.js";
 import {
   checkNewPassword, claimLegacyData, emptyUserData, findUser, findUserById, type MigratableState, newUserId, PIN_PATTERN,
-  avatarField, normalizeUsername, twoFactorSetupRequired, USERNAME_MIN, type UserRecord,
+  avatarField, effectiveUnlock, normalizeUsername, twoFactorSetupRequired, USERNAME_MIN, type UserRecord,
 } from "../users.js";
 import { asyncRoute, sendRotatedSession, type DevicePrincipal, type RouteContext } from "./context.js";
 
@@ -312,6 +312,7 @@ export function registerAuthRoutes(
       hasPin: Boolean(user.pinHash),
       twoFactor: Boolean(user.twoFactor),
       twoFactorSetupRequired: twoFactorSetupRequired(user, ctx.store.settings()),
+      unlock: effectiveUnlock(user),
       ...avatarField(user),
     });
   });
@@ -1550,6 +1551,50 @@ export function registerAuthRoutes(
       userId: account.id,
     });
     res.json({ hasPin: pin !== null });
+  }));
+  app.patch("/api/auth/unlock", asyncRoute(async (req, res) => {
+    assertUnrestricted();
+    const account = ctx.currentUser(req);
+    if (!account) throw new AppError("Not signed in.", "err.notSignedIn", 401);
+    const attempt = reserveAccount(account.id);
+    const currentPassword = typeof req.body?.currentPassword === "string" ? req.body.currentPassword : "";
+    if (!await verifyPassword(currentPassword, account.passwordHash)) {
+      throw new AppError("The current password is wrong.", "err.wrongCurrentPassword");
+    }
+    const unlock = req.body?.unlock;
+    if (unlock !== "none" && unlock !== "pin" && unlock !== "password") {
+      accountFailures.release(attempt);
+      throw new AppError("The unlock method is none, pin or password.", "err.invalidRequest", 400);
+    }
+    if (unlock === "none" && (account.role === "admin" || account.twoFactor)) {
+      accountFailures.release(attempt);
+      throw new AppError("This account cannot be opened without a secret.", "err.invalidRequest", 400);
+    }
+    if (unlock === "pin" && !account.pinHash) {
+      accountFailures.release(attempt);
+      throw new AppError("Set a PIN first.", "err.pinRequired", 400);
+    }
+    try {
+      await ctx.store.update((state) => {
+        const live = findUserById(state.users ?? [], account.id);
+        if (!live || live.secret !== account.secret || live.passwordHash !== account.passwordHash) {
+          throw new AppError("Not signed in.", "err.notSignedIn", 401);
+        }
+        if (live.child) throw new AppError("This account may not do that.", "err.notAllowed", 403);
+        if (unlock === "none" && (live.role === "admin" || live.twoFactor)) {
+          throw new AppError("This account cannot be opened without a secret.", "err.invalidRequest", 400);
+        }
+        if (unlock === "pin" && !live.pinHash) {
+          throw new AppError("Set a PIN first.", "err.pinRequired", 400);
+        }
+        withUser(state, account.id, (user) => ({ ...user, unlock }));
+      });
+    } catch (error) {
+      accountFailures.release(attempt);
+      throw error;
+    }
+    accountFailures.release(attempt);
+    res.status(204).end();
   }));
   return { verifyAccount };
 }

@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { CirclePlay, KeyRound, Languages, LogOut, ShieldAlert, Smartphone } from "lucide-react";
-import { api, ApiError, describeError } from "./api";
+import { ChevronLeft, CirclePlay, KeyRound, Languages, LogOut, ShieldAlert, Smartphone } from "lucide-react";
+import { announceAccountChange, api, ApiError, describeError } from "./api";
 import type { DesktopRecoveryKeyStatus, Session, TwoFactorApp, TwoFactorStatus } from "./types";
 import { SettingControl, SettingsSectionHead } from "./settings-ui";
 import { LOCALES, LOCALE_NAMES, localeTag, useI18n, type Locale } from "./i18n";
@@ -17,6 +17,7 @@ import { TwoFactorAddAppDialog, TwoFactorDisableDialog, TwoFactorNewCodesDialog,
 import { DesktopRecoveryKeyDialog } from "./DesktopRecoveryKeyDialog";
 import { useUnsavedDraft } from "./unsaved-drafts";
 import { PasswordInput } from "./PasswordInput";
+import { clearHomeCache } from "./home-cache";
 
 const NOTICE_KEY = "two-factor-notice";
 
@@ -29,7 +30,7 @@ const enabledDate = (value?: string) => {
 const factorBody = (recovery: boolean, factor: string) =>
   recovery ? { recoveryCode: factor } : { code: factor.replace(/\D/g, "") };
 
-export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true, tmdbStep = true, signedOut = false }: {
+export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true, tmdbStep = true, signedOut = false, add }: {
   setup: boolean;
   /** The session this browser had ended without it asking. */
   signedOut?: boolean;
@@ -40,9 +41,12 @@ export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true, tm
   onSession: (session: Session) => void;
   /** The code of a device this phone was asked to approve, kept through the sign-in. */
   pairCode?: string | null;
+  add?: { username?: string; onBack: () => void };
 }) {
   const { t, locale, setLocale } = useI18n();
-  const [username, setUsername] = useState("");
+  const adding = Boolean(add);
+  const firstRun = setup && !adding;
+  const [username, setUsername] = useState(add?.username ?? "");
   const [password, setPassword] = useState("");
   const [repeat, setRepeat] = useState("");
   const [remember, setRemember] = useState(true);
@@ -63,7 +67,14 @@ export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true, tm
     }
     // The first /me also lists this device among the account's signed-in devices.
     const current = await api.me().catch(() => null);
-    onSession(current && !("setup" in current) && current.username === signedIn.username ? current : signedIn);
+    const next = current && !("setup" in current) && current.username === signedIn.username ? current : signedIn;
+    if (adding) {
+      clearHomeCache();
+      announceAccountChange();
+      location.reload();
+      return;
+    }
+    onSession(next);
   };
 
   const submitCode = async () => {
@@ -93,7 +104,7 @@ export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true, tm
     if (challenge) { await submitCode(); return; }
     setError(""); setBusy(true);
     try {
-      if (setup) {
+      if (firstRun) {
         if (username.trim().length < 3) throw new Error(t("auth.usernameTooShort"));
         if ([...password].length < 12) throw new Error(t("auth.adminPasswordLength"));
         if (password !== repeat) throw new Error(t("auth.passwordMismatch"));
@@ -144,8 +155,12 @@ export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true, tm
   const brand = <div className="login-brand"><div className="brand-mark"><CirclePlay/></div><div><small>{t("auth.brandEyebrow")}</small><h1>Stremio <span>Offline</span></h1></div></div>;
   if (phone) return <div className="login-screen">
     <div className="panel login-card">
+      {adding && <div className="login-add-head">
+        <button type="button" className="icon-button" aria-label={t("profiles.back")} disabled={busy} onClick={() => add?.onBack()}><ChevronLeft/></button>
+        <h2>{t("auth.addAccount")}</h2>
+      </div>}
       {brand}
-      <PhoneSignIn onSession={onSession} onCancel={() => setPhone(false)}/>
+      <PhoneSignIn onSession={(signedIn) => { if (adding) void finish(signedIn); else onSession(signedIn); }} onCancel={() => setPhone(false)}/>
     </div>
   </div>;
 
@@ -165,9 +180,13 @@ export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true, tm
 
   return <div className="login-screen">
     <form className="panel login-card" onSubmit={submit}>
+      {adding && <div className="login-add-head">
+        <button type="button" className="icon-button" aria-label={t("profiles.back")} disabled={busy} onClick={() => add?.onBack()}><ChevronLeft/></button>
+        <h2>{t("auth.addAccount")}</h2>
+      </div>}
       {brand}
-      {pairCode && !setup && <p className="login-warning"><Smartphone/> {t("phone.approveAfterSignIn")}</p>}
-      {signedOut && !setup && !challenge && !error && <p className="login-warning" role="status"><LogOut/> {t("auth.signedOutRemotely")}</p>}
+      {pairCode && !firstRun && <p className="login-warning"><Smartphone/> {t("phone.approveAfterSignIn")}</p>}
+      {signedOut && !firstRun && !adding && !challenge && !error && <p className="login-warning" role="status"><LogOut/> {t("auth.signedOutRemotely")}</p>}
 
       {challenge ? <>
         <p className="login-lead">{t("auth.codeTitle")}</p>
@@ -175,34 +194,34 @@ export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true, tm
         <TwoFactorCodeField value={factor} onChange={setFactor} recovery={recovery} onRecoveryChange={setRecovery}
           autoFocus onComplete={() => void submitCode()}/>
       </> : <>
-        {setup
+        {firstRun
           ? <p className="login-warning"><ShieldAlert/> {t("auth.setupLead")}</p>
           : <p className="login-lead">{t("auth.signInLead")}</p>}
 
-        {setup && <label><span><Languages/> {t("auth.language")}</span>
+        {firstRun && <label><span><Languages/> {t("auth.language")}</span>
           <select value={locale} onChange={(event) => setLocale(event.target.value as Locale)} aria-label={t("auth.language")}>
             {LOCALES.map((code) => <option key={code} value={code}>{LOCALE_NAMES[code]}</option>)}
           </select></label>}
 
         <label><span>{t("auth.username")}</span>
-          <input value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="username" autoFocus required/></label>
+          <input value={username} readOnly={add?.username !== undefined} onChange={(event) => setUsername(event.target.value)} autoComplete="username" autoFocus required/></label>
 
         <label><span>{t("auth.password")}</span>
           <PasswordInput value={password} onChange={(event) => setPassword(event.target.value)}
-            autoComplete={setup ? "new-password" : "current-password"} required/></label>
+            autoComplete={firstRun ? "new-password" : "current-password"} required/></label>
 
-        {setup && <label><span>{t("auth.passwordRepeat")}</span>
+        {firstRun && <label><span>{t("auth.passwordRepeat")}</span>
           <PasswordInput value={repeat} onChange={(event) => setRepeat(event.target.value)} autoComplete="new-password" required/></label>}
 
-        {!setup && <label className="login-remember">
+        {!firstRun && <label className="login-remember">
           <input type="checkbox" checked={remember} onChange={(event) => setRemember(event.target.checked)}/>
           <span>{t("auth.remember")}</span></label>}
       </>}
 
       {error && <p className="login-error">{error}</p>}
-      <button className="primary" disabled={busy}><KeyRound/> {setup ? t("auth.createAccount") : t("auth.signIn")}</button>
+      <button className="primary" disabled={busy}><KeyRound/> {firstRun ? t("auth.createAccount") : t("auth.signIn")}</button>
       {challenge && <button type="button" onClick={back}>{t("auth.back")}</button>}
-      {phoneSignIn && !setup && !challenge && !pairCode && <button type="button" className="login-phone" disabled={busy} onClick={() => { setError(""); setPhone(true); }}>
+      {phoneSignIn && !firstRun && !challenge && !pairCode && <button type="button" className="login-phone" disabled={busy} onClick={() => { setError(""); setPhone(true); }}>
         <Smartphone/> {t("pair.phone")}
       </button>}
     </form>
@@ -290,6 +309,11 @@ export function AccountSettings({ session, onSession, onNotify, onError, restric
   const [pinPassword, setPinPassword] = useState("");
   const [newPin, setNewPin] = useState("");
   const [pinBusy, setPinBusy] = useState(false);
+  const defaultUnlock = session.unlock ?? (session.role === "admin" || session.twoFactor ? "password" : "none");
+  const [unlockDraft, setUnlockDraft] = useState<"none" | "pin" | "password">(defaultUnlock);
+  const [unlockBusy, setUnlockBusy] = useState(false);
+  const [unlockSaved, setUnlockSaved] = useState(false);
+  const savedUnlock = useRef<"none" | "pin" | "password" | null>(null);
   const [avatarPicker, setAvatarPicker] = useState(false);
   const [factor, setFactor] = useState("");
   const [recovery, setRecovery] = useState(false);
@@ -303,6 +327,16 @@ export function AccountSettings({ session, onSession, onNotify, onError, restric
   const showTwoFactor = !restricted && !session.child;
   const [desktopRecovery, setDesktopRecovery] = useState<DesktopRecoveryKeyStatus | null>(null);
   const [desktopRecoveryOpen, setDesktopRecoveryOpen] = useState(false);
+
+  useEffect(() => {
+    const next = session.unlock ?? (session.role === "admin" || session.twoFactor ? "password" : "none");
+    if (savedUnlock.current === next) {
+      savedUnlock.current = null;
+      return;
+    }
+    setUnlockDraft(next);
+    setUnlockSaved(false);
+  }, [session.role, session.twoFactor, session.unlock]);
 
   useEffect(() => {
     if (!showTwoFactor) return;
@@ -382,12 +416,29 @@ export function AccountSettings({ session, onSession, onNotify, onError, restric
     setPinBusy(true);
     try {
       const answer = await api.setOwnPin({ currentPassword: pinPassword, pin: null });
-      onSession({ ...session, hasPin: answer.hasPin });
+      onSession({
+        ...session,
+        hasPin: answer.hasPin,
+        ...(session.unlock === "pin" ? { unlock: "password" as const } : {}),
+      });
       setPinPassword("");
       setNewPin("");
       onNotify(t("profiles.pinRemoved"));
     } catch (error) { onError(error); }
     finally { setPinBusy(false); }
+  };
+
+  const saveUnlock = async () => {
+    setUnlockBusy(true);
+    setUnlockSaved(false);
+    try {
+      await api.setOwnUnlock({ currentPassword: pinPassword, unlock: unlockDraft });
+      savedUnlock.current = unlockDraft;
+      onSession({ ...session, unlock: unlockDraft });
+      setPinPassword("");
+      setUnlockSaved(true);
+    } catch (error) { onError(error); }
+    finally { setUnlockBusy(false); }
   };
 
   const updateAvatar = (value: Awaited<ReturnType<typeof api.setAvatar>>) => {
@@ -509,10 +560,31 @@ export function AccountSettings({ session, onSession, onNotify, onError, restric
         <button type="button" onClick={() => setAvatarPicker(true)}>{t("avatar.change")}</button>
       </div>
     </section>}
-    {!restricted && (session.canSwitch || session.hasPin) && <section className="panel settings-section profile-own-pin">
+    {!restricted && !session.child && <section className="panel settings-section profile-own-pin">
       <SettingsSectionHead icon={<KeyRound/>} title={t("profiles.ownPin")} text={t("profiles.ownPinHint")}/>
+      <SettingControl title={t("profiles.openWith")} text={t("profiles.openWithHint")}>
+        <div className="setting-actions">
+          <select
+            aria-label={t("profiles.openWith")}
+            value={unlockDraft}
+            disabled={unlockBusy || pinBusy}
+            onChange={(event) => {
+              setUnlockDraft(event.target.value as "none" | "pin" | "password");
+              setUnlockSaved(false);
+            }}
+          >
+            {session.role !== "admin" && !session.twoFactor && <option value="none">{t("users.unlockNone")}</option>}
+            <option value="pin" disabled={!session.hasPin}>{t("users.unlockPin")}</option>
+            <option value="password">{t("users.unlockPassword")}</option>
+          </select>
+          <button type="button" disabled={unlockBusy || pinBusy || !pinPassword || unlockDraft === defaultUnlock} onClick={() => void saveUnlock()}>
+            {t("common.save")}
+          </button>
+          {unlockSaved && <small role="status">{t("profiles.openWithSaved")}</small>}
+        </div>
+      </SettingControl>
       <SettingControl title={t("auth.currentPassword")} text={t("auth.currentPasswordHint")}>
-        <PasswordInput value={pinPassword} onChange={(event) => setPinPassword(event.target.value)} autoComplete="current-password"/>
+        <PasswordInput value={pinPassword} onChange={(event) => { setPinPassword(event.target.value); setUnlockSaved(false); }} autoComplete="current-password"/>
       </SettingControl>
       <SettingControl title={t("profiles.newPin")} text={t("profiles.pinHint")}>
         <PasswordInput inputMode="numeric" autoComplete="off" maxLength={8} value={newPin} onChange={(event) => setNewPin(event.target.value)}/>
