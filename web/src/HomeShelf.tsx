@@ -43,7 +43,7 @@ export const HomeShelf = memo(function HomeShelf({ row, title, state, shape, act
   onShuffle?: () => void;
   /** A shelf that loads only once it nears the screen; until then it is a placeholder. */
   onVisible?: () => void;
-  /** An addon shelf's heading opens its whole catalogue. */
+  /** An addon shelf's Show all opens its whole catalogue. */
   onOpenCatalog?: () => void;
 }) {
   const { child, catalogue } = useChildMode();
@@ -97,22 +97,26 @@ export const HomeShelf = memo(function HomeShelf({ row, title, state, shape, act
     return () => observer.disconnect();
   }, [waiting, onVisible]);
 
-  const heading = (text: string) => onOpenCatalog
-    ? <h3><button className="home-catalog-link" title={t("home.openCatalog")} onClick={onOpenCatalog}><span>{text}</span><ChevronRight aria-hidden="true"/></button></h3>
-    : <h3>{text}</h3>;
+  // Every row header has one shape: a plain heading on the left and, where the row leads
+  // somewhere, a single "Show all" on the right. An addon shelf's leads to its catalogue and is
+  // there before the shelf loads.
+  const showAll = (label: Key, onClick: () => void, title?: string) =>
+    <button type="button" className="resume-show-all" title={title} onClick={onClick}>{t(label)}<ChevronRight aria-hidden="true"/></button>;
+  const catalogLink = onOpenCatalog && showAll("library.showAll", onOpenCatalog, t("home.openCatalog"));
+  const head = (text: string) => <div className="subhead"><div className="home-head"><h3>{text}</h3></div>{catalogLink}</div>;
 
   if (row === "because" && (!state || state.status === "idle" || ((state.status === "loading" || state.status === "ok") && state.items.length === 0))) return null;
   if (waiting) return <section className="home-row" data-row={row} ref={placeholder}>
-    <div className="subhead"><div className="home-head">{heading(title ?? row)}</div></div>
+    {head(title ?? row)}
     {skeleton}
   </section>;
   if ((!state || state.status === "idle") && row in TITLE) return <section className="home-row" data-row={row}>
-    <div className="subhead"><div className="home-head">{heading(rowTitle)}</div></div>
+    {head(rowTitle)}
     {skeleton}
   </section>;
   if (!state || state.status === "idle") return null;
   if (omit) return gone ? null : <section className="home-row" data-row={row} ref={held} aria-hidden="true">
-    <div className="subhead"><div className="home-head">{heading(rowTitle)}</div></div>
+    {head(rowTitle)}
     {skeleton}
   </section>;
   const target = showAllTarget(row, state.hasMore);
@@ -120,9 +124,10 @@ export const HomeShelf = memo(function HomeShelf({ row, title, state, shape, act
 
   return <section className="home-row" data-row={row}>
     <div className="subhead">
-      <div className="home-head">{heading(rowTitle)}{row === "confirm" && state.total != null && <span className="count">{state.total}</span>}{partial && <button type="button" className="home-partial" title={t("home.partial")} aria-label={t("home.partial")} aria-expanded={explained} aria-controls={`home-partial-${row}`} onClick={() => setExplained((open) => !open)}><TriangleAlert aria-hidden="true"/></button>}</div>
+      <div className="home-head"><h3>{rowTitle}</h3>{row === "confirm" && state.total != null && <span className="count">{state.total}</span>}{partial && <button type="button" className="home-partial" title={t("home.partial")} aria-label={t("home.partial")} aria-expanded={explained} aria-controls={`home-partial-${row}`} onClick={() => setExplained((open) => !open)}><TriangleAlert aria-hidden="true"/></button>}</div>
       {onShuffle && <button className="home-shuffle" aria-label={t("home.shuffle")} title={t("home.shuffle")} onClick={onShuffle}><Shuffle/></button>}
-      {target && (!child || childViewAllowed(target, catalogue)) && <button className="resume-show-all" onClick={() => onShowAll(target)}>{t(SHOW_ALL[row] ?? "library.showAll")}<ChevronRight/></button>}
+      {catalogLink}
+      {target && (!child || childViewAllowed(target, catalogue)) && showAll(SHOW_ALL[row] ?? "library.showAll", () => onShowAll(target))}
     </div>
     {partial && explained && <div className="home-note" id={`home-partial-${row}`} role="note"><span>{t("home.partialHint")}</span><button className="home-retry" onClick={() => { setExplained(false); onRetry(row); }}>{t("home.retry")}</button></div>}
     {state.status === "error"

@@ -24,10 +24,21 @@ export interface MetaCache<V> {
   /** Remember that this key has no answer, for `failureTtlMs`. */
   fail(key: string): void;
   /** One lookup per key at a time: a caller asking while the key is already being looked up
-   *  shares that lookup instead of starting another. */
-  join(key: string, lookup: () => Promise<V | null>): Promise<V | null>;
+   *  shares that lookup instead of starting another. A caller with a signal stops waiting (null)
+   *  when it aborts; the lookup's own signal aborts only once every caller has left, and a
+   *  caller without a signal never leaves. */
+  join(key: string, lookup: (signal: AbortSignal) => Promise<V | null>, signal?: AbortSignal): Promise<V | null>;
   clear(): void;
   readonly size: number;
+}
+
+interface Flight<V> {
+  work: Promise<V | null>;
+  controller: AbortController;
+  /** Callers with a signal still waiting. */
+  waiting: number;
+  /** A caller without a signal joined: the lookup runs to the end. */
+  held: boolean;
 }
 
 interface Entry<V> {
@@ -41,7 +52,7 @@ interface Entry<V> {
  *  requests do not ask the same dead title again; stale entries make room in least-used order. */
 export function createMetaCache<V>(options: MetaCacheOptions): MetaCache<V> {
   const entries = new Map<string, Entry<V>>();
-  const pending = new Map<string, Promise<V | null>>();
+  const pending = new Map<string, Flight<V>>();
   const now = options.now ?? Date.now;
   let generation = 0;
 
@@ -81,12 +92,38 @@ export function createMetaCache<V>(options: MetaCacheOptions): MetaCache<V> {
     fail(key) {
       remember(key, { value: null, at: now(), failure: true });
     },
-    join(key, lookup) {
-      const running = pending.get(key);
-      if (running) return running;
-      const work = lookup().finally(() => { pending.delete(key); });
-      pending.set(key, work);
-      return work;
+    join(key, lookup, signal) {
+      if (signal?.aborted) return Promise.resolve(null);
+      let flight = pending.get(key);
+      if (!flight) {
+        const controller = new AbortController();
+        const started: Flight<V> = { work: lookup(controller.signal), controller, waiting: 0, held: false };
+        started.work = started.work.finally(() => { if (pending.get(key) === started) pending.delete(key); });
+        pending.set(key, started);
+        flight = started;
+      }
+      if (!signal) {
+        flight.held = true;
+        return flight.work;
+      }
+      const joined = flight;
+      joined.waiting += 1;
+      return new Promise<V | null>((resolve, reject) => {
+        const leave = () => {
+          joined.waiting -= 1;
+          if (!joined.waiting && !joined.held) {
+            // A reader arriving now starts afresh rather than joining a lookup being cancelled.
+            if (pending.get(key) === joined) pending.delete(key);
+            joined.controller.abort();
+          }
+          resolve(null);
+        };
+        signal.addEventListener("abort", leave, { once: true });
+        joined.work.then(
+          (value) => { signal.removeEventListener("abort", leave); resolve(value); },
+          (error: unknown) => { signal.removeEventListener("abort", leave); reject(error); },
+        );
+      });
     },
     clear() {
       entries.clear();

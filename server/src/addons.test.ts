@@ -3,7 +3,7 @@ import { mkdtemp, readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { addonAllowed, addonMetadataLanguage, allowedAddons, fetchCatalogPage, metadata, OFFLINE_RELATED_FIELD, orderFor, orderedForUser, resetImdbTargets, searchAll, searchableCatalogs, streamCandidates, subtitleTarget, subtitles, supportsSkip, type AddonOrderSource } from "./addons.js";
+import { addonAllowed, addonMetadataLanguage, allowedAddons, catalog, catalogNamedExtras, fetchCatalogPage, metadata, OFFLINE_RELATED_FIELD, orderFor, orderedForUser, pinnedCatalogueAccepts, resetImdbTargets, searchAll, searchableCatalogs, streamCandidates, subtitleTarget, subtitles, supportsSkip, type AddonOrderSource } from "./addons.js";
 import { flushLog, initLogger } from "./logger.js";
 import type { Viewer } from "./libraries.js";
 import { defaultDownloadSettings } from "./naming.js";
@@ -119,6 +119,70 @@ test("search scope can select an addon or one of its catalogues", () => {
   assert.deepEqual(keys(addons, { addonKey: "alpha" }), ["alpha:movie:movies", "alpha:series:series"]);
   assert.deepEqual(keys(addons, { addonKey: "alpha", catalogType: "series", catalogId: "series" }), ["alpha:series:series"]);
   assert.deepEqual(keys(addons, { addonKey: "alpha", catalogType: "movie", catalogId: "unknown" }), []);
+});
+
+test("searchableCatalogs leaves out a catalogue requiring a studio extra", () => {
+  const studio = addon("studio");
+  studio.manifest.catalogs = [
+    { type: "movie", id: "search", extra: [{ name: "search" }] },
+    { type: "movie", id: "studio", extra: [{ name: "search" }, { name: "studio", isRequired: true }] },
+  ];
+
+  assert.deepEqual(keys([studio]), ["studio:movie:search"]);
+});
+
+test("catalogNamedExtras validates names, values, declarations and pinned requirements", () => {
+  const studio = addon("studio");
+  studio.manifest.catalogs = [
+    {
+      type: "movie",
+      id: "optional",
+      extra: [{ name: "studio" }, { name: "year" }, { name: "country" }],
+    },
+    {
+      type: "movie",
+      id: "pinned",
+      extra: [{ name: "studio", isRequired: true }, { name: "year" }],
+    },
+  ];
+
+  assert.deepEqual(catalogNamedExtras({
+    "extra.year": " 2020 ",
+    "extra.studio": " example-studio ",
+  }, studio, "movie", "optional"), { studio: "example-studio", year: "2020" });
+  assert.deepEqual(catalogNamedExtras({}, studio, "movie", "unknown"), {});
+  assert.deepEqual(catalogNamedExtras({ "extra.studio": "example-studio" }, studio, "movie", "pinned"), { studio: "example-studio" });
+
+  for (const [query, id] of [
+    [{ "extra.Studio": "a" }, "optional"],
+    [{ "extra.search": "a" }, "optional"],
+    [{ "extra.studio": "a\u0001b" }, "optional"],
+    [{ "extra.studio": "   " }, "optional"],
+    [{ "extra.studio": "x".repeat(201) }, "optional"],
+    [{ "extra.studio": ["a", "b"] }, "optional"],
+    [{ "extra.unknown": "a" }, "optional"],
+    [{ "extra.studio": "a", "extra.year": "2020", "extra.country": "CZ" }, "optional"],
+    [{}, "pinned"],
+  ] as const) {
+    assert.throws(() => catalogNamedExtras(query, studio, "movie", id), /The request was not understood/);
+  }
+});
+
+test("catalog forwards named extras in name order after genre and before skip", async () => {
+  const requested: string[] = [];
+  await withStubbedAddons((url) => {
+    requested.push(new URL(url).pathname);
+    return json({ metas: [] });
+  }, async () => {
+    await catalog(addon("named"), "movie", "example", "query", 10, "Drama", false, undefined, {
+      year: "2020",
+      studio: "example-studio",
+    });
+  });
+
+  assert.deepEqual(requested, [
+    "/catalog/movie/example/search=query&genre=Drama&studio=example-studio&year=2020&skip=10.json",
+  ]);
 });
 
 test("global-search opt-out affects only an unscoped user search", () => {
@@ -577,4 +641,13 @@ test("an addon answer past the size limit is cut off rather than read whole", as
     assert.deepEqual(await subtitles([subtitleAddon()], "movie", "tt0241527"), []);
   });
   assert.ok(pulled < total / 2, `read ${pulled} bytes of ${total}`);
+});
+
+test("a row may open a pinned catalogue only with every named extra it requires", () => {
+  const definition = { type: "movie", id: "pinned", extra: [{ name: "studio", isRequired: true }, { name: "year" }] };
+  assert.equal(pinnedCatalogueAccepts(definition, ["studio"]), true);
+  assert.equal(pinnedCatalogueAccepts(definition, ["studio", "year"]), true);
+  assert.equal(pinnedCatalogueAccepts(definition, ["year"]), false);
+  assert.equal(pinnedCatalogueAccepts(definition, ["studio", "other"]), false);
+  assert.equal(pinnedCatalogueAccepts({ type: "movie", id: "plain", extra: [{ name: "studio" }] }, ["studio"]), false);
 });

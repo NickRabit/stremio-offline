@@ -38,7 +38,7 @@ export interface Addon {
   allowedUsers?: string[];
   /** Cinemeta: the interface hides its remove and off switches. */
   essential?: boolean;
-  configurable?: boolean; downloadSettings?: AddonDownloadSettings; manifest: { id: string; name: string; version: string; description?: string; logo?: string; resources?: Array<string | { name: string }>; catalogs?: Array<{ id: string; type: string; name?: string }>; behaviorHints?: { p2p?: boolean } };
+  configurable?: boolean; downloadSettings?: AddonDownloadSettings; manifest: { id: string; name: string; version: string; description?: string; logo?: string; resources?: Array<string | { name: string }>; catalogs?: Array<{ id: string; type: string; name?: string; extra?: Array<{ name: string; isRequired?: boolean; options?: string[] }>; extraRequired?: string[] }>; behaviorHints?: { p2p?: boolean } };
 }
 export interface AddonOrdersView {
   catalogs: { source: "own" | "instance" | "streams"; keys: string[] };
@@ -95,6 +95,18 @@ export interface RelatedTitle {
   poster?: string;
   inLibrary?: boolean;
 }
+export interface TitleRow {
+  kind: "studio" | "cast" | "collection" | "related";
+  name: string;
+  items: RelatedTitle[];
+  shape?: "landscape" | "square";
+  more?: {
+    addon: string;
+    type: "movie" | "series";
+    catalog: string;
+    extra: Record<string, string>;
+  };
+}
 export interface TitleRatings {
   imdb?: string;
   tmdb?: number;
@@ -114,7 +126,14 @@ export interface TitleVideo {
 export interface TitleExtras {
   people: TitlePerson[];
   related: RelatedTitle[];
+  rows?: TitleRow[];
   relatedShape?: "landscape" | "square";
+  relatedMore?: {
+    addon: string;
+    type: "movie" | "series";
+    catalog: string;
+    extra: Record<string, string>;
+  };
   ageRating?: string;
   /** The region the age rating was issued for, as an ISO region code. */
   ageRatingRegion?: string;

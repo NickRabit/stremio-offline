@@ -32,7 +32,7 @@ vi.mock("./SettingsPage", async () => {
 import { setLocale } from "./i18n";
 import { clearSeasonRatingsCache } from "./episode-ratings";
 import { clearTitleExtras } from "./title-extras";
-import type { Meta, SearchSnapshot, Settings } from "./types";
+import type { Meta, SearchSnapshot, Settings, TitleExtras } from "./types";
 import { emptyViews } from "./views";
 
 const settings: Settings = {
@@ -61,6 +61,7 @@ const show: Meta = {
 };
 const plain: Meta = { id: "tt4", type: "movie", name: "Plain", description: "Nothing else like it." };
 const otherFilm: Meta = { id: "tt6", type: "movie", name: "Other Film", description: "A remote cousin." };
+let heatRows: TitleExtras["rows"];
 const extrasFor = (id: string) => id === "tt1" ? {
   people: [
     { name: "Michael Mann", role: "director" },
@@ -71,6 +72,7 @@ const extrasFor = (id: string) => id === "tt1" ? {
   ageRating: "R",
   originalTitle: "Heat",
   source: "tmdb",
+  ...(heatRows ? { rows: heatRows } : {}),
 } : id === "tt2" ? {
   people: [{ name: "Ben Affleck", role: "cast", id: 880, character: "Doug" }],
   related: [{ type: "movie", id: "tt4", name: "Plain", year: "2012" }],
@@ -170,6 +172,7 @@ beforeEach(() => {
   downloadMode = "idle";
   personHits = [];
   extrasCalls = [];
+  heatRows = undefined;
   remoteStreamCalls = [];
   watchlistItems = [];
   watchlistPosts = [];
@@ -982,6 +985,37 @@ describe("title detail from the catalogue", () => {
     await act(async () => { catalogueSection()!.querySelector<HTMLButtonElement>(".library-back")!.click(); });
     await until(() => catalogueSection() === null && host.querySelector(".remote-detail h2")?.textContent === "Jelly Movie");
     expect(host.querySelector(".library-page")?.hasAttribute("hidden")).toBe(false);
+  });
+
+  it("opens Show all from a local library detail and restores the grid and detail", async () => {
+    libraryItems = [heatFile];
+    catalogItems = [town, plain];
+    heatRows = [{
+      kind: "studio",
+      name: "Example Studio",
+      items: [{ type: "movie", id: "tt2", name: "The Town" }],
+      more: { addon: "example-addon", type: "movie", catalog: "studio", extra: { studio: "example" } },
+    }];
+    await openCatalog();
+    await clickNav("Library");
+    await until(() => host.querySelector("[data-path='Films/Heat.mkv'] .library-open") !== null);
+    await act(async () => { host.querySelector<HTMLButtonElement>("[data-path='Films/Heat.mkv'] .library-open")!.click(); });
+    await until(() => host.querySelector(".library-local-detail .row-show-all") !== null);
+    await act(async () => { host.querySelector<HTMLButtonElement>(".library-local-detail .row-show-all")!.click(); });
+    await until(() => host.querySelector(".addon-row-view .poster-card") !== null);
+    expect(host.querySelector(".addon-row-view h3")?.textContent).toBe("Studio: Example Studio");
+    expect([...host.querySelectorAll(".addon-row-view .poster-card strong")].map((node) => node.textContent))
+      .toEqual(["The Town", "Plain"]);
+
+    await act(async () => { host.querySelector<HTMLButtonElement>(".addon-row-view .poster-card")!.click(); });
+    await until(() => detailTitle() === "The Town");
+    await act(async () => { host.querySelector<HTMLButtonElement>(".view-title-detail .library-back")!.click(); });
+    await until(() => host.querySelector(".addon-row-view .poster-card") !== null);
+    expect(host.querySelector("main")!.classList.contains("row-open")).toBe(true);
+    await act(async () => { host.querySelector<HTMLButtonElement>(".addon-row-view .library-back")!.click(); });
+    await until(() => host.querySelector(".addon-row-view") === null);
+    expect(host.querySelector(".library-local-detail h2")?.textContent).toBe("Heat");
+    expect(host.querySelector("main")!.classList.contains("view-library")).toBe(true);
   });
 
   it("lets the media server's copy lead Play for a similar title opened from a remote movie", async () => {

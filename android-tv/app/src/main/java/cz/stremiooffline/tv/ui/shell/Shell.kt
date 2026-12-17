@@ -74,6 +74,7 @@ import cz.stremiooffline.tv.data.ProfileApi
 import cz.stremiooffline.tv.data.TvApi
 import cz.stremiooffline.tv.data.SearchScope
 import cz.stremiooffline.tv.data.TitlePersonDto
+import cz.stremiooffline.tv.data.TitleRowDto
 import cz.stremiooffline.tv.data.DownloadTargetDto
 import cz.stremiooffline.tv.data.LibraryDto
 import cz.stremiooffline.tv.data.MediaDto
@@ -93,6 +94,11 @@ import cz.stremiooffline.tv.ui.catalog.OfferedSources
 import cz.stremiooffline.tv.ui.catalog.remoteResumeCards
 import cz.stremiooffline.tv.ui.catalog.SearchScreen
 import cz.stremiooffline.tv.ui.detail.DetailData
+import cz.stremiooffline.tv.ui.detail.AddonRowArgs
+import cz.stremiooffline.tv.ui.detail.AddonRowScreen
+import cz.stremiooffline.tv.ui.detail.LocalAddonRowOpener
+import cz.stremiooffline.tv.ui.detail.LocalAddonRowRestoreKey
+import cz.stremiooffline.tv.ui.detail.LocalAddonRowTitleOpener
 import cz.stremiooffline.tv.ui.detail.initialRemoteMetadata
 import cz.stremiooffline.tv.ui.detail.personKey
 import cz.stremiooffline.tv.ui.detail.PlayTarget
@@ -178,6 +184,7 @@ private val CollapsedRail = 60.dp
 internal sealed interface CatalogStackEntry {
   data class Detail(val args: CatalogDetailArgs) : CatalogStackEntry
   data class Person(val args: PersonArgs) : CatalogStackEntry
+  data class Row(val args: AddonRowArgs) : CatalogStackEntry
 }
 
 internal class CatalogDetailStack {
@@ -191,15 +198,30 @@ internal class CatalogDetailStack {
   // A title opened to play is saved without that wish: Back returns to its detail, never to a
   // second start of the film the viewer already closed.
   fun pushRelated(current: CatalogDetailArgs, related: RelatedTitleDto) {
-    entries = (entries + CatalogStackEntry.Detail(current.copy(focusRelatedId = related.id, autoPlay = false))).takeLast(10)
+    entries = (entries + CatalogStackEntry.Detail(current.copy(focusRelatedId = related.id, focusRowKey = null, autoPlay = false))).takeLast(10)
   }
 
   fun pushPerson(current: CatalogDetailArgs, person: TitlePersonDto) {
-    entries = (entries + CatalogStackEntry.Detail(current.copy(focusPersonKey = personKey(person), autoPlay = false))).takeLast(10)
+    entries = (entries + CatalogStackEntry.Detail(current.copy(focusPersonKey = personKey(person), focusRowKey = null, autoPlay = false))).takeLast(10)
   }
 
   fun pushPersonScreen(args: PersonArgs) {
     entries = (entries + CatalogStackEntry.Person(args)).takeLast(10)
+  }
+
+  fun pushRow(current: CatalogDetailArgs, rowKey: String) {
+    entries = (entries + CatalogStackEntry.Detail(
+      current.copy(
+        focusRelatedId = null,
+        focusPersonKey = null,
+        focusRowKey = rowKey,
+        autoPlay = false,
+      ),
+    )).takeLast(10)
+  }
+
+  fun pushRowScreen(args: AddonRowArgs) {
+    entries = (entries + CatalogStackEntry.Row(args)).takeLast(10)
   }
 
   fun pop(): CatalogStackEntry? {
@@ -259,6 +281,7 @@ fun Shell(
   var catalogDetail by remember { mutableStateOf<CatalogDetailArgs?>(null) }
   val catalogStack = remember { CatalogDetailStack() }
   var personScreen by remember { mutableStateOf<PersonArgs?>(null) }
+  var rowScreen by remember { mutableStateOf<AddonRowArgs?>(null) }
   var catalogReturnOrigin by remember { mutableStateOf<CatalogReturnOrigin?>(null) }
   var player by remember { mutableStateOf<PlayTarget?>(null) }
   // The next catalogue episode: the detail offers it, the player asks for it, and the play the
@@ -351,6 +374,7 @@ fun Shell(
     catalogStack.clear()
     catalogReturnOrigin = null
     personScreen = null
+    rowScreen = null
   }
   fun openCatalog(args: CatalogDetailArgs) {
     detailLookup.cancel()
@@ -571,13 +595,14 @@ fun Shell(
   // handlers must not consume Back while it is up.
   val visibleDetail = when {
     personScreen != null -> "person"
+    rowScreen != null -> "row"
     catalogDetail != null -> "detail"
     else -> null
   }
-  LaunchedEffect(visibleDetail, catalogDetail, personScreen) {
+  LaunchedEffect(visibleDetail, catalogDetail, personScreen, rowScreen) {
     if (visibleDetail != null) AppLog.info("Detail open", mapOf("kind" to visibleDetail))
   }
-  val overlayOpen = catalogDetail != null || player != null || personScreen != null || avatarPickerOpen
+  val overlayOpen = catalogDetail != null || player != null || personScreen != null || rowScreen != null || avatarPickerOpen
   val noImdbNotice = stringResource(R.string.person_no_imdb)
 
   ShellScaffold(
@@ -596,7 +621,7 @@ fun Shell(
       true
     },
     onBackToExit = onExitApp,
-    railHidden = catalogDetail != null || personScreen != null || switcherOpen || avatarPickerOpen,
+    railHidden = catalogDetail != null || personScreen != null || rowScreen != null || switcherOpen || avatarPickerOpen,
     canSwitch = canSwitch,
     child = child,
     childCatalogue = childCatalogue,
@@ -783,6 +808,10 @@ fun Shell(
             personScreen = null
           }
           is CatalogStackEntry.Person -> personScreen = previous.args
+          is CatalogStackEntry.Row -> {
+            personScreen = null
+            rowScreen = previous.args
+          }
           null -> {
             personScreen = null
             returnToken++
@@ -792,54 +821,116 @@ fun Shell(
     )
   }
 
-  val openCatalogDetail = catalogDetail
-  if (openCatalogDetail != null) OverlayFocusTrap(fenced = player == null) {
-    CatalogDetailScreen(
+  val openRowScreen = rowScreen
+  if (openRowScreen != null) OverlayFocusTrap(fenced = catalogDetail == null && player == null) {
+    AddonRowScreen(
       api = api,
-      args = openCatalogDetail,
-      child = child,
-      childCatalogue = childCatalogue,
+      args = openRowScreen,
       imageUrl = { path -> path?.let(api::url) },
-      onPlay = {
-        if (player != null && nextBridge.take()) {
-          playerNext = it
-        } else {
-          playedSourceId = null
-          player = it
-        }
-      },
-      onSources = { playerSources = it },
-      nextBridge = nextBridge,
-      playedSourceId = playedSourceId,
-      onShowInLibrary = { folder ->
-        openLibraryFolder(folder)
+      onOpenTitle = { related, focusKey ->
+        catalogStack.pushRowScreen(openRowScreen.copy(focusKey = focusKey))
+        rowScreen = null
+        catalogDetail = catalogStack.detailFor(related)
       },
       onBack = {
         when (val previous = catalogStack.pop()) {
-          is CatalogStackEntry.Detail -> catalogDetail = previous.args
+          is CatalogStackEntry.Detail -> {
+            catalogDetail = previous.args
+            rowScreen = null
+          }
+          is CatalogStackEntry.Row -> rowScreen = previous.args
           is CatalogStackEntry.Person -> {
-            catalogDetail = null
+            rowScreen = null
             personScreen = previous.args
           }
           null -> {
-            catalogDetail = null
-            if (catalogReturnOrigin != null) {
-              clearCatalogHistory()
-            } else {
-              clearCatalogHistory()
-              returnToken++
-            }
+            rowScreen = null
+            returnToken++
           }
         }
       },
-      onSearchPerson = if (child) ({}) else ::openPerson,
-      onOpenRelated = if (child) ({}) else ({ related ->
-        catalogStack.pushRelated(openCatalogDetail, related)
-        catalogDetail = catalogStack.detailFor(related, openCatalogDetail)
-      }),
-      restoreToken = detailReturnToken,
-      retryToken = catalogueSourcesRetry,
     )
+  }
+
+  val openCatalogDetail = catalogDetail
+  if (openCatalogDetail != null) OverlayFocusTrap(fenced = player == null) {
+    val rowOpener: ((TitleRowDto, String) -> Unit)? = if (child) {
+      null
+    } else {
+      { row, focusKey ->
+        catalogStack.pushRow(openCatalogDetail, focusKey)
+        catalogDetail = null
+        rowScreen = AddonRowArgs(
+          row = row,
+          type = openCatalogDetail.type,
+          id = openCatalogDetail.meta.id,
+        )
+      }
+    }
+    val rowTitleOpener: ((RelatedTitleDto, String) -> Unit)? = if (child) {
+      null
+    } else {
+      { related, focusKey ->
+        catalogStack.pushRow(openCatalogDetail, focusKey)
+        catalogDetail = catalogStack.detailFor(related, openCatalogDetail)
+      }
+    }
+    CompositionLocalProvider(
+      LocalAddonRowOpener provides rowOpener,
+      LocalAddonRowTitleOpener provides rowTitleOpener,
+      LocalAddonRowRestoreKey provides openCatalogDetail.focusRowKey,
+    ) {
+      CatalogDetailScreen(
+        api = api,
+        args = openCatalogDetail,
+        child = child,
+        childCatalogue = childCatalogue,
+        imageUrl = { path -> path?.let(api::url) },
+        onPlay = {
+          if (player != null && nextBridge.take()) {
+            playerNext = it
+          } else {
+            playedSourceId = null
+            player = it
+          }
+        },
+        onSources = { playerSources = it },
+        nextBridge = nextBridge,
+        playedSourceId = playedSourceId,
+        onShowInLibrary = { folder ->
+          openLibraryFolder(folder)
+        },
+        onBack = {
+          when (val previous = catalogStack.pop()) {
+            is CatalogStackEntry.Detail -> catalogDetail = previous.args
+            is CatalogStackEntry.Person -> {
+              catalogDetail = null
+              personScreen = previous.args
+            }
+            is CatalogStackEntry.Row -> {
+              catalogDetail = null
+              rowScreen = previous.args
+            }
+            null -> {
+              catalogDetail = null
+              if (catalogReturnOrigin != null) {
+                clearCatalogHistory()
+              } else {
+                clearCatalogHistory()
+                returnToken++
+              }
+            }
+          }
+        },
+        onSearchPerson = if (child) ({}) else ::openPerson,
+        onOpenRelated = if (child) ({}) else ({ related ->
+          catalogStack.pushRelated(openCatalogDetail, related)
+          catalogDetail = catalogStack.detailFor(related, openCatalogDetail)
+        }),
+        restoreToken = detailReturnToken,
+        retryToken = catalogueSourcesRetry,
+      )
+    }
   }
 
   val openPlayer = player

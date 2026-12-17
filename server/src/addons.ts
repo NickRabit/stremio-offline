@@ -192,10 +192,12 @@ export async function catalog(
   genre?: string,
   interactive = false,
   signal?: AbortSignal,
+  named: Record<string, string> = {},
 ) {
   const extras: Record<string, string | number> = {};
   if (search) extras.search = search;
   if (genre) extras.genre = genre;
+  for (const name of Object.keys(named).sort()) extras[name] = named[name]!;
   if (skip) extras.skip = skip;
   return catalogWithExtras(addon, type, catalogId, extras, interactive, signal);
 }
@@ -213,6 +215,63 @@ export function supportsSkip(definition: CatalogDefinition): boolean {
 export function requiredExtras(definition: CatalogDefinition): string[] {
   const fromExtra = (definition.extra ?? []).filter((item) => item.isRequired).map((item) => item.name);
   return [...new Set([...fromExtra, ...(definition.extraRequired ?? [])])];
+}
+
+const BUILT_IN_CATALOG_EXTRAS = new Set(["search", "skip", "genre"]);
+const NAMED_EXTRA_NAME = /^[a-z][a-z0-9_-]{0,31}$/;
+const CONTROL_CHARACTER = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+const invalidRequest = () =>
+  new AppError("The request was not understood.", "err.invalidRequest", 400);
+
+/** A catalogue opened only from a detail row with its named extra: it requires an
+ *  extra other than search, skip and genre, so no list or Home shelf may show it. */
+export function pinnedCatalogue(definition: CatalogDefinition): boolean {
+  return requiredExtras(definition).some((name) => !BUILT_IN_CATALOG_EXTRAS.has(name));
+}
+
+/** Whether a row may open this catalogue with exactly these named extras: it must be pinned,
+ *  declare every name, and get every name it requires beyond search, skip and genre, or
+ *  `/api/catalog` would refuse the row's own request. */
+export function pinnedCatalogueAccepts(definition: CatalogDefinition, names: string[]): boolean {
+  if (!pinnedCatalogue(definition) || !names.every((name) => declaresExtra(definition, name))) return false;
+  return requiredExtras(definition).every((name) => BUILT_IN_CATALOG_EXTRAS.has(name) || names.includes(name));
+}
+
+export function normalizeNamedExtra(name: unknown, value: unknown): { name: string; value: string } | undefined {
+  if (typeof name !== "string" || !NAMED_EXTRA_NAME.test(name) || BUILT_IN_CATALOG_EXTRAS.has(name)) return undefined;
+  if (typeof value !== "string" || CONTROL_CHARACTER.test(value)) return undefined;
+  const trimmed = value.trim();
+  if (trimmed.length === 0 || trimmed.length > 200) return undefined;
+  return { name, value: trimmed };
+}
+
+export function catalogNamedExtras(
+  query: Record<string, unknown>,
+  addon: AddonRecord,
+  type: string,
+  id: string,
+): Record<string, string> {
+  const named: Record<string, string> = {};
+  let count = 0;
+  for (const [key, value] of Object.entries(query)) {
+    if (!key.startsWith("extra.")) continue;
+    count += 1;
+    if (count > 2) throw invalidRequest();
+    const normalized = normalizeNamedExtra(key.slice("extra.".length), value);
+    if (!normalized) throw invalidRequest();
+    named[normalized.name] = normalized.value;
+  }
+
+  const definition = (addon.manifest.catalogs ?? []).find((item) => item.type === type && item.id === id);
+  const entries = Object.entries(named).sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0);
+  if (entries.length && (!definition || !entries.every(([name]) => declaresExtra(definition, name)))) {
+    throw invalidRequest();
+  }
+  if (definition && pinnedCatalogue(definition)) {
+    const required = requiredExtras(definition).filter((name) => !BUILT_IN_CATALOG_EXTRAS.has(name));
+    if (!required.every((name) => Object.hasOwn(named, name))) throw invalidRequest();
+  }
+  return Object.fromEntries(entries);
 }
 
 /** Catalogues worth querying: they support search and demand nothing we cannot supply. */

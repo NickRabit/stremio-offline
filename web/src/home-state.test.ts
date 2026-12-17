@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { HOME_ROWS, emptyHomeRows, homeAllRowsEmpty, homeReducer, homeRowsFor, isHomeOrderRow } from "./home-state";
+import { HOME_ROWS, emptyHomeRows, homeAllRowsEmpty, homeCatalogShelves, homeReducer, homeRowsFor, isHomeOrderRow } from "./home-state";
 import { homeCatalogRowId, type HomeCard, type HomeResponse, type HomeRow, type HomeRowId } from "../../server/src/home";
+import type { Addon } from "./types";
 
 const card = (key: string): HomeCard => ({
   kind: "resume-file", key, title: key, path: `lib_00000000/${key}.mkv`,
@@ -22,6 +23,29 @@ describe("HOME_ROWS", () => {
     expect([...homeRowsFor(true)]).toEqual([...HOME_ROWS]);
     expect([...homeRowsFor(false)]).toEqual(["resume", "favorites", "tonight", "because", "episodes", "completed", "recent"]);
     expect(homeRowsFor(false)).not.toContain("confirm");
+  });
+});
+
+describe("homeCatalogShelves", () => {
+  it("leaves out a catalogue that needs a named extra", () => {
+    const addon: Addon = {
+      key: "example",
+      role: "catalog",
+      enabled: true,
+      globalSearch: true,
+      manifest: {
+        id: "org.example",
+        name: "Example Addon",
+        version: "1.0.0",
+        catalogs: [
+          { id: "top", type: "movie", name: "Top" },
+          { id: "studio", type: "movie", name: "Studio", extra: [{ name: "studio", isRequired: true }] },
+        ],
+      },
+    };
+    expect(homeCatalogShelves([addon]).map((shelf) => shelf.id)).toEqual([
+      homeCatalogRowId("example", "movie", "top"),
+    ]);
   });
 });
 

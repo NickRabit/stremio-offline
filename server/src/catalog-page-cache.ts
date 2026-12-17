@@ -15,6 +15,7 @@ export interface CatalogPageRequest {
   id: string;
   skip: number;
   genre?: string;
+  extra?: Record<string, string>;
 }
 
 /** Catalogue pages that already came back, shared by everyone who may use the addon: the page
@@ -35,7 +36,17 @@ export class CatalogPageCache {
   /** The address and the manifest version are part of the key: a reinstalled or reconfigured
    *  addon, or a new version of it, never answers with the old pages. */
   key(addon: Pick<AddonRecord, "key" | "manifestUrl" | "manifest">, request: CatalogPageRequest): string {
-    return JSON.stringify([addon.key, addon.manifestUrl, addon.manifest.version ?? "", request.type, request.id, request.skip, request.genre ?? ""]);
+    const extra = Object.entries(request.extra ?? {}).sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0);
+    return JSON.stringify([
+      addon.key,
+      addon.manifestUrl,
+      addon.manifest.version ?? "",
+      request.type,
+      request.id,
+      request.skip,
+      request.genre ?? "",
+      extra,
+    ]);
   }
 
   get(key: string): MetaItem[] | undefined {

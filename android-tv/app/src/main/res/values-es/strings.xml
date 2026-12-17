@@ -606,6 +606,12 @@
   <string name="detail_people">Reparto y equipo</string>
   <string name="detail_people_hint_tv">OK busca el nombre</string>
   <string name="detail_related">Títulos similares</string>
+  <string name="detail_row_studio">Estudio: %1$s</string>
+  <string name="detail_row_cast">Con %1$s</string>
+  <string name="detail_row_collection">Colección: %1$s</string>
+  <string name="detail_row_show_all">Ver todo</string>
+  <string name="detail_row_failed">No se pudieron cargar los títulos.</string>
+  <string name="detail_row_empty">No hay nada aquí.</string>
   <string name="film_series_title">Saga de películas</string>
   <string name="film_series_current">Esta película</string>
   <string name="film_series_local">En la biblioteca</string>

@@ -560,6 +560,12 @@ tv.globalSearch.episodeRange
 detail.people
 detail.peopleHintTv
 detail.related
+detail.row.studio
+detail.row.cast
+detail.row.collection
+detail.row.showAll
+detail.row.failed
+detail.row.empty
 filmSeries.title
 filmSeries.current
 filmSeries.local

@@ -6,7 +6,7 @@ export type BrowseCatalog = Catalog & { [browseMembers]?: Catalog[] };
 export type TypeBucket = "all" | "movie" | "series" | "other";
 export const BUCKETS: readonly TypeBucket[] = ["all", "movie", "series", "other"];
 
-type PickerCatalog = Catalog & { extraRequired?: unknown };
+type ExtraCatalog = Pick<Catalog, "extra"> & { extraRequired?: unknown };
 
 export const typeBucket = (type: string): TypeBucket =>
   type === "movie" || type === "series" ? type : "other";
@@ -32,17 +32,21 @@ export function matchesQuery(text: string, query: string): boolean {
   return words.every((word) => folded.includes(word));
 }
 
-export function requiredExtras(catalog: Catalog): string[] {
+export function requiredExtras(catalog: ExtraCatalog): string[] {
   // A remote manifest is not validated: anything but a list of extras declares none.
   const extras = Array.isArray(catalog.extra) ? catalog.extra.filter((extra) => extra && typeof extra === "object") : [];
   const names = extras.filter((extra) => extra.isRequired && typeof extra.name === "string").map((extra) => extra.name);
-  const extraRequired = (catalog as PickerCatalog).extraRequired;
+  const extraRequired = (catalog as ExtraCatalog).extraRequired;
   if (Array.isArray(extraRequired)) {
     names.push(...extraRequired.filter((name): name is string => typeof name === "string"));
   } else if (typeof extraRequired === "string") {
     names.push(extraRequired);
   }
   return [...new Set(names)];
+}
+
+export function pinnedCatalog(catalog: ExtraCatalog): boolean {
+  return requiredExtras(catalog).some((name) => name !== "search" && name !== "skip" && name !== "genre");
 }
 
 export function genreOptions(catalog: Catalog): string[] {

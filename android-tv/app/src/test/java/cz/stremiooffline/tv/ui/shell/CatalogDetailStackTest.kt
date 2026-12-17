@@ -3,7 +3,9 @@ package cz.stremiooffline.tv.ui.shell
 import cz.stremiooffline.tv.data.MetaDto
 import cz.stremiooffline.tv.data.RelatedTitleDto
 import cz.stremiooffline.tv.ui.catalog.CatalogDetailArgs
+import cz.stremiooffline.tv.data.TitleRowDto
 import cz.stremiooffline.tv.data.TitlePersonDto
+import cz.stremiooffline.tv.ui.detail.AddonRowArgs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -63,6 +65,27 @@ class CatalogDetailStackTest {
   }
 
   @Test
+  fun `row screens return through the grid to the detail that opened it`() {
+    val stack = CatalogDetailStack()
+    val current = args("tt1")
+    val row = AddonRowArgs(
+      row = TitleRowDto(kind = "studio", name = "Studio"),
+      type = "movie",
+      id = "tt1",
+    )
+
+    stack.pushRow(current, "addon-row:0:show-all")
+    stack.pushRowScreen(row.copy(focusKey = "movie:tt2"))
+    val screen = stack.pop() as CatalogStackEntry.Row
+    assertEquals("movie:tt2", screen.args.focusKey)
+
+    val detail = stack.pop() as CatalogStackEntry.Detail
+    assertEquals("tt1", detail.args.meta.id)
+    assertEquals("addon-row:0:show-all", detail.args.focusRowKey)
+    assertNull(stack.pop())
+  }
+
+  @Test
   fun `the related history keeps at most ten titles`() {
     val stack = CatalogDetailStack()
     var current = args("tt0")
@@ -73,5 +96,20 @@ class CatalogDetailStackTest {
 
     assertEquals(10, stack.entries.size)
     assertEquals("tt2", (stack.entries.first() as CatalogStackEntry.Detail).args.meta.id)
+  }
+
+  @Test
+  fun `a related title or person opened after a row return drops the row focus key`() {
+    val stack = CatalogDetailStack()
+    val returned = args("tt1").copy(focusRowKey = "addon-row:0:show-all")
+
+    stack.pushRelated(returned, related("tt2"))
+    stack.pushPerson(returned, TitlePersonDto(name = "Ada"))
+
+    val person = stack.pop() as CatalogStackEntry.Detail
+    assertNull(person.args.focusRowKey)
+    val relatedEntry = stack.pop() as CatalogStackEntry.Detail
+    assertNull(relatedEntry.args.focusRowKey)
+    assertEquals("tt2", relatedEntry.args.focusRelatedId)
   }
 }
