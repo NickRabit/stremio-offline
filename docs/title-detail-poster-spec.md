@@ -193,9 +193,22 @@ API 28, 31 and 34 emulators and the owner's Philips TV profile (minSdk 24).
   state; local reads the watch marks and the file's progress). Tests added for
   slices 0 and 1; the eight behaviour tests fail on `origin/main`. The local
   path in `App.tsx` has no unit harness and is checked by hand.
+- **2026-12-17** -- CI on the first push failed four e2e tests that looked for
+  the corner tile the poster replaced (`layout/catalogue-detail.spec.ts` chips
+  test, `remote-library.spec.ts` actions alignment, two in
+  `library-detail.spec.ts`). They now look for the visible poster and check
+  only one shows; the three spec files pass in Docker (327 passed, two
+  unrelated flakes). Checked by hand that the Follow and Add-to-list dialogs
+  opened from inside `.detail-top` still cover the whole viewport (the
+  `container-type` on `.detail-top` does not trap them). The cold review by a
+  second model was attempted twice and failed on the provider's capacity
+  before it produced findings; retry it before the PR is marked ready.
 
 ## Next step
 
-Slice 1 (`DETAIL-CARDS-1`): write the ai-team specification, run DeepSeek, gate,
-review, then a Grok cold review of the branch, then screenshots, version bump
-and the PR marked ready.
+PR A: wait for green CI on the e2e fix; retry the second model's cold review
+of the branch (read-only; the brief is kept with the task files); look at a
+remote-library and a local-library series by hand (cards, spoilers); then
+screenshots of the full detail at desktop, tablet and phone, the version bump
+from fresh `origin/main`, the screenshot-baseline workflow on the branch, and
+the PR marked ready. After that PR B (unwatched count badge).
