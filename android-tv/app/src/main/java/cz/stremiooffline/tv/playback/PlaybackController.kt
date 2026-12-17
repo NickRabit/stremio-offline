@@ -629,7 +629,9 @@ class PlaybackController(
             subtitleLanguage = choice?.subtitle,
             subtitleOff = choice?.subtitleOff == true,
             quality = next.quality,
-            addonSubtitleLanguages = addonSubtitleLanguages(next.subtitles),
+            // Only when this start fills an addon subtitle itself: otherwise the server would leave a gap
+            // for one nobody puts in (a source switch carries no subtitle preference).
+            addonSubtitleLanguages = if (fillsAddonSubtitle(next)) addonSubtitleLanguages(next.subtitles) else emptyList(),
           )
         }
       }
@@ -742,7 +744,9 @@ class PlaybackController(
           subtitleLanguage = choice?.subtitle,
           subtitleOff = choice?.subtitleOff == true,
           quality = next.quality,
-          addonSubtitleLanguages = addonSubtitleLanguages(next.subtitles),
+          // Only when this start fills an addon subtitle itself: otherwise the server would leave a gap
+          // for one nobody puts in (a source switch carries no subtitle preference).
+          addonSubtitleLanguages = if (fillsAddonSubtitle(next)) addonSubtitleLanguages(next.subtitles) else emptyList(),
         )
       }.getOrElse { error ->
         val failure = startErrorOf(error)
@@ -1567,6 +1571,10 @@ class PlaybackController(
       )
     }
   }
+
+  /** Whether a start of [plan] puts an addon subtitle into a gap the file leaves (see [defaultAddon]). */
+  private fun fillsAddonSubtitle(plan: StartPlan): Boolean =
+    plan.trackChoice?.subtitleOff != true && (plan.trackChoice?.subtitle ?: plan.subtitlePreference) != null
 
   /** The addon fills only a gap the file left, by the viewer's own choice when the session carries
    *  one and by the account's language otherwise, the way the web does. */

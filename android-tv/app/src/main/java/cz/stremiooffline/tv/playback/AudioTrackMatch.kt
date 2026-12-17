@@ -127,6 +127,22 @@ private val LANGUAGE_CODES = mapOf(
   "bul" to "bg",
   "hrv" to "hr",
   "srp" to "sr",
+  // The rest of the server's `ALIASES` (server/src/language.ts): the server reads the subtitle
+  // languages the player reports with that table, so the player has to match them by it as well.
+  "cz" to "cs", "czech" to "cs", "cesky" to "cs", "ceski" to "cs", "cestina" to "cs", "čeština" to "cs",
+  "český" to "cs", "české" to "cs",
+  "slovak" to "sk", "slovensky" to "sk", "slovenčina" to "sk", "slovenský" to "sk",
+  "english" to "en", "anglicky" to "en", "angličtina" to "en",
+  "german" to "de", "deutsch" to "de", "němčina" to "de",
+  "polish" to "pl", "polski" to "pl", "polština" to "pl",
+  "hungarian" to "hu", "magyar" to "hu",
+  "french" to "fr", "francais" to "fr", "français" to "fr",
+  "spanish" to "es", "espanol" to "es", "español" to "es",
+  "italian" to "it", "italiano" to "it",
+  "russian" to "ru", "ukrainian" to "uk", "japanese" to "ja", "korean" to "ko", "chinese" to "zh",
+  "portuguese" to "pt", "pob" to "pt", "dutch" to "nl", "danish" to "da", "swedish" to "sv",
+  "norwegian" to "no", "finnish" to "fi", "romanian" to "ro", "bulgarian" to "bg", "croatian" to "hr",
+  "serbian" to "sr", "greek" to "el", "turkish" to "tr", "arabic" to "ar", "hebrew" to "he", "hindi" to "hi",
 )
 
 internal fun normalizeLanguage(value: String?): String? {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bingeGroupLanguages, guessLanguages, label, leavesLanguageBlank, pickAddonSubtitle, titleLanguage } from "./languages";
+import { bingeGroupLanguages, guessLanguages, label, languageCode, leavesLanguageBlank, pickAddonSubtitle, titleLanguage } from "./languages";
 
 describe("guessLanguages", () => {
   it("reads flags", () => {
@@ -105,6 +105,15 @@ describe("label", () => {
 
   it("marks a missing code", () => {
     expect(label(undefined)).toBe("?");
+  });
+});
+
+describe("languageCode", () => {
+  it("reads every tag and name the server reads", () => {
+    for (const tag of ["cs", "cz", "cze", "ces", "cs-CZ", "Czech", "čeština"]) expect(languageCode(tag)).toBe("cs");
+    expect(languageCode("pob")).toBe("pt");
+    expect(languageCode("")).toBe("");
+    expect(languageCode("und")).toBe("und");
   });
 });
 

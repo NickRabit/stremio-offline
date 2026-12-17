@@ -1309,12 +1309,29 @@ class PlaybackControllerTest {
       AddonSubtitleDto(subtitleId = "c", lang = "ger"),
       AddonSubtitleDto(subtitleId = "d", lang = " "),
       AddonSubtitleDto(subtitleId = "e", lang = "und"),
+      AddonSubtitleDto(subtitleId = "f", lang = "cz"),
     )
 
-    controller.start("src", "file:a", "A", "a", resume = false, subtitles = subtitles)
+    controller.start("src", "file:a", "A", "a", resume = false, subtitles = subtitles, subtitlePreference = "cs")
     runCurrent()
 
     assertEquals(listOf(listOf("cs", "de")), api.addonLanguages)
+  }
+
+  @Test
+  fun `a start that fills no addon subtitle names no addon languages`() = runTest {
+    // A source switch carries no subtitle preference, so nothing would fill the gap the server
+    // leaves for an addon subtitle: it has to choose among the file's own tracks as before.
+    val api = FakeApi()
+    val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
+
+    controller.start(
+      "src", "file:a", "A", "a", resume = false,
+      subtitles = listOf(AddonSubtitleDto(subtitleId = "a", lang = "cs")),
+    )
+    runCurrent()
+
+    assertEquals(listOf(emptyList<String>()), api.addonLanguages)
   }
 
   @Test

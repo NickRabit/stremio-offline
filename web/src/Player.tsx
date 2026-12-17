@@ -714,7 +714,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   };
   const keepsAddonSubtitle = (item: Subtitle, index: number) => {
     const code = languageCode(item.lang);
-    return !code || code === preferredSubtitleCode || (Boolean(secondSubtitleCode) && code === secondSubtitleCode)
+    return !code || code === "und" || code === preferredSubtitleCode || (Boolean(secondSubtitleCode) && code === secondSubtitleCode)
       || subtitleValue === `addon:${index}`;
   };
   const embeddedSubtitleOptions = (session?.subtitleTracks ?? [])
@@ -1615,7 +1615,8 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     let active = true;
     void (async () => {
       if (embedded) await changeSubtitle(null);
-      if (active) setAddonSubtitle(target);
+      // The viewer may have chosen for themselves while the track change was on its way.
+      if (active && autoSubtitleRef.current) setAddonSubtitle(target);
     })();
     return () => { active = false; };
     // The session as well: subtitles that answered while the start was in flight are looked at

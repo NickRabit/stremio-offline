@@ -7,18 +7,47 @@ export const LANGUAGE_LABEL: Record<string, string> = {
 };
 export const label = (code?: string) => code ? LANGUAGE_LABEL[code] ?? code.toUpperCase() : "?";
 
-/** ISO 639-2 codes, as subtitle addons and containers send them, to the two letters the account stores. */
-const THREE_LETTER: Record<string, string> = {
-  cze: "cs", ces: "cs", slo: "sk", slk: "sk", eng: "en", ger: "de", deu: "de", pol: "pl", hun: "hu",
-  fre: "fr", fra: "fr", spa: "es", ita: "it", rus: "ru", ukr: "uk", jpn: "ja", kor: "ko", chi: "zh",
-  zho: "zh", por: "pt", pob: "pt", dut: "nl", nld: "nl", dan: "da", swe: "sv", nor: "no", fin: "fi",
-  rum: "ro", ron: "ro", bul: "bg", hrv: "hr", srp: "sr", gre: "el", ell: "el", tur: "tr", ara: "ar",
-  heb: "he", hin: "hi",
+/** The server's `ALIASES` (`server/src/language.ts`): containers use ISO 639-1, 639-2/B and 639-2/T
+ *  side by side, and addons spell the language out on top of that. The server reads the languages a
+ *  client reports with this table, so the client has to match addon subtitles by the same one. */
+const ALIASES: Record<string, string[]> = {
+  cs: ["cs", "cz", "cze", "ces", "czech", "cesky", "ceski", "cestina", "čeština", "český", "české"],
+  sk: ["sk", "slk", "slo", "slovak", "slovensky", "slovenčina", "slovenský"],
+  en: ["en", "eng", "english", "anglicky", "angličtina"],
+  de: ["de", "ger", "deu", "german", "deutsch", "němčina"],
+  pl: ["pl", "pol", "polish", "polski", "polština"],
+  hu: ["hu", "hun", "hungarian", "magyar"],
+  fr: ["fr", "fre", "fra", "french", "francais", "français"],
+  es: ["es", "spa", "spanish", "espanol", "español"],
+  it: ["it", "ita", "italian", "italiano"],
+  ru: ["ru", "rus", "russian"],
+  uk: ["uk", "ukr", "ukrainian"],
+  ja: ["ja", "jpn", "japanese"],
+  ko: ["ko", "kor", "korean"],
+  zh: ["zh", "chi", "zho", "chinese"],
+  pt: ["pt", "por", "pob", "portuguese"],
+  nl: ["nl", "dut", "nld", "dutch"],
+  da: ["da", "dan", "danish"],
+  sv: ["sv", "swe", "swedish"],
+  no: ["no", "nor", "norwegian"],
+  fi: ["fi", "fin", "finnish"],
+  ro: ["ro", "rum", "ron", "romanian"],
+  bg: ["bg", "bul", "bulgarian"],
+  hr: ["hr", "hrv", "croatian"],
+  sr: ["sr", "srp", "serbian"],
+  el: ["el", "gre", "ell", "greek"],
+  tr: ["tr", "tur", "turkish"],
+  ar: ["ar", "ara", "arabic"],
+  he: ["he", "heb", "hebrew"],
+  hi: ["hi", "hin", "hindi"],
 };
+const LANGUAGE_ALIAS = new Map(Object.entries(ALIASES).flatMap(([code, aliases]) => aliases.map((alias) => [alias, code] as const)));
 
+/** The two-letter code for a language tag or name, `cze`, `cz`, `cs-CZ` and `czech` all `cs`;
+ *  anything unknown comes back cleaned but unmapped, and blank stays blank. */
 export function languageCode(value: string | undefined): string {
   const cleaned = (value ?? "").trim().toLowerCase().replace(/[_-].*$/, "");
-  return THREE_LETTER[cleaned] ?? cleaned;
+  return LANGUAGE_ALIAS.get(cleaned) ?? cleaned;
 }
 
 /** Which subtitles an addon should supply when the viewer has not chosen for themselves.

@@ -213,6 +213,7 @@ fun PlayerTracksPanel(
     val language = normalizeLanguage(item.lang)
     return language in languages ||
       language == null ||
+      language == "und" ||
       subtitle == SubtitleChoice.Addon(item.subtitleId)
   }
 
