@@ -1,4 +1,4 @@
-import { Check, Download } from "lucide-react";
+import { Check, ChevronDown, Download } from "lucide-react";
 import { useEffect, useRef, useState, type JSX, type ReactNode } from "react";
 import type { EpisodeRating } from "./episode-ratings";
 import { t, useI18n } from "./i18n";
@@ -16,6 +16,10 @@ export interface PickerEpisode {
   /** How far the viewer got, 0 to 1: drawn as a bar along the row's bottom edge. */
   progress?: number;
   watched?: boolean;
+  /** A frame from the episode, for the card view. Left out where spoilers are hidden. */
+  still?: string;
+  /** The episode's synopsis, for the card view. Left out where spoilers are hidden. */
+  overview?: string;
 }
 
 /** Poster tiles join the season list only where they help: few enough seasons to scan, and most
@@ -40,6 +44,8 @@ interface Props {
     onUpTo: (key: string) => void;
     onShow: (watched: boolean) => void;
   };
+  /** Draw each episode as a card with its frame and synopsis instead of a one-line row. */
+  cards?: boolean;
 }
 
 const pad = (value: number) => String(value).padStart(2, "0");
@@ -55,7 +61,7 @@ export function episodePickerSeason(episodes: PickerEpisode[], selectedKey: stri
  *  focus back on that row instead of losing it to the page. */
 let pressedKey: string | null = null;
 
-export function EpisodePicker({ episodes, selectedKey, onPick, loading, season, onSeason, headClassName, ratings, seasonPosters, bulk, watchedMenu }: Props): JSX.Element {
+export function EpisodePicker({ episodes, selectedKey, onPick, loading, season, onSeason, headClassName, ratings, seasonPosters, bulk, watchedMenu, cards }: Props): JSX.Element {
   const { locale } = useI18n();
   const seasonStrip = useRef<HTMLDivElement>(null);
   const watchedMenuTrigger = useRef<HTMLButtonElement>(null);
@@ -108,7 +114,7 @@ export function EpisodePicker({ episodes, selectedKey, onPick, loading, season, 
           {watchedMenu && episodes.length > 0 && <button ref={watchedMenuTrigger} type="button" className="episode-watched-menu"
             aria-haspopup="menu" aria-expanded={watchedMenuOpen} aria-label={t("episodes.watchedMenu")}
             onClick={() => setWatchedMenuOpen((open) => !open)}>
-            <Check/> {t("detail.action.watched")}
+            <Check/> {t("detail.action.watched")} <ChevronDown className="episode-watched-menu-arrow" aria-hidden="true"/>
           </button>}
           <span>{visibleEpisodes.length}</span>
         </div>
@@ -127,13 +133,34 @@ export function EpisodePicker({ episodes, selectedKey, onPick, loading, season, 
       {/* A further page never takes the list away: the rows in hand stay, the rest join them. */}
       {loading && !episodes.length ? <div className="loading" role="status">{t("common.loading")}</div>
         : !episodes.length ? <p className="identify-hint">{t("mediaServer.noEpisodes")}</p>
-          : <div className="episode-list" ref={listRef}>{visibleEpisodes.map((episode, index) => {
+          : <div className={cards ? "episode-list episode-cards" : "episode-list"} ref={listRef}>{visibleEpisodes.map((episode, index) => {
             const rating = ratings?.get(episode.key);
             const ratingText = rating ? ratingFormat.format(rating.rating) : "";
+            const code = episode.season != null ? `${pad(episode.season)}×${pad(episode.episode ?? 0)}` : String(index + 1);
+            if (cards) return <button type="button" key={episode.key}
+              className={episode.key === selectedKey ? "episode-card-row selected" : "episode-card-row"} aria-pressed={episode.key === selectedKey}
+              onClick={() => { pressedKey = episode.key; onPick(episode.key); }}>
+              <span className="episode-row-still">
+                {episode.still ? <img src={episode.still} alt="" loading="lazy" onError={hideBroken}/> : <b>{code}</b>}
+                {episode.progress != null && episode.progress > 0 && <i className="episode-progress" aria-hidden="true"
+                  style={{ width: `${Math.round(Math.min(1, episode.progress) * 100)}%` }}/>}
+              </span>
+              <span className="episode-row-text">
+                <small className="episode-row-code">{code}</small>
+                <strong>{episode.title || t("episodes.one")}</strong>
+                {episode.overview && <span className="episode-row-overview">{episode.overview}</span>}
+                <span className="episode-row-chips">
+                  {episode.runtimeMinutes ? <small className="episode-length">{t("episodes.minutes", { minutes: Math.round(episode.runtimeMinutes) })}</small> : null}
+                  {rating && <small className="episode-rating" aria-label={t("episodes.rating", { rating: ratingText })}
+                    title={t("episodes.ratingVotes", { votes: voteFormat.format(rating.votes) })}>★ {ratingText}</small>}
+                  {episode.watched && <small className="on"><Check className="episode-watched" aria-label={t("detail.action.watched")}/>{t("detail.action.watched")}</small>}
+                </span>
+              </span>
+            </button>;
             return <button type="button" key={episode.key}
               className={episode.key === selectedKey ? "selected" : ""} aria-pressed={episode.key === selectedKey}
               onClick={() => { pressedKey = episode.key; onPick(episode.key); }}>
-              <b>{episode.season != null ? `${pad(episode.season)}×${pad(episode.episode ?? 0)}` : index + 1}</b>
+              <b>{code}</b>
               <span>{episode.title || t("episodes.one")}</span>
               {episode.watched && <Check className="episode-watched" aria-label={t("detail.action.watched")}/>}
               {rating && <small className="episode-rating" aria-label={t("episodes.rating", { rating: ratingText })}

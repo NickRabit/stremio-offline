@@ -187,6 +187,13 @@ const techPending = (checking: boolean) => <dd>{checking
   ? <i className="tech-loading" role="status" aria-label={t("sources.probing")}/>
   : <span className="tech-none">—</span>}</dd>;
 
+/** The facts line breaks only between facts, never inside one ("25 min", "1 h 59 min"). */
+function factPieces(facts: string): ReactNode {
+  const parts = facts.split(" · ");
+  // The dot stays with the fact before it, so a wrapped line never starts with one.
+  return parts.map((fact, index) => <Fragment key={index}>{index > 0 ? " " : null}<span className="meta-fact">{fact}{index < parts.length - 1 ? " ·" : null}</span></Fragment>);
+}
+
 export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, backdrops, gallery, onGallery, facts, factsExtra, originalLine, ratings, heroExtra, people, trailer, onTrailer, secureMode, extras, description, chips, age, favorite, onToggleFavorite, onAddToList, favoriteDisabled, favoriteAriaLabel, favoriteTitle, watched, onToggleWatched, watchedDisabled, watchedLabel, onOpenFolder, sources, initialSource, preferredSource, resumeStableKey, keepOrder, addonPriority, defaultSources, ownFallback = false, preferLocalCopy = false, sourceGroups, onOpenSources, nativeSourceLabel, preferredLanguage, inspect, sourceProfiles = null, defaultSort = "recommended", sourceError, onRetry, placeholder, descriptionLoading, copyPending = false, trailerPending = false, progressPending = false, episodes, episodeCard, added, progress, onSourceChange, onClearProgress, onPlay, onSaveToLibrary, onSaveElsewhere, onDownloadToDevice, saveSupported, sourceBadge }: LibraryTitleDetailProps) {
   useI18n();
   const backdrop = useBackdrop(backdrops ?? [], backdropKey ?? identityKey);
@@ -428,22 +435,6 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
       onClick={onAddToList}><ListPlus/><span className="title-action-label">{t("detail.action.list")}</span></button>}
   </> : null;
   const chipRow = chips || age || titleActions ? <div className="library-detail-chips">{chips}{age ? <span className="title-age">{age}</span> : null}{titleActions}</div> : undefined;
-  const copy = <>
-    <h2>{title}</h2>
-    {copyPending
-      ? <div className="detail-copy-skeleton detail-skeleton" aria-hidden="true"><i/><i/><b/></div>
-      : <>
-        {originalLine}
-        {(facts || factsExtra) && <p className="meta-line">{facts}{facts && factsExtra ? " " : null}{factsExtra}</p>}
-        {ratings}
-      </>}
-    {heroExtra}
-    {(descriptionLoading || copyPending) && (copyPending || !description)
-      ? <div className="library-detail-synopsis detail-skeleton" role="status" aria-label={t("common.loading")}><i/><i/><i/></div>
-      : <ClampedDescription text={description || t("catalog.noDescription")}/>}
-    {copyPending ? <div className="detail-crew-skeleton detail-skeleton" aria-hidden="true"><i/></div> : <CrewLine people={people} {...(title ? { titleName: title } : {})}/>}
-  </>;
-
   // The gallery is the same overlay the catalogue and a library row open; the corner only says how
   // many pictures it holds and, for a local title, that the saved ones are read when it is opened.
   const primary = gallery?.[0]?.url ?? poster;
@@ -453,6 +444,35 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
     label: (gallery?.length ?? 0) > 1 ? t("gallery.stillCount", { count: gallery!.length }) : t("gallery.enlarge"),
     open: () => onGallery(gallery ?? [], undefined),
   } : undefined;
+
+  // Below the width where the poster gets a column of its own, a smaller one stands beside the
+  // title and its facts instead of the corner tile; both open the gallery.
+  const headingPoster = trigger && !trigger.wide
+    ? <button type="button" className="detail-heading-poster" title={t("gallery.openHint")} aria-label={trigger.label} onClick={() => trigger.open()}>
+      <img key={trigger.image} src={trigger.image} alt="" onError={hideBroken}/><span><Images/>{(gallery?.length ?? 0) > 1 ? gallery!.length : null}</span>
+    </button>
+    : null;
+  const copy = <>
+    <div className={`detail-heading${headingPoster ? " has-heading-poster" : ""}${(title?.length ?? 0) > 28 ? " long-title" : ""}`}>
+      {headingPoster}
+      <div className="detail-heading-text">
+        <h2>{title}</h2>
+        {copyPending
+          ? <div className="detail-copy-skeleton detail-skeleton" aria-hidden="true"><i/><i/><b/></div>
+          : <>
+            {originalLine}
+            {(facts || factsExtra) && <p className="meta-line">{typeof facts === "string" ? factPieces(facts) : facts}{facts && factsExtra ? " " : null}{factsExtra}</p>}
+            {ratings}
+          </>}
+      </div>
+    </div>
+    {heroExtra}
+    {(descriptionLoading || copyPending) && (copyPending || !description)
+      ? <div className="library-detail-synopsis detail-skeleton" role="status" aria-label={t("common.loading")}><i/><i/><i/></div>
+      : <ClampedDescription text={description || t("catalog.noDescription")}/>}
+    {copyPending ? <div className="detail-crew-skeleton detail-skeleton" aria-hidden="true"><i/></div> : <CrewLine people={people} {...(title ? { titleName: title } : {})}/>}
+  </>;
+
 
   const techBox: ReactElement<HTMLAttributes<HTMLElement>> | null = sources !== null && (ruleRefusal || shown) ? <dl className="detail-tech">
     <dt>{t("detail.tech.source")}</dt>
@@ -518,9 +538,18 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
   const staleTech = lastTech.current?.scope === techScope ? lastTech.current.box : null;
   useLayoutEffect(() => { if (techBox) lastTech.current = { scope: techScope, box: techBox }; });
 
-  return <div className="library-title-detail"
+  // A portrait picture stands beside the title where the detail is wide enough; it opens the same
+  // gallery the corner tile does, and the corner tile takes over again on a narrower screen.
+  const posterColumn = trigger && !trigger.wide
+    ? <button type="button" className="detail-poster" title={t("gallery.openHint")} onClick={() => trigger.open()}>
+      <img key={trigger.image} src={trigger.image} alt="" onError={hideBroken}/><span><Images/> {trigger.label}</span>
+    </button>
+    : null;
+
+  return <div className={`library-title-detail${posterColumn ? " has-poster" : ""}`}
     style={backdrop ? undefined : { backgroundImage: LIBRARY_HERO_EMPTY_GRADIENT }}>
     <DetailBackdrop url={backdrop}/>
+    <div className="detail-top"><div className="detail-top-grid">{posterColumn}<div className="detail-main">
     <DetailHero className="library-detail-hero"
       {...(chipRow ? { chips: chipRow } : {})}
       gallery={trigger ? <button type="button" className={`gallery-open ${trigger.wide ? "wide" : "poster"}`} title={t("gallery.openHint")} onClick={() => trigger.open()}>
@@ -601,6 +630,7 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
         {added && <><dt>{t("detail.tech.added")}</dt><dd>{added}</dd></>}
       </dl>)}
     {techBox}
+    </div></div></div>
     {episodes}
     {extras}
     {pickerOpen && <SourcePicker own={own} groups={groups} panel={sourceGroups} selected={selected} badgeOf={badgeOf} {...(addonPriority ? { priority: addonPriority } : {})}

@@ -820,7 +820,7 @@ describe("CatalogueTitleDetail series", () => {
       initialSources: [addon("old", "Old episode row", 1_000)],
     });
     await until(() => host.querySelector(".detail-tech")?.textContent?.includes("Old episode row") === true);
-    const box = () => host.querySelector<HTMLElement>(".library-title-detail > dl");
+    const box = () => host.querySelector<HTMLElement>(".library-title-detail .detail-main > dl");
     const picker = host.querySelector<HTMLSelectElement>(".catalogue-episodes .season-select")!;
     await act(async () => {
       picker.value = "2";
@@ -838,7 +838,7 @@ describe("CatalogueTitleDetail series", () => {
     await act(async () => { slow.resolve(json([addon("new", "New episode row", 2_000)])); });
     await until(() => box()?.textContent?.includes("New episode row") === true);
     expect(box()?.classList.contains("detail-tech-stale")).toBe(false);
-    expect(host.querySelectorAll(".library-title-detail > dl")).toHaveLength(1);
+    expect(host.querySelectorAll(".library-title-detail .detail-main > dl")).toHaveLength(1);
   });
 
   it("offline, offers the local copy for an episode the addon names by its own id", async () => {
