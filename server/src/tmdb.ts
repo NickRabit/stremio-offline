@@ -966,12 +966,15 @@ interface TmdbSeasonEpisode {
 }
 interface TmdbSeason { episodes?: TmdbSeasonEpisode[] }
 
-/** TMDB fills an untranslated episode name with a numbered stand-in ("Epizoda 3"); that
- *  is no better than the addon's own title, so only a real name counts. */
+/** Number-first stand-ins only use these words, so a real "4 Minutes" on episode 4 stays. */
+const NUMBER_FIRST_STAND_IN = /^#?(\d+)\.?\s*(?:episode|épisode|episodio|episódio|epizoda|epizóda|epizod|odcinek|folge|díl|diel|časť|серия|эпизод)$/iu;
+
+/** TMDB fills an untranslated episode name with a numbered stand-in ("Epizoda 3", "3. epizoda");
+ *  that is no better than the addon's own title, so only a real name counts. */
 function episodeTitle(name: string | undefined, episode: number): string | undefined {
   const value = typeof name === "string" ? name.trim() : "";
   if (!value) return undefined;
-  const numbered = /^\p{L}+\.?\s*#?\s*(\d+)$/u.exec(value);
+  const numbered = /^\p{L}+\.?\s*#?\s*(\d+)$/u.exec(value) ?? NUMBER_FIRST_STAND_IN.exec(value);
   return numbered && Number(numbered[1]) === episode ? undefined : value;
 }
 
