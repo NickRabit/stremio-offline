@@ -304,7 +304,9 @@ export function PasswordChangeRequired({ session, onSession }: {
 type OpeningMethod = "none" | "pin";
 
 const openingMethod = (session: Session): OpeningMethod =>
-  session.role !== "admin" && !session.twoFactor && session.unlock === "none" ? "none" : "pin";
+  session.role !== "admin" && !session.twoFactor && (session.unlock === "none" || session.unlock === undefined)
+    ? "none"
+    : "pin";
 
 export function AccountSettings({ session, onSession, onNotify, onError, restricted = false }: {
   session: Session; onSession: (session: Session) => void;

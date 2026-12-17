@@ -261,6 +261,7 @@ describe("ProfileSwitcher", () => {
     const field = document.body.querySelector<HTMLInputElement>(".profile-password")!;
     const hint = field.closest(".profile-field")?.nextElementSibling;
     expect(hint?.classList.contains("profile-hint")).toBe(true);
+    expect(hint?.classList.contains("profile-pin-hint")).toBe(true);
     expect(hint?.textContent).toBe("Set a PIN in Settings → Account and switching will ask only for the PIN.");
   });
 

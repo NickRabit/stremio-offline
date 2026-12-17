@@ -61,14 +61,18 @@ describe("AccountSettings profile PIN", () => {
 
   it("sets a PIN with the current password and updates the session", async () => {
     const setPin = vi.spyOn(api, "setOwnPin").mockResolvedValue({ hasPin: true });
-    const { onSession, onNotify } = await render({ username: "bob", role: "user", canSwitch: true, hasPin: false });
+    const { onSession, onNotify } = await render({
+      username: "bob", role: "user", canSwitch: true, unlock: "password", hasPin: false,
+    });
     const [password, pin] = host.querySelectorAll<HTMLInputElement>(".profile-own-pin input");
     await fill(password, "account-password");
     await fill(pin, "2468");
     await act(async () => { button("Set PIN")!.click(); await Promise.resolve(); });
 
     expect(setPin).toHaveBeenCalledWith({ currentPassword: "account-password", pin: "2468" });
-    expect(onSession).toHaveBeenCalledWith({ username: "bob", role: "user", canSwitch: true, hasPin: true });
+    expect(onSession).toHaveBeenCalledWith({
+      username: "bob", role: "user", canSwitch: true, unlock: "pin", hasPin: true,
+    });
     expect(onNotify).toHaveBeenCalledWith("PIN saved.");
   });
 
@@ -102,6 +106,12 @@ describe("AccountSettings profile PIN", () => {
 });
 
 describe("AccountSettings opening method", () => {
+  it("treats an omitted unlock state on an ordinary account as Nothing", async () => {
+    await render({ username: "bob", role: "user" });
+    const select = host.querySelector<HTMLSelectElement>('select[aria-label="Opening this account"]')!;
+    expect(select.value).toBe("none");
+  });
+
   it("saves the account's opening method with the current password and says so", async () => {
     const setUnlock = vi.spyOn(api, "setOwnUnlock").mockResolvedValue();
     const session: Session = { username: "bob", role: "user", unlock: "none", hasPin: true };
