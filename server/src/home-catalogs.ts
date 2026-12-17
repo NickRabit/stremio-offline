@@ -1,4 +1,4 @@
-import { addonMetadata, catalogWithExtras } from "./addons.js";
+import { addonMetadata, catalogWithExtras, pinnedCatalogue } from "./addons.js";
 import { homeCatalogSelectionKey } from "./home.js";
 import { log } from "./logger.js";
 import type { AddonRecord, CatalogDefinition, MetaItem } from "./types.js";
@@ -18,6 +18,7 @@ export function homeCatalogTargets(addons: AddonRecord[]): HomeCatalogTarget[] {
   for (const addon of addons) {
     if (!addon.enabled || addon.role === "source" || addon.showOnHome === false) continue;
     for (const definition of addon.manifest.catalogs ?? []) {
+      if (pinnedCatalogue(definition)) continue;
       if (addon.homeCatalogs !== undefined && !addon.homeCatalogs.includes(homeCatalogSelectionKey(definition.type, definition.id))) continue;
       targets.push({ addon, definition });
     }
@@ -31,7 +32,9 @@ export function homeCatalogOfferings(addons: AddonRecord[]): HomeCatalogTarget[]
   const targets: HomeCatalogTarget[] = [];
   for (const addon of addons) {
     if (!addon.enabled) continue;
-    for (const definition of addon.manifest.catalogs ?? []) targets.push({ addon, definition });
+    for (const definition of addon.manifest.catalogs ?? []) {
+      if (!pinnedCatalogue(definition)) targets.push({ addon, definition });
+    }
   }
   return targets;
 }

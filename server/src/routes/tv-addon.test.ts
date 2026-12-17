@@ -2673,6 +2673,24 @@ test("Discover offers paging only to catalogues that declare it", async (t) => {
   assert.equal(harness.addonCatalogCalls.length, before);
 });
 
+test("the TV catalogue mirror omits a catalogue requiring a studio extra", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const addon = catalogueAddon("studio", "Studio", [ADULT]);
+  addon.manifest.catalogs = [
+    { type: "movie", id: "top", name: "Top" },
+    { type: "movie", id: "studio", name: "Studio", extra: [{ name: "studio", isRequired: true }] },
+  ];
+  harness.addons.push(addon);
+
+  const manifestUrl = await issue(harness, ADULT);
+  const manifest = await (await fetch(manifestUrl)).json() as { catalogs: Array<{ id: string }> };
+  const ids = manifest.catalogs.map((catalog) => catalog.id);
+
+  assert.equal(ids.includes(addonCatalogueId("studio", "top")), true);
+  assert.equal(ids.includes(addonCatalogueId("studio", "studio")), false);
+});
+
 test("the source list waits at most its deadline for library descriptions", async (t) => {
   const harness = await mount({ localCopyFacts: () => new Promise(() => undefined) });
   t.after(harness.close);

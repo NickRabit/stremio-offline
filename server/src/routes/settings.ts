@@ -231,7 +231,7 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
     const {
       uiLanguage, audioLanguage, subtitleLanguage, downloadTitleLanguage,
       mergeByName, streamSort, trackProgress, showResumeRow,
-      upNextAt, skipSegmentsAuto, hideSpoilers,
+      upNextAt, skipSegmentsAuto, hideSpoilers, skipBackSubtitles,
       subtitleStyle, subtitleStyleHdr,
       tileSize, catalogTileShape, catalogOpen, resumeOpen, libraryTileShape, favoritesTileShape, resumeTileShape, followingTileShape, listsTileShape, homeTileShape, searchTileShape, startView, libraryShelf,
       homeLayout, downloadSourceProfile, followSourceProfile, defaultRulesProfileId,
@@ -242,7 +242,7 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
       prefs: {
         uiLanguage, audioLanguage, subtitleLanguage, downloadTitleLanguage,
         mergeByName, streamSort, trackProgress, showResumeRow, tileSize,
-        upNextAt, skipSegmentsAuto, hideSpoilers,
+        upNextAt, skipSegmentsAuto, hideSpoilers, skipBackSubtitles,
         ...(subtitleStyle ? { subtitleStyle } : {}),
         ...(subtitleStyleHdr ? { subtitleStyleHdr } : {}),
         catalogTileShape, catalogOpen, resumeOpen, libraryTileShape, favoritesTileShape, resumeTileShape,
@@ -586,6 +586,7 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
       if (req.body.upNextAt !== undefined) prefs.upNextAt = req.body.upNextAt as UpNextAt;
       if (req.body.skipSegmentsAuto !== undefined) prefs.skipSegmentsAuto = Boolean(req.body.skipSegmentsAuto);
       if (req.body.hideSpoilers !== undefined) prefs.hideSpoilers = Boolean(req.body.hideSpoilers);
+      if (req.body.skipBackSubtitles !== undefined) prefs.skipBackSubtitles = Boolean(req.body.skipBackSubtitles);
       if (subtitleStyle !== undefined) {
         if (subtitleStyle === null) delete prefs.subtitleStyle;
         else prefs.subtitleStyle = canonicalSubtitleStyle(subtitleStyle as SubtitleStyle);

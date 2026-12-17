@@ -400,6 +400,7 @@
   <string name="common_save">Speichern</string>
   <string name="tv_skip_segments_auto">Intro und Rückblick automatisch überspringen</string>
   <string name="tv_hide_spoilers">Vorschaubilder ungesehener Folgen verwischen</string>
+  <string name="tv_skip_back_subtitles">Untertitel nach dem Zurückspringen</string>
   <string name="tv_back_to_source">Zurück zur vorherigen Quelle</string>
   <string name="library_mosaic_alt">Postermosaik aus %1$s Filmen</string>
   <string name="library_show_in_library">In der Bibliothek anzeigen</string>
@@ -605,6 +606,12 @@
   <string name="detail_people">Besetzung und Stab</string>
   <string name="detail_people_hint_tv">OK sucht nach dem Namen</string>
   <string name="detail_related">Ähnliche Titel</string>
+  <string name="detail_row_studio">Studio: %1$s</string>
+  <string name="detail_row_cast">Mit %1$s</string>
+  <string name="detail_row_collection">Sammlung: %1$s</string>
+  <string name="detail_row_show_all">Alle anzeigen</string>
+  <string name="detail_row_failed">Die Titel konnten nicht geladen werden.</string>
+  <string name="detail_row_empty">Hier gibt es nichts.</string>
   <string name="film_series_title">Filmreihe</string>
   <string name="film_series_current">Dieser Film</string>
   <string name="film_series_local">In der Mediathek</string>

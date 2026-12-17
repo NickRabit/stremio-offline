@@ -844,6 +844,25 @@ class ApiClient(
     return request(Request.Builder().url(address.resolve("/api/catalog$query")).get().build()).decode() ?: emptyList()
   }
 
+  override suspend fun catalogPage(
+    addonKey: String,
+    type: String,
+    id: String,
+    extra: Map<String, String>,
+    skip: Int,
+  ): List<MetaDto> {
+    val query = buildString {
+      append("?addon=").append(encode(addonKey))
+      append("&type=").append(encode(type))
+      append("&id=").append(encode(id))
+      append("&skip=").append(skip)
+      extra.forEach { (name, value) ->
+        append("&extra.").append(encode(name)).append("=").append(encode(value))
+      }
+    }
+    return request(Request.Builder().url(address.resolve("/api/catalog$query")).get().build()).decode() ?: emptyList()
+  }
+
   override suspend fun search(query: String, cursor: String?, scope: SearchScope): SearchResultDto {
     val suffix = buildString {
       append("?query=").append(encode(query))

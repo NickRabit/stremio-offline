@@ -171,6 +171,40 @@ A child gets none. See [step 4 of the specification](collections-lists-spec.md#s
   missing file is not a card (see Ready to play).
 - One row failing shows its own error and a retry and leaves the others alone.
 
+### Row header
+
+Every carousel header in the web app has one shape: Home's shelves and the
+title detail's rows alike.
+
+- On the left, the row's heading as plain text, never a button. A long heading
+  ellipsizes on one line. The partial-row mark and the confirm count sit beside
+  it.
+- On the right, where the row leads somewhere, exactly one "Show all ›"
+  (`resume-show-all`): borderless accent text with a chevron at every width,
+  its 44×44 target in the padding. Its label names the destination only where
+  that is not the row's own list (New episodes: "Open Following").
+- An addon catalogue shelf's Show all opens that catalogue, with "Open in
+  catalogue" as its tooltip. It is there while the shelf still waits to load.
+- Shuffle, where a row has it, sits just before Show all.
+- A row with nowhere to go has the heading alone. Never two controls in one
+  header that lead to the same place.
+
+| Row | Show all leads to |
+| --- | --- |
+| Continue watching | The Continue watching page |
+| Favourites | The Favourites page |
+| New episodes | Following ("Open Following") |
+| Ready to play | Downloads, when the row has more |
+| Recently added | The library, when the row has more |
+| Addon catalogue shelf | That catalogue |
+| Downloads | Downloads |
+| Tonight, Because you watched | No Show all |
+| Title detail: addon rows, More like this | Their full grid |
+| Title detail: cast, videos, film series | No Show all |
+
+The items to confirm are not a shelf: they are the chip in the page heading,
+which opens the confirm list.
+
 ## Downloads row
 
 Text-first cards, not posters. A card shows the title, the episode when known,
@@ -519,8 +553,8 @@ use available width and height, never device detection. 200% zoom is a smaller
 CSS viewport, not its own layout: 1440×900 becomes 720×450 and takes the
 short-landscape rail, while 2560×1440 becomes 1280×720 and stays the labelled
 sidebar. Every card action is at
-least 44x44 CSS px even when the artwork shrinks, including Show all, whose
-narrow form is borderless text with the hit target in the padding. Media cards use the wide
+least 44x44 CSS px even when the artwork shrinks, including Show all, which is
+borderless text with the hit target in the padding at every width. Media cards use the wide
 artwork the resume strip already generates, with the existing fit rules as a
 fallback. Leave safe-area space at the rail, the bottom bar and the content
 edges, and include the bottom bar in the scroll padding. At 200% zoom a heading
@@ -602,7 +636,8 @@ stay separate, in a browser as on a tablet.
   sibling button of the primary control, always visible, at least 44×44, in the
   caption row. It does not cover the progress bar and it is not revealed by
   hover. The play glyph on the artwork is decorative; the artwork is the target.
-- Tab moves from Show all to the shelf, then to the next row. Inside the shelf,
+- Tab moves through the header (partial mark, Shuffle, Show all) to the shelf,
+  then to the next row. The heading itself is not a Tab stop. Inside the shelf,
   Left and Right move a roving tabindex across cards, Home and End jump to the
   ends, and Enter activates the focused card. Tab from the focused card reaches
   that card's overflow button and the next Tab leaves the row. Focus does not
@@ -637,9 +672,9 @@ horizontal overflow.
 | 1280x320 | Same chrome, sidebar 266 px tall and scrolling; the queue row still ends at 250 px, so the next heading peeks |
 | 1280x400, empty queue, portrait tiles | Continue watching is first and the 2:3 card ends at 387 px, so it fits. At 360 px it does not, and the wide-short rule forces 16:9 |
 
-Two phone details came out of it: "Show all" is borderless and the count sits under
-the heading, because a bordered button wrapped onto its own line and cost a whole
-row, while the hit target stays 44 px; and the heading row must not wrap at all
+Two phone details came out of it: "Show all" is borderless (now at every
+width, see Row header) and the count sits under the heading, because a bordered button
+wrapped onto its own line and cost a whole row, while the hit target stays 44 px; and the heading row must not wrap at all
 below 700 px, so a long Czech title ellipsizes instead.
 
 ### What was taken from the mockups, and what was not

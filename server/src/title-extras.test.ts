@@ -775,6 +775,249 @@ test("an all-landscape addon related list is served without TMDB and keeps its u
   });
 });
 
+test("addon relatedMore is attached only to a pinned claimed related list on v1 and v2", async (t) => {
+  fresh(t);
+  const related = [{ type: "movie", id: "mpa:test:2", name: "Second" }];
+  const relatedMore = {
+    type: "movie",
+    catalog: "example-related",
+    extra: { related: "example-title" },
+  };
+  const run = async (v: number, pinned: boolean, claimsMeta?: () => boolean) => titleExtras(
+    "movie",
+    "mpa:test:1",
+    "en",
+    deps(async () => {
+      throw new Error("TMDB must not be requested");
+    }, {
+      tmdb: undefined,
+      meta: async () => ({
+        id: "mpa:test:1",
+        type: "movie",
+        name: "First",
+        offlineRelated: { addon: "related", extension: { v, related, relatedMore } },
+      }),
+      ...(claimsMeta ? { claimsMeta } : {}),
+      pinnedCatalogue: () => pinned,
+    }),
+  );
+
+  for (const v of [1, 2]) {
+    const result = await run(v, true, () => true);
+    assert.deepEqual(result.relatedMore, {
+      addon: "related",
+      type: "movie",
+      catalog: "example-related",
+      extra: { related: "example-title" },
+    });
+  }
+  assert.equal("relatedMore" in await run(1, false, () => true), false);
+  assert.equal("relatedMore" in await run(1, true), false);
+});
+
+test("addon relatedMore is absent when related falls back to TMDB or every addon entry is dropped", async (t) => {
+  fresh(t);
+  const fetchImpl: FetchLike = async (raw) => {
+    const url = new URL(raw);
+    if (url.pathname === "/3/movie/10") {
+      return json({
+        credits: { cast: [], crew: [] },
+        recommendations: { results: [{ id: 20, title: "TMDB related", release_date: "2020-01-01" }] },
+        release_dates: { results: [] },
+      });
+    }
+    if (url.pathname === "/3/movie/20/external_ids") return externalId(20);
+    throw new Error(`Unexpected URL ${raw}`);
+  };
+  const run = (related: unknown[], claimsMeta: () => boolean) => titleExtras("movie", "tmdb:10", "cs", deps(fetchImpl, {
+    meta: async () => ({
+      id: "tmdb:10",
+      type: "movie",
+      name: "Source",
+      offlineRelated: {
+        addon: "related",
+        extension: {
+          v: 1,
+          related,
+          relatedMore: {
+            type: "movie",
+            catalog: "example-related",
+            extra: { related: "example-title" },
+          },
+        },
+      },
+    }),
+    claimsMeta,
+    pinnedCatalogue: () => true,
+  }));
+
+  const cases = [
+    await run([], () => true),
+    await run([{ type: "movie", id: "mpa:test:2", name: "Unclaimed" }], () => false),
+  ];
+  for (const result of cases) {
+    assert.deepEqual(result.related, [{
+      type: "movie",
+      id: "tt0000020",
+      name: "TMDB related",
+      year: "2020",
+    }]);
+    assert.equal("relatedMore" in result, false);
+  }
+});
+
+test("addon rows carry their mapped items, library state, shape and pinned more target", async (t) => {
+  fresh(t);
+  const result = await titleExtras("movie", "mpa:test:1", "en", deps(async () => {
+    throw new Error("TMDB must not be requested");
+  }, {
+    tmdb: undefined,
+    meta: async () => ({
+      id: "mpa:test:1",
+      type: "movie",
+      name: "First",
+      offlineRelated: {
+        addon: "related",
+        extension: {
+          v: 2,
+          rows: [{
+            kind: "studio",
+            name: "Example Studio",
+            items: [
+              { type: "movie", id: "mpa:test:2", name: "Second", year: "2024", posterShape: "landscape" },
+              { type: "movie", id: "mpa:test:3", name: "Third", posterShape: "landscape" },
+            ],
+            more: { type: "movie", catalog: "example-studio", extra: { studio: "example-studio" } },
+          }],
+        },
+      },
+    }),
+    claimsMeta: () => true,
+    pinnedCatalogue: () => true,
+    copies: async (_type, id) => id === "mpa:test:2" ? [{}] : [],
+  }));
+
+  assert.deepEqual(result.rows, [{
+    kind: "studio",
+    name: "Example Studio",
+    items: [
+      { type: "movie", id: "mpa:test:2", name: "Second", year: "2024", inLibrary: true },
+      { type: "movie", id: "mpa:test:3", name: "Third" },
+    ],
+    shape: "landscape",
+    more: {
+      addon: "related",
+      type: "movie",
+      catalog: "example-studio",
+      extra: { studio: "example-studio" },
+    },
+  }]);
+});
+
+test("addon row items are filtered by claimsMeta like related entries", async (t) => {
+  fresh(t);
+  const result = await titleExtras("movie", "mpa:test:1", "en", deps(async () => {
+    throw new Error("TMDB must not be requested");
+  }, {
+    tmdb: undefined,
+    meta: async () => ({
+      id: "mpa:test:1",
+      type: "movie",
+      name: "First",
+      offlineRelated: {
+        addon: "related",
+        extension: {
+          v: 2,
+          rows: [
+            {
+              kind: "studio",
+              name: "Claimed",
+              items: [
+                { type: "movie", id: "mpa:test:2", name: "Allowed" },
+                { type: "movie", id: "mpa:test:3", name: "Unclaimed" },
+              ],
+            },
+            {
+              kind: "studio",
+              name: "Empty",
+              items: [{ type: "movie", id: "mpa:test:4", name: "Unclaimed" }],
+            },
+          ],
+        },
+      },
+    }),
+    claimsMeta: (_addon, _type, id) => id === "mpa:test:2",
+  }));
+
+  assert.deepEqual(result.rows?.map((row) => ({
+    name: row.name,
+    items: row.items.map((item) => item.id),
+  })), [{ name: "Claimed", items: ["mpa:test:2"] }]);
+});
+
+test("addon rows are absent when claimsMeta is absent", async (t) => {
+  fresh(t);
+  const result = await titleExtras("movie", "mpa:test:1", "en", deps(async () => {
+    throw new Error("TMDB must not be requested");
+  }, {
+    tmdb: undefined,
+    meta: async () => ({
+      id: "mpa:test:1",
+      type: "movie",
+      name: "First",
+      offlineRelated: {
+        addon: "related",
+        extension: {
+          v: 2,
+          rows: [{ kind: "studio", name: "Example Studio", items: [{ type: "movie", id: "mpa:test:2", name: "Second" }] }],
+        },
+      },
+    }),
+  }));
+
+  assert.equal("rows" in result, false);
+});
+
+test("addon rows leave TMDB related titles unchanged", async (t) => {
+  fresh(t);
+  const fetchImpl: FetchLike = async (raw) => {
+    const url = new URL(raw);
+    if (url.pathname === "/3/movie/10") {
+      return json({
+        credits: { cast: [], crew: [] },
+        recommendations: { results: [{ id: 20, title: "TMDB related", release_date: "2020-01-01", poster_path: "/related-20.jpg" }] },
+        release_dates: { results: [] },
+      });
+    }
+    if (url.pathname === "/3/movie/20/external_ids") return externalId(20);
+    throw new Error(`Unexpected URL ${raw}`);
+  };
+  const result = await titleExtras("movie", "tmdb:10", "cs", deps(fetchImpl, {
+    meta: async () => ({
+      id: "tmdb:10",
+      type: "movie",
+      name: "Source",
+      offlineRelated: {
+        addon: "related",
+        extension: {
+          v: 2,
+          rows: [{ kind: "studio", name: "Example Studio", items: [{ type: "movie", id: "mpa:test:2", name: "Row title" }] }],
+        },
+      },
+    }),
+    claimsMeta: () => true,
+  }));
+
+  assert.deepEqual(result.related, [{
+    type: "movie",
+    id: "tt0000020",
+    name: "TMDB related",
+    year: "2020",
+    poster: "https://image.tmdb.org/t/p/w342/related-20.jpg",
+  }]);
+  assert.deepEqual(result.rows?.[0]?.items, [{ type: "movie", id: "mpa:test:2", name: "Row title" }]);
+});
+
 test("a usable addon related list replaces TMDB while empty, invalid or unclaimed lists fall back", async (t) => {
   fresh(t);
   const fetchImpl: FetchLike = async (raw) => {

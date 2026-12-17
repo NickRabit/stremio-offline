@@ -363,7 +363,7 @@ export interface MigratableState {
 export const PERSONAL_SETTINGS = [
   "uiLanguage", "audioLanguage", "subtitleLanguage", "downloadTitleLanguage",
   "mergeByName", "streamSort", "trackProgress", "showResumeRow",
-  "upNextAt", "skipSegmentsAuto", "hideSpoilers",
+  "upNextAt", "skipSegmentsAuto", "hideSpoilers", "skipBackSubtitles",
   "subtitleStyle", "subtitleStyleHdr",
   "tileSize", "catalogTileSize", "libraryTileSize", "favoritesTileSize", "resumeTileSize", "followingTileSize", "catalogTileShape", "catalogOpen", "resumeOpen", "libraryTileShape", "favoritesTileShape", "resumeTileShape", "followingTileShape", "listsTileShape", "homeTileShape", "searchTileShape",
   "startView",

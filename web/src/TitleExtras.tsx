@@ -1,12 +1,14 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { Play } from "lucide-react";
+import { ChevronRight, Play } from "lucide-react";
+import { api } from "./api";
+import { addonRowHeading, relatedTitleFromMeta, sharedPosterShape } from "./AddonRowView";
 import { ArtworkProximity, NearImage } from "./artwork-proximity";
 import { useChildMode } from "./child-mode";
 import { localeTag, t, useI18n, type Locale } from "./i18n";
 import { hideBroken } from "./settings-ui";
 import { trailerAction } from "./trailers";
 import { Carousel } from "./carousel";
-import type { FilmSeries, FilmSeriesPart, RelatedTitle, TitleExtras, TitlePerson, TitleVideo, Trailer } from "./types";
+import type { FilmSeries, FilmSeriesPart, RelatedTitle, TitleExtras, TitlePerson, TitleRow, TitleVideo, Trailer } from "./types";
 
 export interface TitleExtrasTarget {
   type: "movie" | "series";
@@ -19,11 +21,13 @@ export interface TitleExtrasActionsValue {
   searchPerson: (person: { name: string; id?: number }, fromTitle?: string) => void;
   /** `remoteFirst`: opened from a Jellyfin/Emby title, so that server's copy leads Play. */
   openTitle: (title: TitleExtrasTarget, options?: { remoteFirst?: boolean }) => void;
+  openRow: (row: TitleRow, source?: Pick<RelatedTitle, "type" | "id">) => void;
 }
 
 export const TitleExtrasActions = createContext<TitleExtrasActionsValue>({
   searchPerson: () => undefined,
   openTitle: () => undefined,
+  openRow: () => undefined,
 });
 
 const CREW_ROLES = ["creator", "director", "writer", "novel"] as const;
@@ -191,7 +195,7 @@ export function peopleInStripOrder(people: TitlePerson[]): TitlePerson[] {
 
 /** Cast, crew, videos, film series and similar titles under the actions. Nothing while there is
  *  nothing to show, and never an error: a failed read looks the same as an empty one. */
-export function TitleExtrasRows({ extras, loading, filmSeries, secureMode = false, onTrailer, remoteFirst = false, titleName }: {
+export function TitleExtrasRows({ extras, loading, filmSeries, secureMode = false, onTrailer, remoteFirst = false, titleName, currentTitle }: {
   extras: TitleExtras | null;
   loading: boolean;
   filmSeries?: FilmSeries | null;
@@ -201,6 +205,7 @@ export function TitleExtrasRows({ extras, loading, filmSeries, secureMode = fals
   remoteFirst?: boolean;
   /** The title this person was opened from, named on the way back. */
   titleName?: string;
+  currentTitle?: Pick<RelatedTitle, "type" | "id">;
 }) {
   const { t: translate } = useI18n();
   const actions = useContext(TitleExtrasActions);
@@ -222,10 +227,31 @@ export function TitleExtrasRows({ extras, loading, filmSeries, secureMode = fals
   </section>;
   const people = extras?.people ?? [];
   const related = extras?.related ?? [];
+  const rows = extras?.rows ?? [];
   const videos = extras?.videos ?? [];
   const seriesParts = filmSeries && filmSeries.parts.length >= 2 ? filmSeries.parts : [];
-  if (!people.length && !related.length && !videos.length && !seriesParts.length) return null;
+  if (!people.length && !related.length && !rows.length && !videos.length && !seriesParts.length) return null;
   const strip = peopleInStripOrder(people);
+  const relatedRow: TitleRow | undefined = extras?.relatedMore
+    ? {
+        kind: "related",
+        name: "",
+        items: [],
+        more: extras.relatedMore,
+        ...(extras.relatedShape ? { shape: extras.relatedShape } : {}),
+      }
+    : undefined;
+  const openRelatedRow = relatedRow
+    ? () => currentTitle ? actions.openRow(relatedRow, currentTitle) : actions.openRow(relatedRow)
+    : undefined;
+  const relatedHeading = openRelatedRow
+    ? <div className="extras-row-head">
+        <h3>{translate("detail.related")}</h3>
+        <button type="button" className="resume-show-all row-head-show-all" onClick={openRelatedRow}>
+          {translate("detail.row.showAll")}<ChevronRight aria-hidden="true"/>
+        </button>
+      </div>
+    : <h3>{translate("detail.related")}</h3>;
   const openVideo = (video: TitleVideo) => {
     const trailer: Trailer = { youtubeId: video.key, title: video.name, provider: "tmdb" };
     const action = trailerAction(trailer, secureMode);
@@ -263,10 +289,101 @@ export function TitleExtrasRows({ extras, loading, filmSeries, secureMode = fals
       onOpen={(target) => remoteFirst ? actions.openTitle(target, { remoteFirst }) : actions.openTitle(target)}
     />}
     {related.length > 0 && <div className={`extras-row${extras?.relatedShape ? ` related-${extras.relatedShape}` : ""}`}>
-      <h3>{translate("detail.related")}</h3>
-      <ExtrasStrip>{related.map((title) => <RelatedTile key={`${title.type}:${title.id}`} title={title} onOpen={(target) => remoteFirst ? actions.openTitle(target, { remoteFirst }) : actions.openTitle(target)}/>)}</ExtrasStrip>
+      {relatedHeading}
+      <ExtrasStrip>
+        {related.map((title) => <RelatedTile key={`${title.type}:${title.id}`} title={title} onOpen={(target) => remoteFirst ? actions.openTitle(target, { remoteFirst }) : actions.openTitle(target)}/>)}
+        {openRelatedRow && <button type="button" className="related row-show-all" onClick={openRelatedRow}>
+          <span className="related-art">{translate("detail.row.showAll")}</span>
+        </button>}
+      </ExtrasStrip>
     </div>}
+    {rows.map((row, index) => <AddonRow key={`${currentTitle?.type ?? ""}:${currentTitle?.id ?? ""}:${row.kind}:${row.name}:${index}`} row={row} currentTitle={currentTitle} remoteFirst={remoteFirst}/>)}
   </section>;
+}
+
+const ROW_AHEAD = "800px 0px";
+
+function AddonRow({ row, currentTitle, remoteFirst }: {
+  row: TitleRow;
+  currentTitle?: Pick<RelatedTitle, "type" | "id">;
+  remoteFirst: boolean;
+}) {
+  const { t: translate } = useI18n();
+  const actions = useContext(TitleExtrasActions);
+  const placeholder = useRef<HTMLDivElement>(null);
+  const [items, setItems] = useState<RelatedTitle[]>(row.items);
+  const [shape, setShape] = useState<TitleRow["shape"]>(row.shape);
+  const [state, setState] = useState<"idle" | "ready" | "failed">(
+    row.items.length > 0 ? "ready" : row.more ? "idle" : "failed",
+  );
+  const [visible, setVisible] = useState(false);
+  const lazy = state === "idle";
+  const currentKey = currentTitle ? `${currentTitle.type}:${currentTitle.id}` : undefined;
+
+  useEffect(() => {
+    if (state !== "idle") return;
+    const node = placeholder.current;
+    if (!node || typeof IntersectionObserver === "undefined") {
+      setVisible(true);
+      return;
+    }
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return;
+      observer.disconnect();
+      setVisible(true);
+    }, { rootMargin: ROW_AHEAD });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [state]);
+
+  useEffect(() => {
+    if (!visible || state !== "idle" || !row.more) return;
+    const controller = new AbortController();
+    void api.catalogPage(row.more.addon, row.more.type, row.more.catalog, row.more.extra, 0, controller.signal)
+      .then((answer) => {
+        if (controller.signal.aborted) return;
+        const loaded: RelatedTitle[] = [];
+        for (const meta of answer) {
+          const title = relatedTitleFromMeta(meta);
+          if (!title || `${title.type}:${title.id}` === currentKey) continue;
+          loaded.push(title);
+          if (loaded.length === 20) break;
+        }
+        setItems(loaded);
+        setShape(row.shape ?? sharedPosterShape(answer));
+        setState(loaded.length ? "ready" : "failed");
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setState("failed");
+      });
+    return () => controller.abort();
+  }, [visible, state, row.more, row.shape, currentKey]);
+
+  if (state === "failed") return null;
+  const openRow = () => currentTitle ? actions.openRow(row, currentTitle) : actions.openRow(row);
+  // The end tile sits past a full strip, so the heading carries the same way in, as Home rows do.
+  const title = <h3>{addonRowHeading(row)}</h3>;
+  const heading = row.more ? <div className="extras-row-head">
+    {title}
+    <button type="button" className="resume-show-all row-head-show-all" onClick={openRow}>{translate("detail.row.showAll")}<ChevronRight aria-hidden="true"/></button>
+  </div> : title;
+  if (lazy) return <div ref={placeholder} className={`extras-row addon-row${shape ? ` related-${shape}` : ""}`}>
+    {heading}
+    <div className="extras-strip" aria-hidden="true"/>
+  </div>;
+  return <div className={`extras-row addon-row${shape ? ` related-${shape}` : ""}`}>
+    {heading}
+    <ExtrasStrip>
+      {items.map((title) => <RelatedTile
+        key={`${title.type}:${title.id}`}
+        title={title}
+        onOpen={(target) => remoteFirst ? actions.openTitle(target, { remoteFirst }) : actions.openTitle(target)}
+      />)}
+      {row.more && <button type="button" className="related row-show-all" onClick={openRow}>
+        <span className="related-art">{translate("detail.row.showAll")}</span>
+      </button>}
+    </ExtrasStrip>
+  </div>;
 }
 
 function FilmSeriesRow({ series, onOpen }: {

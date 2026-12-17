@@ -161,6 +161,10 @@ open class FakeTvApi : TvApi {
   var librariesCalls = 0
   var catalogPages: MutableMap<String, List<List<MetaDto>>> = mutableMapOf()
   var catalogRequests: MutableList<CatalogRequest> = mutableListOf()
+  var catalogPageRequests: MutableList<CatalogPageRequest> = mutableListOf()
+  var catalogExtraPages: MutableMap<String, List<List<MetaDto>>> = mutableMapOf()
+  /** Holds every `catalogPage()` call, after it is recorded, until the test completes it. */
+  var catalogPageGate: CompletableDeferred<Unit>? = null
   var failCatalogs = false
   var failCatalog = false
   var metaValues: MutableMap<String, MetaDto> = mutableMapOf()
@@ -612,6 +616,26 @@ open class FakeTvApi : TvApi {
     return emptyList()
   }
 
+  override suspend fun catalogPage(
+    addonKey: String,
+    type: String,
+    id: String,
+    extra: Map<String, String>,
+    skip: Int,
+  ): List<MetaDto> {
+    catalogPageRequests += CatalogPageRequest(addonKey, type, id, extra, skip)
+    catalogPageGate?.await()
+    if (failCatalog) throw ApiError(ApiFailure.Generic)
+    val key = catalogPageKey(addonKey, type, id, extra)
+    val pages = catalogExtraPages[key] ?: catalogPages[addonKey].orEmpty()
+    var offset = 0
+    for (page in pages) {
+      if (offset == skip) return page
+      offset += page.size
+    }
+    return emptyList()
+  }
+
   override suspend fun searchable(): List<SearchableCatalogDto> {
     searchableCalls += 1
     searchableGate?.await()
@@ -852,6 +876,7 @@ open class FakeTvApi : TvApi {
     settingsValue = when (field) {
       "skipSegmentsAuto" -> settingsValue.copy(skipSegmentsAuto = value)
       "hideSpoilers" -> settingsValue.copy(hideSpoilers = value)
+      "skipBackSubtitles" -> settingsValue.copy(skipBackSubtitles = value)
       else -> settingsValue
     }
     return settingsValue
@@ -1389,6 +1414,18 @@ data class FollowCreateRequest(
 )
 
 data class CatalogRequest(val addonKey: String, val type: String, val id: String, val skip: Int, val genre: String?)
+
+data class CatalogPageRequest(
+  val addonKey: String,
+  val type: String,
+  val id: String,
+  val extra: Map<String, String>,
+  val skip: Int,
+)
+
+fun catalogPageKey(addonKey: String, type: String, id: String, extra: Map<String, String>): String =
+  listOf(addonKey, type, id, extra.toSortedMap().entries.joinToString("&") { "${it.key}=${it.value}" })
+    .joinToString("|")
 
 /** What one start asked the server for: a null language is one the account's settings decide. */
 data class StartLanguages(val audio: String?, val subtitle: String?, val subtitleOff: Boolean)
