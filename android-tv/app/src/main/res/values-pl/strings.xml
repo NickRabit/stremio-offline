@@ -286,6 +286,10 @@
   <string name="settings_ui_language">Język interfejsu</string>
   <string name="settings_audio_language">Język dźwięku</string>
   <string name="settings_subtitle_language">Język napisów</string>
+  <string name="settings_subtitle_fallback">Drugi język napisów</string>
+  <string name="settings_subtitle_fallback_none">Brak</string>
+  <string name="settings_subtitle_menu_preferred">Tylko moje języki w menu napisów</string>
+  <string name="player_subtitles_more_languages">Więcej języków…</string>
   <string name="settings_stream_sort">Domyślna kolejność źródeł</string>
   <string name="settings_default_rules_hint">„Zalecane” sortuje źródła według tych reguł, a Odtwórz wybiera pierwsze, które je spełnia.</string>
   <string name="settings_stream_sort_device">Na tym urządzeniu</string>

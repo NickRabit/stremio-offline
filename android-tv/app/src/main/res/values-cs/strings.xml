@@ -286,6 +286,10 @@
   <string name="settings_ui_language">Jazyk rozhraní</string>
   <string name="settings_audio_language">Jazyk zvuku</string>
   <string name="settings_subtitle_language">Jazyk titulků</string>
+  <string name="settings_subtitle_fallback">Druhý jazyk titulků</string>
+  <string name="settings_subtitle_fallback_none">Žádný</string>
+  <string name="settings_subtitle_menu_preferred">V nabídce titulků jen moje jazyky</string>
+  <string name="player_subtitles_more_languages">Další jazyky…</string>
   <string name="settings_stream_sort">Výchozí řazení zdrojů</string>
   <string name="settings_default_rules_hint">Podle nich se řadí „Doporučené“ a Přehrát vybere první zdroj, který je splňuje.</string>
   <string name="settings_stream_sort_device">Na tomto zařízení</string>

@@ -280,6 +280,10 @@
   <string name="settings_ui_language">Lingua dell\'interfaccia</string>
   <string name="settings_audio_language">Lingua dell\'audio</string>
   <string name="settings_subtitle_language">Lingua dei sottotitoli</string>
+  <string name="settings_subtitle_fallback">Seconda lingua dei sottotitoli</string>
+  <string name="settings_subtitle_fallback_none">Nessuna</string>
+  <string name="settings_subtitle_menu_preferred">Solo le mie lingue nel menu dei sottotitoli</string>
+  <string name="player_subtitles_more_languages">Altre lingue…</string>
   <string name="settings_stream_sort">Ordine di origine predefinito</string>
   <string name="settings_default_rules_hint">«Consigliato» ordina le fonti secondo queste regole e Riproduci sceglie la prima che le rispetta.</string>
   <string name="settings_stream_sort_device">Su questo dispositivo</string>

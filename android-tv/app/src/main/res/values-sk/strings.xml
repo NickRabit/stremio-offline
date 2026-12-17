@@ -286,6 +286,10 @@
   <string name="settings_ui_language">Jazyk rozhrania</string>
   <string name="settings_audio_language">Jazyk zvuku</string>
   <string name="settings_subtitle_language">Jazyk titulkov</string>
+  <string name="settings_subtitle_fallback">Druhý jazyk titulkov</string>
+  <string name="settings_subtitle_fallback_none">Žiadny</string>
+  <string name="settings_subtitle_menu_preferred">V ponuke titulkov len moje jazyky</string>
+  <string name="player_subtitles_more_languages">Ďalšie jazyky…</string>
   <string name="settings_stream_sort">Predvolené poradie zdroja</string>
   <string name="settings_default_rules_hint">Podľa nich sa radí „Odporúčané“ a Prehrať vyberie prvý zdroj, ktorý ich spĺňa.</string>
   <string name="settings_stream_sort_device">Na tomto zariadení</string>

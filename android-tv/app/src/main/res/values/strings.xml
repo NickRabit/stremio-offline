@@ -280,6 +280,10 @@
   <string name="settings_ui_language">Interface language</string>
   <string name="settings_audio_language">Audio language</string>
   <string name="settings_subtitle_language">Subtitle language</string>
+  <string name="settings_subtitle_fallback">Second subtitle language</string>
+  <string name="settings_subtitle_fallback_none">None</string>
+  <string name="settings_subtitle_menu_preferred">Only my languages in the subtitle menu</string>
+  <string name="player_subtitles_more_languages">More languages…</string>
   <string name="settings_stream_sort">Default source order</string>
   <string name="settings_default_rules_hint">“Recommended” sorts sources by these rules, and Play picks the first one that meets them.</string>
   <string name="settings_stream_sort_device">On this device</string>
