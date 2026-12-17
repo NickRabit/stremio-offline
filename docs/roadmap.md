@@ -89,7 +89,9 @@ metadata store, or scheduler for each platform.
 | Implemented | Play random | Shuffle a local, Jellyfin or Emby library or folder on the web, desktop and Android TV; the player moves on to the next random title with its own sources and subtitles. |
 | Implemented | Android TV launcher and queue | Continue watching appears in the launcher's Play Next row (Android 8 and newer), and the download queue opens on the television. |
 | Implemented | API rate limiting and security scanning | Bursts of API requests are limited per client, and CodeQL with a triaged baseline runs in CI. |
-| Proposed | Security assurance and release supply chain | Finish scanner coverage for Kotlin, Swift, GitHub Actions, arm64 and the exact published digest; attach SBOM, provenance and checksums; pin every workflow action by commit; add a written threat model and adversarial release review. No user-facing feature, but it closes the difference between strong application security and a verifiable release. See [Security assurance](#security-assurance-and-release-supply-chain). |
+| Proposed | Security assurance and release supply chain | Scan the exact published digests on amd64 and arm64 as a release gate; add CodeQL for Kotlin and a workflow scanner; attach SBOMs, provenance and checksums; sign and verify release images and desktop packages where credentials exist; require the certificate pin for every APK a production release publishes; pin every workflow action by commit; add a written threat model and adversarial release review. No user-facing feature, but it closes the difference between strong application security and a verifiable release. See [Security assurance](#security-assurance-and-release-supply-chain). |
+| Proposed | Platform-enforced quality gates | Protect `main` and release tags, require CI and security checks, separate implementation access from release authority, and require the owner to review changes to the gates themselves. Add changed-code coverage and targeted mutation testing. See [Platform-enforced quality gates](#platform-enforced-quality-gates-and-test-effectiveness). |
+| Proposed | Architecture fitness checks | Enforce a small declared dependency model, important cycles, ownership of persistent-data writes, complexity ratchets for critical components and changes to public API contracts. These are architecture guards, not arbitrary file-size limits. See [Architecture fitness checks](#architecture-fitness-checks). |
 | Implemented | Library file fingerprint | Re-associates metadata, favourites, resume positions, artwork and first-seen dates when a file is moved outside the app, using size, modification time and a partial content hash. [Libraries](libraries.md#files-moved-outside-the-app). |
 | Implemented | Major dependency updates | Node 26, Vite 8, TypeScript 7, Electron 45, Vitest 5, undici 8, lucide-react 1 and the Android TV toolchain, one PR each. See [Major dependency updates](#major-dependency-updates). |
 | Implemented | Selective SQLite storage | Image links, statistics, activity, file facts, TMDB id mappings, downloads, follows and library metadata now use changed-row writes in one embedded database (#679, 0.7.7). Accounts and settings stay in JSON. [Storage](#storage), [decision record](adr/0001-sqlite-storage.md). |
@@ -1307,25 +1309,48 @@ release as security-hardened or production-ready.
    Build with BuildKit SBOM and maximum provenance, generate SHA-256 checksums
    for images and installers, and attach GitHub artifact attestations for the
    exact workflow, commit and digest. Verify the manifest digest after the
-   registry copy and make the digest visible in the release notes. Sign the
-   macOS and Windows desktop packages when maintainable certificates are
-   available; until then, keep the unsigned label and publish checksums and
-   attestations for the exact bytes users download. Extend the verification to
-   the arm64 image and the artifacts consumed by an installer, not only a
-   freshly built amd64 image.
+   registry copy and make both the platform digests and the published index
+   digest visible in the release notes. An OCI signature is useful only with a
+   concrete verification step: choose keyless OIDC or a managed key, verify
+   the signature in the release workflow or documented operator policy, and do
+   not present provenance attestations as a substitute for that signature.
+   Sign the macOS and Windows desktop packages when maintainable certificates
+   are available; until then, keep the unsigned label and publish checksums
+   and attestations for the exact bytes users download. Any production release
+   that includes an Android TV APK must have both its signing key and the
+   expected certificate SHA-256 pinned; an unpinned APK is a release failure,
+   not a warning. A release that intentionally has no APK must record that
+   choice rather than treat an absent secret as one.
 
-   Done when a user can trace a downloaded installer back to the source
-   commit and workflow, and the documented digest equals the published digest.
+   Done when a user can trace a downloaded installer or image back to the
+   source commit, workflow and digest, and every signature included in the
+   release has a documented successful verification.
 
-3. **Extend scanner coverage without claiming perfection.**
-   Add CodeQL or an equivalent reviewed scanner for Kotlin and Swift, Gradle
-   and Swift dependency inspection, Android manifest checks and workflow
-   scanning. Keep the existing policy for fixable HIGH and CRITICAL findings.
+3. **Scan the release candidates and make the result a release gate.**
+   Scan each exact amd64 and arm64 manifest that a release will publish,
+   before its tags or GitHub Release are published. Scan a freshly built
+   candidate only when that is the immutable artifact later published; never
+   substitute a new build for a separate published digest. Record the scanned
+   platform digests, the final index digest, scanner version and database
+   version. If a registry copy changes a digest, verify and scan the resulting
+   artifact before promotion.
+
+   Keep the weekly scan as early detection, but also run the applicable
+   security checks in the release path and make their success a prerequisite
+   for publication. Add CodeQL or an equivalent reviewed scanner for Kotlin,
+   Gradle dependency inspection and the dedicated workflow scanner from item 1;
+   CodeQL is not a GitHub Actions workflow analyzer. This repository has no
+   distributed Swift application, so do not add Swift scanning merely for the
+   small banner-generator script; revisit that when native Swift product code
+   ships. Keep the existing policy for fixable HIGH and CRITICAL findings.
    Record unsupported platforms and scanner modes explicitly in `SECURITY.md`;
    an excluded platform is a known gap, not a clean result.
 
-   Done when the security workflow reports which artifact or source tree was
-   scanned, scanner and database versions, and every deliberate exclusion.
+   Done when a release fails if an included image was not scanned at its
+   published digest, a required scan failed, an included APK lacks its
+   certificate pin or differs from it, or a claimed signature cannot be
+   verified. The evidence names which artifact or source tree was scanned and
+   every deliberate exclusion.
 
 4. **Write the threat model and request an adversarial release review.**
    Document assets, actors and trust boundaries for the browser, server,
@@ -1355,6 +1380,198 @@ This work has no runtime version requirement until implementation. A docs-only
 addition does not bump the package. Individual implementation slices follow the
 repository PR and version rules, and any change to authentication, network
 policy, path containment or release trust gets the strongest design review.
+
+### Platform-enforced quality gates and test effectiveness
+
+Repository instructions guide agents but none of them can guarantee that a
+gate was run. On 2026-12-18 GitHub reported that classic protection on `main`
+rejects force pushes and deletion and applies to administrators, but required
+status checks were not enabled and the repository had no rulesets. A zero
+general approval requirement is deliberate for this project and is not a gap;
+the missing part is technical enforcement and protection of the gate
+definitions themselves. A repository file cannot close that gap.
+
+The existing measurements are useful but advisory: coverage runs on `main`
+and on changes to its own configuration and uploads a report without a
+threshold; `scripts/complexity-report.mjs` always exits successfully. The
+following work turns selected measurements into platform-enforced gates.
+
+1. **Make protected branches and release tags a platform rule.**
+   Require a pull request on `main` and make the stable CI, CodeQL and relevant
+   security results required checks. A required workflow must run for every
+   pull request it protects rather than leave the merge waiting forever
+   because a path filter skipped its job. Keep an explicit path for changes
+   that do not need an expensive scan, but it must report the required
+   context and must not turn a scanner failure into success. Retain protection
+   for administrators and block force pushes and deletion. Ordinary changes
+   still need no approving review; the separate review rule below is limited
+   to changes that can weaken a gate.
+
+   Protect production tags matching the release pattern from update and
+   deletion. Only the release path may create or publish from those tags, and
+   it must not do so until the required checks for the exact commit have
+   passed. Keep the bypass list empty for ordinary implementation work and
+   document any emergency authority separately.
+
+   Done when a direct push, a merge with a pending or failed required check,
+   and an update to a published release tag are all rejected. A release
+   cannot bypass a failed required gate by creating another tag.
+
+2. **Give release authority to a different identity and protect the gates.**
+   The repository owner controls rulesets, secrets, signing keys, release
+   environments and the workflow definitions that can reach them.
+   Implementation agents use a separate identity that can write task branches
+   and open pull requests but cannot change repository rules, push `main`,
+   publish tags or read release secrets. Release publishing runs under a
+   dedicated identity from a protected environment or workflow restricted to
+   protected tags. Do not give implementation and release agents the same
+   personal credential.
+
+   Add path ownership for `.github/**`, the coverage and complexity scripts,
+   future architecture configuration, package scripts that invoke them, and
+   release or test configuration whose change could weaken a gate. Require
+   the code owner's review only for those protected paths. An implementation
+   agent may propose a change to a gate with its product change, but cannot
+   supply the approval that makes the weaker gate effective.
+
+   Done when negative checks prove that the implementation identity cannot
+   push to `main` or a release tag, change protection, approve its own
+   gate-only change or read release credentials. Every gate definition is
+   covered by owner review, and a change to it is visible in the pull request
+   before it can affect another result.
+
+3. **Gate coverage on the behavior a change touches.**
+   Run coverage for product-code and test changes in pull requests and keep
+   the report beside the required check. Require tests for the changed
+   executable lines and branches, and set the floor from a recorded baseline
+   separately for the server, web, desktop and Android TV code; do not compare
+   incompatible runtimes or use one repository-wide percentage. Do not count
+   test code, generated output or translation catalogues as product coverage.
+
+   Changed-code coverage avoids a penalty for untouched legacy code, while
+   full coverage on `main` still shows long-term trends. For a small set of
+   safety-critical modules, preserve branch coverage as well as line coverage;
+   a critical branch must not lose its test merely because another file in
+   the same pull request adds covered lines. A change that deliberately lowers
+   a recorded baseline needs an explicit justification and reviewed baseline
+   update.
+
+   Done when an uncovered changed branch fails the required check and a
+   pull request cannot pass by moving uncovered code to an otherwise covered
+   file or by lowering the reported total without a reviewed reason.
+
+4. **Use mutation testing to test the tests where a wrong branch matters.**
+   Pilot mutation testing on small, deterministic modules where an inverted
+   condition or dropped branch could expose another account's data, escape a
+   path boundary, lose a persisted transfer, select the wrong source or
+   corrupt a migration. Select a tool that works with the existing test
+   runner and language before adopting it; a fast whole-repository mutation
+   score is not a goal.
+
+   Run a scheduled fuller campaign for the selected modules and a bounded
+   changed-mutant check for pull requests that touch them. A new surviving
+   mutant fails until a test kills it or a narrow reviewed waiver records why
+   the mutant is equivalent or cannot affect the contract. Keep existing
+   survivors in a visible baseline and do not suppress a whole module to make
+   a change pass. Measure killed, survived, timed-out and uncovered mutants
+   separately instead of reducing them to one headline percentage.
+
+   Done when a controlled faulty implementation in each protected family
+   makes the required mutation check fail, while an explicit test proves that
+   the feature, permission or persistence boundary the mutant breaks.
+
+### Architecture fitness checks
+
+The complexity report records large files, route registrations, dependencies
+and literal persistent-state paths. It is deliberately report-only: file
+length and test counts are not architectural quality. The following checks
+guard boundaries that have a reason and a stable owner; they do not impose a
+repository-wide maximum size on a source file.
+
+1. **Declare a small dependency model and check its direction.**
+   Start with the existing modular monolith rather than inventing services.
+   Declare the important domains and their allowed import direction in each
+   workspace, including that route and interface code may call domain logic,
+   domain logic may call its storage adapter, and a storage adapter does not
+   import routes or the user interface. Check cycles between the declared
+   modules and the package boundaries that matter. Treat type-only imports
+   separately from runtime imports so the rule catches initialization cycles
+   without banning a harmless type reference.
+
+   Add a real forbidden dependency and a cycle as fixture tests before the
+   check becomes required. When a current boundary is too entangled to fix
+   in the same change, record that exact edge as a baseline violation; the
+   rule stops new violations and each exception names an owning module and a
+   reason. Do not turn every file into a module or add a new framework to
+   satisfy the graph.
+
+   Done when a new reverse dependency or important cycle fails CI, an allowed
+   edge passes, and every existing exception is visible instead of silently
+   excluded.
+
+2. **Make ownership of persistent-data writes explicit.**
+   Inventory the files and SQLite families under `DATA_DIR`, the recovery
+   journals and other durable runtime state. Assign each one to the module
+   allowed to write it; other domains use that owner's API and durable
+   mutation boundary. The check must catch a raw write or migration path added
+   outside the owner, including a new path assembled through a helper rather
+   than a literal filename.
+
+   This is an integrity rule for locking, migrations, recovery and
+   acknowledgement, not a replacement for runtime authorization. Begin with
+   the stores where bypassing the owner can lose data or desynchronise related
+   records. Existing recovery and migration code that must access more than
+   one family is an explicit reviewed exception. Do not force every existing
+   module into one database or one generic repository.
+
+   Done when a deliberate write from a forbidden domain fails, the intended
+   owner passes, and a dynamic path cannot evade the check. The ownership
+   inventory is also updated when a migration adds a persistent state family.
+
+3. **Ratchet complexity on critical components instead of all files.**
+   Measure function and module complexity, import fan-in and fan-out, and the
+   size of the persistence and recovery responsibilities for the components
+   the architecture marks as critical. Keep file length as context only, not
+   as the gate. Exclude generated code and translation catalogues.
+
+   Accept the measured baseline once. A change may reduce or stay within the
+   established limit; crossing it requires extracting the behavior or an
+   explicit reviewed ratchet update. Apply the limit to changed functions and
+   the critical modules around them rather than freezing a whole file, so a
+   safe fix to an unrelated line is not blocked by legacy structure. A raw
+   number alone is not a reason to split cohesive code.
+
+   Done when an added branch or dependency that crosses a critical limit
+   fails with the responsible function or edge named, while a behavior-
+   preserving extraction passes with the same tests.
+
+4. **Detect changes to public contracts before clients drift.**
+   Define a machine-readable contract for the public server routes and data
+   shared by the web, desktop and Android TV clients. Keep persisted records
+   and internal helpers out of that contract. Start with the routes that have
+   several clients or write data: sessions and roles, settings, downloads and
+   playback. Check request and response shapes, optional fields, enum values
+   and documented error codes rather than formatting or TypeScript source
+   text.
+
+   A compatible addition may update the contract with cross-client tests. A
+   removal or meaning change needs an explicit version or compatibility plan
+   and a reviewed contract change. Generate a client type or validate a
+   captured schema from the same definition where practical; a hand-copied
+   interface is not the source of truth. The earlier `Download.pauseReason`
+   drift recorded below is a concrete example of the failure class. The web
+   now imports that server type, but an imported TypeScript alias is still not
+   validation of the runtime response or a contract shared with Android TV.
+
+   Done when a dropped field, renamed enum value or incompatible response
+   fails the required contract check, an additive compatible change passes
+   with its clients tested, and an intentional breaking change cannot update
+   the snapshot without review.
+
+The dependency, ownership, complexity and contract checks are required CI
+results under the protected gate definitions above. A checker's tests include
+both an allowed case and a deliberate violation. Suppression syntax and
+baseline updates follow the same owner-review rule as the checker itself.
 
 ### Considered and declined
 
