@@ -260,6 +260,38 @@ const rawGetBody = (base: string, pathname: string, user: "ada" | "bob", acceptE
     request.end();
   });
 
+test("POST /api/playback validates and normalizes the offered addon subtitle languages", async (t) => {
+  const received: Array<Record<string, unknown>> = [];
+  const harness = await mount(undefined, {
+    prefsOf: () => ({ ...defaultPrefs(), subtitleLanguage: "cs", secondSubtitleLanguage: "de" }),
+  });
+  t.after(harness.close);
+  harness.playback.start = async (_stream: StreamItem, _caps: unknown, options: Record<string, unknown>) => {
+    received.push(options);
+    return { id: "pb_options", mode: "direct", url: "/api/playback/pb_options/0/master.m3u8", offset: 0 };
+  };
+
+  const response = await api(harness.base, "/api/playback", {
+    method: "POST",
+    user: "ada",
+    body: { addonSubtitleLanguages: ["cze", "xx-yy", "klingon", "cs"] },
+  });
+  assert.equal(response.status, 201);
+  assert.equal(received.length, 1);
+  assert.equal(received[0]!.secondSubtitleLanguage, "de");
+  assert.deepEqual(received[0]!.addonSubtitleLanguages, ["cs", "xx"]);
+
+  for (const addonSubtitleLanguages of ["cs", [1], Array.from({ length: 101 }, () => "cs")]) {
+    const refused = await api(harness.base, "/api/playback", {
+      method: "POST",
+      user: "ada",
+      body: { addonSubtitleLanguages },
+    });
+    assert.equal(refused.status, 400);
+  }
+  assert.equal(received.length, 1);
+});
+
 test("both playback preparation routes map a bitrate refusal for both authorization checks", async (t) => {
   const harness = await mount();
   t.after(harness.close);

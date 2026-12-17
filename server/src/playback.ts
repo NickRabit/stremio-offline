@@ -13,6 +13,7 @@ import { ConversionMonitor, sourcePace } from "./conversion-pace.js";
 import { pickByLanguage } from "./language.js";
 import { ffmpegPath, killMediaChild, mediaChildSuspended, mediaStopping, resumeMediaChild, runMedia, suspendMediaChild, trackMedia } from "./media-tools.js";
 import { playlistArgs, probe, type MediaInfo, type Track } from "./probe.js";
+import { preferredSubtitleTrack } from "./subtitle-choice.js";
 import { safeFetch } from "./security.js";
 import { mp4Patch, mp4Patches, mp4Scan, mp4SourceKey, type Mp4Layout, type Mp4Scan } from "./mp4-layout.js";
 import { isRemoteMediaStream } from "./media-server-reference.js";
@@ -102,6 +103,8 @@ const native = (caps: ClientCapabilities) => Array.isArray(caps.containers);
 export interface PlaybackOptions {
   audioLanguage?: string;
   subtitleLanguage?: string;
+  secondSubtitleLanguage?: string;
+  addonSubtitleLanguages?: string[];
   audioTrack?: number;
   subtitleTrack?: number | null;
   startTime?: number;
@@ -911,7 +914,13 @@ export class PlaybackManager {
     const audioTrack = options.audioTrack ?? Math.max(0, pickByLanguage(audioTracks, options.audioLanguage));
     const subtitleTrack = options.subtitleTrack !== undefined
       ? options.subtitleTrack
-      : this.preferredSubtitle(subtitleTracks, options.subtitleLanguage, audioTracks[audioTrack]?.language, options.audioLanguage);
+      : preferredSubtitleTrack(subtitleTracks, {
+        preferred: options.subtitleLanguage,
+        second: options.secondSubtitleLanguage,
+        spoken: audioTracks[audioTrack]?.language,
+        understood: options.audioLanguage,
+        addonLanguages: options.addonSubtitleLanguages,
+      });
 
     const quality = options.quality != null && QUALITY_BITRATE[options.quality] ? options.quality : null;
     const session: Session = {
@@ -1533,21 +1542,6 @@ export class PlaybackManager {
       "-i", source,
       "-map", `0:s:${index}`, "-c:s", "webvtt",
     ];
-  }
-
-  /** Embedded subtitles are switched on by themselves only when the preferred language really matches. */
-  /** What a viewer who has not chosen a track themselves is given. Someone who understands
-   *  what is being said wants only the lines spoken in another language -- the forced track --
-   *  and nothing at all when the film carries none. Someone who does not understand it wants
-   *  the film subtitled: in their language when it is there, in English when it is not. */
-  private preferredSubtitle(tracks: Track[], preferred?: string, spoken?: string, understood?: string): number | null {
-    if (!tracks.length) return null;
-    const inLanguage = (language?: string) => language ? tracks.filter((track) => track.language === language) : [];
-    if (understood && spoken === understood) return inLanguage(preferred).find((track) => track.forced)?.index ?? null;
-    // A forced track subtitles a handful of lines, so a full one is worth more even in the
-    // second language: the point here is to follow a film nobody in the room can otherwise.
-    const offered = [...inLanguage(preferred), ...inLanguage("en")];
-    return (offered.find((track) => !track.forced) ?? offered[0])?.index ?? null;
   }
 
   private proxyPath(stream: StreamItem) { return mediaResources.path(stream); }

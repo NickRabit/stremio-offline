@@ -1,3 +1,5 @@
+import { languageCode } from "./languages";
+
 export const REPLAY_MAX_BACK_S = 30;
 
 /** `until`: the absolute position the viewer skipped back from (the first one of a chain of
@@ -27,24 +29,11 @@ export function replayShowing(current: SubtitleReplay | null, position: number):
   return current !== null && current.reached && position < current.until;
 }
 
-/** ISO 639-2 codes, as subtitle addons and containers send them, to the two letters the account stores. */
-const THREE_LETTER: Record<string, string> = {
-  cze: "cs", ces: "cs", slo: "sk", slk: "sk", eng: "en", ger: "de", deu: "de", pol: "pl", hun: "hu",
-  fre: "fr", fra: "fr", spa: "es", ita: "it", rus: "ru", ukr: "uk", jpn: "ja", kor: "ko", chi: "zh",
-  zho: "zh", por: "pt", pob: "pt", dut: "nl", nld: "nl", dan: "da", swe: "sv", nor: "no", fin: "fi",
-  rum: "ro", ron: "ro", bul: "bg", hrv: "hr", srp: "sr", gre: "el", ell: "el", tur: "tr", ara: "ar",
-  heb: "he", hin: "hi",
-};
-
-function languageCode(value: string | undefined): string {
-  const cleaned = (value ?? "").trim().toLowerCase().replace(/[_-].*$/, "");
-  return THREE_LETTER[cleaned] ?? cleaned;
-}
-
-/** Which addon subtitle a replay uses: the preferred language first, then the language
- *  being spoken, nothing else. `cze`, `ces` and `cs-CZ` all count as `cs`. Blank languages
- *  never match. */
-export function pickReplaySubtitle<T extends { lang?: string }>(items: T[], preferred: string, spoken?: string): T | null {
+/** Which addon subtitle a replay uses: the preferred language first, then the second
+ *  account language, then the language being spoken. Blank languages never match. */
+export function pickReplaySubtitle<T extends { lang?: string }>(items: T[], preferred: string, spoken?: string, second?: string): T | null {
   const find = (language: string) => language ? items.find((item) => languageCode(item.lang) === language) : undefined;
-  return find(languageCode(preferred)) ?? find(languageCode(spoken)) ?? null;
+  const preferredCode = languageCode(preferred);
+  const secondCode = second === "none" ? "" : languageCode(second);
+  return find(preferredCode) ?? find(secondCode !== preferredCode ? secondCode : "") ?? find(languageCode(spoken)) ?? null;
 }

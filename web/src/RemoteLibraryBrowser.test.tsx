@@ -267,7 +267,7 @@ const render = async (over: Partial<Parameters<typeof RemoteLibraryBrowser>[0]> 
   const onPersistPrefs = vi.fn();
   const onOpenChange = vi.fn();
   const props: Parameters<typeof RemoteLibraryBrowser>[0] = {
-    audioLanguage: "en", subtitleLanguage: "en", onError: vi.fn(),
+    audioLanguage: "en", subtitleLanguage: "en", secondSubtitleLanguage: "en", subtitleMenuPreferredOnly: false, onError: vi.fn(),
     libraryTileShape: "poster", onToggleLibraryShape: vi.fn(),
     views: emptyViews(), onPersistPrefs, onOpenChange,
     compact: false, onCompactChange: vi.fn(), onPersonalChange: vi.fn(),

@@ -119,8 +119,22 @@ describe("pickAddonSubtitle", () => {
     expect(pickAddonSubtitle(offered, "cs", "en", "cs")).toEqual({ lang: "cs" });
   });
 
-  it("falls back to English when the viewer's language is not on offer", () => {
-    expect(pickAddonSubtitle([{ lang: "en" }, { lang: "de" }], "cs", "de", "cs")).toEqual({ lang: "en" });
+  it("uses the second language when the first is missing", () => {
+    expect(pickAddonSubtitle([{ lang: "en" }, { lang: "de" }], "cs", "fr", "cs", "de")).toEqual({ lang: "de" });
+  });
+
+  it("does not use a second language set to none or equal to the first", () => {
+    expect(pickAddonSubtitle([{ lang: "en" }], "cs", "fr", "cs", "none")).toBeNull();
+    expect(pickAddonSubtitle([{ lang: "en" }], "cs", "fr", "cs", "cs")).toBeNull();
+  });
+
+  it("matches three-letter and regional subtitle codes as two letters", () => {
+    expect(pickAddonSubtitle([{ lang: "cze" }, { lang: "cs-CZ" }], "cs")).toEqual({ lang: "cze" });
+    expect(pickAddonSubtitle([{ lang: "ces" }], "cs")).toEqual({ lang: "ces" });
+  });
+
+  it("does not fall back to English when the second language is German", () => {
+    expect(pickAddonSubtitle([{ lang: "en" }], "cs", "fr", "cs", "de")).toBeNull();
   });
 
   it("chooses for a film whose audio language nobody could read", () => {

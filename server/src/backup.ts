@@ -123,6 +123,10 @@ function parseSettings(value: unknown): Settings {
   const uiLanguage = isUiLanguage(source.uiLanguage) ? source.uiLanguage : "cs";
   const audioLanguage = normalizeLanguage(String(source.audioLanguage ?? "")) ?? fallback.audioLanguage;
   const subtitleLanguage = normalizeLanguage(String(source.subtitleLanguage ?? "")) ?? fallback.subtitleLanguage;
+  const postedSecondSubtitleLanguage = typeof source.secondSubtitleLanguage === "string" ? source.secondSubtitleLanguage : undefined;
+  const secondSubtitleLanguage = postedSecondSubtitleLanguage === "none"
+    ? "none"
+    : normalizeLanguage(postedSecondSubtitleLanguage) ?? fallback.secondSubtitleLanguage;
   const downloadTitleLanguage = source.downloadTitleLanguage === "ui" ? "ui" : normalizeLanguage(String(source.downloadTitleLanguage ?? "")) ?? fallback.downloadTitleLanguage;
   const streamSort = String(source.streamSort ?? "");
   const tileSize = String(source.tileSize ?? source.libraryTileSize ?? source.catalogTileSize ?? "");
@@ -155,7 +159,7 @@ function parseSettings(value: unknown): Settings {
     concurrentDownloads: number("concurrentDownloads", 8),
     parallelPerProvider: number("parallelPerProvider", 8),
     downloadSegments: number("downloadSegments", 8),
-    uiLanguage, audioLanguage, subtitleLanguage, downloadTitleLanguage,
+    uiLanguage, audioLanguage, subtitleLanguage, secondSubtitleLanguage, downloadTitleLanguage,
     mergeByName: boolean("mergeByName"),
     streamSort: STREAM_SORTS.has(streamSort) || streamSort === "recommended" || streamSort.startsWith("rule:")
       ? streamSort
@@ -166,6 +170,7 @@ function parseSettings(value: unknown): Settings {
     skipSegmentsAuto: boolean("skipSegmentsAuto"),
     hideSpoilers: boolean("hideSpoilers"),
     skipBackSubtitles: boolean("skipBackSubtitles"),
+    subtitleMenuPreferredOnly: boolean("subtitleMenuPreferredOnly"),
     stillWatching: STILL_WATCHING.includes(stillWatching as StillWatching)
       ? stillWatching as StillWatching
       : fallback.stillWatching,

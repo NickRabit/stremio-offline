@@ -361,8 +361,8 @@ playback passes the point the skip started from; a chain of skips counts from
 the first one, a jump further back than 30 seconds is navigation and shows
 nothing, and picking a subtitle, the subtitle icon or <kbd>c</kbd> ends the
 replay. On the web a quick-hidden track is simply drawn again; with subtitles
-off, an addon subtitle in the account's subtitle language (else the spoken
-language) is mounted for the replay. Embedded subtitles are not used there,
+off, an addon subtitle in the account's first subtitle language, then its
+second, else the spoken language is mounted for the replay. Embedded subtitles are not used there,
 because reading them would restart the server's subtitle reader. On Android TV
 an embedded text track that the television draws itself in direct play is
 selected for the replay, otherwise the addon subtitle; the server is never
@@ -374,10 +374,17 @@ later; **Back in step** resets it. The adjustment lasts for this playback sessio
 
 **Settings** pick preferred audio and subtitle languages. The first-run
 interface language seeds both preferences. Audio selection prefers that
-language, then English, then a default or first available track. Embedded
-subtitles prefer a full track in the chosen language or English; if the audio
-already matches your preferred audio language, only a matching forced subtitle
-track is selected automatically. See [Languages](languages.md).
+language, then English, then a default or first available track.
+
+Subtitle selection prefers the first subtitle language from anywhere, embedded
+before addon. It then uses the account's second subtitle language the same way.
+The second language defaults to English and can be set to none. Full embedded
+tracks come before addon tracks in their language, and forced-only embedded
+tracks come last. If the audio already matches your preferred audio language,
+only a forced subtitle track in the first subtitle language is selected
+automatically. The optional subtitle-menu filter hides other languages while
+keeping Off, the selected subtitles, untagged tracks and a **More languages…**
+entry for the rest of the title. See [Languages](languages.md).
 
 In the source list, language is guessed from the title the addon sent. The
 selected source also shows the real languages found by probing the file.

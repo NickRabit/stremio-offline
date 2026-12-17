@@ -7,7 +7,7 @@ import { ApiError, api, describeError, guardChildRequest, subtitleUrl } from "./
 import { useChildMode } from "./child-mode";
 import { hlsIfLoaded, loadHls } from "./hls-loader";
 import { watchSidecar } from "./player-sidecar";
-import { label, pickAddonSubtitle } from "./languages";
+import { label, languageCode, pickAddonSubtitle } from "./languages";
 import { hostOf, report } from "./diagnostics";
 import { releaseMediaElement, AHEAD_CATCHUP_MS, HLS_PLAYER_CONFIG, ignoreHlsErrorDuringRestart, planDecodeRecovery, planSeek, recordDecodeRecover, watchDirectStart, watchRemuxStart, waitForSeekable } from "./player-hls";
 import { clampVolume, readVolume, writeVolume } from "./player-volume";
@@ -70,7 +70,7 @@ export interface PlayerSources {
   onSwitch: (stream: Stream, positionSeconds: number) => Promise<void> | void;
 }
 
-interface Props { previousTitle?: string; onPrevious?: () => Promise<boolean>; nextTitle?: string; nextBusy?: boolean; onNext?: () => Promise<boolean>; autoNext?: boolean; open: boolean; title: string; stream: Stream | null; subtitles: Subtitle[]; subtitleLanguage: string; audioLanguage: string; onPreferences?: (preferences: { audioLanguage?: string; subtitleLanguage?: string | null }) => void; progressKey?: string; progressPoster?: string; progressAddonKey?: string; favorite?: boolean; fromBeginning?: boolean; onToggleFavorite?: () => void; onDownload: () => Promise<boolean>; onSaveElsewhere?: () => void; onDeviceDownload: () => Promise<boolean>; onProgressSaved?: (key: string) => void; onClose: () => void; upNextAt?: UpNextAt; skipSegmentsAuto?: boolean; skipBackSubtitles?: boolean; stillWatching?: StillWatching; shuffle?: boolean;
+interface Props { previousTitle?: string; onPrevious?: () => Promise<boolean>; nextTitle?: string; nextBusy?: boolean; onNext?: () => Promise<boolean>; autoNext?: boolean; open: boolean; title: string; stream: Stream | null; subtitles: Subtitle[]; subtitleLanguage: string; secondSubtitleLanguage?: string; subtitleMenuPreferredOnly?: boolean; audioLanguage: string; onPreferences?: (preferences: { audioLanguage?: string; subtitleLanguage?: string | null }) => void; progressKey?: string; progressPoster?: string; progressAddonKey?: string; favorite?: boolean; fromBeginning?: boolean; onToggleFavorite?: () => void; onDownload: () => Promise<boolean>; onSaveElsewhere?: () => void; onDeviceDownload: () => Promise<boolean>; onProgressSaved?: (key: string) => void; onClose: () => void; upNextAt?: UpNextAt; skipSegmentsAuto?: boolean; skipBackSubtitles?: boolean; stillWatching?: StillWatching; shuffle?: boolean;
   /** The catalogue title on screen (`series:tt…:1:2`) when the progress key names a library file instead. */
   catalogueKey?: string;
   /** The playing title's sources; absent for a place that offers none at all. */
@@ -308,7 +308,7 @@ const SKIP_KEY: Record<SegmentKind, Key> = {
   outro: "player.skipOutro",
 };
 
-export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext, autoNext, open, title, stream, subtitles, subtitleLanguage, audioLanguage, onPreferences, progressKey, progressPoster, progressAddonKey, favorite, fromBeginning = false, onToggleFavorite, onDownload, onSaveElsewhere, onDeviceDownload, onProgressSaved, onClose, sources, startAtSeconds, sourceProfiles = null, defaultSort, upNextAt, skipSegmentsAuto = false, skipBackSubtitles = false, stillWatching, shuffle = false, catalogueKey, subtitleStyle, subtitleStyleHdr }: Props) {
+export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext, autoNext, open, title, stream, subtitles, subtitleLanguage, secondSubtitleLanguage = "en", subtitleMenuPreferredOnly = false, audioLanguage, onPreferences, progressKey, progressPoster, progressAddonKey, favorite, fromBeginning = false, onToggleFavorite, onDownload, onSaveElsewhere, onDeviceDownload, onProgressSaved, onClose, sources, startAtSeconds, sourceProfiles = null, defaultSort, upNextAt, skipSegmentsAuto = false, skipBackSubtitles = false, stillWatching, shuffle = false, catalogueKey, subtitleStyle, subtitleStyleHdr }: Props) {
   const { child } = useChildMode();
   // Subscribes the whole overlay to the language, so a switch behind it redraws every label.
   useI18n();
@@ -336,6 +336,8 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const videoRef = useRef<HTMLVideoElement>(null);
   const audioPreferenceRef = useRef(audioLanguage);
   const subtitlePreferenceRef = useRef<string | null>(subtitleLanguage);
+  const autoSubtitleRef = useRef(true);
+  const [allSubtitleLanguages, setAllSubtitleLanguages] = useState(false);
   const [upNext, setUpNext] = useState(false);
   const [upNextSeconds, setUpNextSeconds] = useState(5);
   const [stillAsk, setStillAsk] = useState(false);
@@ -408,6 +410,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     thresholdDismissedRef.current = false;
     setStillAsk(false);
   }, [stream, progressKey]);
+  useEffect(() => { setAllSubtitleLanguages(false); }, [stream]);
 
   useEffect(() => {
     setSegments(null);
@@ -689,10 +692,34 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   // projection says the account's right is there, and only an explicit refusal hides it.
   const canSaveToDevice = !child && (remoteSource ? stream?.capabilities?.downloadToDevice === true : stream?.capabilities?.downloadToDevice !== false);
   const addonSubtitles = [...(stream?.subtitles ?? []), ...subtitles];
+  const preferredSubtitleCode = languageCode(subtitleLanguage);
+  const secondSubtitleCode = secondSubtitleLanguage === "none"
+    || languageCode(secondSubtitleLanguage) === preferredSubtitleCode
+    ? ""
+    : languageCode(secondSubtitleLanguage);
+  const addonSubtitleLanguages = [...new Set(addonSubtitles.map((item) => languageCode(item.lang)).filter(Boolean))];
   const subtitleValue = session?.subtitleTrack !== null && session?.subtitleTrack !== undefined
     ? `embedded:${session.subtitleTrack}`
     : addonSubtitle ? `addon:${addonSubtitles.indexOf(addonSubtitle)}` : "off";
-  const replaySubtitle = pickReplaySubtitle(addonSubtitles, subtitleLanguage, session?.audioTracks[session.audioTrack]?.language);
+  const replaySubtitle = pickReplaySubtitle(addonSubtitles, subtitleLanguage, session?.audioTracks[session.audioTrack]?.language, secondSubtitleLanguage);
+  const filterSubtitleMenu = subtitleMenuPreferredOnly && !allSubtitleLanguages;
+  const keepsEmbeddedSubtitle = (track: Track) => {
+    const code = languageCode(track.language);
+    return !code || code === "und" || code === preferredSubtitleCode || (Boolean(secondSubtitleCode) && code === secondSubtitleCode)
+      || subtitleValue === `embedded:${track.index}`;
+  };
+  const keepsAddonSubtitle = (item: Subtitle, index: number) => {
+    const code = languageCode(item.lang);
+    return !code || code === preferredSubtitleCode || (Boolean(secondSubtitleCode) && code === secondSubtitleCode)
+      || subtitleValue === `addon:${index}`;
+  };
+  const embeddedSubtitleOptions = (session?.subtitleTracks ?? [])
+    .filter((track) => !filterSubtitleMenu || keepsEmbeddedSubtitle(track));
+  const addonSubtitleOptions = addonSubtitles
+    .map((item, index) => ({ item, index }))
+    .filter(({ item, index }) => !filterSubtitleMenu || keepsAddonSubtitle(item, index));
+  const hasHiddenSubtitleOptions = filterSubtitleMenu
+    && (embeddedSubtitleOptions.length < (session?.subtitleTracks.length ?? 0) || addonSubtitleOptions.length < addonSubtitles.length);
   const replaySource = (): "hidden" | "addon" | "none" => {
     if (subtitlesHidden && (subtitleValue !== "off" || session?.sidecarUrl)) return "hidden";
     if (subtitleValue === "off" && !session?.sidecarUrl && replaySubtitle) return "addon";
@@ -1112,7 +1139,12 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     }
     sessionRef.current = next.id; modeRef.current = next.mode; offsetRef.current = next.offset;
     audioPreferenceRef.current = next.audioTracks[next.audioTrack]?.language ?? audioPreferenceRef.current;
-    if (next.subtitleTrack !== null) subtitlePreferenceRef.current = next.subtitleTracks[next.subtitleTrack]?.language ?? subtitlePreferenceRef.current;
+    const chosenSubtitleLanguage = next.subtitleTrack !== null ? next.subtitleTracks[next.subtitleTrack]?.language : undefined;
+    const chosenIsSecond = Boolean(secondSubtitleCode) && languageCode(chosenSubtitleLanguage) === secondSubtitleCode;
+    if (chosenSubtitleLanguage !== undefined
+      && (!chosenIsSecond || languageCode(subtitlePreferenceRef.current ?? undefined) === secondSubtitleCode)) {
+      subtitlePreferenceRef.current = chosenSubtitleLanguage;
+    }
     onPreferences?.({ audioLanguage: audioPreferenceRef.current, subtitleLanguage: subtitlePreferenceRef.current });
     setSession(next); setOffset(next.offset); showTime(next.offset);
     if (next.duration) { probeDurationRef.current = next.duration; setDuration(next.duration); }
@@ -1144,6 +1176,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     let disposed = false; const video = videoRef.current; const epoch = ++seekEpochRef.current;
     const handoff = sourceHandoffRef.current?.sourceId === stream.sourceId ? sourceHandoffRef.current : null;
     const handoffSubtitle = carriedSubtitle(handoff, addonSubtitles);
+    autoSubtitleRef.current = !handoff || (handoff.subtitleTrack === null && handoff.addonSubtitle === null);
     pendingSubtitleRef.current = handoff?.addonSubtitle && !handoffSubtitle && stream.sourceId
       ? { sourceId: stream.sourceId, addonSubtitle: handoff.addonSubtitle, addonSubtitleIndex: handoff.addonSubtitleIndex }
       : null;
@@ -1169,7 +1202,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       const from = startAtSeconds !== undefined ? Math.max(0, startAtSeconds) : initialPlaybackPosition(saved, null, fromBeginning);
       if (from) setResumedFrom(from);
       return { created: await api.startPlayback(stream, capabilities(), from, addonSubtitles.map((item) => item.subtitleId), {
-        audioLanguage: audioPreferenceRef.current, subtitleLanguage: subtitlePreferenceRef.current,
+        audioLanguage: audioPreferenceRef.current, subtitleLanguage: subtitlePreferenceRef.current, addonSubtitleLanguages,
         ...(handoff ? {
           audioTrack: handoff.audioTrack, subtitleTrack: handoff.subtitleTrack, quality: handoff.quality,
         } : {}),
@@ -1196,7 +1229,10 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       // The server has chosen among the tracks the film carries; an addon fills the gap only
       // where the film left one, and by the same rule -- silence over understood dialogue.
       if (!handoff && created.subtitleTrack === null && !created.sidecarUrl) {
-        if (subtitlePreferenceRef.current !== null) setAddonSubtitle(pickAddonSubtitle(addonSubtitles, subtitlePreferenceRef.current ?? subtitleLanguage, created.audioTracks[created.audioTrack]?.language, audioPreferenceRef.current));
+        if (subtitlePreferenceRef.current !== null) setAddonSubtitle(pickAddonSubtitle(
+          addonSubtitles, subtitlePreferenceRef.current ?? subtitleLanguage,
+          created.audioTracks[created.audioTrack]?.language, audioPreferenceRef.current, secondSubtitleLanguage,
+        ));
       }
     }).catch((value) => {
       // A newer film already owns the player. Writing here would put the old failure on it
@@ -1365,7 +1401,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
           // A new HLS session starts at the target; a direct stream is moved by the browser.
           try {
             next = await api.startPlayback(stream!, capabilities(), requested, addonSubtitles.map((item) => item.subtitleId), {
-              audioLanguage: audioPreferenceRef.current, subtitleLanguage: subtitlePreferenceRef.current,
+              audioLanguage: audioPreferenceRef.current, subtitleLanguage: subtitlePreferenceRef.current, addonSubtitleLanguages,
               // The same file, so the same track numbers: what the viewer picked by hand comes along.
               ...(currentSessionRef.current ? {
                 audioTrack: currentSessionRef.current.audioTrack,
@@ -1547,6 +1583,40 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     }
   };
 
+  useEffect(() => {
+    if (!open || !session || !autoSubtitleRef.current || subtitlePreferenceRef.current === null) return;
+    // Late addon subtitles can only improve a choice the start made by itself: the language the
+    // viewer reads before the second one, and never over dialogue they already understand.
+    const spoken = session.audioTracks[session.audioTrack]?.language;
+    if (audioPreferenceRef.current && spoken === audioPreferenceRef.current) return;
+    const preferred = languageCode(subtitlePreferenceRef.current ?? undefined);
+    const second = secondSubtitleLanguage === "none" || languageCode(secondSubtitleLanguage) === preferred
+      ? ""
+      : languageCode(secondSubtitleLanguage);
+    const addonIn = (language: string) => language
+      ? addonSubtitles.find((item) => languageCode(item.lang) === language) ?? null
+      : null;
+    const preferredAddon = addonIn(preferred);
+    const secondAddon = addonIn(second);
+    const embedded = session.subtitleTrack !== null ? session.subtitleTracks[session.subtitleTrack] : undefined;
+    const shownLanguage = embedded ? languageCode(embedded.language) : languageCode(addonSubtitle?.lang);
+    const nothingShown = session.subtitleTrack === null && addonSubtitle === null;
+    let target: Subtitle | null = null;
+    if (nothingShown) target = preferredAddon ?? secondAddon;
+    else if (second && shownLanguage === second && preferredAddon) target = preferredAddon;
+    else if (embedded?.forced && shownLanguage === preferred && preferredAddon) target = preferredAddon;
+    if (!target) return;
+
+    let active = true;
+    void (async () => {
+      if (embedded) await changeSubtitle(null);
+      if (active) setAddonSubtitle(target);
+    })();
+    return () => { active = false; };
+    // The session as well: subtitles that answered while the start was in flight are looked at
+    // once it is there, since the start itself went out without them.
+  }, [open, session?.id, stream?.sourceId, stream?.subtitles, subtitles]);
+
   /** Another track or quality means another FFmpeg mapping, so the conversion restarts at the current position. */
   const changeTrack = async (changes: { audio?: number; subtitle?: number | null; quality?: number | null }) => {
     const id = sessionRef.current; if (!id) return;
@@ -1687,6 +1757,8 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   nudgeSubtitlesRef.current = nudgeSubtitles;
 
   const chooseSubtitle = async (value: string) => {
+    if (value === "more") return;
+    autoSubtitleRef.current = false;
     // Touching the picker is an explicit instruction, so it always ends the quick hide:
     // the chosen track shows up right away and turning subtitles off clears the crossed icon.
     pendingSubtitleRef.current = null;
@@ -2607,10 +2679,14 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
           aria-pressed={!subtitlesHidden} aria-label={subtitlesHidden ? t("player.showSubtitles") : t("player.hideSubtitles")}>
           {subtitlesHidden ? <CaptionsOff /> : <Captions />}
         </button>
-        <select aria-label={t("player.subtitles")} value={subtitleValue} onChange={(event) => void chooseSubtitle(event.target.value)}>
+        <select aria-label={t("player.subtitles")} value={subtitleValue} onChange={(event) => {
+          if (event.target.value === "more") setAllSubtitleLanguages(true);
+          else void chooseSubtitle(event.target.value);
+        }}>
           <option value="off">{t("player.subtitlesOff")}</option>
-          {session?.subtitleTracks.map((track) => <option key={`e${track.index}`} value={`embedded:${track.index}`}>{t("player.embedded")} · {trackLabel(track)}</option>)}
-          {addonSubtitles.map((item, index) => <option key={`a${index}`} value={`addon:${index}`}>{t("player.fromAddon")} · {label(item.lang)}{item.addonName ? ` · ${item.addonName}` : ""}</option>)}
+          {embeddedSubtitleOptions.map((track) => <option key={`e${track.index}`} value={`embedded:${track.index}`}>{t("player.embedded")} · {trackLabel(track)}</option>)}
+          {addonSubtitleOptions.map(({ item, index }) => <option key={`a${index}`} value={`addon:${index}`}>{t("player.fromAddon")} · {label(item.lang)}{item.addonName ? ` · ${item.addonName}` : ""}</option>)}
+          {hasHiddenSubtitleOptions && <option value="more">{t("player.subtitlesMoreLanguages")}</option>}
         </select>
       </div>}
 

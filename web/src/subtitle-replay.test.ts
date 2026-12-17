@@ -61,6 +61,14 @@ describe("pickReplaySubtitle", () => {
     expect(pickReplaySubtitle(items.slice(0, 2), "en", "de")).toBeNull();
   });
 
+  it("puts the account's second subtitle language between preferred and spoken", () => {
+    const items = [
+      { subtitleId: "spoken", lang: "cs" },
+      { subtitleId: "second", lang: "eng" },
+    ];
+    expect(pickReplaySubtitle(items, "de", "cs", "en")?.subtitleId).toBe("second");
+  });
+
   it("never matches a blank language", () => {
     expect(pickReplaySubtitle([{ subtitleId: "blank", lang: "" }], "", "")).toBeNull();
     expect(pickReplaySubtitle([{ subtitleId: "blank", lang: "  " }], "en")).toBeNull();
