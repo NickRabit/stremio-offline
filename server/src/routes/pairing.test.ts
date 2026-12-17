@@ -847,6 +847,7 @@ test("a failed first-delivery success write revokes the issued session", async (
   assert.equal(failed.status, 503);
   assert.equal(await keyOf(failed), "err.signInUnavailable");
   assert.equal(failed.headers.get("set-cookie"), null);
+  assert.deepEqual(harness.store.deviceAccounts(), {});
   assert.equal(Object.keys(findUserById(harness.store.users(), harness.user.id)?.revoked ?? {}).length, 1);
 
   const next = await api(harness, "/api/auth/pair/poll", {
@@ -981,4 +982,45 @@ test("the first-delivery write re-checks the approving session", async (t) => {
   assert.equal(delivered.status, 410);
   assert.equal(delivered.headers.get("set-cookie"), null);
   assert.deepEqual(harness.store.deviceAccounts(), {});
+});
+
+test("pairing first delivery requires the starting device credential to still match", async (t) => {
+  for (const change of ["changed", "missing"] as const) {
+    const harness = await mount();
+    t.after(harness.close);
+    const secret = "tv-device-secret";
+    await harness.store.update((state) => {
+      state.deviceAccounts = {
+        "tv-device": {
+          credential: hashDeviceSecret(secret),
+          description: "Living room TV",
+          entries: {},
+        },
+      };
+    });
+    const startedResponse = await api(harness, "/api/auth/pair/start", {
+      cookie: `${DEVICE_COOKIE}=${deviceCookieValue("tv-device", secret)}`,
+      body: { deviceLabel: "Living room TV" },
+    });
+    assert.equal(startedResponse.status, 201);
+    const started = await startedResponse.json() as { code: string; pollToken: string };
+    await approveAs(harness, started.code);
+    harness.now.value += PAIRING_INTERVAL_MS;
+    harness.beforeNextUpdate(async () => {
+      await harness.store.update((state) => {
+        if (change === "missing") delete state.deviceAccounts!["tv-device"];
+        else state.deviceAccounts!["tv-device"]!.credential = hashDeviceSecret("different-device-secret");
+      });
+    });
+    const delivered = await api(harness, "/api/auth/pair/poll", { body: { pollToken: started.pollToken } });
+    assert.equal(delivered.status, 410, change);
+    assert.equal(await keyOf(delivered), "err.pairInvalid", change);
+    assert.equal(delivered.headers.get("set-cookie"), null, change);
+    const record = harness.store.deviceAccounts()["tv-device"];
+    if (change === "missing") assert.equal(record, undefined);
+    else {
+      assert.equal(record?.active, undefined);
+      assert.deepEqual(record?.entries, {});
+    }
+  }
 });

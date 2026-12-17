@@ -55,9 +55,30 @@ export function registerSignedInDeviceRoutes(app: express.Application, deps: Dev
     if (!user) return listed;
     const now = Date.now();
     for (const [key, record] of Object.entries(store.deviceAccounts())) {
+      const slot = record.active;
+      if (slot?.userId === userId && !devices.has(key)) {
+        const entry = record.entries[userId];
+        const seenAt = entry?.addedAt ?? now;
+        listed.push({
+          id: rememberedId(key, userId),
+          name: record.description,
+          customName: null,
+          reportedName: null,
+          description: record.description,
+          kind: deviceKind(record.description),
+          address: null,
+          home: null,
+          firstSeenAt: seenAt,
+          lastSeenAt: seenAt,
+          active: true,
+          playing: deps.playingSids().has(slot.sid),
+          current: key === currentKey,
+          expiresAt: observedExpiry(slot, devices.expiryOf(key, slot.sid)),
+        });
+        continue;
+      }
       const entry = record.entries[userId];
       if (!entry || entryState(entry, user, now) === "gone") continue;
-      const slot = record.active;
       if (slot?.userId === userId
         && !user.revoked?.[slot.sid]
         && observedExpiry(slot, devices.expiryOf(key, slot.sid)) > now) continue;
@@ -90,16 +111,26 @@ export function registerSignedInDeviceRoutes(app: express.Application, deps: Dev
     return undefined;
   };
 
-  const forgetRemembered = async (userId: string, id: string): Promise<void> => {
+  const forgetRemembered = async (userId: string, id: string, currentKey?: string): Promise<void> => {
     const key = rememberedKey(userId, id);
     if (!key) throw unknownDevice();
+    if (key === currentKey) {
+      throw new AppError("Use Sign out to sign out this device.", "err.deviceIsCurrent", 409);
+    }
     let recordLeft = false;
+    let revoked: string[] = [];
     await store.update((state) => {
-      if (!state.deviceAccounts?.[key]?.entries[userId]) throw unknownDevice();
-      forgetEntry(state, key, userId, Date.now());
+      const now = Date.now();
+      const record = state.deviceAccounts?.[key];
+      if (!record?.entries[userId]) throw unknownDevice();
+      if (record.active?.userId === userId) {
+        revoked = leaveActive(state, key, now, devices.expiryOf(key, record.active.sid));
+      }
+      forgetEntry(state, key, userId, now);
       recordLeft = Boolean(state.deviceAccounts?.[key]);
     });
     if (!recordLeft) devices.forget(key);
+    for (const sid of revoked) await deps.stopOwnedPlayback(sid);
   };
 
   const nameOf = (value: unknown): string | null => {
@@ -172,7 +203,7 @@ export function registerSignedInDeviceRoutes(app: express.Application, deps: Dev
     const { user, info } = adult(req);
     const id = String(req.params.id);
     if (id.startsWith("rem_")) {
-      await forgetRemembered(user.id, id);
+      await forgetRemembered(user.id, id, deviceKeyOf(info));
       log("INFO", "Remembered device removed remotely", { username: user.username });
       res.status(204).end();
       return;
@@ -285,8 +316,9 @@ export function registerSignedInDeviceRoutes(app: express.Application, deps: Dev
   app.delete("/api/users/:id/devices/:deviceId", asyncRoute(async (req, res) => {
     const { actor, user } = target(req);
     const deviceId = String(req.params.deviceId);
+    const info = deps.currentSession(req);
     if (deviceId.startsWith("rem_")) {
-      await forgetRemembered(user.id, deviceId);
+      await forgetRemembered(user.id, deviceId, info ? deviceKeyOf(info) : undefined);
       log("INFO", "Remembered device removed by an administrator", {
         actor: actor.username, actorId: actor.id, username: user.username, userId: user.id,
       });
@@ -295,7 +327,6 @@ export function registerSignedInDeviceRoutes(app: express.Application, deps: Dev
     }
     const found = devices.find(user.id, deviceId, store.users());
     if (!found) throw unknownDevice();
-    const info = deps.currentSession(req);
     if (info && found.key === deviceKeyOf(info)) {
       throw new AppError("Use Sign out to sign out this device.", "err.deviceIsCurrent", 409);
     }

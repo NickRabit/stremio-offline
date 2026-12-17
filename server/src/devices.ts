@@ -318,6 +318,10 @@ export class DeviceRegistry {
     return row?.customName ?? row?.reportedName ?? undefined;
   }
 
+  has(key: string): boolean {
+    return this.byKey.has(key);
+  }
+
   validRows(users: readonly UserRecord[]): Array<{ key: string; userId: string; sid: string; expiresAt: number }> {
     const now = this.now();
     const rows: Array<{ key: string; userId: string; sid: string; expiresAt: number }> = [];

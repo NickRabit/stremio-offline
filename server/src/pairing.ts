@@ -25,6 +25,7 @@ interface PairingRecord {
   code: string;
   deviceLabel: string;
   deviceKey?: string;
+  deviceCredential?: string | null;
   pollDigest: string;
   createdAt: number;
   expiresAt: number;
@@ -54,6 +55,7 @@ export type PairingPoll =
     token: string;
     sid: string;
     deviceKey: string;
+    deviceCredential?: string | null;
     expiresAt: number;
     maxAgeSeconds: number;
     firstDelivery: boolean;
@@ -148,7 +150,11 @@ export class PairingRegistry {
     this.randomBytes = runtime.randomBytes ?? cryptoRandomBytes;
   }
 
-  start(deviceLabelValue: unknown, deviceKeyValue?: string): PairingStart {
+  start(
+    deviceLabelValue: unknown,
+    deviceKeyValue?: string,
+    deviceCredentialValue?: string | null,
+  ): PairingStart {
     const deviceLabel = typeof deviceLabelValue === "string" ? deviceLabelValue.trim() : "";
     if (!deviceLabel || deviceLabel.length > 80 || CONTROL.test(deviceLabel)) {
       throw new PairingError("Enter a device name of at most 80 characters.", "err.invalidRequest", 400);
@@ -166,7 +172,12 @@ export class PairingRegistry {
     const record: PairingRecord = {
       code,
       deviceLabel,
-      ...(typeof deviceKeyValue === "string" && deviceKeyValue ? { deviceKey: deviceKeyValue } : {}),
+      ...(typeof deviceKeyValue === "string" && deviceKeyValue
+        ? {
+          deviceKey: deviceKeyValue,
+          ...(deviceCredentialValue !== undefined ? { deviceCredential: deviceCredentialValue } : {}),
+        }
+        : {}),
       pollDigest: digest(pollToken),
       createdAt: now,
       expiresAt: now + PAIRING_TTL_MS,
@@ -239,6 +250,7 @@ export class PairingRegistry {
         token,
         sid,
         deviceKey,
+        ...(record.deviceCredential !== undefined ? { deviceCredential: record.deviceCredential } : {}),
         expiresAt,
         maxAgeSeconds: record.issued.maxAgeSeconds,
         firstDelivery: true,
@@ -272,6 +284,7 @@ export class PairingRegistry {
       token: issued.token,
       sid: issued.sid,
       deviceKey: record.deviceKey ?? issued.sid,
+      ...(record.deviceCredential !== undefined ? { deviceCredential: record.deviceCredential } : {}),
       expiresAt: issued.expiresAt,
       maxAgeSeconds: issued.maxAgeSeconds,
       firstDelivery: false,

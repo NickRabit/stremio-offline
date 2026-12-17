@@ -109,6 +109,15 @@ export function entryState(
   return now >= entry.expiresAt ? "expired" : "usable";
 }
 
+export function hasDeviceEntry(
+  record: DeviceRecord | undefined,
+  user: UserRecord,
+  now: number,
+): boolean {
+  const entry = record?.entries[user.id];
+  return Boolean(entry && entryState(entry, user, now) !== "gone");
+}
+
 export const childPolicy = (record: DeviceRecord | undefined, activeUser: UserRecord | undefined): boolean =>
   Boolean(record?.childLatch) || Boolean(activeUser?.child);
 
@@ -272,6 +281,32 @@ export function removeAccountFromDevices(state: State, userId: string, now: numb
   }
 }
 
+export function compensateHandoff(
+  state: State,
+  input: { key: string; userId: string; sid: string; expiresAt: number; hadEntry: boolean },
+  now: number,
+): void {
+  const user = findUserById(state.users ?? [], input.userId);
+  if (user) {
+    const ledger = {
+      ...pruneRevoked(user.revoked, now),
+      [input.sid]: revocationExpiry(
+        { expiresAt: input.expiresAt, maxExpiresAt: input.expiresAt },
+        sessionLifetimeMs(user),
+        now,
+      ),
+    };
+    state.users = (state.users ?? []).map((candidate) => candidate.id === user.id
+      ? { ...candidate, revoked: ledger }
+      : candidate);
+  }
+  const record = state.deviceAccounts?.[input.key];
+  if (!record) return;
+  if (record.active?.sid === input.sid) delete record.active;
+  if (!input.hadEntry) delete record.entries[input.userId];
+  pruneRecord(state, input.key, now);
+}
+
 export function ensureRecord(state: State, key: string, description: string): DeviceRecord {
   state.deviceAccounts ??= {};
   state.deviceAccounts[key] ??= { description, entries: {} };
@@ -280,8 +315,7 @@ export function ensureRecord(state: State, key: string, description: string): De
 
 export function handOff(state: State, input: Handoff, now: number): { revoked: string[] } {
   const existing = state.deviceAccounts?.[input.key];
-  const existingEntry = existing?.entries[input.user.id];
-  const hasEntry = Boolean(existingEntry && entryState(existingEntry, input.user, now) !== "gone");
+  const hasEntry = hasDeviceEntry(existing, input.user, now);
   const record = ensureRecord(state, input.key, input.description);
   if (!hasEntry && accountCount(record, now, state.users ?? []) >= DEVICE_ACCOUNT_LIMIT) {
     throw new AppError("Too many accounts on this device.", "err.tooManyAccounts", 409);

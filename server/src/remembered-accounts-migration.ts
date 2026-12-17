@@ -88,6 +88,7 @@ export async function consumeLegacySeed(
       { renewEntry: session.remember, proof: false },
       now,
     );
+    if (!session.remember) return;
     for (const userId of seed.userIds) {
       if (userId === live.id) continue;
       const remembered = findUserById(state.users ?? [], userId);

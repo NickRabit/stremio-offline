@@ -143,8 +143,8 @@ test("consuming a remembered seed creates the child latch and legacy entries onc
   assert.equal(h.store.deviceAccounts()["child-tv"]?.entries[adult.id], undefined);
 });
 
-test("a one-off session keeps its slot and legacy entries without remembering itself", async (t) => {
-  const owner = account("owner");
+test("a one-off session keeps its slot and child latch without any entries", async (t) => {
+  const owner = account("owner", { child: true });
   const other = account("other");
   const h = await harness(t, [owner, other]);
   await h.store.update((state) => {
@@ -158,8 +158,9 @@ test("a one-off session keeps its slot and legacy entries without remembering it
   );
   const record = h.store.deviceAccounts()["one-off-tv"]!;
   assert.equal(record.active?.remember, false);
+  assert.equal(record.childLatch, true);
   assert.equal(record.entries[owner.id], undefined);
-  assert.equal(record.entries[other.id]?.legacy, true);
+  assert.equal(record.entries[other.id], undefined);
 });
 
 test("a mismatched or expired seed is deleted without creating a device record", async (t) => {

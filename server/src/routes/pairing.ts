@@ -4,7 +4,8 @@ import {
 } from "../auth.js";
 import { clientAddress, clientAddressLabel } from "../client-address.js";
 import {
-  deviceCookieValue, ensureRecord, handOff, hashDeviceSecret, newDeviceSecret, PENDING_CREDENTIAL_MS,
+  compensateHandoff, deviceCookieValue, ensureRecord, handOff, hasDeviceEntry, hashDeviceSecret,
+  newDeviceSecret, PENDING_CREDENTIAL_MS,
 } from "../device-accounts.js";
 import { AppError } from "../errors.js";
 import { log } from "../logger.js";
@@ -83,6 +84,8 @@ export function registerPairingRoutes(
   app.post("/api/auth/pair/start", privateResponse, startLimit, asyncRoute(async (req, res) => {
     assertUnrestricted();
     const client = clientAddress(req);
+    const device = ctx.currentDevice(req);
+    const deviceCredential = device?.record ? device.record.credential ?? null : undefined;
     try {
       const verdict = await guard.sourceBan(client);
       if (verdict.banned) {
@@ -94,7 +97,7 @@ export function registerPairingRoutes(
       throw error;
     }
     if (ctx.needsSetup()) throw new AppError("No account has been created yet.", "err.noAccount", 409);
-    const started = registry.start(req.body?.deviceLabel, ctx.currentDevice(req)?.key);
+    const started = registry.start(req.body?.deviceLabel, device?.key, deviceCredential);
     res.status(201).json(publicUrl ? { ...started, publicUrl } : started);
   }));
 
@@ -161,6 +164,7 @@ export function registerPairingRoutes(
         if (result.status === "pending") return { kind: "pending" };
         let deviceCredential: string | undefined;
         let revoked: string[] = [];
+        let hadEntry = false;
         let event: string | undefined;
         if (result.firstDelivery) {
           const now = Date.now();
@@ -174,6 +178,11 @@ export function registerPairingRoutes(
             const live = findUserById(state.users ?? [], result.userId);
             if (!live) throw new PairingError("This code is invalid or no longer available.", "err.pairInvalid", 410);
             const existing = state.deviceAccounts?.[result.deviceKey];
+            if (result.deviceCredential !== undefined
+              && (!existing || existing.credential !== (result.deviceCredential ?? undefined))) {
+              throw new PairingError("This code is invalid or no longer available.", "err.pairInvalid", 410);
+            }
+            hadEntry = hasDeviceEntry(existing, live, now);
             revoked = handOff(state, {
               key: result.deviceKey,
               user: live,
@@ -203,8 +212,16 @@ export function registerPairingRoutes(
               deviceName: result.deviceLabel,
             });
           } catch (error) {
+            await ctx.store.update((state) => compensateHandoff(state, {
+              key: result.deviceKey,
+              userId: result.userId,
+              sid: result.sid,
+              expiresAt: result.expiresAt,
+              hadEntry,
+            }, Date.now()));
+            const cancelled = registry.cancel(req.body?.pollToken);
+            cancelled.forget();
             if (error instanceof SignInPolicyError) {
-              await cancel(req.body?.pollToken);
               return { kind: "unavailable" };
             }
             throw error;

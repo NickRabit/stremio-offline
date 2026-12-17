@@ -8,10 +8,10 @@ import {
   type LoginReservation, type SessionInfo,
 } from "../auth.js";
 import {
-  accountCount, childMayLeave, childPolicy, deviceCookieValue, DEVICE_ACCOUNT_LIMIT, ensureRecord,
-  enterActive, handOff, hashDeviceSecret, leaveActive, listedEntries, matchCredential,
-  MAX_PENDING_CREDENTIALS, newDeviceSecret, observedExpiry, parseDeviceCookie, PENDING_CREDENTIAL_MS,
-  pruneRecord, removeAccountFromDevices, type DeviceRecord,
+  accountCount, childMayLeave, childPolicy, compensateHandoff, deviceCookieValue, DEVICE_ACCOUNT_LIMIT,
+  ensureRecord, enterActive, handOff, hasDeviceEntry, hashDeviceSecret, leaveActive, listedEntries,
+  matchCredential, MAX_PENDING_CREDENTIALS, newDeviceSecret, observedExpiry, parseDeviceCookie,
+  PENDING_CREDENTIAL_MS, pruneRecord, removeAccountFromDevices, type DeviceRecord,
 } from "../device-accounts.js";
 import { AppError, messageKeyOf } from "../errors.js";
 import { canonicalAddress, clientAddress, clientAddressKey, clientAddressLabel, type ClientAddress } from "../client-address.js";
@@ -376,6 +376,7 @@ export function registerAuthRoutes(
     const userAgent = req.get("user-agent");
     const deviceName = req.body?.deviceName;
     const requestDevice = ctx.currentDevice(req);
+    const requestDeviceCredential = requestDevice?.record ? requestDevice.record.credential ?? null : undefined;
     const restricted = restrictedMode();
     const refusal = await checkSourceBan(res, client, userAgent);
     if (refusal) return refusal;
@@ -464,6 +465,7 @@ export function registerAuthRoutes(
               remember,
               signIn.secret,
               restricted ? undefined : requestDevice?.key,
+              restricted ? undefined : requestDeviceCredential,
             ),
             event,
             user: signIn,
@@ -478,6 +480,7 @@ export function registerAuthRoutes(
         const firstDeviceHash = firstDeviceSecret ? hashDeviceSecret(firstDeviceSecret) : undefined;
         let deviceCredential: string | undefined;
         let revoked: string[] = [];
+        let hadEntry = false;
         let token = "";
         await ctx.store.update((state) => {
           const live = findUserById(state.users ?? [], signIn.id);
@@ -494,6 +497,7 @@ export function registerAuthRoutes(
             const description = deviceDescription(userAgent);
             const existing = state.deviceAccounts?.[key];
             const current = findUserById(state.users ?? [], live.id)!;
+            hadEntry = hasDeviceEntry(existing, current, now);
             revoked = handOff(state, {
               key,
               user: current,
@@ -524,14 +528,28 @@ export function registerAuthRoutes(
           );
         });
         for (const sid of revoked) await ctx.stopOwnedPlayback(sid);
-        const event = await gate.record({
-          outcome: "success",
-          address: client,
-          typedName: username,
-          userId: signIn.id,
-          userAgent,
-          deviceName,
-        });
+        let event: string | undefined;
+        try {
+          event = await gate.record({
+            outcome: "success",
+            address: client,
+            typedName: username,
+            userId: signIn.id,
+            userAgent,
+            deviceName,
+          });
+        } catch (error) {
+          if (!restricted) {
+            await ctx.store.update((state) => compensateHandoff(state, {
+              key,
+              userId: signIn.id,
+              sid: issuedSid,
+              expiresAt,
+              hadEntry,
+            }, Date.now()));
+          }
+          throw error;
+        }
         return {
           kind: "success",
           cookie: sessionCookie(token, remember, ctx.isSecure(req), remember ? Math.floor(lifetimeMs / 1000) : undefined),
@@ -671,6 +689,7 @@ export function registerAuthRoutes(
         let deviceCredential: string | undefined;
         let revoked: string[] = [];
         let newDevice = false;
+        let hadEntry = false;
         let token = "";
         try {
           await update(
@@ -682,9 +701,14 @@ export function registerAuthRoutes(
               }
               const at = Date.now();
               if (!restricted) {
-                const description = deviceDescription(userAgent);
                 const existing = state.deviceAccounts?.[issuedKey];
+                if (claims.deviceCredential !== undefined
+                  && (!existing || existing.credential !== (claims.deviceCredential ?? undefined))) {
+                  throw new AppError("The sign-in took too long. Enter your password again.", "err.challengeExpired", 401);
+                }
+                const description = deviceDescription(userAgent);
                 newDevice = !existing;
+                hadEntry = hasDeviceEntry(existing, live, at);
                 revoked = handOff(state, {
                   key: issuedKey,
                   user: live,
@@ -761,34 +785,47 @@ export function registerAuthRoutes(
         for (const sid of revoked) await ctx.stopOwnedPlayback(sid);
         const record = { outcome: "success" as const, address: client, userId: signedIn.id, userAgent, deviceName };
         let event: string | undefined;
-        if (pending) {
-          const marker = pending;
-          try {
-            const extra = matched.kind === "recovery"
-              ? ctx.security?.stageEvent({ change: "recoverySignIn", accountId: signedIn.id })
-              : undefined;
-            event = await gate.issue(record, marker, extra);
-          } catch (error) {
-            // An ambiguous commit must leave the factor reserved until SQLite confirms its outcome.
-            if (!await gate.issuanceExists(marker.id)) {
-              if (marker.recovery) {
-                try {
-                  await ctx.store.update((state) => settleSignIn(state, marker, false));
-                } catch {
-                  log("WARN", "Recovery code rollback deferred until startup", {});
+        try {
+          if (pending) {
+            const marker = pending;
+            try {
+              const extra = matched.kind === "recovery"
+                ? ctx.security?.stageEvent({ change: "recoverySignIn", accountId: signedIn.id })
+                : undefined;
+              event = await gate.issue(record, marker, extra);
+            } catch (error) {
+              // An ambiguous commit must leave the factor reserved until SQLite confirms its outcome.
+              if (!await gate.issuanceExists(marker.id)) {
+                if (marker.recovery) {
+                  try {
+                    await ctx.store.update((state) => settleSignIn(state, marker, false));
+                  } catch {
+                    log("WARN", "Recovery code rollback deferred until startup", {});
+                  }
                 }
+                throw error;
               }
-              throw error;
+              event = client.resolved ? marker.id : undefined;
             }
-            event = client.resolved ? marker.id : undefined;
+            try {
+              await ctx.store.update((state) => settleSignIn(state, marker, true));
+            } catch {
+              log("WARN", "A completed sign-in marker could not be cleared", {});
+            }
+          } else {
+            event = await gate.record(record);
           }
-          try {
-            await ctx.store.update((state) => settleSignIn(state, marker, true));
-          } catch {
-            log("WARN", "A completed sign-in marker could not be cleared", {});
+        } catch (error) {
+          if (!restricted) {
+            await ctx.store.update((state) => compensateHandoff(state, {
+              key: issuedKey,
+              userId: signedIn.id,
+              sid: issuedSid,
+              expiresAt,
+              hadEntry,
+            }, Date.now()));
           }
-        } else {
-          event = await gate.record(record);
+          throw error;
         }
         return {
           kind: "success",
