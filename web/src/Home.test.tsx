@@ -657,19 +657,34 @@ describe("Home", () => {
     expect(onVisible).toHaveBeenCalledWith(catalogRow);
   });
 
-  it("opens an addon shelf's whole catalogue from its heading, loaded or not", async () => {
+  it("opens an addon shelf's whole catalogue from its Show all, loaded or not, under a plain heading", async () => {
     const onOpenCatalog = vi.fn();
     await render({ addons: [catalogAddon], order: catalogOrder, rows: allEmpty({ [catalogRow]: rowState({ items: [discoveryCard()] }) }), onOpenCatalog });
-    const link = row(catalogRow)!.querySelector<HTMLButtonElement>(".home-catalog-link")!;
-    expect(link.textContent).toContain("Cinemeta · Popular (movie)");
-    expect(link.title).toBe("Open in catalogue");
-    await click(link);
+    const head = row(catalogRow)!.querySelector(".subhead")!;
+    // One control per header: the heading is text, the way in is the Show all every row uses.
+    expect(head.querySelector("h3")!.textContent).toBe("Cinemeta · Popular (movie)");
+    expect(head.querySelector("h3 button")).toBeNull();
+    const showAll = head.querySelectorAll<HTMLButtonElement>(".resume-show-all");
+    expect(showAll).toHaveLength(1);
+    expect(showAll[0]!.textContent).toBe("Show all");
+    expect(showAll[0]!.title).toBe("Open in catalogue");
+    // Shuffle comes first, Show all closes the header, as on every other row.
+    expect(head.lastElementChild).toBe(showAll[0]);
+    await click(showAll[0]!);
     expect(onOpenCatalog).toHaveBeenCalledWith(catalogRow);
-    expect(row("resume")?.querySelector(".home-catalog-link") ?? null).toBeNull();
 
     vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
     await render({ addons: [catalogAddon], order: catalogOrder, rows: allEmpty(), onOpenCatalog, onVisible: vi.fn() });
-    expect(row(catalogRow)!.querySelector(".home-catalog-link")).not.toBeNull();
+    const waiting = row(catalogRow)!.querySelector<HTMLButtonElement>(".subhead .resume-show-all")!;
+    await click(waiting);
+    expect(onOpenCatalog).toHaveBeenCalledTimes(2);
+  });
+
+  it("gives no row header a clickable heading", async () => {
+    await render({ addons: [catalogAddon], order: catalogOrder, rows: allEmpty({ [catalogRow]: rowState({ items: [discoveryCard()] }), resume: rowState({ items: [resumeFile()] }) }), onOpenCatalog: vi.fn() });
+    expect(host.querySelectorAll(".home-row h3")).not.toHaveLength(0);
+    expect(host.querySelectorAll(".home-row h3 button")).toHaveLength(0);
+    for (const head of host.querySelectorAll(".home-row .subhead")) expect(head.querySelectorAll(".resume-show-all").length).toBeLessThanOrEqual(1);
   });
 
   it("omits a new shelf with no items", async () => {

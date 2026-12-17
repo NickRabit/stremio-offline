@@ -378,6 +378,7 @@ rules.waitDays
 common.save
 tv.skipSegmentsAuto
 tv.hideSpoilers
+tv.skipBackSubtitles
 tv.backToSource
 library.mosaicAlt
 library.showInLibrary
@@ -559,6 +560,12 @@ tv.globalSearch.episodeRange
 detail.people
 detail.peopleHintTv
 detail.related
+detail.row.studio
+detail.row.cast
+detail.row.collection
+detail.row.showAll
+detail.row.failed
+detail.row.empty
 filmSeries.title
 filmSeries.current
 filmSeries.local

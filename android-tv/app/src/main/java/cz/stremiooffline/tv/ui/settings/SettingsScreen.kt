@@ -111,6 +111,7 @@ const val TagSettingsRowStartView = "settings_row_start_view"
 const val TagSettingsRowUpNext = "settings_row_up_next"
 const val TagSettingsRowSkipSegments = "settings_row_skip_segments"
 const val TagSettingsRowHideSpoilers = "settings_row_hide_spoilers"
+const val TagSettingsRowSkipBackSubtitles = "settings_row_skip_back_subtitles"
 const val TagSettingsRowResumeOpen = "settings_row_resume_open"
 const val TagSettingsRowHomeLayout = "settings_row_home_layout"
 const val TagSettingsRowPreferConversion = "settings_row_prefer_conversion"
@@ -244,6 +245,7 @@ fun SettingsRoute(
     onUpNextAt = viewModel::setUpNextAt,
     onToggleSkipSegmentsAuto = viewModel::toggleSkipSegmentsAuto,
     onToggleHideSpoilers = viewModel::toggleHideSpoilers,
+    onToggleSkipBackSubtitles = viewModel::toggleSkipBackSubtitles,
     onToggleResumePlays = viewModel::toggleResumePlays,
     homeLayout = viewModel.homeLayout,
     onToggleHomeRow = viewModel::toggleHomeRow,
@@ -314,6 +316,7 @@ fun SettingsScreen(
   onUpNextAt: (String) -> Unit,
   onToggleSkipSegmentsAuto: () -> Unit,
   onToggleHideSpoilers: () -> Unit,
+  onToggleSkipBackSubtitles: () -> Unit,
   onToggleResumePlays: () -> Unit = {},
   homeLayout: HomeLayoutState,
   onToggleHomeRow: (String) -> Unit,
@@ -364,6 +367,7 @@ fun SettingsScreen(
   val upNextFocus = remember { FocusRequester() }
   val skipSegmentsFocus = remember { FocusRequester() }
   val hideSpoilersFocus = remember { FocusRequester() }
+  val skipBackSubtitlesFocus = remember { FocusRequester() }
   val resumeOpenFocus = remember { FocusRequester() }
   val homeFocus = remember { FocusRequester() }
   val clearHistoryFocus = remember { FocusRequester() }
@@ -563,6 +567,13 @@ fun SettingsScreen(
         value = stringResource(if (state.hideSpoilers) R.string.tv_on else R.string.tv_off),
         onToggle = onToggleHideSpoilers,
         modifier = Modifier.testTag(TagSettingsRowHideSpoilers).focusRequester(hideSpoilersFocus),
+      )
+      ToggleRow(
+        label = stringResource(R.string.tv_skip_back_subtitles),
+        note = "",
+        value = stringResource(if (state.skipBackSubtitles) R.string.tv_on else R.string.tv_off),
+        onToggle = onToggleSkipBackSubtitles,
+        modifier = Modifier.testTag(TagSettingsRowSkipBackSubtitles).focusRequester(skipBackSubtitlesFocus),
       )
       ToggleRow(
         label = stringResource(R.string.settings_resume_open),

@@ -400,6 +400,7 @@
   <string name="common_save">Salvar</string>
   <string name="tv_skip_segments_auto">Pular introdução e resumo automaticamente</string>
   <string name="tv_hide_spoilers">Desfocar imagens de episódios não assistidos</string>
+  <string name="tv_skip_back_subtitles">Legendas ao voltar</string>
   <string name="tv_back_to_source">Voltar à fonte anterior</string>
   <string name="library_mosaic_alt">Mosaico de pôsteres de %1$s filmes</string>
   <string name="library_show_in_library">Mostrar na biblioteca</string>
@@ -605,6 +606,12 @@
   <string name="detail_people">Elenco e equipe</string>
   <string name="detail_people_hint_tv">OK pesquisa o nome</string>
   <string name="detail_related">Títulos semelhantes</string>
+  <string name="detail_row_studio">Estúdio: %1$s</string>
+  <string name="detail_row_cast">Com %1$s</string>
+  <string name="detail_row_collection">Coleção: %1$s</string>
+  <string name="detail_row_show_all">Mostrar tudo</string>
+  <string name="detail_row_failed">Não foi possível carregar os títulos.</string>
+  <string name="detail_row_empty">Nada aqui.</string>
   <string name="film_series_title">Franquia de filmes</string>
   <string name="film_series_current">Este filme</string>
   <string name="film_series_local">Na biblioteca</string>

@@ -37,6 +37,7 @@ data class SettingsState(
   val upNextAt: String? = null,
   val skipSegmentsAuto: Boolean = false,
   val hideSpoilers: Boolean = false,
+  val skipBackSubtitles: Boolean = true,
   /** A Continue watching card plays at once instead of opening its detail. */
   val resumePlays: Boolean = false,
   /** The account's saved subtitle looks, shown and edited in the Subtitle appearance panel. */
@@ -146,6 +147,7 @@ class SettingsViewModel(
         upNextAt = settings?.upNextAt,
         skipSegmentsAuto = settings?.skipSegmentsAuto ?: false,
         hideSpoilers = (settings?.hideSpoilers ?: false).also { if (settings != null) SpoilerSetting.lastKnown = it },
+        skipBackSubtitles = settings?.skipBackSubtitles ?: true,
         resumePlays = resumeAfterRead(settings),
         subtitleStyles = subtitleStylesAfterRead(settings),
         serverVersion = version,
@@ -416,6 +418,20 @@ class SettingsViewModel(
         SpoilerSetting.lastKnown = answer.hideSpoilers
       } catch (error: ApiError) {
         state = state.copy(hideSpoilers = before, error = error.failure)
+      }
+    }
+  }
+
+  fun toggleSkipBackSubtitles() {
+    val before = state.skipBackSubtitles
+    val next = !before
+    state = state.copy(skipBackSubtitles = next, error = null)
+    viewModelScope.launch {
+      try {
+        val answer = api.updateSettingFlag("skipBackSubtitles", next)
+        state = state.copy(skipBackSubtitles = answer.skipBackSubtitles)
+      } catch (error: ApiError) {
+        state = state.copy(skipBackSubtitles = before, error = error.failure)
       }
     }
   }

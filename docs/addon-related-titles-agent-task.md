@@ -100,8 +100,9 @@ defence. Do not invent a key for the current title on the server.
   and every allowed addon's key, enabled state and identity. Detail readings
   are also kept in `meta_stale` (`server/src/meta-stale.ts`); a partial
   reading is completed from the kept copy.
-- `ImageProxy.rewriteMeta()` removes `links` and `website` but keeps every
-  other unknown field, so today a raw `stremioOffline` would reach the client.
+- `ImageProxy.rewriteMeta()` removes `links` and `website` in secure mode
+  (with secure mode off they pass through) and keeps every other unknown
+  field, so today a raw `stremioOffline` would reach the client.
 - The TV addon route (`routes/tv-addon.ts`) copies meta fields from an
   allowlist; the extension cannot leak there.
 
@@ -305,50 +306,139 @@ Existing TMDB related tests stay green.
 - **Offline.** A kept copy may still show addon cards while offline; opening
   one then degrades to the existing partial detail.
 
-## Later: more addon rows on the detail (planned, not in this pull request)
+## More addon rows on the detail
 
-Recorded so the v1 design leaves room for it; nothing here is built yet. Many
+Steps 4c.1 to 4c.3 (server, web, Android TV) are built; the addon side (4c.4)
+is still to come. Many
 addon sources show more than a related list on a title page: the studio or
 channel, the performers, sometimes a series or a playlist. The owner wants
 each of those as its own row on the catalogue detail, with a way to see more
 than the first page of videos. Several addons are expected to support it, so
 the contract stays generic and source names stay out of this repository.
 
-### Step 4a: analysis first
+### Step 4a: findings (2026-12-16)
 
-Before any code, a written analysis in this file, checked by another agent:
+Read-only analysis of the client and server, fact-checked by a second agent;
+the corrections are folded in. File and symbol names are as of `main` on that
+day.
 
-- **Client side.** Where extra rows sit on web and TV next to TMDB cast and
-  related; how many rows the TV detail can carry without hurting D-pad
-  navigation, and how each row stays its own composable (the detail is near the ART register limit that ends in a
-  `VerifyError`, see [title-detail-spec.md](title-detail-spec.md)). Whether
-  `PersonView` or the catalogue grid is the better "see all" target.
-- **Catalogue extras.** `/api/catalog` passes only `search`, `skip` and
-  `genre` today. A "see all" grid needs one more named extra, for example
-  `studio=<value>` or `cast=<value>`, declared by the addon on a catalogue
-  that requires it (`isRequired`), so the catalogue never shows on Home. Check
-  how `requiredExtras`, Home catalogues, search scopes and the catalogue page
-  cache key treat such a catalogue, and what the TV catalogue screen needs.
-- **Traffic.** A title page usually names the studio and performers but does
-  not list their videos. Rows that need another request load only when they
-  scroll into view, never on opening the detail. Measure how many addon
-  requests one detail visit makes with and without them.
-- **Plain Stremio.** The same studio and performers as `meta.links`
-  (categories such as "Cast" and a studio category) pointing at
-  `stremio:///discover/...` of the filtered catalogue.
+**Catalogue extras.** `/api/catalog` (`registerCatalogRoutes()`) reads only
+`search`, `skip` and `genre` and passes them to `catalog()` in
+`server/src/addons.ts`, which builds the Stremio path
+`/catalog/<type>/<id>/<k>=<v>&….json`. An unknown query parameter is ignored.
+The catalogue page cache key (`CatalogPageCache.key()`) holds addon identity,
+type, id, skip and genre. It has two callers: `/api/catalog` and the TV addon
+callback `addonCatalog` in `server/src/index.ts`. A named extra left out of
+the key would let one studio's page answer another studio's row, for every
+user of that addon.
 
-### Step 4b: contract v2 (sketch, to be settled by 4a)
+**Where a catalogue with a required `studio` extra would show today.**
+
+| Surface | Today |
+| --- | --- |
+| `GET /api/catalogs` (web picker, TV catalogue screen) | listed |
+| Web picker `isBrowsable()` / `catalogGroups()` | no row; but `App.tsx` `refresh()` falls back to `nextCatalogs[0]` when nothing is browsable, and loads it without the extra |
+| Native TV `CatalogViewModel.start()` | selectable, loads without the extra |
+| Home defaults `homeCatalogTargets()` | can become a shelf (no required-extra filter); `homeCatalogExtras()` would pin it to the first declared option |
+| Personal Home `homeCatalogOfferings()`, `/api/home/layout`, `AddonManager` Home checkboxes, `homeCatalogShelves()` | offered by name |
+| `GET /api/addons` | full manifest (harmless, admin view) |
+| Search `searchableCatalogs()` | left out |
+| Mirrored TV addon `catalogueExtras()` | left out (`TV_EXTRAS` only) |
+
+`USER_ALLOWED` and `CHILD_CATALOGUE_ALLOWED` already allow `GET /catalog`; a
+new query parameter needs no role change, a new route would.
+
+**"See all" target.** The web catalogue grid (`view === "catalog"`,
+`useCatalogLoader()`, `.poster-grid` endless paging) fits; it can only show
+catalogues in the `catalogs` list and has no title or fixed-extra input.
+`PersonView` / TV `PersonScreen` show a TMDB person's full answer with no
+server paging and no addon catalogue: not a fit. On TV `CatalogScreen` is a
+rail section with no arguments, while `PersonScreen` is a Shell overlay with
+arguments (`PersonArgs`).
+
+**Rows on the detail.** Web `TitleExtrasRows` (`web/src/TitleExtras.tsx`)
+renders people, videos, film-series parts, related, in that order. TV
+`TitleExtrasRows` (`ui/detail/TitleExtras.kt`) has the same four rows, each
+its own composable, with a hand-written up/down chain of `FocusRequester`s in
+`TitleExtrasState`; the related row has an up edge only. A series adds the
+seasons and episodes rows from `SeriesRows`, so a TV detail shows up to six
+horizontal rows today. Back focus is restored through `CatalogDetailStack`
+(`focusRelatedId`, `focusPersonKey`). `CatalogDetailScreen` stays at the ART
+register limit, so new state must live outside its locals.
+
+**Lazy loading.** Web: `HomeShelf` loads a shelf through an
+`IntersectionObserver` placeholder (`onVisible()`), the pattern to reuse. TV:
+the detail body is a plain `Column.verticalScroll`, nothing on it loads on
+visibility; Home loads rows ahead of focus (`revealNear()`,
+`ROW_PREFETCH`), the closest pattern.
+
+**Request cost.** Opening an addon title's detail already asks the addon for
+meta (sometimes twice on a cold cache: concurrent abortable reads do not share
+`cachedMeta()`), one stream request per stream provider, and on the web also
+links and trailer. One lazy studio row adds one `/api/catalog` call and, on a
+page-cache miss, one addon catalogue call; nothing when it is never scrolled
+to.
+
+**Links.** `rewriteMeta()` drops `links` and `website` whole in secure mode and
+on the mirrored TV path; with secure mode off they reach the web client, which
+never reads `meta.links`. No `stremio://` handler exists. Studio and cast
+links for plain Stremio are therefore harmless here and need no change.
+
+### Step 4a: decisions
+
+1. **Pinned catalogues.** A catalogue that requires any extra other than
+   `search`, `skip` and `genre` is *pinned*: it is opened only with its extra
+   from a detail row. One server helper (next to `requiredExtras()`) decides
+   it, and `/api/catalogs`, `homeCatalogTargets()`, `homeCatalogOfferings()`
+   and the Home checkboxes leave such catalogues out. The web picker and the
+   TV catalogue screen then never see one, with no client change. Search and
+   the TV mirror already leave them out.
+2. **Generic named extras, not a `studio` parameter.** `/api/catalog` accepts
+   `extra.<name>=<value>` (Express 5 keeps such a key as is) for names the catalogue declares in its manifest,
+   other than `search`, `skip`, `genre`; at most two, each a short string.
+   They are forwarded in a fixed order and are part of `CatalogPageRequest`
+   and the page-cache key at both callers.
+3. **Web "see all"** reuses the catalogue grid with a pinned launch context
+   (addon, type, catalogue, extras, heading) that stays out of the picker and
+   the remembered catalogue; Back returns to the detail and its row. The way
+   in is a "Show all" button beside the row heading, as on Home rows, and a
+   card at the end of the strip. The heading button is there from the start,
+   before the row's first page loads; the end card alone sat about five
+   screens to the right and went unnoticed.
+   When the addon sends `relatedMore`, the related row gets the same two ways
+   into the grid.
+4. **TV "see all"** is a new Shell overlay destination with arguments, like
+   `PersonScreen`, with its own small grid composable. `CatalogScreen` stays a
+   rail section. The way in is the card at the end of the row, so a TV row
+   previews only 10 titles (`AddonRowPreview`) to keep that card a few presses
+   away.
+5. **At most three addon rows per detail**, after related, each its own
+   composable outside `CatalogDetailScreen`, each joining the focus chain
+   (related gains a down edge) and back-focus restoration.
+6. **No request on opening the detail.** Web: a row loads when its
+   placeholder comes into view (`HomeShelf` pattern). TV: a row loads when the
+   row above it gets focus, so it is ready before the D-pad reaches it.
+   A row whose items came inline needs no request.
+7. **Links:** no change. The cold-open duplicate meta read was a separate
+   issue, fixed in 0.7.263: concurrent reads of one key now share one addon
+   request.
+
+### Step 4b: contract v2
 
 ```json
 {
   "stremioOffline": {
     "v": 2,
     "related": [],
+    "relatedMore": {
+      "type": "movie",
+      "catalog": "example-related",
+      "extra": { "related": "example-title" }
+    },
     "rows": [
       {
-        "id": "studio",
         "kind": "studio",
-        "title": "Example Studio",
+        "name": "Example Studio",
         "items": [],
         "more": { "type": "movie", "catalog": "example-studio", "extra": { "studio": "example-studio" } }
       }
@@ -357,17 +447,33 @@ Before any code, a written analysis in this file, checked by another agent:
 }
 ```
 
-- `kind` is `studio`, `cast` or `collection`; unknown kinds are ignored.
-- A row carries either `items` (validated exactly like `related` entries) or
-  only `more`, which the client loads lazily as the first catalogue page.
-- `more` names a catalogue of the same addon; the server checks it is
-  declared in that addon's manifest before using it. The last card of a row
-  opens that catalogue as a grid with endless paging.
-- At most a handful of rows (4a decides the number), each capped like
-  `related`. `v: 1` answers keep working unchanged.
+- `kind` is `studio`, `cast` or `collection`; unknown kinds are dropped. The
+  client builds the heading from `kind` and `name` in its own language
+  ("Studio: Example Studio"), so the addon sends no translated text.
+- A row has `items` (validated exactly like `related` entries, up to 20),
+  `more`, or both. With `items` and no `more` it is a plain row without "see
+  all". With only `more` the client loads the first page lazily.
+- The server keeps `more` only when that addon's manifest declares the
+  catalogue, the catalogue is pinned (decision 1) and declares every name in
+  `extra` (one or two entries, short strings).
+- `relatedMore` has the same shape and validation as a row's `more`, and may
+  sit on a v1 or v2 extension. It is kept only when that same addon's related
+  list owns the related row.
+- At most three rows survive, in the addon's order; the rest are dropped.
+- The answer to the client carries the rows next to `related` in `/extras`,
+  with `more` reduced to what `/api/catalog` needs. `v: 1` answers keep
+  working unchanged.
 
 ### Step 4c: implementation
 
-Server (validation, lazy row endpoint or reuse of `/api/catalog`, the named
-extra), web, then TV, as separate steps with the same review and test rules as
-steps 1 to 3, tested against the fake addon only.
+Four steps, one branch and one pull request, each reviewed like steps 1 to 3
+and tested against the fake addon only (it gains a pinned studio catalogue and
+`rows` on one title):
+
+1. Server: pinned catalogues (decision 1), named extras and the cache key
+   (decision 2), `rows` validation and the `/extras` answer.
+2. Web: rows, lazy loading, the pinned grid.
+3. TV: rows and focus chain, loading ahead of focus, the overlay grid;
+   emulator check on API 28, 31 and 34.
+4. The addon's sources, in the order its task file gives, each in its own
+   pull request in the addon repository.

@@ -335,6 +335,19 @@ it("puts the Home switch in the Home section and disables only its rows when off
   expect(section("Behaviour")?.querySelectorAll('input[type="checkbox"]')).toHaveLength(2);
 });
 
+it("leaves a pinned catalogue out of the Home rows", async () => {
+  const source = catalogAddon();
+  await render([catalogAddon({ manifest: { ...source.manifest, catalogs: [
+    { id: "top", type: "movie", name: "Top" },
+    { id: "studio", type: "movie", name: "Studio", extra: [{ name: "studio", isRequired: true }] },
+  ] } })]);
+  await openEditor();
+  const home = section("Home rows")!;
+  expect(home.querySelector(".addon-edit-head-actions small")?.textContent).toBe("all (1)");
+  expect(home.querySelector('input[aria-label="Top (movie)"]')).not.toBeNull();
+  expect(home.querySelector('input[aria-label="Studio (movie)"]')).toBeNull();
+});
+
 it("saves all Home rows as null, none as an empty list, and a removed row as an explicit list", async () => {
   await render([catalogAddon({ homeCatalogs: [homeCatalogSelectionKey("movie", "top")] })]);
 

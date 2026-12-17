@@ -1,6 +1,6 @@
 import type express from "express";
 import { readFile } from "node:fs/promises";
-import { allowedAddons, catalog, orderedForUser, orderFor, searchAll, searchableCatalogs, storeOrderSource, streamCandidates, streams, subtitleTarget, subtitles, supports, type AddonOrderResource, type MetaProvider } from "../addons.js";
+import { allowedAddons, catalog, catalogNamedExtras, orderedForUser, orderFor, pinnedCatalogue, pinnedCatalogueAccepts, searchAll, searchableCatalogs, storeOrderSource, streamCandidates, streams, subtitleTarget, subtitles, supports, type AddonOrderResource, type MetaProvider } from "../addons.js";
 import { CatalogPageCache } from "../catalog-page-cache.js";
 import { OfflineError, type Connectivity } from "../connectivity.js";
 import { DetailGalleryCache } from "../detail-gallery.js";
@@ -115,7 +115,9 @@ export function registerCatalogRoutes(app: express.Application, deps: CatalogDep
 
   const detailGallery = new DetailGalleryCache((type, id, config, signal) => tmdbGallery(type, id, config, undefined, signal));
 
-  app.get("/api/catalogs", (req, res) => res.json(inOrder(req, "catalogs").filter((a) => a.enabled && a.role !== "source").flatMap((addon) => (addon.manifest.catalogs ?? []).map((item) => ({ ...item, addonKey: addon.key, addonName: addon.manifest.name })) )));
+  app.get("/api/catalogs", (req, res) => res.json(inOrder(req, "catalogs").filter((a) => a.enabled && a.role !== "source").flatMap((addon) => (addon.manifest.catalogs ?? [])
+    .filter((item) => !pinnedCatalogue(item))
+    .map((item) => ({ ...item, addonKey: addon.key, addonName: addon.manifest.name })) )));
   app.get("/api/catalog", asyncRoute(async (req, res) => {
     const disconnect = routeDisconnectSignal(req, res);
     try {
@@ -130,10 +132,11 @@ export function registerCatalogRoutes(app: express.Application, deps: CatalogDep
       const search = req.query.search ? String(req.query.search) : undefined;
       const skip = Number(req.query.skip) || 0;
       const genre = req.query.genre ? String(req.query.genre) : undefined;
+      const named = catalogNamedExtras(req.query, addon, type, id);
       // Paging back through a listing asks the same pages again; a search is always asked anew.
-      const key = search ? undefined : catalogPages.key(addon, { type, id, skip, genre });
+      const key = search ? undefined : catalogPages.key(addon, { type, id, skip, genre, extra: named });
       const held = key ? catalogPages.get(key) : undefined;
-      const items = held ?? await catalog(addon, type, id, search, skip, genre, true, disconnect.signal);
+      const items = held ?? await catalog(addon, type, id, search, skip, genre, true, disconnect.signal, named);
       if (disconnect.signal.aborted) return;
       requireAccess(req, { addonKey: addon.key });
       const answer = items.map((item) => images.rewriteMeta(item));
@@ -238,6 +241,12 @@ export function registerCatalogRoutes(app: express.Application, deps: CatalogDep
           const addon = metaAddons.find((candidate) => candidate.key === addonKey);
           return Boolean(addon && addon.enabled && addon.role !== "source"
             && supports(addon, "meta", targetType, targetId));
+        },
+        pinnedCatalogue: (addonKey, targetType, catalogId, names) => {
+          const addon = metaAddons.find((candidate) => candidate.key === addonKey);
+          if (!addon || !addon.enabled || addon.role === "source") return false;
+          const definition = addon.manifest.catalogs?.find((candidate) => candidate.type === targetType && candidate.id === catalogId);
+          return Boolean(definition && pinnedCatalogueAccepts(definition, names));
         },
         signal: disconnect.signal,
       });

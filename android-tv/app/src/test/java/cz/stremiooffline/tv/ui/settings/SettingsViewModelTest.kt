@@ -16,6 +16,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import cz.stremiooffline.tv.ui.home.ResumeOpenSetting
@@ -143,5 +144,34 @@ class SettingsViewModelTest {
     assertEquals("play", api.settingsValue.resumeOpen)
     assertTrue("the row shows what the server keeps", viewModel.state.resumePlays)
     assertTrue(ResumeOpenSetting.lastKnown)
+  }
+
+  @Test
+  fun `skip back subtitles defaults On and writes a false flag`() = runTest(dispatcher) {
+    val api = fake()
+    val viewModel = SettingsViewModel(api, onLocale = {})
+    advanceUntilIdle()
+    assertTrue(viewModel.state.skipBackSubtitles)
+
+    viewModel.toggleSkipBackSubtitles()
+    advanceUntilIdle()
+
+    assertEquals(listOf("skipBackSubtitles" to false), api.settingFlagPatches)
+    assertFalse(viewModel.state.skipBackSubtitles)
+  }
+
+  @Test
+  fun `a failed skip back subtitles write restores On`() = runTest(dispatcher) {
+    val api = fake()
+    api.settingsFailure = ApiFailure.Forbidden
+    val viewModel = SettingsViewModel(api, onLocale = {})
+    advanceUntilIdle()
+
+    viewModel.toggleSkipBackSubtitles()
+    advanceUntilIdle()
+
+    assertEquals(listOf("skipBackSubtitles" to false), api.settingFlagPatches)
+    assertTrue(viewModel.state.skipBackSubtitles)
+    assertEquals(ApiFailure.Forbidden, viewModel.state.error)
   }
 }

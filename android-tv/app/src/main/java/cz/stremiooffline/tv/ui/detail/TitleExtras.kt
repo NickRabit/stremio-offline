@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Glow
+import androidx.tv.material3.Icon
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
@@ -77,12 +78,14 @@ import cz.stremiooffline.tv.catalog.Languages
 import cz.stremiooffline.tv.catalog.Streams
 import cz.stremiooffline.tv.data.LibraryTitleDto
 import cz.stremiooffline.tv.data.RelatedTitleDto
+import cz.stremiooffline.tv.data.RowMoreDto
 import cz.stremiooffline.tv.data.AudioFactsDto
 import cz.stremiooffline.tv.data.FilmSeriesDto
 import cz.stremiooffline.tv.data.StreamDto
 import cz.stremiooffline.tv.data.UNKNOWN_MEDIA_SERVER_LABEL
 import cz.stremiooffline.tv.data.TitleExtrasDto
 import cz.stremiooffline.tv.data.TitlePersonDto
+import cz.stremiooffline.tv.data.TitleRowDto
 import cz.stremiooffline.tv.data.TitleVideoDto
 import cz.stremiooffline.tv.data.TvApi
 import cz.stremiooffline.tv.episodeCode
@@ -115,6 +118,7 @@ const val TagTitleExtrasMetacritic = "title_extras_metacritic"
 const val TagTitleExtrasLetterboxd = "title_extras_letterboxd"
 const val TagTitleExtrasVideos = "title_extras_videos"
 const val TagTitleTech = "title_tech"
+internal const val RELATED_SHOW_ALL_KEY = "related:show-all"
 
 fun titlePersonTag(name: String): String = "title_person_$name"
 fun relatedTitleTag(id: String): String = "related_title_$id"
@@ -129,6 +133,7 @@ class TitleExtrasState {
   var filmSeries by mutableStateOf<FilmSeriesDto?>(null)
   var loading by mutableStateOf(false)
   var actionsFocused by mutableStateOf(false)
+  val addonRows = AddonRowsState()
   val scroll = ScrollState(0)
   val castFocus = FocusRequester()
   val personFocus = FocusRequester()
@@ -158,6 +163,7 @@ class TitleExtrasState {
       videosResolved == true -> videoFocus
       filmSeries?.hasFocusablePart() == true -> seriesFocus
       extras?.related.orEmpty().isNotEmpty() -> relatedFocus
+      addonRows.focusFirst() -> return true
       else -> return false
     }
     return runCatching { target.requestFocus() }.isSuccess
@@ -183,9 +189,11 @@ class TitleExtrasState {
     seriesPending = false
     videosResolved = null
     loading = false
+    addonRows.reset()
   }
 
   suspend fun load(api: TvApi, type: String, id: String, language: String?) {
+    addonRows.api = api
     val nextKey = "$type:$id"
     if (key == nextKey && extras != null) return
     seriesPending = type == "movie"
@@ -223,10 +231,12 @@ class TitleExtrasState {
     }
     if (current != request || key != nextKey) return
     extras = loaded
+    addonRows.bind(type, id, loaded?.rows.orEmpty())
     loading = false
   }
 
   suspend fun loadLibrary(api: TvApi, path: String?, language: String?) {
+    addonRows.api = api
     val nextKey = "library:${path.orEmpty()}"
     val current = begin(nextKey)
     if (path.isNullOrBlank()) {
@@ -275,6 +285,7 @@ class TitleExtrasState {
       extras = null
       filmSeries = null
       videosResolved = null
+      addonRows.reset()
     }
     loading = true
     return ++request
@@ -591,7 +602,13 @@ fun TitleExtrasRows(
     context.packageManager.queryIntentActivities(videoIntent(key), 0).isNotEmpty()
   }
   val videosShown = state.videosShown(resolver)
-  if (extras.people.isEmpty() && !videosShown && filmSeries == null && extras.related.isEmpty()) return
+  if (
+    extras.people.isEmpty() &&
+    !videosShown &&
+    filmSeries == null &&
+    extras.related.isEmpty() &&
+    extras.addonRows().isEmpty()
+  ) return
 
   val crewLabels = mapOf(
     "creator" to stringResource(R.string.detail_role_creator),
@@ -605,6 +622,22 @@ fun TitleExtrasRows(
   }
   val relatedState = rememberLazyListState()
   val castState = rememberLazyListState()
+  val relatedMore = extras.relatedMore
+  val rowOpener = LocalAddonRowOpener.current
+  val showsRelatedAll = relatedMore != null && rowOpener != null
+  val relatedPreview = if (showsRelatedAll) extras.related.take(AddonRowPreview) else extras.related
+  val relatedShowAllFocus = remember { FocusRequester() }
+  val relatedRestoreKey = LocalAddonRowRestoreKey.current
+  var restoredRelatedKey by remember { mutableStateOf<String?>(null) }
+  fun upFromRelated(): Boolean = when {
+    state.focusFilmSeries() -> true
+    videosShown -> runCatching { state.videoFocus.requestFocus() }.isSuccess
+    cast.isNotEmpty() -> runCatching { state.castFocus.requestFocus() }.isSuccess
+    else -> {
+      onUpFromRows()
+      true
+    }
+  }
 
   LaunchedEffect(extras.related, state.restoreRelatedId, state.seriesPending, filmSeries) {
     val wanted = state.restoreRelatedId ?: return@LaunchedEffect
@@ -623,6 +656,19 @@ fun TitleExtrasRows(
     }
     state.restoreRelatedId = null
   }
+  LaunchedEffect(relatedRestoreKey, showsRelatedAll, relatedPreview.size) {
+    if (relatedRestoreKey == null) {
+      restoredRelatedKey = null
+      return@LaunchedEffect
+    }
+    if (!showsRelatedAll || relatedRestoreKey != RELATED_SHOW_ALL_KEY || restoredRelatedKey == relatedRestoreKey) {
+      return@LaunchedEffect
+    }
+    relatedState.scrollToItem(relatedPreview.size)
+    awaitFrame()
+    restoredRelatedKey = relatedRestoreKey
+    runCatching { relatedShowAllFocus.requestFocus() }
+  }
   LaunchedEffect(cast, state.restorePersonKey) {
     val wanted = state.restorePersonKey ?: return@LaunchedEffect
     val index = cast.indexOfFirst { personKey(it) == wanted }
@@ -638,7 +684,17 @@ fun TitleExtrasRows(
   // and the grey roles stay legible over a bright backdrop photo.
   Column(
     verticalArrangement = Arrangement.spacedBy(8.dp),
-    modifier = Modifier.drawBehind {
+    // Focus entering any row asks for the first addon row that has only a catalogue, so it is
+    // usually there by the time the D-pad reaches it; opening the detail asks for nothing.
+    modifier = Modifier
+      .onFocusChanged { if (it.hasFocus) state.addonRows.onAboveFocused() }
+      // A key press moves on: a row still loading no longer takes focus when it arrives. The
+      // parent sees the key before the rows, so a Down into a loading row sets it again.
+      .onPreviewKeyEvent { event ->
+        if (event.type == KeyEventType.KeyDown) state.addonRows.pendingFocus = null
+        false
+      }
+      .drawBehind {
       // The fade stays inside the band: drawn above it, it dimmed the source facts that end
       // just over the cast row.
       val fade = 24.dp.toPx()
@@ -690,6 +746,7 @@ fun TitleExtrasRows(
                   event.key == Key.DirectionDown && state.focusFilmSeries() -> true
                   event.key == Key.DirectionDown && extras.related.isNotEmpty() ->
                     runCatching { state.relatedFocus.requestFocus() }.isSuccess
+                  event.key == Key.DirectionDown -> state.addonRows.focusFirst(follow = true)
                   else -> false
                 }
               } else {
@@ -741,7 +798,7 @@ fun TitleExtrasRows(
               Key.DirectionDown -> when {
                 state.focusFilmSeries() -> true
                 extras.related.isNotEmpty() -> runCatching { state.relatedFocus.requestFocus() }.isSuccess
-                else -> false
+                else -> state.addonRows.focusFirst(follow = true)
               }
               else -> false
             }
@@ -790,23 +847,18 @@ fun TitleExtrasRows(
         horizontalArrangement = Arrangement.spacedBy(20.dp),
         modifier = Modifier
           .testTag(TagTitleExtrasRelated)
+          .onFocusChanged { if (it.hasFocus) state.addonRows.onAboveFocused() }
           .onPreviewKeyEvent { event ->
             if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp) {
-              when {
-                state.focusFilmSeries() -> true
-                videosShown -> runCatching { state.videoFocus.requestFocus() }.isSuccess
-                cast.isNotEmpty() -> runCatching { state.castFocus.requestFocus() }.isSuccess
-                else -> {
-                  onUpFromRows()
-                  true
-                }
-              }
+              upFromRelated()
+            } else if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown) {
+              extras.addonRows().isNotEmpty() && state.addonRows.focusFirst(follow = true)
             } else {
               false
             }
           },
       ) {
-        itemsIndexed(extras.related, key = { index, title -> "${title.type}:${title.id}:$index" }) { index, title ->
+        itemsIndexed(relatedPreview, key = { index, title -> "${title.type}:${title.id}:$index" }) { index, title ->
           val restore = state.restoreRelatedId == title.id
           RelatedCard(
             title = title,
@@ -823,9 +875,67 @@ fun TitleExtrasRows(
             shape = extras.relatedShape,
           )
         }
+        if (showsRelatedAll && relatedMore != null && rowOpener != null) {
+          item(key = RELATED_SHOW_ALL_KEY) {
+            RelatedShowAllCard(
+              more = relatedMore,
+              shape = extras.relatedShape,
+              onClick = rowOpener,
+              modifier = Modifier.focusRequester(relatedShowAllFocus),
+            )
+          }
+        }
       }
     }
+
+    if (extras.addonRows().isNotEmpty()) {
+      AddonRows(
+        state = state,
+        imageUrl = imageUrl,
+        onRelated = onRelated,
+        onUpFromFirst = { upFromRelated() },
+        relatedShown = extras.related.isNotEmpty(),
+      )
+    }
   }
+}
+
+@Composable
+private fun RelatedShowAllCard(
+  more: RowMoreDto,
+  shape: String?,
+  onClick: (TitleRowDto, String) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val showAll = stringResource(R.string.detail_row_show_all)
+  RelatedCard(
+    title = RelatedTitleDto(name = showAll),
+    imageUrl = null,
+    onClick = {
+      onClick(
+        TitleRowDto(
+          kind = "related",
+          name = "",
+          items = emptyList(),
+          more = more,
+          shape = shape,
+        ),
+        RELATED_SHOW_ALL_KEY,
+      )
+    },
+    modifier = modifier,
+    shape = shape,
+    label = showAll,
+    tag = RELATED_SHOW_ALL_KEY,
+    face = {
+      Icon(
+        ShowAllIcon,
+        contentDescription = null,
+        tint = Tokens.Text,
+        modifier = Modifier.align(Alignment.Center).size(40.dp),
+      )
+    },
+  )
 }
 
 fun Modifier.downIntoExtras(state: TitleExtrasState): Modifier = onPreviewKeyEvent { event ->
@@ -1271,12 +1381,16 @@ private fun PersonCard(
 }
 
 @Composable
-private fun RelatedCard(
+internal fun RelatedCard(
   title: RelatedTitleDto,
   imageUrl: String?,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
   shape: String? = null,
+  label: String = title.name,
+  tag: String = relatedTitleTag(title.id),
+  /** Drawn on a card without a picture in place of the name repeated inside it. */
+  face: (@Composable androidx.compose.foundation.layout.BoxScope.() -> Unit)? = null,
 ) {
   var focused by remember { mutableStateOf(false) }
   val scale by animateFloatAsState(if (focused) 1.06f else 1f, label = "related-card-scale")
@@ -1299,7 +1413,7 @@ private fun RelatedCard(
           scaleY = scale
           transformOrigin = TransformOrigin(0.5f, 0f)
         }
-        .testTag(relatedTitleTag(title.id))
+        .testTag(tag)
         .onFocusChanged { focused = it.isFocused },
       shape = ClickableSurfaceDefaults.shape(cardShape),
       // The card scales itself from its top edge; the Surface's own centred focus scale on top of
@@ -1324,9 +1438,11 @@ private fun RelatedCard(
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
           )
+        } else if (face != null) {
+          face()
         } else {
           Text(
-            title.name,
+            label,
             color = Tokens.Text,
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
@@ -1337,7 +1453,7 @@ private fun RelatedCard(
     }
     Spacer(Modifier.height(14.dp))
     Text(
-      title.name,
+      label,
       color = if (focused) Tokens.Text else Tokens.Text.copy(alpha = 0.82f),
       fontSize = 10.5.sp,
       fontWeight = FontWeight.SemiBold,

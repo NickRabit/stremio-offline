@@ -159,7 +159,7 @@ export function Home({ jobs, addons, admin, onShowDownloads, onAction, rows, ord
     {items.length > 0 && <section className="home-row">
       <div className="subhead">
         <div className="home-head"><h3>{t("home.downloads")}</h3><span className="count">{summary}</span></div>
-        <button className="resume-show-all" onClick={() => latest.current.onShowDownloads()}>{t("library.showAll")}<ChevronRight/></button>
+        <button type="button" className="resume-show-all" onClick={() => latest.current.onShowDownloads()}>{t("library.showAll")}<ChevronRight aria-hidden="true"/></button>
       </div>
       {cards.length > 0 && <Carousel strip={queueStrip} drag={false}>
         <div className="hq" ref={queueStrip}>

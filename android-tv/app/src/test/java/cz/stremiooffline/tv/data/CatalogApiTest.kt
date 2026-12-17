@@ -1,6 +1,7 @@
 package cz.stremiooffline.tv.data
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.decodeFromString
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
@@ -34,6 +35,24 @@ class CatalogApiTest {
     client(start()).catalog("key", "movie", "top", 40, "Action")
 
     assertEquals("/api/catalog?addon=key&type=movie&id=top&skip=40&genre=Action", server.takeRequest().path)
+  }
+
+  @Test
+  fun `an addon row page carries skip and encoded named extras`() = runTest {
+    server.enqueue(MockResponse().setBody("""[{"id":"tt1","type":"movie","name":"It","posterShape":"landscape"}]"""))
+    val page = client(start()).catalogPage(
+      addonKey = "my addon",
+      type = "movie",
+      id = "top",
+      extra = linkedMapOf("studio" to "A & B"),
+      skip = 0,
+    )
+
+    assertEquals(
+      "/api/catalog?addon=my%20addon&type=movie&id=top&skip=0&extra.studio=A%20%26%20B",
+      server.takeRequest().path,
+    )
+    assertEquals("landscape", page.single().posterShape)
   }
 
   @Test
@@ -224,6 +243,24 @@ class CatalogApiTest {
     assertEquals("landscape", landscape.relatedShape)
     assertNull(missing.relatedShape)
     assertEquals("wide", unknown.relatedShape)
+  }
+
+  @Test
+  fun `title extras decode addon rows with their catalogue link`() {
+    val extras = ApiJson.decodeFromString<TitleExtrasDto>(
+      """{"rows":[{"kind":"studio","name":"Alpha","shape":"landscape",""" +
+        """"items":[{"type":"movie","id":"tt2","name":"Second"}],""" +
+        """"more":{"addon":"addon","type":"movie","catalog":"studio","extra":{"studio":"alpha"}}}]}""",
+    )
+
+    val row = extras.rows.single()
+    assertEquals("studio", row.kind)
+    assertEquals("Alpha", row.name)
+    assertEquals("landscape", row.shape)
+    assertEquals("tt2", row.items.single().id)
+    assertEquals("addon", row.more?.addon)
+    assertEquals("studio", row.more?.catalog)
+    assertEquals(mapOf("studio" to "alpha"), row.more?.extra)
   }
 
   @Test
