@@ -135,6 +135,25 @@ describe("AddonRowView", () => {
     expect(page).toHaveBeenCalledTimes(2);
   });
 
+  it("asks for a failed later page again after Back restores the grid", async () => {
+    const page = vi.spyOn(api, "catalogPage")
+      .mockResolvedValueOnce([meta("first", "First"), meta("second", "Second")])
+      .mockRejectedValueOnce(new Error("failed"))
+      .mockResolvedValueOnce([meta("third", "Third")]);
+    await mount();
+    await vi.waitFor(() => expect(host.querySelectorAll(".poster-card")).toHaveLength(2));
+    await trigger();
+    await vi.waitFor(() => expect(page).toHaveBeenCalledTimes(2));
+
+    act(() => { root.render(<></>); });
+    render(row, undefined, 120);
+    await vi.waitFor(() => expect(host.querySelectorAll(".poster-card")).toHaveLength(2));
+    expect(host.querySelector(".addon-row-sentinel")).not.toBeNull();
+    await trigger();
+    await vi.waitFor(() => expect(host.querySelectorAll(".poster-card")).toHaveLength(3));
+    expect(page.mock.calls.map((call) => call[4])).toEqual([0, 2, 2]);
+  });
+
   it("starts from page zero when opened without an initial scroll", async () => {
     const page = vi.spyOn(api, "catalogPage")
       .mockResolvedValueOnce([meta("first", "First")])

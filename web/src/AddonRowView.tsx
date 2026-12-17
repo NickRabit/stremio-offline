@@ -207,10 +207,11 @@ export function AddonRowView({ row, currentTitle, initialScroll, onBack, onOpenT
       if (controller.signal.aborted) return;
       setMoreFailed(true);
       setHasMore(false);
+      // A failed page is not the end: a grid restored by Back asks for the same page again.
       if (cacheKey) cacheRow(cacheKey, {
         items: itemsRef.current,
         nextSkip: nextSkip.current,
-        hasMore: false,
+        hasMore: true,
         ...(shape ? { shape } : {}),
       });
     } finally {

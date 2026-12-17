@@ -83,7 +83,8 @@ internal class AddonRowEntry(
   val focus = FocusRequester()
   val scroll = LazyListState()
   private val requesters = mutableMapOf<String, FocusRequester>()
-  var items by mutableStateOf(row.items)
+  // Inline items keep the same short preview whenever a grid sits behind the end card.
+  var items by mutableStateOf(if (row.more != null) row.items.take(AddonRowPreview) else row.items)
   var shape by mutableStateOf(row.shape)
   var load by mutableStateOf(
     when {

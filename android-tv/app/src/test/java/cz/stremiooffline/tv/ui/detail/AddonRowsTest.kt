@@ -146,6 +146,16 @@ class AddonRowsTest {
   }
 
   @Test
+  fun `an inline row with a grid keeps the same short preview`() {
+    val inline = (0 until 15).map { RelatedTitleDto(type = "movie", id = "inline$it", name = "Inline $it") }
+    val state = loaded(rows = listOf(row(items = inline, more = more()), row(kind = "cast", name = "Beta", items = inline)))
+    mount(state)
+
+    assertEquals(inline.take(AddonRowPreview), state.addonRows.rows[0].items)
+    assertEquals(inline, state.addonRows.rows[1].items)
+  }
+
+  @Test
   fun `a failed lazy row hides itself`() {
     val api = FakeTvApi().apply { failCatalog = true }
     val state = loaded(api, rows = listOf(row(more = more())))
