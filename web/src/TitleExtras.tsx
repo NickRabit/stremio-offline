@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronRight, Play } from "lucide-react";
 import { api } from "./api";
-import { relatedTitleFromMeta, sharedPosterShape } from "./AddonRowView";
+import { addonRowHeading, relatedTitleFromMeta, sharedPosterShape } from "./AddonRowView";
 import { ArtworkProximity, NearImage } from "./artwork-proximity";
 import { useChildMode } from "./child-mode";
 import { localeTag, t, useI18n, type Locale } from "./i18n";
@@ -362,10 +362,7 @@ function AddonRow({ row, currentTitle, remoteFirst }: {
   if (state === "failed") return null;
   const openRow = () => currentTitle ? actions.openRow(row, currentTitle) : actions.openRow(row);
   // The end tile sits past a full strip, so the heading carries the same way in, as Home rows do.
-  const headingText = row.kind === "related"
-    ? translate("detail.related")
-    : translate(`detail.row.${row.kind}`, { name: row.name });
-  const title = <h3>{headingText}</h3>;
+  const title = <h3>{addonRowHeading(row)}</h3>;
   const heading = row.more ? <div className="extras-row-head">
     {title}
     <button type="button" className="resume-show-all row-head-show-all" onClick={openRow}>{translate("detail.row.showAll")}<ChevronRight aria-hidden="true"/></button>

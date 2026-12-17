@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronLeft, Film } from "lucide-react";
+import { ChevronLeft, ChevronRight, Film } from "lucide-react";
 import { api } from "./api";
 import { t, useI18n } from "./i18n";
 import { TileArt } from "./TileArt";
@@ -54,14 +54,21 @@ function cacheRow(key: string, value: CachedRow): void {
   }
 }
 
-export function AddonRowView({ row, currentTitle, initialScroll, onBack, onOpenTitle }: {
+/** The heading a row carries on the detail and in its grid. */
+export function addonRowHeading(row: Pick<TitleRow, "kind" | "name">): string {
+  return row.kind === "related" ? t("detail.related") : t(`detail.row.${row.kind}`, { name: row.name });
+}
+
+export function AddonRowView({ row, currentTitle, sourceName, initialScroll, onBack, onOpenTitle }: {
   row: TitleRow;
   currentTitle?: Pick<RelatedTitle, "type" | "id">;
+  /** The title the row belongs to: the breadcrumb step back to its detail. */
+  sourceName?: string;
   initialScroll?: number;
   onBack: () => void;
   onOpenTitle: (title: RelatedTitle) => void;
 }) {
-  const { t: translate } = useI18n();
+  useI18n();
   const more = row.more;
   const currentKey = currentTitle ? itemKey(currentTitle) : undefined;
   const cacheKey = rowCacheKey(row, currentTitle);
@@ -235,15 +242,21 @@ export function AddonRowView({ row, currentTitle, initialScroll, onBack, onOpenT
     return () => observer.disconnect();
   }, [hasMore, loadingMore, moreFailed, items.length, more?.addon, more?.type, more?.catalog, more?.extra, currentKey]);
 
-  const heading = row.kind === "related"
-    ? translate("detail.related")
-    : translate(`detail.row.${row.kind}`, { name: row.name });
+  const heading = addonRowHeading(row);
   const failed = phase === "failed" || moreFailed;
 
+  // The same panel and breadcrumb bar as the detail it was opened from, so the way back
+  // reads and sits where it does there; the bar stays put while the grid scrolls under it.
   return <section ref={pageRef} className="addon-row-view" tabIndex={-1} aria-label={heading}>
-    <button type="button" className="search-return" onClick={onBack}>
-      <ChevronLeft/> {t("mediaServer.back")}
-    </button>
+    <div className="panel browse-panel addon-row-panel">
+    <div className="browse-head"><div className="browse-bar">
+      <nav className="crumbs" aria-label={t("library.breadcrumbs")}>
+        <button type="button" className="library-back" aria-label={t("mediaServer.back")} title={t("mediaServer.back")} onClick={onBack}><ChevronLeft/></button>
+        {sourceName && <button type="button" className="row-source-crumb" title={sourceName} onClick={onBack}>{sourceName}</button>}
+        <span>{sourceName && <ChevronRight/>}<button type="button" disabled>{heading}</button></span>
+      </nav>
+    </div></div>
+    <div className="addon-row-body">
     <h3>{heading}</h3>
     {phase === "loading" && <div className="loading" aria-busy="true">{t("common.loading")}</div>}
     {phase === "empty" && <p className="search-empty">{t("detail.row.empty")}</p>}
@@ -263,5 +276,7 @@ export function AddonRowView({ row, currentTitle, initialScroll, onBack, onOpenT
       {t("detail.row.failed")}
       <button type="button" onClick={() => phase === "failed" ? setReload((value) => value + 1) : void loadNext()}>{t("common.retry")}</button>
     </p>}
+    </div>
+    </div>
   </section>;
 }

@@ -206,6 +206,8 @@ type CatalogueDetailState = CatalogueDetailTarget & {
 type RowLayer = {
   row: TitleRow;
   source: Pick<CatalogueDetailTarget, "type" | "id">;
+  /** The title the row came from, named in the grid's breadcrumb. */
+  sourceName?: string;
   remoteFirst?: boolean;
   catalogue?: true;
   detailScroll?: number;
@@ -3753,6 +3755,7 @@ export function App() {
     setRowLayer({
       row,
       source: { type: title.type, id: title.id },
+      ...(current?.name ? { sourceName: current.name } : {}),
       ...(current?.remoteFirst ? { remoteFirst: true } : {}),
       ...(current ? { catalogue: true as const, detailScroll: catalogueDetailScroll.current?.scrollTop ?? 0 } : {}),
     });
@@ -4407,6 +4410,7 @@ export function App() {
         key={`${rowLayer.source.type}:${rowLayer.source.id}:${rowLayer.row.kind}:${rowLayer.row.name}`}
         row={rowLayer.row}
         currentTitle={rowLayer.source}
+        {...(rowLayer.sourceName ? { sourceName: rowLayer.sourceName } : {})}
         {...(rowRestoreScroll.current != null ? { initialScroll: rowRestoreScroll.current } : {})}
         onBack={backFromRowLayer}
         onOpenTitle={openTitleFromRow}/></ViewBoundary>}

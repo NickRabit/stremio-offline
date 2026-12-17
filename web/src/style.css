@@ -2850,7 +2850,12 @@ main.row-open > :not(.addon-row-view){display:none!important}
 main.view-library.row-open > .addon-row-view,
 main.view-catalog.row-open > .addon-row-view,
 main.view-title-detail.row-open > .addon-row-view{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}
-.addon-row-view h3{margin:12px 0 16px;font-size:20px}
+.addon-row-view h3{margin:0 0 16px;font-size:20px}
+.addon-row-view>.addon-row-panel{flex:none;min-height:auto;overflow:visible}
+.addon-row-panel>.browse-head{position:sticky;top:0;z-index:6;background:var(--panel);border-radius:14px 14px 0 0}
+.addon-row-body{padding:16px 16px calc(16px + env(safe-area-inset-bottom, 0px))}
+/* The title it came from gives way first, so the row's own name stays readable in a narrow bar. */
+.addon-row-panel .crumbs .row-source-crumb{display:block;max-width:min(46%, calc(40vw / var(--ui-scale, 1)))}
 .addon-row-view .poster-grid{overflow:visible}
 .addon-row-grid.related-landscape{--catalog-tile-aspect:16/9;--catalog-tile-min:var(--catalog-tile-wide)}
 .addon-row-grid.related-square{--catalog-tile-aspect:1/1}

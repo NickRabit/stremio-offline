@@ -85,6 +85,23 @@ const trigger = async (observer = RecordingIntersectionObserver.instances.at(-1)
 };
 
 describe("AddonRowView", () => {
+  it("leads back through the detail's breadcrumb bar, naming the title it came from", async () => {
+    vi.spyOn(api, "catalogPage").mockResolvedValue([meta("first", "First")]);
+    const onBack = vi.fn();
+    act(() => {
+      root.render(<AddonRowView row={row} sourceName="Source title" onBack={onBack} onOpenTitle={vi.fn()}/>);
+    });
+    const crumbs = host.querySelector(".browse-head nav.crumbs")!;
+    expect(crumbs).not.toBeNull();
+    expect(host.querySelector(".search-return")).toBeNull();
+    const buttons = [...crumbs.querySelectorAll("button")];
+    expect(buttons.map((button) => button.getAttribute("aria-label") ?? button.textContent)).toEqual(["Back", "Source title", "Studio: Example Studio"]);
+    expect(buttons[2]!.disabled).toBe(true);
+    act(() => buttons[0]!.click());
+    act(() => buttons[1]!.click());
+    expect(onBack).toHaveBeenCalledTimes(2);
+  });
+
   it("pages with skip and stops on an empty page", async () => {
     const page = vi.spyOn(api, "catalogPage")
       .mockResolvedValueOnce([meta("first", "First"), meta("second", "Second")])

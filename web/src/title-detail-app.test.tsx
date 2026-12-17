@@ -1012,7 +1012,7 @@ describe("title detail from the catalogue", () => {
     await act(async () => { host.querySelector<HTMLButtonElement>(".view-title-detail .library-back")!.click(); });
     await until(() => host.querySelector(".addon-row-view .poster-card") !== null);
     expect(host.querySelector("main")!.classList.contains("row-open")).toBe(true);
-    await act(async () => { host.querySelector<HTMLButtonElement>(".addon-row-view .search-return")!.click(); });
+    await act(async () => { host.querySelector<HTMLButtonElement>(".addon-row-view .library-back")!.click(); });
     await until(() => host.querySelector(".addon-row-view") === null);
     expect(host.querySelector(".library-local-detail h2")?.textContent).toBe("Heat");
     expect(host.querySelector("main")!.classList.contains("view-library")).toBe(true);
