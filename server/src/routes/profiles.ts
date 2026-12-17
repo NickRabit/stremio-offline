@@ -7,6 +7,7 @@ import {
   accountCount, childMayLeave, childPolicy, DEVICE_ACCOUNT_LIMIT, enterActive, forgetEntry,
   leaveActive, listedEntries, matchCredential, observedExpiry, parseDeviceCookie, type DeviceRecord,
 } from "../device-accounts.js";
+import type { PublicAvatar } from "../avatars.js";
 import { secretTag } from "../devices.js";
 import { AppError, messageKeyOf } from "../errors.js";
 import { log } from "../logger.js";
@@ -23,6 +24,25 @@ const profileUnavailable = () =>
 
 const notAllowed = () =>
   new AppError("This account may not do that.", "err.notAllowed", 403);
+
+interface ProfileAnswerEntry {
+  id: string;
+  username: string;
+  unlock: "none" | "pin" | "password";
+  current: boolean;
+  avatar?: PublicAvatar;
+  pinLocked?: boolean;
+  expired?: true;
+}
+
+interface ProfilesAnswer {
+  profiles: ProfileAnswerEntry[];
+  canAdd: boolean;
+  canSignOut: boolean;
+  canRemove: boolean;
+}
+
+const profilesAnswer = (answer: ProfilesAnswer): ProfilesAnswer => answer;
 
 const withUser = (state: State, id: string, change: (user: UserRecord) => UserRecord) => {
   state.users = (state.users ?? []).map((user) => user.id === id ? change(user) : user);
@@ -113,7 +133,7 @@ export function registerProfilesRoutes(app: express.Application, ctx: RouteConte
     const principal = ctx.currentDevice(req);
     if (!principal) throw new AppError("Not signed in.", "err.notSignedIn", 401);
     if (restrictedMode()) {
-      res.json({ profiles: [], canAdd: false, canSignOut: true });
+      res.json(profilesAnswer({ profiles: [], canAdd: false, canSignOut: true, canRemove: false }));
       return;
     }
     const users = ctx.store.users();
@@ -123,7 +143,7 @@ export function registerProfilesRoutes(app: express.Application, ctx: RouteConte
       if (!caller) throw new AppError("Not signed in.", "err.notSignedIn", 401);
       const policy = childPolicy(undefined, caller);
       const unlock = effectiveUnlock(caller);
-      res.json({
+      res.json(profilesAnswer({
         profiles: [{
           id: caller.id,
           username: caller.username,
@@ -134,18 +154,19 @@ export function registerProfilesRoutes(app: express.Application, ctx: RouteConte
         }],
         canAdd: !policy && 1 < DEVICE_ACCOUNT_LIMIT,
         canSignOut: true,
-      });
+        canRemove: !policy,
+      }));
       return;
     }
 
     const now = Date.now();
     const activeUser = activeUserOf(record, users);
-    const policy = childPolicy(record, activeUser);
     const currentId = liveActiveUser(record, users, principal.key, now, expiryOf);
     const view = observedRecord(record, principal.key, expiryOf);
+    const policy = childPolicy(view, activeUser);
     const listed = listedEntries(view, users, now, policy, record.active?.userId);
     const count = accountCount(view, now, users);
-    res.json({
+    res.json(profilesAnswer({
       profiles: listed.map(({ user, state, unlock }) => ({
         id: user.id,
         username: user.username,
@@ -157,12 +178,13 @@ export function registerProfilesRoutes(app: express.Application, ctx: RouteConte
       })),
       canAdd: !policy && count < DEVICE_ACCOUNT_LIMIT,
       canSignOut: !policy || childMayLeave(
-        record,
+        view,
         users,
         now,
         (sid) => ctx.devices?.expiryOf(principal.key, sid),
       ),
-    });
+      canRemove: !policy,
+    }));
   });
 
   app.post("/api/profiles/switch", asyncRoute(async (req, res) => {

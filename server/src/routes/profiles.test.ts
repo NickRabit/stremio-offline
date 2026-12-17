@@ -361,6 +361,7 @@ test("a device lists only its remembered entries and cannot enter another device
     ],
     canAdd: true,
     canSignOut: true,
+    canRemove: true,
   });
 
   const switched = await api(harness.base, "/api/profiles/switch", { method: "POST", session, body: { id: CAROL } });
@@ -612,10 +613,11 @@ test("a child sees only secret-protected adults, cannot forget or sign out, and 
   const session = sessionCookie(child, "sid-child", "dev-a");
 
   const listed = await api(harness.base, "/api/profiles", { session });
-  const body = await listed.json() as { profiles: Array<{ id: string }>; canAdd: boolean; canSignOut: boolean };
+  const body = await listed.json() as { profiles: Array<{ id: string }>; canAdd: boolean; canSignOut: boolean; canRemove: boolean };
   assert.deepEqual(body.profiles.map((entry) => entry.id), [ALICE, CAROL, DAVE]);
   assert.equal(body.canAdd, false);
   assert.equal(body.canSignOut, false);
+  assert.equal(body.canRemove, false);
   assert.equal((await api(harness.base, "/api/profiles/forget", { method: "POST", session, body: { id: CAROL, pin: "1234" } })).status, 403);
   assert.equal((await api(harness.base, "/api/auth/logout", { method: "POST", session, body: {} })).status, 403);
 
@@ -627,10 +629,11 @@ test("a child sees only secret-protected adults, cannot forget or sign out, and 
   const device = deviceCookieValue("dev-a", passwordKey);
   const afterExpiry = await api(harness.base, "/api/profiles", { device });
   assert.equal(afterExpiry.status, 200);
-  const expiredBody = await afterExpiry.json() as { profiles: Array<{ id: string }>; canAdd: boolean; canSignOut: boolean };
+  const expiredBody = await afterExpiry.json() as { profiles: Array<{ id: string }>; canAdd: boolean; canSignOut: boolean; canRemove: boolean };
   assert.equal(expiredBody.profiles.some((entry) => entry.id === BOB), false);
   assert.equal(expiredBody.canAdd, false);
   assert.equal(expiredBody.canSignOut, false);
+  assert.equal(expiredBody.canRemove, false);
   assert.equal((await api(harness.base, "/api/profiles/switch", { method: "POST", device, body: { id: BOB } })).status, 404);
   assert.equal((await api(harness.base, "/api/auth/logout", { method: "POST", device, body: {} })).status, 403);
 });
@@ -656,7 +659,9 @@ test("a child alone may use only the default sign-out", async (t) => {
 
   const listed = await api(harness.base, "/api/profiles", { session });
   assert.equal(listed.status, 200);
-  assert.equal((await listed.json() as { canSignOut: boolean }).canSignOut, true);
+  const childOnly = await listed.json() as { canSignOut: boolean; canRemove: boolean };
+  assert.equal(childOnly.canSignOut, true);
+  assert.equal(childOnly.canRemove, false);
 
   for (const body of [{ device: true }, { everywhere: true }]) {
     const refused = await api(harness.base, "/api/auth/logout", {
@@ -795,7 +800,7 @@ test("restricted mode lists nothing and refuses switch, forget and device sign-o
   const device = deviceCookieValue("dev-a", secret);
   const listed = await api(harness.base, "/api/profiles", { session });
   assert.equal(listed.status, 200);
-  assert.deepEqual(await listed.json(), { profiles: [], canAdd: false, canSignOut: true });
+  assert.deepEqual(await listed.json(), { profiles: [], canAdd: false, canSignOut: true, canRemove: false });
   for (const request of [
     api(harness.base, "/api/profiles/switch", { method: "POST", session, body: { id: BOB } }),
     api(harness.base, "/api/profiles/forget", { method: "POST", session, body: { id: BOB } }),
@@ -854,6 +859,7 @@ test("a session without a record lists itself, issues a pending credential, then
     profiles: [{ id: ALICE, username: "alice", unlock: "none", current: true }],
     canAdd: true,
     canSignOut: true,
+    canRemove: true,
   });
   const meBefore = await api(harness.base, "/api/auth/me", { session });
   const me = await meBefore.json() as { canSwitch: boolean; deviceCredential: boolean };

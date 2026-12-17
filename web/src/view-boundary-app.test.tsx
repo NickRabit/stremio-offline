@@ -63,9 +63,10 @@ let root: Root;
 let host: HTMLDivElement;
 let consoleError: ReturnType<typeof vi.spyOn>;
 let statusBody: Record<string, unknown>;
-let authMeReply: () => Response;
-let profilesReply: () => Response;
+let authMeReply: () => Response | Promise<Response>;
+let profilesReply: () => Response | Promise<Response>;
 let deviceCredentialCalls: number;
+let requestEvents: string[] | undefined;
 
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -81,8 +82,10 @@ beforeEach(() => {
     profiles: [{ id: "alice", username: "alice", unlock: "none", current: true }],
     canAdd: true,
     canSignOut: true,
+    canRemove: true,
   });
   deviceCredentialCalls = 0;
+  requestEvents = undefined;
   consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
   vi.stubGlobal("matchMedia", () => ({
     matches: false, media: "", onchange: null,
@@ -97,6 +100,10 @@ beforeEach(() => {
     if (url.pathname === "/api/status") return json(statusBody);
     if (url.pathname === "/api/auth/me") return authMeReply();
     if (url.pathname === "/api/profiles") return profilesReply();
+    if (url.pathname === "/api/auth/logout" && init?.method === "POST") {
+      requestEvents?.push("logout");
+      return json({ remaining: 1 });
+    }
     if (url.pathname === "/api/auth/device" && init?.method === "POST") {
       deviceCredentialCalls += 1;
       return new Response(null, { status: 204 });
@@ -251,6 +258,7 @@ describe("remembered accounts at start-up", () => {
     profiles: [{ id: "usr_bob", username: "Bob", unlock: "none", current: false }],
     canAdd: true,
     canSignOut: true,
+    canRemove: true,
   };
 
   it("renders the full-page chooser when an anonymous request still has remembered accounts", async () => {
@@ -281,5 +289,42 @@ describe("remembered accounts at start-up", () => {
     await flush();
 
     expect(deviceCredentialCalls).toBe(1);
+  });
+});
+
+describe("account changes in App", () => {
+  it("announces a sign-out before confirming the viewer", async () => {
+    requestEvents = [];
+    let meCalls = 0;
+    let releaseIdentity!: () => void;
+    const identityRequested = vi.fn();
+    authMeReply = () => {
+      meCalls += 1;
+      if (meCalls === 1) return json({ username: "alice", role: "admin", language: "en", canSwitch: true });
+      return new Promise<Response>((resolve) => {
+        requestEvents?.push("me");
+        identityRequested();
+        releaseIdentity = () => resolve(json({ error: "Not signed in.", messageKey: "err.notSignedIn" }, 401));
+      });
+    };
+    vi.stubGlobal("BroadcastChannel", class {
+      addEventListener() {}
+      removeEventListener() {}
+      postMessage(message: unknown) { requestEvents?.push(`announce:${(message as { type?: string }).type}`); }
+      close() {}
+    });
+    await act(async () => { root.render(<App/>); });
+    await until(() => host.querySelector(".account-trigger") !== null, "app shell");
+
+    await act(async () => { host.querySelector<HTMLButtonElement>(".account-trigger")!.click(); });
+    await flush();
+    const signOut = [...document.querySelectorAll<HTMLButtonElement>(".account-menu [role='menuitem']")]
+      .find((entry) => entry.textContent?.trim() === en["app.signOut"])!;
+    await act(async () => { signOut.click(); });
+    await until(() => identityRequested.mock.calls.length === 1, "viewer confirmation");
+
+    expect(requestEvents).toEqual(["logout", "announce:account-changed", "me"]);
+    await act(async () => { releaseIdentity(); });
+    await flush();
   });
 });

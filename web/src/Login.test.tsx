@@ -8,11 +8,19 @@ import type { Session } from "./types";
 
 let root: Root;
 let host: HTMLDivElement;
+let broadcasts: unknown[];
 
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   setLocale("en");
   sessionStorage.clear();
+  broadcasts = [];
+  vi.stubGlobal("BroadcastChannel", class {
+    addEventListener() {}
+    removeEventListener() {}
+    postMessage(message: unknown) { broadcasts.push(message); }
+    close() {}
+  });
   vi.spyOn(api, "twoFactor").mockResolvedValue({ enabled: false, required: false, apps: [] });
   vi.spyOn(api, "desktopRecoveryKey").mockResolvedValue({ available: false, enabled: false });
   host = document.createElement("div");
@@ -23,6 +31,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -153,6 +162,7 @@ describe("LoginScreen two-factor step", () => {
 
     expect(loginCode).toHaveBeenCalledWith({ challenge: "ch_1", code: "123456" });
     expect(onSession).toHaveBeenCalledWith({ username: "ada", role: "admin" });
+    expect(broadcasts).toEqual([{ type: "account-changed" }]);
   });
 
   it("sends a recovery code when that field is chosen", async () => {
@@ -238,6 +248,61 @@ describe("LoginScreen two-factor step", () => {
     await flush();
 
     expect(host.querySelector(".login-error")?.textContent).toBe(expected);
+  });
+
+  it("announces a successful password sign-in before confirming the viewer", async () => {
+    vi.spyOn(api, "login").mockResolvedValue({ username: "ada", role: "admin" });
+    let release!: (value: Awaited<ReturnType<typeof api.me>>) => void;
+    const identity = new Promise<Awaited<ReturnType<typeof api.me>>>((resolve) => { release = resolve; });
+    const me = vi.spyOn(api, "me")
+      .mockImplementationOnce(() => identity)
+      .mockResolvedValue({ username: "ada", role: "admin" });
+    const onSession = vi.fn();
+    await act(async () => { root.render(<LoginScreen setup={false} onSession={onSession}/>); });
+    await fill(host.querySelector<HTMLInputElement>('input[autocomplete="username"]')!, "ada");
+    await fill(host.querySelector<HTMLInputElement>('input[autocomplete="current-password"]')!, "secret");
+    await act(async () => {
+      button("Sign in")!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await flush();
+
+    expect(broadcasts).toEqual([{ type: "account-changed" }]);
+    expect(me).toHaveBeenCalledTimes(1);
+    expect(onSession).not.toHaveBeenCalled();
+
+    await act(async () => { release({ username: "ada", role: "admin" }); });
+    await flush();
+    expect(onSession).toHaveBeenCalledWith({ username: "ada", role: "admin" });
+  });
+
+  it("announces a successful code sign-in before confirming the viewer", async () => {
+    vi.spyOn(api, "login").mockRejectedValue(challenge());
+    vi.spyOn(api, "loginCode").mockResolvedValue({ username: "ada", role: "admin" });
+    let release!: (value: Awaited<ReturnType<typeof api.me>>) => void;
+    const identity = new Promise<Awaited<ReturnType<typeof api.me>>>((resolve) => { release = resolve; });
+    let meCalls = 0;
+    const me = vi.spyOn(api, "me").mockImplementation(() => {
+      meCalls += 1;
+      return meCalls === 1 ? Promise.resolve({ username: "ada", role: "admin" }) : identity;
+    });
+    const onSession = vi.fn();
+    await act(async () => { root.render(<LoginScreen setup={false} onSession={onSession}/>); });
+    await fill(host.querySelector<HTMLInputElement>('input[autocomplete="username"]')!, "ada");
+    await fill(host.querySelector<HTMLInputElement>('input[autocomplete="current-password"]')!, "secret");
+    await act(async () => { button("Sign in")!.click(); await Promise.resolve(); });
+    await flush();
+    await fill(host.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]')!, "123456");
+    await flush();
+
+    expect(broadcasts).toEqual([{ type: "account-changed" }]);
+    expect(me).toHaveBeenCalledTimes(2);
+    expect(onSession).not.toHaveBeenCalled();
+
+    await act(async () => { release({ username: "ada", role: "admin" }); });
+    await flush();
+    expect(onSession).toHaveBeenCalledWith({ username: "ada", role: "admin" });
   });
 });
 

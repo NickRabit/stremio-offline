@@ -861,6 +861,7 @@ export interface ProfilesAnswer {
   profiles: ProfileEntry[];
   canAdd: boolean;
   canSignOut: boolean;
+  canRemove: boolean;
 }
 export interface PairingStart {
   code: string;

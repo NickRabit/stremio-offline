@@ -30,6 +30,12 @@ const enabledDate = (value?: string) => {
 const factorBody = (recovery: boolean, factor: string) =>
   recovery ? { recoveryCode: factor } : { code: factor.replace(/\D/g, "") };
 
+const changeAccount = <T,>(change: () => Promise<T>) => changeViewer(async () => {
+  const answer = await change();
+  announceAccountChange();
+  return answer;
+}, meIdentity);
+
 export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true, tmdbStep = true, signedOut = false, add }: {
   setup: boolean;
   /** The session this browser had ended without it asking. */
@@ -70,7 +76,6 @@ export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true, tm
     const next = current && !("setup" in current) && current.username === signedIn.username ? current : signedIn;
     if (adding) {
       clearHomeCache();
-      announceAccountChange();
       location.reload();
       return;
     }
@@ -86,7 +91,7 @@ export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true, tm
     setBusy(true);
     try {
       await finish(await withSignInLock(() =>
-        changeViewer(() => api.loginCode({ challenge, ...factorBody(recovery, factor) }), meIdentity)));
+        changeAccount(() => api.loginCode({ challenge, ...factorBody(recovery, factor) }))));
     } catch (value) {
       if (value instanceof ApiError && value.messageKey === "err.challengeExpired") {
         setChallenge("");
@@ -116,7 +121,7 @@ export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true, tm
       } else {
         try {
           await finish(await withSignInLock(() =>
-            changeViewer(() => api.login(username.trim(), password, remember), meIdentity)));
+            changeAccount(() => api.login(username.trim(), password, remember))));
         } catch (value) {
           if (value instanceof ApiError && value.messageKey === "err.secondFactorRequired" && typeof value.body?.challenge === "string") {
             setChallenge(value.body.challenge);
@@ -267,7 +272,7 @@ export function PasswordChangeRequired({ session, onSession }: {
 
   const signOut = async () => {
     const endpoint = await currentSubscription().then((subscription) => subscription?.endpoint).catch(() => undefined);
-    try { await changeViewer(() => api.logout(false, endpoint), meIdentity); } finally { location.reload(); }
+    try { await changeAccount(() => api.logout(false, endpoint)); } finally { location.reload(); }
   };
 
   return <div className="login-screen">
@@ -393,7 +398,7 @@ export function AccountSettings({ session, onSession, onNotify, onError, restric
 
   const signOut = async () => {
     const endpoint = await currentSubscription().then((subscription) => subscription?.endpoint).catch(() => undefined);
-    try { await changeViewer(() => api.logout(false, endpoint), meIdentity); } finally { location.reload(); }
+    try { await changeAccount(() => api.logout(false, endpoint)); } finally { location.reload(); }
   };
 
   const savePin = async () => {
@@ -617,7 +622,7 @@ export function TwoFactorSetupRequired({ session, onSession }: {
   const [locked, setLocked] = useState(false);
   const signOut = async () => {
     const endpoint = await currentSubscription().then((subscription) => subscription?.endpoint).catch(() => undefined);
-    try { await changeViewer(() => api.logout(false, endpoint), meIdentity); } finally { location.reload(); }
+    try { await changeAccount(() => api.logout(false, endpoint)); } finally { location.reload(); }
   };
   const finish = async () => {
     const current = await api.me().catch(() => null);

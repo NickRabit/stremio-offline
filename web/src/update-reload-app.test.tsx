@@ -185,7 +185,7 @@ beforeEach(() => {
     if (url.pathname === "/api/auth/password" && init?.method === "PATCH") {
       return json({ ...account, mustChangePassword: false });
     }
-    if (url.pathname === "/api/profiles") return json({ profiles: [account], canAdd: true, canSignOut: true });
+    if (url.pathname === "/api/profiles") return json({ profiles: [account], canAdd: true, canSignOut: true, canRemove: true });
     if (url.pathname === "/api/addons") return json([]);
     if (url.pathname === "/api/catalogs") return json([catalog]);
     if (url.pathname === "/api/searchable") return json([]);

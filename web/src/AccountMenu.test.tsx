@@ -52,7 +52,7 @@ const open = async () => {
 
 describe("AccountMenu", () => {
   it("shows the signed-in face, name and administrator badge in a non-focusable header", async () => {
-    vi.spyOn(api, "profiles").mockResolvedValue({ profiles, canAdd: false, canSignOut: true });
+    vi.spyOn(api, "profiles").mockResolvedValue({ profiles, canAdd: false, canSignOut: true, canRemove: true });
     await mount();
     await open();
     const header = document.querySelector(".account-menu-head")!;
@@ -69,6 +69,7 @@ describe("AccountMenu", () => {
       ],
       canAdd: false,
       canSignOut: true,
+      canRemove: true,
     });
     const { onSwitchTo } = await mount();
     await open();
@@ -95,7 +96,7 @@ describe("AccountMenu", () => {
   });
 
   it("offers Add account only when the device can add one and calls the handler", async () => {
-    const profilesMock = vi.spyOn(api, "profiles").mockResolvedValue({ profiles, canAdd: true, canSignOut: true });
+    const profilesMock = vi.spyOn(api, "profiles").mockResolvedValue({ profiles, canAdd: true, canSignOut: true, canRemove: true });
     const { onAddAccount } = await mount();
     await open();
     const add = [...document.querySelectorAll<HTMLButtonElement>('.account-menu [role="menuitem"]')]
@@ -104,14 +105,14 @@ describe("AccountMenu", () => {
     await act(async () => { add.click(); });
     expect(onAddAccount).toHaveBeenCalledTimes(1);
 
-    profilesMock.mockResolvedValue({ profiles, canAdd: false, canSignOut: true });
+    profilesMock.mockResolvedValue({ profiles, canAdd: false, canSignOut: true, canRemove: true });
     await act(async () => { trigger().click(); });
     await flush();
     expect([...document.querySelectorAll('.account-menu [role="menuitem"]')].some((entry) => entry.textContent === "Add account")).toBe(false);
   });
 
   it("leaves Settings out when no handler is available", async () => {
-    vi.spyOn(api, "profiles").mockResolvedValue({ profiles, canAdd: false, canSignOut: true });
+    vi.spyOn(api, "profiles").mockResolvedValue({ profiles, canAdd: false, canSignOut: true, canRemove: true });
     await mount();
     await open();
     expect([...document.querySelectorAll('.account-menu [role="menuitem"]')].some((entry) => entry.textContent === "Settings")).toBe(false);
@@ -145,7 +146,7 @@ describe("AccountMenu", () => {
   });
 
   it("closes on Escape and returns focus to the trigger", async () => {
-    vi.spyOn(api, "profiles").mockResolvedValue({ profiles, canAdd: false, canSignOut: true });
+    vi.spyOn(api, "profiles").mockResolvedValue({ profiles, canAdd: false, canSignOut: true, canRemove: true });
     await mount();
     await open();
     await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { renderSVG } from "uqr";
-import { api, ApiError, describeError } from "./api";
+import { announceAccountChange, api, ApiError, describeError } from "./api";
 import { deviceName } from "./device-name";
 import { useI18n } from "./i18n";
 import { viewerIdentity } from "./push-subscription";
@@ -130,6 +130,7 @@ export function PhoneSignIn({ onSession, onCancel }: {
     // Under the sign-in lock, and /auth/me with it, so no other tab's sign-in lands in between.
     const request = withSignInLock(async () => {
       const answer = await api.pollPairing(pollToken);
+      if (answer.status !== "pending" && current === generation.current) announceAccountChange();
       if (answer.status === "pending" || current !== generation.current) return { answer, me: null };
       setPhase("signingIn");
       return { answer, me: await api.me().catch(() => null) };

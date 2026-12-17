@@ -1678,9 +1678,12 @@ export function App() {
     const endpoint = await currentSubscription().then((subscription) => subscription?.endpoint).catch(() => undefined);
     try {
       clearHomeCache();
-      const { remaining } = await changeViewer(() => api.logout(false, endpoint), meIdentity);
+      const { remaining } = await changeViewer(async () => {
+        const answer = await api.logout(false, endpoint);
+        announceAccountChange();
+        return answer;
+      }, meIdentity);
       if (!remaining) setRememberedAccounts(null);
-      announceAccountChange();
     }
     finally { location.reload(); }
   };

@@ -155,6 +155,7 @@ beforeEach(() => {
         ],
         canAdd: true,
         canSignOut: true,
+        canRemove: true,
       });
     }
     if (url.pathname === "/api/addons") return json([]);

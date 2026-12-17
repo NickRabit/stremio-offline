@@ -45,6 +45,7 @@ export function ProfileSwitcher({ onClose, confirmStop, onSignOut, preselectId, 
   const [profiles, setProfiles] = useState<ProfileEntry[] | null>(null);
   const [canAdd, setCanAdd] = useState(false);
   const [canSignOut, setCanSignOut] = useState(false);
+  const [canRemove, setCanRemove] = useState(false);
   const [selected, setSelected] = useState<ProfileEntry | null>(null);
   const [mode, setMode] = useState<UnlockMode>("password");
   const [secret, setSecret] = useState("");
@@ -63,6 +64,7 @@ export function ProfileSwitcher({ onClose, confirmStop, onSignOut, preselectId, 
     setProfiles(answer.profiles);
     setCanAdd(answer.canAdd);
     setCanSignOut(answer.canSignOut);
+    setCanRemove(answer.canRemove);
   };
 
   useEffect(() => {
@@ -73,6 +75,7 @@ export function ProfileSwitcher({ onClose, confirmStop, onSignOut, preselectId, 
         setProfiles(answer.profiles);
         setCanAdd(answer.canAdd);
         setCanSignOut(answer.canSignOut);
+        setCanRemove(answer.canRemove);
       })
       .catch((value) => { if (alive) setError(describeError(value)); });
     return () => { alive = false; };
@@ -109,9 +112,12 @@ export function ProfileSwitcher({ onClose, confirmStop, onSignOut, preselectId, 
     setBusy(true);
     setError("");
     try {
-      await changeViewer(() => api.switchProfile({ id: profile.id, ...body }), meIdentity);
+      await changeViewer(async () => {
+        const answer = await api.switchProfile({ id: profile.id, ...body });
+        announceAccountChange();
+        return answer;
+      }, meIdentity);
       setSecret("");
-      announceAccountChange();
       onSwitched();
     } catch (value) {
       if (value instanceof ApiError && value.messageKey === "err.secondFactorRequired" && body.password !== undefined) {
@@ -273,8 +279,11 @@ export function ProfileSwitcher({ onClose, confirmStop, onSignOut, preselectId, 
     const endpoint = await currentSubscription().then((subscription) => subscription?.endpoint).catch(() => undefined);
     try {
       clearHomeCache();
-      await api.logout(false, endpoint, true);
-      announceAccountChange();
+      await changeViewer(async () => {
+        const answer = await api.logout(false, endpoint, true);
+        announceAccountChange();
+        return answer;
+      }, meIdentity);
       location.reload();
     } catch (value) {
       setError(describeError(value));
@@ -291,7 +300,6 @@ export function ProfileSwitcher({ onClose, confirmStop, onSignOut, preselectId, 
 
   const hintFor = (profile: ProfileEntry) =>
     profile.expired || profile.unlock === "password" ? t("profiles.expiredHint") : "";
-  const child = session?.child === true || canSignOut === false;
 
   return createPortal(<div
     ref={overlay}
@@ -342,7 +350,7 @@ export function ProfileSwitcher({ onClose, confirmStop, onSignOut, preselectId, 
                     {profile.unlock === "pin" && <Lock aria-label={t("profiles.needsPin")}/>}
                     {profile.unlock === "password" && <KeyRound aria-label={t("profiles.needsPassword")}/>}
                   </button>
-                  {!child && <button
+                  {canRemove && session?.child !== true && <button
                     type="button"
                     className="profile-remove"
                     aria-label={t("profiles.removeFrom", { name: profile.username })}
