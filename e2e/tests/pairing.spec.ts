@@ -60,7 +60,10 @@ test("a signed-in phone approves an independent TV session and a lost poll can r
     await new Promise((resolve) => setTimeout(resolve, 5_100));
     const replay = await tv.post("/api/auth/pair/poll", { data: { pollToken: pairing.pollToken } });
     expect(replay.status()).toBe(200);
-    expect(replay.headers()["set-cookie"]).toBe(firstCookie);
+    // The replay repeats the session; the device credential came with the first answer only, and a
+    // TV that missed it asks for one again (POST /api/auth/device) once it is signed in.
+    const sessionOf = (header: string | undefined) => header?.split("\n").find((cookie) => cookie.startsWith("stremio_offline_session="));
+    expect(sessionOf(replay.headers()["set-cookie"])).toBe(sessionOf(firstCookie));
 
     const tvMe = await tv.get("/api/auth/me");
     expect(tvMe.status()).toBe(200);

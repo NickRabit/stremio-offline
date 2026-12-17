@@ -3,6 +3,10 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { goToView } from "./nav";
 
+// One device holds one live session: signing in again here would revoke the shared administrator
+// session every later spec runs on, so this spec starts as a new device.
+test.use({ storageState: { cookies: [], origins: [] } });
+
 const admin = { username: "e2e-admin", password: "e2e-password" };
 const sharedUser = { username: "lists-shared", password: "lists-password" };
 const listName = "E2E weekend";
