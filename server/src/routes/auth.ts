@@ -1432,7 +1432,7 @@ export function registerAuthRoutes(
     });
     if (issueCookie) {
       // The browser receives this bearer credential in an HttpOnly cookie; the server stores only its SHA-256 hash.
-      res.append("set-cookie", deviceCookie(deviceCookieValue(key, secret), ctx.isSecure(req))); // codeql[js/clear-text-storage-of-sensitive-data]
+      res.append("set-cookie", deviceCookie(deviceCookieValue(key, secret), ctx.isSecure(req))); // lgtm[js/clear-text-storage-of-sensitive-data]
     }
     res.status(204).end();
   }));
