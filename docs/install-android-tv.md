@@ -15,13 +15,15 @@ checks when the app starts or comes back to the foreground, and at most every
 30 minutes. Turn automatic updates on or off under **Settings → Automatic
 updates**.
 
-On Android 12 and newer, the app installs the update on its own when you leave
-it or the screen turns off. **Settings → Install version X** installs it
-immediately.
+The first update asks once: Android shows **Install unknown apps** for Stremio
+Offline, turn it on and confirm the install. The app offers that update on Home
+at most once a day and in Settings.
 
-On Android 7-11, such as an NVIDIA Shield, Android always asks for confirmation.
-The app offers the update on Home at most once a day and in Settings. The first
-time, Android may ask you to allow installs from this app.
+After that, on Android 12 and newer, the app installs updates on its own when
+you leave it or the screen turns off. **Settings → Install version X** installs
+one immediately. On Android 7-11, such as an NVIDIA Shield, Android asks for
+confirmation every time, so the app keeps offering each update on Home and in
+Settings.
 
 Obtainium is no longer needed. If it is already installed, remove Stremio
 Offline from it: two updaters managing the same app make Android ask on every
