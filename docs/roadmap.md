@@ -91,7 +91,7 @@ metadata store, or scheduler for each platform.
 | Implemented | Device list per account | Each account sees the browsers, desktop apps and televisions signed in to it, renames them, signs one out remotely or signs out the other devices with the password; administrators see each account's devices with addresses (0.7.258). See [Device list](#device-list). |
 | Implemented | Second subtitle language | A second subtitle language per account (English by default, or none) used when the first is missing anywhere: the first language from the file or an addon wins over the second, the second over nothing. An optional subtitle menu that lists only the two languages, with Off, the current track, untagged tracks and a **More languages** row always there, on the web, desktop and Android TV (0.7.270). See [Audio tracks and subtitles](playback.md#audio-tracks-and-subtitles). |
 | Partly implemented | Zoom and crop in the player | **Fill screen** crops a 21:9 or 4:3 picture to fill a 16:9 screen: on the web and desktop since #291, on Android TV in the Quality panel since 0.7.277, kept per television. Still open: a custom zoom level (Emby 4.10.3). See [Player controls](playback.md#player-controls). |
-| Proposed | Smaller player and library extras | A long press that turns subtitles on or off on the television, a status per title (watching, planned, finished, dropped) that filters the library and hides dropped series from Continue watching, premieres of unfollowed library series in the calendar, and a clock in the web player. See [Rechecked on 2026-12-17](#rechecked-on-2026-12-17). |
+| Proposed | Smaller player and library extras | A long press that turns subtitles on or off on the television, a status per title (watching, planned, finished, dropped) that filters the library and hides dropped series from Continue watching, and premieres of unfollowed library series in the calendar. The clock in the web player shipped in 0.7.278. See [Rechecked on 2026-12-17](#rechecked-on-2026-12-17). |
 | Proposed, later | Send to the television; watch together | Pick a title on the phone and play it on the TV app with the phone as a remote; two devices playing in step. Larger work, after the items above. |
 | Implemented | Several authenticator apps | Up to five named authenticator apps per account for two-factor sign-in: add one with a code from another app or a recovery code, remove one without touching the rest. See [Accounts](users.md#two-factor-sign-in) and [two-factor-apps-spec.md](two-factor-apps-spec.md). |
 | Implemented | Two-factor sign-in | Authenticator-app codes with recovery codes, optional for adults and mandatory for administrators when chosen; recovery through `ADMIN_PASSWORD_RESET` and the desktop's **Recover an account…**, which since 0.7.176 needs the account's own one-time desktop recovery key. The Android TV app asks for the code itself after the password (0.7.174). See [Accounts](users.md#two-factor-sign-in). |
@@ -126,6 +126,9 @@ proposed changes.
 
 Shipped in `main`; implementation details live in the linked guides.
 
+- **Clock in the web player** (0.7.278): the time of day in the web and
+  desktop player's head, beside the close button, as on the television; it
+  moves on the minute while paused and catches up when a hidden tab returns.
 - **Fill screen on Android TV** (0.7.277): the Quality panel has a Fill
   screen row below the speed that crops a 21:9 or 4:3 picture to fill the
   screen, as the web player's button does; the television keeps the choice,
@@ -1180,8 +1183,9 @@ New items; none exists in the code today unless the item says so:
 - **Premieres of library series that are not followed** (NuvioTV 1.2.0
   beta 6): the calendar shows new episodes of series in a library even when
   nobody follows them.
-- **A clock in the web player** (Stremio Web 6.2): the Android TV player
-  already shows the time; the web player shows only the finish time.
+- **A clock in the web player** (Stremio Web 6.2) — implemented in 0.7.278:
+  the time of day sits in the web and desktop player's head beside the close
+  button, as the Android TV player already showed it.
 
 Also noticed and declined: torrent loading statistics and Stremio's native
 streaming server (no torrents here), the community addons page, frame-by-frame

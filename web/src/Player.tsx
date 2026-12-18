@@ -22,7 +22,7 @@ import { detectCapabilities } from "./capabilities";
 import { t, useI18n, type Key } from "./i18n";
 import { CHANNELS, playingBadges } from "./player-badges";
 import { chapterAt, chapterLabel } from "./player-chapters";
-import { endsAt, formatEndsAt } from "./player-clock";
+import { endsAt, formatTimeOfDay } from "./player-clock";
 import { activeSegment, fitSegments, introQueryOf, upNextPoint, type SegmentKind } from "./player-segments";
 import { shouldAskStillWatching, STILL_WATCHING_TIMEOUT_MS } from "./still-watching";
 import type { Capabilities, IntroSegments, PlaybackChapter, PlaybackMode, PlaybackSession, SourceProfile, StillWatching, Stream, Subtitle, Track, UpNextAt } from "./types";
@@ -637,8 +637,16 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       timer = window.setTimeout(tick, 60_000 - current % 60_000);
     };
     tick();
+    // A hidden tab or a sleeping phone holds the timeout back; coming back shows the real minute.
+    const wake = () => {
+      if (document.visibilityState !== "visible") return;
+      if (timer !== undefined) window.clearTimeout(timer);
+      tick();
+    };
+    document.addEventListener("visibilitychange", wake);
     return () => {
       if (timer !== undefined) window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", wake);
     };
   }, [open]);
   const controlsTimerRef = useRef<number | undefined>(undefined);
@@ -2449,7 +2457,8 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const chapters = (session?.chapters?.length ?? 0) >= 2 ? session?.chapters : undefined;
   const chapterIndex = chapterAt(chapters, position);
   // The minute tick only re-renders a paused player; while playing the position moves the clock along.
-  const endAt = endsAt(Math.max(now, Date.now()), position, duration, speed);
+  const clockNow = Math.max(now, Date.now());
+  const endAt = endsAt(clockNow, position, duration, speed);
   const segment = activeSegment(segments, position);
   const nextPoint = upNextPoint(upNextAt, duration, segments?.outro);
   const shownAddonSubtitle = replayAddonSubtitle ?? addonSubtitle;
@@ -2461,6 +2470,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       {onToggleFavorite && <button className={`player-star ${favorite ? "on" : ""}`} aria-label={favorite ? t("favorite.remove") : t("favorite.add")} aria-pressed={Boolean(favorite)} title={favorite ? t("favorite.remove") : t("favorite.add")} onClick={onToggleFavorite}>
         <Star/> <span>{favorite ? t("favorite.on") : t("favorite.off")}</span>
       </button>}
+      <time className="player-clock" aria-live="off">{formatTimeOfDay(clockNow)}</time>
       <button className="icon-button" aria-label={t("player.close")} onClick={closePlayer}><X /></button>
     </div>
     <div className="player-host" onDoubleClick={(event) => {
@@ -2608,7 +2618,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       {((chapterIndex >= 0 && chapters) || endAt !== null || speed !== 1) && <div className="player-meta" aria-live="off">
         {chapterIndex >= 0 && chapters && <div className="player-chapter">{chapterLabel(chapters, chapterIndex)}</div>}
         {speed !== 1 && <span className="player-speed">{formatSpeed(speed)}</span>}
-        {endAt !== null && <span className="player-ends-at">{t("player.endsAt", { time: formatEndsAt(endAt) })}</span>}
+        {endAt !== null && <span className="player-ends-at">{t("player.endsAt", { time: formatTimeOfDay(endAt) })}</span>}
       </div>}
       <div className="timeline">
         <span>{fmt(position)}</span>

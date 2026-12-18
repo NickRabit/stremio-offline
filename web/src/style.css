@@ -951,6 +951,8 @@ html.dialog-locked,html.dialog-locked body{overflow:hidden;overscroll-behavior:n
 .player-settings .player-action span{display:inline}
 .player-head>div{flex:1}
 .player-head .player-star{margin-left:auto}
+.player-head .player-clock{flex-shrink:0;align-self:center;font-size:15px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+@media(max-width:700px){.player-head .player-clock{font-size:12px}}
 .player-head .player-star span{display:none}
 .player-badges{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
 .player-badges i{font-style:normal;font-size:10px;font-weight:800;padding:2px 6px;border:1px solid #ffffff33;border-radius:5px;color:var(--text)}
