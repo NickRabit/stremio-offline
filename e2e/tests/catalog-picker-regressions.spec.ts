@@ -97,18 +97,19 @@ test("All browses both typed resources, retries failed pages and is where a relo
   await expect(tile(page, "series 1")).toBeVisible();
 
   const more = page.locator(".load-more button");
-  await more.click();
+  const scrollToBottom = () => page.locator(".poster-grid").evaluate((grid) => {
+    grid.scrollTop = grid.scrollHeight;
+    grid.dispatchEvent(new Event("scroll"));
+  });
+  // Scrolling the button into view already asks for the next page, so a click can find it gone;
+  // the end of the list is reached the way a person reaches it, by scrolling to the bottom.
+  await scrollToBottom();
   await expect(more).toHaveText("Zkusit znovu");
   await more.click();
   await expect(tile(page, "series 2")).toBeVisible();
   expect(calls.filter((call) => call === "movie-feed:2")).toHaveLength(1);
   expect(calls.filter((call) => call === "series-feed:1")).toHaveLength(2);
-  // Scrolling the button into view already asks for the next page, so a click can find it gone;
-  // the end of the list is reached the way a person reaches it, by scrolling to the bottom.
-  await page.locator(".poster-grid").evaluate((grid) => {
-    grid.scrollTop = grid.scrollHeight;
-    grid.dispatchEvent(new Event("scroll"));
-  });
+  await scrollToBottom();
   await expect(more).toHaveCount(0);
 
   await page.locator(".poster-grid").evaluate((grid) => {
