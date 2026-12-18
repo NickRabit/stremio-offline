@@ -14,11 +14,6 @@ val sharedVersion = Regex("\"version\"\\s*:\\s*\"([^\"]+)\"")
   .find(rootProject.file("../package.json").readText())!!.groupValues[1]
 val sharedVersionCode = sharedVersion.split(".").map(String::toInt)
   .let { (major, minor, patch) -> major * 1_000_000 + minor * 1_000 + patch }
-val versionOverride = providers.gradleProperty("versionNameOverride").orNull
-val buildVersion = versionOverride ?: sharedVersion
-val buildVersionCode = versionOverride?.split(".")?.map(String::toInt)
-  ?.let { (major, minor, patch) -> major * 1_000_000 + minor * 1_000 + patch }
-  ?: sharedVersionCode
 val updateBaseUrl = providers.gradleProperty("updateBaseUrl")
   .getOrElse("https://github.com/NickRabit/stremio-offline/releases/download")
 
@@ -43,8 +38,8 @@ android {
     applicationId = "cz.stremiooffline.tv"
     minSdk = 24
     targetSdk = 37
-    versionCode = buildVersionCode
-    versionName = buildVersion
+    versionCode = sharedVersionCode
+    versionName = sharedVersion
     buildConfigField("String", "UPDATE_BASE_URL", "\"$updateBaseUrl\"")
   }
 
