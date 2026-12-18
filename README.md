@@ -240,8 +240,8 @@ Every release that has the signing key carries an Android TV app,
 (a release without the key carries no APK at all, so no television is offered a
 build it cannot install over the old one). It installs over an older version
 and updates itself to the server's version.
-**[Installing the Android TV app](docs/install-android-tv.md)** covers Obtainium,
-the Downloader app and `adb install -r`.
+**[Installing the Android TV app](docs/install-android-tv.md)** covers automatic
+updates, the Obtainium alternative, the Downloader app and `adb install -r`.
 
 ### On phones and tablets
 
@@ -298,7 +298,7 @@ access. The TV plays the original file with its own supported codecs.
 | [Installing the macOS app](docs/install-mac.md) | Download, the first launch of an unsigned app, updating and removing it |
 | [Installing the Windows app](docs/install-windows.md) | SmartScreen, the notification area, firewall, updating and removing it |
 | [Installing the Linux app](docs/install-linux.md) | .deb or AppImage, VA-API/NVENC or the system's FFmpeg, firewall, updating and removing it |
-| [Installing the Android TV app](docs/install-android-tv.md) | The APK, Obtainium updates, the Downloader app, adb, updating over an older install |
+| [Installing the Android TV app](docs/install-android-tv.md) | The APK, automatic in-app updates, the Obtainium alternative, the Downloader app, adb |
 | [Building and releasing](docs/building.md) | Local builds, GHCR and Docker Hub, version tags, macOS, Windows and Linux hosts |
 | [Licensing](docs/licensing.md) | What each distribution contains, FFmpeg's licence and source |
 | [Testing](docs/testing.md) | What belongs in which test layer, and how to run each |

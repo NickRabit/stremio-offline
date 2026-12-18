@@ -1,9 +1,8 @@
 # Title detail: poster column and episode cards
 
 This document is the contract and the running log for a chain of changes to
-the full title detail and the library grid. It is written so that any agent can
-pick the work up where it stopped: read **Progress log** and **Next step**
-first.
+the full title detail and the library grid. PR A is shipped; the remaining
+slices are still future work.
 
 ## Goal
 
@@ -43,7 +42,7 @@ first.
 
 | PR | Content | Status |
 | --- | --- | --- |
-| A | Slices 0 and 1: poster column, episode cards in every full detail, phone fixes, tests | open (this document's PR) |
+| A | Slices 0 and 1: poster column, episode cards in every full detail, phone fixes, tests | shipped in #1079 (0.7.272); loading and image recovery followed in #1083 (0.7.273) |
 | B | Unwatched-episode count on series posters | not started |
 | C | Quality summary per file and remote item; chips on posters and episode cards; library filters | not started |
 | D | Android TV: poster beside the title in the catalogue detail | not started |
@@ -51,7 +50,7 @@ first.
 B, C and D are separate PRs, one after another, each merged before the next
 starts unless the owner says otherwise.
 
-## Slice 0 -- web, done (commit on this branch)
+## Slice 0 -- web, shipped in 0.7.272 (#1079)
 
 Files: `web/src/LibraryTitleDetail.tsx`, `web/src/EpisodePicker.tsx`,
 `web/src/CatalogueTitleDetail.tsx`, `web/src/TitleExtras.tsx`,
@@ -114,7 +113,7 @@ there is one), and leaves both out under the spoiler rule above.
   select instead of a full-width bar.
 - The ratings row no longer has a negative margin beside the heading poster.
 
-## Slice 1 -- web, done
+## Slice 1 -- web, shipped in 0.7.272 (#1079)
 
 Implementer: DeepSeek through ai-team, task id `DETAIL-CARDS-1`. Cold review of
 the finished branch: Grok, read-only, fresh context.
@@ -276,11 +275,10 @@ Change none of it without asking.
 - Per-episode quality chips are PR C, and only for libraries whose files are
   known; the catalogue does not know quality before sources load.
 
-## Handoff notes
+## Implementation notes for later slices
 
-- **State.** PR A on `feature/detail-poster-episode-cards`:
-  slice 0, slice 1, the e2e fix, image recovery, spoiler protection and this document.
-- **What is left on PR A**: see **Next step**.
+- **State.** PR A shipped in 0.7.272 and its loading and image-recovery
+  follow-up in 0.7.273. Slices B to D have not started.
 - **Traps found so far.**
   - `.detail-top` is a size container (`container-type: inline-size`). A size
     container is the containing block for `position: fixed` descendants, so a
@@ -299,27 +297,17 @@ Change none of it without asking.
     with spec paths after `npx playwright test`; a full run takes ten minutes.
   - The local-library series path lives in `App.tsx` and has no unit harness;
     check it by hand on a library with a scanned series.
-- **Workers.** DeepSeek through the ai-team scripts implements. The second
-  model for cold reviews is Grok, read-only; on macOS there is no `timeout`
-  command, so bound the run another way, and expect the provider to refuse
-  with a capacity error at busy times: retry later rather than in a loop. GPT is
-  not used on this chain.
-- **Owner preferences.** Talk to the owner in Czech. Keep rounds local and push
-  once per finished round. One PR for all of A; ask before marking it ready
-  only if something in the design changed.
 
-## How to continue
+## Starting a later slice
 
-- Branch: `feature/detail-poster-episode-cards`, PR A. Start from
-  `origin/feature/detail-poster-episode-cards`, not from a local copy of the
-  branch (older worktrees may hold a stale one).
+- Start each later slice from current `main`; PR A's branch is finished.
 - ai-team task files live only on the owner's machine, in the main checkout:
   `.ai-team/tasks/<ID>/` (specification, implementation reports, gates, review,
   design screenshots and the screenshot scripts). This document is the shared
   record; copy each slice's outcome here.
-- Local preview without the owner's data: a throwaway server from the branch's
-  `server/dist` on port 8080 with an empty `DATA_DIR`, and `vite` from the
-  branch's `web` on another port (it proxies `/api` to 8080). Cinemeta is
+- Local preview without the owner's data: a throwaway server from
+  `server/dist` on port 8080 with an empty `DATA_DIR`, and `vite` from `web`
+  on another port (it proxies `/api` to 8080). Cinemeta is
   installed on first boot, which gives posters, frames and synopses. There is
   no stream addon, so no source row appears.
 - Screenshots: headless Chrome through Playwright (`channel: "chrome"`; the
@@ -396,8 +384,11 @@ Change none of it without asking.
   through the catalogue, a local series, Plex, Emby and hidden spoilers at
   1920, 1440, 1280, 1024, 820, 390 and 360 px.
 
+- **2026-12-18** -- PR A was merged as #1079 in 0.7.272. The chosen-episode
+  placeholder and still-loading follow-up shipped as #1083 in 0.7.273.
+
 ## Next step
 
-PR A is ready for review. Check the latest CI results and wait for owner
-approval to merge #1079. Start PR B (unwatched count badge) from the updated
-main after A merges.
+PR A and its loading follow-up are shipped. PR B (unwatched-episode count on
+series posters) is the next unimplemented slice if the owner chooses it; PR C
+and PR D remain not started.

@@ -9,7 +9,7 @@ needs VAAPI. See [Hardware acceleration](hardware-acceleration.md) for the setup
 
 ## Direction and delivery order
 
-Rechecked against `origin/main` at `0495e548` (0.7.266) on 2026-12-17.
+Rechecked against `origin/main` at `4d6952ff` (0.7.275) on 2026-12-18.
 The order the owner set on 2026-11-29 and 2026-12-04 is complete: notifications,
 following a series from the television, and collections, lists and smarter Home
 rows have all shipped, and the private addon for Stremio and Nuvio on a Samsung
@@ -24,8 +24,13 @@ addon rows on the detail (0.7.264 to 0.7.266). On 2026-12-17 the owner chose
 **Still watching?**, on by default and switchable per account; it shipped in
 0.7.268 on the web, desktop and Android TV. The owner then chose a **second
 subtitle language**, which shipped in 0.7.270 with a subtitle menu limited to
-the account's languages; a second audio language stays proposed. What comes
-next is the owner's choice among the **Proposed** rows. The rows marked **Proposed** come from a comparison with Plex, Jellyfin, Emby,
+the account's languages; a second audio language stays proposed. Remembered
+accounts per device then shipped in 0.7.271, followed by the full title
+detail's poster column and episode cards in 0.7.272 and their loading and
+still-delivery fixes in 0.7.273. Android TV self-updates from the server's
+version shipped in 0.7.274, and the coverage-report cache repair shipped in
+0.7.275. What comes next is the owner's choice among the **Proposed** rows.
+The rows marked **Proposed** come from a comparison with Plex, Jellyfin, Emby,
 Stremio and Nuvio on 2026-11-05, extended on 2026-11-18, 2026-11-29 and 2026-12-03 (see
 [Ideas from comparable apps](#ideas-from-comparable-apps)); they have no order
 until the owner sets one. [Implementation risk](#implementation-risk) says
@@ -44,6 +49,9 @@ metadata store, or scheduler for each platform.
 | --- | --- | --- |
 | 1 | Trakt done; Simkl remains | Trakt shipped in six slices ([trakt-simkl-spec.md](trakt-simkl-spec.md)): connect and send on the web and desktop (0.7.246); history import with a sync every three hours and **Sync now**, the watchlist as a synced list pinned to Home, and connecting from the Android TV settings with a code and QR (0.7.254); *Mark unwatched* as a history removal, editing the watchlist from here and live scrobbling (0.7.259). Simkl is last, after Trakt has run in daily use. Later, not planned: ratings, a one-time Stremio import. See [Trakt and Simkl](#trakt-and-simkl). |
 | Implemented | Still watching? | After several episodes in a row that the player started by itself, with no input from the viewer, it pauses and asks whether anyone is still watching instead of counting down to the next one, on the web, desktop and Android TV (0.7.268). Per account: never, or after 2 to 5 episodes, after 3 by default. See [Player controls](playback.md#player-controls). |
+| Implemented | Remembered accounts per device | A device remembers only the accounts that signed in there with their password and second factor or with a phone-approved pairing. Each opens with *Nothing* or a PIN; administrators and two-step accounts require a PIN once one is set and otherwise use the password. One live session per device, expiry, sign-out, removal and migration from the old switcher group are enforced by the server, on the web, desktop and Android TV (0.7.271). [Specification](remembered-accounts-spec.md), [accounts](users.md#switching-profiles). |
+| Implemented | Title detail poster and episode cards | The full detail of every catalogue, library and media-server title shows the poster beside the title; series episodes appear as cards with a frame, code, title, synopsis and facts, while the side panel stays unchanged. The chosen-episode card reserves its height while metadata loads, frames shimmer until their image arrives, and 780 px stills no longer need an unnecessary FFmpeg pass (0.7.272 and 0.7.273). [Specification](title-detail-poster-spec.md), [title detail](title-detail-spec.md). |
+| Implemented | Android TV self-updates | The TV app updates itself from the APK attached to the release matching the signed-in server's version. It verifies the package, version and signing certificate; on Android 12 and newer it installs automatically after the viewer leaves the app or the screen turns off outside playback, while Android 7 to 11 offers the update on Home and in Settings. Automatic updates can be switched off (0.7.274). [Updates](install-android-tv.md#updates), [Android TV](android-tv-spec.md#distribution-and-versions). |
 | Implemented | Collections, lists and smarter Home rows | Four steps in the order the owner set on 2026-12-04: film series in the title detail (shipped in 0.7.187 on the web and the Android TV catalogue detail) and then optionally grouped in the library (0.7.188, web); lists an adult shares read-only and pins to Home, with one list as a child's fourth Home row chosen by an administrator (0.7.189, web and Android TV); a "Because you watched" row from TMDB recommendations of a recently finished title, local copies first (0.7.190, web and Android TV); Home rows from a filter (0.7.191, edited on the web, drawn on both). Since 0.7.194, **To list** sits in the library menus as well. Still open: Jellyfin and Emby libraries in filter rows, an automatic MDBList Home row, and missing films of a series. Linked MDBList lists already reach Home by pinning. [Specification](collections-lists-spec.md); see also [Collections and lists](#collections-and-lists) and [Smarter Home rows](#smarter-home-rows). |
 | Implemented | Notifications | ntfy (0.7.177) and Web Push in desktop browsers, Android Chrome and the iPhone home-screen app (0.7.185). The owner closed this track on 2026-12-03: no Telegram or desktop system notifications are planned. See [Notifications](#notifications). |
 | Implemented | Following a series from the television | A bell on the Android TV catalogue detail follows a series, only to be told or with automatic downloads (start, rules, audio wait, library), and shows, changes, pauses or ends an existing follow (0.7.186). See [Android TV](#android-tv). |
@@ -116,6 +124,31 @@ proposed changes.
 
 Shipped in `main`; implementation details live in the linked guides.
 
+- **Coverage report repair** (0.7.275): the report reads the cache directory
+  `tsx` actually creates, so the unit and integration suites produce and
+  publish the combined coverage report again. [Testing](testing.md#commands).
+- **Android TV self-updates** (0.7.274): the app downloads the release APK that
+  matches the server's reported version, checks the package, version and
+  signing certificate, and stages the install. On Android 12 and newer it
+  installs automatically after the viewer leaves the app or the screen turns
+  off outside playback; Android 7 to 11 offers the update on Home and in
+  Settings. Automatic updates are a per-device setting.
+  [Installation](install-android-tv.md#updates).
+- **Title detail poster and episode cards** (0.7.272 and 0.7.273): the full
+  detail shows the poster beside the title and turns catalogue, local-library
+  and media-server episodes into cards with a frame, code, title, synopsis and
+  facts. Missing artwork falls back to the episode code, spoiler rules apply to
+  both the list and the chosen episode, the chosen card reserves its space
+  while metadata loads, and image loading fades in unless reduced motion is
+  requested. [Specification](title-detail-poster-spec.md),
+  [title detail](title-detail-spec.md).
+- **Remembered accounts per device** (0.7.271): a device lists only accounts
+  that signed in there with their password and second factor or a pairing
+  approved by that account. Accounts open with Nothing or a PIN, subject to
+  administrator and two-step rules; switches use one live session per device,
+  entries expire, and existing switcher groups migrate on first entry. On the
+  web, desktop and Android TV. [Specification](remembered-accounts-spec.md),
+  [accounts](users.md#switching-profiles).
 - **Second subtitle language** (0.7.270): a second subtitle language per
   account, English by default, used when the first is missing from both the
   file and the addons; Czech from an addon now wins over English inside the
@@ -427,8 +460,12 @@ shipped with kids mode. What is left:
 ### Richer title detail
 
 Shipped in 0.6.24 to 0.6.28; see [Done](#done) and the
-[specification](title-detail-spec.md). Jellyfin/Emby `People` are still not
-read: a remote title gets its extras through its catalogue identity.
+[specification](title-detail-spec.md). The poster column and episode cards
+shipped in 0.7.272 and 0.7.273; the later unwatched count, quality chips and
+Android TV poster remain in
+[title-detail-poster-spec.md](title-detail-poster-spec.md). Jellyfin/Emby
+`People` are still not read: a remote title gets its extras through its
+catalogue identity.
 
 ### Search by cast and crew
 
