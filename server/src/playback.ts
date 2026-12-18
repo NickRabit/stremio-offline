@@ -102,6 +102,7 @@ const native = (caps: ClientCapabilities) => Array.isArray(caps.containers);
 
 export interface PlaybackOptions {
   audioLanguage?: string;
+  secondAudioLanguage?: string;
   subtitleLanguage?: string;
   secondSubtitleLanguage?: string;
   addonSubtitleLanguages?: string[];
@@ -911,7 +912,7 @@ export class PlaybackManager {
     const audioTracks = info?.audioTracks ?? [];
     const subtitleTracks = info?.subtitleTracks ?? [];
 
-    const audioTrack = options.audioTrack ?? Math.max(0, pickByLanguage(audioTracks, options.audioLanguage));
+    const audioTrack = options.audioTrack ?? Math.max(0, pickByLanguage(audioTracks, options.audioLanguage, options.secondAudioLanguage ?? "en"));
     const subtitleTrack = options.subtitleTrack !== undefined
       ? options.subtitleTrack
       : preferredSubtitleTrack(subtitleTracks, {

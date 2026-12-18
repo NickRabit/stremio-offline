@@ -800,6 +800,18 @@ describe("SettingsPage search and external opens", () => {
     await vi.waitFor(() => expect(host.querySelector(".sign-in-rules-settings")?.classList.contains("settings-reveal")).toBe(true));
   });
 
+  it("finds the second audio language by its own title", async () => {
+    await render();
+    const input = host.querySelector<HTMLInputElement>(".settings-search")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, en["settings.audioFallback"]);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const hit = [...host.querySelectorAll<HTMLButtonElement>(".settings-search-hit")]
+      .find((candidate) => candidate.textContent?.includes(en["settings.section.playback"]));
+    expect(hit).toBeTruthy();
+  });
+
   it("reveals the tile shape block searched in Appearance", async () => {
     await render();
     const input = host.querySelector<HTMLInputElement>(".settings-search")!;
@@ -1200,6 +1212,20 @@ describe("SettingsPage playback options", () => {
     expect(onSave).toHaveBeenCalledWith({ secondSubtitleLanguage: "none" });
     await act(async () => { filter.click(); });
     expect(onSave).toHaveBeenCalledWith({ subtitleMenuPreferredOnly: false });
+  });
+
+  it("renders and saves the second audio language", async () => {
+    const { onSave } = await render({ secondAudioLanguage: "en" });
+    await selectTab("Playback and subtitles");
+    const second = host.querySelector<HTMLSelectElement>(`select[aria-label="${en["settings.audioFallbackLabel"]}"]`)!;
+    expect(second.value).toBe("en");
+    expect(second.options[0]!.value).toBe("none");
+
+    await act(async () => {
+      second.value = "none";
+      second.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(onSave).toHaveBeenCalledWith({ secondAudioLanguage: "none" });
   });
 
   it("saves a whole subtitle style when the size changes", async () => {

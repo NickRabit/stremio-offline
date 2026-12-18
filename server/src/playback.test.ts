@@ -3660,9 +3660,38 @@ test("audio in a language the viewer did not ask for brings the whole film subti
   assert.equal(await subtitlePick("full", [czechForced, czech, english], { audioLanguage: "de", subtitleLanguage: "cs" }), 1);
 });
 
+test("a second audio language is selected without making the audio understood", async () => {
+  const manager = new PlaybackManager(tmp("test-playback-second-audio")) as any;
+  manager.inspect = async () => ({
+    container: "mov,mp4,m4a,3gp,3g2,mj2",
+    video: { codec: "h264" }, audio: { codec: "aac" }, duration: 120,
+    audioTracks: [
+      { index: 0, codec: "aac", language: "de" },
+      { index: 1, codec: "aac", language: "en" },
+      { index: 2, codec: "aac", language: "fr" },
+    ],
+    subtitleTracks: [czechForced, czech, english],
+  });
+  manager.spawnAt = async () => "/nope";
+  manager.sidecars.run = async (_args: string[], _file: string, _append: boolean, signal: AbortSignal) =>
+    whenAborted(signal);
+
+  const started = await manager.start({ url: "https://cdn.example/movie.mp4" }, playCaps, {
+    audioLanguage: "cs",
+    secondAudioLanguage: "fr",
+    subtitleLanguage: "cs",
+  });
+  try {
+    assert.equal(started.audioTrack, 2);
+    assert.equal(started.subtitleTrack, 1);
+  } finally {
+    await manager.stop(started.id);
+  }
+});
+
 test("subtitles the viewer's language does not have fall back to English", async () => {
   assert.equal(await subtitlePick("fallback", [english], {
-    audioLanguage: "de", subtitleLanguage: "cs", secondSubtitleLanguage: "en",
+    audioLanguage: "de", secondAudioLanguage: "en", subtitleLanguage: "cs", secondSubtitleLanguage: "en",
   }), 2);
 });
 

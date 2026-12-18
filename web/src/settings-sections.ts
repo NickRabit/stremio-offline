@@ -67,6 +67,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
     text: "settings.section.playbackText",
     terms: [
       "settings.audioLanguage",
+      "settings.audioFallback",
       "settings.subtitleLanguage",
       "settings.subtitleFallback",
       "settings.subtitleMenuPreferred",

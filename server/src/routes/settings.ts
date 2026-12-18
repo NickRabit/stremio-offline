@@ -229,7 +229,7 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
    *  to one of them and forgotten here fails the build. */
   const splitSettings = (flat: Settings): { instance: InstanceSettings; prefs: Partial<UserPrefs> } => {
     const {
-      uiLanguage, audioLanguage, subtitleLanguage, secondSubtitleLanguage, downloadTitleLanguage,
+      uiLanguage, audioLanguage, secondAudioLanguage, subtitleLanguage, secondSubtitleLanguage, downloadTitleLanguage,
       mergeByName, streamSort, trackProgress, showResumeRow,
       upNextAt, skipSegmentsAuto, hideSpoilers, skipBackSubtitles, subtitleMenuPreferredOnly, stillWatching,
       subtitleStyle, subtitleStyleHdr,
@@ -240,7 +240,7 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
     return {
       instance,
       prefs: {
-        uiLanguage, audioLanguage, subtitleLanguage, secondSubtitleLanguage, downloadTitleLanguage,
+        uiLanguage, audioLanguage, secondAudioLanguage, subtitleLanguage, secondSubtitleLanguage, downloadTitleLanguage,
         mergeByName, streamSort, trackProgress, showResumeRow, tileSize,
         upNextAt, skipSegmentsAuto, hideSpoilers, skipBackSubtitles, subtitleMenuPreferredOnly, stillWatching,
         ...(subtitleStyle ? { subtitleStyle } : {}),
@@ -512,6 +512,14 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
     if (req.body.stillWatching !== undefined && !STILL_WATCHING.includes(req.body.stillWatching as StillWatching)) {
       throw new AppError("The request was not understood.", "err.invalidRequest", 400);
     }
+    let secondAudioLanguage: string | undefined;
+    if (req.body.secondAudioLanguage !== undefined) {
+      const posted = req.body.secondAudioLanguage;
+      if (typeof posted !== "string" || (posted !== "none" && !normalizeLanguage(posted))) {
+        throw new AppError("The request was not understood.", "err.invalidRequest", 400);
+      }
+      secondAudioLanguage = posted === "none" ? "none" : normalizeLanguage(posted)!;
+    }
     let secondSubtitleLanguage: string | undefined;
     if (req.body.secondSubtitleLanguage !== undefined) {
       const posted = req.body.secondSubtitleLanguage;
@@ -589,6 +597,7 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
       }
       if (req.body.uiLanguage !== undefined && isUiLanguage(req.body.uiLanguage)) prefs.uiLanguage = req.body.uiLanguage;
       if (req.body.audioLanguage !== undefined) prefs.audioLanguage = normalizeLanguage(String(req.body.audioLanguage)) ?? prefs.audioLanguage;
+      if (secondAudioLanguage !== undefined) prefs.secondAudioLanguage = secondAudioLanguage;
       if (req.body.subtitleLanguage !== undefined) prefs.subtitleLanguage = normalizeLanguage(String(req.body.subtitleLanguage)) ?? prefs.subtitleLanguage;
       if (secondSubtitleLanguage !== undefined) prefs.secondSubtitleLanguage = secondSubtitleLanguage;
       if (req.body.downloadTitleLanguage !== undefined) prefs.downloadTitleLanguage = req.body.downloadTitleLanguage === "ui" ? "ui" : normalizeLanguage(String(req.body.downloadTitleLanguage)) ?? prefs.downloadTitleLanguage;

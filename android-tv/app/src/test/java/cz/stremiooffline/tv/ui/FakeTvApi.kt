@@ -885,6 +885,7 @@ open class FakeTvApi : TvApi, ProfileApi {
     settingsValue = when (field) {
       "uiLanguage" -> settingsValue.copy(uiLanguage = value)
       "audioLanguage" -> settingsValue.copy(audioLanguage = value)
+      "secondAudioLanguage" -> settingsValue.copy(secondAudioLanguage = value)
       "subtitleLanguage" -> settingsValue.copy(subtitleLanguage = value)
       "secondSubtitleLanguage" -> settingsValue.copy(secondSubtitleLanguage = value)
       "streamSort" -> settingsValue.copy(streamSort = value)

@@ -90,11 +90,15 @@ export function normalizeLanguage(value?: string): string | undefined {
   return LOOKUP.get(cleaned) ?? (/^[a-z]{2}$/.test(cleaned) ? cleaned : undefined);
 }
 
-/** The preferred language, then English, then anything. Returns an index into the list, or -1. */
-export function pickByLanguage<T extends { language?: string; default?: boolean }>(tracks: T[], preferred?: string): number {
+/** The track to play when nobody chose one: the first language, then the second, then the
+ *  track marked default, then the first. `second` "none", empty, or equal to `preferred` skips
+ *  the second step. Download selection relies on the English default. */
+export function pickByLanguage<T extends { language?: string; default?: boolean }>(
+  tracks: T[], preferred?: string, second: string = "en"): number {
   if (!tracks.length) return -1;
-  for (const wanted of [preferred, "en"].filter(Boolean) as string[]) {
-    const found = tracks.findIndex((track) => track.language === wanted);
+  const wanted = [preferred, second === "none" || second === preferred ? "" : second].filter(Boolean) as string[];
+  for (const language of wanted) {
+    const found = tracks.findIndex((track) => track.language === language);
     if (found >= 0) return found;
   }
   const marked = tracks.findIndex((track) => track.default);

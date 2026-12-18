@@ -41,7 +41,7 @@ opens it on purpose.
 
 An ordinary account still has a **Settings** page and a **queue**, but a smaller
 one: the personal half of the settings — interface language, preferred audio and
-subtitles, the second subtitle language, whether the subtitle menu shows only
+subtitles, the second audio and subtitle languages, whether the subtitle menu shows only
 those languages, tile sizes and shapes, stream sorting, the title language for
 downloads — and its own downloads. The instance's half, from secure mode and the
 log level to the refresh interval, the default libraries and the API tokens, is

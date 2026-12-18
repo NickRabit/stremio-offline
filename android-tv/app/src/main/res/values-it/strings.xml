@@ -279,6 +279,8 @@
   <string name="common_cancel">Annulla</string>
   <string name="settings_ui_language">Lingua dell\'interfaccia</string>
   <string name="settings_audio_language">Lingua dell\'audio</string>
+  <string name="settings_audio_fallback">Seconda lingua dell\'audio</string>
+  <string name="settings_audio_fallback_none">Nessuna</string>
   <string name="settings_subtitle_language">Lingua dei sottotitoli</string>
   <string name="settings_subtitle_fallback">Seconda lingua dei sottotitoli</string>
   <string name="settings_subtitle_fallback_none">Nessuna</string>

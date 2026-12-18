@@ -41,6 +41,7 @@ data class SettingsResponse(
   val startView: String? = null,
   val uiLanguage: String? = null,
   val audioLanguage: String? = null,
+  val secondAudioLanguage: String? = null,
   val subtitleLanguage: String? = null,
   val secondSubtitleLanguage: String? = null,
   val subtitleMenuPreferredOnly: Boolean = false,

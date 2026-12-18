@@ -46,6 +46,17 @@ test("picks the preferred language, then English, then the default track", () =>
   assert.equal(pickByLanguage([], "cs"), -1);
 });
 
+test("picks the configured second audio language before the default track", () => {
+  const tracks = [{ language: "de" }, { language: "en" }, { language: "fr" }];
+  assert.equal(pickByLanguage(tracks, "cs", "fr"), 2);
+  assert.equal(pickByLanguage(tracks, "cs", "en"), 1);
+  assert.equal(pickByLanguage(tracks, "cs", "none"), 0);
+  assert.equal(pickByLanguage([{ language: "de" }, { language: "en", default: true }, { language: "fr" }], "cs", "none"), 1);
+  assert.equal(pickByLanguage(tracks, "en", "fr"), 1);
+  assert.equal(pickByLanguage(tracks, "cs", "cs"), 0);
+  assert.equal(pickByLanguage(tracks, "cs"), 1);
+});
+
 test("a long run of separators before a line break is cut in linear time", () => {
   const started = performance.now();
   assert.equal(normalizeLanguage(`${"-".repeat(200_000)}\nx`), undefined);

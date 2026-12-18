@@ -285,6 +285,8 @@
   <string name="common_cancel">Отмена</string>
   <string name="settings_ui_language">Язык интерфейса</string>
   <string name="settings_audio_language">Язык аудио</string>
+  <string name="settings_audio_fallback">Второй язык аудио</string>
+  <string name="settings_audio_fallback_none">Нет</string>
   <string name="settings_subtitle_language">Язык субтитров</string>
   <string name="settings_subtitle_fallback">Второй язык субтитров</string>
   <string name="settings_subtitle_fallback_none">Нет</string>

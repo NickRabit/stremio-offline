@@ -7,6 +7,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
@@ -256,6 +257,35 @@ class SettingsPlaybackSettingsTest {
     assertEquals(listOf("secondSubtitleLanguage" to "de"), api.settingsPatches)
     compose.onNodeWithTag(TagSettingsRowSecondSubtitleLanguage).assertIsFocused()
     compose.onNodeWithTag(TagSettingsRowSecondSubtitleLanguage).assertTextContains("German", substring = true)
+  }
+
+  @Test
+  fun `second audio language follows audio and saves the picked language`() {
+    val api = FakeTvApi().apply {
+      settingsValue = SettingsResponse(secondAudioLanguage = "none")
+      languagesValue = listOf(
+        LanguageDto(code = "en", name = "English"),
+        LanguageDto(code = "de", name = "German"),
+      )
+    }
+    mount(api)
+    compose.onNodeWithTag(TagSettingsRowAudio).performScrollTo().requestFocus()
+    press(Key.DirectionDown)
+    compose.onNodeWithTag(TagSettingsRowSecondAudioLanguage).assertIsFocused()
+    press(Key.DirectionCenter)
+
+    compose.onNodeWithTag(settingsOptionTag("audio2", "none")).assertExists().assertIsSelected()
+    compose.onNodeWithTag(settingsOptionTag("audio2", "en")).assertExists()
+    val noneTop = compose.onNodeWithTag(settingsOptionTag("audio2", "none")).getBoundsInRoot().top.value
+    val englishTop = compose.onNodeWithTag(settingsOptionTag("audio2", "en")).getBoundsInRoot().top.value
+    assertTrue(noneTop < englishTop)
+
+    compose.onNodeWithTag(settingsOptionTag("audio2", "de")).requestFocus()
+    press(Key.DirectionCenter)
+
+    assertEquals(listOf("secondAudioLanguage" to "de"), api.settingsPatches)
+    compose.onNodeWithTag(TagSettingsRowSecondAudioLanguage).assertIsFocused()
+    compose.onNodeWithTag(TagSettingsRowSecondAudioLanguage).assertTextContains("German", substring = true)
   }
 
   @Test

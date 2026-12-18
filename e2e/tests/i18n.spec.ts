@@ -15,7 +15,7 @@ test.describe("language", () => {
     await openSettingsSection(page, "Obecné");
     await expect(page.getByRole("combobox", { name: "Jazyk rozhraní" })).toHaveValue("cs");
     await openSettingsSection(page, "Přehrávání a titulky");
-    await expect(page.getByRole("combobox", { name: "Preferovaný jazyk zvuku" })).toHaveValue("cs");
+    await expect(page.getByRole("combobox", { name: "Preferovaný jazyk zvuku", exact: true })).toHaveValue("cs");
     // Exact: "Druhý preferovaný jazyk titulků" names the second-language select beside it.
     await expect(page.getByRole("combobox", { name: "Preferovaný jazyk titulků", exact: true })).toHaveValue("cs");
   });
@@ -38,7 +38,8 @@ test.describe("language", () => {
 
     // The track preferences are a deliberate choice; a UI language switch leaves them alone.
     await openSettingsSection(page, "Playback and subtitles");
-    await expect(page.getByRole("combobox", { name: "Preferred audio language" })).toHaveValue("cs");
+    // Exact: "Second preferred audio language" names the select beside it.
+    await expect(page.getByRole("combobox", { name: "Preferred audio language", exact: true })).toHaveValue("cs");
   });
 
   test("a server message arrives in the chosen language", async ({ page }) => {
