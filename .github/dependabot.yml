@@ -4,6 +4,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # A release has a week to be found out before it is proposed; security updates skip the wait.
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     groups:
       npm-minor-and-patch:
@@ -19,6 +22,9 @@ updates:
       - /desktop/linux-preview
     schedule:
       interval: weekly
+    # A release has a week to be found out before it is proposed; security updates skip the wait.
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 3
     groups:
       docker-images:
@@ -38,6 +44,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # A release has a week to be found out before it is proposed; security updates skip the wait.
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 3
     groups:
       github-actions:
@@ -50,6 +59,9 @@ updates:
     directory: /android-tv
     schedule:
       interval: weekly
+    # A release has a week to be found out before it is proposed; security updates skip the wait.
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 3
     groups:
       android-minor-and-patch:
