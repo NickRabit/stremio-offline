@@ -354,6 +354,7 @@
   <string name="tv_update_offer_later">Later</string>
   <string name="player_quality">Quality</string>
   <string name="player_quality_original">Original</string>
+  <string name="player_fill_screen">Fill screen</string>
   <string name="tv_now_playing">Playing</string>
   <string name="tv_force_conversion">Convert on the server</string>
   <string name="tv_force_conversion_note">Use when the picture or sound plays badly. The server re-encodes the video.</string>
@@ -363,6 +364,7 @@
   <string name="tv_night_audio">Night audio</string>
   <string name="tv_night_audio_note">Quieter loud scenes, clearer dialogue.</string>
   <string name="tv_night_audio_passthrough">The sound goes to the amplifier unchanged, so night audio cannot change it.</string>
+  <string name="tv_fill_screen_note">Crops the edges so the picture fills the screen.</string>
   <string name="tv_prefer_conversion">Prefer server conversion</string>
   <string name="tv_prefer_conversion_note">Every playback starts like a browser, so the server converts what the TV cannot play. Slower to start and heavier on the server.</string>
   <string name="tv_idle_screen">Idle screen</string>

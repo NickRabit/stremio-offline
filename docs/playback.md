@@ -189,6 +189,11 @@ The picture fills the available player area without cropping. The header and
 bottom controls overlay it, so hiding the controls does not resize the video.
 Subtitles move above the bottom controls while they are visible.
 
+**Fill screen** crops the edges instead, so a 21:9 or 4:3 picture fills a
+16:9 screen. On the web and the desktop app it is a button in the player and
+lasts for that playback. On Android TV it is a row in the **Quality** panel,
+below the speed, and the television keeps the choice for every later playback.
+
 The close button and favorite star stay at the top right in every orientation.
 Playback, seeking, subtitle visibility, settings and fullscreen are available
 from the bottom controls. Playback settings contain quality, audio and subtitle

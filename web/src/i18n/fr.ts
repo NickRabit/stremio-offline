@@ -2636,6 +2636,7 @@ export const fr: Catalog = {
   "tv.nightAudio": "Mode nuit",
   "tv.nightAudioNote": "Scènes bruyantes adoucies, dialogues plus clairs.",
   "tv.nightAudioPassthrough": "Le son est envoyé tel quel à l’amplificateur, le mode nuit ne peut donc pas le modifier.",
+  "tv.fillScreenNote": "Rogne les bords pour que l’image remplisse l’écran.",
   "tv.preferConversion": "Préférer la conversion sur le serveur",
   "tv.preferConversionNote": "Chaque lecture démarre comme dans un navigateur : le serveur convertit ce que la télévision ne peut pas lire. Démarrage plus lent et charge serveur plus élevée.",
   "tv.idleScreen": "Écran de veille",

@@ -2638,6 +2638,7 @@ export const sk: Catalog = {
   "tv.nightAudio": "Nočný zvuk",
   "tv.nightAudioNote": "Tichšie hlučné scény, zrozumiteľnejšie dialógy.",
   "tv.nightAudioPassthrough": "Zvuk ide do zosilňovača bez zmeny, preto ho nočný zvuk nemôže upraviť.",
+  "tv.fillScreenNote": "Oreže okraje, aby obraz vyplnil obrazovku.",
   "tv.preferConversion": "Preferovať prevod na serveri",
   "tv.preferConversionNote": "Každé prehrávanie sa spustí ako v prehliadači, takže server prevedie, čo televízor nezvládne. Pomalší štart a vyššia záťaž servera.",
   "tv.idleScreen": "Šetrič obrazovky",

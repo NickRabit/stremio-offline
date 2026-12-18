@@ -2734,6 +2734,7 @@ export const en = {
   "tv.nightAudio": "Night audio",
   "tv.nightAudioNote": "Quieter loud scenes, clearer dialogue.",
   "tv.nightAudioPassthrough": "The sound goes to the amplifier unchanged, so night audio cannot change it.",
+  "tv.fillScreenNote": "Crops the edges so the picture fills the screen.",
   "tv.preferConversion": "Prefer server conversion",
   "tv.preferConversionNote": "Every playback starts like a browser, so the server converts what the TV cannot play. Slower to start and heavier on the server.",
   "tv.idleScreen": "Idle screen",

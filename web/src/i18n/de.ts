@@ -2636,6 +2636,7 @@ export const de: Catalog = {
   "tv.nightAudio": "Nachtmodus",
   "tv.nightAudioNote": "Leisere laute Szenen, klarere Dialoge.",
   "tv.nightAudioPassthrough": "Der Ton geht unverändert an den Verstärker, daher kann der Nachtmodus ihn nicht ändern.",
+  "tv.fillScreenNote": "Schneidet die Ränder ab, damit das Bild den Bildschirm füllt.",
   "tv.preferConversion": "Serverkonvertierung bevorzugen",
   "tv.preferConversionNote": "Jede Wiedergabe startet wie im Browser, daher konvertiert der Server, was der Fernseher nicht abspielt. Langsamerer Start und höhere Serverlast.",
   "tv.idleScreen": "Ruhebildschirm",

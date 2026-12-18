@@ -2636,6 +2636,7 @@ export const ptBR: Catalog = {
   "tv.nightAudio": "Modo noturno",
   "tv.nightAudioNote": "Cenas barulhentas mais suaves, diálogos mais claros.",
   "tv.nightAudioPassthrough": "O som vai para o amplificador sem alterações, então o modo noturno não pode alterá-lo.",
+  "tv.fillScreenNote": "Corta as bordas para a imagem preencher a tela.",
   "tv.preferConversion": "Preferir conversão no servidor",
   "tv.preferConversionNote": "Cada reprodução começa como num navegador, então o servidor converte o que a TV não consegue reproduzir. Início mais lento e mais carga no servidor.",
   "tv.idleScreen": "Proteção de tela",

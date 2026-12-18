@@ -2636,6 +2636,7 @@ export const it: Catalog = {
   "tv.nightAudio": "Audio notturno",
   "tv.nightAudioNote": "Scene rumorose più tenui, dialoghi più chiari.",
   "tv.nightAudioPassthrough": "L’audio arriva all’amplificatore invariato, quindi l’audio notturno non può modificarlo.",
+  "tv.fillScreenNote": "Ritaglia i bordi perché l'immagine riempia lo schermo.",
   "tv.preferConversion": "Preferisci la conversione sul server",
   "tv.preferConversionNote": "Ogni riproduzione parte come in un browser, quindi il server converte ciò che il televisore non riesce a leggere. Avvio più lento e carico maggiore sul server.",
   "tv.idleScreen": "Salvaschermo",

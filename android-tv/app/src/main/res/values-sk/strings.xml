@@ -360,6 +360,7 @@
   <string name="tv_update_offer_later">Neskôr</string>
   <string name="player_quality">Kvalita</string>
   <string name="player_quality_original">Originál</string>
+  <string name="player_fill_screen">Vyplniť obrazovku</string>
   <string name="tv_now_playing">Prehráva sa</string>
   <string name="tv_force_conversion">Prevádzať na serveri</string>
   <string name="tv_force_conversion_note">Použite, keď sa obraz alebo zvuk prehráva zle. Server video prekóduje.</string>
@@ -369,6 +370,7 @@
   <string name="tv_night_audio">Nočný zvuk</string>
   <string name="tv_night_audio_note">Tichšie hlučné scény, zrozumiteľnejšie dialógy.</string>
   <string name="tv_night_audio_passthrough">Zvuk ide do zosilňovača bez zmeny, preto ho nočný zvuk nemôže upraviť.</string>
+  <string name="tv_fill_screen_note">Oreže okraje, aby obraz vyplnil obrazovku.</string>
   <string name="tv_prefer_conversion">Preferovať prevod na serveri</string>
   <string name="tv_prefer_conversion_note">Každé prehrávanie sa spustí ako v prehliadači, takže server prevedie, čo televízor nezvládne. Pomalší štart a vyššia záťaž servera.</string>
   <string name="tv_idle_screen">Šetrič obrazovky</string>
