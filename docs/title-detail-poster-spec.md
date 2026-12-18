@@ -7,7 +7,7 @@ first.
 
 ## Goal
 
-- The full title detail shows the title's poster beside the title, the facts and
+- The full title detail shows the title's poster left of the title, the facts and
   the actions, the way a media library presents a title, instead of a small
   gallery tile in the corner.
 - A series lists its episodes as cards: a frame from the episode, the code, the
@@ -22,10 +22,11 @@ first.
 
 - The catalogue's side panel (click a poster in the catalogue grid, sources
   beside it) stays as it is. Only the full detail changes.
-- The split buttons (Play ▾, To library ▾), start over, watched, save to device
-  and the row naming the source that will play keep their place, size and
-  layout. The poster column must never wrap or shrink the action row; the
-  poster gives way first.
+- The split buttons (Play ▾, To library ▾), start over, watched and save to
+  device keep their place and size. The poster shrinks before the action row
+  would wrap.
+- The dark source panel spans both columns under the controls and poster.
+  Its edges line up with the episode list even while the source loads.
 - Trailer, Favourite and Add to list stay both in the hero's top row and in the
   action row under Play.
 - The season and whole-series download buttons stay in the episode header.
@@ -56,22 +57,33 @@ Files: `web/src/LibraryTitleDetail.tsx`, `web/src/EpisodePicker.tsx`,
 `web/src/CatalogueTitleDetail.tsx`, `web/src/TitleExtras.tsx`,
 `web/src/style.css`, `web/src/CatalogueTitleDetail.test.tsx`.
 
-**Poster column.** `LibraryTitleDetail` wraps the top block (hero, chosen-episode
-card, hints, saved position, actions, source box) in
-`.detail-top > .detail-top-grid > .detail-main`. `.detail-top` is the size
-container `detail-top`. When the gallery trigger is a portrait picture
-(`trigger && !trigger.wide`) the detail gets `.has-poster`. The chips and
-actions span the full width above both columns. A wrapped chip row pushes
-the title and poster down together.
+**Poster column.** `LibraryTitleDetail` renders the top block as
+`.detail-top > .detail-chips, .detail-top-grid > (button.detail-poster, .detail-main)`,
+then the playback rows as further children of `.detail-top`: source error or
+hints, the saved position, `.library-detail-actions` and the technical source
+box. `.detail-main` holds only the hero and the chosen-episode card.
+`.detail-top` is the size container `detail-top`. When the gallery trigger is a
+portrait picture (`trigger && !trigger.wide`) the detail gets `.has-poster`.
+The chips span the full width above both columns; a wrapped chip row pushes
+the poster and the title down together.
 
-- At least 1000 px wide, the title and controls occupy the left column.
-  The right column holds `button.detail-poster` and measures
-  `clamp(140px, calc(100cqw - 866px), 220px)`. The 866 px allowance covers
-  the action row and the column gap.
-- Below 1000 px, `button.detail-heading-poster` sits to the right of the
-  title, facts and ratings. The title is level with the
-  poster's top edge and the ratings sit on its bottom edge. A title longer than
-  28 characters gets `.long-title` and a smaller size under 520 px.
+- At least 760 px wide, the poster is the left column,
+  `clamp(150px, 14cqw, 200px)` wide with a 28 px gap; the title, facts,
+  ratings, synopsis and chosen episode are the right column. The playback rows
+  run the full width below both columns, so the action row never wraps for the
+  poster and the switch no longer has to wait for room beside it (it used to
+  sit at 1000 px, which sent 1280-1366 px laptops to the tablet layout).
+- From 520 to 760 px, `button.detail-heading-poster` (the first child of
+  `.detail-heading`) is a column of `.detail-copy`, `clamp(110px, 22cqw, 150px)`
+  wide; title, facts, ratings, synopsis and crew line stand beside it
+  (`.detail-heading` is `display: contents` there).
+- Under 520 px the heading poster, `clamp(96px, 26cqw, 190px)` wide, stands left
+  of the title and facts; the synopsis runs the full width below. The ratings
+  follow the facts directly; a row of four or more scores takes the full width
+  below the poster. A title longer than 28 characters gets `.long-title` and a
+  smaller size.
+- The facts and scores carry a soft text shadow, so they stay readable over a
+  bright backdrop.
 - Both posters open the same gallery as the old corner tile. With a poster the
   corner tile (`.gallery-open`) is hidden at every width, and so is the phone's
   "N pictures" pill. A detail whose only picture is wide (no poster) keeps the
@@ -167,84 +179,92 @@ API 28, 31 and 34 emulators and the owner's Philips TV profile (minSdk 24).
 What the owner approved, with the values that came out of the review rounds.
 Change none of it without asking.
 
-### Full detail, wide (container `detail-top` >= 1000 px)
+### Full detail, wide (container `detail-top` >= 760 px)
 
 ```
 +--------------------------------------------------------------------------+
-| [SERIES] [trailer] [IMDb] [TMDB] ...                          [i] [x]   | chip row, full width
-| Title                                                       +----------+ |
-| 2017-2026 · Drama · 25 min                                  |          | |
-| IMDb 8.1  TMDB 8.0                                          |  poster  | |
-| Two-line synopsis, max 760 px wide ... more                 | 140-220  | |
-| Next episode 01x05 on 19. 12. 2026                          |   px     | |
-| [01x04 chosen-episode card                       ]          |  (2:3)   | |
-| [Play v] [To library v] [start over] [watched] [*][+]...    +----------+ |
-| source that will play ...                                     [img] 18   |
-| Season [1 v]  [Watched v]                     [Season ⇩] [Series ⇩]      | full width again
-| +---------+ 01x01  Title                                                 |
-| |  frame  | Synopsis line one                                            |
-| |  160px  | synopsis line two...                                         |
-| +---------+ [24 min] [★ 7.8] [✓ Watched]                                 |
+| [SERIES] [trailer]                       [fav] [list] [follow]           | chip row, full width
+| +----------+  Title                                                      |
+| |          |  2017-2026 · Drama · 25 min                                 |
+| |  poster  |  IMDb 8.1  TMDB 8.0                                         |
+| | 150-200  |  Two-line synopsis, max 760 px wide ... more                |
+| |  (2:3)   |  Next episode 01x05 on 19. 12. 2026                         |
+| |          |  [frame] 01x04 Title                     ★ 7.8 · 24 min     |
+| +----------+  [        synopsis, two lines                          ]    |
+| [Play v] [To library v] [trailer] [start over] [watched] [device] [*][+]  | full width
+| [ Source, video, audio, subtitles and file information                  ] |
+| Episodes          [Season 1 v] [Watched v] [Season ⇩] [Series ⇩]          |
+| +-------+ 01x01 Title            | +-------+ 01x02 Title                  | 2 columns from
+| | frame | synopsis, two lines    | | frame | synopsis, two lines          | 2 x 400 px
 | ...                                                                      |
 | Cast, similar titles, ... unchanged                                      |
 +--------------------------------------------------------------------------+
 ```
 
-- The right column starts level with the title, 20 px below the full chip row.
-  Poster column width `clamp(140px, calc(100cqw - 866px), 220px)`, column gap
-  24 px. 2:3, 12 px corners, a soft shadow, accent border and a 2 px lift on hover or
-  focus; the picture count in small muted type under it
-  (`gallery.stillCount`). The whole poster is one button that opens the
-  gallery.
+- The poster starts level with the title, 20 px below the full chip row. 2:3,
+  12 px corners, a soft shadow, accent border and a 2 px lift on hover or
+  focus; the picture count (`gallery.stillCount`) is a small badge in its
+  bottom-right corner, as on the heading poster. The whole poster is one button
+  that opens the gallery.
 - The backdrop stays behind everything; the gradient on the left is darker
-  than before (`.library-title-detail.has-poster::before`) so the synopsis
-  reads on a light backdrop. The synopsis is capped at 760 px.
-- Episode card: a dark rounded card (12 px), frame column 160 px (16:9,
-  `object-fit: cover`, 8 px corners), the code in the frame when there is no
-  picture, a 3 px accent progress bar along the frame's bottom edge. The code
-  in small bold accent type above the title, the title on one line, synopsis
-  muted and clamped to two lines, chips small, outlined and muted. The chosen
-  card keeps the list's existing selected style. Frames load lazily; a broken frame hides
-  itself.
+  (`.library-title-detail.has-poster::before`) so the text reads on a light
+  backdrop. The synopsis is capped at 760 px.
+- Chosen-episode card: as wide as the synopsis (760 px at most), frame 160 px
+  like the list's, the code and title on one line with the facts (rating,
+  length, time left) at the end of that line, two lines of synopsis. No line is
+  reserved for facts the source does not know.
+- The action row keeps 16 px to the source box below it.
+- Episode list: `repeat(auto-fill, minmax(min(100%, 400px), 1fr))`, so one
+  column on tablets and phones and two or three on wide screens. Each card: a
+  dark rounded card (12 px), frame column 160 px (16:9, `object-fit: cover`,
+  8 px corners), the code in the frame when there is no picture, a 3 px accent
+  progress bar along the frame's bottom edge, the code in small bold accent
+  type above the title, the title on one line, synopsis muted and clamped to
+  two lines, chips small, outlined and muted.
 - Cast, similar titles and the rest below are unchanged (owner: "fine as they
   are").
 
-### Full detail, narrower (container < 1000 px: tablet portrait, phone, narrow window)
+### Full detail, narrower (container < 760 px: tablet portrait, phone, narrow window)
 
 ```
 +-------------------------------------+
-| [SERIES] [trailer] [IMDb] ...   [x] |
+| [SERIES] [trailer]       [*] [+] [!]|
 |                                     |  14 px gap
-| Title (top-aligned)       +-------+ |
-| 2017-2026 · Drama ·       |poster | |  facts break only between facts
-| 25 min                    |88-150 | |
-|                           |  px   | |
-| IMDb 8.1  TMDB 8.0        |   [18]| |  ratings on the poster's bottom edge
-|                           +-------+ |
+| +-------+ Title (top-aligned)       |
+| |poster | 2017-2026 · Drama ·       |  facts break only between facts
+| |96-190 | 25 min                    |
+| |  px   | IMDb 8.1  TMDB 8.0        |  ratings straight under the facts
+| |   [18]|                           |
+| +-------+                           |
 | Synopsis, full width ... more       |
-| Next episode 01x05 on               |
-| 19. 12. 2026                        |  date never split
 | [frame] 01x04 Title                 |  chosen-episode card: frame beside
 |         24 min · ★ 7.8              |  the title, synopsis under both
 | Synopsis of the chosen episode ...  |
 | [Play v] [To library v]             |
 | [start over] [watched] [*] [+] ...  |
-| [Season 1          v] [Watched v]   |  quiet menu button beside the select
+| [Source box]                        |
+| [Season 1          v] [Watched v]   |
 | [Season ⇩]  [Series ⇩]              |
 | [frame 112px] 01x01 Title ...       |
 +-------------------------------------+
 ```
 
-- Heading poster width `clamp(88px, 24cqw, 150px)`, gap 16 px, 14 px below the
+- Heading poster width `clamp(96px, 26cqw, 190px)`, gap 16 px, 14 px below the
   chip row (owner: the chips must not touch the poster). The picture count is a
   small badge in the poster's bottom-right corner; the separate "N pictures"
   pill is gone.
-- Title aligned to the poster's top edge (`line-height: 1.1`), ratings pushed to
-  its bottom edge (`margin-top: auto`), all text left-aligned. Under 520 px the
-  title is 24 px, a title over 28 characters 19 px; a long title may run below
-  the poster's bottom edge, the poster stays at the top.
-- The ratings row keeps no negative margin (it used to overflow into the
-  poster). Checked at 390 and 360 px wide.
+- Title aligned to the poster's top edge (`line-height: 1.1`), all text
+  left-aligned. Under 520 px the title is 24 px, a title over 28 characters
+  19 px; a long title may run below the poster's bottom edge.
+- Scores stay on one line under 520 px, where a row of four or more takes the
+  full width below the poster and above the synopsis; every provider stays
+  visible with its link. From 520 to 760 px the scores stand in the text column
+  beside the poster and may wrap onto a second line there.
+- Known gap: under 520 px the copy skeleton cannot know whether four or more
+  scores will arrive, so for such a title the synopsis moves down by the score
+  row (about 38 px) when the extras land.
+- Chosen-episode card on a phone: frame 112 px (96 px under 400 px, the same as
+  the list's) beside the title and facts, synopsis across the card below.
 - "Watched" in the episode header is a neutral button with a green check and a
   muted chevron, accent only on hover or while open. It used to be a
   full-width orange bar that read like a state rather than a menu.
@@ -360,6 +380,21 @@ Change none of it without asking.
   1920, 1440, 1280, 1024, 768, 390 and 360 px, plus local, Plex and Emby
   series on desktop and phone. Wide-only and missing artwork retain the
   original hero layout.
+
+- **2026-12-18** -- The owner compared three directions (refined right
+  poster, poster on the left, cinema banner) and chose the poster on the
+  left. The poster now stands left of the title from 760 px of detail width
+  (it was 1000 px, which sent 1280-1366 px laptops to the tablet layout); the
+  playback rows, source box and episodes run the full width below. Between
+  520 and 760 px the synopsis and crew line stand beside the heading poster.
+  The picture count is a badge on the poster, the chosen-episode card is as
+  wide as the synopsis with the list's 160 px frame, and its facts ride on
+  the title line, so it has no empty reserved line. Text over the backdrop
+  carries a soft shadow and the left wash reaches further. On phones the
+  frames are 112 px (96 px under 400 px) and the crew line reserves one line.
+  A design review and an independent code review fed these changes. Clicked
+  through the catalogue, a local series, Plex, Emby and hidden spoilers at
+  1920, 1440, 1280, 1024, 820, 390 and 360 px.
 
 ## Next step
 

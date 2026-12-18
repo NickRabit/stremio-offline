@@ -249,7 +249,7 @@ describe("LibraryTitleDetail sources", () => {
     expect(onGallery).toHaveBeenLastCalledWith(images, undefined);
   });
 
-  it("puts portrait chips in their own row above the title and poster grid", () => {
+  it("puts portrait chips in their own row above the poster and title grid, and playback below it", () => {
     render({
       gallery: [poster("/poster.jpg"), still("/still.jpg")],
       onGallery: vi.fn(),
@@ -261,11 +261,31 @@ describe("LibraryTitleDetail sources", () => {
     expect(chips).not.toBeNull();
     expect(chips!.querySelector(".library-detail-chips .test-chip")!.textContent).toBe("Series");
     const grid = top.querySelector(":scope > .detail-top-grid")!;
-    expect([...grid.children].map((child) => child.className)).toEqual(["detail-main", "detail-poster"]);
+    // The poster comes first, left of the title, so focus meets it in the order it is seen.
+    expect([...grid.children].map((child) => child.className)).toEqual(["detail-poster", "detail-main"]);
     const heading = host.querySelector(".detail-heading")!;
-    expect([...heading.children].map((child) => child.className)).toEqual(["detail-heading-text", "detail-heading-poster"]);
+    expect([...heading.children].map((child) => child.className)).toEqual(["detail-heading-poster", "detail-heading-text"]);
+    const actions = top.querySelector(":scope > .library-detail-actions");
+    expect(actions).not.toBeNull();
+    expect(grid.compareDocumentPosition(actions!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(host.querySelectorAll(".library-detail-chips")).toHaveLength(1);
     expect(grid.querySelector(".detail-chips")).toBeNull();
+  });
+
+  it("keeps the rating row after the heading text, right of the poster", () => {
+    render({
+      gallery: [poster("/poster.jpg")],
+      onGallery: vi.fn(),
+      ratings: <DetailRatings imdb="8.2" tmdb={7.4} rottenTomatoes={57} metacritic={59} letterboxd={4}
+        sites={[{ site: "csfd", url: "https://www.csfd.cz/film/1/" }]}/>,
+    });
+
+    const heading = host.querySelector(".detail-heading")!;
+    expect([...heading.children].map((child) => child.className)).toEqual([
+      "detail-heading-poster", "detail-heading-text", "detail-ratings",
+    ]);
+    expect(heading.querySelectorAll(".detail-ratings")).toHaveLength(1);
+    expect(heading.querySelectorAll(".detail-ratings > .detail-rate")).toHaveLength(6);
   });
 
   it("keeps the corner gallery and no poster column when the first picture is wide", () => {
@@ -1279,6 +1299,33 @@ describe("LibraryTitleDetail hero slots and the source that will play", () => {
     rerender({ identityKey: "film", sources: null });
     expect(host.querySelector(".detail-tech")).toBeNull();
     expect(host.querySelector(".detail-tech-skeleton")).not.toBeNull();
+  });
+
+  it("puts the loading, stale and ready technical source box below both detail columns, after the actions", () => {
+    const gallery = [poster("/poster.jpg")];
+    const onGallery = vi.fn();
+    const chips = <span className="test-chip">Series</span>;
+    const expectBelowGrid = () => {
+      const top = host.querySelector(".detail-top")!;
+      const grid = top.querySelector(":scope > .detail-top-grid")!;
+      const tech = top.querySelector(":scope > .detail-tech, :scope > .detail-tech-skeleton")!;
+      expect(tech).not.toBeNull();
+      const children = [...top.children];
+      const actions = top.querySelector(":scope > .library-detail-actions")!;
+      expect(children.indexOf(grid)).toBeLessThan(children.indexOf(actions));
+      expect(actions.nextElementSibling).toBe(tech);
+      expect(grid.contains(tech)).toBe(false);
+      return tech;
+    };
+
+    render({ gallery, onGallery, chips, identityKey: "show:1:1", backdropKey: "show", sources: null });
+    expect(expectBelowGrid().classList.contains("detail-tech-skeleton")).toBe(true);
+
+    rerender({ gallery, onGallery, chips, identityKey: "show:1:1", backdropKey: "show", sources: [remote("s1", "1080p")] });
+    expect(expectBelowGrid().classList.contains("detail-tech")).toBe(true);
+
+    rerender({ gallery, onGallery, chips, identityKey: "show:2:1", backdropKey: "show", sources: null });
+    expect(expectBelowGrid().classList.contains("detail-tech-stale")).toBe(true);
   });
 
   it("draws the ratings that are known and leaves the row out when none are", () => {

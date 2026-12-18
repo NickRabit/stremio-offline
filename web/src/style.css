@@ -2352,7 +2352,7 @@ button,.button{transition:background-color .15s ease,border-color .15s ease,filt
    above it. The gradient keeps the synopsis, the actions and an episode list legible. */
 .library-title-detail{position:relative;isolation:isolate;display:flex;flex-direction:column;gap:10px;min-height:max(420px,calc(calc(100dvh / var(--ui-scale, 1)) - 310px));padding:26px;border-radius:10px;background-color:#121721;background-size:cover;background-position:center;background-repeat:no-repeat}
 .library-title-detail::before{content:"";position:absolute;inset:0;z-index:0;border-radius:inherit;background:linear-gradient(90deg,#121721b8 0%,transparent 55%);pointer-events:none}
-:is(.library-title-detail,.detail-main)>.hero{position:relative;z-index:1;background:none;margin:0;padding:0;min-height:0;flex:0 1 auto}
+:is(.library-title-detail,.detail-main,.detail-top)>.hero{position:relative;z-index:1;background:none;margin:0;padding:0;min-height:0;flex:0 1 auto}
 .library-detail-hero .detail-copy{max-width:760px}
 .library-detail-hero .detail-copy h2{font-size:30px;margin:10px 0 5px;line-height:1.14}
 /* A title, a file name or a release tag without spaces must never push a phone's detail sideways:
@@ -2362,7 +2362,7 @@ button,.button{transition:background-color .15s ease,border-color .15s ease,filt
 .library-detail-synopsis{margin:9px 0 0;max-width:680px;font-size:13px;line-height:1.6;color:#dce3ed}
 /* Everything drawn on that wash stands above it. The episode picker the catalogue brings is one of
    those: left out of this list it was painted under the gradient, which read as greyed out. */
-:is(.library-title-detail,.detail-main)>.remote-error,:is(.library-title-detail,.detail-main)>.loading,:is(.library-title-detail,.detail-main)>.identify-hint,:is(.library-title-detail,.detail-main)>.library-detail-progress,:is(.library-title-detail,.detail-main)>.library-detail-actions,:is(.library-title-detail,.detail-main)>.detail-tech,:is(.library-title-detail,.detail-main)>.detail-tech-skeleton,:is(.library-title-detail,.detail-main)>.catalogue-episodes,:is(.library-title-detail,.detail-main)>.remote-episodes-head,:is(.library-title-detail,.detail-main)>.remote-season-group,:is(.library-title-detail,.detail-main)>.load-more,:is(.library-title-detail,.detail-main)>.remote-season-group .browse-grid,:is(.library-title-detail,.detail-main)>.remote-season-group .browse-rows{position:relative;z-index:1}
+:is(.library-title-detail,.detail-main,.detail-top)>.remote-error,:is(.library-title-detail,.detail-main,.detail-top)>.loading,:is(.library-title-detail,.detail-main,.detail-top)>.identify-hint,:is(.library-title-detail,.detail-main,.detail-top)>.library-detail-progress,:is(.library-title-detail,.detail-main,.detail-top)>.library-detail-actions,:is(.library-title-detail,.detail-main,.detail-top)>.detail-tech,:is(.library-title-detail,.detail-main,.detail-top)>.detail-tech-skeleton,:is(.library-title-detail,.detail-main,.detail-top)>.catalogue-episodes,:is(.library-title-detail,.detail-main,.detail-top)>.remote-episodes-head,:is(.library-title-detail,.detail-main,.detail-top)>.remote-season-group,:is(.library-title-detail,.detail-main,.detail-top)>.load-more,:is(.library-title-detail,.detail-main,.detail-top)>.remote-season-group .browse-grid,:is(.library-title-detail,.detail-main,.detail-top)>.remote-season-group .browse-rows{position:relative;z-index:1}
 .library-detail-progress{display:flex;flex-wrap:wrap;align-items:center;gap:10px;max-width:680px;margin-top:2px}.library-detail-progress.detail-skeleton{min-height:44px}.library-detail-progress.detail-skeleton>i{width:min(280px,60%)}
 .library-detail-progress .progress{flex:1 1 80px;max-width:280px;margin:0}
 .library-detail-progress>span{font-size:11px;color:var(--muted);white-space:nowrap}
@@ -2384,7 +2384,7 @@ button,.button{transition:background-color .15s ease,border-color .15s ease,filt
 .library-detail-source>strong{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;min-width:0;max-width:min(100%,420px);overflow:hidden;overflow-wrap:anywhere;color:var(--text);font-size:12px}
 .library-detail-source>b{color:var(--text)}
 .library-detail-source>small{display:inline-flex;align-items:center;gap:4px;min-width:0;max-width:min(100%,320px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-:is(.library-title-detail,.detail-main)>.library-detail-actions{margin-top:4px}
+:is(.library-title-detail,.detail-main,.detail-top)>.library-detail-actions{margin-top:4px;margin-bottom:6px}
 @media(max-width:700px){.library-title-detail{min-height:max(300px,calc(calc(100dvh / var(--ui-scale, 1)) - 310px));padding:16px}.library-detail-hero .detail-copy h2{font-size:21px}.library-detail-synopsis{font-size:12px}}
 @media(max-height:500px) and (orientation:landscape){.library-title-detail{min-height:max(190px,calc(calc(100dvh / var(--ui-scale, 1)) - 150px));padding:14px}}
 /* A phone on its side stretches Play across the row: its label sits in the middle of the whole
@@ -3844,12 +3844,12 @@ main.view-catalog .catalog-view.catalog-compact .filterbar>:is(.catalog-trigger,
 
 /* The unified title detail: one column of blocks in one order (hero, the selected episode,
    timeline, actions, source box, episodes, extras) wherever the title was opened from. */
-:is(.library-title-detail,.detail-main)>.episode-card{position:relative;z-index:1}
-.episode-card{display:grid;grid-template-columns:150px minmax(0,1fr);gap:14px;padding:12px;border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:10px;background:#0b0e13b3;text-align:left}
+:is(.library-title-detail,.detail-main,.detail-top)>.episode-card{position:relative;z-index:1}
+.episode-card{display:grid;grid-template-columns:132px minmax(0,1fr);gap:14px;align-items:center;padding:10px 12px;border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:10px;background:#0b0e13b3;text-align:left}
 .episode-card h3{margin:0;font-size:14px;line-height:1.35}
 .episode-card h3 b{color:var(--accent);margin-right:6px}
 .episode-card-meta{margin:3px 0 0;font-size:11px;color:var(--muted)}
-.episode-card-overview{margin:6px 0 0;font-size:12px;line-height:1.5;color:#c9d1dc;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.episode-card-overview{margin:6px 0 0;font-size:12px;line-height:1.5;color:#c9d1dc;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 /* The timeline runs the width of the column, as the blocks above and below it do. */
 .library-detail-progress{max-width:none}
 .library-detail-progress .progress{flex:1 1 auto;max-width:none}
@@ -3866,7 +3866,7 @@ main.view-catalog .catalog-view.catalog-compact .filterbar>:is(.catalog-trigger,
 .library-title-detail .detail-icon:disabled{opacity:1;color:#7d8794}
 .library-title-detail .detail-icon:disabled>span{background:#151a22;opacity:.5}
 @media(max-width:700px){
-  .episode-card{grid-template-columns:88px minmax(0,1fr);gap:10px;padding:10px}
+  .episode-card{grid-template-columns:104px minmax(0,1fr);gap:10px;padding:10px}
   /* Play and To library side by side, as on a wide screen; each keeps its own arrow. */
   .library-title-detail .library-detail-actions{grid-template-columns:1fr 1fr;gap:8px}
   .library-title-detail .library-detail-actions>.detail-secondary{grid-column:1/-1;display:grid;grid-template-columns:repeat(auto-fit,minmax(0,1fr));gap:0;margin:6px -12px 0}
@@ -3923,7 +3923,7 @@ main.view-catalog .catalog-view.catalog-compact .filterbar>:is(.catalog-trigger,
 /* Every row of the source box is one line of one fixed height, in the skeleton and in the real box
    alike, so the box never changes height as values, tags or checks come in. What does not fit
    ends in an ellipsis; the full text is in the row's title. */
-.library-title-detail .detail-tech,.library-title-detail .detail-tech-skeleton{grid-auto-rows:20px;align-items:center;line-height:20px}
+.library-title-detail .detail-tech,.library-title-detail .detail-tech-skeleton{background:#0d1117e6;grid-auto-rows:20px;align-items:center;line-height:20px}
 .library-title-detail .detail-tech dt,.library-title-detail .detail-tech-skeleton dt{white-space:nowrap}
 .library-title-detail .detail-tech dd,.library-title-detail .detail-tech-skeleton dd{height:20px;min-height:0;flex-wrap:nowrap;overflow:hidden;white-space:nowrap}
 .library-title-detail .detail-tech dd>*{flex:none}
@@ -3931,13 +3931,22 @@ main.view-catalog .catalog-view.catalog-compact .filterbar>:is(.catalog-trigger,
 .library-title-detail .detail-tech .source-line{display:flex;max-width:100%;white-space:nowrap}
 .library-title-detail .detail-tech .source-place{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .library-title-detail .detail-tech .source-size{flex:none}
+.library-title-detail .detail-tech .source-place+.source-size{margin-left:.3em}
 .library-title-detail .detail-tech .tag{line-height:14px}
 /* The episode card holds its shape from the first frame: the still's box, one facts line and the
-   synopsis's three lines, whatever has arrived yet. */
-.episode-card>.episode-card-still{width:150px;border-radius:6px}
+   synopsis's two lines, whatever has arrived yet. */
+.episode-card>.episode-card-still{width:132px;border-radius:6px}
 .episode-card-meta{min-height:calc(11px * 1.35);line-height:1.35}
-.episode-card-overview{min-height:calc(1.5em * 3)}
-@media(max-width:700px){.episode-card>.episode-card-still{width:88px}}
+/* The facts (rating, length, time left) sit at the end of the title's line instead of on a line of
+   their own, which stayed an empty band whenever the source knows none of them. */
+@media(min-width:701px){
+  .episode-card>div{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:12px;align-items:baseline}
+  .episode-card>div>h3{grid-column:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .episode-card>div>.episode-card-meta{grid-column:2;margin:0;white-space:nowrap}
+  .episode-card>div>.episode-card-overview{grid-column:1/-1}
+}
+.episode-card-overview{min-height:calc(1.5em * 2)}
+@media(max-width:700px){.episode-card>.episode-card-still{width:104px}}
 /* The hero's placeholders take the room the lines they stand for will take (original name, facts,
    ratings; a clamped synopsis with its "more"; the crew), so nothing below drops when they land. */
 @media(min-width:701px){
@@ -3948,38 +3957,43 @@ main.view-catalog .catalog-view.catalog-compact .filterbar>:is(.catalog-trigger,
 @media(max-width:700px){
   .library-title-detail .detail-heading-text>.detail-copy-skeleton{box-sizing:border-box;height:82px;margin:6px 0 0;align-content:start;justify-items:center}
   .library-title-detail .detail-copy>.library-detail-synopsis.detail-skeleton{box-sizing:border-box;height:61px;margin:6px 0 0;align-content:start}
-  .library-title-detail .detail-copy>.detail-crew-skeleton{box-sizing:border-box;height:37px;margin:6px 0;display:flex;align-items:center;justify-content:center}
-  /* The original name keeps one line, the crew two, whether they arrive short or long. */
+  .library-title-detail .detail-copy>.detail-crew-skeleton{box-sizing:border-box;height:19px;margin:6px 0;display:flex;align-items:center;justify-content:center}
+  /* The original name and the crew keep one line each, whether they arrive short or long. */
   .library-title-detail .detail-heading-text>.original-line{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .library-title-detail .detail-copy>.detail-crew{min-height:calc(13px * 1.42 * 2);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .library-title-detail .detail-copy>.detail-crew{min-height:calc(13px * 1.42);display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
 }
-/* On a phone the episode's name gets two lines from the start, so a long one arriving late does
-   not push the card taller. */
+/* On a phone the episode's name may take two lines; the frame beside it is as tall as the name and
+   its facts together, so a long name arriving late does not push the card taller. */
 @media(max-width:700px){
-  .episode-card h3{min-height:calc(1.35em * 2);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .episode-card h3{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 }
 
 .detail-tech.detail-tech-stale{opacity:.45}.detail-tech-stale-rows{display:contents}
 
-/* Poster column of the full detail: the top block (title, actions, the playing source) stands beside
-   a portrait picture once there is room for it and for the action row at its full width. */
+/* Poster column of the full detail: a portrait picture stands left of the title, its facts and the
+   chosen episode once there is room for it. Playback (hints, saved position, actions, the source
+   box) follows below both columns at the full width, so the action row never has to make way. */
 .detail-top,.detail-top-grid,.detail-main{display:flex;flex-direction:column;gap:inherit;min-width:0}
 .detail-top{position:relative;z-index:1;container:detail-top/inline-size}
 .detail-poster{display:none}
 .library-title-detail.has-poster .detail-top>.detail-chips{margin-bottom:4px}
-@container detail-top (min-width:1000px){
-  .library-title-detail.has-poster .detail-top-grid{display:grid;grid-template-columns:minmax(0,1fr) clamp(140px,calc(100cqw - 866px),220px);column-gap:24px;align-items:start}
+@container detail-top (min-width:760px){
+  .library-title-detail.has-poster .detail-top-grid{display:grid;grid-template-columns:clamp(150px,14cqw,200px) minmax(0,1fr);column-gap:28px;align-items:start}
   .library-title-detail.has-poster .detail-top>.detail-chips{margin-bottom:10px}
-  .library-title-detail.has-poster .detail-poster{display:grid;gap:6px;padding:0;border:0;background:none;border-radius:12px;cursor:zoom-in;text-align:center}
+  .library-title-detail.has-poster .detail-poster{display:block;position:relative;padding:0;border:0;background:none;border-radius:12px;cursor:zoom-in}
   .detail-poster img{display:block;width:100%;aspect-ratio:2/3;object-fit:cover;border-radius:12px;border:1px solid #ffffff1f;box-shadow:0 18px 40px #000a;transition:transform .15s,border-color .15s}
   .detail-poster:hover img,.detail-poster:focus-visible img{border-color:var(--accent);transform:translateY(-2px)}
-  .detail-poster span{display:flex;align-items:center;justify-content:center;gap:4px;font-size:10px;color:var(--muted)}
+  .detail-poster span{position:absolute;right:6px;bottom:6px;display:flex;align-items:center;gap:4px;padding:2px 7px;border-radius:99px;background:#0b0e13d9;color:var(--text);font-size:10px;font-weight:700}
   .detail-poster span svg{width:12px;height:12px}
   .has-poster .hero.has-gallery .detail-copy{max-width:min(100%,760px)}
   .library-title-detail.has-poster .detail-heading-text h2{margin-top:0}
+  .library-title-detail.has-poster .detail-heading>.detail-ratings{margin-top:8px}
+  .library-title-detail.has-poster .library-detail-synopsis{max-width:760px}
+  .library-title-detail.has-poster .detail-main>.episode-card{max-width:760px;grid-template-columns:160px minmax(0,1fr)}
+  .library-title-detail.has-poster .detail-main>.episode-card>.episode-card-still{width:160px}
 }
 /* Episode cards: a frame from the episode, the code, the title, two lines of synopsis and the facts as chips. */
-.episode-list.episode-cards{gap:8px}
+.episode-list.episode-cards{gap:8px 10px;grid-template-columns:repeat(auto-fill,minmax(min(100%,400px),1fr))}
 .episode-list.episode-cards>button.episode-card-row{display:grid;grid-template-columns:160px minmax(0,1fr);gap:14px;align-items:center;padding:9px;border-radius:12px;background:#121721cc}
 .episode-cards .episode-row-still{position:relative;border-radius:8px}
 .episode-card>.episode-card-still,.episode-cards .episode-row-still{display:grid;place-items:center;aspect-ratio:16/9;overflow:hidden;background:linear-gradient(145deg,#252d39,#171d27)}
@@ -3997,7 +4011,7 @@ main.view-catalog .catalog-view.catalog-compact .filterbar>:is(.catalog-trigger,
 .episode-cards .episode-row-chips small.on{color:var(--green);border-color:#3ddc9755}
 .episode-cards .episode-row-chips small svg{width:11px;height:11px}
 @media(max-width:700px){.episode-list.episode-cards>button.episode-card-row{grid-template-columns:112px minmax(0,1fr);gap:10px;padding:7px}.episode-list.episode-cards button span.episode-row-overview{-webkit-line-clamp:2}}
-.library-title-detail.has-poster::before{background:linear-gradient(90deg,#121721e0 0%,#121721b0 45%,transparent 85%)}
+.library-title-detail.has-poster::before{background:linear-gradient(90deg,#121721e6 0%,#121721c2 40%,#1217217a 70%,transparent 100%)}
 
 /* Below the poster column the poster stands beside the title and its facts; the corner tile and the
    phone's "pictures" pill give way to it, and the count rides on the poster. */
@@ -4005,20 +4019,28 @@ main.view-catalog .catalog-view.catalog-compact .filterbar>:is(.catalog-trigger,
 @container detail-top (min-width:0px){
   .library-title-detail.has-poster .hero.has-gallery>.gallery-open{display:none}
 }
-@container detail-top (width < 1000px){
+@container detail-top (width < 760px){
   .library-title-detail.has-poster .hero.has-gallery .detail-copy{max-width:none}
-  .library-title-detail.has-poster .detail-heading.has-heading-poster{display:grid;grid-template-columns:minmax(0,1fr) clamp(88px,24cqw,150px);column-gap:16px;align-items:center;margin-bottom:4px}
-  .library-title-detail.has-poster .detail-heading-poster{display:block;position:relative;padding:0;border:0;background:none;border-radius:10px;cursor:zoom-in;min-width:0}
+  .library-title-detail.has-poster .detail-heading.has-heading-poster{display:grid;grid-template-columns:clamp(96px,26cqw,190px) minmax(0,1fr);grid-template-rows:auto 1fr;grid-template-areas:"poster text" "poster ratings";column-gap:16px;align-items:start;margin-bottom:4px}
+  .library-title-detail.has-poster .detail-heading-poster{grid-area:poster;display:block;position:relative;padding:0;border:0;background:none;border-radius:10px;cursor:zoom-in;min-width:0}
   .detail-heading-poster img{display:block;width:100%;aspect-ratio:2/3;object-fit:cover;border-radius:10px;border:1px solid #ffffff24;box-shadow:0 12px 30px #000b}
   .detail-heading-poster span{position:absolute;right:5px;bottom:5px;display:flex;align-items:center;gap:3px;padding:2px 6px;border-radius:99px;background:#0b0e13d9;color:var(--text);font-size:10px;font-weight:700}
   .detail-heading-poster span svg{width:11px;height:11px}
-  .library-title-detail.has-poster .detail-heading-text{min-width:0}
+  .library-title-detail.has-poster .detail-heading-text{grid-area:text;min-width:0}
   .library-title-detail.has-poster .detail-heading-text h2{text-align:left;margin-top:0}
   .library-title-detail.has-poster .detail-heading-text :is(.original-line,.meta-line){text-align:left}
-  .library-title-detail.has-poster .detail-heading-text .detail-ratings{justify-content:flex-start;margin-inline:0;flex-wrap:wrap}
+  /* The scores follow the facts straight away instead of sinking to the poster's bottom edge. */
+  .library-title-detail.has-poster .detail-heading.has-heading-poster>.detail-ratings{grid-area:ratings;align-self:start;min-width:0;max-width:100%;margin:10px 0 0;justify-content:flex-start;flex-wrap:wrap}
 }
 @container detail-top (max-width:520px){
   .library-title-detail.has-poster .detail-heading-text h2{font-size:24px;line-height:1.15}
+  /* A long row of scores takes the full width under the poster rather than wrapping in the narrow column. */
+  .library-title-detail.has-poster .detail-heading.has-heading-poster:has(> .detail-ratings > .detail-rate:nth-child(4)){grid-template-areas:"poster text" "ratings ratings";grid-template-rows:auto auto}
+  .library-title-detail.has-poster .detail-heading.has-heading-poster:has(> .detail-ratings > .detail-rate:nth-child(4))>.detail-ratings{align-self:start;gap:1px;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;overscroll-behavior-inline:contain;scrollbar-width:thin}
+  .library-title-detail.has-poster .detail-heading.has-heading-poster:has(> .detail-ratings > .detail-rate:nth-child(4))>.detail-ratings .detail-rate:not(.age){padding:0 1px;gap:1px;font-size:11px}
+  .library-title-detail.has-poster .detail-heading.has-heading-poster:has(> .detail-ratings > .detail-rate:nth-child(4))>.detail-ratings .detail-rate b{font-size:8px;padding:1px;letter-spacing:0}
+  .library-title-detail.has-poster .detail-heading.has-heading-poster:has(> .detail-ratings > .detail-rate:nth-child(4))>.detail-ratings .letterboxd{gap:1px;padding:0}
+  .library-title-detail.has-poster .detail-heading.has-heading-poster:has(> .detail-ratings > .detail-rate:nth-child(4))>.detail-ratings .letterboxd i{width:5px;height:5px}
 }
 
 .meta-line .meta-fact{white-space:nowrap}
@@ -4028,8 +4050,9 @@ main.view-catalog .catalog-view.catalog-compact .filterbar>:is(.catalog-trigger,
   .episode-card{row-gap:3px;align-items:center}
   .episode-card>div{display:contents}
   .episode-card>.episode-card-still{grid-column:1;grid-row:1/span 2}
-  .episode-card h3{grid-column:2;grid-row:1;align-self:start}
+  .episode-card h3{grid-column:2;grid-row:1;align-self:end}
   .episode-card-meta{grid-column:2;grid-row:2;align-self:start;margin:0}
+  .episode-card-meta:empty{min-height:0}
   .episode-card-overview{grid-column:1/-1;grid-row:3;margin-top:7px}
 }
 
@@ -4039,18 +4062,40 @@ main.view-catalog .catalog-view.catalog-compact .filterbar>:is(.catalog-trigger,
 .episode-head .episode-tools>.episode-watched-menu:hover,.episode-head .episode-tools>.episode-watched-menu:focus-visible,.episode-head .episode-tools>.episode-watched-menu[aria-expanded="true"]{border-color:var(--accent);background:#ff5b3818}
 .episode-head .episode-tools>.episode-watched-menu>svg:first-child{color:var(--green)}
 .episode-head .episode-tools>.episode-watched-menu>.episode-watched-menu-arrow{width:13px;height:13px;color:var(--muted)}
-/* The title starts level with the poster's top edge and the ratings sit on its bottom edge; a long
-   title or facts line simply grows past the poster. */
-@container detail-top (width < 1000px){
-  .library-title-detail.has-poster .detail-heading.has-heading-poster{align-items:stretch}
+/* The title starts level with the poster's top edge; a long title or facts line simply grows past it. */
+@container detail-top (width < 760px){
   .library-title-detail.has-poster .detail-heading-text{display:flex;flex-direction:column;justify-content:flex-start}
   .library-title-detail.has-poster .detail-heading-text h2{line-height:1.1;margin-top:-2px}
-  .library-title-detail.has-poster .detail-heading-text>.detail-ratings{margin-top:auto;padding-top:8px}
 }
-@container detail-top (width < 1000px){
+@container detail-top (width < 760px){
   .library-title-detail.has-poster .detail-heading-poster{align-self:start}
 }
 @container detail-top (max-width:520px){
   .library-title-detail.has-poster .detail-heading.long-title .detail-heading-text h2{font-size:19px;line-height:1.15}
 }
 .next-episode-date{white-space:nowrap}
+
+/* Between a phone and the poster column the synopsis and crew join the title beside the heading
+   poster, so the poster no longer stands over an empty patch twice the height of the title. */
+@container detail-top (min-width:520px) and (width < 760px){
+  .library-title-detail.has-poster .library-detail-hero .detail-copy{display:grid;grid-template-columns:clamp(110px,22cqw,150px) minmax(0,1fr);column-gap:16px;align-content:start;align-items:start}
+  .library-title-detail.has-poster .library-detail-hero .detail-copy>.detail-heading.has-heading-poster{display:contents}
+  .library-title-detail.has-poster .library-detail-hero .detail-copy .detail-heading-poster{grid-area:1/1/span 8/2;align-self:start}
+  .library-title-detail.has-poster .library-detail-hero .detail-copy>:not(.detail-heading),
+  .library-title-detail.has-poster .library-detail-hero .detail-copy>.detail-heading>:not(.detail-heading-poster){grid-area:auto/2;min-width:0}
+  .library-title-detail.has-poster .library-detail-hero .detail-copy>.detail-heading>.detail-ratings{margin:10px 0 0}
+}
+/* The title's facts and scores keep their contrast over a bright backdrop, where the side scrim is
+   thin or, on a phone, absent. */
+.library-title-detail.has-poster :is(.detail-heading-text,.detail-heading>.detail-ratings,.library-detail-synopsis,.detail-crew){text-shadow:0 1px 2px #000d,0 0 14px #000a}
+/* On the narrowest phones the frame gives the episode's name and synopsis a little more room, and
+   the chosen episode's frame matches the list's. */
+@media(max-width:700px){
+  .episode-card{grid-template-columns:112px minmax(0,1fr);padding:7px 7px 7px 9px}
+  .episode-card>.episode-card-still{width:112px}
+}
+@media(max-width:400px){
+  .episode-list.episode-cards>button.episode-card-row{grid-template-columns:96px minmax(0,1fr);gap:9px}
+  .episode-card{grid-template-columns:96px minmax(0,1fr)}
+  .episode-card>.episode-card-still{width:96px}
+}

@@ -132,6 +132,17 @@ test("a film opens the full detail over the catalogue and comes back to it", asy
 });
 
 test("the full detail draws the title's own chips, watch star and follow", async ({ page }) => {
+  await page.route(/\/api\/meta\/series\/tt-e2e-series\/extras/, async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    await route.fulfill({ response, json: {
+      ...body,
+      ratings: { imdb: "8.2", tmdb: 7.4, rottenTomatoes: 57, metacritic: 59, letterboxd: 4 },
+    } });
+  });
+  await page.route(/\/api\/links\/series\/tt-e2e-series(?:\?|$)/, (route) => route.fulfill({
+    json: { links: [{ site: "csfd", url: "https://www.csfd.cz/film/1/" }] },
+  }));
   await openCatalogue(page, /Seriály/);
   await page.getByRole("button", { name: /Zkušební seriál/ }).click();
   await page.locator(".detail-panel").getByRole("button", { name: /První díl/ }).click();
@@ -140,6 +151,7 @@ test("the full detail draws the title's own chips, watch star and follow", async
   await info(page).click();
   const main = page.locator("main.view-title-detail");
   await expect(main).toBeVisible();
+  await expect(main.locator(".detail-ratings .detail-rate")).toHaveCount(6);
   const chips = main.locator(".library-detail-chips");
   await expect(chips).toBeVisible();
   // What the panel offered to add the title to the list with travels into the full detail: the star
@@ -154,24 +166,44 @@ test("the full detail draws the title's own chips, watch star and follow", async
   await dialog.locator(".dialog-foot").getByRole("button", { name: "Zrušit" }).click();
   await expect(dialog).toHaveCount(0);
 
-  // The chip row runs across the whole detail. A portrait poster follows it on the right of the
-  // title: the column on wide screens, or the heading poster on narrower ones.
+  // The chip row runs across the whole detail. A portrait poster follows it on the left of the
+  // title: the column on wide screens, or the heading poster on narrower ones. Playback (the
+  // actions and the source box) runs the full width below both.
   const geometry = await main.locator(".library-title-detail").evaluate((surface) => {
     const box = (node: Element) => {
       const { left, right, top, bottom, width, height } = node.getBoundingClientRect();
       return { left, right, top, bottom, width, height };
     };
+    const detailTop = surface.querySelector(".detail-top")!;
+    const grid = box(detailTop.querySelector(".detail-top-grid")!);
     const row = box(surface.querySelector(".detail-top > .detail-chips")!);
+    const tech = box(detailTop.querySelector(":scope > .detail-tech")!);
+    const actions = box(detailTop.querySelector(":scope > .library-detail-actions")!);
+    const episodes = box(surface.querySelector(".catalogue-episodes .episode-list")!);
     const title = box(surface.querySelector("h2")!);
     const posters = [...surface.querySelectorAll(".detail-poster, .detail-heading-poster")]
       .map((node) => ({ className: node.className, box: box(node) }))
       .filter(({ box }) => box.width > 0 && box.height > 0);
+    const headingNode = surface.querySelector(".detail-heading")!;
+    const heading = box(headingNode);
+    const ratingsNode = headingNode.querySelector(":scope > .detail-ratings")!;
+    const ratings = box(ratingsNode);
+    const ratingPills = [...ratingsNode.querySelectorAll(".detail-rate")].map(box);
     const gallery = surface.querySelector(".gallery-open");
     return {
       rowBottom: row.bottom,
+      rowLeft: row.left,
       rowRight: row.right,
+      gridBottom: grid.bottom,
+      tech,
+      actions,
+      episodes,
       title: { left: title.left, right: title.right, top: title.top },
       posters,
+      heading,
+      ratings: { ...ratings, clientWidth: ratingsNode.clientWidth, scrollWidth: ratingsNode.scrollWidth },
+      ratingPills,
+      pageOverflow: document.documentElement.scrollWidth > innerWidth + 1,
       galleryVisible: gallery ? box(gallery).width > 0 : false,
     };
   });
@@ -180,10 +212,30 @@ test("the full detail draws the title's own chips, watch star and follow", async
   const expectedGap = poster.className.includes("detail-poster") ? 20 : 14;
   expect(poster.box.top - geometry.rowBottom).toBeGreaterThanOrEqual(expectedGap - 2);
   expect(poster.box.top - geometry.rowBottom).toBeLessThanOrEqual(expectedGap + 2);
-  expect(poster.box.left).toBeGreaterThan(geometry.title.right);
+  expect(poster.box.right).toBeLessThan(geometry.title.left);
   expect(Math.abs(poster.box.top - geometry.title.top)).toBeLessThanOrEqual(5);
-  expect(Math.abs(poster.box.right - geometry.rowRight)).toBeLessThanOrEqual(2);
+  expect(Math.abs(poster.box.left - geometry.rowLeft)).toBeLessThanOrEqual(2);
+  expect(geometry.actions.top).toBeGreaterThanOrEqual(geometry.gridBottom - 1);
+  expect(Math.abs(geometry.actions.left - geometry.rowLeft)).toBeLessThanOrEqual(2);
+  expect(geometry.tech.top).toBeGreaterThanOrEqual(geometry.actions.bottom - 1);
   expect(geometry.galleryVisible).toBe(false);
+  expect(geometry.tech.top).toBeGreaterThanOrEqual(geometry.gridBottom - 1);
+  expect(Math.abs(geometry.tech.left - geometry.episodes.left)).toBeLessThanOrEqual(2);
+  expect(Math.abs(geometry.tech.right - geometry.episodes.right)).toBeLessThanOrEqual(2);
+  expect(geometry.pageOverflow).toBe(false);
+
+  if ((page.viewportSize()?.width ?? 0) <= 700) {
+    expect(geometry.ratingPills).toHaveLength(6);
+    expect(geometry.ratings.top).toBeGreaterThanOrEqual(poster.box.bottom - 1);
+    expect(Math.abs(geometry.ratings.left - geometry.heading.left)).toBeLessThanOrEqual(2);
+    expect(Math.abs(geometry.ratings.right - geometry.heading.right)).toBeLessThanOrEqual(2);
+    expect(geometry.ratings.scrollWidth).toBeLessThanOrEqual(geometry.ratings.clientWidth + 1);
+    expect(Math.max(...geometry.ratingPills.map((pill) => pill.top)) - Math.min(...geometry.ratingPills.map((pill) => pill.top))).toBeLessThanOrEqual(1);
+    for (const pill of geometry.ratingPills) {
+      expect(pill.left).toBeGreaterThanOrEqual(geometry.ratings.left - 1);
+      expect(pill.right).toBeLessThanOrEqual(geometry.ratings.right + 1);
+    }
+  }
 });
 
 test("the full detail shows the saved position it holds and can start over", async ({ page, request }) => {

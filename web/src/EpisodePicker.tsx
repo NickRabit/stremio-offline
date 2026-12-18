@@ -236,8 +236,8 @@ export function EpisodeCard({ episode, still, overview, rating, remainingMinutes
   if (episode.runtimeMinutes) meta.push(t("episodes.minutes", { minutes: Math.round(episode.runtimeMinutes) }));
   if (remainingMinutes && remainingMinutes > 0) meta.push(t("episodes.remaining", { minutes: Math.max(1, Math.round(remainingMinutes)) }));
   const code = episode.season != null ? `${pad(episode.season)}×${pad(episode.episode ?? 0)}` : t("episodes.part");
-  // The still's box, the facts line and the synopsis's three lines are held from the start, so the
-  // card keeps one height while its picture, rating and text arrive.
+  // The still's box and the synopsis's two lines are held from the start, and the facts ride on the
+  // title's line, so the card keeps one height while its picture, rating and text arrive.
   return <section className="episode-card" aria-label={t("episodes.chosen")}>
     <EpisodeStill key={still} className="episode-card-still" still={still} code={code}/>
     <div>

@@ -445,7 +445,7 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
     open: () => onGallery(gallery ?? [], undefined),
   } : undefined;
 
-  // Below the width where the poster gets a column of its own, a smaller one stands beside the
+  // Below the width where the poster gets a column of its own, a smaller one stands left of the
   // title and its facts instead of the corner tile; both open the gallery.
   const headingPoster = trigger && !trigger.wide
     ? <button type="button" className="detail-heading-poster" title={t("gallery.openHint")} aria-label={trigger.label} onClick={() => trigger.open()}>
@@ -454,6 +454,7 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
     : null;
   const copy = <>
     <div className={`detail-heading${headingPoster ? " has-heading-poster" : ""}${(title?.length ?? 0) > 28 ? " long-title" : ""}`}>
+      {headingPoster}
       <div className="detail-heading-text">
         <h2>{title}</h2>
         {copyPending
@@ -461,10 +462,9 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
           : <>
             {originalLine}
             {(facts || factsExtra) && <p className="meta-line">{typeof facts === "string" ? factPieces(facts) : facts}{facts && factsExtra ? " " : null}{factsExtra}</p>}
-            {ratings}
           </>}
       </div>
-      {headingPoster}
+      {!copyPending && ratings}
     </div>
     {heroExtra}
     {(descriptionLoading || copyPending) && (copyPending || !description)
@@ -538,13 +538,26 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
   const staleTech = lastTech.current?.scope === techScope ? lastTech.current.box : null;
   useLayoutEffect(() => { if (techBox) lastTech.current = { scope: techScope, box: techBox }; });
 
-  // A portrait picture takes the right-hand column on wide details and stands beside the heading
+  // A portrait picture takes the left-hand column on wide details and stands beside the heading
   // below that; the corner tile remains only where container queries are unavailable.
   const posterColumn = trigger && !trigger.wide
     ? <button type="button" className="detail-poster" title={t("gallery.openHint")} onClick={() => trigger.open()}>
       <img key={trigger.image} src={trigger.image} alt="" onError={hideBroken}/><span><Images/> {trigger.label}</span>
     </button>
     : null;
+  const techPanel = <>
+    {/* The box keeps its place while the version is still being found, an episode's too, so the
+        list below never drops when it lands. */}
+    {!sourceError && (placeholder == null || Boolean(episodeCard)) && (sources === null || (placeholder === null && !pickable.length) || (!ruleRefusal && !shown && pickable.length > 0)) && (staleTech
+      // Another episode of the same title keeps the last box standing, dimmed, until its own lands.
+      ? cloneElement(staleTech, { className: "detail-tech detail-tech-stale", role: "status", "aria-label": t("common.loading"), "aria-busy": true },
+        <div className="detail-tech-stale-rows" inert>{staleTech.props.children}</div>)
+      : <dl className="library-detail-source detail-skeleton detail-tech-skeleton" role="status" aria-label={t("common.loading")}>
+        {TECH_SKELETON_ROWS.map((key) => <Fragment key={key}><dt>{t(key)}</dt><dd><i/></dd></Fragment>)}
+        {added && <><dt>{t("detail.tech.added")}</dt><dd>{added}</dd></>}
+      </dl>)}
+    {techBox}
+  </>;
 
   return <div className={`library-title-detail${posterColumn ? " has-poster" : ""}`}
     style={backdrop ? undefined : { backgroundImage: LIBRARY_HERO_EMPTY_GRADIENT }}>
@@ -552,6 +565,7 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
     <div className="detail-top">
     {posterColumn && chipRow ? <div className="detail-chips">{chipRow}</div> : null}
     <div className="detail-top-grid">
+    {posterColumn}
     <div className="detail-main">
     <DetailHero className="library-detail-hero"
       {...(chipRow && !posterColumn ? { chips: chipRow } : {})}
@@ -560,6 +574,7 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
       </button> : undefined}
       copy={copy}/>
     {episodeCard}
+    </div></div>
     {sourceError ? <div className="remote-error" role="alert">
       <span>{sourceError}</span>
       {onRetry && <button type="button" onClick={onRetry}>{t("home.retry")}</button>}
@@ -622,18 +637,7 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
         {onOpenFolder && <DetailIcon icon={<FolderOpen/>} label={t("detail.action.folder")} aria-label={t("library.openFolder")} title={t("library.openFolder")} onClick={onOpenFolder}/>}
       </div>
     </div>
-    {/* The box keeps its place while the version is still being found, an episode's too, so the
-        list below never drops when it lands. */}
-    {!sourceError && (placeholder == null || Boolean(episodeCard)) && (sources === null || (placeholder === null && !pickable.length) || (!ruleRefusal && !shown && pickable.length > 0)) && (staleTech
-      // Another episode of the same title keeps the last box standing, dimmed, until its own lands.
-      ? cloneElement(staleTech, { className: "detail-tech detail-tech-stale", role: "status", "aria-label": t("common.loading"), "aria-busy": true },
-        <div className="detail-tech-stale-rows" inert>{staleTech.props.children}</div>)
-      : <dl className="library-detail-source detail-skeleton detail-tech-skeleton" role="status" aria-label={t("common.loading")}>
-        {TECH_SKELETON_ROWS.map((key) => <Fragment key={key}><dt>{t(key)}</dt><dd><i/></dd></Fragment>)}
-        {added && <><dt>{t("detail.tech.added")}</dt><dd>{added}</dd></>}
-      </dl>)}
-    {techBox}
-    </div>{posterColumn}</div></div>
+    {techPanel}</div>
     {episodes}
     {extras}
     {pickerOpen && <SourcePicker own={own} groups={groups} panel={sourceGroups} selected={selected} badgeOf={badgeOf} {...(addonPriority ? { priority: addonPriority } : {})}
