@@ -25,7 +25,7 @@ pause (0.7.267). On 2026-12-17 the owner chose
 **Still watching?**, on by default and switchable per account; it shipped in
 0.7.268 on the web, desktop and Android TV. The owner then chose a **second
 subtitle language**, which shipped in 0.7.270 with a subtitle menu limited to
-the account's languages; the second audio language followed after 0.7.275. Real TMDB
+the account's languages; the second audio language followed in 0.7.276. Real TMDB
 episode names on the series detail shipped in 0.7.269. Remembered
 accounts per device then shipped in 0.7.271, followed by the full title
 detail's poster column and episode cards in 0.7.272 and their loading and
@@ -50,7 +50,7 @@ metadata store, or scheduler for each platform.
 | Order | Current opportunity | What remains |
 | --- | --- | --- |
 | 1 | Trakt done; Simkl remains | Trakt shipped in six slices ([trakt-simkl-spec.md](trakt-simkl-spec.md)): connect and send on the web and desktop (0.7.246); history import with a sync every three hours and **Sync now**, the watchlist as a synced list pinned to Home, and connecting from the Android TV settings with a code and QR (0.7.254); *Mark unwatched* as a history removal, editing the watchlist from here and live scrobbling (0.7.259). Simkl is last, after Trakt has run in daily use. Later, not planned: ratings, a one-time Stremio import. See [Trakt and Simkl](#trakt-and-simkl). |
-| Implemented | Second audio language | When a file has no audio track in the first language, the player starts the account's second one instead of a hard-coded English; English by default, can be set to none. Web, desktop and Android TV settings; source ranking and downloads are unchanged. See [Audio tracks and subtitles](playback.md#audio-tracks-and-subtitles). |
+| Implemented | Second audio language | When a file has no audio track in the first language, the player starts the account's second one instead of a hard-coded English; English by default, can be set to none. Web, desktop and Android TV settings; source ranking and downloads are unchanged (0.7.276). See [Audio tracks and subtitles](playback.md#audio-tracks-and-subtitles). |
 | Implemented | Still watching? | After several episodes in a row that the player started by itself, with no input from the viewer, it pauses and asks whether anyone is still watching instead of counting down to the next one, on the web, desktop and Android TV (0.7.268). Per account: never, or after 2 to 5 episodes, after 3 by default. See [Player controls](playback.md#player-controls). |
 | Implemented | Remembered accounts per device | A device remembers only the accounts that signed in there with their password and second factor or with a phone-approved pairing. Each opens with *Nothing* or a PIN; administrators and two-step accounts require a PIN once one is set and otherwise use the password. One live session per device, expiry, sign-out, removal and migration from the old switcher group are enforced by the server, on the web, desktop and Android TV (0.7.271). [Specification](remembered-accounts-spec.md), [accounts](users.md#switching-profiles). |
 | Implemented | Title detail poster and episode cards | The full detail of every catalogue, library and media-server title shows the poster beside the title; series episodes appear as cards with a frame, code, title, synopsis and facts, while the side panel stays unchanged. The chosen-episode card reserves its height while metadata loads, frames shimmer until their image arrives, and 780 px stills no longer need an unnecessary FFmpeg pass (0.7.272 and 0.7.273). [Specification](title-detail-poster-spec.md), [title detail](title-detail-spec.md). |
@@ -126,6 +126,11 @@ proposed changes.
 
 Shipped in `main`; implementation details live in the linked guides.
 
+- **Second audio language** (0.7.276): when a file has no audio track in the
+  account's first language, the player starts the second one instead of a
+  hard-coded English. English by default, any language or none, set on the
+  web, desktop and Android TV and carried in backups; source ranking and
+  downloads keep their own rules. [playback.md](playback.md#audio-tracks-and-subtitles).
 - **Coverage report repair** (0.7.275): the report reads the cache directory
   `tsx` actually creates, so the unit and integration suites produce and
   publish the combined coverage report again. [Testing](testing.md#commands).
