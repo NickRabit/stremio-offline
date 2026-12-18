@@ -32,6 +32,7 @@ const instancePrefs: UserPrefs = {
   uiLanguage: "en", audioLanguage: "en", subtitleLanguage: "en", downloadTitleLanguage: "ui",
   mergeByName: false, streamSort: "recommended", trackProgress: true, showResumeRow: true,
   upNextAt: "end", skipSegmentsAuto: false, hideSpoilers: false, skipBackSubtitles: true, subtitleMenuPreferredOnly: false, stillWatching: "3",
+  secondAudioLanguage: "en",
   secondSubtitleLanguage: "en",
   tileSize: "medium", catalogTileShape: "poster", catalogOpen: "panel", resumeOpen: "detail", libraryTileShape: "poster", favoritesTileShape: "poster", resumeTileShape: "poster", followingTileShape: "poster", listsTileShape: "poster", homeTileShape: "wide", searchTileShape: "poster",
   startView: "catalog",

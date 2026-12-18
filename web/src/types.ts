@@ -669,7 +669,7 @@ export interface ActiveStream {
   duration?: number; startedAt: string; idleSeconds: number; bytes: number; rate: number;
 }
 export interface Settings {
-  concurrentDownloads: number; parallelPerProvider: number; downloadSegments: number; uiLanguage: Locale; audioLanguage: string; subtitleLanguage: string; secondSubtitleLanguage?: string; downloadTitleLanguage: "ui" | string;
+  concurrentDownloads: number; parallelPerProvider: number; downloadSegments: number; uiLanguage: Locale; audioLanguage: string; secondAudioLanguage?: string; subtitleLanguage: string; secondSubtitleLanguage?: string; downloadTitleLanguage: "ui" | string;
   mergeByName: boolean; streamSort: string; defaultRulesProfileId?: string; trackProgress: boolean; showResumeRow: boolean; libraryAutoScan: boolean; libraryScanPauseOnDownload: boolean;
   upNextAt: UpNextAt; skipSegmentsAuto: boolean; hideSpoilers?: boolean; skipBackSubtitles?: boolean; subtitleMenuPreferredOnly?: boolean; stillWatching?: StillWatching;
   /** This account's subtitle appearance; absent keeps the player's original look. */

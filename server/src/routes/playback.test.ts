@@ -293,6 +293,26 @@ test("POST /api/playback validates and normalizes the offered addon subtitle lan
   assert.equal(received.length, 1);
 });
 
+test("POST /api/playback passes the account's second audio language", async (t) => {
+  const received: Array<Record<string, unknown>> = [];
+  const harness = await mount(undefined, {
+    prefsOf: () => ({ ...defaultPrefs(), secondAudioLanguage: "fr" }),
+  });
+  t.after(harness.close);
+  harness.playback.start = async (_stream: StreamItem, _caps: unknown, options: Record<string, unknown>) => {
+    received.push(options);
+    return { id: "pb_options", mode: "direct", url: "/api/playback/pb_options/0/master.m3u8", offset: 0 };
+  };
+
+  const response = await api(harness.base, "/api/playback", {
+    method: "POST",
+    user: "ada",
+    body: {},
+  });
+  assert.equal(response.status, 201);
+  assert.equal(received[0]!.secondAudioLanguage, "fr");
+});
+
 test("both playback preparation routes map a bitrate refusal for both authorization checks", async (t) => {
   const harness = await mount();
   t.after(harness.close);

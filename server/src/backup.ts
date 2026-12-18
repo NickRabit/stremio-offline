@@ -122,6 +122,10 @@ function parseSettings(value: unknown): Settings {
   // only language it could have been written in.
   const uiLanguage = isUiLanguage(source.uiLanguage) ? source.uiLanguage : "cs";
   const audioLanguage = normalizeLanguage(String(source.audioLanguage ?? "")) ?? fallback.audioLanguage;
+  const postedSecondAudioLanguage = typeof source.secondAudioLanguage === "string" ? source.secondAudioLanguage : undefined;
+  const secondAudioLanguage = postedSecondAudioLanguage === "none"
+    ? "none"
+    : normalizeLanguage(postedSecondAudioLanguage) ?? fallback.secondAudioLanguage;
   const subtitleLanguage = normalizeLanguage(String(source.subtitleLanguage ?? "")) ?? fallback.subtitleLanguage;
   const postedSecondSubtitleLanguage = typeof source.secondSubtitleLanguage === "string" ? source.secondSubtitleLanguage : undefined;
   const secondSubtitleLanguage = postedSecondSubtitleLanguage === "none"
@@ -159,7 +163,7 @@ function parseSettings(value: unknown): Settings {
     concurrentDownloads: number("concurrentDownloads", 8),
     parallelPerProvider: number("parallelPerProvider", 8),
     downloadSegments: number("downloadSegments", 8),
-    uiLanguage, audioLanguage, subtitleLanguage, secondSubtitleLanguage, downloadTitleLanguage,
+    uiLanguage, audioLanguage, secondAudioLanguage, subtitleLanguage, secondSubtitleLanguage, downloadTitleLanguage,
     mergeByName: boolean("mergeByName"),
     streamSort: STREAM_SORTS.has(streamSort) || streamSort === "recommended" || streamSort.startsWith("rule:")
       ? streamSort

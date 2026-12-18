@@ -340,7 +340,7 @@ export interface MigratableState {
 
 /** The keys of Settings that belong to the person rather than the instance. */
 export const PERSONAL_SETTINGS = [
-  "uiLanguage", "audioLanguage", "subtitleLanguage", "secondSubtitleLanguage", "downloadTitleLanguage",
+  "uiLanguage", "audioLanguage", "secondAudioLanguage", "subtitleLanguage", "secondSubtitleLanguage", "downloadTitleLanguage",
   "mergeByName", "streamSort", "trackProgress", "showResumeRow",
   "upNextAt", "skipSegmentsAuto", "hideSpoilers", "skipBackSubtitles", "subtitleMenuPreferredOnly", "stillWatching",
   "subtitleStyle", "subtitleStyleHdr",

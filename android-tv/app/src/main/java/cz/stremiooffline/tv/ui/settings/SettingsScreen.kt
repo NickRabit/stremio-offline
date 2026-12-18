@@ -110,6 +110,7 @@ const val TagSettingsRowTrakt = "settings_row_trakt"
 const val TagSettingsRowSwitchProfile = "settings_row_switch_profile"
 const val TagSettingsRowUiLanguage = "settings_row_ui_language"
 const val TagSettingsRowAudio = "settings_row_audio"
+const val TagSettingsRowSecondAudioLanguage = "settings_row_second_audio_language"
 const val TagSettingsRowSubtitle = "settings_row_subtitle"
 const val TagSettingsRowSubtitleStyle = "settings_row_subtitle_style"
 const val TagSettingsRowStreamSort = "settings_row_stream_sort"
@@ -150,7 +151,7 @@ fun settingsOptionTag(kind: String, code: String): String = "settings_${kind}_op
  *  else -- the same value drives the row's label, the panel's tint and the panel's focus. */
 private val START_VIEWS = listOf("home", "catalog", "library")
 
-private enum class SettingsPanel { SignOut, UiLanguage, AudioLanguage, SubtitleLanguage, SecondSubtitleLanguage, SubtitleStyle, StreamSort, DeviceName, DeviceStreamSort, StartView, UpNext, StillWatching, HomeLayout, ClearHistory, Trakt }
+private enum class SettingsPanel { SignOut, UiLanguage, AudioLanguage, SecondAudioLanguage, SubtitleLanguage, SecondSubtitleLanguage, SubtitleStyle, StreamSort, DeviceName, DeviceStreamSort, StartView, UpNext, StillWatching, HomeLayout, ClearHistory, Trakt }
 
 private val UP_NEXT_VALUES = listOf("end", "pct97", "pct98", "pct99", "sec30", "sec60", "sec120", "sec180")
 
@@ -248,6 +249,7 @@ fun SettingsRoute(
     capabilities = capabilities,
     onUiLanguage = viewModel::setUiLanguage,
     onAudioLanguage = viewModel::setAudioLanguage,
+    onSecondAudioLanguage = viewModel::setSecondAudioLanguage,
     onSubtitleLanguage = viewModel::setSubtitleLanguage,
     onSecondSubtitleLanguage = viewModel::setSecondSubtitleLanguage,
     onToggleSubtitleMenuPreferredOnly = viewModel::toggleSubtitleMenuPreferredOnly,
@@ -332,6 +334,7 @@ fun SettingsScreen(
   capabilities: ClientCapabilitiesDto,
   onUiLanguage: (String) -> Unit,
   onAudioLanguage: (String) -> Unit,
+  onSecondAudioLanguage: (String) -> Unit = {},
   onSubtitleLanguage: (String) -> Unit,
   onSecondSubtitleLanguage: (String) -> Unit = {},
   onToggleSubtitleMenuPreferredOnly: () -> Unit = {},
@@ -388,6 +391,7 @@ fun SettingsScreen(
   val traktFocus = remember { FocusRequester() }
   val uiFocus = remember { FocusRequester() }
   val audioFocus = remember { FocusRequester() }
+  val secondAudioFocus = remember { FocusRequester() }
   val subtitleFocus = remember { FocusRequester() }
   val secondSubtitleFocus = remember { FocusRequester() }
   val subtitleMenuPreferredOnlyFocus = remember { FocusRequester() }
@@ -445,6 +449,12 @@ fun SettingsScreen(
   val uiLanguage = state.uiLanguage
   val interfaceName = UI_LOCALE_NAMES.firstOrNull { it.first == uiLanguage }?.second ?: uiLanguage.orEmpty()
   val audioName = state.audioLanguage?.let { contentLanguageLabel(it, uiLanguage) }.orEmpty()
+  val secondAudio = state.secondAudioLanguage ?: "en"
+  val secondAudioName = if (secondAudio == "none") {
+    stringResource(R.string.settings_audio_fallback_none)
+  } else {
+    contentLanguageLabel(secondAudio, uiLanguage)
+  }
   val subtitleName = state.subtitleLanguage?.let { contentLanguageLabel(it, uiLanguage) }.orEmpty()
   val secondSubtitle = state.secondSubtitleLanguage ?: "en"
   val secondSubtitleName = if (secondSubtitle == "none") {
@@ -567,6 +577,12 @@ fun SettingsScreen(
         value = audioName,
         onClick = { openPanel(SettingsPanel.AudioLanguage, audioFocus) },
         modifier = Modifier.testTag(TagSettingsRowAudio).focusRequester(audioFocus),
+      )
+      SettingsRow(
+        label = stringResource(R.string.settings_audio_fallback),
+        value = secondAudioName,
+        onClick = { openPanel(SettingsPanel.SecondAudioLanguage, secondAudioFocus) },
+        modifier = Modifier.testTag(TagSettingsRowSecondAudioLanguage).focusRequester(secondAudioFocus),
       )
       SettingsRow(
         label = stringResource(R.string.settings_subtitle_language),
@@ -810,9 +826,22 @@ fun SettingsScreen(
       current = state.audioLanguage,
       uiLanguage = uiLanguage,
       kind = "audio",
+      noneText = stringResource(R.string.settings_audio_fallback_none),
       panelFocus = panelFocus,
       onClose = { closePanel() },
       onPick = { closePanel(); onAudioLanguage(it) },
+    )
+    SettingsPanel.SecondAudioLanguage -> ContentLanguagePanel(
+      title = stringResource(R.string.settings_audio_fallback),
+      languages = languages,
+      current = secondAudio,
+      uiLanguage = uiLanguage,
+      kind = "audio2",
+      noneText = stringResource(R.string.settings_audio_fallback_none),
+      panelFocus = panelFocus,
+      onClose = { closePanel() },
+      onPick = { closePanel(); onSecondAudioLanguage(it) },
+      leadingNone = true,
     )
     SettingsPanel.SubtitleLanguage -> ContentLanguagePanel(
       title = stringResource(R.string.settings_subtitle_language),
@@ -820,6 +849,7 @@ fun SettingsScreen(
       current = state.subtitleLanguage,
       uiLanguage = uiLanguage,
       kind = "subtitle",
+      noneText = stringResource(R.string.settings_subtitle_fallback_none),
       panelFocus = panelFocus,
       onClose = { closePanel() },
       onPick = { closePanel(); onSubtitleLanguage(it) },
@@ -830,6 +860,7 @@ fun SettingsScreen(
       current = secondSubtitle,
       uiLanguage = uiLanguage,
       kind = "subtitle2",
+      noneText = stringResource(R.string.settings_subtitle_fallback_none),
       panelFocus = panelFocus,
       onClose = { closePanel() },
       onPick = { closePanel(); onSecondSubtitleLanguage(it) },
@@ -1048,6 +1079,7 @@ private fun ContentLanguagePanel(
   panelFocus: FocusRequester,
   onClose: () -> Unit,
   onPick: (String) -> Unit,
+  noneText: String,
   leadingNone: Boolean = false,
 ) {
   SidePanel(title = title, onClose = onClose, modifier = Modifier.testTag(TagSettingsPanel), initialFocus = panelFocus) {
@@ -1055,7 +1087,7 @@ private fun ContentLanguagePanel(
     val selected = if (leadingNone && current == "none") 0 else selectedLanguage + if (leadingNone) 1 else 0
     if (leadingNone) {
       PanelOption(
-        text = stringResource(R.string.settings_subtitle_fallback_none),
+        text = noneText,
         selected = current == "none",
         onClick = { onPick("none") },
         modifier = Modifier

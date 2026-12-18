@@ -279,6 +279,8 @@
   <string name="common_cancel">Cancelar</string>
   <string name="settings_ui_language">Idioma da interface</string>
   <string name="settings_audio_language">Idioma de áudio</string>
+  <string name="settings_audio_fallback">Segundo idioma de áudio</string>
+  <string name="settings_audio_fallback_none">Nenhum</string>
   <string name="settings_subtitle_language">Idioma da legenda</string>
   <string name="settings_subtitle_fallback">Segundo idioma da legenda</string>
   <string name="settings_subtitle_fallback_none">Nenhum</string>

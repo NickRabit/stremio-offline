@@ -196,6 +196,26 @@ class SettingsViewModelTest {
   }
 
   @Test
+  fun `second audio language saves and rolls back on failure`() = runTest(dispatcher) {
+    val api = fake()
+    api.settingsValue = api.settingsValue.copy(secondAudioLanguage = "en")
+    val viewModel = SettingsViewModel(api, onLocale = {})
+    advanceUntilIdle()
+    assertEquals("en", viewModel.state.secondAudioLanguage)
+
+    viewModel.setSecondAudioLanguage("de")
+    advanceUntilIdle()
+    assertEquals(listOf("secondAudioLanguage" to "de"), api.settingsPatches)
+    assertEquals("de", viewModel.state.secondAudioLanguage)
+
+    api.settingsFailure = ApiFailure.Forbidden
+    viewModel.setSecondAudioLanguage("fr")
+    advanceUntilIdle()
+    assertEquals("de", viewModel.state.secondAudioLanguage)
+    assertEquals(ApiFailure.Forbidden, viewModel.state.error)
+  }
+
+  @Test
   fun `preferred-only subtitle menu defaults off and rolls back a failed toggle`() = runTest(dispatcher) {
     val api = fake()
     val viewModel = SettingsViewModel(api, onLocale = {})

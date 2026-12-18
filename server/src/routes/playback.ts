@@ -507,6 +507,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     const settings = prefsOf(req);
     const options: PlaybackOptions = {
       audioLanguage: settings.audioLanguage,
+      secondAudioLanguage: settings.secondAudioLanguage,
       subtitleLanguage: settings.subtitleLanguage,
       secondSubtitleLanguage: settings.secondSubtitleLanguage,
     };

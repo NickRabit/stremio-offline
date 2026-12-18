@@ -374,7 +374,11 @@ later; **Back in step** resets it. The adjustment lasts for this playback sessio
 
 **Settings** pick preferred audio and subtitle languages. The first-run
 interface language seeds both preferences. Audio selection prefers that
-language, then English, then a default or first available track.
+language, then the account's second audio language, then a default or first
+available track. The second audio language defaults to English and can be set
+to none; it only picks the track at the start and does not change how sources
+are ranked or downloaded. Audio that falls back to it still counts as not
+understood, so subtitles in the first subtitle language are turned on.
 
 Subtitle selection prefers the first subtitle language from anywhere, embedded
 before addon. It then uses the account's second subtitle language the same way.

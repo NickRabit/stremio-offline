@@ -285,6 +285,8 @@
   <string name="common_cancel">Anuluj</string>
   <string name="settings_ui_language">Język interfejsu</string>
   <string name="settings_audio_language">Język dźwięku</string>
+  <string name="settings_audio_fallback">Drugi język dźwięku</string>
+  <string name="settings_audio_fallback_none">Brak</string>
   <string name="settings_subtitle_language">Język napisów</string>
   <string name="settings_subtitle_fallback">Drugi język napisów</string>
   <string name="settings_subtitle_fallback_none">Brak</string>

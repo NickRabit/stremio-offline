@@ -85,6 +85,15 @@ test("second subtitle preferences survive a backup and invalid values use the de
   assert.equal(parseSettingsBackup(backup).settings.subtitleMenuPreferredOnly, false);
 });
 
+test("the second audio language survives a backup and an older backup defaults to English", () => {
+  const settings = { ...defaultSettings(), secondAudioLanguage: "none" };
+  const backup = JSON.parse(JSON.stringify(createSettingsBackup(settings, []))) as ReturnType<typeof createSettingsBackup>;
+  assert.equal(parseSettingsBackup(backup).settings.secondAudioLanguage, "none");
+
+  delete (backup.settings as Partial<typeof backup.settings>).secondAudioLanguage;
+  assert.equal(parseSettingsBackup(backup).settings.secondAudioLanguage, "en");
+});
+
 test("a download window survives backup and an invalid one is dropped", () => {
   const settings = { ...defaultSettings(), downloadWindow: { start: "22:00", end: "06:00" } };
   const backup = createSettingsBackup(settings, []);

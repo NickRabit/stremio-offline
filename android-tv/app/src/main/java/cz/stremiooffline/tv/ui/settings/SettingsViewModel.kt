@@ -30,6 +30,7 @@ import kotlinx.coroutines.sync.withLock
 data class SettingsState(
   val uiLanguage: String? = null,
   val audioLanguage: String? = null,
+  val secondAudioLanguage: String? = null,
   val subtitleLanguage: String? = null,
   val secondSubtitleLanguage: String? = null,
   val subtitleMenuPreferredOnly: Boolean = false,
@@ -144,6 +145,7 @@ class SettingsViewModel(
       state = SettingsState(
         uiLanguage = settings?.uiLanguage,
         audioLanguage = settings?.audioLanguage,
+        secondAudioLanguage = settings?.secondAudioLanguage,
         subtitleLanguage = settings?.subtitleLanguage,
         secondSubtitleLanguage = settings?.secondSubtitleLanguage,
         subtitleMenuPreferredOnly = settings?.subtitleMenuPreferredOnly ?: false,
@@ -343,6 +345,19 @@ class SettingsViewModel(
         answer.audioLanguage?.let { state = state.copy(audioLanguage = it) }
       } catch (error: ApiError) {
         state = state.copy(audioLanguage = before, error = error.failure)
+      }
+    }
+  }
+
+  fun setSecondAudioLanguage(code: String) {
+    val before = state.secondAudioLanguage
+    state = state.copy(secondAudioLanguage = code, error = null)
+    viewModelScope.launch {
+      try {
+        val answer = api.updateSettings("secondAudioLanguage", code)
+        answer.secondAudioLanguage?.let { state = state.copy(secondAudioLanguage = it) }
+      } catch (error: ApiError) {
+        state = state.copy(secondAudioLanguage = before, error = error.failure)
       }
     }
   }

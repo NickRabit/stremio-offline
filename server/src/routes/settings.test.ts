@@ -823,6 +823,57 @@ test("PATCH /api/settings refuses an unknown second subtitle language without wr
   }
 });
 
+test("GET /api/settings defaults the second audio language and a non-admin can change it", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  delete (harness.state.userData![CAROL]!.prefs as Partial<UserPrefs>).secondAudioLanguage;
+
+  const before = await (await api(harness.base, "/api/settings", { user: "carol" })).json() as {
+    secondAudioLanguage: string;
+  };
+  assert.equal(before.secondAudioLanguage, "en");
+
+  const response = await api(harness.base, "/api/settings", {
+    method: "PATCH",
+    user: "carol",
+    body: { secondAudioLanguage: "cz" },
+  });
+  assert.equal(response.status, 200);
+  assert.equal(harness.state.userData?.[CAROL]?.prefs.secondAudioLanguage, "cs");
+  assert.equal(harness.state.userData?.[BOB]?.prefs.secondAudioLanguage, "en");
+  assert.equal((await response.json() as { secondAudioLanguage: string }).secondAudioLanguage, "cs");
+  assert.equal((await (await api(harness.base, "/api/settings", { user: "carol" })).json() as {
+    secondAudioLanguage: string;
+  }).secondAudioLanguage, "cs");
+
+  const none = await api(harness.base, "/api/settings", {
+    method: "PATCH",
+    user: "carol",
+    body: { secondAudioLanguage: "none" },
+  });
+  assert.equal(none.status, 200);
+  assert.equal(harness.state.userData?.[CAROL]?.prefs.secondAudioLanguage, "none");
+  assert.equal((await none.json() as { secondAudioLanguage: string }).secondAudioLanguage, "none");
+});
+
+test("PATCH /api/settings refuses an unknown second audio language without writing", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.state.userData![CAROL]!.prefs.secondAudioLanguage = "cs";
+
+  for (const secondAudioLanguage of ["klingon", 5]) {
+    const response = await api(harness.base, "/api/settings", {
+      method: "PATCH",
+      user: "carol",
+      body: { secondAudioLanguage },
+    });
+
+    assert.equal(response.status, 400);
+    assert.equal((await response.json() as { messageKey?: string }).messageKey, "err.invalidRequest");
+    assert.equal(harness.state.userData?.[CAROL]?.prefs.secondAudioLanguage, "cs");
+  }
+});
+
 test("resumeOpen defaults to the detail, stays with the caller and survives a backup", async (t) => {
   const harness = await mount();
   t.after(harness.close);

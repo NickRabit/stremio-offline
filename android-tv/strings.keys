@@ -269,6 +269,8 @@ tv.diagPing
 common.cancel
 settings.uiLanguage
 settings.audioLanguage
+settings.audioFallback
+settings.audioFallbackNone
 settings.subtitleLanguage
 settings.subtitleFallback
 settings.subtitleFallbackNone

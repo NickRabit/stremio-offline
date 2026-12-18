@@ -285,6 +285,8 @@
   <string name="common_cancel">Zrušiť</string>
   <string name="settings_ui_language">Jazyk rozhrania</string>
   <string name="settings_audio_language">Jazyk zvuku</string>
+  <string name="settings_audio_fallback">Druhý jazyk zvuku</string>
+  <string name="settings_audio_fallback_none">Žiadny</string>
   <string name="settings_subtitle_language">Jazyk titulkov</string>
   <string name="settings_subtitle_fallback">Druhý jazyk titulkov</string>
   <string name="settings_subtitle_fallback_none">Žiadny</string>
