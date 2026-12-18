@@ -1353,6 +1353,12 @@ release as security-hardened or production-ready.
    Done when CI rejects a mutable action reference, a dangerous workflow
    pattern or a permission wider than the job needs.
 
+   Started on 2026-12-18: every `uses:` is pinned by commit SHA with the
+   release in a comment, and `scripts/check-pinned-actions.mjs` fails the CI
+   `check` job on any tag or branch reference; Dependabot keeps the pins
+   current. Still open: `actionlint`, `zizmor`, and the permissions,
+   credential and injection review.
+
 2. **Publish verifiable release artifacts.**
    Build with BuildKit SBOM and maximum provenance, generate SHA-256 checksums
    for images and installers, and attach GitHub artifact attestations for the

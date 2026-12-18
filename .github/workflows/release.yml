@@ -17,7 +17,7 @@ jobs:
       version: ${{ steps.v.outputs.version }}
       minor: ${{ steps.v.outputs.minor }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Before anything is built or published: the desktop jobs refuse a tag their manifest
       # does not carry, and by then the image and the release would already be out.
       - run: node scripts/check-versions.mjs "${GITHUB_REF_NAME}"
@@ -46,10 +46,10 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: release-*
           path: release-assets
@@ -73,7 +73,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check for the signing key
         id: key
         env:
@@ -87,14 +87,14 @@ jobs:
             echo "signed=true" >> "$GITHUB_OUTPUT"
           fi
       - if: steps.key.outputs.signed == 'true'
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: "17"
       - if: steps.key.outputs.signed == 'true'
-        uses: gradle/actions/setup-gradle@v6.5.0
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       - if: steps.key.outputs.signed == 'true'
-        uses: android-actions/setup-android@v4
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
         with:
           # The default list still names the retired `tools` package, which sdkmanager now refuses.
           packages: platform-tools platforms;android-37.2 build-tools;37.0.0
@@ -131,7 +131,7 @@ jobs:
           fi
           mkdir -p release-assets
           cp "$apk" "release-assets/stremio-offline-tv-${VERSION}.apk"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.key.outputs.signed == 'true'
         with:
           name: release-android
@@ -152,8 +152,8 @@ jobs:
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26"
           cache: npm
@@ -166,7 +166,7 @@ jobs:
             exit 1
           fi
       # The LGPL FFmpeg takes minutes to build; the result only changes with the script.
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: desktop/ffmpeg
           key: desktop-ffmpeg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/scripts/build-ffmpeg.sh') }}
@@ -186,7 +186,7 @@ jobs:
         run: |
           mkdir -p release-assets
           cp desktop/release/*-unsigned.dmg desktop/release/*-unsigned.zip desktop/ffmpeg/sources/* release-assets/
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-macos
           path: release-assets/
@@ -202,15 +202,15 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The LGPL FFmpeg takes minutes to build; the result only changes with the script.
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: desktop/ffmpeg-win
           key: desktop-ffmpeg-win-${{ hashFiles('desktop/scripts/build-ffmpeg-win.sh') }}
       - run: sudo apt-get update && sudo apt-get install -y mingw-w64 nasm pkg-config make xz-utils curl libz-mingw-w64-dev
       - run: bash desktop/scripts/build-ffmpeg-win.sh
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ffmpeg-windows
           path: desktop/ffmpeg-win
@@ -232,8 +232,8 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26"
           cache: npm
@@ -245,7 +245,7 @@ jobs:
             echo "::error::tag ${GITHUB_REF_NAME} does not match desktop/package.json $manifest"
             exit 1
           fi
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ffmpeg-windows
           path: desktop/ffmpeg-win
@@ -268,7 +268,7 @@ jobs:
         run: |
           mkdir -p release-assets
           cp desktop/release/*-unsigned-setup.exe desktop/release/*-unsigned.zip desktop/ffmpeg-win/sources/* release-assets/
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-windows
           path: release-assets/
@@ -284,14 +284,14 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The LGPL FFmpeg takes minutes to build; the result only changes with the script.
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: desktop/ffmpeg-linux
           key: desktop-ffmpeg-linux-${{ hashFiles('desktop/scripts/build-ffmpeg-linux.sh') }}
       - run: bash desktop/scripts/build-ffmpeg-linux.sh
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ffmpeg-linux
           path: desktop/ffmpeg-linux
@@ -307,8 +307,8 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26"
           cache: npm
@@ -320,7 +320,7 @@ jobs:
             echo "::error::tag ${GITHUB_REF_NAME} does not match desktop/package.json $manifest"
             exit 1
           fi
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ffmpeg-linux
           path: desktop/ffmpeg-linux
@@ -355,7 +355,7 @@ jobs:
         run: |
           mkdir -p release-assets
           cp desktop/release/*-unsigned.AppImage desktop/release/*-unsigned.deb desktop/ffmpeg-linux/sources/* release-assets/
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-linux
           path: release-assets/

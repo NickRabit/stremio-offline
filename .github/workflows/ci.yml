@@ -27,8 +27,8 @@ jobs:
         node: ["26", "24"]
     name: check (node ${{ matrix.node }})
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
           cache: npm
@@ -36,6 +36,8 @@ jobs:
       # image is out. Here it fails the pull request instead.
       - run: node scripts/check-versions.mjs
       - run: node --test scripts/check-versions.test.mjs
+      - run: node scripts/check-pinned-actions.mjs
+      - run: node --test scripts/check-pinned-actions.test.mjs
       - run: node --test scripts/media-server-spike.test.mjs
       - run: npm ci
         env:
@@ -50,7 +52,7 @@ jobs:
         run: |
           echo "os=$ImageOS" >> "$GITHUB_OUTPUT"
           echo "version=$ImageVersion" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/ffmpeg-debs
           key: ffmpeg-debs-${{ steps.runner-image.outputs.os }}-${{ steps.runner-image.outputs.version }}
@@ -74,8 +76,8 @@ jobs:
     # The full server suite can pass 20 minutes when the runner's network-backed temp disk is slow.
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26"
           cache: npm
@@ -105,8 +107,8 @@ jobs:
     container:
       image: mcr.microsoft.com/playwright:v1.66.0-noble
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26"
           cache: npm
@@ -121,7 +123,7 @@ jobs:
       - run: npx playwright test -c playwright.leadcap.config.ts
         env:
           HOME: /root
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
           name: playwright-report
@@ -138,8 +140,8 @@ jobs:
     container:
       image: mcr.microsoft.com/playwright:v1.66.0-noble
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26"
           cache: npm
@@ -153,7 +155,7 @@ jobs:
           HOME: /root
           # One project subset per job: the seed is the state builder, not the journeys.
           LAYOUT_SEED_ONLY: "1"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
           name: playwright-report-browsers
@@ -176,8 +178,8 @@ jobs:
       matrix:
         project: [desktop, desktop-short, tablet-landscape, tablet, mobile, mobile-landscape, mobile-landscape-small]
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26"
           cache: npm
@@ -191,7 +193,7 @@ jobs:
           HOME: /root
           # One viewport per job: the seed is the state builder, not the journeys.
           LAYOUT_SEED_ONLY: "1"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
           name: playwright-report-layout-${{ matrix.project }}
