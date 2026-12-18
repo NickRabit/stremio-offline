@@ -1,30 +1,61 @@
-// Every action a workflow runs is pinned to a commit, so a moved or hijacked tag cannot change
-// what runs with the repository's secrets. Dependabot keeps the pins and their version comments
-// current.
-import { readdirSync, readFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
+// Every action a workflow or a local composite action runs is pinned to a commit, and every
+// container action to a digest, so a moved or hijacked tag cannot change what runs with the
+// repository's secrets. Dependabot keeps the pins and their version comments current.
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { parseAllDocuments } from "yaml";
 
-/** The `uses:` references in one workflow that are not a local path or a full commit SHA. */
+/** Whether one `uses:` value can change without the file changing. */
+export function isMutable(reference) {
+  if (reference.startsWith("./")) return false;
+  if (reference.startsWith("docker://")) return !/@sha256:[0-9a-fA-F]{64}$/.test(reference);
+  return !/@[0-9a-fA-F]{40}$/.test(reference);
+}
+
+/** Every `uses:` value in a YAML source, however it is written: block or flow mappings, quoted
+ *  keys, values on the next line. A key whose value is not a string is reported as it is. */
 export function mutableReferences(source) {
   const found = [];
-  for (const [index, line] of source.split("\n").entries()) {
-    const match = line.match(/^\s*-?\s*uses:\s*["']?([^\s"'#]+)/);
-    if (!match) continue;
-    const reference = match[1];
-    if (reference.startsWith("./") || reference.startsWith("docker://")) continue;
-    if (!/@[0-9a-f]{40}$/.test(reference)) found.push({ line: index + 1, reference });
+  const visit = (node) => {
+    if (Array.isArray(node)) { node.forEach(visit); return; }
+    if (!node || typeof node !== "object") return;
+    for (const [key, value] of Object.entries(node)) {
+      if (key === "uses") {
+        if (typeof value !== "string" || isMutable(value.trim())) found.push(String(value));
+      } else {
+        visit(value);
+      }
+    }
+  };
+  for (const document of parseAllDocuments(source)) {
+    if (document.errors.length) throw new Error(document.errors[0].message);
+    visit(document.toJS());
   }
   return found;
 }
 
+/** The workflows and every local action manifest under `.github`. */
+export function actionFiles(root) {
+  const files = [];
+  const walk = (directory) => {
+    if (!existsSync(directory)) return;
+    for (const name of readdirSync(directory)) {
+      const path = join(directory, name);
+      if (statSync(path).isDirectory()) walk(path);
+      else if (/\.ya?ml$/.test(name) && (directory.endsWith(join(".github", "workflows")) || /^action\.ya?ml$/.test(name))) files.push(path);
+    }
+  };
+  walk(join(root, ".github"));
+  return files;
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const directory = new URL("../.github/workflows/", import.meta.url);
-  const problems = readdirSync(directory)
-    .filter((name) => /\.ya?ml$/.test(name))
-    .flatMap((name) => mutableReferences(readFileSync(new URL(name, directory), "utf8"))
-      .map(({ line, reference }) => `.github/workflows/${name}:${line} ${reference}`));
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  const problems = actionFiles(root).flatMap((file) =>
+    mutableReferences(readFileSync(file, "utf8")).map((reference) => `${relative(root, file)}: ${reference}`));
   if (problems.length) {
-    console.error(`Pin these actions to a commit SHA, with the version in a comment:\n${problems.join("\n")}`);
+    console.error(`Pin these to a commit SHA (an image to a sha256 digest), with the version in a comment:\n${problems.join("\n")}`);
     process.exit(1);
   }
 }

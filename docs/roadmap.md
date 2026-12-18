@@ -1354,9 +1354,10 @@ release as security-hardened or production-ready.
    pattern or a permission wider than the job needs.
 
    Started on 2026-12-18: every `uses:` is pinned by commit SHA with the
-   release in a comment, and `scripts/check-pinned-actions.mjs` fails the CI
-   `check` job on any tag or branch reference; Dependabot keeps the pins
-   current. Still open: `actionlint`, `zizmor`, and the permissions,
+   release in a comment, and `scripts/check-pinned-actions.mjs` parses every
+   workflow and local `action.yml` and fails the CI `check` job on any tag or
+   branch reference, or a container action without a sha256 digest;
+   Dependabot keeps the pins current. Still open: `actionlint`, `zizmor`, and the permissions,
    credential and injection review.
 
 2. **Publish verifiable release artifacts.**

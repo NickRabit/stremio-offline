@@ -36,10 +36,10 @@ jobs:
       # image is out. Here it fails the pull request instead.
       - run: node scripts/check-versions.mjs
       - run: node --test scripts/check-versions.test.mjs
-      - run: node scripts/check-pinned-actions.mjs
-      - run: node --test scripts/check-pinned-actions.test.mjs
       - run: node --test scripts/media-server-spike.test.mjs
       - run: npm ci
+      - run: node scripts/check-pinned-actions.mjs
+      - run: node --test scripts/check-pinned-actions.test.mjs
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
       # The server suite drives a real FFmpeg where one is installed (the lead cap, the Dolby
