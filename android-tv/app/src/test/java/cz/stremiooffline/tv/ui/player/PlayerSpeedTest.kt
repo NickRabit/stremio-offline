@@ -89,7 +89,7 @@ class PlayerSpeedTest {
     compose.waitForIdle()
   }
 
-  /** Right from Play reaches Quality (Tracks, then Quality); Up from the focused height is Speed. */
+  /** Right from Play reaches Quality (Tracks, then Quality); Up passes Fill screen to Speed. */
   private fun openSpeedRow() {
     press(Key.DirectionRight)
     press(Key.DirectionRight)
@@ -97,6 +97,7 @@ class PlayerSpeedTest {
     compose.onNodeWithTag(TAG_OSD_QUALITY).assertIsFocused().assert(SemanticsMatcher.expectValue(OsdFocused, true))
     press(Key.DirectionCenter)
     compose.onNodeWithTag(qualityRowTag("original")).assertIsFocused()
+    press(Key.DirectionUp)
     press(Key.DirectionUp)
     compose.onNodeWithTag(TagSpeedRow).assertIsFocused()
   }
@@ -170,10 +171,12 @@ class PlayerSpeedTest {
   }
 
   @Test
-  fun `the remote still leaves the speed row downwards to the heights`() {
+  fun `the remote leaves the speed row downwards through Fill screen to the heights`() {
     mount()
     openSpeedRow()
 
+    press(Key.DirectionDown)
+    compose.onNodeWithTag(TagFillRow).assertIsFocused()
     press(Key.DirectionDown)
 
     compose.onNodeWithTag(qualityRowTag("original")).assertIsFocused()

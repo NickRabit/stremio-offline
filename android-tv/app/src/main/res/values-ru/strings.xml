@@ -360,6 +360,7 @@
   <string name="tv_update_offer_later">Позже</string>
   <string name="player_quality">Качество</string>
   <string name="player_quality_original">Оригинал</string>
+  <string name="player_fill_screen">Заполнить экран</string>
   <string name="tv_now_playing">Воспроизводится</string>
   <string name="tv_force_conversion">Конвертировать на сервере</string>
   <string name="tv_force_conversion_note">Используйте, если изображение или звук воспроизводится плохо. Сервер перекодирует видео.</string>
@@ -369,6 +370,7 @@
   <string name="tv_night_audio">Ночной звук</string>
   <string name="tv_night_audio_note">Громкие сцены тише, диалоги разборчивее.</string>
   <string name="tv_night_audio_passthrough">Звук идёт на усилитель без изменений, поэтому ночной звук не может его изменить.</string>
+  <string name="tv_fill_screen_note">Обрезает края, чтобы изображение заполнило экран.</string>
   <string name="tv_prefer_conversion">Предпочитать конвертацию на сервере</string>
   <string name="tv_prefer_conversion_note">Каждое воспроизведение начинается как в браузере, поэтому сервер конвертирует то, что телевизор не может воспроизвести. Медленнее запуск и выше нагрузка на сервер.</string>
   <string name="tv_idle_screen">Заставка</string>

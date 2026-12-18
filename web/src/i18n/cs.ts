@@ -2730,6 +2730,7 @@ export const cs: Catalog = {
   "tv.nightAudio": "Noční zvuk",
   "tv.nightAudioNote": "Tišší hlučné scény, srozumitelnější dialogy.",
   "tv.nightAudioPassthrough": "Zvuk jde do zesilovače beze změny, proto ho noční zvuk nemůže upravit.",
+  "tv.fillScreenNote": "Ořízne okraje, aby obraz vyplnil obrazovku.",
   "tv.preferConversion": "Preferovat převod na serveru",
   "tv.preferConversionNote": "Každé přehrávání začne jako v prohlížeči, takže server převede, co televize nezvládne. Pomalejší start a vyšší zátěž serveru.",
   "tv.idleScreen": "Spořič obrazovky",

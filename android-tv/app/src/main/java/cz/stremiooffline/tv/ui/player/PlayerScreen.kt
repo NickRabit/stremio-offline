@@ -58,6 +58,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import java.util.UUID
 import cz.stremiooffline.tv.R
@@ -192,6 +193,7 @@ fun PlayerScreen(
   }
 
   val nightAudio = rememberNightAudio()
+  val pictureFill = rememberPictureFill()
   val exoPlayer = remember(api, nightAudio.processor) { createPlayer(context, api.http, nightAudio.processor) }
   val mediaSession = remember(exoPlayer) {
     MediaSession.Builder(context, exoPlayer).setId("stremio-offline-tv-${UUID.randomUUID()}").build()
@@ -1604,6 +1606,8 @@ fun PlayerScreen(
           speed = speed.requested,
           speedHeld = speed.held,
           onSpeedStep = speed::step,
+          fill = pictureFill.on,
+          onFill = pictureFill::toggle,
         )
       }
 
@@ -1723,7 +1727,7 @@ fun PlayerScreen(
       }
     },
   ) {
-    PlayerVideoSurface(exoPlayer, subtitleLook)
+    PlayerVideoSurface(exoPlayer, subtitleLook, pictureFill.on)
 
     if (state.error == null && (!state.started || advancing || state.switching)) LoadingOverlay(title = if (advancing) currentNext?.title ?: title else title)
   }
@@ -2060,7 +2064,7 @@ internal fun remoteSelectedSubtitles(target: PlayTarget, offered: List<StreamDto
 
 /** The picture: Media3's view, which also draws embedded text tracks in direct play in [subtitleLook]. */
 @Composable
-private fun PlayerVideoSurface(exoPlayer: ExoPlayer, subtitleLook: SubtitleLook?) {
+private fun PlayerVideoSurface(exoPlayer: ExoPlayer, subtitleLook: SubtitleLook?, fill: Boolean) {
   AndroidView(
     factory = { ctx ->
       PlayerView(ctx).apply {
@@ -2073,6 +2077,11 @@ private fun PlayerVideoSurface(exoPlayer: ExoPlayer, subtitleLook: SubtitleLook?
     },
     update = { view ->
       view.player = exoPlayer
+      view.resizeMode = if (fill) {
+        AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+      } else {
+        AspectRatioFrameLayout.RESIZE_MODE_FIT
+      }
       view.subtitleView?.let { applySubtitleLook(it, subtitleLook) }
     },
     modifier = Modifier.fillMaxSize(),

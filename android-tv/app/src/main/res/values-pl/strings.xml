@@ -360,6 +360,7 @@
   <string name="tv_update_offer_later">Później</string>
   <string name="player_quality">Jakość</string>
   <string name="player_quality_original">Oryginał</string>
+  <string name="player_fill_screen">Wypełnij ekran</string>
   <string name="tv_now_playing">Odtwarzane</string>
   <string name="tv_force_conversion">Konwertuj na serwerze</string>
   <string name="tv_force_conversion_note">Użyj, gdy obraz lub dźwięk odtwarza się źle. Serwer ponownie koduje wideo.</string>
@@ -369,6 +370,7 @@
   <string name="tv_night_audio">Tryb nocny</string>
   <string name="tv_night_audio_note">Cichsze głośne sceny, wyraźniejsze dialogi.</string>
   <string name="tv_night_audio_passthrough">Dźwięk trafia do wzmacniacza bez zmian, więc tryb nocny nie może go zmienić.</string>
+  <string name="tv_fill_screen_note">Przycina krawędzie, aby obraz wypełnił ekran.</string>
   <string name="tv_prefer_conversion">Preferuj konwersję na serwerze</string>
   <string name="tv_prefer_conversion_note">Każde odtwarzanie startuje jak w przeglądarce, więc serwer konwertuje to, czego telewizor nie odtworzy. Wolniejszy start i większe obciążenie serwera.</string>
   <string name="tv_idle_screen">Wygaszacz ekranu</string>

@@ -2638,6 +2638,7 @@ export const pl: Catalog = {
   "tv.nightAudio": "Tryb nocny",
   "tv.nightAudioNote": "Cichsze głośne sceny, wyraźniejsze dialogi.",
   "tv.nightAudioPassthrough": "Dźwięk trafia do wzmacniacza bez zmian, więc tryb nocny nie może go zmienić.",
+  "tv.fillScreenNote": "Przycina krawędzie, aby obraz wypełnił ekran.",
   "tv.preferConversion": "Preferuj konwersję na serwerze",
   "tv.preferConversionNote": "Każde odtwarzanie startuje jak w przeglądarce, więc serwer konwertuje to, czego telewizor nie odtworzy. Wolniejszy start i większe obciążenie serwera.",
   "tv.idleScreen": "Wygaszacz ekranu",

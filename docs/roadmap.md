@@ -90,7 +90,7 @@ metadata store, or scheduler for each platform.
 | Implemented | Idle screen on the television | After a chosen time without input outside the player (off, 5, 10, 15 or 30 minutes; 10 by default), a slow slideshow of artwork from the account's Tonight and Recently added rows; OK opens the title, any other key returns, and the TV's own sleep settings still apply (0.7.230). See [Idle screen](android-tv-spec.md#idle-screen). |
 | Implemented | Device list per account | Each account sees the browsers, desktop apps and televisions signed in to it, renames them, signs one out remotely or signs out the other devices with the password; administrators see each account's devices with addresses (0.7.258). See [Device list](#device-list). |
 | Implemented | Second subtitle language | A second subtitle language per account (English by default, or none) used when the first is missing anywhere: the first language from the file or an addon wins over the second, the second over nothing. An optional subtitle menu that lists only the two languages, with Off, the current track, untagged tracks and a **More languages** row always there, on the web, desktop and Android TV (0.7.270). See [Audio tracks and subtitles](playback.md#audio-tracks-and-subtitles). |
-| Proposed | Zoom and crop in the player | Fill a 16:9 screen with a 21:9 or 4:3 picture (Emby 4.10.3). See [Rechecked on 2026-12-17](#rechecked-on-2026-12-17). |
+| Partly implemented | Zoom and crop in the player | **Fill screen** crops a 21:9 or 4:3 picture to fill a 16:9 screen: on the web and desktop since #291, on Android TV in the Quality panel since 0.7.277, kept per television. Still open: a custom zoom level (Emby 4.10.3). See [Player controls](playback.md#player-controls). |
 | Proposed | Smaller player and library extras | A long press that turns subtitles on or off on the television, a status per title (watching, planned, finished, dropped) that filters the library and hides dropped series from Continue watching, premieres of unfollowed library series in the calendar, and a clock in the web player. See [Rechecked on 2026-12-17](#rechecked-on-2026-12-17). |
 | Proposed, later | Send to the television; watch together | Pick a title on the phone and play it on the TV app with the phone as a remote; two devices playing in step. Larger work, after the items above. |
 | Implemented | Several authenticator apps | Up to five named authenticator apps per account for two-factor sign-in: add one with a code from another app or a recovery code, remove one without touching the rest. See [Accounts](users.md#two-factor-sign-in) and [two-factor-apps-spec.md](two-factor-apps-spec.md). |
@@ -1163,8 +1163,9 @@ New items; none exists in the code today unless the item says so:
   subtitle menu (the current track, a local file and Off stay). Today an
   account has one audio and one subtitle language.
 - **Zoom and crop** (Emby 4.10.3 "smart cover" and custom zoom): fill the
-  screen with a 21:9 or 4:3 picture at the cost of its edges. Neither the web
-  nor the TV player offers it today.
+  screen with a 21:9 or 4:3 picture at the cost of its edges. The web player
+  already had a Fill screen button (#291); Android TV gained the same in its
+  Quality panel on 2026-12-18. A custom zoom level is still open.
 - **Subtitles on or off with a long press** (NuvioTV 1.2.0 beta 7): on the
   television, without opening the tracks panel. Goes with
   [Subtitles after a skip back](#rechecked-on-2026-12-03).

@@ -354,6 +354,7 @@
   <string name="tv_update_offer_later">Später</string>
   <string name="player_quality">Qualität</string>
   <string name="player_quality_original">Original</string>
+  <string name="player_fill_screen">Bildschirm ausfüllen</string>
   <string name="tv_now_playing">Läuft</string>
   <string name="tv_force_conversion">Auf dem Server konvertieren</string>
   <string name="tv_force_conversion_note">Verwenden, wenn Bild oder Ton schlecht wiedergegeben wird. Der Server kodiert das Video neu.</string>
@@ -363,6 +364,7 @@
   <string name="tv_night_audio">Nachtmodus</string>
   <string name="tv_night_audio_note">Leisere laute Szenen, klarere Dialoge.</string>
   <string name="tv_night_audio_passthrough">Der Ton geht unverändert an den Verstärker, daher kann der Nachtmodus ihn nicht ändern.</string>
+  <string name="tv_fill_screen_note">Schneidet die Ränder ab, damit das Bild den Bildschirm füllt.</string>
   <string name="tv_prefer_conversion">Serverkonvertierung bevorzugen</string>
   <string name="tv_prefer_conversion_note">Jede Wiedergabe startet wie im Browser, daher konvertiert der Server, was der Fernseher nicht abspielt. Langsamerer Start und höhere Serverlast.</string>
   <string name="tv_idle_screen">Ruhebildschirm</string>

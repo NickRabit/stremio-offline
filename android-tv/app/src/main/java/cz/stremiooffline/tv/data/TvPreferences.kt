@@ -30,6 +30,12 @@ open class TvPreferences(context: Context) {
       prefs.edit().putBoolean(KEY_NIGHT_AUDIO, value).apply()
     }
 
+  open var pictureFill: Boolean
+    get() = prefs.getBoolean(KEY_PICTURE_FILL, false)
+    set(value) {
+      prefs.edit().putBoolean(KEY_PICTURE_FILL, value).apply()
+    }
+
   open var idleScreenMinutes: Int
     get() = prefs.getInt(KEY_IDLE_SCREEN_MINUTES, 10)
     set(value) {
@@ -124,6 +130,7 @@ open class TvPreferences(context: Context) {
     const val KEY_PREFER_CONVERSION = "prefer_conversion"
     const val KEY_PLAYBACK_SPEED = "playback_speed"
     const val KEY_NIGHT_AUDIO = "night_audio"
+    const val KEY_PICTURE_FILL = "picture_fill"
     const val KEY_IDLE_SCREEN_MINUTES = "idle_screen_minutes"
     const val KEY_DEVICE_STREAM_SORT = "device_stream_sort"
     const val KEY_DEVICE_NAME = "device_name"

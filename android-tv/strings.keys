@@ -344,6 +344,7 @@ tv.updateOfferInstall
 tv.updateOfferLater
 player.quality
 player.qualityOriginal
+player.fillScreen
 tv.nowPlaying
 tv.forceConversion
 tv.forceConversionNote
@@ -353,6 +354,7 @@ tv.speedHeld
 tv.nightAudio
 tv.nightAudioNote
 tv.nightAudioPassthrough
+tv.fillScreenNote
 tv.preferConversion
 tv.preferConversionNote
 tv.idleScreen

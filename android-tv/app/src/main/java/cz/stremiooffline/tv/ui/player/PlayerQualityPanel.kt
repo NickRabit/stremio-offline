@@ -25,6 +25,7 @@ import cz.stremiooffline.tv.ui.theme.Tokens
 const val TagQualityPanel = "quality_panel"
 const val TagQualityForceNote = "quality_force_note"
 const val TagSpeedRow = "quality_speed"
+const val TagFillRow = "quality_fill"
 
 fun qualityRowTag(name: String): String = "quality_row_$name"
 
@@ -42,9 +43,9 @@ internal fun qualityLabel(choice: QualityChoice): String = when (choice) {
 }
 
 /**
- * The Quality panel: the playback speed first, then the server's own choice, three real transcodes, and the forced conversion
- * for when the picture or the sound plays badly. The ticked row is re-derived from the answered
- * descriptor by the caller.
+ * The Quality panel: the playback speed, Fill screen, the server's own choice, three real
+ * transcodes, and the forced conversion for when the picture or the sound plays badly. The ticked
+ * row is re-derived from the answered descriptor by the caller.
  */
 @Composable
 fun PlayerQualityPanel(
@@ -60,6 +61,8 @@ fun PlayerQualityPanel(
   /** The asked-for speed could not be applied, so the row says why. */
   speedHeld: Boolean = false,
   onSpeedStep: (Int) -> Unit = {},
+  fill: Boolean = false,
+  onFill: () -> Unit = {},
 ) {
   val chosenHeight = when (choice) {
     QualityChoice.P1080 -> 1080
@@ -100,6 +103,15 @@ fun PlayerQualityPanel(
           if (event.type == KeyEventType.KeyDown) onSpeedStep(step)
           true
         },
+    )
+    val fillValue = stringResource(if (fill) R.string.tv_on else R.string.tv_off)
+    val fillNote = stringResource(R.string.tv_fill_screen_note)
+    PanelOption(
+      text = stringResource(R.string.player_fill_screen),
+      supportingText = "$fillValue · $fillNote",
+      selected = fill,
+      onClick = onFill,
+      modifier = Modifier.testTag(TagFillRow),
     )
     PanelOption(
       text = stringResource(R.string.player_quality_original),
