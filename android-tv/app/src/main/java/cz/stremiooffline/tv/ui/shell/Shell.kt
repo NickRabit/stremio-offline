@@ -336,6 +336,12 @@ fun Shell(
     personScreen == null && rowScreen == null && !switcherOpen && !avatarPickerOpen &&
     !idleShowing && lifecycleState == Lifecycle.State.RESUMED
   LaunchedEffect(homeClear, updateState) {
+    // An open offer goes away once Home is covered (a Watch Next link opening the player, say)
+    // or the update it names is no longer the one Install would start.
+    if (updateOffer != null && (!homeClear || updateState.versionOrNull() != updateOffer)) {
+      updateOffer = null
+      return@LaunchedEffect
+    }
     if (homeClear && updateOffer == null && updates.offerDue()) {
       val version = updateState.versionOrNull() ?: return@LaunchedEffect
       updateOffer = version
@@ -1049,7 +1055,7 @@ fun Shell(
     }
   }
 
-  updateOffer?.let { version ->
+  updateOffer?.takeIf { homeClear }?.let { version ->
     OverlayFocusTrap(fenced = true) {
       UpdateOfferPanel(
         version = version,

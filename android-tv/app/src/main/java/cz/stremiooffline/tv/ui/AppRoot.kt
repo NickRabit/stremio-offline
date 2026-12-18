@@ -504,7 +504,8 @@ private fun AppContent() {
       val updates = LocalUpdates.current
       val api = state.api
       LaunchedEffect(api, updates) {
-        if (updates is AppUpdater) updates.refresh { api.serverVersion() }
+        // A sign-in or another server: ask it now rather than trust what the last one said.
+        if (updates is AppUpdater) updates.refresh(force = true) { api.serverVersion() }
       }
       DisposableEffect(lifecycleOwner, api, updates) {
         val observer = LifecycleEventObserver { _, event ->

@@ -118,6 +118,22 @@ class UpdateOfferShellTest {
   }
 
   @Test
+  fun `an open offer closes when the update it names is replaced`() {
+    val updates = FakeUpdateController(state = UpdateState.NeedsConfirmation(version)).apply {
+      offerDue = true
+    }
+    mount(updates)
+    untilTag(TagUpdateOffer)
+
+    updates.offerDue = false
+    updates.state.value = UpdateState.Ready("0.7.273", silent = false)
+    frames(3)
+
+    compose.onNodeWithTag(TagUpdateOffer).assertDoesNotExist()
+    assertEquals(0, updates.installNowCalls)
+  }
+
+  @Test
   fun `Back closes the offer and it waits for a later day`() {
     val updates = FakeUpdateController(state = UpdateState.NeedsConfirmation(version)).apply {
       offerDue = true

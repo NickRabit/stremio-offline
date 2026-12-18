@@ -240,6 +240,101 @@ class AppUpdaterTest {
   }
 
   @Test
+  fun `a cached file left by an earlier run is verified before it is staged`() = runTest(dispatcher) {
+    updatesDir.mkdirs()
+    val file = updatesDir.resolve(UpdatePolicy.assetName(TARGET)).apply { writeText("never checked") }
+    archiveFacts = { PackageFacts("other.package", Versions.code(TARGET).toLong(), setOf("installer")) }
+    val updater = updater()
+
+    updater.refresh { TARGET }
+    runCurrent()
+
+    assertEquals(UpdateState.Failed(TARGET, UpdateFailure.Verify), updater.state.value)
+    assertTrue(installer.stages.isEmpty())
+    assertFalse(file.exists())
+  }
+
+  @Test
+  fun `recovery after a restart verifies the file before staging it`() = runTest(dispatcher) {
+    seedStaged(sessionId = 47)
+    installer.live.remove(47)
+    updatesDir.mkdirs()
+    val file = updatesDir.resolve(UpdatePolicy.assetName(TARGET)).apply { writeText("never checked") }
+    archiveFacts = { PackageFacts(PACKAGE, Versions.code(APP_VERSION).toLong(), setOf("installer")) }
+
+    val updater = updater()
+    runCurrent()
+
+    assertEquals(UpdateState.Failed(TARGET, UpdateFailure.Verify), updater.state.value)
+    assertTrue(installer.stages.isEmpty())
+    assertFalse(file.exists())
+  }
+
+  @Test
+  fun `a failed install keeps its one hour backoff across a restart`() = runTest(dispatcher) {
+    seedStaged(sessionId = 47)
+    installer.live.remove(47)
+    preferences.updateSessionId = null
+    preferences.updateFailedVersion = TARGET
+    preferences.updateFailedAt = now
+    updatesDir.mkdirs()
+    updatesDir.resolve(UpdatePolicy.assetName(TARGET)).writeText("verified")
+
+    val early = updater()
+    runCurrent()
+    assertEquals(UpdateState.Failed(TARGET, UpdateFailure.Install), early.state.value)
+    assertTrue(installer.stages.isEmpty())
+
+    early.installNow()
+    runCurrent()
+    assertEquals(1, installer.stages.size)
+
+    preferences.updateSessionId = null
+    preferences.updateFailedVersion = TARGET
+    preferences.updateFailedAt = now
+    now += UpdatePolicy.RETRY_INTERVAL_MS
+    val due = updater()
+    runCurrent()
+    assertEquals(UpdateState.Ready(TARGET, silent = true), due.state.value)
+  }
+
+  @Test
+  fun `a forced check skips the throttle`() = runTest(dispatcher) {
+    val updater = updater()
+    var asks = 0
+    updater.refresh {
+      asks++
+      APP_VERSION
+    }
+    runCurrent()
+    updater.refresh(force = true) {
+      asks++
+      APP_VERSION
+    }
+    runCurrent()
+
+    assertEquals(2, asks)
+  }
+
+  @Test
+  fun `turning updates off during verification publishes nothing`() = runTest(dispatcher) {
+    lateinit var updater: AppUpdater
+    archiveFacts = {
+      updater.setEnabled(false)
+      null
+    }
+    updater = updater()
+
+    updater.refresh { TARGET }
+    runCurrent()
+
+    assertEquals(UpdateState.Off, updater.state.value)
+    assertNull(preferences.updateFailedVersion)
+    assertNull(preferences.updateStagedVersion)
+    assertTrue(installer.stages.isEmpty())
+  }
+
+  @Test
   fun `a live staged session is restored without work`() {
     seedStaged(sessionId = 45)
 

@@ -62,15 +62,27 @@ class AppUpdater internal constructor(
     rehydrate()
   }
 
-  /** Called by AppRoot. Asks [serverVersion] only when the toggle is on and checkDue says so. */
-  fun refresh(serverVersion: suspend () -> String) {
+  /**
+   * Called by AppRoot. Asks [serverVersion] only when the toggle is on and checkDue says so.
+   * [force] skips the throttle and replaces a check in flight: a new sign-in or server must
+   * confirm the target itself instead of inheriting what the previous server asked for.
+   */
+  fun refresh(force: Boolean = false, serverVersion: suspend () -> String) {
     lastServerVersion = serverVersion
-    if (!enabled.value || refreshJob?.isActive == true) return
+    if (!enabled.value) return
+    if (refreshJob?.isActive == true) {
+      if (!force) return
+      refreshJob?.cancel()
+    }
     val now = clock()
-    if (!UpdatePolicy.checkDue(preferences.updateLastCheckAt, now)) return
+    if (!force && !UpdatePolicy.checkDue(preferences.updateLastCheckAt, now)) return
     preferences.updateLastCheckAt = now
-    refreshJob = scope.launch {
+    val recovering = rehydrateJob
+    lateinit var job: Job
+    job = scope.launch {
       try {
+        // Recovery after a restart stages the cached APK; let it finish so the two never race.
+        recovering?.join()
         val server = try {
           serverVersion()
         } catch (error: CancellationException) {
@@ -90,19 +102,24 @@ class AppUpdater internal constructor(
         if (failedVersion == target && !UpdatePolicy.retryDue(preferences.updateFailedAt, clock())) return@launch
         fetch(target)
       } finally {
-        refreshJob = null
+        if (refreshJob === job) refreshJob = null
       }
     }
+    refreshJob = job
   }
 
   override fun setEnabled(enabled: Boolean) {
-    if (this.enabled.value == enabled) return
-    mutableEnabled.value = enabled
-    preferences.autoUpdate = enabled
+    // Under stateLock: a job that is publishing a result either finishes first (and its
+    // staged session is discarded below) or sees the toggle off and publishes nothing.
+    synchronized(stateLock) {
+      if (this.enabled.value == enabled) return
+      mutableEnabled.value = enabled
+      preferences.autoUpdate = enabled
+    }
     if (enabled) {
       transition(UpdateState.Current)
       preferences.updateLastCheckAt = null
-      lastServerVersion?.let(::refresh)
+      lastServerVersion?.let { refresh(force = true, serverVersion = it) }
       return
     }
 
@@ -150,6 +167,9 @@ class AppUpdater internal constructor(
         commit(version, sessionId)
       } catch (error: CancellationException) {
         throw error
+      } catch (_: VerifyFailed) {
+        userInitiated = false
+        fail(version, UpdateFailure.Verify)
       } catch (error: Exception) {
         userInitiated = false
         fail(version, UpdateFailure.Install)
@@ -259,6 +279,14 @@ class AppUpdater internal constructor(
 
     preferences.updateSessionId = null
     preferences.updateNeedsConfirmation = null
+    if (preferences.updateFailedVersion == version &&
+      !UpdatePolicy.retryDue(preferences.updateFailedAt, clock())
+    ) {
+      // A failed or cancelled install waits out its backoff across restarts too; Settings can
+      // still retry it by hand.
+      transition(UpdateState.Failed(version, UpdateFailure.Install))
+      return
+    }
     transition(UpdateState.Current)
     rehydrateJob = scope.launch {
       try {
@@ -270,6 +298,8 @@ class AppUpdater internal constructor(
         markReady(version, staged)
       } catch (error: CancellationException) {
         throw error
+      } catch (_: VerifyFailed) {
+        fail(version, UpdateFailure.Verify)
       } catch (_: Exception) {
         fail(version, UpdateFailure.Install)
       } finally {
@@ -294,19 +324,7 @@ class AppUpdater internal constructor(
 
     val file = verifiedFile(target)
     if (file.isFile) {
-      preferences.updateStagedVersion = target
-      preferences.updateSessionId = null
-      preferences.updateNeedsConfirmation = null
-      try {
-        val sessionId = stageVerified(target, file)
-        currentCoroutineContext().ensureActive()
-        if (!enabled.value) return
-        markReady(target, sessionId)
-      } catch (error: CancellationException) {
-        throw error
-      } catch (_: Exception) {
-        fail(target, UpdateFailure.Install)
-      }
+      stageAndPublish(target, file)
       return
     }
 
@@ -337,31 +355,36 @@ class AppUpdater internal constructor(
     }
     currentCoroutineContext().ensureActive()
     if (!enabled.value) return
-
-    val matches = runCatching { ApkCheck.matches(facts(targetFile), installedFacts(), target) }.getOrDefault(false)
-    if (!matches) {
-      targetFile.delete()
-      fail(target, UpdateFailure.Verify)
-      return
-    }
-
-    preferences.updateStagedVersion = target
-    preferences.updateSessionId = null
-    preferences.updateNeedsConfirmation = null
     clearUpdatesDir(except = targetFile)
+    stageAndPublish(target, targetFile)
+  }
+
+  private suspend fun stageAndPublish(version: String, file: File) {
     try {
-      val sessionId = stageVerified(target, targetFile)
+      val sessionId = stageVerified(version, file)
       currentCoroutineContext().ensureActive()
-      if (!enabled.value) return
-      markReady(target, sessionId)
+      markReady(version, sessionId)
     } catch (error: CancellationException) {
       throw error
+    } catch (_: VerifyFailed) {
+      fail(version, UpdateFailure.Verify)
     } catch (_: Exception) {
-      fail(target, UpdateFailure.Install)
+      fail(version, UpdateFailure.Install)
     }
   }
 
+  /**
+   * Every path to PackageInstaller goes through here, so a file is checked right before it is
+   * staged even when it was left on disk by an earlier run that died before checking it.
+   */
   private suspend fun stageVerified(version: String, file: File): Int {
+    val matches = runCatching { ApkCheck.matches(facts(file), installedFacts(), version) }.getOrDefault(false)
+    currentCoroutineContext().ensureActive()
+    if (!enabled.value) throw CancellationException("Updates disabled")
+    if (!matches) {
+      file.delete()
+      throw VerifyFailed()
+    }
     val sessionId = installer.stage(appContext, file, UpdatePolicy.silent(sdk))
     try {
       currentCoroutineContext().ensureActive()
@@ -378,11 +401,17 @@ class AppUpdater internal constructor(
   }
 
   private fun markReady(version: String, sessionId: Int) {
-    preferences.updateStagedVersion = version
-    preferences.updateSessionId = sessionId
-    preferences.updateNeedsConfirmation = null
-    clearFailure(version)
-    transition(UpdateState.Ready(version, UpdatePolicy.silent(sdk)))
+    synchronized(stateLock) {
+      if (!enabled.value) {
+        runCatching { installer.abandon(appContext, sessionId) }
+        return
+      }
+      preferences.updateStagedVersion = version
+      preferences.updateSessionId = sessionId
+      preferences.updateNeedsConfirmation = null
+      clearFailure(version)
+      transition(UpdateState.Ready(version, UpdatePolicy.silent(sdk)))
+    }
   }
 
   private fun commit(version: String, sessionId: Int) {
@@ -431,9 +460,13 @@ class AppUpdater internal constructor(
   }
 
   private fun fail(version: String, failure: UpdateFailure) {
-    preferences.updateFailedVersion = version
-    preferences.updateFailedAt = clock()
-    transition(UpdateState.Failed(version, failure))
+    synchronized(stateLock) {
+      // A job finishing after the toggle went off must not turn Off back into a failure.
+      if (!enabled.value) return
+      preferences.updateFailedVersion = version
+      preferences.updateFailedAt = clock()
+      transition(UpdateState.Failed(version, failure))
+    }
   }
 
   private fun clearFailure(version: String) {
@@ -482,6 +515,8 @@ class AppUpdater internal constructor(
       )
     }
   }
+
+  private class VerifyFailed : Exception("The APK does not match this app")
 
   companion object {
     @Volatile private var instance: AppUpdater? = null
