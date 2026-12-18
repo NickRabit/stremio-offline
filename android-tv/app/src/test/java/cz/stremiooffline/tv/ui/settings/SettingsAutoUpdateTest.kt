@@ -106,6 +106,25 @@ class SettingsAutoUpdateTest {
   }
 
   @Test
+  fun `focus stays on install while Android asks and after the user cancels`() {
+    val updates = FakeUpdateController(state = UpdateState.NeedsConfirmation("0.7.272"), enabled = true)
+    updates.onInstallNow = { updates.state.value = UpdateState.Installing("0.7.272") }
+    mount(updates)
+
+    compose.onNodeWithTag(TagSettingsRowAutoUpdate).requestFocus().assertIsFocused()
+    press(Key.DirectionDown)
+    compose.onNodeWithTag(TagSettingsRowInstallUpdate).assertIsFocused()
+    press(Key.DirectionCenter)
+    compose.onNodeWithTag(TagSettingsRowInstallUpdate).assertIsFocused()
+
+    updates.state.value = UpdateState.Failed("0.7.272", UpdateFailure.Install)
+    compose.waitForIdle()
+    compose.onNodeWithTag(TagSettingsRowInstallUpdate).assertIsFocused()
+    press(Key.DirectionCenter)
+    assertEquals(2, updates.installNowCalls)
+  }
+
+  @Test
   fun `install is shown for a failed install and hidden for non-install states`() {
     val updates = FakeUpdateController(state = UpdateState.Current, enabled = true)
     mount(updates)

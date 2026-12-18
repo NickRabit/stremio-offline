@@ -12,6 +12,7 @@ class FakeUpdateController(
   var installNowCalls = 0
   var offerShownCalls = 0
   var setEnabledCalls = 0
+  var onInstallNow: () -> Unit = {}
 
   override fun setEnabled(enabled: Boolean) {
     setEnabledCalls++
@@ -20,6 +21,7 @@ class FakeUpdateController(
 
   override fun installNow() {
     installNowCalls++
+    onInstallNow()
   }
 
   override fun offerDue(): Boolean = offerDue

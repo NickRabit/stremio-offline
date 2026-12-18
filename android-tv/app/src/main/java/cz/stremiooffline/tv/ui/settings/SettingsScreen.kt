@@ -727,6 +727,8 @@ fun SettingsScreen(
       if (autoUpdate == true && (
           updateState is UpdateState.Ready ||
             updateState is UpdateState.NeedsConfirmation ||
+            // Kept while installing so the focused row does not vanish under the D-pad.
+            updateState is UpdateState.Installing ||
             updateState is UpdateState.Failed && updateState.failure == UpdateFailure.Install
           )
       ) {
