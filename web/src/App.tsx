@@ -4815,7 +4815,7 @@ export function App() {
               <option value="name">{t("library.sortName")}</option><option value="added">{t("library.sortAdded")}</option>
               <option value="size">{t("library.sortSize")}</option><option value="random">{t("library.sortRandom")}</option>
             </select>}
-            {!libraryList && !localDetail && !openLocalSeries && browsePath !== ":favorites" && <select aria-label={t("library.statusFilter")} value={libraryStatus} onChange={(event) => {
+            {!libraryList && !localDetail && !openLocalSeries && browsePath !== ":favorites" && <select className="status-filter" aria-label={t("library.statusFilter")} value={libraryStatus} onChange={(event) => {
               setLibraryStatus(event.target.value as TitleStatus | "");
             }}>
               <option value="">{t("library.statusAll")}</option>
