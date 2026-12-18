@@ -99,7 +99,7 @@ metadata store, or scheduler for each platform.
 | Implemented | Play random | Shuffle a local, Jellyfin or Emby library or folder on the web, desktop and Android TV; the player moves on to the next random title with its own sources and subtitles. |
 | Implemented | Android TV launcher and queue | Continue watching appears in the launcher's Play Next row (Android 8 and newer), and the download queue opens on the television. |
 | Implemented | API rate limiting and security scanning | Bursts of API requests are limited per client, and CodeQL with a triaged baseline runs in CI. |
-| Proposed | Security assurance and release supply chain | Scan the exact published digests on amd64 and arm64 as a release gate; add CodeQL for Kotlin and a workflow scanner; attach SBOMs, provenance and checksums; sign and verify release images and desktop packages where credentials exist; require the certificate pin for every APK a production release publishes; pin every workflow action by commit; add a written threat model and adversarial release review. No user-facing feature, but it closes the difference between strong application security and a verifiable release. See [Security assurance](#security-assurance-and-release-supply-chain). |
+| Proposed | Security assurance and release supply chain | Scan the exact published digests on amd64 and arm64 as a release gate; add CodeQL for Kotlin (the workflow scanner shipped); attach SBOMs, provenance and checksums; sign and verify release images and desktop packages where credentials exist; require the certificate pin for every APK a production release publishes; pin every workflow action by commit; add a written threat model and adversarial release review. No user-facing feature, but it closes the difference between strong application security and a verifiable release. See [Security assurance](#security-assurance-and-release-supply-chain). |
 | Proposed | Platform-enforced quality gates | Protect `main` and release tags, require CI and security checks, separate implementation access from release authority, and require the owner to review changes to the gates themselves. Add changed-code coverage and targeted mutation testing. See [Platform-enforced quality gates](#platform-enforced-quality-gates-and-test-effectiveness). |
 | Proposed | Architecture fitness checks | Enforce a small declared dependency model, important cycles, ownership of persistent-data writes, complexity ratchets for critical components and changes to public API contracts. These are architecture guards, not arbitrary file-size limits. See [Architecture fitness checks](#architecture-fitness-checks). |
 | Implemented | Library file fingerprint | Re-associates metadata, favourites, resume positions, artwork and first-seen dates when a file is moved outside the app, using size, modification time and a partial content hash. [Libraries](libraries.md#files-moved-outside-the-app). |
@@ -1362,8 +1362,18 @@ release as security-hardened or production-ready.
    release in a comment, and `scripts/check-pinned-actions.mjs` parses every
    workflow and local `action.yml` and fails the CI `check` job on any tag or
    branch reference, or a container action without a sha256 digest;
-   Dependabot keeps the pins current. Still open: `actionlint`, `zizmor`, and the permissions,
-   credential and injection review.
+   Dependabot keeps the pins current. Since then zizmor 1.33.1 runs in the
+   CI `workflows` job and fails it on a finding, and CodeQL analyses the
+   workflows (`actions`) beside the server and web. Its first run led to:
+   no token left in any checkout except the snapshot update that pushes;
+   read-only contents by default in the release and image workflows; no npm
+   or Gradle cache restored into a release (the FFmpeg caches, keyed by the
+   build script, stay); step outputs reaching the shell through the
+   environment; and a seven-day Dependabot cooldown, which security updates
+   skip. Still open: `actionlint`, zizmor's `$/` self-repository syntax for the
+   release path's reusable workflows (turned off in `.github/zizmor.yml` until
+   a release can try it), and CodeQL for Kotlin, whose traced Gradle build
+   could not resolve the Kotlin Compose plugin while the ordinary build does.
 
 2. **Publish verifiable release artifacts.**
    Build with BuildKit SBOM and maximum provenance, generate SHA-256 checksums
