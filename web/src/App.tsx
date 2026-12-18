@@ -4977,7 +4977,7 @@ export function App() {
                 setMenuFor(null);
                 setLocalFolderView(openLocalSeries.path);
               },
-            })}/>
+            })} hideSpoilers={settings.hideSpoilers === true}/>
           </> : null : <>
         {!browsePath && !scanHintDismissed && !libraryScan?.finishedAt && (browse?.total ?? 0) >= 10 && <div className="library-scan-hint" role="status">
           <span>{t("library.scanHint")}</span>

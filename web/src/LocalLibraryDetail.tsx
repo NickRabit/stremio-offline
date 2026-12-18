@@ -86,6 +86,7 @@ interface Props {
   sourceProfiles?: SourceProfile[] | null;
   defaultSort?: string;
   episodes?: ReactNode;
+  hideSpoilers?: boolean;
   /** The episode's own name, for the card under the hero when this file is one of a show's. */
   episodeTitle?: string;
   /** The show's own folder, when this file is one episode of a series opened as a whole. */
@@ -99,7 +100,7 @@ interface Props {
 /** The show each opened series folder was bound to, so its next episode's hero is ready at once. */
 const knownSeries = new Map<string, CatalogueRef>();
 
-export function LocalLibraryDetail({ item, favorite, progress, progressRevision = 0, onToggleFavorite, onResetProgress, onToggleWatched, watchState, onPlay, onOpenFolder, uiLanguage, secureMode, onTrailer, onGallery, accountScope = "", onPlayAlternative, onSaveAlternative, onDownloadToDevice: downloadToDevice, preferredLanguage, realDebridConfigured = false, sourceProfiles = null, defaultSort, episodes, episodeTitle, seriesKey }: Props) {
+export function LocalLibraryDetail({ item, favorite, progress, progressRevision = 0, onToggleFavorite, onResetProgress, onToggleWatched, watchState, onPlay, onOpenFolder, uiLanguage, secureMode, onTrailer, onGallery, accountScope = "", onPlayAlternative, onSaveAlternative, onDownloadToDevice: downloadToDevice, preferredLanguage, realDebridConfigured = false, sourceProfiles = null, defaultSort, episodes, episodeTitle, seriesKey, hideSpoilers }: Props) {
   useI18n();
   const { child } = useChildMode();
   const [sources, setSources] = useState<Stream[] | null>(null);
@@ -398,13 +399,16 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
   // A show's episode keeps the show's synopsis and picture above; the episode's own go to its card.
   const seriesSynopsis = synopsisOf(enrichment.meta?.description, titleExtras.extras);
   const description = episode && episodes ? seriesSynopsis : synopsisOf(item.description, titleExtras.extras);
+  const chosenEpisodeSpoilersVisible = hideSpoilers !== true
+    || watchState?.watched === true
+    || (isFile && (item.progress?.position ?? 0) > 0);
   const episodeCard = episode && episodes ? <EpisodeCard episode={{
     key: item.path,
     ...(item.season != null ? { season: item.season } : {}),
     ...(item.episode != null ? { episode: item.episode } : {}),
     title: episodeTitle || item.label,
-  }} {...(item.wide ? { still: item.wide } : {})}
-    {...(item.description && item.description !== seriesSynopsis ? { overview: item.description } : {})}
+  }} {...(chosenEpisodeSpoilersVisible && item.wide ? { still: item.wide } : {})}
+    {...(chosenEpisodeSpoilersVisible && item.description && item.description !== seriesSynopsis ? { overview: item.description } : {})}
     {...(saved && saved.duration > 0 && saved.position > 0 ? { remainingMinutes: (saved.duration - saved.position) / 60 } : {})}/> : undefined;
   const pieces = TitleExtraFacts({ extras: titleExtras.extras, language: uiLanguage, name: title });
   const scores = ratingsFrom(titleExtras.extras, enrichment.meta);

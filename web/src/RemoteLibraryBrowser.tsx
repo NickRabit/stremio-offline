@@ -1476,11 +1476,18 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     const saved = itemStates[stateKey(selected?.id ?? "", episode.id)];
     return saved && !saved.watched && saved.duration > 0 && saved.position > 0 ? { progress: Math.min(1, saved.position / saved.duration) } : {};
   };
+  const episodeSpoilersVisible = (episode: RemoteItem): boolean => {
+    const stored = itemStates[stateKey(selected?.id ?? "", episode.id)];
+    return !hideSpoilers || Boolean(stored?.watched) || (stored?.position ?? 0) > 0;
+  };
+  const chosenEpisodeSpoilersVisible = detail?.type === "episode" && episodeSpoilersVisible(detail);
+  const chosenEpisodeStill = chosenEpisodeSpoilersVisible ? detail.wide ?? detail.poster : undefined;
+  const chosenEpisodeOverview = chosenEpisodeSpoilersVisible ? detail.overview : undefined;
   const episodePicker = series && detail && (detail.type === "series" || detail.type === "episode") ? <>
     <EpisodePicker
       episodes={pickerEpisodes.map((episode) => {
-        const stored = itemStates[stateKey(selected?.id ?? "", episode.id)];
-        const spoilersVisible = !hideSpoilers || Boolean(stored?.watched) || (stored?.position ?? 0) > 0;
+        const spoilersVisible = episodeSpoilersVisible(episode);
+        const still = spoilersVisible ? episode.wide ?? episode.poster : undefined;
         return {
           key: episode.id,
           ...(episode.season != null ? { season: episode.season } : {}),
@@ -1488,7 +1495,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
           title: episode.name,
           ...(episode.durationTicks ? { runtimeMinutes: episode.durationTicks / 600_000_000 } : {}),
           ...rowProgress(episode),
-          ...(spoilersVisible && episode.wide ? { still: episode.wide } : {}),
+          ...(still ? { still } : {}),
           ...(spoilersVisible && episode.overview && episode.overview.trim() !== episode.name.trim() ? { overview: episode.overview } : {}),
         };
       })}
@@ -2097,8 +2104,8 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
               ...(detail.episode != null ? { episode: detail.episode } : {}),
               title: detail.name,
               ...(detail.durationTicks ? { runtimeMinutes: detail.durationTicks / 600_000_000 } : {}),
-            }} {...(detail.wide ?? detail.poster ? { still: detail.wide ?? detail.poster } : {})}
-              {...(detail.overview ? { overview: detail.overview } : {})}
+            }} {...(chosenEpisodeStill ? { still: chosenEpisodeStill } : {})}
+              {...(chosenEpisodeOverview ? { overview: chosenEpisodeOverview } : {})}
               {...(detailProgress && detailProgress.duration > 0 && detailProgress.position > 0 ? { remainingMinutes: (detailProgress.duration - detailProgress.position) / 60 } : {})}/> } : {})}
             {...(detail.addedAt && Number.isFinite(Date.parse(detail.addedAt)) ? { added: relativeAge(detail.addedAt, Date.now(), localeTag()) } : {})}
             {...(heroItem?.poster ? { poster: heroItem.poster } : {})}

@@ -50,6 +50,21 @@ interface Props {
 
 const pad = (value: number) => String(value).padStart(2, "0");
 
+function EpisodeStill({ still, code, className, children }: {
+  still?: string;
+  code: string;
+  className: string;
+  children?: ReactNode;
+}): JSX.Element {
+  const [failed, setFailed] = useState(false);
+  return <span className={className}>
+    {still && <img className={failed ? "broken" : undefined} src={still} alt="" loading="lazy"
+      onError={(event) => { hideBroken(event); setFailed(true); }} onLoad={() => setFailed(false)}/>}
+    {(!still || failed) && <b aria-hidden="true">{code}</b>}
+    {children}
+  </span>;
+}
+
 export function episodePickerSeason(episodes: PickerEpisode[], selectedKey: string | null, season: number | null): number {
   const seasons = [...new Set(episodes.map((episode) => episode.season).filter((value): value is number => typeof value === "number"))]
     .sort((a, b) => (a === 0 ? 1 : b === 0 ? -1 : a - b));
@@ -140,11 +155,10 @@ export function EpisodePicker({ episodes, selectedKey, onPick, loading, season, 
             if (cards) return <button type="button" key={episode.key}
               className={episode.key === selectedKey ? "episode-card-row selected" : "episode-card-row"} aria-pressed={episode.key === selectedKey}
               onClick={() => { pressedKey = episode.key; onPick(episode.key); }}>
-              <span className="episode-row-still">
-                {episode.still ? <img src={episode.still} alt="" loading="lazy" onError={hideBroken}/> : <b>{code}</b>}
+              <EpisodeStill key={episode.still} className="episode-row-still" still={episode.still} code={code}>
                 {episode.progress != null && episode.progress > 0 && <i className="episode-progress" aria-hidden="true"
                   style={{ width: `${Math.round(Math.min(1, episode.progress) * 100)}%` }}/>}
-              </span>
+              </EpisodeStill>
               <span className="episode-row-text">
                 <small className="episode-row-code">{code}</small>
                 <strong>{episode.title || t("episodes.one")}</strong>
@@ -221,12 +235,13 @@ export function EpisodeCard({ episode, still, overview, rating, remainingMinutes
   if (rating) meta.push(`★ ${rating}`);
   if (episode.runtimeMinutes) meta.push(t("episodes.minutes", { minutes: Math.round(episode.runtimeMinutes) }));
   if (remainingMinutes && remainingMinutes > 0) meta.push(t("episodes.remaining", { minutes: Math.max(1, Math.round(remainingMinutes)) }));
+  const code = episode.season != null ? `${pad(episode.season)}×${pad(episode.episode ?? 0)}` : t("episodes.part");
   // The still's box, the facts line and the synopsis's three lines are held from the start, so the
   // card keeps one height while its picture, rating and text arrive.
   return <section className="episode-card" aria-label={t("episodes.chosen")}>
-    <span className="episode-card-still">{still && <img key={still} src={still} alt="" loading="lazy" onError={hideBroken}/>}</span>
+    <EpisodeStill key={still} className="episode-card-still" still={still} code={code}/>
     <div>
-      <h3><b>{episode.season != null ? `${pad(episode.season)}×${pad(episode.episode ?? 0)}` : t("episodes.part")}</b> {episode.title || t("episodes.one")}</h3>
+      <h3><b>{code}</b> {episode.title || t("episodes.one")}</h3>
       <p className="episode-card-meta">{meta.join(" · ")}</p>
       {/* Some addons fill the synopsis with the episode's name; that says nothing new. */}
       <p className="episode-card-overview">{overview && overview.trim() !== episode.title?.trim() ? overview : ""}</p>
