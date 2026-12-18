@@ -22,8 +22,9 @@ import { useFilmSeries } from "./film-series";
 import { genericProgressKey } from "./native-addon-sources";
 import { playbackIdentity } from "./playback-identity";
 import { episodeWatched, filmWatched, useWatchedTitle } from "./watch-history";
+import { useTitleStatus } from "./title-status";
 import type { CatalogueDetailTarget } from "./CatalogueTitleDetail";
-import type { BrowseFile, BrowseFolder, IdentityPreview, SourceProfile, Stream, Trailer } from "./types";
+import type { BrowseFile, BrowseFolder, IdentityPreview, SourceProfile, Stream, TitleStatus, TitleStatusAnswer, Trailer } from "./types";
 
 export type LocalDetailItem = ({ kind: "folder" } & BrowseFolder) | ({ kind: "file" } & BrowseFile);
 
@@ -57,6 +58,8 @@ interface Props {
    *  position is written, so it is handed the path the viewer has chosen. */
   onToggleWatched?: (path: string, options?: { seen?: boolean }) => void | Promise<void>;
   watchState?: { watched: boolean; onToggle: () => Promise<void> };
+  titleStatus?: TitleStatusAnswer | null;
+  onTitleStatus?: (status: TitleStatus | null) => void;
   /** Plays one of this library's own files. The identity the detail already resolved travels with
    *  it, so the player can offer the title's other sources without resolving it a second time. */
   onPlay: (stream: Stream, fromBeginning: boolean | undefined, catalogue: CatalogueRef | null) => void;
@@ -100,7 +103,7 @@ interface Props {
 /** The show each opened series folder was bound to, so its next episode's hero is ready at once. */
 const knownSeries = new Map<string, CatalogueRef>();
 
-export function LocalLibraryDetail({ item, favorite, progress, progressRevision = 0, onToggleFavorite, onResetProgress, onToggleWatched, watchState, onPlay, onOpenFolder, uiLanguage, secureMode, onTrailer, onGallery, accountScope = "", onPlayAlternative, onSaveAlternative, onDownloadToDevice: downloadToDevice, preferredLanguage, realDebridConfigured = false, sourceProfiles = null, defaultSort, episodes, episodeTitle, seriesKey, hideSpoilers }: Props) {
+export function LocalLibraryDetail({ item, favorite, progress, progressRevision = 0, onToggleFavorite, onResetProgress, onToggleWatched, watchState, titleStatus, onTitleStatus, onPlay, onOpenFolder, uiLanguage, secureMode, onTrailer, onGallery, accountScope = "", onPlayAlternative, onSaveAlternative, onDownloadToDevice: downloadToDevice, preferredLanguage, realDebridConfigured = false, sourceProfiles = null, defaultSort, episodes, episodeTitle, seriesKey, hideSpoilers }: Props) {
   useI18n();
   const { child } = useChildMode();
   const [sources, setSources] = useState<Stream[] | null>(null);
@@ -130,6 +133,7 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
     : null;
   const ownKind = standaloneFilm ? "movie" : looseEpisode ? "series" : null;
   const fileWatched = useWatchedTitle(ownKind ?? "movie", ownKind ? `local:${item.path}` : undefined, ownKind !== null && !watchState);
+  const fileTitleStatus = useTitleStatus(ownKind ?? "movie", ownKind ? `local:${item.path}` : undefined, ownKind !== null && !watchState);
   const selectedKey = selected ? sourceIdentity(selected) : null;
   const currentSelection = useRef(selectedKey);
   currentSelection.current = selectedKey;
@@ -275,12 +279,14 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
   // Until the history has answered, the position-only action must not stand in for it.
   const ownPending = ownKind !== null && !watchState && fileWatched.answer === null;
   const reloadOwnWatched = fileWatched.reload;
+  const reloadFileTitleStatus = fileTitleStatus.reload;
   const watchedRevision = useRef(progressRevision);
   useEffect(() => {
     if (watchedRevision.current === progressRevision) return;
     watchedRevision.current = progressRevision;
     reloadOwnWatched();
-  }, [progressRevision, reloadOwnWatched]);
+    reloadFileTitleStatus();
+  }, [progressRevision, reloadOwnWatched, reloadFileTitleStatus]);
 
   // The selected version's saved position: the clicked file's value stands in at once, then the
   // authoritative read replaces it. The viewer's own file reads its own key; every other version
@@ -454,6 +460,12 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
     favorite={favorite}
     onToggleFavorite={onToggleFavorite}
     {...(listTitle ? { onAddToList: () => setAddToListOpen(true) } : {})}
+    titleStatus={titleStatus ?? fileTitleStatus.answer}
+    {...(onTitleStatus
+      ? { onTitleStatus }
+      : !watchState && fileWatched.answer?.enabled
+        ? { onTitleStatus: (status: TitleStatus | null) => fileTitleStatus.set(status, title) }
+        : {})}
     episodes={episodes}
     {...(episodeCard ? { episodeCard } : {})}
     {...(onOpenFolder ? { onOpenFolder } : {})}

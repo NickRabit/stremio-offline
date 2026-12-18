@@ -22,6 +22,7 @@ import type { AddonOrders, AddonRecord, MetaItem } from "../types.js";
 import { homeCatalogRowId, homeFeedSelectionKey, homeFilterRowId, type RemoteHomeCard } from "../home.js";
 import { registerPersonalRoutes, type PersonalDeps } from "./personal.js";
 import { registerHomeRoutes, type CompletedJobView, type HomeDeps } from "./home.js";
+import type { StoredTitleStatus } from "../title-status.js";
 
 type WatchlistEntry = { type: string; id: string; name: string; poster?: string; addedAt: string };
 type StoredProgress = {
@@ -268,6 +269,7 @@ const mount = async (options: {
       mutate(users.get(id)!);
     },
     watchlistOf: (data) => data.watchlist as Record<string, WatchlistEntry>,
+    titleStatusOf: (data) => (data.titleStatus ?? {}) as Record<string, StoredTitleStatus>,
     // The remote half is a card projection here; the media-server read itself has its own suite.
     remotePersonal: {
       clearTitleFavorites: () => undefined,
@@ -428,6 +430,70 @@ test("each account sees only its own continue-watching and completed rows", asyn
   const bob = await allRows(harness, BOB);
   assert.deepEqual(bob.resume!.items.map((item) => item.key), ["movie:tt2"]);
   assert.deepEqual(bob.completed!.items.map((item) => item.title), ["Bob film"]);
+});
+
+test("a dropped title leaves Home and Continue watching until a newer play", async (t) => {
+  const harness = await mount({ libraries: [library({ id: "lib_00000001", root: "/media" })] });
+  t.after(harness.close);
+  harness.data(ALICE).progress = {
+    "series:tt1:1:2": {
+      position: 30, duration: 100, title: "Show", series: { id: "tt1", name: "Show", season: 1, episode: 2 },
+      updatedAt: "2025-01-01T00:00:00.000Z",
+    },
+  };
+  harness.data(ALICE).titleStatus = {
+    "series:tt1": { status: "dropped", updatedAt: "2025-01-02T00:00:00.000Z", ids: ["tt1"] },
+  };
+
+  assert.deepEqual((await allRows(harness, ALICE)).resume!.items, []);
+  assert.deepEqual(await resumePageOf(harness, "", ALICE), { items: [], total: 0, pending: false });
+
+  (harness.data(ALICE).titleStatus!["series:tt1"] as StoredTitleStatus).updatedAt = "2020-01-01T00:00:00.000Z";
+  const played = await fetch(`${harness.base}/api/progress`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-user": ALICE },
+    body: JSON.stringify({
+      key: "series:tt1:1:2", position: 40, duration: 100, title: "Show",
+      series: { id: "tt1", name: "Show", season: 1, episode: 2 },
+    }),
+  });
+  assert.equal(played.status, 204);
+
+  assert.deepEqual((await allRows(harness, ALICE)).resume!.items.map((item) => item.key), ["series:tt1:1:2"]);
+  assert.deepEqual((await resumePageOf(harness, "", ALICE)).items.map((item) => item.key), ["series:tt1:1:2"]);
+});
+
+test("a dropped TMDB film hides its IMDb resume card", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.data(ALICE).progress = {
+    "movie:tt0133093": {
+      position: 30, duration: 100, title: "The Matrix", updatedAt: "2025-01-01T00:00:00.000Z",
+    },
+  };
+  harness.data(ALICE).titleStatus = {
+    "movie:tmdb:603": {
+      status: "dropped", updatedAt: "2025-01-02T00:00:00.000Z", ids: ["tmdb:603"],
+    },
+  };
+
+  assert.deepEqual((await allRows(harness, ALICE)).resume!.items, []);
+});
+
+test("a dropped title hides a remote resume card by its updatedAt", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.remoteCards = [{
+    kind: "remote", key: "remote:show", title: "Show", provider: "jellyfin",
+    libraryId: "lib", libraryName: "Shows", itemId: "item", itemType: "series",
+    progress: { position: 20, duration: 100 }, identity: { type: "series", id: "tt1" },
+    updatedAt: "2025-01-01T00:00:00.000Z",
+  }];
+  harness.data(ALICE).titleStatus = {
+    "series:tt1": { status: "dropped", updatedAt: "2025-01-02T00:00:00.000Z", ids: ["tt1"] },
+  };
+
+  assert.deepEqual((await allRows(harness, ALICE)).resume!.items, []);
 });
 
 test("an administrator's completed row holds only their own jobs", async (t) => {

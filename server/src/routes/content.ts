@@ -7,7 +7,7 @@ import { artworks } from "../artwork-cache.js";
 import { askedSurface, imageSurface, logPoster, noteImage, type ImageFrom } from "../image-stats.js";
 import { etagMatches, FileSnapCache, fileEtag } from "../byte-cache.js";
 import type { ArtShape } from "../artwork.js";
-import { episodeNumberOf, folderMosaicUnits, knownTitleForUnit, mosaicIdentities, mosaicSkipped, pendingSuggestionKeys, unitFor, type GalleryEntry, type LibraryMetaRecord, type LibrarySuggestion, type TitleUnit } from "../library-match.js";
+import { episodeNumberOf, folderMosaicUnits, knownEntryForUnit, knownTitleForUnit, mosaicIdentities, mosaicSkipped, pendingSuggestionKeys, unitFor, type GalleryEntry, type LibraryMetaRecord, type LibrarySuggestion, type TitleUnit } from "../library-match.js";
 import type { FilmSeriesMembers } from "../film-series-members.js";
 import type { FilmSeriesNames } from "../film-series-names.js";
 import { AppError } from "../errors.js";
@@ -32,6 +32,7 @@ import { parsePattern, planRenames, type RenameCandidate } from "../library-rena
 import { createRenameEntry } from "../library-rename-entry.js";
 import { subtitleSidecars } from "../library-sidecars.js";
 import type { TmdbIdMap } from "../tmdb-ids.js";
+import { TITLE_STATUSES, type TitleStatus } from "../title-status.js";
 
 /** Browsing a library and the file operations under it. */
 export interface ContentDeps extends RouteContext {
@@ -60,6 +61,7 @@ export interface ContentDeps extends RouteContext {
   /** Every title unit of every library, the walk the browse folder mosaic groups. */
   libraryUnits(read?: { stale?: boolean }): Promise<TitleUnit[]>;
   markersOf(data: UserData): Record<string, WatchedMarker>;
+  titleStatusOfIds(req: express.Request, type: "movie" | "series", ids: readonly string[]): { status: TitleStatus | null; explicit: boolean };
   locateArtwork(entry: LibraryEntry, shape?: ArtShape): Promise<string | undefined>;
   locateFileArtwork(key: string, shape?: ArtShape): Promise<string | undefined>;
   locateFolderArtwork(key: string, shape?: ArtShape): Promise<string | undefined>;
@@ -158,6 +160,10 @@ export function registerContentRoutes(app: express.Application, deps: ContentDep
     const sort = sorts.has(String(req.query.sort)) ? String(req.query.sort) as "name" : "name";
     const onlyFavorites = req.query.favorites === "1";
     const onlyUnconfirmed = req.query.unconfirmed === "1";
+    const requestedStatus = String(req.query.status ?? "");
+    const onlyStatus = (TITLE_STATUSES as readonly string[]).includes(requestedStatus)
+      ? requestedStatus as TitleStatus
+      : undefined;
     const groupSeries = req.query.groupSeries === "1";
     const seriesValue = String(req.query.series ?? "");
     const onlySeries = /^[1-9]\d*$/.test(seriesValue) && Number.isSafeInteger(Number(seriesValue))
@@ -195,9 +201,6 @@ export function registerContentRoutes(app: express.Application, deps: ContentDep
       ? new Set(data.favorites.map((key) => relativeKeyIn(library.id, key)).filter((value): value is string => value !== undefined))
       : undefined;
     const unconfirmedPaths = onlyUnconfirmed ? pendingPathsIn(library.id) : undefined;
-    const onlyPaths = favoritePaths && unconfirmedPaths
-      ? new Set([...favoritePaths].filter((path) => unconfirmedPaths.has(path)))
-      : favoritePaths ?? unconfirmedPaths;
     // A file is numbered the way its whole show writes it only inside a series: every file of
     // a series library sits in one, while a film in a mixed library is a title of its own.
     const seriesTyped = library.type === "series";
@@ -207,6 +210,22 @@ export function registerContentRoutes(app: express.Application, deps: ContentDep
     const progressUnits = await libraryUnits({ stale: true });
     const progressRecords = metaStore.qualifiedMeta();
     const progress = progressOf(data);
+    const statusPaths = onlyStatus === undefined ? undefined : new Set<string>();
+    if (statusPaths) {
+      for (const unit of progressUnits) {
+        const relative = relativeKeyIn(library.id, unit.key);
+        if (relative === undefined) continue;
+        const record = knownEntryForUnit(unit, progressRecords)?.record;
+        if ((record?.type !== "movie" && record?.type !== "series")
+          || deps.titleStatusOfIds(req, record.type, [record.id]).status !== onlyStatus) continue;
+        const parts = relative.split("/");
+        for (let depth = parts.length; depth >= 1; depth -= 1) statusPaths.add(parts.slice(0, depth).join("/"));
+      }
+    }
+    const pathFilters = [favoritePaths, unconfirmedPaths, statusPaths]
+      .filter((paths): paths is Set<string> => paths !== undefined);
+    const onlyPaths = pathFilters.length === 0 ? undefined
+      : pathFilters.slice(1).reduce((kept, next) => new Set([...kept].filter((path) => next.has(path))), pathFilters[0]!);
     const relative = resolved?.relative ?? "";
     const looseEpisodes = seriesTyped || unitFor(libraryPath(library.id, relative), units)?.kind === "series";
     const filmOf = (path: string): { tmdbId: number; seriesId: number } | undefined => {

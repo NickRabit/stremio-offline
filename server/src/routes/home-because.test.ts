@@ -88,7 +88,7 @@ async function mount(options: {
     listLocalTitles: () => new Map(),
     remoteLibraries: async () => [],
     matchingItems: async () => [],
-    personal: {},
+    personal: { droppedTitles: () => new Map() },
     remotePersonal: {},
     authorityOf: () => ({ actor: { id: ADULT, secret: "unused" }, assertCurrent: () => undefined }),
     nestedHidden: () => false,

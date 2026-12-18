@@ -60,6 +60,8 @@ const ALLOWED: Array<[string, string]> = [
   ["DELETE", "/progress/movie:tt1254207"],
   ["GET", "/watched/title/movie/tt1254207"],
   ["POST", "/watched"],
+  ["GET", "/title-status/movie/tt1254207"],
+  ["PUT", "/title-status/movie/tt1254207"],
   ["GET", "/library/favorites"],
   ["GET", "/favorites"],
   ["GET", "/resume"],
@@ -312,6 +314,8 @@ const CHILD_ALLOWED_PATHS: Array<[string, string]> = [
   ["DELETE", "/progress/movie:tt1254207"],
   ["GET", "/watched/title/movie/tt1254207"],
   ["POST", "/watched"],
+  ["GET", "/title-status/movie/tt1254207"],
+  ["PUT", "/title-status/movie/tt1254207"],
   ["GET", "/library/favorites"],
   ["GET", "/favorites"],
   ["GET", "/resume"],
@@ -550,6 +554,14 @@ test("USER_ALLOWED matches every allowed path and holds no orphan rule", () => {
       ALLOWED.some(([method, path]) => rule.method === method && rule.pattern.test(path)),
       `orphan USER_ALLOWED ${rule.method} ${rule.pattern}`,
     );
+  }
+});
+
+test("ordinary and child accounts may read and set a title status", () => {
+  for (const method of ["GET", "PUT"]) {
+    const path = "/title-status/movie/tt1254207";
+    assert.equal(isUserAllowed(method, path), true);
+    assert.equal(isChildAllowed(method, path, false), true);
   }
 });
 

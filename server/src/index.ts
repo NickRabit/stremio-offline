@@ -54,6 +54,7 @@ import { advanceTorrent } from "./debrid.js";
 import { DebridReadyStore } from "./debrid-ready.js";
 import { tmdbCollectionName, tmdbExternalIdResult, tmdbGallery, tmdbMeta, tmdbMovieCollection, tmdbMovieReleases, tmdbSeasonAirDates, tmdbSeriesFacts, type TmdbConfig } from "./tmdb.js";
 import { tmdbIds } from "./tmdb-ids.js";
+import type { StoredTitleStatus } from "./title-status.js";
 import { FilmSeriesBackfill } from "./film-series-backfill.js";
 import { BecauseCache } from "./because.js";
 import { FilmSeriesMembers } from "./film-series-members.js";
@@ -992,6 +993,7 @@ const updateEveryData = async (mutate: (data: UserData) => void): Promise<void> 
 /** What the four personal maps hold. `UserData` keeps them opaque, so that the user model
  *  stays clear of the library and progress modules; the server is where they are pinned. */
 const watchlistOf = (data: UserData) => data.watchlist as Record<string, WatchlistEntry>;
+const titleStatusOf = (data: UserData) => (data.titleStatus ?? {}) as Record<string, StoredTitleStatus>;
 const progressOf = (data: UserData) => data.progress as Record<string, StoredProgress>;
 const markersOf = (data: UserData) => data.watchedSeries as Record<string, WatchedMarker>;
 
@@ -3163,7 +3165,7 @@ const titleIdentity = (type: "movie" | "series", id: string): { canonical: strin
   }
   return { canonical: id, aliases: [] };
 };
-const personal = registerPersonalRoutes(app, { ...routeContext, attachBrowseMeta, cachedMeta, nestedHidden, dataOf, describeLibraryPath, libraryKey, libraryOfKey, libraryUnits: () => libraryUnits({ stale: true }), locateFileArtwork, locateFolderArtworkPair, markersOf, metaStore, posterOf, prefsOf, progressOf, scheduleFileArtwork, scheduleFolderArtwork, setLibraryFavorite, titleArtworkUrls: (key) => titleArtworkUrls(key), thumbUrl, updateData, updateDataLater, updateDataUnlessUnchanged, watchlistOf, wirePath, remotePersonal: mediaServerPersonal, authorityOf, watchHistoryEnabled: () => store.watchHistoryActive, titleIdentity, linkedTrackers: (userId) => (trackerAccountActive(userId) ? trackerLinks.providers(userId) : []), trackerQueued: (userId) => { if (!testInstance()) trackerWorker.kick(userId); }, trackerScrobble: (userId, report) => { if (!testInstance()) trackerScrobbler.report(userId, report); } });
+const personal = registerPersonalRoutes(app, { ...routeContext, attachBrowseMeta, cachedMeta, nestedHidden, dataOf, describeLibraryPath, libraryKey, libraryOfKey, libraryUnits: () => libraryUnits({ stale: true }), locateFileArtwork, locateFolderArtworkPair, markersOf, metaStore, posterOf, prefsOf, progressOf, scheduleFileArtwork, scheduleFolderArtwork, setLibraryFavorite, titleArtworkUrls: (key) => titleArtworkUrls(key), thumbUrl, updateData, updateDataLater, updateDataUnlessUnchanged, watchlistOf, titleStatusOf, wirePath, remotePersonal: mediaServerPersonal, authorityOf, watchHistoryEnabled: () => store.watchHistoryActive, titleIdentity, linkedTrackers: (userId) => (trackerAccountActive(userId) ? trackerLinks.providers(userId) : []), trackerQueued: (userId) => { if (!testInstance()) trackerWorker.kick(userId); }, trackerScrobble: (userId, report) => { if (!testInstance()) trackerScrobbler.report(userId, report); } });
 
 /** The followed series: the daily check reads the owner's addons in the owner's language,
  *  past the cache, so a new episode is seen the day it appears. */
@@ -3423,7 +3425,7 @@ const renameEntry = createRenameEntry({
   invalidateLibrary,
 });
 
-registerContentRoutes(app, { ...routeContext, artStamp, artworkBusy, mosaics, attachBrowseMeta, carveOutsOf, nestedHidden, dataOf, deleteLibraryItem, fileExists, filmSeriesMembers, filmSeriesNames, fileSnaps, galleryArtwork, galleryOf, healthOf, heldTreeOf, invalidateLibrary, libraryEntries, libraryKey, libraryPathBusy, libraryPathsBusy, libraryRootBrowse, libraryUnits, locateArtwork, locateFileArtwork, locateFolderArtwork, locateFolderArtworkPair, markBrowsed, markersOf, metaStore, pathReservations, prefsOf, progressOf, relativeKeyIn, renameLibraryItem: (request) => renameRecovery.rename(request), scheduleFileArtwork, scheduleFolderArtwork, sweepArtwork, thumbUrl, tmdbIds, transferLibraryItem, wirePath, withFavorites });
+registerContentRoutes(app, { ...routeContext, artStamp, artworkBusy, mosaics, attachBrowseMeta, carveOutsOf, nestedHidden, dataOf, deleteLibraryItem, fileExists, filmSeriesMembers, filmSeriesNames, fileSnaps, galleryArtwork, galleryOf, healthOf, heldTreeOf, invalidateLibrary, libraryEntries, libraryKey, libraryPathBusy, libraryPathsBusy, libraryRootBrowse, libraryUnits, locateArtwork, locateFileArtwork, locateFolderArtwork, locateFolderArtworkPair, markBrowsed, markersOf, metaStore, pathReservations, prefsOf, progressOf, relativeKeyIn, renameLibraryItem: (request) => renameRecovery.rename(request), scheduleFileArtwork, scheduleFolderArtwork, sweepArtwork, titleStatusOfIds: personal.titleStatusOfIds, thumbUrl, tmdbIds, transferLibraryItem, wirePath, withFavorites });
 /** The one search and resolution service behind both the scan and the manual identity
  *  search, so the row somebody picks by hand is the row the scanner would have picked. */
 const libraryCandidates = createLibraryCandidates({

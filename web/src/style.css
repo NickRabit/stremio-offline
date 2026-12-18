@@ -3395,6 +3395,8 @@ button.dl-chip.dl-limit:hover{border-color:var(--accent)}
 .dl-menu button.danger{color:var(--red)}
 .dl-menu button i{margin-left:auto;color:var(--muted);font-size:11px;font-style:normal}
 .dl-menu-separator{height:1px;margin:5px 0;background:var(--line)}
+.title-status-hint{max-width:260px;margin:4px 8px 6px;color:var(--muted);font-size:11px;line-height:1.4}
+.title-status-error{color:var(--red);font-size:11px}
 .dl-selbar{position:sticky;bottom:16px;z-index:40;display:flex;align-items:center;gap:6px;width:100%;margin:16px 0 0;padding:7px 6px 7px 14px;border:1px solid #3a4454;border-radius:14px;background:#1f2733;box-shadow:0 20px 50px #000b;white-space:nowrap}
 .dl-sel-count{min-width:0;font-weight:800}
 .dl-sel-count small{display:block;color:var(--muted);font-size:11px;font-weight:500}

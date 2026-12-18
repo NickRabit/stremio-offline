@@ -21,6 +21,7 @@ import { PathReservations } from "../path-reservations.js";
 import { LibraryRenameRecovery } from "../library-rename-recovery.js";
 import { ArtworkCache } from "../artwork-cache.js";
 import { registerContentRoutes, type ContentDeps } from "./content.js";
+import { effectiveTitleStatus, storedStatusOf, titleStatusKey, type StoredTitleStatus } from "../title-status.js";
 
 const instancePrefs: UserPrefs = {
   uiLanguage: "en", audioLanguage: "en", subtitleLanguage: "en", downloadTitleLanguage: "ui",
@@ -75,6 +76,7 @@ interface LibraryState {
   markers?: Record<string, WatchedMarker>;
   watched?: Record<string, unknown>;
   watchedFloors?: Record<string, unknown>;
+  titleStatus?: Record<string, StoredTitleStatus>;
   units?: import("../library-match.js").TitleUnit[];
   seriesMembers?: Map<number, FilmSeriesMember>;
   tmdbIds?: Map<string, number>;
@@ -262,6 +264,22 @@ const mount = async (libraries: LibraryRecord[], entries: LibraryEntry[] = [], a
     locateFolderArtworkPair: async (key) => ({ poster: state.artwork?.(key), wide: state.artwork?.(key) }),
     markBrowsed: (record) => { calls.browsed.push(record.id); },
     markersOf: () => state.markers ?? {},
+    titleStatusOfIds: (_req, type, ids) => {
+      const id = ids[0]!;
+      const progress = Object.entries(state.progress ?? {})
+        .filter(([key]) => type === "series" ? key.startsWith(`series:${id}:`) : key === titleStatusKey(type, id));
+      const marker = type === "series" ? state.markers?.[id] : undefined;
+      const activity = [...progress.map(([, row]) => row.updatedAt), ...(marker ? [marker.updatedAt] : [])];
+      const lastActivity = activity.sort().at(-1);
+      return effectiveTitleStatus({
+        stored: storedStatusOf(state.titleStatus ?? {}, type, [...ids]),
+        ...(lastActivity ? { lastActivity } : {}),
+        filmWatched: type === "movie"
+          && (state.watched?.[watchedItemKey("movie", id, 0, 0)] as { played?: number } | undefined)?.played === 1,
+        started: activity.length > 0,
+        starred: Object.prototype.hasOwnProperty.call(state.watchlist ?? {}, titleStatusKey(type, id)),
+      });
+    },
     metaStore: {
       qualifiedMeta: () => state.records ?? {},
       qualifiedSuggestions: () => state.suggestions ?? {},
@@ -1128,6 +1146,46 @@ test("GET /api/library/browse narrows unconfirmed to the favourites when both ar
 
   assert.deepEqual(both.items.map((item) => item.path), ["Films/Heat.mkv"], "a row has to be a favourite and pending at once");
   assert.equal(both.total, 1);
+});
+
+test("GET /api/library/browse filters by effective title status and keeps ancestor folders", async (t) => {
+  const root = await makeRoot();
+  const titles = ["Dropped.mkv", "Watched.mkv", "Unmarked.mkv"];
+  for (const title of titles) await put(root, `Films/${title}`);
+  const keys = titles.map((title) => `lib_00000001/Films/${title}`);
+  const units = keys.map((key) => ({
+    key, kind: "movie" as const, relative: key.slice("lib_00000001/".length), sampleFiles: [key],
+  }));
+  const records = Object.fromEntries(keys.map((key, index) => [
+    key, { type: "movie", id: `tt${index + 1}`, name: titles[index] } as LibraryMetaRecord,
+  ]));
+  const harness = await mount([library("lib_00000001", root)], [], () => [], {
+    units,
+    records,
+    progress: {
+      "movie:tt2": { position: 10, duration: 100, title: "Watched", updatedAt: "2025-01-01T00:00:00.000Z" },
+    },
+    titleStatus: {
+      "movie:tt1": { status: "dropped", updatedAt: "2025-01-02T00:00:00.000Z", ids: ["tt1"] },
+    },
+  });
+  t.after(async () => { await harness.close(); await rm(root, { recursive: true, force: true }); });
+
+  const rootDropped = await (await api(harness.base, "/api/library/browse?status=dropped")).json() as
+    { items: Array<{ path: string; kind: string }> };
+  assert.deepEqual(rootDropped.items.map((item) => [item.kind, item.path]), [["folder", "Films"]]);
+
+  const dropped = await (await api(harness.base, "/api/library/browse?path=Films&status=dropped")).json() as
+    { items: Array<{ path: string }> };
+  assert.deepEqual(dropped.items.map((item) => item.path), ["Films/Dropped.mkv"]);
+
+  const watching = await (await api(harness.base, "/api/library/browse?path=Films&status=watching")).json() as
+    { items: Array<{ path: string }> };
+  assert.deepEqual(watching.items.map((item) => item.path), ["Films/Watched.mkv"]);
+
+  const invalid = await (await api(harness.base, "/api/library/browse?path=Films&status=later")).json() as
+    { items: Array<{ path: string }> };
+  assert.equal(invalid.items.length, 3);
 });
 
 test("DELETE /api/library/item goes through deleteLibraryItem and touches no file itself", async (t) => {

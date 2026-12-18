@@ -150,6 +150,7 @@ test("the cold state copy stays byte-identical without cloning the whole state",
         progress: { "movie:tt2": { position: 20, duration: 100, title: "Two", updatedAt: "2026-01-02T00:00:00.000Z" } },
         watchedSeries: { "series:tt3": { name: "Three", season: 1, episode: 2, updatedAt: "2026-01-02T00:00:00.000Z" } },
         watchedTitles: { "movie:tt2": { finishedAt: "2026-01-02T00:00:00.000Z" } },
+        titleStatus: { "movie:tt2": { status: "planned", updatedAt: "2026-01-02T00:00:00.000Z", ids: ["tt2"] } },
         remoteMedia: { "remote:a": { position: 10 } },
       },
       usr_00000001: {
@@ -165,7 +166,7 @@ test("the cold state copy stays byte-identical without cloning the whole state",
 
     const oracleState = structuredClone(internals.state);
     for (const data of Object.values(oracleState.userData as Record<string, Record<string, unknown>>)) {
-      for (const domain of ["progress", "watchedSeries", "watchedTitles", "watchlist", "remoteMedia", "favorites"]) delete data[domain];
+      for (const domain of ["progress", "watchedSeries", "watchedTitles", "watchlist", "titleStatus", "remoteMedia", "favorites"]) delete data[domain];
     }
     delete oracleState.personalPending;
     assert.equal(internals.coldJson(), JSON.stringify(oracleState, null, 2));

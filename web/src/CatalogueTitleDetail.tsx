@@ -19,6 +19,7 @@ import { titleLanguage } from "./languages";
 import { arrangeStreams, catalogSourceRows, compareRuleRank, isLocalStream, pickDefaultStream, resolveStreamSort, sortRuleId } from "./streams";
 import type { CatalogueBulkRequest, Meta, SiteLink, SourceProfile, Stream, Trailer, Video } from "./types";
 import { episodeWatched, filmWatched, useWatchedTitle } from "./watch-history";
+import { useTitleStatus } from "./title-status";
 
 /** One catalogue title's detail: the same body the libraries draw, hosted for a title that only
  *  the catalogue knows. Its own rows are the streams the catalogue panel loads for that title;
@@ -153,7 +154,9 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
   const { child } = useChildMode();
   const { type, id, name } = target;
   const watched = useWatchedTitle(type, id, watchHistory === true);
+  const titleStatus = useTitleStatus(type, id, true);
   const reloadWatched = watched.reload;
+  const reloadTitleStatus = titleStatus.reload;
   // A play that finished, or a position forgotten elsewhere, changes the marks behind this detail.
   const progressStamp = `${progress?.position ?? ""}|${[...(startedEpisodeIds ?? [])].sort().join(",")}`;
   const firstStamp = useRef(progressStamp);
@@ -161,7 +164,8 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
     if (firstStamp.current === progressStamp) return;
     firstStamp.current = progressStamp;
     reloadWatched();
-  }, [progressStamp, reloadWatched]);
+    reloadTitleStatus();
+  }, [progressStamp, reloadWatched, reloadTitleStatus]);
   const titleExtras = useTitleExtras(type, id);
   const filmSeries = useFilmSeries(type, id);
   const incomingId = catalogueStreamId(target);
@@ -657,6 +661,8 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
       {...(chips ? { chips } : {})}
       {...(onToggleFavorite ? { favorite: favorite ?? false, onToggleFavorite, favoriteDisabled, ...(favoriteAriaLabel ? { favoriteAriaLabel } : {}), ...(favoriteTitle ? { favoriteTitle } : {}) } : {})}
       {...(onAddToList ? { onAddToList } : {})}
+      titleStatus={titleStatus.answer}
+      onTitleStatus={(status) => titleStatus.set(status, name)}
       sources={detailSources}
       keepOrder
       {...(addonPriority ? { addonPriority } : {})}

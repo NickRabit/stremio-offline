@@ -93,6 +93,14 @@ describe("request", () => {
     expect(url.searchParams.get("series")).toBe("42");
   });
 
+  it("sends a title status filter only when one is chosen", async () => {
+    fetchMock.mockImplementation(() => Promise.resolve(json({ path: "", items: [], total: 0, pending: false })));
+    await api.browse({ path: "Films", status: "dropped" });
+    expect(new URL(String(fetchMock.mock.calls[0][0]), "http://localhost").searchParams.get("status")).toBe("dropped");
+    await api.browse({ path: "Films" });
+    expect(String(fetchMock.mock.calls[1][0])).not.toContain("status=");
+  });
+
   it("carries a resolved catalogue name as the remote streams name filter", async () => {
     fetchMock.mockResolvedValue(json({ streams: [] }));
     await api.remoteLibraryStreams("lib/1", "series", "tt5:1:2", undefined, "Show & Order");

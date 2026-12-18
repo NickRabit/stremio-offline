@@ -59,6 +59,20 @@ whether a Real-Debrid token is configured, without which the interface would
 offer torrent sources it cannot save. Both say nothing about the host beyond
 what watching already shows.
 
+## Status per title
+
+An account can mark a film or series as **Watching**, **Planned**, **Finished**
+or **Dropped** from the title page on the web. With no mark, a watched film is
+shown as Finished, a title with progress or a next episode is Watching, and a
+starred title is Planned. A mark remains in charge until
+playback happens later, at which point the derived status takes over again.
+
+Dropping a title removes it from Continue watching on every client until it is
+played again. The web library can be filtered by any of the four statuses. Title
+statuses are stored with the account and are not part of the settings backup.
+Android TV shows the Continue watching effect, but statuses can be set only on
+the web for now.
+
 ## What an administrator grants
 
 Everything lives in **Settings → Users**, one row per account, opened as a
