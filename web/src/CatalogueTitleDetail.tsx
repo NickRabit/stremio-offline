@@ -4,7 +4,7 @@ import { api, describeError } from "./api";
 import { useChildMode } from "./child-mode";
 import { catalogueGalleryImages, galleryLabel, mergeGallery, type GalleryImage } from "./gallery-images";
 import { DetailRatings, ratingsFrom, useCopyPending } from "./detail-copy";
-import { EpisodeCard, EpisodePicker, episodePickerSeason } from "./EpisodePicker";
+import { EpisodeCard, EpisodeCardPlaceholder, EpisodePicker, episodePickerSeason } from "./EpisodePicker";
 import { matchSeasonRatings, matchSeasonTexts, useSeasonRatings, type RatingCandidate } from "./episode-ratings";
 import { localeTag, t, useI18n } from "./i18n";
 import { runtimeLabel } from "./runtime-format";
@@ -548,7 +548,9 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
   const shownText = shownKey ? episodeTexts?.get(shownKey) : undefined;
   const shownTitle = shownText?.title ?? (shownEpisode ? shownEpisode.title || shownEpisode.name : undefined);
   const shownOverview = shownText?.overview ?? shownEpisode?.overview;
-  const episodeCard = type === "series" && shownEpisode ? <EpisodeCard episode={{
+  // Until the episode list has landed and the start episode is fixed, the card's room is held.
+  const episodeCardPending = type === "series" && !shownEpisode && !metaError && (snapshot === null || (videos.length > 0 && !startHeld));
+  const episodeCard = episodeCardPending ? <EpisodeCardPlaceholder/> : type === "series" && shownEpisode ? <EpisodeCard episode={{
     key: shownKey ?? "",
     ...(shownEpisode.season != null ? { season: shownEpisode.season } : {}),
     ...(shownEpisode.episode != null ? { episode: shownEpisode.episode } : {}),

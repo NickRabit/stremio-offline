@@ -372,6 +372,25 @@ describe("EpisodeCard", () => {
     expect(host.querySelector(".episode-card-overview")!.textContent).toBe("");
   });
 
+  it("marks a frame that is still on its way, and lets the picture in once it has loaded", async () => {
+    await act(async () => { root.render(<EpisodeCard episode={{ key: "/a", season: 1, episode: 2, title: "Next" }} still="/slow.jpg"/>); });
+    const still = host.querySelector(".episode-card-still")!;
+    const image = still.querySelector("img")!;
+    expect(still.classList.contains("loading")).toBe(true);
+    expect(image.classList.contains("loaded")).toBe(false);
+    await act(async () => { image.dispatchEvent(new Event("load")); });
+    expect(still.classList.contains("loading")).toBe(false);
+    expect(image.classList.contains("loaded")).toBe(true);
+  });
+
+  it("stops marking a frame as loading once it has failed", async () => {
+    await act(async () => { root.render(<EpisodeCard episode={{ key: "/a", season: 1, episode: 3, title: "Gone" }} still="/gone.jpg"/>); });
+    const still = host.querySelector(".episode-card-still")!;
+    await act(async () => { still.querySelector("img")!.dispatchEvent(new Event("error")); });
+    expect(still.classList.contains("loading")).toBe(false);
+    expect(still.querySelector("b")!.textContent).toBe("01×03");
+  });
+
   it("hides a failed chosen still for one retry, then recovers when it loads", async () => {
     vi.useFakeTimers();
     await act(async () => {
