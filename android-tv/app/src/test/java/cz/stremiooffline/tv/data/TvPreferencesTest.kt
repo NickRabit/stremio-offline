@@ -3,7 +3,9 @@ package cz.stremiooffline.tv.data
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -18,9 +20,63 @@ class TvPreferencesTest {
     TvPreferences(ApplicationProvider.getApplicationContext<Context>())
 
   @Before
-  fun clearDeviceStreamSort() {
+  fun clearDevicePreferences() {
     preferences().deviceStreamSort = null
     preferences().deviceName = null
+    preferences().updateOfferShownAt = null
+    preferences().updateLastCheckAt = null
+    preferences().updateFailedVersion = null
+    preferences().updateFailedAt = null
+    preferences().updateStagedVersion = null
+    preferences().updateSessionId = null
+    preferences().updateNeedsConfirmation = null
+  }
+
+  @Test
+  fun `autoUpdate defaults to true and round trips`() {
+    val preferences = preferences()
+
+    assertTrue(preferences.autoUpdate)
+    preferences.autoUpdate = false
+    assertFalse(preferences.autoUpdate)
+    preferences.autoUpdate = true
+    assertTrue(preferences.autoUpdate)
+  }
+
+  @Test
+  fun `nullable update fields round trip and null removes them`() {
+    val preferences = preferences()
+    preferences.updateOfferShownAt = 1L
+    preferences.updateLastCheckAt = 2L
+    preferences.updateFailedVersion = "0.7.272"
+    preferences.updateFailedAt = 3L
+    preferences.updateStagedVersion = "0.7.273"
+    preferences.updateSessionId = 17
+    preferences.updateNeedsConfirmation = "0.7.273"
+
+    assertEquals(1L, preferences.updateOfferShownAt)
+    assertEquals(2L, preferences.updateLastCheckAt)
+    assertEquals("0.7.272", preferences.updateFailedVersion)
+    assertEquals(3L, preferences.updateFailedAt)
+    assertEquals("0.7.273", preferences.updateStagedVersion)
+    assertEquals(17, preferences.updateSessionId)
+    assertEquals("0.7.273", preferences.updateNeedsConfirmation)
+
+    preferences.updateOfferShownAt = null
+    preferences.updateLastCheckAt = null
+    preferences.updateFailedVersion = null
+    preferences.updateFailedAt = null
+    preferences.updateStagedVersion = null
+    preferences.updateSessionId = null
+    preferences.updateNeedsConfirmation = null
+
+    assertNull(preferences.updateOfferShownAt)
+    assertNull(preferences.updateLastCheckAt)
+    assertNull(preferences.updateFailedVersion)
+    assertNull(preferences.updateFailedAt)
+    assertNull(preferences.updateStagedVersion)
+    assertNull(preferences.updateSessionId)
+    assertNull(preferences.updateNeedsConfirmation)
   }
 
   @Test

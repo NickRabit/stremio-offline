@@ -356,6 +356,10 @@ carries a `messageKey` plus `vars`, mapped to the same catalogue.
   version-bump rule in `AGENTS.md` learn about it in the same PR that adds it.
 - CI builds, lints and tests `android-tv/` only when files under it change.
 
+The app updates itself to the server's version from the GitHub release's APK.
+See [Installing the Android TV app](install-android-tv.md#updates) for the
+Android version behavior and the Obtainium alternative.
+
 ## Delivery
 
 | PR | Contents | Proof |

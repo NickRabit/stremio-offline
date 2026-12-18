@@ -1,0 +1,65 @@
+package cz.stremiooffline.tv.update
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class UpdatePolicyTest {
+  @Test
+  fun `target accepts plain and v-prefixed semantic versions newer than the app`() {
+    assertEquals("0.7.272", UpdatePolicy.target("0.7.271", "0.7.272"))
+    assertEquals("0.7.272", UpdatePolicy.target("0.7.271", "v0.7.272"))
+    assertEquals("0.8.0", UpdatePolicy.target("0.7.999", "0.8.0"))
+  }
+
+  @Test
+  fun `target rejects equal older malformed and missing versions`() {
+    assertNull(UpdatePolicy.target("0.7.271", "0.7.271"))
+    assertNull(UpdatePolicy.target("0.7.271", "0.7.270"))
+    assertNull(UpdatePolicy.target("0.7.271", "0.7.0"))
+    assertNull(UpdatePolicy.target("0.7.271", "0.7.272-beta"))
+    assertNull(UpdatePolicy.target("0.9.0", "1.0"))
+    assertNull(UpdatePolicy.target("0.7.271", ""))
+    assertNull(UpdatePolicy.target("0.7.271", null))
+  }
+
+  @Test
+  fun `intervals are inclusive`() {
+    assertTrue(UpdatePolicy.checkDue(null, 10))
+    assertFalse(UpdatePolicy.checkDue(10, 10 + UpdatePolicy.CHECK_INTERVAL_MS - 1))
+    assertTrue(UpdatePolicy.checkDue(10, 10 + UpdatePolicy.CHECK_INTERVAL_MS))
+
+    assertTrue(UpdatePolicy.retryDue(null, 10))
+    assertFalse(UpdatePolicy.retryDue(10, 10 + UpdatePolicy.RETRY_INTERVAL_MS - 1))
+    assertTrue(UpdatePolicy.retryDue(10, 10 + UpdatePolicy.RETRY_INTERVAL_MS))
+
+    assertTrue(UpdatePolicy.offerDue(null, 10))
+    assertFalse(UpdatePolicy.offerDue(10, 10 + UpdatePolicy.OFFER_INTERVAL_MS - 1))
+    assertTrue(UpdatePolicy.offerDue(10, 10 + UpdatePolicy.OFFER_INTERVAL_MS))
+  }
+
+  @Test
+  fun `silent commits are available only on API 31 and when playback would be released`() {
+    for (userLeaving in listOf(false, true)) {
+      for (interactive in listOf(false, true)) {
+        for (dreaming in listOf(false, true)) {
+          assertFalse(UpdatePolicy.installOnStop(30, userLeaving, interactive, dreaming))
+        }
+      }
+    }
+    assertTrue(UpdatePolicy.installOnStop(31, userLeaving = true, screenInteractive = true, dreaming = false))
+    assertTrue(UpdatePolicy.installOnStop(31, userLeaving = false, screenInteractive = false, dreaming = false))
+    assertFalse(UpdatePolicy.installOnStop(31, userLeaving = true, screenInteractive = true, dreaming = true))
+    assertFalse(UpdatePolicy.installOnStop(31, userLeaving = false, screenInteractive = true, dreaming = false))
+  }
+
+  @Test
+  fun `download URL names the release tag and APK asset`() {
+    assertEquals(
+      "https://x/releases/download/v0.7.272/stremio-offline-tv-0.7.272.apk",
+      UpdatePolicy.downloadUrl("https://x/releases/download/", "0.7.272"),
+    )
+  }
+}

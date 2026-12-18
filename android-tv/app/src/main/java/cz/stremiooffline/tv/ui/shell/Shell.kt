@@ -130,6 +130,9 @@ import cz.stremiooffline.tv.ui.profiles.ProfileFace
 import cz.stremiooffline.tv.ui.settings.SettingsRoute
 import cz.stremiooffline.tv.ui.theme.Tokens
 import cz.stremiooffline.tv.ui.theme.appBackground
+import cz.stremiooffline.tv.update.LocalUpdates
+import cz.stremiooffline.tv.update.UpdateOfferPanel
+import cz.stremiooffline.tv.update.versionOrNull
 import cz.stremiooffline.tv.watchnext.WatchNextEffects
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -325,6 +328,26 @@ fun Shell(
   var switcherOpen by remember { mutableStateOf(false) }
   var switcherGeneration by remember { mutableIntStateOf(0) }
   var avatarPickerOpen by remember { mutableStateOf(false) }
+  val updates = LocalUpdates.current
+  val updateState by updates.state.collectAsState()
+  var updateOffer by remember { mutableStateOf<String?>(null) }
+  var idleShowing by remember { mutableStateOf(false) }
+  val homeClear = current == Section.Home && player == null && catalogDetail == null &&
+    personScreen == null && rowScreen == null && !switcherOpen && !avatarPickerOpen &&
+    !idleShowing && lifecycleState == Lifecycle.State.RESUMED
+  LaunchedEffect(homeClear, updateState) {
+    // An open offer goes away once Home is covered (a Watch Next link opening the player, say)
+    // or the update it names is no longer the one Install would start.
+    if (updateOffer != null && (!homeClear || updateState.versionOrNull() != updateOffer)) {
+      updateOffer = null
+      return@LaunchedEffect
+    }
+    if (homeClear && updateOffer == null && updates.offerDue()) {
+      val version = updateState.versionOrNull() ?: return@LaunchedEffect
+      updateOffer = version
+      updates.offerShown()
+    }
+  }
   fun openSwitcher() {
     if ((!canSwitch && !child) || profileApi == null) return
     switcherGeneration++
@@ -1032,13 +1055,29 @@ fun Shell(
     }
   }
 
+  updateOffer?.takeIf { homeClear }?.let { version ->
+    OverlayFocusTrap(fenced = true) {
+      UpdateOfferPanel(
+        version = version,
+        onInstall = {
+          updateOffer = null
+          updates.installNow()
+        },
+        onLater = { updateOffer = null },
+      )
+    }
+  }
+
   IdleHost(
     api = api,
     minutes = idleScreenMinutes,
-    blocked = player != null || lifecycleState != Lifecycle.State.RESUMED,
+    blocked = player != null || updateOffer != null || lifecycleState != Lifecycle.State.RESUMED,
     onAction = ::onHomeAction,
     now = idleNow,
-    isBlocked = { player != null || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) },
+    isBlocked = {
+      player != null || updateOffer != null || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+    },
+    onShowingChange = { idleShowing = it },
   )
 }
 

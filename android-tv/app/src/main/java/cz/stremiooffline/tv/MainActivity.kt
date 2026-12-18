@@ -1,17 +1,21 @@
 package cz.stremiooffline.tv
 
 import android.content.Intent
+import android.os.PowerManager
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.MotionEvent
 import androidx.activity.compose.setContent
 import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.runtime.CompositionLocalProvider
 import cz.stremiooffline.tv.diagnostics.AppLog
 import cz.stremiooffline.tv.ui.AppRoot
 import cz.stremiooffline.tv.ui.idle.IdleInput
 import cz.stremiooffline.tv.ui.idle.IdleTouchGate
 import cz.stremiooffline.tv.ui.player.PlayerLeave
 import cz.stremiooffline.tv.ui.theme.StremioTheme
+import cz.stremiooffline.tv.update.AppUpdater
+import cz.stremiooffline.tv.update.LocalUpdates
 import cz.stremiooffline.tv.watchnext.WatchNextLaunch
 import cz.stremiooffline.tv.watchnext.watchNextKey
 
@@ -27,7 +31,9 @@ class MainActivity : AppCompatActivity() {
     AppLog.installCrashHandler(AppLog.crashFile(filesDir))
     setContent {
       StremioTheme {
-        AppRoot()
+        CompositionLocalProvider(LocalUpdates provides AppUpdater.get(this)) {
+          AppRoot()
+        }
       }
     }
   }
@@ -54,10 +60,20 @@ class MainActivity : AppCompatActivity() {
   override fun onResume() {
     super.onResume()
     PlayerLeave.requested = false
+    AppUpdater.get(this).onForeground(true)
+  }
+
+  override fun onPause() {
+    super.onPause()
+    AppUpdater.get(this).onForeground(false)
   }
 
   override fun onStop() {
     AppLog.info("App stop")
+    AppUpdater.get(this).onStop(
+      PlayerLeave.requested,
+      getSystemService(PowerManager::class.java).isInteractive,
+    )
     super.onStop()
   }
 

@@ -35,16 +35,22 @@ fun IdleHost(
   /** The same condition read live, for the moments between a change and the recomposition that
    *  brings [blocked]: the player opening or the app stopping must win at once. */
   isBlocked: () -> Boolean = { blocked },
+  onShowingChange: (Boolean) -> Unit = {},
 ) {
   var showing by remember { mutableStateOf(false) }
   var slides by remember { mutableStateOf<List<IdleSlide>>(emptyList()) }
   var index by remember { mutableIntStateOf(0) }
   val active = showing && !blocked
   val blockedLive by rememberUpdatedState(isBlocked)
+  val showingChanged by rememberUpdatedState(onShowingChange)
   val actionNow by rememberUpdatedState(onAction)
 
   LaunchedEffect(blocked) {
     if (blocked) showing = false else IdleInput.lastInput.value = now()
+  }
+
+  LaunchedEffect(active) {
+    showingChanged(active)
   }
 
   // Input is followed inside the coroutine, not read in composition: a key press, a held seek key

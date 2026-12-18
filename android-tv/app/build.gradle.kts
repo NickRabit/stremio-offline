@@ -14,6 +14,8 @@ val sharedVersion = Regex("\"version\"\\s*:\\s*\"([^\"]+)\"")
   .find(rootProject.file("../package.json").readText())!!.groupValues[1]
 val sharedVersionCode = sharedVersion.split(".").map(String::toInt)
   .let { (major, minor, patch) -> major * 1_000_000 + minor * 1_000 + patch }
+val updateBaseUrl = providers.gradleProperty("updateBaseUrl")
+  .getOrElse("https://github.com/NickRabit/stremio-offline/releases/download")
 
 // The release key lives in CI secrets, never in the repository: the four variables below are
 // exported by the android job in release.yml. All four are required before the signing config
@@ -38,6 +40,7 @@ android {
     targetSdk = 37
     versionCode = sharedVersionCode
     versionName = sharedVersion
+    buildConfigField("String", "UPDATE_BASE_URL", "\"$updateBaseUrl\"")
   }
 
   signingConfigs {
@@ -64,6 +67,7 @@ android {
 
   buildFeatures {
     compose = true
+    buildConfig = true
   }
 
   testOptions {

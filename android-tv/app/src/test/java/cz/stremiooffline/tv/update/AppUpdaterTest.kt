@@ -1,0 +1,756 @@
+package cz.stremiooffline.tv.update
+
+import android.app.Application
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageInstaller
+import androidx.test.core.app.ApplicationProvider
+import cz.stremiooffline.tv.Versions
+import cz.stremiooffline.tv.data.TvPreferences
+import java.io.File
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class AppUpdaterTest {
+  private val dispatcher = StandardTestDispatcher()
+  private lateinit var application: Application
+  private lateinit var preferences: TvPreferences
+  private lateinit var downloader: FakeDownloader
+  private lateinit var installer: FakeInstaller
+  private var archiveFacts: (File) -> PackageFacts? = { file -> factsFor(file.name) }
+  private var now = 1_700_000_000_000L
+
+  private val updatesDir: File
+    get() = File(application.filesDir, "updates")
+
+  @Before
+  fun setUp() {
+    application = ApplicationProvider.getApplicationContext()
+    preferences = TvPreferences(application)
+    preferences.autoUpdate = true
+    preferences.updateOfferShownAt = null
+    preferences.updateLastCheckAt = null
+    preferences.updateFailedVersion = null
+    preferences.updateFailedAt = null
+    preferences.updateStagedVersion = null
+    preferences.updateSessionId = null
+    preferences.updateNeedsConfirmation = null
+    updatesDir.deleteRecursively()
+    downloader = FakeDownloader()
+    installer = FakeInstaller()
+    archiveFacts = { file -> factsFor(file.name) }
+    now = 1_700_000_000_000L
+    nextSessionId = 51
+  }
+
+  @Test
+  fun `toggle off never asks the server`() = runTest(dispatcher) {
+    preferences.autoUpdate = false
+    val updater = updater()
+    var asks = 0
+
+    updater.refresh {
+      asks++
+      TARGET
+    }
+    runCurrent()
+
+    assertEquals(UpdateState.Off, updater.state.value)
+    assertEquals(0, asks)
+    assertTrue(downloader.calls.isEmpty())
+    assertTrue(installer.stages.isEmpty())
+  }
+
+  @Test
+  fun `turning updates on asks the server at once`() = runTest(dispatcher) {
+    preferences.autoUpdate = false
+    preferences.updateLastCheckAt = now
+    val updater = updater()
+    var asks = 0
+    updater.refresh {
+      asks++
+      APP_VERSION
+    }
+    runCurrent()
+    assertEquals(0, asks)
+
+    updater.setEnabled(true)
+    runCurrent()
+
+    assertEquals(1, asks)
+    assertEquals(UpdateState.Current, updater.state.value)
+  }
+
+  @Test
+  fun `a newer server version downloads and stages silently on API 31`() = runTest(dispatcher) {
+    val updater = updater(sdk = 31)
+
+    updater.refresh { TARGET }
+    runCurrent()
+
+    assertEquals(UpdateState.Ready(TARGET, silent = true), updater.state.value)
+    assertEquals(1, downloader.calls.size)
+    assertEquals(1, installer.stages.size)
+    assertEquals(TARGET, preferences.updateStagedVersion)
+    assertEquals(installer.stages.single(), preferences.updateSessionId)
+    assertTrue(updatesDir.resolve(UpdatePolicy.assetName(TARGET)).isFile)
+  }
+
+  @Test
+  fun `a newer server version waits for confirmation on API 30`() = runTest(dispatcher) {
+    val updater = updater(sdk = 30)
+
+    updater.refresh { TARGET }
+    runCurrent()
+
+    assertEquals(UpdateState.Ready(TARGET, silent = false), updater.state.value)
+    assertEquals(1, installer.stages.size)
+  }
+
+  @Test
+  fun `a current server version abandons a stale staged session and empties the directory`() = runTest(dispatcher) {
+    seedStaged(version = "0.7.270", sessionId = 40)
+    val file = updatesDir.resolve("old.apk").also {
+      it.parentFile?.mkdirs()
+      it.writeText("old")
+    }
+
+    val updater = updater()
+    runCurrent()
+    updater.refresh { APP_VERSION }
+    runCurrent()
+
+    assertEquals(UpdateState.Current, updater.state.value)
+    assertTrue(40 in installer.abandoned)
+    assertFalse(file.exists())
+    assertTrue(updatesDir.listFiles().isNullOrEmpty())
+    assertNull(preferences.updateStagedVersion)
+  }
+
+  @Test
+  fun `malformed and older server versions download nothing and clean staged work`() = runTest(dispatcher) {
+    seedStaged(version = TARGET, sessionId = 41)
+    val file = updatesDir.resolve(UpdatePolicy.assetName(TARGET)).apply {
+      parentFile?.mkdirs()
+      writeText("old")
+    }
+    val updater = updater()
+
+    updater.refresh { "0.7.272-beta" }
+    runCurrent()
+
+    assertEquals(UpdateState.Current, updater.state.value)
+    assertTrue(downloader.calls.isEmpty())
+    assertTrue(41 in installer.abandoned)
+    assertFalse(file.exists())
+  }
+
+  @Test
+  fun `check throttle survives a new updater and expires at thirty minutes`() = runTest(dispatcher) {
+    val first = updater()
+    var asks = 0
+    first.refresh {
+      asks++
+      APP_VERSION
+    }
+    runCurrent()
+    first.refresh {
+      asks++
+      APP_VERSION
+    }
+    runCurrent()
+    assertEquals(1, asks)
+
+    now += UpdatePolicy.CHECK_INTERVAL_MS - 1
+    val early = updater()
+    early.refresh {
+      asks++
+      APP_VERSION
+    }
+    runCurrent()
+    assertEquals(1, asks)
+
+    now += 1
+    val due = updater()
+    due.refresh {
+      asks++
+      APP_VERSION
+    }
+    runCurrent()
+    assertEquals(2, asks)
+  }
+
+  @Test
+  fun `a missing release waits an hour before another download across restarts`() = runTest(dispatcher) {
+    downloader.result = DownloadResult.NotFound
+    val first = updater()
+    first.refresh { TARGET }
+    runCurrent()
+    assertEquals(UpdateState.Failed(TARGET, UpdateFailure.NotPublished), first.state.value)
+    assertEquals(TARGET, preferences.updateFailedVersion)
+    assertEquals(1, downloader.calls.size)
+
+    now += UpdatePolicy.CHECK_INTERVAL_MS
+    val throttled = updater()
+    throttled.refresh { TARGET }
+    runCurrent()
+    assertEquals(1, downloader.calls.size)
+
+    now += UpdatePolicy.CHECK_INTERVAL_MS
+    val due = updater()
+    due.refresh { TARGET }
+    runCurrent()
+    assertEquals(2, downloader.calls.size)
+  }
+
+  @Test
+  fun `an archive with the wrong version code fails verification and is deleted`() = runTest(dispatcher) {
+    archiveFacts = {
+      PackageFacts(PACKAGE, Versions.code(APP_VERSION).toLong(), emptySet())
+    }
+    val updater = updater()
+
+    updater.refresh { TARGET }
+    runCurrent()
+
+    assertEquals(UpdateState.Failed(TARGET, UpdateFailure.Verify), updater.state.value)
+    assertFalse(updatesDir.resolve(UpdatePolicy.assetName(TARGET)).exists())
+    assertNull(preferences.updateStagedVersion)
+    assertEquals(TARGET, preferences.updateFailedVersion)
+  }
+
+  @Test
+  fun `a cached file left by an earlier run is verified before it is staged`() = runTest(dispatcher) {
+    updatesDir.mkdirs()
+    val file = updatesDir.resolve(UpdatePolicy.assetName(TARGET)).apply { writeText("never checked") }
+    archiveFacts = { PackageFacts("other.package", Versions.code(TARGET).toLong(), setOf("installer")) }
+    val updater = updater()
+
+    updater.refresh { TARGET }
+    runCurrent()
+
+    assertEquals(UpdateState.Failed(TARGET, UpdateFailure.Verify), updater.state.value)
+    assertTrue(installer.stages.isEmpty())
+    assertFalse(file.exists())
+  }
+
+  @Test
+  fun `recovery after a restart verifies the file before staging it`() = runTest(dispatcher) {
+    seedStaged(sessionId = 47)
+    installer.live.remove(47)
+    updatesDir.mkdirs()
+    val file = updatesDir.resolve(UpdatePolicy.assetName(TARGET)).apply { writeText("never checked") }
+    archiveFacts = { PackageFacts(PACKAGE, Versions.code(APP_VERSION).toLong(), setOf("installer")) }
+
+    val updater = updater()
+    runCurrent()
+
+    assertEquals(UpdateState.Failed(TARGET, UpdateFailure.Verify), updater.state.value)
+    assertTrue(installer.stages.isEmpty())
+    assertFalse(file.exists())
+  }
+
+  @Test
+  fun `a failed install keeps its one hour backoff across a restart`() = runTest(dispatcher) {
+    seedStaged(sessionId = 47)
+    installer.live.remove(47)
+    preferences.updateSessionId = null
+    preferences.updateFailedVersion = TARGET
+    preferences.updateFailedAt = now
+    updatesDir.mkdirs()
+    updatesDir.resolve(UpdatePolicy.assetName(TARGET)).writeText("verified")
+
+    val early = updater()
+    runCurrent()
+    assertEquals(UpdateState.Failed(TARGET, UpdateFailure.Install), early.state.value)
+    assertTrue(installer.stages.isEmpty())
+
+    early.installNow()
+    runCurrent()
+    assertEquals(1, installer.stages.size)
+
+    preferences.updateSessionId = null
+    preferences.updateFailedVersion = TARGET
+    preferences.updateFailedAt = now
+    now += UpdatePolicy.RETRY_INTERVAL_MS
+    val due = updater()
+    runCurrent()
+    assertEquals(UpdateState.Ready(TARGET, silent = true), due.state.value)
+  }
+
+  @Test
+  fun `a forced check skips the throttle`() = runTest(dispatcher) {
+    val updater = updater()
+    var asks = 0
+    updater.refresh {
+      asks++
+      APP_VERSION
+    }
+    runCurrent()
+    updater.refresh(force = true) {
+      asks++
+      APP_VERSION
+    }
+    runCurrent()
+
+    assertEquals(2, asks)
+  }
+
+  @Test
+  fun `turning updates off during verification publishes nothing`() = runTest(dispatcher) {
+    lateinit var updater: AppUpdater
+    archiveFacts = {
+      updater.setEnabled(false)
+      null
+    }
+    updater = updater()
+
+    updater.refresh { TARGET }
+    runCurrent()
+
+    assertEquals(UpdateState.Off, updater.state.value)
+    assertNull(preferences.updateFailedVersion)
+    assertNull(preferences.updateStagedVersion)
+    assertTrue(installer.stages.isEmpty())
+  }
+
+  @Test
+  fun `a live staged session is restored without work`() {
+    seedStaged(sessionId = 45)
+
+    val updater = updater()
+
+    assertEquals(UpdateState.Ready(TARGET, silent = true), updater.state.value)
+    assertTrue(downloader.calls.isEmpty())
+    assertTrue(installer.stages.isEmpty())
+  }
+
+  @Test
+  fun `a pending silent commit is restored as needing confirmation`() {
+    seedStaged(sessionId = 46, needsConfirmation = true)
+
+    assertEquals(UpdateState.NeedsConfirmation(TARGET), updater().state.value)
+  }
+
+  @Test
+  fun `a missing session is restaged from its verified file`() = runTest(dispatcher) {
+    seedStaged(sessionId = 47)
+    installer.live.remove(47)
+    updatesDir.mkdirs()
+    updatesDir.resolve(UpdatePolicy.assetName(TARGET)).writeText("verified")
+
+    val updater = updater()
+    runCurrent()
+
+    assertEquals(UpdateState.Ready(TARGET, silent = true), updater.state.value)
+    assertEquals(1, installer.stages.size)
+    assertTrue(downloader.calls.isEmpty())
+    assertEquals(installer.stages.single(), preferences.updateSessionId)
+  }
+
+  @Test
+  fun `a staged version equal to the app is cleaned during construction`() {
+    seedStaged(version = APP_VERSION, sessionId = 48)
+    updatesDir.mkdirs()
+    val file = updatesDir.resolve("old.apk").apply { writeText("old") }
+
+    val updater = updater()
+
+    assertEquals(UpdateState.Current, updater.state.value)
+    assertTrue(48 in installer.abandoned)
+    assertFalse(file.exists())
+    assertNull(preferences.updateStagedVersion)
+  }
+
+  @Test
+  fun `silent stop commits after three seconds`() = runTest(dispatcher) {
+    val updater = readyUpdater(sdk = 31)
+
+    updater.onStop(userLeaving = true, screenInteractive = true)
+    runCurrent()
+    advanceTimeBy(UpdatePolicy.COMMIT_DELAY_MS - 1)
+    runCurrent()
+    assertTrue(installer.commits.isEmpty())
+
+    advanceTimeBy(1)
+    runCurrent()
+    assertEquals(listOf(51 to TARGET), installer.commits)
+    assertEquals(UpdateState.Installing(TARGET), updater.state.value)
+  }
+
+  @Test
+  fun `returning to the foreground cancels a delayed silent commit`() = runTest(dispatcher) {
+    val updater = readyUpdater(sdk = 31)
+    updater.onStop(userLeaving = true, screenInteractive = true)
+    runCurrent()
+
+    updater.onForeground(true)
+    advanceTimeBy(UpdatePolicy.COMMIT_DELAY_MS)
+    runCurrent()
+
+    assertTrue(installer.commits.isEmpty())
+    assertEquals(UpdateState.Ready(TARGET, silent = true), updater.state.value)
+  }
+
+  @Test
+  fun `dreaming before the delay prevents a silent commit`() = runTest(dispatcher) {
+    val updater = readyUpdater(sdk = 31)
+    updater.onStop(userLeaving = true, screenInteractive = true)
+    runCurrent()
+
+    updater.onDreaming(true)
+    advanceTimeBy(UpdatePolicy.COMMIT_DELAY_MS)
+    runCurrent()
+
+    assertTrue(installer.commits.isEmpty())
+  }
+
+  @Test
+  fun `a stop without user leave on an interactive screen schedules nothing`() = runTest(dispatcher) {
+    val updater = readyUpdater(sdk = 31)
+
+    updater.onStop(userLeaving = false, screenInteractive = true)
+    advanceTimeBy(UpdatePolicy.COMMIT_DELAY_MS)
+    runCurrent()
+
+    assertTrue(installer.commits.isEmpty())
+  }
+
+  @Test
+  fun `screen off schedules only while the app is not in front`() = runTest(dispatcher) {
+    val background = readyUpdater(sdk = 31)
+    background.onScreenOff()
+    runCurrent()
+    advanceTimeBy(UpdatePolicy.COMMIT_DELAY_MS)
+    runCurrent()
+    assertEquals(1, installer.commits.size)
+
+    setUp()
+    val foreground = readyUpdater(sdk = 31)
+    foreground.onForeground(true)
+    foreground.onScreenOff()
+    advanceTimeBy(UpdatePolicy.COMMIT_DELAY_MS)
+    runCurrent()
+    assertTrue(installer.commits.isEmpty())
+  }
+
+  @Test
+  fun `returning to the foreground clears a stuck dreaming flag`() = runTest(dispatcher) {
+    val updater = readyUpdater(sdk = 31)
+    updater.onDreaming(true)
+    updater.onForeground(true)
+    updater.onForeground(false)
+
+    updater.onStop(userLeaving = true, screenInteractive = true)
+    advanceTimeBy(UpdatePolicy.COMMIT_DELAY_MS)
+    runCurrent()
+
+    assertEquals(1, installer.commits.size)
+  }
+
+  @Test
+  fun `API 30 never commits on stop or screen off`() = runTest(dispatcher) {
+    val updater = readyUpdater(sdk = 30)
+
+    updater.onStop(userLeaving = true, screenInteractive = true)
+    updater.onScreenOff()
+    advanceTimeBy(UpdatePolicy.COMMIT_DELAY_MS)
+    runCurrent()
+
+    assertTrue(installer.commits.isEmpty())
+    assertEquals(UpdateState.Ready(TARGET, silent = false), updater.state.value)
+  }
+
+  @Test
+  fun `install now reuses a live session and re-stages one that disappeared`() = runTest(dispatcher) {
+    val reuse = readyUpdater(sdk = 31, file = true)
+    reuse.installNow()
+    runCurrent()
+    assertEquals(listOf(51 to TARGET), installer.commits)
+    assertTrue(installer.stages.isEmpty())
+
+    setUp()
+    val restage = readyUpdater(sdk = 31, file = true)
+    installer.live.remove(51)
+    restage.installNow()
+    runCurrent()
+    assertEquals(1, installer.stages.size)
+    assertEquals(installer.stages.last() to TARGET, installer.commits.single())
+  }
+
+  @Test
+  fun `a user initiated pending result opens confirmation in the foreground`() = runTest(dispatcher) {
+    val updater = readyUpdater(sdk = 31, file = true)
+    updater.onForeground(true)
+    updater.installNow()
+    runCurrent()
+    val confirm = Intent("cz.stremiooffline.tv.CONFIRM")
+
+    updater.onInstallStatus(51, TARGET, PackageInstaller.STATUS_PENDING_USER_ACTION, confirm, null)
+
+    val started = shadowOf(application).nextStartedActivity
+    assertEquals("cz.stremiooffline.tv.CONFIRM", started.action)
+    assertEquals(Intent.FLAG_ACTIVITY_NEW_TASK, started.flags and Intent.FLAG_ACTIVITY_NEW_TASK)
+    assertEquals(UpdateState.Installing(TARGET), updater.state.value)
+  }
+
+  @Test
+  fun `a background user pending result becomes needs confirmation without opening an activity`() = runTest(dispatcher) {
+    val updater = readyUpdater(sdk = 31, file = true)
+    updater.installNow()
+    runCurrent()
+
+    updater.onInstallStatus(
+      51,
+      TARGET,
+      PackageInstaller.STATUS_PENDING_USER_ACTION,
+      Intent("cz.stremiooffline.tv.CONFIRM"),
+      null,
+    )
+
+    assertNull(shadowOf(application).nextStartedActivity)
+    assertEquals(UpdateState.NeedsConfirmation(TARGET), updater.state.value)
+    assertEquals(TARGET, preferences.updateNeedsConfirmation)
+  }
+
+  @Test
+  fun `a silent pending result becomes needs confirmation and is persisted`() = runTest(dispatcher) {
+    val updater = readyUpdater(sdk = 31)
+    updater.onStop(userLeaving = true, screenInteractive = true)
+    advanceTimeBy(UpdatePolicy.COMMIT_DELAY_MS)
+    runCurrent()
+
+    updater.onInstallStatus(
+      51,
+      TARGET,
+      PackageInstaller.STATUS_PENDING_USER_ACTION,
+      Intent("cz.stremiooffline.tv.CONFIRM"),
+      null,
+    )
+
+    assertNull(shadowOf(application).nextStartedActivity)
+    assertEquals(UpdateState.NeedsConfirmation(TARGET), updater.state.value)
+    assertEquals(TARGET, preferences.updateNeedsConfirmation)
+  }
+
+  @Test
+  fun `a status for another session changes nothing`() {
+    val updater = readyUpdater(sdk = 31)
+
+    updater.onInstallStatus(99, TARGET, PackageInstaller.STATUS_SUCCESS, null, null)
+
+    assertEquals(UpdateState.Ready(TARGET, silent = true), updater.state.value)
+    assertNull(preferences.updateFailedVersion)
+  }
+
+  @Test
+  fun `an aborted install keeps the file and install now stages a new session`() = runTest(dispatcher) {
+    val updater = readyUpdater(sdk = 31, file = true)
+    updater.installNow()
+    runCurrent()
+    updater.onInstallStatus(51, TARGET, PackageInstaller.STATUS_FAILURE_ABORTED, null, "cancelled")
+
+    assertEquals(UpdateState.Failed(TARGET, UpdateFailure.Install), updater.state.value)
+    assertNull(preferences.updateSessionId)
+    assertTrue(updatesDir.resolve(UpdatePolicy.assetName(TARGET)).isFile)
+
+    updater.installNow()
+    runCurrent()
+    assertEquals(1, installer.stages.size)
+    assertEquals(installer.stages.last(), installer.commits.last().first)
+  }
+
+  @Test
+  fun `a staging exception leaves a failed state and the verified file`() = runTest(dispatcher) {
+    val updater = readyUpdater(sdk = 31, file = true)
+    installer.live.remove(51)
+    installer.stageFailure = IllegalStateException("stage failed")
+
+    updater.installNow()
+    runCurrent()
+
+    assertEquals(UpdateState.Failed(TARGET, UpdateFailure.Install), updater.state.value)
+    assertTrue(updatesDir.resolve(UpdatePolicy.assetName(TARGET)).isFile)
+  }
+
+  @Test
+  fun `turning updates off cancels a suspended download and cleans everything`() = runTest(dispatcher) {
+    seedStaged(version = "0.7.272", sessionId = 52)
+    updatesDir.mkdirs()
+    updatesDir.resolve("old.apk").writeText("old")
+    downloader.block()
+    val updater = updater()
+
+    updater.refresh { "0.7.273" }
+    runCurrent()
+    assertTrue(downloader.entered.isCompleted)
+    assertTrue(52 in installer.abandoned)
+    installer.live += 77
+    preferences.updateStagedVersion = "0.7.273"
+    preferences.updateSessionId = 77
+
+    updater.setEnabled(false)
+    runCurrent()
+
+    assertTrue(downloader.cancelled)
+    assertTrue(77 in installer.abandoned)
+    assertEquals(UpdateState.Off, updater.state.value)
+    assertFalse(preferences.autoUpdate)
+    assertTrue(updatesDir.listFiles().isNullOrEmpty())
+    assertNull(preferences.updateStagedVersion)
+    assertTrue(installer.stages.isEmpty())
+  }
+
+  @Test
+  fun `offer throttle follows the twenty four hour interval`() = runTest(dispatcher) {
+    seedStaged(sessionId = 53, needsConfirmation = true)
+    val updater = updater()
+    assertTrue(updater.offerDue())
+
+    updater.offerShown()
+    assertFalse(updater.offerDue())
+    now += UpdatePolicy.OFFER_INTERVAL_MS - 1
+    assertFalse(updater.offerDue())
+    now += 1
+    assertTrue(updater.offerDue())
+  }
+
+  @Test
+  fun `silent ready state never offers confirmation`() {
+    seedStaged(sessionId = 54)
+
+    assertFalse(updater(sdk = 31).offerDue())
+  }
+
+  private fun readyUpdater(sdk: Int, file: Boolean = false): AppUpdater {
+    seedStaged(sessionId = nextSessionId++)
+    if (file) {
+      updatesDir.mkdirs()
+      updatesDir.resolve(UpdatePolicy.assetName(TARGET)).writeText("verified")
+    }
+    return updater(sdk = sdk)
+  }
+
+  private fun seedStaged(
+    version: String = TARGET,
+    sessionId: Int,
+    needsConfirmation: Boolean = false,
+  ) {
+    preferences.updateStagedVersion = version
+    preferences.updateSessionId = sessionId
+    preferences.updateNeedsConfirmation = if (needsConfirmation) version else null
+    installer.live += sessionId
+    if (sessionId >= nextSessionId) nextSessionId = sessionId + 1
+  }
+
+  private fun updater(sdk: Int = 31): AppUpdater = AppUpdater(
+    appContext = application,
+    preferences = preferences,
+    appVersion = APP_VERSION,
+    sdk = sdk,
+    downloader = downloader,
+    installer = installer,
+    facts = { file -> archiveFacts(file) },
+    installedFacts = { PackageFacts(PACKAGE, Versions.code(APP_VERSION).toLong(), setOf("installer")) },
+    baseUrl = BASE_URL,
+    clock = { now },
+    scope = CoroutineScope(SupervisorJob() + dispatcher),
+    mainScope = CoroutineScope(SupervisorJob() + dispatcher),
+    updatesDir = updatesDir,
+  )
+
+  private var nextSessionId = 51
+
+  private fun factsFor(name: String): PackageFacts? {
+    val match = Regex("stremio-offline-tv-(.+)\\.apk").matchEntire(name) ?: return null
+    return PackageFacts(PACKAGE, Versions.code(match.groupValues[1]).toLong(), setOf("installer"))
+  }
+
+  private class FakeDownloader : Downloader {
+    val calls = mutableListOf<Pair<String, File>>()
+    var result: DownloadResult = DownloadResult.Done
+    private var gate: CompletableDeferred<Unit>? = null
+    lateinit var entered: CompletableDeferred<Unit>
+    var cancelled = false
+
+    fun block() {
+      entered = CompletableDeferred()
+      gate = CompletableDeferred()
+    }
+
+    override suspend fun download(url: String, target: File): DownloadResult {
+      calls += url to target
+      val waiting = gate
+      if (waiting != null) {
+        entered.complete(Unit)
+        try {
+          waiting.await()
+        } catch (error: CancellationException) {
+          cancelled = true
+          throw error
+        }
+      }
+      if (result == DownloadResult.Done) {
+        target.parentFile?.mkdirs()
+        target.writeText("apk")
+      }
+      return result
+    }
+  }
+
+  private class FakeInstaller : Installer {
+    val live = mutableSetOf<Int>()
+    val stages = mutableListOf<Int>()
+    val commits = mutableListOf<Pair<Int, String>>()
+    val abandoned = mutableListOf<Int>()
+    var stageFailure: Exception? = null
+    private var nextId = 100
+
+    override fun stage(context: Context, file: File, silent: Boolean): Int {
+      stageFailure?.let { throw it }
+      require(file.isFile) { "The staged file must exist" }
+      val id = nextId++
+      stages += id
+      live += id
+      return id
+    }
+
+    override fun commit(context: Context, sessionId: Int, version: String) {
+      commits += sessionId to version
+    }
+
+    override fun abandon(context: Context, sessionId: Int) {
+      abandoned += sessionId
+      live.remove(sessionId)
+    }
+
+    override fun exists(context: Context, sessionId: Int): Boolean = sessionId in live
+  }
+
+  companion object {
+    private const val PACKAGE = "cz.stremiooffline.tv"
+    private const val APP_VERSION = "0.7.271"
+    private const val TARGET = "0.7.272"
+    private const val BASE_URL = "https://x/releases/download"
+  }
+}
