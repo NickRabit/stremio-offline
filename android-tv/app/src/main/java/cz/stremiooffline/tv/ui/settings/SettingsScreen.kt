@@ -26,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -86,6 +87,11 @@ import cz.stremiooffline.tv.ui.components.TvTextField
 import cz.stremiooffline.tv.ui.profiles.AvatarPickerScreen
 import cz.stremiooffline.tv.ui.signin.messageRes
 import cz.stremiooffline.tv.ui.theme.Tokens
+import cz.stremiooffline.tv.update.LocalUpdates
+import cz.stremiooffline.tv.update.NoUpdates
+import cz.stremiooffline.tv.update.UpdateFailure
+import cz.stremiooffline.tv.update.UpdateState
+import cz.stremiooffline.tv.update.versionOrNull
 import java.util.Locale
 import kotlinx.coroutines.android.awaitFrame
 import kotlinx.coroutines.flow.collect
@@ -124,6 +130,8 @@ const val TagSettingsRowIdleScreen = "settings_row_idle_screen"
 const val TagSettingsRowClearHistory = "settings_row_clear_history"
 const val TagSettingsRowDevice = "settings_row_device"
 const val TagSettingsRowVersion = "settings_row_version"
+const val TagSettingsRowAutoUpdate = "settings_row_auto_update"
+const val TagSettingsRowInstallUpdate = "settings_row_install_update"
 const val TagSettingsRowDiagnostics = "settings_row_diagnostics"
 const val TagSettingsPanel = "settings_panel"
 const val TagSettingsSignOutCancel = "settings_sign_out_cancel"
@@ -165,6 +173,9 @@ fun SettingsRoute(
   child: Boolean = false,
 ) {
   val viewModel = viewModel<SettingsViewModel>(factory = SettingsViewModel.factory(api, onLocale))
+  val updates = LocalUpdates.current
+  val updateState by updates.state.collectAsState()
+  val updateEnabled by updates.enabled.collectAsState()
   var avatarPickerOpen by remember { mutableStateOf(false) }
   if (avatarPickerOpen) {
     AvatarPickerScreen(
@@ -228,6 +239,10 @@ fun SettingsRoute(
     address = api.serverAddress,
     username = username,
     appVersion = appVersion,
+    autoUpdate = if (child || updates === NoUpdates) null else updateEnabled,
+    updateState = updateState,
+    onToggleAutoUpdate = { updates.setEnabled(!updateEnabled) },
+    onInstallUpdate = updates::installNow,
     deviceModel = Build.MODEL.orEmpty(),
     deviceRelease = Build.VERSION.RELEASE.orEmpty(),
     capabilities = capabilities,
@@ -308,6 +323,10 @@ fun SettingsScreen(
   address: String,
   username: String,
   appVersion: String,
+  autoUpdate: Boolean? = null,
+  updateState: UpdateState = UpdateState.Off,
+  onToggleAutoUpdate: () -> Unit = {},
+  onInstallUpdate: () -> Unit = {},
   deviceModel: String,
   deviceRelease: String,
   capabilities: ClientCapabilitiesDto,
@@ -455,6 +474,25 @@ fun SettingsScreen(
   val decodeLine = decodedLabels(capabilities).joinToString(" · ")
   val passthroughLine = passthroughLabels(capabilities).let {
     if (it.isEmpty()) "" else stringResource(R.string.tv_passthrough) + " " + it.joinToString(" · ")
+  }
+  val autoUpdateNote = if (autoUpdate != true) {
+    stringResource(R.string.tv_auto_update_note)
+  } else {
+    when (updateState) {
+      UpdateState.Off, UpdateState.Current -> stringResource(R.string.tv_auto_update_note)
+      is UpdateState.Downloading -> stringResource(R.string.tv_update_downloading, updateState.version)
+      is UpdateState.Ready -> stringResource(
+        if (updateState.silent) R.string.tv_update_ready_silent else R.string.tv_update_ready_confirm,
+        updateState.version,
+      )
+      is UpdateState.NeedsConfirmation -> stringResource(R.string.tv_update_ready_confirm, updateState.version)
+      is UpdateState.Installing -> stringResource(R.string.tv_update_installing, updateState.version)
+      is UpdateState.Failed -> stringResource(
+        if (updateState.failure == UpdateFailure.Install) R.string.tv_update_failed_install
+        else R.string.tv_update_failed_download,
+        updateState.version,
+      )
+    }
   }
 
   Column(
@@ -677,6 +715,33 @@ fun SettingsScreen(
         noteColor = Tokens.Gold,
         modifier = Modifier.testTag(TagSettingsRowVersion),
       )
+      if (autoUpdate != null) {
+        ToggleRow(
+          label = stringResource(R.string.tv_auto_update),
+          note = autoUpdateNote,
+          value = stringResource(if (autoUpdate) R.string.tv_on else R.string.tv_off),
+          onToggle = onToggleAutoUpdate,
+          modifier = Modifier.testTag(TagSettingsRowAutoUpdate),
+        )
+      }
+      if (autoUpdate == true && (
+          updateState is UpdateState.Ready ||
+            updateState is UpdateState.NeedsConfirmation ||
+            updateState is UpdateState.Failed && updateState.failure == UpdateFailure.Install
+          )
+      ) {
+        val version = updateState.versionOrNull().orEmpty()
+        DiagnosticsRow(
+          label = stringResource(R.string.tv_update_install, version),
+          note = stringResource(
+            if (updateState is UpdateState.Ready && updateState.silent) R.string.tv_update_install_silent_note
+            else R.string.tv_update_install_confirm_note,
+          ),
+          value = null,
+          onClick = onInstallUpdate,
+          modifier = Modifier.testTag(TagSettingsRowInstallUpdate),
+        )
+      }
       DiagnosticsRow(
         label = stringResource(R.string.tv_send_diagnostics),
         note = stringResource(R.string.tv_send_diagnostics_note),

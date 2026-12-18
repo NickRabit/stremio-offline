@@ -1,0 +1,30 @@
+package cz.stremiooffline.tv.update
+
+import kotlinx.coroutines.flow.MutableStateFlow
+
+class FakeUpdateController(
+  state: UpdateState = UpdateState.Off,
+  enabled: Boolean = true,
+) : UpdateController {
+  override val state = MutableStateFlow(state)
+  override val enabled = MutableStateFlow(enabled)
+  var offerDue: Boolean = false
+  var installNowCalls = 0
+  var offerShownCalls = 0
+  var setEnabledCalls = 0
+
+  override fun setEnabled(enabled: Boolean) {
+    setEnabledCalls++
+    this.enabled.value = enabled
+  }
+
+  override fun installNow() {
+    installNowCalls++
+  }
+
+  override fun offerDue(): Boolean = offerDue
+
+  override fun offerShown() {
+    offerShownCalls++
+  }
+}

@@ -53,6 +53,72 @@ open class TvPreferences(context: Context) {
       }.apply()
     }
 
+  open var autoUpdate: Boolean
+    get() = prefs.getBoolean(KEY_AUTO_UPDATE, true)
+    set(value) {
+      prefs.edit().putBoolean(KEY_AUTO_UPDATE, value).apply()
+    }
+
+  open var updateOfferShownAt: Long?
+    get() = prefs.longOrNull(KEY_UPDATE_OFFER_SHOWN_AT)
+    set(value) {
+      prefs.edit().putLongOrRemove(KEY_UPDATE_OFFER_SHOWN_AT, value).apply()
+    }
+
+  open var updateLastCheckAt: Long?
+    get() = prefs.longOrNull(KEY_UPDATE_LAST_CHECK_AT)
+    set(value) {
+      prefs.edit().putLongOrRemove(KEY_UPDATE_LAST_CHECK_AT, value).apply()
+    }
+
+  open var updateFailedVersion: String?
+    get() = prefs.getString(KEY_UPDATE_FAILED_VERSION, null)
+    set(value) {
+      prefs.edit().putStringOrRemove(KEY_UPDATE_FAILED_VERSION, value).apply()
+    }
+
+  open var updateFailedAt: Long?
+    get() = prefs.longOrNull(KEY_UPDATE_FAILED_AT)
+    set(value) {
+      prefs.edit().putLongOrRemove(KEY_UPDATE_FAILED_AT, value).apply()
+    }
+
+  open var updateStagedVersion: String?
+    get() = prefs.getString(KEY_UPDATE_STAGED_VERSION, null)
+    set(value) {
+      prefs.edit().putStringOrRemove(KEY_UPDATE_STAGED_VERSION, value).apply()
+    }
+
+  open var updateSessionId: Int?
+    get() = prefs.intOrNull(KEY_UPDATE_SESSION_ID)
+    set(value) {
+      prefs.edit().putIntOrRemove(KEY_UPDATE_SESSION_ID, value).apply()
+    }
+
+  open var updateNeedsConfirmation: String?
+    get() = prefs.getString(KEY_UPDATE_NEEDS_CONFIRMATION, null)
+    set(value) {
+      prefs.edit().putStringOrRemove(KEY_UPDATE_NEEDS_CONFIRMATION, value).apply()
+    }
+
+  private fun android.content.SharedPreferences.longOrNull(key: String): Long? =
+    if (contains(key)) getLong(key, 0L) else null
+
+  private fun android.content.SharedPreferences.intOrNull(key: String): Int? =
+    if (contains(key)) getInt(key, 0) else null
+
+  private fun android.content.SharedPreferences.Editor.putLongOrRemove(key: String, value: Long?) = apply {
+    if (value == null) remove(key) else putLong(key, value)
+  }
+
+  private fun android.content.SharedPreferences.Editor.putIntOrRemove(key: String, value: Int?) = apply {
+    if (value == null) remove(key) else putInt(key, value)
+  }
+
+  private fun android.content.SharedPreferences.Editor.putStringOrRemove(key: String, value: String?) = apply {
+    if (value == null) remove(key) else putString(key, value)
+  }
+
   companion object {
     const val FILE = "stremio_offline_tv_prefs"
     const val KEY_PREFER_CONVERSION = "prefer_conversion"
@@ -61,6 +127,14 @@ open class TvPreferences(context: Context) {
     const val KEY_IDLE_SCREEN_MINUTES = "idle_screen_minutes"
     const val KEY_DEVICE_STREAM_SORT = "device_stream_sort"
     const val KEY_DEVICE_NAME = "device_name"
+    const val KEY_AUTO_UPDATE = "auto_update"
+    const val KEY_UPDATE_OFFER_SHOWN_AT = "update_offer_shown_at"
+    const val KEY_UPDATE_LAST_CHECK_AT = "update_last_check_at"
+    const val KEY_UPDATE_FAILED_VERSION = "update_failed_version"
+    const val KEY_UPDATE_FAILED_AT = "update_failed_at"
+    const val KEY_UPDATE_STAGED_VERSION = "update_staged_version"
+    const val KEY_UPDATE_SESSION_ID = "update_session_id"
+    const val KEY_UPDATE_NEEDS_CONFIRMATION = "update_needs_confirmation"
     val IDLE_SCREEN_CHOICES = listOf(0, 5, 10, 15, 30)
   }
 }

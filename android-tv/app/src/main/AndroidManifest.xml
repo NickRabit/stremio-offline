@@ -3,6 +3,8 @@
 
   <uses-permission android:name="android.permission.INTERNET" />
   <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+  <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 
   <uses-feature
       android:name="android.software.leanback"
@@ -58,6 +60,10 @@
         android:name=".watchnext.WatchNextArtProvider"
         android:authorities="${applicationId}.watchnextart"
         android:exported="true" />
+
+    <receiver
+        android:name=".update.UpdateInstallReceiver"
+        android:exported="false" />
 
     <!-- Below API 33 AppCompat stores the per-app interface locale here so it survives a
          restart; from API 33 the platform LocaleManager owns it. -->

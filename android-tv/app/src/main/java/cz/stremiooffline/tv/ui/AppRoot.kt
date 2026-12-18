@@ -85,6 +85,8 @@ import cz.stremiooffline.tv.ui.signin.SignInMode
 import cz.stremiooffline.tv.ui.signin.SignInViewModel
 import cz.stremiooffline.tv.ui.theme.Tokens
 import cz.stremiooffline.tv.ui.theme.appBackground
+import cz.stremiooffline.tv.update.AppUpdater
+import cz.stremiooffline.tv.update.LocalUpdates
 import cz.stremiooffline.tv.watchnext.WatchNextPublisher
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -499,9 +501,17 @@ private fun AppContent() {
 
     is SessionState.SignedIn -> {
       val lifecycleOwner = LocalLifecycleOwner.current
-      DisposableEffect(lifecycleOwner, state.api) {
+      val updates = LocalUpdates.current
+      val api = state.api
+      LaunchedEffect(api, updates) {
+        if (updates is AppUpdater) updates.refresh { api.serverVersion() }
+      }
+      DisposableEffect(lifecycleOwner, api, updates) {
         val observer = LifecycleEventObserver { _, event ->
-          if (event == Lifecycle.Event.ON_RESUME) session.refreshPolicy()
+          if (event == Lifecycle.Event.ON_RESUME) {
+            session.refreshPolicy()
+            if (updates is AppUpdater) updates.refresh { api.serverVersion() }
+          }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }

@@ -1,0 +1,171 @@
+@file:OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
+
+package cz.stremiooffline.tv.ui.settings
+
+import android.content.Intent
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.requestFocus
+import androidx.test.core.app.ActivityScenario
+import androidx.test.core.app.ApplicationProvider
+import cz.stremiooffline.tv.data.SettingsResponse
+import cz.stremiooffline.tv.ui.FakeTvApi
+import cz.stremiooffline.tv.update.FakeUpdateController
+import cz.stremiooffline.tv.update.LocalUpdates
+import cz.stremiooffline.tv.update.UpdateController
+import cz.stremiooffline.tv.update.UpdateFailure
+import cz.stremiooffline.tv.update.UpdateState
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w960dp-h540dp-xhdpi")
+class SettingsAutoUpdateTest {
+  @get:Rule val compose = createEmptyComposeRule()
+
+  private lateinit var scenario: ActivityScenario<ComponentActivity>
+
+  @Before
+  fun launchHost() {
+    scenario = ActivityScenario.launch(
+      Intent(ApplicationProvider.getApplicationContext(), ComponentActivity::class.java)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+    )
+  }
+
+  @After
+  fun closeHost() {
+    scenario.close()
+  }
+
+  @Test
+  fun `an adult toggles automatic updates with the center key`() {
+    val updates = FakeUpdateController(state = UpdateState.Current, enabled = true)
+    mount(updates)
+
+    compose.onNodeWithTag(TagSettingsRowAutoUpdate)
+      .assertTextContains("Automatic updates", substring = true)
+      .assertTextContains("On", substring = true)
+      .requestFocus()
+      .assertIsFocused()
+    press(Key.DirectionCenter)
+
+    assertEquals(1, updates.setEnabledCalls)
+    assertFalse(updates.enabled.value)
+  }
+
+  @Test
+  fun `child accounts and a missing provider hide both update rows`() {
+    mount(
+      FakeUpdateController(state = UpdateState.Ready("0.7.272", silent = false), enabled = true),
+      child = true,
+    )
+    compose.onNodeWithTag(TagSettingsRowAutoUpdate).assertDoesNotExist()
+    compose.onNodeWithTag(TagSettingsRowInstallUpdate).assertDoesNotExist()
+  }
+
+  @Test
+  fun `the default provider has no update toggle`() {
+    mount(updates = null)
+
+    compose.onNodeWithTag(TagSettingsRowAutoUpdate).assertDoesNotExist()
+    compose.onNodeWithTag(TagSettingsRowInstallUpdate).assertDoesNotExist()
+  }
+
+  @Test
+  fun `a silent ready update is reachable with the D-pad and installs on center`() {
+    val updates = FakeUpdateController(state = UpdateState.Ready("0.7.272", silent = true), enabled = true)
+    mount(updates)
+
+    compose.onNodeWithTag(TagSettingsRowInstallUpdate)
+      .assertTextContains("0.7.272", substring = true)
+    compose.onNodeWithTag(TagSettingsRowAutoUpdate).requestFocus().assertIsFocused()
+    press(Key.DirectionDown)
+    compose.onNodeWithTag(TagSettingsRowInstallUpdate).assertIsFocused()
+    press(Key.DirectionCenter)
+
+    assertEquals(1, updates.installNowCalls)
+  }
+
+  @Test
+  fun `install is shown for a failed install and hidden for non-install states`() {
+    val updates = FakeUpdateController(state = UpdateState.Current, enabled = true)
+    mount(updates)
+    compose.onNodeWithTag(TagSettingsRowInstallUpdate).assertDoesNotExist()
+
+    updates.state.value = UpdateState.Failed("0.7.272", UpdateFailure.Download)
+    compose.waitForIdle()
+    compose.onNodeWithTag(TagSettingsRowInstallUpdate).assertDoesNotExist()
+
+    updates.state.value = UpdateState.Failed("0.7.272", UpdateFailure.Install)
+    compose.waitForIdle()
+    compose.onNodeWithTag(TagSettingsRowInstallUpdate)
+      .assertTextContains("0.7.272", substring = true)
+  }
+
+  @Test
+  fun `the toggle note describes a download in progress`() {
+    mount(FakeUpdateController(state = UpdateState.Downloading("0.7.272"), enabled = true))
+
+    compose.onNodeWithTag(TagSettingsRowAutoUpdate)
+      .assertTextContains("Downloading version 0.7.272", substring = true)
+  }
+
+  private fun mount(
+    updates: UpdateController?,
+    child: Boolean = false,
+  ) {
+    val api = FakeTvApi().apply {
+      settingsValue = SettingsResponse(uiLanguage = "en", audioLanguage = "en", subtitleLanguage = "cs", startView = "home")
+    }
+    scenario.onActivity { activity ->
+      activity.setContent {
+        if (updates == null) {
+          SettingsRoute(
+            api = api,
+            username = "demo",
+            focusRequester = remember { FocusRequester() },
+            onSignOut = {},
+            onLocale = {},
+            child = child,
+          )
+        } else {
+          CompositionLocalProvider(LocalUpdates provides updates) {
+            SettingsRoute(
+              api = api,
+              username = "demo",
+              focusRequester = remember { FocusRequester() },
+              onSignOut = {},
+              onLocale = {},
+              child = child,
+            )
+          }
+        }
+      }
+    }
+    compose.waitForIdle()
+  }
+
+  private fun press(key: Key) {
+    compose.onRoot().performKeyInput { pressKey(key) }
+    compose.waitForIdle()
+  }
+}
