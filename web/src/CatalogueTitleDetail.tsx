@@ -75,7 +75,7 @@ export interface CatalogueTitleDetailProps {
   secureMode?: boolean;
   /** The catalogue watchlist, drawn as the Favourite action. Its accessible name stays the watchlist's. */
   favorite?: boolean;
-  onToggleFavorite?: (favorite: boolean) => void;
+  onToggleFavorite?: (favorite: boolean) => void | Promise<unknown>;
   onAddToList?: () => void;
   favoriteDisabled?: boolean;
   favoriteAriaLabel?: string;
@@ -100,7 +100,7 @@ export interface CatalogueTitleDetailProps {
    *  the store keeps resume positions, so "seen" is that nothing is left to resume. */
   watched?: boolean;
   watchedLabel?: string;
-  onToggleWatched?: () => void;
+  onToggleWatched?: () => void | Promise<unknown>;
   /** Whether this account may use per-film and per-episode watched state. */
   watchHistory?: boolean;
   /** `startAt` (seconds) starts the stream there instead of at its own saved position. */
@@ -157,6 +157,18 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
   const titleStatus = useTitleStatus(type, id, true);
   const reloadWatched = watched.reload;
   const reloadTitleStatus = titleStatus.reload;
+  const markWatched = async (request: Parameters<typeof watched.mark>[0]): Promise<boolean> => {
+    const marked = await watched.mark(request);
+    if (marked) reloadTitleStatus();
+    return marked;
+  };
+  const toggleFavorite = onToggleFavorite ? async (next: boolean) => {
+    try {
+      await onToggleFavorite(next);
+    } finally {
+      reloadTitleStatus();
+    }
+  } : undefined;
   // A play that finished, or a position forgotten elsewhere, changes the marks behind this detail.
   const progressStamp = `${progress?.position ?? ""}|${[...(startedEpisodeIds ?? [])].sort().join(",")}`;
   const firstStamp = useRef(progressStamp);
@@ -591,14 +603,14 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
     } : {})}
     {...(watched.answer?.enabled && watched.answer.type === "series" ? {
       watchedMenu: {
-        onSeason: (season: number, nextWatched: boolean) => void watched.mark({ scope: "season", season, watched: nextWatched }),
+        onSeason: (season: number, nextWatched: boolean) => void markWatched({ scope: "season", season, watched: nextWatched }),
         onUpTo: (key: string) => {
           const row = pickerEpisodes.find((candidate) => candidate.key === key);
           if (typeof row?.season === "number" && typeof row.episode === "number") {
-            void watched.mark({ scope: "upTo", season: row.season, episode: row.episode, watched: true });
+            void markWatched({ scope: "upTo", season: row.season, episode: row.episode, watched: true });
           }
         },
-        onShow: (nextWatched: boolean) => void watched.mark({ scope: "title", watched: nextWatched }),
+        onShow: (nextWatched: boolean) => void markWatched({ scope: "title", watched: nextWatched }),
       },
     } : {})}
   />;
@@ -615,13 +627,21 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
   const toggleWatched = overrideWatched ? async () => {
     const nextWatched = !currentWatched;
     const marked = type === "movie"
-      ? await watched.mark({ scope: "title", watched: nextWatched })
+      ? await markWatched({ scope: "title", watched: nextWatched })
       : shownEpisode && typeof shownEpisode.season === "number" && typeof shownEpisode.episode === "number"
-        ? await watched.mark({ scope: "episode", season: shownEpisode.season, episode: shownEpisode.episode, watched: nextWatched })
+        ? await markWatched({ scope: "episode", season: shownEpisode.season, episode: shownEpisode.episode, watched: nextWatched })
         : false;
     // Seen means there is nothing left to resume; marking it unseen keeps the position.
     if (marked && nextWatched && progress && firstPlayable && onClearProgress) await onClearProgress(firstPlayable);
-  } : appOnToggleWatched;
+  } : appOnToggleWatched
+    ? async () => {
+      try {
+        await appOnToggleWatched();
+      } finally {
+        reloadTitleStatus();
+      }
+    }
+    : undefined;
 
   return <div className="catalogue-title-detail">
     {offlineResumeRow && <div className="offline-resume" role="status">
@@ -659,7 +679,7 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
       copyPending={copyPending}
       trailerPending={trailerPending}
       {...(chips ? { chips } : {})}
-      {...(onToggleFavorite ? { favorite: favorite ?? false, onToggleFavorite, favoriteDisabled, ...(favoriteAriaLabel ? { favoriteAriaLabel } : {}), ...(favoriteTitle ? { favoriteTitle } : {}) } : {})}
+      {...(toggleFavorite ? { favorite: favorite ?? false, onToggleFavorite: toggleFavorite, favoriteDisabled, ...(favoriteAriaLabel ? { favoriteAriaLabel } : {}), ...(favoriteTitle ? { favoriteTitle } : {}) } : {})}
       {...(onAddToList ? { onAddToList } : {})}
       titleStatus={titleStatus.answer}
       onTitleStatus={(status) => titleStatus.set(status, name)}

@@ -51,7 +51,7 @@ interface Props {
   favorite: boolean;
   progress?: { position: number; duration: number };
   progressRevision?: number;
-  onToggleFavorite: (favorite: boolean) => void;
+  onToggleFavorite: (favorite: boolean) => void | Promise<unknown>;
   /** Forgets one file's saved position; true once the owner's write and refresh succeeded. */
   onResetProgress: (path: string) => Promise<boolean>;
   /** Marks the row on screen as seen, or takes that back. Only the caller knows where a file's own
@@ -60,6 +60,7 @@ interface Props {
   watchState?: { watched: boolean; onToggle: () => Promise<void> };
   titleStatus?: TitleStatusAnswer | null;
   onTitleStatus?: (status: TitleStatus | null) => void;
+  onTitleStatusReload?: () => void;
   /** Plays one of this library's own files. The identity the detail already resolved travels with
    *  it, so the player can offer the title's other sources without resolving it a second time. */
   onPlay: (stream: Stream, fromBeginning: boolean | undefined, catalogue: CatalogueRef | null) => void;
@@ -103,7 +104,7 @@ interface Props {
 /** The show each opened series folder was bound to, so its next episode's hero is ready at once. */
 const knownSeries = new Map<string, CatalogueRef>();
 
-export function LocalLibraryDetail({ item, favorite, progress, progressRevision = 0, onToggleFavorite, onResetProgress, onToggleWatched, watchState, titleStatus, onTitleStatus, onPlay, onOpenFolder, uiLanguage, secureMode, onTrailer, onGallery, accountScope = "", onPlayAlternative, onSaveAlternative, onDownloadToDevice: downloadToDevice, preferredLanguage, realDebridConfigured = false, sourceProfiles = null, defaultSort, episodes, episodeTitle, seriesKey, hideSpoilers }: Props) {
+export function LocalLibraryDetail({ item, favorite, progress, progressRevision = 0, onToggleFavorite, onResetProgress, onToggleWatched, watchState, titleStatus, onTitleStatus, onTitleStatusReload, onPlay, onOpenFolder, uiLanguage, secureMode, onTrailer, onGallery, accountScope = "", onPlayAlternative, onSaveAlternative, onDownloadToDevice: downloadToDevice, preferredLanguage, realDebridConfigured = false, sourceProfiles = null, defaultSort, episodes, episodeTitle, seriesKey, hideSpoilers }: Props) {
   useI18n();
   const { child } = useChildMode();
   const [sources, setSources] = useState<Stream[] | null>(null);
@@ -134,6 +135,8 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
   const ownKind = standaloneFilm ? "movie" : looseEpisode ? "series" : null;
   const fileWatched = useWatchedTitle(ownKind ?? "movie", ownKind ? `local:${item.path}` : undefined, ownKind !== null && !watchState);
   const fileTitleStatus = useTitleStatus(ownKind ?? "movie", ownKind ? `local:${item.path}` : undefined, ownKind !== null && !watchState);
+  const reloadFileTitleStatus = fileTitleStatus.reload;
+  const reloadTitleStatus = onTitleStatusReload ?? reloadFileTitleStatus;
   const selectedKey = selected ? sourceIdentity(selected) : null;
   const currentSelection = useRef(selectedKey);
   currentSelection.current = selectedKey;
@@ -256,21 +259,25 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
     ? {
       watched: ownWatched(),
       onToggle: async () => {
-        const next = !ownWatched();
-        const marked = ownKind === "movie"
-          ? await fileWatched.mark({ scope: "title", watched: next })
-          : looseEpisode
-            ? await fileWatched.mark({ scope: "episode", ...looseEpisode, watched: next, episodes: [looseEpisode] })
-            : false;
-        // Seen means nothing left to resume: the position goes, the show's pointer stays where the
-        // mark put it, and the caller reloads its listing either way.
-        if (marked && next && selectedPath && onToggleWatched) {
-          const key = currentSelection.current;
-          await onToggleWatched(selectedPath, { seen: true });
-          if (key && currentSelection.current === key) {
-            progressEpoch.current += 1;
-            setSaved({ sourceKey: key, position: 0, duration: 0 });
+        try {
+          const next = !ownWatched();
+          const marked = ownKind === "movie"
+            ? await fileWatched.mark({ scope: "title", watched: next })
+            : looseEpisode
+              ? await fileWatched.mark({ scope: "episode", ...looseEpisode, watched: next, episodes: [looseEpisode] })
+              : false;
+          // Seen means nothing left to resume: the position goes, the show's pointer stays where the
+          // mark put it, and the caller reloads its listing either way.
+          if (marked && next && selectedPath && onToggleWatched) {
+            const key = currentSelection.current;
+            await onToggleWatched(selectedPath, { seen: true });
+            if (key && currentSelection.current === key) {
+              progressEpoch.current += 1;
+              setSaved({ sourceKey: key, position: 0, duration: 0 });
+            }
           }
+        } finally {
+          reloadTitleStatus();
         }
       },
     }
@@ -279,7 +286,6 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
   // Until the history has answered, the position-only action must not stand in for it.
   const ownPending = ownKind !== null && !watchState && fileWatched.answer === null;
   const reloadOwnWatched = fileWatched.reload;
-  const reloadFileTitleStatus = fileTitleStatus.reload;
   const watchedRevision = useRef(progressRevision);
   useEffect(() => {
     if (watchedRevision.current === progressRevision) return;
@@ -458,12 +464,18 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
     {...(description ? { description } : {})}
     chips={chips}
     favorite={favorite}
-    onToggleFavorite={onToggleFavorite}
+    onToggleFavorite={async (next) => {
+      try {
+        await onToggleFavorite(next);
+      } finally {
+        reloadTitleStatus();
+      }
+    }}
     {...(listTitle ? { onAddToList: () => setAddToListOpen(true) } : {})}
     titleStatus={titleStatus ?? fileTitleStatus.answer}
     {...(onTitleStatus
       ? { onTitleStatus }
-      : !watchState && fileWatched.answer?.enabled
+      : !watchState && fileTitleStatus.answer?.enabled
         ? { onTitleStatus: (status: TitleStatus | null) => fileTitleStatus.set(status, title) }
         : {})}
     episodes={episodes}
@@ -514,7 +526,13 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
       : ownPending
         ? { watched: false, watchedLabel: t("mediaServer.markWatched"), watchedDisabled: true, onToggleWatched: () => undefined }
       : selectedPath && onToggleWatched && saved && saved.position > 0
-        ? { watched: false, watchedLabel: t("mediaServer.markWatched"), onToggleWatched: () => onToggleWatched(selectedPath) }
+        ? { watched: false, watchedLabel: t("mediaServer.markWatched"), onToggleWatched: async () => {
+          try {
+            await onToggleWatched(selectedPath);
+          } finally {
+            if (!watchState) reloadTitleStatus();
+          }
+        } }
         : {})}
     // The device action is the caller's: it fetches its own file from its path and hands every other
     // row to the server, which downloads it on the viewer's behalf. It is the row on screen that

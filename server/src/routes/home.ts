@@ -700,7 +700,7 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): Ho
     const notDropped = (item: { identity?: ResumeIdentity; updatedAt: string }): boolean => {
       if (!item.identity) return true;
       const markedAt = dropped.get(titleStatusKey(item.identity.type, item.identity.id));
-      return markedAt === undefined || !(Date.parse(item.updatedAt) <= Date.parse(markedAt));
+      return markedAt === undefined || Date.parse(item.updatedAt) > Date.parse(markedAt);
     };
     const imdbOf = imdbOfTmdb
       ? (type: "movie" | "series", tmdbId: number) => imdbOfTmdb(type, tmdbId) ?? undefined

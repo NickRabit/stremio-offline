@@ -1093,7 +1093,7 @@ export interface UserViews {
 export interface ProgressEntry { key: string; position: number; duration: number; title: string; path?: string; poster?: string; addonKey?: string; stableKey?: string; remote?: { libraryId: string; itemId: string; mediaSourceId: string }; series?: { id: string; name: string; season: number; episode: number }; pending?: true; updatedAt: string }
 export interface WatchedEpisodeState { season: number; episode: number; watched: boolean; plays: number; lastPlayed?: string; source: "row" | "remote" }
 export type TitleStatus = "watching" | "planned" | "finished" | "dropped";
-export interface TitleStatusAnswer { status: TitleStatus | null; explicit: boolean }
+export interface TitleStatusAnswer { enabled: boolean; status: TitleStatus | null; explicit: boolean }
 export type WatchedTitleAnswer =
   | { enabled: false }
   | { enabled: true; type: "movie"; id: string; watched: boolean; plays: number; lastPlayed?: string; source?: "row" | "remote" }

@@ -271,14 +271,17 @@ const mount = async (libraries: LibraryRecord[], entries: LibraryEntry[] = [], a
       const marker = type === "series" ? state.markers?.[id] : undefined;
       const activity = [...progress.map(([, row]) => row.updatedAt), ...(marker ? [marker.updatedAt] : [])];
       const lastActivity = activity.sort().at(-1);
-      return effectiveTitleStatus({
-        stored: storedStatusOf(state.titleStatus ?? {}, type, [...ids]),
-        ...(lastActivity ? { lastActivity } : {}),
-        filmWatched: type === "movie"
-          && (state.watched?.[watchedItemKey("movie", id, 0, 0)] as { played?: number } | undefined)?.played === 1,
-        started: activity.length > 0,
-        starred: Object.prototype.hasOwnProperty.call(state.watchlist ?? {}, titleStatusKey(type, id)),
-      });
+      return {
+        enabled: true,
+        ...effectiveTitleStatus({
+          stored: storedStatusOf(state.titleStatus ?? {}, type, [...ids]),
+          ...(lastActivity ? { lastActivity } : {}),
+          filmWatched: type === "movie"
+            && (state.watched?.[watchedItemKey("movie", id, 0, 0)] as { played?: number } | undefined)?.played === 1,
+          started: activity.length > 0,
+          starred: Object.prototype.hasOwnProperty.call(state.watchlist ?? {}, titleStatusKey(type, id)),
+        }),
+      };
     },
     metaStore: {
       qualifiedMeta: () => state.records ?? {},
@@ -1186,6 +1189,124 @@ test("GET /api/library/browse filters by effective title status and keeps ancest
   const invalid = await (await api(harness.base, "/api/library/browse?path=Films&status=later")).json() as
     { items: Array<{ path: string }> };
   assert.equal(invalid.items.length, 3);
+});
+
+test("a status filter lists a matching series folder and every folder and episode inside it", async (t) => {
+  const root = await makeRoot();
+  await put(root, "Shows/Show/Season 1/S01E01.mkv");
+  await put(root, "Shows/Show/Season 1/S01E02.mkv");
+  const show = "lib_00000001/Shows/Show";
+  const episodes = [
+    `${show}/Season 1/S01E01.mkv`,
+    `${show}/Season 1/S01E02.mkv`,
+  ];
+  const harness = await mount([library("lib_00000001", root)], [], () => [], {
+    units: [{ key: show, kind: "series", relative: show, sampleFiles: episodes }],
+    records: { [show]: { type: "series", id: "tt1", name: "Show", source: "scan" } },
+    titleStatus: {
+      "series:tt1": { status: "dropped", updatedAt: "2025-01-02T00:00:00.000Z", ids: ["tt1"] },
+    },
+  });
+  t.after(async () => { await harness.close(); await rm(root, { recursive: true, force: true }); });
+
+  const paths = async (path: string) => {
+    const query = new URLSearchParams({ status: "dropped", ...(path ? { path } : {}) });
+    const body = await (await api(harness.base, `/api/library/browse?${query}`)).json() as
+      { items: Array<{ path: string; kind: string }> };
+    return body.items.map((item) => [item.kind, item.path]);
+  };
+  assert.deepEqual(await paths(""), [["folder", "Shows"]]);
+  assert.deepEqual(await paths("Shows"), [["folder", "Shows/Show"]]);
+  assert.deepEqual(await paths("Shows/Show"), [["folder", "Shows/Show/Season 1"]]);
+  assert.deepEqual(await paths("Shows/Show/Season 1"), [
+    ["file", "Shows/Show/Season 1/S01E01.mkv"],
+    ["file", "Shows/Show/Season 1/S01E02.mkv"],
+  ]);
+});
+
+test("a status filter lists every file of a matching film folder", async (t) => {
+  const root = await makeRoot();
+  await put(root, "Films/Film/Film.part1.mkv");
+  await put(root, "Films/Film/Film.part2.mkv");
+  const film = "lib_00000001/Films/Film";
+  const harness = await mount([library("lib_00000001", root)], [], () => [], {
+    units: [{
+      key: film, kind: "movie", relative: film,
+      sampleFiles: [`${film}/Film.part1.mkv`, `${film}/Film.part2.mkv`],
+    }],
+    records: { [film]: { type: "movie", id: "tt2", name: "Film", source: "scan" } },
+    titleStatus: {
+      "movie:tt2": { status: "dropped", updatedAt: "2025-01-02T00:00:00.000Z", ids: ["tt2"] },
+    },
+  });
+  t.after(async () => { await harness.close(); await rm(root, { recursive: true, force: true }); });
+
+  const rootBody = await (await api(harness.base, "/api/library/browse?status=dropped")).json() as
+    { items: Array<{ path: string }> };
+  assert.deepEqual(rootBody.items.map((item) => item.path), ["Films"]);
+  const filmBody = await (await api(harness.base, "/api/library/browse?path=Films/Film&status=dropped")).json() as
+    { items: Array<{ path: string }> };
+  assert.deepEqual(filmBody.items.map((item) => item.path), [
+    "Films/Film/Film.part1.mkv",
+    "Films/Film/Film.part2.mkv",
+  ]);
+});
+
+test("combined filters intersect titles before adding folders", async (t) => {
+  const root = await makeRoot();
+  await put(root, "Shows/ShowA/Season 1/S01E01.mkv");
+  await put(root, "Shows/ShowB/Season 1/S01E01.mkv");
+  const showA = "lib_00000001/Shows/ShowA";
+  const showB = "lib_00000001/Shows/ShowB";
+  const harness = await mount([library("lib_00000001", root)], [], () => [], {
+    units: [
+      { key: showA, kind: "series", relative: showA, sampleFiles: [`${showA}/Season 1/S01E01.mkv`] },
+      { key: showB, kind: "series", relative: showB, sampleFiles: [`${showB}/Season 1/S01E01.mkv`] },
+    ],
+    records: { [showA]: { type: "series", id: "tt1", name: "Show A", source: "scan" } },
+    suggestions: { [showB]: { type: "series", id: "tt2", name: "Show B", score: 90 } },
+    titleStatus: {
+      "series:tt1": { status: "dropped", updatedAt: "2025-01-02T00:00:00.000Z", ids: ["tt1"] },
+    },
+  });
+  t.after(async () => { await harness.close(); await rm(root, { recursive: true, force: true }); });
+
+  const rootCombined = await (await api(harness.base, "/api/library/browse?status=dropped&unconfirmed=1")).json() as
+    { items: Array<{ path: string }> };
+  assert.deepEqual(rootCombined.items, [], "Show A and Show B do not intersect through their shared parent");
+  const showsCombined = await (await api(harness.base, "/api/library/browse?path=Shows&status=dropped&unconfirmed=1")).json() as
+    { items: Array<{ path: string }> };
+  assert.deepEqual(showsCombined.items, []);
+});
+
+test("a favourite file narrows a status match without losing its folders", async (t) => {
+  const root = await makeRoot();
+  await put(root, "Shows/Show/Season 1/S01E01.mkv");
+  await put(root, "Shows/Show/Season 1/S01E02.mkv");
+  const show = "lib_00000001/Shows/Show";
+  const harness = await mount([library("lib_00000001", root)], [], () => [], {
+    units: [{
+      key: show, kind: "series", relative: show,
+      sampleFiles: [`${show}/Season 1/S01E01.mkv`, `${show}/Season 1/S01E02.mkv`],
+    }],
+    records: { [show]: { type: "series", id: "tt1", name: "Show", source: "scan" } },
+    favorites: [`${show}/Season 1/S01E01.mkv`],
+    titleStatus: {
+      "series:tt1": { status: "dropped", updatedAt: "2025-01-02T00:00:00.000Z", ids: ["tt1"] },
+    },
+  });
+  t.after(async () => { await harness.close(); await rm(root, { recursive: true, force: true }); });
+
+  const paths = async (path: string) => {
+    const query = new URLSearchParams({ status: "dropped", favorites: "1", ...(path ? { path } : {}) });
+    const body = await (await api(harness.base, `/api/library/browse?${query}`)).json() as
+      { items: Array<{ path: string }> };
+    return body.items.map((item) => item.path);
+  };
+  assert.deepEqual(await paths(""), ["Shows"]);
+  assert.deepEqual(await paths("Shows"), ["Shows/Show"]);
+  assert.deepEqual(await paths("Shows/Show"), ["Shows/Show/Season 1"]);
+  assert.deepEqual(await paths("Shows/Show/Season 1"), ["Shows/Show/Season 1/S01E01.mkv"]);
 });
 
 test("DELETE /api/library/item goes through deleteLibraryItem and touches no file itself", async (t) => {

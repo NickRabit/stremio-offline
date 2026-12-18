@@ -58,7 +58,7 @@ export interface LibraryTitleDetailProps {
   age?: ReactNode;
   /** The favorite control, present wherever the owner of the title can toggle it. */
   favorite?: boolean;
-  onToggleFavorite?: (favorite: boolean) => void;
+  onToggleFavorite?: (favorite: boolean) => void | Promise<unknown>;
   onAddToList?: () => void;
   titleStatus?: TitleStatusAnswer | null;
   onTitleStatus?: (status: TitleStatus | null) => void;
@@ -68,7 +68,7 @@ export interface LibraryTitleDetailProps {
   favoriteTitle?: string;
   /** The watched control; absent when the owner has nothing to mark. */
   watched?: boolean;
-  onToggleWatched?: () => void;
+  onToggleWatched?: () => void | Promise<unknown>;
   watchedDisabled?: boolean;
   watchedLabel?: string;
   /** The owner's own "open folder" control, drawn last on the one action row. */
@@ -425,7 +425,7 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
   // stay in the action row under Play as well, where they have always been.
   const favoriteName = favoriteAriaLabel ?? t(favorite ? "favorite.remove" : "favorite.add");
   const topTrailer = trailerAction(trailer, secureMode ?? false);
-  const titleActions = topTrailer || onToggleFavorite || onAddToList || onTitleStatus ? <>
+  const titleActions = topTrailer || onToggleFavorite || onAddToList || (onTitleStatus && titleStatus?.enabled) ? <>
     {topTrailer && (topTrailer.kind === "external"
       ? <a className="title-action trailer" href={topTrailer.href} target="_blank" rel="noopener noreferrer" title={t("trailers.openHint")} aria-label={t("trailers.openOnYouTube")}>
         <Play/><span className="title-action-label">{t("detail.action.trailer")}</span></a>
@@ -436,7 +436,7 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
       onClick={() => onToggleFavorite(!(favorite ?? false))}><Star/><span className="title-action-label">{t("detail.action.favorite")}</span></button>}
     {onAddToList && <button type="button" className="title-action" aria-label={t("lists.addTo")} title={t("lists.addTo")}
       onClick={onAddToList}><ListPlus/><span className="title-action-label">{t("detail.action.list")}</span></button>}
-    {onTitleStatus && <TitleStatusMenu key={identityKey} answer={titleStatus ?? null} onTitleStatus={onTitleStatus}/>}
+    {onTitleStatus && titleStatus?.enabled && <TitleStatusMenu key={identityKey} answer={titleStatus} onTitleStatus={onTitleStatus}/>}
   </> : null;
   const chipRow = chips || age || titleActions ? <div className="library-detail-chips">{chips}{age ? <span className="title-age">{age}</span> : null}{titleActions}</div> : undefined;
   // The gallery is the same overlay the catalogue and a library row open; the corner only says how

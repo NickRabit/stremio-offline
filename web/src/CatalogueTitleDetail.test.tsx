@@ -64,10 +64,12 @@ let inspectReply: Handler;
 let ratingsReply: Handler;
 let watchedReply: Handler;
 let watchedPostReply: Handler;
+let titleStatusReply: Handler;
 let inspectCalls: Array<{ url: URL; init?: RequestInit }>;
 const calls = {
   meta: [] as URL[], extras: [] as URL[], providers: [] as URL[], streams: [] as URL[],
   libraries: [] as URL[], remoteStreams: [] as URL[], gallery: [] as URL[], ratings: [] as URL[], watched: [] as URL[],
+  titleStatus: [] as URL[],
 };
 let watchedPosts: MarkWatchedRequest[];
 
@@ -83,6 +85,7 @@ beforeEach(() => {
   calls.gallery = [];
   calls.ratings = [];
   calls.watched = [];
+  calls.titleStatus = [];
   watchedPosts = [];
   inspectCalls = [];
   galleryReply = () => json({ images: [] });
@@ -90,6 +93,7 @@ beforeEach(() => {
   ratingsReply = () => json({ episodes: [], seasonAirDates: [], episodeNumbers: [] });
   watchedReply = () => json({ enabled: false });
   watchedPostReply = () => json({ enabled: false });
+  titleStatusReply = () => json({ enabled: false, status: null, explicit: false });
   calls.meta = []; calls.extras = []; calls.providers = []; calls.streams = []; calls.libraries = []; calls.remoteStreams = []; calls.ratings = [];
   metaReply = () => json(film());
   extrasReply = () => json({ people: [], related: [], source: "addon" });
@@ -106,6 +110,7 @@ beforeEach(() => {
       return Promise.resolve(watchedPostReply(url));
     }
     if (path.startsWith("/api/watched/title/")) { calls.watched.push(url); return Promise.resolve(watchedReply(url)); }
+    if (path.startsWith("/api/title-status/")) { calls.titleStatus.push(url); return Promise.resolve(titleStatusReply(url)); }
     if (/^\/api\/meta\/series\/[^/]+\/seasons\/\d+\/ratings$/.test(path)) {
       calls.ratings.push(url);
       return Promise.resolve(ratingsReply(url));
@@ -250,6 +255,27 @@ describe("CatalogueTitleDetail metadata", () => {
     await flush();
     expect(host.querySelector("h2")!.textContent).toBe("A show");
     expect(host.querySelector(".library-detail-synopsis")!.textContent).toBe("A long show.");
+  });
+});
+
+describe("CatalogueTitleDetail title status", () => {
+  it("reloads a derived status after the favourite changes", async () => {
+    let reads = 0;
+    titleStatusReply = () => json(reads++ === 0
+      ? { enabled: true, status: "planned", explicit: false }
+      : { enabled: true, status: null, explicit: false });
+    const onToggleFavorite = vi.fn(async () => undefined);
+    await render({ onToggleFavorite, favorite: false });
+    await until(() => host.querySelector('button[aria-label="Status of this title"]') !== null);
+    const status = () => host.querySelector<HTMLButtonElement>('button[aria-label="Status of this title"]');
+    expect(status()!.textContent).toContain("Planned");
+    expect(status()!.title).toBe("Planned · From watching");
+
+    await click(host.querySelector('button[title="Add to favorites"]'));
+    await until(() => calls.titleStatus.length === 2);
+    expect(onToggleFavorite).toHaveBeenCalledWith(true);
+    expect(status()!.textContent).toContain("Status");
+    expect(status()!.title).toBe("Status");
   });
 });
 

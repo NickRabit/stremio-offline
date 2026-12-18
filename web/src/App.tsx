@@ -2549,7 +2549,10 @@ export function App() {
   const markLocalSeriesWatch = async (request: Parameters<typeof localWatched.mark>[0]): Promise<boolean> => {
     const marked = await localWatched.mark({ ...request, episodes: localWatchedEpisodes });
     // Guarded by location: a mark that lands after the viewer moved on never reloads the new folder.
-    if (marked) await refreshBrowse(browse?.items.length ?? 60);
+    if (marked) {
+      localTitleStatus.reload();
+      await refreshBrowse(browse?.items.length ?? 60);
+    }
     return marked;
   };
   const localEpisodeWatchState = seriesEpisode
@@ -4296,7 +4299,7 @@ export function App() {
       progressRevision: localProgressRevision,
       favorite: options.favorite ?? options.live?.favorite ?? item.favorite ?? false,
       ...(progress ? { progress } : {}),
-      onToggleFavorite: (favorite: boolean) => void toggleFavorite(favoritePath, favorite),
+      onToggleFavorite: (favorite: boolean) => toggleFavorite(favoritePath, favorite),
       onResetProgress: (path: string) => forgetWatched(path),
       onToggleWatched: async (path: string, options?: { seen?: boolean }) => { await markLocalWatched(path, options); },
       onOpenFolder: options.onOpenFolder ?? (() => {
@@ -4498,7 +4501,7 @@ export function App() {
             continueKnown={resumeKnown}
             favorite={detailWatchlisted}
             favoriteAriaLabel={detailWatchTitle} favoriteTitle={detailWatchTitle}
-            onToggleFavorite={() => void toggleWatchlist({ type: catalogueDetail.type, id: catalogueDetail.id, name: catalogueDetail.name, ...(catalogueDetail.poster ? { poster: catalogueDetail.poster } : {}) }, detailAddonKey)}
+            onToggleFavorite={() => toggleWatchlist({ type: catalogueDetail.type, id: catalogueDetail.id, name: catalogueDetail.name, ...(catalogueDetail.poster ? { poster: catalogueDetail.poster } : {}) }, detailAddonKey)}
             {...(!child ? { onAddToList: () => setAddToListTitle({
               type: catalogueDetail.type,
               id: catalogueDetail.id,
@@ -4994,6 +4997,7 @@ export function App() {
             })}
             titleStatus={localTitleStatus.answer}
             onTitleStatus={(status) => localTitleStatus.set(status, openLocalSeries.catalogName || openLocalSeries.name)}
+            onTitleStatusReload={localTitleStatus.reload}
             hideSpoilers={settings.hideSpoilers === true}/>
           </> : null : <>
         {!browsePath && !scanHintDismissed && !libraryScan?.finishedAt && (browse?.total ?? 0) >= 10 && <div className="library-scan-hint" role="status">

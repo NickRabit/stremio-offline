@@ -43,7 +43,8 @@ let remoteMatches: Handler;
 let remoteState: Handler;
 let watchedReply: Handler;
 let watchedPostReply: Handler;
-const calls = { source: [] as URL[], identity: [] as URL[], localStreams: [] as URL[], meta: [] as URL[], extras: [] as URL[], links: [] as URL[], trailer: [] as URL[], gallery: [] as URL[], catalogueGallery: [] as URL[], progress: [] as URL[], providers: [] as URL[], addon: [] as URL[], libraries: [] as URL[], remote: [] as URL[], remoteState: [] as URL[], remoteWrites: [] as Record<string, unknown>[], inspect: [] as string[] };
+let titleStatusReply: Handler;
+const calls = { source: [] as URL[], identity: [] as URL[], localStreams: [] as URL[], meta: [] as URL[], extras: [] as URL[], links: [] as URL[], trailer: [] as URL[], gallery: [] as URL[], catalogueGallery: [] as URL[], progress: [] as URL[], providers: [] as URL[], addon: [] as URL[], libraries: [] as URL[], remote: [] as URL[], remoteState: [] as URL[], remoteWrites: [] as Record<string, unknown>[], inspect: [] as string[], titleStatus: [] as URL[] };
 let watchedPosts: MarkWatchedRequest[];
 
 const deferred = <T,>() => {
@@ -66,6 +67,7 @@ beforeEach(() => {
   calls.source = []; calls.identity = []; calls.localStreams = []; calls.meta = []; calls.extras = []; calls.links = []; calls.trailer = []; calls.gallery = []; calls.catalogueGallery = []; calls.progress = [];
   calls.inspect = [];
   calls.providers = []; calls.addon = []; calls.libraries = []; calls.remote = []; calls.remoteState = []; calls.remoteWrites = [];
+  calls.titleStatus = [];
   watchedPosts = [];
   source = () => json({ sourceId: "exact", kind: "library", playable: true, behaviorHints: { filename: "Heat.mkv" } });
   identityHandler = () => json(identity());
@@ -84,6 +86,7 @@ beforeEach(() => {
   remoteState = () => json({ key: "k", position: 0, duration: 0, favorite: false, watched: false });
   watchedReply = () => json({ enabled: false });
   watchedPostReply = () => json({ enabled: false });
+  titleStatusReply = () => json({ enabled: false, status: null, explicit: false });
   vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), "http://localhost");
     const path = url.pathname;
@@ -92,6 +95,7 @@ beforeEach(() => {
       return Promise.resolve(watchedPostReply(url, init));
     }
     if (path.startsWith("/api/watched/title/")) return Promise.resolve(watchedReply(url, init));
+    if (path.startsWith("/api/title-status/")) { calls.titleStatus.push(url); return Promise.resolve(titleStatusReply(url, init)); }
     if (path.startsWith("/api/progress/")) { calls.progress.push(url); return Promise.resolve(progressOf(url, init)); }
     if (path === "/api/library/source") { calls.source.push(url); return Promise.resolve(source(url, init)); }
     if (path === "/api/library/identity") { calls.identity.push(url); return Promise.resolve(identityHandler(url, init)); }
@@ -352,6 +356,26 @@ describe("LocalLibraryDetail episode cards", () => {
 });
 
 describe("LocalLibraryDetail actions", () => {
+  it("shows title status independently of whether watch history is enabled", async () => {
+    titleStatusReply = () => json({ enabled: true, status: "planned", explicit: true });
+    await render(file());
+    expect(host.querySelector('button[aria-label="Status of this title"]')?.textContent).toContain("Planned");
+  });
+
+  it("reloads a derived title status after toggling its favourite", async () => {
+    let reads = 0;
+    titleStatusReply = () => json(reads++ === 0
+      ? { enabled: true, status: "planned", explicit: false }
+      : { enabled: true, status: null, explicit: false });
+    const onToggleFavorite = vi.fn(async () => undefined);
+    await render(file(), { onToggleFavorite });
+    expect(host.querySelector('button[aria-label="Status of this title"]')?.textContent).toContain("Planned");
+    await click(host.querySelector('button[title="Add to favorites"]'));
+    expect(onToggleFavorite).toHaveBeenCalledWith(true);
+    expect(calls.titleStatus).toHaveLength(2);
+    expect(host.querySelector('button[aria-label="Status of this title"]')?.textContent).toContain("Status");
+  });
+
   it("offers no bulk download menu for a local series", async () => {
     identityHandler = () => json(identity({ kind: "series", bound: { type: "series", id: "tt9", name: "Show" } }));
     copies = () => json([copy("Show/S01E02.mkv", "S01E02.mkv", 1_000_000_000, "Shows")]);

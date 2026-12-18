@@ -32,7 +32,8 @@ import { parsePattern, planRenames, type RenameCandidate } from "../library-rena
 import { createRenameEntry } from "../library-rename-entry.js";
 import { subtitleSidecars } from "../library-sidecars.js";
 import type { TmdbIdMap } from "../tmdb-ids.js";
-import { TITLE_STATUSES, type TitleStatus } from "../title-status.js";
+import { TITLE_STATUSES, type TitleStatus, type TitleStatusAnswer } from "../title-status.js";
+import type { TitleStatusMemo } from "./personal.js";
 
 /** Browsing a library and the file operations under it. */
 export interface ContentDeps extends RouteContext {
@@ -61,7 +62,7 @@ export interface ContentDeps extends RouteContext {
   /** Every title unit of every library, the walk the browse folder mosaic groups. */
   libraryUnits(read?: { stale?: boolean }): Promise<TitleUnit[]>;
   markersOf(data: UserData): Record<string, WatchedMarker>;
-  titleStatusOfIds(req: express.Request, type: "movie" | "series", ids: readonly string[]): { status: TitleStatus | null; explicit: boolean };
+  titleStatusOfIds(req: express.Request, type: "movie" | "series", ids: readonly string[], memo?: TitleStatusMemo): TitleStatusAnswer;
   locateArtwork(entry: LibraryEntry, shape?: ArtShape): Promise<string | undefined>;
   locateFileArtwork(key: string, shape?: ArtShape): Promise<string | undefined>;
   locateFolderArtwork(key: string, shape?: ArtShape): Promise<string | undefined>;
@@ -132,17 +133,19 @@ export function registerContentRoutes(app: express.Application, deps: ContentDep
     return { posters, files: kept.map((entry) => entry.art), stamp: MosaicCache.stamp(versions), moving: distinct.some((unit) => artworkBusy(unit.key)) };
   };
 
-  /** The relative paths a pending suggestion covers: its own row, plus every folder above
-   *  it, so a folder holding an unconfirmed title is listed too. */
+  /** The relative rows a pending suggestion covers, without their ancestor folders. */
   const pendingPathsIn = (libraryId: string): Set<string> => {
     const paths = new Set<string>();
     for (const key of pendingSuggestionKeys(metaStore.qualifiedMeta(), metaStore.qualifiedSuggestions())) {
       const relative = relativeKeyIn(libraryId, key);
-      if (relative === undefined) continue;
-      const parts = relative.split("/");
-      for (let depth = parts.length; depth >= 1; depth -= 1) paths.add(parts.slice(0, depth).join("/"));
+      if (relative !== undefined) paths.add(relative);
     }
     return paths;
+  };
+
+  const addAncestors = (paths: Set<string>, path: string) => {
+    const parts = path.split("/");
+    for (let depth = parts.length; depth >= 1; depth -= 1) paths.add(parts.slice(0, depth).join("/"));
   };
 
   /** Whether a key names a library the viewer may see. A key in an invisible library is
@@ -211,21 +214,45 @@ export function registerContentRoutes(app: express.Application, deps: ContentDep
     const progressRecords = metaStore.qualifiedMeta();
     const progress = progressOf(data);
     const statusPaths = onlyStatus === undefined ? undefined : new Set<string>();
+    const statusTrees: Array<{ root: string; paths: Set<string> }> = [];
     if (statusPaths) {
+      const statusMemo: TitleStatusMemo = {};
       for (const unit of progressUnits) {
         const relative = relativeKeyIn(library.id, unit.key);
         if (relative === undefined) continue;
         const record = knownEntryForUnit(unit, progressRecords)?.record;
         if ((record?.type !== "movie" && record?.type !== "series")
-          || deps.titleStatusOfIds(req, record.type, [record.id]).status !== onlyStatus) continue;
-        const parts = relative.split("/");
-        for (let depth = parts.length; depth >= 1; depth -= 1) statusPaths.add(parts.slice(0, depth).join("/"));
+          || deps.titleStatusOfIds(req, record.type, [record.id], statusMemo).status !== onlyStatus) continue;
+        const paths = new Set<string>([relative]);
+        const rootDepth = relative.split("/").length;
+        for (const sample of unit.sampleFiles) {
+          const sampleRelative = relativeKeyIn(library.id, sample);
+          if (sampleRelative === undefined
+            || (sampleRelative !== relative && !sampleRelative.startsWith(`${relative}/`))) continue;
+          const parts = sampleRelative.split("/");
+          for (let depth = parts.length; depth >= rootDepth; depth -= 1) paths.add(parts.slice(0, depth).join("/"));
+        }
+        for (const path of paths) statusPaths.add(path);
+        statusTrees.push({ root: relative, paths });
       }
     }
     const pathFilters = [favoritePaths, unconfirmedPaths, statusPaths]
       .filter((paths): paths is Set<string> => paths !== undefined);
-    const onlyPaths = pathFilters.length === 0 ? undefined
+    const matchedPaths = pathFilters.length === 0 ? undefined
       : pathFilters.slice(1).reduce((kept, next) => new Set([...kept].filter((path) => next.has(path))), pathFilters[0]!);
+    let onlyPaths: Set<string> | undefined;
+    if (matchedPaths) {
+      onlyPaths = new Set<string>();
+      for (const path of matchedPaths) {
+        addAncestors(onlyPaths, path);
+        for (const tree of statusTrees) {
+          if (path !== tree.root && !path.startsWith(`${tree.root}/`)) continue;
+          for (const candidate of tree.paths) {
+            if (candidate === path || candidate.startsWith(`${path}/`)) onlyPaths.add(candidate);
+          }
+        }
+      }
+    }
     const relative = resolved?.relative ?? "";
     const looseEpisodes = seriesTyped || unitFor(libraryPath(library.id, relative), units)?.kind === "series";
     const filmOf = (path: string): { tmdbId: number; seriesId: number } | undefined => {

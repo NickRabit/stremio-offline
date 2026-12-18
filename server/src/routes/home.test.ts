@@ -496,6 +496,22 @@ test("a dropped title hides a remote resume card by its updatedAt", async (t) =>
   assert.deepEqual((await allRows(harness, ALICE)).resume!.items, []);
 });
 
+test("an unreadable remote resume time does not escape a drop", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.remoteCards = [{
+    kind: "remote", key: "remote:show", title: "Show", provider: "jellyfin",
+    libraryId: "lib", libraryName: "Shows", itemId: "item", itemType: "series",
+    progress: { position: 20, duration: 100 }, identity: { type: "series", id: "tt1" },
+    updatedAt: "",
+  }];
+  harness.data(ALICE).titleStatus = {
+    "series:tt1": { status: "dropped", updatedAt: "2025-01-02T00:00:00.000Z", ids: ["tt1"] },
+  };
+
+  assert.deepEqual((await allRows(harness, ALICE)).resume!.items, []);
+});
+
 test("an administrator's completed row holds only their own jobs", async (t) => {
   const harness = await mount({ libraries: [library({ id: "lib_00000001", root: "/media" })] });
   t.after(harness.close);

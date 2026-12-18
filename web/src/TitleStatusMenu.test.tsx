@@ -54,7 +54,7 @@ const choice = (label: string) =>
 
 describe("TitleStatusMenu", () => {
   it("shows a derived status and marks no explicit choice as checked", async () => {
-    await render({ status: "watching", explicit: false });
+    await render({ enabled: true, status: "watching", explicit: false });
     expect(trigger().textContent).toContain("Watching");
     expect(trigger().getAttribute("title")).toBe("Watching · From watching");
     expect(trigger().getAttribute("aria-haspopup")).toBe("menu");
@@ -66,8 +66,8 @@ describe("TitleStatusMenu", () => {
   });
 
   it("puts a dropped title and calls PUT with the chosen status and title name", async () => {
-    await render({ status: "planned", explicit: true });
-    api.set.mockImplementation(async (): Promise<TitleStatusAnswer> => ({ status: "dropped", explicit: true }));
+    await render({ enabled: true, status: "planned", explicit: true });
+    api.set.mockImplementation(async (): Promise<TitleStatusAnswer> => ({ enabled: true, status: "dropped", explicit: true }));
     await open();
     await act(async () => {
       choice("Dropped")!.click();
@@ -84,8 +84,8 @@ describe("TitleStatusMenu", () => {
   });
 
   it("sends null for No status", async () => {
-    await render({ status: "dropped", explicit: true });
-    api.set.mockResolvedValue({ status: null, explicit: false });
+    await render({ enabled: true, status: "dropped", explicit: true });
+    api.set.mockResolvedValue({ enabled: true, status: null, explicit: false });
     await open();
     await act(async () => {
       choice("No status")!.click();
@@ -96,7 +96,7 @@ describe("TitleStatusMenu", () => {
   });
 
   it("rolls an optimistic choice back and shows an alert when PUT fails", async () => {
-    await render({ status: "planned", explicit: true });
+    await render({ enabled: true, status: "planned", explicit: true });
     api.set.mockRejectedValue(new Error("offline"));
     await open();
     await act(async () => {

@@ -594,7 +594,7 @@ describe("LibraryTitleDetail favourite and action row", () => {
     const onTitleStatus = vi.fn();
     render({
       chips: titleChips("One film"), onToggleFavorite: vi.fn(), onAddToList: vi.fn(), onTitleStatus,
-      titleStatus: { status: "watching", explicit: false },
+      titleStatus: { enabled: true, status: "watching", explicit: false },
     });
     const row = chipsRow()!;
     const status = row.querySelector<HTMLButtonElement>('button[aria-label="Status of this title"]')!;

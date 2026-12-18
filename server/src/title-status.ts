@@ -8,6 +8,12 @@ export interface StoredTitleStatus {
   name?: string;
 }
 
+export interface TitleStatusAnswer {
+  enabled: boolean;
+  status: TitleStatus | null;
+  explicit: boolean;
+}
+
 export function isTitleStatus(value: unknown): value is TitleStatus {
   return typeof value === "string" && (TITLE_STATUSES as readonly string[]).includes(value);
 }
