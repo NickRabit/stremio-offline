@@ -30,6 +30,8 @@ const MAX_BYTES = 8 * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 20_000;
 const TILE_WIDTH = 640;
 const DETAIL_WIDTH = 1920;
+/** Pictures up to this width are kept for a tile as they came. */
+const TILE_SLACK_WIDTH = 800;
 const FFMPEG_TIMEOUT_MS = 15_000;
 /** Re-encodes allowed at once. A catalogue page asks for dozens of pictures together, and on a
  *  four-core NAS throughput stops growing at about the core count: the rest only took the cores
@@ -695,13 +697,17 @@ export class ImageProxy {
   }
 
   /** Fewer bytes on disk: the fetched picture is re-encoded once, or comes back as it was.
-   *  A picture already at or under the target width is never scaled up. */
+   *  A picture already at or under the target width is never scaled up; a tile only a little
+   *  wider is kept too. */
   private async downscale(data: Buffer, ext: string, width: number = TILE_WIDTH, signal?: AbortSignal): Promise<Buffer> {
     signal?.throwIfAborted();
     if (ext === "svg" || ext === "gif") return data;
     const target = artworkWidth(width);
     const current = imageWidth(data);
-    if (current !== undefined && current <= target) return data;
+    // A tile only a little wider than the target (episode stills come 780 px wide) is kept: the
+    // re-encode would save a few kilobytes and cost a FFmpeg run each, and on a NAS a season's
+    // frames then waited in the resize queue for seconds.
+    if (current !== undefined && current <= (target === TILE_WIDTH ? TILE_SLACK_WIDTH : target)) return data;
     try {
       // The temporary copy is written inside the slot, so a queued picture costs no disk.
       return await resizeGate.run(() => this.reencode(data, target, signal), signal);

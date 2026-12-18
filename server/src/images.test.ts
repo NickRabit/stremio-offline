@@ -654,6 +654,21 @@ test("no more re-encodes run at once than there are resize slots", {
   assert.ok(await ffmpeg.peak() <= RESIZE_SLOTS, `at most ${RESIZE_SLOTS} at once, saw ${await ffmpeg.peak()}`);
 });
 
+// Episode stills arrive 780 px wide. Re-encoding them to 640 px saved a few kilobytes and cost a
+// FFmpeg run each, which on a NAS kept a whole season's frames waiting in the resize queue.
+test("a picture only a little wider than a tile is kept as fetched, without FFmpeg", {
+  skip: process.platform === "win32" ? "the test uses a POSIX script for FFmpeg" : false,
+}, async () => {
+  const still = widePngHeader(780);
+  const { proxy, dir } = await harness(async () => imageResponse(still));
+  const ffmpeg = await countingFfmpeg(dir, false);
+  const id = proxy.proxied("https://cdn.example/still-780.png")!.split("/").pop()!;
+  const served = await withFfmpeg(ffmpeg.fake, () => proxy.fetch(id));
+  assert.ok(served, "the still is served");
+  assert.equal(await ffmpeg.starts(), 0, "no re-encode for a still that is barely wider than a tile");
+  assert.deepEqual(await readFile(served!.file), still);
+});
+
 test("a picture nobody waits for any more leaves the resize queue without starting FFmpeg", {
   skip: process.platform === "win32" ? "the test uses a POSIX script for FFmpeg" : false,
 }, async () => {
