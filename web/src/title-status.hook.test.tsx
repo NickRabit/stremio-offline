@@ -171,4 +171,35 @@ describe("useTitleStatus", () => {
     });
     expect(hook!.answer).toEqual(answer("planned", true));
   });
+
+  it("runs a reload asked for during a save once the save settles", async () => {
+    let hook: ReturnType<typeof useTitleStatus> | undefined;
+    function Probe() {
+      hook = useTitleStatus("movie", "tt1", true);
+      return null;
+    }
+    root = createRoot(document.createElement("div"));
+    act(() => root!.render(<Probe/>));
+    await act(async () => {
+      pending.loads[0]!(answer(null, false));
+      await Promise.resolve();
+    });
+
+    let saving: Promise<boolean> | undefined;
+    act(() => { saving = hook!.set("dropped", "Heat"); });
+    // A favourite toggle in the detail asks for the derived status again mid-save.
+    act(() => hook!.reload());
+    expect(pending.loads).toHaveLength(1);
+
+    await act(async () => {
+      pending.saves[0]!.resolve(answer("dropped", true));
+      await saving;
+    });
+    expect(pending.loads).toHaveLength(2);
+    await act(async () => {
+      pending.loads[1]!(answer("planned", false));
+      await Promise.resolve();
+    });
+    expect(hook!.answer).toEqual(answer("planned", false));
+  });
 });

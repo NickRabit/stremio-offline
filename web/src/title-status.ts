@@ -18,6 +18,8 @@ export function useTitleStatus(type: string, id: string | undefined, enabled: bo
     generation: number;
     settled: number;
     pending: number;
+    /** A reload asked for while a save was on its way: it runs once the saves settle. */
+    reloadWanted: boolean;
     tail: Promise<unknown>;
   }>());
   const show = useCallback((scope: string, answer: TitleStatusAnswer | null) => {
@@ -27,7 +29,7 @@ export function useTitleStatus(type: string, id: string | undefined, enabled: bo
   const stateOf = (scope: string) => {
     let state = states.current.get(scope);
     if (!state) {
-      state = { generation: 0, settled: 0, pending: 0, tail: Promise.resolve() };
+      state = { generation: 0, settled: 0, pending: 0, reloadWanted: false, tail: Promise.resolve() };
       states.current.set(scope, state);
     }
     return state;
@@ -39,6 +41,8 @@ export function useTitleStatus(type: string, id: string | undefined, enabled: bo
 
   const load = useCallback((titleType: "movie" | "series", titleId: string, key: string) => {
     const state = stateOf(key);
+    // A save in flight would make this answer stale on arrival; ask again once it settles.
+    if (state.pending > 0) { state.reloadWanted = true; return Promise.resolve(); }
     const ticket = ++loads.current;
     const generation = state.generation;
     const settled = state.settled;
@@ -77,6 +81,10 @@ export function useTitleStatus(type: string, id: string | undefined, enabled: bo
           show(key, next);
         }
         setFailedScope((failed) => failed === key ? null : failed);
+        if (state.pending === 0 && state.reloadWanted) {
+          state.reloadWanted = false;
+          void load(wanted.type as "movie" | "series", wanted.id!, key);
+        }
         return true;
       } catch {
         state.pending -= 1;
@@ -86,8 +94,12 @@ export function useTitleStatus(type: string, id: string | undefined, enabled: bo
           if (state.confirmed) show(key, state.confirmed);
           else {
             show(key, null);
-            if (state.pending === 0) void load(wanted.type as "movie" | "series", wanted.id!, key);
+            if (state.pending === 0) { state.reloadWanted = false; void load(wanted.type as "movie" | "series", wanted.id!, key); }
           }
+        }
+        if (state.pending === 0 && state.reloadWanted) {
+          state.reloadWanted = false;
+          void load(wanted.type as "movie" | "series", wanted.id!, key);
         }
         setFailedScope(key);
         return false;

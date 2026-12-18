@@ -235,6 +235,23 @@ test("a movie write stores the title its provider ids name", async () => {
   }
 });
 
+test("a favourite alone keeps the time of the last play", async () => {
+  await withHarness(async (harness) => {
+    await harness.personal.patch(harness.admin, harness.libraryId, "tm", { position: 42, duration: 120 });
+    const played = recordOf(harness, "tm")?.updatedAt;
+    assert.ok(played);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    // A title dropped after this play would come back in Continue watching if a favourite
+    // counted as a newer play.
+    await harness.personal.patch(harness.admin, harness.libraryId, "tm", { favorite: true });
+    assert.equal(recordOf(harness, "tm")?.updatedAt, played);
+    assert.equal(recordOf(harness, "tm")?.favorite, true);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await harness.personal.patch(harness.admin, harness.libraryId, "tm", { position: 60, duration: 120 });
+    assert.notEqual(recordOf(harness, "tm")?.updatedAt, played);
+  });
+});
+
 test("an episode write stores its show's title, one parent read for the whole show", async () => {
   for (const provider of providers) {
     await withHarness(async (harness) => {

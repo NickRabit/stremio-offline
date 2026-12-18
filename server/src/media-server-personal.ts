@@ -252,6 +252,10 @@ const boundedId = (value: unknown): string => {
 
 interface Patch { position?: number; duration?: number; favorite?: boolean; watched?: boolean; mediaSourceId?: string; final?: true }
 
+const favoriteOnly = (patch: Patch): boolean => patch.favorite !== undefined
+  && patch.position === undefined && patch.duration === undefined
+  && patch.watched === undefined && patch.mediaSourceId === undefined;
+
 const readPatch = (body: unknown): Patch => {
   if (typeof body !== "object" || body === null || Array.isArray(body)) throw invalid("The remote item change is malformed.");
   const record = body as Record<string, unknown>;
@@ -1015,7 +1019,9 @@ export class MediaServerPersonal {
       duration: resolved.playable ? previous?.duration ?? 0 : 0,
       favorite: previous?.favorite ?? false,
       watched: previous?.watched ?? false,
-      updatedAt: new Date().toISOString(),
+      // The time of the last play or watched mark: Continue watching orders by it and a title
+      // marked dropped comes back only after it. A favourite alone is not a play.
+      updatedAt: favoriteOnly(patch) && previous?.updatedAt ? previous.updatedAt : new Date().toISOString(),
     };
     if (resolved.remoteGuid !== undefined) record.remoteGuid = resolved.remoteGuid;
     if (shown.poster === undefined) record.primaryAbsent = true;
