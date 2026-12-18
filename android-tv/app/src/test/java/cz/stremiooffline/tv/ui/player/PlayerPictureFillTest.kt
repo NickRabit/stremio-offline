@@ -82,6 +82,27 @@ class PlayerPictureFillTest {
     return requireNotNull(find(compose.activity.window.decorView))
   }
 
+  private fun contentFrame(view: PlayerView): AspectRatioFrameLayout =
+    view.findViewById(androidx.media3.ui.R.id.exo_content_frame)
+
+  /** Lays the view out as a 16:9 set showing a 4:3 picture and returns the subtitles' bounds in it. */
+  private fun subtitleBoundsOn43(view: PlayerView): Pair<Int, Int> {
+    contentFrame(view).setAspectRatio(4f / 3f)
+    view.measure(
+      View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY),
+      View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+    )
+    view.layout(0, 0, 1920, 1080)
+    val subtitles = requireNotNull(view.subtitleView)
+    var top = subtitles.top
+    var parent = subtitles.parent as View
+    while (parent !== view) {
+      top += parent.top
+      parent = parent.parent as View
+    }
+    return top to top + subtitles.height
+  }
+
   @Test
   fun `quality opens on the choice in use and Up reaches Fill screen`() {
     mount(FakeTvApi())
@@ -117,6 +138,10 @@ class PlayerPictureFillTest {
     assertSame(view, playerView())
     assertSame(player, playerView().player)
     assertEquals(AspectRatioFrameLayout.RESIZE_MODE_ZOOM, playerView().resizeMode)
+    // Embedded subtitles keep the screen's bounds even though the zoomed frame overflows it.
+    val (top, bottom) = subtitleBoundsOn43(playerView())
+    assertTrue("subtitles start at $top", top >= 0)
+    assertTrue("subtitles end at $bottom", bottom <= 1080)
     assertEquals(startedSources, api.startedSources)
     assertEquals(startedTimes, api.startedTimes)
     assertEquals(seekTimes, api.seekTimes)
@@ -136,6 +161,11 @@ class PlayerPictureFillTest {
     compose.onNodeWithTag(TagFillRow).assertIsFocused().assertTextContains("Off", substring = true)
     assertFalse(TvPreferences(context).pictureFill)
     assertEquals(AspectRatioFrameLayout.RESIZE_MODE_FIT, playerView().resizeMode)
+    // Back in the frame, under the buffering spinner, as Media3 laid it out.
+    val view = playerView()
+    val frame = contentFrame(view)
+    assertSame(frame, view.subtitleView!!.parent)
+    assertEquals(frame.indexOfChild(view.subtitleView) + 1, frame.indexOfChild(frame.findViewById(androidx.media3.ui.R.id.exo_buffering)))
   }
 
   @Test
@@ -145,5 +175,6 @@ class PlayerPictureFillTest {
     mount(FakeTvApi())
 
     assertEquals(AspectRatioFrameLayout.RESIZE_MODE_ZOOM, playerView().resizeMode)
+    assertSame(playerView().overlayFrameLayout, playerView().subtitleView!!.parent)
   }
 }

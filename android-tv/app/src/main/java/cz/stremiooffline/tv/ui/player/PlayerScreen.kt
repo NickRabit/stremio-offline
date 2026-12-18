@@ -2082,8 +2082,31 @@ private fun PlayerVideoSurface(exoPlayer: ExoPlayer, subtitleLook: SubtitleLook?
       } else {
         AspectRatioFrameLayout.RESIZE_MODE_FIT
       }
+      placeSubtitles(view, fill)
       view.subtitleView?.let { applySubtitleLook(it, subtitleLook) }
     },
     modifier = Modifier.fillMaxSize(),
   )
+}
+
+/**
+ * Media3 draws embedded subtitles inside its content frame, which ZOOM stretches past the screen:
+ * a 4:3 picture on a 16:9 set would carry bottom lines below the edge. While the picture fills
+ * the screen they move to the overlay, which keeps the view's own bounds, and they go back into
+ * the frame, under the buffering spinner, when it does not.
+ */
+internal fun placeSubtitles(view: PlayerView, fill: Boolean) {
+  val subtitles = view.subtitleView ?: return
+  val frame = view.findViewById<ViewGroup>(androidx.media3.ui.R.id.exo_content_frame) ?: return
+  val overlay = view.overlayFrameLayout ?: return
+  val target: ViewGroup = if (fill) overlay else frame
+  if (subtitles.parent === target) return
+  (subtitles.parent as? ViewGroup)?.removeView(subtitles)
+  val layout = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+  if (fill) {
+    overlay.addView(subtitles, 0, layout)
+  } else {
+    val spinner = frame.indexOfChild(frame.findViewById(androidx.media3.ui.R.id.exo_buffering))
+    frame.addView(subtitles, if (spinner >= 0) spinner else frame.childCount, layout)
+  }
 }
