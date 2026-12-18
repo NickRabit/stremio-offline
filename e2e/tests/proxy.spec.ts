@@ -3,6 +3,7 @@ import { addonManifest } from "../../playwright.config";
 import { chooseCatalog } from "./catalog-picker";
 import { pickAddonStream } from "./catalog-sources";
 
+const signedOut = { cookies: [], origins: [] };
 const control = (request: APIRequestContext, mode: string) => request.get(new URL(`/proxy-control?mode=${mode}`, addonManifest).href);
 async function start(request: APIRequestContext, airplay = false) {
   await control(request, "video");
@@ -18,7 +19,7 @@ async function start(request: APIRequestContext, airplay = false) {
 test("AirPlay receivers read media without cookies but cannot access other resources or controls", async ({ request, playwright }) => {
   const playback = await start(request, true);
   const other = await start(request);
-  const receiver = await playwright.request.newContext({ baseURL: test.info().project.use.baseURL, storageState: { cookies: [], origins: [] } });
+  const receiver = await playwright.request.newContext({ baseURL: test.info().project.use.baseURL, storageState: signedOut });
   const query = new URL(playback.url, "http://test").search;
   try {
     const range = await receiver.get(playback.url, { headers: { range: "bytes=0-31" } });
@@ -46,7 +47,7 @@ test("AirPlay receivers read media without cookies but cannot access other resou
 
 test("AirPlay HLS carries access through master, variant, init and segments after a track change", async ({ request, playwright }) => {
   const playback = await start(request, true);
-  const receiver = await playwright.request.newContext({ baseURL: test.info().project.use.baseURL, storageState: { cookies: [], origins: [] } });
+  const receiver = await playwright.request.newContext({ baseURL: test.info().project.use.baseURL, storageState: signedOut });
   try {
     const changed = await request.post(`/api/playback/${playback.id}/track`, { data: { quality: 480, time: 0 } });
     expect(changed.status()).toBe(200);
@@ -74,14 +75,16 @@ test("AirPlay HLS carries access through master, variant, init and segments afte
 });
 
 test("AirPlay receiver access is revoked when its owner logs out", async ({ playwright }) => {
-  const options = { baseURL: test.info().project.use.baseURL, storageState: { cookies: [], origins: [] } };
+  const options = { baseURL: test.info().project.use.baseURL, storageState: signedOut };
   const owner = await playwright.request.newContext(options);
   const receiver = await playwright.request.newContext(options);
   try {
     expect((await owner.post("/api/auth/login", { data: { username: "e2e-admin", password: "e2e-password" } })).status()).toBe(200);
     const playback = await start(owner, true);
     expect((await receiver.get(playback.url)).status()).toBe(200);
-    expect((await owner.post("/api/auth/logout", { data: {} })).status()).toBe(204);
+    const logout = await owner.post("/api/auth/logout", { data: {} });
+    expect(logout.status()).toBe(200);
+    expect(await logout.json()).toEqual({ remaining: 0 });
     expect((await receiver.get(playback.url)).status()).toBe(401);
   } finally {
     await owner.dispose();
@@ -146,7 +149,7 @@ test("sources, playback, subtitles and downloads enforce session ownership and r
   expect(prepared.status()).toBe(201);
   const ticket = await prepared.json();
   expect((await request.get(ticket.url)).status()).toBe(200);
-  const foreign = await playwright.request.newContext({ baseURL: test.info().project.use.baseURL });
+  const foreign = await playwright.request.newContext({ baseURL: test.info().project.use.baseURL, storageState: signedOut });
   await foreign.post("/api/auth/login", { data: { username: "e2e-admin", password: "e2e-password" } });
   for (const url of [playback.url, subtitle, ticket.url, `/api/playback/${playback.id}/preview?time=0`, `/api/library/next/${playback.source.sourceId}`]) expect((await foreign.get(url)).status()).toBe(404);
   expect((await foreign.post(`/api/playback/${playback.id}/seek`, { data: { time: 1 } })).status()).toBe(404);
@@ -201,7 +204,7 @@ test("converted generations retain playback ownership", async ({ request, playwr
   expect(playlist.status()).toBe(200);
   const text = await playlist.text();
   expect(text).not.toMatch(/query-canary|header-canary|token=/);
-  const foreign = await playwright.request.newContext({ baseURL: test.info().project.use.baseURL });
+  const foreign = await playwright.request.newContext({ baseURL: test.info().project.use.baseURL, storageState: signedOut });
   await foreign.post("/api/auth/login", { data: { username: "e2e-admin", password: "e2e-password" } });
   expect((await foreign.get(mediaPath)).status()).toBe(404);
   await foreign.dispose();

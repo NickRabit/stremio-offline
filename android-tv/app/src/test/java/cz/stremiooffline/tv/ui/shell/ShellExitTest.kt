@@ -106,5 +106,9 @@ class ShellExitTest {
     override fun saveSession(origin: String, value: String?) {
       saved = origin to value
     }
+
+    override fun loadDevice(origin: String): String? = null
+
+    override fun saveDevice(origin: String, value: String?) {}
   }
 }

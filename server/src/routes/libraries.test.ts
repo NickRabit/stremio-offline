@@ -116,6 +116,7 @@ const mount = async (
       if (sessionReads !== undefined && sessionReads-- <= 0) return undefined;
       return req.header("x-user") === BOB ? ordinary : admin;
     },
+    currentDevice: () => undefined,
     isSecure: () => false,
     stopOwnedPlayback: async () => undefined,
     stopUserSessions: async () => undefined,

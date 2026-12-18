@@ -124,6 +124,7 @@ const mount = async (remoteReadAhead = new RemoteReadAhead(), over: Partial<Play
       maxExpiresAt: sessions[userOf(req)].expiresAt,
     }) as SessionInfo,
     currentUser: (req) => ({ username: userOf(req) }) as unknown as UserRecord,
+    currentDevice: () => undefined,
     isSecure: () => false,
     stopOwnedPlayback: async () => undefined,
     stopUserSessions: async () => undefined,

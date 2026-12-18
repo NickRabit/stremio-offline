@@ -143,6 +143,7 @@ const mount = async (options: {
     currentSession: () => undefined,
     // A real account, so the owner an operation carries is a value the test can see.
     currentUser: () => options.as ?? users[0],
+    currentDevice: () => undefined,
     isSecure: () => false,
     stopOwnedPlayback: async () => undefined,
     stopUserSessions: async () => undefined,

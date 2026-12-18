@@ -63,7 +63,9 @@ function DeviceRow({ device, now, twin, canRename, busy, onRename, onSignOut }: 
   const details = [
     device.name ? deviceDescriptionText(device.description) : null,
     [place, device.address].filter(Boolean).join(" "),
-    device.active ? t("devices.now") : t("devices.lastSeen", { when: lastSeenText(device.lastSeenAt, now) }),
+    device.remembered
+      ? t("devices.notActive")
+      : device.active ? t("devices.now") : t("devices.lastSeen", { when: lastSeenText(device.lastSeenAt, now) }),
     twin ? t("devices.firstSeen", { when: firstSeenText(device.firstSeenAt) }) : null,
   ].filter(Boolean).join(" · ");
   return <li className="device-row" data-device={device.id}>
@@ -76,7 +78,7 @@ function DeviceRow({ device, now, twin, canRename, busy, onRename, onSignOut }: 
     </div>
     <div className="device-actions">
       {canRename && <button type="button" disabled={busy} onClick={onRename}><Pencil/> {t("devices.rename")}</button>}
-      {!device.current && <button type="button" disabled={busy} onClick={onSignOut}><LogOut/> {t("devices.signOut")}</button>}
+      {!device.current && <button type="button" disabled={busy} onClick={onSignOut}><LogOut/> {t(device.remembered ? "devices.forget" : "devices.signOut")}</button>}
     </div>
   </li>;
 }

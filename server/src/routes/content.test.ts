@@ -176,6 +176,7 @@ const mount = async (libraries: LibraryRecord[], entries: LibraryEntry[] = [], a
     needsSetup: () => false,
     currentSession: () => undefined,
     currentUser: (req) => (req.header("x-user") === BOB ? ordinary : admin),
+    currentDevice: () => undefined,
     isSecure: () => false,
     stopOwnedPlayback: async () => undefined,
     stopUserSessions: async () => undefined,

@@ -4,9 +4,11 @@ package cz.stremiooffline.tv.ui.profiles
 
 import android.content.Context
 import android.content.Intent
+import android.view.KeyEvent as AndroidKeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotFocused
@@ -15,6 +17,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performKeyPress
 import androidx.compose.ui.test.pressKey
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -28,6 +31,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -78,8 +82,13 @@ class ProfileSwitcherScreenTest {
     onSignOut: (() -> Unit)? = null,
     onSettings: (() -> Unit)? = null,
     onChangePicture: (() -> Unit)? = null,
+    onAddAccount: (() -> Unit)? = null,
+    onSignOutDevice: (() -> Unit)? = null,
+    mode: SwitcherMode = SwitcherMode.Normal,
+    child: Boolean = false,
+    onEmpty: () -> Unit = {},
   ): ProfileSwitcherViewModel {
-    val viewModel = ProfileSwitcherViewModel(api, onSwitched, onNobody)
+    val viewModel = ProfileSwitcherViewModel(api, onSwitched, onNobody, mode, child, onEmpty)
     scenario.onActivity { activity ->
       activity.setContent {
         ProfileSwitcherScreen(
@@ -88,6 +97,8 @@ class ProfileSwitcherScreenTest {
           onSignOut = onSignOut,
           onSettings = onSettings,
           onChangePicture = onChangePicture,
+          onAddAccount = onAddAccount,
+          onSignOutDevice = onSignOutDevice,
         )
       }
     }
@@ -97,6 +108,24 @@ class ProfileSwitcherScreenTest {
 
   private fun press(key: Key) {
     compose.onRoot().performKeyInput { pressKey(key) }
+    compose.waitForIdle()
+  }
+
+  private fun longPress(tag: String) {
+    compose.onNodeWithTag(tag).performKeyPress(
+      KeyEvent(
+        AndroidKeyEvent(
+          0L,
+          0L,
+          AndroidKeyEvent.ACTION_DOWN,
+          AndroidKeyEvent.KEYCODE_DPAD_CENTER,
+          1,
+        ),
+      ),
+    )
+    compose.onRoot().performKeyPress(
+      KeyEvent(AndroidKeyEvent(AndroidKeyEvent.ACTION_UP, AndroidKeyEvent.KEYCODE_DPAD_CENTER)),
+    )
     compose.waitForIdle()
   }
 
@@ -316,6 +345,32 @@ class ProfileSwitcherScreenTest {
   }
 
   @Test
+  fun `a password switch for an account without a PIN suggests setting one`() {
+    val profiles = listOf(
+      ProfileDto("usr_ondra", "Ondra", "none", current = true),
+      ProfileDto("usr_password", "Password", "password"),
+    )
+    mount(FakeProfileApi(profiles))
+
+    press(Key.DirectionCenter)
+    compose.onNodeWithTag(TagProfilePassword).assertExists()
+    compose.onNodeWithText(context.getString(R.string.profiles_set_pin_to_switch)).assertExists()
+  }
+
+  @Test
+  fun `a PIN lockout password fallback does not suggest setting a PIN`() {
+    val profiles = listOf(
+      ProfileDto("usr_ondra", "Ondra", "none", current = true),
+      ProfileDto("usr_pin", "PIN", "pin", pinLocked = true),
+    )
+    mount(FakeProfileApi(profiles))
+
+    press(Key.DirectionCenter)
+    compose.onNodeWithTag(TagProfilePassword).assertExists()
+    compose.onNodeWithText(context.getString(R.string.profiles_set_pin_to_switch)).assertDoesNotExist()
+  }
+
+  @Test
   fun `Wait disables confirm`() {
     val api = FakeProfileApi(household, SwitchOutcome.Wait(30))
     mount(api)
@@ -363,6 +418,171 @@ class ProfileSwitcherScreenTest {
     assertEquals(1, api.switchCalls.size)
     assertEquals("usr_admin", api.switchCalls.single().first)
     assertEquals(0, switched)
+  }
+
+  @Test
+  fun `Add account is right of the last account and OK opens add mode`() {
+    var added = 0
+    val api = FakeProfileApi(household, canAddValue = true)
+    mount(api, onAddAccount = { added += 1 })
+
+    compose.onNodeWithTag(profileTag("usr_jana")).assertIsFocused()
+    press(Key.DirectionRight)
+    compose.onNodeWithTag(profileTag("usr_kids")).assertIsFocused()
+    press(Key.DirectionRight)
+    compose.onNodeWithTag(TagProfileAdd).assertIsFocused()
+    press(Key.DirectionCenter)
+
+    assertEquals(1, added)
+  }
+
+  @Test
+  fun `long press on a PIN tile and a D-pad PIN removes it and focuses its neighbour`() {
+    val api = FakeProfileApi(household)
+    mount(api)
+    compose.onNodeWithTag(profileTag("usr_jana")).assertIsFocused()
+
+    longPress(profileTag("usr_jana"))
+
+    compose.onNodeWithTag(TagPinPad).assertExists()
+    compose.onNodeWithTag(pinKeyTag("5")).assertIsFocused()
+    press(Key.DirectionUp); press(Key.DirectionCenter)
+    press(Key.DirectionDown); press(Key.DirectionLeft); press(Key.DirectionCenter)
+    press(Key.DirectionRight); press(Key.DirectionRight); press(Key.DirectionCenter)
+    press(Key.DirectionDown); press(Key.DirectionLeft); press(Key.DirectionCenter)
+    press(Key.DirectionDown); press(Key.DirectionRight); press(Key.DirectionCenter)
+    compose.waitForIdle()
+
+    assertEquals(listOf(Triple("usr_jana", "2468", null)), api.forgetCalls)
+    compose.onNodeWithTag(profileTag("usr_kids")).assertIsFocused()
+  }
+
+  @Test
+  fun `long press on a none account asks to confirm before removal`() {
+    val api = FakeProfileApi(household)
+    mount(api)
+    press(Key.DirectionRight)
+    compose.onNodeWithTag(profileTag("usr_kids")).assertIsFocused()
+
+    longPress(profileTag("usr_kids"))
+
+    compose.onNodeWithTag(TagProfileRemoveConfirm).assertExists()
+    compose.onNodeWithTag(TagProfileRemoveBack).assertIsFocused()
+    press(Key.DirectionCenter)
+    compose.onNodeWithTag(TagProfileRemoveConfirm).assertDoesNotExist()
+    assertTrue(api.forgetCalls.isEmpty())
+
+    longPress(profileTag("usr_kids"))
+    compose.onNodeWithTag(TagProfileRemoveConfirm).assertExists()
+    press(Key.DirectionRight)
+    compose.onNodeWithTag(TagProfileRemove).assertIsFocused()
+    press(Key.DirectionCenter)
+    compose.waitForIdle()
+
+    assertEquals(listOf(Triple("usr_kids", null, null)), api.forgetCalls)
+  }
+
+  @Test
+  fun `an expired account shows the badge and opens the password step`() {
+    val profiles = listOf(
+      ProfileDto("usr_ondra", "Ondra", "none", current = true),
+      ProfileDto("usr_expired", "Host", "password", expired = true),
+    )
+    mount(FakeProfileApi(profiles))
+
+    compose.onNodeWithTag(profileTag("usr_expired")).assertIsFocused()
+    compose.onNodeWithText(context.getString(R.string.profiles_expired)).assertExists()
+    press(Key.DirectionCenter)
+
+    compose.onNodeWithTag(TagProfilePassword).assertExists()
+    compose.onNodeWithText(context.getString(R.string.profiles_expired_hint)).assertExists()
+  }
+
+  @Test
+  fun `a child sees no Add tile and cannot remove an account by long press`() {
+    val api = FakeProfileApi(household, canAddValue = true)
+    mount(api, child = true)
+
+    compose.onNodeWithTag(TagProfileAdd).assertDoesNotExist()
+    compose.onNodeWithTag(profileTag("usr_jana")).assertIsFocused()
+    longPress(profileTag("usr_jana"))
+
+    compose.onNodeWithTag(TagPinPad).assertDoesNotExist()
+    compose.onNodeWithTag(TagProfileRemoveConfirm).assertDoesNotExist()
+    assertTrue(api.forgetCalls.isEmpty())
+  }
+
+  @Test
+  fun `chooser ignores long press when the server does not allow removal`() {
+    val profiles = listOf(
+      ProfileDto("usr_jana", "Jana", "pin"),
+      ProfileDto("usr_kids", "Kids", "none"),
+    )
+    val api = FakeProfileApi(profiles, canSignOutValue = true, canRemoveValue = false)
+    mount(api, mode = SwitcherMode.Chooser, onSignOutDevice = {})
+
+    compose.onNodeWithTag(profileTag("usr_jana")).assertIsFocused()
+    longPress(profileTag("usr_jana"))
+
+    compose.onNodeWithTag(TagProfileSwitcher).assertExists()
+    compose.onNodeWithTag(TagPinPad).assertDoesNotExist()
+    compose.onNodeWithTag(TagProfileRemoveConfirm).assertDoesNotExist()
+    assertTrue(api.forgetCalls.isEmpty())
+  }
+
+  @Test
+  fun `chooser reports an empty account list`() {
+    var gone = 0
+    mount(
+      FakeProfileApi(emptyList(), canSignOutValue = true),
+      mode = SwitcherMode.Chooser,
+      onEmpty = { gone += 1 },
+    )
+
+    assertEquals(1, gone)
+  }
+
+  @Test
+  fun `chooser reports an unauthorized account list`() {
+    var gone = 0
+    val api = FakeProfileApi().apply {
+      profilesError = ApiError(ApiFailure.SessionExpired, status = 401)
+    }
+    mount(
+      api,
+      mode = SwitcherMode.Chooser,
+      onEmpty = { gone += 1 },
+    )
+
+    assertEquals(1, gone)
+  }
+
+  @Test
+  fun `chooser ignores Back and DOWN reaches sign out of all accounts`() {
+    val profiles = listOf(
+      ProfileDto("usr_jana", "Jana", "pin"),
+      ProfileDto("usr_kids", "Kids", "none"),
+    )
+    val api = FakeProfileApi(profiles, canSignOutValue = true)
+    var closed = 0
+    var signedOut = 0
+    mount(
+      api,
+      onClose = { closed += 1 },
+      onSignOutDevice = { signedOut += 1 },
+      mode = SwitcherMode.Chooser,
+    )
+
+    scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+    compose.waitForIdle()
+    compose.onNodeWithTag(TagProfileSwitcher).assertExists()
+    assertEquals(0, closed)
+    compose.onNodeWithTag(profileTag("usr_jana")).assertIsFocused()
+
+    press(Key.DirectionDown)
+    compose.onNodeWithTag(TagProfilesSignOutDevice).assertIsFocused()
+    press(Key.DirectionCenter)
+    assertEquals(1, signedOut)
   }
 }
 

@@ -1,18 +1,25 @@
 import { registerDesktopRecoveryKeyRoutes } from "./desktop-recovery-key.js";
-import { deviceKeyOf } from "../devices.js";
+import { deviceKeyOf, secretTag as deviceSecretTag } from "../devices.js";
 import type express from "express";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
-  clearedCookie, createSession, DECOY_HASH, hashPassword, LoginThrottle, pruneRevoked, revocationExpiry,
-  sessionCookie, sessionLifetimeMs, verifyPassword, type LoginReservation,
+  clearedCookie, clearedDeviceCookie, createSession, DECOY_HASH, DEVICE_COOKIE, deviceCookie, hashPassword,
+  LoginThrottle, parseCookies, sessionCookie, sessionLifetimeMs, verifyPassword as verifyPasswordHash,
+  type LoginReservation, type SessionInfo,
 } from "../auth.js";
+import {
+  accountCount, childMayLeave, childPolicy, compensateHandoff, deviceCookieValue, DEVICE_ACCOUNT_LIMIT, handoffSnapshot,
+  ensureRecord, enterActive, handOff, hashDeviceSecret, leaveActive, listedEntries,
+  matchCredential, MAX_PENDING_CREDENTIALS, newDeviceSecret, observedExpiry, parseDeviceCookie,
+  PENDING_CREDENTIAL_MS, pruneRecord, removeAccountFromDevices, type DeviceRecord, type HandoffSnapshot,
+} from "../device-accounts.js";
 import { AppError, messageKeyOf } from "../errors.js";
 import { canonicalAddress, clientAddress, clientAddressKey, clientAddressLabel, type ClientAddress } from "../client-address.js";
 import { isUiLanguage } from "../language.js";
 import { log } from "../logger.js";
 import { profileAttempts } from "../profile-attempts.js";
 import type { SecurityEvent } from "../notifications/security-events.js";
-import { logoutDenied, RestrictedError, restrictedMode } from "../restricted.js";
+import { assertUnrestricted, logoutDenied, RestrictedError, restrictedMode } from "../restricted.js";
 import { signInGuard } from "../sign-in-guard.js";
 import { settleSignIn } from "../sign-in-issuance.js";
 import { deviceDescription } from "../sign-in-history.js";
@@ -27,9 +34,9 @@ import {
 } from "../two-factor.js";
 import {
   checkNewPassword, claimLegacyData, emptyUserData, findUser, findUserById, type MigratableState, newUserId, PIN_PATTERN,
-  avatarField, normalizeUsername, switchTargets, twoFactorSetupRequired, USERNAME_MIN, type UserRecord,
+  avatarField, effectiveUnlock, normalizeUsername, twoFactorSetupRequired, USERNAME_MIN, type UserRecord,
 } from "../users.js";
-import { asyncRoute, sendRotatedSession, type RouteContext } from "./context.js";
+import { asyncRoute, sendRotatedSession, type DevicePrincipal, type RouteContext } from "./context.js";
 
 const pendingSetups = new Map<string, { secret: string; expiresAt: number }>();
 const SETUP_TTL_MS = 10 * 60_000;
@@ -111,6 +118,53 @@ const hasSecondFactorCode = (body: SecondFactorBody): boolean =>
 const requiredFor = (user: UserRecord, settings: { requireAdminTwoFactor?: boolean }): boolean =>
   user.role === "admin" && !user.child && settings.requireAdminTwoFactor === true;
 
+const activeUserOf = (record: DeviceRecord | undefined, users: readonly UserRecord[]) =>
+  record?.active ? findUserById([...users], record.active.userId) : undefined;
+
+const observedRecord = (
+  record: DeviceRecord,
+  key: string,
+  expiryOf: (key: string, sid: string) => number | undefined,
+): DeviceRecord => {
+  const slot = record.active;
+  const entry = slot ? record.entries[slot.userId] : undefined;
+  if (!slot || !entry) return record;
+  const expiresAt = observedExpiry(slot, expiryOf(key, slot.sid));
+  if (expiresAt <= entry.expiresAt) return record;
+  return { ...record, entries: { ...record.entries, [slot.userId]: { ...entry, expiresAt } } };
+};
+
+const reissueDeviceSession = (
+  state: State,
+  key: string | undefined,
+  user: UserRecord,
+  session: SessionInfo,
+  sid: string,
+  now: number,
+): void => {
+  if (!key) return;
+  const record = state.deviceAccounts?.[key];
+  if (!record) return;
+  const entry = record.entries[user.id];
+  if (entry) record.entries[user.id] = { ...entry, secretTag: deviceSecretTag(user.secret) };
+  enterActive(
+    state,
+    key,
+    user,
+    { userId: user.id, sid, expiresAt: session.expiresAt, remember: session.remember },
+    { renewEntry: false, proof: false },
+    now,
+  );
+};
+
+const assertDeviceMutation = (req: express.Request, principal: DevicePrincipal): void => {
+  if (principal.session) return;
+  const site = req.get("sec-fetch-site");
+  if (!req.is("application/json") || (site !== undefined && site !== "same-origin")) {
+    throw new AppError("This account may not do that.", "err.notAllowed", 403);
+  }
+};
+
 /** Replaces the one record inside the list the state holds now. A whole array read before
  *  the write must never go back over a change that landed in between. */
 const withUser = (state: State, id: string, change: (user: UserRecord) => UserRecord) => {
@@ -121,7 +175,11 @@ const withUser = (state: State, id: string, change: (user: UserRecord) => UserRe
  *  password or code counts against the account, anything else gives the attempt back. */
 export type VerifyAccount = (userId: string, verify: () => Promise<void>) => Promise<void>;
 
-export function registerAuthRoutes(app: express.Application, ctx: RouteContext): { verifyAccount: VerifyAccount } {
+export function registerAuthRoutes(
+  app: express.Application,
+  ctx: RouteContext,
+  verifyPassword = verifyPasswordHash,
+): { verifyAccount: VerifyAccount } {
   const update = <T>(
     event: SecurityEvent | undefined,
     change: () => Promise<T>,
@@ -223,6 +281,24 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     // The flag travels, because the gate that enforces it is invisible from the outside: the
     // interface would otherwise render the whole app and watch every call it makes come back
     // refused, with nothing to say why or what to do about it.
+    const principal = ctx.currentDevice(req);
+    const users = ctx.store.users();
+    const record = principal?.record;
+    const now = Date.now();
+    const expiryOf = (key: string, sid: string) => ctx.devices?.expiryOf(key, sid);
+    const policy = record ? childPolicy(record, activeUserOf(record, users)) : childPolicy(undefined, user);
+    const count = record ? accountCount(observedRecord(record, principal!.key, expiryOf), now, users) : 1;
+    const canAdd = !restrictedMode() && !policy && count < DEVICE_ACCOUNT_LIMIT;
+    const canSwitch = !restrictedMode() && (
+      canAdd
+      || Boolean(record && listedEntries(
+        observedRecord(record, principal!.key, expiryOf),
+        users,
+        now,
+        policy,
+        record.active?.userId,
+      ).some((entry) => entry.user.id !== user.id))
+    );
     res.json({
       id: user.id,
       username: user.username,
@@ -231,10 +307,12 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
       mustChangePassword: Boolean(user.mustChangePassword),
       child: Boolean(user.child),
       catalogue: Boolean(user.child && user.catalogue),
-      canSwitch: switchTargets(ctx.store.users(), user.id).some((profile) => profile.id !== user.id) && !restrictedMode(),
+      canSwitch,
+      deviceCredential: Boolean(principal?.credential),
       hasPin: Boolean(user.pinHash),
       twoFactor: Boolean(user.twoFactor),
       twoFactorSetupRequired: twoFactorSetupRequired(user, ctx.store.settings()),
+      unlock: effectiveUnlock(user),
       ...avatarField(user),
     });
   });
@@ -297,6 +375,9 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     const from = clientAddressLabel(client);
     const userAgent = req.get("user-agent");
     const deviceName = req.body?.deviceName;
+    const requestDevice = ctx.currentDevice(req);
+    const requestDeviceCredential = requestDevice?.record ? requestDevice.record.credential ?? null : undefined;
+    const restricted = restrictedMode();
     const refusal = await checkSourceBan(res, client, userAgent);
     if (refusal) return refusal;
     const clientKey = clientAddressKey(client);
@@ -315,6 +396,19 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     // A disabled account is answered exactly like one that is not there at all: the
     // reason is not something a guess may learn.
     const account = stored?.disabled ? undefined : stored;
+    if (!restricted && account && requestDevice?.key && requestDevice.record
+      && !Object.prototype.hasOwnProperty.call(requestDevice.record.entries, account.id)) {
+      const now = Date.now();
+      const view = observedRecord(
+        requestDevice.record,
+        requestDevice.key,
+        (key, sid) => ctx.devices?.expiryOf(key, sid),
+      );
+      if (accountCount(view, now, ctx.store.users()) >= DEVICE_ACCOUNT_LIMIT) {
+        logins.release(attempt);
+        throw new AppError("Too many accounts on this device.", "err.tooManyAccounts", 409);
+      }
+    }
     // The hash is always computed, even for a name nobody has: a short circuit here
     // would answer an unknown name faster and hand out the list of real ones.
     const passwordMatches = await verifyPassword(password, account?.passwordHash ?? DECOY_HASH);
@@ -331,7 +425,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
       | { kind: "banned"; verdict: Extract<BanVerdict, { banned: true }> }
       | { kind: "wrong"; event?: string; locked: boolean }
       | { kind: "challenge"; challenge: string; event?: string; user: UserRecord }
-      | { kind: "success"; cookie: string; event?: string; user: UserRecord };
+      | { kind: "success"; cookie: string; deviceCookie?: string; event?: string; user: UserRecord };
     let decision: Decision;
     try {
       decision = await guard.run(async (gate) => {
@@ -366,29 +460,100 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
           });
           return {
             kind: "challenge",
-            challenge: challenges.issue(signIn.id, remember, signIn.secret),
+            challenge: challenges.issue(
+              signIn.id,
+              remember,
+              signIn.secret,
+              restricted ? undefined : requestDevice?.key,
+              restricted ? undefined : requestDeviceCredential,
+            ),
             event,
             user: signIn,
           };
         }
-        await ctx.store.update((state) => withUser(state, signIn.id, (user) => ({
-          ...user,
-          lastSeenAt: new Date().toISOString(),
-        })));
-        const event = await gate.record({
-          outcome: "success",
-          address: client,
-          typedName: username,
-          userId: signIn.id,
-          userAgent,
-          deviceName,
-        });
+        const issuedSid = randomBytes(12).toString("base64url");
+        const key = requestDevice?.key ?? issuedSid;
+        const now = Date.now();
         const lifetimeMs = remember ? sessionLifetimeMs(signIn) : 24 * 60 * 60 * 1000;
-        const expiresAt = Date.now() + lifetimeMs;
-        const token = createSession(signIn.secret, signIn.id, expiresAt, undefined, remember);
+        const expiresAt = now + lifetimeMs;
+        const firstDeviceSecret = restricted ? undefined : newDeviceSecret();
+        const firstDeviceHash = firstDeviceSecret ? hashDeviceSecret(firstDeviceSecret) : undefined;
+        let deviceCredential: string | undefined;
+        let revoked: string[] = [];
+        let previous: HandoffSnapshot = { previousChildLatch: false };
+        let token = "";
+        await ctx.store.update((state) => {
+          const live = findUserById(state.users ?? [], signIn.id);
+          if (!live || live.disabled
+            || live.passwordHash !== signIn.passwordHash
+            || live.secret !== signIn.secret) {
+            throw new AppError("Wrong username or password.", "err.badCredentials", 401);
+          }
+          withUser(state, live.id, (user) => ({
+            ...user,
+            lastSeenAt: new Date(now).toISOString(),
+          }));
+          if (!restricted) {
+            const description = deviceDescription(userAgent);
+            const existing = state.deviceAccounts?.[key];
+            const current = findUserById(state.users ?? [], live.id)!;
+            previous = handoffSnapshot(existing, current.id);
+            revoked = handOff(state, {
+              key,
+              user: current,
+              sid: issuedSid,
+              expiresAt,
+              remember,
+              description,
+              proof: true,
+              ...(requestDevice?.session ? { presented: requestDevice.session } : {}),
+              ...(existing?.active
+                ? { registryExpiresAt: ctx.devices?.expiryOf(key, existing.active.sid) }
+                : {}),
+            }, now).revoked;
+            if (!existing && firstDeviceSecret && firstDeviceHash) {
+              const record = ensureRecord(state, key, description);
+              record.pending = [{ hash: firstDeviceHash, until: now + PENDING_CREDENTIAL_MS }];
+              deviceCredential = deviceCookieValue(key, firstDeviceSecret);
+            }
+          }
+          token = createSession(
+            live.secret,
+            signIn.id,
+            expiresAt,
+            issuedSid,
+            remember,
+            undefined,
+            restricted ? undefined : key,
+          );
+        });
+        for (const sid of revoked) await ctx.stopOwnedPlayback(sid);
+        let event: string | undefined;
+        try {
+          event = await gate.record({
+            outcome: "success",
+            address: client,
+            typedName: username,
+            userId: signIn.id,
+            userAgent,
+            deviceName,
+          });
+        } catch (error) {
+          if (!restricted) {
+            await ctx.store.update((state) => compensateHandoff(state, {
+              key,
+              userId: signIn.id,
+              sid: issuedSid,
+              expiresAt,
+              ...previous,
+            }, Date.now()));
+          }
+          throw error;
+        }
         return {
           kind: "success",
           cookie: sessionCookie(token, remember, ctx.isSecure(req), remember ? Math.floor(lifetimeMs / 1000) : undefined),
+          ...(deviceCredential ? { deviceCookie: deviceCookie(deviceCredential, ctx.isSecure(req)) } : {}),
           event,
           user: signIn,
         };
@@ -422,7 +587,8 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     logins.succeed(accountKey);
     logins.release(attempt);
     profileAttempts.succeed(decision.user.id);
-    res.setHeader("set-cookie", decision.cookie);
+    res.append("set-cookie", decision.cookie);
+    if (decision.deviceCookie) res.append("set-cookie", decision.deviceCookie);
     log("INFO", "Sign-in", auditLogContext(decision.event, { username: decision.user.username }, { remember }));
     res.json({
       username: decision.user.username,
@@ -438,6 +604,8 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     const from = clientAddressLabel(client);
     const userAgent = req.get("user-agent");
     const deviceName = req.body?.deviceName;
+    const requestDevice = ctx.currentDevice(req);
+    const restricted = restrictedMode();
     const refusal = await checkSourceBan(res, client, userAgent);
     if (refusal) return refusal;
     const clientKey = clientAddressKey(client);
@@ -451,6 +619,11 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     const claims = challenges.read(typeof req.body?.challenge === "string" ? req.body.challenge : "");
     if (!claims) {
       if (claims === null) logins.release(sourceAttempt);
+      await guard.refusal({ outcome: "challenge_expired", address: client, userAgent });
+      return res.status(401).json({ error: "The sign-in took too long. Enter your password again.", messageKey: "err.challengeExpired" });
+    }
+    if (!restricted && requestDevice && requestDevice.key !== claims.deviceKey) {
+      logins.release(sourceAttempt);
       await guard.refusal({ outcome: "challenge_expired", address: client, userAgent });
       return res.status(401).json({ error: "The sign-in took too long. Enter your password again.", messageKey: "err.challengeExpired" });
     }
@@ -474,7 +647,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
       | { kind: "banned"; verdict: Extract<BanVerdict, { banned: true }> }
       | { kind: "wrong"; event?: string; spent?: boolean; locked?: boolean }
       | { kind: "expired" }
-      | { kind: "success"; cookie: string; event?: string; user: UserRecord };
+      | { kind: "success"; cookie: string; deviceCookie?: string; event?: string; user: UserRecord };
     let decision: Decision;
     try {
       decision = await guard.run(async (gate) => {
@@ -506,21 +679,74 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
         let signedIn!: UserRecord;
         const durable = ctx.signInPolicy?.available && ctx.signInHistory?.available;
         let pending: PendingSignIn | undefined;
+        const issuedSid = randomBytes(12).toString("base64url");
+        const issuedKey = claims.deviceKey ?? issuedSid;
+        const issuedAt = Date.now();
+        const lifetimeMs = claims.remember ? sessionLifetimeMs(account) : 24 * 60 * 60 * 1000;
+        const expiresAt = issuedAt + lifetimeMs;
+        const firstDeviceSecret = restricted ? undefined : newDeviceSecret();
+        const firstDeviceHash = firstDeviceSecret ? hashDeviceSecret(firstDeviceSecret) : undefined;
+        let deviceCredential: string | undefined;
+        let revoked: string[] = [];
+        let newDevice = false;
+        let previous: HandoffSnapshot = { previousChildLatch: false };
+        let token = "";
         try {
           await update(
             !durable && matched.kind === "recovery" ? { change: "recoverySignIn", accountId: account.id } : undefined,
             () => ctx.store.update((state) => {
-              if (!challenges.take(claims.id)) {
-                throw new AppError("The sign-in took too long. Enter your password again.", "err.challengeExpired", 401);
-              }
               const live = findUserById(state.users ?? [], claims.userId);
               if (!live || live.disabled || !live.twoFactor || secretTag(live.secret) !== claims.secretTag) {
                 throw new AppError("The sign-in took too long. Enter your password again.", "err.challengeExpired", 401);
               }
               const at = Date.now();
+              if (!restricted) {
+                const existing = state.deviceAccounts?.[issuedKey];
+                if (claims.deviceCredential !== undefined
+                  && (!existing || existing.credential !== (claims.deviceCredential ?? undefined))) {
+                  throw new AppError("The sign-in took too long. Enter your password again.", "err.challengeExpired", 401);
+                }
+                const description = deviceDescription(userAgent);
+                newDevice = !existing;
+                previous = handoffSnapshot(existing, live.id);
+                revoked = handOff(state, {
+                  key: issuedKey,
+                  user: live,
+                  sid: issuedSid,
+                  expiresAt,
+                  remember: claims.remember,
+                  description,
+                  proof: true,
+                  ...(requestDevice?.session ? { presented: requestDevice.session } : {}),
+                  ...(existing?.active
+                    ? { registryExpiresAt: ctx.devices?.expiryOf(issuedKey, existing.active.sid) }
+                    : {}),
+                }, at).revoked;
+              }
+              if (!challenges.take(claims.id)) {
+                throw new AppError("The sign-in took too long. Enter your password again.", "err.challengeExpired", 401);
+              }
               const factor = spendFactor(live.twoFactor, matched, body, at, 401);
-              signedIn = { ...live, ...(!durable && { lastSeenAt: new Date(at).toISOString() }), twoFactor: factor };
-              withUser(state, live.id, () => signedIn);
+              withUser(state, live.id, (current) => ({
+                ...current,
+                ...(!durable ? { lastSeenAt: new Date(at).toISOString() } : {}),
+                twoFactor: factor,
+              }));
+              signedIn = findUserById(state.users ?? [], live.id)!;
+              if (newDevice && firstDeviceSecret && firstDeviceHash) {
+                const record = ensureRecord(state, issuedKey, deviceDescription(userAgent));
+                record.pending = [{ hash: firstDeviceHash, until: at + PENDING_CREDENTIAL_MS }];
+                deviceCredential = deviceCookieValue(issuedKey, firstDeviceSecret);
+              }
+              token = createSession(
+                live.secret,
+                live.id,
+                expiresAt,
+                issuedSid,
+                claims.remember,
+                undefined,
+                restricted ? undefined : issuedKey,
+              );
               if (!durable) return;
               if ((state.pendingSignIns?.length ?? 0) >= PENDING_SIGN_IN_CAP) {
                 throw new SignInPolicyError("Too many pending sign-ins.");
@@ -556,43 +782,60 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
           }
           throw error;
         }
+        for (const sid of revoked) await ctx.stopOwnedPlayback(sid);
         const record = { outcome: "success" as const, address: client, userId: signedIn.id, userAgent, deviceName };
         let event: string | undefined;
-        if (pending) {
-          const marker = pending;
-          try {
-            const extra = matched.kind === "recovery"
-              ? ctx.security?.stageEvent({ change: "recoverySignIn", accountId: signedIn.id })
-              : undefined;
-            event = await gate.issue(record, marker, extra);
-          } catch (error) {
-            // An ambiguous commit must leave the factor reserved until SQLite confirms its outcome.
-            if (!await gate.issuanceExists(marker.id)) {
-              if (marker.recovery) {
-                try {
-                  await ctx.store.update((state) => settleSignIn(state, marker, false));
-                } catch {
-                  log("WARN", "Recovery code rollback deferred until startup", {});
+        try {
+          if (pending) {
+            const marker = pending;
+            try {
+              const extra = matched.kind === "recovery"
+                ? ctx.security?.stageEvent({ change: "recoverySignIn", accountId: signedIn.id })
+                : undefined;
+              event = await gate.issue(record, marker, extra);
+            } catch (error) {
+              // An ambiguous commit must leave the factor reserved until SQLite confirms its outcome.
+              if (!await gate.issuanceExists(marker.id)) {
+                if (marker.recovery) {
+                  try {
+                    await ctx.store.update((state) => settleSignIn(state, marker, false));
+                  } catch {
+                    log("WARN", "Recovery code rollback deferred until startup", {});
+                  }
                 }
+                throw error;
               }
-              throw error;
+              event = client.resolved ? marker.id : undefined;
             }
-            event = client.resolved ? marker.id : undefined;
+            try {
+              await ctx.store.update((state) => settleSignIn(state, marker, true));
+            } catch {
+              log("WARN", "A completed sign-in marker could not be cleared", {});
+            }
+          } else {
+            event = await gate.record(record);
           }
-          try {
-            await ctx.store.update((state) => settleSignIn(state, marker, true));
-          } catch {
-            log("WARN", "A completed sign-in marker could not be cleared", {});
+        } catch (error) {
+          if (!restricted) {
+            await ctx.store.update((state) => compensateHandoff(state, {
+              key: issuedKey,
+              userId: signedIn.id,
+              sid: issuedSid,
+              expiresAt,
+              ...previous,
+            }, Date.now()));
           }
-        } else {
-          event = await gate.record(record);
+          throw error;
         }
-        const lifetimeMs = claims.remember ? sessionLifetimeMs(signedIn) : 24 * 60 * 60 * 1000;
-        const expiresAt = Date.now() + lifetimeMs;
-        const token = createSession(signedIn.secret, signedIn.id, expiresAt, undefined, claims.remember);
         return {
           kind: "success",
-          cookie: sessionCookie(token, claims.remember, ctx.isSecure(req), claims.remember ? Math.floor(lifetimeMs / 1000) : undefined),
+          cookie: sessionCookie(
+            token,
+            claims.remember,
+            ctx.isSecure(req),
+            claims.remember ? Math.floor(lifetimeMs / 1000) : undefined,
+          ),
+          ...(deviceCredential ? { deviceCookie: deviceCookie(deviceCredential, ctx.isSecure(req)) } : {}),
           event,
           user: signedIn,
         };
@@ -624,7 +867,8 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     logins.succeed(accountAttempt);
     logins.release(sourceAttempt);
     profileAttempts.succeed(decision.user.id);
-    res.setHeader("set-cookie", decision.cookie);
+    res.append("set-cookie", decision.cookie);
+    if (decision.deviceCookie) res.append("set-cookie", decision.deviceCookie);
     const recoveryCodesLeft = matched?.kind === "recovery" ? decision.user.twoFactor?.recovery.length : undefined;
     log("INFO", "Sign-in", auditLogContext(
       decision.event,
@@ -839,6 +1083,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
   app.post("/api/auth/two-factor/enable", asyncRoute(async (req, res) => {
     const user = ctx.currentUser(req);
     const rotated = ctx.currentSession(req);
+    const deviceKey = ctx.currentDevice(req)?.key ?? (rotated ? deviceKeyOf(rotated) : undefined);
     if (!user) throw new AppError("Not signed in.", "err.notSignedIn", 401);
     if (restrictedMode() && !twoFactorSetupRequired(user, ctx.store.settings())) throw new RestrictedError();
     const name = parseAppName(req.body?.name, { optional: true });
@@ -854,6 +1099,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     }
     const codes = newRecoveryCodes();
     const nextSecret = randomBytes(32).toString("hex");
+    const issuedSid = randomBytes(12).toString("base64url");
     const enabledAt = new Date().toISOString();
     try {
       // The first app counts too: whoever holds the session and the password could enrol their
@@ -882,6 +1128,16 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
           },
           ...(live.unlock === "none" ? { permissionsVersion: current.permissionsVersion + 1 } : {}),
         }));
+        if (rotated) {
+          reissueDeviceSession(
+            state,
+            deviceKey,
+            findUserById(state.users ?? [], live.id)!,
+            rotated,
+            issuedSid,
+            Date.now(),
+          );
+        }
       }));
     } catch (error) {
       accountFailures.release(attempt);
@@ -889,7 +1145,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     }
     accountFailures.release(attempt);
     pendingSetups.delete(user.id);
-    if (rotated) sendRotatedSession(ctx, req, res, nextSecret, rotated);
+    if (rotated) sendRotatedSession(ctx, req, res, nextSecret, rotated, issuedSid);
     await ctx.stopUserSessions(user.id);
     log("INFO", "Two-factor sign-in turned on", { username: user.username });
     res.json({ recoveryCodes: codes });
@@ -934,6 +1190,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
   app.delete("/api/auth/two-factor", asyncRoute(async (req, res) => {
     const user = ctx.currentUser(req);
     const rotated = ctx.currentSession(req);
+    const deviceKey = ctx.currentDevice(req)?.key ?? (rotated ? deviceKeyOf(rotated) : undefined);
     const body = secondFactorBody(req.body);
     if (!user) throw new AppError("Not signed in.", "err.notSignedIn", 401);
     if (!user.twoFactor) throw new AppError("Two-factor sign-in is not on.", "err.twoFactorOff", 409);
@@ -954,6 +1211,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
       throw new AppError("The code is wrong.", "err.badCode", 400);
     }
     const nextSecret = randomBytes(32).toString("hex");
+    const issuedSid = randomBytes(12).toString("base64url");
     try {
       await update(
         { change: "twoFactorSelfOff", accountId: user.id },
@@ -970,58 +1228,218 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
           const { twoFactor: _removed, ...rest } = current;
           return { ...rest, ...(rest.unlock === "none" ? { unlock: "password" as const } : {}), secret: nextSecret, revoked: {} };
         });
+        if (rotated) {
+          reissueDeviceSession(
+            state,
+            deviceKey,
+            findUserById(state.users ?? [], live.id)!,
+            rotated,
+            issuedSid,
+            Date.now(),
+          );
+        }
       }));
     } catch (error) {
       releaseUnlessWrongCode(attempt, error);
       throw error;
     }
     accountFailures.release(attempt);
-    if (rotated) sendRotatedSession(ctx, req, res, nextSecret, rotated);
+    if (rotated) sendRotatedSession(ctx, req, res, nextSecret, rotated, issuedSid);
     await ctx.stopUserSessions(user.id);
     log("INFO", "Two-factor sign-in turned off", { username: user.username });
     res.status(204).end();
   }));
   app.post("/api/auth/logout", asyncRoute(async (req, res) => {
-    if (logoutDenied(req.body)) throw new RestrictedError();
+    res.setHeader("cache-control", "private, no-store");
     const info = ctx.currentSession(req);
-    res.setHeader("set-cookie", clearedCookie());
-    if (!info) return res.status(204).end();
-    if (req.body?.everywhere) {
-      // A new secret invalidates every token issued so far at once.
+    const principal = ctx.currentDevice(req);
+    if (!principal) {
+      // Signing out with nothing to sign out of only clears what the client still holds, as before.
+      res.append("set-cookie", clearedCookie());
+      return res.status(204).end();
+    }
+    if (req.body?.everywhere && !info) throw new AppError("Not signed in.", "err.notSignedIn", 401);
+    if (logoutDenied(req.body)) throw new RestrictedError();
+    const deviceOnly = !info;
+    if (deviceOnly) assertDeviceMutation(req, principal);
+    if (restrictedMode() && (deviceOnly || req.body?.device === true)) throw new RestrictedError();
+    const key = principal.key;
+    const account = info ? ctx.currentUser(req) : undefined;
+    if (info && !account) throw new AppError("Not signed in.", "err.notSignedIn", 401);
+    const shown = parseDeviceCookie(parseCookies(req.headers.cookie)[DEVICE_COOKIE])?.secret;
+    const everywhere = req.body?.everywhere === true;
+    const wholeDevice = req.body?.device === true;
+    const initialRecord = ctx.store.deviceAccounts()[key];
+    const initialUsers = ctx.store.users();
+    const initialActive = activeUserOf(initialRecord, initialUsers)
+      ?? (info ? findUserById([...initialUsers], info.userId) : undefined);
+    const initiallyMayLeave = !initialRecord || childMayLeave(
+      initialRecord,
+      initialUsers,
+      Date.now(),
+      (sid) => ctx.devices?.expiryOf(key, sid),
+    );
+    if (childPolicy(initialRecord, initialActive) && (everywhere || wholeDevice || !initiallyMayLeave)) {
+      throw new AppError("This account may not do that.", "err.notAllowed", 403);
+    }
+
+    if (everywhere) {
+      if (!info) throw new AppError("Not signed in.", "err.notSignedIn", 401);
       const nextSecret = randomBytes(32).toString("hex");
-      await ctx.store.update((state) => withUser(state, info.userId, (user) => ({ ...user, secret: nextSecret, revoked: {} })));
-      // The secret stops the next request; the sweep reaches the film and the device
-      // download that are already running on the other devices.
-      ctx.devices?.forgetAccount(info.userId);
+      let forgotDevice = false;
+      await ctx.store.update((state) => {
+        const live = findUserById(state.users ?? [], info.userId);
+        if (!live || live.disabled || live.secret !== account!.secret || live.revoked?.[info.sid]) {
+          throw new AppError("Not signed in.", "err.notSignedIn", 401);
+        }
+        const record = state.deviceAccounts?.[key];
+        const users = state.users ?? [];
+        const activeUser = activeUserOf(record, users) ?? findUserById(users, live.id);
+        if (childPolicy(record, activeUser)) {
+          throw new AppError("This account may not do that.", "err.notAllowed", 403);
+        }
+        withUser(state, info.userId, (user) => ({ ...user, secret: nextSecret, revoked: {} }));
+        removeAccountFromDevices(state, info.userId, Date.now());
+        forgotDevice = !state.deviceAccounts?.[key];
+      });
+      ctx.devices?.forgetAccount(info.userId, new Set(Object.keys(ctx.store.deviceAccounts())));
       await ctx.stopUserSessions(info.userId);
       log("INFO", "Signed out on all devices", { username: findUserById(ctx.store.users(), info.userId)?.username });
-    } else {
-      await ctx.store.update((state) => withUser(state, info.userId, (user) =>
-        ({ ...user, revoked: {
-          ...pruneRevoked(user.revoked),
-          [info.sid]: revocationExpiry(ctx.devices?.widest(deviceKeyOf(info), info) ?? info, sessionLifetimeMs(user), Date.now()),
-        } })));
-      ctx.devices?.forget(deviceKeyOf(info));
-      await ctx.stopOwnedPlayback(info.sid);
-      log("INFO", "Sign-out", { username: findUserById(ctx.store.users(), info.userId)?.username });
-    }
-    try {
-      if (req.body?.everywhere) {
+      res.append("set-cookie", clearedCookie());
+      if (forgotDevice) res.append("set-cookie", clearedDeviceCookie());
+      try {
         await ctx.forgetPush?.(info.userId, { all: true });
-      } else if (typeof req.body?.pushEndpoint === "string" && req.body.pushEndpoint.length <= 1000) {
-        await ctx.forgetPush?.(info.userId, { endpoint: req.body.pushEndpoint });
+      } catch (error) {
+        log("WARN", "Push subscription cleanup on sign-out failed", {
+          reason: error instanceof Error ? error.message : String(error),
+        });
+      }
+      ctx.forgetMediaPlayback?.(info.userId);
+      res.status(204).end();
+      return;
+    }
+
+    let revoked: string[] = [];
+    let leavingUserId: string | undefined;
+    let leavingUsername: string | undefined;
+    let remaining = 0;
+    let recordLeft = false;
+    await ctx.store.update((state) => {
+      const now = Date.now();
+      if (info) {
+        const live = findUserById(state.users ?? [], info.userId);
+        if (!live || live.disabled || live.secret !== account!.secret || live.revoked?.[info.sid]) {
+          throw new AppError("Not signed in.", "err.notSignedIn", 401);
+        }
+      } else {
+        const record = state.deviceAccounts?.[key];
+        if (!record || !shown || !matchCredential(record, shown, now)) {
+          throw new AppError("Not signed in.", "err.notSignedIn", 401);
+        }
+      }
+      const record = state.deviceAccounts?.[key];
+      const users = state.users ?? [];
+      const activeUser = activeUserOf(record, users) ?? (info ? findUserById(users, info.userId) : undefined);
+      const policy = childPolicy(record, activeUser);
+      const mayLeave = record
+        ? childMayLeave(record, users, now, (sid) => ctx.devices?.expiryOf(key, sid))
+        : true;
+      if (policy && (wholeDevice || !mayLeave)) {
+        throw new AppError("This account may not do that.", "err.notAllowed", 403);
+      }
+      leavingUserId = info?.userId ?? record?.active?.userId;
+      leavingUsername = leavingUserId ? findUserById(users, leavingUserId)?.username : undefined;
+      revoked = leaveActive(
+        state,
+        key,
+        now,
+        record?.active ? ctx.devices?.expiryOf(key, record.active.sid) : undefined,
+        info,
+      );
+      if (wholeDevice) {
+        if (state.deviceAccounts) delete state.deviceAccounts[key];
+        remaining = 0;
+        recordLeft = false;
+        return;
+      }
+      const currentRecord = state.deviceAccounts?.[key];
+      if (currentRecord && leavingUserId) delete currentRecord.entries[leavingUserId];
+      pruneRecord(state, key, now);
+      const left = state.deviceAccounts?.[key];
+      recordLeft = Boolean(left);
+      remaining = left ? Object.keys(left.entries).length : 0;
+    });
+
+    res.append("set-cookie", clearedCookie());
+    if (wholeDevice || !recordLeft) {
+      res.append("set-cookie", clearedDeviceCookie());
+      ctx.devices?.forget(key);
+    }
+    for (const sid of revoked) await ctx.stopOwnedPlayback(sid);
+    try {
+      if (leavingUserId && typeof req.body?.pushEndpoint === "string" && req.body.pushEndpoint.length <= 1000) {
+        await ctx.forgetPush?.(leavingUserId, { endpoint: req.body.pushEndpoint });
       }
     } catch (error) {
       log("WARN", "Push subscription cleanup on sign-out failed", {
         reason: error instanceof Error ? error.message : String(error),
       });
     }
-    ctx.forgetMediaPlayback?.(info.userId);
+    if (leavingUserId) ctx.forgetMediaPlayback?.(leavingUserId);
+    log("INFO", wholeDevice ? "Signed out of all accounts on this device" : "Sign-out", {
+      username: leavingUsername ?? account?.username,
+      userId: leavingUserId,
+    });
+    if (wholeDevice) res.status(204).end();
+    else res.status(200).json({ remaining });
+  }));
+  app.post("/api/auth/device", asyncRoute(async (req, res) => {
+    res.setHeader("cache-control", "private, no-store");
+    const info = ctx.currentSession(req);
+    const account = ctx.currentUser(req);
+    if (!info || !account) throw new AppError("Not signed in.", "err.notSignedIn", 401);
+    assertUnrestricted();
+    const principal = ctx.currentDevice(req);
+    if (principal?.record && principal.credential) {
+      res.status(204).end();
+      return;
+    }
+    const key = deviceKeyOf(info);
+    const shown = parseDeviceCookie(parseCookies(req.headers.cookie)[DEVICE_COOKIE])?.secret;
+    const secret = newDeviceSecret();
+    const hash = hashDeviceSecret(secret);
+    const now = Date.now();
+    let issueCookie = true;
+    await ctx.store.update((state) => {
+      const live = findUserById(state.users ?? [], account.id);
+      if (!live || live.disabled || live.secret !== account.secret || live.revoked?.[info.sid]) {
+        throw new AppError("Not signed in.", "err.notSignedIn", 401);
+      }
+      const existing = state.deviceAccounts?.[key];
+      if (existing && shown && matchCredential(existing, shown, now)) {
+        issueCookie = false;
+        return false;
+      }
+      const record = ensureRecord(state, key, deviceDescription(req.get("user-agent")));
+      if (!existing) {
+        const slot = { userId: live.id, sid: info.sid, expiresAt: info.expiresAt, remember: info.remember };
+        enterActive(state, key, live, slot, { renewEntry: slot.remember, proof: false }, now);
+      }
+      record.pending = [
+        ...(record.pending ?? []),
+        { hash, until: now + PENDING_CREDENTIAL_MS },
+      ].slice(-MAX_PENDING_CREDENTIALS);
+    });
+    if (issueCookie) {
+      // The browser receives this bearer credential in an HttpOnly cookie; the server stores only its SHA-256 hash.
+      res.append("set-cookie", deviceCookie(deviceCookieValue(key, secret), ctx.isSecure(req)));
+    }
     res.status(204).end();
   }));
   app.patch("/api/auth/password", asyncRoute(async (req, res) => {
     const account = ctx.currentUser(req);
     const rotated = ctx.currentSession(req);
+    const deviceKey = ctx.currentDevice(req)?.key ?? (rotated ? deviceKeyOf(rotated) : undefined);
     if (!account) throw new AppError("No account has been created yet.", "err.noAccount");
     const body = secondFactorBody(req.body);
     const attempt = reserveAccount(account.id);
@@ -1059,6 +1477,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     }
     // A new secret invalidates every token issued so far, other devices included.
     const nextSecret = randomBytes(32).toString("hex");
+    const issuedSid = randomBytes(12).toString("base64url");
     // The password is the account's own now, so the administrator-set one and the block it
     // carried are gone with it.
     let updated!: UserRecord;
@@ -1095,13 +1514,23 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
           };
           return updated;
         });
+        if (rotated) {
+          reissueDeviceSession(
+            state,
+            deviceKey,
+            findUserById(state.users ?? [], live.id)!,
+            rotated,
+            issuedSid,
+            Date.now(),
+          );
+        }
       }));
     } catch (error) {
       releaseUnlessWrongCode(attempt, error);
       throw error;
     }
     accountFailures.release(attempt);
-    if (rotated) sendRotatedSession(ctx, req, res, nextSecret, rotated);
+    if (rotated) sendRotatedSession(ctx, req, res, nextSecret, rotated, issuedSid);
     // Rotating the secret stops the next request; a stream already open on another device
     // keeps reading its resource until the sweep reaches it.
     await ctx.stopUserSessions(account.id);
@@ -1160,6 +1589,43 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
       userId: account.id,
     });
     res.json({ hasPin: pin !== null });
+  }));
+  app.patch("/api/auth/unlock", asyncRoute(async (req, res) => {
+    assertUnrestricted();
+    const account = ctx.currentUser(req);
+    if (!account) throw new AppError("Not signed in.", "err.notSignedIn", 401);
+    const attempt = reserveAccount(account.id);
+    const currentPassword = typeof req.body?.currentPassword === "string" ? req.body.currentPassword : "";
+    if (!await verifyPassword(currentPassword, account.passwordHash)) {
+      throw new AppError("The current password is wrong.", "err.wrongCurrentPassword");
+    }
+    const unlock = req.body?.unlock;
+    if (unlock !== "none" && unlock !== "pin") {
+      accountFailures.release(attempt);
+      throw new AppError("The unlock method is none or pin.", "err.invalidRequest", 400);
+    }
+    if (unlock === "none" && (account.role === "admin" || account.twoFactor)) {
+      accountFailures.release(attempt);
+      throw new AppError("This account cannot be opened without a secret.", "err.invalidRequest", 400);
+    }
+    try {
+      await ctx.store.update((state) => {
+        const live = findUserById(state.users ?? [], account.id);
+        if (!live || live.secret !== account.secret || live.passwordHash !== account.passwordHash) {
+          throw new AppError("Not signed in.", "err.notSignedIn", 401);
+        }
+        if (live.child) throw new AppError("This account may not do that.", "err.notAllowed", 403);
+        if (unlock === "none" && (live.role === "admin" || live.twoFactor)) {
+          throw new AppError("This account cannot be opened without a secret.", "err.invalidRequest", 400);
+        }
+        withUser(state, account.id, (user) => ({ ...user, unlock }));
+      });
+    } catch (error) {
+      accountFailures.release(attempt);
+      throw error;
+    }
+    accountFailures.release(attempt);
+    res.status(204).end();
   }));
   return { verifyAccount };
 }

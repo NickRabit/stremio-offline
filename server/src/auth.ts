@@ -110,8 +110,7 @@ export function readSession(secret: string, token: string | undefined): SessionI
 }
 
 /** Forgotten sessions would otherwise pile up in the list without end. */
-export function pruneRevoked(revoked: Record<string, number> = {}): Record<string, number> {
-  const now = Date.now();
+export function pruneRevoked(revoked: Record<string, number> = {}, now = Date.now()): Record<string, number> {
   return Object.fromEntries(Object.entries(revoked).filter(([, expiresAt]) => expiresAt > now));
 }
 
@@ -134,6 +133,7 @@ export function envCredentials(): { username: string; password: string } | undef
 }
 
 export const SESSION_COOKIE = "stremio_offline_session";
+export const DEVICE_COOKIE = "stremio_offline_device";
 export const DEFAULT_SESSION_DAYS = 30;
 /** Stored as 0; this is the longest lifetime browsers keep. */
 export const UNLIMITED_SESSION_DAYS = 400;
@@ -180,6 +180,12 @@ export function sessionCookie(token: string, remember: boolean, secure: boolean,
   return parts.join("; ");
 }
 
+export function deviceCookie(value: string, secure: boolean): string {
+  return `${DEVICE_COOKIE}=${value}; Path=/api; HttpOnly; SameSite=Strict; Max-Age=34560000${secure ? "; Secure" : ""}`;
+}
+
+export const clearedDeviceCookie = (): string => `${DEVICE_COOKIE}=; Path=/api; Max-Age=0`;
+
 /** A fresh token for the same sign-in after the account's secret rotated: the same expiry, and
  *  a cookie that outlives the browser only if the one it replaces did. */
 export function rotatedSessionCookie(secret: string, info: SessionInfo, secure: boolean): string {
@@ -188,8 +194,12 @@ export function rotatedSessionCookie(secret: string, info: SessionInfo, secure: 
 
 /** The cookie that carries a session over to a new secret or account, and the session id it
  *  gets: the device keeps its key, so its row in the device list can follow it at once. */
-export function rotateSession(secret: string, info: SessionInfo, secure: boolean): { cookie: string; sid: string } {
-  const sid = randomBytes(12).toString("base64url");
+export function rotateSession(
+  secret: string,
+  info: SessionInfo,
+  secure: boolean,
+  sid = randomBytes(12).toString("base64url"),
+): { cookie: string; sid: string } {
   const token = createSession(secret, info.userId, info.expiresAt, sid, info.remember, info.maxExpiresAt, info.device ?? info.sid);
   const seconds = Math.max(1, Math.floor((info.expiresAt - Date.now()) / 1000));
   return { cookie: sessionCookie(token, info.remember, secure, info.remember ? seconds : undefined), sid };

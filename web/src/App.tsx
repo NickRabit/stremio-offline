@@ -5,7 +5,7 @@ import { ArrowDown, BarChart3, Bell, BellRing, History, ArrowUp, Check, Rectangl
 import { preloadLibraryPosters, scheduleIdle } from "./library-preload";
 import { CLEARABLE_SETTINGS, SettingsSaves, withoutAccountSettings } from "./settings-merge";
 import { addonsSectionFor, openSettingsSection } from "./settings-sections";
-import { api, ApiError, ChildRefusedError, describeError, saveToDevice } from "./api";
+import { announceAccountChange, api, ApiError, ChildRefusedError, describeError, onAccountChange, saveToDevice } from "./api";
 import { childViewAllowed, setChildSession } from "./child-policy";
 import { ChildModeProvider } from "./child-mode";
 import { markSignedIn, takeLostSession } from "./signed-out-notice";
@@ -109,7 +109,7 @@ import { useLibrarySources } from "./library-sources";
 import { streamGroupLabel } from "./source-rows";
 import { playbackIdentity } from "./playback-identity";
 import { episodeWatched, useWatchedTitle } from "./watch-history";
-import type { Addon, Avatar, BuildInfo, BrowseItem, BrowseLibrary, BrowseSeries, DeviceTransfer, DownloadsViewPrefs, FavoriteCatalogItem, FavoriteFilter, FavoriteItem, FavoriteLibraryItem, FavoriteRemoteItem, FollowView, LibraryOp, LibraryOpsState, LibrarySort, LibraryView, LibraryViewPrefs, MediaServerProvider, NewEpisode, ProfileSelection, ProgressEntry, RemoteLibrary, ResumeFilter, SeriesBulkRequest, UserViews, WatchlistEntry, AddonDownloadSettings, Catalog, CatalogViewPrefs, Download as DownloadJob, DownloadSelection, Inspection, Meta, QueueHalt, ScanState, SearchableCatalog, Session, Settings as AppSettings, SettingsPatch, SiteLink, SourceProfile, Stream, Subtitle, TitleRow, Trailer, Video, SearchState } from "./types";
+import type { Addon, Avatar, BuildInfo, BrowseItem, BrowseLibrary, BrowseSeries, DeviceTransfer, DownloadsViewPrefs, FavoriteCatalogItem, FavoriteFilter, FavoriteItem, FavoriteLibraryItem, FavoriteRemoteItem, FollowView, LibraryOp, LibraryOpsState, LibrarySort, LibraryView, LibraryViewPrefs, MediaServerProvider, NewEpisode, ProfileSelection, ProfilesAnswer, ProgressEntry, RemoteLibrary, ResumeFilter, SeriesBulkRequest, UserViews, WatchlistEntry, AddonDownloadSettings, Catalog, CatalogViewPrefs, Download as DownloadJob, DownloadSelection, Inspection, Meta, QueueHalt, ScanState, SearchableCatalog, Session, Settings as AppSettings, SettingsPatch, SiteLink, SourceProfile, Stream, Subtitle, TitleRow, Trailer, Video, SearchState } from "./types";
 import type { DownloadDrainView, DownloadWindowState } from "../../server/src/api-types";
 import { AddonLogo } from "./AddonLogo";
 import { CatalogFilters, consumePickerFocusReturn } from "./CatalogFilters";
@@ -425,6 +425,9 @@ export function App() {
   const [languages, setLanguages] = useState<Array<{ code: string; name: string }>>([]);
   const [inspection, setInspection] = useState<Inspection | null>(null);
   const [session, setSession] = useState<Session | null | undefined>(undefined);
+  const [rememberedAccounts, setRememberedAccounts] = useState<ProfilesAnswer | null>(null);
+  const [addAccount, setAddAccount] = useState<{ username?: string } | null>(null);
+  const deviceCredentialRequested = useRef(false);
   const sessionRef = useRef(session);
   sessionRef.current = session;
   // However the session ended (expired, revoked, a 401 from any call), this browser has no viewer
@@ -432,6 +435,12 @@ export function App() {
   useEffect(() => {
     if (session === null) void reconcileViewer(null);
   }, [session]);
+  useEffect(() => {
+    return onAccountChange(() => {
+      clearHomeCache();
+      location.reload();
+    });
+  }, []);
   const requestViewRef = useRef<(target: View) => void>(() => undefined);
   const rememberedLibraryRootCount = useMemo(() => view === "library" ? rememberedRootCount(session?.username ?? "") : 0, [view, session?.username]);
   const remoteRootsFallback = rememberedLibraryRootCount > 0 ? <RemoteRootsPlaceholder count={rememberedLibraryRootCount}/> : null;
@@ -460,6 +469,11 @@ export function App() {
   // Home waits for the build's answer: a restricted build must never draw it, not even for the
   // first few frames. A failed answer reads as unrestricted, as it always has.
   const [buildKnown, setBuildKnown] = useState(false);
+  useEffect(() => {
+    if (!buildKnown || restricted || deviceCredentialRequested.current || session?.deviceCredential !== false) return;
+    deviceCredentialRequested.current = true;
+    void api.deviceCredential().catch(() => undefined);
+  }, [buildKnown, restricted, session]);
   const home = useHome({ active: view === "home" && buildKnown && !restricted, account: session?.username ?? null, admin: session?.role === "admin", playerOpen });
   const [resumeFilter, setResumeFilter] = useState<ResumeFilter>("all");
   const [favoritesFilter, setFavoritesFilter] = useState<FavoriteFilter>("all");
@@ -1662,7 +1676,15 @@ export function App() {
   /** The account menu and the child switcher sign out through the same call. */
   const signOut = async () => {
     const endpoint = await currentSubscription().then((subscription) => subscription?.endpoint).catch(() => undefined);
-    try { clearHomeCache(); await changeViewer(() => api.logout(false, endpoint), meIdentity); }
+    try {
+      clearHomeCache();
+      const { remaining } = await changeViewer(async () => {
+        const answer = await api.logout(false, endpoint);
+        announceAccountChange();
+        return answer;
+      }, meIdentity);
+      if (!remaining) setRememberedAccounts(null);
+    }
     finally { location.reload(); }
   };
   const applyOwnAvatar = (answer: { avatar: Avatar | null }) => {
@@ -1877,7 +1899,8 @@ export function App() {
           signIn: t("notify.push.signIn"),
           something: t("notify.push.something"),
         });
-        if ("setup" in status) { setSetupNeeded(true); setSession(null); } else setSession(status);
+        if ("setup" in status) { setSetupNeeded(true); setRememberedAccounts(null); setSession(null); }
+        else { setRememberedAccounts(null); setSession(status); }
         const requested = new URLSearchParams(location.search).get("open");
         if (requested === "following" || requested === "downloads") {
           const url = new URL(location.href);
@@ -1895,13 +1918,17 @@ export function App() {
           } catch { /* a subscription refresh must not keep the signed-in app from starting */ }
         }
       })
-      .catch((error: unknown) => {
+      .catch(async (error: unknown) => {
         void reconcileViewer(null, {
           signIn: t("notify.push.signIn"),
           something: t("notify.push.something"),
         });
-        if (error instanceof ApiError && error.status === 401) loseSession();
-        else setSession(null);
+        if (error instanceof ApiError && error.status === 401) {
+          if (takeLostSession()) setSignedOut(true);
+          const answer = await api.profiles().catch(() => null);
+          if (answer?.profiles.length) setRememberedAccounts(answer);
+          setSession(null);
+        } else setSession(null);
       });
   }, []);
   // Loading data only makes sense after signing in; before that it would just throw 401s.
@@ -4293,6 +4320,18 @@ export function App() {
   };
 
   if (session === undefined) return <div className="login-screen"><div className="loading">{t("common.loading")}</div></div>;
+  if (addAccount) return <LoginScreen
+    setup={false}
+    add={{ ...(addAccount.username === undefined ? {} : { username: addAccount.username }), onBack: () => setAddAccount(null) }}
+    phoneSignIn={!restricted}
+    tmdbStep={!restricted}
+    onSession={(next) => { setSetupNeeded(false); setSession(next); linkPending.current = true; }}
+  />;
+  if (!ready && rememberedAccounts?.profiles.length) return <ProfileSwitcher
+    fullPage
+    confirmStop={false}
+    onAddAccount={() => setAddAccount({})}
+  />;
   if (!ready) return <LoginScreen setup={setupNeeded} signedOut={signedOut} pairCode={pairLink} phoneSignIn={!restricted} tmdbStep={!restricted} onSession={(next) => { setSetupNeeded(false); setSession(next); linkPending.current = true; }}/>;
   // Signed in, but on a password an administrator chose: the server allows this form, reading
   // one's own name and signing out, and nothing else. Rendering the application here would
@@ -4348,7 +4387,7 @@ export function App() {
     <header className="topbar"><button className="brand brand-home" title={t(startHome ? "app.goToStart" : "app.goToCleanCatalog")} onClick={goToStart}><div className="brand-mark"><CirclePlay/></div><div><small>{t("auth.brandEyebrow")}</small><h1>Stremio <span>Offline</span></h1></div></button><div className="topbar-right">{restricted && <div className="restricted-chip">{t("restricted.chip")}</div>}{buildInfo?.searchEverywhere && <button className="topbar-search" aria-label={t("searchAll.open")} title={t("searchAll.open")} onClick={() => openSearch()}><Search/><span>{t("searchAll.open")}</span></button>}{internet.status === "offline"
         ? <div className="online offline" title={t("app.serverNoInternetHint")} role="status"><i/> {t("app.serverNoInternet")}</div>
         : <div className="online"><i/> {t("app.serverOnline")}</div>}
-      <AccountMenu session={session!} onSwitchTo={(id) => { setSwitcherTarget(id); setSwitcherOpen(true); }} {...(!restricted ? { onChangeAvatar: () => setAvatarPickerOpen(true) } : {})} {...(child ? {} : { onSettings: () => { openSettingsSection("account"); requestView("settings"); } })} onSignOut={() => void signOut()}/>
+      <AccountMenu session={session!} onSwitchTo={(id) => { setSwitcherTarget(id); setSwitcherOpen(true); }} onAddAccount={() => setAddAccount({})} {...(!restricted ? { onChangeAvatar: () => setAvatarPickerOpen(true) } : {})} {...(child ? {} : { onSettings: () => { openSettingsSection("account"); requestView("settings"); } })} onSignOut={() => void signOut()}/>
       </div></header>
     <aside className={`sidebar${child ? " sidebar-child" : ""}`}><nav>
       {child ? <>
@@ -5060,7 +5099,7 @@ export function App() {
       {view === "downloads" && <Downloads jobs={downloads} deviceTransfers={deviceTransfers} libraries={libraries} halt={queueHalt} queueWindow={queueWindow} speedLimitMbps={speedLimitMbps} admin={session!.role === "admin"} refresh={loadDownloads} onError={fail} onReveal={revealInLibrary} prefs={views.downloads} onPrefs={persistDownloadPrefs} onOpenSettings={() => { openSettingsSection("downloads"); requestView("settings"); }}/>}
       {view === "stats" && <LazyScreenBoundary><Suspense fallback={null}><StatsPanel.Screen key={statsReset} onError={fail}/></Suspense></LazyScreenBoundary>}
       {view === "following" && <FollowingPage canRetain={session!.role === "admin"} follows={follows} newEpisodes={newEpisodes} libraries={libraries} shape={settings.followingTileShape} onToggleShape={() => void toggleShape("followingTileShape")} downloadSourceProfileId={settings.downloadSourceProfile} followSourceProfileId={settings.followSourceProfile} onRememberDownloadSourceProfile={rememberSourceProfile} onRememberFollowSourceProfile={rememberFollowSourceProfile} onChanged={applyFollowChange} onOpenSeries={(item) => void openFromCatalog(item)} onNotify={notify}/>}
-      {view === "settings" && <LazyScreenBoundary><Suspense fallback={null}><SettingsPage.Screen build={buildInfo} restricted={restricted} settings={settings} deviceStreamSort={deviceSort} onDeviceStreamSort={changeDeviceSort} search={searchState} onSearch={(next) => { if (!next.saveHistory || !next.recent.length) clearPendingRecord(); setSearchState(next); }} languages={languages} libraries={libraries} addons={addons} onAddonsChanged={async () => { await refresh(); }} session={session!} onSession={setSession} sourceProfiles={sourceProfiles} onSourceProfilesChanged={reloadSourceRules} onSave={saveSettings} onLibrariesChanged={refreshLibraries} onImported={async (backup) => {
+      {view === "settings" && <LazyScreenBoundary><Suspense fallback={null}><SettingsPage.Screen build={buildInfo} restricted={restricted} settings={settings} deviceStreamSort={deviceSort} onDeviceStreamSort={changeDeviceSort} search={searchState} onSearch={(next) => { if (!next.saveHistory || !next.recent.length) clearPendingRecord(); setSearchState(next); }} languages={languages} libraries={libraries} addons={addons} onAddonsChanged={async () => { await refresh(); }} onSignInHere={(username) => setAddAccount({ username })} session={session!} onSession={setSession} sourceProfiles={sourceProfiles} onSourceProfilesChanged={reloadSourceRules} onSave={saveSettings} onLibrariesChanged={refreshLibraries} onImported={async (backup) => {
         const restored = await api.importSettings(backup);
         setSettings(restored.settings);
         rememberChosenStartView(restored.settings.startView);
@@ -5073,7 +5112,7 @@ export function App() {
       </>}</ViewBoundary>
     </main>
     <TrailerPlayer trailer={trailerOpen} onClose={() => setTrailerOpen(null)}/>
-    {switcherOpen && <ProfileSwitcher confirmStop={confirmStop} preselectId={switcherTarget} onClose={() => { setSwitcherOpen(false); setSwitcherTarget(undefined); }} {...(child ? { onSignOut: () => void signOut() } : {})}/>}
+    {switcherOpen && <ProfileSwitcher confirmStop={confirmStop} preselectId={switcherTarget} session={session!} onClose={() => { setSwitcherOpen(false); setSwitcherTarget(undefined); }} {...(child ? { onSignOut: () => void signOut() } : {})}/>}
     {!restricted && avatarPickerOpen && <AvatarPicker
       name={session!.username}
       avatar={session!.avatar}

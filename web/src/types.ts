@@ -788,6 +788,7 @@ export interface SignedInDevice {
   playing: boolean;
   current: boolean;
   expiresAt: number;
+  remembered?: boolean;
 }
 export interface DeviceList { devices: SignedInDevice[]; persistent: boolean }
 
@@ -797,7 +798,7 @@ export interface UserAccount {
   homeList?: string; homeListName?: string;
   avatar?: Avatar;
   createdAt: string; lastSeenAt?: string; permissions: UserPermissions;
-  switcher: boolean; unlock: "none" | "pin" | "password"; hasPin: boolean;
+  unlock: "none" | "pin" | "password"; hasPin: boolean;
   sessionDays: number;
   libraries: number; addons: number; remoteLibraries?: number;
   twoFactor?: boolean;
@@ -813,6 +814,8 @@ export interface Session {
   canSwitch?: boolean; hasPin?: boolean;
   twoFactor?: boolean;
   twoFactorSetupRequired?: boolean;
+  deviceCredential?: boolean;
+  unlock?: "none" | "pin" | "password";
 }
 export interface TwoFactorStatus {
   enabled: boolean;
@@ -852,6 +855,13 @@ export interface ProfileEntry {
   unlock: "none" | "pin" | "password";
   current: boolean;
   pinLocked?: boolean;
+  expired?: boolean;
+}
+export interface ProfilesAnswer {
+  profiles: ProfileEntry[];
+  canAdd: boolean;
+  canSignOut: boolean;
+  canRemove: boolean;
 }
 export interface PairingStart {
   code: string;

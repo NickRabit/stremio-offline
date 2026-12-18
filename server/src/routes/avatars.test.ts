@@ -8,6 +8,8 @@ import { test } from "node:test";
 import express from "express";
 import { AVATAR_PRESETS } from "../avatar-presets.js";
 import { AVATAR_MAX_BYTES, AvatarStore, sniffImage } from "../avatars.js";
+import type { DeviceAccounts } from "../device-accounts.js";
+import { secretTag } from "../devices.js";
 import { defaultInstanceSettings, Store } from "../store.js";
 import { emptyUserData, findUserById, newUserPermissions, publicUser, type UserRecord } from "../users.js";
 import { registerAvatarRoutes } from "./avatars.js";
@@ -30,13 +32,25 @@ const WEBP = Buffer.concat([Buffer.from("RIFF"), Buffer.alloc(4), Buffer.from("W
 const mount = async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "routes-avatars-"));
   const users = [
-    account(ADA, { role: "admin", switcher: true, unlock: "password" }),
-    account(BOB, { switcher: true, unlock: "pin", pinHash: "p" }),
-    account(KID, { switcher: true, unlock: "none", child: true }),
+    account(ADA, { role: "admin", unlock: "password" }),
+    account(BOB, { unlock: "pin", pinHash: "p" }),
+    account(KID, { unlock: "none", child: true }),
     account(GUEST),
   ];
+  const entry = (id: string) => ({ secretTag: secretTag(`secret-${id}`), expiresAt: Date.now() + 60_000, addedAt: 1 });
+  const deviceAccounts: DeviceAccounts = {
+    kid: {
+      active: { userId: KID, sid: "kid", expiresAt: Date.now() + 60_000, remember: true },
+      description: "Child device",
+      entries: { [KID]: entry(KID), [BOB]: entry(BOB), [ADA]: entry(ADA) },
+    },
+    guest: {
+      description: "Guest device",
+      entries: { [GUEST]: entry(GUEST) },
+    },
+  };
   await writeFile(path.join(dir, "state.json"), JSON.stringify({
-    schemaVersion: 3, addons: [], settings: defaultInstanceSettings(), defaultsInstalled: true, users,
+    schemaVersion: 3, addons: [], settings: defaultInstanceSettings(), defaultsInstalled: true, users, deviceAccounts,
     userData: Object.fromEntries(users.map((user) => [user.id, emptyUserData()])),
     libraries: [], mediaConnections: [], remoteLibraries: [],
   }));
@@ -49,7 +63,13 @@ const mount = async () => {
     const id = req.header("x-user");
     return id ? findUserById(store.users(), id) : undefined;
   };
-  registerAvatarRoutes(app, { store, currentUser, avatars } as unknown as RouteContext & { avatars: AvatarStore });
+  const currentDevice = (req: express.Request) => {
+    const id = req.header("x-user");
+    if (!id) return undefined;
+    const key = id === KID ? "kid" : "guest";
+    return { key, record: store.deviceAccounts()[key] };
+  };
+  registerAvatarRoutes(app, { store, currentUser, currentDevice, avatars } as unknown as RouteContext & { avatars: AvatarStore });
   app.use((error: { status?: number; messageKey?: string; message?: string; type?: string }, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     res.status(error.status ?? 500).json({ messageKey: error.messageKey, error: error.message, type: error.type });
   });
@@ -129,7 +149,7 @@ test("an uploaded picture is stored, served to the profiles that may switch to i
 
   assert.equal((await h.call(avatar.url, { user: ADA })).status, 200, "an administrator");
   assert.equal((await h.call(avatar.url, { user: KID })).status, 200, "a child that may switch to a PIN profile");
-  assert.equal((await h.call(avatar.url, { user: GUEST })).status, 404, "an account outside the switcher");
+  assert.equal((await h.call(avatar.url, { user: GUEST })).status, 404, "an account not remembered on this device");
   assert.equal((await h.call(avatar.url)).status, 401);
   assert.equal((await h.call(`/api/avatar/${ADA}`, { user: BOB })).status, 404, "an account with no uploaded picture");
   assert.equal((await h.call("/api/avatar/usr_zzzzzzzz", { user: ADA })).status, 404);
@@ -138,7 +158,7 @@ test("an uploaded picture is stored, served to the profiles that may switch to i
 test("a child's uploaded picture is hidden from another child", async (t) => {
   const h = await mount();
   t.after(h.close);
-  await h.store.update((state) => { state.users = [...(state.users ?? []), account("usr_0000000e", { switcher: true, unlock: "none", child: true })]; });
+  await h.store.update((state) => { state.users = [...(state.users ?? []), account("usr_0000000e", { unlock: "none", child: true })]; });
   assert.equal((await h.call(`/api/users/${KID}/avatar/image`, { method: "PUT", user: ADA, image: PNG })).status, 200);
   const url = publicUser(findUserById(h.store.users(), KID)!).avatar as { kind: "custom"; url: string };
   assert.equal((await h.call(url.url, { user: KID })).status, 200);

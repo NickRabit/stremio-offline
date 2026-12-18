@@ -69,7 +69,12 @@ const val TagPairQr = "signin_pair_qr"
  *   focus: a bare `http://` sends focus to the address field, a real address to Sign in.
  */
 @Composable
-fun SignInScreen(viewModel: SignInActions, prefillAddress: String, modifier: Modifier = Modifier) {
+fun SignInScreen(
+  viewModel: SignInActions,
+  prefillAddress: String,
+  modifier: Modifier = Modifier,
+  onBack: (() -> Unit)? = null,
+) {
   val state = viewModel.state
   val shape = RoundedCornerShape(12.dp)
   val addressFocus = remember { FocusRequester() }
@@ -121,8 +126,13 @@ fun SignInScreen(viewModel: SignInActions, prefillAddress: String, modifier: Mod
   DisposableEffect(Unit) {
     onDispose { viewModel.onScreenLeave() }
   }
-  BackHandler(enabled = state.pairing !is PairingState.Idle) {
-    viewModel.cancelPairing()
+  BackHandler(enabled = state.pairing !is PairingState.Idle || (state.mode == SignInMode.AddAccount && onBack != null)) {
+    when {
+      state.mode == SignInMode.AddAccount && state.busy -> Unit
+      state.mode == SignInMode.AddAccount && onBack != null -> onBack()
+      state.pairing !is PairingState.Idle -> viewModel.cancelPairing()
+      state.challenge != null -> viewModel.cancelCode()
+    }
   }
 
   Box(modifier.fillMaxSize().appBackground(), contentAlignment = Alignment.Center) {
@@ -143,7 +153,9 @@ fun SignInScreen(viewModel: SignInActions, prefillAddress: String, modifier: Mod
         letterSpacing = 1.5.sp,
       )
       Text(
-        stringResource(R.string.tv_connect_title),
+        stringResource(
+          if (state.mode == SignInMode.AddAccount) R.string.auth_add_account else R.string.tv_connect_title,
+        ),
         color = Tokens.Text,
         fontSize = 23.sp,
         fontWeight = FontWeight.ExtraBold,

@@ -14,7 +14,7 @@ const ordinary: Session = { username: "bob", role: "user" };
 const account = (over: Partial<UserAccount> = {}): UserAccount => ({
   id: "usr_00000001", username: "ada", role: "admin", disabled: false, mustChangePassword: false,
   createdAt: "2026-01-01T00:00:00.000Z", permissions: { downloadToLibrary: true, downloadToDevice: true },
-  switcher: false, unlock: "password", hasPin: false, sessionDays: 30, libraries: 0, addons: 0, ...over,
+  unlock: "password", hasPin: false, sessionDays: 30, libraries: 0, addons: 0, ...over,
 });
 const library = (over: Partial<LibraryView> = {}): LibraryView => ({
   id: "lib_ab12cd34", name: "Films", type: "movie", root: "/downloads/Films",
@@ -38,6 +38,7 @@ let host: HTMLDivElement;
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   setLocale("en");
+  onAccountsChanged.mockClear();
   fetchMock = vi.fn();
   vi.stubGlobal("fetch", fetchMock);
   host = document.createElement("div");
@@ -55,10 +56,10 @@ afterEach(() => {
  *  answered as a 200, and `undefined` as an empty object. */
 const flush = async () => { await act(async () => { await new Promise((done) => setTimeout(done, 0)); }); };
 const onAccountsChanged = vi.fn();
-const mount = async ({ session, users, libraries = [], remoteLibraries = [], addons = [], lists = [], locks = [], failLocks = false, failRemote = false, restricted = false, tvAddonActive = false, onWrite, onAddonsChanged, onNotify = vi.fn(), onError = vi.fn() }:
+const mount = async ({ session, users, libraries = [], remoteLibraries = [], addons = [], lists = [], locks = [], failLocks = false, failRemote = false, restricted = false, tvAddonActive = false, onWrite, onAddonsChanged, onSignInHere, onNotify = vi.fn(), onError = vi.fn() }:
   { session: Session; users: UserAccount[]; libraries?: LibraryView[]; remoteLibraries?: AdminRemoteLibrary[]; addons?: Addon[];
     lists?: Array<{ id: string; name: string; own?: boolean }>; locks?: SignInLock[]; failLocks?: boolean; failRemote?: boolean; restricted?: boolean; tvAddonActive?: boolean;
-    onWrite?: (url: string, body: Record<string, unknown>) => unknown; onAddonsChanged?: () => void; onNotify?: (message: string) => void;
+    onWrite?: (url: string, body: Record<string, unknown>) => unknown; onAddonsChanged?: () => void; onSignInHere?: (username: string) => void; onNotify?: (message: string) => void;
     onError?: (error: unknown) => void }) => {
   fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
     if ((init?.method ?? "GET") !== "GET") {
@@ -80,7 +81,7 @@ const mount = async ({ session, users, libraries = [], remoteLibraries = [], add
     }
     return json({});
   });
-  await act(async () => { root.render(<UserManager session={session} restricted={restricted} onAccountsChanged={onAccountsChanged} onAddonsChanged={onAddonsChanged} onError={onError} onNotify={onNotify}/>); });
+  await act(async () => { root.render(<UserManager session={session} restricted={restricted} onAccountsChanged={onAccountsChanged} onAddonsChanged={onAddonsChanged} onSignInHere={onSignInHere} onError={onError} onNotify={onNotify}/>); });
   await flush();
 };
 
@@ -380,15 +381,19 @@ it("does not show profile switching while creating an account", async () => {
   expect(host.textContent).not.toContain("Profile switching");
 });
 
-it("disables the unlock choice while the account is outside the switcher", async () => {
-  await mount({ session: admin, users: [account({ switcher: false })] });
+it("has no switcher-group switch or badge and keeps the unlock choice enabled", async () => {
+  const row = account({ id: "usr_00000002", username: "bob", role: "user", unlock: "none" });
+  await mount({ session: admin, users: [row] });
+  expect(host.textContent).not.toContain("Include in profile switching");
+  expect(host.querySelector(".profile-marker")).toBeNull();
   await clickText("Edit");
-  expect(host.querySelector<HTMLSelectElement>('select[aria-label="Switching to this profile requires"]')?.disabled).toBe(true);
+  expect(host.textContent).not.toContain("Include in profile switching");
+  expect(host.querySelector<HTMLSelectElement>('select[aria-label="Switching to this profile requires"]')?.disabled).toBe(false);
 });
 
-it("writes the switcher mark and unlock choice and marks the account in the list", async () => {
+it("writes the unlock choice without a switcher-group mark", async () => {
   const writes: Array<Record<string, unknown>> = [];
-  const row = account({ id: "usr_00000002", username: "bob", role: "user", hasPin: true });
+  const row = account({ id: "usr_00000002", username: "bob", role: "user", unlock: "none", hasPin: true });
   await mount({
     session: admin,
     users: [row, account()],
@@ -398,13 +403,28 @@ it("writes the switcher mark and unlock choice and marks the account in the list
     },
   });
   await clickText("Edit");
-  await clickBox("Include in profile switching");
-  expect(writes).toContainEqual({ switcher: true });
-  expect(onAccountsChanged, "the session has to re-read whether it may still switch").toHaveBeenCalled();
-  expect(host.querySelector(".user-admin-row .profile-marker")?.textContent).toBe("Profile switching");
-
   await choose("Switching to this profile requires", "pin");
   expect(writes).toContainEqual({ unlock: "pin" });
+  expect(onAccountsChanged).toHaveBeenCalled();
+  expect(host.querySelector(".user-admin-row .profile-marker")).toBeNull();
+});
+
+it("offers Sign in on this device only for another enabled account and calls the handler", async () => {
+  const onSignInHere = vi.fn();
+  await mount({
+    session: admin,
+    users: [account(), account({ id: "usr_00000002", username: "bob", role: "user" }), account({ id: "usr_00000003", username: "off", role: "user", disabled: true })],
+    onSignInHere,
+  });
+  await editAccount("ada");
+  expect([...host.querySelectorAll("button")].some((button) => button.textContent?.trim() === "Sign in on this device")).toBe(false);
+  await clickLabel("Close");
+  await editAccount("off");
+  expect([...host.querySelectorAll("button")].some((button) => button.textContent?.trim() === "Sign in on this device")).toBe(false);
+  await clickLabel("Close");
+  await editAccount("bob");
+  await clickText("Sign in on this device");
+  expect(onSignInHere).toHaveBeenCalledWith("bob");
 });
 
 it("shows the account's sign-in lifetime and can set it to no limit", async () => {
@@ -487,20 +507,43 @@ it("sets and clears the Home list of a child account", async () => {
   expect(writes).toContainEqual({ homeList: null });
 });
 
-it("does not offer Nothing to an administrator", async () => {
-  await mount({ session: admin, users: [account({ switcher: true })] });
+it("shows the always-PIN and no-PIN lines instead of a select for an administrator", async () => {
+  await mount({ session: admin, users: [account()] });
   await clickText("Edit");
-  const choices = [...host.querySelectorAll<HTMLOptionElement>('select[aria-label="Switching to this profile requires"] option')]
-    .map((option) => option.textContent);
-  expect(choices).toEqual(["PIN", "Password"]);
+  expect(host.querySelector('select[aria-label="Switching to this profile requires"]')).toBeNull();
+  expect(host.textContent).toContain("This account always opens with its PIN.");
+  expect(host.textContent).toContain("Until a PIN is set, switching to this account asks for its password.");
+  expect(host.textContent).not.toContain("and the code from the authenticator app");
 });
 
-it("disables PIN until the account has one", async () => {
-  await mount({ session: admin, users: [account({ switcher: true, hasPin: false })] });
+it("offers Nothing and PIN to an ordinary account without a PIN and explains the fallback", async () => {
+  const row = account({ id: "usr_00000002", username: "bob", role: "user", unlock: "password", hasPin: false });
+  await mount({ session: admin, users: [row] });
   await clickText("Edit");
-  const pin = [...host.querySelectorAll<HTMLOptionElement>('select[aria-label="Switching to this profile requires"] option')]
-    .find((option) => option.textContent === "PIN");
-  expect(pin?.disabled).toBe(true);
+  const select = host.querySelector<HTMLSelectElement>('select[aria-label="Switching to this profile requires"]')!;
+  expect([...select.options].map((option) => option.textContent)).toEqual(["Nothing", "PIN"]);
+  expect([...select.options].find((option) => option.textContent === "PIN")?.disabled).toBe(false);
+  expect(select.value).toBe("pin");
+  expect(host.textContent).toContain("Until a PIN is set, switching to this account asks for its password.");
+});
+
+it("maps Nothing to the select value for an ordinary account", async () => {
+  const row = account({ id: "usr_00000002", username: "bob", role: "user", unlock: "none", hasPin: true });
+  await mount({ session: admin, users: [row] });
+  await clickText("Edit");
+  expect(host.querySelector<HTMLSelectElement>('select[aria-label="Switching to this profile requires"]')?.value).toBe("none");
+  expect(host.textContent).not.toContain("Until a PIN is set");
+});
+
+it("shows the two-factor no-PIN line instead of a select", async () => {
+  const row = account({
+    id: "usr_00000002", username: "bob", role: "user", twoFactor: true, unlock: "password", hasPin: false,
+  });
+  await mount({ session: admin, users: [row] });
+  await clickText("Edit");
+  expect(host.querySelector('select[aria-label="Switching to this profile requires"]')).toBeNull();
+  expect(host.textContent).toContain("This account always opens with its PIN.");
+  expect(host.textContent).toContain("Until a PIN is set, switching to this account asks for its password and the code from the authenticator app.");
 });
 
 it("sets and removes a profile PIN through the administrator route", async () => {

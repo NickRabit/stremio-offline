@@ -17,10 +17,16 @@ data class ProfileDto(
   val current: Boolean = false,
   val pinLocked: Boolean = false,
   val avatar: AvatarDto? = null,
+  val expired: Boolean = false,
 )
 
 @Serializable
-data class ProfilesResponse(val profiles: List<ProfileDto> = emptyList())
+data class ProfilesDto(
+  val profiles: List<ProfileDto> = emptyList(),
+  val canAdd: Boolean = false,
+  val canSignOut: Boolean = false,
+  val canRemove: Boolean = false,
+)
 
 @Serializable
 data class SwitchProfileRequest(

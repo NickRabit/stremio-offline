@@ -8,11 +8,19 @@ import type { Session } from "./types";
 
 let root: Root;
 let host: HTMLDivElement;
+let broadcasts: unknown[];
 
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   setLocale("en");
   sessionStorage.clear();
+  broadcasts = [];
+  vi.stubGlobal("BroadcastChannel", class {
+    addEventListener() {}
+    removeEventListener() {}
+    postMessage(message: unknown) { broadcasts.push(message); }
+    close() {}
+  });
   vi.spyOn(api, "twoFactor").mockResolvedValue({ enabled: false, required: false, apps: [] });
   vi.spyOn(api, "desktopRecoveryKey").mockResolvedValue({ available: false, enabled: false });
   host = document.createElement("div");
@@ -23,6 +31,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -45,33 +54,37 @@ const button = (text: string) =>
   [...host.querySelectorAll<HTMLButtonElement>("button")].find((entry) => entry.textContent?.trim() === text);
 
 describe("AccountSettings profile PIN", () => {
-  it("is hidden from an account that is not in the switcher", async () => {
+  it("is available to an ordinary adult account even when no other account is listed", async () => {
     await render({ username: "bob", role: "user" });
-    expect(host.textContent).not.toContain("Profile PIN");
+    expect(host.textContent).toContain("Profile PIN");
   });
 
   it("sets a PIN with the current password and updates the session", async () => {
     const setPin = vi.spyOn(api, "setOwnPin").mockResolvedValue({ hasPin: true });
-    const { onSession, onNotify } = await render({ username: "bob", role: "user", canSwitch: true, hasPin: false });
+    const { onSession, onNotify } = await render({
+      username: "bob", role: "user", canSwitch: true, unlock: "password", hasPin: false,
+    });
     const [password, pin] = host.querySelectorAll<HTMLInputElement>(".profile-own-pin input");
     await fill(password, "account-password");
     await fill(pin, "2468");
     await act(async () => { button("Set PIN")!.click(); await Promise.resolve(); });
 
     expect(setPin).toHaveBeenCalledWith({ currentPassword: "account-password", pin: "2468" });
-    expect(onSession).toHaveBeenCalledWith({ username: "bob", role: "user", canSwitch: true, hasPin: true });
+    expect(onSession).toHaveBeenCalledWith({
+      username: "bob", role: "user", canSwitch: true, unlock: "pin", hasPin: true,
+    });
     expect(onNotify).toHaveBeenCalledWith("PIN saved.");
   });
 
   it("removes an existing PIN and reports the new state", async () => {
     const setPin = vi.spyOn(api, "setOwnPin").mockResolvedValue({ hasPin: false });
-    const { onSession, onNotify } = await render({ username: "bob", role: "user", hasPin: true });
+    const { onSession, onNotify } = await render({ username: "bob", role: "user", unlock: "pin", hasPin: true });
     const [password] = host.querySelectorAll<HTMLInputElement>(".profile-own-pin input");
     await fill(password, "account-password");
     await act(async () => { button("Remove PIN")!.click(); await Promise.resolve(); });
 
     expect(setPin).toHaveBeenCalledWith({ currentPassword: "account-password", pin: null });
-    expect(onSession).toHaveBeenCalledWith({ username: "bob", role: "user", hasPin: false });
+    expect(onSession).toHaveBeenCalledWith({ username: "bob", role: "user", unlock: "password", hasPin: false });
     expect(onNotify).toHaveBeenCalledWith("PIN removed.");
   });
 
@@ -89,6 +102,75 @@ describe("AccountSettings profile PIN", () => {
     root = createRoot(host);
     await render({ username: "bob", role: "user", hasPin: true }, true);
     expect(host.textContent).not.toContain("Profile PIN");
+  });
+});
+
+describe("AccountSettings opening method", () => {
+  it("treats an omitted unlock state on an ordinary account as Nothing", async () => {
+    await render({ username: "bob", role: "user" });
+    const select = host.querySelector<HTMLSelectElement>('select[aria-label="Opening this account"]')!;
+    expect(select.value).toBe("none");
+  });
+
+  it("saves the account's opening method with the current password and says so", async () => {
+    const setUnlock = vi.spyOn(api, "setOwnUnlock").mockResolvedValue();
+    const session: Session = { username: "bob", role: "user", unlock: "none", hasPin: true };
+    const { onSession } = await render(session);
+    const select = host.querySelector<HTMLSelectElement>('select[aria-label="Opening this account"]')!;
+    expect([...select.options].map((option) => option.textContent)).toEqual(["Nothing", "PIN"]);
+    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
+    await act(async () => {
+      setter.call(select, "pin");
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const password = host.querySelector<HTMLInputElement>(".profile-own-pin input[autocomplete='current-password']")!;
+    await fill(password, "account-password");
+    await act(async () => { button("Save")!.click(); await Promise.resolve(); });
+
+    expect(setUnlock).toHaveBeenCalledWith({ currentPassword: "account-password", unlock: "pin" });
+    expect(onSession).toHaveBeenCalledWith({ ...session, unlock: "pin" });
+    expect(host.textContent).toContain("Saved.");
+  });
+
+  it("saves PIN without a PIN and keeps the password effective until one is set", async () => {
+    const setUnlock = vi.spyOn(api, "setOwnUnlock").mockResolvedValue();
+    const session: Session = { username: "bob", role: "user", unlock: "none", hasPin: false };
+    const { onSession } = await render(session);
+    const select = host.querySelector<HTMLSelectElement>('select[aria-label="Opening this account"]')!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
+    await act(async () => {
+      setter.call(select, "pin");
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const password = host.querySelector<HTMLInputElement>(".profile-own-pin input[autocomplete='current-password']")!;
+    await fill(password, "account-password");
+    await act(async () => { button("Save")!.click(); await Promise.resolve(); });
+
+    expect(setUnlock).toHaveBeenCalledWith({ currentPassword: "account-password", unlock: "pin" });
+    expect(onSession).toHaveBeenCalledWith({ ...session, unlock: "password" });
+  });
+
+  it("shows the always-PIN and no-PIN lines instead of a select for an administrator", async () => {
+    await render({ username: "ada", role: "admin", unlock: "password", hasPin: false });
+    expect(host.querySelector('select[aria-label="Opening this account"]')).toBeNull();
+    expect(host.textContent).toContain("This account always opens with its PIN.");
+    expect(host.textContent).toContain("Until a PIN is set, switching to this account asks for its password.");
+    expect(host.textContent).not.toContain("and the code from the authenticator app");
+  });
+
+  it("shows the two-factor no-PIN line instead of a select", async () => {
+    await render({ username: "ada", role: "user", twoFactor: true, unlock: "password", hasPin: false });
+    expect(host.querySelector('select[aria-label="Opening this account"]')).toBeNull();
+    expect(host.textContent).toContain("This account always opens with its PIN.");
+    expect(host.textContent).toContain("Until a PIN is set, switching to this account asks for its password and the code from the authenticator app.");
+  });
+
+  it("shows the no-PIN line under the select while the chosen PIN is pending", async () => {
+    await render({ username: "bob", role: "user", unlock: "password", hasPin: false });
+    const select = host.querySelector<HTMLSelectElement>('select[aria-label="Opening this account"]')!;
+    expect(select.value).toBe("pin");
+    expect([...select.options].map((option) => option.textContent)).toEqual(["Nothing", "PIN"]);
+    expect(host.textContent).toContain("Until a PIN is set, switching to this account asks for its password.");
   });
 });
 
@@ -124,6 +206,7 @@ describe("LoginScreen two-factor step", () => {
 
     expect(loginCode).toHaveBeenCalledWith({ challenge: "ch_1", code: "123456" });
     expect(onSession).toHaveBeenCalledWith({ username: "ada", role: "admin" });
+    expect(broadcasts).toEqual([{ type: "account-changed" }]);
   });
 
   it("sends a recovery code when that field is chosen", async () => {
@@ -209,6 +292,61 @@ describe("LoginScreen two-factor step", () => {
     await flush();
 
     expect(host.querySelector(".login-error")?.textContent).toBe(expected);
+  });
+
+  it("announces a successful password sign-in before confirming the viewer", async () => {
+    vi.spyOn(api, "login").mockResolvedValue({ username: "ada", role: "admin" });
+    let release!: (value: Awaited<ReturnType<typeof api.me>>) => void;
+    const identity = new Promise<Awaited<ReturnType<typeof api.me>>>((resolve) => { release = resolve; });
+    const me = vi.spyOn(api, "me")
+      .mockImplementationOnce(() => identity)
+      .mockResolvedValue({ username: "ada", role: "admin" });
+    const onSession = vi.fn();
+    await act(async () => { root.render(<LoginScreen setup={false} onSession={onSession}/>); });
+    await fill(host.querySelector<HTMLInputElement>('input[autocomplete="username"]')!, "ada");
+    await fill(host.querySelector<HTMLInputElement>('input[autocomplete="current-password"]')!, "secret");
+    await act(async () => {
+      button("Sign in")!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await flush();
+
+    expect(broadcasts).toEqual([{ type: "account-changed" }]);
+    expect(me).toHaveBeenCalledTimes(1);
+    expect(onSession).not.toHaveBeenCalled();
+
+    await act(async () => { release({ username: "ada", role: "admin" }); });
+    await flush();
+    expect(onSession).toHaveBeenCalledWith({ username: "ada", role: "admin" });
+  });
+
+  it("announces a successful code sign-in before confirming the viewer", async () => {
+    vi.spyOn(api, "login").mockRejectedValue(challenge());
+    vi.spyOn(api, "loginCode").mockResolvedValue({ username: "ada", role: "admin" });
+    let release!: (value: Awaited<ReturnType<typeof api.me>>) => void;
+    const identity = new Promise<Awaited<ReturnType<typeof api.me>>>((resolve) => { release = resolve; });
+    let meCalls = 0;
+    const me = vi.spyOn(api, "me").mockImplementation(() => {
+      meCalls += 1;
+      return meCalls === 1 ? Promise.resolve({ username: "ada", role: "admin" }) : identity;
+    });
+    const onSession = vi.fn();
+    await act(async () => { root.render(<LoginScreen setup={false} onSession={onSession}/>); });
+    await fill(host.querySelector<HTMLInputElement>('input[autocomplete="username"]')!, "ada");
+    await fill(host.querySelector<HTMLInputElement>('input[autocomplete="current-password"]')!, "secret");
+    await act(async () => { button("Sign in")!.click(); await Promise.resolve(); });
+    await flush();
+    await fill(host.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]')!, "123456");
+    await flush();
+
+    expect(broadcasts).toEqual([{ type: "account-changed" }]);
+    expect(me).toHaveBeenCalledTimes(2);
+    expect(onSession).not.toHaveBeenCalled();
+
+    await act(async () => { release({ username: "ada", role: "admin" }); });
+    await flush();
+    expect(onSession).toHaveBeenCalledWith({ username: "ada", role: "admin" });
   });
 });
 
@@ -363,5 +501,32 @@ describe("LoginScreen setup TMDB step", () => {
     await act(async () => { button("Create account")!.click(); await Promise.resolve(); });
     await flush();
     expect(onSession).toHaveBeenCalledWith(signedIn);
+  });
+});
+
+describe("LoginScreen add account", () => {
+  it("shows its heading and back control, locks a supplied name and skips first-run setup", async () => {
+    const onBack = vi.fn();
+    const onSession = vi.fn();
+    await act(async () => {
+      root.render(<LoginScreen
+        setup
+        signedOut
+        add={{ username: "carol", onBack }}
+        onSession={onSession}
+      />);
+    });
+
+    expect(host.querySelector(".login-add-head h2")?.textContent).toBe("Add account");
+    const back = host.querySelector<HTMLButtonElement>('[aria-label="Back to profiles"]')!;
+    await act(async () => { back.click(); });
+    expect(onBack).toHaveBeenCalledTimes(1);
+    const username = host.querySelector<HTMLInputElement>('input[autocomplete="username"]')!;
+    expect(username.value).toBe("carol");
+    expect(username.readOnly).toBe(true);
+    expect(button("Create account")).toBeUndefined();
+    expect(host.textContent).not.toContain("No account exists yet");
+    expect(host.textContent).not.toContain("This device was signed out");
+    expect(button("Sign in with phone")).toBeTruthy();
   });
 });

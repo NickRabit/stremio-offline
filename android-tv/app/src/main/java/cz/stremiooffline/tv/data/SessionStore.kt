@@ -62,6 +62,10 @@ open class SessionStore(context: Context) : SessionPersistence {
     prefs.edit().remove(KEY_SESSION).remove(KEY_ORIGIN).apply()
   }
 
+  open fun clearDevice() {
+    prefs.edit().remove(KEY_DEVICE).remove(KEY_DEVICE_ORIGIN).apply()
+  }
+
   override fun loadSession(origin: String): String? =
     if (prefs.getString(KEY_ORIGIN, null) == origin) prefs.getString(KEY_SESSION, null) else null
 
@@ -77,11 +81,28 @@ open class SessionStore(context: Context) : SessionPersistence {
     }.apply()
   }
 
+  override fun loadDevice(origin: String): String? =
+    if (prefs.getString(KEY_DEVICE_ORIGIN, null) == origin) prefs.getString(KEY_DEVICE, null) else null
+
+  override fun saveDevice(origin: String, value: String?) {
+    prefs.edit().apply {
+      if (value == null) {
+        remove(KEY_DEVICE)
+        remove(KEY_DEVICE_ORIGIN)
+      } else {
+        putString(KEY_DEVICE, value)
+        putString(KEY_DEVICE_ORIGIN, origin)
+      }
+    }.apply()
+  }
+
   private companion object {
     const val TAG = "SessionStore"
     const val FILE = "stremio_offline_tv"
     const val KEY_SERVER = "server_url"
     const val KEY_SESSION = "session"
     const val KEY_ORIGIN = "session_origin"
+    const val KEY_DEVICE = "device"
+    const val KEY_DEVICE_ORIGIN = "device_origin"
   }
 }

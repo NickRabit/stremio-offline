@@ -9,11 +9,16 @@ import express from "express";
 import { configureClientAddresses } from "../client-address.js";
 import {
   createSession,
+  DEVICE_COOKIE,
   parseCookies,
   readSession,
   SESSION_COOKIE,
   type SessionInfo,
 } from "../auth.js";
+import {
+  deviceCookieValue, hashDeviceSecret, matchCredential, parseDeviceCookie,
+} from "../device-accounts.js";
+import { deviceKeyOf, secretTag as deviceSecretTag } from "../devices.js";
 import { messageKeyOf } from "../errors.js";
 import { flushLog, initLogger, readLog } from "../logger.js";
 import { PAIRING_INTERVAL_MS, PairingRegistry } from "../pairing.js";
@@ -39,10 +44,12 @@ interface Harness {
   registry: PairingRegistry;
   now: { value: number };
   accessChecks: { count: number };
+  stopped: string[];
   audit?: { records: SignInRecordInput[] };
   database?: AppDatabase;
   history?: SignInHistory;
   policy?: SignInPolicy;
+  beforeNextUpdate(run: () => Promise<void>): void;
   close(): Promise<void>;
 }
 
@@ -94,8 +101,17 @@ const mount = async (options: {
     history.attachDatabase(database);
     policy.attachDatabase(database);
   }
+  let beforeUpdate: (() => Promise<void>) | undefined;
+  const update = store.update.bind(store);
+  store.update = async (mutator) => {
+    const run = beforeUpdate;
+    beforeUpdate = undefined;
+    if (run) await run();
+    return update(mutator);
+  };
   const registry = new PairingRegistry({ now: () => now.value });
   const accessChecks = { count: 0 };
+  const stopped: string[] = [];
   const currentSession = (req: express.Request): SessionInfo | undefined => {
     const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
     const id = token ? readSession(user.secret, token)?.userId : undefined;
@@ -123,8 +139,19 @@ const mount = async (options: {
       const info = currentSession(req);
       return info ? findUserById(store.users(), info.userId) : undefined;
     },
+    currentDevice: (req) => {
+      const cookie = parseDeviceCookie(parseCookies(req.headers.cookie)[DEVICE_COOKIE]);
+      const info = currentSession(req);
+      const key = info ? deviceKeyOf(info) : cookie?.key;
+      if (!key) return undefined;
+      const record = store.deviceAccounts()[key];
+      if (!record) return info ? { key, record: undefined, session: info } : undefined;
+      const credential = cookie?.key === key ? matchCredential(record, cookie.secret, now.value) : undefined;
+      if (!info && !credential) return undefined;
+      return { key, record, ...(info ? { session: info } : {}), ...(credential ? { credential } : {}) };
+    },
     isSecure: (req) => req.protocol === "https" || req.get("x-forwarded-proto") === "https",
-    stopOwnedPlayback: async () => undefined,
+    stopOwnedPlayback: async (sid) => { stopped.push(sid); },
     stopUserSessions: async () => undefined,
     requireAccess: () => { accessChecks.count += 1; },
     stopContentAccess: async () => undefined,
@@ -188,10 +215,12 @@ const mount = async (options: {
     registry,
     now,
     accessChecks,
+    stopped,
     audit: options.audit,
     database,
     history,
     policy,
+    beforeNextUpdate: (run) => { beforeUpdate = run; },
     close: async () => {
       delete process.env.RESTRICTED_MODE;
       server.closeAllConnections();
@@ -219,6 +248,16 @@ const api = (harness: Harness, pathname: string, options: RequestOptions = {}) =
     },
     body: typeof options.body === "string" ? options.body : JSON.stringify(options.body ?? {}),
   });
+
+const setCookies = (response: Response): string[] => {
+  const headers = response.headers as Headers & { getSetCookie?: () => string[] };
+  if (typeof headers.getSetCookie === "function") return headers.getSetCookie();
+  const header = response.headers.get("set-cookie");
+  return header ? header.split(/,\s*(?=[A-Za-z0-9_]+=)/) : [];
+};
+
+const cookieNamed = (response: Response, name: string): string =>
+  setCookies(response).find((cookie) => cookie.startsWith(`${name}=`)) ?? "";
 
 const keyOf = async (response: Response) => ((await response.json()) as { messageKey?: string }).messageKey;
 
@@ -623,7 +662,7 @@ test("a retried poll that already carries this pairing's own session replays it 
     body: { pollToken: started.pollToken, signedOut: true },
   });
   assert.equal(retried.status, 200);
-  assert.equal(retried.headers.get("set-cookie"), cookie);
+  assert.equal(parseCookies(retried.headers.get("set-cookie") ?? "")[SESSION_COOKIE], token);
   assert.equal(findUserById(harness.store.users(), harness.user.id)?.revoked?.[sid], undefined);
 
   // Another session of the same account is still another sign-in.
@@ -808,6 +847,7 @@ test("a failed first-delivery success write revokes the issued session", async (
   assert.equal(failed.status, 503);
   assert.equal(await keyOf(failed), "err.signInUnavailable");
   assert.equal(failed.headers.get("set-cookie"), null);
+  assert.deepEqual(harness.store.deviceAccounts(), {});
   assert.equal(Object.keys(findUserById(harness.store.users(), harness.user.id)?.revoked ?? {}).length, 1);
 
   const next = await api(harness, "/api/auth/pair/poll", {
@@ -816,4 +856,171 @@ test("a failed first-delivery success write revokes the issued session", async (
   });
   assert.equal(next.status, 410);
   assert.equal(next.headers.get("set-cookie"), null);
+});
+
+test("pairing keeps the device key from start and hands off on first delivery", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const secret = "tv-device-secret";
+  const expiresAt = harness.now.value + 60_000;
+  await harness.store.update((state) => {
+    state.deviceAccounts = {
+      "tv-device": {
+        credential: hashDeviceSecret(secret),
+        description: "Living room TV",
+        active: { userId: harness.user.id, sid: "old-slot", expiresAt, remember: false },
+        entries: {},
+      },
+    };
+  });
+  const deviceCookie = `${DEVICE_COOKIE}=${deviceCookieValue("tv-device", secret)}`;
+  const startedResponse = await api(harness, "/api/auth/pair/start", {
+    cookie: deviceCookie,
+    body: { deviceLabel: "Living room TV" },
+  });
+  assert.equal(startedResponse.status, 201);
+  const started = await startedResponse.json() as { code: string; pollToken: string };
+  await approveAs(harness, started.code);
+  harness.now.value += PAIRING_INTERVAL_MS;
+  const delivered = await api(harness, "/api/auth/pair/poll", { body: { pollToken: started.pollToken } });
+  assert.equal(delivered.status, 200);
+  assert.equal(cookieNamed(delivered, DEVICE_COOKIE), "", "the known device keeps its credential");
+  const token = parseCookies(cookieNamed(delivered, SESSION_COOKIE))[SESSION_COOKIE];
+  const session = readSession(harness.user.secret, token);
+  assert.ok(session);
+  assert.equal(session.device, "tv-device");
+  const record = harness.store.deviceAccounts()["tv-device"]!;
+  assert.equal(record.active?.sid, session.sid);
+  assert.equal(record.entries[harness.user.id]?.secretTag, deviceSecretTag(harness.user.secret));
+  assert.ok(findUserById(harness.store.users(), harness.user.id)?.revoked?.["old-slot"]);
+  assert.deepEqual(harness.stopped, ["old-slot"]);
+});
+
+test("pairing a new device issues its first credential with the session", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const started = await start(harness);
+  await approveAs(harness, started.code);
+  harness.now.value += PAIRING_INTERVAL_MS;
+  const delivered = await api(harness, "/api/auth/pair/poll", { body: { pollToken: started.pollToken } });
+  assert.equal(delivered.status, 200);
+  const token = parseCookies(cookieNamed(delivered, SESSION_COOKIE))[SESSION_COOKIE];
+  const session = readSession(harness.user.secret, token);
+  assert.ok(session);
+  const rawDevice = parseCookies(cookieNamed(delivered, DEVICE_COOKIE))[DEVICE_COOKIE];
+  const presented = parseDeviceCookie(rawDevice);
+  assert.ok(presented);
+  assert.equal(presented.key, session.device);
+  const record = harness.store.deviceAccounts()[presented.key]!;
+  assert.equal(record.active?.sid, session.sid);
+  assert.equal(record.entries[harness.user.id]?.secretTag, deviceSecretTag(harness.user.secret));
+  assert.equal(matchCredential(record, presented.secret, harness.now.value), "pending");
+});
+
+test("a pairing replay after the device switched away is not signed in", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const started = await start(harness);
+  await approveAs(harness, started.code);
+  harness.now.value += PAIRING_INTERVAL_MS;
+  const delivered = await api(harness, "/api/auth/pair/poll", { body: { pollToken: started.pollToken } });
+  assert.equal(delivered.status, 200);
+  const token = parseCookies(cookieNamed(delivered, SESSION_COOKIE))[SESSION_COOKIE];
+  const issued = readSession(harness.user.secret, token)!;
+  const key = deviceKeyOf(issued);
+  await harness.store.update((state) => {
+    state.users = (state.users ?? []).map((user) => user.id === harness.user.id ? {
+      ...user,
+      revoked: { ...(user.revoked ?? {}), [issued.sid]: issued.expiresAt },
+    } : user);
+    const record = state.deviceAccounts![key]!;
+    record.active = {
+      userId: harness.user.id,
+      sid: "switch-away",
+      expiresAt: harness.now.value + 60_000,
+      remember: true,
+    };
+  });
+  harness.now.value += PAIRING_INTERVAL_MS;
+  const replay = await api(harness, "/api/auth/pair/poll", { body: { pollToken: started.pollToken } });
+  assert.equal(replay.status, 401);
+  assert.equal(await keyOf(replay), "err.notSignedIn");
+  assert.equal(replay.headers.get("set-cookie"), null);
+});
+
+test("an approving session revoked before delivery issues nothing", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const started = await start(harness);
+  await approveAs(harness, started.code);
+  await harness.store.update((state) => {
+    state.users = (state.users ?? []).map((user) => user.id === harness.user.id ? {
+      ...user,
+      revoked: { ...(user.revoked ?? {}), "phone-sid": harness.now.value + 60_000 },
+    } : user);
+  });
+  const delivered = await api(harness, "/api/auth/pair/poll", { body: { pollToken: started.pollToken } });
+  assert.equal(delivered.status, 410);
+  assert.equal(delivered.headers.get("set-cookie"), null);
+  assert.deepEqual(harness.store.deviceAccounts(), {});
+});
+
+test("the first-delivery write re-checks the approving session", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const started = await start(harness);
+  await approveAs(harness, started.code);
+  harness.beforeNextUpdate(async () => {
+    await harness.store.update((state) => {
+      state.users = (state.users ?? []).map((user) => user.id === harness.user.id ? {
+        ...user,
+        revoked: { ...(user.revoked ?? {}), "phone-sid": harness.now.value + 60_000 },
+      } : user);
+    });
+  });
+  const delivered = await api(harness, "/api/auth/pair/poll", { body: { pollToken: started.pollToken } });
+  assert.equal(delivered.status, 410);
+  assert.equal(delivered.headers.get("set-cookie"), null);
+  assert.deepEqual(harness.store.deviceAccounts(), {});
+});
+
+test("pairing first delivery requires the starting device credential to still match", async (t) => {
+  for (const change of ["changed", "missing"] as const) {
+    const harness = await mount();
+    t.after(harness.close);
+    const secret = "tv-device-secret";
+    await harness.store.update((state) => {
+      state.deviceAccounts = {
+        "tv-device": {
+          credential: hashDeviceSecret(secret),
+          description: "Living room TV",
+          entries: {},
+        },
+      };
+    });
+    const startedResponse = await api(harness, "/api/auth/pair/start", {
+      cookie: `${DEVICE_COOKIE}=${deviceCookieValue("tv-device", secret)}`,
+      body: { deviceLabel: "Living room TV" },
+    });
+    assert.equal(startedResponse.status, 201);
+    const started = await startedResponse.json() as { code: string; pollToken: string };
+    await approveAs(harness, started.code);
+    harness.now.value += PAIRING_INTERVAL_MS;
+    harness.beforeNextUpdate(async () => {
+      await harness.store.update((state) => {
+        if (change === "missing") delete state.deviceAccounts!["tv-device"];
+        else state.deviceAccounts!["tv-device"]!.credential = hashDeviceSecret("different-device-secret");
+      });
+    });
+    const delivered = await api(harness, "/api/auth/pair/poll", { body: { pollToken: started.pollToken } });
+    assert.equal(delivered.status, 410, change);
+    assert.equal(await keyOf(delivered), "err.pairInvalid", change);
+    assert.equal(delivered.headers.get("set-cookie"), null, change);
+    const record = harness.store.deviceAccounts()["tv-device"];
+    if (change === "missing") assert.equal(record, undefined);
+    else {
+      assert.equal(record?.active, undefined);
+      assert.deepEqual(record?.entries, {});
+    }
+  }
 });

@@ -354,6 +354,8 @@ test("a session's widest expiry is what an older cookie's sign-out revokes for",
   seen(registry, session({ expiresAt: START + 365 * DAY, maxExpiresAt: START + 365 * DAY }), user, true);
   assert.equal(registry.widest("sid-1", older).maxExpiresAt, START + 365 * DAY);
   assert.equal(registry.widest("sid-1", { ...older, sid: "another" }).maxExpiresAt, START + 30 * DAY, "another session's row says nothing");
+  assert.equal(registry.expiryOf("sid-1", "sid-1"), START + 365 * DAY);
+  assert.equal(registry.expiryOf("sid-1", "another"), undefined);
 });
 
 test("an address that could not be read is shown as unknown, not as the last one seen", async (t) => {

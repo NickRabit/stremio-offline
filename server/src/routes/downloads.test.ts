@@ -286,6 +286,7 @@ const mount = async (
     needsSetup: () => false,
     currentSession: () => undefined,
     currentUser: () => held.viewer,
+    currentDevice: () => undefined,
     isSecure: () => false,
     stopOwnedPlayback: async () => undefined,
     stopUserSessions: async () => undefined,

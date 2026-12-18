@@ -56,6 +56,7 @@ private val PadKeys = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "delet
 @Composable
 fun PinPad(
   profile: ProfileDto,
+  title: String,
   pin: String,
   error: String?,
   confirmEnabled: Boolean,
@@ -105,7 +106,7 @@ fun PinPad(
     ) {
       ProfileAvatar(profile = profile, onClick = {}, size = 110, interactive = false)
       Text(
-        stringResource(R.string.profiles_pin_for, profile.username),
+        title,
         color = Tokens.Muted,
         fontSize = 14.sp,
       )

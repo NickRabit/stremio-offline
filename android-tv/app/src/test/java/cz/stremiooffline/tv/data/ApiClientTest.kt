@@ -256,10 +256,15 @@ class ApiClientTest {
 
   @Test
   fun `me carries canSwitch`() = runTest {
-    server.enqueue(MockResponse().setBody("""{"username":"demo","language":"cs","canSwitch":true}"""))
+    server.enqueue(
+      MockResponse().setBody(
+        """{"username":"demo","language":"cs","canSwitch":true,"deviceCredential":false}""",
+      ),
+    )
     val me = client(start()).me() as MeResult.SignedIn
     assertEquals("demo", me.username)
     assertEquals(true, me.canSwitch)
+    assertEquals(false, me.deviceCredential)
   }
 
   @Test
@@ -293,11 +298,16 @@ class ApiClientTest {
 
     server.enqueue(
       MockResponse().setBody(
-        """{"profiles":[{"id":"usr_1","username":"Jana","unlock":"none","avatar":{"kind":"custom","url":"/api/avatar/usr_1?v=1"}}]}""",
+        """{"profiles":[{"id":"usr_1","username":"Jana","unlock":"none","expired":true,"avatar":{"kind":"custom","url":"/api/avatar/usr_1?v=1"}}],"canAdd":true,"canSignOut":false,"canRemove":true}""",
       ),
     )
-    val profile = client(start()).profiles().single()
+    val profiles = client(start()).profiles()
+    val profile = profiles.profiles.single()
     assertEquals(AvatarDto(kind = "custom", url = "/api/avatar/usr_1?v=1"), profile.avatar)
+    assertEquals(true, profile.expired)
+    assertEquals(true, profiles.canAdd)
+    assertEquals(false, profiles.canSignOut)
+    assertEquals(true, profiles.canRemove)
   }
 
   @Test
@@ -363,6 +373,37 @@ class ApiClientTest {
         .setBody("""{"error":"Too many failed attempts.","messageKey":"err.tooManyAttempts","vars":{"seconds":30}}"""),
     )
     assertEquals(SwitchOutcome.Wait(30), api.switchProfile("usr_jana", pin = "1234"))
+  }
+
+  @Test
+  fun `profile removal logout and device credential use the new routes`() = runTest {
+    val api = client(start())
+
+    server.enqueue(MockResponse().setResponseCode(204))
+    assertEquals(ForgetOutcome.Forgotten, api.forgetProfile("usr_1", pin = "2468"))
+    val forget = server.takeRequest()
+    assertEquals("/api/profiles/forget", forget.path)
+    assertEquals("""{"id":"usr_1","pin":"2468"}""", forget.body.readUtf8())
+
+    server.enqueue(MockResponse().setBody("""{"remaining":2}"""))
+    assertEquals(2, api.logout())
+    val logout = server.takeRequest()
+    assertEquals("/api/auth/logout", logout.path)
+    assertEquals("{}", logout.body.readUtf8())
+
+    server.enqueue(MockResponse().setBody("{}"))
+    assertNull(api.logout())
+    assertEquals("/api/auth/logout", server.takeRequest().path)
+
+    server.enqueue(MockResponse().setResponseCode(204))
+    assertEquals(0, api.logout(device = true))
+    assertEquals("""{"device":true}""", server.takeRequest().body.readUtf8())
+
+    server.enqueue(MockResponse().setResponseCode(204))
+    api.deviceCredential()
+    val device = server.takeRequest()
+    assertEquals("/api/auth/device", device.path)
+    assertEquals("POST", device.method)
   }
 
   @Test

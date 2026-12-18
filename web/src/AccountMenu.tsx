@@ -1,21 +1,24 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
-import { Camera, KeyRound, Lock, LogOut, Settings as SettingsIcon } from "lucide-react";
+import { Camera, KeyRound, Lock, LogOut, Plus, Settings as SettingsIcon } from "lucide-react";
 import { api } from "./api";
 import { Avatar } from "./Avatar";
 import { t } from "./i18n";
 import type { ProfileEntry, Session } from "./types";
 import { toCssPx } from "./ui-scale";
 
-export function AccountMenu({ session, onSwitchTo, onChangeAvatar, onSettings, onSignOut }: {
+export function AccountMenu({ session, onSwitchTo, onAddAccount, onChangeAvatar, onSettings, onSignOut }: {
   session: Session;
   onSwitchTo: (id?: string) => void;
+  onAddAccount: () => void;
   onChangeAvatar?: () => void;
   onSettings?: () => void;
   onSignOut: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [profiles, setProfiles] = useState<ProfileEntry[] | null>(null);
+  const [canAdd, setCanAdd] = useState(false);
+  const [canSignOut, setCanSignOut] = useState(true);
   const [profileFailure, setProfileFailure] = useState(false);
   const [position, setPosition] = useState({ top: 0, right: 8 });
   const trigger = useRef<HTMLButtonElement | null>(null);
@@ -64,12 +67,20 @@ export function AccountMenu({ session, onSwitchTo, onChangeAvatar, onSettings, o
     if (!open || !session.canSwitch) return;
     let alive = true;
     setProfiles(null);
+    setCanAdd(false);
+    // A child on a device that remembers adults may not sign out; the answer says when it may.
+    setCanSignOut(!session.child);
     setProfileFailure(false);
     api.profiles()
-      .then((answer) => { if (alive) setProfiles(answer.profiles.filter((profile) => !profile.current)); })
+      .then((answer) => {
+        if (!alive) return;
+        setProfiles(answer.profiles.filter((profile) => !profile.current));
+        setCanAdd(answer.canAdd);
+        setCanSignOut(answer.canSignOut);
+      })
       .catch(() => { if (alive) setProfileFailure(true); });
     return () => { alive = false; };
-  }, [open, session.canSwitch]);
+  }, [open, session.canSwitch, session.child]);
 
   const items = () => Array.from(menu.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);
   useLayoutEffect(() => {
@@ -115,6 +126,7 @@ export function AccountMenu({ session, onSwitchTo, onChangeAvatar, onSettings, o
       onClick={() => {
         if (!open && session.canSwitch) {
           setProfiles(null);
+          setCanAdd(false);
           setProfileFailure(false);
         }
         setOpen((value) => !value);
@@ -126,7 +138,7 @@ export function AccountMenu({ session, onSwitchTo, onChangeAvatar, onSettings, o
         <div><strong>{session.username}</strong>{session.role === "admin" && <i className="library-badge">{t("users.administrator")}</i>}</div>
       </div>
       {session.canSwitch && <>
-        {(profileFailure || (!profileFailure && profiles !== null && others.length === 0)) &&
+        {profileFailure &&
           <button type="button" role="menuitem" tabIndex={-1} onClick={() => choose(() => onSwitchTo(undefined))}>
             <span>{t("profiles.switch")}</span>
           </button>}
@@ -138,14 +150,20 @@ export function AccountMenu({ session, onSwitchTo, onChangeAvatar, onSettings, o
           onClick={() => choose(() => onSwitchTo(profile.id))}
         >
           <Avatar name={profile.username} avatar={profile.avatar} size={32}/>
-          <span>{profile.username}</span>
+          <span>{profile.username}{profile.expired && <small> {t("profiles.expired")}</small>}</span>
           {profile.unlock === "pin" && <Lock aria-label={t("profiles.needsPin")}/>}
           {profile.unlock === "password" && <KeyRound aria-label={t("profiles.needsPassword")}/>}
         </button>)}
+        {!profileFailure && profiles !== null && others.length === 0 && <p className="account-menu-empty">{t("profiles.empty")}</p>}
+        {!profileFailure && canAdd && <button type="button" role="menuitem" tabIndex={-1} onClick={() => choose(onAddAccount)}>
+          <Plus/><span>{t("profiles.addAccount")}</span>
+        </button>}
       </>}
       {onChangeAvatar && <button type="button" role="menuitem" tabIndex={-1} onClick={() => choose(onChangeAvatar)}><Camera/><span>{t("avatar.change")}</span></button>}
       {onSettings && <button type="button" role="menuitem" tabIndex={-1} onClick={() => choose(onSettings)}><SettingsIcon/><span>{t("nav.settings")}</span></button>}
-      <button type="button" role="menuitem" tabIndex={-1} onClick={() => choose(onSignOut)}><LogOut/><span>{t("app.signOut")}</span></button>
+      {(canSignOut || !session.canSwitch) && <button type="button" role="menuitem" tabIndex={-1} onClick={() => choose(onSignOut)}>
+        <LogOut/><span>{t("app.signOut")}</span>
+      </button>}
     </div>, document.body)}
   </>;
 }

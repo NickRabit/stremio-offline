@@ -38,6 +38,8 @@ class SessionLocaleTest {
     override fun clearSession() {}
     override fun loadSession(origin: String): String? = null
     override fun saveSession(origin: String, value: String?) {}
+    override fun loadDevice(origin: String): String? = null
+    override fun saveDevice(origin: String, value: String?) {}
   }
 
   private fun signedInSession(language: String): SessionViewModel {

@@ -67,6 +67,7 @@ async function mount(options: {
     needsSetup: () => false,
     currentSession: () => undefined,
     currentUser: () => viewer,
+    currentDevice: () => undefined,
     isSecure: () => false,
     stopOwnedPlayback: async () => undefined,
     stopUserSessions: async () => undefined,

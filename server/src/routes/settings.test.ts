@@ -160,6 +160,7 @@ const mount = async (options: MountOptions = {}): Promise<Harness> => {
     needsSetup: () => false,
     currentSession: () => undefined,
     currentUser: (req) => (state.users ?? []).find((user) => user.id === userIdOf(req)) as UserRecord,
+    currentDevice: () => undefined,
     isSecure: () => false,
     stopOwnedPlayback: async () => undefined,
     stopUserSessions: async () => undefined,

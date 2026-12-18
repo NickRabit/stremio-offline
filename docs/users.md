@@ -277,14 +277,14 @@ the password they see only the setup and **Sign out** until they finish it.
 Elsewhere:
 
 - **Profile switching.** Entering an account that has the factor with its
-  password also asks for its code. Entering it with a PIN works as before. On a shared
-  device, choose **Password** for a parent profile if entering it should require
-  the second factor. An account with the factor is never opened with **Nothing**.
+  password also asks for its code; entering it with its PIN asks only for the PIN.
+  An account with the factor always uses a PIN once one is set. Until then it
+  opens with the password and code, and it is never opened with **Nothing**.
 - **Android TV.** After the password the TV asks for the code from the app or
   a recovery code; **Sign in with phone** (below) works too. An administrator
   who still has to set up the factor is asked to do it in the web interface
   first. A profile with the factor is not entered from the TV's switcher by
-  password: sign out and sign in as that account.
+  password: use **Add account** and sign in as that account.
 - **An administrator** can turn another account's factor off in **Settings →
   Users →** the account → **Turn off two-factor sign-in**, for a lost phone.
   The account is signed out everywhere.
@@ -373,33 +373,74 @@ those browsers a QR code that points at the address phones use.
 
 ## Switching profiles
 
-A signed-in device can change to another household account without signing out.
-The administrator decides which accounts take part: **Settings → Users →**
-account → **Profile switching → Include in profile switching**. The mark works both
-ways. Accounts in the switcher see each other and can switch among themselves;
-an account outside it — a guest's, a friend's — sees no profiles and cannot
-switch, and the server answers it as if no other account existed. Every account
-starts outside.
+Every device remembers the accounts that signed in on it, and its profile
+switcher lists those and nothing else: a television in the living room shows
+the household members who signed in there, a guest who signed in once shows up
+only on that television, and an account that never signed in on a device is
+never named there. Nobody sets anything up: an account becomes remembered on a
+device by signing in there with its password (and second factor), or by a
+pairing its own phone approved. A sign-in on the web with **Keep me signed in**
+off is a one-off and is not remembered.
 
-For each account the administrator also chooses what entering it takes:
-**Nothing**, a **PIN** or the **Password** (the default). An administrator
-account can never be set to Nothing, and promoting an account that was set to
-Nothing moves it to the password. The account's own password is always accepted
-instead of its PIN.
+- **Add account** in the switcher opens the ordinary sign-in screen, with a
+  back arrow that returns to the account that was active. On Android TV the
+  pairing is approved on the phone of the person being added.
+- **Sign out** ends the active account and forgets it on this device. While
+  other accounts remain, the device shows a full-screen *Who is watching?*
+  chooser instead of the sign-in screen. **Sign out of all accounts on this
+  device** forgets every one.
+- **Remove from this device** (the row's menu on the web, a long press on the
+  tile on the television) forgets another remembered account; it takes what
+  entering that account takes. An account can also remove itself from a device
+  in **Settings → Account → Signed-in devices**, where remembered devices are
+  listed as *Remembered, not active*.
+- An administrator can sign an account in on the device in front of them from
+  **Settings → Users →** account → **Sign in on this device**; that account's
+  own password is still asked for.
+- At most 10 accounts are remembered on one device. A remembered account stays
+  remembered as long as its sign-in would last there: while active it renews
+  with use, and once the device switches away the remaining time runs down. An
+  account whose time ran out stays listed for 30 more days with a key and opens
+  only with its password.
+
+Only one account is signed in on a device at a time. A switch never extends a
+sign-in, and the account switched away from is signed out on that device, with
+its playback and device downloads stopped. Notifications reach only the account
+that is active on a device.
+
+What entering an account takes is a property of the account and applies on
+every device that remembers it: **Nothing** or a **PIN**. An administrator and
+an account with two-step sign-in always use the PIN, and until one is set they
+open with the password (and code for two-step sign-in). Any other account opens
+with nothing or its PIN as chosen. If it chose the PIN but has none, or its PIN
+was removed, it opens with the password until a PIN is set; it never silently
+opens with nothing.
+
+The account chooses in **Settings → Account → Opening this account**, confirmed
+with its current password; an administrator can set it for anybody, and sets
+it for a child account. An account that never chose opens with *Nothing*,
+except an administrator or an account with two-step sign-in, which never open
+with *Nothing*. The account's own password is always accepted instead of its
+PIN, including after a PIN lockout, for an expired entry and for the first
+entry of a migrated account.
 
 A PIN is 4 to 8 digits. The administrator can set or remove it in the account
 dialog without ever seeing it; the account can set, change or remove its own in
 **Settings → Account → Profile PIN**, confirmed with its current password.
-Removing a PIN from an account that opens with one moves it back to the
-password. A PIN protects against a slip, not against somebody who watched it
-being typed.
+Removing a PIN keeps the account's choice of PIN; it opens with the password
+until a new PIN is set. A PIN protects against a slip, not against somebody
+who watched it being typed.
 
 Where to switch:
 
 - **Web and desktop:** the face in the right corner of the top bar, on a phone
-  too. Its menu lists the other profiles.
-- **Android TV:** OK on the account item at the bottom of the rail. Settings
+  too. Its menu lists the other remembered accounts.
+- **Android TV:** OK on the account item at the bottom of the rail. Add account
   and Sign out are in the same screen.
+
+Earlier versions had an administrator choose which accounts took part in a household
+switcher. After the update each device keeps the faces it showed before, but
+the first time each of those is entered it asks for its password.
 
 ### Profile pictures
 
@@ -413,7 +454,7 @@ from **Change picture** in the switcher on the television) and cannot upload.
 
 An uploaded picture is cropped to a square and scaled down in the browser,
 stored as one small file per account in the data directory, and shown only to
-the account, to administrators and to the profiles that may switch to it. The
+the account, to administrators and on the devices that remember it. The
 built-in pictures are Fluent Emoji by Microsoft, under the MIT License.
 
 A switch itself never extends a sign-in: the new session starts with the
@@ -488,11 +529,13 @@ account reaches no addon at all, and catalogue titles it watched or starred
 before stay stored but are not listed.
 
 **Leaving a child account** takes another profile's PIN or password. In the
-profile switcher a child account sees only profiles that need one, never a
-profile set to *Nothing* and never another child account, and the server
-refuses the switch to those. So give the parent's profile a PIN and add both
-to the profile switching. Signing out is offered last in the switcher; it
-leads to the sign-in screen and to nothing else.
+profile switcher a child account sees only the adult accounts remembered on
+that device that need one, never a profile set to *Nothing* and never another
+child account, and the server refuses the switch to those. So give the parent's
+profile a PIN and sign the parent in once on the child's device. A child cannot
+add or remove accounts, and can sign out only when nobody else is remembered on
+the device. After a child session ends, the device stays under the child's
+rules until an adult enters with a PIN or password.
 
 A password an administrator sets for a child account is final, because the
 account cannot change it itself. The interface and playback languages are set

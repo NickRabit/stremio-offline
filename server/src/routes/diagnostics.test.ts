@@ -36,6 +36,7 @@ const mount = async (jobs: unknown[] = [], options: { user?: UserRecord } = {}):
     needsSetup: () => false,
     currentSession: () => undefined,
     currentUser: () => options.user,
+    currentDevice: () => undefined,
     isSecure: () => false,
     stopOwnedPlayback: async () => undefined,
     stopUserSessions: async () => undefined,

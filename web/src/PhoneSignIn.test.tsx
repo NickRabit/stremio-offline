@@ -19,6 +19,7 @@ let calls: Call[];
 let answers: Map<string, Array<() => Promise<Response> | Response>>;
 let root: Root;
 let host: HTMLDivElement;
+let broadcasts: unknown[];
 
 const answer = (path: string, ...responses: Array<() => Promise<Response> | Response>) => {
   answers.set(path, [...(answers.get(path) ?? []), ...responses]);
@@ -38,6 +39,13 @@ beforeEach(() => {
   setLocale("en");
   calls = [];
   answers = new Map();
+  broadcasts = [];
+  vi.stubGlobal("BroadcastChannel", class {
+    addEventListener() {}
+    removeEventListener() {}
+    postMessage(message: unknown) { broadcasts.push(message); }
+    close() {}
+  });
   vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
     const url = String(input);
     calls.push({ url, body: init?.body ? JSON.parse(String(init.body)) : {} });
@@ -112,8 +120,10 @@ describe("PhoneSignIn", () => {
     expect(paths()).toEqual(["/api/auth/pair/start"]);
     await advance(1);
     expect(calls[1]).toEqual({ url: "/api/auth/pair/poll", body: { pollToken: TOKEN, signedOut: true } });
+    expect(broadcasts).toEqual([]);
     await advance(5_000);
     expect(onSession).toHaveBeenCalledWith(me);
+    expect(broadcasts).toEqual([{ type: "account-changed" }]);
 
     // The session is this browser's: leaving the screen does not cancel it.
     act(() => root.unmount());
@@ -150,6 +160,7 @@ describe("PhoneSignIn", () => {
     expect(calls[2]!.body).toEqual({ pollToken: TOKEN });
     expect(onCancel).toHaveBeenCalledTimes(1);
     expect(onSession).not.toHaveBeenCalled();
+    expect(broadcasts).toEqual([]);
     await advance(30_000);
     expect(paths()).toHaveLength(3);
   });
@@ -178,6 +189,7 @@ describe("PhoneSignIn", () => {
     await advance(5_000);
     expect(host.textContent).toContain("The request was denied or is no longer available.");
     expect(button("Get a new code")).toBeDefined();
+    expect(broadcasts).toEqual([]);
     await advance(30_000);
     expect(paths()).toEqual(["/api/auth/pair/start", "/api/auth/pair/poll"]);
   });

@@ -178,6 +178,7 @@ const mount = async (options: {
     needsSetup: () => false,
     currentSession: () => undefined,
     currentUser: (req) => users[String(req.header("x-as") ?? "A")],
+    currentDevice: () => undefined,
     isSecure: () => false,
     stopOwnedPlayback: async () => undefined,
     stopUserSessions: async () => undefined,

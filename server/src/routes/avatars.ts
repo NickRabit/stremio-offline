@@ -2,10 +2,11 @@ import express from "express";
 import { AVATAR_PRESETS, isAvatarPreset } from "../avatar-presets.js";
 import { AVATAR_MAX_BYTES, type AvatarStore, publicAvatar, sniffImage, type StoredAvatar } from "../avatars.js";
 import { AppError } from "../errors.js";
+import { childPolicy, listedEntries } from "../device-accounts.js";
 import { log } from "../logger.js";
 import { ForbiddenError } from "../roles.js";
 import type { State } from "../store.js";
-import { findUserById, switchTargets, USER_ID, type UserRecord } from "../users.js";
+import { findUserById, USER_ID, type UserRecord } from "../users.js";
 import { asyncRoute, type RouteContext } from "./context.js";
 
 export interface AvatarDeps extends RouteContext {
@@ -115,8 +116,11 @@ export function registerAvatarRoutes(app: express.Application, deps: AvatarDeps)
     const id = String(req.params.userId);
     const users = store.users();
     const owner = USER_ID.test(id) ? findUserById(users, id) : undefined;
+    const record = deps.currentDevice(req)?.record;
+    const activeUser = record?.active ? findUserById(users, record.active.userId) : undefined;
     const visible = owner !== undefined && (caller.id === owner.id || caller.role === "admin"
-      || switchTargets(users, caller.id).some((profile) => profile.id === owner.id));
+      || Boolean(record && listedEntries(record, users, Date.now(), childPolicy(record, activeUser), record.active?.userId)
+        .some((profile) => profile.user.id === owner.id)));
     if (!owner || !visible || !owner.avatar || !("custom" in owner.avatar)) throw notFound();
     const version = owner.avatar.custom;
     if (req.query.v !== undefined && req.query.v !== String(version)) throw notFound();

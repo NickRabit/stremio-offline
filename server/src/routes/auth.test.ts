@@ -7,9 +7,13 @@ import path from "node:path";
 import { test, type TestContext } from "node:test";
 import express from "express";
 import {
-  createSession, hashPassword, parseCookies, pruneRevoked, readSession, SESSION_COOKIE, sessionCookie,
-  sessionLifetimeMs, sessionUserId, verifyPassword, type SessionInfo,
+  createSession, DEVICE_COOKIE, hashPassword, parseCookies, pruneRevoked, readSession,
+  SESSION_COOKIE, sessionCookie, sessionLifetimeMs, sessionUserId, verifyPassword, type SessionInfo,
 } from "../auth.js";
+import {
+  deviceCookieValue, hashDeviceSecret, matchCredential, parseDeviceCookie, type DeviceEntry, type DeviceRecord,
+} from "../device-accounts.js";
+import { deviceKeyOf, secretTag as deviceSecretTag } from "../devices.js";
 import { configureClientAddresses, DEFAULT_CLIENT_ADDRESS_CONFIG } from "../client-address.js";
 import { messageKeyOf } from "../errors.js";
 import { flushLog, initLogger, readLog } from "../logger.js";
@@ -55,6 +59,7 @@ interface MountOptions {
   vary?: string;
   audit?: AuditCapture;
   database?: boolean | RealDatabase;
+  passwordChecks?: { count: number };
 }
 
 /** The routes take everything they need from the context, so the app here is a real
@@ -120,6 +125,17 @@ const mount = async (state?: unknown, options: MountOptions = {}): Promise<Harne
       const session = currentSession(req);
       return session ? findUserById(store.users(), session.userId) : undefined;
     },
+    currentDevice: (req) => {
+      const cookie = parseDeviceCookie(parseCookies(req.headers.cookie)[DEVICE_COOKIE]);
+      const session = currentSession(req);
+      const key = session ? deviceKeyOf(session) : cookie?.key;
+      if (!key) return undefined;
+      const record = store.deviceAccounts()[key];
+      if (!record) return session ? { key, record: undefined, session } : undefined;
+      const credential = record && cookie?.key === key ? matchCredential(record, cookie.secret, Date.now()) : undefined;
+      if (!session && !credential) return undefined;
+      return { key, record, session, ...(credential ? { credential } : {}) };
+    },
     isSecure: (req) => req.headers["x-forwarded-proto"] === "https" || req.protocol === "https",
     stopOwnedPlayback: async (sid) => { stopped.push(sid); },
     stopUserSessions: async (userId) => { stoppedUsers.push(userId); sweeps.push(`sessions:${userId}`); },
@@ -131,7 +147,16 @@ const mount = async (state?: unknown, options: MountOptions = {}): Promise<Harne
   if (options.vary) app.use("/api/auth", (_req, res, next) => { res.setHeader("vary", options.vary!); next(); });
   app.use("/api/auth", privateAuthResponses);
   app.use(express.json());
-  registerAuthRoutes(app, ctx);
+  registerAuthRoutes(
+    app,
+    ctx,
+    options.passwordChecks
+      ? async (password, hash) => {
+        options.passwordChecks!.count += 1;
+        return verifyPassword(password, hash);
+      }
+      : undefined,
+  );
   app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     const status = typeof (error as { status?: unknown }).status === "number" ? (error as { status: number }).status : 400;
     const retryAfterMs = (error as { retryAfterMs?: unknown }).retryAfterMs;
@@ -172,6 +197,16 @@ const api = (base: string, pathname: string, init: { method?: string; body?: unk
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
   });
 
+const setCookies = (response: Response): string[] => {
+  const headers = response.headers as Headers & { getSetCookie?: () => string[] };
+  if (typeof headers.getSetCookie === "function") return headers.getSetCookie();
+  const header = response.headers.get("set-cookie");
+  return header ? header.split(/,\s*(?=[A-Za-z0-9_]+=)/) : [];
+};
+
+const cookieNamed = (response: Response, name: string): string =>
+  setCookies(response).find((cookie) => cookie.startsWith(`${name}=`)) ?? "";
+
 const keyOf = async (response: Response) => ((await response.json()) as { messageKey?: string }).messageKey;
 
 interface SeedOptions {
@@ -209,6 +244,32 @@ const seedUser = async (store: Store, options: SeedOptions = {}): Promise<UserRe
     state.userData = { ...(state.userData ?? {}), [record.id]: { prefs: { ...(options.prefs ?? {}) }, favorites: [], watchlist: {}, progress: {}, watchedSeries: {}, watchedTitles: {} } };
   });
   return record;
+};
+
+const deviceEntry = (user: UserRecord, expiresAt = Date.now() + 30 * 24 * 60 * 60 * 1000): DeviceEntry => ({
+  secretTag: deviceSecretTag(user.secret),
+  expiresAt,
+  addedAt: Date.now() - 60_000,
+});
+
+const seedDevice = async (
+  store: Store,
+  key: string,
+  record: Partial<DeviceRecord> = {},
+): Promise<{ cookie: string; secret: string }> => {
+  const secret = `${key}-device-secret`;
+  await store.update((state) => {
+    state.deviceAccounts = {
+      ...(state.deviceAccounts ?? {}),
+      [key]: {
+        description: "Living room TV",
+        entries: {},
+        ...record,
+        credential: hashDeviceSecret(secret),
+      },
+    };
+  });
+  return { cookie: `${DEVICE_COOKIE}=${deviceCookieValue(key, secret)}`, secret };
 };
 
 const currentCode = (secret: string) => totpAt(secret, totpCounter(Date.now()));
@@ -647,7 +708,8 @@ test("signing in as the migrated user works and the cookie names the user id", a
   assert.deepEqual(await me.json(), {
     id: owner!.id,
     username: "Ondra", role: "admin", language: "cs", mustChangePassword: false,
-    child: false, catalogue: false, canSwitch: false, hasPin: false, twoFactor: false, twoFactorSetupRequired: false,
+    child: false, catalogue: false, canSwitch: true, deviceCredential: false, hasPin: false, twoFactor: false,
+    twoFactorSetupRequired: false, unlock: "password",
   });
   assert.deepEqual(harness.store.userData(owner?.id ?? "").progress, { "movie:tt1": { position: 12, duration: 100, title: "Neco", updatedAt: "2026-01-01T00:00:00.000Z" } });
 });
@@ -666,16 +728,34 @@ test("the username signs in whatever its case, the way it was matched when the a
   assert.equal(await keyOf(wrong), "err.badCredentials");
 });
 
-test("GET /api/auth/me reports whether the switcher is useful and whether this account has a PIN", async (t) => {
+test("GET /api/auth/me reports device switching, credential state and whether this account has a PIN", async (t) => {
   const harness = await mount();
   t.after(harness.close);
   const owner = await seedUser(harness.store, { password: "current-secret", secret: "owner-secret" });
   const other = await seedUser(harness.store, { id: "usr_00000002", username: "other", password: "other-secret", secret: "other-secret" });
   const pinHash = await hashPassword("2468");
+  const deviceSecret = "me-device-secret";
+  const entry = (user: UserRecord): DeviceEntry => ({
+    secretTag: deviceSecretTag(user.secret),
+    expiresAt: Date.now() + 60_000,
+    addedAt: Date.now(),
+  });
   await harness.store.update((state) => {
     state.users = (state.users ?? []).map((user) => user.id === owner.id
-      ? { ...user, switcher: true, pinHash, child: true, catalogue: true }
-      : user.id === other.id ? { ...user, switcher: true } : user);
+      ? { ...user, pinHash, child: true, catalogue: true }
+      : user.id === other.id ? { ...user, unlock: "password" } : user);
+    const current = state.users ?? [];
+    state.deviceAccounts = {
+      "sid-me": {
+        credential: hashDeviceSecret(deviceSecret),
+        active: { userId: owner.id, sid: "sid-me", expiresAt: Date.now() + 60_000, remember: true },
+        description: "Test browser",
+        entries: {
+          [owner.id]: entry(current.find((user) => user.id === owner.id)!),
+          [other.id]: entry(current.find((user) => user.id === other.id)!),
+        },
+      } satisfies DeviceRecord,
+    };
   });
   const cookie = `${SESSION_COOKIE}=${createSession(owner.secret, owner.id, Date.now() + 60_000, "sid-me")}`;
 
@@ -690,21 +770,22 @@ test("GET /api/auth/me reports whether the switcher is useful and whether this a
     child: true,
     catalogue: true,
     canSwitch: true,
+    deviceCredential: false,
     hasPin: true,
     twoFactor: false,
     twoFactorSetupRequired: false,
+    unlock: "pin",
   });
 
+  const withCredential = await api(harness.base, "/api/auth/me", {
+    cookie: `${SESSION_COOKIE}=${createSession(owner.secret, owner.id, Date.now() + 60_000, "sid-me")}; ${DEVICE_COOKIE}=${deviceCookieValue("sid-me", deviceSecret)}`,
+  });
+  assert.equal((await withCredential.json() as { deviceCredential: boolean }).deviceCredential, true);
+
   await harness.store.update((state) => {
-    state.users = (state.users ?? []).map((user) => user.id === other.id ? { ...user, switcher: false } : user);
+    delete state.deviceAccounts!["sid-me"]!.entries[other.id];
   });
   assert.equal((await (await api(harness.base, "/api/auth/me", { cookie })).json() as { canSwitch: boolean }).canSwitch, false);
-
-  await harness.store.update((state) => {
-    state.users = (state.users ?? []).map((user) => user.id === owner.id ? { ...user, switcher: false } : user);
-  });
-  assert.equal((await (await api(harness.base, "/api/auth/me", { cookie })).json() as { canSwitch: boolean }).canSwitch, false,
-    "a caller outside the group cannot switch");
 });
 
 test("PATCH /api/auth/pin sets and removes the caller's PIN without exposing its hash or length", async (t) => {
@@ -748,6 +829,130 @@ test("PATCH /api/auth/pin refuses a wrong password and a malformed PIN", async (
     assert.equal(await keyOf(bad), "err.pinFormat");
   }
   assert.equal(findUserById(harness.store.users(), owner.id)?.pinHash, undefined);
+});
+
+test("PATCH /api/auth/unlock accepts none and pin without a PIN and reports the effective method", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const owner = await seedUser(harness.store, { role: "user", password: "current-secret", unlock: "none" });
+  const cookie = `${SESSION_COOKIE}=${createSession(owner.secret, owner.id, Date.now() + 60_000, "sid-unlock-method")}`;
+
+  const none = await api(harness.base, "/api/auth/unlock", {
+    method: "PATCH", cookie, body: { currentPassword: "current-secret", unlock: "none" },
+  });
+  assert.equal(none.status, 204);
+  assert.equal(findUserById(harness.store.users(), owner.id)?.unlock, "none");
+  const noneMe = await api(harness.base, "/api/auth/me", { cookie });
+  assert.equal((await noneMe.json() as { unlock: string }).unlock, "none");
+
+  const pin = await api(harness.base, "/api/auth/unlock", {
+    method: "PATCH", cookie, body: { currentPassword: "current-secret", unlock: "pin" },
+  });
+  assert.equal(pin.status, 204);
+  assert.equal(findUserById(harness.store.users(), owner.id)?.unlock, "pin");
+  const pinMe = await api(harness.base, "/api/auth/me", { cookie });
+  assert.equal((await pinMe.json() as { unlock: string }).unlock, "password");
+
+  const setPin = await api(harness.base, "/api/auth/pin", {
+    method: "PATCH", cookie, body: { currentPassword: "current-secret", pin: "2468" },
+  });
+  assert.equal(setPin.status, 200);
+  const pinSetMe = await api(harness.base, "/api/auth/me", { cookie });
+  assert.equal((await pinSetMe.json() as { unlock: string }).unlock, "pin");
+});
+
+test("PATCH /api/auth/unlock refuses password, unavailable none and children", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const admin = await seedUser(harness.store, { id: "usr_00000001", username: "admin", role: "admin", password: "current-secret" });
+  const twoFactor = await seedUser(harness.store, {
+    id: "usr_00000002", username: "two-factor", role: "user", password: "current-secret",
+    twoFactor: factorRecord("JBSWY3DPEHPK3PXP", -1),
+  });
+  const noPin = await seedUser(harness.store, { id: "usr_00000003", username: "no-pin", role: "user", password: "current-secret" });
+  const child = await seedUser(harness.store, { id: "usr_00000004", username: "child", role: "user", child: true, unlock: "none", password: "current-secret" });
+  const cookie = (user: UserRecord, sid: string) => `${SESSION_COOKIE}=${createSession(user.secret, user.id, Date.now() + 60_000, sid)}`;
+
+  const adminNone = await api(harness.base, "/api/auth/unlock", {
+    method: "PATCH", cookie: cookie(admin, "sid-admin-unlock"), body: { currentPassword: "current-secret", unlock: "none" },
+  });
+  assert.equal(adminNone.status, 400);
+  assert.equal(await keyOf(adminNone), "err.invalidRequest");
+
+  const twoFactorNone = await api(harness.base, "/api/auth/unlock", {
+    method: "PATCH", cookie: cookie(twoFactor, "sid-factor-unlock"), body: { currentPassword: "current-secret", unlock: "none" },
+  });
+  assert.equal(twoFactorNone.status, 400);
+  assert.equal(await keyOf(twoFactorNone), "err.invalidRequest");
+
+  const password = await api(harness.base, "/api/auth/unlock", {
+    method: "PATCH", cookie: cookie(noPin, "sid-password-unlock"), body: { currentPassword: "current-secret", unlock: "password" },
+  });
+  assert.equal(password.status, 400);
+  assert.deepEqual(await password.json(), {
+    error: "The unlock method is none or pin.",
+    messageKey: "err.invalidRequest",
+  });
+  assert.equal(findUserById(harness.store.users(), noPin.id)?.unlock, undefined);
+
+  const invalid = await api(harness.base, "/api/auth/unlock", {
+    method: "PATCH", cookie: cookie(noPin, "sid-invalid-unlock"), body: { currentPassword: "current-secret", unlock: "face" },
+  });
+  assert.equal(invalid.status, 400);
+  assert.equal(await keyOf(invalid), "err.invalidRequest");
+
+  const childRefused = await api(harness.base, "/api/auth/unlock", {
+    method: "PATCH", cookie: cookie(child, "sid-child-unlock"), body: { currentPassword: "current-secret", unlock: "pin" },
+  });
+  assert.equal(childRefused.status, 403);
+  assert.equal(await keyOf(childRefused), "err.notAllowed");
+
+  process.env.RESTRICTED_MODE = "1";
+  t.after(() => { delete process.env.RESTRICTED_MODE; });
+  const restricted = await api(harness.base, "/api/auth/unlock", {
+    method: "PATCH", cookie: cookie(noPin, "sid-restricted-unlock"), body: { currentPassword: "current-secret", unlock: "pin" },
+  });
+  assert.equal(restricted.status, 403);
+  assert.equal(await keyOf(restricted), "err.restricted");
+});
+
+test("PATCH /api/auth/unlock shares the account password budget and re-checks the hash before writing", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const owner = await seedUser(harness.store, { role: "user", password: "current-secret", unlock: "none" });
+  const cookie = `${SESSION_COOKIE}=${createSession(owner.secret, owner.id, Date.now() + 60_000, "sid-unlock-budget")}`;
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    const wrong = await api(harness.base, "/api/auth/unlock", {
+      method: "PATCH", cookie, body: { currentPassword: "wrong", unlock: "pin" },
+    });
+    assert.equal(wrong.status, 400);
+    assert.equal(await keyOf(wrong), "err.wrongCurrentPassword");
+  }
+  const blocked = await api(harness.base, "/api/auth/unlock", {
+    method: "PATCH", cookie, body: { currentPassword: "current-secret", unlock: "pin" },
+  });
+  assert.equal(blocked.status, 429);
+  assert.equal(await keyOf(blocked), "err.tooManyAttempts");
+  assert.equal(findUserById(harness.store.users(), owner.id)?.unlock, "none");
+
+  const changed = await mount();
+  t.after(changed.close);
+  const account = await seedUser(changed.store, { role: "user", password: "current-secret", unlock: "none" });
+  const changedCookie = `${SESSION_COOKIE}=${createSession(account.secret, account.id, Date.now() + 60_000, "sid-unlock-race")}`;
+  const replacement = await hashPassword("new-secret");
+  changed.beforeNextUpdate(async () => {
+    await changed.store.update((state) => {
+      state.users = (state.users ?? []).map((user) => user.id === account.id
+        ? { ...user, passwordHash: replacement }
+        : user);
+    });
+  });
+  const stale = await api(changed.base, "/api/auth/unlock", {
+    method: "PATCH", cookie: changedCookie, body: { currentPassword: "current-secret", unlock: "pin" },
+  });
+  assert.equal(stale.status, 401);
+  assert.equal(await keyOf(stale), "err.notSignedIn");
+  assert.equal(findUserById(changed.store.users(), account.id)?.unlock, "none");
 });
 
 test("signed-in credential and factor checks share one bounded account budget without writing state", async (t) => {
@@ -918,9 +1123,9 @@ test("a sign-in records when the account was last seen, and a sign-out leaves it
   const seen = findUserById(harness.store.users(), owner.id)?.lastSeenAt;
   assert.ok(seen, "the sign-in is written down");
   assert.ok(!Number.isNaN(Date.parse(seen)), "it is a timestamp the interface can format");
-  const cookie = parseCookies(response.headers.get("set-cookie") ?? "")[SESSION_COOKIE];
+  const cookie = `${SESSION_COOKIE}=${parseCookies(response.headers.get("set-cookie") ?? "")[SESSION_COOKIE]}`;
   const out = await api(harness.base, "/api/auth/logout", { method: "POST", cookie });
-  assert.equal(out.status, 204);
+  assert.equal(out.status, 200);
   assert.equal(findUserById(harness.store.users(), owner.id)?.lastSeenAt, seen, "signing out does not clear the column");
 });
 
@@ -1137,7 +1342,7 @@ test("POST /api/auth/logout without everywhere records the session id in revoked
   const cookie = sessionCookie(createSession("old-secret", owner.id, expiresAt, "sid-single"), true, false);
   const before = Date.now();
   const response = await api(harness.base, "/api/auth/logout", { method: "POST", body: {}, cookie });
-  assert.equal(response.status, 204);
+  assert.equal(response.status, 200);
   assert.equal(findUserById(harness.store.users(), owner.id)?.secret, "old-secret");
   const revokedUntil = findUserById(harness.store.users(), owner.id)?.revoked?.["sid-single"];
   assert.ok(revokedUntil && revokedUntil >= before + sessionLifetimeMs(owner));
@@ -1162,7 +1367,7 @@ test("logging out a shortened session outlives the original token", async (t) =>
   const cookie = sessionCookie(shortened, true, false, 24 * 60 * 60);
 
   const response = await api(harness.base, "/api/auth/logout", { method: "POST", body: {}, cookie });
-  assert.equal(response.status, 204);
+  assert.equal(response.status, 200);
   const revokedUntil = findUserById(harness.store.users(), owner.id)?.revoked?.["sid-shortened"];
   assert.ok(revokedUntil && revokedUntil >= originalExpiry);
 
@@ -1295,7 +1500,7 @@ test("remembered sign-ins use the account lifetime while browser sessions stay o
     method: "POST", body: { username: "owner", password: "current-secret" }, ip: "10.11.0.3",
   });
   assert.equal(browser.status, 200);
-  const browserCookie = browser.headers.get("set-cookie") ?? "";
+  const browserCookie = cookieNamed(browser, SESSION_COOKIE);
   assert.doesNotMatch(browserCookie, /Max-Age/i);
   const browserToken = readSession(owner.secret, parseCookies(browserCookie)[SESSION_COOKIE]);
   assert.ok(browserToken && Math.abs(browserToken.expiresAt - (Date.now() + 24 * 60 * 60 * 1000)) < 1_000);
@@ -2087,7 +2292,7 @@ test("a failed strict success write answers 503 without a cookie", async (t) => 
       },
     }),
   });
-  await seedUser(harness.store, { password: "right-password" });
+  const owner = await seedUser(harness.store, { password: "right-password" });
   const response = await api(harness.base, "/api/auth/login", {
     method: "POST",
     body: { username: "owner", password: "right-password" },
@@ -2099,6 +2304,87 @@ test("a failed strict success write answers 503 without a cookie", async (t) => 
     messageKey: "err.signInUnavailable",
   });
   assert.equal(response.headers.get("set-cookie"), null);
+  assert.deepEqual(harness.store.deviceAccounts(), {});
+  assert.equal(Object.keys(findUserById(harness.store.users(), owner.id)?.revoked ?? {}).length, 1);
+});
+
+test("a policy failure after handoff keeps an existing entry and revokes only the issued slot", async (t) => {
+  const harness = await realAuthHarness(t, {
+    wrap: (database) => new Proxy(database, {
+      get(target, property) {
+        if (property === "batch") {
+          return (statements: Statement[]) => {
+            if (statements.some((statement) =>
+              statement.sql.includes("INTO sign_in_attempts") && statement.params?.[2] === "success")) {
+              return Promise.reject(new StorageError("sql", "injected success failure"));
+            }
+            return target.batch(statements);
+          };
+        }
+        const value = Reflect.get(target, property, target) as unknown;
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    }),
+  });
+  const owner = await seedUser(harness.store, { password: "right-password" });
+  const expiresAt = Date.now() + 60_000;
+  const device = await seedDevice(harness.store, "known-device", {
+    active: { userId: owner.id, sid: "prior-slot", expiresAt, remember: true },
+    entries: { [owner.id]: deviceEntry(owner) },
+  });
+  const response = await api(harness.base, "/api/auth/login", {
+    method: "POST",
+    cookie: device.cookie,
+    body: { username: "owner", password: "right-password", remember: true },
+    ip: "203.0.113.11",
+  });
+  assert.equal(response.status, 503);
+  assert.equal(response.headers.get("set-cookie"), null);
+  const live = findUserById(harness.store.users(), owner.id)!;
+  assert.ok(live.revoked?.["prior-slot"]);
+  assert.equal(Object.keys(live.revoked ?? {}).length, 2);
+  const record = harness.store.deviceAccounts()["known-device"]!;
+  assert.equal(record.active, undefined);
+  assert.ok(record.entries[owner.id]);
+  assert.equal(matchCredential(record, device.secret, Date.now()), "current");
+});
+
+test("a policy failure after handoff leaves an expired entry expired and a child latch set", async (t) => {
+  const harness = await realAuthHarness(t, {
+    wrap: (database) => new Proxy(database, {
+      get(target, property) {
+        if (property === "batch") {
+          return (statements: Statement[]) => {
+            if (statements.some((statement) =>
+              statement.sql.includes("INTO sign_in_attempts") && statement.params?.[2] === "success")) {
+              return Promise.reject(new StorageError("sql", "injected success failure"));
+            }
+            return target.batch(statements);
+          };
+        }
+        const value = Reflect.get(target, property, target) as unknown;
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    }),
+  });
+  const owner = await seedUser(harness.store, { password: "right-password" });
+  const expired = { ...deviceEntry(owner, Date.now() - 60_000), legacy: true as const };
+  const device = await seedDevice(harness.store, "known-device", {
+    childLatch: true,
+    entries: { [owner.id]: expired },
+  });
+  const response = await api(harness.base, "/api/auth/login", {
+    method: "POST",
+    cookie: device.cookie,
+    body: { username: "owner", password: "right-password", remember: true },
+    ip: "203.0.113.12",
+  });
+  assert.equal(response.status, 503);
+  const record = harness.store.deviceAccounts()["known-device"]!;
+  assert.equal(record.active, undefined);
+  // The failed sign-in renewed nothing: entering the account still takes its password.
+  assert.deepEqual(record.entries[owner.id], expired);
+  assert.equal(record.childLatch, true);
 });
 
 test("the ban check inside the section decides when a ban lands after the pre-check", async (t) => {
@@ -2482,6 +2768,8 @@ test("a failed issuance batch keeps a durable marker and spends the factor", asy
 
   assert.equal(response.status, 503);
   assert.equal(response.headers.get("set-cookie"), null);
+  assert.deepEqual(harness.store.deviceAccounts(), {});
+  assert.equal(Object.keys(findUserById(harness.store.users(), owner.id)?.revoked ?? {}).length, 1);
   assert.equal(await tableCount(harness.database!, "sign_in_attempts", "WHERE outcome = 'success'"), 0);
   assert.equal(await tableCount(harness.database!, "sign_in_issuances"), 0);
 
@@ -2606,4 +2894,447 @@ test("a JSON-only sign-in leaves no pending issuance for a later SQLite installa
   }
   sqlite = await mount(undefined, { dataDir: dir, database: true });
   assert.equal(await tableCount(sqlite.database!, "sign_in_attempts"), 0);
+});
+
+test("POST /api/auth/logout with no session and no device only clears the cookie", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const response = await api(harness.base, "/api/auth/logout", { method: "POST", body: {} });
+  assert.equal(response.status, 204);
+  assert.match(String(response.headers.get("set-cookie")), /stremio_offline_session=;/);
+});
+
+test("password sign-in hands off on a known device and revokes its previous slot", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const owner = await seedUser(harness.store, { password: "current-secret" });
+  const expiresAt = Date.now() + 60_000;
+  const previousToken = createSession(owner.secret, owner.id, expiresAt, "old-slot", true, expiresAt, "known-device");
+  const device = await seedDevice(harness.store, "known-device", {
+    active: { userId: owner.id, sid: "old-slot", expiresAt, remember: true },
+    entries: { [owner.id]: deviceEntry(owner) },
+  });
+
+  const response = await api(harness.base, "/api/auth/login", {
+    method: "POST",
+    cookie: device.cookie,
+    body: { username: "owner", password: "current-secret", remember: true },
+  });
+  assert.equal(response.status, 200);
+  assert.equal(cookieNamed(response, DEVICE_COOKIE), "", "a known device is not issued another credential");
+  const token = parseCookies(cookieNamed(response, SESSION_COOKIE))[SESSION_COOKIE];
+  const session = readSession(owner.secret, token);
+  assert.ok(session);
+  assert.equal(session.device, "known-device");
+
+  const record = harness.store.deviceAccounts()["known-device"]!;
+  assert.equal(record.active?.sid, session.sid);
+  assert.equal(record.active?.remember, true);
+  assert.equal(record.entries[owner.id]?.secretTag, deviceSecretTag(owner.secret));
+  assert.ok(findUserById(harness.store.users(), owner.id)?.revoked?.["old-slot"]);
+  assert.deepEqual(harness.stopped, ["old-slot"]);
+  assert.equal((await api(harness.base, "/api/auth/me", {
+    cookie: `${SESSION_COOKIE}=${previousToken}`,
+  })).status, 401, "the replaced session no longer verifies");
+});
+
+test("an unknown device gets its first pending credential with the sign-in answer", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const owner = await seedUser(harness.store, { password: "current-secret" });
+  const response = await api(harness.base, "/api/auth/login", {
+    method: "POST",
+    body: { username: "owner", password: "current-secret", remember: true },
+  });
+  assert.equal(response.status, 200);
+  const sessionToken = parseCookies(cookieNamed(response, SESSION_COOKIE))[SESSION_COOKIE];
+  const session = readSession(owner.secret, sessionToken);
+  assert.ok(session);
+  const deviceHeader = cookieNamed(response, DEVICE_COOKIE);
+  assert.match(deviceHeader, /Max-Age=34560000/);
+  const presented = parseDeviceCookie(parseCookies(deviceHeader)[DEVICE_COOKIE]);
+  assert.ok(presented);
+  assert.equal(presented.key, session.device);
+  const record = harness.store.deviceAccounts()[presented.key]!;
+  assert.equal(record.credential, undefined);
+  assert.equal(matchCredential(record, presented.secret, Date.now()), "pending");
+  assert.equal(record.active?.sid, session.sid);
+  assert.equal(record.entries[owner.id]?.secretTag, deviceSecretTag(owner.secret));
+});
+
+test("a one-off sign-in leaves no entry when another account replaces it on the device", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const owner = await seedUser(harness.store, { password: "current-secret", secret: "owner-secret" });
+  const other = await seedUser(harness.store, {
+    id: "usr_00000002", username: "other", password: "other-password", secret: "other-secret",
+  });
+  const first = await api(harness.base, "/api/auth/login", {
+    method: "POST",
+    body: { username: "owner", password: "current-secret", remember: false },
+  });
+  assert.equal(first.status, 200);
+  const deviceHeader = cookieNamed(first, DEVICE_COOKIE);
+  const deviceValue = parseCookies(deviceHeader)[DEVICE_COOKIE];
+  const firstSession = readSession(owner.secret, parseCookies(cookieNamed(first, SESSION_COOKIE))[SESSION_COOKIE])!;
+  const key = deviceKeyOf(firstSession);
+  assert.equal(harness.store.deviceAccounts()[key]?.entries[owner.id], undefined);
+  assert.equal(harness.store.deviceAccounts()[key]?.active?.remember, false);
+
+  const second = await api(harness.base, "/api/auth/login", {
+    method: "POST",
+    cookie: `${DEVICE_COOKIE}=${deviceValue}`,
+    body: { username: "other", password: "other-password", remember: true },
+  });
+  assert.equal(second.status, 200);
+  const record = harness.store.deviceAccounts()[key]!;
+  assert.equal(record.entries[owner.id], undefined);
+  assert.equal(record.entries[other.id]?.secretTag, deviceSecretTag(other.secret));
+});
+
+test("the device limit is checked before the password and an existing entry can still sign in", async (t) => {
+  const passwordChecks = { count: 0 };
+  const harness = await mount(undefined, { passwordChecks });
+  t.after(harness.close);
+  const passwordHash = await hashPassword("limit-password");
+  const users: UserRecord[] = Array.from({ length: 11 }, (_, index) => ({
+    id: `usr_000001${index.toString(16).padStart(2, "0")}`,
+    username: `user-${index}`,
+    passwordHash,
+    secret: `secret-${index}`,
+    role: "user",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    permissions: { downloadToLibrary: true, downloadToDevice: true },
+    permissionsVersion: 0,
+  }));
+  await harness.store.update((state) => { state.users = users; });
+  const device = await seedDevice(harness.store, "full-device", {
+    entries: Object.fromEntries(users.slice(0, 10).map((user) => [user.id, deviceEntry(user)])),
+  });
+
+  const refused = await api(harness.base, "/api/auth/login", {
+    method: "POST",
+    cookie: device.cookie,
+    body: { username: users[10]!.username, password: "wrong-password", remember: true },
+  });
+  assert.equal(refused.status, 409);
+  assert.equal(await keyOf(refused), "err.tooManyAccounts");
+  assert.equal(passwordChecks.count, 0, "no scrypt round runs at the limit");
+  assert.equal(refused.headers.get("set-cookie"), null);
+
+  const existing = await api(harness.base, "/api/auth/login", {
+    method: "POST",
+    cookie: device.cookie,
+    body: { username: users[0]!.username, password: "limit-password", remember: true },
+  });
+  assert.equal(existing.status, 200);
+  assert.equal(passwordChecks.count, 1, "a remembered account bypasses the limit check");
+});
+
+test("a password changed between verification and the write issues no session", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const owner = await seedUser(harness.store, { password: "current-secret" });
+  harness.beforeNextUpdate(async () => {
+    const replacement = await hashPassword("changed-password");
+    await harness.store.update((state) => {
+      state.users = (state.users ?? []).map((user) => user.id === owner.id
+        ? { ...user, passwordHash: replacement }
+        : user);
+    });
+  });
+  const response = await api(harness.base, "/api/auth/login", {
+    method: "POST",
+    body: { username: "owner", password: "current-secret", remember: true },
+  });
+  assert.equal(response.status, 401);
+  assert.equal(await keyOf(response), "err.badCredentials");
+  assert.equal(response.headers.get("set-cookie"), null);
+  assert.deepEqual(harness.store.deviceAccounts(), {});
+  assert.equal(findUserById(harness.store.users(), owner.id)?.lastSeenAt, undefined);
+});
+
+test("a two-step challenge keeps its device key and refuses completion from another device", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const totpSecret = "JBSWY3DPEHPK3PXP";
+  const owner = await seedUser(harness.store, {
+    password: "current-secret",
+    twoFactor: factorRecord(totpSecret, totpCounter(Date.now()) - 2),
+  });
+  const first = await seedDevice(harness.store, "first-device");
+  const second = await seedDevice(harness.store, "second-device");
+
+  const password = await api(harness.base, "/api/auth/login", {
+    method: "POST",
+    cookie: first.cookie,
+    body: { username: "owner", password: "current-secret", remember: true },
+  });
+  assert.equal(password.status, 401);
+  const { challenge } = await password.json() as { challenge: string };
+
+  const wrongDevice = await api(harness.base, "/api/auth/login/code", {
+    method: "POST",
+    cookie: second.cookie,
+    body: { challenge, code: currentCode(totpSecret) },
+  });
+  assert.equal(wrongDevice.status, 401);
+  assert.equal(await keyOf(wrongDevice), "err.challengeExpired");
+  assert.equal(wrongDevice.headers.get("set-cookie"), null);
+  assert.deepEqual(harness.store.deviceAccounts()["second-device"]?.entries, {});
+
+  const completed = await api(harness.base, "/api/auth/login/code", {
+    method: "POST",
+    body: { challenge, code: currentCode(totpSecret) },
+  });
+  assert.equal(completed.status, 200);
+  const token = parseCookies(cookieNamed(completed, SESSION_COOKIE))[SESSION_COOKIE];
+  const session = readSession(owner.secret, token);
+  assert.ok(session);
+  assert.equal(session.device, "first-device");
+  assert.equal(harness.store.deviceAccounts()["first-device"]?.active?.sid, session.sid);
+  assert.equal(harness.store.deviceAccounts()["first-device"]?.entries[owner.id]?.secretTag, deviceSecretTag(owner.secret));
+});
+
+test("two-step completion requires the starting device credential to still match", async (t) => {
+  for (const change of ["changed", "missing"] as const) {
+    const harness = await mount();
+    t.after(harness.close);
+    const totpSecret = "JBSWY3DPEHPK3PXP";
+    await seedUser(harness.store, {
+      password: "current-secret",
+      twoFactor: factorRecord(totpSecret, totpCounter(Date.now()) - 2),
+    });
+    const device = await seedDevice(harness.store, "code-device");
+    const password = await api(harness.base, "/api/auth/login", {
+      method: "POST",
+      cookie: device.cookie,
+      body: { username: "owner", password: "current-secret", remember: true },
+    });
+    assert.equal(password.status, 401);
+    const { challenge } = await password.json() as { challenge: string };
+    harness.beforeNextUpdate(async () => {
+      await harness.store.update((state) => {
+        if (change === "missing") delete state.deviceAccounts!["code-device"];
+        else state.deviceAccounts!["code-device"]!.credential = hashDeviceSecret("different-device-secret");
+      });
+    });
+    const completed = await api(harness.base, "/api/auth/login/code", {
+      method: "POST",
+      body: { challenge, code: currentCode(totpSecret) },
+    });
+    assert.equal(completed.status, 401, change);
+    assert.equal(await keyOf(completed), "err.challengeExpired", change);
+    assert.equal(completed.headers.get("set-cookie"), null, change);
+    const record = harness.store.deviceAccounts()["code-device"];
+    if (change === "missing") assert.equal(record, undefined);
+    else {
+      assert.equal(record?.active, undefined);
+      assert.deepEqual(record?.entries, {});
+    }
+  }
+});
+
+test("password change reissues this device's session and keeps its entry usable", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const owner = await seedUser(harness.store, { password: "current-secret" });
+  const expiresAt = Date.now() + 60_000;
+  const oldToken = createSession(owner.secret, owner.id, expiresAt, "old-session", true, expiresAt, "work-device");
+  const device = await seedDevice(harness.store, "work-device", {
+    active: { userId: owner.id, sid: "old-session", expiresAt, remember: true },
+    entries: { [owner.id]: deviceEntry(owner) },
+  });
+  const response = await api(harness.base, "/api/auth/password", {
+    method: "PATCH",
+    cookie: `${SESSION_COOKIE}=${oldToken}; ${device.cookie}`,
+    body: { currentPassword: "current-secret", newPassword: "a-strong-new-password-42" },
+  });
+  assert.equal(response.status, 200);
+  const nextToken = parseCookies(cookieNamed(response, SESSION_COOKIE))[SESSION_COOKIE];
+  const updated = findUserById(harness.store.users(), owner.id)!;
+  const next = readSession(updated.secret, nextToken);
+  assert.ok(next);
+  assert.notEqual(next.sid, "old-session");
+  assert.equal(next.device, "work-device");
+  const record = harness.store.deviceAccounts()["work-device"]!;
+  assert.equal(record.active?.sid, next.sid);
+  assert.equal(record.entries[owner.id]?.secretTag, deviceSecretTag(updated.secret));
+  assert.equal((await api(harness.base, "/api/auth/me", {
+    cookie: `${SESSION_COOKIE}=${nextToken}; ${device.cookie}`,
+  })).status, 200);
+});
+
+test("two-factor enable and removal reissue this device's slot and retag its entry", async (t) => {
+  for (const enabled of [false, true]) {
+    const harness = await mount();
+    t.after(harness.close);
+    const totpSecret = "JBSWY3DPEHPK3PXP";
+    const owner = await seedUser(harness.store, {
+      password: "current-secret",
+      ...(enabled ? { twoFactor: factorRecord(totpSecret, totpCounter(Date.now()) - 2) } : {}),
+    });
+    const expiresAt = Date.now() + 60_000;
+    const oldToken = createSession(owner.secret, owner.id, expiresAt, "old-session", true, expiresAt, "factor-device");
+    const device = await seedDevice(harness.store, "factor-device", {
+      active: { userId: owner.id, sid: "old-session", expiresAt, remember: true },
+      entries: { [owner.id]: deviceEntry(owner) },
+    });
+    const cookie = `${SESSION_COOKIE}=${oldToken}; ${device.cookie}`;
+    let setupSecret = totpSecret;
+    if (!enabled) {
+      const setup = await api(harness.base, "/api/auth/two-factor/setup", {
+        method: "POST", cookie, body: { currentPassword: "current-secret" },
+      });
+      assert.equal(setup.status, 200);
+      setupSecret = (await setup.json() as { secret: string }).secret;
+    }
+    const response = enabled
+      ? await api(harness.base, "/api/auth/two-factor", {
+        method: "DELETE",
+        cookie,
+        body: { currentPassword: "current-secret", code: currentCode(totpSecret) },
+      })
+      : await api(harness.base, "/api/auth/two-factor/enable", {
+        method: "POST",
+        cookie,
+        body: { code: currentCode(setupSecret) },
+      });
+    assert.equal(response.status, enabled ? 204 : 200);
+    const nextToken = parseCookies(cookieNamed(response, SESSION_COOKIE))[SESSION_COOKIE];
+    const updated = findUserById(harness.store.users(), owner.id)!;
+    const next = readSession(updated.secret, nextToken);
+    assert.ok(next);
+    assert.notEqual(next.sid, "old-session");
+    const record = harness.store.deviceAccounts()["factor-device"]!;
+    assert.equal(record.active?.sid, next.sid);
+    assert.equal(record.entries[owner.id]?.secretTag, deviceSecretTag(updated.secret));
+  }
+});
+
+test("signing out everywhere removes this device's entry and clears its slot", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const owner = await seedUser(harness.store, { password: "current-secret" });
+  const expiresAt = Date.now() + 60_000;
+  const token = createSession(owner.secret, owner.id, expiresAt, "logout-slot", true, expiresAt, "logout-device");
+  const device = await seedDevice(harness.store, "logout-device", {
+    active: { userId: owner.id, sid: "logout-slot", expiresAt, remember: true },
+    entries: { [owner.id]: deviceEntry(owner) },
+  });
+  const response = await api(harness.base, "/api/auth/logout", {
+    method: "POST",
+    cookie: `${SESSION_COOKIE}=${token}; ${device.cookie}`,
+    body: { everywhere: true },
+  });
+  assert.equal(response.status, 204);
+  assert.equal(harness.store.deviceAccounts()["logout-device"], undefined);
+  assert.match(cookieNamed(response, DEVICE_COOKIE), /Max-Age=0/);
+  assert.equal((await api(harness.base, "/api/auth/me", {
+    cookie: `${SESSION_COOKIE}=${token}`,
+  })).status, 401);
+});
+
+test("signing out everywhere removes the account from every device and keeps other accounts", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const owner = await seedUser(harness.store, { password: "current-secret", secret: "owner-secret" });
+  const other = await seedUser(harness.store, {
+    id: "usr_00000002", username: "other", password: "other-secret", secret: "other-secret",
+  });
+  const expiresAt = Date.now() + 60_000;
+  const currentSecret = "current-device-secret";
+  await harness.store.update((state) => {
+    state.deviceAccounts = {
+      "logout-device": {
+        credential: hashDeviceSecret(currentSecret),
+        description: "This device",
+        active: { userId: owner.id, sid: "logout-slot", expiresAt, remember: true },
+        entries: { [owner.id]: deviceEntry(owner) },
+      },
+      "shared-device": {
+        description: "Shared TV",
+        active: { userId: owner.id, sid: "shared-slot", expiresAt, remember: true },
+        entries: {
+          [owner.id]: deviceEntry(owner),
+          [other.id]: deviceEntry(other),
+        },
+      },
+      "one-off-device": {
+        description: "One-off",
+        active: { userId: owner.id, sid: "one-off-slot", expiresAt, remember: false },
+        entries: {},
+      },
+      "other-device": {
+        description: "Other account's device",
+        active: { userId: other.id, sid: "other-slot", expiresAt, remember: true },
+        entries: { [other.id]: deviceEntry(other) },
+      },
+    };
+  });
+  const token = createSession(owner.secret, owner.id, expiresAt, "logout-slot", true, expiresAt, "logout-device");
+  const response = await api(harness.base, "/api/auth/logout", {
+    method: "POST",
+    cookie: `${SESSION_COOKIE}=${token}; ${DEVICE_COOKIE}=${deviceCookieValue("logout-device", currentSecret)}`,
+    body: { everywhere: true },
+  });
+  assert.equal(response.status, 204);
+  const devices = harness.store.deviceAccounts();
+  assert.equal(devices["logout-device"], undefined);
+  assert.equal(devices["one-off-device"], undefined);
+  assert.equal(devices["shared-device"]?.active, undefined);
+  assert.equal(devices["shared-device"]?.entries[owner.id], undefined);
+  assert.ok(devices["shared-device"]?.entries[other.id]);
+  assert.equal(devices["other-device"]?.active?.sid, "other-slot");
+  assert.ok(devices["other-device"]?.entries[other.id]);
+  assert.match(cookieNamed(response, DEVICE_COOKIE), /Max-Age=0/);
+});
+
+test("signing out everywhere re-checks the account before cleaning devices", async (t) => {
+  for (const change of ["secret", "revoked"] as const) {
+    const harness = await mount();
+    t.after(harness.close);
+    const owner = await seedUser(harness.store, { password: "current-secret", secret: "owner-secret" });
+    const expiresAt = Date.now() + 60_000;
+    const token = createSession(owner.secret, owner.id, expiresAt, "sid-recheck", true, expiresAt, "recheck-device");
+    const device = await seedDevice(harness.store, "recheck-device", {
+      active: { userId: owner.id, sid: "sid-recheck", expiresAt, remember: true },
+      entries: { [owner.id]: deviceEntry(owner) },
+    });
+    harness.beforeNextUpdate(async () => {
+      await harness.store.update((state) => {
+        state.users = (state.users ?? []).map((user) => user.id !== owner.id ? user : change === "secret"
+          ? { ...user, secret: "rotated-secret" }
+          : { ...user, revoked: { ...(user.revoked ?? {}), "sid-recheck": expiresAt } });
+      });
+    });
+    const response = await api(harness.base, "/api/auth/logout", {
+      method: "POST",
+      cookie: `${SESSION_COOKIE}=${token}; ${device.cookie}`,
+      body: { everywhere: true },
+    });
+    assert.equal(response.status, 401, change);
+    assert.equal(await keyOf(response), "err.notSignedIn", change);
+    assert.equal(response.headers.get("set-cookie"), null, change);
+    const record = harness.store.deviceAccounts()["recheck-device"]!;
+    assert.equal(record.active?.sid, "sid-recheck", change);
+    assert.ok(record.entries[owner.id], change);
+  }
+});
+
+test("restricted-mode sign-in issues a session without a device record or credential", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  process.env.RESTRICTED_MODE = "1";
+  t.after(() => { delete process.env.RESTRICTED_MODE; });
+  const owner = await seedUser(harness.store, { password: "current-secret" });
+  const response = await api(harness.base, "/api/auth/login", {
+    method: "POST",
+    body: { username: "owner", password: "current-secret", remember: true },
+  });
+  assert.equal(response.status, 200);
+  assert.equal(cookieNamed(response, DEVICE_COOKIE), "");
+  const token = parseCookies(cookieNamed(response, SESSION_COOKIE))[SESSION_COOKIE];
+  assert.equal(readSession(owner.secret, token)?.userId, owner.id);
+  assert.deepEqual(harness.store.deviceAccounts(), {});
 });

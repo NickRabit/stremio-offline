@@ -148,10 +148,15 @@ beforeEach(() => {
       return json({ username: "alice", role: "admin", language: "en", canSwitch: true });
     }
     if (url.pathname === "/api/profiles") {
-      return json({ profiles: [
-        { id: "alice", username: "alice", unlock: "none", current: true },
-        { id: "bob", username: "bob", unlock: "none", current: false },
-      ] });
+      return json({
+        profiles: [
+          { id: "alice", username: "alice", unlock: "none", current: true },
+          { id: "bob", username: "bob", unlock: "none", current: false },
+        ],
+        canAdd: true,
+        canSignOut: true,
+        canRemove: true,
+      });
     }
     if (url.pathname === "/api/addons") return json([]);
     if (url.pathname === "/api/catalogs") return json(catalogs);

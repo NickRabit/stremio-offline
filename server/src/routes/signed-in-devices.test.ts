@@ -8,7 +8,7 @@ import { test, type TestContext } from "node:test";
 import express from "express";
 import { createSession, hashPassword, parseCookies, readSession, SESSION_COOKIE, type SessionInfo } from "../auth.js";
 import { configureClientAddresses, clientAddress } from "../client-address.js";
-import { DeviceRegistry, readDeviceNameHeader } from "../devices.js";
+import { DeviceRegistry, deviceKeyOf, readDeviceNameHeader, secretTag as deviceSecretTag } from "../devices.js";
 import { messageKeyOf } from "../errors.js";
 import { restrictedMiddleware } from "../restricted.js";
 import { roleMiddleware } from "../roles.js";
@@ -71,6 +71,7 @@ const mount = async (t: TestContext, options: { restricted?: boolean; pushFails?
     needsSetup: () => false,
     currentSession,
     currentUser,
+    currentDevice: () => undefined,
     isSecure: () => false,
     stopOwnedPlayback: async (sid) => { stopped.push(sid); },
     stopUserSessions: async (userId) => { stoppedUsers.push(userId); },
@@ -159,7 +160,23 @@ const mount = async (t: TestContext, options: { restricted?: boolean; pushFails?
   return { store, devices, stopped, stoppedUsers, pushes, call, start, cookieFor };
 };
 
-type Listed = { id: string; name: string | null; description: string; current: boolean; playing: boolean; home: boolean | null };
+type Listed = {
+  id: string;
+  name: string | null;
+  customName: string | null;
+  reportedName: string | null;
+  description: string;
+  kind: string;
+  address: string | null;
+  home: boolean | null;
+  firstSeenAt: number;
+  lastSeenAt: number;
+  active: boolean;
+  current: boolean;
+  playing: boolean;
+  expiresAt: number;
+  remembered?: boolean;
+};
 
 test("an account lists its own devices with this one first, names, kinds and what is playing", async (t) => {
   const h = await mount(t);
@@ -307,4 +324,359 @@ test("restricted mode shows no device list and signs nobody else out", async (t)
   assert.equal((await h.call(phone, "GET", "/api/auth/devices")).body.messageKey, "err.restricted");
   assert.equal((await h.call(phone, "POST", "/api/auth/devices/sign-out-others", { currentPassword: PASSWORD })).body.messageKey, "err.restricted");
   assert.equal((await h.call(phone, "DELETE", "/api/auth/devices/x")).body.messageKey, "err.restricted");
+});
+
+test("signed-in devices list remembered entries and deleting rem_ forgets only that account", async (t) => {
+  const h = await mount(t);
+  const phone = await h.start("usr_00000001", "phone-sid", PHONE_AGENT);
+  const owner = findUserById(h.store.users(), "usr_00000001")!;
+  const other = findUserById(h.store.users(), "usr_00000004")!;
+  const expiresAt = Date.now() + DAY;
+  const addedAt = Date.now() - 12_345;
+  h.devices.observe({
+    info: {
+      userId: other.id,
+      sid: "other-row",
+      expiresAt,
+      maxExpiresAt: expiresAt,
+      remember: true,
+      device: "kitchen-tv",
+    },
+    user: other,
+    identify: true,
+    userAgent: TV_AGENT,
+    reportedName: "Kitchen",
+    address: () => ({ resolved: true, address: "192.168.1.20" }),
+  });
+  await h.store.update((state) => {
+    state.deviceAccounts = {
+      ...(state.deviceAccounts ?? {}),
+      "kitchen-tv": {
+        description: "Android TV app",
+        entries: {
+          [owner.id]: { secretTag: deviceSecretTag(owner.secret), expiresAt, addedAt },
+          [other.id]: { secretTag: deviceSecretTag(other.secret), expiresAt, addedAt },
+        },
+      },
+    };
+  });
+
+  const answer = await h.call(phone, "GET", "/api/auth/devices");
+  assert.equal(answer.status, 200);
+  const devices = answer.body.devices as Listed[];
+  const remembered = devices.at(-1)!;
+  assert.equal(remembered.remembered, true);
+  assert.match(remembered.id, /^rem_[0-9a-f]{16}$/);
+  assert.equal(JSON.stringify(remembered).includes("kitchen-tv"), false);
+  assert.deepEqual(remembered, {
+    id: remembered.id,
+    name: "Kitchen",
+    customName: null,
+    reportedName: null,
+    description: "Android TV app",
+    kind: "tv",
+    address: null,
+    home: null,
+    firstSeenAt: addedAt,
+    lastSeenAt: addedAt,
+    active: false,
+    playing: false,
+    current: false,
+    expiresAt,
+    remembered: true,
+  });
+
+  assert.equal((await h.call(phone, "DELETE", `/api/auth/devices/${remembered.id}`)).status, 204);
+  const record = h.store.deviceAccounts()["kitchen-tv"]!;
+  assert.equal(record.entries[owner.id], undefined);
+  assert.ok(record.entries[other.id], "the device's other accounts are untouched");
+  assert.equal(h.devices.nameOf("kitchen-tv"), "Kitchen", "the registry row survives while another entry remains");
+
+  await h.store.update((state) => {
+    const current = findUserById(state.users ?? [], owner.id)!;
+    state.deviceAccounts = {
+      ...(state.deviceAccounts ?? {}),
+      "admin-rem-key": {
+        description: "Safari · iOS",
+        entries: {
+          [owner.id]: { secretTag: deviceSecretTag(current.secret), expiresAt, addedAt },
+        },
+      },
+    };
+  });
+  const admin = await h.start("usr_00000002", "admin-sid", PHONE_AGENT);
+  const adminList = (await h.call(admin, "GET", `/api/users/${owner.id}/devices`)).body.devices as Listed[];
+  const adminRemembered = adminList.find((device) => device.remembered === true)!;
+  assert.equal(adminRemembered.remembered, true);
+  assert.equal((await h.call(admin, "DELETE", `/api/users/${owner.id}/devices/${adminRemembered.id}`)).status, 204);
+  assert.equal(h.store.deviceAccounts()["admin-rem-key"], undefined);
+});
+
+test("deleting an active device row also forgets the account entry and keeps the registry row", async (t) => {
+  const h = await mount(t);
+  const tv = await h.start("usr_00000001", "tv-sid", TV_AGENT, "TV Den");
+  const phone = await h.start("usr_00000001", "phone-sid", PHONE_AGENT);
+  const owner = findUserById(h.store.users(), "usr_00000001")!;
+  const other = findUserById(h.store.users(), "usr_00000004")!;
+  const expiresAt = Date.now() + DAY;
+  await h.store.update((state) => {
+    state.deviceAccounts = {
+      ...(state.deviceAccounts ?? {}),
+      "tv-sid": {
+        description: "Android TV app",
+        active: { userId: owner.id, sid: "tv-sid", expiresAt, remember: true },
+        entries: {
+          [owner.id]: { secretTag: deviceSecretTag(owner.secret), expiresAt, addedAt: Date.now() },
+          [other.id]: { secretTag: deviceSecretTag(other.secret), expiresAt, addedAt: Date.now() },
+        },
+      },
+    };
+  });
+  const rows = (await h.call(phone, "GET", "/api/auth/devices")).body.devices as Listed[];
+  const tvRow = rows.find((device) => device.description === "Android TV app")!;
+  assert.equal(tvRow.remembered, undefined);
+  assert.equal((await h.call(phone, "DELETE", `/api/auth/devices/${tvRow.id}`)).status, 204);
+  const record = h.store.deviceAccounts()["tv-sid"]!;
+  assert.equal(record.active, undefined);
+  assert.equal(record.entries[owner.id], undefined);
+  assert.ok(record.entries[other.id], "the other account remains remembered");
+  assert.equal(h.devices.nameOf("tv-sid"), "TV Den");
+  assert.deepEqual(h.stopped, ["tv-sid"]);
+  assert.equal(await h.call(tv, "GET", "/api/auth/me").then((response) => response.status), 401);
+});
+
+test("removing a remembered id for an active account revokes its slot and stops playback", async (t) => {
+  const h = await mount(t);
+  const phone = await h.start("usr_00000001", "phone-sid", PHONE_AGENT);
+  const owner = findUserById(h.store.users(), "usr_00000001")!;
+  const expiresAt = Date.now() + DAY;
+  const addedAt = Date.now() - 5_000;
+  await h.store.update((state) => {
+    state.deviceAccounts = {
+      ...(state.deviceAccounts ?? {}),
+      "tv-key": {
+        description: "Android TV app",
+        entries: {
+          [owner.id]: { secretTag: deviceSecretTag(owner.secret), expiresAt, addedAt },
+        },
+      },
+    };
+  });
+  const before = await h.call(phone, "GET", "/api/auth/devices");
+  const remembered = (before.body.devices as Listed[]).find((device) => device.remembered === true)!;
+  await h.store.update((state) => {
+    state.deviceAccounts!["tv-key"]!.active = {
+      userId: owner.id,
+      sid: "active-sid",
+      expiresAt,
+      remember: true,
+    };
+  });
+  h.devices.observe({
+    info: {
+      userId: owner.id,
+      sid: "active-sid",
+      expiresAt: expiresAt + 1_000,
+      maxExpiresAt: expiresAt + 1_000,
+      remember: true,
+      device: "tv-key",
+    },
+    user: owner,
+    identify: true,
+    userAgent: TV_AGENT,
+    address: () => ({ resolved: true, address: "192.168.1.30" }),
+  });
+
+  assert.equal((await h.call(phone, "DELETE", `/api/auth/devices/${remembered.id}`)).status, 204);
+  assert.equal(h.store.deviceAccounts()["tv-key"], undefined);
+  assert.ok(findUserById(h.store.users(), owner.id)?.revoked?.["active-sid"]);
+  assert.deepEqual(h.stopped, ["active-sid"]);
+  assert.equal(h.devices.has("tv-key"), false);
+});
+
+test("a remembered id for the caller's current device is refused as current", async (t) => {
+  const h = await mount(t);
+  const phone = await h.start("usr_00000001", "phone-sid", PHONE_AGENT);
+  const owner = findUserById(h.store.users(), "usr_00000001")!;
+  const other = findUserById(h.store.users(), "usr_00000004")!;
+  const expiresAt = Date.now() + DAY;
+  await h.store.update((state) => {
+    state.deviceAccounts = {
+      ...(state.deviceAccounts ?? {}),
+      "phone-sid": {
+        description: "Phone",
+        entries: {
+          [owner.id]: { secretTag: deviceSecretTag(owner.secret), expiresAt, addedAt: Date.now() },
+          [other.id]: { secretTag: deviceSecretTag(other.secret), expiresAt, addedAt: Date.now() },
+        },
+        active: { userId: other.id, sid: "other-slot", expiresAt, remember: true },
+      },
+    };
+  });
+  const listed = await h.call(phone, "GET", "/api/auth/devices");
+  const remembered = (listed.body.devices as Listed[])
+    .find((device) => device.remembered === true && device.description === "Phone")!;
+  const refused = await h.call(phone, "DELETE", `/api/auth/devices/${remembered.id}`);
+  assert.equal(refused.status, 409);
+  assert.equal(refused.body.messageKey, "err.deviceIsCurrent");
+  assert.ok(h.store.deviceAccounts()["phone-sid"]?.entries[owner.id]);
+  assert.equal(h.store.deviceAccounts()["phone-sid"]?.active?.sid, "other-slot");
+  assert.deepEqual(h.stopped, []);
+});
+
+test("an active account without a registry row is synthesized from device state", async (t) => {
+  const h = await mount(t);
+  const owner = findUserById(h.store.users(), "usr_00000001")!;
+  const expiresAt = Date.now() + DAY;
+  const entryAddedAt = Date.now() - 10_000;
+  await h.store.update((state) => {
+    state.deviceAccounts = {
+      "state-entry": {
+        description: "Android TV app",
+        active: { userId: owner.id, sid: "state-entry", expiresAt, remember: true },
+        entries: {
+          [owner.id]: { secretTag: deviceSecretTag(owner.secret), expiresAt, addedAt: entryAddedAt },
+        },
+      },
+      "state-oneoff": {
+        description: "Browser",
+        active: { userId: owner.id, sid: "state-oneoff", expiresAt, remember: false },
+        entries: {},
+      },
+    };
+  });
+  const before = Date.now();
+  const response = await h.call(h.cookieFor(owner.id, "state-entry"), "GET", "/api/auth/devices");
+  const after = Date.now();
+  assert.equal(response.status, 200);
+  assert.equal(h.devices.has("state-entry"), false);
+  assert.equal(h.devices.has("state-oneoff"), false);
+  const devices = response.body.devices as Listed[];
+  const entryView = devices.find((device) => device.description === "Android TV app")!;
+  assert.match(entryView.id, /^rem_[0-9a-f]{16}$/);
+  assert.equal(entryView.name, "Android TV app");
+  assert.equal(entryView.customName, null);
+  assert.equal(entryView.reportedName, null);
+  assert.equal(entryView.kind, "tv");
+  assert.equal(entryView.address, null);
+  assert.equal(entryView.home, null);
+  assert.equal(entryView.firstSeenAt, entryAddedAt);
+  assert.equal(entryView.lastSeenAt, entryAddedAt);
+  assert.equal(entryView.active, true);
+  assert.equal(entryView.playing, false);
+  assert.equal(entryView.current, true);
+  assert.equal(entryView.expiresAt, expiresAt);
+  assert.equal("remembered" in entryView, false);
+
+  const oneOff = devices.find((device) => device.description === "Browser")!;
+  assert.equal(oneOff.name, "Browser");
+  assert.equal(oneOff.kind, "browser");
+  assert.equal(oneOff.active, true);
+  assert.equal(oneOff.current, false);
+  assert.equal(oneOff.expiresAt, expiresAt);
+  assert.ok(oneOff.firstSeenAt >= before && oneOff.firstSeenAt <= after);
+  assert.equal(oneOff.lastSeenAt, oneOff.firstSeenAt);
+});
+
+test("a one-off session without a registry row can be signed out, and a dead slot is not listed", async (t) => {
+  const h = await mount(t);
+  const phone = await h.start("usr_00000001", "phone-sid", PHONE_AGENT);
+  const owner = findUserById(h.store.users(), "usr_00000001")!;
+  const expiresAt = Date.now() + DAY;
+  await h.store.update((state) => {
+    state.deviceAccounts = {
+      ...(state.deviceAccounts ?? {}),
+      "state-oneoff": {
+        description: "Browser",
+        active: { userId: owner.id, sid: "state-oneoff", expiresAt, remember: false },
+        entries: {},
+      },
+      "state-expired": {
+        description: "Firefox · Linux",
+        active: { userId: owner.id, sid: "state-expired", expiresAt: Date.now() - DAY, remember: false },
+        entries: {},
+      },
+      "state-revoked": {
+        description: "Chrome · Windows",
+        active: { userId: owner.id, sid: "state-revoked", expiresAt, remember: false },
+        entries: {},
+      },
+    };
+    state.users = (state.users ?? []).map((user) => user.id === owner.id
+      ? { ...user, revoked: { ...(user.revoked ?? {}), "state-revoked": expiresAt } }
+      : user);
+  });
+  const listed = (await h.call(phone, "GET", "/api/auth/devices")).body.devices as Listed[];
+  assert.deepEqual(listed.filter((device) => device.id.startsWith("rem_")).map((device) => device.description), ["Browser"]);
+  const oneOff = listed.find((device) => device.description === "Browser")!;
+
+  assert.equal((await h.call(phone, "DELETE", `/api/auth/devices/${oneOff.id}`)).status, 204);
+  assert.ok(findUserById(h.store.users(), owner.id)!.revoked?.["state-oneoff"]);
+  assert.equal(h.store.deviceAccounts()["state-oneoff"], undefined);
+  const after = (await h.call(phone, "GET", "/api/auth/devices")).body.devices as Listed[];
+  assert.equal(after.some((device) => device.description === "Browser"), false);
+});
+
+test("signing out other devices keeps this device's entry and slot on the reissued session", async (t) => {
+  const h = await mount(t);
+  const phone = await h.start("usr_00000001", "phone-sid", PHONE_AGENT);
+  const owner = findUserById(h.store.users(), "usr_00000001")!;
+  const info = readSession(owner.secret, parseCookies(phone)[SESSION_COOKIE])!;
+  const key = deviceKeyOf(info);
+  const expiresAt = Date.now() + DAY;
+  await h.store.update((state) => {
+    state.deviceAccounts = {
+      ...(state.deviceAccounts ?? {}),
+      [key]: {
+        description: "Safari · iOS",
+        active: { userId: owner.id, sid: info.sid, expiresAt, remember: true },
+        entries: {
+          [owner.id]: { secretTag: deviceSecretTag(owner.secret), expiresAt, addedAt: Date.now() },
+        },
+      },
+    };
+  });
+  const response = await h.call(phone, "POST", "/api/auth/devices/sign-out-others", {
+    currentPassword: PASSWORD,
+  });
+  assert.equal(response.status, 204);
+  const nextToken = parseCookies(response.setCookie ?? "")[SESSION_COOKIE];
+  const updated = findUserById(h.store.users(), owner.id)!;
+  const next = readSession(updated.secret, nextToken);
+  assert.ok(next);
+  assert.notEqual(next.sid, info.sid);
+  const record = h.store.deviceAccounts()[key]!;
+  assert.equal(record.active?.sid, next.sid);
+  assert.equal(record.entries[owner.id]?.secretTag, deviceSecretTag(updated.secret));
+});
+
+test("an administrator signing out an account removes its entries and slots everywhere", async (t) => {
+  const h = await mount(t);
+  const admin = await h.start("usr_00000002", "admin-sid", PHONE_AGENT);
+  const kid = findUserById(h.store.users(), "usr_00000003")!;
+  const owner = findUserById(h.store.users(), "usr_00000001")!;
+  await h.store.update((state) => {
+    state.deviceAccounts = {
+      "kid-device": {
+        description: "Android TV app",
+        entries: {
+          [kid.id]: { secretTag: deviceSecretTag(kid.secret), expiresAt: Date.now() + DAY, addedAt: Date.now() },
+          [owner.id]: { secretTag: deviceSecretTag(owner.secret), expiresAt: Date.now() + DAY, addedAt: Date.now() },
+        },
+        active: { userId: kid.id, sid: "kid-slot", expiresAt: Date.now() + DAY, remember: true },
+      },
+      "kid-only": {
+        description: "Kid's phone",
+        entries: {
+          [kid.id]: { secretTag: deviceSecretTag(kid.secret), expiresAt: Date.now() + DAY, addedAt: Date.now() },
+        },
+      },
+    };
+  });
+  assert.equal((await h.call(admin, "POST", `/api/users/${kid.id}/sign-out`)).status, 204);
+  const shared = h.store.deviceAccounts()["kid-device"]!;
+  assert.equal(shared.active, undefined);
+  assert.equal(shared.entries[kid.id], undefined);
+  assert.ok(shared.entries[owner.id]);
+  assert.equal(h.store.deviceAccounts()["kid-only"], undefined);
 });

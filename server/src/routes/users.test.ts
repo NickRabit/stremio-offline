@@ -10,6 +10,7 @@ import { configureClientAddresses } from "../client-address.js";
 import { issueAddonInstallation, rememberAddonInstallation, revealAddonInstallation, resolveAddonInstallation } from "../addon-installation.js";
 import { AirPlayAccess } from "../airplay-access.js";
 import { createSession, hashPassword, parseCookies, readSession, SESSION_COOKIE, sessionUserId, verifyPassword, type SessionInfo } from "../auth.js";
+import { secretTag as deviceSecretTag } from "../devices.js";
 import { DownloadQueue, type DownloadJob } from "../downloads.js";
 import { messageKeyOf } from "../errors.js";
 import type { LibraryRecord } from "../libraries.js";
@@ -232,6 +233,7 @@ const mount = async (options: {
     needsSetup: () => !store.users().length,
     currentSession,
     currentUser,
+    currentDevice: () => undefined,
     isSecure: () => false,
     stopOwnedPlayback: async () => undefined,
     stopUserSessions: (userId) => {
@@ -313,6 +315,12 @@ const api = (base: string, pathname: string, init: { method?: string; body?: unk
 
 const keyOf = async (response: Response) => ((await response.json()) as { messageKey?: string }).messageKey;
 
+const deviceEntryFor = (user: UserRecord) => ({
+  secretTag: deviceSecretTag(user.secret),
+  expiresAt: Date.now() + 24 * 60 * 60 * 1000,
+  addedAt: Date.now(),
+});
+
 const exists = (file: string) => access(file).then(() => true, () => false);
 
 const connection = (): MediaConnectionRecord => ({
@@ -349,7 +357,7 @@ test("GET /api/users lists every account with its grants and none of its secrets
   assert.deepEqual(body[1], {
     id: BOB, username: "bob", role: "user", disabled: false, mustChangePassword: false,
     createdAt: "2026-01-01T00:00:00.000Z",
-    permissions: newUserPermissions(), child: false, catalogue: false, switcher: false, unlock: "password", hasPin: false,
+    permissions: newUserPermissions(), child: false, catalogue: false, unlock: "password", hasPin: false,
     twoFactor: true, sessionDays: 30,
     libraries: 1, addons: 1, remoteLibraries: 0, trackers: [],
   });
@@ -361,7 +369,7 @@ test("GET /api/users lists every account with its grants and none of its secrets
   // Every response goes through publicUser, not just the list.
   const created = await api(harness.base, "/api/users", { method: "POST", body: { username: "carol", password: "unique-test-password" } });
   const createdBody = await created.json() as Record<string, unknown>;
-  assert.deepEqual(Object.keys(createdBody).sort(), ["addons", "catalogue", "child", "createdAt", "disabled", "hasPin", "id", "libraries", "mustChangePassword", "permissions", "remoteLibraries", "role", "sessionDays", "switcher", "trackers", "twoFactor", "unlock", "username"]);
+  assert.deepEqual(Object.keys(createdBody).sort(), ["addons", "catalogue", "child", "createdAt", "disabled", "hasPin", "id", "libraries", "mustChangePassword", "permissions", "remoteLibraries", "role", "sessionDays", "trackers", "twoFactor", "unlock", "username"]);
 });
 
 test("POST /api/users creates an account with the defaults of a new user", async (t) => {
@@ -460,7 +468,7 @@ test("POST /api/users ignores catalogue browsing on a non-child account", async 
   assert.deepEqual([body.child, body.catalogue], [false, false]);
 });
 
-test("POST /api/users ignores profile-switcher fields", async (t) => {
+test("POST /api/users ignores the retired switcher field", async (t) => {
   const harness = await mount();
   t.after(harness.close);
 
@@ -474,8 +482,8 @@ test("POST /api/users ignores profile-switcher fields", async (t) => {
   assert.equal(created.unlock, undefined);
   assert.equal(created.pinHash, undefined);
   assert.deepEqual(await response.json().then((body) => {
-    const view = body as { switcher: boolean; unlock: string; hasPin: boolean };
-    return [view.switcher, view.unlock, view.hasPin];
+    const view = body as { switcher?: boolean; unlock: string; hasPin: boolean };
+    return ["switcher" in view, view.unlock, view.hasPin];
   }), [false, "password", false]);
 });
 
@@ -805,19 +813,36 @@ test("promotion repairs unlock none in the same write", async (t) => {
   assert.equal(response.status, 200);
   const promoted = findUserById(harness.store.users(), BOB)!;
   assert.equal(promoted.role, "admin");
-  assert.equal(promoted.unlock, "password");
+  assert.equal(promoted.unlock, "pin");
 });
 
-test("PATCH /api/users/:id refuses PIN unlock until the account has a PIN", async (t) => {
+test("PATCH /api/users/:id accepts PIN unlock without a PIN and keeps the password effective", async (t) => {
   const harness = await mount({ users: [admin, bob] });
   t.after(harness.close);
 
-  const missing = await api(harness.base, `/api/users/${BOB}`, { method: "PATCH", body: { unlock: "pin" } });
-  assert.equal(missing.status, 400);
-  assert.equal(await keyOf(missing), "err.pinRequired");
+  const response = await api(harness.base, `/api/users/${BOB}`, { method: "PATCH", body: { unlock: "pin" } });
+  assert.equal(response.status, 200);
+  const body = await response.json() as { unlock: string; hasPin: boolean };
+  assert.deepEqual([body.unlock, body.hasPin], ["password", false]);
+  assert.equal(findUserById(harness.store.users(), BOB)?.unlock, "pin");
 });
 
-test("changing switcher and unlock does not bump permissionsVersion", async (t) => {
+test("PATCH /api/users/:id refuses password and unknown unlock methods", async (t) => {
+  const harness = await mount({ users: [admin, bob] });
+  t.after(harness.close);
+
+  for (const unlock of ["password", "face"]) {
+    const response = await api(harness.base, `/api/users/${BOB}`, { method: "PATCH", body: { unlock } });
+    assert.equal(response.status, 400);
+    assert.deepEqual(await response.json(), {
+      error: "The unlock method is none or pin.",
+      messageKey: "err.invalidRequest",
+    });
+  }
+  assert.equal(findUserById(harness.store.users(), BOB)?.unlock, undefined);
+});
+
+test("changing unlock does not bump permissionsVersion and ignores the retired switcher field", async (t) => {
   const harness = await mount({ users: [admin, { ...bob, pinHash: await hashPassword("1234") }] });
   t.after(harness.close);
 
@@ -825,11 +850,11 @@ test("changing switcher and unlock does not bump permissionsVersion", async (t) 
     method: "PATCH", body: { switcher: true, unlock: "pin" },
   });
   assert.equal(response.status, 200);
-  const body = await response.json() as { switcher: boolean; unlock: string; hasPin: boolean };
-  assert.deepEqual([body.switcher, body.unlock, body.hasPin], [true, "pin", true]);
+  const body = await response.json() as { switcher?: boolean; unlock: string; hasPin: boolean };
+  assert.deepEqual(["switcher" in body, body.unlock, body.hasPin], [false, "pin", true]);
   const updated = findUserById(harness.store.users(), BOB)!;
   assert.equal(updated.permissionsVersion, 0);
-  assert.equal(updated.switcher, true);
+  assert.equal(updated.switcher, undefined);
   assert.equal(updated.unlock, "pin");
 });
 
@@ -1369,6 +1394,16 @@ test("a recovery key resets once, rejects a missing or wrong key, and cannot be 
   const passwordHash = await hashPassword("current-secret");
   const harness = await mount({ users: [admin, { ...bob, passwordHash }] });
   t.after(harness.close);
+  const liveBob = findUserById(harness.store.users(), BOB)!;
+  await harness.store.update((state) => {
+    state.deviceAccounts = {
+      "bob-device": {
+        description: "Living room TV",
+        entries: { [BOB]: deviceEntryFor(liveBob) },
+        active: { userId: BOB, sid: "bob-slot", expiresAt: Date.now() + 60_000, remember: true },
+      },
+    };
+  });
 
   const issued = await api(harness.base, "/api/auth/desktop-recovery-key", {
     method: "POST", user: BOB, body: { currentPassword: "current-secret" },
@@ -1395,6 +1430,7 @@ test("a recovery key resets once, rejects a missing or wrong key, and cannot be 
   const changed = findUserById(harness.store.users(), BOB)!;
   assert.equal(changed.desktopRecoveryKey, undefined);
   assert.equal(await verifyPassword("new-password", changed.passwordHash), true);
+  assert.equal(harness.store.deviceAccounts()["bob-device"], undefined);
   const afterReset = JSON.stringify(changed);
   await assert.rejects(
     harness.store.resetPasswordFromEnv("bob", "replayed-password", {
@@ -1416,4 +1452,97 @@ test("a child cannot provision a desktop recovery key", async (t) => {
     method: "POST", user: BOB, body: { currentPassword: "anything" },
   });
   assert.equal(issue.status, 403);
+});
+
+test("disabling an account or resetting its password removes its entries and slots", async (t) => {
+  for (const action of ["disable", "reset"] as const) {
+    const harness = await mount({ users: [admin, bob, carol] });
+    t.after(harness.close);
+    const liveBob = findUserById(harness.store.users(), BOB)!;
+    const liveCarol = findUserById(harness.store.users(), CAROL)!;
+    await harness.store.update((state) => {
+      state.deviceAccounts = {
+        "bob-device": {
+          description: "Living room TV",
+          entries: {
+            [BOB]: deviceEntryFor(liveBob),
+            [CAROL]: deviceEntryFor(liveCarol),
+          },
+          active: {
+            userId: BOB,
+            sid: "bob-slot",
+            expiresAt: Date.now() + 60_000,
+            remember: true,
+          },
+        },
+      };
+    });
+    const response = action === "disable"
+      ? await api(harness.base, `/api/users/${BOB}`, { method: "PATCH", body: { disabled: true } })
+      : await api(harness.base, `/api/users/${BOB}/password`, {
+        method: "PATCH",
+        body: { password: "administrator-chosen-password-42" },
+      });
+    assert.equal(response.status, 200, action);
+    const record = harness.store.deviceAccounts()["bob-device"]!;
+    assert.equal(record.active, undefined, action);
+    assert.equal(record.entries[BOB], undefined, action);
+    assert.ok(record.entries[CAROL], action);
+  }
+});
+
+test("administrator two-factor removal removes the account's device entries and slots", async (t) => {
+  const bobWithFactor = {
+    ...bob,
+    twoFactor: factorRecord("JBSWY3DPEHPK3PXP", 1),
+  };
+  const harness = await mount({ users: [admin, bobWithFactor] });
+  t.after(harness.close);
+  const liveBob = findUserById(harness.store.users(), BOB)!;
+  await harness.store.update((state) => {
+    state.deviceAccounts = {
+      "bob-device": {
+        description: "Living room TV",
+        entries: { [BOB]: deviceEntryFor(liveBob) },
+        active: {
+          userId: BOB,
+          sid: "bob-slot",
+          expiresAt: Date.now() + 60_000,
+          remember: true,
+        },
+      },
+    };
+  });
+  const response = await api(harness.base, `/api/users/${BOB}/two-factor`, { method: "DELETE" });
+  assert.equal(response.status, 200);
+  assert.equal(harness.store.deviceAccounts()["bob-device"], undefined);
+});
+
+test("deleting an account removes its entries everywhere and prunes empty records", async (t) => {
+  const harness = await mount({ users: [admin, bob, carol] });
+  t.after(harness.close);
+  const liveBob = findUserById(harness.store.users(), BOB)!;
+  const liveCarol = findUserById(harness.store.users(), CAROL)!;
+  await harness.store.update((state) => {
+    state.deviceAccounts = {
+      shared: {
+        description: "Shared TV",
+        active: { userId: BOB, sid: "bob-slot", expiresAt: Date.now() + 60_000, remember: true },
+        entries: {
+          [BOB]: deviceEntryFor(liveBob),
+          [CAROL]: deviceEntryFor(liveCarol),
+        },
+      },
+      lonely: {
+        description: "Bob's phone",
+        entries: { [BOB]: deviceEntryFor(liveBob) },
+      },
+    };
+  });
+  assert.equal((await api(harness.base, `/api/users/${BOB}`, { method: "DELETE" })).status, 204);
+  const shared = harness.store.deviceAccounts().shared!;
+  assert.equal(shared.active, undefined);
+  assert.equal(shared.entries[BOB], undefined);
+  assert.ok(shared.entries[CAROL], "another account on the device is untouched");
+  assert.equal(harness.store.deviceAccounts().lonely, undefined);
 });

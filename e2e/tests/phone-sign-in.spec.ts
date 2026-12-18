@@ -295,22 +295,47 @@ test("a password sign-in in another tab is not replaced by a phone approval that
   const phone = { request };
   try {
     const waiting = await requester.newPage();
+    // Keep this tab on the pairing screen when the password tab broadcasts its account change.
+    await waiting.addInitScript(() => {
+      const NativeBroadcastChannel = window.BroadcastChannel;
+      window.BroadcastChannel = class extends NativeBroadcastChannel {
+        constructor(name: string) {
+          super(name);
+          if (name === "stremio-offline-account") {
+            Object.defineProperty(this, "addEventListener", { value: () => undefined });
+          }
+        }
+      };
+    });
+    await waiting.clock.install();
     await waiting.goto("/");
     const { code } = await startPhoneSignIn(waiting);
+    const headers = { "x-pairing-intent": "approve" };
+    const preview = await phone.request.post("/api/auth/pair/inspect", { data: { code }, headers });
+    expect(preview.ok()).toBe(true);
+    const { nonce, username: phoneAccount } = await preview.json() as { nonce: string; username: string };
 
+    const cancelled = waiting.waitForResponse((response) =>
+      new URL(response.url()).pathname === "/api/auth/pair/poll" && response.status() === 409);
     const other = await requester.newPage();
     await other.goto("/");
     await signIn(other, passwordAccount);
     await expect(other.locator("aside.sidebar nav")).toBeVisible();
     const passwordCookie = await sessionCookie(requester);
+    expect(passwordCookie).toBeTruthy();
+    await waiting.bringToFront();
+    await waiting.clock.fastForward(5_000);
+    await cancelled;
 
-    const headers = { "x-pairing-intent": "approve" };
-    const { nonce } = await (await phone.request.post("/api/auth/pair/inspect", { data: { code }, headers })).json() as { nonce: string };
-    expect((await phone.request.post("/api/auth/pair/approve", { data: { code, nonce }, headers })).status()).toBe(204);
+    const approval = await phone.request.post("/api/auth/pair/approve", { data: { code, nonce }, headers });
+    expect(approval.status()).toBe(410);
+    expect(await approval.json()).toMatchObject({ messageKey: "err.pairInvalid" });
 
     // The waiting tab's next poll finds the browser signed in and carries on as that session.
     await expect(waiting.locator("aside.sidebar nav")).toBeVisible({ timeout: 15_000 });
-    expect(await whoAmI(waiting)).toMatchObject({ status: 200, body: { username: passwordAccount.username } });
+    const current = await whoAmI(waiting);
+    expect(current).toMatchObject({ status: 200, body: { username: passwordAccount.username } });
+    expect(current.body.username).not.toBe(phoneAccount);
     expect(await sessionCookie(requester)).toBe(passwordCookie);
   } finally {
     await requester.close().catch(() => undefined);
@@ -318,8 +343,7 @@ test("a password sign-in in another tab is not replaced by a phone approval that
   }
 });
 
-test("an approval already on its way cannot overwrite a password sign-in another tab sends meanwhile", async ({ browser, request, playwright }) => {
-  test.setTimeout(90_000);
+test("a password submit queued behind an approved poll does not replace the session it issued", async ({ browser, request, playwright }) => {
   const passwordAccount = await createAccount(request, "phone-held");
   const requester = await browser.newContext({ storageState: signedOut });
   try {
@@ -328,31 +352,48 @@ test("an approval already on its way cannot overwrite a password sign-in another
     await waiting.goto("/");
     const { code } = await startPhoneSignIn(waiting);
     const headers = { "x-pairing-intent": "approve" };
-    const { nonce } = await (await request.post("/api/auth/pair/inspect", { data: { code }, headers })).json() as { nonce: string };
+    const preview = await request.post("/api/auth/pair/inspect", { data: { code }, headers });
+    expect(preview.ok()).toBe(true);
+    const { nonce, username: approvingAccount } = await preview.json() as { nonce: string; username: string };
     held.arm();
     expect((await request.post("/api/auth/pair/approve", { data: { code, nonce }, headers })).status()).toBe(204);
     const lateCookie = await held.answer;
     expect(lateCookie).toContain(`${SESSION}=`);
     const lateToken = /stremio_offline_session=([^;]+)/.exec(lateCookie)![1]!;
 
-    // The approval is answered on the server but not yet in the browser. Another tab signs in.
+    // The approval is already live on the server, though its response has not reached the browser.
+    // A password submit in another tab must wait behind the shared sign-in lock.
     const other = await requester.newPage();
+    const loginRequests: string[] = [];
+    other.on("request", (watched) => {
+      if (new URL(watched.url()).pathname === "/api/auth/login") loginRequests.push(watched.url());
+    });
     await other.goto("/");
-    const loginAnswered = other.waitForResponse("**/api/auth/login");
     await signIn(other, passwordAccount);
-    // Either that sign-in waits behind the poll for the shared lock, or it has already landed.
-    const queued = expect.poll(() => other.evaluate(async () =>
-      (await navigator.locks.query()).pending?.filter((lock) => lock.name === "stremio-offline-sign-in").length ?? 0)).toBeGreaterThan(0);
-    await Promise.race([queued, loginAnswered]);
+    const locks = await other.evaluate(() => navigator.locks.query());
+    expect(locks.held?.some((lock) => lock.name === "stremio-offline-sign-in")).toBe(true);
+    expect(locks.pending?.some((lock) => lock.name === "stremio-offline-sign-in")).toBe(true);
+    expect(loginRequests).toEqual([]);
     held.release();
-    await loginAnswered;
 
-    await expect(other.locator("aside.sidebar nav")).toBeVisible();
+    // The earlier approval lands first; the account-change broadcast gives up the queued submit.
     await expect(waiting.locator("aside.sidebar nav")).toBeVisible({ timeout: 15_000 });
-    expect(await whoAmI(other)).toMatchObject({ status: 200, body: { username: passwordAccount.username } });
-    expect(await whoAmI(waiting)).toMatchObject({ status: 200, body: { username: passwordAccount.username } });
-    // The later sign-in is the browser's session, whatever order the answers arrived in.
-    expect(await sessionCookie(requester)).not.toBe(lateToken);
+    await expect(other.locator("aside.sidebar nav")).toBeVisible();
+    expect(await sessionCookie(requester)).toBe(lateToken);
+    const current = await whoAmI(waiting);
+    expect(current).toMatchObject({ status: 200, body: { username: approvingAccount } });
+    expect(current.body.username).not.toBe(passwordAccount.username);
+    expect(await whoAmI(other)).toMatchObject({ status: 200, body: { username: approvingAccount } });
+
+    const heldSession = await browser.newContext({ storageState: signedOut, baseURL: appUrl });
+    try {
+      await heldSession.addCookies([{ name: SESSION, value: lateToken, url: appUrl }]);
+      const me = await heldSession.request.get("/api/auth/me");
+      expect(me.status()).toBe(200);
+      expect(await me.json()).toMatchObject({ username: approvingAccount });
+    } finally {
+      await heldSession.close();
+    }
     await held.dispose();
   } finally {
     await requester.close().catch(() => undefined);

@@ -1,6 +1,7 @@
 import type express from "express";
 import { randomBytes } from "node:crypto";
 import { DEFAULT_SESSION_DAYS, hashPassword, isSessionDays } from "../auth.js";
+import { removeAccountFromDevices } from "../device-accounts.js";
 import { withholdAddonInstallation } from "../addon-installation.js";
 import { AppError } from "../errors.js";
 import { log } from "../logger.js";
@@ -13,7 +14,7 @@ import type { TrackerProvider } from "../trackers/types.js";
 import {
   assertAdminRemains, effectiveUnlock, emptyUserData, findUser, findUserById, newUserPermissions, newUserId,
   checkNewPassword, PIN_PATTERN, publicUser, USERNAME_MIN,
-  type Role, type UnlockMethod, type UserPermissions, type UserRecord,
+  type Role, type UserPermissions, type UserRecord,
 } from "../users.js";
 import { asyncRoute, type RouteContext } from "./context.js";
 
@@ -203,7 +204,6 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
     const targetBefore = requireUser(id);
     const role = req.body?.role === undefined ? undefined : roleOf(req.body.role);
     const disabled = req.body?.disabled === undefined ? undefined : flagOf(req.body.disabled, "disabled");
-    const switcher = req.body?.switcher === undefined ? undefined : flagOf(req.body.switcher, "switcher");
     const child = req.body?.child === undefined ? undefined : flagOf(req.body.child, "child");
     const catalogue = req.body?.catalogue === undefined ? undefined : flagOf(req.body.catalogue, "catalogue");
     const homeListValue = req.body?.homeList;
@@ -223,10 +223,10 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
           );
         })();
     const unlockValue = req.body?.unlock;
-    if (unlockValue !== undefined && unlockValue !== "none" && unlockValue !== "pin" && unlockValue !== "password") {
-      throw new AppError("The unlock method is none, pin or password.", "err.invalidRequest", 400);
+    if (unlockValue !== undefined && unlockValue !== "none" && unlockValue !== "pin") {
+      throw new AppError("The unlock method is none or pin.", "err.invalidRequest", 400);
     }
-    const unlock = unlockValue as UnlockMethod | undefined;
+    const unlock = unlockValue as "none" | "pin" | undefined;
     // The body's rights are refused here; a key it leaves out keeps the value the record has
     // when the write lands, so the fallback is taken from the record inside the mutator.
     if (req.body?.permissions !== undefined) permissionsOf(req.body.permissions, newUserPermissions());
@@ -236,6 +236,8 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
     let before!: UserRecord;
     let after!: UserRecord;
     let profileChanged = false;
+    let cleanupDevices = false;
+    let setChildLatch = false;
     const securityChange: SecurityChange | undefined =
       role === "admin" && targetBefore.role === "user"
         ? "adminPromoted"
@@ -278,10 +280,7 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
           if (unlock === "none") {
             throw new AppError("An administrator cannot be opened without a secret.", "err.invalidRequest", 400);
           }
-          nextUnlock = "password";
-        }
-        if (nextUnlock === "pin" && !user.pinHash) {
-          throw new AppError("Set a PIN first.", "err.pinRequired", 400);
+          nextUnlock = "pin";
         }
         const permissions = permissionsOf(req.body?.permissions, user.permissions);
         // Switching an account off rotates its secret, so every token it holds stops working
@@ -293,7 +292,6 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
           ...user,
           ...(role ? { role } : {}),
           ...(disabled === undefined ? {} : { disabled }),
-          ...(switcher === undefined ? {} : { switcher }),
           child: nextChild,
           catalogue: nextCatalogue,
           // The same reason as in the password route below: a child cannot pay that debt.
@@ -308,16 +306,23 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
         if (nextChild && !user.child) withholdAddonInstallation(next);
         if (sessionDays === DEFAULT_SESSION_DAYS) delete next.sessionDays;
         else if (sessionDays !== undefined) next.sessionDays = sessionDays;
-        profileChanged = Boolean(next.switcher) !== Boolean(user.switcher)
-          || (next.unlock ?? "password") !== (user.unlock ?? "password");
+        profileChanged = effectiveUnlock(next) !== effectiveUnlock(user);
         changed = next.role !== user.role
           || Boolean(next.disabled) !== Boolean(user.disabled)
           || next.child !== Boolean(user.child)
           || next.catalogue !== Boolean(user.catalogue)
           || next.permissions.downloadToLibrary !== user.permissions.downloadToLibrary
           || next.permissions.downloadToDevice !== user.permissions.downloadToDevice;
+        cleanupDevices = cutOff || (disabled === true && next.disabled === true);
+        setChildLatch = child === true && nextChild;
         return changed ? { ...next, permissionsVersion: user.permissionsVersion + 1 } : next;
       });
+      if (setChildLatch) {
+        for (const record of Object.values(state.deviceAccounts ?? {})) {
+          if (record.active?.userId === id) record.childLatch = true;
+        }
+      }
+      if (cleanupDevices) removeAccountFromDevices(state, id, Date.now());
       after = findUserById(state.users ?? [], id)!;
     }));
     // The account that stops being an administrator is no longer reached by the alert itself.
@@ -342,10 +347,7 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
       audit("Account sign-in lifetime changed", actor, after, { from: sessionDaysBefore, to: sessionDaysAfter });
     }
     if (profileChanged) {
-      audit("Profile switcher changed", actor, after, {
-        switcher: Boolean(after.switcher),
-        unlock: effectiveUnlock(after),
-      });
+      audit("Account unlock changed", actor, after, { unlock: effectiveUnlock(after) });
     }
     res.json(view(after));
   }));
@@ -365,12 +367,13 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
       () => store.update((state) => {
       assertStillAdmin(state.users ?? [], actor);
       // A child may not change its own password, so the one an administrator chose is final:
-      // owing a change would lock the account out of everything, the switcher included.
+      // owing a change would lock the account out of everything, profile switching included.
       withUser(state, id, (user) => {
         checkNewPassword(password, user.role, true);
         const { desktopRecoveryKey: _removed, ...rest } = user;
         return { ...rest, passwordHash, secret, mustChangePassword: !user.child, revoked: {} };
       });
+      removeAccountFromDevices(state, id, Date.now());
     }));
     // The new secret stops the next request; the sweep reaches the film, the device ticket
     // and the AirPlay grant already in flight on that account's devices. The administrator's
@@ -433,6 +436,7 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
           revoked: {},
         };
       });
+      removeAccountFromDevices(state, id, Date.now());
     }));
     await stopUserSessions(id);
     audit("Two-factor sign-in turned off by an administrator", actor, before);
@@ -466,6 +470,7 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
       if (state.userData) delete state.userData[id];
       // A left-behind id is a dangling reference, and ids are never reused.
       sweepGrants(state, id);
+      removeAccountFromDevices(state, id, Date.now());
     }));
     // Before its destinations go with the account.
     if (before.role === "admin") await security?.farewellAccount("adminDeleted", id);
