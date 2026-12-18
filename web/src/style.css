@@ -4099,3 +4099,23 @@ main.view-catalog .catalog-view.catalog-compact .filterbar>:is(.catalog-trigger,
   .episode-card{grid-template-columns:96px minmax(0,1fr)}
   .episode-card>.episode-card-still{width:96px}
 }
+
+/* A frame on its way: a soft shimmer in its box, then the picture fades in. The held card of an
+   episode not yet known shows the same shimmer and bars for its title and synopsis. */
+.episode-card>.episode-card-still.loading,.episode-cards .episode-row-still.loading{background:linear-gradient(100deg,#1b222d 30%,#2b3441 50%,#1b222d 70%);background-size:220% 100%;animation:episode-still-loading 1.3s linear infinite}
+.episode-card>.episode-card-still>img,.episode-cards .episode-row-still>img{transition:opacity .25s ease}
+.episode-card>.episode-card-still.loading>img,.episode-cards .episode-row-still.loading>img{opacity:0}
+@keyframes episode-still-loading{from{background-position:100% 0}to{background-position:-120% 0}}
+.episode-card-loading h3>i,.episode-card-loading .episode-card-overview>i{display:block;height:.8em;border-radius:5px;background:#ffffff14;animation:detail-pulse 1.1s ease-in-out infinite alternate}
+.episode-card-loading h3>i{width:min(220px,55%);margin:.2em 0}
+.episode-card-loading .episode-card-overview{display:grid;align-content:start;gap:.7em;padding-top:.35em}
+.episode-card-loading .episode-card-overview>i:last-child{width:70%}
+@media(prefers-reduced-motion:reduce){
+  .episode-card>.episode-card-still.loading,.episode-cards .episode-row-still.loading,.episode-card-loading :is(h3,.episode-card-overview)>i{animation:none}
+  .episode-card>.episode-card-still>img,.episode-cards .episode-row-still>img{transition:none}
+}
+/* Beside a poster the loaded facts stand left-aligned, so their placeholders do too. */
+@media(max-width:700px){
+  .library-title-detail.has-poster .detail-heading-text>.detail-copy-skeleton{justify-items:start}
+  .library-title-detail.has-poster .detail-copy>.detail-crew-skeleton{justify-content:flex-start}
+}

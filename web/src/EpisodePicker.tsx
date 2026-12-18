@@ -57,9 +57,13 @@ function EpisodeStill({ still, code, className, children }: {
   children?: ReactNode;
 }): JSX.Element {
   const [failed, setFailed] = useState(false);
-  return <span className={className}>
-    {still && <img className={failed ? "broken" : undefined} src={still} alt="" loading="lazy"
-      onError={(event) => { hideBroken(event); setFailed(true); }} onLoad={() => setFailed(false)}/>}
+  const [loaded, setLoaded] = useState(false);
+  // A frame on its way shows a soft shimmer in its box and fades in once it has loaded, instead of
+  // popping into an empty grey box.
+  return <span className={still && !loaded && !failed ? `${className} loading` : className}>
+    {still && <img className={failed ? "broken" : loaded ? "loaded" : undefined} src={still} alt="" loading="lazy" decoding="async"
+      ref={(image) => { if (image?.complete && image.naturalWidth > 0 && !loaded) setLoaded(true); }}
+      onError={(event) => { hideBroken(event); setFailed(true); }} onLoad={() => { setFailed(false); setLoaded(true); }}/>}
     {(!still || failed) && <b aria-hidden="true">{code}</b>}
     {children}
   </span>;
@@ -219,6 +223,20 @@ export function EpisodePicker({ episodes, selectedKey, onPick, loading, season, 
       }}
     />}
   </div>;
+}
+
+/** The chosen episode's card while the series is still loading: the same boxes as the card, so
+ *  the rows below stay where they will be once it lands. */
+export function EpisodeCardPlaceholder(): JSX.Element {
+  useI18n();
+  return <section className="episode-card episode-card-loading" role="status" aria-busy="true" aria-label={t("common.loading")}>
+    <span className="episode-card-still loading" aria-hidden="true"/>
+    <div aria-hidden="true">
+      <h3><i/></h3>
+      <p className="episode-card-meta"/>
+      <p className="episode-card-overview"><i/><i/></p>
+    </div>
+  </section>;
 }
 
 /** The episode Play, the timeline and the source box now stand for, drawn under the hero. Picking

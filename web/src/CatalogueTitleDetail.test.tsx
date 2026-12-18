@@ -621,6 +621,31 @@ describe("CatalogueTitleDetail resume", () => {
 describe("CatalogueTitleDetail series", () => {
   const videos = [episode("tt-series:1:1", 1, 1, "The first one"), episode("tt-series:1:2", 1, 2, "The second one")];
 
+  it("holds the chosen episode's card while the series is still loading, so nothing below drops when it lands", async () => {
+    const meta = deferred<Response>();
+    metaReply = () => meta.promise;
+    await render({ target: { type: "series", id: "tt-series", name: "A show" } });
+    const held = host.querySelector(".library-title-detail .episode-card")!;
+    expect(held).not.toBeNull();
+    expect(held.classList.contains("episode-card-loading")).toBe(true);
+    expect(held.getAttribute("aria-busy")).toBe("true");
+    // The same boxes as the real card: the frame, the title line and the two synopsis lines.
+    expect(held.querySelector(".episode-card-still")).not.toBeNull();
+    expect(held.querySelector("h3")).not.toBeNull();
+    expect(held.querySelector(".episode-card-overview")).not.toBeNull();
+
+    await act(async () => { meta.resolve(json(series(videos))); });
+    await until(() => host.querySelector(".episode-card:not(.episode-card-loading)") !== null);
+    expect(host.querySelectorAll(".episode-card")).toHaveLength(1);
+    expect(host.querySelector(".episode-card")!.textContent).toContain("The first one");
+  });
+
+  it("draws no card for a series that turns out to have no episodes", async () => {
+    await render({ target: { type: "series", id: "tt-series", name: "A show", initialMeta: series([]) } });
+    await until(() => host.querySelector(".episode-card-loading") === null);
+    expect(host.querySelector(".episode-card")).toBeNull();
+  });
+
   it("opens a series nobody has started on its first episode and reads that episode's sources at once", async () => {
     const { onPlay } = await render({ target: { type: "series", id: "tt-series", name: "A show", initialMeta: series(videos) } });
     await until(() => calls.streams.length > 0);
