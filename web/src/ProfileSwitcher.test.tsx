@@ -141,6 +141,18 @@ describe("ProfileSwitcher", () => {
     expect(onSignOut).toHaveBeenCalledTimes(1);
   });
 
+  it("offers no Sign out when the server says this account may not leave the device", async () => {
+    profilesMock.mockResolvedValue({ profiles: profiles(), canAdd: false, canSignOut: false, canRemove: false });
+    await mount(false, vi.fn());
+    expect(document.body.querySelector(".profile-signout")).toBeNull();
+
+    act(() => root.unmount());
+    root = createRoot(host);
+    profilesMock.mockResolvedValue({ profiles: [], canAdd: false, canSignOut: false, canRemove: false });
+    await mount(false, vi.fn());
+    expect(document.body.querySelector(".profile-signout-main")).toBeNull();
+  });
+
   it("renders no new action without onSignOut", async () => {
     await mount();
     expect(document.body.querySelector(".profile-signout")).toBeNull();

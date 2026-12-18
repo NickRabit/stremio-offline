@@ -578,6 +578,45 @@ test("an active account without a registry row is synthesized from device state"
   assert.equal(oneOff.lastSeenAt, oneOff.firstSeenAt);
 });
 
+test("a one-off session without a registry row can be signed out, and a dead slot is not listed", async (t) => {
+  const h = await mount(t);
+  const phone = await h.start("usr_00000001", "phone-sid", PHONE_AGENT);
+  const owner = findUserById(h.store.users(), "usr_00000001")!;
+  const expiresAt = Date.now() + DAY;
+  await h.store.update((state) => {
+    state.deviceAccounts = {
+      ...(state.deviceAccounts ?? {}),
+      "state-oneoff": {
+        description: "Browser",
+        active: { userId: owner.id, sid: "state-oneoff", expiresAt, remember: false },
+        entries: {},
+      },
+      "state-expired": {
+        description: "Firefox · Linux",
+        active: { userId: owner.id, sid: "state-expired", expiresAt: Date.now() - DAY, remember: false },
+        entries: {},
+      },
+      "state-revoked": {
+        description: "Chrome · Windows",
+        active: { userId: owner.id, sid: "state-revoked", expiresAt, remember: false },
+        entries: {},
+      },
+    };
+    state.users = (state.users ?? []).map((user) => user.id === owner.id
+      ? { ...user, revoked: { ...(user.revoked ?? {}), "state-revoked": expiresAt } }
+      : user);
+  });
+  const listed = (await h.call(phone, "GET", "/api/auth/devices")).body.devices as Listed[];
+  assert.deepEqual(listed.filter((device) => device.id.startsWith("rem_")).map((device) => device.description), ["Browser"]);
+  const oneOff = listed.find((device) => device.description === "Browser")!;
+
+  assert.equal((await h.call(phone, "DELETE", `/api/auth/devices/${oneOff.id}`)).status, 204);
+  assert.ok(findUserById(h.store.users(), owner.id)!.revoked?.["state-oneoff"]);
+  assert.equal(h.store.deviceAccounts()["state-oneoff"], undefined);
+  const after = (await h.call(phone, "GET", "/api/auth/devices")).body.devices as Listed[];
+  assert.equal(after.some((device) => device.description === "Browser"), false);
+});
+
 test("signing out other devices keeps this device's entry and slot on the reissued session", async (t) => {
   const h = await mount(t);
   const phone = await h.start("usr_00000001", "phone-sid", PHONE_AGENT);

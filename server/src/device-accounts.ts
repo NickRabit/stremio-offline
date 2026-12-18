@@ -281,9 +281,23 @@ export function removeAccountFromDevices(state: State, userId: string, now: numb
   }
 }
 
+/** What a sign-in is about to change on a device, so a sign-in that fails afterwards can put it back. */
+export interface HandoffSnapshot {
+  previousEntry?: DeviceEntry;
+  previousChildLatch: boolean;
+}
+
+export function handoffSnapshot(record: DeviceRecord | undefined, userId: string): HandoffSnapshot {
+  const entry = record?.entries[userId];
+  return {
+    ...(entry ? { previousEntry: { ...entry } } : {}),
+    previousChildLatch: Boolean(record?.childLatch),
+  };
+}
+
 export function compensateHandoff(
   state: State,
-  input: { key: string; userId: string; sid: string; expiresAt: number; hadEntry: boolean },
+  input: { key: string; userId: string; sid: string; expiresAt: number } & HandoffSnapshot,
   now: number,
 ): void {
   const user = findUserById(state.users ?? [], input.userId);
@@ -302,8 +316,19 @@ export function compensateHandoff(
   }
   const record = state.deviceAccounts?.[input.key];
   if (!record) return;
-  if (record.active?.sid === input.sid) delete record.active;
-  if (!input.hadEntry) delete record.entries[input.userId];
+  // Undo only what this sign-in wrote: a sign-in, switch or removal that landed on the device since
+  // then is left as it is.
+  if (record.active?.sid === input.sid) {
+    delete record.active;
+    if (input.previousChildLatch) record.childLatch = true;
+  }
+  const written = record.entries[input.userId];
+  if (written && written.expiresAt === input.expiresAt) {
+    // The renewal is taken back too: an expired or legacy entry stays one, so the next entry still
+    // asks for the password.
+    if (input.previousEntry) record.entries[input.userId] = { ...input.previousEntry };
+    else delete record.entries[input.userId];
+  }
   pruneRecord(state, input.key, now);
 }
 

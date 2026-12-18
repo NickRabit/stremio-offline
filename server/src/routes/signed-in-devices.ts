@@ -56,8 +56,15 @@ export function registerSignedInDeviceRoutes(app: express.Application, deps: Dev
     const now = Date.now();
     for (const [key, record] of Object.entries(store.deviceAccounts())) {
       const slot = record.active;
-      if (slot?.userId === userId && !devices.has(key)) {
-        const entry = record.entries[userId];
+      const entry = record.entries[userId];
+      // A slot is shown as signed in only while its session could still answer: not revoked, not
+      // past its expiry, and not left over from a password the account has changed since.
+      const slotLive = slot?.userId === userId
+        && !user.disabled
+        && !user.revoked?.[slot.sid]
+        && observedExpiry(slot, devices.expiryOf(key, slot.sid)) > now
+        && (!entry || entryState(entry, user, now) !== "gone");
+      if (slotLive && !devices.has(key)) {
         const seenAt = entry?.addedAt ?? now;
         listed.push({
           id: rememberedId(key, userId),
@@ -77,11 +84,8 @@ export function registerSignedInDeviceRoutes(app: express.Application, deps: Dev
         });
         continue;
       }
-      const entry = record.entries[userId];
       if (!entry || entryState(entry, user, now) === "gone") continue;
-      if (slot?.userId === userId
-        && !user.revoked?.[slot.sid]
-        && observedExpiry(slot, devices.expiryOf(key, slot.sid)) > now) continue;
+      if (slotLive) continue;
       listed.push({
         id: rememberedId(key, userId),
         name: devices.nameOf(key) ?? record.description,
@@ -106,7 +110,8 @@ export function registerSignedInDeviceRoutes(app: express.Application, deps: Dev
   const rememberedKey = (userId: string, id: string): string | undefined => {
     if (!id.startsWith("rem_")) return undefined;
     for (const [key, record] of Object.entries(store.deviceAccounts())) {
-      if (record.entries[userId] && rememberedId(key, userId) === id) return key;
+      // A one-off session has a slot and no entry, and is listed under the same id.
+      if ((record.entries[userId] || record.active?.userId === userId) && rememberedId(key, userId) === id) return key;
     }
     return undefined;
   };
@@ -122,7 +127,7 @@ export function registerSignedInDeviceRoutes(app: express.Application, deps: Dev
     await store.update((state) => {
       const now = Date.now();
       const record = state.deviceAccounts?.[key];
-      if (!record?.entries[userId]) throw unknownDevice();
+      if (!record || (!record.entries[userId] && record.active?.userId !== userId)) throw unknownDevice();
       if (record.active?.userId === userId) {
         revoked = leaveActive(state, key, now, devices.expiryOf(key, record.active.sid));
       }

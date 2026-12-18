@@ -365,12 +365,12 @@ export function ProfileSwitcher({ onClose, confirmStop, onSignOut, preselectId, 
             disabled={busy}
             onClick={onAddAccount}
           ><Plus/> {t("profiles.addAccount")}</button>}
-          {!fullPage && profiles && profiles.some((profile) => !profile.current) && onSignOut && <button type="button" className="profile-link profile-signout" disabled={busy} onClick={onSignOut}>
+          {!fullPage && profiles && profiles.some((profile) => !profile.current) && onSignOut && canSignOut && <button type="button" className="profile-link profile-signout" disabled={busy} onClick={onSignOut}>
             {t("app.signOut")}
           </button>}
           {!fullPage && profiles && !profiles.some((profile) => !profile.current) && <div className="profile-empty">
             {profiles.length > 0 && <p className="identify-hint">{t("profiles.empty")}</p>}
-            {onSignOut && <button type="button" className="primary profile-signout-main" disabled={busy} onClick={onSignOut}>{t("app.signOut")}</button>}
+            {onSignOut && canSignOut && <button type="button" className="primary profile-signout-main" disabled={busy} onClick={onSignOut}>{t("app.signOut")}</button>}
           </div>}
         </div>
         {(error || !fullPage || canSignOut) && <footer className="dialog-foot">

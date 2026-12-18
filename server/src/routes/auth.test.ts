@@ -2349,6 +2349,44 @@ test("a policy failure after handoff keeps an existing entry and revokes only th
   assert.equal(matchCredential(record, device.secret, Date.now()), "current");
 });
 
+test("a policy failure after handoff leaves an expired entry expired and a child latch set", async (t) => {
+  const harness = await realAuthHarness(t, {
+    wrap: (database) => new Proxy(database, {
+      get(target, property) {
+        if (property === "batch") {
+          return (statements: Statement[]) => {
+            if (statements.some((statement) =>
+              statement.sql.includes("INTO sign_in_attempts") && statement.params?.[2] === "success")) {
+              return Promise.reject(new StorageError("sql", "injected success failure"));
+            }
+            return target.batch(statements);
+          };
+        }
+        const value = Reflect.get(target, property, target) as unknown;
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    }),
+  });
+  const owner = await seedUser(harness.store, { password: "right-password" });
+  const expired = { ...deviceEntry(owner, Date.now() - 60_000), legacy: true as const };
+  const device = await seedDevice(harness.store, "known-device", {
+    childLatch: true,
+    entries: { [owner.id]: expired },
+  });
+  const response = await api(harness.base, "/api/auth/login", {
+    method: "POST",
+    cookie: device.cookie,
+    body: { username: "owner", password: "right-password", remember: true },
+    ip: "203.0.113.12",
+  });
+  assert.equal(response.status, 503);
+  const record = harness.store.deviceAccounts()["known-device"]!;
+  assert.equal(record.active, undefined);
+  // The failed sign-in renewed nothing: entering the account still takes its password.
+  assert.deepEqual(record.entries[owner.id], expired);
+  assert.equal(record.childLatch, true);
+});
+
 test("the ban check inside the section decides when a ban lands after the pre-check", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-11-30T12:00:00.000Z") });
   let watch = false;

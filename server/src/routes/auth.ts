@@ -8,10 +8,10 @@ import {
   type LoginReservation, type SessionInfo,
 } from "../auth.js";
 import {
-  accountCount, childMayLeave, childPolicy, compensateHandoff, deviceCookieValue, DEVICE_ACCOUNT_LIMIT,
-  ensureRecord, enterActive, handOff, hasDeviceEntry, hashDeviceSecret, leaveActive, listedEntries,
+  accountCount, childMayLeave, childPolicy, compensateHandoff, deviceCookieValue, DEVICE_ACCOUNT_LIMIT, handoffSnapshot,
+  ensureRecord, enterActive, handOff, hashDeviceSecret, leaveActive, listedEntries,
   matchCredential, MAX_PENDING_CREDENTIALS, newDeviceSecret, observedExpiry, parseDeviceCookie,
-  PENDING_CREDENTIAL_MS, pruneRecord, removeAccountFromDevices, type DeviceRecord,
+  PENDING_CREDENTIAL_MS, pruneRecord, removeAccountFromDevices, type DeviceRecord, type HandoffSnapshot,
 } from "../device-accounts.js";
 import { AppError, messageKeyOf } from "../errors.js";
 import { canonicalAddress, clientAddress, clientAddressKey, clientAddressLabel, type ClientAddress } from "../client-address.js";
@@ -480,7 +480,7 @@ export function registerAuthRoutes(
         const firstDeviceHash = firstDeviceSecret ? hashDeviceSecret(firstDeviceSecret) : undefined;
         let deviceCredential: string | undefined;
         let revoked: string[] = [];
-        let hadEntry = false;
+        let previous: HandoffSnapshot = { previousChildLatch: false };
         let token = "";
         await ctx.store.update((state) => {
           const live = findUserById(state.users ?? [], signIn.id);
@@ -497,7 +497,7 @@ export function registerAuthRoutes(
             const description = deviceDescription(userAgent);
             const existing = state.deviceAccounts?.[key];
             const current = findUserById(state.users ?? [], live.id)!;
-            hadEntry = hasDeviceEntry(existing, current, now);
+            previous = handoffSnapshot(existing, current.id);
             revoked = handOff(state, {
               key,
               user: current,
@@ -545,7 +545,7 @@ export function registerAuthRoutes(
               userId: signIn.id,
               sid: issuedSid,
               expiresAt,
-              hadEntry,
+              ...previous,
             }, Date.now()));
           }
           throw error;
@@ -689,7 +689,7 @@ export function registerAuthRoutes(
         let deviceCredential: string | undefined;
         let revoked: string[] = [];
         let newDevice = false;
-        let hadEntry = false;
+        let previous: HandoffSnapshot = { previousChildLatch: false };
         let token = "";
         try {
           await update(
@@ -708,7 +708,7 @@ export function registerAuthRoutes(
                 }
                 const description = deviceDescription(userAgent);
                 newDevice = !existing;
-                hadEntry = hasDeviceEntry(existing, live, at);
+                previous = handoffSnapshot(existing, live.id);
                 revoked = handOff(state, {
                   key: issuedKey,
                   user: live,
@@ -822,7 +822,7 @@ export function registerAuthRoutes(
               userId: signedIn.id,
               sid: issuedSid,
               expiresAt,
-              hadEntry,
+              ...previous,
             }, Date.now()));
           }
           throw error;

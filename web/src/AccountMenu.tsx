@@ -18,6 +18,7 @@ export function AccountMenu({ session, onSwitchTo, onAddAccount, onChangeAvatar,
   const [open, setOpen] = useState(false);
   const [profiles, setProfiles] = useState<ProfileEntry[] | null>(null);
   const [canAdd, setCanAdd] = useState(false);
+  const [canSignOut, setCanSignOut] = useState(true);
   const [profileFailure, setProfileFailure] = useState(false);
   const [position, setPosition] = useState({ top: 0, right: 8 });
   const trigger = useRef<HTMLButtonElement | null>(null);
@@ -67,16 +68,19 @@ export function AccountMenu({ session, onSwitchTo, onAddAccount, onChangeAvatar,
     let alive = true;
     setProfiles(null);
     setCanAdd(false);
+    // A child on a device that remembers adults may not sign out; the answer says when it may.
+    setCanSignOut(!session.child);
     setProfileFailure(false);
     api.profiles()
       .then((answer) => {
         if (!alive) return;
         setProfiles(answer.profiles.filter((profile) => !profile.current));
         setCanAdd(answer.canAdd);
+        setCanSignOut(answer.canSignOut);
       })
       .catch(() => { if (alive) setProfileFailure(true); });
     return () => { alive = false; };
-  }, [open, session.canSwitch]);
+  }, [open, session.canSwitch, session.child]);
 
   const items = () => Array.from(menu.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);
   useLayoutEffect(() => {
@@ -157,7 +161,9 @@ export function AccountMenu({ session, onSwitchTo, onAddAccount, onChangeAvatar,
       </>}
       {onChangeAvatar && <button type="button" role="menuitem" tabIndex={-1} onClick={() => choose(onChangeAvatar)}><Camera/><span>{t("avatar.change")}</span></button>}
       {onSettings && <button type="button" role="menuitem" tabIndex={-1} onClick={() => choose(onSettings)}><SettingsIcon/><span>{t("nav.settings")}</span></button>}
-      <button type="button" role="menuitem" tabIndex={-1} onClick={() => choose(onSignOut)}><LogOut/><span>{t("app.signOut")}</span></button>
+      {(canSignOut || !session.canSwitch) && <button type="button" role="menuitem" tabIndex={-1} onClick={() => choose(onSignOut)}>
+        <LogOut/><span>{t("app.signOut")}</span>
+      </button>}
     </div>, document.body)}
   </>;
 }

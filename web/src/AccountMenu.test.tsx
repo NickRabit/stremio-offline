@@ -111,6 +111,20 @@ describe("AccountMenu", () => {
     expect([...document.querySelectorAll('.account-menu [role="menuitem"]')].some((entry) => entry.textContent === "Add account")).toBe(false);
   });
 
+  it("offers no Sign out to a child the device may not let go", async () => {
+    const profilesMock = vi.spyOn(api, "profiles").mockResolvedValue({ profiles, canAdd: false, canSignOut: false, canRemove: false });
+    await mount({ session: { username: "Kid", role: "user", child: true, canSwitch: true } });
+    await open();
+    const labels = () => [...document.querySelectorAll('.account-menu [role="menuitem"]')].map((entry) => entry.textContent);
+    expect(labels()).not.toContain("Sign out");
+
+    profilesMock.mockResolvedValue({ profiles, canAdd: false, canSignOut: true, canRemove: false });
+    await act(async () => { trigger().click(); });
+    await act(async () => { trigger().click(); });
+    await flush();
+    expect(labels()).toContain("Sign out");
+  });
+
   it("leaves Settings out when no handler is available", async () => {
     vi.spyOn(api, "profiles").mockResolvedValue({ profiles, canAdd: false, canSignOut: true, canRemove: true });
     await mount();

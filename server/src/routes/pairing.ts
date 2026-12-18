@@ -4,8 +4,8 @@ import {
 } from "../auth.js";
 import { clientAddress, clientAddressLabel } from "../client-address.js";
 import {
-  compensateHandoff, deviceCookieValue, ensureRecord, handOff, hasDeviceEntry, hashDeviceSecret,
-  newDeviceSecret, PENDING_CREDENTIAL_MS,
+  compensateHandoff, deviceCookieValue, ensureRecord, handOff, handoffSnapshot, hashDeviceSecret,
+  newDeviceSecret, PENDING_CREDENTIAL_MS, type HandoffSnapshot,
 } from "../device-accounts.js";
 import { AppError } from "../errors.js";
 import { log } from "../logger.js";
@@ -164,7 +164,7 @@ export function registerPairingRoutes(
         if (result.status === "pending") return { kind: "pending" };
         let deviceCredential: string | undefined;
         let revoked: string[] = [];
-        let hadEntry = false;
+        let previous: HandoffSnapshot = { previousChildLatch: false };
         let event: string | undefined;
         if (result.firstDelivery) {
           const now = Date.now();
@@ -182,7 +182,7 @@ export function registerPairingRoutes(
               && (!existing || existing.credential !== (result.deviceCredential ?? undefined))) {
               throw new PairingError("This code is invalid or no longer available.", "err.pairInvalid", 410);
             }
-            hadEntry = hasDeviceEntry(existing, live, now);
+            previous = handoffSnapshot(existing, live.id);
             revoked = handOff(state, {
               key: result.deviceKey,
               user: live,
@@ -217,7 +217,7 @@ export function registerPairingRoutes(
               userId: result.userId,
               sid: result.sid,
               expiresAt: result.expiresAt,
-              hadEntry,
+              ...previous,
             }, Date.now()));
             const cancelled = registry.cancel(req.body?.pollToken);
             cancelled.forget();
