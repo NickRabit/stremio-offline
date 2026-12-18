@@ -20,11 +20,13 @@ item (row 1 below); its six Trakt slices shipped in 0.7.246, 0.7.254 and
 0.7.259, and only Simkl remains of it. Since then the device list (0.7.258),
 related titles sent by an addon (0.7.261) and, chosen by the owner on
 2026-12-16, subtitles after a skip back (0.7.262) have shipped, followed by
-addon rows on the detail (0.7.264 to 0.7.266). On 2026-12-17 the owner chose
+addon rows on the detail (0.7.264 to 0.7.266) and source renewal after a
+pause (0.7.267). On 2026-12-17 the owner chose
 **Still watching?**, on by default and switchable per account; it shipped in
 0.7.268 on the web, desktop and Android TV. The owner then chose a **second
 subtitle language**, which shipped in 0.7.270 with a subtitle menu limited to
-the account's languages; a second audio language stays proposed. Remembered
+the account's languages; a second audio language stays proposed. Real TMDB
+episode names on the series detail shipped in 0.7.269. Remembered
 accounts per device then shipped in 0.7.271, followed by the full title
 detail's poster column and episode cards in 0.7.272 and their loading and
 still-delivery fixes in 0.7.273. Android TV self-updates from the server's
@@ -155,11 +157,20 @@ Shipped in `main`; implementation details live in the linked guides.
   file. An optional subtitle menu that lists only the account's two languages
   keeps the rest behind **More languages**. On the web, desktop and Android TV.
   [playback.md](playback.md#audio-tracks-and-subtitles).
+- **Real episode names from TMDB** (0.7.269): an untranslated episode name
+  that TMDB fills number-first ("4. epizoda") is dropped like the word-first
+  stand-in, so the series detail keeps the addon's real episode title; a real
+  name that merely starts with another number stays.
 - **Still watching?** (0.7.268): after several episodes in a row that the
   player started by itself with nobody touching anything, it pauses and asks
   instead of moving on; Continue plays on, Stop or ten minutes without an
   answer close the player. Per account, after 3 episodes by default, on the
   web, desktop and Android TV. [playback.md](playback.md#player-controls).
+- **Source renewal after a pause** (0.7.267): when the server has expired the
+  playing source, the player reads its group again on demand even if the
+  Sources panel was never opened, so resume after a long pause recovers the
+  same source instead of failing the seek. Loading stays lazy during normal
+  playback. [playback.md](playback.md#a-long-pause).
 - **Subtitles after a skip back** (0.7.262): with subtitles off or hidden, a
   skip back of up to 30 seconds shows them for the replayed seconds only, on
   the web, desktop and Android TV; a per-account setting turns it off.
