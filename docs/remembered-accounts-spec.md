@@ -1,17 +1,17 @@
 # Remembered accounts on a device
 
-Status: accepted by the owner on 2026-12-17 with the recommended answers to the open questions
-(default *nothing*, legacy seeds), after five rounds of DeepSeek design review (see
-[Review](#review)). Implementation in progress. Replaces the administrator-chosen switcher group of
+Status: shipped in 0.7.271 (#1081). Accepted by the owner on 2026-12-17 with the recommended
+answers to the open questions (default *nothing*, legacy seeds), after five rounds of DeepSeek
+design review (see [Review](#review)). Replaces the administrator-chosen switcher group of
 [profile-switching-spec.md](profile-switching-spec.md) (shipped in 0.7.104). Everything that
 document says about unlocking (PIN, password, two-step codes, attempt limits, a switch issuing a
 fresh session and stopping the old one's playback) stays unless this one says otherwise.
 
 ## Goal
 
-Today a device holds one account. The administrator puts accounts into one switcher group, and
-any member can switch to any other member on any device the member is signed in on. That has
-three problems:
+Before 0.7.271 a device held one account. The administrator put accounts into
+one switcher group, and any member could switch to any other member on any
+device the member was signed in on. That had three problems:
 
 1. **It needs the administrator.** A household member cannot add themselves to the television;
    somebody with Settings → Users has to tick a box.
@@ -113,9 +113,10 @@ Read [users.md](users.md) and [profile-switching-spec.md](profile-switching-spec
    restricted mode works as it does today and touches no device record: no entry, no slot, no
    credential.
 
-What this gives up compared with today: an account opened with *nothing* can be entered by anyone
-holding a device that remembers it. That is the feature; the account's owner signed in there on
-purpose, and a PIN remains for a parent's account on a shared television.
+What this gives up compared with 0.7.270: an account opened with *nothing*
+can be entered by anyone holding a device that remembers it. That is the
+feature; the account's owner signed in there on purpose, and a PIN remains for
+a parent's account on a shared television.
 
 ## Data model
 
@@ -527,4 +528,4 @@ The fifth round found seven more:
 | Deleting an empty record dropped the latch | Stated: with no account left there is nothing to protect; listed expired entries count. |
 
 Five rounds were run; the findings fell from 17 to 7 per round and from blockers to medium points.
-Implementation reviews continue per slice.
+The accepted implementation shipped in #1081.
