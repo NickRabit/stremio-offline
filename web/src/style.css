@@ -3999,8 +3999,10 @@ main.view-catalog .catalog-view.catalog-compact .filterbar>:is(.catalog-trigger,
 /* Below the poster column the poster stands beside the title and its facts; the corner tile and the
    phone's "pictures" pill give way to it, and the count rides on the poster. */
 .detail-heading-poster{display:none}
-.library-title-detail.has-poster .hero.has-gallery>.gallery-open{display:none}
-@container detail-top (max-width:999.98px){
+@container detail-top (min-width:0px){
+  .library-title-detail.has-poster .hero.has-gallery>.gallery-open{display:none}
+}
+@container detail-top (width < 1000px){
   .library-title-detail.has-poster .detail-heading.has-heading-poster{display:grid;grid-template-columns:clamp(88px,24cqw,150px) minmax(0,1fr);column-gap:16px;align-items:center;margin-bottom:4px}
   .library-title-detail.has-poster .detail-heading-poster{display:block;position:relative;padding:0;border:0;background:none;border-radius:10px;cursor:zoom-in;min-width:0}
   .detail-heading-poster img{display:block;width:100%;aspect-ratio:2/3;object-fit:cover;border-radius:10px;border:1px solid #ffffff24;box-shadow:0 12px 30px #000b}
@@ -4036,13 +4038,13 @@ main.view-catalog .catalog-view.catalog-compact .filterbar>:is(.catalog-trigger,
 .episode-head .episode-tools>.episode-watched-menu>.episode-watched-menu-arrow{width:13px;height:13px;color:var(--muted)}
 /* The title starts level with the poster's top edge and the ratings sit on its bottom edge; a long
    title or facts line simply grows past the poster. */
-@container detail-top (max-width:999.98px){
+@container detail-top (width < 1000px){
   .library-title-detail.has-poster .detail-heading.has-heading-poster{align-items:stretch}
   .library-title-detail.has-poster .detail-heading-text{display:flex;flex-direction:column;justify-content:flex-start}
   .library-title-detail.has-poster .detail-heading-text h2{line-height:1.1;margin-top:-2px}
   .library-title-detail.has-poster .detail-heading-text>.detail-ratings{margin-top:auto;padding-top:8px}
 }
-@container detail-top (max-width:999.98px){
+@container detail-top (width < 1000px){
   .library-title-detail.has-poster .detail-heading-poster{align-self:start}
 }
 @container detail-top (max-width:520px){
