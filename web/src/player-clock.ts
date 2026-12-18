@@ -7,6 +7,7 @@ export function endsAt(nowMs: number, position: number, duration: number, speed 
   return nowMs + (duration - start) * 1000 / speed;
 }
 
-export function formatEndsAt(epochMs: number): string {
+/** A time of day in the interface's locale: the clock in the player head and the Ends at time. */
+export function formatTimeOfDay(epochMs: number): string {
   return new Intl.DateTimeFormat(localeTag(), { hour: "numeric", minute: "2-digit" }).format(epochMs);
 }

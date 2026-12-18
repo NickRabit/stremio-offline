@@ -3145,6 +3145,24 @@ describe("Player chapters, segments and next episode", () => {
     }
   });
 
+  it("shows the time of day in the head and moves it on the minute while paused", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    vi.setSystemTime(new Date(2026, 10, 19, 21, 0, 30));
+    try {
+      const value = props();
+      await act(async () => {
+        root.render(<ChildModeProvider child={false} catalogue><Player {...value}/></ChildModeProvider>);
+      });
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+
+      expect(host.querySelector(".player-head .player-clock")?.textContent).toBe("21:00");
+      await act(async () => { vi.advanceTimersByTime(30_000); });
+      expect(host.querySelector(".player-head .player-clock")?.textContent).toBe("21:01");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps the finish time steady while playback moves within a minute", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     vi.setSystemTime(new Date(2026, 10, 19, 21, 0));

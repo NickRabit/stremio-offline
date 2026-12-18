@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { loadCatalog, setLocale } from "./i18n";
-import { endsAt, formatEndsAt } from "./player-clock";
+import { endsAt, formatTimeOfDay } from "./player-clock";
 
 afterEach(() => setLocale("en"));
 
@@ -31,17 +31,17 @@ describe("endsAt", () => {
   });
 });
 
-describe("formatEndsAt", () => {
+describe("formatTimeOfDay", () => {
   const instant = new Date(2026, 10, 19, 21, 50);
 
   it("formats English in the interface's 24-hour locale", () => {
     setLocale("en");
-    expect(formatEndsAt(instant.getTime())).toBe("21:50");
+    expect(formatTimeOfDay(instant.getTime())).toBe("21:50");
   });
 
   it("formats Czech in the interface's locale", async () => {
     await loadCatalog("cs");
     setLocale("cs");
-    expect(formatEndsAt(instant.getTime())).toBe("21:50");
+    expect(formatTimeOfDay(instant.getTime())).toBe("21:50");
   });
 });

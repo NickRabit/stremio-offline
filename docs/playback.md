@@ -249,6 +249,9 @@ While the controls are up, the player says when the film or episode will end
 app, in the TV's own 12/24-hour format under the clock on Android TV). It counts
 from the position on screen, so it follows a seek straight away, and it moves on
 while playback is paused.
+The time of day sits in the top-right corner of the player head on every
+platform: on the web and the desktop app in the interface language's clock,
+beside the close button.
 
 A file with two or more chapters gets marks on the timeline, the current
 chapter's name above it, its name in the timeline preview, and a chapter list in
