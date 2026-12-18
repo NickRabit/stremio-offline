@@ -454,7 +454,6 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
     : null;
   const copy = <>
     <div className={`detail-heading${headingPoster ? " has-heading-poster" : ""}${(title?.length ?? 0) > 28 ? " long-title" : ""}`}>
-      {headingPoster}
       <div className="detail-heading-text">
         <h2>{title}</h2>
         {copyPending
@@ -465,6 +464,7 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
             {ratings}
           </>}
       </div>
+      {headingPoster}
     </div>
     {heroExtra}
     {(descriptionLoading || copyPending) && (copyPending || !description)
@@ -538,8 +538,8 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
   const staleTech = lastTech.current?.scope === techScope ? lastTech.current.box : null;
   useLayoutEffect(() => { if (techBox) lastTech.current = { scope: techScope, box: techBox }; });
 
-  // A portrait picture stands beside the title where the detail is wide enough; it opens the same
-  // gallery the corner tile does, and the corner tile takes over again on a narrower screen.
+  // A portrait picture takes the right-hand column on wide details and stands beside the heading
+  // below that; the corner tile remains only where container queries are unavailable.
   const posterColumn = trigger && !trigger.wide
     ? <button type="button" className="detail-poster" title={t("gallery.openHint")} onClick={() => trigger.open()}>
       <img key={trigger.image} src={trigger.image} alt="" onError={hideBroken}/><span><Images/> {trigger.label}</span>
@@ -549,9 +549,12 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
   return <div className={`library-title-detail${posterColumn ? " has-poster" : ""}`}
     style={backdrop ? undefined : { backgroundImage: LIBRARY_HERO_EMPTY_GRADIENT }}>
     <DetailBackdrop url={backdrop}/>
-    <div className="detail-top"><div className="detail-top-grid">{posterColumn}<div className="detail-main">
+    <div className="detail-top">
+    {posterColumn && chipRow ? <div className="detail-chips">{chipRow}</div> : null}
+    <div className="detail-top-grid">
+    <div className="detail-main">
     <DetailHero className="library-detail-hero"
-      {...(chipRow ? { chips: chipRow } : {})}
+      {...(chipRow && !posterColumn ? { chips: chipRow } : {})}
       gallery={trigger ? <button type="button" className={`gallery-open ${trigger.wide ? "wide" : "poster"}`} title={t("gallery.openHint")} onClick={() => trigger.open()}>
         <img key={trigger.image} src={trigger.image} alt="" onError={hideBroken}/><span><Images/> {trigger.label}</span>
       </button> : undefined}
@@ -630,7 +633,7 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
         {added && <><dt>{t("detail.tech.added")}</dt><dd>{added}</dd></>}
       </dl>)}
     {techBox}
-    </div></div></div>
+    </div>{posterColumn}</div></div>
     {episodes}
     {extras}
     {pickerOpen && <SourcePicker own={own} groups={groups} panel={sourceGroups} selected={selected} badgeOf={badgeOf} {...(addonPriority ? { priority: addonPriority } : {})}

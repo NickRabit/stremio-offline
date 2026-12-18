@@ -154,17 +154,36 @@ test("the full detail draws the title's own chips, watch star and follow", async
   await dialog.locator(".dialog-foot").getByRole("button", { name: "Zrušit" }).click();
   await expect(dialog).toHaveCount(0);
 
-  // The row is the hero's own: the title block and the art beside the title stand under it, not
-  // beside it. The poster column, where there is one, runs beside the whole top block by design.
-  const stacked = await main.locator(".library-title-detail").evaluate((surface) => {
-    const row = surface.querySelector(".detail-chips")!.getBoundingClientRect();
-    const heading = surface.querySelector("h2")!.getBoundingClientRect();
-    const art = [...surface.querySelectorAll(".hero .gallery-open, .detail-heading-poster")]
-      .map((node) => node.getBoundingClientRect()).find((box) => box.width > 0);
-    return { rowBottom: row.bottom, headingTop: heading.top, artTop: art?.top ?? null };
+  // The chip row runs across the whole detail. A portrait poster follows it on the right of the
+  // title: the column on wide screens, or the heading poster on narrower ones.
+  const geometry = await main.locator(".library-title-detail").evaluate((surface) => {
+    const box = (node: Element) => {
+      const { left, right, top, bottom, width, height } = node.getBoundingClientRect();
+      return { left, right, top, bottom, width, height };
+    };
+    const row = box(surface.querySelector(".detail-top > .detail-chips")!);
+    const title = box(surface.querySelector("h2")!);
+    const posters = [...surface.querySelectorAll(".detail-poster, .detail-heading-poster")]
+      .map((node) => ({ className: node.className, box: box(node) }))
+      .filter(({ box }) => box.width > 0 && box.height > 0);
+    const gallery = surface.querySelector(".gallery-open");
+    return {
+      rowBottom: row.bottom,
+      rowRight: row.right,
+      title: { left: title.left, right: title.right, top: title.top },
+      posters,
+      galleryVisible: gallery ? box(gallery).width > 0 : false,
+    };
   });
-  expect(stacked.headingTop).toBeGreaterThanOrEqual(stacked.rowBottom - 1);
-  if (stacked.artTop !== null) expect(stacked.artTop).toBeGreaterThanOrEqual(stacked.rowBottom - 1);
+  expect(geometry.posters).toHaveLength(1);
+  const poster = geometry.posters[0]!;
+  const expectedGap = poster.className.includes("detail-poster") ? 20 : 14;
+  expect(poster.box.top - geometry.rowBottom).toBeGreaterThanOrEqual(expectedGap - 2);
+  expect(poster.box.top - geometry.rowBottom).toBeLessThanOrEqual(expectedGap + 2);
+  expect(poster.box.left).toBeGreaterThan(geometry.title.right);
+  expect(Math.abs(poster.box.top - geometry.title.top)).toBeLessThanOrEqual(5);
+  expect(Math.abs(poster.box.right - geometry.rowRight)).toBeLessThanOrEqual(2);
+  expect(geometry.galleryVisible).toBe(false);
 });
 
 test("the full detail shows the saved position it holds and can start over", async ({ page, request }) => {

@@ -249,13 +249,34 @@ describe("LibraryTitleDetail sources", () => {
     expect(onGallery).toHaveBeenLastCalledWith(images, undefined);
   });
 
+  it("puts portrait chips in their own row above the title and poster grid", () => {
+    render({
+      gallery: [poster("/poster.jpg"), still("/still.jpg")],
+      onGallery: vi.fn(),
+      chips: <span className="test-chip">Series</span>,
+    });
+
+    const top = host.querySelector(".detail-top")!;
+    const chips = top.querySelector(":scope > .detail-chips");
+    expect(chips).not.toBeNull();
+    expect(chips!.querySelector(".library-detail-chips .test-chip")!.textContent).toBe("Series");
+    const grid = top.querySelector(":scope > .detail-top-grid")!;
+    expect([...grid.children].map((child) => child.className)).toEqual(["detail-main", "detail-poster"]);
+    const heading = host.querySelector(".detail-heading")!;
+    expect([...heading.children].map((child) => child.className)).toEqual(["detail-heading-text", "detail-heading-poster"]);
+    expect(host.querySelectorAll(".library-detail-chips")).toHaveLength(1);
+    expect(grid.querySelector(".detail-chips")).toBeNull();
+  });
+
   it("keeps the corner gallery and no poster column when the first picture is wide", () => {
     const images = [still("/wide.jpg"), poster("/poster.jpg")];
-    render({ gallery: images, onGallery: vi.fn() });
+    render({ gallery: images, onGallery: vi.fn(), chips: <span className="test-chip">Series</span> });
 
     expect(host.querySelector(".library-title-detail")!.classList.contains("has-poster")).toBe(false);
     expect(host.querySelector(".detail-poster")).toBeNull();
     expect(host.querySelector(".gallery-open img")!.getAttribute("src")).toBe("/wide.jpg");
+    expect(host.querySelector(".detail-top > .detail-chips")).toBeNull();
+    expect(host.querySelector(".hero > .detail-chips .library-detail-chips .test-chip")!.textContent).toBe("Series");
   });
 
   it("falls back to the poster as the corner image when only a poster is known", () => {

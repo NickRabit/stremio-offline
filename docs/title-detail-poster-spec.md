@@ -60,16 +60,16 @@ Files: `web/src/LibraryTitleDetail.tsx`, `web/src/EpisodePicker.tsx`,
 card, hints, saved position, actions, source box) in
 `.detail-top > .detail-top-grid > .detail-main`. `.detail-top` is the size
 container `detail-top`. When the gallery trigger is a portrait picture
-(`trigger && !trigger.wide`) the detail gets `.has-poster` and renders
-`button.detail-poster` (image plus the picture count) before `.detail-main`.
+(`trigger && !trigger.wide`) the detail gets `.has-poster`. The chips and
+actions span the full width above both columns. A wrapped chip row pushes
+the title and poster down together.
 
-- Container at least 1000 px wide: two columns,
-  `clamp(140px, calc(100cqw - 866px), 220px)` and the rest. 866 px is the
-  action row's natural width plus the column gap, so the row never wraps; the
-  poster shrinks before it does.
-- Narrower: no column. `button.detail-heading-poster` inside the hero copy
-  (`.detail-heading > .detail-heading-poster + .detail-heading-text`) stands
-  beside the title, the facts and the ratings. The title is level with the
+- At least 1000 px wide, the title and controls occupy the left column.
+  The right column holds `button.detail-poster` and measures
+  `clamp(140px, calc(100cqw - 866px), 220px)`. The 866 px allowance covers
+  the action row and the column gap.
+- Below 1000 px, `button.detail-heading-poster` sits to the right of the
+  title, facts and ratings. The title is level with the
   poster's top edge and the ratings sit on its bottom edge. A title longer than
   28 characters gets `.long-title` and a smaller size under 520 px.
 - Both posters open the same gallery as the old corner tile. With a poster the
@@ -172,14 +172,14 @@ Change none of it without asking.
 ```
 +--------------------------------------------------------------------------+
 | [SERIES] [trailer] [IMDb] [TMDB] ...                          [i] [x]   | chip row, full width
-| +----------+  Title                                                      |
-| |          |  2017-2026 · Drama · 25 min            IMDb 8.1  TMDB 8.0   |
-| |  poster  |  Two-line synopsis, max 760 px wide ... more               |
-| | 140-220  |  Next episode 01x05 on 19. 12. 2026                         |
-| |   px     |  [01x04 chosen-episode card                       ]         |
-| |  (2:3)   |  [Play v] [To library v] [start over] [watched] [*][+]...  |
-| | [img] 18 |  source that will play ...                                  |
-| +----------+                                                             |
+| Title                                                       +----------+ |
+| 2017-2026 · Drama · 25 min                                  |          | |
+| IMDb 8.1  TMDB 8.0                                          |  poster  | |
+| Two-line synopsis, max 760 px wide ... more                 | 140-220  | |
+| Next episode 01x05 on 19. 12. 2026                          |   px     | |
+| [01x04 chosen-episode card                       ]          |  (2:3)   | |
+| [Play v] [To library v] [start over] [watched] [*][+]...    +----------+ |
+| source that will play ...                                     [img] 18   |
 | Season [1 v]  [Watched v]                     [Season ⇩] [Series ⇩]      | full width again
 | +---------+ 01x01  Title                                                 |
 | |  frame  | Synopsis line one                                            |
@@ -190,7 +190,8 @@ Change none of it without asking.
 +--------------------------------------------------------------------------+
 ```
 
-- Poster column width `clamp(140px, calc(100cqw - 866px), 220px)`, column gap
+- The right column starts level with the title, 20 px below the full chip row.
+  Poster column width `clamp(140px, calc(100cqw - 866px), 220px)`, column gap
   24 px. 2:3, 12 px corners, a soft shadow, accent border and a 2 px lift on hover or
   focus; the picture count in small muted type under it
   (`gallery.stillCount`). The whole poster is one button that opens the
@@ -214,12 +215,12 @@ Change none of it without asking.
 +-------------------------------------+
 | [SERIES] [trailer] [IMDb] ...   [x] |
 |                                     |  14 px gap
-| +-------+  Title (top-aligned)      |
-| |poster |  2017-2026 · Drama ·      |  facts break only between facts
-| |88-150 |  25 min                   |
-| |  px   |                           |
-| |   [18]|  IMDb 8.1  TMDB 8.0       |  ratings on the poster's bottom edge
-| +-------+                           |
+| Title (top-aligned)       +-------+ |
+| 2017-2026 · Drama ·       |poster | |  facts break only between facts
+| 25 min                    |88-150 | |
+|                           |  px   | |
+| IMDb 8.1  TMDB 8.0        |   [18]| |  ratings on the poster's bottom edge
+|                           +-------+ |
 | Synopsis, full width ... more       |
 | Next episode 01x05 on               |
 | 19. 12. 2026                        |  date never split
@@ -228,7 +229,7 @@ Change none of it without asking.
 | Synopsis of the chosen episode ...  |
 | [Play v] [To library v]             |
 | [start over] [watched] [*] [+] ...  |
-| [Watched v] [Season 1          v]   |  quiet menu button beside the select
+| [Season 1          v] [Watched v]   |  quiet menu button beside the select
 | [Season ⇩]  [Series ⇩]              |
 | [frame 112px] 01x01 Title ...       |
 +-------------------------------------+
@@ -352,8 +353,16 @@ Change none of it without asking.
   the heading moved. The watched menu now follows the season selector in
   both the visual layout and keyboard order.
 
+- **2026-12-18** -- Moved portrait artwork to the right below the full chip
+  row, as approved. The layout test exposed 105 px reserved for the former
+  corner tile at intermediate widths. Removed that reservation for portrait
+  details. Verified the right edge, title alignment and gallery in Chrome at
+  1920, 1440, 1280, 1024, 768, 390 and 360 px, plus local, Plex and Emby
+  series on desktop and phone. Wide-only and missing artwork retain the
+  original hero layout.
+
 ## Next step
 
-PR A: check the latest screenshot workflow and CI results on #1079 before
-marking ready. Wait for owner approval to merge. Start PR B (unwatched
-count badge) from the updated main after A merges.
+PR A is ready for review. Check the latest CI results and wait for owner
+approval to merge #1079. Start PR B (unwatched count badge) from the updated
+main after A merges.

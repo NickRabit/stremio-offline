@@ -3966,14 +3966,17 @@ main.view-catalog .catalog-view.catalog-compact .filterbar>:is(.catalog-trigger,
 .detail-top,.detail-top-grid,.detail-main{display:flex;flex-direction:column;gap:inherit;min-width:0}
 .detail-top{position:relative;z-index:1;container:detail-top/inline-size}
 .detail-poster{display:none}
+.library-title-detail.has-poster .detail-top>.detail-chips{margin-bottom:4px}
 @container detail-top (min-width:1000px){
-  .detail-top-grid{display:grid;grid-template-columns:clamp(140px,calc(100cqw - 866px),220px) minmax(0,1fr);column-gap:24px;align-items:start}
-  .detail-poster{display:grid;gap:6px;padding:0;border:0;background:none;border-radius:12px;cursor:zoom-in;text-align:center}
+  .library-title-detail.has-poster .detail-top-grid{display:grid;grid-template-columns:minmax(0,1fr) clamp(140px,calc(100cqw - 866px),220px);column-gap:24px;align-items:start}
+  .library-title-detail.has-poster .detail-top>.detail-chips{margin-bottom:10px}
+  .library-title-detail.has-poster .detail-poster{display:grid;gap:6px;padding:0;border:0;background:none;border-radius:12px;cursor:zoom-in;text-align:center}
   .detail-poster img{display:block;width:100%;aspect-ratio:2/3;object-fit:cover;border-radius:12px;border:1px solid #ffffff1f;box-shadow:0 18px 40px #000a;transition:transform .15s,border-color .15s}
   .detail-poster:hover img,.detail-poster:focus-visible img{border-color:var(--accent);transform:translateY(-2px)}
   .detail-poster span{display:flex;align-items:center;justify-content:center;gap:4px;font-size:10px;color:var(--muted)}
   .detail-poster span svg{width:12px;height:12px}
   .has-poster .hero.has-gallery .detail-copy{max-width:min(100%,760px)}
+  .library-title-detail.has-poster .detail-heading-text h2{margin-top:0}
 }
 /* Episode cards: a frame from the episode, the code, the title, two lines of synopsis and the facts as chips. */
 .episode-list.episode-cards{gap:8px}
@@ -4003,7 +4006,8 @@ main.view-catalog .catalog-view.catalog-compact .filterbar>:is(.catalog-trigger,
   .library-title-detail.has-poster .hero.has-gallery>.gallery-open{display:none}
 }
 @container detail-top (width < 1000px){
-  .library-title-detail.has-poster .detail-heading.has-heading-poster{display:grid;grid-template-columns:clamp(88px,24cqw,150px) minmax(0,1fr);column-gap:16px;align-items:center;margin-bottom:4px}
+  .library-title-detail.has-poster .hero.has-gallery .detail-copy{max-width:none}
+  .library-title-detail.has-poster .detail-heading.has-heading-poster{display:grid;grid-template-columns:minmax(0,1fr) clamp(88px,24cqw,150px);column-gap:16px;align-items:center;margin-bottom:4px}
   .library-title-detail.has-poster .detail-heading-poster{display:block;position:relative;padding:0;border:0;background:none;border-radius:10px;cursor:zoom-in;min-width:0}
   .detail-heading-poster img{display:block;width:100%;aspect-ratio:2/3;object-fit:cover;border-radius:10px;border:1px solid #ffffff24;box-shadow:0 12px 30px #000b}
   .detail-heading-poster span{position:absolute;right:5px;bottom:5px;display:flex;align-items:center;gap:3px;padding:2px 6px;border-radius:99px;background:#0b0e13d9;color:var(--text);font-size:10px;font-weight:700}
@@ -4012,7 +4016,6 @@ main.view-catalog .catalog-view.catalog-compact .filterbar>:is(.catalog-trigger,
   .library-title-detail.has-poster .detail-heading-text h2{text-align:left;margin-top:0}
   .library-title-detail.has-poster .detail-heading-text :is(.original-line,.meta-line){text-align:left}
   .library-title-detail.has-poster .detail-heading-text .detail-ratings{justify-content:flex-start;margin-inline:0;flex-wrap:wrap}
-  .library-title-detail.has-poster .detail-heading.has-heading-poster{margin-top:14px}
 }
 @container detail-top (max-width:520px){
   .library-title-detail.has-poster .detail-heading-text h2{font-size:24px;line-height:1.15}
