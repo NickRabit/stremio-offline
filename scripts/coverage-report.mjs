@@ -77,7 +77,8 @@ const tsxInterop = (node) =>
   node.body.body[0]?.type === "VariableDeclaration" &&
   node.body.body[0].declarations[0]?.init?.value === "default";
 
-const tsxCacheDirectory = path.join(os.tmpdir(), `tsx-${os.userInfo().uid}`);
+const tsxUser = typeof process.geteuid === "function" ? process.geteuid() : os.userInfo().username;
+const tsxCacheDirectory = path.join(os.tmpdir(), `tsx-cache-${tsxUser}`);
 
 const tsxCache = async (dir) => {
   const prefix = path.join(root, dir, "src") + path.sep;
