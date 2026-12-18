@@ -38,7 +38,8 @@ test.describe("language", () => {
 
     // The track preferences are a deliberate choice; a UI language switch leaves them alone.
     await openSettingsSection(page, "Playback and subtitles");
-    await expect(page.getByRole("combobox", { name: "Preferred audio language" })).toHaveValue("cs");
+    // Exact: "Second preferred audio language" names the select beside it.
+    await expect(page.getByRole("combobox", { name: "Preferred audio language", exact: true })).toHaveValue("cs");
   });
 
   test("a server message arrives in the chosen language", async ({ page }) => {

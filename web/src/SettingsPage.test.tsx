@@ -800,6 +800,18 @@ describe("SettingsPage search and external opens", () => {
     await vi.waitFor(() => expect(host.querySelector(".sign-in-rules-settings")?.classList.contains("settings-reveal")).toBe(true));
   });
 
+  it("finds the second audio language by its own title", async () => {
+    await render();
+    const input = host.querySelector<HTMLInputElement>(".settings-search")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, en["settings.audioFallback"]);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const hit = [...host.querySelectorAll<HTMLButtonElement>(".settings-search-hit")]
+      .find((candidate) => candidate.textContent?.includes(en["settings.section.playback"]));
+    expect(hit).toBeTruthy();
+  });
+
   it("reveals the tile shape block searched in Appearance", async () => {
     await render();
     const input = host.querySelector<HTMLInputElement>(".settings-search")!;
