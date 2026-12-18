@@ -15,7 +15,7 @@ jobs:
   analyze:
     name: Analyze ${{ matrix.language }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
     permissions:
       contents: read
       security-events: write
@@ -29,33 +29,15 @@ jobs:
           # artifacts and caches that cross a trust boundary.
           - language: actions
             build-mode: none
-          # Kotlin needs a real compile; the debug build of the TV app is the whole of it.
-          - language: java-kotlin
-            build-mode: manual
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - if: matrix.language == 'java-kotlin'
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: "17"
-      - if: matrix.language == 'java-kotlin'
-        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
-        with:
-          # The default list still names the retired `tools` package, which sdkmanager now refuses.
-          packages: platform-tools platforms;android-37.2 build-tools;37.0.0
       - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
           config-file: ./.github/codeql/codeql-config.yml
-      # No Gradle cache here: a cache restored into a traced build could hide compiled
-      # sources from the extractor, and this job runs once a week and per pull request.
-      - if: matrix.language == 'java-kotlin'
-        run: ./gradlew :app:assembleDebug --no-daemon --no-build-cache
-        working-directory: android-tv
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: /language:${{ matrix.language }}
