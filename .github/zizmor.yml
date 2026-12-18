@@ -1,0 +1,8 @@
+# zizmor runs in the CI `workflows` job. Findings are fixed in the workflows; this file
+# only holds rules the project has decided against, with the reason.
+rules:
+  # It asks for `$/…` in place of `./.github/workflows/…` for a reusable workflow of this
+  # repository. The release path calls ci.yml and image.yml that way and can only be tried by
+  # tagging a release, so the change waits for a release that is run on purpose.
+  self-repository:
+    disable: true
