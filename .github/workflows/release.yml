@@ -10,6 +10,10 @@ on:
   push:
     tags: ["v*.*.*"]
 
+# Every job names the token scopes it needs; the rest get read access only.
+permissions:
+  contents: read
+
 jobs:
   version:
     runs-on: ubuntu-24.04

@@ -31,6 +31,10 @@ on:
         type: boolean
         default: false
 
+# Every job names the token scopes it needs; the rest get read access only.
+permissions:
+  contents: read
+
 jobs:
   # Decides whether this run has to start CI itself. A rerun of this workflow
   # must not add a second CI run for the same commit: a successful one is

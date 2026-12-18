@@ -56,4 +56,7 @@ jobs:
             exit 0
           fi
           git commit -m "test: refresh screenshot baselines"
-          git push origin HEAD:${{ inputs.branch }}
+          # Through the environment, never spliced into the script: a branch name is text.
+          git push origin "HEAD:refs/heads/${BRANCH}"
+        env:
+          BRANCH: ${{ inputs.branch }}
