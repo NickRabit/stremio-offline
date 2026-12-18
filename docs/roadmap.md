@@ -126,6 +126,10 @@ proposed changes.
 
 Shipped in `main`; implementation details live in the linked guides.
 
+- **Fill screen on Android TV** (0.7.277): the Quality panel has a Fill
+  screen row below the speed that crops a 21:9 or 4:3 picture to fill the
+  screen, as the web player's button does; the television keeps the choice,
+  and embedded subtitles stay on screen. [Player controls](playback.md#player-controls).
 - **Second audio language** (0.7.276): when a file has no audio track in the
   account's first language, the player starts the second one instead of a
   hard-coded English. English by default, any language or none, set on the
