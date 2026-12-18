@@ -38,10 +38,10 @@ jobs:
       - run: node --test scripts/check-versions.test.mjs
       - run: node --test scripts/media-server-spike.test.mjs
       - run: npm ci
-      - run: node scripts/check-pinned-actions.mjs
-      - run: node --test scripts/check-pinned-actions.test.mjs
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      - run: node scripts/check-pinned-actions.mjs
+      - run: node --test scripts/check-pinned-actions.test.mjs
       # The server suite drives a real FFmpeg where one is installed (the lead cap, the Dolby
       # Vision filter); without it those tests skip silently and never run anywhere.
       # The runner's Ubuntu mirror sometimes serves the 63 MB of packages at 60 kB/s, which once
