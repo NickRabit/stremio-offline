@@ -324,6 +324,18 @@ describe("EpisodePicker", () => {
     expect(onShow).toHaveBeenLastCalledWith(false);
   });
 
+  it("orders the watched menu between the season select and the downloads", async () => {
+    await act(async () => {
+      root.render(<EpisodePicker episodes={episodes} selectedKey="/show/s01e01.mkv" onPick={() => undefined} loading={false} season={null}
+        onSeason={() => undefined} bulk={{ onSeason: vi.fn(), onSeries: vi.fn() }}
+        watchedMenu={{ onSeason: vi.fn(), onUpTo: vi.fn(), onShow: vi.fn() }}/>);
+    });
+
+    const controls = [...host.querySelectorAll(".episode-tools > .season-select, .episode-tools > .episode-watched-menu, .episode-tools > .episode-bulk")];
+    expect(controls.map((control) => control.classList.contains("season-select") ? "season"
+      : control.classList.contains("episode-watched-menu") ? "watched" : "download")).toEqual(["season", "watched", "download", "download"]);
+  });
+
   it("disables the up-to mark when no episode is selected", async () => {
     await act(async () => {
       root.render(<EpisodePicker episodes={episodes} selectedKey={null} onPick={() => undefined} loading={false} season={null}

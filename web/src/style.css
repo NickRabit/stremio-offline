@@ -3891,9 +3891,9 @@ main.view-catalog .catalog-view.catalog-compact .filterbar>:is(.catalog-trigger,
   /* Season and watched share the first phone row; both downloads share the next. Tiles stay on wide screens. */
   .library-title-detail .episode-head{flex-wrap:wrap}
   .library-title-detail .episode-head>.episode-tools{width:100%;flex-wrap:wrap;justify-content:flex-start;margin-left:0}
-  .library-title-detail .episode-head>.episode-tools>.season-select{flex:1 1 45%;min-width:110px;order:0}
-  .library-title-detail .episode-head>.episode-tools>.episode-watched-menu{flex:1 1 45%;order:1;justify-content:center;padding-inline:12px;white-space:nowrap}
-  .library-title-detail .episode-head>.episode-tools>.episode-bulk{flex:1 1 45%;min-width:0;order:2;justify-content:center;text-align:center;white-space:normal;line-height:1.2}
+  .library-title-detail .episode-head>.episode-tools>.season-select{flex:1 1 45%;min-width:110px}
+  .library-title-detail .episode-head>.episode-tools>.episode-watched-menu{flex:1 1 45%;justify-content:center;padding-inline:12px;white-space:nowrap}
+  .library-title-detail .episode-head>.episode-tools>.episode-bulk{flex:1 1 45%;min-width:0;justify-content:center;text-align:center;white-space:normal;line-height:1.2}
   .library-title-detail .season-tiles{display:none}
   .catalogue-episodes .episode-list button{grid-template-columns:42px minmax(0,1fr) auto auto}
 }
@@ -3941,16 +3941,16 @@ main.view-catalog .catalog-view.catalog-compact .filterbar>:is(.catalog-trigger,
 /* The hero's placeholders take the room the lines they stand for will take (original name, facts,
    ratings; a clamped synopsis with its "more"; the crew), so nothing below drops when they land. */
 @media(min-width:701px){
-  .library-title-detail .detail-copy>.detail-copy-skeleton{box-sizing:border-box;height:77px;margin:6px 0 0;align-content:start}
+  .library-title-detail .detail-heading-text>.detail-copy-skeleton{box-sizing:border-box;height:77px;margin:6px 0 0;align-content:start}
   .library-title-detail .detail-copy>.library-detail-synopsis.detail-skeleton{box-sizing:border-box;height:80px;margin:6px 0 0;align-content:start}
   .library-title-detail .detail-copy>.detail-crew-skeleton{box-sizing:border-box;height:19px;margin:6px 0;display:flex;align-items:center}
 }
 @media(max-width:700px){
-  .library-title-detail .detail-copy>.detail-copy-skeleton{box-sizing:border-box;height:82px;margin:6px 0 0;align-content:start;justify-items:center}
+  .library-title-detail .detail-heading-text>.detail-copy-skeleton{box-sizing:border-box;height:82px;margin:6px 0 0;align-content:start;justify-items:center}
   .library-title-detail .detail-copy>.library-detail-synopsis.detail-skeleton{box-sizing:border-box;height:61px;margin:6px 0 0;align-content:start}
   .library-title-detail .detail-copy>.detail-crew-skeleton{box-sizing:border-box;height:37px;margin:6px 0;display:flex;align-items:center;justify-content:center}
   /* The original name keeps one line, the crew two, whether they arrive short or long. */
-  .library-title-detail .detail-copy>.original-line{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .library-title-detail .detail-heading-text>.original-line{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .library-title-detail .detail-copy>.detail-crew{min-height:calc(13px * 1.42 * 2);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 }
 /* On a phone the episode's name gets two lines from the start, so a long one arriving late does

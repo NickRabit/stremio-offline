@@ -109,7 +109,7 @@ the finished branch: Grok, read-only, fresh context.
 
 1. Episode cards in the other full details:
    - Remote libraries (`RemoteLibraryBrowser`, the `EpisodePicker` built from
-     `pickerEpisodes`): `still` from `RemoteItem.wide`, `overview` from
+     `pickerEpisodes`): `still` from `RemoteItem.wide ?? RemoteItem.poster`, `overview` from
      `RemoteItem.overview` (skip it when it equals the episode name), `cards`
      on.
    - Local library series (`App.tsx`, the `EpisodePicker` passed as
@@ -257,8 +257,8 @@ Change none of it without asking.
 
 ## Handoff notes
 
-- **State.** PR A head `b725fbc1` on `feature/detail-poster-episode-cards`:
-  slice 0, slice 1, the e2e fix, this document. CI green at `8742a214`.
+- **State.** PR A on `feature/detail-poster-episode-cards`:
+  slice 0, slice 1, the e2e fix, image recovery, spoiler protection and this document.
 - **What is left on PR A**: see **Next step**.
 - **Traps found so far.**
   - `.detail-top` is a size container (`container-type: inline-size`). A size
@@ -331,11 +331,29 @@ Change none of it without asking.
   second model was attempted twice and failed on the provider's capacity
   before it produced findings; retry it before the PR is marked ready.
 
+- **2026-12-18** -- Matched the three missing catalogue stills to HTTP 404
+  responses in the image cache logs. The other two stills in the season
+  returned JPEGs. Both the list and the chosen card now show the code for a
+  missing or broken image and restore a successful retry. An episode with
+  only primary artwork also gets a frame in the remote list. The chosen
+  episode follows the list's spoiler rule in local and remote libraries.
+  The new regression tests failed before each fix.
+- **2026-12-18** -- Checked a local series, Plex, Emby and the catalogue on
+  an isolated preview with spoilers hidden and visible. Compared the same
+  specials before and after at 1440, 768, 390 and 360 px and opened the
+  gallery at each width. Kept the season selector readable on narrow phones
+  and left the corner tile available without container queries. Fixed a
+  pagination test that accidentally retried a failed page when scrolling
+  and clicking triggered two requests. Ten consecutive Docker runs passed.
+  Rebased onto main after the account changes and bumped to 0.7.272.
+
+- **2026-12-18** -- The independent review confirmed the chosen-card spoiler
+  defect. Restored the original-title and loading placeholder rules after
+  the heading moved. The watched menu now follows the season selector in
+  both the visual layout and keyboard order.
+
 ## Next step
 
-PR A: wait for green CI on the e2e fix; retry the second model's cold review
-of the branch (read-only; the brief is kept with the task files); look at a
-remote-library and a local-library series by hand (cards, spoilers); then
-screenshots of the full detail at desktop, tablet and phone, the version bump
-from fresh `origin/main`, the screenshot-baseline workflow on the branch, and
-the PR marked ready. After that PR B (unwatched count badge).
+PR A: check the latest screenshot workflow and CI results on #1079 before
+marking ready. Wait for owner approval to merge. Start PR B (unwatched
+count badge) from the updated main after A merges.

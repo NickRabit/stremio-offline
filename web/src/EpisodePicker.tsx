@@ -118,6 +118,11 @@ export function EpisodePicker({ episodes, selectedKey, onPick, loading, season, 
             onChange={(event) => chooseSeason(Number(event.target.value))}>
             {seasons.map((value) => <option key={value} value={value}>{value === 0 ? t("episodes.specials") : t("episodes.seasonNumber", { season: value })}</option>)}
           </select>}
+          {watchedMenu && episodes.length > 0 && <button ref={watchedMenuTrigger} type="button" className="episode-watched-menu"
+            aria-haspopup="menu" aria-expanded={watchedMenuOpen} aria-label={t("episodes.watchedMenu")}
+            onClick={() => setWatchedMenuOpen((open) => !open)}>
+            <Check/> {t("detail.action.watched")} <ChevronDown className="episode-watched-menu-arrow" aria-hidden="true"/>
+          </button>}
           {bulk && episodes.length > 0 && <button type="button" className="episode-bulk"
             title={activeSeason === 0 ? t("episodes.downloadSpecials") : t("episodes.downloadSeason", { season: activeSeason })}
             onClick={() => bulk.onSeason(activeSeason)}>
@@ -125,11 +130,6 @@ export function EpisodePicker({ episodes, selectedKey, onPick, loading, season, 
           </button>}
           {bulk && episodes.length > 0 && <button type="button" className="episode-bulk" title={t("episodes.downloadShow")} onClick={bulk.onSeries}>
             <Download/> {t("episodes.wholeShow")}
-          </button>}
-          {watchedMenu && episodes.length > 0 && <button ref={watchedMenuTrigger} type="button" className="episode-watched-menu"
-            aria-haspopup="menu" aria-expanded={watchedMenuOpen} aria-label={t("episodes.watchedMenu")}
-            onClick={() => setWatchedMenuOpen((open) => !open)}>
-            <Check/> {t("detail.action.watched")} <ChevronDown className="episode-watched-menu-arrow" aria-hidden="true"/>
           </button>}
           <span>{visibleEpisodes.length}</span>
         </div>
