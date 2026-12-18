@@ -304,6 +304,53 @@ describe("LocalLibraryDetail discovery", () => {
   });
 });
 
+describe("LocalLibraryDetail episode cards", () => {
+  const chosenEpisode = (over: Partial<Extract<LocalDetailItem, { kind: "file" }>> = {}) => file({
+    path: "Show/S01E02.mkv",
+    label: "S01E02.mkv",
+    season: 1,
+    episode: 2,
+    wide: "/episode-wide.jpg",
+    description: "A secret episode synopsis.",
+    progress: { position: 0, duration: 100 },
+    ...over,
+  });
+  const episodes = <div className="episodes-placeholder"/>;
+
+  it("hides the chosen episode's frame and synopsis under spoilers until it is watched or started", async () => {
+    await render(chosenEpisode(), {
+      episodes,
+      hideSpoilers: true,
+      watchState: { watched: false, onToggle: vi.fn() },
+    });
+
+    const card = host.querySelector(".episode-card")!;
+    expect(card.querySelector("img")).toBeNull();
+    expect(card.querySelector(".episode-card-overview")!.textContent).toBe("");
+    expect(host.querySelector(".library-detail-synopsis")?.textContent ?? "").not.toContain("A secret episode synopsis.");
+  });
+
+  it("keeps the chosen episode's frame and synopsis visible under spoilers once watched or started", async () => {
+    await render(chosenEpisode(), {
+      episodes,
+      hideSpoilers: true,
+      watchState: { watched: true, onToggle: vi.fn() },
+    });
+    let card = host.querySelector(".episode-card")!;
+    expect(card.querySelector("img")!.getAttribute("src")).toBe("/episode-wide.jpg");
+    expect(card.querySelector(".episode-card-overview")!.textContent).toBe("A secret episode synopsis.");
+
+    await render(chosenEpisode({ progress: { position: 30, duration: 100 } }), {
+      episodes,
+      hideSpoilers: true,
+      watchState: { watched: false, onToggle: vi.fn() },
+    });
+    card = host.querySelector(".episode-card")!;
+    expect(card.querySelector("img")!.getAttribute("src")).toBe("/episode-wide.jpg");
+    expect(card.querySelector(".episode-card-overview")!.textContent).toBe("A secret episode synopsis.");
+  });
+});
+
 describe("LocalLibraryDetail actions", () => {
   it("offers no bulk download menu for a local series", async () => {
     identityHandler = () => json(identity({ kind: "series", bound: { type: "series", id: "tt9", name: "Show" } }));

@@ -467,12 +467,19 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
     : "";
   const pieces = TitleExtraFacts({ extras: titleExtras.extras, language: locale, name });
   const scores = ratingsFrom(titleExtras.extras, snapshot);
+  // The card view shows a frame and the synopsis only for an episode the viewer has seen or started
+  // when spoilers are hidden, the same rule as the chosen-episode card.
+  const spoilerFree = (video: (typeof videos)[number]) => !hideSpoilers
+    || (video.id != null && Boolean(startedEpisodeIds?.has(String(video.id))))
+    || episodeWatched(watched.answer, video.season, video.episode);
   const catalogueEpisodes = videos.map((video, index) => ({
     key: String(video.id ?? index),
     ...(video.season != null ? { season: video.season } : {}),
     ...(video.episode != null ? { episode: video.episode } : {}),
     ...(video.title || video.name ? { title: video.title || video.name } : {}),
     watched: type === "series" && episodeWatched(watched.answer, video.season, video.episode),
+    ...(spoilerFree(video) && video.thumbnail ? { still: video.thumbnail } : {}),
+    ...(spoilerFree(video) && video.overview && video.overview.trim() !== (video.title || video.name || "").trim() ? { overview: video.overview } : {}),
   }));
   const episodeIndex = episode ? videos.indexOf(episode) : -1;
   const selectedEpisode = episodeIndex >= 0 ? catalogueEpisodes[episodeIndex] : episode?.id == null ? undefined
@@ -551,7 +558,15 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
     {...(shownRating ? { rating: new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(shownRating.rating) } : {})}
     {...(progress && progress.duration > 0 && progress.position > 0 ? { remainingMinutes: (progress.duration - progress.position) / 60 } : {})}/> : undefined;
   const episodePicker = type !== "series" ? undefined : <EpisodePicker
-    episodes={episodeTexts?.size ? pickerEpisodes.map((row) => episodeTexts.get(row.key)?.title ? { ...row, title: episodeTexts.get(row.key)!.title! } : row) : pickerEpisodes}
+    episodes={episodeTexts?.size ? pickerEpisodes.map((row) => {
+      const text = episodeTexts.get(row.key);
+      return {
+        ...row,
+        ...(text?.title ? { title: text.title } : {}),
+        ...(text?.overview && row.overview !== undefined ? { overview: text.overview } : {}),
+      };
+    }) : pickerEpisodes}
+    cards
     selectedKey={selectedKey}
     onPick={(key) => {
       const index = pickerEpisodes.findIndex((candidate) => candidate.key === key);

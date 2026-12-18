@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { EpisodeCard, EpisodePicker, type PickerEpisode } from "./EpisodePicker";
 import type { EpisodeRating } from "./episode-ratings";
 import { setLocale, t } from "./i18n";
+import { BROKEN_RETRY_MS } from "./settings-ui";
 
 const episodes: PickerEpisode[] = [
   { key: "/show/special.mkv", season: 0, episode: 1, title: "Special" },
@@ -11,16 +12,18 @@ const episodes: PickerEpisode[] = [
   { key: "/show/s02e01.mkv", season: 2, episode: 1, title: "Second season" },
 ];
 
-function Harness({ selected = null, onPick = vi.fn(), ratings, seasonPosters }: {
+function Harness({ selected = null, onPick = vi.fn(), ratings, seasonPosters, cards = false, rows = episodes }: {
   selected?: string | null;
   onPick?: (key: string) => void;
   ratings?: ReadonlyMap<string, EpisodeRating>;
   seasonPosters?: ReadonlyMap<number, string>;
+  cards?: boolean;
+  rows?: PickerEpisode[];
 }) {
   const [selectedKey, setSelectedKey] = useState(selected);
   const [season, setSeason] = useState<number | null>(null);
   return <EpisodePicker
-    episodes={episodes}
+    episodes={rows}
     selectedKey={selectedKey}
     onPick={(key) => { onPick(key); setSelectedKey(key); }}
     loading={false}
@@ -28,6 +31,7 @@ function Harness({ selected = null, onPick = vi.fn(), ratings, seasonPosters }: 
     onSeason={setSeason}
     ratings={ratings}
     seasonPosters={seasonPosters}
+    cards={cards}
   />;
 }
 
@@ -45,6 +49,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  vi.useRealTimers();
 });
 
 const click = async (element: Element | null) => {
@@ -188,6 +193,107 @@ describe("EpisodePicker", () => {
     expect(host.querySelectorAll(".episode-list button")[1]!.querySelector(".episode-watched")).toBeNull();
   });
 
+  it("draws card frames, codes and synopses, and puts the code in an empty frame", async () => {
+    const rows = [
+      { key: "/with", season: 1, episode: 2, title: "With frame", still: "/frame.jpg", overview: "What happens." },
+      { key: "/without", season: 1, episode: 3, title: "Without frame" },
+    ];
+    await act(async () => { root.render(<Harness rows={rows} cards/>); });
+
+    const cards = host.querySelectorAll<HTMLButtonElement>(".episode-cards .episode-card-row");
+    expect(cards).toHaveLength(2);
+    expect(cards[0]!.querySelector(".episode-row-still img")!.getAttribute("src")).toBe("/frame.jpg");
+    expect(cards[0]!.querySelector(".episode-row-overview")!.textContent).toBe("What happens.");
+    expect(cards[0]!.querySelector(".episode-row-code")!.textContent).toBe("01×02");
+    expect(cards[1]!.querySelector(".episode-row-still img")).toBeNull();
+    expect(cards[1]!.querySelector(".episode-row-still b")!.textContent).toBe("01×03");
+    expect(cards[1]!.querySelector(".episode-row-still b")!.getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it("hides a failed card still for one delayed retry, then recovers when it loads", async () => {
+    vi.useFakeTimers();
+    const rows = [
+      { key: "/broken", season: 1, episode: 2, title: "Broken", still: "/broken.jpg", progress: 0.4 },
+      { key: "/working", season: 1, episode: 3, title: "Working", still: "/working.jpg", progress: 0.2 },
+    ];
+    await act(async () => { root.render(<Harness rows={rows} cards/>); });
+
+    const cards = host.querySelectorAll<HTMLButtonElement>(".episode-card-row");
+    const broken = cards[0]!;
+    const image = broken.querySelector("img")!;
+    const assigned = vi.spyOn(image, "src", "set");
+    await act(async () => { image.dispatchEvent(new Event("error")); });
+
+    expect(image.isConnected).toBe(true);
+    expect(image.classList.contains("broken")).toBe(true);
+    const fallback = broken.querySelector(".episode-row-still b")!;
+    expect(fallback.textContent).toBe("01×02");
+    expect(fallback.getAttribute("aria-hidden")).toBe("true");
+    expect((broken.querySelector(".episode-progress") as HTMLElement).style.width).toBe("40%");
+
+    const sibling = cards[1]!;
+    expect(sibling.querySelector("img")!.getAttribute("src")).toBe("/working.jpg");
+    expect(sibling.querySelector(".episode-row-still b")).toBeNull();
+    expect((sibling.querySelector(".episode-progress") as HTMLElement).style.width).toBe("20%");
+
+    act(() => { vi.advanceTimersByTime(BROKEN_RETRY_MS); });
+    expect(assigned).toHaveBeenCalledWith("/broken.jpg");
+    expect(assigned).toHaveBeenCalledTimes(1);
+
+    await act(async () => { image.dispatchEvent(new Event("load")); });
+    expect(image.classList.contains("broken")).toBe(false);
+    expect(broken.querySelector(".episode-row-still b")).toBeNull();
+    expect((broken.querySelector(".episode-progress") as HTMLElement).style.width).toBe("40%");
+  });
+
+  it("recovers a card whose failed still is replaced by another source", async () => {
+    vi.useFakeTimers();
+    const rows = [{ key: "/episode", season: 1, episode: 2, title: "Episode", still: "/old.jpg", progress: 0.4 }];
+    await act(async () => { root.render(<Harness rows={rows} cards/>); });
+    const failed = host.querySelector<HTMLImageElement>(".episode-card-row img")!;
+    await act(async () => { failed.dispatchEvent(new Event("error")); });
+    expect(failed.classList.contains("broken")).toBe(true);
+    expect(host.querySelector(".episode-card-row b")!.getAttribute("aria-hidden")).toBe("true");
+
+    await act(async () => {
+      root.render(<Harness rows={[{ ...rows[0]!, still: "/new.jpg" }]} cards/>);
+    });
+
+    const image = host.querySelector<HTMLImageElement>(".episode-card-row img")!;
+    expect(image).not.toBe(failed);
+    expect(image.getAttribute("src")).toBe("/new.jpg");
+    expect(image.classList.contains("broken")).toBe(false);
+    expect(host.querySelector(".episode-card-row b")).toBeNull();
+    expect((host.querySelector(".episode-progress") as HTMLElement).style.width).toBe("40%");
+  });
+
+  it("draws card length, rating and watched chips", async () => {
+    const rows = [{ key: "/a", season: 1, episode: 1, title: "A", runtimeMinutes: 49, watched: true }];
+    const ratings = new Map<string, EpisodeRating>([["/a", { rating: 8.4, votes: 1234 }]]);
+    await act(async () => { root.render(<Harness rows={rows} ratings={ratings} cards/>); });
+
+    const card = host.querySelector(".episode-card-row")!;
+    expect(card.querySelector(".episode-length")!.textContent).toBe(t("episodes.minutes", { minutes: 49 }));
+    expect(card.querySelector(".episode-rating")).not.toBeNull();
+    expect(card.querySelector(".episode-watched")).not.toBeNull();
+  });
+
+  it("picks a card in place and marks the chosen card as pressed", async () => {
+    const onPick = vi.fn();
+    const rows = [
+      { key: "/a", season: 1, episode: 1, title: "A" },
+      { key: "/b", season: 1, episode: 2, title: "B" },
+    ];
+    await act(async () => { root.render(<Harness rows={rows} cards selected="/a" onPick={onPick}/>); });
+
+    let cards = host.querySelectorAll<HTMLButtonElement>(".episode-card-row");
+    expect(cards[0]!.getAttribute("aria-pressed")).toBe("true");
+    await click(cards[1]!);
+    expect(onPick).toHaveBeenCalledWith("/b");
+    cards = host.querySelectorAll<HTMLButtonElement>(".episode-card-row");
+    expect(cards[1]!.getAttribute("aria-pressed")).toBe("true");
+  });
+
   it("offers season, up-to and show watched marks and calls their actions", async () => {
     const onSeason = vi.fn();
     const onUpTo = vi.fn();
@@ -198,6 +304,7 @@ describe("EpisodePicker", () => {
     });
 
     const trigger = host.querySelector<HTMLButtonElement>(".episode-watched-menu")!;
+    expect(trigger.getAttribute("aria-label")).toBe(t("episodes.watchedMenu"));
     const choose = async (label: string) => {
       await click(trigger);
       const item = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((button) => button.textContent === label);
@@ -215,6 +322,18 @@ describe("EpisodePicker", () => {
     expect(onShow).toHaveBeenLastCalledWith(true);
     await choose(t("episodes.markShowUnwatched"));
     expect(onShow).toHaveBeenLastCalledWith(false);
+  });
+
+  it("orders the watched menu between the season select and the downloads", async () => {
+    await act(async () => {
+      root.render(<EpisodePicker episodes={episodes} selectedKey="/show/s01e01.mkv" onPick={() => undefined} loading={false} season={null}
+        onSeason={() => undefined} bulk={{ onSeason: vi.fn(), onSeries: vi.fn() }}
+        watchedMenu={{ onSeason: vi.fn(), onUpTo: vi.fn(), onShow: vi.fn() }}/>);
+    });
+
+    const controls = [...host.querySelectorAll(".episode-tools > .season-select, .episode-tools > .episode-watched-menu, .episode-tools > .episode-bulk")];
+    expect(controls.map((control) => control.classList.contains("season-select") ? "season"
+      : control.classList.contains("episode-watched-menu") ? "watched" : "download")).toEqual(["season", "watched", "download", "download"]);
   });
 
   it("disables the up-to mark when no episode is selected", async () => {
@@ -241,14 +360,40 @@ describe("EpisodeCard", () => {
     expect(card.querySelector("img")!.getAttribute("src")).toBe("/still.jpg");
 
     await act(async () => { root.render(<EpisodeCard episode={{ key: "/a", season: 1, episode: 1, title: "Pilot" }}/>); });
-    // The still's box and the text lines stay, empty, so the card never changes height as they land.
+    // The still's box and the text lines keep their room, with the code standing in until a frame arrives.
     expect(host.querySelector(".episode-card-still")).not.toBeNull();
     expect(host.querySelector(".episode-card img")).toBeNull();
+    expect(host.querySelector(".episode-card-still b")!.textContent).toBe("01×01");
+    expect(host.querySelector(".episode-card-still b")!.getAttribute("aria-hidden")).toBe("true");
     expect(host.querySelector(".episode-card-meta")!.textContent).toBe("");
     expect(host.querySelector(".episode-card-overview")!.textContent).toBe("");
 
     await act(async () => { root.render(<EpisodeCard episode={{ key: "/a", season: 1, episode: 1, title: "Pilot" }} overview="Pilot"/>); });
     expect(host.querySelector(".episode-card-overview")!.textContent).toBe("");
+  });
+
+  it("hides a failed chosen still for one retry, then recovers when it loads", async () => {
+    vi.useFakeTimers();
+    await act(async () => {
+      root.render(<EpisodeCard episode={{ key: "/a", season: 2, episode: 1, title: "Pilot" }} still="/broken.jpg"/>);
+    });
+    const still = host.querySelector(".episode-card-still")!;
+    const image = still.querySelector("img")!;
+    const assigned = vi.spyOn(image, "src", "set");
+    await act(async () => { image.dispatchEvent(new Event("error")); });
+
+    expect(image.isConnected).toBe(true);
+    expect(image.classList.contains("broken")).toBe(true);
+    expect(still.querySelector("b")!.textContent).toBe("02×01");
+    expect(still.querySelector("b")!.getAttribute("aria-hidden")).toBe("true");
+
+    act(() => { vi.advanceTimersByTime(BROKEN_RETRY_MS); });
+    expect(assigned).toHaveBeenCalledWith("/broken.jpg");
+    expect(assigned).toHaveBeenCalledTimes(1);
+
+    await act(async () => { image.dispatchEvent(new Event("load")); });
+    expect(image.classList.contains("broken")).toBe(false);
+    expect(host.querySelector(".episode-card-still b")).toBeNull();
   });
 });
 

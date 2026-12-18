@@ -4740,7 +4740,7 @@ export function App() {
       {view === "library" && <section ref={libraryPageRef} hidden={catalogueDetail ? true : undefined} className={`library-page${remoteRootsPresent && !remoteOpen && !browsePath && !localDetail ? " library-remote-roots" : ""}${(remoteOpen ? remoteCompact : libraryCompact) ? " library-compact" : ""}`} {...chromeGestures(() => browseScrollRef.current)} onKeyDown={(event) => { if (event.key === "Escape") setMenuFor(null); }} onClick={() => menuFor && setMenuFor(null)}>
         {searchReturn && <button type="button" className="search-return" onClick={returnToSearch}><ChevronLeft/> {t("searchAll.backToSearch")}</button>}
         <Heading eyebrow={t("library.eyebrow")} title={t("library.title")}/>
-        <LazyScreenBoundary><Suspense fallback={remoteRootsFallback}><RemoteLibraryBrowser.Screen onRootPresenceChange={setRemoteRootsPresent} hideRoots={Boolean(browsePath) || Boolean(localDetail)} audioLanguage={settings.audioLanguage} subtitleLanguage={settings.subtitleLanguage} secondSubtitleLanguage={settings.secondSubtitleLanguage ?? "en"} subtitleMenuPreferredOnly={settings.subtitleMenuPreferredOnly === true} onError={fail}
+        <LazyScreenBoundary><Suspense fallback={remoteRootsFallback}><RemoteLibraryBrowser.Screen onRootPresenceChange={setRemoteRootsPresent} hideRoots={Boolean(browsePath) || Boolean(localDetail)} audioLanguage={settings.audioLanguage} subtitleLanguage={settings.subtitleLanguage} secondSubtitleLanguage={settings.secondSubtitleLanguage ?? "en"} subtitleMenuPreferredOnly={settings.subtitleMenuPreferredOnly === true} onError={fail} hideSpoilers={settings.hideSpoilers === true}
           sourceProfiles={sourceProfiles} defaultSort={defaultStreamSort}
           libraryTileShape={settings.libraryTileShape} onToggleLibraryShape={() => void toggleShape("libraryTileShape")}
           views={views} onPersistPrefs={persistRemotePrefs}
@@ -4927,13 +4927,25 @@ export function App() {
             <LocalLibraryDetail key={seriesEpisode.path}
             {...localLibraryDetailProps({ kind: "file", ...seriesEpisode, series: { name: openLocalSeries.catalogName || openLocalSeries.name } }, {
               episodes: <EpisodePicker
-                episodes={localSeriesState.episodes.map((file) => ({
-                  key: file.path,
-                  ...(file.season != null ? { season: file.season } : {}),
-                  ...(file.episode != null ? { episode: file.episode } : {}),
-                  title: episodeName(file),
-                  watched: episodeWatched(localWatched.answer, file.season ?? undefined, file.episode ?? undefined),
-                }))}
+                episodes={localSeriesState.episodes.map((file) => {
+                  const title = episodeName(file);
+                  const watched = episodeWatched(localWatched.answer, file.season ?? undefined, file.episode ?? undefined);
+                  const spoilersVisible = settings.hideSpoilers !== true || watched || (file.progress?.position ?? 0) > 0;
+                  const progress = file.progress && file.progress.position > 0 && file.progress.duration > 0
+                    ? Math.min(1, Math.max(0, file.progress.position / file.progress.duration))
+                    : undefined;
+                  return {
+                    key: file.path,
+                    ...(file.season != null ? { season: file.season } : {}),
+                    ...(file.episode != null ? { episode: file.episode } : {}),
+                    title,
+                    watched,
+                    ...(spoilersVisible && file.wide ? { still: file.wide } : {}),
+                    ...(spoilersVisible && file.description && file.description.trim() !== title.trim() ? { overview: file.description } : {}),
+                    ...(progress !== undefined ? { progress } : {}),
+                  };
+                })}
+                cards
                 selectedKey={seriesEpisode.path}
                 onPick={(path) => setLocalSeriesEpisode({ path })}
                 loading={false}
@@ -4965,7 +4977,7 @@ export function App() {
                 setMenuFor(null);
                 setLocalFolderView(openLocalSeries.path);
               },
-            })}/>
+            })} hideSpoilers={settings.hideSpoilers === true}/>
           </> : null : <>
         {!browsePath && !scanHintDismissed && !libraryScan?.finishedAt && (browse?.total ?? 0) >= 10 && <div className="library-scan-hint" role="status">
           <span>{t("library.scanHint")}</span>

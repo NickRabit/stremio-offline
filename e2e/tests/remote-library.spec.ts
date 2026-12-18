@@ -773,7 +773,8 @@ test("remote detail actions align across phone tablet and desktop", async ({ pag
     await page.locator(".remote-browse-panel .browse-item").filter({ hasText: "Film One" }).locator(".library-open").click();
     const detail = page.locator(".remote-browse-panel .library-title-detail");
     await expect(detail.getByRole("button", { name: "Přehrát od začátku", exact: true })).toBeVisible();
-    await expect(detail.locator(".gallery-open")).toBeVisible();
+    // A portrait picture stands as the poster, beside the whole top block or beside the title; just one shows.
+    await expect(detail.locator(":is(.detail-poster, .detail-heading-poster, .gallery-open):visible")).toHaveCount(1);
     await expect(detail.locator(".detail-ratings a")).toHaveCount(3);
     await checkDetailActions(page, detail);
     await detail.locator(".library-detail-actions").scrollIntoViewIfNeeded();

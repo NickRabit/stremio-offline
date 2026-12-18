@@ -148,7 +148,7 @@ function nextEpisodeLine(episode: string, date: string): ReactNode {
   const [before, rest] = text.split("\u0000");
   if (rest === undefined) return text;
   const [middle, after] = rest.split("\u0001");
-  return <>{before}<b>{episode}</b>{middle}{date}{after ?? ""}</>;
+  return <>{before}<b>{episode}</b>{middle}<span className="next-episode-date">{date}</span>{after ?? ""}</>;
 }
 
 function PersonButton({ name, onSearch, children }: { name: string; onSearch: (name: string) => void; children: ReactNode }) {
