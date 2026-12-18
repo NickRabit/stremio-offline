@@ -243,12 +243,19 @@ export function registerContentRoutes(app: express.Application, deps: ContentDep
     let onlyPaths: Set<string> | undefined;
     if (matchedPaths) {
       onlyPaths = new Set<string>();
-      for (const path of matchedPaths) {
-        addAncestors(onlyPaths, path);
-        for (const tree of statusTrees) {
-          if (path !== tree.root && !path.startsWith(`${tree.root}/`)) continue;
-          for (const candidate of tree.paths) {
-            if (candidate === path || candidate.startsWith(`${path}/`)) onlyPaths.add(candidate);
+      for (const path of matchedPaths) addAncestors(onlyPaths, path);
+      // A path inside a matching title lists when it, or a folder of it within that title,
+      // survived every filter. Each path walks up to its title's root once: linear in the paths
+      // and their depth, where comparing every match with every path was quadratic.
+      for (const tree of statusTrees) {
+        for (const candidate of tree.paths) {
+          let probe = candidate;
+          for (;;) {
+            if (matchedPaths.has(probe)) { onlyPaths.add(candidate); break; }
+            if (probe === tree.root) break;
+            const cut = probe.lastIndexOf("/");
+            if (cut < 0) break;
+            probe = probe.slice(0, cut);
           }
         }
       }
