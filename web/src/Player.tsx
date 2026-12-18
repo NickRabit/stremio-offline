@@ -637,8 +637,16 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       timer = window.setTimeout(tick, 60_000 - current % 60_000);
     };
     tick();
+    // A hidden tab or a sleeping phone holds the timeout back; coming back shows the real minute.
+    const wake = () => {
+      if (document.visibilityState !== "visible") return;
+      if (timer !== undefined) window.clearTimeout(timer);
+      tick();
+    };
+    document.addEventListener("visibilitychange", wake);
     return () => {
       if (timer !== undefined) window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", wake);
     };
   }, [open]);
   const controlsTimerRef = useRef<number | undefined>(undefined);
