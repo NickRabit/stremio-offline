@@ -126,6 +126,9 @@ proposed changes.
 
 Shipped in `main`; implementation details live in the linked guides.
 
+- **Clock in the web player** (0.7.278): the time of day in the web and
+  desktop player's head, beside the close button, as on the television; it
+  moves on the minute while paused and catches up when a hidden tab returns.
 - **Fill screen on Android TV** (0.7.277): the Quality panel has a Fill
   screen row below the speed that crops a 21:9 or 4:3 picture to fill the
   screen, as the web player's button does; the television keeps the choice,
