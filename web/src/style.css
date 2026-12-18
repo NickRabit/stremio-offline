@@ -1185,7 +1185,7 @@ img.broken{visibility:hidden}
   /* With the status filter beside the sorting, the three share the first row in equal parts, so
      the buttons still fit on the second and the tools stay two rows tall. */
   .library-page .browse-fold-inner:has(>select.status-filter) .search-input{grid-column:1/3}
-  .library-page .browse-fold-inner:has(>select.status-filter)>select{grid-column:3/5}
+  .library-page .browse-fold-inner:has(>select.status-filter)>select:not(.status-filter){grid-column:3/5}
   .library-page .browse-fold-inner>select.status-filter{grid-column:5/-1}
   .library-page .browse-fold-inner>button,.library-page .browse-fold-inner select{width:100%;padding:8px;min-width:0}
 }
