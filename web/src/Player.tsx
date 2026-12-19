@@ -1769,9 +1769,13 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
    *  cannot take. It is converted within the same transition, before anything is attached; the
    *  hook meanwhile keeps such an element on the plain pass-through, never silent. */
   /** No answer, a timeout or a body that never arrived: the request may have run all the same. */
-  /** No answer, a timeout, or one that could not be read: the request may have run all the same. */
+  /** Only a refusal the server itself wrote -- its own error code, not a gateway's page -- shows the
+   *  fix did not run. No answer, a timeout, an unreadable answer or a proxy's 502/503/504 leave
+   *  that open: the request may have run all the same. */
   const answerLost = (error: unknown) =>
-    !(error instanceof ApiError) || error.status === 0 || error.status === 408 || error.code === "BAD_RESPONSE";
+    !(error instanceof ApiError) || !error.code || error.status === 0 || error.status === 408
+    || (error.status >= 502 && error.status <= 504)
+    || ["NETWORK_ERROR", "REQUEST_TIMEOUT", "BAD_RESPONSE"].includes(error.code);
   const fitSoundAnswer = async (id: string, next: PlaybackSession, sent: { maxAudioChannels?: 6 | null }, at: number) => {
     if (sent.maxAudioChannels === 6 || next.id !== id || !soundSupportedRef.current
       || !soundCapabilityNeeded() || soundEligible(next)) return next;
