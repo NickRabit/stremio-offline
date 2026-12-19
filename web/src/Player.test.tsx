@@ -3885,11 +3885,45 @@ describe("Player chapters, segments and next episode", () => {
     const video = await videoAt(700);
     expect(host.querySelector(".player-chapter")?.textContent).toBe("Chapter 2");
     await openSettings();
+    // The settings name the current chapter; the list is a page of its own.
+    expect(host.querySelector(".player-chapters")).toBeNull();
+    const row = host.querySelector<HTMLButtonElement>(".player-settings-row")!;
+    expect(row.textContent).toContain("Chapter 2");
+    await click(row);
     const chapters = [...host.querySelectorAll<HTMLButtonElement>(".player-chapters button")];
     expect(chapters).toHaveLength(3);
+    expect(chapters[1]!.getAttribute("aria-current")).toBe("true");
+    expect(host.querySelector('select[aria-label="Speed"]')).toBeNull();
     const finale = chapters.find((button) => button.textContent?.includes("Finale"))!;
     await click(finale);
     expect(video.currentTime).toBe(1800);
+  });
+
+  it("goes back from the chapter page to the settings, by its button and by Escape", async () => {
+    sessionShape = {
+      chapters: [{ start: 0, end: 600, title: "Opening" }, { start: 600, end: 3600, title: "Finale" }],
+    };
+    await render();
+    await openSettings();
+    await click(host.querySelector<HTMLButtonElement>(".player-settings-row")!);
+    await click(host.querySelector<HTMLButtonElement>('button[aria-label="Back to playback settings"]')!);
+    expect(host.querySelector(".player-chapters")).toBeNull();
+    expect(host.querySelector('select[aria-label="Speed"]')).not.toBeNull();
+
+    await click(host.querySelector<HTMLButtonElement>(".player-settings-row")!);
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    expect(host.querySelector("#player-settings")).not.toBeNull();
+    expect(host.querySelector('select[aria-label="Speed"]')).not.toBeNull();
+
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    expect(host.querySelector("#player-settings")).toBeNull();
+
+    // Opened again, the panel starts on the settings, not on the page it was left on.
+    await click(host.querySelector<HTMLButtonElement>(".player-settings-toggle")!);
+    await click(host.querySelector<HTMLButtonElement>(".player-settings-row")!);
+    await click(host.querySelector<HTMLButtonElement>(".player-settings-toggle")!);
+    await click(host.querySelector<HTMLButtonElement>(".player-settings-toggle")!);
+    expect(host.querySelector(".player-chapters")).toBeNull();
   });
 
   it("shows when the film ends and moves the finish time with the clock while paused", async () => {

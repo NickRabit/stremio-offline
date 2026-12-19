@@ -341,6 +341,8 @@ export const ptBR: Catalog = {
   "player.endsAt": "Termina às {time}",
   "player.playNow": "Jogue agora",
   "player.chapters": "Capítulos",
+  "player.picture": "Imagem",
+  "player.settingsBack": "Voltar às configurações de reprodução",
   "player.chapterNumber": "Capítulo {number}",
   "player.skipIntro": "Pular introdução",
   "player.skipRecap": "Pular resumo",

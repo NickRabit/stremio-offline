@@ -68,6 +68,7 @@ metadata store, or scheduler for each platform.
 | Implemented | Watch history per film and episode | Every account keeps a watched mark, play count and last play for each film and episode, with no limit. Check marks on episode cards and marking a film, an episode, a season, everything up to an episode or the whole series watched or unwatched on the web, desktop and Android TV (0.7.235), and in the library's own series and film details (0.7.237). The series pointer that drives Continue watching and follow downloads moves only past a closed run of watched episodes. See [watch-history-spec.md](watch-history-spec.md). |
 | Implemented | Dialogue boost and remote bitrate cap | Dialogue boost and loudness levelling in the web player, per device, through Web Audio in the browser, so the server transcodes nothing for them (a stream above six channels is converted only when the viewer asks); a bitrate limit for viewers outside the administrator's home networks, an instance default with a per-account override, shown on the TV's Quality button (0.7.282). Still open: splitting the TV's night audio into the same two switches. See [Player extras](#player-extras) and [the design](dialogue-boost-remote-cap-spec.md). |
 | Implemented | Player and interface polish | The finish time in the player on the web, desktop and Android TV; seeking on the TV that grows while a direction is held (taps stay 10 s); an account setting on the TV that blurs the stills of unwatched episodes; and a per-device interface size of 100 to 150 % on the web and desktop. See [Player and interface polish](#player-and-interface-polish). |
+| Proposed | Smaller sources outside the home network | Outside the home networks, choose a smaller addon source first and leave the bitrate cap's conversion as the fallback where no suitable source exists, so the NAS encodes less. A second source rule, "away from home", beside the existing one, with the same per-device override. Helps only addon titles that offer several sizes, not library files, and a bitrate guessed from a file size is rough. Asked for by the owner on 2026-12-19 as a follow-up to the remote bitrate cap. See [Player extras](#player-extras) and [Unified source selection](#unified-source-selection-and-administrator-managed-profiles). |
 | Proposed | Library metadata in NFO files | Read and write `.nfo` files beside the media, so a library survives a reinstall and agrees with Jellyfin or Emby on the same NAS. Approved by the owner on 2026-12-19, off by default. See [NFO files](#nfo-files). |
 | Implemented | More ratings | Rotten Tomatoes, Metacritic and Letterboxd beside IMDb and TMDB, through MDBList (0.7.215). The key lives in Settings → Services, and the ratings show on web, desktop and Android TV detail. |
 | Proposed | Subtitle sync and ASS/SSA | Automatic alignment of addon subtitles to the audio; styled ASS/SSA subtitles with their own fonts, colours and positions. Approved by the owner on 2026-12-19, the sync as a setting. Styling shipped on the web in 0.7.170 and on Android TV in 0.7.213. See [Subtitles](#subtitles). |
@@ -941,6 +942,12 @@ Playback speed, picture in picture and subtitle styling are specified in
   default too. A request from outside the home networks, or from an address
   that cannot be told, gets the limit, and only when a confirmed encoder can
   meet it.
+- **Smaller sources outside the home network** (proposed, owner 2026-12-19):
+  before converting, pick a smaller addon source by a second source rule for
+  "away from home", which a device can override like the existing one; the
+  conversion stays as the fallback. It cannot help a library file, which has
+  one size, and a bitrate estimated from a size and a runtime is rough, so the
+  rule ranks by size rather than promising a bitrate.
 
 ### Player and interface polish
 

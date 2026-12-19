@@ -2,7 +2,7 @@ import { enterPlayerFullscreen, exitPlayerFullscreen, playerIsFullscreen, suppor
 import { exitPictureInPicture, inPictureInPicture, nativeVideoPresentation, pictureInPictureFacts, pictureInPictureSupported, togglePictureInPicture } from "./player-presentation";
 import type Hls from "hls.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { AudioLines, Captions, CaptionsOff, Check, ChevronDown, Download, HardDrive, ListVideo, Star, Gauge, Maximize, Minimize, Pause, PictureInPicture2, Play, RectangleHorizontal, RotateCcw, RotateCw, Settings, SlidersHorizontal, SkipBack, SkipForward, Volume2, X } from "lucide-react";
+import { AudioLines, Captions, CaptionsOff, Check, ChevronDown, ChevronLeft, ChevronRight, Download, HardDrive, ListVideo, Star, Gauge, Maximize, Minimize, Pause, PictureInPicture2, Play, RectangleHorizontal, RotateCcw, RotateCw, Settings, SlidersHorizontal, SkipBack, SkipForward, Volume2, X } from "lucide-react";
 import { ApiError, api, describeError, guardChildRequest, subtitleUrl } from "./api";
 import { useChildMode } from "./child-mode";
 import { hlsIfLoaded, loadHls } from "./hls-loader";
@@ -325,6 +325,9 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const overlayRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  /** The panel's own pages: the settings, or the chapter list opened from them. */
+  const [settingsView, setSettingsView] = useState<"main" | "chapters">("main");
+  useEffect(() => { if (!settingsOpen) setSettingsView("main"); }, [settingsOpen]);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [sourceFailure, setSourceFailure] = useState("");
   const [sourceBusy, setSourceBusy] = useState<string | null>(null);
@@ -2556,7 +2559,12 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
         const active = document.activeElement;
         if (active instanceof HTMLElement && active !== document.body && overlayRef.current?.contains(active)) active.blur();
       }
-      if (event.key === "Escape" && settingsOpen) { event.preventDefault(); setSettingsOpen(false); return; }
+      if (event.key === "Escape" && settingsOpen) {
+        event.preventDefault();
+        if (settingsView === "chapters") setSettingsView("main");
+        else setSettingsOpen(false);
+        return;
+      }
       if (event.key === " " || event.key === "k") { event.preventDefault(); toggle(); }
       else if (event.key === "ArrowLeft") { event.preventDefault(); skipBackRef.current(10); }
       else if (event.key === "ArrowRight") { event.preventDefault(); void seekTo(timeRef.current + 10); }
@@ -2574,7 +2582,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, time, duration, browserFullscreen, settingsOpen, stillAsk]);
+  }, [open, time, duration, browserFullscreen, settingsOpen, settingsView, stillAsk]);
 
   if (!open) return null;
   const toLibraryAction = <button className="player-action" disabled={downloadState === "busy"} onClick={() => void download()} title={t("save.toLibraryHint")} aria-label={t("save.toLibraryHint")}>
@@ -2808,111 +2816,130 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
         sourceProfiles={sourceProfiles} {...(defaultSort ? { defaultSort } : {})}
         listClassName="stream-list player-source-list"/>
     </div>}
-    {settingsOpen && <div id="player-settings" className="player-settings" role="region" aria-label={t("player.settings")}>
+    {settingsOpen && <div id="player-settings" className={`player-settings${settingsView === "chapters" ? " player-settings-chapters" : ""}`} role="region" aria-label={t("player.settings")}>
+      {settingsView === "chapters" && chapters ? <>
+        <div className="player-settings-head">
+          <button className="player-settings-back" aria-label={t("player.settingsBack")} title={t("player.settingsBack")} onClick={() => setSettingsView("main")}><ChevronLeft /></button>
+          <strong>{t("player.chapters")}</strong>
+          <button aria-label={t("player.closeSettings")} onClick={() => setSettingsOpen(false)}><X /></button>
+        </div>
+        <div className="player-chapters" role="group" aria-label={t("player.chapters")}>
+          {chapters.map((chapter, index) => <button key={chapter.start} aria-current={index === chapterIndex ? "true" : undefined}
+            ref={index === chapterIndex ? (node) => node?.scrollIntoView?.({ block: "nearest" }) : undefined}
+            onClick={() => { void seekTo(chapter.start); }}>
+            <span>{chapterLabel(chapters, index)}</span><small>{fmt(chapter.start)}</small>
+          </button>)}
+        </div>
+      </> : <>
       <div className="player-settings-head"><strong>{t("player.settings")}</strong><button aria-label={t("player.closeSettings")} onClick={() => setSettingsOpen(false)}><X /></button></div>
-      {pipAvailable && phonePortrait && <button className="player-pip-row" aria-label={pipLabel} title={pipLabel} aria-pressed={pip} onClick={togglePip}><PictureInPicture2 /> {t("player.pictureInPictureRow")}</button>}
-      <label className="track-picker" title={t("player.speedKey")}>
-        <Gauge />
-        <select aria-label={t("player.speed")} value={speed} onChange={(event) => setSpeed(parseSpeed(event.target.value))}>
-          {SPEEDS.map((value) => <option key={value} value={value}>{value === 1 ? t("player.speedNormal") : formatSpeed(value)}</option>)}
-        </select>
-      </label>
-      <section className="player-sound" aria-labelledby="player-sound-heading">
-        <strong id="player-sound-heading">{t("player.sound")}</strong>
-        <label className="player-sound-option" title={soundUnavailable ?? undefined}>
-          <span className="switch">
-            <input type="checkbox" role="switch" aria-checked={soundPrefs.dialogue}
-              aria-label={t("player.dialogueBoost")} aria-describedby="player-sound-dialogue-note"
-              checked={soundPrefs.dialogue} disabled={Boolean(soundUnavailable)}
-              onChange={(event) => changeSound("dialogue", event.target.checked)}/><span/>
-          </span>
-          <span>
-            <strong>{t("player.dialogueBoost")}</strong>
-            <small id="player-sound-dialogue-note">{soundUnavailable ?? t("player.dialogueBoostNote")}</small>
-          </span>
-        </label>
-        <label className="player-sound-option" title={soundUnavailable ?? undefined}>
-          <span className="switch">
-            <input type="checkbox" role="switch" aria-checked={soundPrefs.level}
-              aria-label={t("player.loudnessLevel")} aria-describedby="player-sound-level-note"
-              checked={soundPrefs.level} disabled={Boolean(soundUnavailable)}
-              onChange={(event) => changeSound("level", event.target.checked)}/><span/>
-          </span>
-          <span>
-            <strong>{t("player.loudnessLevel")}</strong>
-            <small id="player-sound-level-note">{soundUnavailable ?? t("player.loudnessLevelNote")}</small>
-          </span>
-        </label>
-        {soundConvertible && <button type="button" className="player-sound-convert" onClick={() => void changeTrack({})}>{t("player.soundConvert")}</button>}
-      </section>
-      {session && <label className="track-picker" title={t("player.quality")}>
-        <SlidersHorizontal />
-        <select aria-label={t("player.quality")} value={session.quality ?? "original"}
-          onChange={(event) => changeQuality(event.target.value === "original" ? null : Number(event.target.value))}>
-          <option value="original">
-            {session.limit === undefined
-              ? t("player.qualityOriginal")
-              : t("player.qualityAutoLimited", { height: session.limit })}
-          </option>
-          {QUALITIES.map((height) => {
-            const aboveLimit = session.limit !== undefined && height > session.limit;
-            return <option key={height} value={height} disabled={aboveLimit} title={aboveLimit ? t("player.qualityAboveLimit") : undefined}>{height}p</option>;
-          })}
-        </select>
-      </label>}
-
-      {(session?.audioTracks.length ?? 0) > 1 && <label className="track-picker" title={t("player.audioTrack")}>
-        <AudioLines />
-        <select aria-label={t("player.audioTrack")} value={session?.audioTrack ?? 0} onChange={(event) => void changeTrack({ audio: Number(event.target.value) })}>
-          {session?.audioTracks.map((track) => <option key={track.index} value={track.index}>{trackLabel(track)}</option>)}
-        </select>
-      </label>}
-
-      {((session?.subtitleTracks.length ?? 0) > 0 || addonSubtitles.length > 0) && <div className="track-picker">
-        <button className={`picker-toggle${subtitlesHidden ? " off" : ""}`} disabled={subtitleValue === "off"}
-          onClick={() => { updateReplay(null); setSubtitlesHidden(!subtitlesHidden); }}
-          title={subtitleValue === "off" ? t("player.subtitles") : subtitlesHidden ? t("player.showSubtitlesKey") : t("player.hideSubtitlesKey")}
-          aria-pressed={!subtitlesHidden} aria-label={subtitlesHidden ? t("player.showSubtitles") : t("player.hideSubtitles")}>
-          {subtitlesHidden ? <CaptionsOff /> : <Captions />}
-        </button>
-        <select aria-label={t("player.subtitles")} value={subtitleValue} onChange={(event) => {
-          if (event.target.value === "more") setAllSubtitleLanguages(true);
-          else void chooseSubtitle(event.target.value);
-        }}>
-          <option value="off">{t("player.subtitlesOff")}</option>
-          {embeddedSubtitleOptions.map((track) => <option key={`e${track.index}`} value={`embedded:${track.index}`}>{t("player.embedded")} · {trackLabel(track)}</option>)}
-          {addonSubtitleOptions.map(({ item, index }) => <option key={`a${index}`} value={`addon:${index}`}>{t("player.fromAddon")} · {label(item.lang)}{item.addonName ? ` · ${item.addonName}` : ""}</option>)}
-          {hasHiddenSubtitleOptions && <option value="more">{t("player.subtitlesMoreLanguages")}</option>}
-        </select>
+      <div className="player-settings-body">
+        {pipAvailable && phonePortrait && <button className="player-pip-row" aria-label={pipLabel} title={pipLabel} aria-pressed={pip} onClick={togglePip}><PictureInPicture2 /> {t("player.pictureInPictureRow")}</button>}
+        <section className="player-settings-group" aria-labelledby="player-settings-picture">
+          <strong id="player-settings-picture">{t("player.picture")}</strong>
+          <label className="track-picker" title={t("player.speedKey")}>
+            <Gauge />
+            <select aria-label={t("player.speed")} value={speed} onChange={(event) => setSpeed(parseSpeed(event.target.value))}>
+              {SPEEDS.map((value) => <option key={value} value={value}>{value === 1 ? t("player.speedNormal") : formatSpeed(value)}</option>)}
+            </select>
+          </label>
+          {session && <label className="track-picker" title={t("player.quality")}>
+            <SlidersHorizontal />
+            <select aria-label={t("player.quality")} value={session.quality ?? "original"}
+              onChange={(event) => changeQuality(event.target.value === "original" ? null : Number(event.target.value))}>
+              <option value="original">
+                {session.limit === undefined
+                  ? t("player.qualityOriginal")
+                  : t("player.qualityAutoLimited", { height: session.limit })}
+              </option>
+              {QUALITIES.map((height) => {
+                const aboveLimit = session.limit !== undefined && height > session.limit;
+                return <option key={height} value={height} disabled={aboveLimit} title={aboveLimit ? t("player.qualityAboveLimit") : undefined}>{height}p</option>;
+              })}
+            </select>
+          </label>}
+        </section>
+        <section className="player-settings-group player-sound" aria-labelledby="player-sound-heading">
+          <strong id="player-sound-heading">{t("player.sound")}</strong>
+          {(session?.audioTracks.length ?? 0) > 1 && <label className="track-picker" title={t("player.audioTrack")}>
+            <AudioLines />
+            <select aria-label={t("player.audioTrack")} value={session?.audioTrack ?? 0} onChange={(event) => void changeTrack({ audio: Number(event.target.value) })}>
+              {session?.audioTracks.map((track) => <option key={track.index} value={track.index}>{trackLabel(track)}</option>)}
+            </select>
+          </label>}
+          <label className="player-sound-option" title={soundUnavailable ?? undefined}>
+            <span className="switch">
+              <input type="checkbox" role="switch" aria-checked={soundPrefs.dialogue}
+                aria-label={t("player.dialogueBoost")} aria-describedby="player-sound-dialogue-note"
+                checked={soundPrefs.dialogue} disabled={Boolean(soundUnavailable)}
+                onChange={(event) => changeSound("dialogue", event.target.checked)}/><span/>
+            </span>
+            <span>
+              <strong>{t("player.dialogueBoost")}</strong>
+              <small id="player-sound-dialogue-note">{soundUnavailable ?? t("player.dialogueBoostNote")}</small>
+            </span>
+          </label>
+          <label className="player-sound-option" title={soundUnavailable ?? undefined}>
+            <span className="switch">
+              <input type="checkbox" role="switch" aria-checked={soundPrefs.level}
+                aria-label={t("player.loudnessLevel")} aria-describedby="player-sound-level-note"
+                checked={soundPrefs.level} disabled={Boolean(soundUnavailable)}
+                onChange={(event) => changeSound("level", event.target.checked)}/><span/>
+            </span>
+            <span>
+              <strong>{t("player.loudnessLevel")}</strong>
+              <small id="player-sound-level-note">{soundUnavailable ?? t("player.loudnessLevelNote")}</small>
+            </span>
+          </label>
+          {soundConvertible && <button type="button" className="player-sound-convert" onClick={() => void changeTrack({})}>{t("player.soundConvert")}</button>}
+        </section>
+        {((session?.subtitleTracks.length ?? 0) > 0 || addonSubtitles.length > 0 || subtitleValue !== "off" || Boolean(session?.sidecarUrl)) && <section className="player-settings-group" aria-labelledby="player-settings-subtitles">
+          <strong id="player-settings-subtitles">{t("player.subtitles")}</strong>
+          {((session?.subtitleTracks.length ?? 0) > 0 || addonSubtitles.length > 0) && <div className="track-picker">
+            <button className={`picker-toggle${subtitlesHidden ? " off" : ""}`} disabled={subtitleValue === "off"}
+              onClick={() => { updateReplay(null); setSubtitlesHidden(!subtitlesHidden); }}
+              title={subtitleValue === "off" ? t("player.subtitles") : subtitlesHidden ? t("player.showSubtitlesKey") : t("player.hideSubtitlesKey")}
+              aria-pressed={!subtitlesHidden} aria-label={subtitlesHidden ? t("player.showSubtitles") : t("player.hideSubtitles")}>
+              {subtitlesHidden ? <CaptionsOff /> : <Captions />}
+            </button>
+            <select aria-label={t("player.subtitles")} value={subtitleValue} onChange={(event) => {
+              if (event.target.value === "more") setAllSubtitleLanguages(true);
+              else void chooseSubtitle(event.target.value);
+            }}>
+              <option value="off">{t("player.subtitlesOff")}</option>
+              {embeddedSubtitleOptions.map((track) => <option key={`e${track.index}`} value={`embedded:${track.index}`}>{t("player.embedded")} · {trackLabel(track)}</option>)}
+              {addonSubtitleOptions.map(({ item, index }) => <option key={`a${index}`} value={`addon:${index}`}>{t("player.fromAddon")} · {label(item.lang)}{item.addonName ? ` · ${item.addonName}` : ""}</option>)}
+              {hasHiddenSubtitleOptions && <option value="more">{t("player.subtitlesMoreLanguages")}</option>}
+            </select>
+          </div>}
+          {(subtitleValue !== "off" || session?.sidecarUrl) && <div className="track-picker subtitle-delay">
+            <span className="subtitle-delay-label">{t("player.subtitleDelay")}</span>
+            <button aria-label={t("player.subtitleEarlier")} title={t("player.subtitleEarlierKey")} onClick={() => nudgeSubtitles(-SUBTITLE_DELAY_STEP_S)}>−</button>
+            <output aria-live="off">{subtitleDelay ? `${subtitleDelay > 0 ? "+" : ""}${subtitleDelay.toFixed(2)} s` : t("player.subtitleInStep")}</output>
+            <button aria-label={t("player.subtitleLater")} title={t("player.subtitleLaterKey")} onClick={() => nudgeSubtitles(SUBTITLE_DELAY_STEP_S)}>+</button>
+            <button className="subtitle-delay-reset" disabled={!subtitleDelay} aria-label={t("player.subtitleDelayReset")} onClick={() => setSubtitleDelay(0)}><RotateCcw /></button>
+          </div>}
+        </section>}
+        {chapters && chapters.length >= 2 && <button className="player-settings-row" onClick={() => setSettingsView("chapters")}>
+          <ListVideo />
+          <span>{t("player.chapters")}</span>
+          <small>{chapterIndex >= 0 ? chapterLabel(chapters, chapterIndex) : chapters.length}</small>
+          <ChevronRight />
+        </button>}
+      </div>
+      {(session?.video || (!isLocal && canSaveToLibrary) || canSaveToDevice) && <div className="player-settings-foot">
+        {session?.video && <span className="codec-badge"><Gauge /> {session.video}{session.audio ? ` · ${session.audio}` : ""}</span>}
+        {!isLocal && canSaveToLibrary && (onSaveElsewhere ? <div className="split-button player-save-split">
+          {toLibraryAction}
+          <button type="button" className="player-action split-button-toggle" disabled={downloadState === "busy"} aria-haspopup="dialog" aria-label={t("save.toLibraryElsewhere")} title={t("save.toLibraryElsewhere")} onClick={async () => {
+            if (playerIsFullscreen(overlayRef.current)) await exitPlayerFullscreen();
+            onSaveElsewhere();
+          }}><ChevronDown /></button>
+        </div> : toLibraryAction)}
+        {canSaveToDevice && <button className="player-action" disabled={deviceDownloadBusy} onClick={() => void downloadToDevice()} title={t("save.toDeviceHint")} aria-label={t("save.toDeviceHint")}>
+          <Download /> <span>{deviceDownloadBusy ? t("save.preparing") : t("save.toDevice")}</span>
+        </button>}
       </div>}
-
-      {(subtitleValue !== "off" || session?.sidecarUrl) && <div className="track-picker subtitle-delay">
-        <Captions />
-        <span className="subtitle-delay-label">{t("player.subtitleDelay")}</span>
-        <button aria-label={t("player.subtitleEarlier")} title={t("player.subtitleEarlierKey")} onClick={() => nudgeSubtitles(-SUBTITLE_DELAY_STEP_S)}>−</button>
-        <output aria-live="off">{subtitleDelay ? `${subtitleDelay > 0 ? "+" : ""}${subtitleDelay.toFixed(2)} s` : t("player.subtitleInStep")}</output>
-        <button aria-label={t("player.subtitleLater")} title={t("player.subtitleLaterKey")} onClick={() => nudgeSubtitles(SUBTITLE_DELAY_STEP_S)}>+</button>
-        <button className="subtitle-delay-reset" disabled={!subtitleDelay} aria-label={t("player.subtitleDelayReset")} onClick={() => setSubtitleDelay(0)}><RotateCcw /></button>
-      </div>}
-
-      {chapters && chapters.length >= 2 && <div className="player-chapters" role="group" aria-label={t("player.chapters")}>
-        <strong>{t("player.chapters")}</strong>
-        {chapters.map((chapter, index) => <button key={chapter.start} aria-current={index === chapterIndex ? "true" : undefined}
-          onClick={() => { void seekTo(chapter.start); }}>
-          <span>{chapterLabel(chapters, index)}</span><small>{fmt(chapter.start)}</small>
-        </button>)}
-      </div>}
-      {session?.video && <span className="codec-badge"><Gauge /> {session.video}{session.audio ? ` · ${session.audio}` : ""}</span>}
-      {!isLocal && canSaveToLibrary && (onSaveElsewhere ? <div className="split-button player-save-split">
-        {toLibraryAction}
-        <button type="button" className="player-action split-button-toggle" disabled={downloadState === "busy"} aria-haspopup="dialog" aria-label={t("save.toLibraryElsewhere")} title={t("save.toLibraryElsewhere")} onClick={async () => {
-          if (playerIsFullscreen(overlayRef.current)) await exitPlayerFullscreen();
-          onSaveElsewhere();
-        }}><ChevronDown /></button>
-      </div> : toLibraryAction)}
-      {canSaveToDevice && <button className="player-action" disabled={deviceDownloadBusy} onClick={() => void downloadToDevice()} title={t("save.toDeviceHint")} aria-label={t("save.toDeviceHint")}>
-        <Download /> <span>{deviceDownloadBusy ? t("save.preparing") : t("save.toDevice")}</span>
-      </button>}
+      </>}
     </div>}
   </div>;
 }

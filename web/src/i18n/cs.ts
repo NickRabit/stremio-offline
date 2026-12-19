@@ -387,6 +387,8 @@ export const cs: Catalog = {
   "player.endsAt": "Skončí v {time}",
   "player.playNow": "Přehrát hned",
   "player.chapters": "Kapitoly",
+  "player.picture": "Obraz",
+  "player.settingsBack": "Zpět na nastavení přehrávání",
   "player.chapterNumber": "Kapitola {number}",
   "player.skipIntro": "Přeskočit úvod",
   "player.skipRecap": "Přeskočit rekapitulaci",

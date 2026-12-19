@@ -341,6 +341,8 @@ export const fr: Catalog = {
   "player.endsAt": "Se termine à {time}",
   "player.playNow": "Jouez maintenant",
   "player.chapters": "Chapitres",
+  "player.picture": "Image",
+  "player.settingsBack": "Retour aux réglages de lecture",
   "player.chapterNumber": "Chapitre {number}",
   "player.skipIntro": "Passer l’introduction",
   "player.skipRecap": "Passer le récapitulatif",

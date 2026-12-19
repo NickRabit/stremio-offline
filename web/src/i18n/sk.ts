@@ -341,6 +341,8 @@ export const sk: Catalog = {
   "player.endsAt": "Skončí o {time}",
   "player.playNow": "Hrajte teraz",
   "player.chapters": "Kapitoly",
+  "player.picture": "Obraz",
+  "player.settingsBack": "Späť na nastavenia prehrávania",
   "player.chapterNumber": "Kapitola {number}",
   "player.skipIntro": "Preskočiť úvod",
   "player.skipRecap": "Preskočiť rekapituláciu",

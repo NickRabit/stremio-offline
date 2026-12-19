@@ -392,6 +392,8 @@ export const en = {
   "player.endsAt": "Ends at {time}",
   "player.playNow": "Play now",
   "player.chapters": "Chapters",
+  "player.picture": "Picture",
+  "player.settingsBack": "Back to playback settings",
   "player.chapterNumber": "Chapter {number}",
   "player.skipIntro": "Skip intro",
   "player.skipRecap": "Skip recap",

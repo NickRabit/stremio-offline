@@ -341,6 +341,8 @@ export const ru: Catalog = {
   "player.endsAt": "Закончится в {time}",
   "player.playNow": "Играть сейчас",
   "player.chapters": "Главы",
+  "player.picture": "Изображение",
+  "player.settingsBack": "Назад к настройкам воспроизведения",
   "player.chapterNumber": "Глава {number}",
   "player.skipIntro": "Пропустить вступление",
   "player.skipRecap": "Пропустить краткий обзор",

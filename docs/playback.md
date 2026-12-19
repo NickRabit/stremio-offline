@@ -254,8 +254,12 @@ platform: on the web and the desktop app in the interface language's clock,
 beside the close button.
 
 A file with two or more chapters gets marks on the timeline, the current
-chapter's name above it, its name in the timeline preview, and a chapter list in
-the player settings (on the TV, the **Chapters** button) that jumps to a chapter.
+chapter's name above it, its name in the timeline preview, and a chapter list
+that jumps to a chapter (on the TV, the **Chapters** button). On the web the
+player settings show a **Chapters** row naming the current chapter; it opens the
+list as a page of the panel, with a way back and Escape returning to the
+settings. The settings themselves are grouped into picture, sound and
+subtitles, with the codec and the saving actions kept at the foot.
 
 For a film or an episode with an IMDb id, the server asks
 [IntroDB](https://introdb.app), a community database, where the intro, the recap
