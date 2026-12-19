@@ -530,8 +530,9 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const subtitleAnswerRef = useRef<{ count: number; session: PlaybackSession | null }>({ count: 0, session: null });
   const pendingSeekRef = useRef<number | null>(null);
   const seekEpochRef = useRef(0);
-  /** Bumped by every seek that takes the lock; see `seekTo`. */
-  const seekOwnerRef = useRef(0);
+  /** Bumped by every seek or track change that takes the lock, so only the latest one to take
+   *  it releases it: one that ends late -- its channel fix dropped -- leaves a newer one alone. */
+  const lockOwnerRef = useRef(0);
   const catchupRef = useRef(0);
   const decodeRecoversRef = useRef<number[]>([]);
   const shortEndsRef = useRef(0);
@@ -1464,9 +1465,9 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     if (seekInFlightRef.current || (recoveryInFlightRef.current && !forceRestart)) return;
     let id = sessionRef.current; if (!id) return;
     const epoch = seekEpochRef.current;
-    // This loop's own claim on the lock: a track change may release it mid-seek (as on main), and
-    // the seek that takes it next shares the epoch, so only the latest claim cleans up.
-    const owner = ++seekOwnerRef.current;
+    // This loop's own claim on the lock: a track change may take it mid-seek, and the seek that
+    // takes it next shares the epoch, so only the latest claim cleans up.
+    const owner = ++lockOwnerRef.current;
     const sidecarEpoch = beginSidecarMove();
     let sidecarFinished = false;
     const autoplay = autoplayOverride ?? !video.paused;
@@ -1588,7 +1589,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       if (!sidecarFinished && sidecarEpoch === sidecarMoveEpochRef.current) {
         resumeSidecar();
       }
-      if (epoch === seekEpochRef.current && owner === seekOwnerRef.current) { pendingSeekRef.current = null; seekInFlightRef.current = false; seekingRef.current = false; setBuffering(false); }
+      if (epoch === seekEpochRef.current && owner === lockOwnerRef.current) { pendingSeekRef.current = null; seekInFlightRef.current = false; seekingRef.current = false; setBuffering(false); }
     }
   };
   seekToRef.current = (target) => { void seekTo(target); };
@@ -1750,6 +1751,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     const wasPlaying = !!video && !video.paused;
     // A fix for the playing stream starts waiting at once, so its wait is measured from here.
     const startedFrom = fixStart();
+    const owner = ++lockOwnerRef.current;
     const sidecarEpoch = beginSidecarMove();
     cancelEarlyStall();
     seekInFlightRef.current = true; seekingRef.current = true; setBuffering(true); setError(""); setPlaybackFailed(false);
@@ -1814,7 +1816,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       setError(describeError(value));
       setPlaybackFailed(true);
     }
-    finally { seekInFlightRef.current = false; seekingRef.current = false; setBuffering(false); }
+    finally { if (owner === lockOwnerRef.current) { seekInFlightRef.current = false; seekingRef.current = false; setBuffering(false); } }
   };
 
   /** A sound switch turned on, or an element captured, while the server was never told of the
