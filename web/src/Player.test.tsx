@@ -3064,6 +3064,47 @@ describe("Player sound adjustments", () => {
     expect(subtitles.value).toBe("embedded:0");
   });
 
+  it("keeps a subtitle chosen while a channel fix was on its way for the stream the fix brings", async () => {
+    sessionShape = {
+      audioTracks: [{ index: 0, codec: "aac", channels: 2 }, { index: 1, codec: "aac", channels: 8 }],
+      subtitleTrack: null,
+      subtitleTracks: [{ index: 0, language: "en", codec: "subrip" }],
+    };
+    trackShape = (body) => body.audio === 1 ? { url: "/api/stream/sess1-eight", audioTrack: 1 }
+      : body.subtitle === 0 ? { url: "/api/stream/sess1-fixed", audioTrack: 1, subtitleTrack: 0 }
+      : body.maxAudioChannels === 6 ? { url: "/api/stream/sess1-fixed", audioTrack: 1, subtitleTrack: null } : undefined;
+    await render();
+    await openSettings();
+    let releaseAudio!: () => void;
+    heldTrack = new Promise<void>((resolve) => { releaseAudio = resolve; });
+    const audio = host.querySelector<HTMLSelectElement>('select[aria-label="Audio track"]')!;
+    await act(async () => {
+      audio.value = "1";
+      audio.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await waitUntil(() => trackRequests.length === 1);
+    await click(soundSwitch("Boost dialogue")!);
+    let releaseFix!: () => void;
+    heldTrack = new Promise<void>((resolve) => { releaseFix = resolve; });
+    await act(async () => { releaseAudio(); });
+    await waitUntil(() => trackRequests.length === 2);
+    expect(trackRequests[1]).toMatchObject({ maxAudioChannels: 6 });
+    heldTrack = null;
+    const subtitles = [...host.querySelectorAll<HTMLSelectElement>("select")]
+      .find((node) => [...node.options].some((option) => option.value === "embedded:0"))!;
+    await act(async () => {
+      subtitles.value = "embedded:0";
+      subtitles.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await waitUntil(() => trackRequests.length === 3);
+    await settle();
+
+    await act(async () => { releaseFix(); });
+    await settle();
+    expect(host.querySelector("video")!.getAttribute("src")).toBe("/api/stream/sess1-fixed");
+    expect(subtitles.value).toBe("embedded:0");
+  });
+
   it("leaves the position alone when a channel fix turned a direct answer into a conversion", async () => {
     sessionShape = {
       mode: "transcode", url: "/api/playback/sess1/1/master.m3u8", quality: 720, copy: { video: false, audio: false },

@@ -525,6 +525,9 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const sourceEpochRef = useRef(0);
   /** The URL of that stream, set in the same step: the rendered descriptor may lag behind it. */
   const attachedUrlRef = useRef<string | null>(null);
+  /** The last subtitle answer adopted, and a count of them: a channel fix still on its way must
+   *  not undo a subtitle chosen for the very generation it brings. */
+  const subtitleAnswerRef = useRef<{ count: number; session: PlaybackSession | null }>({ count: 0, session: null });
   const pendingSeekRef = useRef<number | null>(null);
   const seekEpochRef = useRef(0);
   const catchupRef = useRef(0);
@@ -1666,7 +1669,10 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       // An answer that names another stream than the one attached since it left is older: that
       // stream's descriptor stays, or the player would judge the audio it plays (the channel cap
       // above all) by a retired one. An answer about the attached stream itself is adopted.
-      if (attached === sourceEpochRef.current || next.url === attachedUrlRef.current) setSession(next);
+      if (attached === sourceEpochRef.current || next.url === attachedUrlRef.current) {
+        setSession(next);
+        subtitleAnswerRef.current = { count: subtitleAnswerRef.current.count + 1, session: next };
+      }
       if (epoch === sidecarMoveEpochRef.current) {
         finishSidecarMove(epoch, next.sidecarUrl, timeRef.current, next.id);
       } else {
@@ -1750,8 +1756,13 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       // Main attaches this answer now; the channel fix delays it, and a stream another change
       // attached meanwhile is newer than anything the fix can bring back.
       const attachedBeforeFix = sourceEpochRef.current;
-      const fitted = fix || !soundFitNeeded(id, next, capability) ? next : await fitSoundAnswer(id, next, capability, at);
+      const subtitlesBeforeFix = subtitleAnswerRef.current.count;
+      let fitted = fix || !soundFitNeeded(id, next, capability) ? next : await fitSoundAnswer(id, next, capability, at);
       if (overtaken() || attachedBeforeFix !== sourceEpochRef.current) return;
+      // A subtitle chosen while the fix was on its way, answered for the generation the fix
+      // brings, is newer than the fix's own answer about it.
+      const chosen = subtitleAnswerRef.current;
+      if (chosen.count !== subtitlesBeforeFix && chosen.session?.url === fitted.url) fitted = chosen.session;
       if (fitted === playing) {
         // Refused: the server kept the stream playing, so nothing is attached.
         if (sidecarEpoch === sidecarMoveEpochRef.current) resumeSidecar();
