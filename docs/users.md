@@ -70,8 +70,9 @@ playback happens later, at which point the derived status takes over again.
 Dropping a title removes it from Continue watching on every client until it is
 played again. The web library can be filtered by any of the four statuses. Title
 statuses are stored with the account and are not part of the settings backup.
-Android TV shows the Continue watching effect, but statuses can be set only on
-the web for now.
+On Android TV the catalogue title detail has a **Status** action after List: the
+name under its icon is the current status, and OK opens the same five choices in
+a side panel.
 
 ## What an administrator grants
 
