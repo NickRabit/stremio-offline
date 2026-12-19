@@ -530,8 +530,8 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const subtitleAnswerRef = useRef<{ count: number; session: PlaybackSession | null }>({ count: 0, session: null });
   const pendingSeekRef = useRef<number | null>(null);
   const seekEpochRef = useRef(0);
-  /** Bumped by every seek or track change that takes the lock, so only the latest one to take
-   *  it releases it: one that ends late -- its channel fix dropped -- leaves a newer one alone. */
+  /** Bumped by every seek that takes the lock, so a seek or track change that ends late -- its
+   *  channel fix dropped -- leaves the lock of a seek that began after it alone. */
   const lockOwnerRef = useRef(0);
   const catchupRef = useRef(0);
   const decodeRecoversRef = useRef<number[]>([]);
@@ -1465,7 +1465,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     if (seekInFlightRef.current || (recoveryInFlightRef.current && !forceRestart)) return;
     let id = sessionRef.current; if (!id) return;
     const epoch = seekEpochRef.current;
-    // This loop's own claim on the lock: a track change may take it mid-seek, and the seek that
+    // This loop's own claim on the lock: a track change may release it mid-seek, and the seek that
     // takes it next shares the epoch, so only the latest claim cleans up.
     const owner = ++lockOwnerRef.current;
     const sidecarEpoch = beginSidecarMove();
@@ -1751,7 +1751,9 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     const wasPlaying = !!video && !video.paused;
     // A fix for the playing stream starts waiting at once, so its wait is measured from here.
     const startedFrom = fixStart();
-    const owner = ++lockOwnerRef.current;
+    // A track change takes no claim of its own, so a seek running beside it releases the lock as
+    // on main; it only releases the lock itself while no seek has claimed it since it began.
+    const owner = lockOwnerRef.current;
     const sidecarEpoch = beginSidecarMove();
     cancelEarlyStall();
     seekInFlightRef.current = true; seekingRef.current = true; setBuffering(true); setError(""); setPlaybackFailed(false);
