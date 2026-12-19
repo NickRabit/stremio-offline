@@ -216,6 +216,16 @@
   <string name="lists_pinned">En Inicio</string>
   <string name="lists_add_to">Añadir a una lista</string>
   <string name="lists_add_to_title">Añadir «%1$s» a una lista</string>
+  <string name="title_status_action">Estado</string>
+  <string name="title_status_menu">Estado de este título</string>
+  <string name="title_status_watching">Viendo</string>
+  <string name="title_status_planned">Pendiente</string>
+  <string name="title_status_finished">Terminado</string>
+  <string name="title_status_dropped">Abandonado</string>
+  <string name="title_status_none">Sin estado</string>
+  <string name="title_status_from_watching">Según lo visto</string>
+  <string name="title_status_failed">No se pudo guardar el estado.</string>
+  <string name="title_status_dropped_hint">Un título abandonado sale de Seguir viendo hasta que se vuelva a reproducir.</string>
   <string name="lists_empty">Aún no hay listas. Abre un título y elige Añadir a una lista.</string>
   <string name="lists_empty_list">Esta lista está vacía.</string>
   <string name="lists_unavailable">Ahora no se pueden guardar listas en este servidor.</string>

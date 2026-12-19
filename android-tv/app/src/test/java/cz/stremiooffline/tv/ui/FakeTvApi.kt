@@ -85,6 +85,7 @@ import cz.stremiooffline.tv.data.SidecarSeekDto
 import cz.stremiooffline.tv.data.SourceDto
 import cz.stremiooffline.tv.data.SourceProfileDto
 import cz.stremiooffline.tv.data.StreamDto
+import cz.stremiooffline.tv.data.TitleStatusDto
 import cz.stremiooffline.tv.data.ForgetOutcome
 import cz.stremiooffline.tv.data.SwitchOutcome
 import cz.stremiooffline.tv.data.StreamSourceDto
@@ -162,6 +163,14 @@ open class FakeTvApi : TvApi, ProfileApi {
   var addToListFailure: ApiError? = null
   var addToListGate: CompletableDeferred<Unit>? = null
   var removeFromListFailure: ApiError? = null
+  var titleStatusValue: TitleStatusDto = TitleStatusDto()
+  val titleStatusAnswers: ArrayDeque<TitleStatusDto> = ArrayDeque()
+  val titleStatusRequests: MutableList<Pair<String, String>> = mutableListOf()
+  val setTitleStatusRequests: MutableList<TitleStatusPut> = mutableListOf()
+  var titleStatusFailure: ApiError? = null
+  var titleStatusGate: CompletableDeferred<Unit>? = null
+  var setTitleStatusFailure: ApiError? = null
+  var setTitleStatusGate: CompletableDeferred<Unit>? = null
   var resumeValue: ResumePage = ResumePage(emptyList(), 0, false)
   /** Per-skip answers; a skip not listed falls back to [resumeValue], so a test can page. */
   var resumePages: MutableMap<Int, ResumePage> = mutableMapOf()
@@ -497,6 +506,28 @@ open class FakeTvApi : TvApi, ProfileApi {
     return listSummaries
       .filter { summary -> listItems[summary.id].orEmpty().any { it.type == type && it.id == id } }
       .map { it.id }
+  }
+
+  override suspend fun titleStatus(type: String, id: String): TitleStatusDto {
+    titleStatusRequests += type to id
+    val next = titleStatusAnswers.removeFirstOrNull() ?: titleStatusValue
+    titleStatusGate?.await()
+    titleStatusFailure?.let { throw it }
+    return next
+  }
+
+  override suspend fun setTitleStatus(
+    type: String,
+    id: String,
+    status: String?,
+    name: String?,
+  ): TitleStatusDto {
+    setTitleStatusRequests += TitleStatusPut(type, id, status, name)
+    setTitleStatusGate?.await()
+    setTitleStatusFailure?.let { throw it }
+    return titleStatusValue.copy(enabled = true, status = status, explicit = status != null).also {
+      titleStatusValue = it
+    }
   }
 
   override suspend fun addToList(id: String, item: ListItemView): ListItemView {
@@ -1441,6 +1472,13 @@ data class FollowCreateRequest(
   val name: String,
   val poster: String?,
   val addonKey: String?,
+)
+
+data class TitleStatusPut(
+  val type: String,
+  val id: String,
+  val status: String?,
+  val name: String?,
 )
 
 data class CatalogRequest(val addonKey: String, val type: String, val id: String, val skip: Int, val genre: String?)

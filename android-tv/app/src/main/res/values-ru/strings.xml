@@ -222,6 +222,16 @@
   <string name="lists_pinned">На главной</string>
   <string name="lists_add_to">Добавить в список</string>
   <string name="lists_add_to_title">Добавить «%1$s» в список</string>
+  <string name="title_status_action">Статус</string>
+  <string name="title_status_menu">Статус этого тайтла</string>
+  <string name="title_status_watching">Смотрю</string>
+  <string name="title_status_planned">В планах</string>
+  <string name="title_status_finished">Просмотрено</string>
+  <string name="title_status_dropped">Брошено</string>
+  <string name="title_status_none">Без статуса</string>
+  <string name="title_status_from_watching">По просмотру</string>
+  <string name="title_status_failed">Не удалось сохранить статус.</string>
+  <string name="title_status_dropped_hint">Брошенный тайтл пропадает из «Продолжить просмотр», пока его снова не запустят.</string>
   <string name="lists_empty">Списков пока нет. Откройте название и выберите «Добавить в список».</string>
   <string name="lists_empty_list">Этот список пуст.</string>
   <string name="lists_unavailable">Сейчас на этом сервере нельзя сохранять списки.</string>

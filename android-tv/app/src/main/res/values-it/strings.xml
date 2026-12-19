@@ -216,6 +216,16 @@
   <string name="lists_pinned">Nella Home</string>
   <string name="lists_add_to">Aggiungi a un elenco</string>
   <string name="lists_add_to_title">Aggiungi «%1$s» a un elenco</string>
+  <string name="title_status_action">Stato</string>
+  <string name="title_status_menu">Stato di questo titolo</string>
+  <string name="title_status_watching">In visione</string>
+  <string name="title_status_planned">Da vedere</string>
+  <string name="title_status_finished">Finito</string>
+  <string name="title_status_dropped">Abbandonato</string>
+  <string name="title_status_none">Nessuno stato</string>
+  <string name="title_status_from_watching">Dalla visione</string>
+  <string name="title_status_failed">Impossibile salvare lo stato.</string>
+  <string name="title_status_dropped_hint">Un titolo abbandonato esce da Continua a guardare finché non viene riprodotto di nuovo.</string>
   <string name="lists_empty">Nessun elenco per ora. Apri un titolo e scegli Aggiungi a un elenco.</string>
   <string name="lists_empty_list">Questo elenco è vuoto.</string>
   <string name="lists_unavailable">Ora non è possibile salvare elenchi su questo server.</string>

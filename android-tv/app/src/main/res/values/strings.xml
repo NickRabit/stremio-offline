@@ -216,6 +216,16 @@
   <string name="lists_pinned">On Home</string>
   <string name="lists_add_to">Add to list</string>
   <string name="lists_add_to_title">Add “%1$s” to a list</string>
+  <string name="title_status_action">Status</string>
+  <string name="title_status_menu">Status of this title</string>
+  <string name="title_status_watching">Watching</string>
+  <string name="title_status_planned">Planned</string>
+  <string name="title_status_finished">Finished</string>
+  <string name="title_status_dropped">Dropped</string>
+  <string name="title_status_none">No status</string>
+  <string name="title_status_from_watching">From watching</string>
+  <string name="title_status_failed">The status could not be saved.</string>
+  <string name="title_status_dropped_hint">A dropped title leaves Continue watching until it is played again.</string>
   <string name="lists_empty">No lists yet. Open a title and choose Add to list.</string>
   <string name="lists_empty_list">This list is empty.</string>
   <string name="lists_unavailable">Lists cannot be stored on this server right now.</string>

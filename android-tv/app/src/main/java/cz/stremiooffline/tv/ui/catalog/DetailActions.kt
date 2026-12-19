@@ -60,8 +60,8 @@ class DetailAction(
 
 /**
  * The one action row every title detail draws: Play, Sources, Start over, To library, Favourite,
- * Follow,
- * Mark as unwatched, Mark watched, then [extras] in the order given. A null action is not drawn.
+ * To list, Status, Follow, Mark as unwatched, Mark watched, then [extras] in the order given. A null
+ * action is not drawn.
  * As on the web, every icon carries its short name under it; Play and Sources say theirs in text.
  */
 @Composable
@@ -72,6 +72,7 @@ fun DetailActionRow(
   toLibrary: DetailAction?,
   favourite: DetailAction?,
   addToList: DetailAction? = null,
+  titleStatus: DetailAction? = null,
   follow: DetailAction? = null,
   unwatched: DetailAction?,
   watched: DetailAction?,
@@ -90,6 +91,7 @@ fun DetailActionRow(
     toLibrary?.let { DetailActionButton(it, stringResource(R.string.save_to_library), caption) }
     favourite?.let { DetailActionButton(it, stringResource(R.string.detail_action_favorite), caption) }
     addToList?.let { DetailActionButton(it, stringResource(R.string.detail_action_list), caption) }
+    titleStatus?.let { DetailActionButton(it, stringResource(R.string.title_status_action), caption) }
     follow?.let { DetailActionButton(it, it.label, caption) }
     unwatched?.let { DetailActionButton(it, stringResource(R.string.detail_action_unwatched), caption) }
     watched?.let { DetailActionButton(it, stringResource(R.string.detail_action_watched), caption) }
