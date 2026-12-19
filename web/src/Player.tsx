@@ -1775,10 +1775,27 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const fixRefused = (error: unknown) =>
     error instanceof ApiError && error.messageKey === "err.conversionFailed"
     && error.status !== 0 && error.status !== 408 && (error.status < 502 || error.status > 504);
-  /** An answer that names no stream of this session is no answer at all. */
-  const describesStream = (id: string, value: unknown): value is PlaybackSession =>
-    !!value && typeof value === "object" && (value as PlaybackSession).id === id
-    && typeof (value as PlaybackSession).url === "string" && Array.isArray((value as PlaybackSession).audioTracks);
+  /** An answer that is not a whole description of a stream of this session -- every field the
+   *  player reads to attach it -- is no answer at all. */
+  const describesStream = (id: string, value: unknown): value is PlaybackSession => {
+    if (!value || typeof value !== "object") return false;
+    const answer = value as Partial<PlaybackSession>;
+    const tracks = (list: unknown) => Array.isArray(list)
+      && list.every((track) => !!track && typeof track === "object" && Number.isInteger((track as { index?: unknown }).index));
+    const optional = (field: unknown, check: (field: unknown) => boolean) => field === undefined || check(field);
+    return answer.id === id
+      && (answer.mode === "direct" || answer.mode === "remux" || answer.mode === "transcode")
+      && typeof answer.url === "string" && answer.url !== ""
+      && Number.isFinite(answer.offset)
+      && tracks(answer.audioTracks) && tracks(answer.subtitleTracks)
+      && Number.isInteger(answer.audioTrack)
+      && (answer.subtitleTrack === null || Number.isInteger(answer.subtitleTrack))
+      && (answer.quality === null || Number.isFinite(answer.quality))
+      && optional(answer.duration, Number.isFinite)
+      && optional(answer.sidecarUrl, (field) => typeof field === "string")
+      && optional(answer.subtitleIds, (field) => !!field && typeof field === "object")
+      && optional(answer.playlist, (field) => typeof field === "boolean");
+  };
   const fitSoundAnswer = async (id: string, next: PlaybackSession, sent: { maxAudioChannels?: 6 | null }, at: number) => {
     if (sent.maxAudioChannels === 6 || next.id !== id || !soundSupportedRef.current
       || !soundCapabilityNeeded() || soundEligible(next)) return next;
