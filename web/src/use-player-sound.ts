@@ -6,6 +6,10 @@ import type { PlaybackSession } from "./types";
 const RESUME_WAIT_MS = 1_000;
 const sources = new WeakMap<HTMLVideoElement, MediaElementAudioSourceNode>();
 
+/** Once an element has a source node it is heard only through Web Audio, for the rest of its
+ *  life, even with both switches off again: every later stream must stay within the graph. */
+export const elementCaptured = (video: HTMLVideoElement | null): boolean => Boolean(video && sources.has(video));
+
 type AudioWindow = Window & {
   AudioContext?: typeof AudioContext;
   webkitAudioContext?: typeof AudioContext;

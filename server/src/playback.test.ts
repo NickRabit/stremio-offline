@@ -2898,6 +2898,15 @@ test("a channel cap converts only audio tracks above it", () => {
   session.info = info();
   assert.deepEqual(manager.plan(session), { copyVideo: true, copyAudio: false });
 
+  // Web Audio mixes only 1, 2, 4 and 6 channels as speakers; 3 and 5 would lose channels.
+  for (const channels of [3, 5]) {
+    session.info = info(channels);
+    assert.deepEqual(manager.plan(session), { copyVideo: true, copyAudio: false }, `${channels} channels`);
+  }
+  session.info = info(4);
+  assert.deepEqual(manager.plan(session), { copyVideo: true, copyAudio: true });
+
+  session.info = info(5);
   delete session.capabilities.maxAudioChannels;
   assert.deepEqual(manager.plan(session), { copyVideo: true, copyAudio: true });
 });
@@ -2927,6 +2936,11 @@ test("a channel cap refuses direct play when any audio track is unknown or too w
   session.capabilities.maxAudioChannels = 6;
   session.info = info([2, undefined]);
   assert.equal(manager.directAllowed(session).ok, false);
+
+  session.info = info([2, 5]);
+  assert.equal(manager.directAllowed(session).ok, false);
+  session.info = info([2, 6]);
+  assert.equal(manager.directAllowed(session).ok, true);
 });
 
 test("tracking the channel cap re-plans a copied surround track into conversion", async () => {

@@ -30,7 +30,7 @@ import { toCssPx } from "./ui-scale";
 import { SubtitleText, effectiveSubtitleStyle, subtitleStyleVars, type SubtitleStyle } from "./subtitle-style";
 import { pickReplaySubtitle, replayAfterSkip, replayAtPosition, replayShowing, type SubtitleReplay } from "./subtitle-replay";
 import { readSound, writeSound, type SoundPrefs } from "./player-sound";
-import { usePlayerSound } from "./use-player-sound";
+import { elementCaptured, usePlayerSound } from "./use-player-sound";
 
 const SIDECAR_SEEK_DEBOUNCE_MS = 600;
 const SIDECAR_SEEK_RETRY_MS = [1_000, 2_000, 4_000, 8_000, 15_000];
@@ -583,7 +583,8 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   soundConnectedRef.current = sound.connected;
   const soundLimitedSessionRef = useRef<string | null>(null);
   const soundCapabilityNeeded = () =>
-    soundPrefsRef.current.dialogue || soundPrefsRef.current.level || soundConnectedRef.current;
+    soundPrefsRef.current.dialogue || soundPrefsRef.current.level || soundConnectedRef.current
+    || elementCaptured(videoRef.current);
   const playbackCapabilities = () => {
     const limited = soundCapabilityNeeded();
     return { capabilities: { ...capabilities(), ...(limited ? { maxAudioChannels: 6 } : {}) }, limited };

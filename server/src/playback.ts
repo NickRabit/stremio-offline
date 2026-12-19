@@ -110,6 +110,13 @@ export function maxAudioChannels(value: unknown): number | null | undefined {
   return undefined;
 }
 
+/** A player that names `maxAudioChannels` mixes speaker layouts itself (the web's sound graph
+ *  does, through Web Audio), and Web Audio defines speaker mixing only for 1, 2, 4 and 6
+ *  channels: any other count would lose channels there, so it is converted instead. */
+const SPEAKER_LAYOUTS = new Set([1, 2, 4, 6]);
+const layoutWithin = (channels: number | undefined, limit: number) =>
+  channels !== undefined && channels <= limit && SPEAKER_LAYOUTS.has(channels);
+
 /** A native client is one that declares containers; a browser declares only booleans. */
 const native = (caps: ClientCapabilities) => Array.isArray(caps.containers);
 
@@ -1672,8 +1679,7 @@ export class PlaybackManager {
     if (session.quality !== null) return { ok: false, reason: "a quality was chosen" };
     if (session.copyRejected) return { ok: false, reason: "the client refused a copy" };
     const channelLimit = session.capabilities.maxAudioChannels;
-    if (channelLimit !== undefined && (session.info?.audioTracks ?? []).some((track) =>
-      track.channels === undefined || track.channels > channelLimit)) {
+    if (channelLimit !== undefined && (session.info?.audioTracks ?? []).some((track) => !layoutWithin(track.channels, channelLimit))) {
       return { ok: false, reason: "an audio track has more channels than the client takes" };
     }
     if (session.splitLayout && !native(session.capabilities)) {
@@ -1864,8 +1870,7 @@ export class PlaybackManager {
     const copyAudio = !session.copyRejected && (native(caps)
       ? Boolean(audioCapability) && ((caps.audioDecode?.includes(audio) ?? false) || (caps.audioPassthrough?.includes(audio) ?? false))
       : Boolean(audioCapability && caps[audioCapability] === true))
-      && (caps.maxAudioChannels === undefined
-        || (selectedChannels !== undefined && selectedChannels <= caps.maxAudioChannels));
+      && (caps.maxAudioChannels === undefined || layoutWithin(selectedChannels, caps.maxAudioChannels));
     return { copyVideo, copyAudio };
   }
 

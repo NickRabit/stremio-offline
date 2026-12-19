@@ -14,18 +14,21 @@ const soundMock = vi.hoisted(() => ({
   supported: false,
   eligible: false,
   connected: false,
+  captured: false,
   waiting: false,
   activate: vi.fn(),
   reset() {
     this.supported = false;
     this.eligible = false;
     this.connected = false;
+    this.captured = false;
     this.waiting = false;
     this.activate.mockReset();
   },
 }));
 
 vi.mock("./use-player-sound", () => ({
+  elementCaptured: () => soundMock.captured,
   usePlayerSound: () => ({
     supported: soundMock.supported,
     eligible: soundMock.eligible,
@@ -2307,6 +2310,14 @@ describe("Player sound adjustments", () => {
     soundMock.activate.mockClear();
     await click(host.querySelector(".play-toggle")!);
     expect(soundMock.activate).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the channel cap for an element Web Audio has captured, with both switches off", async () => {
+    // The next episode starts on the same element after the graph was disposed: it is still
+    // heard only through Web Audio, so a 7.1 copy would be silent without the cap.
+    soundMock.captured = true;
+    await render();
+    expect(playbackPosts[0]!.capabilities).toMatchObject({ maxAudioChannels: 6 });
   });
 
   it("sends the audio channel cap on every start while connected", async () => {
