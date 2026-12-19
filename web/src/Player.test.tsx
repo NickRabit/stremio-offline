@@ -3371,6 +3371,46 @@ describe("Player sound adjustments", () => {
     native.mockRestore();
   });
 
+  it("sends a seek asked for while a channel fix held the stream once the fix is attached", async () => {
+    const media = installMediaSession();
+    const native = vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockImplementation((type: string) => /mpegurl/i.test(type) ? "maybe" : "");
+    sessionShape = {
+      mode: "transcode", url: "/api/playback/sess1/1/master.m3u8", acceleration: true, quality: null,
+      audioTracks: [{ index: 0, codec: "aac", channels: 2 }, { index: 1, codec: "aac", channels: 8 }],
+      copy: { video: true, audio: false },
+    };
+    trackShape = (body) => body.audio === 1
+      ? { url: "/api/playback/sess1/2/master.m3u8", audioTrack: 1, copy: { video: true, audio: true } }
+      : body.maxAudioChannels === 6 ? { url: "/api/playback/sess1/3/master.m3u8", audioTrack: 1, copy: { video: true, audio: false } } : undefined;
+    await render();
+    await openSettings();
+    let releaseAudio!: () => void;
+    heldTrack = new Promise<void>((resolve) => { releaseAudio = resolve; });
+    const audio = host.querySelector<HTMLSelectElement>('select[aria-label="Audio track"]')!;
+    await act(async () => {
+      audio.value = "1";
+      audio.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await waitUntil(() => trackRequests.length === 1);
+    await click(soundSwitch("Boost dialogue")!);
+    let releaseFix!: () => void;
+    heldTrack = new Promise<void>((resolve) => { releaseFix = resolve; });
+    await act(async () => { releaseAudio(); });
+    await waitUntil(() => trackRequests.length === 2);
+    heldTrack = null;
+    seekRequests = [];
+    await act(async () => { media.handlers.get("seekto")!({ action: "seekto", seekTime: 3000 }); });
+    await settle();
+    expect(seekRequests).toHaveLength(0);
+
+    await act(async () => { releaseFix(); });
+    await waitUntil(() => seekRequests.length === 1);
+    expect(seekRequests[0]!.time).toBeCloseTo(3000, 0);
+    expect(seekRequests[0]!.body).toMatchObject({ maxAudioChannels: 6 });
+    await settle();
+    native.mockRestore();
+  });
+
   it("leaves the position alone when a channel fix turned a direct answer into a conversion", async () => {
     sessionShape = {
       mode: "transcode", url: "/api/playback/sess1/1/master.m3u8", quality: 720, copy: { video: false, audio: false },

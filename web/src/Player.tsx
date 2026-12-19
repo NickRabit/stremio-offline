@@ -1754,6 +1754,8 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     // A track change takes no claim of its own, so a seek running beside it releases the lock as
     // on main; it only releases the lock itself while no seek has claimed it since it began.
     const owner = lockOwnerRef.current;
+    // Whether this change held the stream for a channel fix, a wait main does not have.
+    let fixWaited = fix;
     const sidecarEpoch = beginSidecarMove();
     cancelEarlyStall();
     seekInFlightRef.current = true; seekingRef.current = true; setBuffering(true); setError(""); setPlaybackFailed(false);
@@ -1774,7 +1776,8 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       // Main attaches this answer now; the channel fix delays it, and a stream another change
       // attached meanwhile is newer than anything the fix can bring back.
       const since = fix ? startedFrom : fixStart();
-      const answer = fix || !soundFitNeeded(id, next, capability) ? next : await fitSoundAnswer(id, next, capability, at);
+      if (!fix && soundFitNeeded(id, next, capability)) fixWaited = true;
+      const answer = fix || !fixWaited ? next : await fitSoundAnswer(id, next, capability, at);
       if (overtaken()) return;
       if (fix && answer === playing) {
         // Refused: the server kept the stream playing, so nothing is attached.
@@ -1818,7 +1821,18 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       setError(describeError(value));
       setPlaybackFailed(true);
     }
-    finally { if (owner === lockOwnerRef.current) { seekInFlightRef.current = false; seekingRef.current = false; setBuffering(false); } }
+    finally {
+      if (owner === lockOwnerRef.current) {
+        seekInFlightRef.current = false; seekingRef.current = false; setBuffering(false);
+        // A seek asked for while the channel fix held the stream was only recorded. Main had
+        // released the lock by then and sent it, so it is sent now, playing as before the change.
+        const pending = pendingSeekRef.current;
+        if (fixWaited && pending !== null && sessionRef.current === id) {
+          pendingSeekRef.current = null;
+          void seekTo(pending, true, wasPlaying);
+        }
+      }
+    }
   };
 
   /** A sound switch turned on, or an element captured, while the server was never told of the
