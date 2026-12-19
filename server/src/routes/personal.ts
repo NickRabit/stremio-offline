@@ -34,7 +34,7 @@ import type { UserData } from "../users.js";
 import { applyPatch, parseViews } from "../views.js";
 import { WATCHED_FILM_ID, watchedFilmIds } from "../watched-films.js";
 import {
-  contiguousWatchedEnd, filmWatchState, isEpisodeWatched, isFilmWatched, markItem, recordFinishedPlay, seriesWatchState, watchedItemsOf, type WatchedTarget,
+  contiguousWatchedEnd, filmWatchState, isEpisodeWatched, isFilmWatched, markItem, parseWatchedItemKey, recordFinishedPlay, seriesWatchState, watchedItemsOf, type WatchedTarget,
 } from "../watch-history.js";
 import { asyncRoute, viewerOf, type RouteContext } from "./context.js";
 import { outboxOf, queueTrackerRemoval, queueTrackerSend } from "../trackers/outbox.js";
@@ -201,8 +201,37 @@ export interface PersonalApi {
 
 export interface TitleStatusMemo {
   data?: UserData;
-  progress?: ReturnType<typeof groupSeriesProgress>;
+  activity?: ActivityIndex;
   films?: ReturnType<typeof watchedFilmIds>;
+}
+
+/** Activity times of one account, indexed once: a film's progress by its key, a series'
+ *  progress and its episodes' plays by the series id. */
+interface ActivityIndex {
+  filmProgress: Map<string, string[]>;
+  seriesProgress: Map<string, string[]>;
+  episodePlays: Map<string, string[]>;
+}
+
+function pushTime(map: Map<string, string[]>, key: string, time: string): void {
+  const times = map.get(key);
+  if (times) times.push(time);
+  else map.set(key, [time]);
+}
+
+function activityIndexOf(data: UserData, progress: Record<string, StoredProgress>): ActivityIndex {
+  const index: ActivityIndex = { filmProgress: new Map(), seriesProgress: new Map(), episodePlays: new Map() };
+  for (const row of groupSeriesProgress(Object.entries(progress).map(([key, value]) => ({ ...value, key })))) {
+    if (row.series !== undefined) pushTime(index.seriesProgress, row.series.id, row.updatedAt);
+    else pushTime(index.filmProgress, row.key, row.updatedAt);
+  }
+  // The same rows seriesWatchState reads: an episode with a played state and a play time.
+  for (const [key, item] of Object.entries(watchedItemsOf(data))) {
+    if ((item.played !== 0 && item.played !== 1) || typeof item.lastPlayed !== "string") continue;
+    const target = parseWatchedItemKey(key);
+    if (target.kind === "episode") pushTime(index.episodePlays, target.titleId, item.lastPlayed);
+  }
+  return index;
 }
 
 const LOOKUP_TIMEOUT = Symbol("home-lookup-timeout");
@@ -374,25 +403,20 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     const allIds = requested
       ? [...new Set([...ids, ...catalogueTitleIds(type, requested)])]
       : [...new Set(ids)];
-    if (memo?.data !== data) {
-      if (memo) {
-        memo.data = data;
-        delete memo.progress;
-        delete memo.films;
-      }
+    if (memo && memo.data !== data) {
+      memo.data = data;
+      delete memo.activity;
+      delete memo.films;
     }
-    const progress = memo?.progress ?? groupSeriesProgress(Object.entries(progressOf(data))
-      .map(([key, value]) => ({ ...value, key })));
+    const activity = memo?.activity ?? activityIndexOf(data, progressOf(data));
     const films = memo?.films ?? watchedFilmIds(data);
     if (memo) {
-      memo.progress = progress;
+      memo.activity = activity;
       memo.films = films;
     }
-    const progressTimes = progress
-      .filter((row) => type === "series"
-        ? row.series !== undefined && allIds.includes(row.series.id)
-        : allIds.some((id) => row.key === titleStatusKey("movie", id)))
-      .map((row) => row.updatedAt);
+    const progressTimes = allIds.flatMap((id) => type === "series"
+      ? activity.seriesProgress.get(id) ?? []
+      : activity.filmProgress.get(titleStatusKey("movie", id)) ?? []);
     const markerTimes = type === "series"
       ? allIds.flatMap((id) => {
         const marker = markersOf(data)[id];
@@ -409,8 +433,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
           ...(historyOn && watchState?.lastPlayed ? [watchState.lastPlayed] : []),
         ];
       })
-      : seriesWatchState(data, allIds).episodes.flatMap((episode) =>
-        typeof episode.lastPlayed === "string" ? [episode.lastPlayed] : []);
+      : allIds.flatMap((id) => activity.episodePlays.get(id) ?? []);
     const lastActivity = [...progressTimes, ...markerTimes, ...watchedTimes].reduce<string | undefined>((newest, value) =>
       newest === undefined || Date.parse(value) > Date.parse(newest) ? value : newest, undefined);
     const filmWatched = type === "movie"
