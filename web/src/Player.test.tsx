@@ -2898,7 +2898,7 @@ describe("Player sound adjustments", () => {
     expect(host.querySelector(".player-error")).toBeNull();
   });
 
-  it("takes up a direct stream's refusal that came while a channel fix held the element", async () => {
+  it("handles a direct stream's refusal at once while a channel fix is out", async () => {
     sessionShape = { url: "/api/stream/sess1-eight", audioTracks: [{ index: 0, codec: "aac", channels: 8 }] };
     await render();
     await openSettings();
@@ -2909,22 +2909,22 @@ describe("Player sound adjustments", () => {
     await click(soundSwitch("Boost dialogue")!);
     await waitUntil(() => trackRequests.length === 1);
     heldTrack = null;
-    // The browser gives up on the file while the fix is on its way; the handler sets it aside.
+    // The browser gives up on the file while the fix is on its way: the fix holds nothing, so
+    // the refusal is handled as it would be without one.
     Object.defineProperty(video, "error", { configurable: true, get: () => ({ code: 4, message: "" }) });
     await act(async () => { video.dispatchEvent(new Event("error")); });
-    expect(clientLogs.map((entry) => entry.message)).not.toContain("Direct play refused before it started, asking for a conversion");
+    expect(clientLogs.map((entry) => entry.message)).toContain("Direct play refused before it started, asking for a conversion");
 
     await act(async () => { release(); });
     await settle();
-
-    expect(clientLogs.map((entry) => entry.message)).toContain("Direct play refused before it started, asking for a conversion");
   });
 
-  it("handles an hls.js failure that came while a channel fix held a remux it kept", async () => {
+  it("handles an hls.js failure at once while a channel fix is out", async () => {
     hlsMock.enabled = true;
     sessionShape = { mode: "remux", url: "/api/playback/sess1/1/master.m3u8", audioTracks: [{ index: 0, codec: "aac", channels: 8 }], copy: { video: true, audio: true } };
     await render();
     await openSettings();
+    const pause = vi.spyOn(host.querySelector<HTMLVideoElement>("video")!, "pause");
     let release!: () => void;
     heldTrack = new Promise<void>((resolve) => { release = resolve; });
     trackStatus = 400;
@@ -2932,17 +2932,17 @@ describe("Player sound adjustments", () => {
     await waitUntil(() => trackRequests.length === 1);
     heldTrack = null;
     const hls = hlsMock.instances.at(-1)!;
+    expect(pause).not.toHaveBeenCalled();
     await act(async () => { hls.emit("error", { fatal: true, type: "mediaError", details: "bufferStalledError" }); });
-    expect(hls.recoverMediaErrorCalls).toBe(0);
+    expect(hls.recoverMediaErrorCalls).toBe(1);
 
     await act(async () => { release(); });
     await settle();
 
-    expect(hls.recoverMediaErrorCalls).toBe(1);
     expect(hlsMock.instances.at(-1)).toBe(hls);
   });
 
-  it("watches a remux start again once a channel fix kept it", async () => {
+  it("keeps watching a remux start through a channel fix it keeps", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     try {
       hlsMock.enabled = true;

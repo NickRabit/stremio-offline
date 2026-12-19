@@ -525,6 +525,8 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const sourceEpochRef = useRef(0);
   /** The URL of that stream, set in the same step: the rendered descriptor may lag behind it. */
   const attachedUrlRef = useRef<string | null>(null);
+  /** The source a channel fix is out for, so one stream is never fixed twice at once. */
+  const soundFixEpochRef = useRef<number | null>(null);
   const pendingSeekRef = useRef<number | null>(null);
   const seekEpochRef = useRef(0);
   const catchupRef = useRef(0);
@@ -545,12 +547,6 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   /** A copy asked for because the direct stream never loaded: refused too, it is transcoded. */
   const stalledCopyRef = useRef(false);
   const cancelDirectWatchRef = useRef<(() => void) | null>(null);
-  /** Arms the attached stream's start watch again; set by whoever attached it. */
-  const rearmStartWatchRef = useRef<(() => void) | null>(null);
-  /** True while a channel fix holds the element; errors that come meanwhile are set aside in
-   *  `setAsideErrorRef`, to be handled should the fix keep the stream. */
-  const fixHoldingRef = useRef(false);
-  const setAsideErrorRef = useRef<(() => void) | null>(null);
   /** Where a direct stream is to start once its metadata arrives; a conversion asked for before
    *  then starts there too, not at zero. */
   const directStartRef = useRef(0);
@@ -952,7 +948,6 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const detach = () => {
     attachSeqRef.current += 1;
     cancelDirectWatchRef.current?.(); cancelDirectWatchRef.current = null;
-    rearmStartWatchRef.current = null; setAsideErrorRef.current = null;
     hlsRef.current?.destroy(); hlsRef.current = null;
     releaseMediaElement(videoRef.current);
   };
@@ -976,27 +971,6 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     if (id) void api.stopPlayback(id).catch(() => undefined);
   };
 
-  /** Watches a direct stream that has not loaded yet; it stops for good once anything else holds
-   *  the element, so one that outlived such a moment is watched again by whoever let it go. */
-  const armDirectWatch = (video: HTMLVideoElement, seq: number) => {
-    cancelDirectWatchRef.current?.();
-    cancelDirectWatchRef.current = watchDirectStart(video,
-      () => seq === attachSeqRef.current && !abandonedRef.current && !seekInFlightRef.current && modeRef.current === "direct",
-      () => !video.paused && !userPausedRef.current,
-      (waited) => refuseDirectRef.current("stalled", { waitedMs: waited, readyState: video.readyState, networkState: video.networkState }));
-  };
-
-  /** A channel fix that attached nothing held the element for a while: the stream's start watch
-   *  stopped meanwhile, and an error that came was set aside. Both are taken up again here, as
-   *  if the fix had never been. */
-  const resumeAfterKeptFix = () => {
-    const setAside = setAsideErrorRef.current;
-    setAsideErrorRef.current = null;
-    if (abandonedRef.current || seekInFlightRef.current || recoveryInFlightRef.current) return;
-    if (setAside) { setAside(); return; }
-    rearmStartWatchRef.current?.();
-  };
-
   const attach = (url: string, mode: PlaybackMode, autoplay = true, playlist = false) => {
     const video = videoRef.current; if (!video) return;
     detach();
@@ -1008,8 +982,10 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     if (mode === "direct" && !playlist) {
       video.src = url;
       if (autoplay) void video.play().catch(() => undefined);
-      armDirectWatch(video, seq);
-      rearmStartWatchRef.current = () => { if (seq === attachSeqRef.current && video.readyState < 1) armDirectWatch(video, seq); };
+      cancelDirectWatchRef.current = watchDirectStart(video,
+        () => seq === attachSeqRef.current && !abandonedRef.current && !seekInFlightRef.current && modeRef.current === "direct",
+        () => !video.paused && !userPausedRef.current,
+        (waited) => refuseDirectRef.current("stalled", { waitedMs: waited, readyState: video.readyState, networkState: video.networkState }));
       return;
     }
     const Hls = hlsIfLoaded();
@@ -1036,26 +1012,13 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       let recoveries = 0;
       let checkingSession = false;
       let failureWhileChecking: (() => void) | undefined;
-      const watchStart = () => watchRemuxStart(video,
+      const cancelStartNudge = mode === "remux" ? watchRemuxStart(video,
         () => hlsRef.current === hls && !abandonedRef.current && !seekInFlightRef.current,
-        () => report("INFO", "Nudged a stalled remux start", context()));
-      let cancelStartNudge = mode === "remux" ? watchStart() : undefined;
-      if (mode === "remux") {
-        rearmStartWatchRef.current = () => {
-          if (hlsRef.current !== hls) return;
-          cancelStartNudge?.();
-          cancelStartNudge = watchStart();
-        };
-      }
+        () => report("INFO", "Nudged a stalled remux start", context())) : undefined;
       hls.on(Hls.Events.DESTROYING, () => cancelStartNudge?.());
       hls.on(Hls.Events.FRAG_BUFFERED, () => { recoveries = 0; });
       hls.on(Hls.Events.ERROR, (_event, data) => {
         if (hlsRef.current !== hls || abandonedRef.current || recoveryInFlightRef.current) return;
-        if (fixHoldingRef.current && data.fatal) {
-          // Handled once the fix is over, should it keep this stream.
-          setAsideErrorRef.current = () => { if (hlsRef.current === hls) hls.trigger(Hls.Events.ERROR, data); };
-          return;
-        }
         if (ignoreHlsErrorDuringRestart(seekInFlightRef.current)) return;
         report(data.fatal ? "ERROR" : "WARN", `hls.js: ${data.details}`, {
           ...context(), type: data.type, fatal: data.fatal,
@@ -1759,29 +1722,20 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   }, [open, session?.id, stream?.sourceId, stream?.subtitles, subtitles]);
 
   /** Another track or quality means another FFmpeg mapping, so the conversion restarts at the current position. */
-  /** With `fix`, the only change is the channel cap for the stream already playing: a switch went
-   *  on, or an answer sent before it went on was attached, and that stream breaks the cap. It is
-   *  a track change like any other, and that stream plays on if the fix cannot be made. */
-  const changeTrack = async (changes: { audio?: number; subtitle?: number | null; quality?: number | null }, fix = false) => {
+  const changeTrack = async (changes: { audio?: number; subtitle?: number | null; quality?: number | null }) => {
     const id = sessionRef.current; if (!id) return;
-    const playing = currentSessionRef.current;
-    if (fix && playing?.id !== id) return;
     const overtaken = () => sessionRef.current !== id;
-    // Right after a start the element may not have reached a resume position yet.
-    const at = fix ? Math.max(timeRef.current, directStartRef.current, modeRef.current === "direct" ? 0 : offsetRef.current) : timeRef.current;
+    const at = timeRef.current;
     const video = videoRef.current;
-    const wasPlaying = !!video && !video.paused;
     const sidecarEpoch = beginSidecarMove();
-    let kept = false;
     cancelEarlyStall();
     seekInFlightRef.current = true; seekingRef.current = true; setBuffering(true); setError(""); setPlaybackFailed(false);
-    if (fix) { fixHoldingRef.current = true; setAsideErrorRef.current = null; }
     video?.pause();
     try {
       // If the connection fails on the way, the server still performs the switch and the two
       // states drift apart; a second attempt returns what the session really holds.
-      let capability = fix ? {} : trackSoundCapability(id);
-      const next = fix ? await fitSoundAnswer(id, playing!, {}, at) : await api.setTrack(id, { ...changes, ...capability, time: at })
+      let capability = trackSoundCapability(id);
+      const next = await api.setTrack(id, { ...changes, ...capability, time: at })
         .catch((error) => {
           if (error instanceof ApiError) throw error;
           capability = trackSoundCapability(id);
@@ -1789,30 +1743,10 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
         });
       settleTrackSoundCapability(id, capability);
       if (overtaken()) return;
-      if (fix && next === playing) {
-        // Refused: the server kept the stream playing, so nothing is attached.
-        kept = true;
-        if (sidecarEpoch === sidecarMoveEpochRef.current) resumeSidecar();
-        if (wasPlaying) void videoRef.current?.play().catch(() => undefined);
-        return;
-      }
       applySession(next, true, at);
       finishSidecarMove(sidecarEpoch, next.sidecarUrl, at, next.id);
       // Going back to the original may end as direct playback from zero; we move the position ourselves.
-      if (next.mode === "direct" && at > 0) {
-        // Held until the element can take it, so a channel fix that starts first converts from
-        // here rather than from the zero the direct descriptor carries.
-        directStartRef.current = at;
-        const attached = sourceEpochRef.current;
-        const moveDirect = () => {
-          // Only the stream this change attached; a later one has its own timeline.
-          if (attached !== sourceEpochRef.current) return;
-          directStartRef.current = 0;
-          const current = videoRef.current; if (current) current.currentTime = at; showTime(at);
-        };
-        if (videoRef.current && videoRef.current.readyState >= 1) moveDirect();
-        else videoRef.current?.addEventListener("loadedmetadata", moveDirect, { once: true });
-      }
+      if (next.mode === "direct" && at > 0) moveDirectTo(at);
     }
     catch (value) {
       // The film changed while the switch was in flight. The new one has its own lock.
@@ -1821,32 +1755,34 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
         resumeSidecar();
       }
       const message = value instanceof Error ? value.message : String(value);
-      if (fix) {
-        // Asked twice without a clear answer. The stream attached plays on through the plain
-        // pass-through; playback is not failed for a fix the viewer never asked for.
-        report("WARN", `Channel fix failed: ${message}`, { ...context(), phase: "track" });
-        kept = true;
-        if (wasPlaying) void videoRef.current?.play().catch(() => undefined);
-        return;
-      }
       report("ERROR", `Track switch failed: ${message}`, { ...context(), phase: "track", changes });
       setError(describeError(value));
       setPlaybackFailed(true);
     }
-    finally {
-      seekInFlightRef.current = false; seekingRef.current = false; setBuffering(false);
-      if (fix) fixHoldingRef.current = false;
-      // An error set aside belongs to the stream the fix replaced, if it did.
-      if (kept) resumeAfterKeptFix();
-      else if (fix) setAsideErrorRef.current = null;
-    }
+    finally { seekInFlightRef.current = false; seekingRef.current = false; setBuffering(false); }
+  };
+
+  /** A direct stream attached at a position: its descriptor starts at zero, so the element is
+   *  moved there once it can take it. Until then the position is held in `directStartRef`, so
+   *  whatever reads it meanwhile -- a channel fix above all -- sees where the film is meant to be. */
+  const moveDirectTo = (at: number) => {
+    directStartRef.current = at;
+    const attached = sourceEpochRef.current;
+    const moveDirect = () => {
+      // Only the stream this attached; a later one has its own timeline.
+      if (attached !== sourceEpochRef.current) return;
+      directStartRef.current = 0;
+      const current = videoRef.current; if (current) current.currentTime = at; showTime(at);
+    };
+    if (videoRef.current && videoRef.current.readyState >= 1) moveDirect();
+    else videoRef.current?.addEventListener("loadedmetadata", moveDirect, { once: true });
   };
 
   /** A sound switch turned on, or an element captured, while the server was never told of the
    *  six-channel cap: a later seek or recovery would otherwise re-plan without it and could hand
    *  the connected element more channels than the graph passes. A stream that already meets the
    *  cap is only noted; one that does not -- a track change answered after the switch went on --
-   *  is converted through the ordinary track change. */
+   *  is converted by `fixSoundLive` while it plays on. */
   /** Only the server saying the conversion could not be started -- after which it keeps the
    *  generation it had -- shows the fix did not run. That answer has one shape (a 400 with this
    *  key in the transcode category; server/src/index.ts); anything else, a gateway's page or a
@@ -1875,33 +1811,42 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       && optional(answer.subtitleIds, (field) => !!field && typeof field === "object")
       && optional(answer.playlist, (field) => typeof field === "boolean");
   };
-  /** Whether an answer breaks the cap the switches now need. */
-  const soundFitNeeded = (id: string, next: PlaybackSession, sent: { maxAudioChannels?: 6 | null }) =>
-    sent.maxAudioChannels !== 6 && next.id === id && soundSupportedRef.current
-    && soundCapabilityNeeded() && !soundEligible(next);
-  const fitSoundAnswer = async (id: string, next: PlaybackSession, sent: { maxAudioChannels?: 6 | null }, at: number) => {
-    if (!soundFitNeeded(id, next, sent)) return next;
+  /** The fix for a stream that breaks the cap. It never holds the element: the stream plays on
+   *  with everything that watches it, and the converted one is attached only once it is there and
+   *  nothing else was attached meanwhile -- a seek, a recovery or another change brings what the
+   *  server holds by then. A refusal, or no clear answer after asking twice, leaves the stream as
+   *  it plays, heard through the plain pass-through. */
+  const fixSoundLive = async (id: string) => {
+    const sent = sourceEpochRef.current;
+    if (soundFixEpochRef.current === sent) return;
+    soundFixEpochRef.current = sent;
+    // Right after a start the element may not have reached a resume position yet.
+    const at = Math.max(timeRef.current, directStartRef.current, modeRef.current === "direct" ? 0 : offsetRef.current);
     const capability = trackSoundCapability(id);
-    const fix = async () => {
+    const ask = async () => {
       const answer: unknown = await api.setTrack(id, { ...capability, time: at });
       if (!describesStream(id, answer)) throw new Error("The channel fix answered without a stream.");
       return answer;
     };
-    let unsure = false;
     try {
       // A lost or unusable answer says nothing about the server: the fix may have run. Asking
       // again is safe, since a stream that already meets the cap is only noted.
-      const fitted = await fix().catch((error) => { if (fixRefused(error)) throw error; unsure = true; return fix(); });
+      const answer = await ask().catch((error) => { if (fixRefused(error)) throw error; return ask(); });
       settleTrackSoundCapability(id, capability);
-      return fitted;
+      if (sessionRef.current !== id || sent !== sourceEpochRef.current || abandonedRef.current
+        || seekInFlightRef.current || recoveryInFlightRef.current) return;
+      if (answer.url === attachedUrlRef.current) return;
+      const video = videoRef.current;
+      const wasPlaying = !!video && !video.paused;
+      const sidecarEpoch = beginSidecarMove();
+      cancelEarlyStall();
+      applySession(answer, wasPlaying, at);
+      finishSidecarMove(sidecarEpoch, answer.sidecarUrl, at, answer.id);
+      if (answer.mode === "direct" && at > 0) moveDirectTo(at);
     } catch (value) {
-      // Only a refusal of the first request shows the server kept the answer in hand; after an
-      // unsure first try the fix may have run, so nothing is attached and the error is shown.
-      if (unsure || !fixRefused(value) || !(value instanceof ApiError)) throw value;
-      // The server refused and kept the generation it had just answered with, so that one is
-      // attached; the hook plays it through the plain pass-through rather than in silence.
-      report("WARN", `Channel fix failed: ${value.message}`, { ...context(), phase: "track" });
-      return next;
+      report("WARN", `Channel fix failed: ${value instanceof Error ? value.message : String(value)}`, { ...context(), phase: "track" });
+    } finally {
+      if (soundFixEpochRef.current === sent) soundFixEpochRef.current = null;
     }
   };
   const syncSoundCapability = () => {
@@ -1909,7 +1854,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     const current = currentSessionRef.current;
     if (!id || current?.id !== id || seekInFlightRef.current || !sound.supported) return;
     if (soundLimitedSessionRef.current === id || !soundCapabilityNeeded()) return;
-    if (!soundEligible(current)) { void changeTrack({}, true); return; }
+    if (!soundEligible(current)) { void fixSoundLive(id); return; }
     // The stream already meets the cap, so the server only notes it and never restarts: the
     // answer has nothing to attach, and attaching an older one could only bring back a retired
     // generation. Should the server restart all the same -- the stream it plays broke the cap
@@ -2805,13 +2750,6 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
         }}
         onError={(event) => {
           if (event.target !== event.currentTarget) return;
-          if (fixHoldingRef.current && !abandonedRef.current) {
-            // Handled once the fix is over, should it keep this stream.
-            const element = event.currentTarget;
-            const seq = attachSeqRef.current;
-            setAsideErrorRef.current = () => { if (seq === attachSeqRef.current) element.dispatchEvent(new Event("error")); };
-            return;
-          }
           if (seekInFlightRef.current || abandonedRef.current || recoveryInFlightRef.current) return;
           const media = videoRef.current?.error;
           report("ERROR", `The video element refused the stream (code ${media?.code ?? "?"})`, {

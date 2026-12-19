@@ -253,12 +253,13 @@ streams of at most six channels, and the server makes sure of that:
   descriptor still describes what plays.
 - **An answer that breaks the cap** -- one to a request sent before a switch
   went on: a start, a track change, a seek or a recovered start -- is attached
-  exactly as on main. The player then converts it with a track change of its
-  own, a `/track` carrying only the cap, from the position playing (or, right
-  after a start, the position the start asked for). That change is a track
-  change like one the viewer starts, with main's ordering against seeks and
-  other changes; the branch adds no wait inside any other transition. Its
-  answer is checked: one that is lost, unreadable or not a whole descriptor is
+  exactly as on main. The player then asks for a conversion with a `/track`
+  carrying only the cap, from the position playing (or, right after a start,
+  the position the start asked for). Unlike a track change the viewer starts,
+  this request holds nothing: the stream plays on meanwhile, with every watch
+  and error handler it has, and the converted stream is attached only once it
+  arrives and nothing else was attached since -- a seek, a recovery or another
+  change brings what the server holds by then. Its answer is checked: one that is lost, unreadable or not a whole descriptor is
   asked again (a stream that meets the cap is only noted), and only the
   server's own refusal (a 400 with `err.conversionFailed`) counts as "nothing
   ran". Whatever happens, the stream playing plays on: the fix never fails
