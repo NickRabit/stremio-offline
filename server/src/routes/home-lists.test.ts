@@ -160,7 +160,7 @@ async function mount(t: TestContext, options: { deadlineMs?: number; now?: () =>
     stopUserSessions: async () => undefined,
     requireAccess: () => undefined,
     stopContentAccess: async () => undefined,
-    personal: {},
+    personal: { droppedTitles: () => new Map() },
     remotePersonal: {},
     authorityOf: () => ({ actor: { id: ALICE, secret: "unused" }, assertCurrent: () => undefined }),
     completedJobs: () => [],

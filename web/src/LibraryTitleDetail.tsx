@@ -17,7 +17,8 @@ import { bytes } from "./settings-ui";
 import { SourceChooser } from "./SourceChooser";
 import { useSourceInspection } from "./source-inspection";
 import { trailerAction } from "./trailers";
-import type { Inspection, SourceProfile, Stream, TitlePerson, Trailer, VideoFacts } from "./types";
+import { TitleStatusMenu } from "./TitleStatusMenu";
+import type { Inspection, SourceProfile, Stream, TitlePerson, TitleStatus, TitleStatusAnswer, Trailer, VideoFacts } from "./types";
 
 export interface LibraryTitleDetailProps {
   /** Scopes the viewer's source choice to one title, so another title opens with a fresh default. */
@@ -57,15 +58,17 @@ export interface LibraryTitleDetailProps {
   age?: ReactNode;
   /** The favorite control, present wherever the owner of the title can toggle it. */
   favorite?: boolean;
-  onToggleFavorite?: (favorite: boolean) => void;
+  onToggleFavorite?: (favorite: boolean) => void | Promise<unknown>;
   onAddToList?: () => void;
+  titleStatus?: TitleStatusAnswer | null;
+  onTitleStatus?: (status: TitleStatus | null) => void;
   favoriteDisabled?: boolean;
   /** Replaces the favourite control's accessible name. The visible label stays Favourite. */
   favoriteAriaLabel?: string;
   favoriteTitle?: string;
   /** The watched control; absent when the owner has nothing to mark. */
   watched?: boolean;
-  onToggleWatched?: () => void;
+  onToggleWatched?: () => void | Promise<unknown>;
   watchedDisabled?: boolean;
   watchedLabel?: string;
   /** The owner's own "open folder" control, drawn last on the one action row. */
@@ -194,7 +197,7 @@ function factPieces(facts: string): ReactNode {
   return parts.map((fact, index) => <Fragment key={index}>{index > 0 ? " " : null}<span className="meta-fact">{fact}{index < parts.length - 1 ? " ·" : null}</span></Fragment>);
 }
 
-export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, backdrops, gallery, onGallery, facts, factsExtra, originalLine, ratings, heroExtra, people, trailer, onTrailer, secureMode, extras, description, chips, age, favorite, onToggleFavorite, onAddToList, favoriteDisabled, favoriteAriaLabel, favoriteTitle, watched, onToggleWatched, watchedDisabled, watchedLabel, onOpenFolder, sources, initialSource, preferredSource, resumeStableKey, keepOrder, addonPriority, defaultSources, ownFallback = false, preferLocalCopy = false, sourceGroups, onOpenSources, nativeSourceLabel, preferredLanguage, inspect, sourceProfiles = null, defaultSort = "recommended", sourceError, onRetry, placeholder, descriptionLoading, copyPending = false, trailerPending = false, progressPending = false, episodes, episodeCard, added, progress, onSourceChange, onClearProgress, onPlay, onSaveToLibrary, onSaveElsewhere, onDownloadToDevice, saveSupported, sourceBadge }: LibraryTitleDetailProps) {
+export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, backdrops, gallery, onGallery, facts, factsExtra, originalLine, ratings, heroExtra, people, trailer, onTrailer, secureMode, extras, description, chips, age, favorite, onToggleFavorite, onAddToList, titleStatus, onTitleStatus, favoriteDisabled, favoriteAriaLabel, favoriteTitle, watched, onToggleWatched, watchedDisabled, watchedLabel, onOpenFolder, sources, initialSource, preferredSource, resumeStableKey, keepOrder, addonPriority, defaultSources, ownFallback = false, preferLocalCopy = false, sourceGroups, onOpenSources, nativeSourceLabel, preferredLanguage, inspect, sourceProfiles = null, defaultSort = "recommended", sourceError, onRetry, placeholder, descriptionLoading, copyPending = false, trailerPending = false, progressPending = false, episodes, episodeCard, added, progress, onSourceChange, onClearProgress, onPlay, onSaveToLibrary, onSaveElsewhere, onDownloadToDevice, saveSupported, sourceBadge }: LibraryTitleDetailProps) {
   useI18n();
   const backdrop = useBackdrop(backdrops ?? [], backdropKey ?? identityKey);
   const [chosen, setChosen] = useState<{ identity: string; key: string } | null>(null);
@@ -422,7 +425,7 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
   // stay in the action row under Play as well, where they have always been.
   const favoriteName = favoriteAriaLabel ?? t(favorite ? "favorite.remove" : "favorite.add");
   const topTrailer = trailerAction(trailer, secureMode ?? false);
-  const titleActions = topTrailer || onToggleFavorite || onAddToList ? <>
+  const titleActions = topTrailer || onToggleFavorite || onAddToList || (onTitleStatus && titleStatus?.enabled) ? <>
     {topTrailer && (topTrailer.kind === "external"
       ? <a className="title-action trailer" href={topTrailer.href} target="_blank" rel="noopener noreferrer" title={t("trailers.openHint")} aria-label={t("trailers.openOnYouTube")}>
         <Play/><span className="title-action-label">{t("detail.action.trailer")}</span></a>
@@ -433,6 +436,7 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
       onClick={() => onToggleFavorite(!(favorite ?? false))}><Star/><span className="title-action-label">{t("detail.action.favorite")}</span></button>}
     {onAddToList && <button type="button" className="title-action" aria-label={t("lists.addTo")} title={t("lists.addTo")}
       onClick={onAddToList}><ListPlus/><span className="title-action-label">{t("detail.action.list")}</span></button>}
+    {onTitleStatus && titleStatus?.enabled && <TitleStatusMenu key={identityKey} answer={titleStatus} onTitleStatus={onTitleStatus}/>}
   </> : null;
   const chipRow = chips || age || titleActions ? <div className="library-detail-chips">{chips}{age ? <span className="title-age">{age}</span> : null}{titleActions}</div> : undefined;
   // The gallery is the same overlay the catalogue and a library row open; the corner only says how

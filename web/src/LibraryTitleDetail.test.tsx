@@ -590,6 +590,22 @@ describe("LibraryTitleDetail favourite and action row", () => {
     expect(onToggleFavorite).toHaveBeenCalledWith(false);
   });
 
+  it("draws the title status only with its callback, after the list and outside the play actions", () => {
+    const onTitleStatus = vi.fn();
+    render({
+      chips: titleChips("One film"), onToggleFavorite: vi.fn(), onAddToList: vi.fn(), onTitleStatus,
+      titleStatus: { enabled: true, status: "watching", explicit: false },
+    });
+    const row = chipsRow()!;
+    const status = row.querySelector<HTMLButtonElement>('button[aria-label="Status of this title"]')!;
+    expect([...row.children].at(-1)).toBe(status);
+    expect(status.textContent).toContain("Watching");
+    expect(host.querySelector('.detail-secondary button[aria-label="Status of this title"]')).toBeNull();
+
+    rerender({ onToggleFavorite: vi.fn(), onAddToList: vi.fn() });
+    expect(host.querySelector('button[aria-label="Status of this title"]')).toBeNull();
+  });
+
   it("draws the same star off and disabled, and no row at all when there is nothing to put in it", () => {
     const onToggleFavorite = vi.fn();
     render({ favorite: false, onToggleFavorite });

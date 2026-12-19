@@ -11,7 +11,7 @@ let root: Root;
 let host: HTMLDivElement;
 let latest: LibraryBrowse;
 
-function Harness({ groupSeries = false, series }: { groupSeries?: boolean; series?: number }) {
+function Harness({ groupSeries = false, series, status }: { groupSeries?: boolean; series?: number; status?: "dropped" }) {
   latest = useLibraryBrowse({
     ready: true,
     active: true,
@@ -22,6 +22,7 @@ function Harness({ groupSeries = false, series }: { groupSeries?: boolean; serie
     desc: true,
     unconfirmed: false,
     groupSeries,
+    ...(status ? { status } : {}),
     ...(series === undefined ? {} : { series }),
     scanEpoch: 0,
     fail: noFail,
@@ -29,7 +30,7 @@ function Harness({ groupSeries = false, series }: { groupSeries?: boolean; serie
   return null;
 }
 
-const render = async (props: { groupSeries?: boolean; series?: number } = {}) => {
+const render = async (props: { groupSeries?: boolean; series?: number; status?: "dropped" } = {}) => {
   await act(async () => { root.render(createElement(Harness, props)); });
 };
 
@@ -69,6 +70,15 @@ describe("useLibraryBrowse grouping", () => {
     await waitForCalls(3);
     expect(vi.mocked(api.browse).mock.calls[2]![0]).toMatchObject({ series: 42 });
     expect(vi.mocked(api.browse).mock.calls[2]![0]).not.toHaveProperty("groupSeries");
+  });
+
+  it("sends a title status only while a filter is chosen", async () => {
+    await render();
+    await waitForCalls(1);
+    expect(vi.mocked(api.browse).mock.calls[0]![0]).not.toHaveProperty("status");
+    await render({ status: "dropped" });
+    await waitForCalls(2);
+    expect(vi.mocked(api.browse).mock.calls[1]![0]).toMatchObject({ status: "dropped" });
   });
 
   it("reloads page one when grouping or the open series changes", async () => {

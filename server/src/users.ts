@@ -127,6 +127,7 @@ export interface UserData {
   progress: Record<string, unknown>;
   watchedSeries: Record<string, unknown>;
   watchedTitles: Record<string, unknown>;
+  titleStatus?: Record<string, unknown>;
   /** Watched state per film and episode. Key: watchedItemKey(kind, titleId, season, episode). */
   watched?: Record<string, unknown>;
   /** Per series, the episode up to which the account counted as having seen everything
@@ -447,7 +448,7 @@ export const newUserPermissions = (): UserPermissions =>
   ({ downloadToLibrary: false, downloadToDevice: true });
 
 export const emptyUserData = (): UserData =>
-  ({ prefs: {}, favorites: [], watchlist: {}, progress: {}, watchedSeries: {}, watchedTitles: {} });
+  ({ prefs: {}, favorites: [], watchlist: {}, progress: {}, watchedSeries: {}, watchedTitles: {}, titleStatus: {} });
 
 /** Whether a stored feed token is the presented one. Equal-length bytes go through
  *  `timingSafeEqual`; a token of another length is answered by that length alone, which is

@@ -109,7 +109,8 @@ import { useLibrarySources } from "./library-sources";
 import { streamGroupLabel } from "./source-rows";
 import { playbackIdentity } from "./playback-identity";
 import { episodeWatched, useWatchedTitle } from "./watch-history";
-import type { Addon, Avatar, BuildInfo, BrowseItem, BrowseLibrary, BrowseSeries, DeviceTransfer, DownloadsViewPrefs, FavoriteCatalogItem, FavoriteFilter, FavoriteItem, FavoriteLibraryItem, FavoriteRemoteItem, FollowView, LibraryOp, LibraryOpsState, LibrarySort, LibraryView, LibraryViewPrefs, MediaServerProvider, NewEpisode, ProfileSelection, ProfilesAnswer, ProgressEntry, RemoteLibrary, ResumeFilter, SeriesBulkRequest, UserViews, WatchlistEntry, AddonDownloadSettings, Catalog, CatalogViewPrefs, Download as DownloadJob, DownloadSelection, Inspection, Meta, QueueHalt, ScanState, SearchableCatalog, Session, Settings as AppSettings, SettingsPatch, SiteLink, SourceProfile, Stream, Subtitle, TitleRow, Trailer, Video, SearchState } from "./types";
+import { useTitleStatus } from "./title-status";
+import type { Addon, Avatar, BuildInfo, BrowseItem, BrowseLibrary, BrowseSeries, DeviceTransfer, DownloadsViewPrefs, FavoriteCatalogItem, FavoriteFilter, FavoriteItem, FavoriteLibraryItem, FavoriteRemoteItem, FollowView, LibraryOp, LibraryOpsState, LibrarySort, LibraryView, LibraryViewPrefs, MediaServerProvider, NewEpisode, ProfileSelection, ProfilesAnswer, ProgressEntry, RemoteLibrary, ResumeFilter, SeriesBulkRequest, TitleStatus, UserViews, WatchlistEntry, AddonDownloadSettings, Catalog, CatalogViewPrefs, Download as DownloadJob, DownloadSelection, Inspection, Meta, QueueHalt, ScanState, SearchableCatalog, Session, Settings as AppSettings, SettingsPatch, SiteLink, SourceProfile, Stream, Subtitle, TitleRow, Trailer, Video, SearchState } from "./types";
 import type { DownloadDrainView, DownloadWindowState } from "../../server/src/api-types";
 import { AddonLogo } from "./AddonLogo";
 import { CatalogFilters, consumePickerFocusReturn } from "./CatalogFilters";
@@ -568,6 +569,7 @@ export function App() {
   // Not remembered between visits: this one is for working through what the scan proposed,
   // and once that queue is empty it has nothing to show.
   const [onlyUnconfirmed, setOnlyUnconfirmed] = useState(false);
+  const [libraryStatus, setLibraryStatus] = useState<TitleStatus | "">("");
   // Preserve the favorites breadcrumb when entering a folder from favorites.
   const [fromFavorites, setFromFavorites] = useState(false);
   const [resume, setResume] = useState<ProgressEntry[]>([]);
@@ -1247,6 +1249,7 @@ export function App() {
     sort: browseSort,
     desc: browseDesc,
     unconfirmed: onlyUnconfirmed,
+    status: libraryStatus || undefined,
     groupSeries: browseGroupSeries && openSeries === null,
     series: openSeries?.id,
     scanEpoch,
@@ -2506,12 +2509,14 @@ export function App() {
   const localFolderActive = localFolderView !== null && (browsePath === localFolderView || browsePath.startsWith(`${localFolderView}/`));
   const openLocalSeries = !localDetail && localSeries?.path === browsePath && localFolderView !== localSeries.path ? localSeries : null;
   const localWatched = useWatchedTitle("series", openLocalSeries ? `local:${openLocalSeries.path}` : undefined, Boolean(openLocalSeries));
+  const localTitleStatus = useTitleStatus("series", openLocalSeries ? `local:${openLocalSeries.path}` : undefined, Boolean(openLocalSeries));
   const localWatchedRevision = useRef(localProgressRevision);
   useEffect(() => {
     if (localWatchedRevision.current === localProgressRevision) return;
     localWatchedRevision.current = localProgressRevision;
     localWatched.reload();
-  }, [localProgressRevision, localWatched.reload]);
+    localTitleStatus.reload();
+  }, [localProgressRevision, localWatched.reload, localTitleStatus.reload]);
   const canGroupSeries = !libraryList && !localDetail && !openLocalSeries && !openSeries && !browsePath.startsWith(":")
     && (currentLibrary?.type === "movie" || currentLibrary?.type === "mixed");
   const liveLocalSeries = openLocalSeries ? browseItemAt(openLocalSeries.path) : null;
@@ -2544,7 +2549,10 @@ export function App() {
   const markLocalSeriesWatch = async (request: Parameters<typeof localWatched.mark>[0]): Promise<boolean> => {
     const marked = await localWatched.mark({ ...request, episodes: localWatchedEpisodes });
     // Guarded by location: a mark that lands after the viewer moved on never reloads the new folder.
-    if (marked) await refreshBrowse(browse?.items.length ?? 60);
+    if (marked) {
+      localTitleStatus.reload();
+      await refreshBrowse(browse?.items.length ?? 60);
+    }
     return marked;
   };
   const localEpisodeWatchState = seriesEpisode
@@ -4291,7 +4299,7 @@ export function App() {
       progressRevision: localProgressRevision,
       favorite: options.favorite ?? options.live?.favorite ?? item.favorite ?? false,
       ...(progress ? { progress } : {}),
-      onToggleFavorite: (favorite: boolean) => void toggleFavorite(favoritePath, favorite),
+      onToggleFavorite: (favorite: boolean) => toggleFavorite(favoritePath, favorite),
       onResetProgress: (path: string) => forgetWatched(path),
       onToggleWatched: async (path: string, options?: { seen?: boolean }) => { await markLocalWatched(path, options); },
       onOpenFolder: options.onOpenFolder ?? (() => {
@@ -4493,7 +4501,7 @@ export function App() {
             continueKnown={resumeKnown}
             favorite={detailWatchlisted}
             favoriteAriaLabel={detailWatchTitle} favoriteTitle={detailWatchTitle}
-            onToggleFavorite={() => void toggleWatchlist({ type: catalogueDetail.type, id: catalogueDetail.id, name: catalogueDetail.name, ...(catalogueDetail.poster ? { poster: catalogueDetail.poster } : {}) }, detailAddonKey)}
+            onToggleFavorite={() => toggleWatchlist({ type: catalogueDetail.type, id: catalogueDetail.id, name: catalogueDetail.name, ...(catalogueDetail.poster ? { poster: catalogueDetail.poster } : {}) }, detailAddonKey)}
             {...(!child ? { onAddToList: () => setAddToListTitle({
               type: catalogueDetail.type,
               id: catalogueDetail.id,
@@ -4807,6 +4815,15 @@ export function App() {
               <option value="name">{t("library.sortName")}</option><option value="added">{t("library.sortAdded")}</option>
               <option value="size">{t("library.sortSize")}</option><option value="random">{t("library.sortRandom")}</option>
             </select>}
+            {!libraryList && !localDetail && !openLocalSeries && browsePath !== ":favorites" && <select className="status-filter" aria-label={t("library.statusFilter")} value={libraryStatus} onChange={(event) => {
+              setLibraryStatus(event.target.value as TitleStatus | "");
+            }}>
+              <option value="">{t("library.statusAll")}</option>
+              <option value="watching">{t("titleStatus.watching")}</option>
+              <option value="planned">{t("titleStatus.planned")}</option>
+              <option value="finished">{t("titleStatus.finished")}</option>
+              <option value="dropped">{t("titleStatus.dropped")}</option>
+            </select>}
             {!libraryList && !localDetail && !openLocalSeries && <button title={t(browseDesc ? "common.descending" : "common.ascending")} onClick={() => { setBrowseDesc((value) => !value); persistLibraryPrefs({ order: browseDesc ? "asc" : "desc" }); }} disabled={browseSort === "random"}>
               {browseDesc ? <ArrowDown/> : <ArrowUp/>}
             </button>}
@@ -4977,7 +4994,11 @@ export function App() {
                 setMenuFor(null);
                 setLocalFolderView(openLocalSeries.path);
               },
-            })} hideSpoilers={settings.hideSpoilers === true}/>
+            })}
+            titleStatus={localTitleStatus.answer}
+            onTitleStatus={(status) => localTitleStatus.set(status, openLocalSeries.catalogName || openLocalSeries.name)}
+            onTitleStatusReload={localTitleStatus.reload}
+            hideSpoilers={settings.hideSpoilers === true}/>
           </> : null : <>
         {!browsePath && !scanHintDismissed && !libraryScan?.finishedAt && (browse?.total ?? 0) >= 10 && <div className="library-scan-hint" role="status">
           <span>{t("library.scanHint")}</span>

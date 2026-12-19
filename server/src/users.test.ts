@@ -243,7 +243,7 @@ test("the recovery ledger decides by comparison, not by hashing again", async ()
 
 test("a new user cannot queue onto the NAS but may save to the device", () => {
   assert.deepEqual(newUserPermissions(), { downloadToLibrary: false, downloadToDevice: true });
-  assert.deepEqual(emptyUserData(), { prefs: {}, favorites: [], watchlist: {}, progress: {}, watchedSeries: {}, watchedTitles: {} });
+  assert.deepEqual(emptyUserData(), { prefs: {}, favorites: [], watchlist: {}, progress: {}, watchedSeries: {}, watchedTitles: {}, titleStatus: {} });
 });
 
 const singleAccountState = (): MigratableState => ({

@@ -51,7 +51,7 @@ export type EnvResetOutcome =
   | { outcome: "already-applied"; user: UserRecord };
 
 const PERSONAL_MARKER = "domain.personal";
-const PERSONAL_MAP_DOMAINS = ["progress", "watchedSeries", "watchedTitles", "watchlist", "remoteMedia"] as const;
+const PERSONAL_MAP_DOMAINS = ["progress", "watchedSeries", "watchedTitles", "watchlist", "titleStatus", "remoteMedia"] as const;
 const PERSONAL_DOMAINS = [...PERSONAL_MAP_DOMAINS, "favorites"] as const;
 const WATCH_DOMAINS = ["watched", "watchedFloors", "trackerOutbox"] as const;
 type PersonalDomain = typeof PERSONAL_DOMAINS[number];
@@ -895,6 +895,7 @@ export class Store {
       data.watchedSeries = map(domains, "watchedSeries");
       data.watchedTitles = map(domains, "watchedTitles");
       data.watchlist = map(domains, "watchlist");
+      data.titleStatus = map(domains, "titleStatus");
       const favorites = domains?.get("favorites");
       if (!favorites) {
         data.favorites = [];

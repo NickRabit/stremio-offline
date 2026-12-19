@@ -7,7 +7,7 @@ import { artworks } from "../artwork-cache.js";
 import { askedSurface, imageSurface, logPoster, noteImage, type ImageFrom } from "../image-stats.js";
 import { etagMatches, FileSnapCache, fileEtag } from "../byte-cache.js";
 import type { ArtShape } from "../artwork.js";
-import { episodeNumberOf, folderMosaicUnits, knownTitleForUnit, mosaicIdentities, mosaicSkipped, pendingSuggestionKeys, unitFor, type GalleryEntry, type LibraryMetaRecord, type LibrarySuggestion, type TitleUnit } from "../library-match.js";
+import { episodeNumberOf, folderMosaicUnits, knownEntryForUnit, knownTitleForUnit, mosaicIdentities, mosaicSkipped, pendingSuggestionKeys, unitFor, type GalleryEntry, type LibraryMetaRecord, type LibrarySuggestion, type TitleUnit } from "../library-match.js";
 import type { FilmSeriesMembers } from "../film-series-members.js";
 import type { FilmSeriesNames } from "../film-series-names.js";
 import { AppError } from "../errors.js";
@@ -32,6 +32,8 @@ import { parsePattern, planRenames, type RenameCandidate } from "../library-rena
 import { createRenameEntry } from "../library-rename-entry.js";
 import { subtitleSidecars } from "../library-sidecars.js";
 import type { TmdbIdMap } from "../tmdb-ids.js";
+import { TITLE_STATUSES, type TitleStatus, type TitleStatusAnswer } from "../title-status.js";
+import type { TitleStatusMemo } from "./personal.js";
 
 /** Browsing a library and the file operations under it. */
 export interface ContentDeps extends RouteContext {
@@ -60,6 +62,7 @@ export interface ContentDeps extends RouteContext {
   /** Every title unit of every library, the walk the browse folder mosaic groups. */
   libraryUnits(read?: { stale?: boolean }): Promise<TitleUnit[]>;
   markersOf(data: UserData): Record<string, WatchedMarker>;
+  titleStatusOfIds(req: express.Request, type: "movie" | "series", ids: readonly string[], memo?: TitleStatusMemo): TitleStatusAnswer;
   locateArtwork(entry: LibraryEntry, shape?: ArtShape): Promise<string | undefined>;
   locateFileArtwork(key: string, shape?: ArtShape): Promise<string | undefined>;
   locateFolderArtwork(key: string, shape?: ArtShape): Promise<string | undefined>;
@@ -130,17 +133,19 @@ export function registerContentRoutes(app: express.Application, deps: ContentDep
     return { posters, files: kept.map((entry) => entry.art), stamp: MosaicCache.stamp(versions), moving: distinct.some((unit) => artworkBusy(unit.key)) };
   };
 
-  /** The relative paths a pending suggestion covers: its own row, plus every folder above
-   *  it, so a folder holding an unconfirmed title is listed too. */
+  /** The relative rows a pending suggestion covers, without their ancestor folders. */
   const pendingPathsIn = (libraryId: string): Set<string> => {
     const paths = new Set<string>();
     for (const key of pendingSuggestionKeys(metaStore.qualifiedMeta(), metaStore.qualifiedSuggestions())) {
       const relative = relativeKeyIn(libraryId, key);
-      if (relative === undefined) continue;
-      const parts = relative.split("/");
-      for (let depth = parts.length; depth >= 1; depth -= 1) paths.add(parts.slice(0, depth).join("/"));
+      if (relative !== undefined) paths.add(relative);
     }
     return paths;
+  };
+
+  const addAncestors = (paths: Set<string>, path: string) => {
+    const parts = path.split("/");
+    for (let depth = parts.length; depth >= 1; depth -= 1) paths.add(parts.slice(0, depth).join("/"));
   };
 
   /** Whether a key names a library the viewer may see. A key in an invisible library is
@@ -158,6 +163,10 @@ export function registerContentRoutes(app: express.Application, deps: ContentDep
     const sort = sorts.has(String(req.query.sort)) ? String(req.query.sort) as "name" : "name";
     const onlyFavorites = req.query.favorites === "1";
     const onlyUnconfirmed = req.query.unconfirmed === "1";
+    const requestedStatus = String(req.query.status ?? "");
+    const onlyStatus = (TITLE_STATUSES as readonly string[]).includes(requestedStatus)
+      ? requestedStatus as TitleStatus
+      : undefined;
     const groupSeries = req.query.groupSeries === "1";
     const seriesValue = String(req.query.series ?? "");
     const onlySeries = /^[1-9]\d*$/.test(seriesValue) && Number.isSafeInteger(Number(seriesValue))
@@ -195,9 +204,6 @@ export function registerContentRoutes(app: express.Application, deps: ContentDep
       ? new Set(data.favorites.map((key) => relativeKeyIn(library.id, key)).filter((value): value is string => value !== undefined))
       : undefined;
     const unconfirmedPaths = onlyUnconfirmed ? pendingPathsIn(library.id) : undefined;
-    const onlyPaths = favoritePaths && unconfirmedPaths
-      ? new Set([...favoritePaths].filter((path) => unconfirmedPaths.has(path)))
-      : favoritePaths ?? unconfirmedPaths;
     // A file is numbered the way its whole show writes it only inside a series: every file of
     // a series library sits in one, while a film in a mixed library is a title of its own.
     const seriesTyped = library.type === "series";
@@ -207,6 +213,53 @@ export function registerContentRoutes(app: express.Application, deps: ContentDep
     const progressUnits = await libraryUnits({ stale: true });
     const progressRecords = metaStore.qualifiedMeta();
     const progress = progressOf(data);
+    const statusPaths = onlyStatus === undefined ? undefined : new Set<string>();
+    const statusTrees: Array<{ root: string; paths: Set<string> }> = [];
+    if (statusPaths) {
+      const statusMemo: TitleStatusMemo = {};
+      for (const unit of progressUnits) {
+        const relative = relativeKeyIn(library.id, unit.key);
+        if (relative === undefined) continue;
+        const record = knownEntryForUnit(unit, progressRecords)?.record;
+        if ((record?.type !== "movie" && record?.type !== "series")
+          || deps.titleStatusOfIds(req, record.type, [record.id], statusMemo).status !== onlyStatus) continue;
+        const paths = new Set<string>([relative]);
+        const rootDepth = relative.split("/").length;
+        for (const sample of unit.sampleFiles) {
+          const sampleRelative = relativeKeyIn(library.id, sample);
+          if (sampleRelative === undefined
+            || (sampleRelative !== relative && !sampleRelative.startsWith(`${relative}/`))) continue;
+          const parts = sampleRelative.split("/");
+          for (let depth = parts.length; depth >= rootDepth; depth -= 1) paths.add(parts.slice(0, depth).join("/"));
+        }
+        for (const path of paths) statusPaths.add(path);
+        statusTrees.push({ root: relative, paths });
+      }
+    }
+    const pathFilters = [favoritePaths, unconfirmedPaths, statusPaths]
+      .filter((paths): paths is Set<string> => paths !== undefined);
+    const matchedPaths = pathFilters.length === 0 ? undefined
+      : pathFilters.slice(1).reduce((kept, next) => new Set([...kept].filter((path) => next.has(path))), pathFilters[0]!);
+    let onlyPaths: Set<string> | undefined;
+    if (matchedPaths) {
+      onlyPaths = new Set<string>();
+      for (const path of matchedPaths) addAncestors(onlyPaths, path);
+      // A path inside a matching title lists when it, or a folder of it within that title,
+      // survived every filter. Each path walks up to its title's root once: linear in the paths
+      // and their depth, where comparing every match with every path was quadratic.
+      for (const tree of statusTrees) {
+        for (const candidate of tree.paths) {
+          let probe = candidate;
+          for (;;) {
+            if (matchedPaths.has(probe)) { onlyPaths.add(candidate); break; }
+            if (probe === tree.root) break;
+            const cut = probe.lastIndexOf("/");
+            if (cut < 0) break;
+            probe = probe.slice(0, cut);
+          }
+        }
+      }
+    }
     const relative = resolved?.relative ?? "";
     const looseEpisodes = seriesTyped || unitFor(libraryPath(library.id, relative), units)?.kind === "series";
     const filmOf = (path: string): { tmdbId: number; seriesId: number } | undefined => {
