@@ -1191,7 +1191,7 @@ export class PlaybackManager {
     const previous = session.process;
     session.restarting = (session.restarting ?? 0) + 1;
     this.resume(session);
-    try { return await this.restartConversion(session, time, message, restoreSeek); }
+    try { return await this.restartConversion(session, time, message, restoreSeek, restoreOnFailure); }
     catch (error) {
       if (!session.stopped) restoreOnFailure?.();
       if (!session.stopped && session.subtitleTrack !== null) this.extractSidecar(session);
@@ -1204,7 +1204,7 @@ export class PlaybackManager {
     }
   }
 
-  private async restartConversion(session: Session, time: number, message: string, restoreSeek = false) {
+  private async restartConversion(session: Session, time: number, message: string, restoreSeek = false, restoreOnFailure?: () => void) {
     this.assertActive(session);
     const id = session.id;
     const requestedAt = Date.now();
@@ -1237,6 +1237,9 @@ export class PlaybackManager {
           this.evaluateLead(session);
           log("WARN", "The new position could not be opened, the film carries on where it was", { id, wanted: Math.round(target), playing: Math.round(playing.offset) });
           if (restoreSeek && !session.stopped) {
+            // The playing generation is back, so is what it was planned under (the seek's channel
+            // cap): the answer must describe the audio FFmpeg really writes.
+            restoreOnFailure?.();
             if (session.subtitleTrack !== null) this.extractSidecar(session);
             return { ...this.describe(session, this.currentUrl(session)), seekRestored: true };
           }

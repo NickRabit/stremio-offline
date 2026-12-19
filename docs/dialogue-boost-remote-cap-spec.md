@@ -253,9 +253,13 @@ streams of at most six channels, and the server makes sure of that:
   descriptor still describes what plays.
 - **An answer that breaks the cap** -- one to a request sent before a switch
   went on -- is converted within the same track change or seek, with a second
-  `/track` that carries the cap, before anything is attached. A subtitle
-  answer that a seek or track change overtook is dropped rather than
-  attached.
+  `/track` that carries the cap, before anything is attached; a fresh start
+  that recovers a lost session is checked the same way. Only the track change
+  that started last attaches its answer, and a seek asked for while it held
+  the stream runs once it is done. A subtitle answer that a seek or track
+  change overtook is dropped rather than attached. A seek that keeps the
+  playing generation because the new position could not be opened keeps the
+  cap that generation was planned under.
 - **A captured element is never silent.** Should a stream the graph cannot
   take reach it anyway, the hook connects the plain pass-through (the
   switches' processing off) until the next answer fits.

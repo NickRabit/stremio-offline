@@ -523,6 +523,8 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const seekInFlightRef = useRef(false);
   /** Bumped by every stream attached, so an answer that a later one overtook can tell. */
   const sourceEpochRef = useRef(0);
+  /** Bumped by every track change, so the one that started last is the one that attaches. */
+  const trackEpochRef = useRef(0);
   const pendingSeekRef = useRef<number | null>(null);
   const seekEpochRef = useRef(0);
   const catchupRef = useRef(0);
@@ -1509,6 +1511,8 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
           }
           id = next.id; started = next.id;
           rememberSoundCapability(next.id, limited);
+          // A switch may have gone on while the fresh start was on its way without the cap.
+          next = await fitSoundAnswer(next.id, next, limited ? { maxAudioChannels: 6 } : {}, requested);
           if (next.mode === "direct") recoveredDirectAt = requested;
         }
         if (epoch !== seekEpochRef.current) return;
@@ -1714,6 +1718,10 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   /** Another track or quality means another FFmpeg mapping, so the conversion restarts at the current position. */
   const changeTrack = async (changes: { audio?: number; subtitle?: number | null; quality?: number | null }) => {
     const id = sessionRef.current; if (!id) return;
+    // The latest change owns the stream: an earlier one still on its way, or its channel fix,
+    // attaches nothing and leaves the lock to the one that overtook it.
+    const mine = ++trackEpochRef.current;
+    const overtaken = () => mine !== trackEpochRef.current || sessionRef.current !== id;
     const at = timeRef.current;
     const video = videoRef.current;
     const sidecarEpoch = beginSidecarMove();
@@ -1731,7 +1739,9 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
           return api.setTrack(id, { ...changes, ...capability, time: at });
         });
       settleTrackSoundCapability(id, capability);
+      if (overtaken()) return;
       const fitted = await fitSoundAnswer(id, next, capability, at);
+      if (overtaken()) return;
       applySession(fitted, true, at);
       finishSidecarMove(sidecarEpoch, fitted.sidecarUrl, at, fitted.id);
       // Going back to the original may end as direct playback from zero; we move the position ourselves.
@@ -1743,7 +1753,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     }
     catch (value) {
       // The film changed while the switch was in flight. The new one has its own lock.
-      if (sessionRef.current !== id) return;
+      if (overtaken()) return;
       if (sidecarEpoch === sidecarMoveEpochRef.current) {
         resumeSidecar();
       }
@@ -1752,7 +1762,17 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       setError(describeError(value));
       setPlaybackFailed(true);
     }
-    finally { seekInFlightRef.current = false; seekingRef.current = false; setBuffering(false); }
+    finally {
+      if (mine === trackEpochRef.current) {
+        seekInFlightRef.current = false; seekingRef.current = false; setBuffering(false);
+        // A seek asked for while the change held the lock was only recorded; it runs now.
+        const pending = pendingSeekRef.current;
+        if (pending !== null && sessionRef.current === id) {
+          pendingSeekRef.current = null;
+          void seekTo(pending, true);
+        }
+      }
+    }
   };
 
   /** A sound switch turned on, or an element captured, while the server was never told of the

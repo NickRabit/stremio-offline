@@ -3018,8 +3018,10 @@ test("a seek carries the channel cap it was sent with, and a failed one rolls it
     },
   });
   const plans: boolean[] = [];
+  const caps: Array<number | undefined> = [];
   manager.restart = async (target: any, _time: unknown, _message: unknown, _restoreSeek: unknown, restore?: () => void) => {
     plans.push(manager.plan(target).copyAudio);
+    caps.push(target.capabilities.maxAudioChannels);
     if (plans.length === 2) { restore?.(); throw new Error("restart failed"); }
     return {};
   };
@@ -3030,7 +3032,27 @@ test("a seek carries the channel cap it was sent with, and a failed one rolls it
 
   delete session.capabilities.maxAudioChannels;
   await assert.rejects(manager.escalate(session.id, 0, false, 6), /restart failed/);
-  assert.equal("maxAudioChannels" in session.capabilities, false);
+  assert.deepEqual(caps, [6, 6], "the escalation planned under the cap it carried");
+  assert.equal("maxAudioChannels" in session.capabilities, false, "and the failure rolled it back");
+});
+
+test("a seek that keeps the playing generation keeps the channel cap it was planned under", { timeout: 10_000 }, async () => {
+  const manager = new PlaybackManager(tmp("test-audio-channel-seek-restored")) as any;
+  const session = remuxSession(manager, {
+    capabilities: { h264: true, aac: true, maxAudioChannels: 6 },
+    info: {
+      container: "matroska,webm", duration: 3600, video: { codec: "h264" }, audio: { codec: "aac" },
+      audioTracks: [{ index: 0, codec: "aac", channels: 8 }], subtitleTracks: [],
+    },
+  });
+  manager.spawnAt = async () => { throw new Error("The source could not be opened"); };
+  manager.usableFallback = async () => true;
+
+  const result = await manager.seek(session.id, 1200, null);
+
+  assert.equal(result.seekRestored, true);
+  assert.equal(session.capabilities.maxAudioChannels, 6, "the kept generation was planned under the cap");
+  assert.equal(result.copy.audio, false, "it still writes stereo");
 });
 
 test("a looser channel cap keeps the conversion's own until its next restart", async () => {
