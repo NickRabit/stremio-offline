@@ -1484,7 +1484,13 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
           const channels = trackSoundCapability(id);
           next = escalating ? await api.escalatePlayback(id, requested, stalled, channels) : await api.seekPlayback(id, requested, channels);
           settleTrackSoundCapability(id, channels);
-          next = await fitSoundAnswer(id, next, channels, requested);
+          if (soundFitNeeded(id, next, channels)) {
+            // A stream another change attached while the fix was on its way is newer than
+            // anything the fix can bring back.
+            const attachedBeforeFix = sourceEpochRef.current;
+            next = await fitSoundAnswer(id, next, channels, requested);
+            if (attachedBeforeFix !== sourceEpochRef.current) return;
+          }
         }
         catch (value) {
           if (epoch !== seekEpochRef.current) return;
@@ -1738,6 +1744,8 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     const at = timeRef.current;
     const video = videoRef.current;
     const wasPlaying = !!video && !video.paused;
+    const attachedAtStart = sourceEpochRef.current;
+    const subtitlesAtStart = subtitleAnswerRef.current.count;
     const sidecarEpoch = beginSidecarMove();
     cancelEarlyStall();
     seekInFlightRef.current = true; seekingRef.current = true; setBuffering(true); setError(""); setPlaybackFailed(false);
@@ -1757,8 +1765,8 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       if (overtaken()) return;
       // Main attaches this answer now; the channel fix delays it, and a stream another change
       // attached meanwhile is newer than anything the fix can bring back.
-      const attachedBeforeFix = sourceEpochRef.current;
-      const subtitlesBeforeFix = subtitleAnswerRef.current.count;
+      const attachedBeforeFix = fix ? attachedAtStart : sourceEpochRef.current;
+      const subtitlesBeforeFix = fix ? subtitlesAtStart : subtitleAnswerRef.current.count;
       let fitted = fix || !soundFitNeeded(id, next, capability) ? next : await fitSoundAnswer(id, next, capability, at);
       if (overtaken() || attachedBeforeFix !== sourceEpochRef.current) return;
       // A subtitle chosen while the fix was on its way, answered for the generation the fix
