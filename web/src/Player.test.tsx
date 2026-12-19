@@ -2646,41 +2646,6 @@ describe("Player sound adjustments", () => {
     expect(audio.value).toBe("2");
   });
 
-  it("runs a seek asked for while a track change held the stream once the change is done", async () => {
-    const media = installMediaSession();
-    sessionShape = {
-      mode: "transcode", url: "/api/playback/sess1/1/master.m3u8", acceleration: true,
-      audioTracks: [{ index: 0, codec: "aac", channels: 2 }, { index: 1, codec: "aac", channels: 2 }],
-    };
-    await render();
-    await openSettings();
-    const video = host.querySelector<HTMLVideoElement>("video")!;
-    let position = 42;
-    Object.defineProperty(video, "currentTime", {
-      configurable: true, get: () => position, set: (value: number) => { position = value; },
-    });
-    await act(async () => { video.dispatchEvent(new Event("timeupdate", { bubbles: true })); });
-    let release!: () => void;
-    heldTrack = new Promise<void>((resolve) => { release = resolve; });
-    const audio = host.querySelector<HTMLSelectElement>('select[aria-label="Audio track"]')!;
-    await act(async () => {
-      audio.value = "1";
-      audio.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    await waitUntil(() => trackRequests.length === 1);
-    seekRequests = [];
-
-    await act(async () => { media.handlers.get("seekforward")!({ action: "seekforward" }); });
-    await settle();
-    expect(seekRequests).toHaveLength(0);
-
-    heldTrack = null;
-    await act(async () => { release(); });
-    await settle();
-    await waitUntil(() => seekRequests.length === 1);
-    expect(seekRequests[0]!.time).toBeCloseTo(52, 1);
-  });
-
   it("uses hls.js, not the native HLS branch, whenever Hls.isSupported is true", async () => {
     hlsMock.enabled = true;
     sessionShape = { mode: "remux", url: "/api/playback/sess1/master.m3u8", playlist: true };

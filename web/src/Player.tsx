@@ -1734,7 +1734,8 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       let capability = trackSoundCapability(id);
       const next = await api.setTrack(id, { ...changes, ...capability, time: at })
         .catch((error) => {
-          if (error instanceof ApiError) throw error;
+          // A later change has the stream now: repeating this one would only retire its generation.
+          if (error instanceof ApiError || overtaken()) throw error;
           capability = trackSoundCapability(id);
           return api.setTrack(id, { ...changes, ...capability, time: at });
         });
@@ -1763,15 +1764,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       setPlaybackFailed(true);
     }
     finally {
-      if (mine === trackEpochRef.current) {
-        seekInFlightRef.current = false; seekingRef.current = false; setBuffering(false);
-        // A seek asked for while the change held the lock was only recorded; it runs now.
-        const pending = pendingSeekRef.current;
-        if (pending !== null && sessionRef.current === id) {
-          pendingSeekRef.current = null;
-          void seekTo(pending, true);
-        }
-      }
+      if (mine === trackEpochRef.current) { seekInFlightRef.current = false; seekingRef.current = false; setBuffering(false); }
     }
   };
 
