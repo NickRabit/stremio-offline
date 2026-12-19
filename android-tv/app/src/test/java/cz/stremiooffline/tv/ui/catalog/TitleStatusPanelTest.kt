@@ -268,6 +268,25 @@ class TitleStatusPanelTest {
   }
 
   @Test
+  fun `a failing save reads the status again`() {
+    val fake = FakeTvApi().apply {
+      titleStatusAnswers += TitleStatusDto(enabled = true, status = "planned", explicit = true)
+      // What the server holds by the time the save fails: a play elsewhere made it watching.
+      titleStatusValue = TitleStatusDto(enabled = true, status = "watching", explicit = false)
+      setTitleStatusFailure = ApiError(ApiFailure.Generic)
+    }
+    mount(fake)
+    waitForLabel("Plánuji")
+    openPanel()
+    waitForOption("dropped")
+
+    choose("dropped")
+
+    waitForLabel("Sleduji · Podle sledování")
+    assertEquals(2, fake.titleStatusRequests.size)
+  }
+
+  @Test
   fun `choosing the already explicit status sends no request`() {
     val fake = FakeTvApi().apply {
       titleStatusValue = TitleStatusDto(enabled = true, status = "planned", explicit = true)

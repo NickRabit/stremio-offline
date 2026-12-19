@@ -89,6 +89,23 @@ class WatchMarksTest {
   }
 
   @Test
+  fun `a mark the server took counts, a refused one does not`() = runTest {
+    val api = FakeTvApi().apply {
+      watchedAnswers["series:tt1"] = WatchedTitleDto(enabled = true, type = "series")
+    }
+    val marks = WatchMarks(api, "series", "tt1", this)
+    marks.reload()
+    advanceUntilIdle()
+
+    // The title's status is derived from marks and reads again whenever this count moves.
+    assertTrue(marks.mark("episode", 1, 1, true))
+    assertEquals(1, marks.marked)
+    api.markWatchedFailure = cz.stremiooffline.tv.data.ApiError(cz.stremiooffline.tv.data.ApiFailure.Generic)
+    assertTrue(!marks.mark("episode", 1, 2, true))
+    assertEquals(1, marks.marked)
+  }
+
+  @Test
   fun `a catalogue title never sends local episodes`() = runTest {
     val api = FakeTvApi().apply {
       watchedAnswers["series:tt1"] = WatchedTitleDto(enabled = true, type = "series")

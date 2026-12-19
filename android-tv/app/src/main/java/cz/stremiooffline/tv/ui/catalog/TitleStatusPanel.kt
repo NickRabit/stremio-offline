@@ -107,6 +107,8 @@ internal class CatalogTitleStatusState(
       } catch (_: ApiError) {
         failed = true
         if (active && choiceTicket == ticket) answer = confirmed
+        // A load this choice superseded may have held a newer answer than [confirmed]: read again.
+        reloadWanted = true
       } finally {
         pendingSaves--
         if (failed && active && choiceTicket == ticket) onNotice(failureText, CatalogNotice.Failure)
@@ -125,6 +127,8 @@ internal fun rememberCatalogTitleStatus(
   type: String,
   id: String,
   enabled: Boolean,
+  /** Changes when a watched mark lands in the same detail: a derived status follows it. */
+  marked: Int = 0,
 ): CatalogTitleStatusState {
   val scope = rememberCoroutineScope()
   val state = remember(api, type, id, enabled) {
@@ -134,7 +138,7 @@ internal fun rememberCatalogTitleStatus(
     state.active = true
     onDispose { state.active = false }
   }
-  LaunchedEffect(state) { state.reload() }
+  LaunchedEffect(state, marked) { state.reload() }
   return state
 }
 

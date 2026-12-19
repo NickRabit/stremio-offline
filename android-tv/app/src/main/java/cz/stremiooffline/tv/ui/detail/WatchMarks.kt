@@ -76,6 +76,8 @@ internal class WatchMarks(
   var busy: Boolean by mutableStateOf(false)
   /** How many marks the server refused or never answered; each one shows a notice. */
   var failures: Int by mutableStateOf(0)
+  /** Counts marks the server took, so whatever is derived from them (the title's status) reads again. */
+  var marked: Int by mutableStateOf(0)
 
   private var sequence = 0
   private var shown = 0
@@ -127,6 +129,7 @@ internal class WatchMarks(
         ),
       )
       accept(ticket, next)
+      marked++
       true
     } catch (cancelled: CancellationException) {
       throw cancelled

@@ -332,7 +332,7 @@ fun CatalogDetailScreen(
     args.meta.id,
     access.addToList && args.backend.catalogue && args.type in setOf("movie", "series"),
   )
-  val titleStatus = rememberCatalogTitleStatus(api, args.type, args.meta.id, args.backend.catalogue && args.type in setOf("movie", "series"))
+  val titleStatus = rememberCatalogTitleStatus(api, args.type, args.meta.id, args.backend.catalogue && args.type in setOf("movie", "series"), marks.marked)
   // The libraries this account may save this kind of title to. A server too old to answer
   // /api/libraries leaves the list empty and the TV keeps the addon's own destination.
   val libraryCandidates = remember(save.libraries, streamType) {
