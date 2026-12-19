@@ -142,7 +142,14 @@ export function usePlayerSound(
     let ctx = contextRef.current;
     if (!ctx || ctx.state === "closed") {
       contextCleanupRef.current?.();
-      const created = new Constructor();
+      let created: AudioContext;
+      // A browser can refuse one (too many open, say). Nothing is captured yet, so the element is
+      // heard as it always was, and the next use asks again.
+      try { created = new Constructor(); }
+      catch {
+        setActivated(false);
+        return;
+      }
       ctx = created;
       contextRef.current = created;
       sawRunningRef.current = created.state === "running";

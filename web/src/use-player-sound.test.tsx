@@ -365,6 +365,21 @@ describe("usePlayerSound", () => {
     expect(context.sources[0]!.connections).toEqual([context.destination]);
   });
 
+  it("keeps the element's own sound and asks again when the browser refuses a context", async () => {
+    vi.stubGlobal("AudioContext", class { constructor() { throw new DOMException("Too many contexts", "NotSupportedError"); } });
+    await render(session(), { dialogue: true, level: false });
+
+    await act(async () => { value.activate(); });
+    await flush();
+    expect(value.connected).toBe(false);
+    expect(value.waiting).toBe(true);
+
+    vi.stubGlobal("AudioContext", FakeAudioContext);
+    await act(async () => { value.activate(); });
+    await flush();
+    expect(value.connected).toBe(true);
+  });
+
   it("never connects an ineligible stream", async () => {
     await render(session({ audioTracks: [{ index: 0, codec: "aac", channels: 3 }] }), {
       dialogue: true,

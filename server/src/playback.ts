@@ -1194,7 +1194,10 @@ export class PlaybackManager {
     try { return await this.restartConversion(session, time, message, restoreSeek, restoreOnFailure); }
     catch (error) {
       if (!session.stopped) restoreOnFailure?.();
-      if (!session.stopped && session.subtitleTrack !== null) this.extractSidecar(session);
+      // A direct film restored after a failed conversion carries offset 0 while the element plays
+      // on at the position asked for: its reader is placed there, so the one already running for
+      // that stretch is kept rather than replaced.
+      if (!session.stopped && session.subtitleTrack !== null) this.extractSidecar(session, session.mode === "direct" ? time : session.offset);
       throw error;
     } finally {
       session.fallback = undefined;

@@ -323,7 +323,7 @@ beforeEach(() => {
       if (trackStatus === -5) { trackStatus = 200; return Promise.resolve(json(null)); }
       if (trackStatus === -6) { trackStatus = 200; return Promise.resolve(json({ id: "sess1", url: "/api/playback/sess1/3/master.m3u8", audioTracks: [] })); }
       if (trackStatus === -7) { trackStatus = 200; return Promise.resolve(json({ messageKey: "err.conversionFailed" }, 500)); }
-      if (trackStatus === 400) return Promise.resolve(json({ error: "The video conversion could not be started.", messageKey: "err.conversionFailed", category: "transcode", retry: "manual" }, 400));
+      if (trackStatus === 400) return (heldTrack ?? Promise.resolve()).then(() => json({ error: "The video conversion could not be started.", messageKey: "err.conversionFailed", category: "transcode", retry: "manual" }, 400));
       if (trackStatus !== 200) return Promise.resolve(json({ error: "failed", code: "INTERNAL" }, trackStatus));
       return (heldTrack ?? Promise.resolve()).then(() => json({
         ...session(),
@@ -2895,6 +2895,28 @@ describe("Player sound adjustments", () => {
     expect(trackRequests[1]).toEqual(trackRequests[0]);
     expect(host.querySelector("video")!.getAttribute("src")).toBe("/api/stream/sess1-eight");
     expect(host.querySelector(".player-error")).toBeNull();
+  });
+
+  it("takes up a direct stream's refusal that came while a channel fix held the element", async () => {
+    sessionShape = { url: "/api/stream/sess1-eight", audioTracks: [{ index: 0, codec: "aac", channels: 8 }] };
+    await render();
+    await openSettings();
+    const video = host.querySelector<HTMLVideoElement>("video")!;
+    let release!: () => void;
+    heldTrack = new Promise<void>((resolve) => { release = resolve; });
+    trackStatus = 400;
+    await click(soundSwitch("Boost dialogue")!);
+    await waitUntil(() => trackRequests.length === 1);
+    heldTrack = null;
+    // The browser gives up on the file while the fix is on its way; the handler sets it aside.
+    Object.defineProperty(video, "error", { configurable: true, get: () => ({ code: 4, message: "" }) });
+    await act(async () => { video.dispatchEvent(new Event("error")); });
+    expect(clientLogs.map((entry) => entry.message)).not.toContain("Direct play refused before it started, asking for a conversion");
+
+    await act(async () => { release(); });
+    await settle();
+
+    expect(clientLogs.map((entry) => entry.message)).toContain("Direct play refused before it started, asking for a conversion");
   });
 
   it("keeps the descriptor of a stream attached while a subtitle answer was on its way", async () => {

@@ -969,6 +969,25 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     if (id) void api.stopPlayback(id).catch(() => undefined);
   };
 
+  /** Watches a direct stream that has not loaded yet; it stops for good once anything else holds
+   *  the element, so one that outlived such a moment is watched again by whoever let it go. */
+  const armDirectWatch = (video: HTMLVideoElement, seq: number) => {
+    cancelDirectWatchRef.current?.();
+    cancelDirectWatchRef.current = watchDirectStart(video,
+      () => seq === attachSeqRef.current && !abandonedRef.current && !seekInFlightRef.current && modeRef.current === "direct",
+      () => !video.paused && !userPausedRef.current,
+      (waited) => refuseDirectRef.current("stalled", { waitedMs: waited, readyState: video.readyState, networkState: video.networkState }));
+  };
+
+  /** A channel fix that attached nothing held the element for a while: the direct start's watch
+   *  stopped meanwhile and an element error was set aside. Both are taken up again here. */
+  const resumeAfterKeptFix = () => {
+    const video = videoRef.current;
+    if (!video || abandonedRef.current || modeRef.current !== "direct" || seekInFlightRef.current) return;
+    if (video.error) { video.dispatchEvent(new Event("error")); return; }
+    if (video.readyState < 1) armDirectWatch(video, attachSeqRef.current);
+  };
+
   const attach = (url: string, mode: PlaybackMode, autoplay = true, playlist = false) => {
     const video = videoRef.current; if (!video) return;
     detach();
@@ -980,10 +999,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     if (mode === "direct" && !playlist) {
       video.src = url;
       if (autoplay) void video.play().catch(() => undefined);
-      cancelDirectWatchRef.current = watchDirectStart(video,
-        () => seq === attachSeqRef.current && !abandonedRef.current && !seekInFlightRef.current && modeRef.current === "direct",
-        () => !video.paused && !userPausedRef.current,
-        (waited) => refuseDirectRef.current("stalled", { waitedMs: waited, readyState: video.readyState, networkState: video.networkState }));
+      armDirectWatch(video, seq);
       return;
     }
     const Hls = hlsIfLoaded();
@@ -1733,6 +1749,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     const video = videoRef.current;
     const wasPlaying = !!video && !video.paused;
     const sidecarEpoch = beginSidecarMove();
+    let kept = false;
     cancelEarlyStall();
     seekInFlightRef.current = true; seekingRef.current = true; setBuffering(true); setError(""); setPlaybackFailed(false);
     video?.pause();
@@ -1750,6 +1767,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       if (overtaken()) return;
       if (fix && next === playing) {
         // Refused: the server kept the stream playing, so nothing is attached.
+        kept = true;
         if (sidecarEpoch === sidecarMoveEpochRef.current) resumeSidecar();
         if (wasPlaying) void videoRef.current?.play().catch(() => undefined);
         return;
@@ -1783,6 +1801,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
         // Asked twice without a clear answer. The stream attached plays on through the plain
         // pass-through; playback is not failed for a fix the viewer never asked for.
         report("WARN", `Channel fix failed: ${message}`, { ...context(), phase: "track" });
+        kept = true;
         if (wasPlaying) void videoRef.current?.play().catch(() => undefined);
         return;
       }
@@ -1790,7 +1809,10 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       setError(describeError(value));
       setPlaybackFailed(true);
     }
-    finally { seekInFlightRef.current = false; seekingRef.current = false; setBuffering(false); }
+    finally {
+      seekInFlightRef.current = false; seekingRef.current = false; setBuffering(false);
+      if (kept) resumeAfterKeptFix();
+    }
   };
 
   /** A sound switch turned on, or an element captured, while the server was never told of the

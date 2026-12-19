@@ -3086,6 +3086,32 @@ test("a direct film whose channel fix cannot start plays on as it was", { timeou
   assert.equal(manager.describe(session, manager.currentUrl(session)).mode, "direct");
 });
 
+test("a direct film whose channel fix cannot start keeps its subtitle reader where it plays", { timeout: 10_000 }, async () => {
+  const manager = new PlaybackManager(tmp("test-audio-channel-direct-refused-sidecar")) as any;
+  const session = remuxSession(manager, {
+    mode: "direct", generation: 0, offset: 0, subtitleTrack: 0,
+    capabilities: { h264: true, aac: true },
+    info: {
+      container: "mov,mp4,m4a,3gp,3g2,mj2", duration: 3600, video: { codec: "h264" }, audio: { codec: "aac" },
+      audioTracks: [{ index: 0, codec: "aac", channels: 8 }], subtitleTracks: [{ index: 0, codec: "subrip", language: "en" }],
+    },
+  });
+  const placed: number[] = [];
+  manager.sidecars = { release: async () => undefined, ensure: (_id: string, _dir: string, _index: number, position: number) => { placed.push(position); } };
+  manager.spawnAt = async (target: any, offset: number) => {
+    target.generationSequence = Math.max(target.generationSequence ?? 0, target.generation) + 1;
+    target.generation = target.generationSequence;
+    target.offset = offset;
+    target.mode = "remux";
+    throw new Error("The source could not be opened");
+  };
+
+  await assert.rejects(manager.track(session.id, { maxAudioChannels: 6, time: 600 }), /could not be opened/);
+
+  assert.equal(session.mode, "direct");
+  assert.deepEqual(placed, [600], "the reader that already runs from 600 is the one kept");
+});
+
 test("a looser channel cap keeps the conversion's own until its next restart", async () => {
   const manager = new PlaybackManager(tmp("test-audio-channel-relax")) as any;
   const session = remuxSession(manager, {
