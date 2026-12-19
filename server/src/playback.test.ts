@@ -3055,6 +3055,37 @@ test("a seek that keeps the playing generation keeps the channel cap it was plan
   assert.equal(result.copy.audio, false, "it still writes stereo");
 });
 
+test("a direct film whose channel fix cannot start plays on as it was", { timeout: 10_000 }, async () => {
+  const manager = new PlaybackManager(tmp("test-audio-channel-direct-refused")) as any;
+  const session = remuxSession(manager, {
+    mode: "direct", generation: 0, offset: 0,
+    capabilities: { h264: true, aac: true },
+    info: {
+      container: "mov,mp4,m4a,3gp,3g2,mj2", duration: 3600, video: { codec: "h264" }, audio: { codec: "aac" },
+      audioTracks: [{ index: 0, codec: "aac", channels: 8 }], subtitleTracks: [],
+    },
+  });
+  manager.sidecars = { release: async () => undefined };
+  // The real spawn moves the session to the new generation before FFmpeg refuses the source.
+  manager.spawnAt = async (target: any, offset: number) => {
+    target.generationSequence = Math.max(target.generationSequence ?? 0, target.generation) + 1;
+    target.generation = target.generationSequence;
+    target.offset = offset;
+    target.directory = tmp(`failed-${target.generation}`);
+    target.mode = "remux";
+    throw new Error("The source could not be opened");
+  };
+
+  await assert.rejects(manager.track(session.id, { maxAudioChannels: 6, time: 600 }), /could not be opened/);
+
+  assert.equal(session.mode, "direct");
+  assert.equal(session.offset, 0);
+  assert.equal(session.directory, undefined);
+  assert.equal(session.generation, 0);
+  assert.ok(session.generationSequence >= 2, "a failed generation number is never reused");
+  assert.equal(manager.describe(session, manager.currentUrl(session)).mode, "direct");
+});
+
 test("a looser channel cap keeps the conversion's own until its next restart", async () => {
   const manager = new PlaybackManager(tmp("test-audio-channel-relax")) as any;
   const session = remuxSession(manager, {

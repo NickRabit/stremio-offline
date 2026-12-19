@@ -221,7 +221,12 @@ export function usePlayerSound(
 
   useEffect(() => {
     const ctx = contextRef.current;
-    if (!supported || !eligible || (!switchedOn && !sourceReady)) {
+    // A captured element is heard only through the context, whatever its stream: should the
+    // context stop, the notice that brings it back is shown even for a stream the switches
+    // cannot process, which plays through the plain pass-through.
+    const currentVideo = videoRef.current;
+    const captured = Boolean(currentVideo && sources.has(currentVideo));
+    if (!supported || (!eligible && !captured) || (!switchedOn && !sourceReady)) {
       setWaiting(false);
       return;
     }

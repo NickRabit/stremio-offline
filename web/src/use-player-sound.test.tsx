@@ -343,6 +343,28 @@ describe("usePlayerSound", () => {
     expect(context.destination.channelCount).toBe(6);
   });
 
+  it("offers the way back when the context stops under a captured element playing an unfit stream", async () => {
+    await render(session(), { dialogue: true, level: false });
+    await act(async () => { value.activate(); });
+    await flush();
+    const context = FakeAudioContext.instances[0]!;
+    await render(session({ id: "two", audioTracks: [{ index: 0, codec: "aac", channels: 8 }] }), { dialogue: true, level: false });
+    await flush();
+    expect(value.eligible).toBe(false);
+
+    await act(async () => {
+      context.state = "suspended";
+      context.emit();
+    });
+    await flush();
+
+    expect(value.waiting).toBe(true);
+    await act(async () => { video.dispatchEvent(new Event("play")); });
+    await flush();
+    expect(value.waiting).toBe(false);
+    expect(context.sources[0]!.connections).toEqual([context.destination]);
+  });
+
   it("never connects an ineligible stream", async () => {
     await render(session({ audioTracks: [{ index: 0, codec: "aac", channels: 3 }] }), {
       dialogue: true,

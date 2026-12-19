@@ -3113,6 +3113,52 @@ describe("Player sound adjustments", () => {
     native.mockRestore();
   });
 
+  it("converts a direct answer from its position even before the element can take it", async () => {
+    sessionShape = {
+      mode: "transcode", url: "/api/playback/sess1/1/master.m3u8", quality: 720, copy: { video: false, audio: false },
+      audioTracks: [{ index: 0, codec: "aac", channels: 8 }],
+    };
+    const native = vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockImplementation((type: string) => /mpegurl/i.test(type) ? "maybe" : "");
+    await render();
+    await openSettings();
+    const video = host.querySelector<HTMLVideoElement>("video")!;
+    let position = 60;
+    const writes: number[] = [];
+    Object.defineProperty(video, "currentTime", {
+      configurable: true, get: () => position, set: (value: number) => { writes.push(value); position = value; },
+    });
+    let ready = 4;
+    Object.defineProperty(video, "readyState", { configurable: true, get: () => ready });
+    await act(async () => { video.dispatchEvent(new Event("timeupdate", { bubbles: true })); });
+
+    let release!: () => void;
+    heldTrack = new Promise<void>((resolve) => { release = resolve; });
+    const quality = host.querySelector<HTMLSelectElement>('select[aria-label="Quality"]')!;
+    await act(async () => {
+      quality.value = "original";
+      quality.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await waitUntil(() => trackRequests.length === 1);
+    await click(soundSwitch("Boost dialogue")!);
+    // The first answer is the eight-channel original, played directly and moved to 60 as on main;
+    // the fix then converts it from there.
+    sessionShape = { ...sessionShape, mode: "direct", url: "/api/stream/sess1", quality: null, copy: undefined };
+    trackShape = (body) => body.maxAudioChannels === 6 && body.quality === undefined
+      ? { mode: "transcode", url: "/api/playback/sess1/2/master.m3u8", offset: 60, copy: { video: true, audio: false } }
+      : undefined;
+    heldTrack = null;
+    // The direct stream has no metadata yet when the fix starts.
+    ready = 0;
+    await act(async () => { release(); });
+    await waitUntil(() => trackRequests.length === 2);
+    await settle();
+
+    expect(trackRequests[1]).toEqual({ maxAudioChannels: 6, time: 60 });
+    expect(video.getAttribute("src")).toBe("/api/playback/sess1/2/master.m3u8");
+    expect(writes).not.toContain(0);
+    native.mockRestore();
+  });
+
   it("uses hls.js, not the native HLS branch, whenever Hls.isSupported is true", async () => {
     hlsMock.enabled = true;
     sessionShape = { mode: "remux", url: "/api/playback/sess1/master.m3u8", playlist: true };

@@ -1243,6 +1243,15 @@ export class PlaybackManager {
             if (session.subtitleTrack !== null) this.extractSidecar(session);
             return { ...this.describe(session, this.currentUrl(session)), seekRestored: true };
           }
+        } else if (playing.mode === "direct" && !session.stopped) {
+          // Direct playback needs no process to fall back on: the file is still there. Its state
+          // comes back whole, so the descriptor still names the stream the player keeps; the
+          // generation sequence stays advanced, so the failed number is never reused.
+          Object.assign(session, playing);
+          if (session.ledger) session.ledger.mode = "direct";
+          if (playingMonitor) this.monitors.set(id, playingMonitor);
+          else this.monitors.delete(id);
+          log("WARN", "The conversion could not be started, the film carries on as it played", { id, wanted: Math.round(target) });
         }
         throw again;
       }

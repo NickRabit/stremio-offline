@@ -1201,6 +1201,9 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const applySession = (next: PlaybackSession, autoplay = true, directStart?: number) => {
     sourceEpochRef.current += 1;
     attachedUrlRef.current = next.url;
+    // A direct position still waiting belongs to the stream this one replaces; whoever attaches a
+    // direct stream sets its own right after.
+    directStartRef.current = 0;
     // A fresh conversion deserves a fresh verdict, even after an earlier one was given up on.
     abandonedRef.current = false;
     recoveryInFlightRef.current = false;
@@ -1537,7 +1540,15 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
           setSeekKept(true);
         }
         if (recoveredDirectAt !== null) {
-          const moveDirect = () => { const current = videoRef.current; if (current) current.currentTime = recoveredDirectAt!; showTime(recoveredDirectAt!); };
+          // Held until the element can take it, so whatever reads the position meanwhile -- a
+          // channel fix above all -- sees where the film is meant to be.
+          directStartRef.current = recoveredDirectAt;
+          const attached = sourceEpochRef.current;
+          const moveDirect = () => {
+            if (attached !== sourceEpochRef.current) return;
+            directStartRef.current = 0;
+            const current = videoRef.current; if (current) current.currentTime = recoveredDirectAt!; showTime(recoveredDirectAt!);
+          };
           if (videoRef.current && videoRef.current.readyState >= 1) moveDirect();
           else videoRef.current?.addEventListener("loadedmetadata", moveDirect, { once: true });
         }
@@ -1747,10 +1758,14 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       finishSidecarMove(sidecarEpoch, next.sidecarUrl, at, next.id);
       // Going back to the original may end as direct playback from zero; we move the position ourselves.
       if (next.mode === "direct" && at > 0) {
+        // Held until the element can take it, so a channel fix that starts first converts from
+        // here rather than from the zero the direct descriptor carries.
+        directStartRef.current = at;
         const attached = sourceEpochRef.current;
         const moveDirect = () => {
           // Only the stream this change attached; a later one has its own timeline.
           if (attached !== sourceEpochRef.current) return;
+          directStartRef.current = 0;
           const current = videoRef.current; if (current) current.currentTime = at; showTime(at);
         };
         if (videoRef.current && videoRef.current.readyState >= 1) moveDirect();
