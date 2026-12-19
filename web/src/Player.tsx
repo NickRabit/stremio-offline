@@ -523,8 +523,6 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const seekInFlightRef = useRef(false);
   /** Bumped by every stream attached, so an answer that a later one overtook can tell. */
   const sourceEpochRef = useRef(0);
-  /** The track change in progress, so the next one waits for it. */
-  const trackQueueRef = useRef<Promise<void>>(Promise.resolve());
   const pendingSeekRef = useRef<number | null>(null);
   const seekEpochRef = useRef(0);
   const catchupRef = useRef(0);
@@ -1716,15 +1714,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   }, [open, session?.id, stream?.sourceId, stream?.subtitles, subtitles]);
 
   /** Another track or quality means another FFmpeg mapping, so the conversion restarts at the current position. */
-  /** Track changes run one after another. Each answer is attached before the next request
-   *  leaves, so whatever generation the server keeps -- even after a later change fails -- is
-   *  the one playing, and a channel fix can never be overtaken. */
-  const changeTrack = (changes: { audio?: number; subtitle?: number | null; quality?: number | null }) => {
-    const run = trackQueueRef.current.then(() => runTrackChange(changes));
-    trackQueueRef.current = run.catch(() => undefined);
-    return run;
-  };
-  const runTrackChange = async (changes: { audio?: number; subtitle?: number | null; quality?: number | null }) => {
+  const changeTrack = async (changes: { audio?: number; subtitle?: number | null; quality?: number | null }) => {
     const id = sessionRef.current; if (!id) return;
     const overtaken = () => sessionRef.current !== id;
     const at = timeRef.current;
@@ -1790,9 +1780,16 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     if (sent.maxAudioChannels === 6 || next.id !== id || !soundSupportedRef.current
       || !soundCapabilityNeeded() || soundEligible(next)) return next;
     const capability = trackSoundCapability(id);
-    const fitted = await api.setTrack(id, { ...capability, time: at });
-    settleTrackSoundCapability(id, capability);
-    return fitted;
+    try {
+      const fitted = await api.setTrack(id, { ...capability, time: at });
+      settleTrackSoundCapability(id, capability);
+      return fitted;
+    } catch (value) {
+      // The server kept the generation it had just answered with, so that one is attached; the
+      // hook plays it through the plain pass-through rather than leaving the element silent.
+      report("WARN", `Channel fix failed: ${value instanceof Error ? value.message : String(value)}`, { ...context(), phase: "track" });
+      return next;
+    }
   };
   const syncSoundCapability = () => {
     const id = sessionRef.current;

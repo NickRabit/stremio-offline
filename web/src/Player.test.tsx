@@ -2613,39 +2613,34 @@ describe("Player sound adjustments", () => {
     native.mockRestore();
   });
 
-  it("runs a second track change only after the first one's answer is attached", async () => {
-    // Should the second fail, the server keeps the first one's generation: it must be the one
-    // playing, never the generation the first change retired.
+  it("attaches the answer it has when the channel fix fails", async () => {
+    // The server keeps the generation it answered with when the fix cannot start; the player
+    // must not stay on the one that answer retired.
     sessionShape = {
-      audioTracks: [
-        { index: 0, codec: "aac", channels: 2 }, { index: 1, codec: "aac", channels: 2 }, { index: 2, codec: "aac", channels: 2 },
-      ],
+      audioTracks: [{ index: 0, codec: "aac", channels: 2 }, { index: 1, codec: "aac", channels: 8 }],
     };
     await render();
     await openSettings();
+    let release!: () => void;
+    heldTrack = new Promise<void>((resolve) => { release = resolve; });
     const audio = host.querySelector<HTMLSelectElement>('select[aria-label="Audio track"]')!;
-    const choose = async (value: string) => {
-      await act(async () => {
-        audio.value = value;
-        audio.dispatchEvent(new Event("change", { bubbles: true }));
-      });
-    };
-    let releaseFirst!: () => void;
-    heldTrack = new Promise<void>((resolve) => { releaseFirst = resolve; });
-    await choose("1");
+    await act(async () => {
+      audio.value = "1";
+      audio.dispatchEvent(new Event("change", { bubbles: true }));
+    });
     await waitUntil(() => trackRequests.length === 1);
-    await choose("2");
-    await settle();
-    expect(trackRequests).toHaveLength(1);
-
-    sessionShape = { ...sessionShape, url: "/api/stream/sess1-first", audioTrack: 1 };
+    await click(soundSwitch("Boost dialogue")!);
+    sessionShape = { ...sessionShape, url: "/api/stream/sess1-eight", audioTrack: 1 };
+    heldTrack = null;
+    // The first request already went through; the fix that follows is refused.
     trackStatus = 500;
-    await act(async () => { releaseFirst(); });
+    await act(async () => { release(); });
     await waitUntil(() => trackRequests.length === 2);
     await settle();
 
-    expect(trackRequests[1]).toMatchObject({ audio: 2 });
-    expect(host.querySelector("video")!.getAttribute("src")).toBe("/api/stream/sess1-first");
+    expect(trackRequests[1]).toMatchObject({ maxAudioChannels: 6 });
+    expect(host.querySelector("video")!.getAttribute("src")).toBe("/api/stream/sess1-eight");
+    expect(host.querySelector(".player-error")).toBeNull();
   });
 
   it("leaves the position alone when a channel fix turned a direct answer into a conversion", async () => {
