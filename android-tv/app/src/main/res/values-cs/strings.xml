@@ -370,6 +370,8 @@
   <string name="tv_update_offer_later">Později</string>
   <string name="player_quality">Kvalita</string>
   <string name="player_quality_original">Originál</string>
+  <string name="player_quality_auto_limited">Automaticky (mimo domov nejvýš %1$sp)</string>
+  <string name="player_quality_above_limit">Nad limitem mimo domov</string>
   <string name="player_fill_screen">Vyplnit obrazovku</string>
   <string name="tv_now_playing">Hraje</string>
   <string name="tv_force_conversion">Převádět na serveru</string>

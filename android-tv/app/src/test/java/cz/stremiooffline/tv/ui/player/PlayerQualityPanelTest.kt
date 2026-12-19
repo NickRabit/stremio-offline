@@ -9,6 +9,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -94,6 +95,30 @@ class PlayerQualityPanelTest {
 
     compose.onNodeWithTag(qualityRowTag("original")).assertIsFocused()
     compose.onNodeWithTag(qualityRowTag("force")).assertExists()
+  }
+
+  @Test
+  fun `away from home the panel names the server's cap and marks the heights above it`() {
+    val api = FakeTvApi()
+    api.startAnswer = PlaybackDescriptorDto(
+      id = "p1",
+      mode = "transcode",
+      url = "/stream.m3u8",
+      playlist = true,
+      copy = CopyDto(video = false, audio = true),
+      quality = null,
+      limit = 720,
+    )
+    mount(api)
+
+    compose.onNodeWithTag(TAG_OSD_QUALITY).assertTextContains("up to 720p away from home", substring = true)
+
+    openQuality()
+
+    compose.onNodeWithTag(qualityRowTag("original")).assertIsFocused().assertTextContains("up to 720p away from home", substring = true)
+    compose.onNodeWithTag(qualityRowTag("1080")).assertTextContains("Above the limit away from home", substring = true)
+    compose.onNodeWithTag(qualityRowTag("720")).assertTextContains("720p")
+    assertEquals(0, compose.onAllNodesWithText("Above the limit away from home", substring = true).fetchSemanticsNodes().size - 1)
   }
 
   @Test

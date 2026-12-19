@@ -1398,7 +1398,7 @@ fun PlayerScreen(
     if (failure.discovery) stringResource(R.string.media_server_error)
     else stringResource(R.string.media_server_group_failed, failure.labels.joinToString(", "))
   }
-  val qualityText = qualityLabel(quality)
+  val qualityText = qualityLabel(quality, state.limit)
   val segment = activeSegment(segments, position)
   val skipLabel = when (segment?.kind) {
     SegmentKind.Intro -> stringResource(R.string.player_skip_intro)
@@ -1591,6 +1591,7 @@ fun PlayerScreen(
       if (qualityOpen && state.error == null) {
         PlayerQualityPanel(
           choice = quality,
+          limit = state.limit,
           onOriginal = { chooseQuality(null) },
           onHeight = { chooseQuality(it) },
           onForce = {

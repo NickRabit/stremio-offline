@@ -154,6 +154,8 @@ data class PlaybackDescriptorDto(
   val copy: CopyDto? = null,
   /** The picture height that was chosen, or null for the server's own choice. */
   val quality: Int? = null,
+  /** The height the server caps this session at away from home; null when no limit applies. */
+  val limit: Int? = null,
   val chapters: List<PlaybackChapterDto> = emptyList(),
   val playing: PlaybackFactsDto? = null,
   /** `POST /api/playback` maps each offered addon subtitle id to the id this session must use. */
