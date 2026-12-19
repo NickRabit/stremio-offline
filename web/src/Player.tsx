@@ -1725,8 +1725,11 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
         });
       settleTrackSoundCapability(id, capability);
       if (overtaken()) return;
+      // Main attaches this answer now; the channel fix delays it, and a stream another change
+      // attached meanwhile is newer than anything the fix can bring back.
+      const attachedBeforeFix = sourceEpochRef.current;
       const fitted = await fitSoundAnswer(id, next, capability, at);
-      if (overtaken()) return;
+      if (overtaken() || attachedBeforeFix !== sourceEpochRef.current) return;
       applySession(fitted, true, at);
       finishSidecarMove(sidecarEpoch, fitted.sidecarUrl, at, fitted.id);
       // Going back to the original may end as direct playback from zero; we move the position ourselves.
@@ -1766,21 +1769,25 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
    *  cannot take. It is converted within the same transition, before anything is attached; the
    *  hook meanwhile keeps such an element on the plain pass-through, never silent. */
   /** No answer, a timeout or a body that never arrived: the request may have run all the same. */
+  /** No answer, a timeout, or one that could not be read: the request may have run all the same. */
   const answerLost = (error: unknown) =>
-    !(error instanceof ApiError) || error.status === 0 || error.status === 408;
+    !(error instanceof ApiError) || error.status === 0 || error.status === 408 || error.code === "BAD_RESPONSE";
   const fitSoundAnswer = async (id: string, next: PlaybackSession, sent: { maxAudioChannels?: 6 | null }, at: number) => {
     if (sent.maxAudioChannels === 6 || next.id !== id || !soundSupportedRef.current
       || !soundCapabilityNeeded() || soundEligible(next)) return next;
     const capability = trackSoundCapability(id);
     const fix = () => api.setTrack(id, { ...capability, time: at });
+    let unsure = false;
     try {
       // A lost answer says nothing about the server: the fix may have run. Asking again is safe,
       // since a stream that already meets the cap is only noted.
-      const fitted = await fix().catch((error) => { if (!answerLost(error)) throw error; return fix(); });
+      const fitted = await fix().catch((error) => { if (!answerLost(error)) throw error; unsure = true; return fix(); });
       settleTrackSoundCapability(id, capability);
       return fitted;
     } catch (value) {
-      if (answerLost(value) || !(value instanceof ApiError)) throw value;
+      // Only a refusal of the first request shows the server kept the answer in hand; after an
+      // unsure first try the fix may have run, so nothing is attached and the error is shown.
+      if (unsure || answerLost(value) || !(value instanceof ApiError)) throw value;
       // The server refused and kept the generation it had just answered with, so that one is
       // attached; the hook plays it through the plain pass-through rather than in silence.
       report("WARN", `Channel fix failed: ${value.message}`, { ...context(), phase: "track" });

@@ -313,6 +313,7 @@ beforeEach(() => {
       const body = JSON.parse(String(init.body)) as Record<string, unknown>;
       trackRequests.push(body);
       if (trackStatus === -1) { trackStatus = 200; return Promise.reject(new TypeError("The answer was lost")); }
+      if (trackStatus === -2) { trackStatus = 500; return Promise.resolve(new Response("{\"id\":", { status: 200, headers: { "content-type": "application/json" } })); }
       if (trackStatus !== 200) return Promise.resolve(json({ error: "failed", code: "INTERNAL" }, trackStatus));
       return (heldTrack ?? Promise.resolve()).then(() => json({
         ...session(),
@@ -2670,6 +2671,71 @@ describe("Player sound adjustments", () => {
     expect(host.querySelector("video")!.getAttribute("src")).toBe("/api/playback/sess1/3/master.m3u8");
     expect(host.querySelector(".player-error")).toBeNull();
     native.mockRestore();
+  });
+
+  it("attaches nothing when a channel fix's answer could not be read and asking again is refused", async () => {
+    // The unreadable answer may well have come from a fix that ran: the answer in hand may be
+    // retired, so the viewer is told rather than shown it.
+    sessionShape = {
+      audioTracks: [{ index: 0, codec: "aac", channels: 2 }, { index: 1, codec: "aac", channels: 8 }],
+    };
+    await render();
+    await openSettings();
+    let release!: () => void;
+    heldTrack = new Promise<void>((resolve) => { release = resolve; });
+    const audio = host.querySelector<HTMLSelectElement>('select[aria-label="Audio track"]')!;
+    const before = host.querySelector("video")!.getAttribute("src");
+    await act(async () => {
+      audio.value = "1";
+      audio.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await waitUntil(() => trackRequests.length === 1);
+    await click(soundSwitch("Boost dialogue")!);
+    sessionShape = { ...sessionShape, url: "/api/stream/sess1-eight", audioTrack: 1 };
+    heldTrack = null;
+    trackStatus = -2;
+    await act(async () => { release(); });
+    await waitUntil(() => trackRequests.length === 3);
+    await settle();
+
+    expect(host.querySelector("video")!.getAttribute("src")).toBe(before);
+  });
+
+  it("never attaches a channel fix that a later track change overtook", async () => {
+    sessionShape = {
+      audioTracks: [{ index: 0, codec: "aac", channels: 2 }, { index: 1, codec: "aac", channels: 8 }],
+    };
+    await render();
+    await openSettings();
+    const audio = host.querySelector<HTMLSelectElement>('select[aria-label="Audio track"]')!;
+    const choose = async (value: string) => {
+      await act(async () => {
+        audio.value = value;
+        audio.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    };
+    let releaseFirst!: () => void;
+    heldTrack = new Promise<void>((resolve) => { releaseFirst = resolve; });
+    await choose("1");
+    await waitUntil(() => trackRequests.length === 1);
+    await click(soundSwitch("Boost dialogue")!);
+    sessionShape = { ...sessionShape, url: "/api/stream/sess1-eight", audioTrack: 1 };
+    trackShape = (body) => body.audio === 0
+      ? { url: "/api/stream/sess1-second", audioTrack: 0 }
+      : body.audio === undefined ? { url: "/api/stream/sess1-fixed", audioTrack: 1, audioTracks: [{ index: 0, codec: "aac", channels: 2 }, { index: 1, codec: "aac", channels: 6 }] } : undefined;
+    let releaseFix!: () => void;
+    heldTrack = new Promise<void>((resolve) => { releaseFix = resolve; });
+    await act(async () => { releaseFirst(); });
+    await waitUntil(() => trackRequests.length === 2);
+    heldTrack = null;
+    await choose("0");
+    await waitUntil(() => trackRequests.length === 3);
+    await settle();
+    expect(host.querySelector("video")!.getAttribute("src")).toBe("/api/stream/sess1-second");
+
+    await act(async () => { releaseFix(); });
+    await settle();
+    expect(host.querySelector("video")!.getAttribute("src")).toBe("/api/stream/sess1-second");
   });
 
   it("leaves the position alone when a channel fix turned a direct answer into a conversion", async () => {
