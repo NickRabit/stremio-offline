@@ -394,6 +394,7 @@ export const fr: Catalog = {
   "player.loudnessLevelNote": "Baisse les scènes fortes et remonte les scènes calmes. Agit moins à faible volume.",
   "player.soundNoBrowser": "Ce navigateur ne peut pas ajuster le son de ce lecteur.",
   "player.soundNoChannels": "Ce son a plus de canaux que le réglage ne peut en mixer.",
+  "player.soundConvert": "Convertir le son pour le régler",
   "player.soundWaiting": "Les réglages du son attendent un appui.",
   "player.soundWaitingAction": "Activer",
   "player.pictureInPicture": "Image dans l'image (P)",

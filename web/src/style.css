@@ -918,6 +918,7 @@ html.dialog-locked,html.dialog-locked body{overflow:hidden;overscroll-behavior:n
 .player-sound{display:grid;gap:10px;padding-top:12px;border-top:1px solid var(--line)}
 .player-sound>strong{font-size:12px}
 .player-sound-option{display:flex;align-items:flex-start;gap:10px}
+.player-sound-convert{justify-self:start}
 .player-sound-option .switch{flex:0 0 auto}
 .player-sound-option .switch span{width:42px;height:24px}
 .player-sound-option .switch span:after{width:18px;height:18px}

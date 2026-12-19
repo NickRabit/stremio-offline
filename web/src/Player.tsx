@@ -525,8 +525,6 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const sourceEpochRef = useRef(0);
   /** The URL of that stream, set in the same step: the rendered descriptor may lag behind it. */
   const attachedUrlRef = useRef<string | null>(null);
-  /** The source a channel fix is out for, so one stream is never fixed twice at once. */
-  const soundFixEpochRef = useRef<number | null>(null);
   const pendingSeekRef = useRef<number | null>(null);
   const seekEpochRef = useRef(0);
   const catchupRef = useRef(0);
@@ -1764,7 +1762,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
 
   /** A direct stream attached at a position: its descriptor starts at zero, so the element is
    *  moved there once it can take it. Until then the position is held in `directStartRef`, so
-   *  whatever reads it meanwhile -- a channel fix above all -- sees where the film is meant to be. */
+   *  whatever reads it meanwhile -- a recovery above all -- sees where the film is meant to be. */
   const moveDirectTo = (at: number) => {
     directStartRef.current = at;
     const attached = sourceEpochRef.current;
@@ -1779,97 +1777,18 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   };
 
   /** A sound switch turned on, or an element captured, while the server was never told of the
-   *  six-channel cap: a later seek or recovery would otherwise re-plan without it and could hand
-   *  the connected element more channels than the graph passes. A stream that already meets the
-   *  cap is only noted; one that does not -- a track change answered after the switch went on --
-   *  is converted by `fixSoundLive` while it plays on. */
-  /** Only the server saying the conversion could not be started -- after which it keeps the
-   *  generation it had -- shows the fix did not run. That answer has one shape (a 400 with this
-   *  key in the transcode category; server/src/index.ts); anything else, a gateway's page or a
-   *  5xx included, leaves that open: the request may have run all the same. */
-  const fixRefused = (error: unknown) =>
-    error instanceof ApiError && error.status === 400
-    && error.messageKey === "err.conversionFailed" && error.category === "transcode";
-  /** An answer that is not a whole description of a stream of this session -- every field the
-   *  player reads to attach it -- is no answer at all. */
-  const describesStream = (id: string, value: unknown): value is PlaybackSession => {
-    if (!value || typeof value !== "object") return false;
-    const answer = value as Partial<PlaybackSession>;
-    const tracks = (list: unknown) => Array.isArray(list)
-      && list.every((track) => !!track && typeof track === "object" && Number.isInteger((track as { index?: unknown }).index));
-    const optional = (field: unknown, check: (field: unknown) => boolean) => field === undefined || check(field);
-    return answer.id === id
-      && (answer.mode === "direct" || answer.mode === "remux" || answer.mode === "transcode")
-      && typeof answer.url === "string" && answer.url !== ""
-      && Number.isFinite(answer.offset)
-      && tracks(answer.audioTracks) && tracks(answer.subtitleTracks)
-      && Number.isInteger(answer.audioTrack)
-      && (answer.subtitleTrack === null || Number.isInteger(answer.subtitleTrack))
-      && (answer.quality === null || Number.isFinite(answer.quality))
-      && optional(answer.duration, Number.isFinite)
-      && optional(answer.sidecarUrl, (field) => typeof field === "string")
-      && optional(answer.subtitleIds, (field) => !!field && typeof field === "object")
-      && optional(answer.playlist, (field) => typeof field === "boolean");
-  };
-  /** The fix for a stream that breaks the cap. It never holds the element: the stream plays on
-   *  with everything that watches it, and the converted one is attached only once it is there and
-   *  nothing else was attached meanwhile -- a seek, a recovery or another change brings what the
-   *  server holds by then. A refusal, or no clear answer after asking twice, leaves the stream as
-   *  it plays, heard through the plain pass-through. */
-  const fixSoundLive = async (id: string) => {
-    const sent = sourceEpochRef.current;
-    if (soundFixEpochRef.current === sent) return;
-    soundFixEpochRef.current = sent;
-    // Right after a start the element may not have reached a resume position yet.
-    const at = Math.max(timeRef.current, directStartRef.current, modeRef.current === "direct" ? 0 : offsetRef.current);
-    const capability = trackSoundCapability(id);
-    const ask = async () => {
-      const answer: unknown = await api.setTrack(id, { ...capability, time: at });
-      if (!describesStream(id, answer)) throw new Error("The channel fix answered without a stream.");
-      return answer;
-    };
-    try {
-      // A lost or unusable answer says nothing about the server: the fix may have run. Asking
-      // again is safe, since a stream that already meets the cap is only noted.
-      const answer = await ask().catch((error) => { if (fixRefused(error)) throw error; return ask(); });
-      settleTrackSoundCapability(id, capability);
-      if (sessionRef.current !== id || sent !== sourceEpochRef.current || abandonedRef.current
-        || seekInFlightRef.current || recoveryInFlightRef.current) return;
-      if (answer.url === attachedUrlRef.current) return;
-      const video = videoRef.current;
-      const wasPlaying = !!video && !video.paused;
-      const sidecarEpoch = beginSidecarMove();
-      cancelEarlyStall();
-      applySession(answer, wasPlaying, at);
-      finishSidecarMove(sidecarEpoch, answer.sidecarUrl, at, answer.id);
-      if (answer.mode === "direct" && at > 0) moveDirectTo(at);
-    } catch (value) {
-      report("WARN", `Channel fix failed: ${value instanceof Error ? value.message : String(value)}`, { ...context(), phase: "track" });
-    } finally {
-      if (soundFixEpochRef.current === sent) soundFixEpochRef.current = null;
-    }
-  };
+   *  six-channel cap: a later restart the server plans on its own would otherwise leave it out.
+   *  This is a note and nothing more -- the server takes the cap only when the stream playing
+   *  meets it, and never restarts for it -- so its answer has nothing to attach. A stream that
+   *  breaks the cap (a request answered after a switch went on) plays on through the plain
+   *  pass-through: the next restart carries the cap, and the sound panel offers to convert it. */
   const syncSoundCapability = () => {
     const id = sessionRef.current;
     const current = currentSessionRef.current;
     if (!id || current?.id !== id || seekInFlightRef.current || !sound.supported) return;
-    if (soundLimitedSessionRef.current === id || !soundCapabilityNeeded()) return;
-    if (!soundEligible(current)) { void fixSoundLive(id); return; }
-    // The stream already meets the cap, so the server only notes it and never restarts: the
-    // answer has nothing to attach, and attaching an older one could only bring back a retired
-    // generation. Should the server restart all the same -- the stream it plays broke the cap
-    // after all -- its answer is the stream now playing, and that one is attached.
+    if (soundLimitedSessionRef.current === id || !soundCapabilityNeeded() || !soundEligible(current)) return;
     soundLimitedSessionRef.current = id;
-    const sent = sourceEpochRef.current;
-    const at = timeRef.current;
-    api.setTrack(id, { maxAudioChannels: 6, time: at }).then((answer: unknown) => {
-      if (sessionRef.current !== id || sent !== sourceEpochRef.current || seekInFlightRef.current) return;
-      if (!describesStream(id, answer) || answer.url === attachedUrlRef.current) return;
-      report("WARN", "The server converted a stream the player took to meet the channel cap", { ...context(), phase: "track" });
-      const epoch = beginSidecarMove();
-      applySession(answer, true, at);
-      finishSidecarMove(epoch, answer.sidecarUrl, at, answer.id);
-    }).catch((value) => {
+    api.setTrack(id, { maxAudioChannels: 6, note: true, time: timeRef.current }).catch((value) => {
       if (soundLimitedSessionRef.current === id) soundLimitedSessionRef.current = null;
       report("WARN", `Channel limit not sent: ${value instanceof Error ? value.message : String(value)}`, { ...context(), phase: "track" });
     });
@@ -2677,6 +2596,10 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const soundUnavailable = !sound.supported
     ? t("player.soundNoBrowser")
     : session && !sound.eligible ? t("player.soundNoChannels") : null;
+  // A stream that breaks the cap while the switches need it -- one answered after a switch went
+  // on -- is converted only when the viewer asks: an ordinary track change carrying the cap.
+  const soundConvertible = !!session && sound.supported && !soundEligible(session) && !seekInFlightRef.current
+    && (soundPrefs.dialogue || soundPrefs.level || elementCaptured(videoRef.current));
 
   return <div ref={overlayRef} className={`player-overlay${nativeSubtitles ? " native-subtitles" : ""}${mobileLandscape ? " mobile-landscape" : ""}${pictureFilled ? " picture-filled" : ""}${controlsVisible ? "" : " controls-hidden"}${cursorHidden ? " cursor-hidden" : ""}${Object.keys(subtitleVars).length ? " custom-subtitles" : ""}`} style={subtitleVars} role="dialog" aria-modal="true" onPointerMove={(event) => { if (event.pointerType !== "touch") revealControls(); }} onPointerDown={(event) => { keyboardControlsRef.current = false; if (!(event.target as HTMLElement).closest(".player-host")) revealControls(); }} onFocusCapture={revealControls} onBlurCapture={revealControls}>
     <div className="player-head">
@@ -2916,6 +2839,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
             <small id="player-sound-level-note">{soundUnavailable ?? t("player.loudnessLevelNote")}</small>
           </span>
         </label>
+        {soundConvertible && <button type="button" className="player-sound-convert" onClick={() => void changeTrack({})}>{t("player.soundConvert")}</button>}
       </section>
       {session && <label className="track-picker" title={t("player.quality")}>
         <SlidersHorizontal />

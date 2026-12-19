@@ -394,6 +394,7 @@ export const ptBR: Catalog = {
   "player.loudnessLevelNote": "Abaixa as cenas altas e aumenta as baixas. Atua menos com volume baixo.",
   "player.soundNoBrowser": "Este navegador não consegue ajustar o som deste player.",
   "player.soundNoChannels": "Este som tem mais canais do que o ajuste consegue mixar.",
+  "player.soundConvert": "Converter o som para ajustá-lo",
   "player.soundWaiting": "Os ajustes de som aguardam um toque.",
   "player.soundWaitingAction": "Ativar",
   "player.pictureInPicture": "Picture-in-picture (P)",

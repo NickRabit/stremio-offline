@@ -394,6 +394,7 @@ export const sk: Catalog = {
   "player.loudnessLevelNote": "Stíši hlasné scény a zosilní tiché. Pri nízkej hlasitosti pôsobí menej.",
   "player.soundNoBrowser": "Tento prehliadač nevie upraviť zvuk tohto prehrávača.",
   "player.soundNoChannels": "Tento zvuk má viac kanálov, než úprava dokáže zmiešať.",
+  "player.soundConvert": "Previesť zvuk, aby sa dal upraviť",
   "player.soundWaiting": "Úprava zvuku čaká na ťuknutie.",
   "player.soundWaitingAction": "Zapnúť",
   "player.pictureInPicture": "Obraz v obraze (P)",

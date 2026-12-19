@@ -60,7 +60,6 @@ const hlsMock = vi.hoisted(() => {
     emit(event: string, data: unknown) {
       for (const listener of this.listeners.get(event) ?? []) listener(event, data);
     }
-    trigger(event: string, data: unknown) { this.emit(event, data); }
   }
   const instances: FakeHls[] = [];
   const Hls = class extends FakeHls {
@@ -2450,7 +2449,7 @@ describe("Player sound adjustments", () => {
     await openSettings();
     // Connecting is enough to tell the server, before any track change.
     await waitUntil(() => trackRequests.length === 1);
-    expect(trackRequests[0]).toEqual({ maxAudioChannels: 6, time: expect.any(Number) });
+    expect(trackRequests[0]).toEqual({ maxAudioChannels: 6, note: true, time: expect.any(Number) });
     const audio = () => host.querySelector<HTMLSelectElement>('select[aria-label="Audio track"]')!;
     const changeAudio = async () => {
       const before = trackRequests.length;
@@ -2492,48 +2491,12 @@ describe("Player sound adjustments", () => {
     await waitUntil(() => trackRequests.length === 1);
     await settle();
 
-    expect(trackRequests[0]).toEqual({ maxAudioChannels: 6, time: expect.any(Number) });
+    expect(trackRequests[0]).toEqual({ maxAudioChannels: 6, note: true, time: expect.any(Number) });
     expect(host.querySelector("video")!.getAttribute("src")).toBe(src);
 
     await click(soundSwitch("Even out loudness")!);
     await settle();
     expect(trackRequests).toHaveLength(1);
-  });
-
-  it("converts a track change answered after a switch went on, when its audio breaks the cap", async () => {
-    sessionShape = {
-      audioTracks: [{ index: 0, codec: "aac", channels: 2 }, { index: 1, codec: "aac", channels: 8 }],
-    };
-    await render();
-    await openSettings();
-    let release!: () => void;
-    heldTrack = new Promise<void>((resolve) => { release = resolve; });
-    const audio = host.querySelector<HTMLSelectElement>('select[aria-label="Audio track"]')!;
-    await act(async () => {
-      audio.value = "1";
-      audio.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    await waitUntil(() => trackRequests.length === 1);
-    expect(trackRequests[0]).not.toHaveProperty("maxAudioChannels");
-
-    await click(soundSwitch("Boost dialogue")!);
-    expect(trackRequests).toHaveLength(1);
-    sessionShape = { ...sessionShape, audioTrack: 1 };
-    let releaseFit!: () => void;
-    heldTrack = new Promise<void>((resolve) => { releaseFit = resolve; });
-    await act(async () => { release(); });
-    await waitUntil(() => trackRequests.length === 2);
-    await settle();
-
-    // The eight-channel answer is attached as on main; its own track change then converts it.
-    expect(trackRequests[1]).toEqual({ maxAudioChannels: 6, time: expect.any(Number) });
-    expect(audio.value).toBe("1");
-
-    heldTrack = null;
-    await act(async () => { releaseFit(); });
-    await settle();
-    expect(audio.value).toBe("1");
-    expect(trackRequests).toHaveLength(2);
   });
 
   it("never sends the channel cap with a subtitle change, so the server never restarts for one", async () => {
@@ -2622,9 +2585,7 @@ describe("Player sound adjustments", () => {
     native.mockRestore();
   });
 
-  it("attaches the answer it has when the channel fix fails", async () => {
-    // The server keeps the generation it answered with when the fix cannot start; the player
-    // must not stay on the one that answer retired.
+  it("offers to convert a track change answered after a switch went on, and converts it only when asked", async () => {
     sessionShape = {
       audioTracks: [{ index: 0, codec: "aac", channels: 2 }, { index: 1, codec: "aac", channels: 8 }],
     };
@@ -2638,339 +2599,40 @@ describe("Player sound adjustments", () => {
       audio.dispatchEvent(new Event("change", { bubbles: true }));
     });
     await waitUntil(() => trackRequests.length === 1);
+    expect(trackRequests[0]).not.toHaveProperty("maxAudioChannels");
+
     await click(soundSwitch("Boost dialogue")!);
-    sessionShape = { ...sessionShape, url: "/api/stream/sess1-eight", audioTrack: 1 };
+    sessionShape = { ...sessionShape, audioTrack: 1, url: "/api/stream/sess1-eight" };
     heldTrack = null;
-    // The first request already went through; the fix that follows is refused.
-    trackStatus = 400;
     await act(async () => { release(); });
+    await settle();
+
+    // Attached as on main, and nothing more is asked of the server on the player's own account:
+    // a note for a stream that breaks the cap would not be taken.
+    expect(host.querySelector("video")!.getAttribute("src")).toBe("/api/stream/sess1-eight");
+    expect(trackRequests).toHaveLength(1);
+    const convert = [...host.querySelectorAll("button")].find((node) => node.textContent === "Convert the sound to adjust it")!;
+    expect(convert).toBeTruthy();
+
+    sessionShape = { ...sessionShape, mode: "transcode", url: "/api/playback/sess1/2/master.m3u8", copy: { video: true, audio: false }, audioTracks: [{ index: 0, codec: "aac", channels: 2 }, { index: 1, codec: "aac", channels: 2 }] };
+    await click(convert);
     await waitUntil(() => trackRequests.length === 2);
     await settle();
 
-    expect(trackRequests[1]).toMatchObject({ maxAudioChannels: 6 });
-    expect(host.querySelector("video")!.getAttribute("src")).toBe("/api/stream/sess1-eight");
-    expect(host.querySelector(".player-error")).toBeNull();
+    expect(trackRequests[1]).toEqual({ maxAudioChannels: 6, time: expect.any(Number) });
+    expect([...host.querySelectorAll("button")].some((node) => node.textContent === "Convert the sound to adjust it")).toBe(false);
   });
 
-  it("asks again when a channel fix's answer is lost, and attaches the fixed stream", async () => {
-    const native = vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockImplementation((type: string) => /mpegurl/i.test(type) ? "maybe" : "");
-    sessionShape = {
-      audioTracks: [{ index: 0, codec: "aac", channels: 2 }, { index: 1, codec: "aac", channels: 8 }],
-    };
+  it("never attaches what answers the channel note", async () => {
+    trackShape = (body) => body.note ? { url: "/api/playback/sess1/9/master.m3u8", mode: "transcode" } : undefined;
     await render();
     await openSettings();
-    let release!: () => void;
-    heldTrack = new Promise<void>((resolve) => { release = resolve; });
-    const audio = host.querySelector<HTMLSelectElement>('select[aria-label="Audio track"]')!;
-    await act(async () => {
-      audio.value = "1";
-      audio.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    await waitUntil(() => trackRequests.length === 1);
-    await click(soundSwitch("Boost dialogue")!);
-    sessionShape = { ...sessionShape, url: "/api/stream/sess1-eight", audioTrack: 1 };
-    trackShape = (body) => body.maxAudioChannels === 6
-      ? { mode: "transcode", url: "/api/playback/sess1/3/master.m3u8", copy: { video: true, audio: false } }
-      : undefined;
-    heldTrack = null;
-    trackStatus = -1;
-    await act(async () => { release(); });
-    await waitUntil(() => trackRequests.length === 3);
-    await settle();
-
-    expect(trackRequests[2]).toEqual(trackRequests[1]);
-    expect(host.querySelector("video")!.getAttribute("src")).toBe("/api/playback/sess1/3/master.m3u8");
-    expect(host.querySelector(".player-error")).toBeNull();
-    native.mockRestore();
-  });
-
-  it("asks again when a gateway timed out on a channel fix, and attaches the fixed stream", async () => {
-    const native = vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockImplementation((type: string) => /mpegurl/i.test(type) ? "maybe" : "");
-    sessionShape = {
-      audioTracks: [{ index: 0, codec: "aac", channels: 2 }, { index: 1, codec: "aac", channels: 8 }],
-    };
-    await render();
-    await openSettings();
-    let release!: () => void;
-    heldTrack = new Promise<void>((resolve) => { release = resolve; });
-    const audio = host.querySelector<HTMLSelectElement>('select[aria-label="Audio track"]')!;
-    await act(async () => {
-      audio.value = "1";
-      audio.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    await waitUntil(() => trackRequests.length === 1);
-    await click(soundSwitch("Boost dialogue")!);
-    sessionShape = { ...sessionShape, url: "/api/stream/sess1-eight", audioTrack: 1 };
-    trackShape = (body) => body.maxAudioChannels === 6
-      ? { mode: "transcode", url: "/api/playback/sess1/3/master.m3u8", copy: { video: true, audio: false } }
-      : undefined;
-    heldTrack = null;
-    trackStatus = -3;
-    await act(async () => { release(); });
-    await waitUntil(() => trackRequests.length === 3);
-    await settle();
-
-    expect(host.querySelector("video")!.getAttribute("src")).toBe("/api/playback/sess1/3/master.m3u8");
-    native.mockRestore();
-  });
-
-  it("asks again when a proxy's own error replaced a channel fix's answer", async () => {
-    const native = vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockImplementation((type: string) => /mpegurl/i.test(type) ? "maybe" : "");
-    sessionShape = {
-      audioTracks: [{ index: 0, codec: "aac", channels: 2 }, { index: 1, codec: "aac", channels: 8 }],
-    };
-    await render();
-    await openSettings();
-    let release!: () => void;
-    heldTrack = new Promise<void>((resolve) => { release = resolve; });
-    const audio = host.querySelector<HTMLSelectElement>('select[aria-label="Audio track"]')!;
-    await act(async () => {
-      audio.value = "1";
-      audio.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    await waitUntil(() => trackRequests.length === 1);
-    await click(soundSwitch("Boost dialogue")!);
-    sessionShape = { ...sessionShape, url: "/api/stream/sess1-eight", audioTrack: 1 };
-    trackShape = (body) => body.maxAudioChannels === 6
-      ? { mode: "transcode", url: "/api/playback/sess1/3/master.m3u8", copy: { video: true, audio: false } }
-      : undefined;
-    heldTrack = null;
-    trackStatus = -4;
-    await act(async () => { release(); });
-    await waitUntil(() => trackRequests.length === 3);
-    await settle();
-
-    expect(host.querySelector("video")!.getAttribute("src")).toBe("/api/playback/sess1/3/master.m3u8");
-    native.mockRestore();
-  });
-
-  it("asks again when a channel fix answered without a stream", async () => {
-    const native = vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockImplementation((type: string) => /mpegurl/i.test(type) ? "maybe" : "");
-    sessionShape = {
-      audioTracks: [{ index: 0, codec: "aac", channels: 2 }, { index: 1, codec: "aac", channels: 8 }],
-    };
-    await render();
-    await openSettings();
-    let release!: () => void;
-    heldTrack = new Promise<void>((resolve) => { release = resolve; });
-    const audio = host.querySelector<HTMLSelectElement>('select[aria-label="Audio track"]')!;
-    await act(async () => {
-      audio.value = "1";
-      audio.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    await waitUntil(() => trackRequests.length === 1);
-    await click(soundSwitch("Boost dialogue")!);
-    sessionShape = { ...sessionShape, url: "/api/stream/sess1-eight", audioTrack: 1 };
-    trackShape = (body) => body.maxAudioChannels === 6
-      ? { mode: "transcode", url: "/api/playback/sess1/3/master.m3u8", copy: { video: true, audio: false } }
-      : undefined;
-    heldTrack = null;
-    trackStatus = -5;
-    await act(async () => { release(); });
-    await waitUntil(() => trackRequests.length === 3);
-    await settle();
-
-    expect(host.querySelector("video")!.getAttribute("src")).toBe("/api/playback/sess1/3/master.m3u8");
-    native.mockRestore();
-  });
-
-  it("asks again when a channel fix answered with only part of a stream", async () => {
-    const native = vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockImplementation((type: string) => /mpegurl/i.test(type) ? "maybe" : "");
-    sessionShape = {
-      audioTracks: [{ index: 0, codec: "aac", channels: 2 }, { index: 1, codec: "aac", channels: 8 }],
-    };
-    await render();
-    await openSettings();
-    let release!: () => void;
-    heldTrack = new Promise<void>((resolve) => { release = resolve; });
-    const audio = host.querySelector<HTMLSelectElement>('select[aria-label="Audio track"]')!;
-    await act(async () => {
-      audio.value = "1";
-      audio.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    await waitUntil(() => trackRequests.length === 1);
-    await click(soundSwitch("Boost dialogue")!);
-    sessionShape = { ...sessionShape, url: "/api/stream/sess1-eight", audioTrack: 1 };
-    trackShape = (body) => body.maxAudioChannels === 6
-      ? { mode: "transcode", url: "/api/playback/sess1/3/master.m3u8", copy: { video: true, audio: false } }
-      : undefined;
-    heldTrack = null;
-    trackStatus = -6;
-    await act(async () => { release(); });
-    await waitUntil(() => trackRequests.length === 3);
-    await settle();
-
-    expect(host.querySelector("video")!.getAttribute("src")).toBe("/api/playback/sess1/3/master.m3u8");
-    native.mockRestore();
-  });
-
-  it("asks again when a 5xx carried the refusal's key, since the server never sends it so", async () => {
-    const native = vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockImplementation((type: string) => /mpegurl/i.test(type) ? "maybe" : "");
-    sessionShape = {
-      audioTracks: [{ index: 0, codec: "aac", channels: 2 }, { index: 1, codec: "aac", channels: 8 }],
-    };
-    await render();
-    await openSettings();
-    let release!: () => void;
-    heldTrack = new Promise<void>((resolve) => { release = resolve; });
-    const audio = host.querySelector<HTMLSelectElement>('select[aria-label="Audio track"]')!;
-    await act(async () => {
-      audio.value = "1";
-      audio.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    await waitUntil(() => trackRequests.length === 1);
-    await click(soundSwitch("Boost dialogue")!);
-    sessionShape = { ...sessionShape, url: "/api/stream/sess1-eight", audioTrack: 1 };
-    trackShape = (body) => body.maxAudioChannels === 6
-      ? { mode: "transcode", url: "/api/playback/sess1/3/master.m3u8", copy: { video: true, audio: false } }
-      : undefined;
-    heldTrack = null;
-    trackStatus = -7;
-    await act(async () => { release(); });
-    await waitUntil(() => trackRequests.length === 3);
-    await settle();
-
-    expect(host.querySelector("video")!.getAttribute("src")).toBe("/api/playback/sess1/3/master.m3u8");
-    native.mockRestore();
-  });
-
-  it("plays the attached stream on when a channel fix's answer could not be read and asking again is refused", async () => {
-    // A fix the viewer never asked for does not fail playback.
-    sessionShape = {
-      audioTracks: [{ index: 0, codec: "aac", channels: 2 }, { index: 1, codec: "aac", channels: 8 }],
-    };
-    await render();
-    await openSettings();
-    let release!: () => void;
-    heldTrack = new Promise<void>((resolve) => { release = resolve; });
-    const audio = host.querySelector<HTMLSelectElement>('select[aria-label="Audio track"]')!;
-    const before = host.querySelector("video")!.getAttribute("src");
-    await act(async () => {
-      audio.value = "1";
-      audio.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    await waitUntil(() => trackRequests.length === 1);
-    await click(soundSwitch("Boost dialogue")!);
-    sessionShape = { ...sessionShape, url: "/api/stream/sess1-eight", audioTrack: 1 };
-    heldTrack = null;
-    trackStatus = -2;
-    await act(async () => { release(); });
-    await waitUntil(() => trackRequests.length === 3);
-    await settle();
-
-    expect(before).not.toBe("/api/stream/sess1-eight");
-    expect(host.querySelector("video")!.getAttribute("src")).toBe("/api/stream/sess1-eight");
-    expect(host.querySelector(".player-error")).toBeNull();
-  });
-
-  it("converts a start answered after a switch went on from the resume position", async () => {
-    const native = vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockImplementation((type: string) => /mpegurl/i.test(type) ? "maybe" : "");
-    let release!: () => void;
-    playbackStartGate = new Promise<void>((resolve) => { release = resolve; });
-    sessionShape = { url: "/api/stream/sess1-eight", audioTracks: [{ index: 0, codec: "aac", channels: 8 }] };
-    trackShape = (body) => body.maxAudioChannels === 6
-      ? { mode: "transcode", url: "/api/playback/sess1/2/master.m3u8", offset: 600, copy: { video: true, audio: false } }
-      : undefined;
-    await render({ startAtSeconds: 600 });
-    expect(playbackPosts[0]).not.toHaveProperty("capabilities.maxAudioChannels");
-    // The element is captured while the start is on its way.
-    soundMock.captured = true;
-    await act(async () => { release(); });
-    await waitUntil(() => trackRequests.length >= 1);
-    await settle();
-
-    expect(trackRequests[0]).toEqual({ maxAudioChannels: 6, time: 600 });
-    expect(host.querySelector("video")!.getAttribute("src")).toBe("/api/playback/sess1/2/master.m3u8");
-    native.mockRestore();
-  });
-
-  it("keeps the stream playing when a fix the viewer never asked for gets no clear answer", async () => {
-    sessionShape = { url: "/api/stream/sess1-eight", audioTracks: [{ index: 0, codec: "aac", channels: 8 }] };
-    await render();
-    await openSettings();
-    trackStatus = 502;
-    await click(soundSwitch("Boost dialogue")!);
-    await waitUntil(() => trackRequests.length === 2);
-    await settle();
-
-    expect(trackRequests[1]).toEqual(trackRequests[0]);
-    expect(host.querySelector("video")!.getAttribute("src")).toBe("/api/stream/sess1-eight");
-    expect(host.querySelector(".player-error")).toBeNull();
-  });
-
-  it("handles a direct stream's refusal at once while a channel fix is out", async () => {
-    sessionShape = { url: "/api/stream/sess1-eight", audioTracks: [{ index: 0, codec: "aac", channels: 8 }] };
-    await render();
-    await openSettings();
-    const video = host.querySelector<HTMLVideoElement>("video")!;
-    let release!: () => void;
-    heldTrack = new Promise<void>((resolve) => { release = resolve; });
-    trackStatus = 400;
     await click(soundSwitch("Boost dialogue")!);
     await waitUntil(() => trackRequests.length === 1);
-    heldTrack = null;
-    // The browser gives up on the file while the fix is on its way: the fix holds nothing, so
-    // the refusal is handled as it would be without one.
-    Object.defineProperty(video, "error", { configurable: true, get: () => ({ code: 4, message: "" }) });
-    await act(async () => { video.dispatchEvent(new Event("error")); });
-    expect(clientLogs.map((entry) => entry.message)).toContain("Direct play refused before it started, asking for a conversion");
-
-    await act(async () => { release(); });
-    await settle();
-  });
-
-  it("handles an hls.js failure at once while a channel fix is out", async () => {
-    hlsMock.enabled = true;
-    sessionShape = { mode: "remux", url: "/api/playback/sess1/1/master.m3u8", audioTracks: [{ index: 0, codec: "aac", channels: 8 }], copy: { video: true, audio: true } };
-    await render();
-    await openSettings();
-    const pause = vi.spyOn(host.querySelector<HTMLVideoElement>("video")!, "pause");
-    let release!: () => void;
-    heldTrack = new Promise<void>((resolve) => { release = resolve; });
-    trackStatus = 400;
-    await click(soundSwitch("Boost dialogue")!);
-    await waitUntil(() => trackRequests.length === 1);
-    heldTrack = null;
-    const hls = hlsMock.instances.at(-1)!;
-    expect(pause).not.toHaveBeenCalled();
-    await act(async () => { hls.emit("error", { fatal: true, type: "mediaError", details: "bufferStalledError" }); });
-    expect(hls.recoverMediaErrorCalls).toBe(1);
-
-    await act(async () => { release(); });
     await settle();
 
-    expect(hlsMock.instances.at(-1)).toBe(hls);
-  });
-
-  it("keeps watching a remux start through a channel fix it keeps", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-    try {
-      hlsMock.enabled = true;
-      sessionShape = { mode: "remux", url: "/api/playback/sess1/1/master.m3u8", audioTracks: [{ index: 0, codec: "aac", channels: 8 }], copy: { video: true, audio: true } };
-      await render();
-      await openSettings();
-      const video = host.querySelector<HTMLVideoElement>("video")!;
-      let release!: () => void;
-      heldTrack = new Promise<void>((resolve) => { release = resolve; });
-      trackStatus = 400;
-      await click(soundSwitch("Boost dialogue")!);
-      await waitUntil(() => trackRequests.length === 1);
-      heldTrack = null;
-      // The fix holds the element long enough for the start watch to stand down.
-      await act(async () => { vi.advanceTimersByTime(500); });
-      await act(async () => { release(); });
-      await settle();
-
-      // Buffered, playing, and stuck on its first frame.
-      Object.defineProperty(video, "paused", { configurable: true, get: () => false });
-      Object.defineProperty(video, "buffered", { configurable: true, get: () => ({ length: 1, start: () => 0, end: () => 10 }) });
-      await act(async () => { vi.advanceTimersByTime(2_000); });
-      await settle();
-
-      expect(clientLogs.map((entry) => entry.message)).toContain("Nudged a stalled remux start");
-    } finally {
-      vi.useRealTimers();
-    }
+    expect(trackRequests[0]).toMatchObject({ maxAudioChannels: 6, note: true });
+    expect(host.querySelector("video")!.getAttribute("src")).toBe("/api/stream/sess1");
   });
 
   it("keeps the descriptor of a stream attached while a subtitle answer was on its way", async () => {
@@ -3005,21 +2667,6 @@ describe("Player sound adjustments", () => {
     await act(async () => { release(); });
     await settle();
     expect(audio.value).toBe("1");
-  });
-
-  it("attaches the answer when the server converts a stream the player took to meet the cap", async () => {
-    const native = vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockImplementation((type: string) => /mpegurl/i.test(type) ? "maybe" : "");
-    trackShape = (body) => body.maxAudioChannels === 6
-      ? { mode: "transcode", url: "/api/playback/sess1/2/master.m3u8", copy: { video: true, audio: false } }
-      : undefined;
-    await render();
-    await openSettings();
-    await click(soundSwitch("Boost dialogue")!);
-    await waitUntil(() => trackRequests.length === 1);
-    await settle();
-
-    expect(host.querySelector("video")!.getAttribute("src")).toBe("/api/playback/sess1/2/master.m3u8");
-    native.mockRestore();
   });
 
   it("adopts a subtitle answer about the stream a track change attached just before it", async () => {
@@ -3142,96 +2789,6 @@ describe("Player sound adjustments", () => {
     expect(seekRequests[1]!.time).toBeCloseTo(2000, 0);
     await act(async () => { releaseQuality(); });
     await settle();
-    native.mockRestore();
-  });
-
-  it("converts a direct answer that breaks the cap from the position it was moved to", async () => {
-    sessionShape = {
-      mode: "transcode", url: "/api/playback/sess1/1/master.m3u8", quality: 720, copy: { video: false, audio: false },
-      audioTracks: [{ index: 0, codec: "aac", channels: 8 }],
-    };
-    const native = vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockImplementation((type: string) => /mpegurl/i.test(type) ? "maybe" : "");
-    await render();
-    await openSettings();
-    const video = host.querySelector<HTMLVideoElement>("video")!;
-    let position = 60;
-    const writes: number[] = [];
-    Object.defineProperty(video, "currentTime", {
-      configurable: true, get: () => position, set: (value: number) => { writes.push(value); position = value; },
-    });
-    Object.defineProperty(video, "readyState", { configurable: true, get: () => 4 });
-    await act(async () => { video.dispatchEvent(new Event("timeupdate", { bubbles: true })); });
-
-    let release!: () => void;
-    heldTrack = new Promise<void>((resolve) => { release = resolve; });
-    const quality = host.querySelector<HTMLSelectElement>('select[aria-label="Quality"]')!;
-    await act(async () => {
-      quality.value = "original";
-      quality.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    await waitUntil(() => trackRequests.length === 1);
-    await click(soundSwitch("Boost dialogue")!);
-    // The first answer is the eight-channel original, played directly and moved to 60 as on main;
-    // the fix then converts it from there.
-    sessionShape = { ...sessionShape, mode: "direct", url: "/api/stream/sess1", quality: null, copy: undefined };
-    trackShape = (body) => body.maxAudioChannels === 6 && body.quality === undefined
-      ? { mode: "transcode", url: "/api/playback/sess1/2/master.m3u8", offset: 60, copy: { video: true, audio: false } }
-      : undefined;
-    heldTrack = null;
-    await act(async () => { release(); });
-    await waitUntil(() => trackRequests.length === 2);
-    await settle();
-
-    expect(trackRequests[1]).toEqual({ maxAudioChannels: 6, time: 60 });
-    expect(video.getAttribute("src")).toBe("/api/playback/sess1/2/master.m3u8");
-    // Only the direct stream was moved; the conversion already starts at 60.
-    expect(writes.filter((value) => value === 60)).toHaveLength(1);
-    native.mockRestore();
-  });
-
-  it("converts a direct answer from its position even before the element can take it", async () => {
-    sessionShape = {
-      mode: "transcode", url: "/api/playback/sess1/1/master.m3u8", quality: 720, copy: { video: false, audio: false },
-      audioTracks: [{ index: 0, codec: "aac", channels: 8 }],
-    };
-    const native = vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockImplementation((type: string) => /mpegurl/i.test(type) ? "maybe" : "");
-    await render();
-    await openSettings();
-    const video = host.querySelector<HTMLVideoElement>("video")!;
-    let position = 60;
-    const writes: number[] = [];
-    Object.defineProperty(video, "currentTime", {
-      configurable: true, get: () => position, set: (value: number) => { writes.push(value); position = value; },
-    });
-    let ready = 4;
-    Object.defineProperty(video, "readyState", { configurable: true, get: () => ready });
-    await act(async () => { video.dispatchEvent(new Event("timeupdate", { bubbles: true })); });
-
-    let release!: () => void;
-    heldTrack = new Promise<void>((resolve) => { release = resolve; });
-    const quality = host.querySelector<HTMLSelectElement>('select[aria-label="Quality"]')!;
-    await act(async () => {
-      quality.value = "original";
-      quality.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    await waitUntil(() => trackRequests.length === 1);
-    await click(soundSwitch("Boost dialogue")!);
-    // The first answer is the eight-channel original, played directly and moved to 60 as on main;
-    // the fix then converts it from there.
-    sessionShape = { ...sessionShape, mode: "direct", url: "/api/stream/sess1", quality: null, copy: undefined };
-    trackShape = (body) => body.maxAudioChannels === 6 && body.quality === undefined
-      ? { mode: "transcode", url: "/api/playback/sess1/2/master.m3u8", offset: 60, copy: { video: true, audio: false } }
-      : undefined;
-    heldTrack = null;
-    // The direct stream has no metadata yet when the fix starts.
-    ready = 0;
-    await act(async () => { release(); });
-    await waitUntil(() => trackRequests.length === 2);
-    await settle();
-
-    expect(trackRequests[1]).toEqual({ maxAudioChannels: 6, time: 60 });
-    expect(video.getAttribute("src")).toBe("/api/playback/sess1/2/master.m3u8");
-    expect(writes).not.toContain(0);
     native.mockRestore();
   });
 

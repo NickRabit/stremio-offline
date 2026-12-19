@@ -394,6 +394,7 @@ export const de: Catalog = {
   "player.loudnessLevelNote": "Macht laute Szenen leiser und leise lauter. Wirkt bei geringer Lautstärke schwächer.",
   "player.soundNoBrowser": "Dieser Browser kann den Ton dieses Players nicht anpassen.",
   "player.soundNoChannels": "Dieser Ton hat mehr Kanäle, als die Anpassung mischen kann.",
+  "player.soundConvert": "Ton umwandeln, um ihn anzupassen",
   "player.soundWaiting": "Die Tonanpassung wartet auf einen Tipp.",
   "player.soundWaitingAction": "Einschalten",
   "player.pictureInPicture": "Bild im Bild (P)",

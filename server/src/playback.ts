@@ -1100,7 +1100,7 @@ export class PlaybackManager {
   }
 
   /** Switching a track or the quality means new mappings or filters, so a restart from the current position. */
-  async track(id: string, changes: { audio?: number; subtitle?: number | null; quality?: number | null; time?: number; maxAudioChannels?: number | null }) {
+  async track(id: string, changes: { audio?: number; subtitle?: number | null; quality?: number | null; time?: number; maxAudioChannels?: number | null; note?: boolean }) {
     const session = this.require(id);
     session.pausedSince = undefined;
     return session.operations.run(async () => {
@@ -1118,6 +1118,13 @@ export class PlaybackManager {
       const requestedLimit = changes.maxAudioChannels;
       const limitForcesRestart = requestedLimit !== undefined && requestedLimit !== null
         && requestedLimit !== before.maxAudioChannels && !this.outputWithinChannels(session, requestedLimit);
+      // A note only tells of a cap the stream playing already meets. One it breaks is not taken:
+      // the note never restarts anything, so the server and the player keep the same stream, and
+      // the cap comes with the next request that restarts it anyway.
+      if (changes.note && changes.audio === undefined && changes.quality === undefined && changes.subtitle === undefined && limitForcesRestart) {
+        log("INFO", "Channel limit not taken, the stream playing breaks it", { id, maxAudioChannels: requestedLimit });
+        return this.describe(session, this.currentUrl(session));
+      }
       // A looser cap cannot change a conversion that keeps running: its audio was planned under the
       // old one, and the descriptor is derived from the session's capabilities. So the old cap stays
       // until the next restart re-plans it, and the answer describes what really plays.

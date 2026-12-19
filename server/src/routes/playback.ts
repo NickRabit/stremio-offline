@@ -679,6 +679,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       subtitle: req.body.subtitle === undefined ? undefined : (req.body.subtitle === null ? null : Number(req.body.subtitle)),
       quality: req.body.quality === undefined ? undefined : (req.body.quality === null ? null : Number(req.body.quality)),
       ...(channelLimit === undefined ? {} : { maxAudioChannels: channelLimit }),
+      ...(req.body.note === true ? { note: true } : {}),
       time: Number(req.body.time) || 0,
     });
     guardOwned(id);

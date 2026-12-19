@@ -445,6 +445,7 @@ export const en = {
   "player.loudnessLevelNote": "Quiets loud scenes and lifts quiet ones. Works less at a low volume.",
   "player.soundNoBrowser": "This browser cannot adjust the sound of this player.",
   "player.soundNoChannels": "This sound has more channels than the adjustment can mix.",
+  "player.soundConvert": "Convert the sound to adjust it",
   "player.soundWaiting": "Sound adjustments are waiting for a tap.",
   "player.soundWaitingAction": "Turn on",
   "player.pictureInPicture": "Picture in picture (P)",

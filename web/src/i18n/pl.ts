@@ -394,6 +394,7 @@ export const pl: Catalog = {
   "player.loudnessLevelNote": "Ścisza głośne sceny i podgłaśnia ciche. Przy niskiej głośności działa słabiej.",
   "player.soundNoBrowser": "Ta przeglądarka nie może dostosować dźwięku tego odtwarzacza.",
   "player.soundNoChannels": "Ten dźwięk ma więcej kanałów, niż regulacja potrafi zmiksować.",
+  "player.soundConvert": "Przekonwertuj dźwięk, aby go dostosować",
   "player.soundWaiting": "Regulacja dźwięku czeka na dotknięcie.",
   "player.soundWaitingAction": "Włącz",
   "player.pictureInPicture": "Obraz w obrazie (P)",

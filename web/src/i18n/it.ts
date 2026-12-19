@@ -394,6 +394,7 @@ export const it: Catalog = {
   "player.loudnessLevelNote": "Abbassa le scene forti e alza quelle tranquille. Agisce meno a volume basso.",
   "player.soundNoBrowser": "Questo browser non può regolare l'audio di questo lettore.",
   "player.soundNoChannels": "Questo audio ha più canali di quanti la regolazione possa mixare.",
+  "player.soundConvert": "Converti l'audio per regolarlo",
   "player.soundWaiting": "Le regolazioni audio attendono un tocco.",
   "player.soundWaitingAction": "Attiva",
   "player.pictureInPicture": "Picture in picture (P)",

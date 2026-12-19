@@ -200,7 +200,7 @@ export function usePlayerSound(
     const currentVideo = videoRef.current;
     // An element Web Audio has captured is heard only through it. A stream the graph cannot take
     // -- one answered before the server knew of the cap, or whose channels are unknown -- still
-    // plays through the plain pass-through, never into silence, until the next answer converts it.
+    // plays through the plain pass-through, never into silence, until a restart converts it.
     const captured = Boolean(currentVideo && sources.has(currentVideo));
     const unfit = !eligible || channels === null;
     if (!ctx || ctx.state !== "running" || !supported || !currentVideo || (unfit && !captured)

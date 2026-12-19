@@ -394,6 +394,7 @@ export const ru: Catalog = {
   "player.loudnessLevelNote": "Делает громкие сцены тише, а тихие громче. При низкой громкости действует слабее.",
   "player.soundNoBrowser": "Этот браузер не может настроить звук этого плеера.",
   "player.soundNoChannels": "В этом звуке больше каналов, чем может свести настройка.",
+  "player.soundConvert": "Преобразовать звук, чтобы его настроить",
   "player.soundWaiting": "Настройка звука ждёт нажатия.",
   "player.soundWaitingAction": "Включить",
   "player.pictureInPicture": "Картинка в картинке (P)",

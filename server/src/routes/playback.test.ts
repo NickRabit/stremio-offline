@@ -503,6 +503,23 @@ test("a track request passes a valid audio channel cap and clears it with null",
   assert.deepEqual(received.map((changes) => "maxAudioChannels" in changes), [true, true, false, false, false, false]);
 });
 
+test("POST /track passes a cap-only note on only when it says so", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const received: Array<Record<string, unknown>> = [];
+  harness.playback.track = async (_id: string, changes: Record<string, unknown>) => {
+    received.push(changes);
+    return { id: ID, url: "u", audioTrack: 0, subtitleTrack: null, quality: null, audioTracks: [], subtitleTracks: [], mode: "remux", offset: 0, hardware: false, acceleration: false };
+  };
+
+  for (const note of [true, "true", 1, undefined]) {
+    const response = await api(harness.base, `/api/playback/${ID}/track`, { method: "POST", user: "ada", body: { time: 30, maxAudioChannels: 6, note } });
+    assert.equal(response.status, 200);
+  }
+
+  assert.deepEqual(received.map((changes) => changes.note), [true, undefined, undefined, undefined]);
+});
+
 test("a sidecar seek is serialized through the playback manager and guarded like the session", async (t) => {
   const harness = await mount();
   t.after(harness.close);

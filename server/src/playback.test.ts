@@ -3112,6 +3112,38 @@ test("a direct film whose channel fix cannot start keeps its subtitle reader whe
   assert.deepEqual(placed, [600], "the reader that already runs from 600 is the one kept");
 });
 
+test("a channel note the playing stream breaks is not taken and restarts nothing", async () => {
+  const manager = new PlaybackManager(tmp("test-audio-channel-note")) as any;
+  const session = remuxSession(manager, {
+    info: {
+      container: "matroska,webm", duration: 3600, video: { codec: "h264" }, audio: { codec: "aac" },
+      audioTracks: [{ index: 0, codec: "aac", channels: 8 }], subtitleTracks: [],
+    },
+  });
+  manager.restart = async () => { throw new Error("no restart expected"); };
+
+  const answer = await manager.track(session.id, { maxAudioChannels: 6, note: true, time: 30 });
+
+  assert.equal("maxAudioChannels" in session.capabilities, false, "the cap comes with the next restart");
+  assert.equal(answer.copy.audio, true);
+  assert.equal(session.generation, 1);
+});
+
+test("a channel note the playing stream meets is taken", async () => {
+  const manager = new PlaybackManager(tmp("test-audio-channel-note-met")) as any;
+  const session = remuxSession(manager, {
+    info: {
+      container: "matroska,webm", duration: 3600, video: { codec: "h264" }, audio: { codec: "aac" },
+      audioTracks: [{ index: 0, codec: "aac", channels: 2 }], subtitleTracks: [],
+    },
+  });
+  manager.restart = async () => { throw new Error("no restart expected"); };
+
+  await manager.track(session.id, { maxAudioChannels: 6, note: true, time: 30 });
+
+  assert.equal(session.capabilities.maxAudioChannels, 6);
+});
+
 test("a looser channel cap keeps the conversion's own until its next restart", async () => {
   const manager = new PlaybackManager(tmp("test-audio-channel-relax")) as any;
   const session = remuxSession(manager, {
