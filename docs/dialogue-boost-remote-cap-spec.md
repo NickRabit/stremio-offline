@@ -252,19 +252,21 @@ streams of at most six channels, and the server makes sure of that:
   keeps running: its own cap stays until the next restart re-plans it, so the
   descriptor still describes what plays.
 - **An answer that breaks the cap** -- one to a request sent before a switch
-  went on -- is converted within the same track change or seek, with a second
-  `/track` that carries the cap, before anything is attached; a fresh start
-  that recovers a lost session is checked the same way. A start answered after a switch went on is fitted the same way before
-  it is attached, at the position the start asked for. A fix for a stream
-  already playing that gets no clear answer leaves that stream playing. A
-  fix whose answer is lost is
-  asked again, since a stream that meets the cap is only noted. Should the
-  server refuse the fix, the answer already in hand is attached, since the
-  server keeps that generation, and the pass-through below keeps it audible.
-  A subtitle change never carries the cap, so the server never restarts the
-  conversion for one. A seek that keeps the
-  playing generation because the new position could not be opened keeps the
-  cap that generation was planned under.
+  went on: a start, a track change, a seek or a recovered start -- is attached
+  exactly as on main. The player then converts it with a track change of its
+  own, a `/track` carrying only the cap, from the position playing (or, right
+  after a start, the position the start asked for). That change is a track
+  change like one the viewer starts, with main's ordering against seeks and
+  other changes; the branch adds no wait inside any other transition. Its
+  answer is checked: one that is lost, unreadable or not a whole descriptor is
+  asked again (a stream that meets the cap is only noted), and only the
+  server's own refusal (a 400 with `err.conversionFailed`) counts as "nothing
+  ran". Whatever happens, the stream playing plays on: the fix never fails
+  playback. A subtitle change never carries the cap, so the server never
+  restarts the conversion for one, and a late subtitle answer naming another
+  stream than the one attached keeps that stream's descriptor. A seek that
+  keeps the playing generation because the new position could not be opened
+  keeps the cap that generation was planned under.
 - **A captured element is never silent.** Should a stream the graph cannot
   take reach it anyway, the hook connects the plain pass-through (the
   switches' processing off) until the next answer fits.
