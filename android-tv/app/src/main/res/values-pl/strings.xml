@@ -222,6 +222,16 @@
   <string name="lists_pinned">Na Starcie</string>
   <string name="lists_add_to">Dodaj do listy</string>
   <string name="lists_add_to_title">Dodaj „%1$s” do listy</string>
+  <string name="title_status_action">Status</string>
+  <string name="title_status_menu">Status tego tytułu</string>
+  <string name="title_status_watching">Oglądam</string>
+  <string name="title_status_planned">Planowane</string>
+  <string name="title_status_finished">Ukończone</string>
+  <string name="title_status_dropped">Porzucone</string>
+  <string name="title_status_none">Bez statusu</string>
+  <string name="title_status_from_watching">Z oglądania</string>
+  <string name="title_status_failed">Nie udało się zapisać statusu.</string>
+  <string name="title_status_dropped_hint">Porzucony tytuł znika z Kontynuuj oglądanie, dopóki nie zostanie ponownie odtworzony.</string>
   <string name="lists_empty">Nie ma jeszcze list. Otwórz tytuł i wybierz Dodaj do listy.</string>
   <string name="lists_empty_list">Ta lista jest pusta.</string>
   <string name="lists_unavailable">Na tym serwerze nie można teraz zapisywać list.</string>

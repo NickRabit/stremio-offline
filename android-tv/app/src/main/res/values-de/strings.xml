@@ -216,6 +216,16 @@
   <string name="lists_pinned">Auf der Startseite</string>
   <string name="lists_add_to">Zur Liste hinzufügen</string>
   <string name="lists_add_to_title">„%1$s“ zu einer Liste hinzufügen</string>
+  <string name="title_status_action">Status</string>
+  <string name="title_status_menu">Status dieses Titels</string>
+  <string name="title_status_watching">Schaue ich</string>
+  <string name="title_status_planned">Geplant</string>
+  <string name="title_status_finished">Fertig</string>
+  <string name="title_status_dropped">Abgebrochen</string>
+  <string name="title_status_none">Kein Status</string>
+  <string name="title_status_from_watching">Aus dem Schauen</string>
+  <string name="title_status_failed">Der Status konnte nicht gespeichert werden.</string>
+  <string name="title_status_dropped_hint">Ein abgebrochener Titel verschwindet aus Weiterschauen, bis er wieder abgespielt wird.</string>
   <string name="lists_empty">Noch keine Listen. Öffnen Sie einen Titel und wählen Sie Zur Liste hinzufügen.</string>
   <string name="lists_empty_list">Diese Liste ist leer.</string>
   <string name="lists_unavailable">Listen können auf diesem Server gerade nicht gespeichert werden.</string>

@@ -631,6 +631,27 @@ class ApiClient(
         .build(),
     ).decode<ListsContainingResponse>()?.lists ?: throw ApiError(ApiFailure.Generic)
 
+  override suspend fun titleStatus(type: String, id: String): TitleStatusDto =
+    request(
+      Request.Builder()
+        .url(address.resolve("/api/title-status/" + encode(type) + "/" + encode(id)))
+        .get()
+        .build(),
+    ).decode<TitleStatusDto>() ?: throw ApiError(ApiFailure.Generic)
+
+  override suspend fun setTitleStatus(type: String, id: String, status: String?, name: String?): TitleStatusDto {
+    val payload = buildJsonObject {
+      put("status", status?.let(::JsonPrimitive) ?: JsonNull)
+      name?.takeIf { it.isNotBlank() }?.let { put("name", it) }
+    }
+    return request(
+      Request.Builder()
+        .url(address.resolve("/api/title-status/" + encode(type) + "/" + encode(id)))
+        .put(payload.toString().toRequestBody(mediaType))
+        .build(),
+    ).decode<TitleStatusDto>() ?: throw ApiError(ApiFailure.Generic)
+  }
+
   override suspend fun addToList(id: String, item: ListItemView): ListItemView {
     val payload = buildJsonObject {
       put("type", item.type)

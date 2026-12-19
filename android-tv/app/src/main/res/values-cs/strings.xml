@@ -222,6 +222,16 @@
   <string name="lists_pinned">Na Domů</string>
   <string name="lists_add_to">Přidat do seznamu</string>
   <string name="lists_add_to_title">Přidat „%1$s“ do seznamu</string>
+  <string name="title_status_action">Stav</string>
+  <string name="title_status_menu">Stav titulu</string>
+  <string name="title_status_watching">Sleduji</string>
+  <string name="title_status_planned">Plánuji</string>
+  <string name="title_status_finished">Dokončeno</string>
+  <string name="title_status_dropped">Zahozeno</string>
+  <string name="title_status_none">Bez stavu</string>
+  <string name="title_status_from_watching">Podle sledování</string>
+  <string name="title_status_failed">Stav se nepodařilo uložit.</string>
+  <string name="title_status_dropped_hint">Zahozený titul zmizí z Pokračovat ve sledování, dokud ho znovu nespustíte.</string>
   <string name="lists_empty">Zatím tu nejsou žádné seznamy. Otevřete titul a zvolte Přidat do seznamu.</string>
   <string name="lists_empty_list">Seznam je prázdný.</string>
   <string name="lists_unavailable">Seznamy teď na tomto serveru nelze ukládat.</string>

@@ -332,6 +332,7 @@ fun CatalogDetailScreen(
     args.meta.id,
     access.addToList && args.backend.catalogue && args.type in setOf("movie", "series"),
   )
+  val titleStatus = rememberCatalogTitleStatus(api, args.type, args.meta.id, args.backend.catalogue && args.type in setOf("movie", "series"))
   // The libraries this account may save this kind of title to. A server too old to answer
   // /api/libraries leaves the list empty and the TV keeps the addon's own destination.
   val libraryCandidates = remember(save.libraries, streamType) {
@@ -1182,6 +1183,7 @@ fun CatalogDetailScreen(
         notice(error.serverMessage ?: texts.actionError, CatalogNotice.Failure)
       } finally {
         favouriteBusy = false
+        titleStatus.reload()
       }
     }
   }
@@ -1214,6 +1216,7 @@ fun CatalogDetailScreen(
           movieProgress = runCatching { api.progress(ProgressKey.of(streamType, meta.id)) }.getOrNull()
         }
         marks.reload()
+        titleStatus.reload()
         runCatching { focus.primary.requestFocus() }
       } catch (cancelled: CancellationException) {
         throw cancelled
@@ -1510,6 +1513,7 @@ fun CatalogDetailScreen(
           ) { toggleFavourite() }
         } else null,
         addToList = addToListAction(addToList, stringResource(R.string.lists_add_to)),
+        titleStatus = titleStatusAction(titleStatus),
         follow = followAction(
           follow,
           stringResource(R.string.follow_follow),
@@ -1577,6 +1581,7 @@ fun CatalogDetailScreen(
                   movieProgress = runCatching { api.progress(ProgressKey.of(streamType, meta.id)) }.getOrNull()
                 }
                 marks.reload()
+                titleStatus.reload()
               } catch (cancelled: CancellationException) {
                 throw cancelled
               } catch (error: ApiError) {
@@ -1968,6 +1973,7 @@ fun CatalogDetailScreen(
       poster = args.meta.poster ?: meta.poster,
       onNotice = { text, kind -> notice(text, kind) },
     )
+    TitleStatusPanelHost(titleStatus, baseTitle) { text, kind -> notice(text, kind) }
   }
 }
 

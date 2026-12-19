@@ -206,6 +206,16 @@ lists.unpin
 lists.pinned
 lists.addTo
 lists.addToTitle
+titleStatus.action
+titleStatus.menu
+titleStatus.watching
+titleStatus.planned
+titleStatus.finished
+titleStatus.dropped
+titleStatus.none
+titleStatus.fromWatching
+titleStatus.failed
+titleStatus.droppedHint
 lists.empty
 lists.emptyList
 lists.unavailable

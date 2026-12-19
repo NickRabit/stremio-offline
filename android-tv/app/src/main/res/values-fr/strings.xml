@@ -216,6 +216,16 @@
   <string name="lists_pinned">À l\'accueil</string>
   <string name="lists_add_to">Ajouter à une liste</string>
   <string name="lists_add_to_title">Ajouter « %1$s » à une liste</string>
+  <string name="title_status_action">Statut</string>
+  <string name="title_status_menu">Statut de ce titre</string>
+  <string name="title_status_watching">En cours</string>
+  <string name="title_status_planned">Prévu</string>
+  <string name="title_status_finished">Terminé</string>
+  <string name="title_status_dropped">Abandonné</string>
+  <string name="title_status_none">Aucun statut</string>
+  <string name="title_status_from_watching">D’après le visionnage</string>
+  <string name="title_status_failed">Le statut n’a pas pu être enregistré.</string>
+  <string name="title_status_dropped_hint">Un titre abandonné quitte Reprendre jusqu’à ce qu’il soit relancé.</string>
   <string name="lists_empty">Aucune liste pour l\'instant. Ouvrez un titre et choisissez Ajouter à une liste.</string>
   <string name="lists_empty_list">Cette liste est vide.</string>
   <string name="lists_unavailable">Les listes ne peuvent pas être enregistrées sur ce serveur pour le moment.</string>

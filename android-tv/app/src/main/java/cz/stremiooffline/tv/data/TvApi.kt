@@ -38,6 +38,14 @@ interface ListsApi {
     throw ApiError(ApiFailure.Generic)
 }
 
+interface TitleStatusApi {
+  suspend fun titleStatus(type: String, id: String): TitleStatusDto =
+    throw ApiError(ApiFailure.Generic)
+
+  suspend fun setTitleStatus(type: String, id: String, status: String?, name: String?): TitleStatusDto =
+    throw ApiError(ApiFailure.Generic)
+}
+
 interface TrackerApi {
   suspend fun trackers(): TrackerOverviewDto = throw ApiError(ApiFailure.Generic)
 
@@ -289,7 +297,7 @@ interface RemoteLibraryApi {
 }
 
 /** Everything a signed-in screen does: library, detail, catalogue, Home, images and playback. */
-interface TvApi : LibraryApi, FavoritesApi, ListsApi, TrackerApi, ResumeApi, DetailApi, PlaybackApi, CatalogApi, FollowApi, GlobalSearchApi, HomeApi, DownloadsApi, RemoteLibraryApi {
+interface TvApi : LibraryApi, FavoritesApi, ListsApi, TitleStatusApi, TrackerApi, ResumeApi, DetailApi, PlaybackApi, CatalogApi, FollowApi, GlobalSearchApi, HomeApi, DownloadsApi, RemoteLibraryApi {
   val http: OkHttpClient
   /** The address as the user typed it, shown on the Settings screen. */
   val serverAddress: String
