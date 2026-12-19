@@ -315,7 +315,9 @@ beforeEach(() => {
       if (trackStatus === -1) { trackStatus = 200; return Promise.reject(new TypeError("The answer was lost")); }
       if (trackStatus === -3) { trackStatus = 200; return Promise.resolve(new Response("<html>Gateway Timeout</html>", { status: 504, headers: { "content-type": "text/html" } })); }
       if (trackStatus === -2) { trackStatus = 500; return Promise.resolve(new Response("{\"id\":", { status: 200, headers: { "content-type": "application/json" } })); }
-      if (trackStatus !== 200) return Promise.resolve(json({ error: "failed", code: "INTERNAL" }, trackStatus));
+      if (trackStatus === -4) { trackStatus = 200; return Promise.resolve(json({ error: "upstream", code: "UPSTREAM_ERROR" }, 500)); }
+      if (trackStatus === -5) { trackStatus = 200; return Promise.resolve(json(null)); }
+      if (trackStatus !== 200) return Promise.resolve(json({ error: "failed", code: "INTERNAL", messageKey: "err.conversionFailed" }, trackStatus));
       return (heldTrack ?? Promise.resolve()).then(() => json({
         ...session(),
         ...(trackShape?.(body) ?? {}),
@@ -2696,6 +2698,66 @@ describe("Player sound adjustments", () => {
       : undefined;
     heldTrack = null;
     trackStatus = -3;
+    await act(async () => { release(); });
+    await waitUntil(() => trackRequests.length === 3);
+    await settle();
+
+    expect(host.querySelector("video")!.getAttribute("src")).toBe("/api/playback/sess1/3/master.m3u8");
+    native.mockRestore();
+  });
+
+  it("asks again when a proxy's own error replaced a channel fix's answer", async () => {
+    const native = vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockImplementation((type: string) => /mpegurl/i.test(type) ? "maybe" : "");
+    sessionShape = {
+      audioTracks: [{ index: 0, codec: "aac", channels: 2 }, { index: 1, codec: "aac", channels: 8 }],
+    };
+    await render();
+    await openSettings();
+    let release!: () => void;
+    heldTrack = new Promise<void>((resolve) => { release = resolve; });
+    const audio = host.querySelector<HTMLSelectElement>('select[aria-label="Audio track"]')!;
+    await act(async () => {
+      audio.value = "1";
+      audio.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await waitUntil(() => trackRequests.length === 1);
+    await click(soundSwitch("Boost dialogue")!);
+    sessionShape = { ...sessionShape, url: "/api/stream/sess1-eight", audioTrack: 1 };
+    trackShape = (body) => body.maxAudioChannels === 6
+      ? { mode: "transcode", url: "/api/playback/sess1/3/master.m3u8", copy: { video: true, audio: false } }
+      : undefined;
+    heldTrack = null;
+    trackStatus = -4;
+    await act(async () => { release(); });
+    await waitUntil(() => trackRequests.length === 3);
+    await settle();
+
+    expect(host.querySelector("video")!.getAttribute("src")).toBe("/api/playback/sess1/3/master.m3u8");
+    native.mockRestore();
+  });
+
+  it("asks again when a channel fix answered without a stream", async () => {
+    const native = vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockImplementation((type: string) => /mpegurl/i.test(type) ? "maybe" : "");
+    sessionShape = {
+      audioTracks: [{ index: 0, codec: "aac", channels: 2 }, { index: 1, codec: "aac", channels: 8 }],
+    };
+    await render();
+    await openSettings();
+    let release!: () => void;
+    heldTrack = new Promise<void>((resolve) => { release = resolve; });
+    const audio = host.querySelector<HTMLSelectElement>('select[aria-label="Audio track"]')!;
+    await act(async () => {
+      audio.value = "1";
+      audio.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await waitUntil(() => trackRequests.length === 1);
+    await click(soundSwitch("Boost dialogue")!);
+    sessionShape = { ...sessionShape, url: "/api/stream/sess1-eight", audioTrack: 1 };
+    trackShape = (body) => body.maxAudioChannels === 6
+      ? { mode: "transcode", url: "/api/playback/sess1/3/master.m3u8", copy: { video: true, audio: false } }
+      : undefined;
+    heldTrack = null;
+    trackStatus = -5;
     await act(async () => { release(); });
     await waitUntil(() => trackRequests.length === 3);
     await settle();

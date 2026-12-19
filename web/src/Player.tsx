@@ -1769,29 +1769,36 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
    *  cannot take. It is converted within the same transition, before anything is attached; the
    *  hook meanwhile keeps such an element on the plain pass-through, never silent. */
   /** No answer, a timeout or a body that never arrived: the request may have run all the same. */
-  /** Only a refusal the server itself wrote -- its own error code, not a gateway's page -- shows the
-   *  fix did not run. No answer, a timeout, an unreadable answer or a proxy's 502/503/504 leave
-   *  that open: the request may have run all the same. */
-  const answerLost = (error: unknown) =>
-    !(error instanceof ApiError) || !error.code || error.status === 0 || error.status === 408
-    || (error.status >= 502 && error.status <= 504)
-    || ["NETWORK_ERROR", "REQUEST_TIMEOUT", "BAD_RESPONSE"].includes(error.code);
+  /** Only the server saying the conversion could not be started -- after which it keeps the
+   *  generation it had -- shows the fix did not run. Anything else, a gateway's page or code
+   *  included, leaves that open: the request may have run all the same. */
+  const fixRefused = (error: unknown) =>
+    error instanceof ApiError && error.messageKey === "err.conversionFailed"
+    && error.status !== 0 && error.status !== 408 && (error.status < 502 || error.status > 504);
+  /** An answer that names no stream of this session is no answer at all. */
+  const describesStream = (id: string, value: unknown): value is PlaybackSession =>
+    !!value && typeof value === "object" && (value as PlaybackSession).id === id
+    && typeof (value as PlaybackSession).url === "string" && Array.isArray((value as PlaybackSession).audioTracks);
   const fitSoundAnswer = async (id: string, next: PlaybackSession, sent: { maxAudioChannels?: 6 | null }, at: number) => {
     if (sent.maxAudioChannels === 6 || next.id !== id || !soundSupportedRef.current
       || !soundCapabilityNeeded() || soundEligible(next)) return next;
     const capability = trackSoundCapability(id);
-    const fix = () => api.setTrack(id, { ...capability, time: at });
+    const fix = async () => {
+      const answer: unknown = await api.setTrack(id, { ...capability, time: at });
+      if (!describesStream(id, answer)) throw new Error("The channel fix answered without a stream.");
+      return answer;
+    };
     let unsure = false;
     try {
-      // A lost answer says nothing about the server: the fix may have run. Asking again is safe,
-      // since a stream that already meets the cap is only noted.
-      const fitted = await fix().catch((error) => { if (!answerLost(error)) throw error; unsure = true; return fix(); });
+      // A lost or unusable answer says nothing about the server: the fix may have run. Asking
+      // again is safe, since a stream that already meets the cap is only noted.
+      const fitted = await fix().catch((error) => { if (fixRefused(error)) throw error; unsure = true; return fix(); });
       settleTrackSoundCapability(id, capability);
       return fitted;
     } catch (value) {
       // Only a refusal of the first request shows the server kept the answer in hand; after an
       // unsure first try the fix may have run, so nothing is attached and the error is shown.
-      if (unsure || answerLost(value) || !(value instanceof ApiError)) throw value;
+      if (unsure || !fixRefused(value) || !(value instanceof ApiError)) throw value;
       // The server refused and kept the generation it had just answered with, so that one is
       // attached; the hook plays it through the plain pass-through rather than in silence.
       report("WARN", `Channel fix failed: ${value.message}`, { ...context(), phase: "track" });
