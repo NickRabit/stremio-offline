@@ -1770,11 +1770,12 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
    *  hook meanwhile keeps such an element on the plain pass-through, never silent. */
   /** No answer, a timeout or a body that never arrived: the request may have run all the same. */
   /** Only the server saying the conversion could not be started -- after which it keeps the
-   *  generation it had -- shows the fix did not run. Anything else, a gateway's page or code
-   *  included, leaves that open: the request may have run all the same. */
+   *  generation it had -- shows the fix did not run. That answer has one shape (a 400 with this
+   *  key in the transcode category; server/src/index.ts); anything else, a gateway's page or a
+   *  5xx included, leaves that open: the request may have run all the same. */
   const fixRefused = (error: unknown) =>
-    error instanceof ApiError && error.messageKey === "err.conversionFailed"
-    && error.status !== 0 && error.status !== 408 && (error.status < 502 || error.status > 504);
+    error instanceof ApiError && error.status === 400
+    && error.messageKey === "err.conversionFailed" && error.category === "transcode";
   /** An answer that is not a whole description of a stream of this session -- every field the
    *  player reads to attach it -- is no answer at all. */
   const describesStream = (id: string, value: unknown): value is PlaybackSession => {
