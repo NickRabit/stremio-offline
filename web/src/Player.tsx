@@ -1485,11 +1485,10 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
           next = escalating ? await api.escalatePlayback(id, requested, stalled, channels) : await api.seekPlayback(id, requested, channels);
           settleTrackSoundCapability(id, channels);
           if (soundFitNeeded(id, next, channels)) {
-            // A stream another change attached while the fix was on its way is newer than
-            // anything the fix can bring back.
-            const attachedBeforeFix = sourceEpochRef.current;
-            next = await fitSoundAnswer(id, next, channels, requested);
-            if (attachedBeforeFix !== sourceEpochRef.current) return;
+            const since = fixStart();
+            const fitted = afterFix(await fitSoundAnswer(id, next, channels, requested), since);
+            if (!fitted) return;
+            next = fitted;
           }
         }
         catch (value) {
@@ -1744,8 +1743,8 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     const at = timeRef.current;
     const video = videoRef.current;
     const wasPlaying = !!video && !video.paused;
-    const attachedAtStart = sourceEpochRef.current;
-    const subtitlesAtStart = subtitleAnswerRef.current.count;
+    // A fix for the playing stream starts waiting at once, so its wait is measured from here.
+    const startedFrom = fixStart();
     const sidecarEpoch = beginSidecarMove();
     cancelEarlyStall();
     seekInFlightRef.current = true; seekingRef.current = true; setBuffering(true); setError(""); setPlaybackFailed(false);
@@ -1765,20 +1764,17 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       if (overtaken()) return;
       // Main attaches this answer now; the channel fix delays it, and a stream another change
       // attached meanwhile is newer than anything the fix can bring back.
-      const attachedBeforeFix = fix ? attachedAtStart : sourceEpochRef.current;
-      const subtitlesBeforeFix = fix ? subtitlesAtStart : subtitleAnswerRef.current.count;
-      let fitted = fix || !soundFitNeeded(id, next, capability) ? next : await fitSoundAnswer(id, next, capability, at);
-      if (overtaken() || attachedBeforeFix !== sourceEpochRef.current) return;
-      // A subtitle chosen while the fix was on its way, answered for the generation the fix
-      // brings, is newer than the fix's own answer about it.
-      const chosen = subtitleAnswerRef.current;
-      if (chosen.count !== subtitlesBeforeFix && chosen.session?.url === fitted.url) fitted = chosen.session;
-      if (fitted === playing) {
+      const since = fix ? startedFrom : fixStart();
+      const answer = fix || !soundFitNeeded(id, next, capability) ? next : await fitSoundAnswer(id, next, capability, at);
+      if (overtaken()) return;
+      if (fix && answer === playing) {
         // Refused: the server kept the stream playing, so nothing is attached.
         if (sidecarEpoch === sidecarMoveEpochRef.current) resumeSidecar();
         if (wasPlaying) void videoRef.current?.play().catch(() => undefined);
         return;
       }
+      const fitted = afterFix(answer, since);
+      if (!fitted) return;
       applySession(fitted, true, at);
       finishSidecarMove(sidecarEpoch, fitted.sidecarUrl, at, fitted.id);
       // Going back to the original may end as direct playback from zero; we move the position ourselves.
@@ -1854,6 +1850,16 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const soundFitNeeded = (id: string, next: PlaybackSession, sent: { maxAudioChannels?: 6 | null }) =>
     sent.maxAudioChannels !== 6 && next.id === id && soundSupportedRef.current
     && soundCapabilityNeeded() && !soundEligible(next);
+  /** Where things stood when a channel fix began to wait. */
+  const fixStart = () => ({ attached: sourceEpochRef.current, subtitles: subtitleAnswerRef.current.count });
+  /** After a channel fix's wait: null when another stream was attached meanwhile, since it is
+   *  newer than anything the fix brings back; otherwise what to attach. A subtitle answered
+   *  meanwhile for the very stream the fix brings is newer than the fix's own answer about it. */
+  const afterFix = (fitted: PlaybackSession, since: { attached: number; subtitles: number }) => {
+    if (since.attached !== sourceEpochRef.current) return null;
+    const chosen = subtitleAnswerRef.current;
+    return chosen.count !== since.subtitles && chosen.session?.url === fitted.url ? chosen.session : fitted;
+  };
   const fitSoundAnswer = async (id: string, next: PlaybackSession, sent: { maxAudioChannels?: 6 | null }, at: number) => {
     if (!soundFitNeeded(id, next, sent)) return next;
     const capability = trackSoundCapability(id);

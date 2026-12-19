@@ -3162,6 +3162,62 @@ describe("Player sound adjustments", () => {
     native.mockRestore();
   });
 
+  it("keeps a subtitle chosen while a seek's channel fix was on its way for the stream the fix brings", async () => {
+    const media = installMediaSession();
+    const native = vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockImplementation((type: string) => /mpegurl/i.test(type) ? "maybe" : "");
+    sessionShape = {
+      mode: "transcode", url: "/api/playback/sess1/1/master.m3u8", acceleration: true, quality: null,
+      audioTracks: [{ index: 0, codec: "aac", channels: 8 }],
+      copy: { video: true, audio: false },
+      subtitleTrack: null,
+      subtitleTracks: [{ index: 0, language: "en", codec: "subrip" }],
+    };
+    await render();
+    await openSettings();
+    const video = host.querySelector<HTMLVideoElement>("video")!;
+    let position = 42;
+    Object.defineProperty(video, "currentTime", {
+      configurable: true, get: () => position, set: (value: number) => { position = value; },
+    });
+    await act(async () => { video.dispatchEvent(new Event("timeupdate", { bubbles: true })); });
+    let releaseSeek!: () => void;
+    heldSeek = new Promise<void>((resolve) => { releaseSeek = resolve; });
+    await act(async () => { media.handlers.get("seekforward")!({ action: "seekforward" }); });
+    await waitUntil(() => seekRequests.length === 1);
+    expect(seekRequests[0]!.body).not.toHaveProperty("maxAudioChannels");
+    await click(soundSwitch("Boost dialogue")!);
+    // The seek answers with the eight channels copied; its fix is then held.
+    sessionShape = { ...sessionShape, url: "/api/playback/sess1/2/master.m3u8", copy: { video: true, audio: true } };
+    trackShape = (body) => body.subtitle === 0
+      ? { url: "/api/playback/sess1/3/master.m3u8", copy: { video: true, audio: false }, subtitleTrack: 0 }
+      : body.maxAudioChannels === 6 && body.quality === undefined
+        ? { url: "/api/playback/sess1/3/master.m3u8", copy: { video: true, audio: false } } : undefined;
+    let releaseFix!: () => void;
+    heldTrack = new Promise<void>((resolve) => { releaseFix = resolve; });
+    heldSeek = null;
+    await act(async () => { releaseSeek(); });
+    await waitUntil(() => trackRequests.some((body) => body.maxAudioChannels === 6 && body.subtitle === undefined));
+    heldTrack = null;
+    const subtitles = [...host.querySelectorAll<HTMLSelectElement>("select")]
+      .find((node) => [...node.options].some((option) => option.value === "embedded:0"))!;
+    await act(async () => {
+      subtitles.value = "embedded:0";
+      subtitles.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await waitUntil(() => trackRequests.some((body) => body.subtitle === 0));
+    sidecarDone = true;
+    sidecarCoverage = 99999;
+    await waitUntil(() => host.querySelector("track") !== null);
+    await settle();
+
+    await act(async () => { releaseFix(); });
+    await settle();
+    expect(video.getAttribute("src")).toBe("/api/playback/sess1/3/master.m3u8");
+    expect(subtitles.value).toBe("embedded:0");
+    expect(host.querySelector("track")).not.toBeNull();
+    native.mockRestore();
+  });
+
   it("leaves the position alone when a channel fix turned a direct answer into a conversion", async () => {
     sessionShape = {
       mode: "transcode", url: "/api/playback/sess1/1/master.m3u8", quality: 720, copy: { video: false, audio: false },
