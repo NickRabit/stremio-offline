@@ -227,14 +227,19 @@ streams of at most six channels, and the server makes sure of that:
 
 - **A new capability**, `maxAudioChannels` (an integer from 1 to 8), joins
   `ClientCapabilities`. The web sends `6` whenever a sound switch is on or the
-  element is already connected, and leaves it out otherwise. Android TV never
+  element has ever been connected, and leaves it out otherwise. A
+  `MediaElementAudioSourceNode` holds the element for the rest of its life, so
+  turning both switches off again keeps the capability: dropping it would let a
+  7.1 stream reach a graph that can no longer pass it. Android TV never
   sends it, so nothing changes there.
 - **With it set**, the server's plan:
-  - copies an audio track only when its channel count is known and no higher
-    than the maximum;
+  - copies an audio track only when its channel count is known, no higher
+    than the maximum, and one of the speaker layouts Web Audio mixes by its
+    rules (1, 2, 4 or 6), so a 3- or 5-channel track is converted rather than
+    mixed as discrete channels;
   - otherwise converts that track as it converts any audio today (stereo AAC);
-  - refuses direct play when any audio track of the file has an unknown count
-    or more channels than the maximum. The browser may pick any of them.
+  - refuses direct play when any audio track of the file has an unknown count,
+    more channels than the maximum, or a count outside those layouts. The browser may pick any of them.
 - **`/track` accepts `maxAudioChannels`** too, and stores it on the session
   before re-planning. The web sends it on every `/track` while the element is
   connected, so a switch turned on in the middle of a title also covers a
