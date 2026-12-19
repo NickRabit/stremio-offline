@@ -1,10 +1,10 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { expect, test, type Page } from "@playwright/test";
-import { build } from "vite";
+import { stripTypeScriptTypes } from "node:module";
 
 const runFfmpeg = promisify(execFile);
 let folder: string;
@@ -17,23 +17,12 @@ test.skip(({ browserName }) => browserName !== "chromium", "Web Audio output is 
 
 test.beforeAll(async () => {
   folder = await mkdtemp(path.join(tmpdir(), "stremio-player-sound-"));
-  const bundleDir = path.join(folder, "bundle");
-  await build({
-    configFile: false,
-    root: process.cwd(),
-    logLevel: "silent",
-    build: {
-      outDir: bundleDir,
-      emptyOutDir: true,
-      minify: false,
-      lib: {
-        entry: path.resolve("web/src/player-sound.ts"),
-        name: "PlayerSound",
-        formats: ["iife"],
-      },
-    },
-  });
-  bundle = path.join(bundleDir, (await readdir(bundleDir)).find((name) => name.endsWith(".js"))!);
+  // Node strips the types itself, so this works in the Linux e2e image even when
+  // node_modules came from another platform, which a native bundler would not.
+  const source = stripTypeScriptTypes(await readFile(path.resolve("web/src/player-sound.ts"), "utf8"));
+  const names = [...source.matchAll(/^export (?:function|const) (\w+)/gm)].map((match) => match[1]);
+  bundle = path.join(folder, "player-sound.js");
+  await writeFile(bundle, `(() => {\n${source.replace(/^export /gm, "")}\nwindow.PlayerSound = { ${names.join(", ")} };\n})();`);
   stereo = path.join(folder, "stereo.webm");
   surround = path.join(folder, "surround.webm");
   await runFfmpeg("ffmpeg", [
@@ -308,7 +297,8 @@ test("a real stereo element keeps element volume and mute through every graph", 
   for (const [name, [full, half, zero, muted, restored]] of Object.entries(levels)) {
     expect(full, `${name} is audible`).toBeGreaterThan(0.005);
     expect(half, `${name} follows volume 0.5`).toBeGreaterThan(full * 0.2);
-    expect(half, `${name} lowers the level`).toBeLessThan(full * 0.8);
+    // Volume acts before the compressor, so levelling narrows the step on purpose (Part A, Volume).
+    expect(half, `${name} lowers the level`).toBeLessThan(full * (name === "level" || name === "both" ? 0.95 : 0.8));
     expect(zero, `${name} is silent at volume zero`).toBeLessThan(0.002);
     expect(muted, `${name} is silent when muted`).toBeLessThan(0.002);
     expect(restored, `${name} returns when unmuted`).toBeGreaterThan(full * 0.65);
