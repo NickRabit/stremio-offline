@@ -259,8 +259,7 @@ streams of at most six channels, and the server makes sure of that:
   server refuse the fix, the answer already in hand is attached, since the
   server keeps that generation, and the pass-through below keeps it audible.
   A subtitle change never carries the cap, so the server never restarts the
-  conversion for one. A subtitle answer that a seek or track
-  change overtook is dropped rather than attached. A seek that keeps the
+  conversion for one. A seek that keeps the
   playing generation because the new position could not be opened keeps the
   cap that generation was planned under.
 - **A captured element is never silent.** Should a stream the graph cannot
