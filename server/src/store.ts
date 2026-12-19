@@ -162,6 +162,8 @@ export interface InstanceSettings {
   downloadWindow?: DownloadWindow;
   /** Shared cap for every queued transfer, in Mbit/s. Absent means no limit. */
   downloadSpeedLimitMbps?: number;
+  /** Extra ranges that count as home. Absent means only private addresses do. */
+  homeNetworks?: string[];
   /** Where a download lands when the addon rule names no library. An empty id falls
    *  back to the first enabled library of the kind, then to the first `mixed` one. */
   defaultMovieLibrary: string; defaultSeriesLibrary: string;

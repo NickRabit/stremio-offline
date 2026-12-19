@@ -118,6 +118,23 @@ test("a download window survives backup and an invalid one is dropped", () => {
   }
 });
 
+test("home network ranges survive a backup round trip and an older backup restores none", () => {
+  const settings = {
+    ...defaultSettings(),
+    homeNetworks: ["100.101.0.0/16", "2001:db8::/32"],
+  };
+  const backup = JSON.parse(JSON.stringify(createSettingsBackup(settings, []))) as ReturnType<typeof createSettingsBackup>;
+
+  assert.deepEqual(backup.settings.homeNetworks, settings.homeNetworks);
+  assert.deepEqual(parseSettingsBackup(backup).settings.homeNetworks, settings.homeNetworks);
+
+  delete backup.settings.homeNetworks;
+  assert.equal("homeNetworks" in parseSettingsBackup(backup).settings, false);
+
+  const cleared = createSettingsBackup({ ...defaultSettings(), homeNetworks: [] }, []);
+  assert.equal("homeNetworks" in parseSettingsBackup(JSON.parse(JSON.stringify(cleared))).settings, false);
+});
+
 test("a speed limit survives backup and an invalid one is dropped", () => {
   const settings = { ...defaultSettings(), downloadSpeedLimitMbps: 50 };
   const backup = createSettingsBackup(settings, []);

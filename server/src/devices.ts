@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
-import { isPrivateAddress } from "./address-range.js";
 import type { SessionInfo } from "./auth.js";
 import type { ClientAddress } from "./client-address.js";
+import { homeVerdict } from "./home-network.js";
 import { log } from "./logger.js";
 import { cleanDeviceName, deviceDescription } from "./sign-in-history.js";
 import { StorageError, type AppDatabase, type Statement } from "./storage/app-database.js";
@@ -140,10 +140,12 @@ export class DeviceRegistry {
   private readonly byKey = new Map<string, DeviceRow>();
   private readonly recent = new Map<string, { at: number; address: string | null }>();
   private readonly now: () => number;
+  private readonly homeNetworks: () => readonly string[];
   private lastWarningAt: number | undefined;
 
-  constructor(deps: { now(): number }) {
+  constructor(deps: { now(): number; homeNetworks?(): readonly string[] }) {
     this.now = deps.now;
+    this.homeNetworks = deps.homeNetworks ?? (() => []);
   }
 
   async attachDatabase(database: AppDatabase): Promise<void> {
@@ -286,12 +288,14 @@ export class DeviceRegistry {
 
   list(userId: string, users: readonly UserRecord[], context: { currentKey?: string; playing: ReadonlySet<string> }): DeviceView[] {
     const now = this.now();
+    const homeNetworks = this.homeNetworks();
     const views: DeviceView[] = [];
     for (const row of this.byKey.values()) {
       if (row.userId !== userId || !this.valid(row, users, now)) continue;
       const recent = this.recent.get(row.key);
       // A request whose address could not be read leaves it unknown, not the last one seen.
       const address = recent ? recent.address : row.address;
+      const verdict = homeVerdict(address ?? undefined, homeNetworks);
       const lastSeen = Math.max(recent?.at ?? 0, row.lastSeen);
       views.push({
         id: row.id,
@@ -301,7 +305,7 @@ export class DeviceRegistry {
         description: row.description,
         kind: deviceKind(row.description),
         address,
-        home: address ? isPrivateAddress(address) : null,
+        home: verdict === "unknown" ? null : verdict === "home",
         firstSeenAt: row.firstSeen,
         lastSeenAt: lastSeen,
         active: now - lastSeen < ACTIVE_MS,

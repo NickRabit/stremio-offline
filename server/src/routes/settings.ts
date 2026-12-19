@@ -38,6 +38,7 @@ import { PERSONAL_SETTINGS, type UserData, type UserRecord } from "../users.js";
 import { asyncRoute, type RouteContext } from "./context.js";
 import { DOWNLOAD_SPEED_LIMITS } from "../byte-rate.js";
 import { parseDownloadWindow, serverTimeZone } from "../download-window.js";
+import { parseHomeNetworks } from "../home-network.js";
 import { DEFAULT_SUBTITLE_STYLE, canonicalSubtitleStyle, isDefaultSubtitleStyle, isSubtitleStyle, type SubtitleStyle } from "../subtitle-style.js";
 
 /** The instance settings, one person's own preferences and the backup that carries both. */
@@ -470,6 +471,9 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
     if (postedDownloadWindow === "invalid") {
       throw new AppError("The download window is not valid.", "err.downloadWindowInvalid", 400);
     }
+    const postedHomeNetworks = req.body.homeNetworks === undefined
+      ? undefined
+      : parseHomeNetworks(req.body.homeNetworks);
     const postedSpeedLimit = req.body.downloadSpeedLimitMbps;
     let speedLimitTouched = false;
     let speedLimitUpdate = 0;
@@ -590,6 +594,10 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
       if (req.body.downloadWindow !== undefined) {
         if (postedDownloadWindow === undefined) delete state.settings.downloadWindow;
         else state.settings.downloadWindow = postedDownloadWindow;
+      }
+      if (postedHomeNetworks !== undefined) {
+        if (postedHomeNetworks.length) state.settings.homeNetworks = postedHomeNetworks;
+        else delete state.settings.homeNetworks;
       }
       if (speedLimitTouched) {
         if (speedLimitUpdate === 0) delete state.settings.downloadSpeedLimitMbps;

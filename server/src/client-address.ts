@@ -1,5 +1,6 @@
 import type { Request } from "express";
 import { BlockList, isIP } from "node:net";
+import { parseUsableAddressRange } from "./address-range.js";
 
 export type ProxyHeader = "x-forwarded-for" | "cf-connecting-ip";
 
@@ -55,37 +56,6 @@ export function canonicalAddress(raw: string): string | undefined {
   return mappedIpv4(address) ?? ipv6Text(address);
 }
 
-const ipv6Words = (address: string): number[] => {
-  const [left, right, extra] = address.split("::");
-  if (extra !== undefined) throw new Error("Invalid IPv6 address");
-  const leftWords = left ? left.split(":") : [];
-  const rightWords = right ? right.split(":") : [];
-  const missing = 8 - leftWords.length - rightWords.length;
-  if ((right === undefined && missing !== 0) || (right !== undefined && missing < 1)) {
-    throw new Error("Invalid IPv6 address");
-  }
-  return [...leftWords, ...Array.from({ length: right === undefined ? 0 : missing }, () => "0"), ...rightWords]
-    .map((word) => Number.parseInt(word, 16));
-};
-
-const maskedNetwork = (address: string, prefix: number): string => {
-  const family = isIP(address);
-  if (family === 4) {
-    const octets = address.split(".").map(Number);
-    return octets.map((octet, index) => {
-      const kept = Math.max(0, Math.min(8, prefix - index * 8));
-      return octet & (kept === 0 ? 0 : (0xff << (8 - kept)) & 0xff);
-    }).join(".");
-  }
-
-  const words = ipv6Words(address);
-  const masked = words.map((word, index) => {
-    const kept = Math.max(0, Math.min(16, prefix - index * 16));
-    return word & (kept === 0 ? 0 : (0xffff << (16 - kept)) & 0xffff);
-  });
-  return canonicalAddress(masked.map((word) => word.toString(16)).join(":"))!;
-};
-
 const parseProxyEntry = (entry: string): string => {
   const lower = entry.toLowerCase();
   if (lower === "*" || lower === "true" || lower === "all" || lower === "yes") {
@@ -94,44 +64,22 @@ const parseProxyEntry = (entry: string): string => {
   if (/^\d+$/.test(entry)) {
     throw configError("TRUST_PROXY", entry, "hop counts are not allowed");
   }
-
+  // An IPv6 zone names the interface, not the address, and was always accepted here: drop it
+  // before the shared range rules, which refuse it.
   const slash = entry.indexOf("/");
-  if (slash === -1) {
-    const address = canonicalAddress(entry);
-    if (!address) throw configError("TRUST_PROXY", entry);
-    return `${address}/${isIP(address) === 6 ? 128 : 32}`;
-  }
-  if (slash === 0 || slash === entry.length - 1 || entry.indexOf("/", slash + 1) !== -1) {
-    throw configError("TRUST_PROXY", entry);
-  }
-
-  const rawAddress = entry.slice(0, slash);
-  const prefixText = entry.slice(slash + 1);
-  const address = canonicalAddress(rawAddress);
-  if (!address || !/^\d+$/.test(prefixText)) throw configError("TRUST_PROXY", entry);
-
-  const inputFamily = unzonedAddress(rawAddress).family;
-  const mapped = inputFamily === 6 && mappedIpv4(rawAddress) !== undefined;
-  let prefix = Number(prefixText);
-  const bits = isIP(address) === 6 ? 128 : 32;
-  if (mapped) {
-    if (prefix < 96) throw configError("TRUST_PROXY", entry, "mapped IPv4 ranges must start at /96 or narrower");
-    prefix -= 96;
-  }
-  if (prefix < 1 || prefix > bits) {
-    throw configError("TRUST_PROXY", entry, prefix === 0 ? "blanket trust is not allowed" : "prefix is out of range");
-  }
-  const network = maskedNetwork(address, prefix);
-  // Node matches IPv4 peers against IPv6 rules through ::ffff:0:0/96, so a wide IPv6 range
-  // written without the mapped form would silently trust every IPv4 client.
-  if (!mapped && bits === 128 && prefix <= 96) {
-    const range = new BlockList();
-    range.addSubnet(network, prefix, "ipv6");
-    if (range.check("::ffff:0:0", "ipv6")) {
-      throw configError("TRUST_PROXY", entry, "the range covers every IPv4 address");
-    }
-  }
-  return `${network}/${prefix}`;
+  const head = slash === -1 ? entry : entry.slice(0, slash);
+  const zone = head.indexOf("%");
+  const unzoned = zone !== -1 && isIP(head.slice(0, zone)) === 6
+    ? head.slice(0, zone) + (slash === -1 ? "" : entry.slice(slash))
+    : entry;
+  const parsed = parseUsableAddressRange(unzoned);
+  if ("range" in parsed) return `${parsed.range.network}/${parsed.range.prefix}`;
+  const detail = parsed.refusal === "blanket" ? "blanket trust is not allowed"
+    : parsed.refusal === "mapped-prefix" ? "mapped IPv4 ranges must start at /96 or narrower"
+    : parsed.refusal === "out-of-range" ? "prefix is out of range"
+    : parsed.refusal === "covers-ipv4" ? "the range covers every IPv4 address"
+    : undefined;
+  throw configError("TRUST_PROXY", entry, detail);
 };
 
 /** Throws ClientAddressConfigError naming the variable and the offending entry. */

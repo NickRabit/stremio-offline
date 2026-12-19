@@ -43,6 +43,18 @@ describe("loadedSettings", () => {
   });
 });
 
+describe("SettingsSaves and the home network ranges", () => {
+  it("drops the ranges once a save that emptied them is answered without the key", () => {
+    const saves = new SettingsSaves();
+    const start = { uiLanguage: "en", homeNetworks: ["100.101.0.0/16"] } as unknown as Settings;
+    const seq = saves.next();
+    const patch = { homeNetworks: [] } as never;
+    const shown = saves.begin(seq, start, patch, {} as never);
+    const done = saves.saved(seq, shown, { uiLanguage: "en" } as unknown as Settings, patch);
+    expect("homeNetworks" in done).toBe(false);
+  });
+});
+
 describe("SettingsSaves", () => {
   type Style = NonNullable<Settings["subtitleStyle"]>;
   const white = { ...style, color: "white" } as Style;

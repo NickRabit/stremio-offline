@@ -277,7 +277,10 @@ let markServerReady!: () => void;
 const serverReady = new Promise<void>((resolve) => { markServerReady = resolve; });
 let database: AppDatabase | undefined;
 const signInHistory = new SignInHistory({ now: Date.now });
-const devices = new DeviceRegistry({ now: Date.now });
+const devices = new DeviceRegistry({
+  now: Date.now,
+  homeNetworks: () => store.settings().homeNetworks ?? [],
+});
 const signInPolicy = new SignInPolicy({
   now: Date.now,
   trusted: () => installedClientAddressConfig().trusted,

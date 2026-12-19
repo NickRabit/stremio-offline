@@ -1,7 +1,7 @@
 import { PasswordInput } from "./PasswordInput";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { Captions, Check, ChevronLeft, ChevronRight, CirclePlay, Download, FileJson, HardDrive, Heart, KeyRound, Library, Link2, ListFilter, PackagePlus, Server, ShieldCheck, Trash2, Upload, Users } from "lucide-react";
-import { api } from "./api";
+import { Captions, Check, ChevronLeft, ChevronRight, CirclePlay, Download, FileJson, Globe, HardDrive, Heart, KeyRound, Library, Link2, ListFilter, PackagePlus, Server, ShieldCheck, Trash2, Upload, Users } from "lucide-react";
+import { api, describeError } from "./api";
 import { AddonManager } from "./AddonManager";
 import { TraktAccountCard } from "./ConnectedServices";
 import { DiagnosticsSection } from "./DiagnosticsPanel";
@@ -436,6 +436,51 @@ function DownloadWindowSettings({ settings, restricted, onSave }: { settings: Ap
       {configured && !savable(start, end) && <small className="setting-note" role="alert">{t("err.downloadWindowInvalid")}</small>}
     </div>
   </SettingControl>;
+}
+
+function HomeNetworkSettings({ settings, restricted, onSave }: { settings: AppSettings; restricted: boolean; onSave: (patch: SettingsPatch) => Promise<void> }) {
+  const { t } = useI18n();
+  const savedLines = (settings.homeNetworks ?? []).join("\n");
+  const [lines, setLines] = useState(savedLines);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    setLines(savedLines);
+  }, [savedLines]);
+  useUnsavedDraft(lines !== savedLines, lines);
+  const submit = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await onSave({
+        homeNetworks: lines.split(/\r?\n/).map((line) => line.trim()).filter(Boolean),
+      });
+    } catch (caught) {
+      setError(describeError(caught));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <section className="panel settings-section remote-settings-section">
+    <SettingsSectionHead icon={<Globe/>} title={t("settings.homeNetworkTitle")} text={t("settings.homeNetworkHint")}/>
+    <form onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+      <textarea
+        aria-label={t("settings.homeNetworkTitle")}
+        placeholder="100.101.0.0/16"
+        rows={5}
+        spellCheck={false}
+        autoCapitalize="off"
+        disabled={restricted || busy}
+        value={lines}
+        onChange={(event) => setLines(event.target.value)}
+      />
+      {error && <small className="setting-note" role="alert">{error}</small>}
+      <div className="setting-actions">
+        <button type="submit" className="primary" disabled={restricted || busy}>{t("common.save")}</button>
+      </div>
+    </form>
+    <p className="setting-note">{t("settings.homeNetworkCheck")}</p>
+  </section>;
 }
 
 /** Below this width Settings shows the index or one section, not both side by side: a tablet
@@ -907,6 +952,7 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
           </select>
         </SettingControl>
       </section>}
+      {section === "remote" && <HomeNetworkSettings settings={settings} restricted={restricted} onSave={onSave}/>}
       {section === "users" && <section className="panel settings-section user-manager-section"><SettingsSectionHead icon={<Users/>} title={t("users.title")} text={t("users.hint")}/><UserManager session={session} restricted={restricted} onChanged={onLibrariesChanged} onAddonsChanged={() => void onAddonsChanged().catch(onError)} onAccountsChanged={() => { void api.me().then((next) => { if (!("setup" in next)) { const updated = { ...session, ...next }; if (!("avatar" in next)) delete updated.avatar; onSession(updated); } }).catch(() => undefined); }} onSignInHere={onSignInHere} onNotify={onNotify} onError={onError}/></section>}
       {section === "security" && <>
         <section className="panel settings-section sign-in-settings">

@@ -684,6 +684,8 @@ export interface Settings {
   downloadWindow?: DownloadWindow | null;
   /** Shared cap for every queued transfer, in Mbit/s. Absent means no limit. */
   downloadSpeedLimitMbps?: number;
+  /** Extra ranges that count as home. Absent means only private addresses do. */
+  homeNetworks?: string[];
   /** The server process's IANA time zone; returned to administrators only. */
   serverTimeZone?: string;
   tileSize: TileSize;
@@ -705,7 +707,7 @@ export interface Settings {
  *  only what the ordinary interface behaves on: `secureMode` and `realDebridConfigured`. */
 type AdminOnlySetting =
   | "concurrentDownloads" | "parallelPerProvider" | "downloadSegments"
-  | "downloadWindow" | "downloadSpeedLimitMbps" | "serverTimeZone"
+  | "downloadWindow" | "downloadSpeedLimitMbps" | "homeNetworks" | "serverTimeZone"
   | "libraryAutoScan" | "libraryScanPauseOnDownload" | "logLevel"
   | "addonRefreshHours" | "tmdbConfigured" | "mdblistConfigured" | "traktClientId";
 /** What GET and PATCH /api/settings answer. An administrator receives every key; everybody

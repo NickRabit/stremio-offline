@@ -102,6 +102,8 @@ export class SettingsSaves {
     if (seq < this.since) return current;
     const next = loadedSettings(current, answer);
     for (const key of CLEARABLE_SETTINGS) if (patch[key] === null) delete next[key];
+    // An emptied range list is stored as no key, so the answer leaves it out.
+    if (patch.homeNetworks !== undefined && !("homeNetworks" in answer)) delete next.homeNetworks;
     for (const [key, track] of this.keys) {
       if (track.saves.has(seq)) track.saves.set(seq, "saved");
       const value = key in answer ? answer[key] : (CLEARABLE_SETTINGS as readonly string[]).includes(key) ? undefined : current[key];

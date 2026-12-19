@@ -30,6 +30,11 @@ test("canonicalAddress normalizes mapped IPv4, compressed IPv6 and zones", () =>
   assert.equal(canonicalAddress("256.1.1.1"), undefined);
 });
 
+test("parseClientAddressConfig still drops an IPv6 zone from a trusted proxy", () => {
+  assert.deepEqual(parseClientAddressConfig({ TRUST_PROXY: "fe80::1%eth0, fe80::1%eth0/64" }).trusted, ["fe80::1/128", "fe80::/64"]);
+  assert.throws(() => parseClientAddressConfig({ TRUST_PROXY: "10.0.0.1%eth0" }), /TRUST_PROXY/);
+});
+
 test("parseClientAddressConfig canonicalizes accepted proxies and ignores empty entries", () => {
   const parsed = parseClientAddressConfig({
     TRUST_PROXY: " 127.0.0.1, 10.1.2.3/8, fd00:0:0:0::/8, 2001:db8:1::5/32, ::ffff:192.0.2.1/128, , ",

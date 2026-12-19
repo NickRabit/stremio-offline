@@ -477,6 +477,89 @@ test("PATCH /api/settings refuses downloadWindow for an ordinary account", async
   assert.equal(harness.state.settings.downloadWindow, undefined);
 });
 
+test("PATCH /api/settings stores, reads and clears home network ranges for administrators", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+
+  const stored = await api(harness.base, "/api/settings", {
+    method: "PATCH",
+    user: "ada",
+    body: { homeNetworks: [" 100.101.42.9/16 ", "2001:DB8::1"] },
+  });
+  assert.equal(stored.status, 200);
+  assert.deepEqual(harness.state.settings.homeNetworks, ["100.101.0.0/16", "2001:db8::1/128"]);
+  const read = await (await api(harness.base, "/api/settings", { user: "ada" })).json() as Record<string, unknown>;
+  assert.deepEqual(read.homeNetworks, ["100.101.0.0/16", "2001:db8::1/128"]);
+
+  const cleared = await api(harness.base, "/api/settings", {
+    method: "PATCH",
+    user: "ada",
+    body: { homeNetworks: [] },
+  });
+  assert.equal(cleared.status, 200);
+  assert.equal("homeNetworks" in harness.state.settings, false);
+});
+
+test("PATCH /api/settings refuses home networks for an ordinary account and GET keeps them private", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.state.settings.homeNetworks = ["100.101.0.0/16"];
+  const before = harness.writes();
+
+  const ordinary = await api(harness.base, "/api/settings", { user: "carol" });
+  assert.equal("homeNetworks" in (await ordinary.json() as Record<string, unknown>), false);
+  const response = await api(harness.base, "/api/settings", {
+    method: "PATCH",
+    user: "carol",
+    body: { homeNetworks: ["203.0.113.0/24"] },
+  });
+
+  assert.equal(response.status, 403);
+  assert.equal(harness.writes(), before);
+  assert.deepEqual(harness.state.settings.homeNetworks, ["100.101.0.0/16"]);
+});
+
+test("PATCH /api/settings refuses an invalid home network before writing", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const before = harness.writes();
+
+  for (const homeNetworks of [["100.101.0.0/16", "::/1"], "100.101.0.0/16"]) {
+    const response = await api(harness.base, "/api/settings", {
+      method: "PATCH",
+      user: "ada",
+      body: { homeNetworks },
+    });
+    assert.equal(response.status, 400);
+    assert.equal((await response.json() as { messageKey?: string }).messageKey, "err.homeNetworkInvalid");
+  }
+  assert.equal(harness.writes(), before);
+  assert.equal(harness.state.settings.homeNetworks, undefined);
+});
+
+test("PATCH /api/settings writes nothing when the home network ranges are unchanged", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+
+  assert.equal((await api(harness.base, "/api/settings", {
+    method: "PATCH",
+    user: "ada",
+    body: { homeNetworks: ["100.101.0.0/16"] },
+  })).status, 200);
+  const persisted = harness.writes() - harness.skipped();
+  const skipped = harness.skipped();
+  const repeated = await api(harness.base, "/api/settings", {
+    method: "PATCH",
+    user: "ada",
+    body: { homeNetworks: ["100.101.42.9/16"] },
+  });
+
+  assert.equal(repeated.status, 200);
+  assert.equal(harness.writes() - harness.skipped(), persisted);
+  assert.equal(harness.skipped(), skipped + 1);
+  assert.deepEqual(harness.state.settings.homeNetworks, ["100.101.0.0/16"]);
+});
+
 test("PATCH /api/settings stores and clears the download speed limit for administrators", async (t) => {
   const harness = await mount();
   t.after(harness.close);
@@ -1154,6 +1237,7 @@ test("POST /api/settings/import puts each key of a flat backup back on the side 
       exportedAt: new Date().toISOString(),
       settings: {
         concurrentDownloads: 3, secureMode: false, realDebridToken: "restored-token", tmdbApiKey: "",
+        homeNetworks: ["100.101.0.0/16"],
         uiLanguage: "cs", audioLanguage: "cs", streamSort: "addon", tileSize: "large",
       },
       addons: [],
@@ -1165,9 +1249,11 @@ test("POST /api/settings/import puts each key of a flat backup back on the side 
   assert.equal(harness.state.settings.concurrentDownloads, 3);
   assert.equal(harness.state.settings.secureMode, false);
   assert.equal(harness.state.settings.realDebridToken, "restored-token");
+  assert.deepEqual(harness.state.settings.homeNetworks, ["100.101.0.0/16"]);
   assert.equal("uiLanguage" in harness.state.settings, false, "a personal key never lands on the instance half");
   assert.equal("streamSort" in harness.state.settings, false);
   const prefs = harness.state.userData?.[ADA]?.prefs as Partial<UserPrefs>;
+  assert.equal("homeNetworks" in prefs, false);
   assert.equal(prefs.uiLanguage, "cs");
   assert.equal(prefs.audioLanguage, "cs");
   assert.equal(prefs.streamSort, "addon");

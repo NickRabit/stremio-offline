@@ -2059,6 +2059,8 @@ export function App() {
     // may carry it on from before.
     const optimistic = { ...rest } as Partial<AppSettings>;
     for (const key of CLEARABLE_SETTINGS) if (rest[key] === null) delete optimistic[key];
+    // The range form reports its refusal beside the field, so it waits for the server answer.
+    if (patch.homeNetworks !== undefined) delete optimistic.homeNetworks;
     const saves = settingsSaves.current;
     const seq = saves.next();
     setSettings((current: AppSettings) => saves.begin(seq, current, rest, optimistic));
@@ -2077,7 +2079,10 @@ export function App() {
     try {
       const saved = await persistSettings(patch);
       if (saved) { rememberChosenStartView(saved.startView); notify(t("settings.saved")); }
-    } catch (e) { fail(e); }
+    } catch (e) {
+      fail(e);
+      if (patch.homeNetworks !== undefined) throw e;
+    }
   };
   // A child picks by the picture, not by the copy: their catalogue is always the wide grid that
   // opens the full detail, with no switch to find. (A child without the catalogue never sees it.)

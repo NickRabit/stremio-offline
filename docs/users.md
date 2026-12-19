@@ -155,6 +155,10 @@ as two *Chrome · Windows*, also show when each was first seen, in the list and
 in the sign-out question. The list is read again when the page comes back to
 the foreground.
 
+The home/away label reflects each device's latest observed address. Private
+addresses always count as home, and the label also honours the administrator's
+[Home network ranges](configuration.md#home-network).
+
 - **Rename** gives a device a name in the list. An empty name gives the
   device's own name back: the one set under **Settings → Device name** on the
   web or in the television's settings. A device sends that name each time it
