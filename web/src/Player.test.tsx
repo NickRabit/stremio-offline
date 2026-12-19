@@ -60,6 +60,7 @@ const hlsMock = vi.hoisted(() => {
     emit(event: string, data: unknown) {
       for (const listener of this.listeners.get(event) ?? []) listener(event, data);
     }
+    trigger(event: string, data: unknown) { this.emit(event, data); }
   }
   const instances: FakeHls[] = [];
   const Hls = class extends FakeHls {
@@ -2917,6 +2918,59 @@ describe("Player sound adjustments", () => {
     await settle();
 
     expect(clientLogs.map((entry) => entry.message)).toContain("Direct play refused before it started, asking for a conversion");
+  });
+
+  it("handles an hls.js failure that came while a channel fix held a remux it kept", async () => {
+    hlsMock.enabled = true;
+    sessionShape = { mode: "remux", url: "/api/playback/sess1/1/master.m3u8", audioTracks: [{ index: 0, codec: "aac", channels: 8 }], copy: { video: true, audio: true } };
+    await render();
+    await openSettings();
+    let release!: () => void;
+    heldTrack = new Promise<void>((resolve) => { release = resolve; });
+    trackStatus = 400;
+    await click(soundSwitch("Boost dialogue")!);
+    await waitUntil(() => trackRequests.length === 1);
+    heldTrack = null;
+    const hls = hlsMock.instances.at(-1)!;
+    await act(async () => { hls.emit("error", { fatal: true, type: "mediaError", details: "bufferStalledError" }); });
+    expect(hls.recoverMediaErrorCalls).toBe(0);
+
+    await act(async () => { release(); });
+    await settle();
+
+    expect(hls.recoverMediaErrorCalls).toBe(1);
+    expect(hlsMock.instances.at(-1)).toBe(hls);
+  });
+
+  it("watches a remux start again once a channel fix kept it", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      hlsMock.enabled = true;
+      sessionShape = { mode: "remux", url: "/api/playback/sess1/1/master.m3u8", audioTracks: [{ index: 0, codec: "aac", channels: 8 }], copy: { video: true, audio: true } };
+      await render();
+      await openSettings();
+      const video = host.querySelector<HTMLVideoElement>("video")!;
+      let release!: () => void;
+      heldTrack = new Promise<void>((resolve) => { release = resolve; });
+      trackStatus = 400;
+      await click(soundSwitch("Boost dialogue")!);
+      await waitUntil(() => trackRequests.length === 1);
+      heldTrack = null;
+      // The fix holds the element long enough for the start watch to stand down.
+      await act(async () => { vi.advanceTimersByTime(500); });
+      await act(async () => { release(); });
+      await settle();
+
+      // Buffered, playing, and stuck on its first frame.
+      Object.defineProperty(video, "paused", { configurable: true, get: () => false });
+      Object.defineProperty(video, "buffered", { configurable: true, get: () => ({ length: 1, start: () => 0, end: () => 10 }) });
+      await act(async () => { vi.advanceTimersByTime(2_000); });
+      await settle();
+
+      expect(clientLogs.map((entry) => entry.message)).toContain("Nudged a stalled remux start");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps the descriptor of a stream attached while a subtitle answer was on its way", async () => {

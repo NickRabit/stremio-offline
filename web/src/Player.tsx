@@ -545,6 +545,12 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   /** A copy asked for because the direct stream never loaded: refused too, it is transcoded. */
   const stalledCopyRef = useRef(false);
   const cancelDirectWatchRef = useRef<(() => void) | null>(null);
+  /** Arms the attached stream's start watch again; set by whoever attached it. */
+  const rearmStartWatchRef = useRef<(() => void) | null>(null);
+  /** True while a channel fix holds the element; errors that come meanwhile are set aside in
+   *  `setAsideErrorRef`, to be handled should the fix keep the stream. */
+  const fixHoldingRef = useRef(false);
+  const setAsideErrorRef = useRef<(() => void) | null>(null);
   /** Where a direct stream is to start once its metadata arrives; a conversion asked for before
    *  then starts there too, not at zero. */
   const directStartRef = useRef(0);
@@ -946,6 +952,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const detach = () => {
     attachSeqRef.current += 1;
     cancelDirectWatchRef.current?.(); cancelDirectWatchRef.current = null;
+    rearmStartWatchRef.current = null; setAsideErrorRef.current = null;
     hlsRef.current?.destroy(); hlsRef.current = null;
     releaseMediaElement(videoRef.current);
   };
@@ -979,13 +986,15 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       (waited) => refuseDirectRef.current("stalled", { waitedMs: waited, readyState: video.readyState, networkState: video.networkState }));
   };
 
-  /** A channel fix that attached nothing held the element for a while: the direct start's watch
-   *  stopped meanwhile and an element error was set aside. Both are taken up again here. */
+  /** A channel fix that attached nothing held the element for a while: the stream's start watch
+   *  stopped meanwhile, and an error that came was set aside. Both are taken up again here, as
+   *  if the fix had never been. */
   const resumeAfterKeptFix = () => {
-    const video = videoRef.current;
-    if (!video || abandonedRef.current || modeRef.current !== "direct" || seekInFlightRef.current) return;
-    if (video.error) { video.dispatchEvent(new Event("error")); return; }
-    if (video.readyState < 1) armDirectWatch(video, attachSeqRef.current);
+    const setAside = setAsideErrorRef.current;
+    setAsideErrorRef.current = null;
+    if (abandonedRef.current || seekInFlightRef.current || recoveryInFlightRef.current) return;
+    if (setAside) { setAside(); return; }
+    rearmStartWatchRef.current?.();
   };
 
   const attach = (url: string, mode: PlaybackMode, autoplay = true, playlist = false) => {
@@ -1000,6 +1009,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       video.src = url;
       if (autoplay) void video.play().catch(() => undefined);
       armDirectWatch(video, seq);
+      rearmStartWatchRef.current = () => { if (seq === attachSeqRef.current && video.readyState < 1) armDirectWatch(video, seq); };
       return;
     }
     const Hls = hlsIfLoaded();
@@ -1026,13 +1036,26 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       let recoveries = 0;
       let checkingSession = false;
       let failureWhileChecking: (() => void) | undefined;
-      const cancelStartNudge = mode === "remux" ? watchRemuxStart(video,
+      const watchStart = () => watchRemuxStart(video,
         () => hlsRef.current === hls && !abandonedRef.current && !seekInFlightRef.current,
-        () => report("INFO", "Nudged a stalled remux start", context())) : undefined;
+        () => report("INFO", "Nudged a stalled remux start", context()));
+      let cancelStartNudge = mode === "remux" ? watchStart() : undefined;
+      if (mode === "remux") {
+        rearmStartWatchRef.current = () => {
+          if (hlsRef.current !== hls) return;
+          cancelStartNudge?.();
+          cancelStartNudge = watchStart();
+        };
+      }
       hls.on(Hls.Events.DESTROYING, () => cancelStartNudge?.());
       hls.on(Hls.Events.FRAG_BUFFERED, () => { recoveries = 0; });
       hls.on(Hls.Events.ERROR, (_event, data) => {
         if (hlsRef.current !== hls || abandonedRef.current || recoveryInFlightRef.current) return;
+        if (fixHoldingRef.current && data.fatal) {
+          // Handled once the fix is over, should it keep this stream.
+          setAsideErrorRef.current = () => { if (hlsRef.current === hls) hls.trigger(Hls.Events.ERROR, data); };
+          return;
+        }
         if (ignoreHlsErrorDuringRestart(seekInFlightRef.current)) return;
         report(data.fatal ? "ERROR" : "WARN", `hls.js: ${data.details}`, {
           ...context(), type: data.type, fatal: data.fatal,
@@ -1752,6 +1775,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     let kept = false;
     cancelEarlyStall();
     seekInFlightRef.current = true; seekingRef.current = true; setBuffering(true); setError(""); setPlaybackFailed(false);
+    if (fix) { fixHoldingRef.current = true; setAsideErrorRef.current = null; }
     video?.pause();
     try {
       // If the connection fails on the way, the server still performs the switch and the two
@@ -1811,7 +1835,10 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     }
     finally {
       seekInFlightRef.current = false; seekingRef.current = false; setBuffering(false);
+      if (fix) fixHoldingRef.current = false;
+      // An error set aside belongs to the stream the fix replaced, if it did.
       if (kept) resumeAfterKeptFix();
+      else if (fix) setAsideErrorRef.current = null;
     }
   };
 
@@ -2778,6 +2805,13 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
         }}
         onError={(event) => {
           if (event.target !== event.currentTarget) return;
+          if (fixHoldingRef.current && !abandonedRef.current) {
+            // Handled once the fix is over, should it keep this stream.
+            const element = event.currentTarget;
+            const seq = attachSeqRef.current;
+            setAsideErrorRef.current = () => { if (seq === attachSeqRef.current) element.dispatchEvent(new Event("error")); };
+            return;
+          }
           if (seekInFlightRef.current || abandonedRef.current || recoveryInFlightRef.current) return;
           const media = videoRef.current?.error;
           report("ERROR", `The video element refused the stream (code ${media?.code ?? "?"})`, {
