@@ -306,6 +306,16 @@ cannot be stretched: the TV plays at normal speed, the badge shows that, and the
 row says why. Above 1.5× a converted stream can outrun the server's conversion
 and stall; the web offers to go back to normal speed, the TV does not yet.
 
+**Dialogue boost** and **Even out loudness** are the two switches in the web and
+desktop player's **Sound** settings group. Dialogue boost moves the balance
+towards the centre of a surround mix or the middle of stereo, while Even out
+loudness compresses loud and quiet parts towards the same level. They can be
+used separately or together. Processed sound is played in stereo, the switches
+are remembered per device, and a stream whose channels cannot be mixed by the
+browser is not offered the switches. The sound may be unavailable in iPhone or
+iPad Safari, which can play HLS natively without the processing path the web
+player uses.
+
 **Subtitle appearance** -- size, colour, text opacity, background (none, box or
 line) and its opacity, edge (shadow, outline or none) and height above the
 bottom -- is stored with the account, so the web, the desktop app and Android TV

@@ -1788,6 +1788,10 @@ test("clientCapabilities keeps only the shapes it declares", () => {
   assert.deepEqual(clientCapabilities({ containers: ["MKV", "mkv", "a b", 7, "webm"], h264: "yes", airplay: true }), { containers: ["mkv", "webm"] });
   assert.deepEqual(clientCapabilities({ h264: "yes" }), {});
   assert.deepEqual(clientCapabilities({ h264: true, unknown: 1 }), { h264: true });
+  assert.deepEqual(clientCapabilities({ maxAudioChannels: 6 }), { maxAudioChannels: 6 });
+  for (const maxAudioChannels of [0, 9, 1.5, "6", null, true]) {
+    assert.deepEqual(clientCapabilities({ maxAudioChannels }), {});
+  }
   const many = Array.from({ length: 40 }, (_, index) => `c${index}`);
   assert.equal(clientCapabilities({ containers: many }).containers?.length, 32);
 });
@@ -2873,6 +2877,90 @@ const stubSpawn = (manager: any, session: Record<string, any>, spawned: number[]
   };
   return spawned;
 };
+
+test("a channel cap converts only audio tracks above it", () => {
+  const manager = new PlaybackManager(tmp("test-audio-channel-cap")) as any;
+  const info = (channels?: number) => ({
+    container: "matroska,webm", video: { codec: "h264" }, audio: { codec: "aac" },
+    audioTracks: [{ index: 0, codec: "aac", ...(channels === undefined ? {} : { channels }) }], subtitleTracks: [],
+  });
+  const session = remuxSession(manager, { capabilities: { h264: true, aac: true, maxAudioChannels: 6 } });
+
+  session.info = info(8);
+  assert.deepEqual(manager.plan(session), { copyVideo: true, copyAudio: false });
+  const args = manager.args(session, 0, tmp("audio-channel-cap-output"), false) as string[];
+  assert.equal(args[args.indexOf("-c:a") + 1], "aac");
+  assert.equal(args[args.indexOf("-ac") + 1], "2");
+
+  session.info = info(6);
+  assert.deepEqual(manager.plan(session), { copyVideo: true, copyAudio: true });
+
+  session.info = info();
+  assert.deepEqual(manager.plan(session), { copyVideo: true, copyAudio: false });
+
+  delete session.capabilities.maxAudioChannels;
+  assert.deepEqual(manager.plan(session), { copyVideo: true, copyAudio: true });
+});
+
+test("a channel cap refuses direct play when any audio track is unknown or too wide", () => {
+  const manager = new PlaybackManager(tmp("test-audio-channel-direct")) as any;
+  const stream = { url: "https://cdn.example/movie.mp4" };
+  const info = (channels: Array<number | undefined>) => ({
+    container: "mov,mp4", video: { codec: "h264" }, audio: { codec: "aac" },
+    audioTracks: channels.map((count, index) => ({ index, codec: "aac", ...(count === undefined ? {} : { channels: count }) })),
+    subtitleTracks: [],
+  });
+  const session = remuxSession(manager, {
+    stream,
+    mode: "direct",
+    capabilities: { h264: true, aac: true, maxAudioChannels: 6 },
+  });
+
+  session.info = info([2, 8]);
+  assert.deepEqual(manager.directAllowed(session), {
+    ok: false,
+    reason: "an audio track has more channels than the client takes",
+  });
+  delete session.capabilities.maxAudioChannels;
+  assert.equal(manager.directAllowed(session).ok, true);
+
+  session.capabilities.maxAudioChannels = 6;
+  session.info = info([2, undefined]);
+  assert.equal(manager.directAllowed(session).ok, false);
+});
+
+test("tracking the channel cap re-plans a copied surround track into conversion", async () => {
+  const manager = new PlaybackManager(tmp("test-audio-channel-track")) as any;
+  const session = remuxSession(manager, {
+    capabilities: { h264: true, aac: true },
+    info: {
+      container: "matroska,webm", duration: 3600, video: { codec: "h264" }, audio: { codec: "aac" },
+      audioTracks: [{ index: 0, codec: "aac", channels: 8 }], subtitleTracks: [],
+    },
+  });
+  stubSpawn(manager, session);
+  assert.equal(manager.plan(session).copyAudio, true);
+
+  const switched = await manager.track(session.id, { maxAudioChannels: 6, time: 30 });
+
+  assert.equal(session.capabilities.maxAudioChannels, 6);
+  assert.equal(switched.copy.audio, false);
+  const args = manager.args(session, 30, tmp("audio-channel-track-output"), false) as string[];
+  assert.equal(args[args.indexOf("-c:a") + 1], "aac");
+});
+
+test("a failed track change rolls the audio channel cap back", async () => {
+  const manager = new PlaybackManager(tmp("test-audio-channel-rollback")) as any;
+  const session = remuxSession(manager, { capabilities: { h264: true, aac: true } });
+  manager.restart = async (_target: unknown, _time: unknown, _message: unknown, _restore: unknown, restore?: () => void) => {
+    restore?.();
+    throw new Error("restart failed");
+  };
+
+  await assert.rejects(manager.track(session.id, { maxAudioChannels: 6, time: 30 }), /restart failed/);
+
+  assert.equal("maxAudioChannels" in session.capabilities, false);
+});
 
 test("a chosen quality the file already fits is copied, not transcoded", () => {
   const manager = new PlaybackManager(tmp("test-quality-fits")) as any;

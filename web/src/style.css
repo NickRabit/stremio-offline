@@ -915,6 +915,16 @@ html.dialog-locked,html.dialog-locked body{overflow:hidden;overscroll-behavior:n
 .player-settings .player-pip-row{justify-content:flex-start;gap:10px;width:100%}
 .player-settings .player-save-split{width:100%;min-width:0}
 .player-settings .player-save-split>button{white-space:nowrap}
+.player-sound{display:grid;gap:10px;padding-top:12px;border-top:1px solid var(--line)}
+.player-sound>strong{font-size:12px}
+.player-sound-option{display:flex;align-items:flex-start;gap:10px}
+.player-sound-option .switch{flex:0 0 auto}
+.player-sound-option .switch span{width:42px;height:24px}
+.player-sound-option .switch span:after{width:18px;height:18px}
+.player-sound-option .switch input:checked+span:after{left:21px}
+.player-sound-option>span:last-child{display:grid;gap:3px;min-width:0}
+.player-sound-option strong{font-size:12px}
+.player-sound-option small{font-size:11px;line-height:1.4;color:var(--muted)}
 @media(max-width:700px){.player-settings .player-save-split>button:first-child>svg{display:block}}
 /* The player's source list is the detail dialog's own row template. The panel's button shape
    (inline-flex, centred, fixed width) would flatten it, so the row is restored to its grid and
@@ -1170,6 +1180,8 @@ img.broken{visibility:hidden}
 
 .player-overlay.cursor-hidden,.player-overlay.cursor-hidden *{cursor:none!important}
 .fullscreen-notice{position:absolute;z-index:13;bottom:calc(var(--player-bottom-height,120px) + 16px);left:16px;right:16px;text-align:center;padding:8px;border-radius:8px;background:#141922ed;font-size:12px;pointer-events:none}
+.fullscreen-notice.player-sound-notice{display:flex;align-items:center;justify-content:center;gap:8px;pointer-events:auto}
+.player-sound-notice button{padding:5px 10px;font-size:11px}
 
 .library-maintenance{position:relative}
 .library-maintenance-actions{display:flex;flex-wrap:wrap;gap:8px}

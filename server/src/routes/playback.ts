@@ -26,7 +26,7 @@ import type { MediaServerSources } from "../media-server-sources.js";
 import { isMediaServerError } from "../media-server-types.js";
 import { contentOf } from "../revocation.js";
 import { readMediaText, rewritePlaylist } from "../media-playlist.js";
-import { clientCapabilities } from "../playback.js";
+import { clientCapabilities, maxAudioChannels } from "../playback.js";
 import type { PlaybackManager, PlaybackOptions } from "../playback.js";
 import type { RangeCache } from "../range-cache.js";
 import { RangeNotSatisfiable, ReadAheadFull, Superseded, UnexpectedAnswer, type OpenRange, type ReadAheadBlock, type RemoteReadAhead } from "../remote-read-ahead.js";
@@ -659,10 +659,12 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
   app.post("/api/playback/:id/track", asyncRoute(async (req, res) => {
     const id = String(req.params.id);
     beforeConversion(id);
+    const channelLimit = req.body.maxAudioChannels === undefined ? undefined : maxAudioChannels(req.body.maxAudioChannels);
     const value = await playback.track(id, {
       audio: req.body.audio === undefined ? undefined : Number(req.body.audio),
       subtitle: req.body.subtitle === undefined ? undefined : (req.body.subtitle === null ? null : Number(req.body.subtitle)),
       quality: req.body.quality === undefined ? undefined : (req.body.quality === null ? null : Number(req.body.quality)),
+      ...(channelLimit === undefined ? {} : { maxAudioChannels: channelLimit }),
       time: Number(req.body.time) || 0,
     });
     guardOwned(id);

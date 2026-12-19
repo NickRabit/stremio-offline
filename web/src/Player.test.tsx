@@ -10,12 +10,37 @@ import { STILL_WATCHING_TIMEOUT_MS } from "./still-watching";
 import type { SubtitleStyle } from "./subtitle-style";
 import type { RemoteCapabilities, Stream, Subtitle } from "./types";
 
+const soundMock = vi.hoisted(() => ({
+  supported: false,
+  eligible: false,
+  connected: false,
+  waiting: false,
+  activate: vi.fn(),
+  reset() {
+    this.supported = false;
+    this.eligible = false;
+    this.connected = false;
+    this.waiting = false;
+    this.activate.mockReset();
+  },
+}));
+
+vi.mock("./use-player-sound", () => ({
+  usePlayerSound: () => ({
+    supported: soundMock.supported,
+    eligible: soundMock.eligible,
+    connected: soundMock.connected,
+    waiting: soundMock.waiting,
+    activate: soundMock.activate,
+  }),
+}));
+
 const hlsMock = vi.hoisted(() => {
   type Listener = (event: string, data: unknown) => void;
   class FakeHls {
     static Events = { MANIFEST_PARSED: "manifestParsed", ERROR: "error", FRAG_BUFFERED: "fragBuffered", DESTROYING: "destroying" };
     static ErrorTypes = { NETWORK_ERROR: "networkError", MEDIA_ERROR: "mediaError" };
-    static isSupported = () => true;
+    static isSupported = () => mock.supported;
     listeners = new Map<string, Listener[]>();
     startLoadCalls = 0;
     recoverMediaErrorCalls = 0;
@@ -43,7 +68,16 @@ const hlsMock = vi.hoisted(() => {
     FakeHls: Hls,
     instances,
     enabled: false,
-    reset() { instances.length = 0; mock.enabled = false; },
+    loaded: true,
+    rejected: false,
+    supported: true,
+    reset() {
+      instances.length = 0;
+      mock.enabled = false;
+      mock.loaded = true;
+      mock.rejected = false;
+      mock.supported = true;
+    },
   };
   return mock;
 });
@@ -53,8 +87,12 @@ vi.mock("./hls-loader", async (importOriginal) => {
   const fake = hlsMock.FakeHls as unknown as typeof import("hls.js").default;
   return {
     ...actual,
-    hlsIfLoaded: () => hlsMock.enabled ? fake : actual.hlsIfLoaded(),
-    loadHls: async () => hlsMock.enabled ? fake : actual.loadHls(),
+    hlsIfLoaded: () => hlsMock.enabled ? (hlsMock.loaded ? fake : undefined) : actual.hlsIfLoaded(),
+    loadHls: async () => {
+      if (!hlsMock.enabled) return actual.loadHls();
+      if (hlsMock.rejected) throw new Error("hls.js could not load");
+      return fake;
+    },
   };
 });
 
@@ -148,6 +186,8 @@ beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   setLocale("en");
   localStorage.removeItem("player-speed");
+  localStorage.removeItem("player-sound");
+  soundMock.reset();
   // The player measures its control bar and its viewport; jsdom ships neither.
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal("matchMedia", (query: string) => ({
@@ -309,6 +349,7 @@ beforeEach(() => {
 
 afterEach(() => {
   act(() => root.unmount());
+  vi.restoreAllMocks();
   restoreNavigatorMediaSession?.();
   restoreNavigatorMediaSession = null;
   host.remove();
@@ -2179,6 +2220,206 @@ describe("Player playback speed", () => {
     expect(hint.textContent).toContain("Playback keeps stalling.");
     expect(hint.textContent).toContain("Drop to 480p");
     expect(hint.textContent).not.toContain("Normal speed");
+  });
+});
+
+describe("Player sound adjustments", () => {
+  const soundGroup = () => host.querySelector<HTMLElement>("#player-settings .player-sound");
+  const soundSwitch = (label: string) =>
+    soundGroup()?.querySelector<HTMLInputElement>(`input[role="switch"][aria-label="${label}"]`) ?? null;
+
+  beforeEach(() => {
+    soundMock.supported = true;
+    soundMock.eligible = true;
+    sessionShape = {
+      audioTracks: [{ index: 0, codec: "aac", channels: 2 }],
+    };
+  });
+
+  it("shows its own group with notes even for one audio track", async () => {
+    await render();
+    await openSettings();
+
+    const group = soundGroup();
+    expect(group?.querySelector("strong")?.textContent).toBe("Sound");
+    expect(group?.textContent).toContain("Boost dialogue");
+    expect(group?.textContent).toContain("Quiets the sides so speech stands out. Plays in stereo.");
+    expect(group?.textContent).toContain("Even out loudness");
+    expect(group?.textContent).toContain("Quiets loud scenes and lifts quiet ones. Works less at a low volume.");
+    expect(soundGroup()?.querySelectorAll('input[role="switch"]')).toHaveLength(2);
+    expect(host.querySelector('select[aria-label="Audio track"]')).toBeNull();
+  });
+
+  it("disables both switches when this browser cannot adjust the player sound", async () => {
+    soundMock.supported = false;
+    soundMock.eligible = true;
+    await render();
+    await openSettings();
+
+    for (const name of ["Boost dialogue", "Even out loudness"]) {
+      const input = soundSwitch(name)!;
+      expect(input.disabled).toBe(true);
+      expect(input.closest("label")?.title).toBe("This browser cannot adjust the sound of this player.");
+      expect(input.closest("label")?.querySelector("small")?.textContent).toBe("This browser cannot adjust the sound of this player.");
+    }
+  });
+
+  it("disables both switches for a stream whose channels cannot be mixed", async () => {
+    soundMock.eligible = false;
+    await render();
+    await openSettings();
+
+    for (const name of ["Boost dialogue", "Even out loudness"]) {
+      const input = soundSwitch(name)!;
+      expect(input.disabled).toBe(true);
+      expect(input.closest("label")?.title).toBe("This sound has more channels than the adjustment can mix.");
+      expect(input.closest("label")?.querySelector("small")?.textContent).toBe("This sound has more channels than the adjustment can mix.");
+    }
+  });
+
+  it("writes a switch immediately and activates audio in the same click", async () => {
+    await render();
+    await openSettings();
+
+    await click(soundSwitch("Boost dialogue")!);
+
+    expect(JSON.parse(localStorage.getItem("player-sound")!)).toEqual({ dialogue: true, level: false });
+    expect(soundSwitch("Boost dialogue")?.getAttribute("aria-checked")).toBe("true");
+    expect(soundMock.activate).toHaveBeenCalledTimes(1);
+  });
+
+  it("activates from the waiting notice button", async () => {
+    soundMock.waiting = true;
+    await render();
+
+    const notice = host.querySelector(".player-sound-notice")!;
+    expect(notice.textContent).toContain("Sound adjustments are waiting for a tap.");
+    await click([...notice.querySelectorAll("button")].find((button) => button.textContent === "Turn on")!);
+
+    expect(soundMock.activate).toHaveBeenCalledOnce();
+  });
+
+  it("activates stored sound when the player opens and when playback is pressed", async () => {
+    localStorage.setItem("player-sound", JSON.stringify({ dialogue: true, level: false }));
+    await render();
+    expect(soundMock.activate).toHaveBeenCalledTimes(1);
+
+    soundMock.activate.mockClear();
+    await click(host.querySelector(".play-toggle")!);
+    expect(soundMock.activate).toHaveBeenCalledOnce();
+  });
+
+  it("sends the audio channel cap on every start while connected", async () => {
+    await render();
+    expect(playbackPosts[0]!.capabilities).not.toHaveProperty("maxAudioChannels");
+
+    await rerender({ open: false });
+    playbackPosts = [];
+    soundMock.connected = true;
+    await rerender({ open: true });
+    await waitUntil(() => playbackPosts.length === 1);
+
+    expect(playbackPosts[0]!.capabilities).toMatchObject({ maxAudioChannels: 6 });
+  });
+
+  it("keeps the channel cap on the recovery start when a switch is stored on", async () => {
+    localStorage.setItem("player-sound", JSON.stringify({ dialogue: true, level: false }));
+    hlsMock.enabled = true;
+    sessionShape = { mode: "remux", url: "/api/playback/sess1/master.m3u8", playlist: true, audioTracks: [{ index: 0, codec: "aac", channels: 2 }] };
+    pingStatus = 404;
+    seekGone = true;
+    pingBody = { error: "gone", code: "RESOURCE_NOT_FOUND", messageKey: "err.playbackSessionGone" };
+    await render();
+    expect(playbackPosts[0]!.capabilities).toMatchObject({ maxAudioChannels: 6 });
+
+    const video = host.querySelector<HTMLVideoElement>("video")!;
+    await act(async () => {
+      video.currentTime = 42;
+      video.dispatchEvent(new Event("timeupdate", { bubbles: true }));
+    });
+    await act(async () => {
+      hlsMock.instances.at(-1)!.emit("error", {
+        fatal: true, type: "networkError", details: "manifestLoadError", response: { code: 404 },
+      });
+    });
+    await settle();
+    await waitUntil(() => playbackPosts.length === 2);
+
+    expect(playbackPosts[1]!.capabilities).toMatchObject({ maxAudioChannels: 6 });
+  });
+
+  it("sends the channel cap on track changes only while switched on or connected, then clears it once", async () => {
+    sessionShape = {
+      audioTracks: [{ index: 0, codec: "aac", channels: 2 }, { index: 1, codec: "aac", channels: 2 }],
+    };
+    await render();
+    expect(playbackPosts[0]!.capabilities).not.toHaveProperty("maxAudioChannels");
+
+    soundMock.connected = true;
+    await openSettings();
+    const audio = () => host.querySelector<HTMLSelectElement>('select[aria-label="Audio track"]')!;
+    const changeAudio = async () => {
+      const before = trackRequests.length;
+      await act(async () => {
+        audio().value = "1";
+        audio().dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      await waitUntil(() => trackRequests.length === before + 1);
+      await settle();
+    };
+
+    await changeAudio();
+    expect(trackRequests[0]).toMatchObject({ maxAudioChannels: 6 });
+
+    await click(soundSwitch("Boost dialogue")!);
+    soundMock.connected = false;
+    await changeAudio();
+    expect(trackRequests[1]).toMatchObject({ maxAudioChannels: 6 });
+
+    await click(soundSwitch("Boost dialogue")!);
+    await changeAudio();
+    expect(trackRequests[2]!.maxAudioChannels).toBeNull();
+
+    await changeAudio();
+    expect(trackRequests[3]).not.toHaveProperty("maxAudioChannels");
+  });
+
+  it("uses hls.js, not the native HLS branch, whenever Hls.isSupported is true", async () => {
+    hlsMock.enabled = true;
+    sessionShape = { mode: "remux", url: "/api/playback/sess1/master.m3u8", playlist: true };
+    const native = vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("maybe");
+
+    await render();
+
+    expect(hlsMock.instances).toHaveLength(1);
+    expect(native.mock.calls.some(([type]) => type === "application/vnd.apple.mpegurl")).toBe(false);
+    expect(host.querySelector("video")!.getAttribute("src")).toBeNull();
+  });
+
+  it("uses native HLS only after Hls.isSupported answers false", async () => {
+    hlsMock.enabled = true;
+    hlsMock.supported = false;
+    sessionShape = { mode: "remux", url: "/api/playback/sess1/master.m3u8", playlist: true };
+    const native = vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("maybe");
+
+    await render();
+
+    expect(hlsMock.instances).toHaveLength(0);
+    expect(native).toHaveBeenCalledWith("application/vnd.apple.mpegurl");
+    expect(host.querySelector("video")!.getAttribute("src")).toBe("/api/playback/sess1/master.m3u8");
+  });
+
+  it("falls back to native HLS only when the hls.js module cannot load at all", async () => {
+    hlsMock.enabled = true;
+    hlsMock.loaded = false;
+    hlsMock.rejected = true;
+    sessionShape = { mode: "remux", url: "/api/playback/sess1/master.m3u8", playlist: true };
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("maybe");
+
+    await render();
+
+    expect(hlsMock.instances).toHaveLength(0);
+    expect(host.querySelector("video")!.getAttribute("src")).toBe("/api/playback/sess1/master.m3u8");
   });
 });
 

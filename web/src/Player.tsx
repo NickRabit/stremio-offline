@@ -1,7 +1,7 @@
 import { enterPlayerFullscreen, exitPlayerFullscreen, playerIsFullscreen, supportsPlayerFullscreen } from "./player-fullscreen";
 import { exitPictureInPicture, inPictureInPicture, nativeVideoPresentation, pictureInPictureFacts, pictureInPictureSupported, togglePictureInPicture } from "./player-presentation";
 import type Hls from "hls.js";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AudioLines, Captions, CaptionsOff, Check, ChevronDown, Download, HardDrive, ListVideo, Star, Gauge, Maximize, Minimize, Pause, PictureInPicture2, Play, RectangleHorizontal, RotateCcw, RotateCw, Settings, SlidersHorizontal, SkipBack, SkipForward, Volume2, X } from "lucide-react";
 import { ApiError, api, describeError, guardChildRequest, subtitleUrl } from "./api";
 import { useChildMode } from "./child-mode";
@@ -29,6 +29,8 @@ import type { Capabilities, IntroSegments, PlaybackChapter, PlaybackMode, Playba
 import { toCssPx } from "./ui-scale";
 import { SubtitleText, effectiveSubtitleStyle, subtitleStyleVars, type SubtitleStyle } from "./subtitle-style";
 import { pickReplaySubtitle, replayAfterSkip, replayAtPosition, replayShowing, type SubtitleReplay } from "./subtitle-replay";
+import { readSound, writeSound, type SoundPrefs } from "./player-sound";
+import { usePlayerSound } from "./use-player-sound";
 
 const SIDECAR_SEEK_DEBOUNCE_MS = 600;
 const SIDECAR_SEEK_RETRY_MS = [1_000, 2_000, 4_000, 8_000, 15_000];
@@ -325,6 +327,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const [browserFullscreen, setBrowserFullscreen] = useState(false);
   const [volume, setVolume] = useState(readVolume);
   const [speed, setSpeedState] = useState<Speed>(() => readSpeed());
+  const [soundPrefs, setSoundPrefs] = useState<SoundPrefs>(() => readSound());
   const speedRef = useRef(speed);
   speedRef.current = speed;
   const setSpeed = (next: Speed) => {
@@ -334,6 +337,11 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     writeSpeed(next);
   };
   const videoRef = useRef<HTMLVideoElement>(null);
+  const [soundVideo, setSoundVideo] = useState<HTMLVideoElement | null>(null);
+  const bindVideo = useCallback((video: HTMLVideoElement | null) => {
+    videoRef.current = video;
+    setSoundVideo(video);
+  }, []);
   const audioPreferenceRef = useRef(audioLanguage);
   const subtitlePreferenceRef = useRef<string | null>(subtitleLanguage);
   const autoSubtitleRef = useRef(true);
@@ -568,6 +576,43 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   /** The session on screen, for handlers created by an earlier render (hls.js, the ping loop). */
   const currentSessionRef = useRef(session);
   currentSessionRef.current = session;
+  const sound = usePlayerSound(open ? soundVideo : null, session, soundPrefs);
+  const soundPrefsRef = useRef(soundPrefs);
+  soundPrefsRef.current = soundPrefs;
+  const soundConnectedRef = useRef(sound.connected);
+  soundConnectedRef.current = sound.connected;
+  const soundLimitedSessionRef = useRef<string | null>(null);
+  const soundCapabilityNeeded = () =>
+    soundPrefsRef.current.dialogue || soundPrefsRef.current.level || soundConnectedRef.current;
+  const playbackCapabilities = () => {
+    const limited = soundCapabilityNeeded();
+    return { capabilities: { ...capabilities(), ...(limited ? { maxAudioChannels: 6 } : {}) }, limited };
+  };
+  const rememberSoundCapability = (id: string, limited: boolean) => {
+    soundLimitedSessionRef.current = limited ? id : null;
+  };
+  const trackSoundCapability = (id: string): { maxAudioChannels?: 6 | null } => {
+    if (soundCapabilityNeeded()) {
+      soundLimitedSessionRef.current = id;
+      return { maxAudioChannels: 6 };
+    }
+    return soundLimitedSessionRef.current === id ? { maxAudioChannels: null } : {};
+  };
+  const settleTrackSoundCapability = (id: string, changes: { maxAudioChannels?: 6 | null }) => {
+    if (changes.maxAudioChannels === null && soundLimitedSessionRef.current === id) {
+      soundLimitedSessionRef.current = null;
+    }
+  };
+  const changeSound = (key: keyof SoundPrefs, value: boolean) => {
+    const next = { ...soundPrefsRef.current, [key]: value };
+    soundPrefsRef.current = next;
+    setSoundPrefs(next);
+    writeSound(next);
+    sound.activate();
+  };
+  useLayoutEffect(() => {
+    if (open && (soundPrefs.dialogue || soundPrefs.level)) sound.activate();
+  }, [open, sound.activate, stream?.sourceId]);
   const [addonSubtitle, setAddonSubtitle] = useState<Subtitle | null>(null);
   const addonSubtitleRef = useRef(addonSubtitle);
   addonSubtitleRef.current = addonSubtitle;
@@ -1189,6 +1234,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     const handoff = sourceHandoffRef.current?.sourceId === stream.sourceId ? sourceHandoffRef.current : null;
     const handoffSubtitle = carriedSubtitle(handoff, addonSubtitles);
     autoSubtitleRef.current = !handoff || (handoff.subtitleTrack === null && handoff.addonSubtitle === null);
+    soundLimitedSessionRef.current = null;
     pendingSubtitleRef.current = handoff?.addonSubtitle && !handoffSubtitle && stream.sourceId
       ? { sourceId: stream.sourceId, addonSubtitle: handoff.addonSubtitle, addonSubtitleIndex: handoff.addonSubtitleIndex }
       : null;
@@ -1214,16 +1260,18 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       const from = startAtSeconds !== undefined ? Math.max(0, startAtSeconds) : initialPlaybackPosition(saved, null, fromBeginning);
       if (from) setResumedFrom(from);
       startUnderstoodRef.current = audioPreferenceRef.current;
-      return { created: await api.startPlayback(stream, capabilities(), from, addonSubtitles.map((item) => item.subtitleId), {
+      const requested = playbackCapabilities();
+      return { created: await api.startPlayback(stream, requested.capabilities, from, addonSubtitles.map((item) => item.subtitleId), {
         audioLanguage: audioPreferenceRef.current, subtitleLanguage: subtitlePreferenceRef.current, addonSubtitleLanguages,
         ...(handoff ? {
           audioTrack: handoff.audioTrack, subtitleTrack: handoff.subtitleTrack, quality: handoff.quality,
         } : {}),
-      }), from };
+      }), from, limited: requested.limited };
     })().then((result) => {
       if (!result) return;
-      const { created, from } = result;
+      const { created, from, limited } = result;
       if (disposed) { void api.stopPlayback(created.id).catch(() => undefined); return; }
+      rememberSoundCapability(created.id, limited);
       if (sourceHandoffRef.current?.sourceId === stream.sourceId) sourceHandoffRef.current = null;
       applySession(created, true, from);
       report("DEBUG", `Playback session started in ${created.mode} mode`, {
@@ -1412,8 +1460,11 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
           if (escalating) { abandon(t("player.browserRefused")); return; }
           // The server may have restarted in the meantime, or cleaned up an idle session.
           // A new HLS session starts at the target; a direct stream is moved by the browser.
+          let limited = false;
           try {
-            next = await api.startPlayback(stream!, capabilities(), requested, addonSubtitles.map((item) => item.subtitleId), {
+            const start = playbackCapabilities();
+            limited = start.limited;
+            next = await api.startPlayback(stream!, start.capabilities, requested, addonSubtitles.map((item) => item.subtitleId), {
               audioLanguage: audioPreferenceRef.current, subtitleLanguage: subtitlePreferenceRef.current, addonSubtitleLanguages,
               // The same file, so the same track numbers: what the viewer picked by hand comes along.
               ...(currentSessionRef.current ? {
@@ -1441,6 +1492,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
             return;
           }
           id = next.id; started = next.id;
+          rememberSoundCapability(next.id, limited);
           if (next.mode === "direct") recoveredDirectAt = requested;
         }
         if (epoch !== seekEpochRef.current) return;
@@ -1575,7 +1627,9 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     setError("");
     const epoch = beginSidecarMove();
     try {
-      const next = await api.setTrack(id, { subtitle, time: timeRef.current });
+      const capability = trackSoundCapability(id);
+      const next = await api.setTrack(id, { subtitle, ...capability, time: timeRef.current });
+      settleTrackSoundCapability(id, capability);
       if (sessionRef.current !== next.id) return;
       if (next.subtitleTrack !== null) subtitlePreferenceRef.current = next.subtitleTracks[next.subtitleTrack]?.language ?? subtitlePreferenceRef.current;
       onPreferences?.({ audioLanguage: audioPreferenceRef.current, subtitleLanguage: subtitlePreferenceRef.current });
@@ -1643,8 +1697,14 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     try {
       // If the connection fails on the way, the server still performs the switch and the two
       // states drift apart; a second attempt returns what the session really holds.
-      const next = await api.setTrack(id, { ...changes, time: at })
-        .catch((error) => { if (error instanceof ApiError) throw error; return api.setTrack(id, { ...changes, time: at }); });
+      let capability = trackSoundCapability(id);
+      const next = await api.setTrack(id, { ...changes, ...capability, time: at })
+        .catch((error) => {
+          if (error instanceof ApiError) throw error;
+          capability = trackSoundCapability(id);
+          return api.setTrack(id, { ...changes, ...capability, time: at });
+        });
+      settleTrackSoundCapability(id, capability);
       applySession(next, true, at);
       finishSidecarMove(sidecarEpoch, next.sidecarUrl, at, next.id);
       // Going back to the original may end as direct playback from zero; we move the position ourselves.
@@ -1961,6 +2021,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     const video = videoRef.current;
     if (!video) return;
     if (video.paused) {
+      if (soundPrefsRef.current.dialogue || soundPrefsRef.current.level) sound.activate();
       setUserPaused(false);
       userPausedRef.current = false;
       if (lostWhilePausedRef.current) {
@@ -2463,6 +2524,9 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const nextPoint = upNextPoint(upNextAt, duration, segments?.outro);
   const shownAddonSubtitle = replayAddonSubtitle ?? addonSubtitle;
   const pipLabel = t(pip ? "player.exitPictureInPicture" : "player.pictureInPicture");
+  const soundUnavailable = !sound.supported
+    ? t("player.soundNoBrowser")
+    : session && !sound.eligible ? t("player.soundNoChannels") : null;
 
   return <div ref={overlayRef} className={`player-overlay${nativeSubtitles ? " native-subtitles" : ""}${mobileLandscape ? " mobile-landscape" : ""}${pictureFilled ? " picture-filled" : ""}${controlsVisible ? "" : " controls-hidden"}${cursorHidden ? " cursor-hidden" : ""}${Object.keys(subtitleVars).length ? " custom-subtitles" : ""}`} style={subtitleVars} role="dialog" aria-modal="true" onPointerMove={(event) => { if (event.pointerType !== "touch") revealControls(); }} onPointerDown={(event) => { keyboardControlsRef.current = false; if (!(event.target as HTMLElement).closest(".player-host")) revealControls(); }} onFocusCapture={revealControls} onBlurCapture={revealControls}>
     <div className="player-head">
@@ -2484,7 +2548,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       if (settingsOpen || controlsVisible) { clearControlsTimer(); setControlsVisible(false); }
       else revealControls();
     }}>
-      <video ref={videoRef} playsInline disableRemotePlayback x-webkit-airplay="deny"
+      <video ref={bindVideo} playsInline disableRemotePlayback x-webkit-airplay="deny"
         onPlay={() => {
           if (lostWhilePausedRef.current) {
             videoRef.current?.pause();
@@ -2653,6 +2717,10 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       </div>
     </div>
     {fullscreenUnavailable && <div className="fullscreen-notice" role="status">{t("player.fullscreenUnavailable")}</div>}
+    {sound.waiting && <div className="fullscreen-notice player-sound-notice" role="status">
+      <span>{t("player.soundWaiting")}</span>
+      <button type="button" onClick={sound.activate}>{t("player.soundWaitingAction")}</button>
+    </div>}
     {sourcesOpen && sources && <div id="player-sources" className="player-settings player-sources" role="region" aria-label={t("sources.heading")}>
       <div className="player-settings-head"><strong>{t("sources.heading")}</strong><button aria-label={t("common.close")} onClick={() => setSourcesOpen(false)}><X /></button></div>
       {sourceFailure && <p className="notice" role="alert">{sourceFailure}</p>}
@@ -2672,6 +2740,33 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
           {SPEEDS.map((value) => <option key={value} value={value}>{value === 1 ? t("player.speedNormal") : formatSpeed(value)}</option>)}
         </select>
       </label>
+      <section className="player-sound" aria-labelledby="player-sound-heading">
+        <strong id="player-sound-heading">{t("player.sound")}</strong>
+        <label className="player-sound-option" title={soundUnavailable ?? undefined}>
+          <span className="switch">
+            <input type="checkbox" role="switch" aria-checked={soundPrefs.dialogue}
+              aria-label={t("player.dialogueBoost")} aria-describedby="player-sound-dialogue-note"
+              checked={soundPrefs.dialogue} disabled={Boolean(soundUnavailable)}
+              onChange={(event) => changeSound("dialogue", event.target.checked)}/><span/>
+          </span>
+          <span>
+            <strong>{t("player.dialogueBoost")}</strong>
+            <small id="player-sound-dialogue-note">{soundUnavailable ?? t("player.dialogueBoostNote")}</small>
+          </span>
+        </label>
+        <label className="player-sound-option" title={soundUnavailable ?? undefined}>
+          <span className="switch">
+            <input type="checkbox" role="switch" aria-checked={soundPrefs.level}
+              aria-label={t("player.loudnessLevel")} aria-describedby="player-sound-level-note"
+              checked={soundPrefs.level} disabled={Boolean(soundUnavailable)}
+              onChange={(event) => changeSound("level", event.target.checked)}/><span/>
+          </span>
+          <span>
+            <strong>{t("player.loudnessLevel")}</strong>
+            <small id="player-sound-level-note">{soundUnavailable ?? t("player.loudnessLevelNote")}</small>
+          </span>
+        </label>
+      </section>
       {session && <label className="track-picker" title={t("player.quality")}>
         <SlidersHorizontal />
         <select aria-label={t("player.quality")} value={session.quality ?? "original"}

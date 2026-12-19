@@ -391,6 +391,28 @@ test("the ping hands a finite waiting position to the playback manager", async (
   assert.deepEqual(harness.waitingFor, [{ id: ID, absolute: 123.5 }]);
 });
 
+test("a track request passes a valid audio channel cap and clears it with null", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const received: Array<Record<string, unknown>> = [];
+  harness.playback.track = async (_id: string, changes: Record<string, unknown>) => {
+    received.push(changes);
+    return { id: ID, url: "u", audioTrack: 0, subtitleTrack: null, quality: null, audioTracks: [], subtitleTracks: [], mode: "remux", offset: 0, hardware: false, acceleration: false };
+  };
+
+  for (const maxAudioChannels of [6, null, 0, 9, 1.5, "6"]) {
+    const response = await api(harness.base, `/api/playback/${ID}/track`, {
+      method: "POST",
+      user: "ada",
+      body: { time: 30, maxAudioChannels },
+    });
+    assert.equal(response.status, 200);
+  }
+
+  assert.deepEqual(received.map((changes) => changes.maxAudioChannels), [6, null, undefined, undefined, undefined, undefined]);
+  assert.deepEqual(received.map((changes) => "maxAudioChannels" in changes), [true, true, false, false, false, false]);
+});
+
 test("a sidecar seek is serialized through the playback manager and guarded like the session", async (t) => {
   const harness = await mount();
   t.after(harness.close);

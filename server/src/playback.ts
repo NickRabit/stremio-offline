@@ -54,6 +54,8 @@ export type StopReason = "closed" | "orphaned" | "unclaimed" | "idle" | "failed"
 export interface ClientCapabilities {
   h264?: boolean; hevc?: boolean; hevc10?: boolean; vp8?: boolean; vp9?: boolean; av1?: boolean;
   aac?: boolean; mp3?: boolean; opus?: boolean; vorbis?: boolean; ac3?: boolean; eac3?: boolean; flac?: boolean;
+  /** The most decoded audio channels the player can take from one stream. */
+  maxAudioChannels?: number;
   /** Present only for a native client: the containers it plays as they are ("mp4", "webm", "mkv", "ts"). */
   containers?: string[];
   /** Audio codecs, by ffprobe name ("aac", "ac3", "eac3", "dts", "truehd", "flac", "opus", ...), the device decodes. */
@@ -77,6 +79,11 @@ export function clientCapabilities(raw: unknown): ClientCapabilities {
   const caps: ClientCapabilities = {};
   if (typeof raw !== "object" || raw === null) return caps;
   const source = raw as Record<string, unknown>;
+  if (typeof source.maxAudioChannels === "number"
+    && Number.isInteger(source.maxAudioChannels)
+    && source.maxAudioChannels >= 1 && source.maxAudioChannels <= 8) {
+    caps.maxAudioChannels = source.maxAudioChannels;
+  }
   for (const key of CAPABILITY_BOOLEANS) {
     const value = source[key];
     if (typeof value === "boolean") caps[key] = value;
@@ -95,6 +102,12 @@ export function clientCapabilities(raw: unknown): ClientCapabilities {
     caps[key] = kept;
   }
   return caps;
+}
+
+export function maxAudioChannels(value: unknown): number | null | undefined {
+  if (value === null) return null;
+  if (typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 8) return value;
+  return undefined;
 }
 
 /** A native client is one that declares containers; a browser declares only booleans. */
@@ -1019,16 +1032,32 @@ export class PlaybackManager {
   }
 
   /** Switching a track or the quality means new mappings or filters, so a restart from the current position. */
-  async track(id: string, changes: { audio?: number; subtitle?: number | null; quality?: number | null; time?: number }) {
+  async track(id: string, changes: { audio?: number; subtitle?: number | null; quality?: number | null; time?: number; maxAudioChannels?: number | null }) {
     const session = this.require(id);
     session.pausedSince = undefined;
     return session.operations.run(async () => {
       this.assertActive(session);
-      const before = { audioTrack: session.audioTrack, subtitleTrack: session.subtitleTrack, quality: session.quality };
+      const before = {
+        audioTrack: session.audioTrack,
+        subtitleTrack: session.subtitleTrack,
+        quality: session.quality,
+        maxAudioChannels: session.capabilities.maxAudioChannels,
+      };
+      const restore = () => {
+        session.audioTrack = before.audioTrack;
+        session.subtitleTrack = before.subtitleTrack;
+        session.quality = before.quality;
+        if (before.maxAudioChannels === undefined) delete session.capabilities.maxAudioChannels;
+        else session.capabilities.maxAudioChannels = before.maxAudioChannels;
+      };
       try {
         if (changes.audio !== undefined) session.audioTrack = Math.max(0, changes.audio);
         if (changes.subtitle !== undefined) session.subtitleTrack = changes.subtitle;
         if (changes.quality !== undefined) session.quality = changes.quality != null && QUALITY_BITRATE[changes.quality] ? changes.quality : null;
+        const channelLimitChanged = changes.maxAudioChannels !== undefined
+          && changes.maxAudioChannels !== before.maxAudioChannels;
+        if (changes.maxAudioChannels === null) delete session.capabilities.maxAudioChannels;
+        else if (changes.maxAudioChannels !== undefined) session.capabilities.maxAudioChannels = changes.maxAudioChannels;
         // A native direct session plays the new track as it is: no restart while the container and
         // the new codec are still among those the client declared.
         if (session.mode === "direct" && native(session.capabilities) && changes.quality === undefined
@@ -1041,7 +1070,7 @@ export class PlaybackManager {
         // Subtitles never ride in the conversion, they are read beside it. Restarting FFmpeg
         // for them would interrupt the picture and ask the source for another connection --
         // which is the one thing these hosts tend to refuse.
-        if (changes.subtitle !== undefined && changes.audio === undefined && changes.quality === undefined) {
+        if (changes.subtitle !== undefined && changes.audio === undefined && changes.quality === undefined && !channelLimitChanged) {
           if (session.subtitleTrack !== null && !this.clientRendersSubtitle(session)) {
             this.extractSidecar(session, session.mode === "direct" ? changes.time ?? 0 : session.offset);
           }
@@ -1058,9 +1087,9 @@ export class PlaybackManager {
           log("INFO", "Back to direct play", { id });
           return this.describe(session, this.proxyPath(session.stream));
         }
-        return await this.restart(session, changes.time ?? session.offset, "Track or quality switched", false, () => Object.assign(session, before));
+        return await this.restart(session, changes.time ?? session.offset, "Track or quality switched", false, restore);
       } catch (error) {
-        if (!session.stopped) Object.assign(session, before);
+        if (!session.stopped) restore();
         throw error;
       }
     });
@@ -1642,6 +1671,11 @@ export class PlaybackManager {
   private directAllowed(session: Session): { ok: boolean; reason: string } {
     if (session.quality !== null) return { ok: false, reason: "a quality was chosen" };
     if (session.copyRejected) return { ok: false, reason: "the client refused a copy" };
+    const channelLimit = session.capabilities.maxAudioChannels;
+    if (channelLimit !== undefined && (session.info?.audioTracks ?? []).some((track) =>
+      track.channels === undefined || track.channels > channelLimit)) {
+      return { ok: false, reason: "an audio track has more channels than the client takes" };
+    }
     if (session.splitLayout && !native(session.capabilities)) {
       return { ok: false, reason: "mp4 media is split into many boxes, which a browser does not open as it is" };
     }
@@ -1824,11 +1858,14 @@ export class PlaybackManager {
       ? (video === "h264" || video === "hevc") && nativeVideoPlayable(session.info?.video, caps)
       : (video === "h264" && caps.h264 !== false) || (video === "hevc" && hevcPlayable(session.info?.video, caps)));
     const audioCapability = COPYABLE_AUDIO[audio];
+    const selectedChannels = caps.maxAudioChannels === undefined ? undefined : this.selectedAudio(session).track?.channels;
     // A native client names the audio codecs it decodes or passes through; a browser only sends
     // booleans. Either way the codec has to be one the muxer can carry unchanged.
     const copyAudio = !session.copyRejected && (native(caps)
       ? Boolean(audioCapability) && ((caps.audioDecode?.includes(audio) ?? false) || (caps.audioPassthrough?.includes(audio) ?? false))
-      : Boolean(audioCapability && caps[audioCapability] === true));
+      : Boolean(audioCapability && caps[audioCapability] === true))
+      && (caps.maxAudioChannels === undefined
+        || (selectedChannels !== undefined && selectedChannels <= caps.maxAudioChannels));
     return { copyVideo, copyAudio };
   }
 
