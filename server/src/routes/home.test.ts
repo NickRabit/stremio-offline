@@ -463,6 +463,27 @@ test("a dropped title leaves Home and Continue watching until a newer play", asy
   assert.deepEqual((await resumePageOf(harness, "", ALICE)).items.map((item) => item.key), ["series:tt1:1:2"]);
 });
 
+test("a dropped unbound library show leaves Home until a newer play of its file", async (t) => {
+  const harness = await mount({ libraries: [library({ id: "lib_00000001", root: "/media", visibleTo: [ALICE] })] });
+  t.after(harness.close);
+  const folder = "lib_00000001/Shows/Local";
+  const file = `${folder}/Season 01/Local - S01E02.mkv`;
+  harness.units.push({ key: folder, kind: "series", relative: "Shows/Local", sampleFiles: [file] });
+  harness.data(ALICE).progress = {
+    [`file:${file}`]: { position: 30, duration: 600, title: "Local", path: file, updatedAt: "2025-01-01T00:00:00.000Z" },
+  };
+  harness.data(ALICE).titleStatus = {
+    [`series:local:${folder}`]: { status: "dropped", updatedAt: "2025-01-02T00:00:00.000Z", ids: [`local:${folder}`] },
+  };
+
+  assert.deepEqual((await allRows(harness, ALICE)).resume!.items, []);
+  assert.deepEqual((await resumePageOf(harness, "", ALICE)).items, [], "nor in the merged Continue watching");
+
+  (harness.data(ALICE).progress[`file:${file}`] as { updatedAt: string }).updatedAt = "2025-01-03T00:00:00.000Z";
+  assert.deepEqual((await allRows(harness, ALICE)).resume!.items.map((item) => item.key),
+    ["file:Shows/Local/Season 01/Local - S01E02.mkv"]);
+});
+
 test("a dropped TMDB film hides its IMDb resume card", async (t) => {
   const harness = await mount();
   t.after(harness.close);

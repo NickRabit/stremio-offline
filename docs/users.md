@@ -65,7 +65,11 @@ An account can mark a film or series as **Watching**, **Planned**, **Finished**
 or **Dropped** from the title page on the web. With no mark, a watched film is
 shown as Finished, a title with progress or a next episode is Watching, and a
 starred title is Planned. A mark remains in charge until
-playback happens later, at which point the derived status takes over again.
+playback happens later, at which point the derived status takes over again. A
+watched mark replaces an older mark for good, so unmarking the title afterwards
+does not bring the old one back. A library show with no catalogue match keeps
+its status under its folder, and the library filter and Continue watching
+follow it there.
 
 Dropping a title removes it from Continue watching on every client until it is
 played again. The web library can be filtered by any of the four statuses. Title

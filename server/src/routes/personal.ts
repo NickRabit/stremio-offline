@@ -34,7 +34,7 @@ import type { UserData } from "../users.js";
 import { applyPatch, parseViews } from "../views.js";
 import { WATCHED_FILM_ID, watchedFilmIds } from "../watched-films.js";
 import {
-  contiguousWatchedEnd, filmWatchState, isEpisodeWatched, isFilmWatched, markItem, parseWatchedItemKey, recordFinishedPlay, seriesWatchState, watchedItemsOf, type WatchedTarget,
+  contiguousWatchedEnd, filmWatchState, isEpisodeWatched, remoteWatchedTitles, isFilmWatched, markItem, parseWatchedItemKey, recordFinishedPlay, seriesWatchState, watchedItemsOf, type WatchedTarget,
 } from "../watch-history.js";
 import { asyncRoute, viewerOf, type RouteContext } from "./context.js";
 import { outboxOf, queueTrackerRemoval, queueTrackerSend } from "../trackers/outbox.js";
@@ -143,6 +143,8 @@ export type ResumePageItem = LibraryFile & BrowseMeta & {
   seriesKey?: string;
   seriesPath?: string;
   identity?: ResumeIdentity;
+  /** The `local:` series id an unbound file's title status is kept under. Home only. */
+  localTitle?: string;
   backfill?: boolean;
 };
 export interface ResumePage { items: ResumePageItem[]; total: number; pending: boolean }
@@ -203,6 +205,10 @@ export interface TitleStatusMemo {
   data?: UserData;
   activity?: ActivityIndex;
   films?: ReturnType<typeof watchedFilmIds>;
+  remote?: Set<string>;
+  /** The library's titles. Given, a library file's progress also counts for the unbound
+   *  `local:` series it belongs to; without them only titles' own keys count. */
+  units?: TitleUnit[];
 }
 
 /** Activity times of one account, indexed once: a film's progress by its key, a series'
@@ -219,11 +225,20 @@ function pushTime(map: Map<string, string[]>, key: string, time: string): void {
   else map.set(key, [time]);
 }
 
-function activityIndexOf(data: UserData, progress: Record<string, StoredProgress>): ActivityIndex {
+function activityIndexOf(
+  data: UserData,
+  progress: Record<string, StoredProgress>,
+  localSeriesOf?: (file: string) => string,
+): ActivityIndex {
   const index: ActivityIndex = { filmProgress: new Map(), seriesProgress: new Map(), episodePlays: new Map() };
   for (const row of groupSeriesProgress(Object.entries(progress).map(([key, value]) => ({ ...value, key })))) {
     if (row.series !== undefined) pushTime(index.seriesProgress, row.series.id, row.updatedAt);
     else pushTime(index.filmProgress, row.key, row.updatedAt);
+    // An unbound file keeps its position under its own key, and its status under the `local:`
+    // id of the show it sits in: playing it again is activity of that show.
+    if (localSeriesOf && row.series === undefined && row.key.startsWith("file:")) {
+      pushTime(index.seriesProgress, localSeriesOf(row.key.slice("file:".length)), row.updatedAt);
+    }
   }
   // The same rows seriesWatchState reads: an episode with a played state and a play time.
   for (const [key, item] of Object.entries(watchedItemsOf(data))) {
@@ -407,12 +422,17 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       memo.data = data;
       delete memo.activity;
       delete memo.films;
+      delete memo.remote;
     }
-    const activity = memo?.activity ?? activityIndexOf(data, progressOf(data));
+    const units = memo?.units;
+    const activity = memo?.activity ?? activityIndexOf(data, progressOf(data),
+      units ? (file) => localSeriesId(libraryKey(file), units) : undefined);
     const films = memo?.films ?? watchedFilmIds(data);
+    const remote = memo?.remote ?? (memo ? remoteWatchedTitles(data) : undefined);
     if (memo) {
       memo.activity = activity;
       memo.films = films;
+      memo.remote = remote;
     }
     const progressTimes = allIds.flatMap((id) => type === "series"
       ? activity.seriesProgress.get(id) ?? []
@@ -423,7 +443,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
         return marker ? [marker.updatedAt] : [];
       })
       : [];
-    const watchState = type === "movie" ? filmWatchState(data, allIds) : undefined;
+    const watchState = type === "movie" ? filmWatchState(data, allIds, remote) : undefined;
     const historyOn = watchHistoryEnabled();
     const watchedTimes = type === "movie"
       ? allIds.flatMap((id) => {
@@ -448,6 +468,24 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       started: progressTimes.length > 0 || markerTimes.length > 0 || watchedTimes.length > 0,
       starred,
     });
+  };
+  /** An unbound library title's status follows the plays of its files, which needs the
+   *  library's titles; a catalogue title's does not. */
+  const localStatusMemo = async (ids: readonly string[]): Promise<TitleStatusMemo | undefined> =>
+    ids[0]?.startsWith("local:") ? { units: await libraryUnits() } : undefined;
+  /** Removes the explicit statuses of a title that are older than `at`: a manual watched mark
+   *  takes over from them, and an unmark after it must not bring an older choice back. */
+  const retireStatusesBefore = (data: UserData, type: "movie" | "series", ids: readonly string[], at: Date): void => {
+    const all = titleStatusOf(data);
+    let next: Record<string, StoredTitleStatus> | undefined;
+    for (const [key, entry] of Object.entries(all)) {
+      if (!key.startsWith(`${type}:`) || !(Date.parse(entry.updatedAt) < at.getTime())) continue;
+      const related = ids.some((id) => key === titleStatusKey(type, id)) || entry.ids.some((id) => ids.includes(id));
+      if (!related) continue;
+      next ??= { ...all };
+      delete next[key];
+    }
+    if (next) data.titleStatus = next;
   };
   const titleStatusOfIds = (
     req: express.Request,
@@ -878,7 +916,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     }
     const resolved = await watchedTitleIds(type, String(req.params.id), req);
     if (!resolved) return void res.json({ enabled: false, status: null, explicit: false });
-    res.json(titleStatusOfIds(req, type, resolved.ids));
+    res.json(titleStatusOfIds(req, type, resolved.ids, await localStatusMemo(resolved.ids)));
   }));
   app.put("/api/title-status/:type/:id", asyncRoute(async (req, res) => {
     res.set("Cache-Control", "no-store");
@@ -897,11 +935,12 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     if (!resolved) return invalid();
     const titleType = type as "movie" | "series";
     const name = typeof value.name === "string" ? value.name.trim().slice(0, 200) : "";
+    const units = (await localStatusMemo(resolved.ids))?.units;
     // The same mark again is no write while it still holds. Once a play has made it older than
     // the title's activity it no longer does, and marking it again has to restamp it.
     await updateDataUnlessUnchanged(req, (data) => {
       const all = { ...titleStatusOf(data) };
-      const current = statusOfData(data, titleType, resolved.ids);
+      const current = statusOfData(data, titleType, resolved.ids, units ? { units } : undefined);
       if (status !== null && current.explicit && current.status === status) return;
       for (const [key, entry] of Object.entries(all)) {
         if (!key.startsWith(`${titleType}:`)) continue;
@@ -919,7 +958,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       }
       data.titleStatus = all;
     }, (before, after) => isDeepStrictEqual(before.titleStatus ?? {}, after.titleStatus ?? {}));
-    res.json({ enabled: true, ...statusOfData(dataOf(req), titleType, resolved.ids) });
+    res.json({ enabled: true, ...statusOfData(dataOf(req), titleType, resolved.ids, units ? { units } : undefined) });
   }));
   app.post("/api/watched", asyncRoute(async (req, res) => {
     const invalid = (): never => {
@@ -968,6 +1007,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       await updateData(req, (data) => {
         const wasWatched = !markWatched && queueMark && isFilmWatched(data, ids);
         const changed = markItem(data, "movie", ids, 0, 0, markWatched, now);
+        if (changed && markWatched) retireStatusesBefore(data, "movie", ids, now);
         if (changed && markWatched && queueMark) {
           queued += queueTrackerSend(data, linkedTrackers(userId), {
             kind: "movie",
@@ -1041,6 +1081,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       for (const item of targets) {
         const wasWatched = !markWatched && queueMark && isEpisodeWatched(data, ids, item.season, item.episode);
         const changed = markItem(data, "episode", ids, item.season, item.episode, markWatched, now);
+        if (changed && markWatched) retireStatusesBefore(data, "series", ids, now);
         if (changed && markWatched && queueMark) {
           queued += queueTrackerSend(data, providers, {
             kind: "episode",
@@ -1812,7 +1853,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
         progress: { position: entry.position, duration: entry.duration }, favorite: favorites.has(key),
         seriesKey: series?.key,
         ...(seriesPath ? { seriesPath } : {}),
-        ...(identity ? { identity } : {}),
+        ...(identity ? { identity } : { localTitle: localSeriesId(libraryKey(key), units) }),
         ...(series?.name ? { series: { name: series.name } } : {}) }];
     }));
     // One tile per show before the filters, the sort and the slice, so `total` and the paging
@@ -1841,7 +1882,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
   };
   app.get("/api/library/resume", asyncRoute(async (req, res) => {
     const result = await libraryResumeItems(req);
-    res.json({ path: ":resume", items: result.items.map(({ backfill: _backfill, seriesKey: _seriesKey, seriesPath: _seriesPath, identity: _identity, ...item }) => item), total: result.total, pending: result.pending });
+    res.json({ path: ":resume", items: result.items.map(({ backfill: _backfill, seriesKey: _seriesKey, seriesPath: _seriesPath, identity: _identity, localTitle: _localTitle, ...item }) => item), total: result.total, pending: result.pending });
   }));
 
   app.get("/api/library/favorites", asyncRoute(async (req, res) => {

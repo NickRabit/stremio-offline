@@ -683,7 +683,19 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): Ho
           ...(identity ? { identity } : {}),
         };
       });
-    const files: ResumeFileItem[] = resume.items.map((item) => ({
+    const dropped = personal.droppedTitles(req);
+    const notDropped = (item: { identity?: ResumeIdentity; localTitle?: string; updatedAt: string }): boolean => {
+      // An unbound library file has no identity, and its status is kept under the `local:` id
+      // of the show it sits in.
+      const key = item.identity ? titleStatusKey(item.identity.type, item.identity.id)
+        : item.localTitle ? titleStatusKey("series", item.localTitle) : undefined;
+      if (key === undefined) return true;
+      const markedAt = dropped.get(key);
+      return markedAt === undefined || Date.parse(item.updatedAt) > Date.parse(markedAt);
+    };
+    const files: ResumeFileItem[] = resume.items
+      .filter((item) => notDropped({ ...item, updatedAt: item.modified }))
+      .map((item) => ({
       key: `file:${item.path}`,
       updatedAt: item.modified,
       title: item.label,
@@ -696,19 +708,13 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): Ho
       ...(item.identity ? { identity: item.identity } : {}),
     }));
     await timed(req, "resume-pairs", learnTitlePairs([...files, ...catalogue, ...(remote?.items ?? [])].map((item) => item.identity)));
-    const dropped = personal.droppedTitles(req);
-    const notDropped = (item: { identity?: ResumeIdentity; updatedAt: string }): boolean => {
-      if (!item.identity) return true;
-      const markedAt = dropped.get(titleStatusKey(item.identity.type, item.identity.id));
-      return markedAt === undefined || Date.parse(item.updatedAt) > Date.parse(markedAt);
-    };
     const imdbOf = imdbOfTmdb
       ? (type: "movie" | "series", tmdbId: number) => imdbOfTmdb(type, tmdbId) ?? undefined
       : undefined;
     return {
       sources: {
         catalogue: catalogue.filter(notDropped),
-        files: files.filter(notDropped),
+        files,
         ...(remote ? { remote: remote.items.filter(notDropped) } : {}),
         ...(imdbOf ? { imdbOf } : {}),
       },

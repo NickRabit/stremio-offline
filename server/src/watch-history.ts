@@ -124,7 +124,22 @@ const remoteWatched = (
   return false;
 };
 
-export function filmWatchState(data: UserData, ids: readonly string[]): FilmWatchState {
+/** `${type}:${id}` of every title a media server reports as watched, for callers that ask
+ *  about many films at once: one pass instead of one per film. */
+export function remoteWatchedTitles(data: UserData): Set<string> {
+  const titles = new Set<string>();
+  for (const value of Object.values(data.remoteMedia ?? {})) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+    const record = value as { provider?: unknown; title?: unknown; watched?: unknown };
+    if ((record.provider !== undefined && !isMediaServerKind(record.provider)) || record.watched !== true
+      || !record.title || typeof record.title !== "object" || Array.isArray(record.title)) continue;
+    const title = record.title as { type?: unknown; id?: unknown };
+    if ((title.type === "movie" || title.type === "series") && typeof title.id === "string") titles.add(`${title.type}:${title.id}`);
+  }
+  return titles;
+}
+
+export function filmWatchState(data: UserData, ids: readonly string[], remote?: ReadonlySet<string>): FilmWatchState {
   for (const id of ids) {
     const item = watchedItemsOf(data)[watchedItemKey("movie", id, 0, 0)];
     if (item && (item.played === 0 || item.played === 1)) {
@@ -136,7 +151,7 @@ export function filmWatchState(data: UserData, ids: readonly string[]): FilmWatc
       };
     }
   }
-  if (remoteWatched(data, ids, "movie")) {
+  if (remote ? ids.some((id) => remote.has(`movie:${id}`)) : remoteWatched(data, ids, "movie")) {
     return { watched: true, plays: 0, source: "remote" };
   }
   return { watched: false, plays: 0 };
