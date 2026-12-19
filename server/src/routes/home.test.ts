@@ -468,20 +468,30 @@ test("a dropped unbound library show leaves Home until a newer play of its file"
   t.after(harness.close);
   const folder = "lib_00000001/Shows/Local";
   const file = `${folder}/Season 01/Local - S01E02.mkv`;
-  harness.units.push({ key: folder, kind: "series", relative: "Shows/Local", sampleFiles: [file] });
+  // A film of its own beside it has no series status, even under a folder id someone dropped.
+  const filmFolder = "lib_00000001/Shows/Local Film";
+  const film = `${filmFolder}/Local Film.mkv`;
+  harness.units.push(
+    { key: folder, kind: "series", relative: "Shows/Local", sampleFiles: [file] },
+    { key: filmFolder, kind: "movie", relative: "Shows/Local Film", sampleFiles: [film] },
+  );
   harness.data(ALICE).progress = {
     [`file:${file}`]: { position: 30, duration: 600, title: "Local", path: file, updatedAt: "2025-01-01T00:00:00.000Z" },
+    [`file:${film}`]: { position: 30, duration: 600, title: "Film", path: film, updatedAt: "2024-12-01T00:00:00.000Z" },
   };
   harness.data(ALICE).titleStatus = {
     [`series:local:${folder}`]: { status: "dropped", updatedAt: "2025-01-02T00:00:00.000Z", ids: [`local:${folder}`] },
+    [`series:local:${filmFolder}`]: { status: "dropped", updatedAt: "2025-01-02T00:00:00.000Z", ids: [`local:${filmFolder}`] },
   };
+  const filmKey = "file:Shows/Local Film/Local Film.mkv";
 
-  assert.deepEqual((await allRows(harness, ALICE)).resume!.items, []);
-  assert.deepEqual((await resumePageOf(harness, "", ALICE)).items, [], "nor in the merged Continue watching");
+  assert.deepEqual((await allRows(harness, ALICE)).resume!.items.map((item) => item.key), [filmKey]);
+  assert.deepEqual((await resumePageOf(harness, "", ALICE)).items.map((item) => item.key), [filmKey],
+    "nor in the merged Continue watching");
 
   (harness.data(ALICE).progress[`file:${file}`] as { updatedAt: string }).updatedAt = "2025-01-03T00:00:00.000Z";
   assert.deepEqual((await allRows(harness, ALICE)).resume!.items.map((item) => item.key),
-    ["file:Shows/Local/Season 01/Local - S01E02.mkv"]);
+    ["file:Shows/Local/Season 01/Local - S01E02.mkv", filmKey]);
 });
 
 test("a dropped TMDB film hides its IMDb resume card", async (t) => {

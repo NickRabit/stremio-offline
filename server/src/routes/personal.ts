@@ -1853,7 +1853,9 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
         progress: { position: entry.position, duration: entry.duration }, favorite: favorites.has(key),
         seriesKey: series?.key,
         ...(seriesPath ? { seriesPath } : {}),
-        ...(identity ? { identity } : { localTitle: localSeriesId(libraryKey(key), units) }),
+        // A film's file has no series status: only a file outside every film unit gets the show's id.
+        ...(identity ? { identity }
+          : unitFor(libraryKey(key), units)?.kind === "movie" ? {} : { localTitle: localSeriesId(libraryKey(key), units) }),
         ...(series?.name ? { series: { name: series.name } } : {}) }];
     }));
     // One tile per show before the filters, the sort and the slice, so `total` and the paging
