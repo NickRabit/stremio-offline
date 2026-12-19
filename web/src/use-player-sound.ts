@@ -208,7 +208,7 @@ export function usePlayerSound(
     const captured = Boolean(currentVideo && sources.has(currentVideo));
     const unfit = !eligible || channels === null;
     if (!ctx || ctx.state !== "running" || !supported || !currentVideo || (unfit && !captured)
-      || (!switchedOn && !hasSourceRef.current && !activated)) {
+      || (!switchedOn && !hasSourceRef.current)) {
       graphRef.current?.dispose();
       graphRef.current = null;
       setConnected(false);

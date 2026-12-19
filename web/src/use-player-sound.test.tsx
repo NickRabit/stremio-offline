@@ -207,6 +207,8 @@ describe("usePlayerSound", () => {
     expect(value.eligible).toBe(true);
     expect(hls.isSupported).toHaveBeenCalledTimes(1);
 
+    // A switch turned on: the player sets it and activates in the same gesture.
+    await render(session(), { dialogue: true, level: false });
     await act(async () => {
       value.activate();
       await Promise.resolve();
@@ -270,6 +272,19 @@ describe("usePlayerSound", () => {
     await flush();
     expect(context.sourceCalls).toHaveLength(1);
     expect(value.connected).toBe(true);
+  });
+
+  it("never captures an element when the switches are turned off before it was", async () => {
+    // Stored on, waiting for a gesture; the viewer turns the switches off instead.
+    await render(session(), { dialogue: true, level: false });
+    await render(session(), { dialogue: false, level: false });
+    await act(async () => { value.activate(); });
+    await flush();
+
+    const context = FakeAudioContext.instances[0]!;
+    expect(context.state).toBe("running");
+    expect(context.sourceCalls).toHaveLength(0);
+    expect(value.connected).toBe(false);
   });
 
   it("waits without connecting when a stored switch has had no gesture", async () => {
