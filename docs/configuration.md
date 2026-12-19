@@ -73,6 +73,19 @@ devices** the phone must show as away from home, while a computer at home shows 
 every device shows as home, the server sees one shared address; review the deployment cases
 above.
 
+Administrators can also set a **quality limit away from home** under
+**Settings → Server → Away from home**: No limit, 1080p, 720p or 480p. No limit is the
+server default. Each account can choose its own value under **Settings → Playback**, or
+inherit the server default; an administrator can set the same value for any account under
+**Settings → Users**. The limit applies only to playback started away from home and only
+when the server has confirmed an encoder.
+
+It is a resolution limit with a best-effort bitrate target. VideoToolbox, NVENC, Media
+Foundation and libx264 honour the target bitrate; VAAPI without bitrate control falls back
+to constant quality, so the limit caps only the resolution there. The limit is a playback
+convenience, not an access control: downloads, AirPlay, the Samsung TV addon and external
+players given a media link receive the original bytes by design.
+
 ## Logging
 
 | Variable | Default | Meaning |

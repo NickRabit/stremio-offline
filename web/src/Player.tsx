@@ -274,7 +274,12 @@ const SEEK_SETTLE_MS = 10_000;
 const SEEK_STALL_GRACE_MS = 4_000;
 /** Safari may play one frame at the new spot and wait again; that is still the seek loading. */
 const SEEK_RESUME_SETTLE_MS = 1_000;
-const lowerQuality = (current: number | null) => current === null || current === 1080 ? 720 : current === 720 ? 480 : null;
+const effectiveQuality = (quality: number | null, limit: number | null | undefined) =>
+  quality === null ? limit ?? null : limit == null ? quality : Math.min(quality, limit);
+const lowerQuality = (quality: number | null, limit?: number | null) => {
+  const current = effectiveQuality(quality, limit);
+  return current === null || current === 1080 ? 720 : current === 720 ? 480 : null;
+};
 
 /** Files routinely tag several tracks with the same language, so a track has to be
  *  recognisable by something else as well. */
@@ -1806,7 +1811,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
         return;
       }
       setSpeedHint(false);
-      const target = lowerQuality(session?.quality ?? null);
+      const target = lowerQuality(session?.quality ?? null, session?.limit);
       if (target !== null) setQualityHint(target);
     };
     if (session?.acceleration) { offerLower(); return; }
@@ -2772,8 +2777,15 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
         <SlidersHorizontal />
         <select aria-label={t("player.quality")} value={session.quality ?? "original"}
           onChange={(event) => changeQuality(event.target.value === "original" ? null : Number(event.target.value))}>
-          <option value="original">{t("player.qualityOriginal")}</option>
-          {QUALITIES.map((height) => <option key={height} value={height}>{height}p</option>)}
+          <option value="original">
+            {session.limit === undefined
+              ? t("player.qualityOriginal")
+              : t("player.qualityAutoLimited", { height: session.limit })}
+          </option>
+          {QUALITIES.map((height) => {
+            const aboveLimit = session.limit !== undefined && height > session.limit;
+            return <option key={height} value={height} disabled={aboveLimit} title={aboveLimit ? t("player.qualityAboveLimit") : undefined}>{height}p</option>;
+          })}
         </select>
       </label>}
 

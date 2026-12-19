@@ -43,7 +43,8 @@ An ordinary account still has a **Settings** page and a **queue**, but a smaller
 one: the personal half of the settings — interface language, preferred audio and
 subtitles, the second audio and subtitle languages, whether the subtitle menu shows only
 those languages, tile sizes and shapes, stream sorting, the title language for
-downloads — and its own downloads. The instance's half, from secure mode and the
+downloads, and an optional away-from-home quality limit — and its own downloads. The
+instance's half, from secure mode and the
 log level to the refresh interval, the default libraries and the API tokens, is
 refused.
 
@@ -96,6 +97,11 @@ dialog:
   write to, into a folder it picks there ([downloads.md](downloads.md#choosing-the-place-for-one-download));
   *Save to this device* lets it save content to the device it is using.
   An administrator has both.
+- **Quality away from home.** The server default is set under **Settings → Server →
+  Away from home**. An administrator can set a per-account value under **Settings →
+  Users**: inherit the server default, No limit, 1080p, 720p or 480p. An adult can also
+  choose its own value under **Settings → Playback**. A child account cannot change it
+  and inherits the administrator's choice: the per-account value or the server default.
 - **The account itself.** The role, whether it is enabled, and a new password.
 
 The local and the remote libraries share one **Libraries** pane, one row each,

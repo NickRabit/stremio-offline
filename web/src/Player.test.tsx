@@ -5,6 +5,7 @@ import { Player } from "./Player";
 import type { PlayerSources } from "./Player";
 import { ChildModeProvider } from "./child-mode";
 import { setLocale } from "./i18n";
+import { en } from "./i18n/en";
 import type { LibrarySourceGroup } from "./library-sources";
 import { STILL_WATCHING_TIMEOUT_MS } from "./still-watching";
 import type { SubtitleStyle } from "./subtitle-style";
@@ -2067,6 +2068,34 @@ describe("Player stall advice", () => {
     await stallAt(12);
     expect(hint()).not.toBeNull();
   });
+
+  it("offers 720p to an uncapped viewer watching the Original", async () => {
+    sessionShape = { acceleration: true, quality: null };
+    await render();
+    await stallAt(12);
+    expect(hint()?.textContent).toBe(en["player.lowerQualityTo"].replace("{height}", "720"));
+  });
+
+  it("offers the step below the limit to capped Automatic", async () => {
+    sessionShape = { acceleration: true, quality: null, limit: 720 };
+    await render();
+    await stallAt(12);
+    expect(hint()?.textContent).toBe(en["player.lowerQualityTo"].replace("{height}", "480"));
+  });
+
+  it("starts the stall offer from an explicit choice lower than the limit", async () => {
+    sessionShape = { acceleration: true, quality: 720, limit: 1080 };
+    await render();
+    await stallAt(12);
+    expect(hint()?.textContent).toBe(en["player.lowerQualityTo"].replace("{height}", "480"));
+  });
+
+  it("does not offer a quality below an explicit 480p choice", async () => {
+    sessionShape = { acceleration: true, quality: 480, limit: 720 };
+    await render();
+    await stallAt(12);
+    expect(hint()).toBeNull();
+  });
   it("asks the server again when the session was described before its FFmpeg probe finished", async () => {
     sessionShape = { mode: "transcode", url: "/api/playback/sess1/1/master.m3u8", acceleration: false };
     playbackStatusAnswer = { generation: 1, conversion: "running", acceleration: true };
@@ -2223,6 +2252,37 @@ describe("Player playback speed", () => {
     expect(hint.textContent).toContain("Playback keeps stalling.");
     expect(hint.textContent).toContain("Drop to 480p");
     expect(hint.textContent).not.toContain("Normal speed");
+  });
+});
+
+describe("Player away quality limit", () => {
+  const qualitySelect = () => host.querySelector<HTMLSelectElement>('select[aria-label="Quality"]');
+
+  it("labels Original as limited and disables options above the limit", async () => {
+    sessionShape = { quality: null, limit: 720 };
+    await render();
+    await openSettings();
+    const select = qualitySelect()!;
+    const [original, ...tiers] = [...select.options];
+
+    expect(original!.textContent).toBe(en["player.qualityAutoLimited"].replace("{height}", "720"));
+    expect(select.value).toBe("original");
+    expect(tiers.map((option) => option.value)).toEqual(["1080", "720", "480"]);
+    expect(tiers[0]!.disabled).toBe(true);
+    expect(tiers[0]!.title).toBe(en["player.qualityAboveLimit"]);
+    expect(tiers[1]!.disabled).toBe(false);
+    expect(tiers[1]!.title).toBe("");
+    expect(tiers[2]!.disabled).toBe(false);
+  });
+
+  it("keeps Original and every quality available without a limit", async () => {
+    sessionShape = { quality: null };
+    await render();
+    await openSettings();
+    const select = qualitySelect()!;
+    expect(select.options[0]!.textContent).toBe(en["player.qualityOriginal"]);
+    expect([...select.options].every((option) => !option.disabled)).toBe(true);
+    expect([...select.options].every((option) => option.title === "")).toBe(true);
   });
 });
 
@@ -2730,6 +2790,60 @@ describe("Player lost playback session", () => {
     expect(playbackPosts).toHaveLength(2);
     expect(playbackPosts[1]).toMatchObject({ audioTrack: 1, quality: 720, subtitleTrack: 1 });
   });
+
+  for (const [where, limit] of [["at home", undefined], ["away", 720]] as const) {
+    it(`resends the requested quality after losing a session ${where}`, async () => {
+      sessionShape = { ...sessionShape, quality: 1080, ...(limit === undefined ? {} : { limit }) };
+      await render();
+      await at(42);
+
+      await fatalHlsError();
+
+      expect(playbackPosts).toHaveLength(2);
+      expect(playbackPosts[1]!.quality).toBe(1080);
+      expect(playbackPosts[1]).not.toHaveProperty("limit");
+    });
+
+    it(`hands the requested quality to a renewed source ${where}`, async () => {
+      hlsMock.enabled = false;
+      sessionShape = { ...sessionShape, quality: 1080, ...(limit === undefined ? {} : { limit }) };
+      const playing = addonRow({ sourceId: "addon-1", stableKey: "cinema-4k" });
+      const fresh = { ...playing, sourceId: "addon-1b" };
+      const refind = vi.fn(async () => fresh);
+      const onSwitch = vi.fn(async (_row: Stream, _at: number) => undefined);
+      const sources = {
+        lead: [playing], leadLabel: "Sources", groups: [], onOpen: vi.fn(), onSwitch,
+        panel: { groups: [], retry: vi.fn(), refind },
+      };
+      await render({ stream: playing, sources });
+      const video = await at(42);
+      await act(async () => { video.dispatchEvent(new Event("playing")); });
+
+      const base = globalThis.fetch;
+      vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input), "http://localhost").pathname;
+        if (path === "/api/playback" && init?.method === "POST") {
+          const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+          if (body.sourceId === playing.sourceId) {
+            playbackPosts.push(body);
+            return Promise.resolve(json({ error: "Media resource expired.", code: "RESOURCE_EXPIRED" }, 410));
+          }
+        }
+        return base(input, init);
+      }));
+      Object.defineProperty(video, "error", { configurable: true, get: () => ({ code: 4, message: "" }) });
+
+      await act(async () => { video.dispatchEvent(new Event("error")); });
+      await flushAll();
+      expect(refind).toHaveBeenCalledTimes(1);
+      expect(onSwitch).toHaveBeenCalledTimes(1);
+
+      await rerender({ stream: fresh, startAtSeconds: 42, sources });
+      await flushAll();
+      expect(playbackPosts.at(-1)).toMatchObject({ quality: 1080 });
+      expect(playbackPosts.at(-1)).not.toHaveProperty("limit");
+    });
+  }
 
   it("keeps hls.js retries and then fails when the session is still alive", async () => {
     pingStatus = 204;

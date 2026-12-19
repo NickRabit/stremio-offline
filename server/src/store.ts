@@ -40,6 +40,7 @@ import {
   type WatchedKind,
 } from "./watch-history.js";
 import { removeAccountFromDevices, type DeviceAccounts } from "./device-accounts.js";
+import type { RemoteQualitySetting, RemoteQualityTier } from "./remote-quality.js";
 
 /** `state.json` shape version. 2 is the libraries shape, 3 the accounts one; a state
  *  without a version predates both and is migrated on the way in. */
@@ -164,6 +165,8 @@ export interface InstanceSettings {
   downloadSpeedLimitMbps?: number;
   /** Extra ranges that count as home. Absent means only private addresses do. */
   homeNetworks?: string[];
+  /** Away-from-home resolution limit. Absent means no limit. */
+  remoteQualityDefault?: RemoteQualityTier;
   /** Where a download lands when the addon rule names no library. An empty id falls
    *  back to the first enabled library of the kind, then to the first `mixed` one. */
   defaultMovieLibrary: string; defaultSeriesLibrary: string;
@@ -221,6 +224,8 @@ export interface UserPrefs {
   followSourceProfile?: string;
   /** Rules that rank and label playback sources; absent means the balanced preset. */
   defaultRulesProfileId?: string;
+  /** Away-from-home resolution limit; absent inherits the instance default. */
+  remoteQuality?: RemoteQualitySetting;
 }
 
 /** The flat shape of the settings file and of the settings backup: the instance's half and

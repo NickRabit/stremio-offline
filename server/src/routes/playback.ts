@@ -28,6 +28,8 @@ import { contentOf } from "../revocation.js";
 import { readMediaText, rewritePlaylist } from "../media-playlist.js";
 import { clientCapabilities, maxAudioChannels } from "../playback.js";
 import type { PlaybackManager, PlaybackOptions } from "../playback.js";
+import { clientAddress } from "../client-address.js";
+import { isAway } from "../home-network.js";
 import type { RangeCache } from "../range-cache.js";
 import { RangeNotSatisfiable, ReadAheadFull, Superseded, UnexpectedAnswer, type OpenRange, type ReadAheadBlock, type RemoteReadAhead } from "../remote-read-ahead.js";
 import { redirectedHeaders, safeFetch, validateRemoteUrl } from "../security.js";
@@ -449,7 +451,7 @@ async function sendPatched(req: express.Request, res: express.Response, target: 
 
 export function registerPlaybackRoutes(app: express.Application, deps: PlaybackDeps): void {
   const seekIndexPatches = new SeekIndexPatches();
-  const { airplayAccess, airplayRequest, answerHeaders, countBytes, currentSession, currentUser, httpSourceOf, internalMediaRequest, libraryTarget, mediaSources, noteSourceQuiet, ownerOf, playback, playbackMeta, playbackOwners, playbackResponse, prefsOf, quietSources, rangeCache, remoteReadAhead, requireAccess, sharedReads, safeInspection, sleep, sourceIsQuiet, stats, subtitleDelay, trackMedia, SOURCE_ATTEMPTS, SOURCE_RETRY_MS, SOURCE_RESUMES, SOURCE_HEADER_MS, SOURCE_QUIET_HEADER_MS } = deps;
+  const { airplayAccess, airplayRequest, answerHeaders, countBytes, currentSession, currentUser, httpSourceOf, internalMediaRequest, libraryTarget, mediaSources, noteSourceQuiet, ownerOf, playback, playbackMeta, playbackOwners, playbackResponse, prefsOf, quietSources, rangeCache, remoteReadAhead, requireAccess, sharedReads, safeInspection, sleep, sourceIsQuiet, stats, store, subtitleDelay, trackMedia, SOURCE_ATTEMPTS, SOURCE_RETRY_MS, SOURCE_RESUMES, SOURCE_HEADER_MS, SOURCE_QUIET_HEADER_MS } = deps;
   const refusingSources = new Map<string, number>();
 
   /** The synchronous local guard on a playback session's own resource: a remote original whose
@@ -505,12 +507,22 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
   }));
   app.post("/api/playback", asyncRoute(async (req, res) => {
     const settings = prefsOf(req);
+    const address = clientAddress(req);
+    const away = isAway(
+      address.resolved ? address.address : undefined,
+      store.settings().homeNetworks ?? [],
+    );
     const options: PlaybackOptions = {
       audioLanguage: settings.audioLanguage,
       secondAudioLanguage: settings.secondAudioLanguage,
       subtitleLanguage: settings.subtitleLanguage,
       secondSubtitleLanguage: settings.secondSubtitleLanguage,
+      away,
     };
+    if (away) {
+      const chosen = settings.remoteQuality ?? store.settings().remoteQualityDefault;
+      if (chosen !== undefined && chosen !== "none") options.limit = chosen;
+    }
     if (req.body.audioLanguage !== undefined) options.audioLanguage = normalizeLanguage(String(req.body.audioLanguage)) ?? settings.audioLanguage;
     if (req.body.subtitleLanguage !== undefined) {
       if (req.body.subtitleLanguage === null) options.subtitleTrack = null;

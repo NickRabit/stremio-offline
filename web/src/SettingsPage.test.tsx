@@ -378,6 +378,50 @@ describe("SettingsPage tabs", () => {
     expect(host.querySelector(`textarea[aria-label="${en["settings.homeNetworkTitle"]}"]`)).toBeNull();
   });
 
+  it("shows and saves the administrator's remote quality default", async () => {
+    const { onSave } = await render({ remoteQualityDefault: 720, conversion: "hardware", bitrateControl: true }, false, "admin");
+    await selectTab(en["settings.section.remote"]);
+    const select = host.querySelector<HTMLSelectElement>(`select[aria-label="${en["settings.remoteQualityDefault"]}"]`)!;
+    expect(select.value).toBe("720");
+    expect([...select.options].map((option) => option.textContent)).toEqual([
+      en["settings.remoteQualityNone"], "1080p", "720p", "480p",
+    ]);
+    expect(host.textContent).toContain(en["settings.remoteQualityDefaultHint"]);
+
+    await act(async () => {
+      select.value = "";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(onSave).toHaveBeenCalledWith({ remoteQualityDefault: null });
+    await act(async () => {
+      select.value = "480";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(onSave).toHaveBeenCalledWith({ remoteQualityDefault: 480 });
+
+    await render({ remoteQualityDefault: 720 }, false, "user");
+    expect(host.querySelector(`select[aria-label="${en["settings.remoteQualityDefault"]}"]`)).toBeNull();
+  });
+
+  it("shows one converter warning for pending, software, unavailable and VAAPI bitrate control", async () => {
+    const cases = [
+      [{ conversion: "pending" as const }, en["settings.remoteConversionPending"]],
+      [{ conversion: "software" as const }, en["settings.remoteConversionSoftware"]],
+      [{ conversion: "none" as const }, en["settings.remoteConversionNone"]],
+      [{ conversion: "hardware" as const, bitrateControl: false }, en["settings.remoteNoBitrateControl"]],
+    ] as const;
+    for (const [over, expected] of cases) {
+      await render(over, false, "admin");
+      await selectTab(en["settings.section.remote"]);
+      const statuses = [...host.querySelectorAll<HTMLElement>(".remote-settings-section [role=\"status\"]")];
+      expect(statuses).toHaveLength(1);
+      expect(statuses[0]!.textContent).toBe(expected);
+    }
+    await render({ conversion: "hardware", bitrateControl: true }, false, "admin");
+    await selectTab(en["settings.section.remote"]);
+    expect(host.querySelector(".remote-settings-section [role=\"status\"]")).toBeNull();
+  });
+
   it("saves the home network ranges trimmed, one per line", async () => {
     stubSourceProfiles();
     const { onSave } = await render({}, false, "admin");
@@ -1226,6 +1270,36 @@ describe("SettingsPage sources section", () => {
 });
 
 describe("SettingsPage playback options", () => {
+  it("shows and saves the account's own remote quality and hides it from a child", async () => {
+    const { onSave } = await render({ remoteQuality: "none" });
+    await selectTab("Playback and subtitles");
+    const select = host.querySelector<HTMLSelectElement>(`select[aria-label="${en["settings.remoteQuality"]}"]`)!;
+    expect(select.value).toBe("none");
+    expect([...select.options].map((option) => option.textContent)).toEqual([
+      en["settings.remoteQualityInherit"],
+      en["settings.remoteQualityNone"],
+      "1080p",
+      "720p",
+      "480p",
+    ]);
+    expect(host.textContent).toContain(en["settings.remoteQualityHint"]);
+
+    await act(async () => {
+      select.value = "inherit";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(onSave).toHaveBeenCalledWith({ remoteQuality: null });
+    await act(async () => {
+      select.value = "480";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(onSave).toHaveBeenCalledWith({ remoteQuality: 480 });
+
+    await render({}, false, "user", sourceProfiles, null, { child: true });
+    await selectTab("Playback and subtitles");
+    expect(host.querySelector(`select[aria-label="${en["settings.remoteQuality"]}"]`)).toBeNull();
+  });
+
   it("shows and saves the next-episode and skip controls", async () => {
     const { onSave } = await render({ upNextAt: "sec120", skipSegmentsAuto: true });
     await selectTab("Playback and subtitles");

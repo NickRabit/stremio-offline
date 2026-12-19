@@ -14,7 +14,7 @@ import { NotificationChannelSettings, NotificationSettings } from "./Notificatio
 import { Heading, normalizeSearchText, SettingControl, SettingsSectionHead, SettingsSectionTitle } from "./settings-ui";
 import { LOCALES, LOCALE_NAMES, languageName, localeTag, t, useI18n, type Key, type Locale } from "./i18n";
 import { sourceProfileName } from "./source-profile-copy";
-import type { Addon, BuildInfo, LibraryView, SearchState, Session, Settings as AppSettings, SettingsPatch, SourceProfile, StillWatching, UpNextAt } from "./types";
+import type { Addon, BuildInfo, LibraryView, RemoteQualityTier, SearchState, Session, Settings as AppSettings, SettingsPatch, SourceProfile, StillWatching, UpNextAt } from "./types";
 import { resolveSourceProfile } from "./SeriesDownloadDialog";
 import { SourceProfilesSettings } from "./SourceProfilesSettings";
 import { SourceSortOptions } from "./source-rows";
@@ -381,6 +381,15 @@ const SETTINGS_PANEL_ID = "settings-panel";
 const SETTINGS_HEADING_ID = "settings-section-heading";
 
 const DOWNLOAD_WINDOW_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+const REMOTE_QUALITY_TIERS = [1080, 720, 480] as const satisfies readonly RemoteQualityTier[];
+
+const remoteConversionWarning = (settings: AppSettings): Key | null => {
+  if (settings.conversion === "pending") return "settings.remoteConversionPending";
+  if (settings.conversion === "software") return "settings.remoteConversionSoftware";
+  if (settings.conversion === "none") return "settings.remoteConversionNone";
+  if (settings.bitrateControl === false) return "settings.remoteNoBitrateControl";
+  return null;
+};
 
 function DownloadWindowSettings({ settings, restricted, onSave }: { settings: AppSettings; restricted: boolean; onSave: (patch: SettingsPatch) => Promise<void> }) {
   const { t } = useI18n();
@@ -441,6 +450,7 @@ function DownloadWindowSettings({ settings, restricted, onSave }: { settings: Ap
 function HomeNetworkSettings({ settings, restricted, onSave }: { settings: AppSettings; restricted: boolean; onSave: (patch: SettingsPatch) => Promise<void> }) {
   const { t } = useI18n();
   const savedLines = (settings.homeNetworks ?? []).join("\n");
+  const conversionWarning = remoteConversionWarning(settings);
   const [lines, setLines] = useState(savedLines);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -479,6 +489,20 @@ function HomeNetworkSettings({ settings, restricted, onSave }: { settings: AppSe
         <button type="submit" className="primary" disabled={restricted || busy}>{t("common.save")}</button>
       </div>
     </form>
+    <SettingControl title={t("settings.remoteQualityDefault")} text={t("settings.remoteQualityDefaultHint")}>
+      <select
+        aria-label={t("settings.remoteQualityDefault")}
+        disabled={restricted}
+        value={settings.remoteQualityDefault === undefined ? "" : String(settings.remoteQualityDefault)}
+        onChange={(event) => void onSave({
+          remoteQualityDefault: event.target.value === "" ? null : Number(event.target.value) as RemoteQualityTier,
+        })}
+      >
+        <option value="">{t("settings.remoteQualityNone")}</option>
+        {REMOTE_QUALITY_TIERS.map((height) => <option key={height} value={height}>{height}p</option>)}
+      </select>
+    </SettingControl>
+    {conversionWarning && <p className="setting-note" role="status">{t(conversionWarning)}</p>}
     <p className="setting-note">{t("settings.homeNetworkCheck")}</p>
   </section>;
 }
@@ -791,6 +815,23 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
             <SettingControl title={t("settings.subtitleLanguage")} text={t("settings.subtitleLanguageHint")}><select aria-label={t("settings.subtitleLanguageLabel")} disabled={restricted} value={settings.subtitleLanguage} onChange={(event) => void onSave({ subtitleLanguage: event.target.value })}>{languageOptions}</select></SettingControl>
             <SettingControl title={t("settings.subtitleFallback")} text={t("settings.subtitleFallbackHint")}><select aria-label={t("settings.subtitleFallbackLabel")} disabled={restricted} value={settings.secondSubtitleLanguage ?? "en"} onChange={(event) => void onSave({ secondSubtitleLanguage: event.target.value })}><option value="none">{t("settings.subtitleFallbackNone")}</option>{languageOptions}</select></SettingControl>
           </div>
+          {!session.child && <SettingControl title={t("settings.remoteQuality")} text={t("settings.remoteQualityHint")}>
+            <select
+              aria-label={t("settings.remoteQuality")}
+              disabled={restricted}
+              value={settings.remoteQuality === undefined ? "inherit" : String(settings.remoteQuality)}
+              onChange={(event) => {
+                const value = event.target.value;
+                void onSave({
+                  remoteQuality: value === "inherit" ? null : value === "none" ? "none" : Number(value) as RemoteQualityTier,
+                });
+              }}
+            >
+              <option value="inherit">{t("settings.remoteQualityInherit")}</option>
+              <option value="none">{t("settings.remoteQualityNone")}</option>
+              {REMOTE_QUALITY_TIERS.map((height) => <option key={height} value={height}>{height}p</option>)}
+            </select>
+          </SettingControl>}
           <SettingControl title={t("settings.subtitleMenuPreferred")} text={t("settings.subtitleMenuPreferredHint")}>
             <label className="switch"><input type="checkbox" role="switch" aria-label={t("settings.subtitleMenuPreferred")} disabled={restricted} checked={settings.subtitleMenuPreferredOnly === true} onChange={(event) => void onSave({ subtitleMenuPreferredOnly: event.target.checked })}/><span/></label>
           </SettingControl>

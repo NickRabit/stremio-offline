@@ -40,6 +40,8 @@ import { DOWNLOAD_SPEED_LIMITS } from "../byte-rate.js";
 import { parseDownloadWindow, serverTimeZone } from "../download-window.js";
 import { parseHomeNetworks } from "../home-network.js";
 import { DEFAULT_SUBTITLE_STYLE, canonicalSubtitleStyle, isDefaultSubtitleStyle, isSubtitleStyle, type SubtitleStyle } from "../subtitle-style.js";
+import type { PlaybackManager } from "../playback.js";
+import { isRemoteQualitySetting, isRemoteQualityTier, remoteQualityInvalid, type RemoteQualitySetting, type RemoteQualityTier } from "../remote-quality.js";
 
 /** The instance settings, one person's own preferences and the backup that carries both. */
 export interface SettingsDeps extends RouteContext {
@@ -53,6 +55,7 @@ export interface SettingsDeps extends RouteContext {
   metaCache: { clear(): void };
   metaStore: LibraryMetaStore;
   mutateData(state: State, id: string, mutate: (data: UserData) => void): void;
+  playback: Pick<PlaybackManager, "conversionState" | "bitrateControl">;
   prefsOf(req?: express.Request): UserPrefs;
   queue: DownloadQueue;
   streamCache: { clear(): void };
@@ -188,7 +191,7 @@ const restoreSourceProfiles = (
 };
 
 export function registerSettingsRoutes(app: express.Application, deps: SettingsDeps): void {
-  const { store, STREAM_SORTS, accountIdOf, currentUser, invalidateLibraryMeta, mediaServers, metaCache, metaStore, mutateData, prefsOf, queue, requireAccess, stopContentAccess, streamCache, publicAddonView } = deps;
+  const { store, STREAM_SORTS, accountIdOf, currentUser, invalidateLibraryMeta, mediaServers, metaCache, metaStore, mutateData, playback, prefsOf, queue, requireAccess, stopContentAccess, streamCache, publicAddonView } = deps;
 
   /** The acting account as the media-server surface reads it: the captured id and secret with
    *  the route's own access gate re-run on every check. */
@@ -207,7 +210,9 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
     const instance = publicSettings(store.settings());
     const prefs = prefsOf(req);
     return {
-      ...(currentUser(req)?.role === "admin" ? { ...instance, serverTimeZone: serverTimeZone() } : memberSettings(instance)),
+      ...(currentUser(req)?.role === "admin"
+        ? { ...instance, serverTimeZone: serverTimeZone(), conversion: playback.conversionState(), bitrateControl: playback.bitrateControl() }
+        : memberSettings(instance)),
       ...prefs,
       streamSort: normalizeStreamSort(prefs.streamSort, store.sourceProfiles(), prefs.defaultRulesProfileId),
     };
@@ -235,7 +240,7 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
       upNextAt, skipSegmentsAuto, hideSpoilers, skipBackSubtitles, subtitleMenuPreferredOnly, stillWatching,
       subtitleStyle, subtitleStyleHdr,
       tileSize, catalogTileShape, catalogOpen, resumeOpen, libraryTileShape, favoritesTileShape, resumeTileShape, followingTileShape, listsTileShape, homeTileShape, searchTileShape, startView, libraryShelf,
-      homeLayout, downloadSourceProfile, followSourceProfile, defaultRulesProfileId,
+      homeLayout, downloadSourceProfile, followSourceProfile, defaultRulesProfileId, remoteQuality,
       ...instance
     } = flat;
     return {
@@ -252,6 +257,7 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
         ...(downloadSourceProfile ? { downloadSourceProfile } : {}),
         ...(followSourceProfile ? { followSourceProfile } : {}),
         ...(defaultRulesProfileId ? { defaultRulesProfileId } : {}),
+        ...(remoteQuality !== undefined ? { remoteQuality } : {}),
       },
     };
   };
@@ -406,6 +412,7 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
       const userId = accountIdOf(req);
       if (userId) mutateData(state, userId, (data) => {
         data.prefs = { ...data.prefs, ...split.prefs };
+        if (split.prefs.remoteQuality === undefined) delete data.prefs.remoteQuality;
         // A backup that carries one style speaks for both: the other one was the default there.
         if (split.prefs.subtitleStyle !== undefined && split.prefs.subtitleStyleHdr === undefined) {
           delete data.prefs.subtitleStyleHdr;
@@ -465,6 +472,15 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
     // it would answer nobody for an account switched off or signed out while they ran.
     const actor = currentUser(req);
     if (actor?.role !== "admin" && touchesInstance) throw new ForbiddenError();
+    const postedRemoteQuality = req.body.remoteQuality;
+    if (postedRemoteQuality !== undefined) {
+      if (actor?.child) throw new ForbiddenError();
+      if (postedRemoteQuality !== null && !isRemoteQualitySetting(postedRemoteQuality)) throw remoteQualityInvalid();
+    }
+    const postedRemoteQualityDefault = req.body.remoteQualityDefault;
+    if (postedRemoteQualityDefault !== undefined && postedRemoteQualityDefault !== null && !isRemoteQualityTier(postedRemoteQualityDefault)) {
+      throw remoteQualityInvalid();
+    }
     const postedDownloadWindow = req.body.downloadWindow === undefined
       ? undefined
       : parseDownloadWindow(req.body.downloadWindow);
@@ -599,6 +615,10 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
         if (postedHomeNetworks.length) state.settings.homeNetworks = postedHomeNetworks;
         else delete state.settings.homeNetworks;
       }
+      if (postedRemoteQualityDefault !== undefined) {
+        if (postedRemoteQualityDefault === null) delete state.settings.remoteQualityDefault;
+        else state.settings.remoteQualityDefault = postedRemoteQualityDefault as RemoteQualityTier;
+      }
       if (speedLimitTouched) {
         if (speedLimitUpdate === 0) delete state.settings.downloadSpeedLimitMbps;
         else state.settings.downloadSpeedLimitMbps = speedLimitUpdate;
@@ -730,6 +750,10 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
       if (postedDefaultRulesProfile !== undefined) {
         if (postedDefaultRulesProfile) prefs.defaultRulesProfileId = postedDefaultRulesProfile;
         else delete prefs.defaultRulesProfileId;
+      }
+      if (postedRemoteQuality !== undefined) {
+        if (postedRemoteQuality === null) delete prefs.remoteQuality;
+        else prefs.remoteQuality = postedRemoteQuality as RemoteQualitySetting;
       }
       if (realDebridToken !== undefined) state.settings.realDebridToken = realDebridToken;
       if (tmdbApiKey !== undefined) state.settings.tmdbApiKey = tmdbApiKey;
