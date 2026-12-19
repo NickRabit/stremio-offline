@@ -88,12 +88,10 @@ a condition of **connecting** the element, not of offering the switches (see
 answer holds for the page's lifetime. The two native-HLS branches in `attach`
 (`video.src = url` after `canPlayType("application/vnd.apple.mpegurl")`) are
 the risk: once an element is connected to Web Audio, it is heard only through
-the graph, and a native-HLS stream there may be silent. The implementer
-confirms that neither branch can run on a page where `Hls.isSupported()` is
-true. If one can (for example, a fallback after an hls.js failure), that branch
-must first replace the `<video>` with a fresh, unconnected element. The
-position, the paused state, the volume and the session move with it, and the
-replacement is tested in both directions.
+the graph, and a native-HLS stream there may be silent. Neither branch runs on
+a page where `Hls.isSupported()` is true: `hls-loader.ts` keeps a module once
+it has loaded, and both branches are the `else` of that support check. A unit
+test pins this, so a later fallback cannot add a native branch unnoticed.
 
 Where the feature is not offered, the two rows are disabled and give the
 reason: this browser cannot adjust the sound of this player. iPhone and iPad
@@ -169,10 +167,8 @@ speaker mixing only for 1, 2, 4 and 6 channels. Any other count mixes
   rows are disabled for that title, with the reason: this sound has more
   channels than the adjustment can mix.
   - Such a stream must never play through a connected element, because the
-    graph would drop its channels.
-  - If the element is already connected (an earlier title on the same
-    player), it is replaced by a fresh, unconnected one before this stream is
-    attached (see *Replacing the element*).
+    graph would drop its channels. *Keeping a connected element within six
+    channels* explains how the server prevents it.
   - A transcoded stream (2 channels) is always eligible.
 - **Pass-through, both switches off on a connected element** (the viewer
   turned the switches off again):
@@ -224,65 +220,43 @@ speaker mixing only for 1, 2, 4 and 6 channels. Any other count mixes
       published 5.1-to-stereo matrix within 1e-6. No peak bound is promised
       there, as there is none without the graph.
 
-### Replacing the element
+### Keeping a connected element within six channels
 
-This is needed only for the channel rule above. The native-HLS rule never
-needs it: the offer check runs once per page, and neither native branch can
-run while hls.js is supported.
+The element is never replaced. Instead, a connected element is only ever given
+streams of at most six channels, and the server makes sure of that:
 
-**The session is not the element's.** Today one effect both owns the session
-(start, `sessionRef`, `api.stopPlayback()` on cleanup) and captures the
-element for attaching and positioning. It is split in two:
-
-- the **session effect** keeps its current dependencies, and never sees the
-  element revision;
-- an **attachment effect** attaches the session's URL to the current element
-  and applies the start position. It reruns on the element revision.
-
-So a replacement re-attaches the same session. It never starts or stops one.
-
-- The `<video>` becomes state that the player holds (a callback ref with a
-  revision). **Every** effect and callback that captures the element today
-  depends on it, so all of them rebind to the new element. They include:
-  - volume and mute;
-  - the stored volume listener;
-  - speed and `preservesPitch`;
-  - picture in picture;
-  - media session;
-  - wake lock;
-  - fullscreen;
-  - the stall and progress listeners;
-  - the initial-position callback of a resumed direct start.
-
-  The implementer lists each one in the report.
-- The new element takes over, without a jump:
-  - the position;
-  - the paused state;
-  - volume and mute;
-  - speed;
-  - the subtitle tracks;
-  - the session.
-- The retired element is paused, its `src` and hls.js attachment are
-  removed, `load()` is called on it, and it is dropped. Its graph is
-  disconnected. The context stays for the new element only if that element is
-  connected later.
-- **Tests** cover replacement during a same-session track change and during a
-  resumed direct start, each with a speed other than 1 and a volume of 0.5:
-  - the session id is unchanged, and neither `startPlayback` nor
-    `stopPlayback` is called;
-  - the position, speed and volume survive;
-  - the listeners fire on the new element only.
-- The probe reports a two-track file whose first track is stereo and whose
-  second, default track is 7.1. A real media element test plays it, checks
-  that the processing is not offered, and checks that the element stays
-  unconnected.
-- A second real media element test plays a file with a single 5.1 track whose
-  six channels each carry a distinct tone. Through a connected element with
-  both switches off, it checks each tone on its own channel for a
-  6-channel destination, and the speaker downmix for 4 and 2 channels. The
-  selection rule (largest supported layout among the tracks, capped by the
-  maximum) is a unit test of the pure function for maximums of 2, 3, 5, 6 and
-  8. No test relies on which track a browser chooses in a mixed file.
+- **A new capability**, `maxAudioChannels` (an integer from 1 to 8), joins
+  `ClientCapabilities`. The web sends `6` whenever a sound switch is on or the
+  element is already connected, and leaves it out otherwise. Android TV never
+  sends it, so nothing changes there.
+- **With it set**, the server's plan:
+  - copies an audio track only when its channel count is known and no higher
+    than the maximum;
+  - otherwise converts that track as it converts any audio today (stereo AAC);
+  - refuses direct play when any audio track of the file has an unknown count
+    or more channels than the maximum. The browser may pick any of them.
+- **`/track` accepts `maxAudioChannels`** too, and stores it on the session
+  before re-planning. The web sends it on every `/track` while the element is
+  connected, so a switch turned on in the middle of a title also covers a
+  later track or quality change.
+- **A stream already playing above six channels** when a switch is first
+  turned on (switches off at the start, a 7.1 direct file) is not connected.
+  The rows are disabled for that title with the channel reason. The next start
+  carries the capability.
+- **Tests:**
+  - server: a 7.1 track under the capability is converted; a 5.1 one is
+    copied; an unknown count is converted; direct play is refused for a file
+    with a 7.1 second track; `/track` takes the capability; and with no
+    capability, nothing changes;
+  - web: the capability is sent exactly when a switch is on or the element is
+    connected, on start, on recovery and on `/track`.
+- A real media element test plays a file with a single 5.1 track whose six
+  channels each carry a distinct tone. Through a connected element with both
+  switches off, it checks each tone on its own channel for a 6-channel
+  destination, and the speaker downmix for 4 and 2 channels. The selection
+  rule (the largest supported layout among the tracks, capped by the maximum)
+  is a unit test of the pure function for maximums of 2, 3, 5, 6 and 8. No
+  test relies on which track a browser chooses in a mixed file.
 
 ### Volume
 
@@ -327,8 +301,8 @@ element volume is reported before any fix is chosen.
   - `close()` on unmount;
   - every activation case listed above;
   - the rows' placement with a single audio track;
-  - a stream with more than 6 channels, or an unknown count on a copy, never
-    plays through a connected element: a connected one is replaced first.
+  - a stream with more than 6 channels, or an unknown count on a copy, is
+    never connected, and the rows show the channel reason.
 - All ten web catalogues.
 
 ## Part B: a quality limit away from home
