@@ -143,6 +143,7 @@ let seekGone: boolean;
 let sidecarSeekRequests: Array<{ path: string; position: number; seekId: number }>;
 let sidecarPolls: string[];
 let sidecarCoverage: number;
+let sidecarDone = false;
 let heldSidecarSeek: Promise<void> | null;
 let heldSidecarPoll: Promise<void> | null;
 let sidecarSeekFailures: number;
@@ -224,6 +225,7 @@ beforeEach(() => {
   sidecarSeekRequests = [];
   sidecarPolls = [];
   sidecarCoverage = 700;
+  sidecarDone = false;
   heldSidecarSeek = null;
   heldSidecarPoll = null;
   sidecarSeekFailures = 0;
@@ -306,7 +308,7 @@ beforeEach(() => {
       }
       const wait = url.searchParams.get("revision") === "old-held" ? heldSidecarPoll : null;
       return (wait ?? Promise.resolve()).then(() => new Response("WEBVTT\n\n", {
-        headers: { "x-sidecar-complete": "0", "x-sidecar-coverage": String(sidecarCoverage) },
+        headers: { "x-sidecar-complete": sidecarDone ? "1" : "0", "x-sidecar-coverage": String(sidecarCoverage) },
       }));
     }
     if (/^\/api\/playback\/[^/]+\/track$/.test(path) && init?.method === "POST") {
@@ -3097,12 +3099,17 @@ describe("Player sound adjustments", () => {
       subtitles.dispatchEvent(new Event("change", { bubbles: true }));
     });
     await waitUntil(() => trackRequests.length === 3);
+    // The reader finishes before the fix answers, so nothing would bring its track back.
+    sidecarDone = true;
+    sidecarCoverage = 99999;
+    await waitUntil(() => host.querySelector("track") !== null);
     await settle();
 
     await act(async () => { releaseFix(); });
     await settle();
     expect(host.querySelector("video")!.getAttribute("src")).toBe("/api/stream/sess1-fixed");
     expect(subtitles.value).toBe("embedded:0");
+    expect(host.querySelector("track")?.getAttribute("src")).toContain("revision=track-new");
   });
 
   it("leaves the position alone when a channel fix turned a direct answer into a conversion", async () => {

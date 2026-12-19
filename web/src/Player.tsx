@@ -1207,7 +1207,9 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     // A fresh conversion deserves a fresh verdict, even after an earlier one was given up on.
     abandonedRef.current = false;
     recoveryInFlightRef.current = false;
-    if (next.sidecarUrl !== session?.sidecarUrl) { setSidecarReady(false); setSidecarPass(0); }
+    // Judged by the descriptor last set, not the one this closure rendered: a subtitle adopted
+    // since then may already be the reader this stream keeps, and is ready.
+    if (next.sidecarUrl !== currentSessionRef.current?.sidecarUrl) { setSidecarReady(false); setSidecarPass(0); }
     if (next.sidecarUrl !== currentSessionRef.current?.sidecarUrl) {
       sidecarStartRef.current = next.mode === "direct" && directStart !== undefined ? Math.max(0, directStart) : next.offset;
     }
