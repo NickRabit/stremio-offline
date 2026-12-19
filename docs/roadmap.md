@@ -17,7 +17,7 @@ TV is built and works on a real television (owner, 2026-12-10). The watch
 history per film and episode, which the owner put first on 2026-12-10, shipped
 in 0.7.235 and 0.7.237. On 2026-12-12 the owner chose **Trakt** as the next
 item (row 1 below); its six Trakt slices shipped in 0.7.246, 0.7.254 and
-0.7.259, and only Simkl remains of it. Since then the device list (0.7.258),
+0.7.259; the owner declined Simkl on 2026-12-19. Since then the device list (0.7.258),
 related titles sent by an addon (0.7.261) and, chosen by the owner on
 2026-12-16, subtitles after a skip back (0.7.262) have shipped, followed by
 addon rows on the detail (0.7.264 to 0.7.266) and source renewal after a
@@ -49,7 +49,7 @@ metadata store, or scheduler for each platform.
 
 | Order | Current opportunity | What remains |
 | --- | --- | --- |
-| 1 | Trakt done; Simkl remains | Trakt shipped in six slices ([trakt-simkl-spec.md](trakt-simkl-spec.md)): connect and send on the web and desktop (0.7.246); history import with a sync every three hours and **Sync now**, the watchlist as a synced list pinned to Home, and connecting from the Android TV settings with a code and QR (0.7.254); *Mark unwatched* as a history removal, editing the watchlist from here and live scrobbling (0.7.259). Simkl is last, after Trakt has run in daily use. Later, not planned: ratings, a one-time Stremio import. See [Trakt and Simkl](#trakt-and-simkl). |
+| Implemented | Trakt; Simkl declined | Trakt shipped in six slices ([trakt-simkl-spec.md](trakt-simkl-spec.md)): connect and send on the web and desktop (0.7.246); history import with a sync every three hours and **Sync now**, the watchlist as a synced list pinned to Home, and connecting from the Android TV settings with a code and QR (0.7.254); *Mark unwatched* as a history removal, editing the watchlist from here and live scrobbling (0.7.259). The owner declined Simkl on 2026-12-19. Later, not planned: ratings, a one-time Stremio import. See [Trakt and Simkl](#trakt-and-simkl). |
 | Implemented | Second audio language | When a file has no audio track in the first language, the player starts the account's second one instead of a hard-coded English; English by default, can be set to none. Web, desktop and Android TV settings; source ranking and downloads are unchanged (0.7.276). See [Audio tracks and subtitles](playback.md#audio-tracks-and-subtitles). |
 | Implemented | Still watching? | After several episodes in a row that the player started by itself, with no input from the viewer, it pauses and asks whether anyone is still watching instead of counting down to the next one, on the web, desktop and Android TV (0.7.268). Per account: never, or after 2 to 5 episodes, after 3 by default. See [Player controls](playback.md#player-controls). |
 | Implemented | Remembered accounts per device | A device remembers only the accounts that signed in there with their password and second factor or with a phone-approved pairing. Each opens with *Nothing* or a PIN; administrators and two-step accounts require a PIN once one is set and otherwise use the password. One live session per device, expiry, sign-out, removal and migration from the old switcher group are enforced by the server, on the web, desktop and Android TV (0.7.271). [Specification](remembered-accounts-spec.md), [accounts](users.md#switching-profiles). |
@@ -66,11 +66,11 @@ metadata store, or scheduler for each platform.
 | Implemented | Library bulk rename | **Select items → Rename by pattern…**: a film pattern and an episode pattern from `{title}`, `{year}`, `{season}`, `{episode}`, a preview with the reason for every row left alone, never an overwrite, and each item through the journaled single rename. Swaps and chains are refused for now. [Libraries](libraries.md#renaming-by-pattern). |
 | Implemented | Sign-in by code on Android TV and the web | The TV, and since 0.7.175 a signed-out browser, shows a short code and a QR link to it; an account already signed in on a phone or computer inspects and confirms it. No password typed with the remote. Server discovery remains deferred. |
 | Implemented | Watch history per film and episode | Every account keeps a watched mark, play count and last play for each film and episode, with no limit. Check marks on episode cards and marking a film, an episode, a season, everything up to an episode or the whole series watched or unwatched on the web, desktop and Android TV (0.7.235), and in the library's own series and film details (0.7.237). The series pointer that drives Continue watching and follow downloads moves only past a closed run of watched episodes. See [watch-history-spec.md](watch-history-spec.md). |
-| Proposed | Dialogue boost and remote bitrate cap | Dialogue boost and loudness levelling as an FFmpeg filter chosen per account, and a bitrate cap only for viewers outside the home network. See [Player extras](#player-extras). |
+| Proposed | Dialogue boost and remote bitrate cap | Dialogue boost and loudness levelling as an FFmpeg filter chosen per account, and a bitrate cap only for viewers outside the home network. Approved by the owner on 2026-12-19, both as settings. See [Player extras](#player-extras). |
 | Implemented | Player and interface polish | The finish time in the player on the web, desktop and Android TV; seeking on the TV that grows while a direction is held (taps stay 10 s); an account setting on the TV that blurs the stills of unwatched episodes; and a per-device interface size of 100 to 150 % on the web and desktop. See [Player and interface polish](#player-and-interface-polish). |
-| Proposed | Library metadata in NFO files | Read and write `.nfo` files beside the media, so a library survives a reinstall and agrees with Jellyfin or Emby on the same NAS. See [NFO files](#nfo-files). |
+| Proposed | Library metadata in NFO files | Read and write `.nfo` files beside the media, so a library survives a reinstall and agrees with Jellyfin or Emby on the same NAS. Approved by the owner on 2026-12-19, off by default. See [NFO files](#nfo-files). |
 | Implemented | More ratings | Rotten Tomatoes, Metacritic and Letterboxd beside IMDb and TMDB, through MDBList (0.7.215). The key lives in Settings → Services, and the ratings show on web, desktop and Android TV detail. |
-| Proposed | Subtitle sync and ASS/SSA | Automatic alignment of addon subtitles to the audio; styled ASS/SSA subtitles with their own fonts, colours and positions. Styling shipped on the web in 0.7.170 and on Android TV in 0.7.213. See [Subtitles](#subtitles). |
+| Proposed | Subtitle sync and ASS/SSA | Automatic alignment of addon subtitles to the audio; styled ASS/SSA subtitles with their own fonts, colours and positions. Approved by the owner on 2026-12-19. Styling shipped on the web in 0.7.170 and on Android TV in 0.7.213. See [Subtitles](#subtitles). |
 | Implemented | Night audio on the television | Compression, a dialogue lift and a lower bass channel inside the Android TV player, so a quiet evening needs no server transcode (0.7.213). Not on a track passed through to an amplifier; the row says so. See [Night audio on the television](#night-audio-on-the-television). |
 | Implemented | Home spotlight | A slow slideshow of large pictures at the top of Home from up to three rows the account picks in Settings → Home, a click opening the title, like Stremio's Board Spotlight; web and desktop, never for a child (0.7.229). See [Spotlight](home-spec.md#spotlight). |
 | Implemented | Media keys and lock-screen controls | Play, pause, seek and next/previous episode from the keyboard's media keys, the macOS and Windows media overlays, headphones and the phone's lock screen, with the title and poster shown, through the browser's Media Session API in the web and desktop player (0.7.210). See [Media keys and system controls](playback.md#media-keys-and-system-controls). |
@@ -90,9 +90,9 @@ metadata store, or scheduler for each platform.
 | Implemented | Idle screen on the television | After a chosen time without input outside the player (off, 5, 10, 15 or 30 minutes; 10 by default), a slow slideshow of artwork from the account's Tonight and Recently added rows; OK opens the title, any other key returns, and the TV's own sleep settings still apply (0.7.230). See [Idle screen](android-tv-spec.md#idle-screen). |
 | Implemented | Device list per account | Each account sees the browsers, desktop apps and televisions signed in to it, renames them, signs one out remotely or signs out the other devices with the password; administrators see each account's devices with addresses (0.7.258). See [Device list](#device-list). |
 | Implemented | Second subtitle language | A second subtitle language per account (English by default, or none) used when the first is missing anywhere: the first language from the file or an addon wins over the second, the second over nothing. An optional subtitle menu that lists only the two languages, with Off, the current track, untagged tracks and a **More languages** row always there, on the web, desktop and Android TV (0.7.270). See [Audio tracks and subtitles](playback.md#audio-tracks-and-subtitles). |
-| Partly implemented | Zoom and crop in the player | **Fill screen** crops a 21:9 or 4:3 picture to fill a 16:9 screen: on the web and desktop since #291, on Android TV in the Quality panel since 0.7.277, kept per television. Still open: a custom zoom level (Emby 4.10.3). See [Player controls](playback.md#player-controls). |
-| Proposed | Smaller player and library extras | A long press that turns subtitles on or off on the television, and premieres of unfollowed library series in the calendar. The clock in the web player shipped in 0.7.278, the status per title on the web in 0.7.279 and on Android TV in 0.7.280. See [Rechecked on 2026-12-17](#rechecked-on-2026-12-17). |
-| Proposed, later | Send to the television; watch together | Pick a title on the phone and play it on the TV app with the phone as a remote; two devices playing in step. Larger work, after the items above. |
+| Partly implemented | Zoom and crop in the player | **Fill screen** crops a 21:9 or 4:3 picture to fill a 16:9 screen: on the web and desktop since #291, on Android TV in the Quality panel since 0.7.277, kept per television. Still open: a custom zoom level (Emby 4.10.3), approved by the owner on 2026-12-19 as a setting. See [Player controls](playback.md#player-controls). |
+| Implemented | Smaller player and library extras | The owner declined the long press that turns subtitles on or off on the television and premieres of unfollowed library series in the calendar on 2026-12-19. The clock in the web player shipped in 0.7.278, the status per title on the web in 0.7.279 and on Android TV in 0.7.280. See [Rechecked on 2026-12-17](#rechecked-on-2026-12-17). |
+| Proposed, later | Send to the television; watch together | Pick a title on the phone and play it on the TV app with the phone as a remote; two devices playing in step. Approved by the owner on 2026-12-19; larger work, after the items above. |
 | Implemented | Several authenticator apps | Up to five named authenticator apps per account for two-factor sign-in: add one with a code from another app or a recovery code, remove one without touching the rest. See [Accounts](users.md#two-factor-sign-in) and [two-factor-apps-spec.md](two-factor-apps-spec.md). |
 | Implemented | Two-factor sign-in | Authenticator-app codes with recovery codes, optional for adults and mandatory for administrators when chosen; recovery through `ADMIN_PASSWORD_RESET` and the desktop's **Recover an account…**, which since 0.7.176 needs the account's own one-time desktop recovery key. The Android TV app asks for the code itself after the password (0.7.174). See [Accounts](users.md#two-factor-sign-in). |
 | Implemented | Reload after a server update | An open tab, the iPhone home-screen app and the desktop's remote window notice a new server version and reload once at the next safe change of screen, never during playback, with a dialog open or with unsaved text (0.7.172). |
@@ -870,9 +870,9 @@ service's device-code sign-in (no password typed here):
 - show the Trakt watchlist on Home (shipped as a synced list pinned to Home,
   not a new row kind).
 
-Simkl has the same shape and suits people who use it for anime. Keep the
-service's tokens server-side, per account, out of logs and the configuration
-export.
+Simkl has the same shape and suits people who use it for anime; the owner
+declined it on 2026-12-19. The service's tokens stay server-side, per account,
+out of logs and the configuration export.
 
 Specification: [trakt-simkl-spec.md](trakt-simkl-spec.md), every decision
 settled on 2026-12-10 (each adult account connects its own Trakt; the project
@@ -885,7 +885,7 @@ Slices 1 to 4 of the [slice plan](trakt-simkl-spec.md#slice-plan) have
 shipped: connect and send (0.7.246), then import and sync, the watchlist list
 and connecting on Android TV (0.7.254), then slice 6: *Mark unwatched* as a
 history removal, editing the watchlist from here and live scrobbling
-(0.7.259). Next is slice 5, Simkl. A few
+(0.7.259). Slice 5, Simkl, was declined by the owner on 2026-12-19. A few
 [open questions](trakt-simkl-spec.md#open-questions-to-settle-in-slice-1)
 are still unmeasured against Trakt's live API.
 
@@ -932,11 +932,13 @@ Playback speed, picture in picture and subtitle styling are specified in
   followed on Android TV in 0.7.213; see
   [Speed, subtitle appearance and night audio](playback.md#speed-subtitle-appearance-and-night-audio).
 - **Dialogue boost and loudness levelling** (on Plex's roadmap), as an FFmpeg
-  audio filter chosen per account. It turns direct play into a remux or an
+  audio filter chosen per account; approved by the owner on 2026-12-19 as a
+  setting. It turns direct play into a remux or an
   audio transcode, so the player must say so and keep it off by default.
 - **A bitrate cap outside the home network** (Emby 4.9.3's automatic remote
   quality): a limit per account or per connection, used only when the request
-  does not come from the LAN. It depends on telling LAN from remote reliably,
+  does not come from the LAN; approved by the owner on 2026-12-19 as a
+  setting. It depends on telling LAN from remote reliably,
   which is also the configurable LAN address under
   [Access and multi-instance](#access-and-multi-instance).
 
@@ -981,7 +983,8 @@ row. Favourites stay what they are. Decisions, routes and storage are in the
 
 Jellyfin and Emby read and write Kodi-style `.nfo` files; Plex has them on its
 roadmap. Read an `.nfo` as a strong hint during identification, and optionally
-write one after a confirmed match. Writing is off by default and respects
+write one after a confirmed match. The owner approved it on 2026-12-19 with
+the whole feature off by default. Writing is off by default and respects
 read-only libraries and the owner's wish to avoid needless writes on the NAS:
 write only when the file is missing or its content would change.
 
@@ -996,6 +999,9 @@ None of them exists in the code today unless the item says so.
 
 Subtitle styling is specified in
 [player-extras-spec.md](player-extras-spec.md#3-subtitle-styling).
+
+The owner approved automatic subtitle sync and styled ASS/SSA subtitles on
+2026-12-19.
 
 - **Automatic subtitle sync** (NuvioTV 1.1 AutoSync, on by default; Stremio
   redesigned its live sync in October 2026): align an addon subtitle to the
@@ -1178,10 +1184,11 @@ New items; none exists in the code today unless the item says so:
 - **Zoom and crop** (Emby 4.10.3 "smart cover" and custom zoom): fill the
   screen with a 21:9 or 4:3 picture at the cost of its edges. The web player
   already had a Fill screen button (#291); Android TV gained the same in its
-  Quality panel on 2026-12-18. A custom zoom level is still open.
+  Quality panel on 2026-12-18. A custom zoom level is still open; the owner
+  approved it on 2026-12-19 as a setting.
 - **Subtitles on or off with a long press** (NuvioTV 1.2.0 beta 7): on the
-  television, without opening the tracks panel. Goes with
-  [Subtitles after a skip back](#rechecked-on-2026-12-03).
+  television, without opening the tracks panel. Declined by the owner on
+  2026-12-19.
 - **A status per title** (NuvioTV 1.2.0 beta 7, Simkl): watching, planned,
   finished or dropped, set from watching where it can be, used as a library
   filter, and a dropped series leaves Continue watching. Fits beside Simkl,
@@ -1190,7 +1197,7 @@ New items; none exists in the code today unless the item says so:
   detail opens the same five choices in a side panel.
 - **Premieres of library series that are not followed** (NuvioTV 1.2.0
   beta 6): the calendar shows new episodes of series in a library even when
-  nobody follows them.
+  nobody follows them. Declined by the owner on 2026-12-19.
 - **A clock in the web player** (Stremio Web 6.2) — implemented in 0.7.278:
   the time of day sits in the web and desktop player's head beside the close
   button, as the Android TV player already showed it.
