@@ -18,7 +18,9 @@ const soundMock = vi.hoisted(() => ({
   captured: false,
   waiting: false,
   activate: vi.fn(),
+  holds: [] as boolean[],
   reset() {
+    this.holds = [];
     this.supported = false;
     this.eligible = false;
     this.connected = false;
@@ -30,7 +32,7 @@ const soundMock = vi.hoisted(() => ({
 
 vi.mock("./use-player-sound", () => ({
   elementCaptured: () => soundMock.captured,
-  usePlayerSound: () => ({
+  usePlayerSound: (_video: unknown, _session: unknown, _prefs: unknown, hold?: boolean) => (soundMock.holds.push(Boolean(hold)), {
     supported: soundMock.supported,
     eligible: soundMock.eligible,
     connected: soundMock.connected,
@@ -2545,6 +2547,51 @@ describe("Player sound adjustments", () => {
     expect(seekRequests[0]!.body).toMatchObject({ maxAudioChannels: 6 });
   });
 
+  it("still clears the channel cap after a seek that kept the generation planned under it", async () => {
+    localStorage.setItem("player-sound", JSON.stringify({ dialogue: true, level: false }));
+    const media = installMediaSession();
+    sessionShape = {
+      mode: "transcode", url: "/api/playback/sess1/1/master.m3u8", acceleration: true,
+      audioTracks: [{ index: 0, codec: "aac", channels: 2 }, { index: 1, codec: "aac", channels: 2 }],
+    };
+    await render();
+    expect(playbackPosts[0]!.capabilities).toMatchObject({ maxAudioChannels: 6 });
+    await openSettings();
+    await click(soundSwitch("Boost dialogue")!);
+    const base = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), "http://localhost").pathname;
+      if (path === "/api/playback/sess1/seek" && init?.method === "POST") {
+        seekRequests.push({ path, time: 0, body: JSON.parse(String(init.body)) as Record<string, unknown> });
+        return Promise.resolve(json({ ...session(), seekRestored: true }));
+      }
+      return base(input, init);
+    }));
+    const video = host.querySelector<HTMLVideoElement>("video")!;
+    let position = 42;
+    Object.defineProperty(video, "currentTime", {
+      configurable: true, get: () => position, set: (value: number) => { position = value; },
+    });
+    await act(async () => { video.dispatchEvent(new Event("timeupdate", { bubbles: true })); });
+    seekRequests = [];
+
+    await act(async () => { media.handlers.get("seekforward")!({ action: "seekforward" }); });
+    await settle();
+    expect(seekRequests).toHaveLength(1);
+    expect(seekRequests[0]!.body!.maxAudioChannels).toBeNull();
+
+    const audio = host.querySelector<HTMLSelectElement>('select[aria-label="Audio track"]')!;
+    const before = trackRequests.length;
+    await act(async () => {
+      audio.value = "1";
+      audio.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await waitUntil(() => trackRequests.length === before + 1);
+
+    // The kept generation still runs under the cap, so the change asks again to clear it.
+    expect(trackRequests.at(-1)!.maxAudioChannels).toBeNull();
+  });
+
   it("drops a subtitle answer that a seek overtook, keeping the seek's stream", async () => {
     const media = installMediaSession();
     const native = vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockImplementation((type: string) => /mpegurl/i.test(type) ? "maybe" : "");
@@ -2621,6 +2668,27 @@ describe("Player sound adjustments", () => {
 
     expect(trackRequests[1]).toEqual({ maxAudioChannels: 6, time: expect.any(Number) });
     expect([...host.querySelectorAll("button")].some((node) => node.textContent === "Convert the sound to adjust it")).toBe(false);
+  });
+
+  it("holds the first capture while a track change is on its way", async () => {
+    sessionShape = { audioTracks: [{ index: 0, codec: "aac", channels: 2 }, { index: 1, codec: "aac", channels: 8 }] };
+    await render();
+    await openSettings();
+    let release!: () => void;
+    heldTrack = new Promise<void>((resolve) => { release = resolve; });
+    const audio = host.querySelector<HTMLSelectElement>('select[aria-label="Audio track"]')!;
+    await act(async () => {
+      audio.value = "1";
+      audio.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await waitUntil(() => trackRequests.length === 1);
+    await click(soundSwitch("Boost dialogue")!);
+    expect(soundMock.holds.at(-1)).toBe(true);
+
+    heldTrack = null;
+    await act(async () => { release(); });
+    await settle();
+    expect(soundMock.holds.at(-1)).toBe(false);
   });
 
   it("never attaches what answers the channel note", async () => {

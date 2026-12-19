@@ -585,11 +585,13 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   /** The session on screen, for handlers created by an earlier render (hls.js, the ping loop). */
   const currentSessionRef = useRef(session);
   currentSessionRef.current = session;
-  const sound = usePlayerSound(open ? soundVideo : null, session, soundPrefs);
+  // An answer on its way may be one sent without the cap: an element is first captured only once
+  // it is in, so an unfit stream it brings plays natively rather than through a graph it breaks.
+  // Read at render; the player renders on every time update, and once a transition settles.
+  const soundHold = seekInFlightRef.current || recoveryInFlightRef.current;
+  const sound = usePlayerSound(open ? soundVideo : null, session, soundPrefs, soundHold);
   const soundPrefsRef = useRef(soundPrefs);
   soundPrefsRef.current = soundPrefs;
-  const soundSupportedRef = useRef(sound.supported);
-  soundSupportedRef.current = sound.supported;
   const soundConnectedRef = useRef(sound.connected);
   soundConnectedRef.current = sound.connected;
   const soundLimitedSessionRef = useRef<string | null>(null);
@@ -1473,7 +1475,9 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
         try {
           const channels = trackSoundCapability(id);
           next = escalating ? await api.escalatePlayback(id, requested, stalled, channels) : await api.seekPlayback(id, requested, channels);
-          settleTrackSoundCapability(id, channels);
+          // A seek that kept the playing generation kept the cap that generation was planned
+          // under too, so a cleared cap is still the server's until the next restart clears it.
+          if (!next.seekRestored) settleTrackSoundCapability(id, channels);
         }
         catch (value) {
           if (epoch !== seekEpochRef.current) return;
@@ -1541,7 +1545,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
         }
         if (recoveredDirectAt !== null) {
           // Held until the element can take it, so whatever reads the position meanwhile -- a
-          // channel fix above all -- sees where the film is meant to be.
+          // recovery above all -- sees where the film is meant to be.
           directStartRef.current = recoveredDirectAt;
           const attached = sourceEpochRef.current;
           const moveDirect = () => {

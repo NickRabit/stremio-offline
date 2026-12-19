@@ -21,6 +21,8 @@ export function usePlayerSound(
   video: HTMLVideoElement | null,
   session: PlaybackSession | null,
   prefs: SoundPrefs,
+  /** While true an element not captured yet is left alone: the answer on its way may be unfit. */
+  holdCapture = false,
 ): { supported: boolean; eligible: boolean; connected: boolean; waiting: boolean; activate(): void } {
   const hlsSupportKnownRef = useRef<boolean | null>(null);
   const [supported, setSupported] = useState(() => {
@@ -176,24 +178,26 @@ export function usePlayerSound(
     resumeRef.current();
   }, [clearResumeTimer, needsSound]);
 
+  // Asked again with every new stream until it is known: the module load can fail once and
+  // succeed when the player itself asks for it, and a stream is what the answer matters for.
   useEffect(() => {
+    if (hlsSupportKnownRef.current) return;
     const Hls = hlsIfLoaded();
     if (Hls) {
-      if (!hlsSupportKnownRef.current) {
-        hlsSupportKnownRef.current = true;
-        setSupported(soundSupported(Hls.isSupported()));
-      }
+      hlsSupportKnownRef.current = true;
+      setSupported(soundSupported(Hls.isSupported()));
       return;
     }
     let live = true;
     void loadHls().then((loaded) => {
+      if (!live) return;
       hlsSupportKnownRef.current = true;
-      if (live) setSupported(soundSupported(loaded.isSupported()));
+      setSupported(soundSupported(loaded.isSupported()));
     }, () => {
       if (live) setSupported(false);
     });
     return () => { live = false; };
-  }, []);
+  }, [session]);
 
   useEffect(() => {
     const ctx = contextRef.current;
@@ -212,6 +216,12 @@ export function usePlayerSound(
     }
 
     let source = sources.get(currentVideo);
+    if (!source && holdCapture) {
+      graphRef.current?.dispose();
+      graphRef.current = null;
+      setConnected(false);
+      return;
+    }
     if (!source) {
       source = ctx.createMediaElementSource(currentVideo);
       sources.set(currentVideo, source);
@@ -224,7 +234,7 @@ export function usePlayerSound(
       : buildSoundGraph(ctx, source, prefsRef.current, channels);
     setConnected(!unfit);
     setWaiting(false);
-  }, [activated, channels, ctxState, eligible, prefs.dialogue, prefs.level, switchedOn, supported, video]);
+  }, [activated, channels, ctxState, eligible, holdCapture, prefs.dialogue, prefs.level, switchedOn, supported, video]);
 
   useEffect(() => {
     const ctx = contextRef.current;

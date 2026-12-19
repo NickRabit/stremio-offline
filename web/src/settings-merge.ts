@@ -16,9 +16,13 @@ const ACCOUNT_OPTIONAL = ["subtitleStyle", "subtitleStyleHdr", "remoteQuality"] 
 
 /** A full settings answer laid over `current`: an optional key the answer leaves out is the
  *  signed-in account's default, never a value kept from whoever was signed in before. */
+/** Optional instance keys the server stores as their absence once cleared: an answer without
+ *  one means it is gone, perhaps cleared elsewhere, never that the old value still holds. */
+const INSTANCE_OPTIONAL = ["homeNetworks", "remoteQualityDefault"] as const;
+
 export function loadedSettings(current: Settings, next: Partial<Settings>): Settings {
   const merged = { ...current, ...next };
-  for (const key of ACCOUNT_OPTIONAL) if (!(key in next)) delete merged[key];
+  for (const key of [...ACCOUNT_OPTIONAL, ...INSTANCE_OPTIONAL]) if (!(key in next)) delete merged[key];
   return merged;
 }
 

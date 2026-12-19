@@ -35,6 +35,13 @@ describe("loadedSettings", () => {
     expect(next.subtitleStyleHdr).toEqual(hdr);
   });
 
+  it("drops home networks and a default limit cleared elsewhere", () => {
+    const admin = { ...current, homeNetworks: ["192.168.0.0/16"], remoteQualityDefault: 720 } as unknown as Settings;
+    const next = loadedSettings(admin, { uiLanguage: "en" } as Settings);
+    expect("homeNetworks" in next).toBe(false);
+    expect("remoteQualityDefault" in next).toBe(false);
+  });
+
   it("clears the styles before an answer arrives or when none will", () => {
     const next = withoutAccountSettings(current);
     expect("subtitleStyle" in next).toBe(false);

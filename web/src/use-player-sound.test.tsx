@@ -10,11 +10,13 @@ const hls = vi.hoisted(() => {
     loaded: true,
     supported: true,
     loadGate: null as Promise<void> | null,
+    loadFails: false,
     isSupported: vi.fn(() => value.supported),
     reset() {
       value.loaded = true;
       value.supported = true;
       value.loadGate = null;
+      value.loadFails = false;
       value.isSupported.mockClear();
     },
   };
@@ -25,6 +27,7 @@ vi.mock("./hls-loader", () => ({
   hlsIfLoaded: () => hls.loaded ? { isSupported: hls.isSupported } : undefined,
   loadHls: async () => {
     if (hls.loadGate) await hls.loadGate;
+    if (hls.loadFails) throw new Error("The module could not be fetched");
     return { isSupported: hls.isSupported };
   },
 }));
@@ -156,14 +159,14 @@ let value: HookValue;
 let video: HTMLVideoElement;
 let paused = false;
 
-function Harness({ currentSession, prefs }: { currentSession: PlaybackSession; prefs: SoundPrefs }) {
-  value = usePlayerSound(video, currentSession, prefs);
+function Harness({ currentSession, prefs, hold = false }: { currentSession: PlaybackSession; prefs: SoundPrefs; hold?: boolean }) {
+  value = usePlayerSound(video, currentSession, prefs, hold);
   return null;
 }
 
-const render = async (currentSession: PlaybackSession, prefs: SoundPrefs) => {
+const render = async (currentSession: PlaybackSession, prefs: SoundPrefs, hold = false) => {
   await act(async () => {
-    root.render(<Harness currentSession={currentSession} prefs={prefs} />);
+    root.render(<Harness currentSession={currentSession} prefs={prefs} hold={hold} />);
   });
   await act(async () => { await Promise.resolve(); });
 };
@@ -232,6 +235,41 @@ describe("usePlayerSound", () => {
 
     expect(value.supported).toBe(true);
     expect(hls.isSupported).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks again with the next stream when the module failed to load once", async () => {
+    hls.loaded = false;
+    hls.loadFails = true;
+    await render(session(), { dialogue: false, level: false });
+    await flush();
+    expect(value.supported).toBe(false);
+
+    // The player's own load succeeds later.
+    hls.loadFails = false;
+    hls.loaded = true;
+    await render(session({ id: "two" }), { dialogue: false, level: false });
+    await flush();
+
+    expect(value.supported).toBe(true);
+  });
+
+  it("captures an element only once no answer is on its way, so an unfit one plays natively", async () => {
+    await render(session(), { dialogue: true, level: false }, true);
+    await act(async () => { value.activate(); });
+    await flush();
+    const context = FakeAudioContext.instances[0]!;
+    expect(context.sourceCalls).toHaveLength(0);
+    expect(value.connected).toBe(false);
+
+    // The answer was sent before the switch went on and breaks the cap: left to the element.
+    await render(session({ id: "two", audioTracks: [{ index: 0, codec: "aac", channels: 8 }] }), { dialogue: true, level: false }, false);
+    await flush();
+    expect(context.sourceCalls).toHaveLength(0);
+
+    await render(session({ id: "three" }), { dialogue: true, level: false }, false);
+    await flush();
+    expect(context.sourceCalls).toHaveLength(1);
+    expect(value.connected).toBe(true);
   });
 
   it("waits without connecting when a stored switch has had no gesture", async () => {

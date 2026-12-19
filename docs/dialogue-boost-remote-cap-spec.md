@@ -168,7 +168,13 @@ speaker mixing only for 1, 2, 4 and 6 channels. Any other count mixes
   channels than the adjustment can mix.
   - Such a stream must never play through a connected element, because the
     graph would drop its channels. *Keeping a connected element within six
-    channels* explains how the server prevents it.
+    channels* explains how the server prevents it. An element is first
+    captured only while no transition (seek, track change, recovery) is on its
+    way, so an answer sent without the cap reaches an uncaptured element and
+    plays natively. Only an element captured earlier can still meet one (its
+    request was sent in the moment between a switch going on and its first
+    capture being held); it hears it through the plain pass-through until the
+    viewer converts it or the next restart, which carries the cap.
   - A transcoded stream (2 channels) is always eligible.
 - **Pass-through, both switches off on a connected element** (the viewer
   turned the switches off again):
