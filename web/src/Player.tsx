@@ -1654,12 +1654,15 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     const id = sessionRef.current; if (!id) return;
     setError("");
     const epoch = beginSidecarMove();
+    const attached = sourceEpochRef.current;
     try {
       const next = await api.setTrack(id, { subtitle, time: timeRef.current });
       if (sessionRef.current !== next.id) return;
       if (next.subtitleTrack !== null) subtitlePreferenceRef.current = next.subtitleTracks[next.subtitleTrack]?.language ?? subtitlePreferenceRef.current;
       onPreferences?.({ audioLanguage: audioPreferenceRef.current, subtitleLanguage: subtitlePreferenceRef.current });
-      setSession(next);
+      // A stream attached while this answer was on its way is newer: its descriptor stays, or the
+      // player would judge the audio it plays (the channel cap above all) by a retired one.
+      if (attached === sourceEpochRef.current) setSession(next);
       if (epoch === sidecarMoveEpochRef.current) {
         finishSidecarMove(epoch, next.sidecarUrl, timeRef.current, next.id);
       } else {
@@ -1854,9 +1857,20 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     if (soundLimitedSessionRef.current === id || !soundCapabilityNeeded()) return;
     if (!soundEligible(current)) { void changeTrack({}, true); return; }
     // The stream already meets the cap, so the server only notes it and never restarts: the
-    // answer has nothing to attach, and attaching it could only bring back an older generation.
+    // answer has nothing to attach, and attaching an older one could only bring back a retired
+    // generation. Should the server restart all the same -- the stream it plays broke the cap
+    // after all -- its answer is the stream now playing, and that one is attached.
     soundLimitedSessionRef.current = id;
-    api.setTrack(id, { maxAudioChannels: 6, time: timeRef.current }).catch((value) => {
+    const sent = sourceEpochRef.current;
+    const at = timeRef.current;
+    api.setTrack(id, { maxAudioChannels: 6, time: at }).then((answer: unknown) => {
+      if (sessionRef.current !== id || sent !== sourceEpochRef.current || seekInFlightRef.current) return;
+      if (!describesStream(id, answer) || answer.url === currentSessionRef.current?.url) return;
+      report("WARN", "The server converted a stream the player took to meet the channel cap", { ...context(), phase: "track" });
+      const epoch = beginSidecarMove();
+      applySession(answer, true, at);
+      finishSidecarMove(epoch, answer.sidecarUrl, at, answer.id);
+    }).catch((value) => {
       if (soundLimitedSessionRef.current === id) soundLimitedSessionRef.current = null;
       report("WARN", `Channel limit not sent: ${value instanceof Error ? value.message : String(value)}`, { ...context(), phase: "track" });
     });

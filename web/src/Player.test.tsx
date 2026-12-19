@@ -2929,6 +2929,55 @@ describe("Player sound adjustments", () => {
     expect(host.querySelector(".player-error")).toBeNull();
   });
 
+  it("keeps the descriptor of a stream attached while a subtitle answer was on its way", async () => {
+    sessionShape = {
+      audioTracks: [{ index: 0, codec: "aac", channels: 2 }, { index: 1, codec: "aac", channels: 8 }],
+      subtitleTrack: null,
+      subtitleTracks: [{ index: 0, language: "en", codec: "subrip" }],
+    };
+    trackShape = (body) => body.subtitle === 0 ? { url: "/api/stream/sess1", audioTrack: 0, subtitleTrack: 0 }
+      : body.audio === 1 ? { url: "/api/stream/sess1-eight", audioTrack: 1 } : undefined;
+    await render();
+    await openSettings();
+    let release!: () => void;
+    heldTrack = new Promise<void>((resolve) => { release = resolve; });
+    const subtitles = [...host.querySelectorAll<HTMLSelectElement>("select")]
+      .find((node) => [...node.options].some((option) => option.value === "embedded:0"))!;
+    await act(async () => {
+      subtitles.value = "embedded:0";
+      subtitles.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await waitUntil(() => trackRequests.length === 1);
+    heldTrack = null;
+    const audio = host.querySelector<HTMLSelectElement>('select[aria-label="Audio track"]')!;
+    await act(async () => {
+      audio.value = "1";
+      audio.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await waitUntil(() => trackRequests.length === 2);
+    await settle();
+    expect(host.querySelector("video")!.getAttribute("src")).toBe("/api/stream/sess1-eight");
+
+    await act(async () => { release(); });
+    await settle();
+    expect(audio.value).toBe("1");
+  });
+
+  it("attaches the answer when the server converts a stream the player took to meet the cap", async () => {
+    const native = vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockImplementation((type: string) => /mpegurl/i.test(type) ? "maybe" : "");
+    trackShape = (body) => body.maxAudioChannels === 6
+      ? { mode: "transcode", url: "/api/playback/sess1/2/master.m3u8", copy: { video: true, audio: false } }
+      : undefined;
+    await render();
+    await openSettings();
+    await click(soundSwitch("Boost dialogue")!);
+    await waitUntil(() => trackRequests.length === 1);
+    await settle();
+
+    expect(host.querySelector("video")!.getAttribute("src")).toBe("/api/playback/sess1/2/master.m3u8");
+    native.mockRestore();
+  });
+
   it("leaves the position alone when a channel fix turned a direct answer into a conversion", async () => {
     sessionShape = {
       mode: "transcode", url: "/api/playback/sess1/1/master.m3u8", quality: 720, copy: { video: false, audio: false },
