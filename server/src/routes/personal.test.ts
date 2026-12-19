@@ -877,6 +877,50 @@ test("title status rejects invalid input and leaves an unbound film without a st
   })).status, 400);
 });
 
+test("an unbound show's status follows a later play of one of its files", async (t) => {
+  const harness = await mount([filmLibrary]);
+  t.after(harness.close);
+  const folder = "lib_00000001/Shows/Local";
+  const file = `${folder}/Season 01/Local - S01E02.mp4`;
+  harness.units.push({ key: folder, kind: "series", relative: "Shows/Local", sampleFiles: [file] });
+  const path = `/api/title-status/series/${encodeURIComponent(`local:${folder}`)}`;
+
+  const set = await api(harness.base, path, { method: "PUT", user: ALICE, body: { status: "dropped" } });
+  assert.deepEqual(await set.json(), { enabled: true, status: "dropped", explicit: true });
+  (harness.data(ALICE).titleStatus![`series:local:${folder}`] as StoredTitleStatus).updatedAt = "2020-01-01T00:00:00.000Z";
+
+  await api(harness.base, "/api/progress", {
+    method: "POST",
+    user: ALICE,
+    body: { key: `file:${file}`, path: file, title: "Local", position: 30, duration: 100 },
+  });
+
+  assert.deepEqual(await (await api(harness.base, path, { user: ALICE })).json(),
+    { enabled: true, status: "watching", explicit: false });
+});
+
+test("a watched mark retires an older explicit status, so unmarking does not bring it back", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const path = "/api/title-status/movie/tt1";
+  await api(harness.base, path, { method: "PUT", user: ALICE, body: { status: "dropped" } });
+  (harness.data(ALICE).titleStatus!["movie:tt1"] as StoredTitleStatus).updatedAt = "2020-01-01T00:00:00.000Z";
+  harness.data(ALICE).titleStatus!["series:tt1"] = { status: "planned", updatedAt: "2020-01-01T00:00:00.000Z", ids: ["tt1"] };
+
+  await api(harness.base, "/api/watched", { method: "POST", user: ALICE, body: { type: "movie", id: "tt1", scope: "title", watched: true } });
+  assert.deepEqual(await (await api(harness.base, path, { user: ALICE })).json(), { enabled: true, status: "finished", explicit: false });
+  await api(harness.base, "/api/watched", { method: "POST", user: ALICE, body: { type: "movie", id: "tt1", scope: "title", watched: false } });
+
+  assert.deepEqual(await (await api(harness.base, path, { user: ALICE })).json(), { enabled: true, status: null, explicit: false });
+  assert.deepEqual(Object.keys(harness.data(ALICE).titleStatus!), ["series:tt1"], "only the film's own status went");
+
+  // A status chosen after the mark stays: an unmark is not activity.
+  await api(harness.base, "/api/watched", { method: "POST", user: ALICE, body: { type: "movie", id: "tt1", scope: "title", watched: true } });
+  await api(harness.base, path, { method: "PUT", user: ALICE, body: { status: "dropped" } });
+  await api(harness.base, "/api/watched", { method: "POST", user: ALICE, body: { type: "movie", id: "tt1", scope: "title", watched: false } });
+  assert.deepEqual(await (await api(harness.base, path, { user: ALICE })).json(), { enabled: true, status: "dropped", explicit: true });
+});
+
 test("POST /api/watched marks a film both ways and answers like GET", async (t) => {
   const harness = await mount();
   t.after(harness.close);

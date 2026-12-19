@@ -2657,7 +2657,8 @@ p.next-episode b{color:var(--accent2)}
 .source-file{flex-basis:100%;min-width:0;max-width:100%;font:500 12px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .detail-ratings{display:flex;flex-wrap:wrap;gap:6px;container-type:inline-size}
 .detail-rate{display:inline-flex;flex:none;white-space:nowrap;align-items:center;gap:6px;height:28px;padding:0 8px;border-radius:8px;background:#ffffff10;border:1px solid #ffffff1c;font-size:13px;font-weight:700}
-.detail-rate b{font-size:10px;font-weight:900;letter-spacing:.4px;padding:2px 4px;border-radius:3px}
+/* A logo sits on its own colour: the shadow that keeps the scores readable over a backdrop smears its dark letters. */
+.detail-rate b{font-size:10px;font-weight:900;letter-spacing:.4px;padding:2px 4px;border-radius:3px;text-shadow:none}
 .detail-rate .imdb{background:#f5c518;color:#111}
 .detail-rate .tmdb{background:linear-gradient(90deg,#90cea1,#01b4e4);color:#0d253f}
 .detail-rate .rt{background:#fa320a;color:#fff}

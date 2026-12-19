@@ -216,13 +216,16 @@ export function registerContentRoutes(app: express.Application, deps: ContentDep
     const statusPaths = onlyStatus === undefined ? undefined : new Set<string>();
     const statusTrees: Array<{ root: string; paths: Set<string> }> = [];
     if (statusPaths) {
-      const statusMemo: TitleStatusMemo = {};
+      const statusMemo: TitleStatusMemo = { units: progressUnits };
       for (const unit of progressUnits) {
         const relative = relativeKeyIn(library.id, unit.key);
         if (relative === undefined) continue;
         const record = knownEntryForUnit(unit, progressRecords)?.record;
-        if ((record?.type !== "movie" && record?.type !== "series")
-          || deps.titleStatusOfIds(req, record.type, [record.id], statusMemo).status !== onlyStatus) continue;
+        // An unbound show keeps its status under its folder's `local:` id, the one its page asks for.
+        const title = record?.type === "movie" || record?.type === "series"
+          ? { type: record.type as "movie" | "series", id: record.id }
+          : !record && unit.kind === "series" ? { type: "series" as const, id: `local:${unit.key}` } : undefined;
+        if (!title || deps.titleStatusOfIds(req, title.type, [title.id], statusMemo).status !== onlyStatus) continue;
         const paths = new Set<string>([relative]);
         const rootDepth = relative.split("/").length;
         for (const sample of unit.sampleFiles) {

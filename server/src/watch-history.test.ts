@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { emptyUserData } from "./users.js";
+import { emptyUserData, type UserData } from "./users.js";
 import {
   contiguousWatchedEnd,
   filmWatchState,
@@ -8,6 +8,7 @@ import {
   isFilmWatched,
   markItem,
   recordFinishedPlay,
+  remoteWatchedTitles,
   seriesWatchState,
   watchedItemKey,
   watchedItemsOf,
@@ -303,4 +304,20 @@ test("the episode reading rule prefers rows and remote flags to either kind of f
   data.watchedFloors = { tt1: { season: 0, episode: 2, at: "2025-01-01T00:00:00.000Z" } };
   assert.equal(isEpisodeWatched(data, ["tt1"], 0, 1), true, "a season-0 floor covers a special");
   assert.equal(isFilmWatched(data, ["tt1"]), false);
+});
+
+test("the remote watched index answers films the way the per-film scan does", () => {
+  const data = {
+    remoteMedia: {
+      a: { provider: "jellyfin", watched: true, title: { type: "movie", id: "tt1" } },
+      b: { provider: "plex", watched: false, title: { type: "movie", id: "tt2" } },
+      c: { provider: "other", watched: true, title: { type: "movie", id: "tt3" } },
+      d: { watched: true, title: { type: "series", id: "tt4" } },
+    },
+  } as unknown as UserData;
+  const index = remoteWatchedTitles(data);
+  for (const id of ["tt1", "tt2", "tt3", "tt4"]) {
+    assert.deepEqual(filmWatchState(data, [id], index), filmWatchState(data, [id]), id);
+  }
+  assert.equal(filmWatchState(data, ["tt1"], index).source, "remote");
 });

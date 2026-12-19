@@ -1191,6 +1191,28 @@ test("GET /api/library/browse filters by effective title status and keeps ancest
   assert.equal(invalid.items.length, 3);
 });
 
+test("a status filter lists an unbound show by the local id its page keeps the status under", async (t) => {
+  const root = await makeRoot();
+  await put(root, "Shows/Local/Season 01/Local - S01E01.mkv");
+  const folder = "lib_00000001/Shows/Local";
+  const episode = `${folder}/Season 01/Local - S01E01.mkv`;
+  const harness = await mount([library("lib_00000001", root)], [], () => [], {
+    units: [{ key: folder, kind: "series" as const, relative: "Shows/Local", sampleFiles: [episode] }],
+    records: {},
+    titleStatus: {
+      [`series:local:${folder}`]: { status: "dropped", updatedAt: "2025-01-02T00:00:00.000Z", ids: [`local:${folder}`] },
+    },
+  });
+  t.after(async () => { await harness.close(); await rm(root, { recursive: true, force: true }); });
+
+  const dropped = await (await api(harness.base, "/api/library/browse?path=Shows&status=dropped")).json() as
+    { items: Array<{ path: string }> };
+  assert.deepEqual(dropped.items.map((item) => item.path), ["Shows/Local"]);
+  const watching = await (await api(harness.base, "/api/library/browse?path=Shows&status=watching")).json() as
+    { items: Array<{ path: string }> };
+  assert.deepEqual(watching.items, []);
+});
+
 test("a status filter lists a matching series folder and every folder and episode inside it", async (t) => {
   const root = await makeRoot();
   await put(root, "Shows/Show/Season 1/S01E01.mkv");
