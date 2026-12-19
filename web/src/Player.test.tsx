@@ -154,6 +154,7 @@ let sidecarReplacementUrl: string | undefined;
 let trackRequests: Array<Record<string, unknown>>;
 let heldTrack: Promise<void> | null;
 let trackStatus: number;
+let trackShape: ((body: Record<string, unknown>) => Record<string, unknown> | undefined) | null;
 let pingRequests: string[];
 let pingBodies: unknown[];
 let pingStatus: number;
@@ -233,6 +234,7 @@ beforeEach(() => {
   trackRequests = [];
   heldTrack = null;
   trackStatus = 200;
+  trackShape = null;
   pingRequests = [];
   pingBodies = [];
   pingStatus = 204;
@@ -313,6 +315,7 @@ beforeEach(() => {
       if (trackStatus !== 200) return Promise.resolve(json({ error: "failed", code: "INTERNAL" }, trackStatus));
       return (heldTrack ?? Promise.resolve()).then(() => json({
         ...session(),
+        ...(trackShape?.(body) ?? {}),
         ...(body.quality === undefined ? {} : { quality: body.quality }),
         ...(body.subtitle === undefined ? {} : {
           subtitleTrack: body.subtitle,
@@ -2610,7 +2613,9 @@ describe("Player sound adjustments", () => {
     native.mockRestore();
   });
 
-  it("attaches only the track change that started last, whichever answer comes back first", async () => {
+  it("runs a second track change only after the first one's answer is attached", async () => {
+    // Should the second fail, the server keeps the first one's generation: it must be the one
+    // playing, never the generation the first change retired.
     sessionShape = {
       audioTracks: [
         { index: 0, codec: "aac", channels: 2 }, { index: 1, codec: "aac", channels: 2 }, { index: 2, codec: "aac", channels: 2 },
@@ -2629,21 +2634,60 @@ describe("Player sound adjustments", () => {
     heldTrack = new Promise<void>((resolve) => { releaseFirst = resolve; });
     await choose("1");
     await waitUntil(() => trackRequests.length === 1);
-    let releaseSecond!: () => void;
-    heldTrack = new Promise<void>((resolve) => { releaseSecond = resolve; });
     await choose("2");
-    await waitUntil(() => trackRequests.length === 2);
-    heldTrack = null;
-
-    sessionShape = { ...sessionShape, audioTrack: 2 };
-    await act(async () => { releaseSecond(); });
     await settle();
-    expect(audio.value).toBe("2");
+    expect(trackRequests).toHaveLength(1);
 
-    sessionShape = { ...sessionShape, audioTrack: 1 };
+    sessionShape = { ...sessionShape, url: "/api/stream/sess1-first", audioTrack: 1 };
+    trackStatus = 500;
     await act(async () => { releaseFirst(); });
+    await waitUntil(() => trackRequests.length === 2);
     await settle();
-    expect(audio.value).toBe("2");
+
+    expect(trackRequests[1]).toMatchObject({ audio: 2 });
+    expect(host.querySelector("video")!.getAttribute("src")).toBe("/api/stream/sess1-first");
+  });
+
+  it("leaves the position alone when a channel fix turned a direct answer into a conversion", async () => {
+    sessionShape = {
+      mode: "transcode", url: "/api/playback/sess1/1/master.m3u8", quality: 720, copy: { video: false, audio: false },
+      audioTracks: [{ index: 0, codec: "aac", channels: 8 }],
+    };
+    const native = vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockImplementation((type: string) => /mpegurl/i.test(type) ? "maybe" : "");
+    await render();
+    await openSettings();
+    const video = host.querySelector<HTMLVideoElement>("video")!;
+    let position = 60;
+    const writes: number[] = [];
+    Object.defineProperty(video, "currentTime", {
+      configurable: true, get: () => position, set: (value: number) => { writes.push(value); position = value; },
+    });
+    Object.defineProperty(video, "readyState", { configurable: true, get: () => 4 });
+    await act(async () => { video.dispatchEvent(new Event("timeupdate", { bubbles: true })); });
+
+    let release!: () => void;
+    heldTrack = new Promise<void>((resolve) => { release = resolve; });
+    const quality = host.querySelector<HTMLSelectElement>('select[aria-label="Quality"]')!;
+    await act(async () => {
+      quality.value = "original";
+      quality.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await waitUntil(() => trackRequests.length === 1);
+    await click(soundSwitch("Boost dialogue")!);
+    // The first answer is the eight-channel original, played directly; the fix converts it.
+    sessionShape = { ...sessionShape, mode: "direct", url: "/api/stream/sess1", quality: null, copy: undefined };
+    trackShape = (body) => body.maxAudioChannels === 6 && body.quality === undefined
+      ? { mode: "transcode", url: "/api/playback/sess1/2/master.m3u8", offset: 60, copy: { video: true, audio: false } }
+      : undefined;
+    heldTrack = null;
+    await act(async () => { release(); });
+    await waitUntil(() => trackRequests.length === 2);
+    await settle();
+
+    expect(trackRequests[1]).toEqual({ maxAudioChannels: 6, time: 60 });
+    expect(video.getAttribute("src")).toBe("/api/playback/sess1/2/master.m3u8");
+    expect(writes).not.toContain(60);
+    native.mockRestore();
   });
 
   it("uses hls.js, not the native HLS branch, whenever Hls.isSupported is true", async () => {

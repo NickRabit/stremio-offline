@@ -523,8 +523,8 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const seekInFlightRef = useRef(false);
   /** Bumped by every stream attached, so an answer that a later one overtook can tell. */
   const sourceEpochRef = useRef(0);
-  /** Bumped by every track change, so the one that started last is the one that attaches. */
-  const trackEpochRef = useRef(0);
+  /** The track change in progress, so the next one waits for it. */
+  const trackQueueRef = useRef<Promise<void>>(Promise.resolve());
   const pendingSeekRef = useRef<number | null>(null);
   const seekEpochRef = useRef(0);
   const catchupRef = useRef(0);
@@ -1716,12 +1716,17 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   }, [open, session?.id, stream?.sourceId, stream?.subtitles, subtitles]);
 
   /** Another track or quality means another FFmpeg mapping, so the conversion restarts at the current position. */
-  const changeTrack = async (changes: { audio?: number; subtitle?: number | null; quality?: number | null }) => {
+  /** Track changes run one after another. Each answer is attached before the next request
+   *  leaves, so whatever generation the server keeps -- even after a later change fails -- is
+   *  the one playing, and a channel fix can never be overtaken. */
+  const changeTrack = (changes: { audio?: number; subtitle?: number | null; quality?: number | null }) => {
+    const run = trackQueueRef.current.then(() => runTrackChange(changes));
+    trackQueueRef.current = run.catch(() => undefined);
+    return run;
+  };
+  const runTrackChange = async (changes: { audio?: number; subtitle?: number | null; quality?: number | null }) => {
     const id = sessionRef.current; if (!id) return;
-    // The latest change owns the stream: an earlier one still on its way, or its channel fix,
-    // attaches nothing and leaves the lock to the one that overtook it.
-    const mine = ++trackEpochRef.current;
-    const overtaken = () => mine !== trackEpochRef.current || sessionRef.current !== id;
+    const overtaken = () => sessionRef.current !== id;
     const at = timeRef.current;
     const video = videoRef.current;
     const sidecarEpoch = beginSidecarMove();
@@ -1746,8 +1751,15 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       applySession(fitted, true, at);
       finishSidecarMove(sidecarEpoch, fitted.sidecarUrl, at, fitted.id);
       // Going back to the original may end as direct playback from zero; we move the position ourselves.
-      if (next.mode === "direct" && at > 0) {
-        const moveDirect = () => { const current = videoRef.current; if (current) current.currentTime = at; showTime(at); };
+      // The fitted answer decides: a channel fix may have turned a direct answer into a conversion
+      // that already starts at the position.
+      if (fitted.mode === "direct" && at > 0) {
+        const attached = sourceEpochRef.current;
+        const moveDirect = () => {
+          // Only the stream this change attached; a later one has its own timeline.
+          if (attached !== sourceEpochRef.current) return;
+          const current = videoRef.current; if (current) current.currentTime = at; showTime(at);
+        };
         if (videoRef.current && videoRef.current.readyState >= 1) moveDirect();
         else videoRef.current?.addEventListener("loadedmetadata", moveDirect, { once: true });
       }
@@ -1763,9 +1775,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       setError(describeError(value));
       setPlaybackFailed(true);
     }
-    finally {
-      if (mine === trackEpochRef.current) { seekInFlightRef.current = false; seekingRef.current = false; setBuffering(false); }
-    }
+    finally { seekInFlightRef.current = false; seekingRef.current = false; setBuffering(false); }
   };
 
   /** A sound switch turned on, or an element captured, while the server was never told of the
