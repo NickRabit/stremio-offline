@@ -1278,11 +1278,21 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
           audioTrack: handoff.audioTrack, subtitleTrack: handoff.subtitleTrack, quality: handoff.quality,
         } : {}),
       }), from, limited: requested.limited };
-    })().then((result) => {
+    })().then(async (result) => {
       if (!result) return;
-      const { created, from, limited } = result;
+      const { from, limited } = result;
+      let { created } = result;
       if (disposed) { void api.stopPlayback(created.id).catch(() => undefined); return; }
       rememberSoundCapability(created.id, limited);
+      // A switch may have gone on while the start was on its way without the cap. The answer is
+      // fitted before it is attached, at the position the start asked for, so a resume is kept.
+      try { created = await fitSoundAnswer(created.id, created, limited ? { maxAudioChannels: 6 } : {}, from); }
+      catch (value) {
+        // Asked twice without a clear answer: the start's own stream is attached, as on main, and
+        // the hook plays it through the plain pass-through.
+        report("WARN", `Channel fix failed: ${value instanceof Error ? value.message : String(value)}`, { ...context(), phase: "start" });
+      }
+      if (disposed) { void api.stopPlayback(created.id).catch(() => undefined); return; }
       if (sourceHandoffRef.current?.sourceId === stream.sourceId) sourceHandoffRef.current = null;
       applySession(created, true, from);
       report("DEBUG", `Playback session started in ${created.mode} mode`, {
@@ -1703,11 +1713,16 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   }, [open, session?.id, stream?.sourceId, stream?.subtitles, subtitles]);
 
   /** Another track or quality means another FFmpeg mapping, so the conversion restarts at the current position. */
-  const changeTrack = async (changes: { audio?: number; subtitle?: number | null; quality?: number | null }) => {
+  /** With `fix`, the only change is the channel cap for the stream already playing: a switch went
+   *  on after it was attached. That stream plays on if the fix cannot be made. */
+  const changeTrack = async (changes: { audio?: number; subtitle?: number | null; quality?: number | null }, fix = false) => {
     const id = sessionRef.current; if (!id) return;
+    const playing = currentSessionRef.current;
+    if (fix && playing?.id !== id) return;
     const overtaken = () => sessionRef.current !== id;
     const at = timeRef.current;
     const video = videoRef.current;
+    const wasPlaying = !!video && !video.paused;
     const sidecarEpoch = beginSidecarMove();
     cancelEarlyStall();
     seekInFlightRef.current = true; seekingRef.current = true; setBuffering(true); setError(""); setPlaybackFailed(false);
@@ -1715,8 +1730,8 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     try {
       // If the connection fails on the way, the server still performs the switch and the two
       // states drift apart; a second attempt returns what the session really holds.
-      let capability = trackSoundCapability(id);
-      const next = await api.setTrack(id, { ...changes, ...capability, time: at })
+      let capability = fix ? {} : trackSoundCapability(id);
+      const next = fix ? await fitSoundAnswer(id, playing!, {}, at) : await api.setTrack(id, { ...changes, ...capability, time: at })
         .catch((error) => {
           // A later change has the stream now: repeating this one would only retire its generation.
           if (error instanceof ApiError || overtaken()) throw error;
@@ -1728,8 +1743,14 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       // Main attaches this answer now; the channel fix delays it, and a stream another change
       // attached meanwhile is newer than anything the fix can bring back.
       const attachedBeforeFix = sourceEpochRef.current;
-      const fitted = await fitSoundAnswer(id, next, capability, at);
+      const fitted = fix ? next : await fitSoundAnswer(id, next, capability, at);
       if (overtaken() || attachedBeforeFix !== sourceEpochRef.current) return;
+      if (fitted === playing) {
+        // Refused: the server kept the stream playing, so nothing is attached.
+        if (sidecarEpoch === sidecarMoveEpochRef.current) resumeSidecar();
+        if (wasPlaying) void videoRef.current?.play().catch(() => undefined);
+        return;
+      }
       applySession(fitted, true, at);
       finishSidecarMove(sidecarEpoch, fitted.sidecarUrl, at, fitted.id);
       // Going back to the original may end as direct playback from zero; we move the position ourselves.
@@ -1753,6 +1774,13 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
         resumeSidecar();
       }
       const message = value instanceof Error ? value.message : String(value);
+      if (fix) {
+        // Asked twice without a clear answer. The stream attached plays on, as on main, through
+        // the plain pass-through; playback is not failed for a fix the viewer never asked for.
+        report("WARN", `Channel fix failed: ${message}`, { ...context(), phase: "track" });
+        if (wasPlaying) void videoRef.current?.play().catch(() => undefined);
+        return;
+      }
       report("ERROR", `Track switch failed: ${message}`, { ...context(), phase: "track", changes });
       setError(describeError(value));
       setPlaybackFailed(true);
@@ -1765,10 +1793,6 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
    *  the connected element more channels than the graph passes. A stream that already meets the
    *  cap is only noted; one that does not -- a track change answered after the switch went on --
    *  is converted through the ordinary track change. */
-  /** An answer to a request sent before a switch went on may carry audio a captured element
-   *  cannot take. It is converted within the same transition, before anything is attached; the
-   *  hook meanwhile keeps such an element on the plain pass-through, never silent. */
-  /** No answer, a timeout or a body that never arrived: the request may have run all the same. */
   /** Only the server saying the conversion could not be started -- after which it keeps the
    *  generation it had -- shows the fix did not run. That answer has one shape (a 400 with this
    *  key in the transcode category; server/src/index.ts); anything else, a gateway's page or a
@@ -1828,7 +1852,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     const current = currentSessionRef.current;
     if (!id || current?.id !== id || seekInFlightRef.current || !sound.supported) return;
     if (soundLimitedSessionRef.current === id || !soundCapabilityNeeded()) return;
-    if (!soundEligible(current)) { void changeTrack({}); return; }
+    if (!soundEligible(current)) { void changeTrack({}, true); return; }
     // The stream already meets the cap, so the server only notes it and never restarts: the
     // answer has nothing to attach, and attaching it could only bring back an older generation.
     soundLimitedSessionRef.current = id;

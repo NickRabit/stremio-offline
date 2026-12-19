@@ -2894,6 +2894,41 @@ describe("Player sound adjustments", () => {
     expect(host.querySelector("video")!.getAttribute("src")).toBe("/api/stream/sess1-second");
   });
 
+  it("fits a start answered after a switch went on before attaching it, at the resume position", async () => {
+    const native = vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockImplementation((type: string) => /mpegurl/i.test(type) ? "maybe" : "");
+    let release!: () => void;
+    playbackStartGate = new Promise<void>((resolve) => { release = resolve; });
+    sessionShape = { url: "/api/stream/sess1-eight", audioTracks: [{ index: 0, codec: "aac", channels: 8 }] };
+    trackShape = (body) => body.maxAudioChannels === 6
+      ? { mode: "transcode", url: "/api/playback/sess1/2/master.m3u8", offset: 600, copy: { video: true, audio: false } }
+      : undefined;
+    await render({ startAtSeconds: 600 });
+    expect(playbackPosts[0]).not.toHaveProperty("capabilities.maxAudioChannels");
+    // The element is captured while the start is on its way.
+    soundMock.captured = true;
+    await act(async () => { release(); });
+    await waitUntil(() => trackRequests.length >= 1);
+    await settle();
+
+    expect(trackRequests[0]).toEqual({ maxAudioChannels: 6, time: 600 });
+    expect(host.querySelector("video")!.getAttribute("src")).toBe("/api/playback/sess1/2/master.m3u8");
+    native.mockRestore();
+  });
+
+  it("keeps the stream playing when a fix the viewer never asked for gets no clear answer", async () => {
+    sessionShape = { url: "/api/stream/sess1-eight", audioTracks: [{ index: 0, codec: "aac", channels: 8 }] };
+    await render();
+    await openSettings();
+    trackStatus = 502;
+    await click(soundSwitch("Boost dialogue")!);
+    await waitUntil(() => trackRequests.length === 2);
+    await settle();
+
+    expect(trackRequests[1]).toEqual(trackRequests[0]);
+    expect(host.querySelector("video")!.getAttribute("src")).toBe("/api/stream/sess1-eight");
+    expect(host.querySelector(".player-error")).toBeNull();
+  });
+
   it("leaves the position alone when a channel fix turned a direct answer into a conversion", async () => {
     sessionShape = {
       mode: "transcode", url: "/api/playback/sess1/1/master.m3u8", quality: 720, copy: { video: false, audio: false },
