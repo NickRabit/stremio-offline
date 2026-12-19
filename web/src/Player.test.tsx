@@ -312,6 +312,7 @@ beforeEach(() => {
     if (/^\/api\/playback\/[^/]+\/track$/.test(path) && init?.method === "POST") {
       const body = JSON.parse(String(init.body)) as Record<string, unknown>;
       trackRequests.push(body);
+      if (trackStatus === -1) { trackStatus = 200; return Promise.reject(new TypeError("The answer was lost")); }
       if (trackStatus !== 200) return Promise.resolve(json({ error: "failed", code: "INTERNAL" }, trackStatus));
       return (heldTrack ?? Promise.resolve()).then(() => json({
         ...session(),
@@ -2523,9 +2524,7 @@ describe("Player sound adjustments", () => {
     expect(trackRequests).toHaveLength(2);
   });
 
-  it("attaches the new stream when a subtitle change restarted the conversion", async () => {
-    // The cap went along with the subtitle and ruled out the audio playing: the old generation
-    // is retired, so keeping its address would stall once it runs out.
+  it("never sends the channel cap with a subtitle change, so the server never restarts for one", async () => {
     sessionShape = {
       audioTracks: [{ index: 0, codec: "aac", channels: 2 }],
       subtitleTrack: null,
@@ -2535,7 +2534,6 @@ describe("Player sound adjustments", () => {
     await openSettings();
     await click(soundSwitch("Boost dialogue")!);
     await waitUntil(() => trackRequests.length === 1);
-    sessionShape = { ...sessionShape, url: "/api/stream/sess1-restarted" };
     const select = [...host.querySelectorAll<HTMLSelectElement>("select")]
       .find((node) => [...node.options].some((option) => option.value === "embedded:0"))!;
     await act(async () => {
@@ -2543,9 +2541,8 @@ describe("Player sound adjustments", () => {
       select.dispatchEvent(new Event("change", { bubbles: true }));
     });
     await waitUntil(() => trackRequests.length === 2);
-    await settle();
 
-    expect(host.querySelector("video")!.getAttribute("src")).toBe("/api/stream/sess1-restarted");
+    expect(trackRequests[1]).toEqual({ subtitle: 0, time: expect.any(Number) });
   });
 
   it("carries the channel cap on a seek, whatever became of the request that noted it", async () => {
@@ -2641,6 +2638,38 @@ describe("Player sound adjustments", () => {
     expect(trackRequests[1]).toMatchObject({ maxAudioChannels: 6 });
     expect(host.querySelector("video")!.getAttribute("src")).toBe("/api/stream/sess1-eight");
     expect(host.querySelector(".player-error")).toBeNull();
+  });
+
+  it("asks again when a channel fix's answer is lost, and attaches the fixed stream", async () => {
+    const native = vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockImplementation((type: string) => /mpegurl/i.test(type) ? "maybe" : "");
+    sessionShape = {
+      audioTracks: [{ index: 0, codec: "aac", channels: 2 }, { index: 1, codec: "aac", channels: 8 }],
+    };
+    await render();
+    await openSettings();
+    let release!: () => void;
+    heldTrack = new Promise<void>((resolve) => { release = resolve; });
+    const audio = host.querySelector<HTMLSelectElement>('select[aria-label="Audio track"]')!;
+    await act(async () => {
+      audio.value = "1";
+      audio.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await waitUntil(() => trackRequests.length === 1);
+    await click(soundSwitch("Boost dialogue")!);
+    sessionShape = { ...sessionShape, url: "/api/stream/sess1-eight", audioTrack: 1 };
+    trackShape = (body) => body.maxAudioChannels === 6
+      ? { mode: "transcode", url: "/api/playback/sess1/3/master.m3u8", copy: { video: true, audio: false } }
+      : undefined;
+    heldTrack = null;
+    trackStatus = -1;
+    await act(async () => { release(); });
+    await waitUntil(() => trackRequests.length === 3);
+    await settle();
+
+    expect(trackRequests[2]).toEqual(trackRequests[1]);
+    expect(host.querySelector("video")!.getAttribute("src")).toBe("/api/playback/sess1/3/master.m3u8");
+    expect(host.querySelector(".player-error")).toBeNull();
+    native.mockRestore();
   });
 
   it("leaves the position alone when a channel fix turned a direct answer into a conversion", async () => {

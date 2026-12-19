@@ -254,9 +254,12 @@ streams of at most six channels, and the server makes sure of that:
 - **An answer that breaks the cap** -- one to a request sent before a switch
   went on -- is converted within the same track change or seek, with a second
   `/track` that carries the cap, before anything is attached; a fresh start
-  that recovers a lost session is checked the same way. Should the fix itself fail,
-  the answer already in hand is attached, since the server keeps that
-  generation, and the pass-through below keeps it audible. A subtitle answer that a seek or track
+  that recovers a lost session is checked the same way. A fix whose answer is lost is
+  asked again, since a stream that meets the cap is only noted. Should the
+  server refuse the fix, the answer already in hand is attached, since the
+  server keeps that generation, and the pass-through below keeps it audible.
+  A subtitle change never carries the cap, so the server never restarts the
+  conversion for one. A subtitle answer that a seek or track
   change overtook is dropped rather than attached. A seek that keeps the
   playing generation because the new position could not be opened keeps the
   cap that generation was planned under.

@@ -1644,21 +1644,9 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     const id = sessionRef.current; if (!id) return;
     setError("");
     const epoch = beginSidecarMove();
-    const sourceEpoch = sourceEpochRef.current;
     try {
-      const capability = trackSoundCapability(id);
-      const next = await api.setTrack(id, { subtitle, ...capability, time: timeRef.current });
-      settleTrackSoundCapability(id, capability);
+      const next = await api.setTrack(id, { subtitle, time: timeRef.current });
       if (sessionRef.current !== next.id) return;
-      // The server restarts the conversion only when the channel cap it was just told of rules
-      // out the audio playing now; the new stream must then replace the old one. An answer that a
-      // seek or track change overtook names a generation already retired, and is dropped.
-      if (next.url !== currentSessionRef.current?.url) {
-        if (sourceEpoch !== sourceEpochRef.current || seekInFlightRef.current) return;
-        applySession(next, true, timeRef.current);
-        finishSidecarMove(epoch, next.sidecarUrl, timeRef.current, next.id);
-        return;
-      }
       if (next.subtitleTrack !== null) subtitlePreferenceRef.current = next.subtitleTracks[next.subtitleTrack]?.language ?? subtitlePreferenceRef.current;
       onPreferences?.({ audioLanguage: audioPreferenceRef.current, subtitleLanguage: subtitlePreferenceRef.current });
       setSession(next);
@@ -1677,6 +1665,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       setError(`${t("player.subtitleSwitchFailed")} ${describeError(value)}`.trim());
     }
   };
+
 
   useEffect(() => {
     if (!open || !session || !autoSubtitleRef.current || subtitlePreferenceRef.current === null) return;
@@ -1776,18 +1765,25 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   /** An answer to a request sent before a switch went on may carry audio a captured element
    *  cannot take. It is converted within the same transition, before anything is attached; the
    *  hook meanwhile keeps such an element on the plain pass-through, never silent. */
+  /** No answer, a timeout or a body that never arrived: the request may have run all the same. */
+  const answerLost = (error: unknown) =>
+    !(error instanceof ApiError) || error.status === 0 || error.status === 408;
   const fitSoundAnswer = async (id: string, next: PlaybackSession, sent: { maxAudioChannels?: 6 | null }, at: number) => {
     if (sent.maxAudioChannels === 6 || next.id !== id || !soundSupportedRef.current
       || !soundCapabilityNeeded() || soundEligible(next)) return next;
     const capability = trackSoundCapability(id);
+    const fix = () => api.setTrack(id, { ...capability, time: at });
     try {
-      const fitted = await api.setTrack(id, { ...capability, time: at });
+      // A lost answer says nothing about the server: the fix may have run. Asking again is safe,
+      // since a stream that already meets the cap is only noted.
+      const fitted = await fix().catch((error) => { if (!answerLost(error)) throw error; return fix(); });
       settleTrackSoundCapability(id, capability);
       return fitted;
     } catch (value) {
-      // The server kept the generation it had just answered with, so that one is attached; the
-      // hook plays it through the plain pass-through rather than leaving the element silent.
-      report("WARN", `Channel fix failed: ${value instanceof Error ? value.message : String(value)}`, { ...context(), phase: "track" });
+      if (answerLost(value) || !(value instanceof ApiError)) throw value;
+      // The server refused and kept the generation it had just answered with, so that one is
+      // attached; the hook plays it through the plain pass-through rather than in silence.
+      report("WARN", `Channel fix failed: ${value.message}`, { ...context(), phase: "track" });
       return next;
     }
   };
