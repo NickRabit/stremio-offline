@@ -191,7 +191,12 @@ export function usePlayerSound(
   useEffect(() => {
     const ctx = contextRef.current;
     const currentVideo = videoRef.current;
-    if (!ctx || ctx.state !== "running" || !supported || !currentVideo || !eligible || channels === null
+    // An element Web Audio has captured is heard only through it. A stream the graph cannot take
+    // -- one answered before the server knew of the cap, or whose channels are unknown -- still
+    // plays through the plain pass-through, never into silence, until the next answer converts it.
+    const captured = Boolean(currentVideo && sources.has(currentVideo));
+    const unfit = !eligible || channels === null;
+    if (!ctx || ctx.state !== "running" || !supported || !currentVideo || (unfit && !captured)
       || (!switchedOn && !hasSourceRef.current && !activated)) {
       graphRef.current?.dispose();
       graphRef.current = null;
@@ -207,8 +212,10 @@ export function usePlayerSound(
       setSourceReady(true);
     }
     graphRef.current?.dispose();
-    graphRef.current = buildSoundGraph(ctx, source, prefsRef.current, channels);
-    setConnected(true);
+    graphRef.current = unfit
+      ? buildSoundGraph(ctx, source, { dialogue: false, level: false }, channels ?? [6])
+      : buildSoundGraph(ctx, source, prefsRef.current, channels);
+    setConnected(!unfit);
     setWaiting(false);
   }, [activated, channels, ctxState, eligible, prefs.dialogue, prefs.level, switchedOn, supported, video]);
 

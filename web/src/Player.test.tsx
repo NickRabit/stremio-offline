@@ -138,7 +138,7 @@ let playbackStatusAnswer: unknown;
 let playbackStatusGate: Promise<void> | undefined;
 /** Holds `POST /api/playback` until released, for what happens while a start is in flight. */
 let playbackStartGate: Promise<void> | undefined;
-let seekRequests: Array<{ path: string; time: number }>;
+let seekRequests: Array<{ path: string; time: number; body?: Record<string, unknown> }>;
 let seekGone: boolean;
 let sidecarSeekRequests: Array<{ path: string; position: number; seekId: number }>;
 let sidecarPolls: string[];
@@ -153,6 +153,7 @@ let sidecarPollStatus: number;
 let sidecarReplacementUrl: string | undefined;
 let trackRequests: Array<Record<string, unknown>>;
 let heldTrack: Promise<void> | null;
+let trackStatus: number;
 let pingRequests: string[];
 let pingBodies: unknown[];
 let pingStatus: number;
@@ -231,6 +232,7 @@ beforeEach(() => {
   sidecarReplacementUrl = undefined;
   trackRequests = [];
   heldTrack = null;
+  trackStatus = 200;
   pingRequests = [];
   pingBodies = [];
   pingStatus = 204;
@@ -271,8 +273,9 @@ beforeEach(() => {
       return Promise.resolve(json(playbackStatusAnswer));
     }
     if (/^\/api\/playback\/[^/]+\/seek$/.test(path) && init?.method === "POST") {
-      const time = Number((JSON.parse(String(init.body)) as { time?: number }).time);
-      seekRequests.push({ path, time });
+      const body = JSON.parse(String(init.body)) as Record<string, unknown> & { time?: number };
+      const time = Number(body.time);
+      seekRequests.push({ path, time, body });
       if (seekGone) return Promise.resolve(json({ error: "gone", code: "RESOURCE_NOT_FOUND", messageKey: "err.playbackSessionGone" }, 404));
       return Promise.resolve(json({ ...session(), offset: time }));
     }
@@ -307,6 +310,7 @@ beforeEach(() => {
     if (/^\/api\/playback\/[^/]+\/track$/.test(path) && init?.method === "POST") {
       const body = JSON.parse(String(init.body)) as Record<string, unknown>;
       trackRequests.push(body);
+      if (trackStatus !== 200) return Promise.resolve(json({ error: "failed", code: "INTERNAL" }, trackStatus));
       return (heldTrack ?? Promise.resolve()).then(() => json({
         ...session(),
         ...(body.quality === undefined ? {} : { quality: body.quality }),
@@ -2498,12 +2502,22 @@ describe("Player sound adjustments", () => {
 
     await click(soundSwitch("Boost dialogue")!);
     expect(trackRequests).toHaveLength(1);
-    sessionShape = { ...sessionShape, audioTrack: 1, audioTracks: [{ index: 1, codec: "aac", channels: 8 }] };
-    heldTrack = null;
+    sessionShape = { ...sessionShape, audioTrack: 1 };
+    let releaseFit!: () => void;
+    heldTrack = new Promise<void>((resolve) => { releaseFit = resolve; });
     await act(async () => { release(); });
     await waitUntil(() => trackRequests.length === 2);
+    await settle();
 
-    expect(trackRequests[1]).toMatchObject({ maxAudioChannels: 6 });
+    // The eight-channel answer is converted before anything is attached.
+    expect(trackRequests[1]).toEqual({ maxAudioChannels: 6, time: expect.any(Number) });
+    expect(audio.value).toBe("0");
+
+    heldTrack = null;
+    await act(async () => { releaseFit(); });
+    await settle();
+    expect(audio.value).toBe("1");
+    expect(trackRequests).toHaveLength(2);
   });
 
   it("attaches the new stream when a subtitle change restarted the conversion", async () => {
@@ -2529,6 +2543,71 @@ describe("Player sound adjustments", () => {
     await settle();
 
     expect(host.querySelector("video")!.getAttribute("src")).toBe("/api/stream/sess1-restarted");
+  });
+
+  it("carries the channel cap on a seek, whatever became of the request that noted it", async () => {
+    // The note may fail or arrive after the seek: the seek itself says what the element takes.
+    const media = installMediaSession();
+    sessionShape = { mode: "transcode", url: "/api/playback/sess1/1/master.m3u8", acceleration: true };
+    await render();
+    await openSettings();
+    trackStatus = 500;
+    await click(soundSwitch("Boost dialogue")!);
+    await waitUntil(() => trackRequests.length === 1);
+    await settle();
+    const video = host.querySelector<HTMLVideoElement>("video")!;
+    let position = 42;
+    Object.defineProperty(video, "currentTime", {
+      configurable: true, get: () => position, set: (value: number) => { position = value; },
+    });
+    await act(async () => { video.dispatchEvent(new Event("timeupdate", { bubbles: true })); });
+    seekRequests = [];
+
+    await act(async () => { media.handlers.get("seekforward")!({ action: "seekforward" }); });
+    await settle();
+
+    expect(seekRequests).toHaveLength(1);
+    expect(seekRequests[0]!.body).toMatchObject({ maxAudioChannels: 6 });
+  });
+
+  it("drops a subtitle answer that a seek overtook, keeping the seek's stream", async () => {
+    const media = installMediaSession();
+    const native = vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockImplementation((type: string) => /mpegurl/i.test(type) ? "maybe" : "");
+    sessionShape = {
+      mode: "transcode", url: "/api/playback/sess1/1/master.m3u8", acceleration: true,
+      subtitleTrack: null, subtitleTracks: [{ index: 0, language: "en", codec: "subrip" }],
+    };
+    await render();
+    await openSettings();
+    const video = host.querySelector<HTMLVideoElement>("video")!;
+    let position = 42;
+    Object.defineProperty(video, "currentTime", {
+      configurable: true, get: () => position, set: (value: number) => { position = value; },
+    });
+    await act(async () => { video.dispatchEvent(new Event("timeupdate", { bubbles: true })); });
+
+    let release!: () => void;
+    heldTrack = new Promise<void>((resolve) => { release = resolve; });
+    const select = [...host.querySelectorAll<HTMLSelectElement>("select")]
+      .find((node) => [...node.options].some((option) => option.value === "embedded:0"))!;
+    await act(async () => {
+      select.value = "embedded:0";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await waitUntil(() => trackRequests.length === 1);
+
+    sessionShape = { ...sessionShape, url: "/api/playback/sess1/3/master.m3u8" };
+    await act(async () => { media.handlers.get("seekforward")!({ action: "seekforward" }); });
+    await settle();
+    expect(video.getAttribute("src")).toBe("/api/playback/sess1/3/master.m3u8");
+
+    sessionShape = { ...sessionShape, url: "/api/playback/sess1/2/master.m3u8" };
+    heldTrack = null;
+    await act(async () => { release(); });
+    await settle();
+
+    expect(video.getAttribute("src")).toBe("/api/playback/sess1/3/master.m3u8");
+    native.mockRestore();
   });
 
   it("uses hls.js, not the native HLS branch, whenever Hls.isSupported is true", async () => {

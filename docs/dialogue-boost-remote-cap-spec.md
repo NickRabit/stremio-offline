@@ -240,10 +240,25 @@ streams of at most six channels, and the server makes sure of that:
   - otherwise converts that track as it converts any audio today (stereo AAC);
   - refuses direct play when any audio track of the file has an unknown count,
     more channels than the maximum, or a count outside those layouts. The browser may pick any of them.
-- **`/track` accepts `maxAudioChannels`** too, and stores it on the session
-  before re-planning. The web sends it on every `/track` while the element is
-  connected, so a switch turned on in the middle of a title also covers a
-  later track or quality change.
+- **`/track`, `/seek` and `/escalate` accept `maxAudioChannels`** too, and
+  store it on the session before re-planning, rolled back if the restart
+  fails. The web sends it on each of them while a switch is on or the element
+  is captured, so every re-plan carries the cap as it stood when the request
+  left, whatever became of an earlier one.
+- **A switch turned on mid-title** is told to the server at once with a
+  `/track` that carries only the cap. When the playing output already meets
+  it, the server only notes it, with no restart, and the web attaches nothing
+  from the answer. A looser cap, or `null`, never changes a conversion that
+  keeps running: its own cap stays until the next restart re-plans it, so the
+  descriptor still describes what plays.
+- **An answer that breaks the cap** -- one to a request sent before a switch
+  went on -- is converted within the same track change or seek, with a second
+  `/track` that carries the cap, before anything is attached. A subtitle
+  answer that a seek or track change overtook is dropped rather than
+  attached.
+- **A captured element is never silent.** Should a stream the graph cannot
+  take reach it anyway, the hook connects the plain pass-through (the
+  switches' processing off) until the next answer fits.
 - **A stream already playing above six channels** when a switch is first
   turned on (switches off at the start, a 7.1 direct file) is not connected.
   The rows are disabled for that title with the channel reason. The next start

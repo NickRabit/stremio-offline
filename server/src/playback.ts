@@ -1038,10 +1038,27 @@ export class PlaybackManager {
   }
 
   /** A seek outside the part already produced: FFmpeg restarts from the new position and the client shifts its timeline. */
-  async seek(id: string, time: number) {
+  async seek(id: string, time: number, channelCap?: number | null) {
     const session = this.require(id);
     session.pausedSince = undefined;
-    return session.operations.run(() => this.restart(session, time, "Playback seek", true));
+    return session.operations.run(() => {
+      const restore = this.takeChannelCap(session, channelCap);
+      return this.restart(session, time, "Playback seek", true, restore);
+    });
+  }
+
+  /** A re-planning operation carries the client's channel cap as it stands when the request was
+   *  sent, so the plan never depends on an earlier request having arrived first. Returns the
+   *  rollback for a failed restart. */
+  private takeChannelCap(session: Session, channelCap: number | null | undefined): (() => void) | undefined {
+    if (channelCap === undefined) return undefined;
+    const before = session.capabilities.maxAudioChannels;
+    if (channelCap === null) delete session.capabilities.maxAudioChannels;
+    else session.capabilities.maxAudioChannels = channelCap;
+    return () => {
+      if (before === undefined) delete session.capabilities.maxAudioChannels;
+      else session.capabilities.maxAudioChannels = before;
+    };
   }
 
   status(id: string): PlaybackStatus {
@@ -1066,18 +1083,19 @@ export class PlaybackManager {
 
   /** The browser refused what the server sent. Repeating it is pointless: the copy is dropped
    * and the session starts again as a real transcode. */
-  async escalate(id: string, time: number, stalled = false) {
+  async escalate(id: string, time: number, stalled = false, channelCap?: number | null) {
     const session = this.require(id);
     session.pausedSince = undefined;
     return session.operations.run(() => {
+      const restore = this.takeChannelCap(session, channelCap);
       // A direct start that never loaded says nothing against the codecs: the file is copied into
       // a stream the browser can take, and only a refusal of that copy costs a transcode.
       if (stalled && session.mode === "direct" && !session.copyRejected) {
-        return this.restart(session, time, "Direct play never started, converting instead");
+        return this.restart(session, time, "Direct play never started, converting instead", false, restore);
       }
       const first = !session.copyRejected;
       session.copyRejected = true;
-      return this.restart(session, time, first ? "Copy refused by the client, transcoding instead" : "Playback restarted after another decode error");
+      return this.restart(session, time, first ? "Copy refused by the client, transcoding instead" : "Playback restarted after another decode error", false, restore);
     });
   }
 
@@ -1100,6 +1118,14 @@ export class PlaybackManager {
       const requestedLimit = changes.maxAudioChannels;
       const limitForcesRestart = requestedLimit !== undefined && requestedLimit !== null
         && requestedLimit !== before.maxAudioChannels && !this.outputWithinChannels(session, requestedLimit);
+      // A looser cap cannot change a conversion that keeps running: its audio was planned under the
+      // old one, and the descriptor is derived from the session's capabilities. So the old cap stays
+      // until the next restart re-plans it, and the answer describes what really plays.
+      const relaxes = requestedLimit !== undefined && before.maxAudioChannels !== undefined
+        && (requestedLimit === null || requestedLimit > before.maxAudioChannels);
+      const holdCap = () => {
+        if (relaxes && session.mode !== "direct") session.capabilities.maxAudioChannels = before.maxAudioChannels;
+      };
       const restore = () => {
         session.audioTrack = before.audioTrack;
         session.subtitleTrack = before.subtitleTrack;
@@ -1131,10 +1157,12 @@ export class PlaybackManager {
         // for them would interrupt the picture and ask the source for another connection --
         // which is the one thing these hosts tend to refuse.
         if (changes.audio === undefined && changes.quality === undefined && changes.subtitle === undefined && !limitForcesRestart) {
+          holdCap();
           log("INFO", "Channel limit noted", { id, maxAudioChannels: session.capabilities.maxAudioChannels });
           return this.describe(session, this.currentUrl(session));
         }
         if (changes.subtitle !== undefined && changes.audio === undefined && changes.quality === undefined && !limitForcesRestart) {
+          holdCap();
           if (session.subtitleTrack !== null && !this.clientRendersSubtitle(session)) {
             this.extractSidecar(session, session.mode === "direct" ? changes.time ?? 0 : session.offset);
           }

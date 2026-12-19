@@ -521,6 +521,8 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const timeRef = useRef(0);
   const seekingRef = useRef(false);
   const seekInFlightRef = useRef(false);
+  /** Bumped by every stream attached, so an answer that a later one overtook can tell. */
+  const sourceEpochRef = useRef(0);
   const pendingSeekRef = useRef<number | null>(null);
   const seekEpochRef = useRef(0);
   const catchupRef = useRef(0);
@@ -584,6 +586,8 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const sound = usePlayerSound(open ? soundVideo : null, session, soundPrefs);
   const soundPrefsRef = useRef(soundPrefs);
   soundPrefsRef.current = soundPrefs;
+  const soundSupportedRef = useRef(sound.supported);
+  soundSupportedRef.current = sound.supported;
   const soundConnectedRef = useRef(sound.connected);
   soundConnectedRef.current = sound.connected;
   const soundLimitedSessionRef = useRef<string | null>(null);
@@ -1193,6 +1197,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   /** `directStart` is the position the server was asked to start at: in direct play the
    *  descriptor's offset is always 0, while the subtitle reader starts where playback does. */
   const applySession = (next: PlaybackSession, autoplay = true, directStart?: number) => {
+    sourceEpochRef.current += 1;
     // A fresh conversion deserves a fresh verdict, even after an earlier one was given up on.
     abandonedRef.current = false;
     recoveryInFlightRef.current = false;
@@ -1457,7 +1462,12 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
         let next: PlaybackSession;
         const escalating = escalateRef.current; escalateRef.current = false;
         const stalled = escalating && escalateStalledRef.current; escalateStalledRef.current = false;
-        try { next = escalating ? await api.escalatePlayback(id, requested, stalled) : await api.seekPlayback(id, requested); }
+        try {
+          const channels = trackSoundCapability(id);
+          next = escalating ? await api.escalatePlayback(id, requested, stalled, channels) : await api.seekPlayback(id, requested, channels);
+          settleTrackSoundCapability(id, channels);
+          next = await fitSoundAnswer(id, next, channels, requested);
+        }
         catch (value) {
           if (epoch !== seekEpochRef.current) return;
           if (!isSessionGone(value)) throw value;
@@ -1632,14 +1642,17 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     const id = sessionRef.current; if (!id) return;
     setError("");
     const epoch = beginSidecarMove();
+    const sourceEpoch = sourceEpochRef.current;
     try {
       const capability = trackSoundCapability(id);
       const next = await api.setTrack(id, { subtitle, ...capability, time: timeRef.current });
       settleTrackSoundCapability(id, capability);
       if (sessionRef.current !== next.id) return;
       // The server restarts the conversion only when the channel cap it was just told of rules
-      // out the audio playing now; the new stream must then replace the old one.
+      // out the audio playing now; the new stream must then replace the old one. An answer that a
+      // seek or track change overtook names a generation already retired, and is dropped.
       if (next.url !== currentSessionRef.current?.url) {
+        if (sourceEpoch !== sourceEpochRef.current || seekInFlightRef.current) return;
         applySession(next, true, timeRef.current);
         finishSidecarMove(epoch, next.sidecarUrl, timeRef.current, next.id);
         return;
@@ -1718,8 +1731,9 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
           return api.setTrack(id, { ...changes, ...capability, time: at });
         });
       settleTrackSoundCapability(id, capability);
-      applySession(next, true, at);
-      finishSidecarMove(sidecarEpoch, next.sidecarUrl, at, next.id);
+      const fitted = await fitSoundAnswer(id, next, capability, at);
+      applySession(fitted, true, at);
+      finishSidecarMove(sidecarEpoch, fitted.sidecarUrl, at, fitted.id);
       // Going back to the original may end as direct playback from zero; we move the position ourselves.
       if (next.mode === "direct" && at > 0) {
         const moveDirect = () => { const current = videoRef.current; if (current) current.currentTime = at; showTime(at); };
@@ -1746,17 +1760,27 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
    *  the connected element more channels than the graph passes. A stream that already meets the
    *  cap is only noted; one that does not -- a track change answered after the switch went on --
    *  is converted through the ordinary track change. */
+  /** An answer to a request sent before a switch went on may carry audio a captured element
+   *  cannot take. It is converted within the same transition, before anything is attached; the
+   *  hook meanwhile keeps such an element on the plain pass-through, never silent. */
+  const fitSoundAnswer = async (id: string, next: PlaybackSession, sent: { maxAudioChannels?: 6 | null }, at: number) => {
+    if (sent.maxAudioChannels === 6 || next.id !== id || !soundSupportedRef.current
+      || !soundCapabilityNeeded() || soundEligible(next)) return next;
+    const capability = trackSoundCapability(id);
+    const fitted = await api.setTrack(id, { ...capability, time: at });
+    settleTrackSoundCapability(id, capability);
+    return fitted;
+  };
   const syncSoundCapability = () => {
     const id = sessionRef.current;
     const current = currentSessionRef.current;
     if (!id || current?.id !== id || seekInFlightRef.current || !sound.supported) return;
     if (soundLimitedSessionRef.current === id || !soundCapabilityNeeded()) return;
     if (!soundEligible(current)) { void changeTrack({}); return; }
+    // The stream already meets the cap, so the server only notes it and never restarts: the
+    // answer has nothing to attach, and attaching it could only bring back an older generation.
     soundLimitedSessionRef.current = id;
-    api.setTrack(id, { maxAudioChannels: 6, time: timeRef.current }).then((next) => {
-      if (sessionRef.current !== next.id || seekInFlightRef.current) return;
-      if (next.url !== currentSessionRef.current?.url) applySession(next, true, timeRef.current);
-    }).catch((value) => {
+    api.setTrack(id, { maxAudioChannels: 6, time: timeRef.current }).catch((value) => {
       if (soundLimitedSessionRef.current === id) soundLimitedSessionRef.current = null;
       report("WARN", `Channel limit not sent: ${value instanceof Error ? value.message : String(value)}`, { ...context(), phase: "track" });
     });

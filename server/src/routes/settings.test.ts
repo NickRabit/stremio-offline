@@ -793,6 +793,25 @@ test("an account made a child while its own limit change waited cannot lift the 
   assert.equal(harness.state.userData?.[CAROL]?.prefs.remoteQuality, 480);
 });
 
+test("a limit change that waited while its account was deleted writes nothing", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.holdWrites();
+
+  const writing = api(harness.base, "/api/settings", {
+    method: "PATCH",
+    user: "carol",
+    body: { remoteQuality: 720 },
+  });
+  while (harness.pendingWrites() < 1) await new Promise((resolve) => setImmediate(resolve));
+  harness.state.users = harness.state.users!.filter((user) => user.id !== CAROL);
+  delete harness.state.userData![CAROL];
+  harness.releaseWrites();
+
+  assert.equal((await writing).status, 403);
+  assert.equal(harness.state.userData?.[CAROL], undefined);
+});
+
 test("remote quality defaults and overrides survive a backup round trip", async (t) => {
   const source = await mount();
   t.after(source.close);

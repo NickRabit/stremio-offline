@@ -324,6 +324,25 @@ describe("usePlayerSound", () => {
     root = createRoot(host);
   });
 
+  it("keeps a captured element audible through the plain pass-through when its stream turns unfit", async () => {
+    // An answer the server gave before it knew of the cap: the element is heard only through Web
+    // Audio, so dropping the graph would leave it silent.
+    await render(session(), { dialogue: true, level: false });
+    await act(async () => { value.activate(); });
+    await flush();
+    const context = FakeAudioContext.instances[0]!;
+    expect(value.connected).toBe(true);
+
+    await render(session({ id: "two", audioTracks: [{ index: 0, codec: "aac", channels: 8 }] }), { dialogue: true, level: false });
+    await flush();
+
+    expect(value.eligible).toBe(false);
+    expect(value.connected).toBe(false);
+    expect(context.sourceCalls).toHaveLength(1);
+    expect(context.sources[0]!.connections).toEqual([context.destination]);
+    expect(context.destination.channelCount).toBe(6);
+  });
+
   it("never connects an ineligible stream", async () => {
     await render(session({ audioTracks: [{ index: 0, codec: "aac", channels: 3 }] }), {
       dialogue: true,

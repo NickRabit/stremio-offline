@@ -3009,6 +3009,47 @@ test("a channel cap on a conversion that already re-encodes the audio is noted w
   assert.equal(manager.plan(session).copyAudio, false, "a later seek still converts the eight channels");
 });
 
+test("a seek carries the channel cap it was sent with, and a failed one rolls it back", async () => {
+  const manager = new PlaybackManager(tmp("test-audio-channel-seek")) as any;
+  const session = remuxSession(manager, {
+    info: {
+      container: "matroska,webm", duration: 3600, video: { codec: "h264" }, audio: { codec: "aac" },
+      audioTracks: [{ index: 0, codec: "aac", channels: 8 }], subtitleTracks: [],
+    },
+  });
+  const plans: boolean[] = [];
+  manager.restart = async (target: any, _time: unknown, _message: unknown, _restoreSeek: unknown, restore?: () => void) => {
+    plans.push(manager.plan(target).copyAudio);
+    if (plans.length === 2) { restore?.(); throw new Error("restart failed"); }
+    return {};
+  };
+
+  await manager.seek(session.id, 0, 6);
+  assert.deepEqual(plans, [false], "the seek re-planned the eight channels under the cap");
+  assert.equal(session.capabilities.maxAudioChannels, 6);
+
+  delete session.capabilities.maxAudioChannels;
+  await assert.rejects(manager.escalate(session.id, 0, false, 6), /restart failed/);
+  assert.equal("maxAudioChannels" in session.capabilities, false);
+});
+
+test("a looser channel cap keeps the conversion's own until its next restart", async () => {
+  const manager = new PlaybackManager(tmp("test-audio-channel-relax")) as any;
+  const session = remuxSession(manager, {
+    capabilities: { h264: true, aac: true, maxAudioChannels: 6 },
+    info: {
+      container: "matroska,webm", duration: 3600, video: { codec: "h264" }, audio: { codec: "aac" },
+      audioTracks: [{ index: 0, codec: "aac", channels: 8 }], subtitleTracks: [],
+    },
+  });
+  manager.restart = async () => { throw new Error("no restart expected"); };
+
+  const answer = await manager.track(session.id, { maxAudioChannels: null, time: 30 });
+
+  assert.equal(session.capabilities.maxAudioChannels, 6, "FFmpeg still writes the stereo it was started with");
+  assert.equal(answer.copy.audio, false);
+});
+
 test("a failed track change rolls the audio channel cap back", async () => {
   const manager = new PlaybackManager(tmp("test-audio-channel-rollback")) as any;
   const session = remuxSession(manager, { capabilities: { h264: true, aac: true } });

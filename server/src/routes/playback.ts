@@ -649,7 +649,8 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
   }));
   app.post("/api/playback/:id/seek", asyncRoute(async (req, res) => {
     const id = String(req.params.id);
-    const value = await playback.seek(id, Number(req.body.time) || 0);
+    const channelLimit = req.body.maxAudioChannels === undefined ? undefined : maxAudioChannels(req.body.maxAudioChannels);
+    const value = await playback.seek(id, Number(req.body.time) || 0, channelLimit);
     guardOwned(id);
     res.json(playbackResponse(value));
   }));
@@ -664,7 +665,8 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
   app.post("/api/playback/:id/escalate", asyncRoute(async (req, res) => {
     const id = String(req.params.id);
     beforeConversion(id);
-    const value = await playback.escalate(id, Number(req.body.time) || 0, req.body.stalled === true);
+    const channelLimit = req.body.maxAudioChannels === undefined ? undefined : maxAudioChannels(req.body.maxAudioChannels);
+    const value = await playback.escalate(id, Number(req.body.time) || 0, req.body.stalled === true, channelLimit);
     guardOwned(id);
     res.json(playbackResponse(value));
   }));

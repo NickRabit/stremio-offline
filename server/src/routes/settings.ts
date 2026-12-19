@@ -587,11 +587,11 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
       // Only when the body reaches the instance half: an ordinary account writing its own
       // preferences is not making an administrator's change and must not be asked to be one.
       if (touchesInstance) assertStillAdmin(state.users ?? [], actor);
-      // The limit a child is held to is the administrator's: an account made a child while this
-      // write waited in the queue must not lift the limit it was just given.
+      // The limit a child is held to is the administrator's: an account made a child, switched off
+      // or deleted while this write waited in the queue must not lift or recreate a limit.
       if (postedRemoteQuality !== undefined && actor) {
         const record = findUserById(state.users ?? [], actor.id);
-        if (record && (record.child || record.disabled)) throw new ForbiddenError();
+        if (!record || record.child || record.disabled) throw new ForbiddenError();
       }
       const touched = () => JSON.stringify([state.settings, userId ? state.userData?.[userId]?.prefs : undefined]);
       const unchanged = touched();
