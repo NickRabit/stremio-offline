@@ -3016,6 +3016,54 @@ describe("Player sound adjustments", () => {
     expect(subtitles.value).toBe("embedded:0");
   });
 
+  it("adopts it too when both answers arrive before the audio one is rendered", async () => {
+    sessionShape = {
+      audioTracks: [{ index: 0, codec: "aac", channels: 2 }, { index: 1, codec: "aac", channels: 2 }],
+      subtitleTrack: null,
+      subtitleTracks: [{ index: 0, language: "en", codec: "subrip" }],
+    };
+    trackShape = (body) => body.audio === 1 ? { url: "/api/stream/sess1-second", audioTrack: 1, subtitleTrack: null }
+      : body.subtitle === 0 ? { url: "/api/stream/sess1-second", audioTrack: 1, subtitleTrack: 0 } : undefined;
+    await render();
+    await openSettings();
+    let releaseAudio!: () => void;
+    heldTrack = new Promise<void>((resolve) => { releaseAudio = resolve; });
+    const audio = host.querySelector<HTMLSelectElement>('select[aria-label="Audio track"]')!;
+    await act(async () => {
+      audio.value = "1";
+      audio.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await waitUntil(() => trackRequests.length === 1);
+    let releaseSubtitle!: () => void;
+    heldTrack = new Promise<void>((resolve) => { releaseSubtitle = resolve; });
+    const subtitles = [...host.querySelectorAll<HTMLSelectElement>("select")]
+      .find((node) => [...node.options].some((option) => option.value === "embedded:0"))!;
+    await act(async () => {
+      subtitles.value = "embedded:0";
+      subtitles.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await waitUntil(() => trackRequests.length === 2);
+    heldTrack = null;
+
+    // The audio answer is handled first, the subtitle one right after it, and React commits
+    // neither until both are in.
+    const seen: string[] = [];
+    await act(async () => {
+      releaseAudio();
+      for (let pass = 0; pass < 20 && host.querySelector("video")!.getAttribute("src") !== "/api/stream/sess1-second"; pass += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+      seen.push(host.querySelector("video")!.getAttribute("src") ?? "");
+      releaseSubtitle();
+      for (let pass = 0; pass < 20; pass += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await settle();
+    expect(seen).toEqual(["/api/stream/sess1-second"]);
+
+    expect(host.querySelector("video")!.getAttribute("src")).toBe("/api/stream/sess1-second");
+    expect(subtitles.value).toBe("embedded:0");
+  });
+
   it("leaves the position alone when a channel fix turned a direct answer into a conversion", async () => {
     sessionShape = {
       mode: "transcode", url: "/api/playback/sess1/1/master.m3u8", quality: 720, copy: { video: false, audio: false },

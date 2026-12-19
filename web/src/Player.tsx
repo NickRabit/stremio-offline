@@ -523,6 +523,8 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const seekInFlightRef = useRef(false);
   /** Bumped by every stream attached, so an answer that a later one overtook can tell. */
   const sourceEpochRef = useRef(0);
+  /** The URL of that stream, set in the same step: the rendered descriptor may lag behind it. */
+  const attachedUrlRef = useRef<string | null>(null);
   const pendingSeekRef = useRef<number | null>(null);
   const seekEpochRef = useRef(0);
   const catchupRef = useRef(0);
@@ -1198,6 +1200,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
    *  descriptor's offset is always 0, while the subtitle reader starts where playback does. */
   const applySession = (next: PlaybackSession, autoplay = true, directStart?: number) => {
     sourceEpochRef.current += 1;
+    attachedUrlRef.current = next.url;
     // A fresh conversion deserves a fresh verdict, even after an earlier one was given up on.
     abandonedRef.current = false;
     recoveryInFlightRef.current = false;
@@ -1663,7 +1666,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       // An answer that names another stream than the one attached since it left is older: that
       // stream's descriptor stays, or the player would judge the audio it plays (the channel cap
       // above all) by a retired one. An answer about the attached stream itself is adopted.
-      if (attached === sourceEpochRef.current || next.url === currentSessionRef.current?.url) setSession(next);
+      if (attached === sourceEpochRef.current || next.url === attachedUrlRef.current) setSession(next);
       if (epoch === sidecarMoveEpochRef.current) {
         finishSidecarMove(epoch, next.sidecarUrl, timeRef.current, next.id);
       } else {
@@ -1747,7 +1750,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       // Main attaches this answer now; the channel fix delays it, and a stream another change
       // attached meanwhile is newer than anything the fix can bring back.
       const attachedBeforeFix = sourceEpochRef.current;
-      const fitted = fix ? next : await fitSoundAnswer(id, next, capability, at);
+      const fitted = fix || !soundFitNeeded(id, next, capability) ? next : await fitSoundAnswer(id, next, capability, at);
       if (overtaken() || attachedBeforeFix !== sourceEpochRef.current) return;
       if (fitted === playing) {
         // Refused: the server kept the stream playing, so nothing is attached.
@@ -1825,9 +1828,13 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       && optional(answer.subtitleIds, (field) => !!field && typeof field === "object")
       && optional(answer.playlist, (field) => typeof field === "boolean");
   };
+  /** Whether an answer breaks the cap the switches now need; checked without waiting, so an
+   *  answer that needs no fix is attached in the same step as on main. */
+  const soundFitNeeded = (id: string, next: PlaybackSession, sent: { maxAudioChannels?: 6 | null }) =>
+    sent.maxAudioChannels !== 6 && next.id === id && soundSupportedRef.current
+    && soundCapabilityNeeded() && !soundEligible(next);
   const fitSoundAnswer = async (id: string, next: PlaybackSession, sent: { maxAudioChannels?: 6 | null }, at: number) => {
-    if (sent.maxAudioChannels === 6 || next.id !== id || !soundSupportedRef.current
-      || !soundCapabilityNeeded() || soundEligible(next)) return next;
+    if (!soundFitNeeded(id, next, sent)) return next;
     const capability = trackSoundCapability(id);
     const fix = async () => {
       const answer: unknown = await api.setTrack(id, { ...capability, time: at });
@@ -1866,7 +1873,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     const at = timeRef.current;
     api.setTrack(id, { maxAudioChannels: 6, time: at }).then((answer: unknown) => {
       if (sessionRef.current !== id || sent !== sourceEpochRef.current || seekInFlightRef.current) return;
-      if (!describesStream(id, answer) || answer.url === currentSessionRef.current?.url) return;
+      if (!describesStream(id, answer) || answer.url === attachedUrlRef.current) return;
       report("WARN", "The server converted a stream the player took to meet the channel cap", { ...context(), phase: "track" });
       const epoch = beginSidecarMove();
       applySession(answer, true, at);
