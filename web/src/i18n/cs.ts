@@ -1801,7 +1801,7 @@ export const cs: Catalog = {
   "settings.homeNetworkHint": "Soukromé adresy se počítají jako domácí vždy. Další rozsahy, které k domovu patří, zadejte po jednom na řádek: vlastní podsíť VPN (ne celé 100.64.0.0/10) nebo domácí prefix IPv6. Poskytovatel může prefix změnit; pak ho tu upravte. Rozehraný titul si ponechá určení, se kterým začal.",
   "settings.homeNetworkCheck": "Ověřte to telefonem na mobilních datech: v Přihlášených zařízeních se musí ukázat jako mimo domov. Pokud jsou všechna zařízení doma, server vidí jednu společnou adresu; viz návod ke konfiguraci.",
   "settings.remoteQualityDefault": "Limit kvality mimo domov",
-  "settings.remoteQualityDefaultHint": "Pro diváky mimo domácí síť. Omezí rozlišení a datový tok tam, kde to převodník umí. Každý účet si může zvolit vlastní.",
+  "settings.remoteQualityDefaultHint": "Pro diváky mimo domácí síť. Omezí rozlišení a datový tok tam, kde to převodník umí. Dospělý účet si může zvolit vlastní, dětskému ho nastavuje správce.",
   "settings.remoteQualityNone": "Bez limitu",
   "settings.remoteQualityInherit": "Podle serveru",
   "settings.remoteQuality": "Kvalita mimo domov",

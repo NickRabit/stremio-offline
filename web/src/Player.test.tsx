@@ -2428,6 +2428,9 @@ describe("Player sound adjustments", () => {
 
     soundMock.connected = true;
     await openSettings();
+    // Connecting is enough to tell the server, before any track change.
+    await waitUntil(() => trackRequests.length === 1);
+    expect(trackRequests[0]).toEqual({ maxAudioChannels: 6, time: expect.any(Number) });
     const audio = () => host.querySelector<HTMLSelectElement>('select[aria-label="Audio track"]')!;
     const changeAudio = async () => {
       const before = trackRequests.length;
@@ -2440,19 +2443,92 @@ describe("Player sound adjustments", () => {
     };
 
     await changeAudio();
-    expect(trackRequests[0]).toMatchObject({ maxAudioChannels: 6 });
+    expect(trackRequests[1]).toMatchObject({ maxAudioChannels: 6 });
 
     await click(soundSwitch("Boost dialogue")!);
     soundMock.connected = false;
     await changeAudio();
-    expect(trackRequests[1]).toMatchObject({ maxAudioChannels: 6 });
+    expect(trackRequests[2]).toMatchObject({ maxAudioChannels: 6 });
 
     await click(soundSwitch("Boost dialogue")!);
     await changeAudio();
-    expect(trackRequests[2]!.maxAudioChannels).toBeNull();
+    expect(trackRequests[3]!.maxAudioChannels).toBeNull();
 
     await changeAudio();
-    expect(trackRequests[3]).not.toHaveProperty("maxAudioChannels");
+    expect(trackRequests[4]).not.toHaveProperty("maxAudioChannels");
+    expect(trackRequests).toHaveLength(5);
+  });
+
+  it("tells the server of the cap when a switch is turned on mid-title, without restarting the stream", async () => {
+    // A later seek re-plans from the session's own capabilities: without the cap a 7.1 source
+    // resumed as stereo could be copied again into the connected element.
+    sessionShape = { audioTracks: [{ index: 0, codec: "aac", channels: 2 }] };
+    await render();
+    expect(playbackPosts[0]!.capabilities).not.toHaveProperty("maxAudioChannels");
+    const src = host.querySelector("video")!.getAttribute("src");
+
+    await openSettings();
+    await click(soundSwitch("Boost dialogue")!);
+    await waitUntil(() => trackRequests.length === 1);
+    await settle();
+
+    expect(trackRequests[0]).toEqual({ maxAudioChannels: 6, time: expect.any(Number) });
+    expect(host.querySelector("video")!.getAttribute("src")).toBe(src);
+
+    await click(soundSwitch("Even out loudness")!);
+    await settle();
+    expect(trackRequests).toHaveLength(1);
+  });
+
+  it("converts a track change answered after a switch went on, when its audio breaks the cap", async () => {
+    sessionShape = {
+      audioTracks: [{ index: 0, codec: "aac", channels: 2 }, { index: 1, codec: "aac", channels: 8 }],
+    };
+    await render();
+    await openSettings();
+    let release!: () => void;
+    heldTrack = new Promise<void>((resolve) => { release = resolve; });
+    const audio = host.querySelector<HTMLSelectElement>('select[aria-label="Audio track"]')!;
+    await act(async () => {
+      audio.value = "1";
+      audio.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await waitUntil(() => trackRequests.length === 1);
+    expect(trackRequests[0]).not.toHaveProperty("maxAudioChannels");
+
+    await click(soundSwitch("Boost dialogue")!);
+    expect(trackRequests).toHaveLength(1);
+    sessionShape = { ...sessionShape, audioTrack: 1, audioTracks: [{ index: 1, codec: "aac", channels: 8 }] };
+    heldTrack = null;
+    await act(async () => { release(); });
+    await waitUntil(() => trackRequests.length === 2);
+
+    expect(trackRequests[1]).toMatchObject({ maxAudioChannels: 6 });
+  });
+
+  it("attaches the new stream when a subtitle change restarted the conversion", async () => {
+    // The cap went along with the subtitle and ruled out the audio playing: the old generation
+    // is retired, so keeping its address would stall once it runs out.
+    sessionShape = {
+      audioTracks: [{ index: 0, codec: "aac", channels: 2 }],
+      subtitleTrack: null,
+      subtitleTracks: [{ index: 0, language: "en", codec: "subrip" }],
+    };
+    await render();
+    await openSettings();
+    await click(soundSwitch("Boost dialogue")!);
+    await waitUntil(() => trackRequests.length === 1);
+    sessionShape = { ...sessionShape, url: "/api/stream/sess1-restarted" };
+    const select = [...host.querySelectorAll<HTMLSelectElement>("select")]
+      .find((node) => [...node.options].some((option) => option.value === "embedded:0"))!;
+    await act(async () => {
+      select.value = "embedded:0";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await waitUntil(() => trackRequests.length === 2);
+    await settle();
+
+    expect(host.querySelector("video")!.getAttribute("src")).toBe("/api/stream/sess1-restarted");
   });
 
   it("uses hls.js, not the native HLS branch, whenever Hls.isSupported is true", async () => {

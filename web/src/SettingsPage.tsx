@@ -454,9 +454,12 @@ function HomeNetworkSettings({ settings, restricted, onSave }: { settings: AppSe
   const [lines, setLines] = useState(savedLines);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  // Bumped by every successful save: the server writes a range in its own form, and one equal to
+  // what it already held leaves `savedLines` unchanged, so the draft must still be reset to it.
+  const [saves, setSaves] = useState(0);
   useEffect(() => {
     setLines(savedLines);
-  }, [savedLines]);
+  }, [savedLines, saves]);
   useUnsavedDraft(lines !== savedLines, lines);
   const submit = async () => {
     setBusy(true);
@@ -465,6 +468,7 @@ function HomeNetworkSettings({ settings, restricted, onSave }: { settings: AppSe
       await onSave({
         homeNetworks: lines.split(/\r?\n/).map((line) => line.trim()).filter(Boolean),
       });
+      setSaves((count) => count + 1);
     } catch (caught) {
       setError(describeError(caught));
     } finally {

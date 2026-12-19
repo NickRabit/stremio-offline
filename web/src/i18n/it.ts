@@ -1725,7 +1725,7 @@ export const it: Catalog = {
   "settings.homeNetworkHint": "Gli indirizzi privati contano sempre come casa. Aggiungi altri intervalli che ne fanno parte, uno per riga: la sottorete di una VPN (non tutto 100.64.0.0/10) o il prefisso IPv6 di casa. Il fornitore può cambiarlo; aggiornalo qui quando succede. Un titolo in riproduzione mantiene la valutazione con cui è iniziato.",
   "settings.homeNetworkCheck": "Verifica con un telefono con dati mobili: in Dispositivi connessi deve risultare fuori casa. Se tutti risultano a casa, il server vede un indirizzo condiviso; vedi la guida alla configurazione.",
   "settings.remoteQualityDefault": "Limite di qualità fuori casa",
-  "settings.remoteQualityDefaultHint": "Per chi guarda fuori dalla rete di casa. Limita la risoluzione e, dove il convertitore lo consente, il bitrate. Ogni account può sceglierne uno proprio.",
+  "settings.remoteQualityDefaultHint": "Per chi guarda fuori dalla rete di casa. Limita la risoluzione e, dove il convertitore lo consente, il bitrate. Un account adulto può sceglierne uno proprio; per un account bambino lo imposta l'amministratore.",
   "settings.remoteQualityNone": "Nessun limite",
   "settings.remoteQualityInherit": "Usa il valore del server",
   "settings.remoteQuality": "Qualità fuori casa",

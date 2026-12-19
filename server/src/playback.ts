@@ -1095,6 +1095,11 @@ export class PlaybackManager {
         quality: session.quality,
         maxAudioChannels: session.capabilities.maxAudioChannels,
       };
+      // A new channel cap needs a restart only when what plays now breaks it; a stereo conversion
+      // or a file within it keeps playing, so a sound switch turned on never interrupts it.
+      const requestedLimit = changes.maxAudioChannels;
+      const limitForcesRestart = requestedLimit !== undefined && requestedLimit !== null
+        && requestedLimit !== before.maxAudioChannels && !this.outputWithinChannels(session, requestedLimit);
       const restore = () => {
         session.audioTrack = before.audioTrack;
         session.subtitleTrack = before.subtitleTrack;
@@ -1111,8 +1116,6 @@ export class PlaybackManager {
           session.requestedQuality = changes.quality != null && QUALITY_BITRATE[changes.quality] ? changes.quality : null;
           session.quality = effectiveQuality(session.requestedQuality, session.limit);
         }
-        const channelLimitChanged = changes.maxAudioChannels !== undefined
-          && changes.maxAudioChannels !== before.maxAudioChannels;
         if (changes.maxAudioChannels === null) delete session.capabilities.maxAudioChannels;
         else if (changes.maxAudioChannels !== undefined) session.capabilities.maxAudioChannels = changes.maxAudioChannels;
         // A native direct session plays the new track as it is: no restart while the container and
@@ -1127,7 +1130,11 @@ export class PlaybackManager {
         // Subtitles never ride in the conversion, they are read beside it. Restarting FFmpeg
         // for them would interrupt the picture and ask the source for another connection --
         // which is the one thing these hosts tend to refuse.
-        if (changes.subtitle !== undefined && changes.audio === undefined && changes.quality === undefined && !channelLimitChanged) {
+        if (changes.audio === undefined && changes.quality === undefined && changes.subtitle === undefined && !limitForcesRestart) {
+          log("INFO", "Channel limit noted", { id, maxAudioChannels: session.capabilities.maxAudioChannels });
+          return this.describe(session, this.currentUrl(session));
+        }
+        if (changes.subtitle !== undefined && changes.audio === undefined && changes.quality === undefined && !limitForcesRestart) {
           if (session.subtitleTrack !== null && !this.clientRendersSubtitle(session)) {
             this.extractSidecar(session, session.mode === "direct" ? changes.time ?? 0 : session.offset);
           }
@@ -1935,6 +1942,17 @@ export class PlaybackManager {
     const audioCount = session.info?.audioTracks.length ?? 1;
     const index = Math.min(session.audioTrack, Math.max(0, audioCount - 1));
     return { index, track: session.info?.audioTracks[index] ?? session.info?.audio };
+  }
+
+  /** Whether what the session plays now stays within a channel cap: every track of a direct file,
+   *  or the copied track of a conversion. A converted track is stereo. */
+  private outputWithinChannels(session: Session, limit: number): boolean {
+    if (session.mode === "direct") {
+      const tracks = session.info?.audioTracks ?? [];
+      return tracks.every((track) => layoutWithin(track.channels, limit));
+    }
+    if (!this.audioCopied(session, session.offset)) return true;
+    return layoutWithin(this.selectedAudio(session).track?.channels, limit);
   }
 
   private audioCopied(session: Session, offset: number): boolean {

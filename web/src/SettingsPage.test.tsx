@@ -443,6 +443,23 @@ describe("SettingsPage tabs", () => {
     });
   });
 
+  it("shows the stored range again after saving one the server writes the same way", async () => {
+    stubSourceProfiles();
+    await render({ homeNetworks: ["100.101.0.0/16"] }, false, "admin");
+    await selectTab(en["settings.section.remote"]);
+    const field = () => host.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${en["settings.homeNetworkTitle"]}"]`)!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field(), "100.101.42.9/16");
+      field().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const save = [...host.querySelectorAll<HTMLButtonElement>(".remote-settings-section button")]
+      .find((button) => button.textContent?.trim() === en["common.save"])!;
+    await act(async () => { save.click(); await Promise.resolve(); });
+    await act(async () => { await Promise.resolve(); });
+
+    expect(field().value).toBe("100.101.0.0/16");
+  });
+
   it("shows a refused home network range under its field", async () => {
     stubSourceProfiles();
     const { onSave } = await render({}, false, "admin");

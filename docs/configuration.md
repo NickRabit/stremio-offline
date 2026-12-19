@@ -75,9 +75,9 @@ above.
 
 Administrators can also set a **quality limit away from home** under
 **Settings → Server → Away from home**: No limit, 1080p, 720p or 480p. No limit is the
-server default. Each account can choose its own value under **Settings → Playback**, or
-inherit the server default; an administrator can set the same value for any account under
-**Settings → Users**. The limit applies only to playback started away from home and only
+server default. An adult account can choose its own value under **Settings → Playback**,
+higher than the server default too, or inherit it. A child account cannot: an administrator
+sets its value under **Settings → Users**, where the same choice exists for every account. The limit applies only to playback started away from home and only
 when the server has confirmed an encoder.
 
 It is a resolution limit with a best-effort bitrate target. VideoToolbox, NVENC, Media

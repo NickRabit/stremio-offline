@@ -1727,7 +1727,7 @@ export const pl: Catalog = {
   "settings.homeNetworkHint": "Adresy prywatne zawsze liczą się jako dom. Dodaj inne zakresy, które do niego należą, po jednym w wierszu: własną podsieć VPN (nie całe 100.64.0.0/10) lub domowy prefiks IPv6. Dostawca może zmienić prefiks; wtedy zaktualizuj go tutaj. Odtwarzany tytuł zachowuje ocenę, z którą się zaczął.",
   "settings.homeNetworkCheck": "Sprawdź telefonem na danych komórkowych: w Zalogowanych urządzeniach musi być poza domem. Jeśli wszystkie urządzenia są w domu, serwer widzi jeden wspólny adres; zobacz przewodnik konfiguracji.",
   "settings.remoteQualityDefault": "Limit jakości poza domem",
-  "settings.remoteQualityDefaultHint": "Dla widzów spoza sieci domowej. Ogranicza rozdzielczość, a tam gdzie konwerter pozwala, także przepływność. Każde konto może wybrać własny.",
+  "settings.remoteQualityDefaultHint": "Dla widzów spoza sieci domowej. Ogranicza rozdzielczość, a tam gdzie konwerter pozwala, także przepływność. Konto dorosłego może wybrać własny, kontu dziecka ustawia go administrator.",
   "settings.remoteQualityNone": "Bez limitu",
   "settings.remoteQualityInherit": "Według serwera",
   "settings.remoteQuality": "Jakość poza domem",

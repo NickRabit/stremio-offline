@@ -773,6 +773,26 @@ test("a child account cannot set its own remote quality", async (t) => {
   assert.equal(harness.state.userData?.[CAROL]?.prefs.remoteQuality, undefined);
 });
 
+test("an account made a child while its own limit change waited cannot lift the limit it was given", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.holdWrites();
+
+  const lifting = api(harness.base, "/api/settings", {
+    method: "PATCH",
+    user: "carol",
+    body: { remoteQuality: "none" },
+  });
+  while (harness.pendingWrites() < 1) await new Promise((resolve) => setImmediate(resolve));
+  // The administrator's change lands first: Carol is a child now, held to 480p.
+  harness.state.users!.find((user) => user.id === CAROL)!.child = true;
+  harness.state.userData![CAROL]!.prefs.remoteQuality = 480;
+  harness.releaseWrites();
+
+  assert.equal((await lifting).status, 403);
+  assert.equal(harness.state.userData?.[CAROL]?.prefs.remoteQuality, 480);
+});
+
 test("remote quality defaults and overrides survive a backup round trip", async (t) => {
   const source = await mount();
   t.after(source.close);

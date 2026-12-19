@@ -29,7 +29,7 @@ import type { Capabilities, IntroSegments, PlaybackChapter, PlaybackMode, Playba
 import { toCssPx } from "./ui-scale";
 import { SubtitleText, effectiveSubtitleStyle, subtitleStyleVars, type SubtitleStyle } from "./subtitle-style";
 import { pickReplaySubtitle, replayAfterSkip, replayAtPosition, replayShowing, type SubtitleReplay } from "./subtitle-replay";
-import { readSound, writeSound, type SoundPrefs } from "./player-sound";
+import { readSound, soundEligible, writeSound, type SoundPrefs } from "./player-sound";
 import { elementCaptured, usePlayerSound } from "./use-player-sound";
 
 const SIDECAR_SEEK_DEBOUNCE_MS = 600;
@@ -1637,6 +1637,13 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       const next = await api.setTrack(id, { subtitle, ...capability, time: timeRef.current });
       settleTrackSoundCapability(id, capability);
       if (sessionRef.current !== next.id) return;
+      // The server restarts the conversion only when the channel cap it was just told of rules
+      // out the audio playing now; the new stream must then replace the old one.
+      if (next.url !== currentSessionRef.current?.url) {
+        applySession(next, true, timeRef.current);
+        finishSidecarMove(epoch, next.sidecarUrl, timeRef.current, next.id);
+        return;
+      }
       if (next.subtitleTrack !== null) subtitlePreferenceRef.current = next.subtitleTracks[next.subtitleTrack]?.language ?? subtitlePreferenceRef.current;
       onPreferences?.({ audioLanguage: audioPreferenceRef.current, subtitleLanguage: subtitlePreferenceRef.current });
       setSession(next);
@@ -1733,6 +1740,30 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     }
     finally { seekInFlightRef.current = false; seekingRef.current = false; setBuffering(false); }
   };
+
+  /** A sound switch turned on, or an element captured, while the server was never told of the
+   *  six-channel cap: a later seek or recovery would otherwise re-plan without it and could hand
+   *  the connected element more channels than the graph passes. A stream that already meets the
+   *  cap is only noted; one that does not -- a track change answered after the switch went on --
+   *  is converted through the ordinary track change. */
+  const syncSoundCapability = () => {
+    const id = sessionRef.current;
+    const current = currentSessionRef.current;
+    if (!id || current?.id !== id || seekInFlightRef.current || !sound.supported) return;
+    if (soundLimitedSessionRef.current === id || !soundCapabilityNeeded()) return;
+    if (!soundEligible(current)) { void changeTrack({}); return; }
+    soundLimitedSessionRef.current = id;
+    api.setTrack(id, { maxAudioChannels: 6, time: timeRef.current }).then((next) => {
+      if (sessionRef.current !== next.id || seekInFlightRef.current) return;
+      if (next.url !== currentSessionRef.current?.url) applySession(next, true, timeRef.current);
+    }).catch((value) => {
+      if (soundLimitedSessionRef.current === id) soundLimitedSessionRef.current = null;
+      report("WARN", `Channel limit not sent: ${value instanceof Error ? value.message : String(value)}`, { ...context(), phase: "track" });
+    });
+  };
+  useEffect(() => {
+    if (open) syncSoundCapability();
+  }, [open, session, soundPrefs.dialogue, soundPrefs.level, sound.connected, sound.supported]);
 
   const changeQuality = (value: number | null) => {
     stallsRef.current = []; stallAdviceEpochRef.current += 1; setQualityHint(null); setSpeedHint(false);

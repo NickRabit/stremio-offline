@@ -1725,7 +1725,7 @@ export const ptBR: Catalog = {
   "settings.homeNetworkHint": "Endereços privados sempre contam como casa. Adicione outras faixas que também contam, uma por linha: a sub-rede própria de uma VPN (não toda a 100.64.0.0/10) ou o prefixo IPv6 de casa. O provedor pode mudar esse prefixo; atualize-o aqui quando isso acontecer. Um título em reprodução mantém a classificação com que começou.",
   "settings.homeNetworkCheck": "Confira com um celular nos dados móveis: em Dispositivos conectados ele deve aparecer fora de casa. Se todos aparecem em casa, o servidor vê um endereço compartilhado; veja o guia de configuração.",
   "settings.remoteQualityDefault": "Limite de qualidade fora de casa",
-  "settings.remoteQualityDefaultHint": "Para quem assiste fora da rede de casa. Limita a resolução e, onde o conversor permite, a taxa de bits. Cada conta pode escolher o seu.",
+  "settings.remoteQualityDefaultHint": "Para quem assiste fora da rede de casa. Limita a resolução e, onde o conversor permite, a taxa de bits. Uma conta adulta pode escolher o seu; o de uma conta infantil é definido pelo administrador.",
   "settings.remoteQualityNone": "Sem limite",
   "settings.remoteQualityInherit": "Usar o padrão do servidor",
   "settings.remoteQuality": "Qualidade fora de casa",

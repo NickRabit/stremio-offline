@@ -1804,7 +1804,7 @@ export const en = {
   "settings.homeNetworkHint": "Private addresses always count as home. Add other ranges that do, one per line: a VPN's own subnet (not the whole 100.64.0.0/10) or your home IPv6 prefix. A provider can change that prefix; update it here when it does. A title that is playing keeps the verdict it started with.",
   "settings.homeNetworkCheck": "Check it with a phone on mobile data: under Signed-in devices it must show as away from home. If every device shows as home, the server sees one shared address; see the configuration guide.",
   "settings.remoteQualityDefault": "Quality limit away from home",
-  "settings.remoteQualityDefaultHint": "For viewers outside the home network. It limits the resolution, and the bitrate where the converter allows it. Each account can choose its own.",
+  "settings.remoteQualityDefaultHint": "For viewers outside the home network. It limits the resolution, and the bitrate where the converter allows it. An adult account can choose its own; an administrator sets a child account's.",
   "settings.remoteQualityNone": "No limit",
   "settings.remoteQualityInherit": "Use the server default",
   "settings.remoteQuality": "Quality away from home",

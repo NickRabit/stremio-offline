@@ -1725,7 +1725,7 @@ export const fr: Catalog = {
   "settings.homeNetworkHint": "Les adresses privées comptent toujours comme le domicile. Ajoutez d'autres plages qui en font partie, une par ligne : le sous-réseau propre d'un VPN (pas tout 100.64.0.0/10) ou votre préfixe IPv6. Un fournisseur peut changer ce préfixe ; mettez-le à jour ici. Un titre en cours garde le classement avec lequel il a commencé.",
   "settings.homeNetworkCheck": "Vérifiez avec un téléphone en données mobiles : dans Appareils connectés, il doit apparaître hors du domicile. Si tous les appareils apparaissent au domicile, le serveur voit une adresse partagée ; voir le guide de configuration.",
   "settings.remoteQualityDefault": "Limite de qualité hors du domicile",
-  "settings.remoteQualityDefaultHint": "Pour qui regarde hors du réseau domestique. Limite la définition et, là où le convertisseur le permet, le débit. Chaque compte peut choisir la sienne.",
+  "settings.remoteQualityDefaultHint": "Pour qui regarde hors du réseau domestique. Limite la définition et, là où le convertisseur le permet, le débit. Un compte adulte peut choisir la sienne ; celle d'un compte enfant est fixée par l'administrateur.",
   "settings.remoteQualityNone": "Aucune limite",
   "settings.remoteQualityInherit": "Valeur du serveur",
   "settings.remoteQuality": "Qualité hors du domicile",

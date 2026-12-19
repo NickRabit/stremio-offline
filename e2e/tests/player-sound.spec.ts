@@ -305,18 +305,19 @@ test("a real stereo element keeps element volume and mute through every graph", 
   }
 });
 
-test("a real 5.1 element keeps each tone on its own output channel", async ({ page }) => {
-  await mediaPage(page);
-  const maximum = await page.evaluate(async () => {
-    const context = new AudioContext();
-    const count = context.destination.maxChannelCount;
-    await context.close();
-    return count;
-  });
-  test.fixme(maximum < 6, `Headless Chromium exposes ${maximum} hardware channels; a real AudioContext cannot use six`);
-  if (maximum < 6) return;
+/** The six tones of the 5.1 fixture, in its channel order: L, R, C, LFE, SL, SR. */
+const SURROUND_TONES = [300, 400, 500, 600, 700, 800];
 
-  const peaks = await page.evaluate(async () => {
+/**
+ * Plays the real 5.1 element through the pass-through graph on a device that offers `device`
+ * channels, and returns each output channel's level at every fixture tone, in dB. The device is
+ * a stand-in for the destination: it reports `device` as its maximum, keeps the channel count the
+ * graph gives it, and mixes with the speaker rules a real destination applies, into a splitter
+ * the test can read. Headless Chromium offers two hardware channels, so a real destination
+ * could not be asked for six.
+ */
+async function surroundLevels(page: Page, device: number) {
+  return page.evaluate(async ({ device, tones }) => {
     type Prefs = { dialogue: boolean; level: boolean };
     const api = (window as unknown as {
       PlayerSound: { buildSoundGraph(ctx: BaseAudioContext, source: AudioNode, prefs: Prefs, counts: number[]): { dispose(): void } };
@@ -331,40 +332,77 @@ test("a real 5.1 element keeps each tone on its own output channel", async ({ pa
     await ctx.resume();
     const source = ctx.createMediaElementSource(video);
     const destination = ctx.destination;
+    let chosen = destination.channelCount;
+    Object.defineProperty(destination, "maxChannelCount", { configurable: true, get: () => device });
+    Object.defineProperty(destination, "channelCount", {
+      configurable: true, get: () => chosen, set: (value: number) => { chosen = value; },
+    });
+    const mixer = ctx.createGain();
+    mixer.channelCountMode = "explicit";
+    mixer.channelInterpretation = "speakers";
     const splitter = ctx.createChannelSplitter(6);
+    mixer.connect(splitter);
     const analysers = Array.from({ length: 6 }, () => {
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 32_768;
       analyser.smoothingTimeConstant = 0;
-      analyser.minDecibels = -120;
+      analyser.minDecibels = -140;
       analyser.maxDecibels = 0;
       return analyser;
     });
     analysers.forEach((analyser, channel) => splitter.connect(analyser, channel));
     const originalConnect = AudioNode.prototype.connect;
     AudioNode.prototype.connect = function (this: AudioNode, target: AudioNode, ...rest: unknown[]) {
-      if (target === destination) return originalConnect.apply(this, [splitter, ...rest] as never);
+      if (target === destination) return originalConnect.apply(this, [mixer, ...rest] as never);
       return originalConnect.apply(this, [target, ...rest] as never);
     } as typeof AudioNode.prototype.connect;
     const graph = api.buildSoundGraph(ctx, source, { dialogue: false, level: false }, [6]);
     AudioNode.prototype.connect = originalConnect;
+    mixer.channelCount = chosen;
     await video.play();
     await new Promise((resolve) => setTimeout(resolve, 700));
     const spectrum = new Float32Array(16_384);
-    const peaks = analysers.map((analyser) => {
+    const levels = analysers.map((analyser) => {
       analyser.getFloatFrequencyData(spectrum);
-      let strongest = 1;
-      for (let bin = 2; bin < spectrum.length; bin += 1) {
-        if (spectrum[bin]! > spectrum[strongest]!) strongest = bin;
-      }
-      return strongest * ctx.sampleRate / analyser.fftSize;
+      return tones.map((tone) => {
+        const bin = Math.round(tone * analyser.fftSize / ctx.sampleRate);
+        let level = -Infinity;
+        for (let near = bin - 3; near <= bin + 3; near += 1) level = Math.max(level, spectrum[near]!);
+        return level;
+      });
     });
+    video.pause();
     graph.dispose();
     await ctx.close();
-    return peaks;
-  });
+    return { chosen, levels };
+  }, { device, tones: SURROUND_TONES });
+}
 
-  for (const [channel, expected] of [300, 400, 500, 600, 700, 800].entries()) {
-    expect(Math.abs(peaks[channel]! - expected), `channel ${channel + 1}`).toBeLessThan(20);
-  }
+/** Which tones each output channel carries: a tone counts when it is within 30 dB of the
+ *  channel's strongest, so codec leakage between channels never reads as a mix. */
+const carried = (levels: number[][]) => levels.map((channel) => {
+  const strongest = Math.max(...channel);
+  return strongest < -100 ? [] : SURROUND_TONES.filter((_, index) => channel[index]! > strongest - 30);
+});
+
+test("a real 5.1 element keeps each tone on its own channel of a six-channel device", async ({ page }) => {
+  await mediaPage(page);
+  const { chosen, levels } = await surroundLevels(page, 6);
+  expect(chosen).toBe(6);
+  expect(carried(levels)).toEqual([[300], [400], [500], [600], [700], [800]]);
+});
+
+test("a real 5.1 element gets the speaker downmix on a four-channel device", async ({ page }) => {
+  await mediaPage(page);
+  const { chosen, levels } = await surroundLevels(page, 4);
+  expect(chosen).toBe(4);
+  // Quad: the centre goes to both fronts, the low-frequency channel is dropped.
+  expect(carried(levels)).toEqual([[300, 500], [400, 500], [700], [800], [], []]);
+});
+
+test("a real 5.1 element gets the speaker downmix on a stereo device", async ({ page }) => {
+  await mediaPage(page);
+  const { chosen, levels } = await surroundLevels(page, 2);
+  expect(chosen).toBe(2);
+  expect(carried(levels)).toEqual([[300, 500, 700], [400, 500, 800], [], [], [], []]);
 });

@@ -1725,7 +1725,7 @@ export const de: Catalog = {
   "settings.homeNetworkHint": "Private Adressen gelten immer als Heimnetz. Weitere Bereiche, die dazugehören, eine pro Zeile: das eigene Subnetz eines VPN (nicht das ganze 100.64.0.0/10) oder Ihr IPv6-Präfix zu Hause. Ein Anbieter kann das Präfix ändern; passen Sie es dann hier an. Ein laufender Titel behält die Einstufung, mit der er begann.",
   "settings.homeNetworkCheck": "Prüfen Sie es mit einem Handy im Mobilfunknetz: Unter Angemeldete Geräte muss es als unterwegs erscheinen. Wenn alle Geräte als zu Hause gelten, sieht der Server eine gemeinsame Adresse; siehe die Konfigurationsanleitung.",
   "settings.remoteQualityDefault": "Qualitätsgrenze unterwegs",
-  "settings.remoteQualityDefaultHint": "Für Zuschauer außerhalb des Heimnetzes. Begrenzt die Auflösung und, wo der Konverter es kann, die Datenrate. Jedes Konto kann eine eigene wählen.",
+  "settings.remoteQualityDefaultHint": "Für Zuschauer außerhalb des Heimnetzes. Begrenzt die Auflösung und, wo der Konverter es kann, die Datenrate. Ein Erwachsenenkonto kann eine eigene wählen, für ein Kinderkonto legt sie der Administrator fest.",
   "settings.remoteQualityNone": "Keine Grenze",
   "settings.remoteQualityInherit": "Serverstandard verwenden",
   "settings.remoteQuality": "Qualität unterwegs",

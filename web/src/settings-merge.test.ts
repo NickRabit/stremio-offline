@@ -55,6 +55,26 @@ describe("SettingsSaves and the home network ranges", () => {
   });
 });
 
+describe("the picture limit away from home", () => {
+  it("does not keep the previous account's own limit when the new account inherits", () => {
+    const before = { uiLanguage: "en", remoteQuality: 480 } as unknown as Settings;
+    expect("remoteQuality" in loadedSettings(before, { uiLanguage: "en" } as Settings)).toBe(false);
+    expect("remoteQuality" in withoutAccountSettings(before)).toBe(false);
+  });
+
+  it("drops both limits once a save that cleared them is answered without the keys", () => {
+    const saves = new SettingsSaves();
+    const start = { uiLanguage: "en", remoteQuality: 720, remoteQualityDefault: 1080 } as unknown as Settings;
+    const seq = saves.next();
+    const patch = { remoteQuality: null, remoteQualityDefault: null } as never;
+    const shown = saves.begin(seq, start, patch, patch);
+    expect("remoteQuality" in shown).toBe(false);
+    const done = saves.saved(seq, shown, { uiLanguage: "en" } as unknown as Settings, patch);
+    expect("remoteQuality" in done).toBe(false);
+    expect("remoteQualityDefault" in done).toBe(false);
+  });
+});
+
 describe("SettingsSaves", () => {
   type Style = NonNullable<Settings["subtitleStyle"]>;
   const white = { ...style, color: "white" } as Style;

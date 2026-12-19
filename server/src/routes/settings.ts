@@ -34,7 +34,7 @@ import { normalizeStreamSort } from "../stream-sort.js";
 import { verifyTmdbKey } from "../tmdb.js";
 import { clearTrailerCache } from "../trailers.js";
 import type { AddonRecord } from "../types.js";
-import { PERSONAL_SETTINGS, type UserData, type UserRecord } from "../users.js";
+import { findUserById, PERSONAL_SETTINGS, type UserData, type UserRecord } from "../users.js";
 import { asyncRoute, type RouteContext } from "./context.js";
 import { DOWNLOAD_SPEED_LIMITS } from "../byte-rate.js";
 import { parseDownloadWindow, serverTimeZone } from "../download-window.js";
@@ -587,6 +587,12 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
       // Only when the body reaches the instance half: an ordinary account writing its own
       // preferences is not making an administrator's change and must not be asked to be one.
       if (touchesInstance) assertStillAdmin(state.users ?? [], actor);
+      // The limit a child is held to is the administrator's: an account made a child while this
+      // write waited in the queue must not lift the limit it was just given.
+      if (postedRemoteQuality !== undefined && actor) {
+        const record = findUserById(state.users ?? [], actor.id);
+        if (record && (record.child || record.disabled)) throw new ForbiddenError();
+      }
       const touched = () => JSON.stringify([state.settings, userId ? state.userData?.[userId]?.prefs : undefined]);
       const unchanged = touched();
       // The body is one flat object; each key goes to the half that owns it. Only the keys the

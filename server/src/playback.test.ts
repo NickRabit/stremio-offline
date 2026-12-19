@@ -2970,6 +2970,45 @@ test("tracking the channel cap re-plans a copied surround track into conversion"
   assert.equal(args[args.indexOf("-c:a") + 1], "aac");
 });
 
+test("a channel cap the playing stream already meets is noted without a restart", async () => {
+  const manager = new PlaybackManager(tmp("test-audio-channel-noted")) as any;
+  const session = remuxSession(manager, {
+    info: {
+      container: "matroska,webm", duration: 3600, video: { codec: "h264" }, audio: { codec: "aac" },
+      audioTracks: [{ index: 0, codec: "aac", channels: 2 }], subtitleTracks: [],
+    },
+  });
+  let restarts = 0;
+  manager.restart = async () => { restarts += 1; throw new Error("no restart expected"); };
+
+  const noted = await manager.track(session.id, { maxAudioChannels: 6, time: 30 });
+  assert.equal(session.capabilities.maxAudioChannels, 6);
+  assert.equal(noted.url, `/api/playback/${session.id}/1/master.m3u8`);
+
+  delete session.capabilities.maxAudioChannels;
+  await manager.track(session.id, { subtitle: null, maxAudioChannels: 6, time: 30 });
+  assert.equal(session.capabilities.maxAudioChannels, 6, "a subtitle change keeps its own fast path");
+  assert.equal(restarts, 0);
+});
+
+test("a channel cap on a conversion that already re-encodes the audio is noted without a restart", async () => {
+  const manager = new PlaybackManager(tmp("test-audio-channel-converted")) as any;
+  const session = remuxSession(manager, {
+    capabilities: { h264: true },
+    info: {
+      container: "matroska,webm", duration: 3600, video: { codec: "h264" }, audio: { codec: "dts" },
+      audioTracks: [{ index: 0, codec: "dts", channels: 8 }], subtitleTracks: [],
+    },
+  });
+  assert.equal(manager.audioCopied(session, 0), false);
+  manager.restart = async () => { throw new Error("no restart expected"); };
+
+  await manager.track(session.id, { maxAudioChannels: 6, time: 30 });
+
+  assert.equal(session.capabilities.maxAudioChannels, 6);
+  assert.equal(manager.plan(session).copyAudio, false, "a later seek still converts the eight channels");
+});
+
 test("a failed track change rolls the audio channel cap back", async () => {
   const manager = new PlaybackManager(tmp("test-audio-channel-rollback")) as any;
   const session = remuxSession(manager, { capabilities: { h264: true, aac: true } });
