@@ -163,6 +163,9 @@ internal fun titleStatusAction(
     onClick = { state.panelOpen = true },
     tag = TagCatalogTitleStatus,
     modifier = Modifier.focusRequester(state.opener),
+    // A television has no pointer to hover the button with, so the name under the icon says the
+    // status itself; "Status" stays only while there is none.
+    short = if (answer.status != null) base else "",
   )
 }
 

@@ -144,7 +144,9 @@ class TitleStatusPanelTest {
 
     compose.onNodeWithTag(TagCatalogTitleStatus)
       .assertContentDescriptionEquals("Sleduji · Podle sledování")
-    compose.onNodeWithText("Stav").assertExists()
+    // The name under the icon is the status itself: a television has no hover to reveal it.
+    compose.onNodeWithText("Sleduji").assertExists()
+    compose.onNodeWithText("Stav").assertDoesNotExist()
   }
 
   @Test
