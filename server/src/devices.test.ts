@@ -47,7 +47,7 @@ const counting = (database: AppDatabase) => {
   return { wrapped, writes };
 };
 
-const setup = async (t: TestContext) => {
+const setup = async (t: TestContext, homeNetworks: () => readonly string[] = () => []) => {
   const dir = await mkdtemp(path.join(tmpdir(), "devices-"));
   const database = await openAppDatabase({ dataDir: dir });
   // A second connection, as after a restart, closes before the folder goes: Windows will not
@@ -65,7 +65,7 @@ const setup = async (t: TestContext) => {
   };
   const clock = { value: START };
   const { wrapped, writes } = counting(database);
-  const registry = new DeviceRegistry({ now: () => clock.value });
+  const registry = new DeviceRegistry({ now: () => clock.value, homeNetworks });
   await registry.attachDatabase(wrapped);
   const settle = () => database.get("SELECT 1");
   return { dir, database, registry, clock, writes, settle, reopen };
@@ -177,7 +177,7 @@ test("rows come back from SQLite after a restart, names included", async (t) => 
   assert.ok(await registry.rename(user.id, listed!.id, "Kitchen", [user]));
   await settle();
   const reopened = await reopen();
-  const after = new DeviceRegistry({ now: () => START });
+  const after = new DeviceRegistry({ now: () => START, homeNetworks: () => [] });
   await after.attachDatabase(reopened);
   const [device] = after.list(user.id, [user], { playing: new Set() });
   assert.equal(device!.name, "Kitchen");
@@ -197,7 +197,7 @@ test("forgetting an account keeps the device that asked", async (t) => {
 });
 
 test("without a database the list lives in memory", () => {
-  const registry = new DeviceRegistry({ now: () => START });
+  const registry = new DeviceRegistry({ now: () => START, homeNetworks: () => [] });
   const user = account();
   seen(registry, session(), user, true);
   assert.equal(registry.persistent, false);
@@ -264,7 +264,7 @@ test("the token ceiling and the notification link are kept, and a link moves rat
   registry.linkPush("two", "https://push.example/abc");
   await settle();
   const reopened = await reopen();
-  const after = new DeviceRegistry({ now: () => START });
+  const after = new DeviceRegistry({ now: () => START, homeNetworks: () => [] });
   await after.attachDatabase(reopened);
   const [first, second] = after.list(user.id, [user], { playing: new Set() }).sort((a, b) => a.firstSeenAt - b.firstSeenAt || a.id.localeCompare(b.id));
   const found = [first, second].map((device) => after.find(user.id, device!.id, [user])!);
@@ -366,6 +366,17 @@ test("an address that could not be read is shown as unknown, not as the last one
   const [listed] = registry.list(user.id, [user], { playing: new Set() });
   assert.equal(listed!.address, null);
   assert.equal(listed!.home, null);
+});
+
+test("an address inside an added home range shows as home", async (t) => {
+  let ranges: readonly string[] = ["100.101.0.0/16"];
+  const { registry } = await setup(t, () => ranges);
+  const user = account();
+  seen(registry, session(), user, true, { address: { resolved: true, address: "100.101.42.9" } });
+
+  assert.equal(registry.list(user.id, [user], { playing: new Set() })[0]!.home, true);
+  ranges = [];
+  assert.equal(registry.list(user.id, [user], { playing: new Set() })[0]!.home, false);
 });
 
 test("the device key rides along on renewal and rotation, and a token from before it uses its sid", () => {

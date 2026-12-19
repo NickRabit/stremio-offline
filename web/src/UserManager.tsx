@@ -10,11 +10,12 @@ import { useRovingTabs } from "./use-roving-tabs";
 import { libraryTypeLabel } from "./LibraryManager";
 import { Avatar } from "./Avatar";
 import { AvatarPicker } from "./AvatarPicker";
-import type { Addon, AdminRemoteLibrary, Avatar as AvatarValue, LibraryView, Session, UserAccount, UserPermissions, UserRole } from "./types";
+import type { Addon, AdminRemoteLibrary, Avatar as AvatarValue, LibraryView, RemoteQualitySetting, RemoteQualityTier, Session, UserAccount, UserPermissions, UserRole } from "./types";
 import { PasswordInput } from "./PasswordInput";
 import { TvAddonSettings } from "./TvAddonSettings";
 
 const SESSION_LIFETIME_DAYS = [1, 7, 30, 90, 365, 0] as const;
+const REMOTE_QUALITY_TIERS = [1080, 720, 480] as const satisfies readonly RemoteQualityTier[];
 const SESSION_LIFETIME_KEYS = {
   0: "users.sessionLifetime0",
   1: "users.sessionLifetime1",
@@ -319,7 +320,7 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
     });
   };
 
-  const patch = (body: { role?: UserRole; disabled?: boolean; permissions?: Partial<UserPermissions>; unlock?: "none" | "pin"; child?: boolean; catalogue?: boolean; homeList?: string | null; sessionDays?: number }) => {
+  const patch = (body: { role?: UserRole; disabled?: boolean; permissions?: Partial<UserPermissions>; unlock?: "none" | "pin"; child?: boolean; catalogue?: boolean; homeList?: string | null; sessionDays?: number; remoteQuality?: RemoteQualitySetting | null }) => {
     if (!account) return Promise.resolve();
     return run(async () => { onUpdated(await api.updateUser(account.id, body)); });
   };
@@ -510,6 +511,21 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
                 <option value="user">{t("users.ordinary")}</option>
               </select>
             </label>
+            {account && <label className="user-edit-field">
+              <span>{t("settings.remoteQuality")}</span>
+              <select aria-label={t("settings.remoteQuality")} value={account.remoteQuality ?? "inherit"} disabled={busy || restricted}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  void patch({
+                    remoteQuality: value === "inherit" ? null : value === "none" ? "none" : Number(value) as RemoteQualityTier,
+                  });
+                }}>
+                <option value="inherit">{t("settings.remoteQualityInherit")}</option>
+                <option value="none">{t("settings.remoteQualityNone")}</option>
+                {REMOTE_QUALITY_TIERS.map((height) => <option key={height} value={height}>{height}p</option>)}
+              </select>
+              <small>{t("settings.remoteQualityHint")}</small>
+            </label>}
           </div>
           {account && <div className="avatar-setting-row">
             <Avatar name={account.username} avatar={account.avatar} size={64}/>

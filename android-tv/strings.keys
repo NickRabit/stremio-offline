@@ -354,6 +354,8 @@ tv.updateOfferInstall
 tv.updateOfferLater
 player.quality
 player.qualityOriginal
+player.qualityAutoLimited
+player.qualityAboveLimit
 player.fillScreen
 tv.nowPlaying
 tv.forceConversion

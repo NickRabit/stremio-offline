@@ -161,6 +161,9 @@ data class PlaybackState(
   val copyVideo: Boolean = true,
   /** The picture height that was chosen, or null for the server's own choice. */
   val quality: Int? = null,
+  /** The server's away-from-home cap for this session, or null. The server enforces it; the
+   *  Quality panel only says so. */
+  val limit: Int? = null,
   /** True once the viewer asked for a server conversion with the Quality panel this session. */
   val escalatedByViewer: Boolean = false,
   val audioTracks: List<DescriptorTrack> = emptyList(),
@@ -229,6 +232,7 @@ class PlaybackController(
   private var copyAudio = true
   private var copyVideo = true
   private var quality: Int? = null
+  private var limit: Int? = null
   private var audioTracks: List<DescriptorTrack> = emptyList()
   private var subtitleTracks: List<DescriptorTrack> = emptyList()
   private var subtitle: SubtitleChoice = SubtitleChoice.Off
@@ -696,6 +700,7 @@ class PlaybackController(
     copyAudio = true
     copyVideo = true
     quality = null
+    limit = null
     mode = PlaybackMode.Direct
     audioTracks = emptyList()
     subtitleTracks = emptyList()
@@ -1426,6 +1431,7 @@ class PlaybackController(
     copyAudio = descriptor.copy?.audio ?: true
     copyVideo = descriptor.copy?.video ?: true
     quality = descriptor.quality
+    limit = descriptor.limit
     audioTracks = descriptorTracks(descriptor.audioTracks)
     subtitleTracks = descriptorTracks(descriptor.subtitleTracks)
     // The server's descriptor never names an app-drawn addon, so a seek, a quality or audio change,
@@ -1474,6 +1480,7 @@ class PlaybackController(
         copyAudio = copyAudio,
         copyVideo = copyVideo,
         quality = quality,
+        limit = limit,
         escalatedByViewer = escalatedByViewer,
         audioTracks = audioTracks,
         audioTrackIndex = audioChoice,

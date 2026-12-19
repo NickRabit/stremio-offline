@@ -49,7 +49,7 @@ const mount = async (t: TestContext, options: { restricted?: boolean; pushFails?
   }));
   const store = new Store(dir, dir);
   await store.load();
-  const devices = new DeviceRegistry({ now: Date.now });
+  const devices = new DeviceRegistry({ now: Date.now, homeNetworks: () => store.settings().homeNetworks ?? [] });
   const stopped: string[] = [];
   const stoppedUsers: string[] = [];
   const pushes: unknown[] = [];

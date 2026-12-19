@@ -370,6 +370,8 @@
   <string name="tv_update_offer_later">Później</string>
   <string name="player_quality">Jakość</string>
   <string name="player_quality_original">Oryginał</string>
+  <string name="player_quality_auto_limited">Automatycznie (poza domem najwyżej %1$sp)</string>
+  <string name="player_quality_above_limit">Powyżej limitu poza domem</string>
   <string name="player_fill_screen">Wypełnij ekran</string>
   <string name="tv_now_playing">Odtwarzane</string>
   <string name="tv_force_conversion">Konwertuj na serwerze</string>

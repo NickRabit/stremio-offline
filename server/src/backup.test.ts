@@ -118,6 +118,58 @@ test("a download window survives backup and an invalid one is dropped", () => {
   }
 });
 
+test("home network ranges survive a backup round trip and an older backup restores none", () => {
+  const settings = {
+    ...defaultSettings(),
+    homeNetworks: ["100.101.0.0/16", "2001:db8::/32"],
+  };
+  const backup = JSON.parse(JSON.stringify(createSettingsBackup(settings, []))) as ReturnType<typeof createSettingsBackup>;
+
+  assert.deepEqual(backup.settings.homeNetworks, settings.homeNetworks);
+  assert.deepEqual(parseSettingsBackup(backup).settings.homeNetworks, settings.homeNetworks);
+
+  delete backup.settings.homeNetworks;
+  assert.equal("homeNetworks" in parseSettingsBackup(backup).settings, false);
+
+  const cleared = createSettingsBackup({ ...defaultSettings(), homeNetworks: [] }, []);
+  assert.equal("homeNetworks" in parseSettingsBackup(JSON.parse(JSON.stringify(cleared))).settings, false);
+});
+
+test("remote quality settings survive a backup and invalid values are dropped", () => {
+  const settings = {
+    ...defaultSettings(),
+    remoteQualityDefault: 720 as const,
+    remoteQuality: "none" as const,
+  };
+  const backup = JSON.parse(JSON.stringify(createSettingsBackup(settings, []))) as ReturnType<typeof createSettingsBackup>;
+  assert.equal(backup.settings.remoteQualityDefault, 720);
+  assert.equal(backup.settings.remoteQuality, "none");
+  const parsed = parseSettingsBackup(backup).settings;
+  assert.equal(parsed.remoteQualityDefault, 720);
+  assert.equal(parsed.remoteQuality, "none");
+
+  for (const remoteQualityDefault of ["none", "720", 360, 1080.5, true]) {
+    const invalid = parseSettingsBackup({
+      format: "stremio-offline-settings", version: 2,
+      settings: { remoteQualityDefault }, addons: [],
+    }).settings;
+    assert.equal("remoteQualityDefault" in invalid, false, JSON.stringify(remoteQualityDefault));
+  }
+  for (const remoteQuality of ["1080p", "720", 360, 0, true]) {
+    const invalid = parseSettingsBackup({
+      format: "stremio-offline-settings", version: 2,
+      settings: { remoteQuality }, addons: [],
+    }).settings;
+    assert.equal("remoteQuality" in invalid, false, JSON.stringify(remoteQuality));
+  }
+
+  delete backup.settings.remoteQuality;
+  delete backup.settings.remoteQualityDefault;
+  const older = parseSettingsBackup(backup).settings;
+  assert.equal("remoteQuality" in older, false);
+  assert.equal("remoteQualityDefault" in older, false);
+});
+
 test("a speed limit survives backup and an invalid one is dropped", () => {
   const settings = { ...defaultSettings(), downloadSpeedLimitMbps: 50 };
   const backup = createSettingsBackup(settings, []);

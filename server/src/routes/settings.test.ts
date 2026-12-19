@@ -62,6 +62,8 @@ interface Harness {
 
 interface MountOptions {
   publicAddonView?: SettingsDeps["publicAddonView"];
+  conversion?: "hardware" | "software" | "none" | "pending";
+  bitrateControl?: boolean;
 }
 
 /** The routes read the instance half and one person's half out of the same state object, so
@@ -180,6 +182,10 @@ const mount = async (options: MountOptions = {}): Promise<Harness> => {
       const data = current.userData?.[id] ?? emptyUserData();
       mutate(data);
       current.userData = { ...(current.userData ?? {}), [id]: data };
+    },
+    playback: {
+      conversionState: () => options.conversion ?? "hardware",
+      bitrateControl: () => options.bitrateControl ?? true,
     },
     prefsOf,
     queue: { changed: () => { queueChanges += 1; } } as unknown as DownloadQueue,
@@ -475,6 +481,380 @@ test("PATCH /api/settings refuses downloadWindow for an ordinary account", async
   assert.equal(response.status, 403);
   assert.equal(harness.writes(), before);
   assert.equal(harness.state.settings.downloadWindow, undefined);
+});
+
+test("PATCH /api/settings stores, reads and clears home network ranges for administrators", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+
+  const stored = await api(harness.base, "/api/settings", {
+    method: "PATCH",
+    user: "ada",
+    body: { homeNetworks: [" 100.101.42.9/16 ", "2001:DB8::1"] },
+  });
+  assert.equal(stored.status, 200);
+  assert.deepEqual(harness.state.settings.homeNetworks, ["100.101.0.0/16", "2001:db8::1/128"]);
+  const read = await (await api(harness.base, "/api/settings", { user: "ada" })).json() as Record<string, unknown>;
+  assert.deepEqual(read.homeNetworks, ["100.101.0.0/16", "2001:db8::1/128"]);
+
+  const cleared = await api(harness.base, "/api/settings", {
+    method: "PATCH",
+    user: "ada",
+    body: { homeNetworks: [] },
+  });
+  assert.equal(cleared.status, 200);
+  assert.equal("homeNetworks" in harness.state.settings, false);
+});
+
+test("PATCH /api/settings refuses home networks for an ordinary account and GET keeps them private", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.state.settings.homeNetworks = ["100.101.0.0/16"];
+  const before = harness.writes();
+
+  const ordinary = await api(harness.base, "/api/settings", { user: "carol" });
+  assert.equal("homeNetworks" in (await ordinary.json() as Record<string, unknown>), false);
+  const response = await api(harness.base, "/api/settings", {
+    method: "PATCH",
+    user: "carol",
+    body: { homeNetworks: ["203.0.113.0/24"] },
+  });
+
+  assert.equal(response.status, 403);
+  assert.equal(harness.writes(), before);
+  assert.deepEqual(harness.state.settings.homeNetworks, ["100.101.0.0/16"]);
+});
+
+test("PATCH /api/settings refuses an invalid home network before writing", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const before = harness.writes();
+
+  for (const homeNetworks of [["100.101.0.0/16", "::/1"], "100.101.0.0/16"]) {
+    const response = await api(harness.base, "/api/settings", {
+      method: "PATCH",
+      user: "ada",
+      body: { homeNetworks },
+    });
+    assert.equal(response.status, 400);
+    assert.equal((await response.json() as { messageKey?: string }).messageKey, "err.homeNetworkInvalid");
+  }
+  assert.equal(harness.writes(), before);
+  assert.equal(harness.state.settings.homeNetworks, undefined);
+});
+
+test("PATCH /api/settings writes nothing when the home network ranges are unchanged", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+
+  assert.equal((await api(harness.base, "/api/settings", {
+    method: "PATCH",
+    user: "ada",
+    body: { homeNetworks: ["100.101.0.0/16"] },
+  })).status, 200);
+  const persisted = harness.writes() - harness.skipped();
+  const skipped = harness.skipped();
+  const repeated = await api(harness.base, "/api/settings", {
+    method: "PATCH",
+    user: "ada",
+    body: { homeNetworks: ["100.101.42.9/16"] },
+  });
+
+  assert.equal(repeated.status, 200);
+  assert.equal(harness.writes() - harness.skipped(), persisted);
+  assert.equal(harness.skipped(), skipped + 1);
+  assert.deepEqual(harness.state.settings.homeNetworks, ["100.101.0.0/16"]);
+});
+
+test("settings expose remote quality and encoder state to administrators only", async (t) => {
+  const harness = await mount({ conversion: "pending", bitrateControl: false });
+  t.after(harness.close);
+  harness.state.settings.remoteQualityDefault = 720;
+
+  const admin = await (await api(harness.base, "/api/settings", { user: "ada" })).json() as Record<string, unknown>;
+  assert.equal(admin.remoteQualityDefault, 720);
+  assert.equal(admin.conversion, "pending");
+  assert.equal(admin.bitrateControl, false);
+
+  const ordinary = await (await api(harness.base, "/api/settings", { user: "carol" })).json() as Record<string, unknown>;
+  assert.equal("remoteQualityDefault" in ordinary, false);
+  assert.equal("conversion" in ordinary, false);
+  assert.equal("bitrateControl" in ordinary, false);
+});
+
+test("PATCH /api/settings stores, reads and clears the remote quality default", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+
+  const stored = await api(harness.base, "/api/settings", {
+    method: "PATCH",
+    user: "ada",
+    body: { remoteQualityDefault: 720 },
+  });
+  assert.equal(stored.status, 200);
+  assert.equal((await stored.json() as { remoteQualityDefault?: number }).remoteQualityDefault, 720);
+  assert.equal(harness.state.settings.remoteQualityDefault, 720);
+
+  const persisted = harness.writes() - harness.skipped();
+  const skipped = harness.skipped();
+  assert.equal((await api(harness.base, "/api/settings", {
+    method: "PATCH",
+    user: "ada",
+    body: { remoteQualityDefault: 720 },
+  })).status, 200);
+  assert.equal(harness.writes() - harness.skipped(), persisted);
+  assert.equal(harness.skipped(), skipped + 1);
+
+  assert.equal((await api(harness.base, "/api/settings", {
+    method: "PATCH",
+    user: "ada",
+    body: { secureMode: false },
+  })).status, 200);
+  assert.equal(harness.state.settings.remoteQualityDefault, 720, "an absent key leaves the limit alone");
+
+  const cleared = await api(harness.base, "/api/settings", {
+    method: "PATCH",
+    user: "ada",
+    body: { remoteQualityDefault: null },
+  });
+  assert.equal(cleared.status, 200);
+  assert.equal("remoteQualityDefault" in harness.state.settings, false);
+});
+
+test("PATCH /api/settings refuses invalid remote quality defaults before writing", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const persisted = harness.writes() - harness.skipped();
+
+  for (const remoteQualityDefault of ["none", "720", 360, 1080.5, true]) {
+    const response = await api(harness.base, "/api/settings", {
+      method: "PATCH",
+      user: "ada",
+      body: { remoteQualityDefault },
+    });
+    assert.equal(response.status, 400, JSON.stringify(remoteQualityDefault));
+    assert.equal((await response.json() as { messageKey?: string }).messageKey, "err.remoteQualityInvalid");
+  }
+  assert.equal(harness.writes() - harness.skipped(), persisted);
+  assert.equal(harness.state.settings.remoteQualityDefault, undefined);
+});
+
+test("PATCH /api/settings refuses a remote quality default to an ordinary account", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const persisted = harness.writes() - harness.skipped();
+
+  const response = await api(harness.base, "/api/settings", {
+    method: "PATCH",
+    user: "carol",
+    body: { remoteQualityDefault: 720 },
+  });
+  assert.equal(response.status, 403);
+  assert.equal(harness.writes() - harness.skipped(), persisted);
+  assert.equal(harness.state.settings.remoteQualityDefault, undefined);
+});
+
+test("PATCH /api/settings stores an adult's own inherit, none and tier choices", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+
+  const none = await api(harness.base, "/api/settings", {
+    method: "PATCH",
+    user: "carol",
+    body: { remoteQuality: "none" },
+  });
+  assert.equal(none.status, 200);
+  assert.equal((await none.json() as { remoteQuality?: unknown }).remoteQuality, "none");
+  assert.equal(harness.state.userData?.[CAROL]?.prefs.remoteQuality, "none");
+
+  const saved = await api(harness.base, "/api/settings", {
+    method: "PATCH",
+    user: "carol",
+    body: { tileSize: "large" },
+  });
+  assert.equal(saved.status, 200);
+  assert.equal(harness.state.userData?.[CAROL]?.prefs.remoteQuality, "none", "an absent key leaves it alone");
+
+  const tier = await api(harness.base, "/api/settings", {
+    method: "PATCH",
+    user: "carol",
+    body: { remoteQuality: 480 },
+  });
+  assert.equal(tier.status, 200);
+  assert.equal(harness.state.userData?.[CAROL]?.prefs.remoteQuality, 480);
+
+  const inherit = await api(harness.base, "/api/settings", {
+    method: "PATCH",
+    user: "carol",
+    body: { remoteQuality: null },
+  });
+  assert.equal(inherit.status, 200);
+  assert.equal("remoteQuality" in (await inherit.json() as Record<string, unknown>), false);
+  assert.equal("remoteQuality" in (harness.state.userData?.[CAROL]?.prefs ?? {}), false);
+});
+
+test("PATCH /api/settings writes nothing when a personal remote quality is unchanged", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+
+  assert.equal((await api(harness.base, "/api/settings", {
+    method: "PATCH",
+    user: "carol",
+    body: { remoteQuality: 720 },
+  })).status, 200);
+  const persisted = harness.writes() - harness.skipped();
+  const skipped = harness.skipped();
+  assert.equal((await api(harness.base, "/api/settings", {
+    method: "PATCH",
+    user: "carol",
+    body: { remoteQuality: 720 },
+  })).status, 200);
+  assert.equal(harness.writes() - harness.skipped(), persisted);
+  assert.equal(harness.skipped(), skipped + 1);
+});
+
+test("PATCH /api/settings refuses invalid personal remote quality before writing", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const persisted = harness.writes() - harness.skipped();
+
+  for (const remoteQuality of ["1080p", "720", 360, 0, true]) {
+    const response = await api(harness.base, "/api/settings", {
+      method: "PATCH",
+      user: "carol",
+      body: { remoteQuality },
+    });
+    assert.equal(response.status, 400, JSON.stringify(remoteQuality));
+    assert.equal((await response.json() as { messageKey?: string }).messageKey, "err.remoteQualityInvalid");
+  }
+  assert.equal(harness.writes() - harness.skipped(), persisted);
+});
+
+test("an adult cannot set another account's remote quality through settings", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+
+  assert.equal((await api(harness.base, "/api/settings", {
+    method: "PATCH",
+    user: "carol",
+    body: { remoteQuality: 720 },
+  })).status, 200);
+  assert.equal(harness.state.userData?.[BOB]?.prefs.remoteQuality, undefined);
+
+  const persisted = harness.writes() - harness.skipped();
+  const refused = await api(harness.base, "/api/settings", {
+    method: "PATCH",
+    user: "carol",
+    body: { remoteQuality: 480, userId: BOB },
+  });
+  assert.equal(refused.status, 403);
+  assert.equal(harness.writes() - harness.skipped(), persisted);
+  assert.equal(harness.state.userData?.[CAROL]?.prefs.remoteQuality, 720);
+  assert.equal(harness.state.userData?.[BOB]?.prefs.remoteQuality, undefined);
+});
+
+test("a child account cannot set its own remote quality", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const carol = harness.state.users?.find((user) => user.id === CAROL)!;
+  carol.child = true;
+  const persisted = harness.writes() - harness.skipped();
+
+  for (const remoteQuality of [720, "none", null]) {
+    const response = await api(harness.base, "/api/settings", {
+      method: "PATCH",
+      user: "carol",
+      body: { remoteQuality },
+    });
+    assert.equal(response.status, 403);
+    assert.equal((await response.json() as { messageKey?: string }).messageKey, "err.notAllowed");
+  }
+  assert.equal(harness.writes() - harness.skipped(), persisted);
+  assert.equal(harness.state.userData?.[CAROL]?.prefs.remoteQuality, undefined);
+});
+
+test("an account made a child while its own limit change waited cannot lift the limit it was given", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.holdWrites();
+
+  const lifting = api(harness.base, "/api/settings", {
+    method: "PATCH",
+    user: "carol",
+    body: { remoteQuality: "none" },
+  });
+  while (harness.pendingWrites() < 1) await new Promise((resolve) => setImmediate(resolve));
+  // The administrator's change lands first: Carol is a child now, held to 480p.
+  harness.state.users!.find((user) => user.id === CAROL)!.child = true;
+  harness.state.userData![CAROL]!.prefs.remoteQuality = 480;
+  harness.releaseWrites();
+
+  assert.equal((await lifting).status, 403);
+  assert.equal(harness.state.userData?.[CAROL]?.prefs.remoteQuality, 480);
+});
+
+test("a limit change that waited while its account was deleted writes nothing", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.holdWrites();
+
+  const writing = api(harness.base, "/api/settings", {
+    method: "PATCH",
+    user: "carol",
+    body: { remoteQuality: 720 },
+  });
+  while (harness.pendingWrites() < 1) await new Promise((resolve) => setImmediate(resolve));
+  harness.state.users = harness.state.users!.filter((user) => user.id !== CAROL);
+  delete harness.state.userData![CAROL];
+  harness.releaseWrites();
+
+  assert.equal((await writing).status, 403);
+  assert.equal(harness.state.userData?.[CAROL], undefined);
+});
+
+test("remote quality defaults and overrides survive a backup round trip", async (t) => {
+  const source = await mount();
+  t.after(source.close);
+  source.state.settings.remoteQualityDefault = 720;
+  source.state.userData![ADA]!.prefs.remoteQuality = "none";
+
+  const backup = await (await api(source.base, "/api/settings/export", { user: "ada" })).json() as {
+    settings: { remoteQualityDefault?: unknown; remoteQuality?: unknown };
+  };
+  assert.equal(backup.settings.remoteQualityDefault, 720);
+  assert.equal(backup.settings.remoteQuality, "none");
+
+  const target = await mount();
+  t.after(target.close);
+  assert.equal((await api(target.base, "/api/settings/import", {
+    method: "POST",
+    user: "ada",
+    body: backup,
+  })).status, 200);
+  assert.equal(target.state.settings.remoteQualityDefault, 720);
+  assert.equal(target.state.userData?.[ADA]?.prefs.remoteQuality, "none");
+});
+
+test("a backup without remote quality clears an existing account override", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.state.userData![ADA]!.prefs.remoteQuality = 1080;
+
+  const response = await api(harness.base, "/api/settings/import", {
+    method: "POST",
+    user: "ada",
+    body: {
+      format: "stremio-offline-settings",
+      version: 2,
+      exportedAt: new Date().toISOString(),
+      settings: { concurrentDownloads: 2 },
+      addons: [],
+      libraries: [],
+    },
+  });
+  assert.equal(response.status, 200);
+  assert.equal("remoteQuality" in harness.state.userData![ADA]!.prefs, false);
+  assert.equal("remoteQualityDefault" in harness.state.settings, false);
 });
 
 test("PATCH /api/settings stores and clears the download speed limit for administrators", async (t) => {
@@ -1154,6 +1534,7 @@ test("POST /api/settings/import puts each key of a flat backup back on the side 
       exportedAt: new Date().toISOString(),
       settings: {
         concurrentDownloads: 3, secureMode: false, realDebridToken: "restored-token", tmdbApiKey: "",
+        homeNetworks: ["100.101.0.0/16"],
         uiLanguage: "cs", audioLanguage: "cs", streamSort: "addon", tileSize: "large",
       },
       addons: [],
@@ -1165,9 +1546,11 @@ test("POST /api/settings/import puts each key of a flat backup back on the side 
   assert.equal(harness.state.settings.concurrentDownloads, 3);
   assert.equal(harness.state.settings.secureMode, false);
   assert.equal(harness.state.settings.realDebridToken, "restored-token");
+  assert.deepEqual(harness.state.settings.homeNetworks, ["100.101.0.0/16"]);
   assert.equal("uiLanguage" in harness.state.settings, false, "a personal key never lands on the instance half");
   assert.equal("streamSort" in harness.state.settings, false);
   const prefs = harness.state.userData?.[ADA]?.prefs as Partial<UserPrefs>;
+  assert.equal("homeNetworks" in prefs, false);
   assert.equal(prefs.uiLanguage, "cs");
   assert.equal(prefs.audioLanguage, "cs");
   assert.equal(prefs.streamSort, "addon");

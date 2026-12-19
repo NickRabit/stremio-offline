@@ -254,8 +254,12 @@ platform: on the web and the desktop app in the interface language's clock,
 beside the close button.
 
 A file with two or more chapters gets marks on the timeline, the current
-chapter's name above it, its name in the timeline preview, and a chapter list in
-the player settings (on the TV, the **Chapters** button) that jumps to a chapter.
+chapter's name above it, its name in the timeline preview, and a chapter list
+that jumps to a chapter (on the TV, the **Chapters** button). On the web the
+player settings show a **Chapters** row naming the current chapter; it opens the
+list as a page of the panel, with a way back and Escape returning to the
+settings. The settings themselves are grouped into picture, sound and
+subtitles, with the codec and the saving actions kept at the foot.
 
 For a film or an episode with an IMDb id, the server asks
 [IntroDB](https://introdb.app), a community database, where the intro, the recap
@@ -305,6 +309,16 @@ TV sends AC-3, E-AC-3 or DTS to the amplifier as it is (passthrough), the sound
 cannot be stretched: the TV plays at normal speed, the badge shows that, and the
 row says why. Above 1.5× a converted stream can outrun the server's conversion
 and stall; the web offers to go back to normal speed, the TV does not yet.
+
+**Dialogue boost** and **Even out loudness** are the two switches in the web and
+desktop player's **Sound** settings group. Dialogue boost moves the balance
+towards the centre of a surround mix or the middle of stereo, while Even out
+loudness compresses loud and quiet parts towards the same level. They can be
+used separately or together. Processed sound is played in stereo, the switches
+are remembered per device, and a stream whose channels cannot be mixed by the
+browser is not offered the switches. The sound may be unavailable in iPhone or
+iPad Safari, which can play HLS natively without the processing path the web
+player uses.
 
 **Subtitle appearance** -- size, colour, text opacity, background (none, box or
 line) and its opacity, edge (shadow, outline or none) and height above the

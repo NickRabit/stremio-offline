@@ -58,7 +58,7 @@ metadata store, or scheduler for each platform.
 | Implemented | Collections, lists and smarter Home rows | Four steps in the order the owner set on 2026-12-04: film series in the title detail (shipped in 0.7.187 on the web and the Android TV catalogue detail) and then optionally grouped in the library (0.7.188, web); lists an adult shares read-only and pins to Home, with one list as a child's fourth Home row chosen by an administrator (0.7.189, web and Android TV); a "Because you watched" row from TMDB recommendations of a recently finished title, local copies first (0.7.190, web and Android TV); Home rows from a filter (0.7.191, edited on the web, drawn on both). Since 0.7.194, **To list** sits in the library menus as well. Still open: Jellyfin and Emby libraries in filter rows, an automatic MDBList Home row, and missing films of a series. Linked MDBList lists already reach Home by pinning. [Specification](collections-lists-spec.md); see also [Collections and lists](#collections-and-lists) and [Smarter Home rows](#smarter-home-rows). |
 | Implemented | Notifications | ntfy (0.7.177) and Web Push in desktop browsers, Android Chrome and the iPhone home-screen app (0.7.185). The owner closed this track on 2026-12-03: no Telegram or desktop system notifications are planned. See [Notifications](#notifications). |
 | Implemented | Following a series from the television | A bell on the Android TV catalogue detail follows a series, only to be told or with automatic downloads (start, rules, audio wait, library), and shows, changes, pauses or ends an existing follow (0.7.186). See [Android TV](#android-tv). |
-| Implemented | Player extras on the web | Playback speed, picture in picture and subtitle styling (size, colour, background, edge and position, with a separate HDR style) on the web and desktop (0.7.170). Since 0.7.171, picture in picture follows Safari's own answer, so an iPhone home-screen app hides the button it cannot use. Speed and subtitle styling followed on Android TV in 0.7.213, with night audio. Still open: dialogue boost and loudness levelling on the web and a bitrate cap outside the home network. See [Player extras](#player-extras). |
+| Implemented | Player extras on the web | Playback speed, picture in picture and subtitle styling (size, colour, background, edge and position, with a separate HDR style) on the web and desktop (0.7.170). Since 0.7.171, picture in picture follows Safari's own answer, so an iPhone home-screen app hides the button it cannot use. Speed and subtitle styling followed on Android TV in 0.7.213, with night audio. Dialogue boost, loudness levelling and the bitrate cap outside the home network followed in 0.7.282. See [Player extras](#player-extras). |
 | Implemented | Queue controls: download window, speed limit, queue-finished notice | Runs only inside an administrator's window, shares one speed cap and reports one in-memory in-app notice per account when a run finishes. |
 | Implemented | Family home and kids mode | A child account: a flag on an ordinary account, enforced by a second server allow-list, with a small app on the web, the desktop apps and Android TV, Home fixed to three rows, no downloads or settings, addons only with *Catalogue browsing*, and the way out through another profile's PIN or password (0.7.108). No age filter and no locking of the device into the profile. [Child accounts](users.md#child-accounts), [specification](kids-mode-spec.md). |
 | Implemented | Search by cast and crew | A person in the title detail opens what that person made: the TMDB filmography in two sections, local copies first, on the web, desktop and Android TV (0.7.105). Without a TMDB id the name search stays and says so. Since 0.7.107 the person is shown as the Search page, Back returns to the title, and a search shows matching people in a People row. Still open: owned marks for Jellyfin and Emby. [Specification](person-filmography-spec.md). |
@@ -66,8 +66,9 @@ metadata store, or scheduler for each platform.
 | Implemented | Library bulk rename | **Select items → Rename by pattern…**: a film pattern and an episode pattern from `{title}`, `{year}`, `{season}`, `{episode}`, a preview with the reason for every row left alone, never an overwrite, and each item through the journaled single rename. Swaps and chains are refused for now. [Libraries](libraries.md#renaming-by-pattern). |
 | Implemented | Sign-in by code on Android TV and the web | The TV, and since 0.7.175 a signed-out browser, shows a short code and a QR link to it; an account already signed in on a phone or computer inspects and confirms it. No password typed with the remote. Server discovery remains deferred. |
 | Implemented | Watch history per film and episode | Every account keeps a watched mark, play count and last play for each film and episode, with no limit. Check marks on episode cards and marking a film, an episode, a season, everything up to an episode or the whole series watched or unwatched on the web, desktop and Android TV (0.7.235), and in the library's own series and film details (0.7.237). The series pointer that drives Continue watching and follow downloads moves only past a closed run of watched episodes. See [watch-history-spec.md](watch-history-spec.md). |
-| Proposed | Dialogue boost and remote bitrate cap | Dialogue boost and loudness levelling as an FFmpeg filter chosen per account, and a bitrate cap only for viewers outside the home network. Approved by the owner on 2026-12-19, both as settings. See [Player extras](#player-extras). |
+| Implemented | Dialogue boost and remote bitrate cap | Dialogue boost and loudness levelling in the web player, per device, through Web Audio in the browser, so the server transcodes nothing for them (a stream above six channels is converted only when the viewer asks); a bitrate limit for viewers outside the administrator's home networks, an instance default with a per-account override, shown on the TV's Quality button (0.7.282). Still open: splitting the TV's night audio into the same two switches. See [Player extras](#player-extras) and [the design](dialogue-boost-remote-cap-spec.md). |
 | Implemented | Player and interface polish | The finish time in the player on the web, desktop and Android TV; seeking on the TV that grows while a direction is held (taps stay 10 s); an account setting on the TV that blurs the stills of unwatched episodes; and a per-device interface size of 100 to 150 % on the web and desktop. See [Player and interface polish](#player-and-interface-polish). |
+| Proposed | Smaller sources outside the home network | Outside the home networks, choose a smaller addon source first and leave the bitrate cap's conversion as the fallback where no suitable source exists, so the NAS encodes less. A second source rule, "away from home", beside the existing one, with the same per-device override. Helps only addon titles that offer several sizes, not library files, and a bitrate guessed from a file size is rough. Asked for by the owner on 2026-12-19 as a follow-up to the remote bitrate cap. See [Player extras](#player-extras) and [Unified source selection](#unified-source-selection-and-administrator-managed-profiles). |
 | Proposed | Library metadata in NFO files | Read and write `.nfo` files beside the media, so a library survives a reinstall and agrees with Jellyfin or Emby on the same NAS. Approved by the owner on 2026-12-19, off by default. See [NFO files](#nfo-files). |
 | Implemented | More ratings | Rotten Tomatoes, Metacritic and Letterboxd beside IMDb and TMDB, through MDBList (0.7.215). The key lives in Settings → Services, and the ratings show on web, desktop and Android TV detail. |
 | Proposed | Subtitle sync and ASS/SSA | Automatic alignment of addon subtitles to the audio; styled ASS/SSA subtitles with their own fonts, colours and positions. Approved by the owner on 2026-12-19, the sync as a setting. Styling shipped on the web in 0.7.170 and on Android TV in 0.7.213. See [Subtitles](#subtitles). |
@@ -931,16 +932,22 @@ Playback speed, picture in picture and subtitle styling are specified in
   standard API and then refuses every request. Speed and subtitle styling
   followed on Android TV in 0.7.213; see
   [Speed, subtitle appearance and night audio](playback.md#speed-subtitle-appearance-and-night-audio).
-- **Dialogue boost and loudness levelling** (on Plex's roadmap), as an FFmpeg
-  audio filter chosen per account; approved by the owner on 2026-12-19 as a
-  setting. It turns direct play into a remux or an
-  audio transcode, so the player must say so and keep it off by default.
+- **Dialogue boost and loudness levelling** (on Plex's roadmap): shipped in
+  0.7.282 in the web player, per device, as a Web Audio graph in the browser
+  rather than an FFmpeg filter, so direct play stays direct. Splitting the
+  TV's night audio into the same two switches is a later, separate task.
 - **A bitrate cap outside the home network** (Emby 4.9.3's automatic remote
-  quality): a limit per account or per connection, used only when the request
-  does not come from the LAN; approved by the owner on 2026-12-19 as a
-  setting. It depends on telling LAN from remote reliably,
-  which is also the configurable LAN address under
-  [Access and multi-instance](#access-and-multi-instance).
+  quality): shipped in 0.7.282. The administrator names the home networks and
+  an instance default; an adult account may set its own limit, above the
+  default too. A request from outside the home networks, or from an address
+  that cannot be told, gets the limit, and only when a confirmed encoder can
+  meet it.
+- **Smaller sources outside the home network** (proposed, owner 2026-12-19):
+  before converting, pick a smaller addon source by a second source rule for
+  "away from home", which a device can override like the existing one; the
+  conversion stays as the fallback. It cannot help a library file, which has
+  one size, and a bitrate estimated from a size and a runtime is rough, so the
+  rule ranks by size rather than promising a bitrate.
 
 ### Player and interface polish
 

@@ -17,6 +17,8 @@ import { STREAM_SORTS } from "./stream-sort.js";
 import { DOWNLOAD_SPEED_LIMITS } from "./byte-rate.js";
 import { parseDownloadWindow } from "./download-window.js";
 import { normalizeSubtitleStyle } from "./subtitle-style.js";
+import { parseHomeNetworks } from "./home-network.js";
+import { isRemoteQualitySetting, isRemoteQualityTier } from "./remote-quality.js";
 
 export const BACKUP_FORMAT = "stremio-offline-settings";
 /** 2 adds the library roster, so a rule that names a library survives the trip to another
@@ -159,6 +161,9 @@ function parseSettings(value: unknown): Settings {
   const homeLayout = parseHomeLayout(source.homeLayout);
   const downloadWindow = parseDownloadWindow(source.downloadWindow);
   const downloadSpeedLimitMbps = parseDownloadSpeedLimit(source.downloadSpeedLimitMbps);
+  const homeNetworks = source.homeNetworks === undefined ? undefined : parseHomeNetworks(source.homeNetworks);
+  const remoteQualityDefault = isRemoteQualityTier(source.remoteQualityDefault) ? source.remoteQualityDefault : undefined;
+  const remoteQuality = isRemoteQualitySetting(source.remoteQuality) ? source.remoteQuality : undefined;
   return {
     concurrentDownloads: number("concurrentDownloads", 8),
     parallelPerProvider: number("parallelPerProvider", 8),
@@ -186,6 +191,9 @@ function parseSettings(value: unknown): Settings {
     addonRefreshHours: normalizeRefreshHours(source.addonRefreshHours ?? fallback.addonRefreshHours),
     ...(downloadWindow === undefined || downloadWindow === "invalid" ? {} : { downloadWindow }),
     ...(typeof downloadSpeedLimitMbps === "number" ? { downloadSpeedLimitMbps } : {}),
+    ...(homeNetworks?.length ? { homeNetworks } : {}),
+    ...(remoteQualityDefault !== undefined ? { remoteQualityDefault } : {}),
+    ...(remoteQuality !== undefined ? { remoteQuality } : {}),
     tileSize: TILE_SIZES.has(tileSize) ? tileSize as Settings["tileSize"] : fallback.tileSize,
     catalogTileShape: TILE_SHAPES.has(catalogTileShape) ? catalogTileShape as Settings["catalogTileShape"] : fallback.catalogTileShape,
     catalogOpen: catalogOpen === "detail" || catalogOpen === "panel" ? catalogOpen : fallback.catalogOpen,

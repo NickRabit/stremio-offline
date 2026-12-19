@@ -1,7 +1,7 @@
 import type { Settings, SettingsPatch } from "./types";
 
 /** Keys a patch clears by sending `null`; the settings hold them as absent. */
-export const CLEARABLE_SETTINGS = ["homeLayout", "subtitleStyle", "subtitleStyleHdr", "downloadSourceProfile", "followSourceProfile", "downloadWindow"] as const;
+export const CLEARABLE_SETTINGS = ["homeLayout", "subtitleStyle", "subtitleStyleHdr", "downloadSourceProfile", "followSourceProfile", "downloadWindow", "remoteQuality", "remoteQualityDefault"] as const;
 
 /** `current` with `update` laid over it, minus every key the patch cleared. A plain spread
  *  would keep the old value, because the server answers a cleared key by leaving it out. */
@@ -12,13 +12,17 @@ export function mergeSettings(current: Settings, update: Partial<Settings>, patc
 }
 
 /** Optional keys one account's settings carry only when that account set them. */
-const ACCOUNT_OPTIONAL = ["subtitleStyle", "subtitleStyleHdr"] as const;
+const ACCOUNT_OPTIONAL = ["subtitleStyle", "subtitleStyleHdr", "remoteQuality"] as const;
 
 /** A full settings answer laid over `current`: an optional key the answer leaves out is the
  *  signed-in account's default, never a value kept from whoever was signed in before. */
+/** Optional instance keys the server stores as their absence once cleared: an answer without
+ *  one means it is gone, perhaps cleared elsewhere, never that the old value still holds. */
+const INSTANCE_OPTIONAL = ["homeNetworks", "remoteQualityDefault"] as const;
+
 export function loadedSettings(current: Settings, next: Partial<Settings>): Settings {
   const merged = { ...current, ...next };
-  for (const key of ACCOUNT_OPTIONAL) if (!(key in next)) delete merged[key];
+  for (const key of [...ACCOUNT_OPTIONAL, ...INSTANCE_OPTIONAL]) if (!(key in next)) delete merged[key];
   return merged;
 }
 
@@ -102,6 +106,8 @@ export class SettingsSaves {
     if (seq < this.since) return current;
     const next = loadedSettings(current, answer);
     for (const key of CLEARABLE_SETTINGS) if (patch[key] === null) delete next[key];
+    // An emptied range list is stored as no key, so the answer leaves it out.
+    if (patch.homeNetworks !== undefined && !("homeNetworks" in answer)) delete next.homeNetworks;
     for (const [key, track] of this.keys) {
       if (track.saves.has(seq)) track.saves.set(seq, "saved");
       const value = key in answer ? answer[key] : (CLEARABLE_SETTINGS as readonly string[]).includes(key) ? undefined : current[key];

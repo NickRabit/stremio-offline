@@ -34,13 +34,19 @@ val QUALITY_HEIGHTS = listOf(1080, 720, 480)
 
 /** The current choice as the button and the panel row name it. `1080p` is a format, not a word. */
 @Composable
-internal fun qualityLabel(choice: QualityChoice): String = when (choice) {
-  QualityChoice.Original -> stringResource(R.string.player_quality_original)
+internal fun qualityLabel(choice: QualityChoice, limit: Int? = null): String = when (choice) {
+  QualityChoice.Original -> originalLabel(limit)
   QualityChoice.P1080 -> "1080p"
   QualityChoice.P720 -> "720p"
   QualityChoice.P480 -> "480p"
   QualityChoice.Force -> stringResource(R.string.tv_force_conversion)
 }
+
+/** Original, or the automatic choice the server caps away from home. */
+@Composable
+private fun originalLabel(limit: Int?): String =
+  if (limit == null) stringResource(R.string.player_quality_original)
+  else stringResource(R.string.player_quality_auto_limited, limit.toString())
 
 /**
  * The Quality panel: the playback speed, Fill screen, the server's own choice, three real
@@ -63,6 +69,9 @@ fun PlayerQualityPanel(
   onSpeedStep: (Int) -> Unit = {},
   fill: Boolean = false,
   onFill: () -> Unit = {},
+  /** The server's away-from-home cap. Rows above it stay selectable, so focus never skips a row,
+   *  but say that the server plays them at the cap. */
+  limit: Int? = null,
 ) {
   val chosenHeight = when (choice) {
     QualityChoice.P1080 -> 1080
@@ -114,7 +123,7 @@ fun PlayerQualityPanel(
       modifier = Modifier.testTag(TagFillRow),
     )
     PanelOption(
-      text = stringResource(R.string.player_quality_original),
+      text = originalLabel(limit),
       onClick = onOriginal,
       selected = choice == QualityChoice.Original,
       modifier = row(0).testTag(qualityRowTag("original")),
@@ -122,6 +131,7 @@ fun PlayerQualityPanel(
     QUALITY_HEIGHTS.forEachIndexed { offset, height ->
       PanelOption(
         text = "${height}p",
+        supportingText = if (limit != null && height > limit) stringResource(R.string.player_quality_above_limit) else null,
         onClick = { onHeight(height) },
         selected = chosenHeight == height,
         modifier = row(offset + 1).testTag(qualityRowTag(height.toString())),

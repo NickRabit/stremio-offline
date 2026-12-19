@@ -684,6 +684,16 @@ export interface Settings {
   downloadWindow?: DownloadWindow | null;
   /** Shared cap for every queued transfer, in Mbit/s. Absent means no limit. */
   downloadSpeedLimitMbps?: number;
+  /** Extra ranges that count as home. Absent means only private addresses do. */
+  homeNetworks?: string[];
+  /** Away-from-home resolution limit; absent means no limit. */
+  remoteQualityDefault?: RemoteQualityTier;
+  /** This account's away-from-home limit; absent inherits the server default. */
+  remoteQuality?: RemoteQualitySetting;
+  /** Encoder state for administrators; returned only to them. */
+  conversion?: RemoteConversionState;
+  /** Whether a capped conversion receives a target bitrate; returned only to administrators. */
+  bitrateControl?: boolean;
   /** The server process's IANA time zone; returned to administrators only. */
   serverTimeZone?: string;
   tileSize: TileSize;
@@ -705,13 +715,14 @@ export interface Settings {
  *  only what the ordinary interface behaves on: `secureMode` and `realDebridConfigured`. */
 type AdminOnlySetting =
   | "concurrentDownloads" | "parallelPerProvider" | "downloadSegments"
-  | "downloadWindow" | "downloadSpeedLimitMbps" | "serverTimeZone"
+  | "downloadWindow" | "downloadSpeedLimitMbps" | "homeNetworks" | "remoteQualityDefault" | "serverTimeZone"
+  | "conversion" | "bitrateControl"
   | "libraryAutoScan" | "libraryScanPauseOnDownload" | "logLevel"
   | "addonRefreshHours" | "tmdbConfigured" | "mdblistConfigured" | "traktClientId";
 /** What GET and PATCH /api/settings answer. An administrator receives every key; everybody
  *  else is missing the ones above, and the interface keeps its own defaults for them. */
 export type SettingsView = Omit<Settings, AdminOnlySetting> & Partial<Pick<Settings, AdminOnlySetting>>;
-export type SettingsPatch = Partial<Omit<Settings, "realDebridConfigured" | "tmdbConfigured" | "mdblistConfigured" | "homeLayout" | "downloadWindow" | "serverTimeZone" | "downloadSourceProfile" | "followSourceProfile" | "subtitleStyle" | "subtitleStyleHdr">> & { homeLayout?: HomeLayout | null; downloadWindow?: DownloadWindow | null; downloadSourceProfile?: string | null; followSourceProfile?: string | null; subtitleStyle?: SubtitleStyle | null; subtitleStyleHdr?: SubtitleStyle | null; realDebridToken?: string; tmdbApiKey?: string; mdblistApiKey?: string; traktClientId?: string };
+export type SettingsPatch = Partial<Omit<Settings, "realDebridConfigured" | "tmdbConfigured" | "mdblistConfigured" | "homeLayout" | "downloadWindow" | "serverTimeZone" | "downloadSourceProfile" | "followSourceProfile" | "subtitleStyle" | "subtitleStyleHdr" | "remoteQualityDefault" | "remoteQuality" | "conversion" | "bitrateControl">> & { homeLayout?: HomeLayout | null; downloadWindow?: DownloadWindow | null; downloadSourceProfile?: string | null; followSourceProfile?: string | null; subtitleStyle?: SubtitleStyle | null; subtitleStyleHdr?: SubtitleStyle | null; remoteQualityDefault?: RemoteQualityTier | null; remoteQuality?: RemoteQualitySetting | null; realDebridToken?: string; tmdbApiKey?: string; mdblistApiKey?: string; traktClientId?: string };
 /** The media-server metadata a version 3 backup adds: the server's own metadata-only export,
  *  reused so a credential, generation or grant can never reach a settings file. */
 export type SettingsBackupMediaServers = MediaServerConfigurationExport;
@@ -729,9 +740,12 @@ export interface NotificationDestination { id: string; kind: string; detail: "ti
 export interface PushSaveBody { endpoint: string; keys: { p256dh: string; auth: string }; detail?: "titles" | "plain"; previousEndpoint?: string }
 export interface NotificationSettingsView { available: boolean; prefs: NotificationPrefs; destinations: NotificationDestination[]; channels: { ntfy: boolean; push: boolean }; vapidPublicKey: string | null; admin: boolean }
 export interface NotificationAdminView { available: boolean; ntfy: { enabled: boolean; server: string; allowLan: boolean; tokenSet: boolean }; push: { enabled: boolean } }
-export interface Capabilities { h264: boolean; hevc: boolean; hevc10: boolean; vp8: boolean; vp9: boolean; av1: boolean; aac: boolean; mp3: boolean; opus: boolean; vorbis: boolean; ac3: boolean; eac3: boolean; flac: boolean }
+export interface Capabilities { h264: boolean; hevc: boolean; hevc10: boolean; vp8: boolean; vp9: boolean; av1: boolean; aac: boolean; mp3: boolean; opus: boolean; vorbis: boolean; ac3: boolean; eac3: boolean; flac: boolean; maxAudioChannels?: number }
 export type UpNextAt = "end" | "pct97" | "pct98" | "pct99" | "sec30" | "sec60" | "sec120" | "sec180";
 export type StillWatching = "off" | "2" | "3" | "4" | "5";
+export type RemoteQualityTier = 1080 | 720 | 480;
+export type RemoteQualitySetting = "none" | RemoteQualityTier;
+export type RemoteConversionState = "hardware" | "software" | "none" | "pending";
 export interface PlaybackChapter { start: number; end: number; title?: string }
 export interface PlaybackFacts {
   resolution?: number;
@@ -746,8 +760,9 @@ export interface PlaybackSession {
   seekRestored?: boolean;
   id: string; mode: PlaybackMode; url: string; offset: number; duration?: number; video?: string; audio?: string; hardware: boolean; acceleration: boolean;
   audioTracks: Track[]; subtitleTracks: Track[]; audioTrack: number; subtitleTrack: number | null;
-  quality: number | null; sidecarUrl?: string; subtitleIds?: Record<string, string>;
+  quality: number | null; limit?: number; sidecarUrl?: string; subtitleIds?: Record<string, string>;
   chapters?: PlaybackChapter[]; playing?: PlaybackFacts;
+  copy?: { video: boolean; audio: boolean };
   /** `url` addresses a playlist, so the element cannot simply be handed it. */
   playlist?: boolean;
 }
@@ -802,6 +817,7 @@ export interface UserAccount {
   sessionDays: number;
   libraries: number; addons: number; remoteLibraries?: number;
   twoFactor?: boolean;
+  remoteQuality?: RemoteQualitySetting;
   trackers?: Array<{ provider: "trakt"; serviceUserName: string; state: "ok" | "needs-sign-in" | "limit" }>;
   deviceCount?: number;
 }
