@@ -217,4 +217,10 @@ export const MIGRATIONS: readonly Migration[] = [
     version: 27,
     statements: ["ALTER TABLE devices ADD COLUMN tv_update TEXT"],
   },
+  {
+    version: 28,
+    statements: [
+      "CREATE TABLE addon_use (user_id TEXT PRIMARY KEY, sid TEXT NOT NULL, address TEXT, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL) STRICT, WITHOUT ROWID",
+    ],
+  },
 ];

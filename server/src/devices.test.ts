@@ -185,6 +185,38 @@ test("rows come back from SQLite after a restart, names included", async (t) => 
   assert.equal(device!.id, listed!.id);
 });
 
+test("shutdown writes the last use held in memory, so a restart does not move it back to the morning", async (t) => {
+  const { registry, clock, writes, reopen, settle } = await setup(t);
+  const user = account();
+  const other = account({ id: "usr_00000002", secret: "secret-two" });
+  seen(registry, session(), user, true);
+  seen(registry, session({ userId: other.id, sid: "sid-2" }), other, true);
+  clock.value += 5 * 3_600_000;
+  seen(registry, session(), user, false, { address: away });
+  await settle();
+  writes.length = 0;
+  assert.deepEqual([...registry.lastUse([user, other])], [[user.id, clock.value], [other.id, START]]);
+  await registry.flush();
+  assert.deepEqual(writes, ["INSERT"], "only the device used since its row was written");
+  await registry.flush();
+  assert.deepEqual(writes, ["INSERT"]);
+  const after = new DeviceRegistry({ now: () => clock.value, homeNetworks: () => [] });
+  await after.attachDatabase(await reopen());
+  const [device] = after.list(user.id, [user], { playing: new Set() });
+  assert.equal(device!.lastSeenAt, clock.value);
+  assert.equal(device!.address, away.address);
+});
+
+test("an account's last use leaves out devices that no longer sign it in", async (t) => {
+  const { registry, clock } = await setup(t);
+  const user = account();
+  seen(registry, session(), user, true);
+  clock.value += 3_600_000;
+  assert.equal(registry.lastUse([user]).get(user.id), START);
+  assert.equal(registry.lastUse([{ ...user, secret: "rotated" }]).has(user.id), false);
+  assert.equal(registry.lastUse([{ ...user, disabled: true }]).has(user.id), false);
+});
+
 test("forgetting an account keeps the device that asked", async (t) => {
   const { registry, database, settle } = await setup(t);
   const user = account();

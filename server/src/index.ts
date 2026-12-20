@@ -101,6 +101,7 @@ import {
 } from "./device-accounts.js";
 import { sessionRenewal } from "./session-renewal.js";
 import { deviceKeyOf, DeviceRegistry, readDeviceNameHeader } from "./devices.js";
+import { AddonUseRegistry } from "./addon-use.js";
 import { registerSignedInDeviceRoutes } from "./routes/signed-in-devices.js";
 import { RepeatFilter } from "./access-log.js";
 import { randomUUID } from "node:crypto";
@@ -282,6 +283,10 @@ const devices = new DeviceRegistry({
   now: Date.now,
   homeNetworks: () => store.settings().homeNetworks ?? [],
 });
+const addonUse = new AddonUseRegistry({
+  now: Date.now,
+  homeNetworks: () => store.settings().homeNetworks ?? [],
+});
 const signInPolicy = new SignInPolicy({
   now: Date.now,
   trusted: () => installedClientAddressConfig().trusted,
@@ -310,6 +315,7 @@ try {
     signInHistory.attachDatabase(database);
     signInPolicy.attachDatabase(database);
     await devices.attachDatabase(database);
+    await addonUse.attachDatabase(database);
   }
 } catch (error) {
   log("ERROR", "The application database could not be opened", {
@@ -1483,6 +1489,7 @@ setInterval(() => {
 const routeContext: RouteContext = {
   store, signInHistory, signInPolicy, needsSetup, currentSession, currentUser, currentDevice, isSecure, stopOwnedPlayback, stopUserSessions,
   devices,
+  addonUse,
   forgetMediaPlayback: (userId) => mediaServers.forgetPlaybackAdmissions(userId),
   forgetPush: async (userId, target) => {
     if ("all" in target) await notifications.removePushDestinations(userId, target.keep);
@@ -1501,6 +1508,7 @@ registerSignedInDeviceRoutes(app, {
     for (const active of activeMedia) if (!active.device) sids.add(active.owner.sid);
     return sids;
   },
+  addonPlaying: (userId) => addonPlaybacks.active().some((entry) => entry.userId === userId),
 }, verifyAccount);
 registerProfilesRoutes(app, routeContext);
 registerTrackerRoutes(app, {
@@ -2019,6 +2027,7 @@ const maintenance = createMaintenance({
     { name: "notifications", run: () => notifications.prune() },
     { name: "sign-in-history", run: () => signInHistory.prune() },
     { name: "devices", run: () => devices.prune(store.users()) },
+    { name: "addon-use", run: () => addonUse.prune(store.users()) },
     { name: "sign-in-policy", run: () => signInPolicy.prune(() => store.pendingSignIns().map(({ id }) => id)) },
     // The pass signal is swapped in here: the sweep is built once so its empty-library
     // memory survives between passes, and the signal only exists while a pass is running.
@@ -4198,6 +4207,8 @@ const flushDatabaseStores = async () => {
     fingerprints.flush(),
     externalIds.flush(),
     trackerLinks.flush(),
+    devices.flush(),
+    addonUse.flush(),
   ]);
 };
 const trackerShutdown = async () => {

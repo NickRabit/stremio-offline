@@ -178,7 +178,7 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
         <small className="library-admin-counts">{account.role === "admin"
           ? t("users.seesEverything")
           : t("users.counts", { libraries: account.libraries + (account.remoteLibraries ?? 0), addons: account.addons })}</small>
-        <small className="user-admin-seen">{lastSeenText(account.lastSeenAt)}</small>
+        <small className="user-admin-seen">{lastSeenText(account.lastActiveAt ?? account.lastSeenAt)}</small>
         {!restricted && <footer className="library-admin-footer">
           {lockedUntil !== undefined && <button onClick={() => void unlock(account)} disabled={busy}>{t("users.unlockSignIn")}</button>}
           {account.deviceCount !== undefined && account.id !== session.id && <button onClick={() => setDevicesOf(account)} disabled={busy}>

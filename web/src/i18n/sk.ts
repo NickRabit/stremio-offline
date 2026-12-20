@@ -1879,6 +1879,7 @@ export const sk: Catalog = {
   "devices.home": "domáca sieť",
   "devices.away": "mimo domova",
   "devices.tvApp": "Aplikácia pre Android TV",
+  "devices.addon": "Odkaz na TV addon",
   "devices.desktopApp": "Aplikácia pre počítač",
   "devices.unknown": "Neznáme zariadenie",
   "devices.rename": "Premenovať",

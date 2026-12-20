@@ -16,7 +16,7 @@ const PRUNE_GRACE_MS = 2 * 24 * HOUR_MS;
 const ACTIVE_MS = 5 * 60_000;
 const WARNING_INTERVAL_MS = 60_000;
 
-export type DeviceKind = "tv" | "phone" | "desktop" | "browser" | "unknown";
+export type DeviceKind = "tv" | "phone" | "desktop" | "browser" | "addon" | "unknown";
 
 /** One signed-in device. A row outlives the session id it was created for: the device key in
  *  the token survives renewal, rotation and profile switches, so the row is re-pointed instead
@@ -392,6 +392,34 @@ export class DeviceRegistry {
       if (user && this.validFor(row, user, now)) counts.set(row.userId, (counts.get(row.userId) ?? 0) + 1);
     }
     return counts;
+  }
+
+  /** When each account last used any of its signed-in devices. */
+  lastUse(users: readonly UserRecord[]): Map<string, number> {
+    const now = this.now();
+    const last = new Map<string, number>();
+    const byId = new Map(users.map((user) => [user.id, user]));
+    for (const row of this.byKey.values()) {
+      const user = byId.get(row.userId);
+      if (!user || !this.validFor(row, user, now)) continue;
+      const seen = Math.max(this.recent.get(row.key)?.at ?? 0, row.lastSeen);
+      if (seen > (last.get(row.userId) ?? 0)) last.set(row.userId, seen);
+    }
+    return last;
+  }
+
+  /** Writes the last-used times held only in memory, so a restart does not move them back. */
+  async flush(): Promise<void> {
+    if (!this.database) return;
+    const changed: DeviceRow[] = [];
+    for (const row of this.byKey.values()) {
+      const recent = this.recent.get(row.key);
+      if (!recent || recent.at <= row.lastSeen) continue;
+      row.lastSeen = recent.at;
+      row.address = recent.address;
+      changed.push(row);
+    }
+    await Promise.all(changed.map((row) => this.save(row)));
   }
 
   /** Remembers which notification subscription belongs to a device. Written only when it

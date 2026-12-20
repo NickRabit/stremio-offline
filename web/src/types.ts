@@ -787,7 +787,7 @@ export interface UserPermissions {
   downloadToDevice: boolean;
 }
 /** One account as `GET /api/users` sends it: the public fields and the grant counts. */
-export type DeviceKind = "tv" | "phone" | "desktop" | "browser" | "unknown";
+export type DeviceKind = "tv" | "phone" | "desktop" | "browser" | "addon" | "unknown";
 export interface TvUpdateReport {
   model: string;
   sdk: number;
@@ -827,7 +827,7 @@ export interface UserAccount {
   child?: boolean; catalogue?: boolean;
   homeList?: string; homeListName?: string;
   avatar?: Avatar;
-  createdAt: string; lastSeenAt?: string; permissions: UserPermissions;
+  createdAt: string; lastSeenAt?: string; lastActiveAt?: string; permissions: UserPermissions;
   unlock: "none" | "pin" | "password"; hasPin: boolean;
   sessionDays: number;
   libraries: number; addons: number; remoteLibraries?: number;
