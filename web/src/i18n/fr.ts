@@ -2677,6 +2677,8 @@ export const fr: Catalog = {
   "tvUpdate.storage": "Espace insuffisant",
   "tvUpdate.verify": "Échec de la vérification",
   "tvUpdate.permission": "Autorisez les installations depuis cette application sur le téléviseur",
+  "tvUpdate.permissionHint": "Autorisez-le maintenant, avant qu’une mise à jour soit disponible. Android peut toujours demander une confirmation.",
+  "tvUpdate.permissionSettingsFailed": "Les paramètres de l’application Android n’ont pas pu être ouverts.",
   "tvUpdate.confirm": "Confirmez sur le téléviseur",
   "tvUpdate.reported": "Rapport",
   "tvUpdate.checked": "Dernière vérification réussie",
