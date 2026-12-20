@@ -8,6 +8,7 @@ import path from "node:path";
 import { test } from "node:test";
 import express from "express";
 import { addonInstallationSid, readAddonInstallation } from "../addon-installation.js";
+import { AddonUseRegistry } from "../addon-use.js";
 import { hashPassword } from "../auth.js";
 import { build } from "../build.js";
 import { messageKeyOf } from "../errors.js";
@@ -157,7 +158,7 @@ interface Harness {
   mediaServerCalls: MediaServerCalls;
   mediaServerArtwork: Map<string, { type: string; bytes: Buffer }>;
   playbackCounts: Array<{ id: string; userId: string }>;
-  addonUses: Array<{ path: string; userId: string }>;
+  addonUse: AddonUseRegistry;
   close(): Promise<void>;
 }
 
@@ -338,6 +339,7 @@ const deferred = () => {
 };
 
 const mount = async (options: {
+  addonUseClock?: () => number;
   onResolveFile?: (key: string) => void;
   onImageFetch?: (id: string, signal?: AbortSignal) => Promise<void>;
   stallMedia?: boolean;
@@ -514,7 +516,7 @@ const mount = async (options: {
   };
   const mediaServerArtwork = new Map<string, { type: string; bytes: Buffer }>();
   const playbackCounts: Array<{ id: string; userId: string }> = [];
-  const addonUses: Array<{ path: string; userId: string }> = [];
+  const addonUse = new AddonUseRegistry({ now: options.addonUseClock ?? Date.now });
   const state: FakeState = {
     users,
     addons: [],
@@ -623,7 +625,7 @@ const mount = async (options: {
     mediaServerCalls,
     mediaServerArtwork,
     playbackCounts,
-    addonUses,
+    addonUse,
     close: async () => undefined,
   };
   const authorityForRequest = (req: express.Request): MediaServerAuthority => {
@@ -784,9 +786,7 @@ const mount = async (options: {
     countPlayback: (id, account) => {
       playbackCounts.push({ id, userId: account.id });
     },
-    noteUse: (req, userId) => {
-      addonUses.push({ path: req.originalUrl.split("?")[0]!, userId });
-    },
+    addonUse,
     addonCatalog: async (addon, type, id, extra, signal) => {
       addonCatalogCalls.push({ addon, type, id, extra, signal });
       return options.addonCatalog ? options.addonCatalog(addon, type, id, extra, signal) : [];
@@ -1256,24 +1256,51 @@ test("behind a TLS-terminating proxy the TV gets HTTPS addresses for artwork and
 });
 
 test("every request the addon link makes counts as the account's use: manifest, streams and the film itself", async (t) => {
-  const harness = await mount();
+  let now = Date.parse("2026-12-20T12:00:00.000Z");
+  const harness = await mount({ addonUseClock: () => now });
   t.after(harness.close);
+  const account = () => harness.users.find((entry) => entry.id === ADULT)!;
   const manifestUrl = await issue(harness, ADULT);
   const bearer = bearerOf(manifestUrl);
+  assert.equal(harness.addonUse.lastSeen(account()), undefined, "issuing the link is not using it");
+
   assert.equal((await fetch(manifestUrl)).status, 200);
+  assert.equal(harness.addonUse.lastSeen(account()), now);
+  now += 60_000;
   const streams = await (await fetch(`${harness.base}/tv-addon/${bearer}/stream/movie/tt1.json`)).json() as {
     streams: Array<{ url: string }>;
   };
-  const ticket = new URL(streams.streams[0]!.url);
+  assert.equal(harness.addonUse.lastSeen(account()), now);
+  now += 60_000;
+  const ticket = streams.streams[0]!.url;
   await (await fetch(ticket, { headers: { range: "bytes=0-0" } })).arrayBuffer();
-  assert.deepEqual(harness.addonUses, [
-    { path: `/tv-addon/${bearer}/manifest.json`, userId: ADULT },
-    { path: `/tv-addon/${bearer}/stream/movie/tt1.json`, userId: ADULT },
-    { path: ticket.pathname, userId: ADULT },
-  ]);
+  assert.equal(harness.addonUse.lastSeen(account()), now, "the film read through a ticket");
+
+  const used = now;
+  now += 60_000;
+  assert.equal((await fetch(`${harness.base}/tv-addon/${bearer}/unknown/path.json`)).status, 404);
   const forged = `${bearer.slice(0, -1)}${bearer.endsWith("A") ? "B" : "A"}`;
   assert.equal((await fetch(`${harness.base}/tv-addon/${forged}/manifest.json`)).status, 404);
-  assert.equal(harness.addonUses.length, 3, "a link that does not open nothing counts as nobody's use");
+  assert.equal(harness.addonUse.lastSeen(account()), used, "an unknown path or a forged link is nobody's use");
+});
+
+test("a ticket that outlived its link's secret neither counts as use nor brings a dead link back to the list", async (t) => {
+  let now = Date.parse("2026-12-20T12:00:00.000Z");
+  const harness = await mount({ addonUseClock: () => now });
+  t.after(harness.close);
+  const manifestUrl = await issue(harness, ADULT);
+  const streams = await (await fetch(`${harness.base}/tv-addon/${bearerOf(manifestUrl)}/stream/movie/tt1.json`)).json() as {
+    streams: Array<{ url: string }>;
+  };
+  const account = harness.users.find((entry) => entry.id === ADULT)!;
+  assert.equal(harness.addonUse.lastSeen(account), now);
+  // A password reset by an administrator gives the account a new secret: the link and its
+  // tickets stop answering, but a TV may still retry a ticket for a while.
+  account.secret = "secret-after-reset";
+  now += 60_000;
+  await (await fetch(streams.streams[0]!.url, { headers: { range: "bytes=0-0" } })).arrayBuffer();
+  assert.equal(harness.addonUse.view(account), undefined, "the dead link is not listed");
+  assert.equal(harness.addonUse.lastSeen(account), undefined, "nor counted as the account's activity");
 });
 
 test("PUBLIC_URL wins with its base path, while no configured value uses only the request host", () => {

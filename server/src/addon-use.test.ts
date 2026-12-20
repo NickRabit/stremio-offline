@@ -35,13 +35,21 @@ const setup = async (t: TestContext) => {
     await rm(dir, { recursive: true, force: true });
   });
   const writes: string[] = [];
+  const failing = { next: 0 };
   const counted: AppDatabase = {
     get info() { return database.info; },
     get state() { return database.state; },
     run: (sql: string, params?: SqlValue[]) => { writes.push(sql.trim().split(/\s+/)[0]!); return database.run(sql, params); },
     get: (sql, params) => database.get(sql, params),
     all: (sql, params) => database.all(sql, params),
-    batch: (statements) => { for (const statement of statements) writes.push(statement.sql.trim().split(/\s+/)[0]!); return database.batch(statements); },
+    batch: (statements) => {
+      for (const statement of statements) writes.push(statement.sql.trim().split(/\s+/)[0]!);
+      if (failing.next > 0) {
+        failing.next -= 1;
+        return Promise.reject(new Error("database is locked"));
+      }
+      return database.batch(statements);
+    },
     close: () => database.close(),
   };
   let now = START;
@@ -57,7 +65,7 @@ const setup = async (t: TestContext) => {
     return fresh;
   };
   const settle = () => new Promise((resolve) => setImmediate(resolve));
-  return { registry, writes, clock, restart, settle };
+  return { registry, writes, failing, clock, restart, settle };
 };
 
 test("an account without an addon link has no addon use", async (t) => {
@@ -124,4 +132,34 @@ test("a rotated or revoked link drops its use, and pruning forgets accounts that
   await registry.prune([owner]);
   assert.deepEqual(writes, ["DELETE", "DELETE"]);
   assert.equal((await restart()).lastSeen(owner), undefined);
+});
+
+test("a write the database refused is made again at shutdown, not taken as saved", async (t) => {
+  const { registry, writes, failing, clock, restart, settle } = await setup(t);
+  const user = account();
+  issueAddonInstallation(user);
+  failing.next = 1;
+  registry.note(user, away);
+  await settle();
+  clock.set(START + HOUR);
+  registry.note(user, away);
+  await settle();
+  assert.deepEqual(writes, ["INSERT"], "a refused write is not retried on every request");
+  await registry.flush();
+  assert.deepEqual(writes, ["INSERT", "INSERT"]);
+  const after = await restart();
+  assert.equal(after.lastSeen(user), START + HOUR);
+});
+
+test("a disabled account, one that must change its password, or a link left behind by a new secret is not listed", async (t) => {
+  const { registry } = await setup(t);
+  const user = account();
+  issueAddonInstallation(user);
+  registry.note(user, away);
+  assert.ok(registry.view(user));
+  assert.equal(registry.view({ ...user, disabled: true }), undefined);
+  assert.equal(registry.view({ ...user, mustChangePassword: true }), undefined);
+  assert.equal(registry.view({ ...user, secret: "after-reset" }), undefined);
+  registry.note({ ...user, secret: "after-reset" }, away);
+  assert.equal(registry.view({ ...user, secret: "after-reset" }), undefined, "using a dead link does not revive it");
 });

@@ -3983,10 +3983,6 @@ registerTvAddonRoutes(app, {
   imdbOfTmdb: (kind, tmdb) => tmdbIds.imdbOf(kind, tmdb) ?? undefined,
   trackMedia,
   countPlayback: countAddonPlayback,
-  noteUse: (req, userId) => {
-    const user = findUserById(store.users(), userId);
-    if (user) addonUse.note(user, clientAddress(req));
-  },
   tickets: addonTickets,
   mediaResources,
   airplayAccess,

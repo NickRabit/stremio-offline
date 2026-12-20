@@ -1,4 +1,4 @@
-import { addonInstallationSid } from "./addon-installation.js";
+import { addonInstallationActive, addonInstallationSid } from "./addon-installation.js";
 import type { ClientAddress } from "./client-address.js";
 import { homeVerdict } from "./home-network.js";
 import { log } from "./logger.js";
@@ -11,6 +11,11 @@ const WARNING_INTERVAL_MS = 60_000;
 
 const dayOf = (at: number) => Math.floor(at / DAY_MS);
 
+/** The link that answers now: none for a disabled account, one that must change its password,
+ *  or a link left behind by a new account secret. */
+const liveSid = (user: UserRecord): string | undefined =>
+  user.disabled || user.mustChangePassword || !addonInstallationActive(user) ? undefined : addonInstallationSid(user);
+
 /** When an account's Stremio addon link was last used, kept per link: a rotated or revoked link
  *  starts over. */
 interface UseRow {
@@ -18,8 +23,10 @@ interface UseRow {
   address: string | null;
   firstSeen: number;
   lastSeen: number;
-  /** What SQLite holds, so a write happens only when something moved. */
+  /** The last use SQLite has acknowledged; a failed write leaves it, so shutdown tries again. */
   stored: number;
+  /** When a write was last started, so a day's first use writes once even while it fails. */
+  attempted: number;
 }
 
 interface StoredRow {
@@ -59,7 +66,8 @@ export class AddonUseRegistry {
       const rows = await database.all<StoredRow>("SELECT user_id, sid, address, first_seen, last_seen FROM addon_use");
       for (const row of rows) {
         this.rows.set(row.user_id, {
-          sid: row.sid, address: row.address, firstSeen: row.first_seen, lastSeen: row.last_seen, stored: row.last_seen,
+          sid: row.sid, address: row.address, firstSeen: row.first_seen, lastSeen: row.last_seen,
+          stored: row.last_seen, attempted: row.last_seen,
         });
       }
     } catch (error) {
@@ -67,30 +75,29 @@ export class AddonUseRegistry {
     }
   }
 
-  note(user: UserRecord, client: ClientAddress): void {
-    const sid = addonInstallationSid(user);
-    if (!sid) return;
+  /** `sid` is the link a media ticket was issued for: a ticket outliving its link is no use of
+   *  the link that replaced it. */
+  note(user: UserRecord, client: ClientAddress, sid = liveSid(user)): void {
+    if (!sid || sid !== liveSid(user)) return;
     const now = this.now();
     const address = client.resolved ? client.address : null;
     const row = this.rows.get(user.id);
     if (!row || row.sid !== sid) {
-      const created: UseRow = { sid, address, firstSeen: now, lastSeen: now, stored: now };
+      const created: UseRow = { sid, address, firstSeen: now, lastSeen: now, stored: 0, attempted: now };
       this.rows.set(user.id, created);
       this.write(user.id, created);
       return;
     }
-    const newDay = dayOf(row.stored) !== dayOf(now);
     row.lastSeen = now;
     row.address = address;
-    if (!newDay) return;
-    row.stored = now;
+    if (dayOf(row.attempted) === dayOf(now)) return;
+    row.attempted = now;
     this.write(user.id, row);
   }
 
   private current(user: UserRecord): UseRow | undefined {
-    if (user.disabled) return undefined;
     const row = this.rows.get(user.id);
-    const sid = addonInstallationSid(user);
+    const sid = liveSid(user);
     return row && sid && row.sid === sid ? row : undefined;
   }
 
@@ -116,12 +123,15 @@ export class AddonUseRegistry {
     const database = this.database;
     if (!database) return;
     const statements: Statement[] = [];
+    const written: Array<[UseRow, number]> = [];
     for (const [userId, row] of this.rows) {
       if (row.lastSeen === row.stored) continue;
-      row.stored = row.lastSeen;
       statements.push(this.upsert(userId, row));
+      written.push([row, row.lastSeen]);
     }
-    if (statements.length) await database.batch(statements);
+    if (!statements.length) return;
+    await database.batch(statements);
+    for (const [row, at] of written) row.stored = Math.max(row.stored, at);
   }
 
   /** Drops the rows of accounts gone and of links rotated or revoked since. */
@@ -151,7 +161,10 @@ export class AddonUseRegistry {
   private write(userId: string, row: UseRow): void {
     const database = this.database;
     if (!database) return;
-    void database.batch([this.upsert(userId, row)]).catch((error: unknown) => this.warn("Addon use could not be saved", error));
+    const at = row.lastSeen;
+    void database.batch([this.upsert(userId, row)])
+      .then(() => { row.stored = Math.max(row.stored, at); })
+      .catch((error: unknown) => this.warn("Addon use could not be saved", error));
   }
 
   private warn(message: string, error: unknown): void {
