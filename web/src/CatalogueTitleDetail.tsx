@@ -367,17 +367,20 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
   const metaLanguage = titleLanguage(snapshot?.language);
   const offered = (stream: Stream) => showTorrents || stream.kind !== "torrent";
   const resolvedSort = resolveStreamSort(defaultSort, sourceProfiles);
-  const ordered = useMemo(() => {
+  /** The library copies and offered addon rows as `sort` arranges them, from the rows as listed:
+   *  the away order's fallback arranges them again by the home order the same way. */
+  const arrangeRows = (sort: StreamOrder): Stream[] | null => {
     const own = [...local, ...(rows ?? []).filter(isLocalStream)]
       .filter((stream, index, all) => all.findIndex((other) => (other.localPath ?? other.sourceId) === (stream.localPath ?? stream.sourceId)) === index);
     if (rows === null) {
       if (local.length === 0) return null;
-      return catalogSourceRows(own, [], "", resolvedSort);
+      return catalogSourceRows(own, [], "", sort);
     }
     const addon = arrangeStreams(rows.filter((stream) => !isLocalStream(stream) && offered(stream)),
-      { addon: "", language: "", sort: resolvedSort }, preferredLanguage ?? "", addonPriority, metaLanguage);
-    return catalogSourceRows(own, addon, "", resolvedSort);
-  }, [rows, local, preferredLanguage, addonPriority, metaLanguage, showTorrents, resolvedSort]);
+      { addon: "", language: "", sort }, preferredLanguage ?? "", addonPriority, metaLanguage);
+    return catalogSourceRows(own, addon, "", sort);
+  };
+  const ordered = useMemo(() => arrangeRows(resolvedSort), [rows, local, preferredLanguage, addonPriority, metaLanguage, showTorrents, resolvedSort]);
   // A resumed version that is not among the rows already in hand lives in another library.
   // Those groups load without opening the chooser. The key itself arrives from the caller,
   // who already read the title's catalogue record, so nothing here waits on a selected row.
@@ -406,18 +409,18 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
         return true;
       });
   }, [libraryFirst, remoteFirst, ordered, extra.groups]);
+  const mergeRows = (arranged: Stream[], sort: StreamOrder): Stream[] => {
+    const ruleId = sortRuleId(sort);
+    const merged = [...libraryRows, ...arranged];
+    // A title opened from a Jellyfin/Emby one keeps the rows exactly as before #674; only a search
+    // open ranks the library rows with every other source.
+    if (remoteFirst) return merged;
+    return ruleId && merged.some((stream) => stream.rules?.[ruleId])
+      ? merged.sort((left, right) => compareRuleRank(left, right, ruleId))
+      : merged;
+  };
   const detailSources = useMemo(
-    () => {
-      if (ordered === null) return null;
-      const ruleId = sortRuleId(resolvedSort);
-      const merged = [...libraryRows, ...ordered];
-      // A title opened from a Jellyfin/Emby one keeps the rows exactly as before #674; only a search
-      // open ranks the library rows with every other source.
-      if (remoteFirst) return merged;
-      return ruleId && merged.some((stream) => stream.rules?.[ruleId])
-        ? merged.sort((left, right) => compareRuleRank(left, right, ruleId))
-        : merged;
-    },
+    () => ordered === null ? null : mergeRows(ordered, resolvedSort),
     [libraryRows, ordered, resolvedSort, remoteFirst],
   );
   /** The first playable row the active rule accepts, then the first unverified row. */
@@ -426,13 +429,7 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
     sortRuleId(resolvedSort),
     undefined,
     homeSort
-      ? homeFallback((sort) => {
-          const rows = detailSources ?? [];
-          const localRows = rows.filter(isLocalStream);
-          const externalRows = arrangeStreams(rows.filter((stream) => !isLocalStream(stream)),
-            { addon: "", language: "", sort }, preferredLanguage ?? "", addonPriority, metaLanguage);
-          return catalogSourceRows(localRows, externalRows, "", sort, preferredLanguage ?? "", addonPriority, metaLanguage);
-        }, homeSort)
+      ? homeFallback((sort) => mergeRows(arrangeRows(sort) ?? [], sort), homeSort)
       : undefined,
   ) ?? null;
   // What this detail holds is the caller's business too: its chips, its saved position and the

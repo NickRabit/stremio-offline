@@ -275,7 +275,11 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
             activeRuleId,
             undefined,
             homePickable && homeSort
-              ? () => pickDefaultStream(homePickable, sortRuleId(homeSort))
+              // A caller that already chose its default (the catalogue detail, from rows it
+              // arranged itself) knows home's pick better than these rows, kept in its order.
+              ? () => (defaultSources?.length
+                ? pickable.find((row) => defaultSources.some((mine) => sourceRowKey(mine) === sourceRowKey(row)))
+                : undefined) ?? pickDefaultStream(homePickable, sortRuleId(homeSort))
               : undefined,
           ) ?? null
       : fixedOrderPick(defaultSources === undefined ? own : defaultSources);

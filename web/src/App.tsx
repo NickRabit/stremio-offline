@@ -1067,6 +1067,10 @@ export function App() {
   }), [settings.streamSort, settings.streamSortAway, deviceSort, deviceSortAway, sourceProfiles, away]);
   const defaultStreamSort = orders.order;
   const homeStreamSort = orders.awayInForce ? orders.home : undefined;
+  /** The orders as they are now, for a next-episode pick that resumes after awaiting listings:
+   *  an x-network answer that lands meanwhile must decide it, not the render that started it. */
+  const streamOrdersRef = useRef({ order: defaultStreamSort, home: homeStreamSort });
+  streamOrdersRef.current = { order: defaultStreamSort, home: homeStreamSort };
   const changeDeviceSort = (value: string | null) => {
     rememberDeviceStreamSort(value);
     setDeviceSort(value);
@@ -1085,11 +1089,15 @@ export function App() {
   // away (StrictMode, an interrupted one) cannot swallow the change.
   const previousDefaultStreamSortRef = useRef(defaultStreamSort);
   const orderChangedRef = useRef(false);
+  /** The viewer chose this title's list sort themselves: the default no longer moves it, even
+   *  when their choice happens to equal the old or the new default. Cleared when a title opens. */
+  const viewerSortedRef = useRef(false);
+  const chooseStreamSort = (value: StreamOrder) => { viewerSortedRef.current = true; setStreamSort(value); };
   useEffect(() => {
     const previous = previousDefaultStreamSortRef.current;
     if (previous === defaultStreamSort) return;
     previousDefaultStreamSortRef.current = defaultStreamSort;
-    const following = streamSortRef.current === previous;
+    const following = !viewerSortedRef.current && streamSortRef.current === previous;
     orderChangedRef.current = following;
     if (following) setStreamSort(defaultStreamSort);
   }, [defaultStreamSort]);
@@ -1568,7 +1576,7 @@ export function App() {
     setSelectedCatalog(firstCatalog ? catalogRefKey(refOf(firstCatalog)) : "");
     setSelected(null); setSelectedVideo(null); resetTitleSources(); setSelectedStream(null);
     setGalleryIndex(null);
-    setStreamAddon(""); setStreamLanguage(""); setStreamSort(defaultStreamSort);
+    setStreamAddon(""); setStreamLanguage(""); setStreamSort(defaultStreamSort); viewerSortedRef.current = false;
     setEpisodesOpen(true); setSeason(null); setCatalogReset((value) => value + 1);
   };
   const resetLibrary = () => {
@@ -2975,7 +2983,9 @@ export function App() {
     const fallback = homeStreamSort && streamSort === defaultStreamSort
       ? homeFallback((sort) => catalogSourceRows(
           localByLanguage,
-          visibleStreams,
+          // The addon rows arranged by the home order too: under an addon filter they are the
+          // whole list, and rows still in the away order would pick its row, not home's.
+          visibleCatalogStreams(listedStreams, { addon: addonFilter, language: streamLanguage, sort }, settings.audioLanguage, addonPriority, true, metaLanguage),
           streamAddon,
           sort,
           settings.audioLanguage,
@@ -3328,7 +3338,7 @@ export function App() {
       if (stale()) return false;
       const currentLanguage = playbackPreferences.audioLanguage ?? (currentStream ? streamLanguages(currentStream, metaLanguage)[0] : undefined);
       const preferredLanguage = currentLanguage ?? settings.audioLanguage;
-      let nextStream = pickNextEpisodeStream(nextStreams, currentStream, preferredLanguage, addonPriority, metaLanguage, defaultStreamSort, localRows, keepProvider, homeStreamSort) ?? null;
+      let nextStream = pickNextEpisodeStream(nextStreams, currentStream, preferredLanguage, addonPriority, metaLanguage, streamOrdersRef.current.order, localRows, keepProvider, streamOrdersRef.current.home) ?? null;
       // A listing comes back without the addon that is playing when its request failed or the
       // provider was busy. Asking that one on its own keeps the viewer with the provider they
       // chose instead of moving a binge to another one, in another language.
@@ -3337,7 +3347,7 @@ export function App() {
         if (stale()) return false;
         if (again.length) {
           nextStreams = [...nextStreams, ...again];
-          nextStream = pickNextEpisodeStream(nextStreams, currentStream, preferredLanguage, addonPriority, metaLanguage, defaultStreamSort, localRows, keepProvider, homeStreamSort) ?? nextStream;
+          nextStream = pickNextEpisodeStream(nextStreams, currentStream, preferredLanguage, addonPriority, metaLanguage, streamOrdersRef.current.order, localRows, keepProvider, streamOrdersRef.current.home) ?? nextStream;
         }
       }
       if (currentStream && nextStream && !isLocalStream(nextStream) && nextStream.addonKey !== currentStream.addonKey) {
@@ -4225,7 +4235,7 @@ export function App() {
         nextStreams = [...nextStreams, ...again];
       }
       const preferred = playbackPreferences.audioLanguage ?? (current ? streamLanguages(current, metaLanguage)[0] : undefined) ?? settings.audioLanguage;
-      const nextStream = pickNextEpisodeStream(nextStreams, current, preferred, addonPriority, metaLanguage, defaultStreamSort, localRows, playing.keepProvider, homeStreamSort);
+      const nextStream = pickNextEpisodeStream(nextStreams, current, preferred, addonPriority, metaLanguage, streamOrdersRef.current.order, localRows, playing.keepProvider, streamOrdersRef.current.home);
       if (!nextStream?.playable) return false;
       playCatalogueDetail(nextStream, target, false, undefined, playing.keepProvider);
       return true;
@@ -4781,7 +4791,7 @@ export function App() {
                 value: streamLanguage, onChange: setStreamLanguage,
                 all: { label: t("sources.anyLanguage"), count: languageSources.length },
                 options: streamLangs.map(([code, count]) => ({ value: code, label: label(code), count })),
-              } } : {})} sort={{ value: streamSort, onChange: setStreamSort }} profiles={sourceProfiles}
+              } } : {})} sort={{ value: streamSort, onChange: chooseStreamSort }} profiles={sourceProfiles}
               {...(homeStreamSort && streamSort === defaultStreamSort ? { awayOrder: sourceSortLabel(defaultStreamSort, sourceProfiles) } : {})}/>
               <SourceRows rows={sourceRows} selected={selectedStream} onSelect={setSelectedStream} onPicked={() => { pickedRef.current = true; viewerChoseSourceRef.current = true; }}
                 titleLanguage={metaLanguage} ruleId={sortRuleId(streamSort) ?? defaultRuleId}

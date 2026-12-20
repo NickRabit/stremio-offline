@@ -304,6 +304,25 @@ describe("CatalogueTitleDetail sources", () => {
     expect(note()).toBeNull();
   });
 
+  it("plays the home order's pick when every row breaks the away rule and home keeps addon order", async () => {
+    const profiles: SourceProfile[] = [
+      { id: "away", nameKey: "rules.preset.smaller", template: "rules", revision: 1, operations: ["play"], policy: {} as SourceProfile["policy"] },
+    ];
+    const breaks = (rank: number) => ({ away: { profileId: "away", status: "breaks" as const, reasons: ["size"], rank: [rank] } });
+    // The addon lists "first" first, which home's addon order keeps; the away rule ranks "second" first.
+    streamReply = () => json([
+      { ...addon("first", "First", 2_000), rules: breaks(1) },
+      { ...addon("second", "Second", 1_000), rules: breaks(0) },
+    ]);
+    const { onPlay } = await render({
+      target: { type: "movie", id: "tt-film", name: "A film", initialMeta: film() },
+      sourceProfiles: profiles, defaultSort: "rule:away", homeSort: "addon",
+    });
+    await until(() => !playButton().disabled);
+    await click(playButton());
+    expect(onPlay).toHaveBeenCalledWith(expect.objectContaining({ sourceId: "first" }), expect.anything(), false);
+  });
+
   it("enables Play from a local copy while an addon never settles", async () => {
     const hung = new Promise<Response>(() => undefined);
     localReply = () => json([local("Films/Film.mkv", "Film.mkv")]);

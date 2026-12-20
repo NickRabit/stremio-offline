@@ -146,6 +146,18 @@ describe("SourceChooser", () => {
     expect(note()).toBeNull();
   });
 
+  it("keeps a sort the viewer chose when the default moves onto it and away again", () => {
+    const chooser = (defaultSort: string) => <SourceChooser
+      lead={[]} leadLabel="Sources" groups={[addonGroup([addon("a1", "One", 1_000)])]} selected={null}
+      onSelect={vi.fn()} preferredLanguage="en" sourceProfiles={profiles} defaultSort={defaultSort}/>;
+    act(() => root.render(chooser("size-desc")));
+    choose(selects()[1]!, "size-asc");
+    // Away from home the default becomes the viewer's own choice, then home brings it back.
+    act(() => root.render(chooser("size-asc")));
+    act(() => root.render(chooser("size-desc")));
+    expect(selects()[1]!.value).toBe("size-asc");
+  });
+
   it("narrows the list by source class and by language", () => {
     const mine = file("local-1", "One");
     render({

@@ -59,10 +59,12 @@ export function SourceChooser({ lead, leadLabel, groups: read, panel, selected, 
   const resolvedDefaultSort = resolveStreamSort(defaultSort, sourceProfiles);
   const defaultRuleId = sortRuleId(resolvedDefaultSort);
   const previousDefaultSort = useRef(resolvedDefaultSort);
+  /** A sort the viewer chose stays theirs, whatever the default turns into later. */
+  const viewerSorted = useRef(false);
   useEffect(() => {
     const previous = previousDefaultSort.current;
     if (previous === resolvedDefaultSort) return;
-    setSort((current) => current === previous ? resolvedDefaultSort : current);
+    if (!viewerSorted.current) setSort((current) => current === previous ? resolvedDefaultSort : current);
     previousDefaultSort.current = resolvedDefaultSort;
   }, [resolvedDefaultSort]);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -121,6 +123,7 @@ export function SourceChooser({ lead, leadLabel, groups: read, panel, selected, 
     }} profiles={sourceProfiles} {...(awayOrder ? { awayOrder } : {})} {...(choices.languages.length ? { language: {
       value: language, onChange: setLanguage, all: { label: t("sources.anyLanguage"), count: choices.languageTotal }, options: choices.languages,
     } } : {})} sort={{ value: resolvedSort, onChange: (value: StreamSort) => {
+      viewerSorted.current = true;
       setSort(value);
       if (!onSortPick) return;
       const next = resolveStreamSort(value, sourceProfiles);

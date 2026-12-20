@@ -715,7 +715,8 @@ fun CatalogDetailScreen(
       if (isSeries) entries.firstOrNull { it.key == progressKey }?.stableKey else movieProgress?.stableKey,
       Streams.ruleIdOf(filters.sort),
       fallback = pick.homeFallback(
-        filters = playbackFilters,
+        filters = filters,
+        preferRemote = args.preferRemote,
         homeSort = sortOrders.home,
         profileIds = sourceProfileIds,
         addons = addons,
@@ -2326,8 +2327,11 @@ private class SourcePickState {
     lastOrderSignature = signature
   }
 
+  /** Play's pick under the home order when the away order leaves nothing to start: the same
+   *  visible rows (the viewer's addon and language filters kept), arranged by the home order. */
   fun homeFallback(
     filters: Streams.StreamFilters,
+    preferRemote: Boolean,
     homeSort: String?,
     profileIds: List<String>,
     addons: List<AddonDto>,
@@ -2340,7 +2344,7 @@ private class SourcePickState {
   ): (() -> StreamDto?)? {
     if (!awayInForce || !followingDefault) return null
     return Streams.homeFallback(filters, homeSort, profileIds) { homeFilters ->
-      Streams.sourceLists(
+      val rows = Streams.sourceLists(
         streams = streams,
         addons = addons,
         filters = homeFilters,
@@ -2351,6 +2355,7 @@ private class SourcePickState {
         remote = remoteGroups.map { it.group() },
         unknownProviderLabel = unknownProviderLabel,
       ).rows
+      Streams.remoteFirst(rows, preferRemote)
     }
   }
 }
