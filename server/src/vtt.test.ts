@@ -59,3 +59,10 @@ test("transformVtt drops a cue ending at zero and shiftVtt keeps its offset-only
   assert.equal(shiftVtt(source, 6), "WEBVTT");
   assert.equal(shiftVtt(source, 2), transformVtt(source, { offset: 2 }));
 });
+
+test("transformVtt never writes a cue whose rounded end is at its start", () => {
+  const source = "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nfirst\n\n00:00:03.000 --> 00:00:04.000\nsecond\n";
+  const transformed = transformVtt(source, { sync: -0.9999 });
+  assert.doesNotMatch(transformed, /00:00:00\.000 --> 00:00:00\.000/);
+  assert.match(transformed, /00:00:02\.000 --> 00:00:03\.000\nsecond/);
+});

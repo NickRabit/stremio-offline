@@ -75,16 +75,22 @@ const EXTRACT_BACKSTOP_MS = 30 * 60_000;
 const MAX_TIMER_MS = 2_147_483_647;
 const sleep = 500;
 
-export const extractWindow: ExtractWindow = async (url, audioStream, start, length, signal) => {
-  if (signal.aborted) throw new Error("Subtitle sync extraction was aborted.");
-  const args = [
+/** One decode thread: `-threads` before `-i` binds the decoder, after it only the PCM writer. */
+export function extractArgs(url: string, audioStream: number, start: number, length: number): string[] {
+  return [
     "-nostdin", "-hide_banner", "-loglevel", "error",
+    "-threads", "1",
     "-ss", start.toFixed(3), "-t", length.toFixed(3),
     "-i", url,
     "-map", `0:a:${audioStream}`,
     "-vn", "-sn", "-dn", "-ac", "1", "-ar", String(SYNC.sampleRate), "-threads", "1",
     "-f", "s16le", "pipe:1",
   ];
+}
+
+export const extractWindow: ExtractWindow = async (url, audioStream, start, length, signal) => {
+  if (signal.aborted) throw new Error("Subtitle sync extraction was aborted.");
+  const args = extractArgs(url, audioStream, start, length);
   const command = niceBinary ?? ffmpegPath();
   const commandArgs = niceBinary ? ["-n", "19", ffmpegPath(), ...args] : args;
 

@@ -206,7 +206,8 @@ did an episode whose separate subtitle file belongs to another release.
 
   On abort the FFmpeg child is killed.
 - **Priority.** FFmpeg runs under `nice -n 19` where the platform has `nice`
-  (Linux and macOS), with `-threads 1`. It never uses hardware acceleration.
+  (Linux and macOS), with `-threads 1` as an input option, so it binds the
+  decoder. It never uses hardware acceleration.
   - It does not start while any conversion on the server is still starting,
     that is, before its first segment. It waits, inside the deadline.
   - A conversion that starts mid-measurement is not delayed. The measurement
@@ -364,7 +365,14 @@ import, and the administrator user editor.
 - **Reference alignment.** Aligning to an embedded text subtitle instead of
   the audio is a possible second step.
 - **Non-linear corrections**, such as a cut with scenes removed. Only a shift
-  and a constant stretch are applied.
+  and a constant stretch are applied. A window counts as agreeing when its own
+  peak lies within 0.5 s of the answer, so a cut whose parts differ by less
+  than that is answered as one timing, and part of the film can stay up to
+  half a second off. Further apart, the contradiction rule refuses.
+- **Forced subtitles named only in an addon's title.** The forced check reads
+  the label the client sends (language and addon name) and the file name; an
+  addon that marks a forced track only in its `title` is measured like any
+  other, and its few cues usually answer `unsure`.
 - **Styled ASS/SSA rendering.**
 
 ## Decisions

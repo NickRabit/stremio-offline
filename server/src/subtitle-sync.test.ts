@@ -182,6 +182,23 @@ JOHN: Hello`;
     assert.deepEqual(dialogueCues(vtt), [{ start: 3, end: 4 }]);
   });
 
+  it("drops a cue whose every line describes a sound, and keeps a description wrapped over two lines out too", () => {
+    const vtt = `WEBVTT
+
+00:00:01.000 --> 00:00:02.000
+[DOOR SLAMS]
+(THUNDER)
+
+00:00:03.000 --> 00:00:04.000
+[DOOR
+SLAMS]
+
+00:00:05.000 --> 00:00:06.000
+[laughs]
+Hello`;
+    assert.deepEqual(dialogueCues(vtt), [{ start: 5, end: 6 }]);
+  });
+
   it("merges overlapping dialogue cues", () => {
     const vtt = `WEBVTT
 

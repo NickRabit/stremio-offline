@@ -5,7 +5,7 @@ import path from "node:path";
 import { test, type TestContext } from "node:test";
 import type { PlaybackManager } from "./playback.js";
 import { SYNC, windowPlan, type CueSpan, type SyncOutcome } from "./subtitle-sync.js";
-import { SubtitleSyncRunner, SyncBusy, SyncSuperseded, type ExtractWindow, type SyncAnswer, type SyncRequest } from "./subtitle-sync-runner.js";
+import { SubtitleSyncRunner, extractArgs, SyncBusy, SyncSuperseded, type ExtractWindow, type SyncAnswer, type SyncRequest } from "./subtitle-sync-runner.js";
 import type { SubtitleSyncKey, SubtitleSyncStore } from "./subtitle-sync-store.js";
 
 const DURATION = 10 * 60;
@@ -300,4 +300,13 @@ test("the runner waits while another conversion is still starting", async (t) =>
   const answer = await pending;
   assert.equal(answer.outcome, "shifted");
   assert.equal(extracts, SYNC.windowCount);
+});
+
+test("FFmpeg decodes each window on one thread, set as an input option", () => {
+  const args = extractArgs("http://127.0.0.1:1/media", 2, 60, 300);
+  const input = args.indexOf("-i");
+  const threads = args.indexOf("-threads");
+  assert.ok(threads >= 0 && threads < input, args.join(" "));
+  assert.equal(args[threads + 1], "1");
+  assert.deepEqual(args.slice(args.indexOf("-map"), args.indexOf("-map") + 2), ["-map", "0:a:2"]);
 });

@@ -115,11 +115,12 @@ function plainText(line: string): string {
   return withoutTags(decodeEntities(withoutTags(line))).replace(/[<>]/g, "");
 }
 
-function cleanCueText(lines: string[]): string {
-  return lines
-    .map((line) => plainText(line).replace(SPEAKER_LABEL, "").trim())
-    .filter(Boolean)
-    .join(" ");
+function cueLines(lines: string[]): string[] {
+  return lines.map((line) => plainText(line).replace(SPEAKER_LABEL, "").trim()).filter(Boolean);
+}
+
+function isDialogue(text: string): boolean {
+  return LETTER.test(text) && !isMusicOnly(text) && !isSoundDescription(text);
 }
 
 export function dialogueCues(vtt: string): CueSpan[] {
@@ -135,8 +136,10 @@ export function dialogueCues(vtt: string): CueSpan[] {
     const end = parseTimestamp(timing[2]);
     if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || end - start > SYNC.cueMaxSeconds) continue;
 
-    const text = cleanCueText(lines.slice(timingIndex + 1));
-    if (!text || !LETTER.test(text) || isMusicOnly(text) || isSoundDescription(text)) continue;
+    // Judged whole, for a description wrapped over two lines, and line by line, for a cue of two
+    // descriptions such as "[DOOR SLAMS]" over "(THUNDER)".
+    const spoken = cueLines(lines.slice(timingIndex + 1));
+    if (!spoken.length || !isDialogue(spoken.join(" ")) || !spoken.some(isDialogue)) continue;
     cues.push({ start, end });
   }
 
