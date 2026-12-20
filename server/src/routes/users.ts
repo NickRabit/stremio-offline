@@ -73,8 +73,20 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
    *  grant list is how an ordinary user gets something, so an administrator's counts are
    *  zero: the lists they are still named on are dormant and grant nothing, and the role
    *  grants everything without them. */
-  const view = (user: UserRecord, deviceCounts = deps.devices?.counts(store.users())) => {
+  const deviceUsage = (users: readonly UserRecord[]) =>
+    deps.devices ? { counts: deps.devices.counts(users), lastUse: deps.devices.lastUse(users) } : undefined;
+
+  /** The latest of the sign-in, any signed-in device and the Stremio addon link. */
+  const lastActive = (user: UserRecord, deviceLastUse: number | undefined): string | undefined => {
+    const times = [user.lastSeenAt ? Date.parse(user.lastSeenAt) : NaN, deviceLastUse ?? NaN, deps.addonUse?.lastSeen(user) ?? NaN]
+      .filter((time) => Number.isFinite(time));
+    return times.length ? new Date(Math.max(...times)).toISOString() : undefined;
+  };
+
+  const view = (user: UserRecord, usage = deviceUsage(store.users())) => {
     const remoteQuality = store.prefs(user.id).remoteQuality;
+    const active = lastActive(user, usage?.lastUse.get(user.id));
+    const addonListed = deps.addonUse?.view(user) ? 1 : 0;
     return {
       ...publicUser(user),
       ...(user.homeList ? {
@@ -88,7 +100,8 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
       remoteLibraries: user.role === "admin" ? 0
         : store.remoteLibraries().filter((library) => library.allowedUsers.includes(user.id)).length,
       trackers: deps.trackerSummary(user.id),
-      ...(deviceCounts ? { deviceCount: deviceCounts.get(user.id) ?? 0 } : {}),
+      ...(usage ? { deviceCount: (usage.counts.get(user.id) ?? 0) + addonListed } : {}),
+      ...(active ? { lastActiveAt: active } : {}),
       ...(remoteQuality !== undefined ? { remoteQuality } : {}),
     };
   };
@@ -127,8 +140,8 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
 
   app.get("/api/users", (req, res) => {
     const users = store.users();
-    const deviceCounts = deps.devices?.counts(users);
-    res.json(users.map((user) => view(user, deviceCounts)));
+    const usage = deviceUsage(users);
+    res.json(users.map((user) => view(user, usage)));
   });
 
   app.get("/api/users/two-factor-requirement", (_req, res) => {

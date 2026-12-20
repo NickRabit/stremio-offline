@@ -239,6 +239,26 @@ describe("UserDevicesDialog", () => {
     expect(closed).toHaveBeenCalledTimes(1);
   });
 
+  it("lists the TV addon link with when and where it was last used, with nothing to sign out or rename", async () => {
+    vi.spyOn(api, "userDevices").mockResolvedValue({
+      devices: [
+        device({ id: "phone", description: "Chrome · Android", kind: "phone", active: false, lastSeenAt: NOW - 21 * 3_600_000 }),
+        device({ id: "addon", description: "Stremio addon", kind: "addon", address: "203.0.113.9", home: false,
+          active: false, playing: true, lastSeenAt: NOW - 2 * 3_600_000, expiresAt: 0 }),
+      ],
+      persistent: true,
+    });
+    await act(async () => { root.render(<UserDevicesDialog account={{ id: "usr_3", username: "kid", child: true }}
+      onClose={() => undefined} onNotify={() => undefined} onError={() => undefined} onChanged={() => undefined}/>); });
+    await flush();
+    expect(row("addon").querySelector("strong")!.textContent).toBe("TV add-on link");
+    expect(row("addon").textContent).toContain("away from home 203.0.113.9");
+    expect(row("addon").textContent).toContain("2 hours ago");
+    expect(row("addon").textContent).toContain("Playing");
+    expect(row("addon").querySelectorAll("button")).toHaveLength(0);
+    expect(button(row("phone"), "Sign out")).toBeTruthy();
+  });
+
   it("offers an adult's devices to sign out only", async () => {
     vi.spyOn(api, "userDevices").mockResolvedValue({ devices: [device({ id: "phone" })], persistent: true });
     await act(async () => { root.render(<UserDevicesDialog account={{ id: "usr_4", username: "adult" }}

@@ -202,6 +202,7 @@ const mount = async (users: UserRecord[], deviceAccounts: DeviceAccounts = {}): 
       registry.delete(key);
     },
     counts: () => new Map<string, number>(),
+    lastUse: () => new Map<string, number>(),
   } as unknown as DeviceRegistry;
 
   const ctx: RouteContext = {

@@ -1877,6 +1877,7 @@ export const ptBR: Catalog = {
   "devices.home": "rede de casa",
   "devices.away": "fora de casa",
   "devices.tvApp": "App Android TV",
+  "devices.addon": "Link do complemento de TV",
   "devices.desktopApp": "App para computador",
   "devices.unknown": "Dispositivo desconhecido",
   "devices.rename": "Renomear",

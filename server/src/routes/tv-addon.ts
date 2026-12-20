@@ -498,6 +498,8 @@ export interface TvAddonDeps extends RouteContext {
   /** Counts a TV viewing in the statistics: once per viewing, and the bytes of `res` when the
    *  NAS sends them itself (a proxied source is counted where it is proxied). */
   countPlayback?(id: string, user: UserRecord, what: { file: string } | { stream: StreamItem }, res?: express.Response): void;
+  /** Records that the account's addon link was used, for the account's last-used time. */
+  noteUse?(req: express.Request, userId: string): void;
   trackMedia(owner: ResourceOwner, res: express.Response, resourceId?: string, subject?: {
     device?: boolean;
     addonKey?: string;
@@ -1720,6 +1722,13 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     }).catch(() => undefined).finally(() => remembering.delete(userId));
   };
 
+  app.use("/tv-addon/:bearer", (req, _res, next) => {
+    const bearer = String(req.params.bearer);
+    const install = req.method === "GET" && ADDON_BEARER.test(bearer) ? readAddonInstallation(store, bearer) : undefined;
+    if (install) deps.noteUse?.(req, install.id);
+    next();
+  });
+
   app.get("/tv-addon/:bearer/manifest.json", asyncRoute(async (req, res) => {
     addonHeaders(res);
     const bearer = String(req.params.bearer);
@@ -2801,6 +2810,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     const ticketId = String(req.params.ticket);
     const ticket = tickets.get(ticketId);
     if (!ticket) return mediaNotFound(res);
+    deps.noteUse?.(req, ticket.owner.userId);
     if (ticket.kind === "media-server") {
       if (!mediaServerTv) return mediaNotFound(res);
       const user = eligibleInstallationAccount(deps, ticket.owner);

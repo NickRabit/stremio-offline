@@ -1877,6 +1877,7 @@ export const de: Catalog = {
   "devices.home": "Heimnetz",
   "devices.away": "unterwegs",
   "devices.tvApp": "Android-TV-App",
+  "devices.addon": "TV-Erweiterungslink",
   "devices.desktopApp": "Desktop-App",
   "devices.unknown": "Unbekanntes Gerät",
   "devices.rename": "Umbenennen",

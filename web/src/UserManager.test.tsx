@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { UserManager } from "./UserManager";
 import type { Addon, AdminRemoteLibrary, LibraryView, Session, SignInLock, UserAccount } from "./types";
-import { setLocale } from "./i18n";
+import { localeTag, setLocale } from "./i18n";
 import { en } from "./i18n/en";
 
 const json = (body: unknown, status = 200) =>
@@ -134,6 +134,18 @@ it("shows the accounts to an administrator and nothing at all to an ordinary use
 
   await mount({ session: ordinary, users: [account()] });
   expect(host.textContent, "an ordinary user is not told that accounts exist").toBe("");
+});
+
+it("says when an account was last active, not only when it last signed in", async () => {
+  const signIn = "2026-12-19T18:15:00.000Z";
+  const played = "2026-12-20T12:50:00.000Z";
+  const text = (at: string) => `Last seen ${new Date(at).toLocaleString(localeTag(), { dateStyle: "medium", timeStyle: "short" })}`;
+  await mount({ session: admin, users: [
+    account({ lastSeenAt: signIn, lastActiveAt: played }),
+    account({ id: "usr_00000002", username: "bob", role: "user", lastSeenAt: signIn }),
+  ] });
+  const seen = [...host.querySelectorAll(".user-admin-seen")].map((element) => element.textContent);
+  expect(seen).toEqual([text(played), text(signIn)]);
 });
 
 it("badges a locked account, unlocks it after confirmation, and leaves an unlocked account bare", async () => {

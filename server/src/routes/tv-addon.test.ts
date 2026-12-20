@@ -157,6 +157,7 @@ interface Harness {
   mediaServerCalls: MediaServerCalls;
   mediaServerArtwork: Map<string, { type: string; bytes: Buffer }>;
   playbackCounts: Array<{ id: string; userId: string }>;
+  addonUses: Array<{ path: string; userId: string }>;
   close(): Promise<void>;
 }
 
@@ -513,6 +514,7 @@ const mount = async (options: {
   };
   const mediaServerArtwork = new Map<string, { type: string; bytes: Buffer }>();
   const playbackCounts: Array<{ id: string; userId: string }> = [];
+  const addonUses: Array<{ path: string; userId: string }> = [];
   const state: FakeState = {
     users,
     addons: [],
@@ -621,6 +623,7 @@ const mount = async (options: {
     mediaServerCalls,
     mediaServerArtwork,
     playbackCounts,
+    addonUses,
     close: async () => undefined,
   };
   const authorityForRequest = (req: express.Request): MediaServerAuthority => {
@@ -780,6 +783,9 @@ const mount = async (options: {
     ...(options.remoteLookupTimeoutMs === undefined ? {} : { remoteLookupTimeoutMs: options.remoteLookupTimeoutMs }),
     countPlayback: (id, account) => {
       playbackCounts.push({ id, userId: account.id });
+    },
+    noteUse: (req, userId) => {
+      addonUses.push({ path: req.originalUrl.split("?")[0]!, userId });
     },
     addonCatalog: async (addon, type, id, extra, signal) => {
       addonCatalogCalls.push({ addon, type, id, extra, signal });
@@ -1247,6 +1253,27 @@ test("behind a TLS-terminating proxy the TV gets HTTPS addresses for artwork and
   };
   const ticket = streams.streams[0]!.url;
   assert.ok(ticket.startsWith(`${secure}/tv-addon/media/`), ticket);
+});
+
+test("every request the addon link makes counts as the account's use: manifest, streams and the film itself", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const manifestUrl = await issue(harness, ADULT);
+  const bearer = bearerOf(manifestUrl);
+  assert.equal((await fetch(manifestUrl)).status, 200);
+  const streams = await (await fetch(`${harness.base}/tv-addon/${bearer}/stream/movie/tt1.json`)).json() as {
+    streams: Array<{ url: string }>;
+  };
+  const ticket = new URL(streams.streams[0]!.url);
+  await (await fetch(ticket, { headers: { range: "bytes=0-0" } })).arrayBuffer();
+  assert.deepEqual(harness.addonUses, [
+    { path: `/tv-addon/${bearer}/manifest.json`, userId: ADULT },
+    { path: `/tv-addon/${bearer}/stream/movie/tt1.json`, userId: ADULT },
+    { path: ticket.pathname, userId: ADULT },
+  ]);
+  const forged = `${bearer.slice(0, -1)}${bearer.endsWith("A") ? "B" : "A"}`;
+  assert.equal((await fetch(`${harness.base}/tv-addon/${forged}/manifest.json`)).status, 404);
+  assert.equal(harness.addonUses.length, 3, "a link that does not open nothing counts as nobody's use");
 });
 
 test("PUBLIC_URL wins with its base path, while no configured value uses only the request host", () => {
