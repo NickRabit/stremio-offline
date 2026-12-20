@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { UserManager } from "./UserManager";
 import type { Addon, AdminRemoteLibrary, LibraryView, Session, SignInLock, UserAccount } from "./types";
 import { setLocale } from "./i18n";
+import { en } from "./i18n/en";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -199,6 +200,48 @@ it("an administrator's row says they see everything instead of counting librarie
   expect(rows[0].textContent).toContain("Sees every library and addon by role.");
   expect(rows[0].textContent, "a count of grants would read as though the role gave none").not.toContain("0 libraries");
   expect(rows[1].textContent).toContain("2 libraries · 3 addons");
+});
+
+it("shows and patches each account's remote quality", async () => {
+  const bob = account({ id: "usr_00000002", username: "bob", role: "user", remoteQuality: "none" });
+  const patched: Array<{ url: string; body: Record<string, unknown> }> = [];
+  await mount({
+    session: admin,
+    users: [account(), bob],
+    onWrite: (url, body) => {
+      patched.push({ url, body });
+      const next = { ...bob };
+      if (body.remoteQuality === null) delete next.remoteQuality;
+      else next.remoteQuality = body.remoteQuality as UserAccount["remoteQuality"];
+      return next;
+    },
+  });
+  await editAccount("bob");
+  const select = host.querySelector<HTMLSelectElement>(`select[aria-label="${en["settings.remoteQuality"]}"]`)!;
+  expect(select.value).toBe("none");
+  expect([...select.options].map((option) => option.textContent)).toEqual([
+    en["settings.remoteQualityInherit"],
+    en["settings.remoteQualityNone"],
+    "1080p", "720p", "480p",
+  ]);
+
+  await act(async () => {
+    select.value = "480";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    await Promise.resolve();
+  });
+  await flush();
+  expect(patched).toEqual([{ url: "/api/users/usr_00000002", body: { remoteQuality: 480 } }]);
+  expect(select.value).toBe("480");
+
+  await act(async () => {
+    select.value = "inherit";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    await Promise.resolve();
+  });
+  await flush();
+  expect(patched[1]).toEqual({ url: "/api/users/usr_00000002", body: { remoteQuality: null } });
+  expect(select.value).toBe("inherit");
 });
 
 it("a demoted account gets its grant panes back with the ticks it had", async () => {

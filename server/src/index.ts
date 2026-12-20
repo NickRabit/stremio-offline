@@ -277,7 +277,10 @@ let markServerReady!: () => void;
 const serverReady = new Promise<void>((resolve) => { markServerReady = resolve; });
 let database: AppDatabase | undefined;
 const signInHistory = new SignInHistory({ now: Date.now });
-const devices = new DeviceRegistry({ now: Date.now });
+const devices = new DeviceRegistry({
+  now: Date.now,
+  homeNetworks: () => store.settings().homeNetworks ?? [],
+});
 const signInPolicy = new SignInPolicy({
   now: Date.now,
   trusted: () => installedClientAddressConfig().trusted,
@@ -3930,7 +3933,7 @@ const freeSpace = async (target: string) => {
   catch { return { path: target }; }
 };
 registerDiagnosticsRoutes(app, { ...routeContext, stats, imageStats, providerStats, playback, addonPlaybacks, throughput, queue, libraryScan, playbackMeta, freeSpace, clientLogs, dataDir: DATA_DIR, eventLoop: new EventLoopDelay({ logStallsOverMs: 500 }) });
-registerSettingsRoutes(app, { ...routeContext, STREAM_SORTS, accountIdOf, invalidateLibrary, invalidateLibraryMeta, mediaServers, metaCache, metaStore, mutateData, prefsOf, queue, streamCache, publicAddonView });
+registerSettingsRoutes(app, { ...routeContext, STREAM_SORTS, accountIdOf, invalidateLibrary, invalidateLibraryMeta, mediaServers, metaCache, metaStore, mutateData, playback, prefsOf, queue, streamCache, publicAddonView });
 const introSegments = new IntroSegmentsCache();
 registerIntroSegmentRoutes(app, { ...routeContext, introSegments });
 registerMediaServerRoutes(app, {

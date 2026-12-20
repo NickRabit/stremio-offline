@@ -50,7 +50,7 @@ const harness = async (t: TestContext, users: UserRecord[]) => {
   }));
   const store = new Store(dir, dir);
   await store.load();
-  const devices = new DeviceRegistry({ now: () => NOW });
+  const devices = new DeviceRegistry({ now: () => NOW, homeNetworks: () => store.settings().homeNetworks ?? [] });
   const observe = (user: UserRecord, key: string, sid: string) => devices.observe({
     info: session(user, key, sid),
     user,

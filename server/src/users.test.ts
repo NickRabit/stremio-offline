@@ -333,6 +333,17 @@ test("an absent personal key is absent from the prefs, and absent maps default t
   assert.equal(state.users?.[0].revoked, undefined, "no revoked sessions to carry over");
 });
 
+test("remoteQuality is a personal setting and migrates with the account", () => {
+  assert.equal((PERSONAL_SETTINGS as readonly string[]).includes("remoteQuality"), true);
+  const state: MigratableState = {
+    auth: { username: "ondra", passwordHash: "scrypt$aa$bb", secret: "tajemstvi" },
+    settings: { uiLanguage: "en", remoteQuality: 720, concurrentDownloads: 2 },
+  };
+  const migration = migrateUsers(state, () => "2026-01-02T03:04:05.000Z");
+  assert.equal(state.userData?.[migration.userId ?? ""]?.prefs.remoteQuality, 720);
+  assert.equal("remoteQuality" in (state.settings ?? {}), false);
+});
+
 test("the old admin/admin account is not migrated, so setup still reclaims it", () => {
   const state: MigratableState = {
     schemaVersion: 2,

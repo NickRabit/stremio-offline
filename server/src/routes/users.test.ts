@@ -372,6 +372,106 @@ test("GET /api/users lists every account with its grants and none of its secrets
   assert.deepEqual(Object.keys(createdBody).sort(), ["addons", "catalogue", "child", "createdAt", "disabled", "hasPin", "id", "libraries", "mustChangePassword", "permissions", "remoteLibraries", "role", "sessionDays", "trackers", "twoFactor", "unlock", "username"]);
 });
 
+test("GET /api/users shows each account's remote quality override", async (t) => {
+  const harness = await mount({
+    users: [admin, bob],
+    userData: {
+      [ADA]: emptyUserData(),
+      [BOB]: { ...emptyUserData(), prefs: { remoteQuality: 720 } },
+    },
+  });
+  t.after(harness.close);
+
+  const response = await api(harness.base, "/api/users");
+  assert.equal(response.status, 200);
+  const rows = await response.json() as Array<Record<string, unknown>>;
+  assert.equal(rows.find((row) => row.id === BOB)?.remoteQuality, 720);
+  assert.equal("remoteQuality" in rows.find((row) => row.id === ADA)!, false);
+});
+
+test("an administrator sets, replaces and clears another account's remote quality", async (t) => {
+  const harness = await mount({ users: [admin, bob] });
+  t.after(harness.close);
+
+  for (const [value, expected] of [[720, 720], ["none", "none"], [480, 480]] as const) {
+    const response = await api(harness.base, `/api/users/${BOB}`, {
+      method: "PATCH",
+      body: { remoteQuality: value },
+    });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json() as { remoteQuality?: unknown }).remoteQuality, expected);
+    assert.equal(harness.store.prefs(BOB).remoteQuality, expected);
+  }
+
+  const listed = await (await api(harness.base, "/api/users")).json() as Array<{ id: string; remoteQuality?: unknown }>;
+  assert.equal(listed.find((row) => row.id === BOB)?.remoteQuality, 480);
+
+  const inherited = await api(harness.base, `/api/users/${BOB}`, {
+    method: "PATCH",
+    body: { remoteQuality: null },
+  });
+  assert.equal(inherited.status, 200);
+  assert.equal("remoteQuality" in (await inherited.json() as Record<string, unknown>), false);
+  assert.equal(harness.store.prefs(BOB).remoteQuality, undefined);
+});
+
+test("PATCH /api/users/:id refuses invalid remote quality values before writing", async (t) => {
+  const harness = await mount({ users: [admin, bob] });
+  t.after(harness.close);
+
+  for (const remoteQuality of ["720", "1080p", 360, 0, true]) {
+    const response = await api(harness.base, `/api/users/${BOB}`, {
+      method: "PATCH",
+      body: { remoteQuality },
+    });
+    assert.equal(response.status, 400, JSON.stringify(remoteQuality));
+    assert.equal((await response.json() as { messageKey?: string }).messageKey, "err.remoteQualityInvalid");
+  }
+  assert.equal(harness.store.prefs(BOB).remoteQuality, undefined);
+});
+
+test("an administrator sets a child account's remote quality", async (t) => {
+  const harness = await mount({ users: [admin, { ...bob, child: true }] });
+  t.after(harness.close);
+
+  const response = await api(harness.base, `/api/users/${BOB}`, {
+    method: "PATCH",
+    body: { remoteQuality: 480 },
+  });
+  assert.equal(response.status, 200);
+  assert.equal(harness.store.prefs(BOB).remoteQuality, 480);
+});
+
+test("an administrator writing remote quality is rechecked inside the store write", async (t) => {
+  const secondAdmin = account({
+    id: BOB, username: "bob", role: "admin",
+    permissions: { downloadToLibrary: true, downloadToDevice: true },
+  });
+  const harness = await mount({ users: [admin, secondAdmin] });
+  t.after(harness.close);
+  harness.holdWrites();
+
+  const demoting = api(harness.base, `/api/users/${ADA}`, {
+    method: "PATCH",
+    user: BOB,
+    body: { role: "user" },
+  });
+  while (harness.pendingWrites() < 1) await new Promise((resolve) => setImmediate(resolve));
+  const preference = api(harness.base, `/api/users/${BOB}`, {
+    method: "PATCH",
+    user: ADA,
+    body: { remoteQuality: 720 },
+  });
+  while (harness.pendingWrites() < 2) await new Promise((resolve) => setImmediate(resolve));
+  harness.releaseWrites();
+
+  assert.equal((await demoting).status, 200);
+  const refused = await preference;
+  assert.equal(refused.status, 403);
+  assert.equal((await refused.json() as { messageKey?: string }).messageKey, "err.notAllowed");
+  assert.equal(harness.store.prefs(BOB).remoteQuality, undefined);
+});
+
 test("POST /api/users creates an account with the defaults of a new user", async (t) => {
   const harness = await mount();
   t.after(harness.close);

@@ -204,3 +204,32 @@ test("the video codec tag is kept, a missing fourcc is not", { skip: process.pla
   assert.equal(codecTag("[0][0][0][0]"), undefined);
   assert.equal(codecTag(undefined), undefined);
 });
+
+test("the probe counts playable video streams and excludes cover art", { skip: process.platform === "win32" ? "The executable fixture requires a POSIX shebang." : false }, async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), "fake-ffprobe-videos-"));
+  const binary = path.join(dir, "ffprobe");
+  const previous = process.env.FFPROBE_PATH;
+  process.env.FFPROBE_PATH = binary;
+  t.after(async () => {
+    if (previous === undefined) delete process.env.FFPROBE_PATH;
+    else process.env.FFPROBE_PATH = previous;
+    await rm(dir, { recursive: true, force: true });
+  });
+  await writeFile(binary, `#!/usr/bin/env node
+if (process.argv.includes("-h")) process.exit(0);
+process.stdout.write(JSON.stringify({
+  format: { format_name: "matroska", duration: "120", bit_rate: "2000000" },
+  streams: [
+    { index: 0, codec_type: "video", codec_name: "h264" },
+    { index: 1, codec_type: "video", codec_name: "mjpeg", disposition: { attached_pic: 1 } },
+    { index: 2, codec_type: "video", codec_name: "hevc" },
+    { index: 3, codec_type: "audio", codec_name: "aac" }
+  ]
+}));
+`);
+  await chmod(binary, 0o755);
+
+  const info = await probe("https://cdn.example/movie.mkv");
+  assert.equal(info?.video?.codec, "h264");
+  assert.equal(info?.videoStreams, 2);
+});

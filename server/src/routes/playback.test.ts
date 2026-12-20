@@ -12,6 +12,7 @@ import { gunzipSync } from "node:zlib";
 import express from "express";
 import type { AirPlayAccess } from "../airplay-access.js";
 import type { SessionInfo } from "../auth.js";
+import { configureClientAddresses, installedClientAddressConfig } from "../client-address.js";
 import { messageKeyOf } from "../errors.js";
 import { flushLog, initLogger, readLog, setLevel } from "../logger.js";
 import { answerMediaFailure } from "../media-failure.js";
@@ -28,7 +29,7 @@ import { RemoteReadAhead, type OpenRange } from "../remote-read-ahead.js";
 import { SharedRemoteReads } from "../shared-remote-read.js";
 import { isUserAllowed } from "../roles.js";
 import type { StatsLog } from "../stats.js";
-import { defaultPrefs, type Store } from "../store.js";
+import { defaultInstanceSettings, defaultPrefs, type Store } from "../store.js";
 import type { StreamItem } from "../types.js";
 import type { UserRecord } from "../users.js";
 import { registerPlaybackRoutes, servedMediaType, type PlaybackDeps } from "./playback.js";
@@ -115,7 +116,11 @@ const mount = async (remoteReadAhead = new RemoteReadAhead(), over: Partial<Play
   };
 
   const deps: PlaybackDeps = {
-    store: { addons: () => [], libraries: () => [] } as unknown as Store,
+    store: {
+      addons: () => [],
+      libraries: () => [],
+      settings: () => ({ ...defaultInstanceSettings() }),
+    } as unknown as Store,
     needsSetup: () => false,
     currentSession: (req) => ({
       sid: sessions[userOf(req)].sid,
@@ -221,11 +226,12 @@ const mount = async (remoteReadAhead = new RemoteReadAhead(), over: Partial<Play
   };
 };
 
-const api = (base: string, pathname: string, init: { method?: string; body?: unknown; user?: "ada" | "bob" } = {}) =>
+const api = (base: string, pathname: string, init: { method?: string; body?: unknown; user?: "ada" | "bob"; headers?: Record<string, string> } = {}) =>
   fetch(`${base}${pathname}`, {
     method: init.method ?? "GET",
     headers: {
       ...(init.user ? { "x-user": init.user } : {}),
+      ...(init.headers ?? {}),
       ...(init.body === undefined ? {} : { "content-type": "application/json" }),
     },
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
@@ -313,6 +319,90 @@ test("POST /api/playback passes the account's second audio language", async (t) 
   assert.equal(received[0]!.secondAudioLanguage, "fr");
 });
 
+test("POST /api/playback applies the away limit and takes a fresh verdict on every start", async (t) => {
+  const previous = installedClientAddressConfig();
+  configureClientAddresses({ trusted: ["127.0.0.1/32"], header: "x-forwarded-for" });
+  t.after(() => configureClientAddresses(previous));
+  let prefs = defaultPrefs();
+  const settings = { ...defaultInstanceSettings(), remoteQualityDefault: 720 as const };
+  const received: Array<Record<string, unknown>> = [];
+  const harness = await mount(undefined, {
+    store: { addons: () => [], libraries: () => [], settings: () => settings } as unknown as Store,
+    prefsOf: () => prefs,
+  });
+  t.after(harness.close);
+  harness.playback.start = async (_stream: StreamItem, _caps: unknown, options: Record<string, unknown>) => {
+    received.push(options);
+    return { id: `pb_${received.length}`, url: "/api/playback/pb/0/master.m3u8" };
+  };
+  const start = (address?: string) => api(harness.base, "/api/playback", {
+    method: "POST",
+    user: "ada",
+    body: {},
+    headers: address === undefined ? {} : { "x-forwarded-for": address },
+  });
+
+  assert.equal((await start("203.0.113.20")).status, 201);
+  assert.deepEqual(
+    { away: received[0]!.away, limit: received[0]!.limit },
+    { away: true, limit: 720 },
+  );
+  assert.equal(JSON.stringify(received[0]).includes("203.0.113.20"), false, "the address never reaches playback options");
+
+  assert.equal((await start("192.168.1.20")).status, 201);
+  assert.deepEqual(
+    { away: received[1]!.away, limit: received[1]!.limit },
+    { away: false, limit: undefined },
+  );
+
+  prefs = { ...defaultPrefs(), remoteQuality: "none" };
+  assert.equal((await start("203.0.113.20")).status, 201);
+  assert.equal(received[2]!.limit, undefined);
+
+  prefs = { ...defaultPrefs(), remoteQuality: 480 };
+  assert.equal((await start("203.0.113.20")).status, 201);
+  assert.equal(received[3]!.limit, 480);
+
+  prefs = { ...defaultPrefs(), remoteQuality: 1080 };
+  assert.equal((await start("203.0.113.20")).status, 201);
+  assert.equal(received[4]!.limit, 1080, "an adult's choice may exceed the server default");
+
+  configureClientAddresses({ trusted: ["127.0.0.1/32"], header: "x-forwarded-for" });
+  settings.homeNetworks = ["203.0.113.0/24"];
+  prefs = defaultPrefs();
+  assert.equal((await start("203.0.113.20")).status, 201);
+  assert.equal(received[5]!.away, false, "an added home range follows the shared classifier");
+});
+
+test("POST /api/playback counts an unresolved client address as away", async (t) => {
+  const previous = installedClientAddressConfig();
+  configureClientAddresses({ trusted: ["127.0.0.1/32"], header: "x-forwarded-for" });
+  t.after(() => configureClientAddresses(previous));
+  const received: Array<Record<string, unknown>> = [];
+  const harness = await mount(undefined, {
+    store: {
+      addons: () => [],
+      libraries: () => [],
+      settings: () => ({ ...defaultInstanceSettings(), remoteQualityDefault: 720 as const }),
+    } as unknown as Store,
+  });
+  t.after(harness.close);
+  harness.playback.start = async (_stream: StreamItem, _caps: unknown, options: Record<string, unknown>) => {
+    received.push(options);
+    return { id: "pb_unresolved", url: "/api/playback/pb_unresolved/0/master.m3u8" };
+  };
+
+  const response = await api(harness.base, "/api/playback", {
+    method: "POST",
+    user: "ada",
+    body: {},
+    headers: { "x-forwarded-for": "not-an-address" },
+  });
+  assert.equal(response.status, 201);
+  assert.equal(received[0]!.away, true);
+  assert.equal(received[0]!.limit, 720);
+});
+
 test("both playback preparation routes map a bitrate refusal for both authorization checks", async (t) => {
   const harness = await mount();
   t.after(harness.close);
@@ -389,6 +479,45 @@ test("the ping hands a finite waiting position to the playback manager", async (
   const response = await api(harness.base, `/api/playback/${ID}/ping`, { method: "POST", user: "ada", body: { waitingFor: 123.5 } });
   assert.equal(response.status, 204);
   assert.deepEqual(harness.waitingFor, [{ id: ID, absolute: 123.5 }]);
+});
+
+test("a track request passes a valid audio channel cap and clears it with null", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const received: Array<Record<string, unknown>> = [];
+  harness.playback.track = async (_id: string, changes: Record<string, unknown>) => {
+    received.push(changes);
+    return { id: ID, url: "u", audioTrack: 0, subtitleTrack: null, quality: null, audioTracks: [], subtitleTracks: [], mode: "remux", offset: 0, hardware: false, acceleration: false };
+  };
+
+  for (const maxAudioChannels of [6, null, 0, 9, 1.5, "6"]) {
+    const response = await api(harness.base, `/api/playback/${ID}/track`, {
+      method: "POST",
+      user: "ada",
+      body: { time: 30, maxAudioChannels },
+    });
+    assert.equal(response.status, 200);
+  }
+
+  assert.deepEqual(received.map((changes) => changes.maxAudioChannels), [6, null, undefined, undefined, undefined, undefined]);
+  assert.deepEqual(received.map((changes) => "maxAudioChannels" in changes), [true, true, false, false, false, false]);
+});
+
+test("POST /track passes a cap-only note on only when it says so", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const received: Array<Record<string, unknown>> = [];
+  harness.playback.track = async (_id: string, changes: Record<string, unknown>) => {
+    received.push(changes);
+    return { id: ID, url: "u", audioTrack: 0, subtitleTrack: null, quality: null, audioTracks: [], subtitleTracks: [], mode: "remux", offset: 0, hardware: false, acceleration: false };
+  };
+
+  for (const note of [true, "true", 1, undefined]) {
+    const response = await api(harness.base, `/api/playback/${ID}/track`, { method: "POST", user: "ada", body: { time: 30, maxAudioChannels: 6, note } });
+    assert.equal(response.status, 200);
+  }
+
+  assert.deepEqual(received.map((changes) => changes.note), [true, undefined, undefined, undefined]);
 });
 
 test("a sidecar seek is serialized through the playback manager and guarded like the session", async (t) => {

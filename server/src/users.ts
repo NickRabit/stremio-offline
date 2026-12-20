@@ -352,6 +352,7 @@ export const PERSONAL_SETTINGS = [
   "downloadSourceProfile",
   "followSourceProfile",
   "defaultRulesProfileId",
+  "remoteQuality",
 ] as const;
 
 export interface UserMigration { migrated: boolean; userId?: string }

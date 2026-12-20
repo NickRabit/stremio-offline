@@ -4,6 +4,7 @@ import {
   CirclePlay,
   Download,
   FileJson,
+  Globe,
   House,
   Languages,
   LayoutGrid,
@@ -22,7 +23,7 @@ import type { Key } from "./i18n";
 
 export type SettingsSectionId =
   | "general" | "appearance" | "home" | "playback" | "sources" | "privacy" | "notify" | "account"
-  | "libraries" | "addons" | "rules" | "downloads" | "users" | "security" | "services" | "backup" | "diagnostics";
+  | "libraries" | "addons" | "rules" | "downloads" | "remote" | "users" | "security" | "services" | "backup" | "diagnostics";
 
 export type SettingsSection = {
   id: SettingsSectionId;
@@ -148,6 +149,14 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
     title: "settings.section.downloads",
     text: "settings.section.downloadsText",
     terms: ["settings.concurrent", "settings.perProvider", "settings.segments", "settings.downloadWindow", "settings.speedLimit"],
+  },
+  {
+    id: "remote",
+    group: "server",
+    icon: Globe,
+    title: "settings.section.remote",
+    text: "settings.section.remoteText",
+    terms: ["settings.homeNetworkTitle"],
   },
   {
     id: "users",

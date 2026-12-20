@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MdblistSettings, SettingsPage } from "./SettingsPage";
+import { ApiError } from "./api";
 import { setLocale } from "./i18n";
 import { en } from "./i18n/en";
 import type { Addon, Session, Settings as AppSettings, SourceProfile } from "./types";
@@ -149,6 +150,7 @@ const adminSections = [
   "Addons",
   "Source selection rules",
   "Downloads",
+  "Away from home",
   "Users",
   "Security and privacy",
   "Services and notification channels",
@@ -158,7 +160,7 @@ const adminSections = [
 const userSections = adminSections.slice(0, 8);
 
 describe("SettingsPage tabs", () => {
-  it("shows an administrator all seventeen grouped sections with Addons after Libraries", async () => {
+  it("shows an administrator all eighteen grouped sections with Addons after Libraries", async () => {
     await render({}, false, "admin");
     expect([...settingsTabs()].map((candidate) =>
       candidate.querySelector("span > span")?.textContent?.trim()))
@@ -210,7 +212,7 @@ describe("SettingsPage tabs", () => {
     await render({}, true, "admin");
     const names = [...settingsTabs()].map((candidate) =>
       candidate.querySelector("span > span")?.textContent?.trim());
-    expect(names).toHaveLength(13);
+    expect(names).toHaveLength(14);
     expect(names).toContain("Addons");
     for (const hidden of ["Notifications", "Source selection rules", "Backup", "Diagnostics"]) {
       expect(names).not.toContain(hidden);
@@ -357,6 +359,129 @@ describe("SettingsPage tabs", () => {
       candidate.querySelector("span > span")?.textContent?.trim() === "Downloads")).toBe(false);
     expect(host.querySelector(`select[aria-label="${en["settings.downloadWindow"]}"]`)).toBeNull();
     expect(host.querySelector(`input[aria-label="${en["settings.downloadWindowFrom"]}"]`)).toBeNull();
+  });
+
+  it("shows the home network setting only to administrators", async () => {
+    await render({ homeNetworks: ["100.101.0.0/16"] }, false, "admin");
+    expect([...settingsTabs()].some((candidate) =>
+      candidate.querySelector("span > span")?.textContent?.trim() === en["settings.section.remote"])).toBe(true);
+    await selectTab(en["settings.section.remote"]);
+    const field = host.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${en["settings.homeNetworkTitle"]}"]`)!;
+    expect(field.value).toBe("100.101.0.0/16");
+    expect(field.placeholder).toBe("100.101.0.0/16");
+    expect(host.textContent).toContain(en["settings.homeNetworkHint"]);
+    expect(host.textContent).toContain(en["settings.homeNetworkCheck"]);
+
+    await render({}, false, "user");
+    expect([...settingsTabs()].some((candidate) =>
+      candidate.querySelector("span > span")?.textContent?.trim() === en["settings.section.remote"])).toBe(false);
+    expect(host.querySelector(`textarea[aria-label="${en["settings.homeNetworkTitle"]}"]`)).toBeNull();
+  });
+
+  it("shows and saves the administrator's remote quality default", async () => {
+    const { onSave } = await render({ remoteQualityDefault: 720, conversion: "hardware", bitrateControl: true }, false, "admin");
+    await selectTab(en["settings.section.remote"]);
+    const select = host.querySelector<HTMLSelectElement>(`select[aria-label="${en["settings.remoteQualityDefault"]}"]`)!;
+    expect(select.value).toBe("720");
+    expect([...select.options].map((option) => option.textContent)).toEqual([
+      en["settings.remoteQualityNone"], "1080p", "720p", "480p",
+    ]);
+    expect(host.textContent).toContain(en["settings.remoteQualityDefaultHint"]);
+
+    await act(async () => {
+      select.value = "";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(onSave).toHaveBeenCalledWith({ remoteQualityDefault: null });
+    await act(async () => {
+      select.value = "480";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(onSave).toHaveBeenCalledWith({ remoteQualityDefault: 480 });
+
+    await render({ remoteQualityDefault: 720 }, false, "user");
+    expect(host.querySelector(`select[aria-label="${en["settings.remoteQualityDefault"]}"]`)).toBeNull();
+  });
+
+  it("shows one converter warning for pending, software, unavailable and VAAPI bitrate control", async () => {
+    const cases = [
+      [{ conversion: "pending" as const }, en["settings.remoteConversionPending"]],
+      [{ conversion: "software" as const }, en["settings.remoteConversionSoftware"]],
+      [{ conversion: "none" as const }, en["settings.remoteConversionNone"]],
+      [{ conversion: "hardware" as const, bitrateControl: false }, en["settings.remoteNoBitrateControl"]],
+    ] as const;
+    for (const [over, expected] of cases) {
+      await render(over, false, "admin");
+      await selectTab(en["settings.section.remote"]);
+      const statuses = [...host.querySelectorAll<HTMLElement>(".remote-settings-section [role=\"status\"]")];
+      expect(statuses).toHaveLength(1);
+      expect(statuses[0]!.textContent).toBe(expected);
+    }
+    await render({ conversion: "hardware", bitrateControl: true }, false, "admin");
+    await selectTab(en["settings.section.remote"]);
+    expect(host.querySelector(".remote-settings-section [role=\"status\"]")).toBeNull();
+  });
+
+  it("saves the home network ranges trimmed, one per line", async () => {
+    stubSourceProfiles();
+    const { onSave } = await render({}, false, "admin");
+    await selectTab(en["settings.section.remote"]);
+    const field = host.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${en["settings.homeNetworkTitle"]}"]`)!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(
+        field,
+        "  100.101.0.0/16  \n\n 2001:db8::/32 ",
+      );
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const save = [...host.querySelectorAll<HTMLButtonElement>(".remote-settings-section button")]
+      .find((button) => button.textContent?.trim() === en["common.save"])!;
+    await act(async () => { save.click(); await Promise.resolve(); });
+
+    expect(onSave).toHaveBeenCalledWith({
+      homeNetworks: ["100.101.0.0/16", "2001:db8::/32"],
+    });
+  });
+
+  it("shows the stored range again after saving one the server writes the same way", async () => {
+    stubSourceProfiles();
+    await render({ homeNetworks: ["100.101.0.0/16"] }, false, "admin");
+    await selectTab(en["settings.section.remote"]);
+    const field = () => host.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${en["settings.homeNetworkTitle"]}"]`)!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field(), "100.101.42.9/16");
+      field().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const save = [...host.querySelectorAll<HTMLButtonElement>(".remote-settings-section button")]
+      .find((button) => button.textContent?.trim() === en["common.save"])!;
+    await act(async () => { save.click(); await Promise.resolve(); });
+    await act(async () => { await Promise.resolve(); });
+
+    expect(field().value).toBe("100.101.0.0/16");
+  });
+
+  it("shows a refused home network range under its field", async () => {
+    stubSourceProfiles();
+    const { onSave } = await render({}, false, "admin");
+    onSave.mockRejectedValueOnce(new ApiError(
+      "Not a usable address range: bad-range",
+      400,
+      undefined,
+      "err.homeNetworkInvalid",
+      { entry: "bad-range" },
+    ));
+    await selectTab(en["settings.section.remote"]);
+    const field = host.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${en["settings.homeNetworkTitle"]}"]`)!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "bad-range");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const save = [...host.querySelectorAll<HTMLButtonElement>(".remote-settings-section button")]
+      .find((button) => button.textContent?.trim() === en["common.save"])!;
+    await act(async () => { save.click(); await Promise.resolve(); });
+
+    expect(host.querySelector(".remote-settings-section [role=\"alert\"]")?.textContent)
+      .toBe(en["err.homeNetworkInvalid"].replace("{entry}", "bad-range"));
   });
 
   it("falls back to General for a stored Services tab on an ordinary account", async () => {
@@ -1162,6 +1287,36 @@ describe("SettingsPage sources section", () => {
 });
 
 describe("SettingsPage playback options", () => {
+  it("shows and saves the account's own remote quality and hides it from a child", async () => {
+    const { onSave } = await render({ remoteQuality: "none" });
+    await selectTab("Playback and subtitles");
+    const select = host.querySelector<HTMLSelectElement>(`select[aria-label="${en["settings.remoteQuality"]}"]`)!;
+    expect(select.value).toBe("none");
+    expect([...select.options].map((option) => option.textContent)).toEqual([
+      en["settings.remoteQualityInherit"],
+      en["settings.remoteQualityNone"],
+      "1080p",
+      "720p",
+      "480p",
+    ]);
+    expect(host.textContent).toContain(en["settings.remoteQualityHint"]);
+
+    await act(async () => {
+      select.value = "inherit";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(onSave).toHaveBeenCalledWith({ remoteQuality: null });
+    await act(async () => {
+      select.value = "480";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(onSave).toHaveBeenCalledWith({ remoteQuality: 480 });
+
+    await render({}, false, "user", sourceProfiles, null, { child: true });
+    await selectTab("Playback and subtitles");
+    expect(host.querySelector(`select[aria-label="${en["settings.remoteQuality"]}"]`)).toBeNull();
+  });
+
   it("shows and saves the next-episode and skip controls", async () => {
     const { onSave } = await render({ upNextAt: "sec120", skipSegmentsAuto: true });
     await selectTab("Playback and subtitles");

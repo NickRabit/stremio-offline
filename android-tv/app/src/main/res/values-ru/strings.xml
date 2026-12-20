@@ -370,6 +370,8 @@
   <string name="tv_update_offer_later">Позже</string>
   <string name="player_quality">Качество</string>
   <string name="player_quality_original">Оригинал</string>
+  <string name="player_quality_auto_limited">Автоматически (вне дома не выше %1$sp)</string>
+  <string name="player_quality_above_limit">Выше ограничения вне дома</string>
   <string name="player_fill_screen">Заполнить экран</string>
   <string name="tv_now_playing">Воспроизводится</string>
   <string name="tv_force_conversion">Конвертировать на сервере</string>

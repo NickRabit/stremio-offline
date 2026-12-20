@@ -364,6 +364,8 @@
   <string name="tv_update_offer_later">Plus tard</string>
   <string name="player_quality">Qualité</string>
   <string name="player_quality_original">Originale</string>
+  <string name="player_quality_auto_limited">Automatique (hors du domicile, %1$sp au plus)</string>
+  <string name="player_quality_above_limit">Au-dessus de la limite hors du domicile</string>
   <string name="player_fill_screen">Remplir l’écran</string>
   <string name="tv_now_playing">En lecture</string>
   <string name="tv_force_conversion">Convertir sur le serveur</string>
