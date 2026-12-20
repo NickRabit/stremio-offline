@@ -136,6 +136,21 @@ it("shows the accounts to an administrator and nothing at all to an ordinary use
   expect(host.textContent, "an ordinary user is not told that accounts exist").toBe("");
 });
 
+it("offers the current administrator their own devices in the user list too", async () => {
+  await mount({
+    session: { ...admin, id: "usr_00000001" },
+    users: [account({ deviceCount: 2 })],
+  });
+  const row = host.querySelector<HTMLElement>(".user-admin-row")!;
+  const devices = [...row.querySelectorAll<HTMLButtonElement>("button")]
+    .find((candidate) => candidate.textContent?.trim() === "Devices (2)");
+  expect(devices, "the administrator's own card has a device button").toBeTruthy();
+
+  await act(async () => { devices!.click(); });
+  await flush();
+  expect(host.querySelector('[role="dialog"]')?.getAttribute("aria-label")).toBe("Signed-in devices");
+});
+
 it("says when an account was last active, not only when it last signed in", async () => {
   const signIn = "2026-12-19T18:15:00.000Z";
   const played = "2026-12-20T12:50:00.000Z";

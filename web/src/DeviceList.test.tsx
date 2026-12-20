@@ -319,13 +319,15 @@ describe("AccountDevices", () => {
 });
 
 describe("UserDevicesDialog", () => {
+  const administrator: Session = { id: "usr_admin", username: "admin", role: "admin" };
+
   it("lets an administrator rename a child's devices and sign the account out everywhere", async () => {
     vi.spyOn(api, "userDevices").mockResolvedValue({ devices: [device({ id: "kid-tv", kind: "tv", description: "Android TV app" })], persistent: true });
     const everywhere = vi.spyOn(api, "signOutUser").mockResolvedValue();
     vi.stubGlobal("confirm", vi.fn(() => true));
     const changed = vi.fn();
     await act(async () => { root.render(<UserDevicesDialog account={{ id: "usr_3", username: "kid", child: true }}
-      onClose={() => undefined} onNotify={() => undefined} onError={() => undefined} onChanged={changed}/>); });
+      session={administrator} onClose={() => undefined} onNotify={() => undefined} onError={() => undefined} onChanged={changed}/>); });
     await flush();
     expect(button(row("kid-tv"), "Rename")).toBeTruthy();
     expect(button(row("kid-tv"), "Request update")).toBeUndefined();
@@ -339,7 +341,7 @@ describe("UserDevicesDialog", () => {
     vi.spyOn(api, "userDevices").mockResolvedValue({ devices: [device({ id: "kid-tv", kind: "tv", description: "Android TV app" })], persistent: true });
     const closed = vi.fn();
     await act(async () => { root.render(<UserDevicesDialog account={{ id: "usr_3", username: "kid", child: true }}
-      onClose={closed} onNotify={() => undefined} onError={() => undefined} onChanged={() => undefined}/>); });
+      session={administrator} onClose={closed} onNotify={() => undefined} onError={() => undefined} onChanged={() => undefined}/>); });
     await flush();
     await click(button(row("kid-tv"), "Rename"));
     expect(host.querySelectorAll('[role="dialog"]')).toHaveLength(2);
@@ -360,7 +362,7 @@ describe("UserDevicesDialog", () => {
       persistent: true,
     });
     await act(async () => { root.render(<UserDevicesDialog account={{ id: "usr_3", username: "kid", child: true }}
-      onClose={() => undefined} onNotify={() => undefined} onError={() => undefined} onChanged={() => undefined}/>); });
+      session={administrator} onClose={() => undefined} onNotify={() => undefined} onError={() => undefined} onChanged={() => undefined}/>); });
     await flush();
     expect(row("addon").querySelector("strong")!.textContent).toBe("TV add-on link");
     expect(row("addon").textContent).toContain("away from home 203.0.113.9");
@@ -373,7 +375,7 @@ describe("UserDevicesDialog", () => {
   it("offers an adult's devices to sign out only", async () => {
     vi.spyOn(api, "userDevices").mockResolvedValue({ devices: [device({ id: "phone" })], persistent: true });
     await act(async () => { root.render(<UserDevicesDialog account={{ id: "usr_4", username: "adult" }}
-      onClose={() => undefined} onNotify={() => undefined} onError={() => undefined} onChanged={() => undefined}/>); });
+      session={administrator} onClose={() => undefined} onNotify={() => undefined} onError={() => undefined} onChanged={() => undefined}/>); });
     await flush();
     expect(button(row("phone"), "Rename")).toBeUndefined();
     expect(button(row("phone"), "Sign out")).toBeTruthy();
@@ -388,11 +390,67 @@ describe("UserDevicesDialog", () => {
     vi.spyOn(api, "userDevices").mockResolvedValue({ devices: [device({ id: "tv", kind: "tv", description: "Android TV app" })], persistent: true });
     const ask = vi.spyOn(api, "requestUserDeviceUpdate").mockResolvedValue({ request });
     await act(async () => { root.render(<UserDevicesDialog account={{ id: "usr_4", username: "adult" }}
-      onClose={() => undefined} onNotify={() => undefined} onError={() => undefined} onChanged={() => undefined}/>); });
+      session={administrator} onClose={() => undefined} onNotify={() => undefined} onError={() => undefined} onChanged={() => undefined}/>); });
     await flush();
 
     await click(button(row("tv"), "Request update"));
     expect(ask).toHaveBeenCalledWith("usr_4", "tv");
+  });
+
+  it("uses the account's own actions when an administrator opens their own devices", async () => {
+    const request = {
+      id: "c".repeat(24), state: "requested" as const, outcome: null, requestedAt: NOW, expiresAt: NOW + 900_000,
+      deliveredAt: null, acknowledgedAt: null, finishedAt: null,
+    };
+    vi.spyOn(api, "devices").mockResolvedValue({
+      devices: [
+        device({ id: "this", current: true, description: "Chrome · Windows" }),
+        device({ id: "tv", kind: "tv", description: "Android TV app" }),
+      ],
+      persistent: true,
+    });
+    const adminDevices = vi.spyOn(api, "userDevices");
+    const rename = vi.spyOn(api, "renameDevice").mockResolvedValue();
+    const ask = vi.spyOn(api, "requestDeviceUpdate").mockResolvedValue({ request });
+    const others = vi.spyOn(api, "signOutOtherDevices").mockResolvedValue();
+    const everywhere = vi.spyOn(api, "signOutUser").mockResolvedValue();
+    const notices: string[] = [];
+    const changed = vi.fn();
+    const closed = vi.fn();
+    await act(async () => { root.render(<UserDevicesDialog account={{ id: "usr_admin", username: "admin" }}
+      session={administrator} onClose={closed} onNotify={(message) => notices.push(message)}
+      onError={() => undefined} onChanged={changed}/>); });
+    await flush();
+
+    expect(adminDevices).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="dialog"]')?.getAttribute("aria-label")).toBe("Signed-in devices");
+    expect(button(host, "Sign out everywhere")).toBeUndefined();
+    await click(button(row("tv"), "Rename"));
+    const input = host.querySelector<HTMLInputElement>('[role="dialog"] input')!;
+    await type(input, "Ložnice");
+    await act(async () => { host.querySelector<HTMLFormElement>('[role="dialog"] form')!.requestSubmit(); });
+    await flush();
+    expect(rename).toHaveBeenCalledWith("tv", "Ložnice");
+
+    await click(button(row("tv"), "Request update"));
+    expect(ask).toHaveBeenCalledWith("tv");
+
+    await click(button(host, "Sign out other devices"));
+    expect(host.querySelectorAll('[role="dialog"]')).toHaveLength(2);
+    await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    expect(host.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+    expect(closed).not.toHaveBeenCalled();
+
+    await click(button(host, "Sign out other devices"));
+    const signOut = host.querySelector<HTMLFormElement>('[role="dialog"] form')!;
+    const password = signOut.querySelector<HTMLInputElement>('input[autocomplete="current-password"]')!;
+    await type(password, "secret");
+    await act(async () => { signOut.requestSubmit(); });
+    await flush();
+    expect(others).toHaveBeenCalledWith({ currentPassword: "secret" });
+    expect(everywhere).not.toHaveBeenCalled();
+    expect(notices).toContain("The other devices were signed out.");
+    expect(changed).toHaveBeenCalled();
   });
 });
 

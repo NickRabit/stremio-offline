@@ -181,7 +181,7 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
         <small className="user-admin-seen">{lastSeenText(account.lastActiveAt ?? account.lastSeenAt)}</small>
         {!restricted && <footer className="library-admin-footer">
           {lockedUntil !== undefined && <button onClick={() => void unlock(account)} disabled={busy}>{t("users.unlockSignIn")}</button>}
-          {account.deviceCount !== undefined && account.id !== session.id && <button onClick={() => setDevicesOf(account)} disabled={busy}>
+          {account.deviceCount !== undefined && <button onClick={() => setDevicesOf(account)} disabled={busy}>
             {t("devices.adminButton", { count: account.deviceCount })}</button>}
           {/* The lists are re-read as the dialog opens. They were loaded when Settings mounted,
               and what an addon's switch says is an administrator's to change from another page
@@ -192,7 +192,7 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
       </article>;
     })}
     {loaded && !accounts.length && <p className="identify-hint">{t("users.empty")}</p>}
-    {devicesOf && <UserDevicesDialog account={devicesOf} onClose={() => setDevicesOf(null)} onNotify={onNotify} onError={onError}
+    {devicesOf && <UserDevicesDialog account={devicesOf} session={session} onClose={() => setDevicesOf(null)} onNotify={onNotify} onError={onError}
       onChanged={() => void api.users().then(setAccounts).catch(onError)}/>}
     {(creating || editing) && <UserEditDialog account={editing} accounts={accounts} libraries={libraries} remoteLibraries={remoteLibraries} addons={addons} grantsReady={loaded} onRetryGrants={() => void load().catch(onError)}
       session={session} restricted={restricted} onSignInHere={onSignInHere} onClose={() => { setCreating(false); setEditingId(null); }}
