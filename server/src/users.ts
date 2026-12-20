@@ -353,6 +353,7 @@ export const PERSONAL_SETTINGS = [
   "followSourceProfile",
   "defaultRulesProfileId",
   "remoteQuality",
+  "streamSortAway",
 ] as const;
 
 export interface UserMigration { migrated: boolean; userId?: string }

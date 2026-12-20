@@ -2208,6 +2208,7 @@ export const ru: Catalog = {
   "err.signInUnavailable": "Вход временно недоступен. Повторите попытку позже.",
   "err.tooManyRequests": "Слишком много запросов. Повторите попытку через {seconds} сек.",
   "err.homeNetworkInvalid": "Неподходящий диапазон адресов: {entry}",
+  "err.streamSortAwayInvalid": "Этот порядок источников недоступен.",
   "err.remoteQualityInvalid": "Недопустимое ограничение качества.",
   "err.hostUnavailable": "{host} не отвечает. Повторите попытку через {seconds} сек.",
   "err.offline": "У сервера сейчас нет подключения к интернету. Воспроизвести можно только локальные файлы.",

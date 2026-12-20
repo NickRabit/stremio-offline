@@ -6,6 +6,7 @@ import { OfflineError, type Connectivity } from "../connectivity.js";
 import { DetailGalleryCache } from "../detail-gallery.js";
 import { AppError } from "../errors.js";
 import { ExternalIdStore, imdbOf, siteLinks } from "../external-ids.js";
+import { requestIsAway } from "../home-network.js";
 import { askedSurface, imageSurface, logPoster, noteImage } from "../image-stats.js";
 import { images, type ImageProxy } from "../images.js";
 import { normalizeLanguage } from "../language.js";
@@ -559,6 +560,7 @@ export function registerCatalogRoutes(app: express.Application, deps: CatalogDep
         return facts === undefined ? [] : [[candidate.sourceId, facts] as const];
       }));
       const listed = mediaResources.listing(items, owner);
+      res.setHeader("x-network", requestIsAway(req, store) ? "away" : "home");
       res.setHeader("cache-control", "private, no-store").json(listed.map((stream, index) => {
         const candidate = candidates[index];
         const verdict = candidate === undefined ? undefined : verdicts.get(candidate.sourceId);
@@ -603,6 +605,7 @@ export function registerCatalogRoutes(app: express.Application, deps: CatalogDep
       const facts = sourceVideoFacts(candidate);
       return facts === undefined ? [] : [[candidate.sourceId, facts] as const];
     }));
+    res.setHeader("x-network", requestIsAway(req, store) ? "away" : "home");
     res.setHeader("cache-control", "private, no-store").json(listed.map((stream, index) => {
       const verdict = verdicts.get(candidates[index]!.sourceId);
       const video = videoFacts.get(candidates[index]!.sourceId);

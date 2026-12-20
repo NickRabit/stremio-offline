@@ -1,3 +1,4 @@
+import type { Request } from "express";
 import {
   formatAddressRange,
   isPrivateAddress,
@@ -5,7 +6,7 @@ import {
   parseUsableAddressRange,
   rangeContains,
 } from "./address-range.js";
-import { canonicalAddress } from "./client-address.js";
+import { canonicalAddress, clientAddress } from "./client-address.js";
 import { AppError } from "./errors.js";
 
 export type HomeVerdict = "home" | "away" | "unknown";
@@ -51,3 +52,17 @@ export function homeVerdict(address: string | undefined, ranges: readonly string
 
 export const isAway = (address: string | undefined, ranges: readonly string[]): boolean =>
   homeVerdict(address, ranges) !== "home";
+
+/** Whether this request comes from outside the home networks, exactly as
+ *  POST /api/playback decides it: the resolved client address against
+ *  `store.settings().homeNetworks`; an unresolved address counts as away. */
+export function requestIsAway(
+  req: Request,
+  store: { settings(): { homeNetworks?: string[] } },
+): boolean {
+  const address = clientAddress(req);
+  return isAway(
+    address.resolved ? address.address : undefined,
+    store.settings().homeNetworks ?? [],
+  );
+}

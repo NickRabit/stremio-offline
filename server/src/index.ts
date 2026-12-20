@@ -152,6 +152,7 @@ import { registerLibrariesRoutes } from "./routes/libraries.js";
 import { registerListRoutes } from "./routes/lists.js";
 import { registerMediaServerRoutes } from "./routes/media-servers.js";
 import { registerNotificationRoutes } from "./routes/notifications.js";
+import { registerNetworkRoutes } from "./routes/network.js";
 import { registerPersonalRoutes } from "./routes/personal.js";
 import { registerSecurityRoutes } from "./routes/security.js";
 import { registerHomeRoutes } from "./routes/home.js";
@@ -3934,6 +3935,7 @@ const freeSpace = async (target: string) => {
 };
 registerDiagnosticsRoutes(app, { ...routeContext, stats, imageStats, providerStats, playback, addonPlaybacks, throughput, queue, libraryScan, playbackMeta, freeSpace, clientLogs, dataDir: DATA_DIR, eventLoop: new EventLoopDelay({ logStallsOverMs: 500 }) });
 registerSettingsRoutes(app, { ...routeContext, STREAM_SORTS, accountIdOf, invalidateLibrary, invalidateLibraryMeta, mediaServers, metaCache, metaStore, mutateData, playback, prefsOf, queue, streamCache, publicAddonView });
+registerNetworkRoutes(app, routeContext);
 const introSegments = new IntroSegmentsCache();
 registerIntroSegmentRoutes(app, { ...routeContext, introSegments });
 registerMediaServerRoutes(app, {

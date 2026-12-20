@@ -30,7 +30,7 @@ import {
 } from "../source-profiles.js";
 import type { DownloadRules } from "../download-rules.js";
 import { memberSettings, publicSettings, STILL_WATCHING, UP_NEXT_AT, type InstanceSettings, type Settings, type State, type StoredSourceProfile, type StillWatching, type UpNextAt, type UserPrefs } from "../store.js";
-import { normalizeStreamSort } from "../stream-sort.js";
+import { normalizeStreamSort, normalizeStreamSortAway } from "../stream-sort.js";
 import { verifyTmdbKey } from "../tmdb.js";
 import { clearTrailerCache } from "../trailers.js";
 import type { AddonRecord } from "../types.js";
@@ -209,12 +209,15 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
   const settingsView = (req: express.Request) => {
     const instance = publicSettings(store.settings());
     const prefs = prefsOf(req);
+    const { streamSortAway: storedStreamSortAway, ...personal } = prefs;
+    const streamSortAway = normalizeStreamSortAway(storedStreamSortAway, store.sourceProfiles());
     return {
       ...(currentUser(req)?.role === "admin"
         ? { ...instance, serverTimeZone: serverTimeZone(), conversion: playback.conversionState(), bitrateControl: playback.bitrateControl() }
         : memberSettings(instance)),
-      ...prefs,
+      ...personal,
       streamSort: normalizeStreamSort(prefs.streamSort, store.sourceProfiles(), prefs.defaultRulesProfileId),
+      ...(streamSortAway === undefined ? {} : { streamSortAway }),
     };
   };
   const offeredDownloadProfiles = (state: State, actor: UserRecord | undefined) => actor
@@ -240,7 +243,7 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
       upNextAt, skipSegmentsAuto, hideSpoilers, skipBackSubtitles, subtitleMenuPreferredOnly, stillWatching,
       subtitleStyle, subtitleStyleHdr,
       tileSize, catalogTileShape, catalogOpen, resumeOpen, libraryTileShape, favoritesTileShape, resumeTileShape, followingTileShape, listsTileShape, homeTileShape, searchTileShape, startView, libraryShelf,
-      homeLayout, downloadSourceProfile, followSourceProfile, defaultRulesProfileId, remoteQuality,
+      homeLayout, downloadSourceProfile, followSourceProfile, defaultRulesProfileId, remoteQuality, streamSortAway,
       ...instance
     } = flat;
     return {
@@ -258,6 +261,7 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
         ...(followSourceProfile ? { followSourceProfile } : {}),
         ...(defaultRulesProfileId ? { defaultRulesProfileId } : {}),
         ...(remoteQuality !== undefined ? { remoteQuality } : {}),
+        ...(streamSortAway ? { streamSortAway } : {}),
       },
     };
   };
@@ -272,13 +276,16 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
     const mediaServersView = mediaServers.exportConfiguration(authority);
     res.setHeader("content-disposition", `attachment; filename=stremio-offline-settings-${new Date().toISOString().slice(0, 10)}.json`);
     const prefs = prefsOf(req);
+    const { streamSortAway: storedStreamSortAway, ...personal } = prefs;
+    const streamSortAway = normalizeStreamSortAway(storedStreamSortAway, store.sourceProfiles());
     res.json(createSettingsBackup(
       {
         ...store.settings(),
-        ...prefs,
+        ...personal,
         // Always present, so restoring a backup of the default look restores the default look.
         subtitleStyle: prefs.subtitleStyle ?? DEFAULT_SUBTITLE_STYLE,
         streamSort: normalizeStreamSort(prefs.streamSort, store.sourceProfiles(), prefs.defaultRulesProfileId),
+        ...(streamSortAway === undefined ? {} : { streamSortAway }),
       },
       store.addons(),
       store.libraries(),
@@ -409,10 +416,20 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
           split.prefs.defaultRulesProfileId,
         );
       }
+      if (split.prefs.streamSortAway !== undefined) {
+        const requested = split.prefs.streamSortAway;
+        const requestedRule = requested.startsWith("rule:") ? requested.slice("rule:".length) : "";
+        const mappedRule = requestedRule ? profileIdMap.get(requestedRule) : undefined;
+        if (mappedRule) split.prefs.streamSortAway = `rule:${mappedRule}`;
+        const normalized = normalizeStreamSortAway(split.prefs.streamSortAway, state.sourceProfiles ?? []);
+        if (normalized === undefined) delete split.prefs.streamSortAway;
+        else split.prefs.streamSortAway = normalized;
+      }
       const userId = accountIdOf(req);
       if (userId) mutateData(state, userId, (data) => {
         data.prefs = { ...data.prefs, ...split.prefs };
         if (split.prefs.remoteQuality === undefined) delete data.prefs.remoteQuality;
+        if (split.prefs.streamSortAway === undefined) delete data.prefs.streamSortAway;
         // A backup that carries one style speaks for both: the other one was the default there.
         if (split.prefs.subtitleStyle !== undefined && split.prefs.subtitleStyleHdr === undefined) {
           delete data.prefs.subtitleStyleHdr;
@@ -674,6 +691,18 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
           state.sourceProfiles ?? [],
           defaultRulesProfileId ?? undefined,
         );
+      }
+      if (req.body.streamSortAway !== undefined) {
+        const value: unknown = req.body.streamSortAway;
+        if (value === null || value === "") {
+          delete prefs.streamSortAway;
+        } else {
+          const normalized = normalizeStreamSortAway(value, state.sourceProfiles ?? []);
+          if (normalized === undefined || normalized !== value) {
+            throw new AppError("Unknown source order", "err.streamSortAwayInvalid", 400);
+          }
+          prefs.streamSortAway = normalized;
+        }
       }
       if (req.body.tileSize !== undefined) {
         const value = String(req.body.tileSize);

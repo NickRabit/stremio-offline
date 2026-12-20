@@ -2208,6 +2208,7 @@ export const pl: Catalog = {
   "err.signInUnavailable": "Logowanie jest chwilowo niedostępne. Spróbuj ponownie później.",
   "err.tooManyRequests": "Zbyt wiele żądań. Spróbuj ponownie za {seconds} s.",
   "err.homeNetworkInvalid": "To nie jest użyteczny zakres adresów: {entry}",
+  "err.streamSortAwayInvalid": "Ta kolejność źródeł jest niedostępna.",
   "err.remoteQualityInvalid": "To nie jest prawidłowy limit jakości.",
   "err.hostUnavailable": "{host} nie odpowiada. Spróbuj ponownie za {seconds} s.",
   "err.offline": "Serwer nie ma teraz połączenia z internetem. Można odtwarzać tylko pliki lokalne.",

@@ -226,6 +226,8 @@ export interface UserPrefs {
   defaultRulesProfileId?: string;
   /** Away-from-home resolution limit; absent inherits the instance default. */
   remoteQuality?: RemoteQualitySetting;
+  /** Away-from-home source order; absent means the same order as at home. */
+  streamSortAway?: string;
 }
 
 /** The flat shape of the settings file and of the settings backup: the instance's half and

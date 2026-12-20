@@ -2208,6 +2208,7 @@ export const sk: Catalog = {
   "err.signInUnavailable": "Prihlásenie je dočasne nedostupné. Skúste to neskôr.",
   "err.tooManyRequests": "Príliš veľa požiadaviek. Skúste to znova o {seconds} s.",
   "err.homeNetworkInvalid": "Toto nie je použiteľný rozsah adries: {entry}",
+  "err.streamSortAwayInvalid": "Toto poradie zdrojov nie je k dispozícii.",
   "err.remoteQualityInvalid": "Toto nie je platný limit kvality.",
   "err.hostUnavailable": "{host} neodpovedá. Skúste to znova o {seconds} s.",
   "err.offline": "Server teraz nemá pripojenie k internetu. Prehrať sa dajú len miestne súbory.",

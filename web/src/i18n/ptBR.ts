@@ -2206,6 +2206,7 @@ export const ptBR: Catalog = {
   "err.signInUnavailable": "O login está temporariamente indisponível. Tente novamente mais tarde.",
   "err.tooManyRequests": "Muitas solicitações. Tente novamente em {seconds} segundos.",
   "err.homeNetworkInvalid": "Não é uma faixa de endereços utilizável: {entry}",
+  "err.streamSortAwayInvalid": "Essa ordem de fontes não está disponível.",
   "err.remoteQualityInvalid": "Não é um limite de qualidade válido.",
   "err.hostUnavailable": "{host} não está respondendo. Tente novamente em {seconds} segundos.",
   "err.offline": "O servidor está sem conexão com a internet agora. Só é possível reproduzir arquivos locais.",

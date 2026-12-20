@@ -2206,6 +2206,7 @@ export const de: Catalog = {
   "err.signInUnavailable": "Die Anmeldung ist vorübergehend nicht verfügbar. Versuchen Sie es später erneut.",
   "err.tooManyRequests": "Zu viele Anfragen. Versuchen Sie es in {seconds} Sekunden erneut.",
   "err.homeNetworkInvalid": "Kein verwendbarer Adressbereich: {entry}",
+  "err.streamSortAwayInvalid": "Diese Reihenfolge der Quellen ist nicht verfügbar.",
   "err.remoteQualityInvalid": "Keine gültige Qualitätsgrenze.",
   "err.hostUnavailable": "{host} antwortet nicht. Versuchen Sie es in {seconds} Sekunden erneut.",
   "err.offline": "Der Server hat gerade keine Internetverbindung. Nur lokale Dateien lassen sich abspielen.",

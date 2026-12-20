@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import express from "express";
+import { configureClientAddresses, installedClientAddressConfig } from "../client-address.js";
 import { messageKeyOf } from "../errors.js";
 import { MediaResources, ResourceError } from "../media-resources.js";
 import { MediaServerManager } from "../media-server-manager.js";
@@ -736,6 +737,34 @@ test("GET /api/remote-libraries/:id/items/:itemId/sources attaches every rules v
     );
     assert.equal(low.status, "breaks");
     assert.deepEqual(low.reasons, ["resolutionLow"]);
+  });
+});
+
+for (const [listing, path] of [
+  ["item sources", (libraryId: string) => `/api/remote-libraries/${libraryId}/items/m1/sources`],
+  ["catalogue streams", (libraryId: string) => `/api/remote-libraries/${libraryId}/streams/movie/tt1`],
+] as const) test(`the remote ${listing} listing reports x-network from the resolved client address`, async (t) => {
+  const previous = installedClientAddressConfig();
+  configureClientAddresses({ trusted: ["127.0.0.1/32"], header: "x-forwarded-for" });
+  t.after(() => configureClientAddresses(previous));
+
+  await withHarness(async (harness) => {
+    const pathname = path(harness.libraryId);
+    const home = await api(harness.base, pathname, {
+      user: BOB,
+      headers: { "x-forwarded-for": "192.168.1.20" },
+    });
+    assert.equal(home.status, 200);
+    assert.equal(home.headers.get("x-network"), "home");
+    await home.json();
+
+    const away = await api(harness.base, pathname, {
+      user: BOB,
+      headers: { "x-forwarded-for": "203.0.113.20" },
+    });
+    assert.equal(away.status, 200);
+    assert.equal(away.headers.get("x-network"), "away");
+    await away.json();
   });
 });
 

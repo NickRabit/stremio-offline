@@ -135,6 +135,11 @@ function parseSettings(value: unknown): Settings {
     : normalizeLanguage(postedSecondSubtitleLanguage) ?? fallback.secondSubtitleLanguage;
   const downloadTitleLanguage = source.downloadTitleLanguage === "ui" ? "ui" : normalizeLanguage(String(source.downloadTitleLanguage ?? "")) ?? fallback.downloadTitleLanguage;
   const streamSort = String(source.streamSort ?? "");
+  const postedStreamSortAway = typeof source.streamSortAway === "string" ? source.streamSortAway : "";
+  const streamSortAway = STREAM_SORTS.has(postedStreamSortAway)
+    || (postedStreamSortAway.startsWith("rule:") && postedStreamSortAway.length > "rule:".length)
+    ? postedStreamSortAway
+    : undefined;
   const tileSize = String(source.tileSize ?? source.libraryTileSize ?? source.catalogTileSize ?? "");
   const catalogTileShape = String(source.catalogTileShape ?? "");
   const catalogOpen = String(source.catalogOpen ?? "");
@@ -194,6 +199,7 @@ function parseSettings(value: unknown): Settings {
     ...(homeNetworks?.length ? { homeNetworks } : {}),
     ...(remoteQualityDefault !== undefined ? { remoteQualityDefault } : {}),
     ...(remoteQuality !== undefined ? { remoteQuality } : {}),
+    ...(streamSortAway !== undefined ? { streamSortAway } : {}),
     tileSize: TILE_SIZES.has(tileSize) ? tileSize as Settings["tileSize"] : fallback.tileSize,
     catalogTileShape: TILE_SHAPES.has(catalogTileShape) ? catalogTileShape as Settings["catalogTileShape"] : fallback.catalogTileShape,
     catalogOpen: catalogOpen === "detail" || catalogOpen === "panel" ? catalogOpen : fallback.catalogOpen,

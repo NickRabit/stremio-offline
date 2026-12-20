@@ -2206,6 +2206,7 @@ export const fr: Catalog = {
   "err.signInUnavailable": "La connexion est temporairement indisponible. Réessayez plus tard.",
   "err.tooManyRequests": "Trop de requêtes. Réessayez dans {seconds} s.",
   "err.homeNetworkInvalid": "Plage d'adresses inutilisable : {entry}",
+  "err.streamSortAwayInvalid": "Cet ordre des sources n’est pas disponible.",
   "err.remoteQualityInvalid": "Limite de qualité non valide.",
   "err.hostUnavailable": "{host} ne répond pas. Réessayez dans {seconds} s.",
   "err.offline": "Le serveur n’a pas de connexion internet pour le moment. Seuls les fichiers locaux peuvent être lus.",

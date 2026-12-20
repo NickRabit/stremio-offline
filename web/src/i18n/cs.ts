@@ -2296,6 +2296,7 @@ export const cs: Catalog = {
   "err.signInUnavailable": "Přihlášení je dočasně nedostupné. Zkuste to později.",
   "err.tooManyRequests": "Příliš mnoho požadavků. Zkuste to za {seconds} s.",
   "err.homeNetworkInvalid": "Toto není použitelný rozsah adres: {entry}",
+  "err.streamSortAwayInvalid": "Toto pořadí zdrojů není k dispozici.",
   "err.remoteQualityInvalid": "Toto není platný limit kvality.",
   "err.pairInvalid": "Tento kód není platný nebo již není dostupný.",
   "err.pairChanged": "Potvrzení již není platné. Ověřte kód znovu.",

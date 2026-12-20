@@ -2300,6 +2300,7 @@ export const en = {
   "err.signInUnavailable": "Sign-in is temporarily unavailable. Try again later.",
   "err.tooManyRequests": "Too many requests. Try again in {seconds} s.",
   "err.homeNetworkInvalid": "Not a usable address range: {entry}",
+  "err.streamSortAwayInvalid": "That source order is not available.",
   "err.remoteQualityInvalid": "Not a valid quality limit.",
   "err.pairInvalid": "This code is invalid or no longer available.",
   "err.pairChanged": "The confirmation is no longer valid. Check the code again.",

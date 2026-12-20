@@ -2206,6 +2206,7 @@ export const it: Catalog = {
   "err.signInUnavailable": "L'accesso non è temporaneamente disponibile. Riprova più tardi.",
   "err.tooManyRequests": "Troppe richieste. Riprova tra {seconds} secondi.",
   "err.homeNetworkInvalid": "Intervallo di indirizzi non utilizzabile: {entry}",
+  "err.streamSortAwayInvalid": "Quest’ordine delle fonti non è disponibile.",
   "err.remoteQualityInvalid": "Limite di qualità non valido.",
   "err.hostUnavailable": "{host} non risponde. Riprova tra {seconds} secondi.",
   "err.offline": "Il server al momento non ha connessione a internet. Si possono riprodurre solo i file locali.",

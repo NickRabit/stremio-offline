@@ -10,6 +10,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
 import express from "express";
+import { configureClientAddresses, installedClientAddressConfig } from "../client-address.js";
 import { messageKeyOf } from "../errors.js";
 import { ExternalIdStore } from "../external-ids.js";
 import { ImageProxy } from "../images.js";
@@ -2017,6 +2018,47 @@ test("GET /api/streams/:type/:id returns no source from an addon the caller may 
     const all = await (await api(administrator.base, "/api/streams/movie/tt1")).json() as Array<{ addonKey: string }>;
     assert.deepEqual(all.map((item) => item.addonKey).sort(), ["open", "shut"], "an administrator still reaches both");
   });
+});
+
+test("stream listings report x-network from the resolved client address", async (t) => {
+  const previous = installedClientAddressConfig();
+  configureClientAddresses({ trusted: ["127.0.0.1/32"], header: "x-forwarded-for" });
+  t.after(() => configureClientAddresses(previous));
+  const records = [addon("network-source", [], { role: "source", resources: ["stream"] })];
+  const remote = await mount(records);
+  t.after(remote.close);
+  const local = await mount();
+  t.after(local.close);
+
+  await withStubbedAddons(() => json({ streams: [{ url: "https://cdn.example/movie.mp4", name: "Source" }] }), async () => {
+    const home = await api(remote.base, "/api/streams/movie/tt1", {
+      headers: { "x-forwarded-for": "192.168.1.20" },
+    });
+    assert.equal(home.status, 200);
+    assert.equal(home.headers.get("x-network"), "home");
+    await home.json();
+
+    const away = await api(remote.base, "/api/streams/movie/tt1", {
+      headers: { "x-forwarded-for": "203.0.113.20" },
+    });
+    assert.equal(away.status, 200);
+    assert.equal(away.headers.get("x-network"), "away");
+    await away.json();
+  });
+
+  const homeLocal = await api(local.base, "/api/local-streams/movie/tt0113277", {
+    headers: { "x-forwarded-for": "192.168.1.20" },
+  });
+  assert.equal(homeLocal.status, 200);
+  assert.equal(homeLocal.headers.get("x-network"), "home");
+  assert.deepEqual(await homeLocal.json(), []);
+
+  const awayLocal = await api(local.base, "/api/local-streams/movie/tt0113277", {
+    headers: { "x-forwarded-for": "203.0.113.20" },
+  });
+  assert.equal(awayLocal.status, 200);
+  assert.equal(awayLocal.headers.get("x-network"), "away");
+  assert.deepEqual(await awayLocal.json(), []);
 });
 
 test("stream source routes resolve an addon id to IMDb without replacing the direct addon", async (t) => {
