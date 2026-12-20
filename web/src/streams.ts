@@ -91,7 +91,12 @@ export function visibleCatalogStreams(
   return showTorrents ? arranged : arranged.filter((stream) => stream.kind !== "torrent");
 }
 
-export function pickDefaultStream(streams: Stream[], ruleId?: string, stableKey?: string): Stream | undefined {
+export function pickDefaultStream(
+  streams: Stream[],
+  ruleId?: string,
+  stableKey?: string,
+  fallback?: () => Stream | undefined,
+): Stream | undefined {
   const playable = streams.filter((stream) => stream.playable);
   // Reopening a title resumes the version it was last played from, even when the active rule
   // would now choose another row. The key is only a preference; a source that has disappeared
@@ -99,13 +104,21 @@ export function pickDefaultStream(streams: Stream[], ruleId?: string, stableKey?
   const resumed = stableKey ? playable.find((stream) => stream.stableKey === stableKey) : undefined;
   if (resumed) return resumed;
   if (!ruleId || !playable.some((stream) => stream.rules?.[ruleId])) {
-    return playable[0] ?? streams[0];
+    return playable[0] ?? fallback?.() ?? streams[0];
   }
   // A copy already in a library is the last resort when the rule leaves nothing else to start.
-  return playable.find((stream) => stream.rules?.[ruleId]?.status === "meets")
-    ?? playable.find((stream) => stream.rules?.[ruleId]?.status === "unverified")
-    ?? playable.find(isLocalStream);
+  const meets = playable.find((stream) => stream.rules?.[ruleId]?.status === "meets");
+  if (meets) return meets;
+  const unverified = playable.find((stream) => stream.rules?.[ruleId]?.status === "unverified");
+  if (unverified) return unverified;
+  return fallback ? fallback() : playable.find(isLocalStream);
 }
+
+export const homeFallback = (
+  rows: (sort: StreamOrder) => Stream[],
+  homeSort: StreamOrder,
+): () => Stream | undefined =>
+  () => pickDefaultStream(rows(homeSort), sortRuleId(homeSort));
 
 export type CatalogPlaybackChoice = { kind: "play"; stream: Stream } | { kind: "choose" } | null;
 
@@ -183,13 +196,29 @@ export function catalogSourceRows(
 /** A rule sort with verdicts chooses like Play, unless the viewer picked the current source by
  *  hand; otherwise the next episode keeps the current provider and chooses its best language and
  *  nearest size variant. */
-export function pickNextEpisodeStream(streams: Stream[], current: Stream | null, preferredLanguage: string, priority: Map<string, number>, titleLanguage: string | undefined, sort: StreamOrder, localRows: Stream[] = [], keepProvider = false): Stream | undefined {
+export function pickNextEpisodeStream(streams: Stream[], current: Stream | null, preferredLanguage: string, priority: Map<string, number>, titleLanguage: string | undefined, sort: StreamOrder, localRows: Stream[] = [], keepProvider = false, homeSort?: StreamOrder): Stream | undefined {
   const ranked = arrangeStreams(streams.filter((stream) => stream.playable), { addon: "", language: "", sort }, preferredLanguage, priority, titleLanguage);
   const ruleId = keepProvider ? undefined : sortRuleId(sort);
   if (ruleId) {
     const local = localRows.filter((stream) => stream.playable);
     if ([...local, ...ranked].some((stream) => stream.rules?.[ruleId])) {
-      return pickDefaultStream(catalogSourceRows(local, ranked, "", sort, preferredLanguage, priority, titleLanguage), ruleId);
+      const fallback = homeSort
+        ? homeFallback((next) => catalogSourceRows(
+            local,
+            arrangeStreams(ranked, { addon: "", language: "", sort: next }, preferredLanguage, priority, titleLanguage),
+            "",
+            next,
+            preferredLanguage,
+            priority,
+            titleLanguage,
+          ), homeSort)
+        : undefined;
+      return pickDefaultStream(
+        catalogSourceRows(local, ranked, "", sort, preferredLanguage, priority, titleLanguage),
+        ruleId,
+        undefined,
+        fallback,
+      );
     }
   }
   // Two installs of one addon share its name, so the key decides; the name only stands in when
@@ -244,7 +273,7 @@ export function pendingAcrossSettle(now: number, previous: { current: number }):
 }
 
 export function repickStream<T>(state: {
-  playing: boolean; picked: boolean; pending: number; upgrade?: boolean; restore?: boolean;
+  playing: boolean; picked: boolean; pending: number; upgrade?: boolean; restore?: boolean; orderChanged?: boolean;
   visible: readonly T[]; selected: T | null; preferred: T | null;
 }): { move: true; to: T | null } | { move: false } {
   if (!state.visible.length) return state.selected !== null && !state.playing ? { move: true, to: null } : { move: false };
@@ -256,6 +285,7 @@ export function repickStream<T>(state: {
   // A local copy may land after every addon finished, when the pending counter is already
   // zero: it replaces an automatic pick, but never the viewer's own or a playing source.
   if (!state.picked && state.upgrade && state.preferred && state.selected !== state.preferred) return { move: true, to: state.preferred };
+  if (!state.picked && state.orderChanged && state.selected !== state.preferred) return { move: true, to: state.preferred };
   // A better source may arrive while paging, but the viewer's own pick is never overridden.
   if (!state.picked && state.pending > 0 && state.preferred && state.selected !== state.preferred) return { move: true, to: state.preferred };
   return { move: false };

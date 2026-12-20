@@ -14,7 +14,7 @@ import { useLibrarySources } from "./library-sources";
 import { sourceProgressOwner, versionSavedRow } from "./source-progress";
 import { TitleChips } from "./TitleChips";
 import { catalogueGalleryImages, localGalleryImage, mergeGallery, posterAndWide, type GalleryImage } from "./gallery-images";
-import { canQueue, isLocalStream } from "./streams";
+import { canQueue, isLocalStream, type StreamOrder } from "./streams";
 import { useCatalogueStills, useTitleEnrichment, type CatalogueRef } from "./title-enrichment";
 import { synopsisOf, TitleExtraFacts, TitleExtrasRows, trailerFromExtras } from "./TitleExtras";
 import { useTitleExtras } from "./title-extras";
@@ -89,6 +89,7 @@ interface Props {
   realDebridConfigured?: boolean;
   sourceProfiles?: SourceProfile[] | null;
   defaultSort?: string;
+  homeSort?: StreamOrder;
   episodes?: ReactNode;
   hideSpoilers?: boolean;
   /** The episode's own name, for the card under the hero when this file is one of a show's. */
@@ -104,7 +105,7 @@ interface Props {
 /** The show each opened series folder was bound to, so its next episode's hero is ready at once. */
 const knownSeries = new Map<string, CatalogueRef>();
 
-export function LocalLibraryDetail({ item, favorite, progress, progressRevision = 0, onToggleFavorite, onResetProgress, onToggleWatched, watchState, titleStatus, onTitleStatus, onTitleStatusReload, onPlay, onOpenFolder, uiLanguage, secureMode, onTrailer, onGallery, accountScope = "", onPlayAlternative, onSaveAlternative, onDownloadToDevice: downloadToDevice, preferredLanguage, realDebridConfigured = false, sourceProfiles = null, defaultSort, episodes, episodeTitle, seriesKey, hideSpoilers }: Props) {
+export function LocalLibraryDetail({ item, favorite, progress, progressRevision = 0, onToggleFavorite, onResetProgress, onToggleWatched, watchState, titleStatus, onTitleStatus, onTitleStatusReload, onPlay, onOpenFolder, uiLanguage, secureMode, onTrailer, onGallery, accountScope = "", onPlayAlternative, onSaveAlternative, onDownloadToDevice: downloadToDevice, preferredLanguage, realDebridConfigured = false, sourceProfiles = null, defaultSort, homeSort, episodes, episodeTitle, seriesKey, hideSpoilers }: Props) {
   useI18n();
   const { child } = useChildMode();
   const [sources, setSources] = useState<Stream[] | null>(null);
@@ -493,6 +494,7 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
     }}
     sourceProfiles={sourceProfiles}
     {...(defaultSort ? { defaultSort } : {})}
+    {...(homeSort ? { homeSort } : {})}
     {...(saved ? { progress: saved } : {})}
     onClearProgress={clearSelectedProgress}
     {...(!child && catalogue ? { sourceGroups: { groups: extra.groups, retry: extra.retry, renew: extra.renew, refind: extra.refind }, onOpenSources: () => setChooserOpen(true) } : {})}

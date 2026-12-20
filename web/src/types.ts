@@ -670,7 +670,7 @@ export interface ActiveStream {
 }
 export interface Settings {
   concurrentDownloads: number; parallelPerProvider: number; downloadSegments: number; uiLanguage: Locale; audioLanguage: string; secondAudioLanguage?: string; subtitleLanguage: string; secondSubtitleLanguage?: string; downloadTitleLanguage: "ui" | string;
-  mergeByName: boolean; streamSort: string; defaultRulesProfileId?: string; trackProgress: boolean; showResumeRow: boolean; libraryAutoScan: boolean; libraryScanPauseOnDownload: boolean;
+  mergeByName: boolean; streamSort: string; streamSortAway?: string; defaultRulesProfileId?: string; trackProgress: boolean; showResumeRow: boolean; libraryAutoScan: boolean; libraryScanPauseOnDownload: boolean;
   upNextAt: UpNextAt; skipSegmentsAuto: boolean; hideSpoilers?: boolean; skipBackSubtitles?: boolean; subtitleMenuPreferredOnly?: boolean; stillWatching?: StillWatching;
   /** This account's subtitle appearance; absent keeps the player's original look. */
   subtitleStyle?: SubtitleStyle;
@@ -722,7 +722,7 @@ type AdminOnlySetting =
 /** What GET and PATCH /api/settings answer. An administrator receives every key; everybody
  *  else is missing the ones above, and the interface keeps its own defaults for them. */
 export type SettingsView = Omit<Settings, AdminOnlySetting> & Partial<Pick<Settings, AdminOnlySetting>>;
-export type SettingsPatch = Partial<Omit<Settings, "realDebridConfigured" | "tmdbConfigured" | "mdblistConfigured" | "homeLayout" | "downloadWindow" | "serverTimeZone" | "downloadSourceProfile" | "followSourceProfile" | "subtitleStyle" | "subtitleStyleHdr" | "remoteQualityDefault" | "remoteQuality" | "conversion" | "bitrateControl">> & { homeLayout?: HomeLayout | null; downloadWindow?: DownloadWindow | null; downloadSourceProfile?: string | null; followSourceProfile?: string | null; subtitleStyle?: SubtitleStyle | null; subtitleStyleHdr?: SubtitleStyle | null; remoteQualityDefault?: RemoteQualityTier | null; remoteQuality?: RemoteQualitySetting | null; realDebridToken?: string; tmdbApiKey?: string; mdblistApiKey?: string; traktClientId?: string };
+export type SettingsPatch = Partial<Omit<Settings, "realDebridConfigured" | "tmdbConfigured" | "mdblistConfigured" | "homeLayout" | "downloadWindow" | "serverTimeZone" | "downloadSourceProfile" | "followSourceProfile" | "subtitleStyle" | "subtitleStyleHdr" | "remoteQualityDefault" | "remoteQuality" | "streamSortAway" | "conversion" | "bitrateControl">> & { homeLayout?: HomeLayout | null; downloadWindow?: DownloadWindow | null; downloadSourceProfile?: string | null; followSourceProfile?: string | null; subtitleStyle?: SubtitleStyle | null; subtitleStyleHdr?: SubtitleStyle | null; remoteQualityDefault?: RemoteQualityTier | null; remoteQuality?: RemoteQualitySetting | null; streamSortAway?: string | null; realDebridToken?: string; tmdbApiKey?: string; mdblistApiKey?: string; traktClientId?: string };
 /** The media-server metadata a version 3 backup adds: the server's own metadata-only export,
  *  reused so a credential, generation or grant can never reach a settings file. */
 export type SettingsBackupMediaServers = MediaServerConfigurationExport;

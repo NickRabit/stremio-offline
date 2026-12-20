@@ -128,6 +128,24 @@ describe("SourceChooser", () => {
     expect(rows()[0]!.textContent).toContain(t("sources.ruleReason.language"));
   });
 
+  it("shows the away-order note only with a home fallback and while the default order is selected", () => {
+    render({
+      lead: [], groups: [addonGroup([addon("a1", "One", 1_000)])],
+      sourceProfiles: profiles, defaultSort: "rule:balanced", homeSort: "size-desc",
+    });
+    const note = () => host.querySelector(".away-order-note");
+    expect(note()?.textContent).toBe(t("sources.awayOrder", { name: "Balanced" }));
+
+    choose(selects()[1]!, "size-asc");
+    expect(note()).toBeNull();
+
+    act(() => root.render(<SourceChooser
+      lead={[]} leadLabel="Sources" groups={[addonGroup([addon("a1", "One", 1_000)])]} selected={null}
+      onSelect={vi.fn()} preferredLanguage="en" sourceProfiles={profiles} defaultSort="rule:balanced"/>));
+    choose(selects()[1]!, "rule:balanced");
+    expect(note()).toBeNull();
+  });
+
   it("narrows the list by source class and by language", () => {
     const mine = file("local-1", "One");
     render({
@@ -226,6 +244,27 @@ describe("SourceChooser", () => {
     const props = render({ lead: [small, large], selected: small, onSortPick: vi.fn() });
     choose(selects()[1]!, "size-desc");
     expect(props.onSortPick).toHaveBeenCalledWith(large);
+  });
+
+  it("falls back to the home rule when the away rule leaves nothing to pick", () => {
+    const awayBreaks = addon("a1", "Away breaks", 1_000);
+    awayBreaks.rules = {
+      away: { profileId: "away", status: "breaks", reasons: ["resolutionHigh"], rank: [0] },
+      balanced: { profileId: "balanced", status: "breaks", reasons: ["resolutionLow"], rank: [1] },
+    };
+    const homeMeets = addon("a2", "Home meets", 2_000);
+    homeMeets.rules = {
+      away: { profileId: "away", status: "breaks", reasons: ["resolutionHigh"], rank: [1] },
+      balanced: { profileId: "balanced", status: "meets", reasons: [], rank: [0] },
+    };
+    const homeProfiles = [...profiles, { ...profiles[0]!, id: "away" }];
+    const props = render({
+      lead: [], groups: [addonGroup([awayBreaks, homeMeets])], sourceProfiles: homeProfiles,
+      defaultSort: "rule:away", homeSort: "rule:balanced", onSortPick: vi.fn(),
+    });
+    choose(selects()[1]!, "size-desc");
+    choose(selects()[1]!, "rule:away");
+    expect(props.onSortPick).toHaveBeenCalledWith(homeMeets);
   });
 
   it("picks nothing on a sort change in the player, which takes no sort pick", () => {

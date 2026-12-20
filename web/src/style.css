@@ -375,6 +375,7 @@ main.view-catalog .catalog-layout{flex:1 1 auto;min-height:340px;height:auto}
 .stream-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(120px,100%),1fr));gap:10px}
 .stream-filters label{display:grid;gap:5px;min-width:0}
 .stream-filters select{width:100%;max-width:none}
+.stream-filters .away-order-note{font-size:10px;color:var(--muted);line-height:1.3}
 @media(max-width:700px){.stream-filters{grid-template-columns:repeat(2,minmax(0,1fr))}.stream-filters label:last-child:nth-child(odd){grid-column:1/-1}}
 
 .mobile-detail-head{display:none}

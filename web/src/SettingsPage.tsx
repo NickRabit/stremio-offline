@@ -26,6 +26,7 @@ import { TwoFactorRequirement } from "./TwoFactorRequirement";
 import { resolveStreamSort } from "./streams";
 import { applicableDeviceStreamSort } from "./device-stream-sort";
 import { deviceName, rememberDeviceName } from "./device-name";
+import { useNetworkAway } from "./network-place";
 import { DOWNLOAD_SPEED_LIMITS } from "../../server/src/byte-rate";
 import { UI_SCALES, useUiScale, writeUiScale, type UiScale } from "./ui-scale";
 import { useRovingTabs } from "./use-roving-tabs";
@@ -515,8 +516,9 @@ function HomeNetworkSettings({ settings, restricted, onSave }: { settings: AppSe
  *  held upright keeps the app's sidebar, and the two columns left beside it are too narrow. */
 const SETTINGS_NARROW_QUERY = "(max-width: 900px)";
 
-export function SettingsPage({ build, restricted = false, settings, deviceStreamSort, onDeviceStreamSort, search, onSearch, languages, libraries = [], addons, session, onSession, onSave, onImported, onLibrariesChanged, onAddonsChanged, onSignInHere, onNotify, onError, sourceProfiles, onSourceProfilesChanged, onAccountSettingsChanged }: { onSourceProfilesChanged?: () => void; onAccountSettingsChanged?: () => void; build: BuildInfo | null; restricted?: boolean; settings: AppSettings; deviceStreamSort?: string | null; onDeviceStreamSort?: (value: string | null) => void; search: SearchState | null; onSearch: (state: SearchState) => void; languages: Array<{ code: string; name: string }>; libraries?: LibraryView[]; addons: Addon[]; session: Session; onSession: (session: Session) => void; onSave: (patch: SettingsPatch) => Promise<void>; onImported: (backup: unknown) => Promise<void>; onLibrariesChanged: () => void; onAddonsChanged: () => Promise<void>; onSignInHere?: (username: string) => void; onNotify: (message: string) => void; onError: (error: unknown) => void; sourceProfiles: SourceProfile[] | null }) {
+export function SettingsPage({ build, restricted = false, settings, deviceStreamSort, onDeviceStreamSort, deviceStreamSortAway, onDeviceStreamSortAway, search, onSearch, languages, libraries = [], addons, session, onSession, onSave, onImported, onLibrariesChanged, onAddonsChanged, onSignInHere, onNotify, onError, sourceProfiles, onSourceProfilesChanged, onAccountSettingsChanged }: { onSourceProfilesChanged?: () => void; onAccountSettingsChanged?: () => void; build: BuildInfo | null; restricted?: boolean; settings: AppSettings; deviceStreamSort?: string | null; onDeviceStreamSort?: (value: string | null) => void; deviceStreamSortAway?: string | null; onDeviceStreamSortAway?: (value: string | null) => void; search: SearchState | null; onSearch: (state: SearchState) => void; languages: Array<{ code: string; name: string }>; libraries?: LibraryView[]; addons: Addon[]; session: Session; onSession: (session: Session) => void; onSave: (patch: SettingsPatch) => Promise<void>; onImported: (backup: unknown) => Promise<void>; onLibrariesChanged: () => void; onAddonsChanged: () => Promise<void>; onSignInHere?: (username: string) => void; onNotify: (message: string) => void; onError: (error: unknown) => void; sourceProfiles: SourceProfile[] | null }) {
   const { t, locale, setLocale } = useI18n();
+  const away = useNetworkAway();
   const { chosen: chosenUiScale, effective: effectiveUiScaleValue } = useUiScale();
   const [savedDeviceName, setSavedDeviceName] = useState(() => deviceName() ?? "");
   /** The server learns a name from the start-up call, so a changed one is sent at once. */
@@ -913,6 +915,23 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
             <SourceSortOptions profiles={sourceProfiles} value={deviceStreamSort ?? settings.streamSort}/>
           </select>
         </SettingControl>
+        <SettingControl title={t("settings.streamSortAway")} text={t("settings.streamSortAwayHint")}>
+          <select aria-label={t("settings.streamSortAway")} disabled={restricted}
+            value={settings.streamSortAway ?? ""}
+            onChange={(event) => void onSave({ streamSortAway: event.target.value || null })}>
+            <option value="">{t("settings.streamSortAwaySame")}</option>
+            <SourceSortOptions profiles={sourceProfiles} value={settings.streamSortAway ?? settings.streamSort}/>
+          </select>
+        </SettingControl>
+        <SettingControl title={t("settings.streamSortAwayDevice")} text={t("settings.streamSortAwayDeviceHint")}>
+          <select aria-label={t("settings.streamSortAwayDevice")} disabled={restricted}
+            value={applicableDeviceStreamSort(deviceStreamSortAway ?? null, sourceProfiles) ?? ""}
+            onChange={(event) => onDeviceStreamSortAway?.(event.target.value || null)}>
+            <option value="">{t("settings.streamSortDeviceAccount")}</option>
+            <SourceSortOptions profiles={sourceProfiles} value={deviceStreamSortAway ?? settings.streamSortAway ?? settings.streamSort}/>
+          </select>
+        </SettingControl>
+        <p className="setting-note">{t(away ? "settings.networkAway" : "settings.networkHome")}</p>
         {/* One card for the account's own source and file-name choices: the download limits the
             old "Downloads" head promised live in the server's Downloads section now. */}
         <SettingControl title={t("settings.downloadTitleLanguage")} text={t("settings.downloadTitleLanguageHint")}>

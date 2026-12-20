@@ -11,7 +11,7 @@ import { languageName, t, useI18n } from "./i18n";
 import { defaultSource, orderSources, playableSources, sourceIdentity, sourceRowKey } from "./library-detail-sources";
 import { librarySourceEntries, librarySourceRows, type LibrarySourceGroup, type LibrarySourcePanel } from "./library-sources";
 import { providerLabel, streamLabel } from "./source-rows";
-import { isLocalStream, isRemoteStream, pickDefaultStream, resolveStreamSort, sortRuleId, streamBadge, streamLanguages, streamSize } from "./streams";
+import { isLocalStream, isRemoteStream, pickDefaultStream, resolveStreamSort, sortRuleId, streamBadge, streamLanguages, streamSize, type StreamOrder } from "./streams";
 import { audioFactsText, audioFormat } from "./release-audio";
 import { bytes } from "./settings-ui";
 import { SourceChooser } from "./SourceChooser";
@@ -113,6 +113,7 @@ export interface LibraryTitleDetailProps {
   inspect?: (stream: Stream, signal: AbortSignal) => Promise<Inspection>;
   sourceProfiles?: SourceProfile[] | null;
   defaultSort?: string;
+  homeSort?: StreamOrder;
   sourceError?: string;
   onRetry?: () => void;
   /** What the caller wants in the source list's own place while it has nothing of its own to
@@ -197,7 +198,7 @@ function factPieces(facts: string): ReactNode {
   return parts.map((fact, index) => <Fragment key={index}>{index > 0 ? " " : null}<span className="meta-fact">{fact}{index < parts.length - 1 ? " ·" : null}</span></Fragment>);
 }
 
-export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, backdrops, gallery, onGallery, facts, factsExtra, originalLine, ratings, heroExtra, people, trailer, onTrailer, secureMode, extras, description, chips, age, favorite, onToggleFavorite, onAddToList, titleStatus, onTitleStatus, favoriteDisabled, favoriteAriaLabel, favoriteTitle, watched, onToggleWatched, watchedDisabled, watchedLabel, onOpenFolder, sources, initialSource, preferredSource, resumeStableKey, keepOrder, addonPriority, defaultSources, ownFallback = false, preferLocalCopy = false, sourceGroups, onOpenSources, nativeSourceLabel, preferredLanguage, inspect, sourceProfiles = null, defaultSort = "recommended", sourceError, onRetry, placeholder, descriptionLoading, copyPending = false, trailerPending = false, progressPending = false, episodes, episodeCard, added, progress, onSourceChange, onClearProgress, onPlay, onSaveToLibrary, onSaveElsewhere, onDownloadToDevice, saveSupported, sourceBadge }: LibraryTitleDetailProps) {
+export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, backdrops, gallery, onGallery, facts, factsExtra, originalLine, ratings, heroExtra, people, trailer, onTrailer, secureMode, extras, description, chips, age, favorite, onToggleFavorite, onAddToList, titleStatus, onTitleStatus, favoriteDisabled, favoriteAriaLabel, favoriteTitle, watched, onToggleWatched, watchedDisabled, watchedLabel, onOpenFolder, sources, initialSource, preferredSource, resumeStableKey, keepOrder, addonPriority, defaultSources, ownFallback = false, preferLocalCopy = false, sourceGroups, onOpenSources, nativeSourceLabel, preferredLanguage, inspect, sourceProfiles = null, defaultSort = "recommended", homeSort, sourceError, onRetry, placeholder, descriptionLoading, copyPending = false, trailerPending = false, progressPending = false, episodes, episodeCard, added, progress, onSourceChange, onClearProgress, onPlay, onSaveToLibrary, onSaveElsewhere, onDownloadToDevice, saveSupported, sourceBadge }: LibraryTitleDetailProps) {
   useI18n();
   const backdrop = useBackdrop(backdrops ?? [], backdropKey ?? identityKey);
   const [chosen, setChosen] = useState<{ identity: string; key: string } | null>(null);
@@ -230,8 +231,17 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
   }, [sources, initialSource, keepOrder]);
   const groups = sourceGroups?.groups ?? [];
   const resolvedSort = resolveStreamSort(defaultSort, sourceProfiles);
-  const pickable = useMemo(() => librarySourceRows(
-    librarySourceEntries(own, nativeSourceLabel ?? t("sources.localFilter"), groups, () => ""), "", "", resolvedSort, preferredLanguage ?? ""), [own, groups, nativeSourceLabel, preferredLanguage, resolvedSort]);
+  const sourceEntries = useMemo(
+    () => librarySourceEntries(own, nativeSourceLabel ?? t("sources.localFilter"), groups, () => ""),
+    [own, groups, nativeSourceLabel],
+  );
+  const pickable = useMemo(
+    () => librarySourceRows(sourceEntries, "", "", resolvedSort, preferredLanguage ?? ""),
+    [sourceEntries, preferredLanguage, resolvedSort],
+  );
+  const homePickable = homeSort
+    ? librarySourceRows(sourceEntries, "", "", homeSort, preferredLanguage ?? "")
+    : undefined;
   const activeRuleId = sortRuleId(resolvedSort);
   const ruleAware = Boolean(activeRuleId && pickable.some((stream) => stream.rules?.[activeRuleId]));
   const localCopy = preferLocalCopy ? pickable.find((stream) => stream.playable && isLocalStream(stream)) : undefined;
@@ -248,9 +258,26 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
       // A media server's own item stays on its own versions: the rule ranks those, and the groups
       // the chooser loads beside them never take the default away from what the viewer opened.
       ? ownFallback
-        ? pickDefaultStream(pickable.filter((row) => (defaultSources ?? own).some((mine) => sourceRowKey(mine) === sourceRowKey(row))), activeRuleId)
+        ? pickDefaultStream(
+            pickable.filter((row) => (defaultSources ?? own).some((mine) => sourceRowKey(mine) === sourceRowKey(row))),
+            activeRuleId,
+            undefined,
+            homePickable && homeSort
+              ? () => pickDefaultStream(
+                  homePickable.filter((row) => (defaultSources ?? own).some((mine) => sourceRowKey(mine) === sourceRowKey(row))),
+                  sortRuleId(homeSort),
+                )
+              : undefined,
+          )
           ?? defaultSource(defaultSources ?? own)
-        : pickDefaultStream(pickable, activeRuleId) ?? null
+        : pickDefaultStream(
+            pickable,
+            activeRuleId,
+            undefined,
+            homePickable && homeSort
+              ? () => pickDefaultStream(homePickable, sortRuleId(homeSort))
+              : undefined,
+          ) ?? null
       : fixedOrderPick(defaultSources === undefined ? own : defaultSources);
   const picked = chosen?.identity === identityKey ? pickable.find((stream) => sourceRowKey(stream) === chosen.key) : undefined;
   // The row this detail was opened on is the selection until the viewer picks another one: later
@@ -646,7 +673,7 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
     {extras}
     {pickerOpen && <SourcePicker own={own} groups={groups} panel={sourceGroups} selected={selected} badgeOf={badgeOf} {...(addonPriority ? { priority: addonPriority } : {})}
       nativeLabel={nativeSourceLabel ?? t("sources.localFilter")} preferredLanguage={preferredLanguage ?? ""}
-      sourceProfiles={sourceProfiles} defaultSort={defaultSort}
+      sourceProfiles={sourceProfiles} defaultSort={defaultSort} {...(homeSort ? { homeSort } : {})}
       onSelect={choose} onSortPick={(stream) => setChosen({ identity: identityKey, key: sourceRowKey(stream) })} onClose={() => setPickerOpen(false)}/>}
   </div>;
 }
@@ -654,7 +681,7 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
 /** The destination picker beside Play: the same dialog shell as Save to…, one row per playable
  *  source with the catalogue's own filters and rows. Clicking a row chooses it and closes; Escape
  *  returns to the arrow. */
-function SourcePicker({ own, groups, panel, selected, badgeOf, nativeLabel, preferredLanguage, priority, sourceProfiles, defaultSort, onSelect, onSortPick, onClose }: {
+function SourcePicker({ own, groups, panel, selected, badgeOf, nativeLabel, preferredLanguage, priority, sourceProfiles, defaultSort, homeSort, onSelect, onSortPick, onClose }: {
   priority?: Map<string, number>;
   own: Stream[];
   groups: LibrarySourceGroup[];
@@ -665,6 +692,7 @@ function SourcePicker({ own, groups, panel, selected, badgeOf, nativeLabel, pref
   preferredLanguage: string;
   sourceProfiles: SourceProfile[] | null;
   defaultSort: string;
+  homeSort?: StreamOrder;
   onSelect: (stream: Stream) => void;
   /** A change of sorting picks the row that order would play, and the dialog stays open. */
   onSortPick: (stream: Stream) => void;
@@ -695,7 +723,7 @@ function SourcePicker({ own, groups, panel, selected, badgeOf, nativeLabel, pref
         <p className="identify-hint">{t("mediaServer.versionsHint")}</p>
         <SourceChooser lead={own} leadLabel={nativeLabel} groups={groups} {...(panel ? { panel } : {})}
           selected={selected} onSelect={onSelect} preferredLanguage={preferredLanguage} badgeOf={badgeOf} {...(priority ? { priority } : {})}
-          sourceProfiles={sourceProfiles} defaultSort={defaultSort} onSortPick={onSortPick}
+          sourceProfiles={sourceProfiles} defaultSort={defaultSort} {...(homeSort ? { homeSort } : {})} onSortPick={onSortPick}
           listClassName="stream-list remote-streams library-source-list"/>
       </div>
       <footer className="dialog-foot">

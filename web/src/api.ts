@@ -7,6 +7,7 @@ import type { StatsActivityPage, ActiveStream, ActivityItem, CalendarItem, Undat
 import type { HomeLayoutResponse, HomeResponse, HomeRowId } from "../../server/src/home";
 import { deviceName } from "./device-name";
 import { markSignedOut } from "./signed-out-notice";
+import { noteNetwork } from "./network-place";
 
 /** The status code has to reach the top, or a sign-out is indistinguishable from an ordinary error. */
 export class ApiError extends Error {
@@ -209,7 +210,10 @@ async function performRequest<T>(url: string, options?: RequestInit & { timeoutM
       if (error instanceof TypeError) throw new ApiError(t("api.unreachable"), 0, "NETWORK_ERROR");
       throw error;
     }
-    noteServerVersion(response.headers.get("x-app-version"));
+    const header = (name: string) =>
+      response.headers && typeof response.headers.get === "function" ? response.headers.get(name) : null;
+    noteNetwork(header("x-network"));
+    noteServerVersion(header("x-app-version"));
     if (!response.ok) {
       const parsed: unknown = await response.json().catch(() => ({}));
       const body = parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
@@ -482,6 +486,7 @@ export const api = {
   clearDeviceTransfers: () => request<void>("/api/device-transfers", { method: "DELETE" }),
   settings: () => request<SettingsView>("/api/settings"),
   updateSettings: (patch: SettingsPatch) => request<SettingsView>("/api/settings", { method: "PATCH", body: JSON.stringify(patch) }),
+  network: () => request<{ away: boolean }>("/api/network"),
   trackers: () => request<TrackerOverview>("/api/trackers"),
   startTraktConnect: () => request<TrackerConnectStatus>("/api/trackers/trakt/connect", { method: "POST", body: "{}" }),
   traktConnectStatus: () => request<TrackerConnectStatus>("/api/trackers/trakt/connect"),

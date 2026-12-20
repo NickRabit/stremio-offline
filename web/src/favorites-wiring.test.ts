@@ -107,7 +107,7 @@ describe("one click rule in the shell", () => {
   });
 
   it("does not let the catalog panel's automatic source override resumed playback", () => {
-    expect(app).toMatch(/pickDefaultStream\(sourceRows, sortRuleId\(streamSort\) \?\? defaultRuleId, watchedSourceKey\)/);
+    expect(app).toMatch(/pickDefaultStream\(sourceRows, sortRuleId\(streamSort\) \?\? defaultRuleId, watchedSourceKey, fallback\)/);
     expect(app).toMatch(/selectedStream && pickedRef\.current \? \{ initialSource: selectedStream \}/);
   });
 

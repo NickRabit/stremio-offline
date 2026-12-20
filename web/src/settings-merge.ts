@@ -1,7 +1,7 @@
 import type { Settings, SettingsPatch } from "./types";
 
 /** Keys a patch clears by sending `null`; the settings hold them as absent. */
-export const CLEARABLE_SETTINGS = ["homeLayout", "subtitleStyle", "subtitleStyleHdr", "downloadSourceProfile", "followSourceProfile", "downloadWindow", "remoteQuality", "remoteQualityDefault"] as const;
+export const CLEARABLE_SETTINGS = ["homeLayout", "subtitleStyle", "subtitleStyleHdr", "downloadSourceProfile", "followSourceProfile", "streamSortAway", "downloadWindow", "remoteQuality", "remoteQualityDefault"] as const;
 
 /** `current` with `update` laid over it, minus every key the patch cleared. A plain spread
  *  would keep the old value, because the server answers a cleared key by leaving it out. */
@@ -12,7 +12,7 @@ export function mergeSettings(current: Settings, update: Partial<Settings>, patc
 }
 
 /** Optional keys one account's settings carry only when that account set them. */
-const ACCOUNT_OPTIONAL = ["subtitleStyle", "subtitleStyleHdr", "remoteQuality"] as const;
+const ACCOUNT_OPTIONAL = ["subtitleStyle", "subtitleStyleHdr", "remoteQuality", "streamSortAway"] as const;
 
 /** A full settings answer laid over `current`: an optional key the answer leaves out is the
  *  signed-in account's default, never a value kept from whoever was signed in before. */

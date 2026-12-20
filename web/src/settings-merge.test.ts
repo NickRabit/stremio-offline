@@ -82,6 +82,25 @@ describe("the picture limit away from home", () => {
   });
 });
 
+describe("the source order away from home", () => {
+  it("does not carry the previous account's away order into a new account", () => {
+    const before = { uiLanguage: "en", streamSortAway: "size-asc" } as unknown as Settings;
+    expect("streamSortAway" in loadedSettings(before, { uiLanguage: "en" } as Settings)).toBe(false);
+    expect("streamSortAway" in withoutAccountSettings(before)).toBe(false);
+  });
+
+  it("drops the away order once a clearing save is answered without the key", () => {
+    const saves = new SettingsSaves();
+    const start = { uiLanguage: "en", streamSortAway: "size-asc" } as unknown as Settings;
+    const seq = saves.next();
+    const patch = { streamSortAway: null };
+    const shown = saves.begin(seq, start, patch, patch as never);
+    expect("streamSortAway" in shown).toBe(false);
+    const done = saves.saved(seq, shown, { uiLanguage: "en" } as Settings, patch);
+    expect("streamSortAway" in done).toBe(false);
+  });
+});
+
 describe("SettingsSaves", () => {
   type Style = NonNullable<Settings["subtitleStyle"]>;
   const white = { ...style, color: "white" } as Style;

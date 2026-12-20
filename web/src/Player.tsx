@@ -17,6 +17,7 @@ import { PlaybackWakeLock, screenWakeLock } from "./playback-wake-lock";
 import { initialPlaybackPosition, progressToSave } from "./player-progress";
 import { remoteVersionKey, versionSavedRow } from "./source-progress";
 import { SourceChooser } from "./SourceChooser";
+import type { StreamOrder } from "./streams";
 import type { LibrarySourceGroup, LibrarySourcePanel } from "./library-sources";
 import { detectCapabilities } from "./capabilities";
 import { t, useI18n, type Key } from "./i18n";
@@ -81,6 +82,7 @@ interface Props { previousTitle?: string; onPrevious?: () => Promise<boolean>; n
   startAtSeconds?: number;
   sourceProfiles?: SourceProfile[] | null;
   defaultSort?: string;
+  homeSort?: StreamOrder;
   subtitleStyle?: SubtitleStyle;
   subtitleStyleHdr?: SubtitleStyle;
 }
@@ -315,7 +317,7 @@ const SKIP_KEY: Record<SegmentKind, Key> = {
   outro: "player.skipOutro",
 };
 
-export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext, autoNext, open, title, stream, subtitles, subtitleLanguage, secondSubtitleLanguage = "en", subtitleMenuPreferredOnly = false, audioLanguage, onPreferences, progressKey, progressPoster, progressAddonKey, favorite, fromBeginning = false, onToggleFavorite, onDownload, onSaveElsewhere, onDeviceDownload, onProgressSaved, onClose, sources, startAtSeconds, sourceProfiles = null, defaultSort, upNextAt, skipSegmentsAuto = false, skipBackSubtitles = false, stillWatching, shuffle = false, catalogueKey, subtitleStyle, subtitleStyleHdr }: Props) {
+export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext, autoNext, open, title, stream, subtitles, subtitleLanguage, secondSubtitleLanguage = "en", subtitleMenuPreferredOnly = false, audioLanguage, onPreferences, progressKey, progressPoster, progressAddonKey, favorite, fromBeginning = false, onToggleFavorite, onDownload, onSaveElsewhere, onDeviceDownload, onProgressSaved, onClose, sources, startAtSeconds, sourceProfiles = null, defaultSort, homeSort, upNextAt, skipSegmentsAuto = false, skipBackSubtitles = false, stillWatching, shuffle = false, catalogueKey, subtitleStyle, subtitleStyleHdr }: Props) {
   const { child } = useChildMode();
   // Subscribes the whole overlay to the language, so a switch behind it redraws every label.
   useI18n();
@@ -2813,7 +2815,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
           same menus, the same badge, label, provider, size and languages. */}
       <SourceChooser lead={sources.lead} leadLabel={sources.leadLabel} groups={sources.groups} {...(sources.panel ? { panel: sources.panel } : {})}
         selected={stream} onSelect={(row) => void chooseSource(row)} preferredLanguage={audioLanguage}
-        sourceProfiles={sourceProfiles} {...(defaultSort ? { defaultSort } : {})}
+        sourceProfiles={sourceProfiles} {...(defaultSort ? { defaultSort } : {})} {...(homeSort ? { homeSort } : {})}
         listClassName="stream-list player-source-list"/>
     </div>}
     {settingsOpen && <div id="player-settings" className={`player-settings${settingsView === "chapters" ? " player-settings-chapters" : ""}`} role="region" aria-label={t("player.settings")}>

@@ -16,7 +16,7 @@ import { useFilmSeries } from "./film-series";
 import { useCatalogueStills } from "./title-enrichment";
 import { useLibrarySources } from "./library-sources";
 import { titleLanguage } from "./languages";
-import { arrangeStreams, catalogSourceRows, compareRuleRank, isLocalStream, pickDefaultStream, resolveStreamSort, sortRuleId } from "./streams";
+import { arrangeStreams, catalogSourceRows, compareRuleRank, homeFallback, isLocalStream, pickDefaultStream, resolveStreamSort, sortRuleId, type StreamOrder } from "./streams";
 import type { CatalogueBulkRequest, Meta, SiteLink, SourceProfile, Stream, Trailer, Video } from "./types";
 import { episodeWatched, filmWatched, useWatchedTitle } from "./watch-history";
 import { useTitleStatus } from "./title-status";
@@ -121,6 +121,7 @@ export interface CatalogueTitleDetailProps {
   showTorrents?: boolean;
   sourceProfiles?: SourceProfile[] | null;
   defaultSort?: string;
+  homeSort?: StreamOrder;
   /** The episode the player opened from this detail is playing now. When it changes -- the player
    *  moved on to the next episode -- the detail selects it, so closing the player lands on it. */
   playingEpisode?: { season?: number; episode?: number; videoId?: string };
@@ -149,7 +150,7 @@ const clockTime = (seconds: number): string => {
 };
 
 export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
-  const { offline = false, resumePosition, target, initialSources, libraryFirst = false, remoteFirst = false, onGallery, chips, siteLinks, trailer, onTrailer, secureMode, favorite, onToggleFavorite, onAddToList, favoriteDisabled, favoriteAriaLabel, favoriteTitle, preferredLanguage, onRead, progress, resumeStableKey, onSourceChange, onClearProgress, watched: appWatched, watchedLabel: appWatchedLabel, onToggleWatched: appOnToggleWatched, onPlay, onSaveToLibrary, onSaveElsewhere, onBulkDownload, saveSupported, onDownloadToDevice, addonPriority, showTorrents = true, sourceProfiles = null, defaultSort = "recommended", playingEpisode, hideSpoilers = false, startedEpisodeIds, continueEpisode, continueKnown = true, watchHistory } = props;
+  const { offline = false, resumePosition, target, initialSources, libraryFirst = false, remoteFirst = false, onGallery, chips, siteLinks, trailer, onTrailer, secureMode, favorite, onToggleFavorite, onAddToList, favoriteDisabled, favoriteAriaLabel, favoriteTitle, preferredLanguage, onRead, progress, resumeStableKey, onSourceChange, onClearProgress, watched: appWatched, watchedLabel: appWatchedLabel, onToggleWatched: appOnToggleWatched, onPlay, onSaveToLibrary, onSaveElsewhere, onBulkDownload, saveSupported, onDownloadToDevice, addonPriority, showTorrents = true, sourceProfiles = null, defaultSort = "recommended", homeSort, playingEpisode, hideSpoilers = false, startedEpisodeIds, continueEpisode, continueKnown = true, watchHistory } = props;
   const { locale } = useI18n();
   const { child } = useChildMode();
   const { type, id, name } = target;
@@ -420,7 +421,20 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
     [libraryRows, ordered, resolvedSort, remoteFirst],
   );
   /** The first playable row the active rule accepts, then the first unverified row. */
-  const firstPlayable = pickDefaultStream(detailSources ?? [], sortRuleId(resolvedSort)) ?? null;
+  const firstPlayable = pickDefaultStream(
+    detailSources ?? [],
+    sortRuleId(resolvedSort),
+    undefined,
+    homeSort
+      ? homeFallback((sort) => {
+          const rows = detailSources ?? [];
+          const localRows = rows.filter(isLocalStream);
+          const externalRows = arrangeStreams(rows.filter((stream) => !isLocalStream(stream)),
+            { addon: "", language: "", sort }, preferredLanguage ?? "", addonPriority, metaLanguage);
+          return catalogSourceRows(localRows, externalRows, "", sort, preferredLanguage ?? "", addonPriority, metaLanguage);
+        }, homeSort)
+      : undefined,
+  ) ?? null;
   // What this detail holds is the caller's business too: its chips, its saved position and the
   // episode after the one it plays all belong to the title read here.
   const latest = useRef({ snapshot, rows, effective, pendingProviders });
@@ -697,6 +711,7 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
       inspect={(stream, signal) => api.inspect(stream, signal)}
       sourceProfiles={sourceProfiles}
       defaultSort={defaultSort}
+      {...(homeSort ? { homeSort } : {})}
       {...(progress ? { progress } : {})}
       progressPending={props.progressPending ?? false}
       {...(onSourceChange ? { onSourceChange } : {})}

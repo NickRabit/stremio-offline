@@ -8,6 +8,7 @@ import { en } from "./i18n/en";
 import type { Addon, Session, Settings as AppSettings, SourceProfile } from "./types";
 import { DEFAULT_SUBTITLE_STYLE } from "./subtitle-style";
 import { SETTINGS_SECTION_EVENT, openSettingsSection } from "./settings-sections";
+import { noteNetwork, resetNetworkForTests } from "./network-place";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -57,6 +58,7 @@ let host: HTMLDivElement;
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   setLocale("en");
+  resetNetworkForTests();
   sessionStorage.clear();
   localStorage.clear();
   document.documentElement.removeAttribute("style");
@@ -79,6 +81,7 @@ afterEach(() => {
   host.remove();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  resetNetworkForTests();
 });
 
 const render = async (
@@ -88,19 +91,22 @@ const render = async (
   profiles: SourceProfile[] | null = sourceProfiles,
   deviceStreamSort: string | null = null,
   sessionOver: Partial<Session> = {},
+  deviceStreamSortAway: string | null = null,
 ) => {
   const onSave = vi.fn(() => Promise.resolve());
   const onDeviceStreamSort = vi.fn();
+  const onDeviceStreamSortAway = vi.fn();
   const onAddonsChanged = vi.fn(() => Promise.resolve());
   await act(async () => {
     root.render(<SettingsPage build={null} restricted={restricted} settings={settings(over)} search={null}
       deviceStreamSort={deviceStreamSort} onDeviceStreamSort={onDeviceStreamSort}
+      deviceStreamSortAway={deviceStreamSortAway} onDeviceStreamSortAway={onDeviceStreamSortAway}
       onSearch={vi.fn()} languages={[{ code: "en", name: "English" }]} libraries={[]} addons={addonFixtures}
       session={{ username: "bob", role, ...sessionOver }} onSession={vi.fn()} onSave={onSave} sourceProfiles={profiles}
       onImported={vi.fn(() => Promise.resolve())} onLibrariesChanged={vi.fn()} onAddonsChanged={onAddonsChanged}
       onNotify={vi.fn()} onError={vi.fn()}/>);
   });
-  return { onSave, onDeviceStreamSort, onAddonsChanged };
+  return { onSave, onDeviceStreamSort, onDeviceStreamSortAway, onAddonsChanged };
 };
 
 const settingsTabs = () => host.querySelectorAll<HTMLButtonElement>('[role="tablist"] [role="tab"]');
@@ -1245,6 +1251,60 @@ describe("SettingsPage sources section", () => {
     expect(new Set([...select.options].map((option) => option.value)).size).toBe(select.options.length);
   });
 
+  it("saves both away orders and follows the current network place", async () => {
+    stubSourceProfiles();
+    const { onSave, onDeviceStreamSortAway } = await render(
+      { streamSort: "rule:balanced", streamSortAway: "rule:best" },
+      false,
+      "user",
+      sourceProfiles,
+      null,
+      {},
+      "rule:balanced",
+    );
+    await selectTab("Sources and downloads");
+    const account = host.querySelector<HTMLSelectElement>(`select[aria-label="${en["settings.streamSortAway"]}"]`)!;
+    expect(account.value).toBe("rule:best");
+    expect([...account.options].slice(0, 2).map((option) => [option.value, option.textContent])).toEqual([
+      ["", en["settings.streamSortAwaySame"]],
+      ["rule:balanced", "Balanced"],
+    ]);
+    expect([...account.options].some((option) => option.textContent === en["sources.sortRecommended"])).toBe(false);
+
+    await act(async () => { account.value = "size-asc"; account.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(onSave).toHaveBeenLastCalledWith({ streamSortAway: "size-asc" });
+    await act(async () => { account.value = ""; account.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(onSave).toHaveBeenLastCalledWith({ streamSortAway: null });
+
+    const device = host.querySelector<HTMLSelectElement>(`select[aria-label="${en["settings.streamSortAwayDevice"]}"]`)!;
+    expect(device.value).toBe("rule:balanced");
+    expect([...device.options].slice(0, 2).map((option) => [option.value, option.textContent])).toEqual([
+      ["", en["settings.streamSortDeviceAccount"]],
+      ["rule:balanced", "Balanced"],
+    ]);
+    onSave.mockClear();
+    await act(async () => { device.value = "rule:best"; device.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(onDeviceStreamSortAway).toHaveBeenLastCalledWith("rule:best");
+    expect(onSave).not.toHaveBeenCalled();
+    await act(async () => { device.value = ""; device.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(onDeviceStreamSortAway).toHaveBeenLastCalledWith(null);
+
+    expect(host.querySelector(".source-order-section")?.textContent).toContain(en["settings.networkHome"]);
+    act(() => noteNetwork("away"));
+    expect(host.querySelector(".source-order-section")?.textContent).toContain(en["settings.networkAway"]);
+    expect(host.querySelector(".source-order-section")?.textContent).not.toContain(en["settings.networkHome"]);
+    act(() => noteNetwork("home"));
+    expect(host.querySelector(".source-order-section")?.textContent).toContain(en["settings.networkHome"]);
+  });
+
+  it("disables both away selects for a restricted account", async () => {
+    stubSourceProfiles();
+    await render({}, true);
+    await selectTab("Sources and downloads");
+    expect(host.querySelector<HTMLSelectElement>(`select[aria-label="${en["settings.streamSortAway"]}"]`)!.disabled).toBe(true);
+    expect(host.querySelector<HTMLSelectElement>(`select[aria-label="${en["settings.streamSortAwayDevice"]}"]`)!.disabled).toBe(true);
+  });
+
   it("shows defaults and source order without rules to a non-admin", async () => {
     stubSourceProfiles();
     await render();
@@ -1281,7 +1341,7 @@ describe("SettingsPage sources section", () => {
     await render({}, true);
     await selectTab("Sources and downloads");
     const selects = [...host.querySelectorAll<HTMLSelectElement>(".settings-grid select")];
-    expect(selects).toHaveLength(5);
+    expect(selects).toHaveLength(7);
     expect(selects.every((select) => select.disabled)).toBe(true);
   });
 });

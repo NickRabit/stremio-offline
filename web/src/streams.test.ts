@@ -282,6 +282,27 @@ describe("torrent listing", () => {
     expect(pickDefaultStream([unplayable], "balanced")?.name).toBe("unplayable");
   });
 
+  it("uses a supplied fallback when nothing meets the rule, replacing the library-copy resort", () => {
+    const local = stream({ name: "local", kind: "library", localPath: "lib/film.mkv", rules: { balanced: verdict([2], "breaks") } });
+    const home = stream({ name: "home", rules: { balanced: verdict([0]) } });
+    expect(pickDefaultStream([local], "balanced", undefined, () => home)).toBe(home);
+  });
+
+  it("does not fall back past an unverified row or a remembered row", () => {
+    const unverified = stream({ name: "unverified", rules: { balanced: verdict([1], "unverified") } });
+    const remembered = stream({ name: "remembered", stableKey: "saved", rules: { balanced: verdict([2], "breaks") } });
+    const fallback = () => stream({ name: "fallback" });
+    expect(pickDefaultStream([unverified], "balanced", undefined, fallback)).toBe(unverified);
+    expect(pickDefaultStream([unverified, remembered], "balanced", "saved", fallback)).toBe(remembered);
+  });
+
+  it("uses the fallback only after the first playable row when the rule has no verdicts", () => {
+    const playable = stream({ name: "playable" });
+    const fallback = () => stream({ name: "fallback" });
+    expect(pickDefaultStream([playable], "balanced", undefined, fallback)).toBe(playable);
+    expect(pickDefaultStream([stream({ name: "unplayable", playable: false })], "balanced", undefined, fallback)?.name).toBe("fallback");
+  });
+
   it("asks the catalogue panel to choose when playable rows exist but none may start automatically", () => {
     const breaking = stream({ name: "breaking", rules: { balanced: verdict([1], "breaks") } });
     const unplayable = stream({ name: "unplayable", playable: false });
@@ -465,6 +486,46 @@ describe("pickNextEpisodeStream", () => {
     expect(pickNextEpisodeStream([betterRule, close], current, "cs", new Map(), undefined, "size-desc")?.name).toBe("close");
     expect(pickNextEpisodeStream([betterRule, close], current, "cs", new Map(), undefined, "addon")?.name).toBe("close");
   });
+
+  it("falls back to a fixed home order by re-arranging the same rows", () => {
+    const small = stream({ name: "small", title: "1 GB", rules: { away: verdict([0], "breaks") } });
+    const largest = stream({ name: "largest", title: "10 GB", rules: { away: verdict([1], "breaks") } });
+    expect(pickNextEpisodeStream([small, largest], null, "en", new Map(), undefined, "rule:away", [], false, "size-desc")?.name)
+      .toBe("largest");
+  });
+
+  it("falls back to the home rule when the away rule leaves nothing to start", () => {
+    const awayBreaks = stream({
+      name: "away breaks",
+      rules: { away: verdict([0], "breaks"), balanced: verdict([1], "breaks") },
+    });
+    const homeMeets = stream({
+      name: "home meets",
+      rules: { away: verdict([1], "breaks"), balanced: verdict([0], "meets") },
+    });
+    expect(pickNextEpisodeStream([awayBreaks, homeMeets], null, "en", new Map(), undefined, "rule:away", [], false, "rule:balanced")?.name)
+      .toBe("home meets");
+  });
+
+  it("does not use the home fallback when keeping the viewer's provider", () => {
+    const current = stream({ addonKey: "same", addonName: "Same" });
+    const same = stream({
+      name: "same addon",
+      addonKey: "same",
+      addonName: "Same",
+      title: "2 GB",
+      rules: { away: verdict([0], "breaks"), balanced: verdict([0], "meets") },
+    });
+    const home = stream({
+      name: "home",
+      addonKey: "other",
+      addonName: "Other",
+      title: "10 GB",
+      rules: { away: verdict([1], "breaks"), balanced: verdict([0], "meets") },
+    });
+    expect(pickNextEpisodeStream([same, home], current, "en", new Map(), undefined, "rule:away", [], true, "rule:balanced")?.name)
+      .toBe("same addon");
+  });
 });
 
 describe("repickStream", () => {
@@ -497,6 +558,11 @@ describe("repickStream", () => {
 
   it("moves an automatic addon pick to a local copy that lands once every addon finished", () => {
     expect(repickStream({ ...base, upgrade: true, preferred: second })).toEqual({ move: true, to: second });
+  });
+
+  it("moves an automatic pick when the default order changes after the list settled", () => {
+    expect(repickStream({ ...base, orderChanged: true, preferred: second })).toEqual({ move: true, to: second });
+    expect(repickStream({ ...base, orderChanged: true, picked: true, preferred: second })).toEqual({ move: false });
   });
 
   it("never moves a source the viewer picked themselves for a local copy", () => {

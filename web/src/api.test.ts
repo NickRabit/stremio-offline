@@ -3,6 +3,7 @@ import { describeError, ApiError, api, ChildRefusedError, logDownloadUrl, subtit
 import { setChildSession } from "./child-policy";
 import { resetUpdateStateForTests, updatePending } from "./app-update";
 import { rememberDeviceName } from "./device-name";
+import { networkAway, resetNetworkForTests } from "./network-place";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -11,6 +12,7 @@ let fetchMock: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   resetUpdateStateForTests();
+  resetNetworkForTests();
   setChildSession(null);
   localStorage.clear();
   fetchMock = vi.fn();
@@ -19,6 +21,7 @@ beforeEach(() => {
 
 afterEach(() => {
   resetUpdateStateForTests();
+  resetNetworkForTests();
   setChildSession(null);
   vi.unstubAllGlobals();
 });
@@ -42,6 +45,26 @@ describe("request", () => {
     }));
     await expect(api.addons()).rejects.toBeInstanceOf(ApiError);
     expect(updatePending()).toBe(true);
+  });
+
+  it("notes x-network before parsing the response body", async () => {
+    fetchMock.mockResolvedValue(new Response("{", {
+      status: 200,
+      headers: { "content-type": "application/json", "x-network": "away" },
+    }));
+    await expect(api.addons()).rejects.toBeInstanceOf(ApiError);
+    expect(networkAway()).toBe(true);
+  });
+
+  it("tolerates a response mock whose headers have no get method", async () => {
+    fetchMock.mockResolvedValue({ ok: true, status: 204, headers: {}, json: async () => ({}) } as Response);
+    await expect(api.addons()).resolves.toBeUndefined();
+  });
+
+  it("asks the network endpoint", async () => {
+    fetchMock.mockResolvedValue(json({ away: true }));
+    await expect(api.network()).resolves.toEqual({ away: true });
+    expect(String(fetchMock.mock.calls[0][0])).toBe("/api/network");
   });
 
   it("returns the parsed body", async () => {

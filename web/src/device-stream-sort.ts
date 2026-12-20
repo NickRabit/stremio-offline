@@ -2,6 +2,7 @@ import type { SourceProfile } from "./types";
 import { resolveStreamSort, type StreamOrder } from "./streams";
 
 const STORAGE_KEY = "device-stream-sort";
+const AWAY_STORAGE_KEY = "device-stream-sort-away";
 const FIXED_ORDERS = new Set(["size-desc", "size-asc", "addon"]);
 
 function validDeviceStreamSort(value: string | null): string | null {
@@ -30,6 +31,24 @@ export function rememberDeviceStreamSort(value: string | null): void {
   }
 }
 
+export function deviceStreamSortAway(): string | null {
+  try {
+    return validDeviceStreamSort(localStorage.getItem(AWAY_STORAGE_KEY));
+  } catch {
+    return null;
+  }
+}
+
+export function rememberDeviceStreamSortAway(value: string | null): void {
+  const valid = validDeviceStreamSort(value);
+  try {
+    if (valid) localStorage.setItem(AWAY_STORAGE_KEY, valid);
+    else localStorage.removeItem(AWAY_STORAGE_KEY);
+  } catch {
+    // Storage may be unavailable; playback still follows the account setting.
+  }
+}
+
 /** The device value when it still applies: a fixed order always, a rule until a loaded profile
  *  list proves it missing. Null means the account value applies. */
 export function applicableDeviceStreamSort(device: string | null, profiles: readonly SourceProfile[] | null): StreamOrder | null {
@@ -46,4 +65,30 @@ export function effectiveStreamSort(
   profiles: readonly SourceProfile[] | null,
 ): StreamOrder {
   return applicableDeviceStreamSort(device, profiles) ?? resolveStreamSort(account, profiles);
+}
+
+export type StreamOrders = {
+  /** The order lists start on and picks use now. */
+  order: StreamOrder;
+  /** The home order (deviceHome ?? accountHome). */
+  home: StreamOrder;
+  /** True only when away AND `order` differs from `home`. */
+  awayInForce: boolean;
+};
+
+export function effectiveStreamOrders(input: {
+  account: string;
+  accountAway: string | undefined;
+  device: string | null;
+  deviceAway: string | null;
+  profiles: readonly SourceProfile[] | null;
+  away: boolean;
+}): StreamOrders {
+  const home = effectiveStreamSort(input.account, input.device, input.profiles);
+  const order = input.away
+    ? applicableDeviceStreamSort(input.deviceAway, input.profiles)
+      ?? applicableDeviceStreamSort(input.accountAway ?? null, input.profiles)
+      ?? home
+    : home;
+  return { order, home, awayInForce: input.away && order !== home };
 }
