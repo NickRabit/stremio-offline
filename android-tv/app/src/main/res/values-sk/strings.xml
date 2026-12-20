@@ -370,6 +370,8 @@
   <string name="tv_update_storage">Nedostatok miesta</string>
   <string name="tv_update_verify">Overenie aktualizácie zlyhalo</string>
   <string name="tv_update_permission">Na televízore povoľ inštaláciu z tejto aplikácie</string>
+  <string name="tv_update_permission_hint">Povoľ teraz, ešte pred dostupnou aktualizáciou. Android sa môže stále pýtať na potvrdenie.</string>
+  <string name="tv_update_permission_settings_failed">Nepodarilo sa otvoriť nastavenia aplikácie v Androide.</string>
   <string name="tv_update_network">Sťahovanie zlyhalo</string>
   <string name="tv_auto_update">Automatické aktualizácie</string>
   <string name="tv_auto_update_note">Inštaluje verziu aplikácie podľa servera z GitHubu.</string>

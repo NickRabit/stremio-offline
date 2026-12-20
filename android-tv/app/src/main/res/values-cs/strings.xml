@@ -370,6 +370,8 @@
   <string name="tv_update_storage">Nedostatek místa</string>
   <string name="tv_update_verify">Ověření aktualizace selhalo</string>
   <string name="tv_update_permission">Na televizi povol instalaci z této aplikace</string>
+  <string name="tv_update_permission_hint">Povol to teď, ještě před dostupnou aktualizací. Android se může stále ptát na potvrzení každé aktualizace.</string>
+  <string name="tv_update_permission_settings_failed">Nastavení oprávnění aplikace se nepodařilo otevřít.</string>
   <string name="tv_update_network">Stažení selhalo</string>
   <string name="tv_auto_update">Automatické aktualizace</string>
   <string name="tv_auto_update_note">Instaluje verzi aplikace podle serveru z GitHubu.</string>

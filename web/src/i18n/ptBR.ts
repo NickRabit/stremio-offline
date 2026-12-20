@@ -2677,6 +2677,8 @@ export const ptBR: Catalog = {
   "tvUpdate.storage": "Espaço insuficiente",
   "tvUpdate.verify": "Falha na verificação da atualização",
   "tvUpdate.permission": "Permita instalações deste aplicativo na TV",
+  "tvUpdate.permissionHint": "Permita agora, antes de haver uma atualização. O Android ainda pode pedir confirmação.",
+  "tvUpdate.permissionSettingsFailed": "Não foi possível abrir as configurações do aplicativo no Android.",
   "tvUpdate.confirm": "Confirme na TV",
   "tvUpdate.reported": "Relatório",
   "tvUpdate.checked": "Última verificação bem-sucedida",

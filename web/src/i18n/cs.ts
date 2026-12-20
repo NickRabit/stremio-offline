@@ -2771,6 +2771,8 @@ export const cs: Catalog = {
   "tvUpdate.storage": "Nedostatek místa",
   "tvUpdate.verify": "Ověření aktualizace selhalo",
   "tvUpdate.permission": "Na televizi povol instalaci z této aplikace",
+  "tvUpdate.permissionHint": "Povol to teď, ještě před dostupnou aktualizací. Android se může stále ptát na potvrzení každé aktualizace.",
+  "tvUpdate.permissionSettingsFailed": "Nastavení oprávnění aplikace se nepodařilo otevřít.",
   "tvUpdate.confirm": "Potvrď na televizi",
   "tvUpdate.reported": "Nahlášeno",
   "tvUpdate.checked": "Poslední úspěšná kontrola",

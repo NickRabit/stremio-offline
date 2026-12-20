@@ -364,6 +364,8 @@
   <string name="tv_update_storage">Not enough storage</string>
   <string name="tv_update_verify">Update verification failed</string>
   <string name="tv_update_permission">Allow installs from this app on the TV</string>
+  <string name="tv_update_permission_hint">Allow it now, before an update is available. Android may still ask to confirm each update.</string>
+  <string name="tv_update_permission_settings_failed">Android\'s app settings could not be opened.</string>
   <string name="tv_update_network">Download failed</string>
   <string name="tv_auto_update">Automatic updates</string>
   <string name="tv_auto_update_note">Installs the server\'s version of this app from GitHub.</string>
