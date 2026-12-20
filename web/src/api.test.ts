@@ -642,7 +642,7 @@ describe("subtitleUrl", () => {
 });
 
 describe("subtitleSync", () => {
-  it("posts the resolved subtitle request and keeps the 75 second server deadline", async () => {
+  it("posts the resolved subtitle request and outlasts the 90 second server deadline", async () => {
     vi.useFakeTimers();
     try {
       fetchMock.mockImplementation((_url: string, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
@@ -662,7 +662,7 @@ describe("subtitleSync", () => {
 
       await vi.advanceTimersByTimeAsync(30_000);
       expect(settled).toBeUndefined();
-      await vi.advanceTimersByTimeAsync(44_999);
+      await vi.advanceTimersByTimeAsync(74_999);
       expect(settled).toBeUndefined();
       await vi.advanceTimersByTimeAsync(1);
       await pending;

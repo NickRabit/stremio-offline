@@ -552,7 +552,7 @@ export const api = {
   setTrack: (id: string, changes: { audio?: number; subtitle?: number | null; quality?: number | null; maxAudioChannels?: number | null; note?: true; time: number }) => request<PlaybackSession>(`/api/playback/${id}/track`, { method: "POST", body: JSON.stringify(changes), timeoutMs: PLAYBACK_RESTART_MS }),
   subtitleSync: (id: string, body: { subtitleId: string; lang?: string; audioTrack: number; label?: string }, signal?: AbortSignal) =>
     request<{ outcome: "shifted"; shift: number; stretch: number } | { outcome: "inStep" | "unsure" | "unsupported" }>(
-      `/api/playback/${id}/subtitle-sync`, { method: "POST", body: JSON.stringify(body), signal, timeoutMs: 75_000 },
+      `/api/playback/${id}/subtitle-sync`, { method: "POST", body: JSON.stringify(body), signal, timeoutMs: 105_000 },
     ),
   seekPlayback: (id: string, time: number, channels: { maxAudioChannels?: 6 | null } = {}) => request<PlaybackSession>(`/api/playback/${id}/seek`, { method: "POST", body: JSON.stringify({ time, ...channels }), timeoutMs: PLAYBACK_RESTART_MS }),
   seekSidecar: (id: string, position: number, seekId: number, signal?: AbortSignal) =>

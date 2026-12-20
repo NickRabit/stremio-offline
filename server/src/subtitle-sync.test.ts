@@ -74,9 +74,10 @@ describe("speech detector", () => {
     { start: 5.25, end: 5.85 },
   ];
 
-  it("counts formant-like bursts as speech", () => {
-    const frames = speechFrames(formantPcm(6, bursts), SAMPLE_RATE);
-    assert.equal((frames).length, 600);
+  it("counts bursts over a quiet floor as speech", () => {
+    // Ten seconds with a third of them voiced, as dialogue usually is.
+    const frames = speechFrames(formantPcm(10, bursts), SAMPLE_RATE);
+    assert.equal((frames).length, 1000);
     for (const burst of bursts) {
       assert.equal(frames[Math.floor(((burst.start + burst.end) / 2) * 100)], 1);
     }
@@ -85,42 +86,39 @@ describe("speech detector", () => {
     assert.equal(frames[370], 0);
   });
 
-  it("rejects a pure tone, a held chord, white and pink noise, and silence", () => {
-    const tone = pcm(6, (time) => (active(bursts, time) ? 0.7 * Math.sin(2 * Math.PI * 1_000 * time) : 0));
-    const chord = pcm(6, (time) =>
+  it("ignores steady sound and silence", () => {
+    const chord = pcm(10, (time) =>
       0.22 * (Math.sin(2 * Math.PI * 440 * time) + Math.sin(2 * Math.PI * 554 * time) + Math.sin(2 * Math.PI * 659 * time)),
     );
     const next = random(17);
-    const white = pcm(6, (time) => (active(bursts, time) ? 0.6 * (next() * 2 - 1) : 0));
+    const white = pcm(10, () => 0.6 * (next() * 2 - 1));
     let b0 = 0;
     let b1 = 0;
     let b2 = 0;
     const nextPink = random(29);
-    const pink = pcm(6, (time) => {
+    const pink = pcm(10, () => {
       const whiteSample = nextPink() * 2 - 1;
       b0 = 0.997_65 * b0 + 0.099_046 * whiteSample;
       b1 = 0.963 * b1 + 0.296_516 * whiteSample;
       b2 = 0.57 * b2 + 0.532_397 * whiteSample;
-      return active(bursts, time) ? 0.25 * (b0 + b1 + b2 + whiteSample) : 0;
+      return 0.25 * (b0 + b1 + b2 + whiteSample);
     });
-    const bandNoiseRandom = random(53);
-    const components = Array.from({ length: 128 }, () => ({
-      frequency: 300 + bandNoiseRandom() * 3_100,
-      phase: bandNoiseRandom() * 2 * Math.PI,
-    }));
-    const bandNoise = pcm(6, (time) => {
-      if (!active(bursts, time)) return 0;
-      let sample = 0;
-      for (const component of components) {
-        sample += Math.sin(2 * Math.PI * component.frequency * time + component.phase);
-      }
-      return (sample * 0.35) / Math.sqrt(components.length);
-    });
-    const silence = new Int16Array(6 * SAMPLE_RATE);
-
-    for (const input of [tone, chord, white, pink, bandNoise, silence]) {
+    const silence = new Int16Array(10 * SAMPLE_RATE);
+    for (const input of [chord, white, pink, silence]) {
       assert.equal(speechCount(speechFrames(input, SAMPLE_RATE)), 0);
     }
+  });
+
+  it("keeps to the louder half of a window under a score that never stops", () => {
+    // Music throughout, voices on top of it for most of the window: the floor is the music, so
+    // without the median nearly every frame would count.
+    const voiced = [{ start: 0.5, end: 7.5 }];
+    const voices = formantPcm(10, voiced);
+    const music = pcm(10, (time) => 0.08 * Math.sin(2 * Math.PI * 220 * time) * (1 + 0.5 * Math.sin(2 * Math.PI * 0.7 * time)));
+    const mixed = Int16Array.from(voices, (sample, index) => Math.max(-32_768, Math.min(32_767, sample + music[index]!)));
+    const frames = speechFrames(mixed, SAMPLE_RATE);
+    assert.ok(speechCount(frames) / frames.length <= 0.6);
+    assert.equal(noiseDominated(frames), false);
   });
 
   it("marks a window with more than 70 percent speech as noise dominated", () => {
@@ -201,7 +199,7 @@ describe("forced labels", () => {
 });
 
 describe("window plan", () => {
-  it("places eight 45-second windows inside the middle of a two-hour film", () => {
+  it("places four five-minute windows inside the middle of a two-hour film", () => {
     const duration = 2 * 60 * 60;
     const plan = windowPlan(duration);
     assert.equal(Array.isArray(plan), true);
@@ -215,31 +213,26 @@ describe("window plan", () => {
     }
   });
 
-  it("spreads a ten-minute film's windows over its middle 80 percent without overlap", () => {
-    const duration = 10 * 60;
+  it("tiles a half-hour episode's usable part when five-minute windows would overlap", () => {
+    const duration = 25 * 60;
     const plan = windowPlan(duration);
-    assert.equal(Array.isArray(plan), true);
+    assert.ok(Array.isArray(plan));
     if (!Array.isArray(plan)) return;
-    assert.equal((plan).length, SYNC.windowCount);
-    for (const [index, window] of plan.entries()) {
-      assert.equal(window.length, SYNC.windowSeconds);
-      assert.ok(window.start >= duration * 0.1);
-      assert.ok(window.start + window.length <= duration * 0.9);
-      if (index > 0) assert.ok(plan[index - 1].start + plan[index - 1].length <= window.start);
+    const usable = duration * (0.88 - 0.08);
+    assert.equal(plan.length, SYNC.windowCount);
+    assert.deepEqual(plan[0], { start: duration * 0.08, length: usable / SYNC.windowCount });
+    for (let index = 1; index < plan.length; index++) {
+      assert.ok(Math.abs(plan[index - 1].start + plan[index - 1].length - plan[index].start) < 1e-9);
     }
   });
 
-  it("shortens short-title windows when needed to tile the middle without overlap", () => {
-    const duration = 5 * 60;
+  it("tiles a short title's middle 80 percent", () => {
+    const duration = 10 * 60;
     const plan = windowPlan(duration);
-    assert.equal(Array.isArray(plan), true);
+    assert.ok(Array.isArray(plan));
     if (!Array.isArray(plan)) return;
-    assert.equal((plan).length, SYNC.windowCount);
-    assert.deepEqual(plan[0], { start: duration * 0.1, length: duration / 10 });
-    for (let index = 1; index < plan.length; index++) {
-      assert.ok(Math.abs((plan[index - 1].start + plan[index - 1].length) - (plan[index].start)) < 1e-9);
-    }
-    assert.ok(Math.abs((plan.at(-1)!.start + plan.at(-1)!.length) - (duration * 0.9)) < 1e-9);
+    assert.deepEqual(plan[0], { start: duration * 0.1, length: (duration * 0.8) / SYNC.windowCount });
+    assert.ok(Math.abs(plan.at(-1)!.start + plan.at(-1)!.length - duration * 0.9) < 1e-9);
   });
 
   it("reports short or unknown durations", () => {
@@ -338,21 +331,24 @@ describe("sync measurement", () => {
     assert.ok(Math.abs(result.shift - 2) <= 0.05);
   });
 
-  it("refuses agreement that exists only in the first half", () => {
-    const different = timeline(FILM_SECONDS, 73);
-    const audio = syncWindows(FILM_SECONDS, SPEECH, new Map([
-      [4, different],
-      [5, different],
-      [6, different],
-      [7, different],
-    ]));
+  it("refuses when part of the film follows another timeline", () => {
+    // A different cut: the last window's subtitles sit 20 s away from the rest.
+    const audio = syncWindows(FILM_SECONDS, SPEECH, new Map([[3, shifted(SPEECH, 20)]]));
     assert.deepEqual(measureSync(audio, SPEECH, FILM_SECONDS), { outcome: "unsure" });
   });
 
-  it("refuses two consecutive middle windows from a different timeline", () => {
-    const different = shifted(SPEECH, 20);
-    const audio = syncWindows(FILM_SECONDS, SPEECH, new Map([[3, different], [4, different]]));
-    assert.deepEqual(measureSync(audio, SPEECH, FILM_SECONDS), { outcome: "unsure" });
+  it("refuses an answer that only one window supports", () => {
+    // Three windows hear nothing related to the subtitles: speckle without any timeline in it.
+    const next = random(91);
+    const audio = syncWindows(FILM_SECONDS, SPEECH).map((window, index) => index === 0 ? window : {
+      start: window.start,
+      frames: Uint8Array.from(window.frames, () => (next() < 0.3 ? 1 : 0)),
+    });
+    assert.deepEqual(measureSync(audio, inverseTransform(SPEECH, 1, 3.5), FILM_SECONDS), { outcome: "unsure" });
+  });
+
+  it("refuses subtitles of another title", () => {
+    assert.deepEqual(measureSync(syncWindows(FILM_SECONDS, SPEECH), timeline(FILM_SECONDS, 73), FILM_SECONDS), { outcome: "unsure" });
   });
 
   it("refuses a periodic cue pattern with ambiguous peaks", () => {
@@ -382,9 +378,9 @@ describe("sync measurement", () => {
     assert.deepEqual(measureSync(audio, sparseCues, FILM_SECONDS), { outcome: "unsure" });
   });
 
-  it("recovers the shift when two non-consecutive windows are outliers", () => {
-    const different = shifted(SPEECH, 20);
-    const audio = syncWindows(FILM_SECONDS, SPEECH, new Map([[1, different], [6, different]]));
+  it("recovers the shift when one window is all noise", () => {
+    const audio = syncWindows(FILM_SECONDS, SPEECH);
+    audio[2] = { start: audio[2]!.start, frames: new Uint8Array(audio[2]!.frames.length).fill(1) };
     const result = measureSync(audio, inverseTransform(SPEECH, 1, 3.5), FILM_SECONDS);
     assert.equal(result.outcome, "shifted");
     if (result.outcome !== "shifted") return;
@@ -392,7 +388,7 @@ describe("sync measurement", () => {
     assert.ok(Math.abs(result.shift - 3.5) <= 0.05);
   });
 
-  it("measures eight windows across five stretches in under 400 ms", () => {
+  it("measures four windows across five stretches in under 400 ms", () => {
     const windows = syncWindows(FILM_SECONDS, SPEECH);
     const cues = inverseTransform(SPEECH, 25 / 23.976, 2);
     const started = performance.now();

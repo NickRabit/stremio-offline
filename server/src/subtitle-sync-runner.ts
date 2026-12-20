@@ -163,7 +163,7 @@ export class SubtitleSyncRunner {
     this.store = deps.store;
     this.now = deps.now ?? Date.now;
     this.extract = deps.extract ?? extractWindow;
-    this.deadlineMs = deps.deadlineMs ?? 60_000;
+    this.deadlineMs = deps.deadlineMs ?? 90_000;
   }
 
   async run(request: SyncRequest, signal: AbortSignal): Promise<SyncAnswer> {

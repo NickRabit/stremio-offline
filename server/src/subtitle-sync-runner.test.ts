@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import type { PlaybackManager } from "./playback.js";
-import { windowPlan, type CueSpan, type SyncOutcome } from "./subtitle-sync.js";
+import { SYNC, windowPlan, type CueSpan, type SyncOutcome } from "./subtitle-sync.js";
 import { SubtitleSyncRunner, SyncBusy, SyncSuperseded, type ExtractWindow, type SyncAnswer, type SyncRequest } from "./subtitle-sync-runner.js";
 import type { SubtitleSyncKey, SubtitleSyncStore } from "./subtitle-sync-store.js";
 
@@ -170,7 +170,7 @@ test("a library source is measured once, cached, and served from the cache witho
 
   const cached = await harness.runner.run(harness.request(), new AbortController().signal);
   assert.deepEqual(cached, first);
-  assert.equal(extracts, 8);
+  assert.equal(extracts, SYNC.windowCount);
 });
 
 test("non-library sources and forced labels are unsupported without reading audio or VTT", async (t) => {
@@ -221,7 +221,7 @@ test("a duplicate joins the running measurement and survives one subscriber leav
   held.release();
   const answer = await second;
   assert.equal(answer.outcome, "shifted");
-  assert.equal(held.calls(), 8);
+  assert.equal(held.calls(), SYNC.windowCount);
 });
 
 test("a different subtitle for the same session supersedes every old subscriber and aborts extraction", async (t) => {
@@ -299,5 +299,5 @@ test("the runner waits while another conversion is still starting", async (t) =>
   starting = false;
   const answer = await pending;
   assert.equal(answer.outcome, "shifted");
-  assert.equal(extracts, 8);
+  assert.equal(extracts, SYNC.windowCount);
 });

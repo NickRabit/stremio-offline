@@ -3,19 +3,15 @@ export const SYNC = {
   fftSize: 512,
   hopSamples: 160,
   frameSeconds: 0.01,
-  speechBandMinHz: 300,
-  speechBandMaxHz: 3_400,
   noiseFloorPercentile: 0.1,
   energyMarginDb: 9,
-  speechBandFraction: 0.55,
-  spectralFlatnessMin: 0.0001,
-  spectralFlatnessMax: 0.35,
+  loudHalfPercentile: 0.5,
   speechMinRunSeconds: 0.15,
   speechHangoverSeconds: 0.2,
   noiseDominatedFraction: 0.7,
   cueMaxSeconds: 8,
-  windowCount: 8,
-  windowSeconds: 45,
+  windowCount: 4,
+  windowSeconds: 300,
   windowStartFraction: 0.08,
   windowEndFraction: 0.88,
   shortFilmSeconds: 12 * 60,
@@ -28,20 +24,25 @@ export const SYNC = {
   coarseStepSeconds: 0.1,
   fineStepSeconds: 0.01,
   fineRadiusSeconds: 0.5,
-  peakMargin: 0.08,
+  /** The averaged correlation's peak over the best one more than `peakExclusionSeconds` away. */
+  peakMargin: 0.03,
   peakExclusionSeconds: 1.5,
-  supportToleranceSeconds: 0.3,
-  minNonAbstainingWindows: 5,
-  minSupportFraction: 0.7,
-  contradictionSeconds: 1,
+  /** A window supports the answer when its own peak lies this close to it. */
+  supportToleranceSeconds: 0.5,
+  /** How much better a window's own peak must be than the answer for the window to contradict it. */
+  contradictionMargin: 0.1,
+  minUsableWindows: 3,
+  minSupportingWindows: 2,
+  minSupportFraction: 0.5,
   minOverallCoverage: 0.08,
   minWindowCoverage: 0.04,
-  minCoveredSupportingWindows: 5,
+  minCoveredSupportingWindows: 2,
   inStepSeconds: 0.15,
-  unitStretchSupportMargin: 2,
+  /** Another stretch replaces the unit one only with a peak this much higher. */
+  unitStretchScoreMargin: 0.02,
 } as const;
 
-export const SYNC_ALGORITHM = 1;
+export const SYNC_ALGORITHM = 2;
 
 export interface CueSpan {
   start: number;
@@ -144,42 +145,6 @@ export function isForcedLabel(label: string | undefined): boolean {
   return /\.forced\./i.test(name);
 }
 
-function fft(real: Float64Array, imaginary: Float64Array): void {
-  const size = real.length;
-  for (let index = 1, reversed = 0; index < size; index++) {
-    let bit = size >> 1;
-    for (; reversed & bit; bit >>= 1) reversed ^= bit;
-    reversed ^= bit;
-    if (index < reversed) {
-      [real[index], real[reversed]] = [real[reversed], real[index]];
-      [imaginary[index], imaginary[reversed]] = [imaginary[reversed], imaginary[index]];
-    }
-  }
-
-  for (let length = 2; length <= size; length <<= 1) {
-    const angle = (-2 * Math.PI) / length;
-    const stepReal = Math.cos(angle);
-    const stepImaginary = Math.sin(angle);
-    for (let offset = 0; offset < size; offset += length) {
-      let twiddleReal = 1;
-      let twiddleImaginary = 0;
-      for (let index = 0; index < length / 2; index++) {
-        const even = offset + index;
-        const odd = even + length / 2;
-        const oddReal = real[odd] * twiddleReal - imaginary[odd] * twiddleImaginary;
-        const oddImaginary = real[odd] * twiddleImaginary + imaginary[odd] * twiddleReal;
-        real[odd] = real[even] - oddReal;
-        imaginary[odd] = imaginary[even] - oddImaginary;
-        real[even] += oddReal;
-        imaginary[even] += oddImaginary;
-        const nextReal = twiddleReal * stepReal - twiddleImaginary * stepImaginary;
-        twiddleImaginary = twiddleReal * stepImaginary + twiddleImaginary * stepReal;
-        twiddleReal = nextReal;
-      }
-    }
-  }
-}
-
 function percentile(values: Float64Array, fraction: number): number {
   const sorted = values.slice().sort();
   return sorted[Math.min(sorted.length - 1, Math.floor((sorted.length - 1) * fraction))] ?? 0;
@@ -211,65 +176,32 @@ export function speechFrames(pcm: Int16Array, sampleRate: number): Uint8Array {
   const hopSamples = Math.max(1, Math.round(sampleRate * SYNC.frameSeconds));
   const frameCount = Math.floor(pcm.length / hopSamples);
   const energies = new Float64Array(frameCount);
-  const bandFractions = new Float64Array(frameCount);
-  const flatnesses = new Float64Array(frameCount);
-  const real = new Float64Array(SYNC.fftSize);
-  const imaginary = new Float64Array(SYNC.fftSize);
   const scale = 1 / 32_768;
-  const bandStart = Math.ceil((SYNC.speechBandMinHz * SYNC.fftSize) / sampleRate);
-  const bandEnd = Math.floor((SYNC.speechBandMaxHz * SYNC.fftSize) / sampleRate);
-  const bandBins = Math.max(0, bandEnd - bandStart + 1);
 
   for (let frame = 0; frame < frameCount; frame++) {
     // Centred on the frame's own time: a window that starts there looks 16 ms ahead, and every
     // sentence would be found that much early.
     const start = frame * hopSamples - SYNC.fftSize / 2;
     let squared = 0;
-    real.fill(0);
-    imaginary.fill(0);
     for (let index = 0; index < SYNC.fftSize; index++) {
       const sampleIndex = start + index;
       const sample = sampleIndex >= 0 && sampleIndex < pcm.length ? pcm[sampleIndex] * scale : 0;
-      real[index] = sample;
       squared += sample * sample;
     }
-    const energy = squared / SYNC.fftSize;
-    energies[frame] = energy;
-    if (energy === 0 || bandBins === 0) continue;
-
-    fft(real, imaginary);
-    let bandPower = 0;
-    let logPower = 0;
-    let flatnessValid = true;
-    for (let bin = bandStart; bin <= bandEnd; bin++) {
-      const power = real[bin] * real[bin] + imaginary[bin] * imaginary[bin];
-      bandPower += power;
-      if (power <= 0) {
-        flatnessValid = false;
-      } else {
-        logPower += Math.log(power);
-      }
-    }
-    bandFractions[frame] = (2 * bandPower) / (energy * SYNC.fftSize * SYNC.fftSize);
-    if (flatnessValid) {
-      const arithmeticMean = bandPower / bandBins;
-      flatnesses[frame] = Math.exp(logPower / bandBins) / arithmeticMean;
-    }
+    energies[frame] = squared / SYNC.fftSize;
   }
 
-  const floor = percentile(energies, SYNC.noiseFloorPercentile);
-  const energyFactor = 10 ** (SYNC.energyMarginDb / 10);
+  // Loudness above the window's own quiet floor. Spectral tests (speech band share, flatness) were
+  // tried first and missed real dialogue under music in every title they met, so loudness alone
+  // marks speech, and the correlation over minutes of it does the rest.
+  // Under a score that never stops, the floor is the music and nearly everything clears it; the
+  // window's median then holds the line, so the louder half -- where voices sit over the score --
+  // is what counts.
+  const floor = Math.max(percentile(energies, SYNC.noiseFloorPercentile), 1e-10);
+  const threshold = Math.max(floor * 10 ** (SYNC.energyMarginDb / 10), percentile(energies, SYNC.loudHalfPercentile));
   const candidates = new Uint8Array(frameCount);
   for (let frame = 0; frame < frameCount; frame++) {
-    if (
-      energies[frame] > 0 &&
-      energies[frame] >= floor * energyFactor &&
-      bandFractions[frame] >= SYNC.speechBandFraction &&
-      flatnesses[frame] >= SYNC.spectralFlatnessMin &&
-      flatnesses[frame] <= SYNC.spectralFlatnessMax
-    ) {
-      candidates[frame] = 1;
-    }
+    if (energies[frame] > 0 && energies[frame] >= threshold) candidates[frame] = 1;
   }
 
   const minRun = Math.round(SYNC.speechMinRunSeconds / SYNC.frameSeconds);
@@ -300,10 +232,10 @@ export function windowPlan(
   const usableLength = usableEnd - usableStart;
   if (count <= 0 || requestedLength <= 0 || usableLength < SYNC.minUsableAudioSeconds) return "unsure";
 
-  const length = short ? Math.min(requestedLength, usableLength / count) : requestedLength;
+  const length = Math.min(requestedLength, usableLength / count);
   if (count === 1) return [{ start: usableStart + (usableEnd - usableStart - length) / 2, length }];
 
-  if (short && length < requestedLength) {
+  if (length < requestedLength) {
     return Array.from({ length: count }, (_, index) => ({
       start: usableStart + length * index,
       length,
@@ -327,17 +259,13 @@ interface PreparedWindow {
   coarseNorm: number;
 }
 
-interface WindowScore {
-  shift: number;
-  score: number;
-  window: PreparedWindow;
-}
-
 interface StretchResult {
   stretch: number;
   shift: number;
   supporting: number[];
   supportCount: number;
+  /** The averaged correlation at the peak. */
+  score: number;
 }
 
 interface ExtendedCue {
@@ -447,88 +375,77 @@ function fineCorrelation(window: PreparedWindow, cue: ExtendedCue, shiftUnits: n
   return Math.max(-1, Math.min(1, covariance / Math.sqrt(window.fineNorm * cueNorm)));
 }
 
-function scoreWindow(window: PreparedWindow, cue: ExtendedCue): WindowScore | null {
-  const coarseStepUnits = Math.round(SYNC.coarseStepSeconds / SYNC.frameSeconds);
-  const fineStepUnits = Math.round(SYNC.fineStepSeconds / SYNC.frameSeconds);
-  const minFine = Math.round(SYNC.searchMinSeconds / SYNC.fineStepSeconds);
-  const maxFine = Math.round(SYNC.searchMaxSeconds / SYNC.fineStepSeconds);
+/** The coarse correlation at every shift of the search, `searchMin..searchMax` in 0.1 s steps. */
+function coarseCurve(window: PreparedWindow, cue: ExtendedCue): Float64Array {
   const minCoarse = Math.round(SYNC.searchMinSeconds / SYNC.coarseStepSeconds);
   const maxCoarse = Math.round(SYNC.searchMaxSeconds / SYNC.coarseStepSeconds);
-  const coarseScores = new Float64Array(maxCoarse - minCoarse + 1);
-  let bestCoarse = -Infinity;
-  let bestCoarseUnits = 0;
-
-  for (let units = minCoarse; units <= maxCoarse; units++) {
-    const score = coarseCorrelation(window, cue, units);
-    coarseScores[units - minCoarse] = score;
-    if (score > bestCoarse) {
-      bestCoarse = score;
-      bestCoarseUnits = units * coarseStepUnits;
-    }
-  }
-
-  const radiusUnits = Math.round(SYNC.fineRadiusSeconds / SYNC.frameSeconds);
-  const fineStart = Math.max(minFine, bestCoarseUnits - radiusUnits);
-  const fineEnd = Math.min(maxFine, bestCoarseUnits + radiusUnits);
-  let bestScore = -Infinity;
-  let bestUnits = bestCoarseUnits;
-  for (let units = fineStart; units <= fineEnd; units += fineStepUnits) {
-    const score = fineCorrelation(window, cue, units);
-    if (score > bestScore) {
-      bestScore = score;
-      bestUnits = units;
-    }
-  }
-
-  const exclusionUnits = SYNC.peakExclusionSeconds / SYNC.frameSeconds;
-  let secondScore = -Infinity;
-  for (let units = minCoarse; units <= maxCoarse; units++) {
-    if (Math.abs(units * coarseStepUnits - bestUnits) > exclusionUnits) {
-      secondScore = Math.max(secondScore, coarseScores[units - minCoarse]);
-    }
-  }
-  if (bestScore - secondScore < SYNC.peakMargin) return null;
-
-  return {
-    shift: bestUnits * SYNC.frameSeconds,
-    score: bestScore,
-    window,
-  };
+  const curve = new Float64Array(maxCoarse - minCoarse + 1);
+  for (let units = minCoarse; units <= maxCoarse; units++) curve[units - minCoarse] = coarseCorrelation(window, cue, units);
+  return curve;
 }
 
-function median(values: number[]): number {
-  const sorted = values.slice().sort((left, right) => left - right);
-  const middle = Math.floor(sorted.length / 2);
-  return sorted.length % 2 === 0 ? (sorted[middle - 1] + sorted[middle]) / 2 : sorted[middle];
+function peakIndex(curve: Float64Array): number {
+  let best = 0;
+  for (let index = 1; index < curve.length; index++) if (curve[index] > curve[best]) best = index;
+  return best;
 }
 
-function hasAgreement(windows: PreparedWindow[], matches: Map<number, WindowScore>, candidate: StretchResult, duration: number): boolean {
-  if (matches.size < SYNC.minNonAbstainingWindows) return false;
-  if (candidate.supportCount / matches.size < SYNC.minSupportFraction) return false;
-  const firstThird = candidate.supporting.some((index) => {
-    const window = windows[index];
-    return window.start < duration / 3;
-  });
-  const lastThird = candidate.supporting.some((index) => {
-    const window = windows[index];
-    return window.start >= (duration * 2) / 3;
-  });
-  if (!firstThird || !lastThird) return false;
+/**
+ * One stretch, judged over every window at once: the windows' correlation curves are averaged, so
+ * the true shift, present in each, adds up while each window's chance peaks do not. A single
+ * window of film audio is too weak to decide alone -- in real titles a third of them peaked
+ * somewhere random -- so a window only has to agree, not to decide.
+ */
+function scoreStretch(windows: PreparedWindow[], cues: CueSpan[], stretch: number): StretchResult | null {
+  const rasters = windows.map((window) => buildCueRaster(window, cues, stretch));
+  const curves = windows.map((window, index) => coarseCurve(window, rasters[index]!));
+  const average = new Float64Array(curves[0]!.length);
+  for (const curve of curves) for (let index = 0; index < curve.length; index++) average[index] += curve[index] / curves.length;
 
-  const chronological = windows.slice().sort((left, right) => left.start - right.start);
-  for (let index = 1; index < chronological.length; index++) {
-    const previous = matches.get(chronological[index - 1].index);
-    const current = matches.get(chronological[index].index);
-    if (
-      previous &&
-      current &&
-      Math.abs(previous.shift - candidate.shift) > SYNC.contradictionSeconds &&
-      Math.abs(current.shift - candidate.shift) > SYNC.contradictionSeconds
-    ) {
-      return false;
+  const minCoarse = Math.round(SYNC.searchMinSeconds / SYNC.coarseStepSeconds);
+  const best = peakIndex(average);
+  const exclusion = SYNC.peakExclusionSeconds / SYNC.coarseStepSeconds;
+  let second = -Infinity;
+  for (let index = 0; index < average.length; index++) {
+    if (Math.abs(index - best) > exclusion) second = Math.max(second, average[index]);
+  }
+  if (average[best] - second < SYNC.peakMargin) return null;
+
+  // The fine step, 10 ms within half a second of the coarse peak, on the averaged fine correlation.
+  const coarseStepUnits = Math.round(SYNC.coarseStepSeconds / SYNC.frameSeconds);
+  const centre = (best + minCoarse) * coarseStepUnits;
+  const radius = Math.round(SYNC.fineRadiusSeconds / SYNC.frameSeconds);
+  const minFine = Math.round(SYNC.searchMinSeconds / SYNC.frameSeconds);
+  const maxFine = Math.round(SYNC.searchMaxSeconds / SYNC.frameSeconds);
+  const fineStep = Math.round(SYNC.fineStepSeconds / SYNC.frameSeconds);
+  let bestFine = centre;
+  let bestFineScore = -Infinity;
+  for (let units = Math.max(minFine, centre - radius); units <= Math.min(maxFine, centre + radius); units += fineStep) {
+    let score = 0;
+    for (let index = 0; index < windows.length; index++) score += fineCorrelation(windows[index]!, rasters[index]!, units);
+    if (score > bestFineScore) {
+      bestFineScore = score;
+      bestFine = units;
     }
   }
-  return true;
+  const shift = bestFine * SYNC.frameSeconds;
+
+  const supporting: number[] = [];
+  const answer = best;
+  for (const [index, curve] of curves.entries()) {
+    const own = peakIndex(curve);
+    const ownShift = (own + minCoarse) * SYNC.coarseStepSeconds;
+    if (Math.abs(ownShift - shift) <= SYNC.supportToleranceSeconds) {
+      supporting.push(windows[index]!.index);
+    } else if (curve[own]! - curve[answer]! >= SYNC.contradictionMargin) {
+      // A window that clearly prefers another timing: part of the film is cut differently, and
+      // one shift would put the subtitles wrong there. A window whose peak is merely weak and
+      // somewhere else is noise, and does not count against the answer.
+      return null;
+    }
+  }
+  if (supporting.length < SYNC.minSupportingWindows || supporting.length / windows.length < SYNC.minSupportFraction) return null;
+  return { stretch, shift, supporting, supportCount: supporting.length, score: average[best] };
 }
 
 function coverage(windows: PreparedWindow[], supporting: number[], cues: CueSpan[], shift: number, stretch: number): { overall: number; coveredWindows: number } {
@@ -565,60 +482,25 @@ function coveragePasses(windows: PreparedWindow[], candidate: StretchResult, cue
 }
 
 export function measureSync(windows: SyncWindow[], cues: CueSpan[], duration: number): SyncOutcome {
-  if (windows.length < SYNC.minNonAbstainingWindows || cues.length === 0) return { outcome: "unsure" };
+  if (windows.length < SYNC.minUsableWindows || cues.length === 0 || !(duration > 0)) return { outcome: "unsure" };
 
   const prepared = windows.map(prepareWindow);
   const usable = prepared.filter((window) => window.frames.length > 0 && !noiseDominated(window.frames));
-  if (usable.length < SYNC.minNonAbstainingWindows) return { outcome: "unsure" };
+  if (usable.length < SYNC.minUsableWindows) return { outcome: "unsure" };
 
-  const qualifying: StretchResult[] = [];
-  for (const stretch of SYNC.stretches) {
-    const matches = new Map<number, WindowScore>();
-    for (const window of usable) {
-      const cue = buildCueRaster(window, cues, stretch);
-      const match = scoreWindow(window, cue);
-      if (match) matches.set(window.index, match);
-    }
-    if (matches.size < SYNC.minNonAbstainingWindows) continue;
-
-    const shift = median([...matches.values()].map((match) => match.shift));
-    const supporting = [...matches.values()]
-      .filter((match) => Math.abs(match.shift - shift) <= SYNC.supportToleranceSeconds)
-      .map((match) => match.window.index);
-    const candidate: StretchResult = { stretch, shift, supporting, supportCount: supporting.length };
-    if (hasAgreement(prepared, matches, candidate, duration)) qualifying.push(candidate);
-  }
-
-  if (qualifying.length === 0) return { outcome: "unsure" };
-
-  const unit = qualifying.find((candidate) => candidate.stretch === 1);
-  if (unit && Math.abs(unit.shift) < SYNC.inStepSeconds && coveragePasses(prepared, unit, cues)) {
-    return { outcome: "inStep" };
-  }
-
-  const eligible = qualifying.filter((candidate) => coveragePasses(prepared, candidate, cues));
+  const eligible = SYNC.stretches
+    .map((stretch) => scoreStretch(usable, cues, stretch))
+    .filter((candidate): candidate is StretchResult => candidate !== null && coveragePasses(prepared, candidate, cues));
   if (eligible.length === 0) return { outcome: "unsure" };
 
-  let chosen: StretchResult | undefined;
-  const eligibleUnit = eligible.find((candidate) => candidate.stretch === 1);
-  if (eligibleUnit) {
-    chosen = eligibleUnit;
-    for (const candidate of eligible) {
-      if (
-        candidate.stretch !== 1 &&
-        candidate.supportCount >= eligibleUnit.supportCount + SYNC.unitStretchSupportMargin &&
-        candidate.supportCount > chosen.supportCount
-      ) {
-        chosen = candidate;
-      }
-    }
-  } else {
-    for (const candidate of eligible) {
-      if (!chosen || candidate.supportCount > chosen.supportCount) chosen = candidate;
-    }
+  // The unit stretch is the common case; another replaces it only with a clearly better peak.
+  const unit = eligible.find((candidate) => candidate.stretch === 1);
+  let chosen = unit ?? eligible[0]!;
+  for (const candidate of eligible) {
+    const bar = unit && candidate !== unit ? unit.score + SYNC.unitStretchScoreMargin : chosen.score;
+    if (candidate !== chosen && candidate.score > bar && candidate.score > chosen.score) chosen = candidate;
   }
 
-  if (!chosen) return { outcome: "unsure" };
   if (chosen.stretch === 1 && Math.abs(chosen.shift) < SYNC.inStepSeconds) return { outcome: "inStep" };
   return { outcome: "shifted", shift: chosen.shift, stretch: chosen.stretch };
 }

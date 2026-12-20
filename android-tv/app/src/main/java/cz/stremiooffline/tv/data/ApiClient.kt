@@ -44,7 +44,7 @@ enum class ApiFailure {
 
 /** A playback call waits for FFmpeg, not for a plain API answer. */
 internal const val PLAYBACK_READ_TIMEOUT_S = 60L
-internal const val SUBTITLE_SYNC_READ_TIMEOUT_S = 75L
+internal const val SUBTITLE_SYNC_READ_TIMEOUT_S = 105L
 internal const val STATUS_TIMEOUT_S = 5L
 
 class ApiError(

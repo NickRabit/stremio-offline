@@ -71,7 +71,7 @@ stretch. The text is then cleaned:
 
 **Forced and sparse tracks are refused.** At the winning transform, the kept
 cues must cover at least 8 % of the time of the supporting windows. They must
-also cover at least 4 % in each of at least five of those windows. Otherwise
+also cover at least 4 % in each of at least two of those windows. Otherwise
 the answer is `unsure`. Forced subtitles (signs, occasional foreign lines) and
 near-silent films fall here.
 
@@ -89,99 +89,97 @@ FFmpeg decodes `W` windows of the playing file's audio, each `L` seconds long.
 - **Format:** mono, 16 kHz, signed 16-bit PCM, piped to the server. Nothing is
   written to disk.
 
-The server runs a voice-activity detector on 32 ms frames (512 samples, one
-512-point FFT) with a 10 ms hop. A frame counts as speech only when all three
-tests pass:
+The server marks speech by loudness, on 32 ms frames (512 samples) with a
+10 ms hop, each centred on its own time. A frame counts as speech when its
+energy reaches both of these:
 
-- **Energy:** above the window's noise floor (its 10th-percentile frame energy)
-  by at least 9 dB;
-- **Speech band:** at least 55 % of the energy lies in 300–3400 Hz;
-- **Flatness in range:** the spectral flatness inside that band lies between a
-  lower bound and an upper bound. Above the lower bound rules out a sustained
-  tone and most held musical notes, which are very peaked and have a flatness
-  close to 0. Below the upper bound rules out broadband noise such as rain,
-  applause and explosions, which are nearly flat and have a flatness close to
-  1. Voiced speech has harmonics and formants, so its flatness falls in
-  between. Both bounds are constants and are checked by the detector tests.
+- **the noise floor plus 9 dB,** the floor being the window's 10th-percentile
+  frame energy;
+- **the window's median frame energy.** Under a score that never stops, the
+  floor is the music and nearly everything clears it; the median keeps the
+  count to the louder half, where voices sit over the music.
 
-A 150 ms minimum run and a 200 ms hangover turn the frames into speech
-segments. Two kinds of sound defeat this detector: loud music under dialogue,
-and explosions. The defence is the multi-window agreement below, not the
-detector. A window where more than 70 % of frames count as speech is
-discarded as noise-dominated.
+A 150 ms minimum run and a 200 ms hangover, split evenly before and after the
+run, turn the frames into speech segments. A window where more than 70 % of
+frames count as speech is discarded as noise-dominated. Steady sound (a held
+chord, constant noise) and silence never clear the floor.
+
+**Why loudness alone.** The first design added spectral tests: at least 55 % of
+the energy in 300–3400 Hz, and a spectral flatness between two bounds. On real
+titles from the test library they missed dialogue under music in every window.
+The measurement found no answer for any of them, while plain loudness found the
+true shift. The defence against loud non-speech is the length of the windows
+and their agreement, not the detector.
 
 ### Windows
 
-- **Placement:** 8 windows of 45 s each, spread evenly over 8–88 % of the
-  duration, away from the opening and the credits.
-- **Shorter titles:** a film shorter than 12 minutes gets windows that tile its
-  middle 80 % without overlap. Below 4 minutes of usable audio the answer is
-  `unsure`.
+- **Placement:** 4 windows of 5 minutes each, spread evenly over 8–88 % of
+  the duration, away from the opening and the credits. Windows of 45 s were
+  tried first: in real titles a single window of that length peaked at a random
+  shift about as often as at the true one.
+- **Shorter titles:** when four windows of 5 minutes do not fit, the windows
+  shrink to tile the usable part without overlap. A film shorter than
+  12 minutes uses its middle 80 %. Below 4 minutes of usable audio the answer
+  is `unsure`.
 - **Unknown duration:** the answer is `unsupported`.
 
 ### Search
-
-The search runs once per window, never jointly, so no window can buy a score
-by pushing cues into a gap between windows.
 
 0. **Candidate stretch first.** The whole search runs once for each candidate
    stretch `s` in {1, 25/23.976, 23.976/25, 25/24, 24/25}. Each cue time is
    first mapped to `t·s`, then the residual shift is searched. A frame-rate
    mismatch accumulates minutes of drift over a feature film, more than four
-   minutes at 25/23.976 by minute 106. Fitting a slope to raw shifts would
-   therefore never reach it. After the stretch, what remains is a constant
-   shift.
-1. **Score.** For each window, the score is the *normalised, mean-centred
-   correlation* between the window's speech frames and the stretched cue
-   frames shifted by `d`. Shifts `d` run from −90 s to +90 s. Silence that
-   matches silence earns nothing, and a window full of speech cannot win by
-   volume alone.
-2. **Coarse to fine.** The search steps 100 ms first, then 10 ms within ±0.5 s
-   of the best coarse shift.
-3. **Peak.** Each window yields its best shift `d_i` at its time `t_i`. The
-   peak must stand clear of the window's second-best shift more than 1.5 s
-   away by an absolute margin of at least 0.08 in correlation. Without that,
-   the window abstains.
-4. **Shift per stretch.** For each candidate stretch, the median of the
-   window shifts that did not abstain is the shift `a`. The *supporting*
-   windows are those within 0.3 s of it.
-5. **Agreement.** A candidate stretch qualifies only when all of these hold:
-   - at least 5 windows do not abstain;
-   - at least 70 % of them support the shift;
-   - the supporting windows include one from the first third and one from the
-     last third of the film;
-   - no two windows that follow each other in time both disagree with the
-     shift by more than 1 s with a clear peak.
-
-   A run of contradicting windows is a section from a different cut, even in
-   the middle of the film.
-6. **Choosing.** Among the qualifying stretches, unit stretch wins unless
-   another one has at least two more supporting windows. No qualifying stretch
-   means `unsure`.
+   minutes at 25/23.976 by minute 106, so a slope fitted to raw shifts would
+   never reach it. After the stretch, what remains is a constant shift.
+1. **Score.** For each window and shift `d` from −90 s to +90 s, the score is
+   the *normalised, mean-centred correlation* between the window's speech
+   frames and the stretched cue frames shifted by `d`. Silence that matches
+   silence earns nothing, and a window full of speech cannot win by volume
+   alone.
+2. **Averaged over the windows.** The windows' score curves are averaged
+   shift by shift. The true shift is present in every window and adds up;
+   each window's chance peaks lie elsewhere and do not.
+3. **Peak.** The averaged curve's best shift must stand clear of its
+   second-best shift more than 1.5 s away by at least 0.03 in correlation.
+   The search steps 100 ms, then 10 ms within ±0.5 s of the best coarse shift,
+   on the averaged fine correlation. The result is the shift `a`.
+4. **Support.** A window *supports* `a` when its own best shift lies within
+   0.5 s of it. At least two windows, and at least half of the usable ones,
+   must support it.
+5. **Contradiction.** A window whose own best shift lies elsewhere and beats
+   its score at `a` by at least 0.1 *contradicts* the answer, and the stretch
+   gives no answer. That is a section cut differently: one shift would put the
+   subtitles wrong there. A window whose peak is only weak and elsewhere is
+   noise, and does not count against the answer.
+6. **Choosing.** Among the stretches that answer and pass coverage, the unit
+   stretch wins unless another one has an averaged peak at least 0.02 higher.
+   None means `unsure`.
 7. **Result.**
-   - **In step:** `|a| < 0.15 s` with `s = 1` gives `inStep`. This test runs
-     first, so an aligned subtitle never has to "beat itself".
+   - **In step:** `|a| < 0.15 s` with `s = 1` gives `inStep`.
    - **Shifted:** otherwise the answer is `shifted` with shift `a` and stretch
      `s`. The served cue time is `t' = t·s + a`, so a later subtitle has a
      positive `a`, the same sign as `delay`.
 
-**Cost:**
-- **Event loop:** 5 stretches × 8 windows × (1 800 coarse shifts × 450 coarse
-  frames, plus 100 fine shifts × 4 500 frames) comes to about 5×10⁷
-  multiply-adds. The coarse pass works on 100 ms frames, so this is about
-  100 ms in V8.
-- **Worker thread:** the implementation measures the time in its tests. If a
-  measurement blocks the event loop for more than 150 ms, the correlation
-  moves to a `worker_threads` worker. The VAD stays in the main thread: it
-  runs on the decoded windows only, a few thousand small FFTs.
+**Measured on real titles** from the local test library, all with text
+subtitles from their own files: a feature film, a children's episode and a
+comedy episode. Each subtitle was damaged by a known transform (±2.5 s, −4 s,
++30 s, 25/23.976 with +1 s, 23.976/25), and the answer undid it within 0.08 s.
+The comedy episode's own subtitles came out 0.65 s late in every case, a
+property of that file. Another title's subtitles always gave `unsure`, and so
+did an episode whose separate subtitle file belongs to another release.
 
-All thresholds live in one constants block, to be tuned on real material (see
-Tests). The numbers above are the starting values, not promises.
+**Cost:**
+- **Decoding:** 20 minutes of audio. On one core of a desktop machine this
+  took 4–6 s (AAC stereo, E-AC-3 5.1). A NAS is expected to take several times
+  longer, at the lowest priority.
+- **Event loop:** about 120 ms for the five stretches on 4 × 5 minutes. The
+  tests check that one measurement stays under 400 ms.
 
 ## NAS load
 
-- **Disk reads:** about 6 minutes of a local file's audio, demuxed from the
-  file. That means reading those minutes of the file, about 5 % of a 2 h film.
+- **Disk reads:** about 20 minutes of a local file's audio, demuxed from the
+  file. That means reading those minutes of the file, about a sixth of a 2 h
+  film, once per subtitle, file and audio track.
 - **No temporary files.** One SQLite row is written per answered pair, and
   never rewritten.
 - **One measurement at a time per server, one waiting.** A duplicate request
@@ -191,7 +189,7 @@ Tests). The numbers above are the starting values, not promises.
   request from a session that has since chosen another subtitle or audio track,
   or another source, replaces that session's waiting one and cancels its
   running one. When the queue is full the answer is `409 busy`.
-- **Deadline:** 60 s, counted from the request, queueing included.
+- **Deadline:** 90 s, counted from the request, queueing included.
 - **Cancellation.** The FFmpeg child is spawned through `media-tools`
   (`runMedia`/`trackMedia`), so server shutdown kills it. In addition, the
   measurement holds its own `AbortController`, aborted by any of these:
@@ -306,7 +304,7 @@ The automatic correction is state of its own, `{ key, sync, stretch }`, kept
 apart from the manual `subtitleDelay`. The `key` is the subtitle id together
 with the session's source and audio track.
 
-- **Request timeout.** Both clients call the route with an explicit 75 s
+- **Request timeout.** Both clients call the route with an explicit 105 s
   timeout. The web default of 30 s and the TV default of 10 s would give up
   before the server's deadline.
 - **Which id to send.** Starting a playback mints replacement subtitle ids, and
@@ -377,7 +375,7 @@ These follow the review.
 2. **Fix the scoring before any tuning.** This revision does that: per-window
    correlation, robust fit and agreement.
 3. **Library files only in version 1.** Remote sources answer `unsupported`.
-4. **One running, one waiting, 60 s including the queue.** Duplicates join a
+4. **One running, one waiting, 90 s including the queue.** Duplicates join a
    measurement and superseded requests cancel. The hint states the minute.
 
 ## Tests
