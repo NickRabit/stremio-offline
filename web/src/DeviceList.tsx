@@ -256,6 +256,12 @@ function ownDeviceSource(session: Session, onSignedOut?: () => void): DeviceSour
   };
 }
 
+const sameAccountName = (left: string, right: string) =>
+  left.normalize("NFKC").trim().toLowerCase() === right.normalize("NFKC").trim().toLowerCase();
+
+const isOwnAccount = (session: Session, account: { id: string; username: string }) =>
+  session.id === undefined ? sameAccountName(session.username, account.username) : session.id === account.id;
+
 function useDevices(source: DeviceSource, onError: (error: unknown) => void) {
   const [list, setList] = useState<DeviceList | null>(null);
   const [failed, setFailed] = useState(false);
@@ -428,16 +434,25 @@ export function AccountDevices({ session, onNotify, onError }: {
 
 /** Settings → Users → an account → Devices, for an administrator. The administrator's own row
  *  uses the account endpoints, so it gets the same actions as Settings → Account. */
-export function UserDevicesDialog({ account, session, onClose, onNotify, onError, onChanged }: {
+interface UserDevicesDialogProps {
   account: { id: string; username: string; child?: boolean };
   session: Session;
   onClose(): void;
   onNotify(message: string): void;
   onError(error: unknown): void;
   onChanged(): void;
-}) {
+}
+
+export function UserDevicesDialog(props: UserDevicesDialogProps) {
+  const own = isOwnAccount(props.session, props.account);
+  const identity = JSON.stringify([own, props.account.id, props.account.username, props.account.child === true,
+    props.session.id, props.session.username, props.session.child === true]);
+  return <UserDevicesDialogBody key={identity} {...props} own={own}/>;
+}
+
+function UserDevicesDialogBody({ account, session, own, onClose, onNotify, onError, onChanged }:
+  UserDevicesDialogProps & { own: boolean }) {
   const overlay = useRef<HTMLDivElement>(null);
-  const own = session.id !== undefined && session.id === account.id;
   const [source] = useState<DeviceSource>(() => own ? ownDeviceSource(session, onChanged) : {
     load: () => api.userDevices(account.id),
     ...(!account.child ? { requestUpdate: async (id: string) => { await api.requestUserDeviceUpdate(account.id, id); } } : {}),

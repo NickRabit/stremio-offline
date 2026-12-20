@@ -138,7 +138,7 @@ it("shows the accounts to an administrator and nothing at all to an ordinary use
 
 it("offers the current administrator their own devices in the user list too", async () => {
   await mount({
-    session: { ...admin, id: "usr_00000001" },
+    session: admin,
     users: [account({ deviceCount: 2 })],
   });
   const row = host.querySelector<HTMLElement>(".user-admin-row")!;

@@ -452,6 +452,35 @@ describe("UserDevicesDialog", () => {
     expect(notices).toContain("The other devices were signed out.");
     expect(changed).toHaveBeenCalled();
   });
+
+  it("recognizes the administrator's own account by name when the session has no id yet", async () => {
+    vi.spyOn(api, "devices").mockResolvedValue({ devices: [device({ id: "this", current: true })], persistent: true });
+    const adminDevices = vi.spyOn(api, "userDevices");
+    await act(async () => { root.render(<UserDevicesDialog account={{ id: "usr_admin", username: "Admin" }}
+      session={{ username: "admin", role: "admin" }} onClose={() => undefined} onNotify={() => undefined}
+      onError={() => undefined} onChanged={() => undefined}/>); });
+    await flush();
+
+    expect(api.devices).toHaveBeenCalled();
+    expect(adminDevices).not.toHaveBeenCalled();
+    expect(button(host, "Sign out other devices")).toBeTruthy();
+  });
+
+  it("starts a fresh device source when the selected account changes while mounted", async () => {
+    vi.spyOn(api, "userDevices").mockResolvedValue({ devices: [device({ id: "kid-tv" })], persistent: true });
+    vi.spyOn(api, "devices").mockResolvedValue({ devices: [device({ id: "this", current: true })], persistent: true });
+    const render = async (account: { id: string; username: string; child?: boolean }) => {
+      await act(async () => { root.render(<UserDevicesDialog account={account} session={administrator}
+        onClose={() => undefined} onNotify={() => undefined} onError={() => undefined} onChanged={() => undefined}/>); });
+      await flush();
+    };
+
+    await render({ id: "usr_3", username: "kid", child: true });
+    expect(row("kid-tv")).toBeTruthy();
+    await render({ id: "usr_admin", username: "admin" });
+    expect(row("this")).toBeTruthy();
+    expect(host.querySelector('[data-device="kid-tv"]')).toBeNull();
+  });
 });
 
 describe("signed-out notice", () => {
