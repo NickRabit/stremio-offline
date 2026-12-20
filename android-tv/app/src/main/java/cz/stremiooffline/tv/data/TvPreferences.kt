@@ -133,6 +133,13 @@ open class TvPreferences(context: Context) {
       prefs.edit().putStringOrRemove(KEY_UPDATE_SERVER_ORIGIN, value).apply()
     }
 
+  /** The last browser-requested update, kept until this signed-in update scope ends. */
+  open var updateRequestId: String?
+    get() = prefs.getString(KEY_UPDATE_REQUEST_ID, null)
+    set(value) {
+      prefs.edit().putStringOrRemove(KEY_UPDATE_REQUEST_ID, value).apply()
+    }
+
   open var updateInstallToken: Long?
     get() = prefs.longOrNull(KEY_UPDATE_INSTALL_TOKEN)
     set(value) {
@@ -196,6 +203,7 @@ open class TvPreferences(context: Context) {
     const val KEY_UPDATE_SESSION_ID = "update_session_id"
     const val KEY_UPDATE_NEEDS_CONFIRMATION = "update_needs_confirmation"
     const val KEY_UPDATE_SERVER_ORIGIN = "update_server_origin"
+    const val KEY_UPDATE_REQUEST_ID = "update_request_id"
     const val KEY_UPDATE_INSTALL_TOKEN = "update_install_token"
     const val KEY_UPDATE_CHECK_RESULT = "update_check_result"
     const val KEY_UPDATE_CHECK_ATTEMPTED_AT = "update_check_attempted_at"

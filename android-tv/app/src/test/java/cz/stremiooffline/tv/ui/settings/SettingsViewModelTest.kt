@@ -38,6 +38,18 @@ class SettingsViewModelTest {
   }
 
   @Test
+  fun `a device name announcement runs in the settings view model scope`() = runTest(dispatcher) {
+    val api = fake()
+    val viewModel = SettingsViewModel(api, onLocale = {})
+    advanceUntilIdle()
+
+    viewModel.announceDeviceName()
+    advanceUntilIdle()
+
+    assertEquals(1, api.announceDeviceNameCalls)
+  }
+
+  @Test
   fun `a failed write puts the old value back and reports the failure`() = runTest(dispatcher) {
     val api = fake()
     api.settingsFailure = ApiFailure.Forbidden

@@ -331,6 +331,7 @@ fun SettingsRoute(
     onDeviceName = {
       deviceName = it
       preferences.deviceName = it
+      viewModel.announceDeviceName()
     },
     deviceStreamSort = deviceStreamSort,
     onDeviceStreamSort = {

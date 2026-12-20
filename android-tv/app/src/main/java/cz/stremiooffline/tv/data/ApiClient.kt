@@ -64,6 +64,8 @@ data class ServerStatus(val version: String, val searchEverywhere: Boolean = fal
 
 data class LoginResult(val username: String, val mustChangePassword: Boolean, val twoFactorSetupRequired: Boolean = false)
 
+internal enum class TvUpdateReportResult { Accepted, StaleChannel, Rejected, Failed }
+
 sealed interface MeResult {
   data object Setup : MeResult
   data class SignedIn(
@@ -377,29 +379,54 @@ class ApiClient(
 
   private val reportChannel = MutableStateFlow<String?>(null)
   internal val updateChannel = reportChannel.asStateFlow()
+  private val pendingUpdateRequest = MutableStateFlow<TvUpdateRequestDto?>(null)
+  internal val updateRequest = pendingUpdateRequest.asStateFlow()
+  private var acceptedUpdateRequestId: String? = null
   private val reportSequence = java.util.concurrent.atomic.AtomicLong()
   private val identificationMutex = Mutex()
   private val reportingClient by lazy { client.newBuilder().followRedirects(false).build() }
 
-  internal suspend fun reportTvUpdate(channel: String, snapshot: JsonObject) {
-    if (channel != reportChannel.value) return
+  internal suspend fun reportTvUpdate(channel: String, snapshot: JsonObject): TvUpdateReportResult = identificationMutex.withLock {
+    if (channel != reportChannel.value) return@withLock TvUpdateReportResult.StaleChannel
     val body = JsonObject(snapshot + ("sequence" to JsonPrimitive(reportSequence.incrementAndGet())))
     val request = Request.Builder().url(address.resolve("/api/auth/devices/current/tv-update"))
       .header("X-TV-Update", channel)
       .put(body.toString().toRequestBody(mediaType)).build()
     try {
-      call(request, reportingClient, logFailure = false).closing { }
+      call(request, reportingClient, logFailure = false).closing { response ->
+        when {
+          response.isSuccessful -> TvUpdateReportResult.Accepted
+          response.code == 409 -> TvUpdateReportResult.StaleChannel
+          response.code in 400..499 && response.code != 408 && response.code != 429 -> TvUpdateReportResult.Rejected
+          else -> TvUpdateReportResult.Failed
+        }
+      }
     } catch (cancelled: CancellationException) {
       throw cancelled
     } catch (_: Exception) {
-      // The next state change or identification sends the latest snapshot again.
+      TvUpdateReportResult.Failed
     }
+  }
+
+  internal fun consumeUpdateRequest(id: String) {
+    if (pendingUpdateRequest.value?.id == id) pendingUpdateRequest.value = null
   }
 
   suspend fun me(): MeResult = identificationMutex.withLock { identify() }
 
-  private suspend fun identify(): MeResult {
-    val builder = Request.Builder().url(address.resolve("/api/auth/me")).get().header("X-TV-Update", "1")
+  internal suspend fun refreshUpdateChannel(): MeResult = identificationMutex.withLock {
+    identify(claimCommands = false, channelOnly = true)
+  }
+
+  override suspend fun announceDeviceName() {
+    me()
+  }
+
+  private suspend fun identify(claimCommands: Boolean = true, channelOnly: Boolean = false): MeResult {
+    val builder = Request.Builder().url(address.resolve("/api/auth/me")).get()
+      .header("X-TV-Update", "1")
+    if (claimCommands) builder.header("X-TV-Update-Command", "1")
+    if (channelOnly) builder.header("X-TV-Update-Channel", "1")
     deviceName?.let { builder.header("X-Device-Name", deviceNameHeader(it()) ?: "") }
     val request = builder.build()
     val started = System.currentTimeMillis()
@@ -415,6 +442,13 @@ class ApiClient(
       val child = parsed.child
       reportChannel.value = response.header("X-TV-Update")?.takeIf {
         !child && it.matches(Regex("[A-Za-z0-9_-]{24}"))
+      }
+      val request = parsed.tvUpdateRequest?.takeIf {
+        !child && it.id.matches(Regex("[A-Za-z0-9_-]{24}"))
+      }
+      if (request != null && request.id != acceptedUpdateRequestId) {
+        acceptedUpdateRequestId = request.id
+        pendingUpdateRequest.value = request
       }
       return MeResult.SignedIn(
         parsed.username ?: throw ApiError(ApiFailure.SessionExpired),

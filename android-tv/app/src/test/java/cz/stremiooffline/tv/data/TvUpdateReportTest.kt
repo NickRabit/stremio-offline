@@ -36,4 +36,11 @@ class TvUpdateReportTest {
     val failed = tvUpdateReport(UpdateState.Failed("9.0.0", UpdateFailure.Verify), check, "allowed")
     assertEquals("verification", failed.getValue("failure").jsonPrimitive.content)
   }
+
+  @Test
+  fun `a requested check carries its one-use request id`() {
+    val id = "a".repeat(24)
+    val report = tvUpdateReport(UpdateState.Current, UpdateCheck(UpdateCheck.CHECKING, 200, 100), "allowed", id)
+    assertEquals(id, report.getValue("requestId").jsonPrimitive.content)
+  }
 }

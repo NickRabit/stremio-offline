@@ -1441,6 +1441,30 @@ app.use("/api", restrictedMiddleware({
   isOpen: (req) => OPEN_PATHS.has(req.path),
   isInternal: (req) => internalMediaRequest(req) || Boolean(airplayRequest(req)),
 }));
+const tvUpdateUnavailable = (user: UserRecord) =>
+  Boolean(user.child || user.mustChangePassword || twoFactorSetupRequired(user, store.settings()));
+app.use("/api", asyncRoute(async (req, res, next) => {
+  if (restrictedMode() || req.method !== "GET" || req.path !== "/auth/me"
+    || req.get("x-tv-update-command") !== "1") return next();
+  const info = currentSession(req);
+  const user = info ? findUserById(store.users(), info.userId) : undefined;
+  if (!info || !user || tvUpdateUnavailable(user)) return next();
+  const request = await devices.claimUpdateRequest(info, user);
+  if (request) res.locals.tvUpdateRequest = request;
+  next();
+}));
+app.use("/api", asyncRoute(async (req, res, next) => {
+  if (req.method !== "GET" || req.path !== "/auth/me" || req.get("x-tv-update") !== "1"
+    || req.get("x-tv-update-channel") !== "1") return next();
+  const info = currentSession(req);
+  const user = info ? findUserById(store.users(), info.userId) : undefined;
+  if (!info || !user || !devices.canReportUpdate(info, user)) return next();
+  res.locals.tvUpdateQuiet = true;
+  if (restrictedMode() || tvUpdateUnavailable(user)) return next();
+  const channel = devices.openReportChannel(info, user);
+  if (channel) res.locals.tvUpdateChannel = channel;
+  next();
+}));
 const renewSession = sessionRenewal({
   currentSession,
   currentDevice,
@@ -1454,7 +1478,9 @@ const renewSession = sessionRenewal({
 });
 const reportRequest = (req: express.Request) =>
   req.method === "PUT" && /^\/auth\/devices\/current\/tv-update\/?$/i.test(req.path);
-app.use("/api", (req, res, next) => reportRequest(req) ? next() : renewSession(req, res, next));
+app.use("/api", (req, res, next) =>
+  reportRequest(req) || res.locals.tvUpdateRequest !== undefined || res.locals.tvUpdateQuiet === true
+    ? next() : renewSession(req, res, next));
 // Reads only memory; a row is written when something about the device changed, or once a day.
 app.use("/api", (req, res, next) => {
   if (reportRequest(req)) return next();
@@ -1463,20 +1489,27 @@ app.use("/api", (req, res, next) => {
   const user = info ? findUserById(store.users(), info.userId) : undefined;
   if (info && user) {
     const identify = req.method === "GET" && req.path === "/auth/me";
-    devices.observe({
-      info,
-      user,
-      identify,
-      // No header leaves the name as it is (the desktop shell's own check, a staged TV client);
-      // an empty one clears it.
-      ...(identify ? {
+    if (res.locals.tvUpdateQuiet !== true && res.locals.tvUpdateRequest === undefined) {
+      devices.observe({
+        info,
+        user,
+        identify,
+        // No header leaves the name as it is (the desktop shell's own check, a staged TV client);
+        // an empty one clears it.
+        ...(identify ? {
+          userAgent: req.get("user-agent"),
+          ...(req.get("x-device-name") !== undefined ? { reportedName: readDeviceNameHeader(req.get("x-device-name")) } : {}),
+        } : {}),
+        address: () => clientAddress(req),
+      });
+    } else if (identify) {
+      devices.describeCurrent(info, user, {
         userAgent: req.get("user-agent"),
         ...(req.get("x-device-name") !== undefined ? { reportedName: readDeviceNameHeader(req.get("x-device-name")) } : {}),
-      } : {}),
-      address: () => clientAddress(req),
-    });
-    if (identify && req.get("x-tv-update") === "1" && !user.child && !restrictedMode()) {
-      const channel = devices.openReportChannel(info, user);
+      });
+    }
+    if (identify && req.get("x-tv-update") === "1" && !tvUpdateUnavailable(user) && !restrictedMode()) {
+      const channel = res.locals.tvUpdateChannel ?? devices.openReportChannel(info, user);
       if (channel) res.set("X-TV-Update", channel);
     }
   }

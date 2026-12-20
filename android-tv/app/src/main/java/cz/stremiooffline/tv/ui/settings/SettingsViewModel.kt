@@ -635,6 +635,18 @@ class SettingsViewModel(
     }
   }
 
+  /** The name is already persisted locally; this tells the server without tying the call to the panel. */
+  fun announceDeviceName() {
+    viewModelScope.launch {
+      try {
+        api.announceDeviceName()
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+      }
+    }
+  }
+
   companion object {
     fun factory(api: TvApi, onLocale: (String) -> Unit) =
       viewModelFactory { initializer { SettingsViewModel(api, onLocale) } }

@@ -14,8 +14,9 @@ import { DeviceRegistry, deviceKeyOf, readDeviceNameHeader, secretTag as deviceS
 import { messageKeyOf } from "../errors.js";
 import { restrictedMiddleware, restrictedMode } from "../restricted.js";
 import { roleMiddleware } from "../roles.js";
+import { sessionRenewal } from "../session-renewal.js";
 import { defaultInstanceSettings, Store } from "../store.js";
-import { emptyUserData, findUserById, type UserRecord } from "../users.js";
+import { emptyUserData, findUserById, twoFactorSetupRequired, type UserRecord } from "../users.js";
 import type { RouteContext } from "./context.js";
 import { registerSignedInDeviceRoutes } from "./signed-in-devices.js";
 
@@ -36,17 +37,26 @@ const record = (over: Partial<UserRecord>): UserRecord => ({
   ...over,
 });
 
-const mount = async (t: TestContext, options: { restricted?: boolean; pushFails?: boolean; whileVerifying?: () => Promise<void> } = {}) => {
+const mount = async (t: TestContext, options: {
+  restricted?: boolean;
+  requireAdminTwoFactor?: boolean;
+  requirePasswordChange?: boolean;
+  pushFails?: boolean;
+  whileVerifying?: () => Promise<void>;
+} = {}) => {
   const dir = await mkdtemp(path.join(tmpdir(), "routes-devices-"));
   const passwordHash = await hashPassword(PASSWORD);
   const users = [
-    record({ passwordHash }),
+    record({ passwordHash, ...(options.requirePasswordChange ? { mustChangePassword: true } : {}) }),
     record({ id: "usr_00000002", username: "admin", role: "admin", secret: "admin-secret", passwordHash }),
     record({ id: "usr_00000003", username: "kid", secret: "kid-secret", child: true, passwordHash }),
     record({ id: "usr_00000004", username: "other", secret: "other-secret", passwordHash }),
   ];
   await writeFile(path.join(dir, "state.json"), JSON.stringify({
-    schemaVersion: 3, addons: [], settings: defaultInstanceSettings(), defaultsInstalled: true,
+    schemaVersion: 3, addons: [], settings: {
+      ...defaultInstanceSettings(),
+      requireAdminTwoFactor: options.requireAdminTwoFactor === true,
+    }, defaultsInstalled: true,
     users, userData: Object.fromEntries(users.map((entry) => [entry.id, emptyUserData()])), libraries: [],
   }));
   const store = new Store(dir, dir);
@@ -107,29 +117,80 @@ const mount = async (t: TestContext, options: { restricted?: boolean; pushFails?
     },
   }));
   app.use("/api", restrictedMiddleware({ isOpen: (req) => req.path === "/auth/me", isInternal: () => false }));
+  app.use("/api", async (req, res, next) => {
+    if (restrictedMode() || req.method !== "GET" || req.path !== "/auth/me"
+      || req.get("x-tv-update-command") !== "1") return next();
+    const info = currentSession(req);
+    const user = info ? findUserById(store.users(), info.userId) : undefined;
+    if (!info || !user || user.child || user.mustChangePassword
+      || twoFactorSetupRequired(user, store.settings())) return next();
+    const request = await devices.claimUpdateRequest(info, user);
+    if (request) res.locals.tvUpdateRequest = request;
+    next();
+  });
+  app.use("/api", async (req, res, next) => {
+    if (req.method !== "GET" || req.path !== "/auth/me" || req.get("x-tv-update") !== "1"
+      || req.get("x-tv-update-channel") !== "1") return next();
+    const info = currentSession(req);
+    const user = info ? findUserById(store.users(), info.userId) : undefined;
+    if (!info || !user || !devices.canReportUpdate(info, user)) return next();
+    res.locals.tvUpdateQuiet = true;
+    if (restrictedMode() || user.child || user.mustChangePassword
+      || twoFactorSetupRequired(user, store.settings())) return next();
+    const channel = devices.openReportChannel(info, user);
+    if (channel) res.locals.tvUpdateChannel = channel;
+    next();
+  });
+  const renewSession = sessionRenewal({
+    currentSession,
+    users: () => store.users(),
+    isSecure: () => false,
+    adopt: (req, token) => {
+      req.headers.cookie = (req.headers.cookie ?? "").replace(
+        new RegExp(`(^|;\\s*)${SESSION_COOKIE}=[^;]*`),
+        `$1${SESSION_COOKIE}=${token}`,
+      );
+    },
+  });
+  const reportRequest = (req: express.Request) =>
+    req.method === "PUT" && /^\/auth\/devices\/current\/tv-update\/?$/i.test(req.path);
+  app.use("/api", (req, res, next) =>
+    reportRequest(req) || res.locals.tvUpdateRequest !== undefined || res.locals.tvUpdateQuiet === true
+      ? next() : renewSession(req, res, next));
   // The observer index.ts mounts, in the same place: after every gate, on every request.
   app.use("/api", (req, res, next) => {
-    if (req.method === "PUT" && /^\/auth\/devices\/current\/tv-update\/?$/i.test(req.path)) return next();
+    if (reportRequest(req)) return next();
     const info = currentSession(req);
     const user = info ? findUserById(store.users(), info.userId) : undefined;
     if (info && user) {
       const identify = req.method === "GET" && req.path === "/auth/me";
-      devices.observe({
-        info, user, identify,
-        ...(identify ? {
+      if (res.locals.tvUpdateQuiet !== true && res.locals.tvUpdateRequest === undefined) {
+        devices.observe({
+          info, user, identify,
+          ...(identify ? {
+            userAgent: req.get("user-agent"),
+            ...(req.get("x-device-name") !== undefined ? { reportedName: readDeviceNameHeader(req.get("x-device-name")) } : {}),
+          } : {}),
+          address: () => clientAddress(req),
+        });
+      } else if (identify) {
+        devices.describeCurrent(info, user, {
           userAgent: req.get("user-agent"),
           ...(req.get("x-device-name") !== undefined ? { reportedName: readDeviceNameHeader(req.get("x-device-name")) } : {}),
-        } : {}),
-        address: () => clientAddress(req),
-      });
-      if (identify && req.get("x-tv-update") === "1" && !user.child && !restrictedMode()) {
-        const channel = devices.openReportChannel(info, user);
+        });
+      }
+      if (identify && req.get("x-tv-update") === "1" && !user.child && !restrictedMode()
+        && !user.mustChangePassword && !twoFactorSetupRequired(user, store.settings())) {
+        const channel = res.locals.tvUpdateChannel ?? devices.openReportChannel(info, user);
         if (channel) res.set("X-TV-Update", channel);
       }
     }
     next();
   });
-  app.get("/api/auth/me", (req, res) => currentUser(req) ? res.json({ id: currentUser(req)!.id }) : res.status(401).end());
+  app.get("/api/auth/me", (req, res) => currentUser(req) ? res.json({
+    id: currentUser(req)!.id,
+    ...(res.locals.tvUpdateRequest === undefined ? {} : { tvUpdateRequest: res.locals.tvUpdateRequest }),
+  }) : res.status(401).end());
   registerSignedInDeviceRoutes(app, { ...ctx, devices, playingSids: () => new Set(["tv-sid"]), addonPlaying: (userId) => addonPlaying.has(userId) }, async (_id, verify) => {
     await options.whileVerifying?.();
     return verify();
@@ -145,9 +206,9 @@ const mount = async (t: TestContext, options: { restricted?: boolean; pushFails?
     await rm(dir, { recursive: true, force: true });
   });
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const cookieFor = (userId: string, sid: string) => {
+  const cookieFor = (userId: string, sid: string, expiresAt = Date.now() + 30 * DAY) => {
     const user = findUserById(store.users(), userId)!;
-    return `${SESSION_COOKIE}=${createSession(user.secret, userId, Date.now() + 30 * DAY, sid)}`;
+    return `${SESSION_COOKIE}=${createSession(user.secret, userId, expiresAt, sid)}`;
   };
   const call = async (cookie: string, method: string, url: string, body?: unknown, headers: Record<string, string> = {}) => {
     const response = await fetch(`${base}${url}`, {
@@ -159,8 +220,8 @@ const mount = async (t: TestContext, options: { restricted?: boolean; pushFails?
     return { channel: response.headers.get("x-tv-update"), status: response.status, body: text ? JSON.parse(text) : undefined, setCookie: response.headers.get("set-cookie") };
   };
   /** A device starts the way every client does: with /me, its user agent and its own name. */
-  const start = async (userId: string, sid: string, agent: string, name?: string) => {
-    const cookie = cookieFor(userId, sid);
+  const start = async (userId: string, sid: string, agent: string, name?: string, expiresAt?: number) => {
+    const cookie = cookieFor(userId, sid, expiresAt);
     await call(cookie, "GET", "/api/auth/me", undefined, {
       "user-agent": agent,
       ...(name ? { "x-device-name": encodeURIComponent(name) } : {}),
@@ -186,6 +247,7 @@ type Listed = {
   playing: boolean;
   expiresAt: number;
   remembered?: boolean;
+  tvUpdateRequest?: { state: string; outcome: string | null };
 };
 
 test("an account lists its own devices with this one first, names, kinds and what is playing", async (t) => {
@@ -733,7 +795,8 @@ test("TV reports belong to this session and reject stale channels, sequence numb
   const other = await h.start("usr_00000004", "other", TV_AGENT);
   assert.equal((await h.call(other, "PUT", tvPath, snapshot, headers)).status, 409);
   for (const bad of [
-    { phase: "new" }, { model: "\n" }, { model: "TV\u2028Spoof" }, { installed: "foo" }, { padding: "x".repeat(2050) },
+    { phase: "new" }, { model: "\n" }, { model: "TV\u2028Spoof" }, { installed: "foo" },
+    { requestId: "bad" }, { padding: "x".repeat(2050) },
   ]) {
     assert.equal((await send({ ...snapshot, ...bad })).status, 400);
   }
@@ -758,4 +821,201 @@ test("restricted accounts and children are never offered a TV reporting channel"
     assert.equal(me.channel, null);
     assert.equal((await h.call(cookie, "PUT", tvPath, snapshot)).status, 403);
   }
+});
+
+test("a browser update request is repeated until a capable TV confirms it and then completed by its report", async (t) => {
+  const h = await mount(t);
+  const tv = await h.start("usr_00000001", "tv-sid", TV_AGENT);
+  const owner = h.cookieFor("usr_00000001", "phone-sid");
+  await h.call(owner, "GET", "/api/auth/me", undefined, { "user-agent": PHONE_AGENT });
+  const listed = (await h.call(owner, "GET", "/api/auth/devices")).body.devices as Listed[];
+  const target = listed.find((device) => device.description === "Android TV app")!;
+
+  const first = await h.call(owner, "POST", `/api/auth/devices/${target.id}/update-request`, {});
+  assert.equal(first.status, 202);
+  const repeated = await h.call(owner, "POST", `/api/auth/devices/${target.id}/update-request`, {});
+  assert.equal(repeated.status, 200);
+  assert.equal(repeated.body.request.id, first.body.request.id);
+
+  const oldClient = await h.call(tv, "GET", "/api/auth/me", undefined, { "user-agent": TV_AGENT, "x-tv-update": "1" });
+  assert.equal(oldClient.body.tvUpdateRequest, undefined, "an old client never consumes a command");
+  const before = ((await h.call(owner, "GET", "/api/auth/devices")).body.devices as Listed[])
+    .find((device) => device.id === target.id)!.lastSeenAt;
+  await new Promise((done) => setTimeout(done, 5));
+  const delivered = await h.call(tv, "GET", "/api/auth/me", undefined, {
+    "user-agent": TV_AGENT, "x-tv-update": "1", "x-tv-update-command": "1",
+    "x-device-name": encodeURIComponent("Ložnice"),
+  });
+  assert.equal(delivered.body.tvUpdateRequest.id, first.body.request.id);
+  assert.equal(delivered.body.tvUpdateRequest.state, "delivered");
+  assert.ok(delivered.channel);
+  const after = ((await h.call(owner, "GET", "/api/auth/devices")).body.devices as Listed[])
+    .find((device) => device.id === target.id)!;
+  assert.equal(after.lastSeenAt, before, "delivery does not count as viewer activity");
+  assert.equal(after.name, "Ložnice");
+  const replay = await h.call(tv, "GET", "/api/auth/me", undefined, {
+    "user-agent": TV_AGENT, "x-tv-update": "1", "x-tv-update-command": "1",
+  });
+  assert.equal(replay.body.tvUpdateRequest.id, first.body.request.id, "a lost response can collect the same command again");
+  assert.equal(replay.body.tvUpdateRequest.state, "delivered");
+  assert.ok(replay.channel);
+
+  const reported = await h.call(tv, "PUT", tvPath, {
+    schema: 1, sequence: 1, sdk: 31, model: "TPM191E", installed: "0.7.286", target: null,
+    check: "ok", checkedAt: 100, attemptedAt: 90, phase: "idle", failure: null, installPermission: "allowed",
+    requestId: first.body.request.id,
+  }, { "x-tv-update": replay.channel! });
+  assert.equal(reported.status, 204);
+  const admin = h.cookieFor("usr_00000002", "admin");
+  const view = ((await h.call(admin, "GET", "/api/users/usr_00000001/devices")).body.devices as Array<Listed & {
+    tvUpdateRequest?: { state: string; outcome: string | null };
+  }>).find((device) => device.id === target.id)!;
+  assert.equal(view.tvUpdateRequest?.state, "completed");
+  assert.equal(view.tvUpdateRequest?.outcome, "no-update");
+  const acknowledged = await h.call(tv, "GET", "/api/auth/me", undefined, {
+    "user-agent": TV_AGENT, "x-tv-update": "1", "x-tv-update-command": "1",
+  });
+  assert.equal(acknowledged.body.tvUpdateRequest, undefined, "a reported command is not delivered again");
+
+  const adminRequest = await h.call(admin, "POST", `/api/users/usr_00000001/devices/${target.id}/update-request`, {});
+  assert.equal(adminRequest.status, 202);
+  assert.notEqual(adminRequest.body.request.id, first.body.request.id);
+});
+
+test("an acknowledged command recovers its report channel without activity or session renewal", async (t) => {
+  const h = await mount(t);
+  const nearExpiry = Date.now() + DAY;
+  const tv = await h.start("usr_00000001", "tv-sid", TV_AGENT, undefined, nearExpiry);
+  const owner = h.cookieFor("usr_00000001", "phone-sid");
+  await h.call(owner, "GET", "/api/auth/me", undefined, { "user-agent": PHONE_AGENT });
+  const target = ((await h.call(owner, "GET", "/api/auth/devices")).body.devices as Listed[])
+    .find((device) => device.description === "Android TV app")!;
+  const asked = await h.call(owner, "POST", `/api/auth/devices/${target.id}/update-request`, {});
+  const delivered = await h.call(tv, "GET", "/api/auth/me", undefined, {
+    "user-agent": TV_AGENT, "x-tv-update": "1", "x-tv-update-command": "1",
+  });
+  assert.equal(delivered.body.tvUpdateRequest.id, asked.body.request.id);
+  assert.equal(delivered.setCookie, null, "command collection does not renew the session");
+  const before = ((await h.call(owner, "GET", "/api/auth/devices")).body.devices as Listed[])
+    .find((device) => device.id === target.id)!.lastSeenAt;
+  const checking = {
+    schema: 1, sequence: 1, sdk: 31, model: "TPM191E", installed: "0.7.286", target: null,
+    check: "checking", checkedAt: null, attemptedAt: null, phase: "idle", failure: null,
+    installPermission: "allowed", requestId: asked.body.request.id,
+  };
+  assert.equal((await h.call(tv, "PUT", tvPath, checking, { "x-tv-update": delivered.channel! })).status, 204);
+
+  await new Promise((done) => setTimeout(done, 5));
+  const recovered = await h.call(tv, "GET", "/api/auth/me", undefined, {
+    "user-agent": TV_AGENT, "x-tv-update": "1", "x-tv-update-channel": "1",
+    "x-device-name": encodeURIComponent("Ložnice"),
+  });
+  assert.ok(recovered.channel);
+  assert.notEqual(recovered.channel, delivered.channel);
+  assert.equal(recovered.body.tvUpdateRequest, undefined);
+  assert.equal(recovered.setCookie, null, "report-channel recovery neither renews nor touches activity");
+  const after = ((await h.call(owner, "GET", "/api/auth/devices")).body.devices as Listed[])
+    .find((device) => device.id === target.id)!;
+  assert.equal(after.lastSeenAt, before);
+  assert.equal(after.name, "Ložnice");
+
+  assert.equal((await h.call(tv, "PUT", tvPath, {
+    ...checking, sequence: 1, check: "ok", phase: "idle",
+  }, { "x-tv-update": recovered.channel! })).status, 204);
+  const completed = ((await h.call(owner, "GET", "/api/auth/devices")).body.devices as Listed[])
+    .find((device) => device.id === target.id)!;
+  assert.equal(completed.tvUpdateRequest?.state, "completed");
+  assert.equal(completed.tvUpdateRequest?.outcome, "no-update");
+});
+
+test("command recovery stays quiet when a policy change stops channel issuance", async (t) => {
+  const h = await mount(t);
+  const nearExpiry = Date.now() + DAY;
+  const tv = await h.start("usr_00000001", "tv-sid", TV_AGENT, undefined, nearExpiry);
+  const owner = h.cookieFor("usr_00000001", "phone-sid");
+  await h.call(owner, "GET", "/api/auth/me", undefined, { "user-agent": PHONE_AGENT });
+  const target = ((await h.call(owner, "GET", "/api/auth/devices")).body.devices as Listed[])
+    .find((device) => device.description === "Android TV app")!;
+  const asked = await h.call(owner, "POST", `/api/auth/devices/${target.id}/update-request`, {});
+  const delivered = await h.call(tv, "GET", "/api/auth/me", undefined, {
+    "user-agent": TV_AGENT, "x-tv-update": "1", "x-tv-update-command": "1",
+  });
+  assert.equal((await h.call(tv, "PUT", tvPath, {
+    schema: 1, sequence: 1, sdk: 31, model: "TPM191E", installed: "0.7.286", target: null,
+    check: "checking", checkedAt: null, attemptedAt: null, phase: "idle", failure: null,
+    installPermission: "allowed", requestId: asked.body.request.id,
+  }, { "x-tv-update": delivered.channel! })).status, 204);
+  const before = h.devices.list("usr_00000001", h.store.users(), { playing: new Set() })
+    .find((device) => device.id === target.id)!.lastSeenAt;
+
+  process.env.RESTRICTED_MODE = "1";
+  try {
+    await new Promise((done) => setTimeout(done, 5));
+    const recovered = await h.call(tv, "GET", "/api/auth/me", undefined, {
+      "user-agent": TV_AGENT, "x-tv-update": "1", "x-tv-update-channel": "1",
+    });
+    assert.equal(recovered.channel, null);
+    assert.equal(recovered.body.tvUpdateRequest, undefined);
+    assert.equal(recovered.setCookie, null);
+    const after = h.devices.list("usr_00000001", h.store.users(), { playing: new Set() })
+      .find((device) => device.id === target.id)!;
+    assert.equal(after.lastSeenAt, before);
+  } finally {
+    delete process.env.RESTRICTED_MODE;
+  }
+});
+
+test("children, restricted mode and non-TV rows cannot receive update requests", async (t) => {
+  const normal = await mount(t);
+  const phone = await normal.start("usr_00000001", "phone-sid", PHONE_AGENT);
+  const phoneRow = ((await normal.call(phone, "GET", "/api/auth/devices")).body.devices as Listed[])[0]!;
+  assert.equal((await normal.call(phone, "POST", `/api/auth/devices/${phoneRow.id}/update-request`, {})).status, 404);
+  const admin = await normal.start("usr_00000002", "admin-sid", PHONE_AGENT);
+  const kidTv = await normal.start("usr_00000003", "kid-tv", TV_AGENT);
+  const kidRow = ((await normal.call(admin, "GET", "/api/users/usr_00000003/devices")).body.devices as Listed[])[0]!;
+  assert.equal((await normal.call(admin, "POST", `/api/users/usr_00000003/devices/${kidRow.id}/update-request`, {})).status, 403);
+  assert.equal((await normal.call(kidTv, "POST", `/api/auth/devices/${kidRow.id}/update-request`, {})).status, 403);
+
+  const restricted = await mount(t, { restricted: true });
+  const owner = restricted.cookieFor("usr_00000001", "tv-sid");
+  await restricted.call(owner, "GET", "/api/auth/me", undefined, { "user-agent": TV_AGENT });
+  assert.equal((await restricted.call(owner, "POST", "/api/auth/devices/anything/update-request", {})).status, 403);
+});
+
+test("an administrator still owing two-factor setup does not consume a TV command", async (t) => {
+  const h = await mount(t, { requireAdminTwoFactor: true });
+  const tv = await h.start("usr_00000002", "admin-tv", TV_AGENT);
+  const owner = h.cookieFor("usr_00000002", "admin-browser");
+  await h.call(owner, "GET", "/api/auth/me", undefined, { "user-agent": PHONE_AGENT });
+  const devices = (await h.call(owner, "GET", "/api/auth/devices")).body.devices as Listed[];
+  const target = devices.find((device) => device.description === "Android TV app")!;
+  assert.equal((await h.call(owner, "POST", `/api/auth/devices/${target.id}/update-request`, {})).status, 202);
+
+  const answer = await h.call(tv, "GET", "/api/auth/me", undefined, {
+    "user-agent": TV_AGENT, "x-tv-update": "1", "x-tv-update-command": "1",
+  });
+  assert.equal(answer.body.tvUpdateRequest, undefined);
+  assert.equal(answer.channel, null);
+  const listed = ((await h.call(owner, "GET", "/api/auth/devices")).body.devices as Listed[])
+    .find((device) => device.id === target.id)!;
+  assert.equal(listed.tvUpdateRequest?.state, "requested");
+});
+
+test("an account still owing a password change does not consume a TV command or reporting channel", async (t) => {
+  const h = await mount(t, { requirePasswordChange: true });
+  const tv = await h.start("usr_00000001", "owner-tv", TV_AGENT);
+  const admin = h.cookieFor("usr_00000002", "admin-browser");
+  await h.call(admin, "GET", "/api/auth/me", undefined, { "user-agent": PHONE_AGENT });
+  const devices = (await h.call(admin, "GET", "/api/users/usr_00000001/devices")).body.devices as Listed[];
+  const target = devices.find((device) => device.description === "Android TV app")!;
+  assert.equal((await h.call(admin, "POST", `/api/users/usr_00000001/devices/${target.id}/update-request`, {})).status, 202);
+
+  const answer = await h.call(tv, "GET", "/api/auth/me", undefined, {
+    "user-agent": TV_AGENT, "x-tv-update": "1", "x-tv-update-command": "1",
+  });
+  assert.equal(answer.body.tvUpdateRequest, undefined);
+  assert.equal(answer.channel, null);
+  const listed = ((await h.call(admin, "GET", "/api/users/usr_00000001/devices")).body.devices as Listed[])
+    .find((device) => device.id === target.id)!;
+  assert.equal(listed.tvUpdateRequest?.state, "requested");
 });

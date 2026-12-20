@@ -1,5 +1,5 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { CircleHelp, Globe, LogOut, Monitor, MonitorSmartphone, Pencil, Puzzle, ShieldAlert, Smartphone, Tv, X } from "lucide-react";
+import { CircleHelp, Globe, LogOut, Monitor, MonitorSmartphone, Pencil, Puzzle, RefreshCw, ShieldAlert, Smartphone, Tv, X } from "lucide-react";
 import { api, describeError } from "./api";
 import { useDialogFocus } from "./dialog-focus";
 import { useDialogViewport } from "./dialog-viewport";
@@ -8,7 +8,7 @@ import { PasswordInput } from "./PasswordInput";
 import { currentSubscription, pushSupport } from "./push-subscription";
 import { SettingsSectionHead } from "./settings-ui";
 import { TwoFactorCodeField } from "./TwoFactorCodeField";
-import type { DeviceKind, DeviceList, Session, SignedInDevice, TvUpdateReport } from "./types";
+import type { DeviceKind, DeviceList, Session, SignedInDevice, TvUpdateReport, TvUpdateRequest } from "./types";
 
 const KIND_ICONS: Record<DeviceKind, typeof Tv> = {
   tv: Tv, phone: Smartphone, desktop: Monitor, browser: Globe, addon: Puzzle, unknown: CircleHelp,
@@ -86,7 +86,17 @@ function TvReport({ report, now }: { report: TvUpdateReport; now: number }) {
   </details>;
 }
 
-function DeviceRow({ device, now, twin, canRename, busy, onRename, onSignOut }: {
+function updateRequestText(request: TvUpdateRequest): string {
+  switch (request.state) {
+    case "requested": return t("devices.updateRequestWaiting");
+    case "delivered": return t("devices.updateRequestConfirming");
+    case "acknowledged": return t("devices.updateRequestReceived");
+    case "expired": return t(request.acknowledgedAt === null ? "devices.updateRequestExpired" : "devices.updateRequestTimedOut");
+    case "completed": return t("devices.updateRequestFinished");
+  }
+}
+
+function DeviceRow({ device, now, twin, canRename, busy, onRename, onSignOut, onRequestUpdate }: {
   device: SignedInDevice;
   now: number;
   twin: boolean;
@@ -94,6 +104,7 @@ function DeviceRow({ device, now, twin, canRename, busy, onRename, onSignOut }: 
   busy: boolean;
   onRename(): void;
   onSignOut(): void;
+  onRequestUpdate?: () => void;
 }) {
   const Icon = KIND_ICONS[device.kind];
   const place = device.home === null ? null : t(device.home ? "devices.home" : "devices.away");
@@ -113,9 +124,15 @@ function DeviceRow({ device, now, twin, canRename, busy, onRename, onSignOut }: 
       {device.playing && <i className="library-badge">{t("devices.playing")}</i>}
       <small>{details}</small>
       {device.tvUpdate && !device.remembered && <TvReport report={device.tvUpdate} now={now}/>}
+      {device.tvUpdateRequest && !device.remembered && <small role="status" aria-live="polite" aria-atomic="true"
+        className="device-update-request">{updateRequestText(device.tvUpdateRequest)}</small>}
     </div>
     {/* The addon link is rotated or ended where it is issued, not here. */}
     {device.kind !== "addon" && <div className="device-actions">
+      {onRequestUpdate && device.kind === "tv" && !device.remembered && <button type="button"
+        disabled={busy || ["requested", "delivered", "acknowledged"].includes(device.tvUpdateRequest?.state ?? "")}
+        onClick={onRequestUpdate}><RefreshCw/> {t(device.tvUpdateRequest && ["requested", "delivered", "acknowledged"].includes(device.tvUpdateRequest.state)
+          ? "devices.updateRequested" : "devices.requestUpdate")}</button>}
       {canRename && <button type="button" disabled={busy} onClick={onRename}><Pencil/> {t("devices.rename")}</button>}
       {!device.current && <button type="button" disabled={busy} onClick={onSignOut}><LogOut/> {t(device.remembered ? "devices.forget" : "devices.signOut")}</button>}
     </div>}
@@ -222,6 +239,7 @@ function SignOutOthersDialog({ session, onClose, onDone }: { session: Session; o
  *  looking at another account (renaming only a child's). */
 interface DeviceSource {
   load(): Promise<DeviceList>;
+  requestUpdate?(id: string): Promise<void>;
   rename?(id: string, name: string): Promise<void>;
   signOut(id: string): Promise<void>;
 }
@@ -231,21 +249,26 @@ function useDevices(source: DeviceSource, onError: (error: unknown) => void) {
   const [failed, setFailed] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const latest = useRef(0);
-  const reload = useCallback(async () => {
+  const reportedFailure = useRef(false);
+  const reload = useCallback(async (): Promise<boolean> => {
     // A read that started before a sign-out and answers after the one that followed it must
     // not bring the signed-out device back.
     const asked = ++latest.current;
     try {
       const next = await source.load();
-      if (asked !== latest.current) return;
+      if (asked !== latest.current) return true;
       setList({ devices: next.devices ?? [], persistent: next.persistent !== false });
       setFailed(false);
       setNow(Date.now());
+      reportedFailure.current = false;
+      return true;
     } catch (error) {
-      if (asked !== latest.current) return;
+      if (asked !== latest.current) return true;
       // A failed refresh keeps the list already shown; only a first load shows the failure.
       setFailed(true);
-      onError(error);
+      if (!reportedFailure.current) onError(error);
+      reportedFailure.current = true;
+      return false;
     }
   }, [source]);
   useEffect(() => { void reload(); }, [reload]);
@@ -256,6 +279,34 @@ function useDevices(source: DeviceSource, onError: (error: unknown) => void) {
     document.addEventListener("visibilitychange", refresh);
     return () => document.removeEventListener("visibilitychange", refresh);
   }, [reload]);
+  const requestActive = Boolean(list?.devices.some((device) => {
+    const request = device.tvUpdateRequest;
+    return request && ["requested", "delivered", "acknowledged"].includes(request.state);
+  }));
+  useEffect(() => {
+    if (!requestActive) return;
+    let stopped = false;
+    let timer: number | undefined;
+    let delay = 5_000;
+    const plan = (milliseconds: number) => {
+      if (!stopped) timer = window.setTimeout(tick, milliseconds);
+    };
+    const tick = async () => {
+      if (stopped) return;
+      if (document.visibilityState !== "visible") {
+        delay = 5_000;
+        return plan(delay);
+      }
+      const loaded = await reload();
+      delay = loaded ? 5_000 : Math.min(delay * 2, 60_000);
+      plan(delay);
+    };
+    plan(delay);
+    return () => {
+      stopped = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [reload, requestActive]);
   return { list, failed, now, reload };
 }
 
@@ -264,7 +315,7 @@ function DeviceRows({ source, list, failed, now, reload, onNotify, onError }: {
   list: DeviceList | null;
   failed: boolean;
   now: number;
-  reload(): Promise<void>;
+  reload(): Promise<boolean>;
   onNotify(message: string): void;
   onError(error: unknown): void;
 }) {
@@ -286,6 +337,19 @@ function DeviceRows({ source, list, failed, now, reload, onNotify, onError }: {
       await reload();
     }
   };
+  const requestUpdate = async (device: SignedInDevice) => {
+    if (!source.requestUpdate) return;
+    setBusy(true);
+    try {
+      await source.requestUpdate(device.id);
+      onNotify(t("devices.updateRequestSent", { name: deviceTitle(device) }));
+    } catch (error) {
+      onError(error);
+    } finally {
+      setBusy(false);
+      await reload();
+    }
+  };
   if (!list && failed) {
     return <div className="device-load-failed">
       <p className="login-error">{t("devices.loadFailed")}</p>
@@ -298,7 +362,8 @@ function DeviceRows({ source, list, failed, now, reload, onNotify, onError }: {
     {list.devices.length
       ? <ul className="device-list">
         {list.devices.map((device) => <DeviceRow key={device.id} device={device} now={now} busy={busy} twin={twins.has(deviceTitle(device))}
-          canRename={Boolean(source.rename)} onRename={() => setRenaming(device)} onSignOut={() => void signOut(device)}/>)}
+          canRename={Boolean(source.rename)} onRename={() => setRenaming(device)} onSignOut={() => void signOut(device)}
+          onRequestUpdate={source.requestUpdate ? () => void requestUpdate(device) : undefined}/>)}
       </ul>
       : <p className="identify-hint">{t("devices.none")}</p>}
     {renaming && source.rename && <RenameDeviceDialog device={renaming} onClose={() => setRenaming(null)} onSave={async (name) => {
@@ -328,6 +393,7 @@ export function AccountDevices({ session, onNotify, onError }: {
 }) {
   const [source] = useState<DeviceSource>(() => ({
     load: () => api.devices(),
+    ...(!session.child ? { requestUpdate: async (id: string) => { await api.requestDeviceUpdate(id); } } : {}),
     rename: (id, name) => api.renameDevice(id, name),
     signOut: (id) => api.signOutDevice(id),
   }));
@@ -364,6 +430,7 @@ export function UserDevicesDialog({ account, onClose, onNotify, onError, onChang
   const overlay = useRef<HTMLDivElement>(null);
   const [source] = useState<DeviceSource>(() => ({
     load: () => api.userDevices(account.id),
+    ...(!account.child ? { requestUpdate: async (id: string) => { await api.requestUserDeviceUpdate(account.id, id); } } : {}),
     ...(account.child ? { rename: (id: string, name: string) => api.renameUserDevice(account.id, id, name) } : {}),
     signOut: async (id) => { await api.signOutUserDevice(account.id, id); onChanged(); },
   }));

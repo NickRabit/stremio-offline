@@ -17,7 +17,7 @@ internal fun Context.installPermission(): String =
     if (packageManager.canRequestPackageInstalls()) "allowed" else "blocked"
   }.getOrDefault("unknown")
 
-internal fun tvUpdateReport(state: UpdateState, check: UpdateCheck, permission: String): JsonObject = buildJsonObject {
+internal fun tvUpdateReport(state: UpdateState, check: UpdateCheck, permission: String, requestId: String? = null): JsonObject = buildJsonObject {
   put("schema", 1)
   put("model", Build.MODEL.orEmpty().trim().take(80).ifEmpty { "Android TV" })
   put("sdk", Build.VERSION.SDK_INT)
@@ -44,4 +44,5 @@ internal fun tvUpdateReport(state: UpdateState, check: UpdateCheck, permission: 
     UpdateFailure.Install -> "install"
     null -> null
   }))
+  if (requestId != null) put("requestId", requestId)
 }

@@ -15,6 +15,7 @@ export interface TvUpdate {
   checkedAt: number | null;
   attemptedAt: number | null;
   reportedAt: number;
+  requestId?: string;
 }
 
 const oneOf = <T extends string>(values: readonly T[], value: unknown): value is T =>
@@ -23,10 +24,12 @@ const date = (value: unknown): value is number | null => value === null ||
   (typeof value === "number" && Number.isSafeInteger(value) && value > 0 && value <= 8640000000000000);
 const version = (value: unknown): value is string =>
   typeof value === "string" && /^\d{1,5}\.\d{1,5}\.\d{1,6}$/.test(value);
+const requestId = (value: unknown): value is string =>
+  typeof value === "string" && /^[A-Za-z0-9_-]{24}$/.test(value);
 
 export function readTvUpdate(value: unknown, reportedAt: number): TvUpdate | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value) || !date(reportedAt)) return;
-  const { model: rawModel, sdk, installed, target, installPermission, check, phase, failure, checkedAt, attemptedAt } =
+  const { model: rawModel, sdk, installed, target, installPermission, check, phase, failure, checkedAt, attemptedAt, requestId: commandId } =
     value as Record<string, unknown>;
   if (typeof rawModel !== "string" || !rawModel.trim() || rawModel.length > 80
     || /[\p{Cc}\p{Cf}\u2028\u2029]/u.test(rawModel)
@@ -34,9 +37,10 @@ export function readTvUpdate(value: unknown, reportedAt: number): TvUpdate | und
     || !version(installed) || !(target === null || version(target))
     || !oneOf(permissions, installPermission) || !oneOf(checks, check) || !oneOf(phases, phase)
     || !(failure === null || oneOf(failures, failure)) || (phase === "failed") !== (failure !== null)
-    || !date(checkedAt) || !date(attemptedAt)) return;
+    || !date(checkedAt) || !date(attemptedAt) || !(commandId === undefined || requestId(commandId))) return;
   return {
     model: rawModel.trim(), sdk, installed, target, installPermission, check, phase, failure, checkedAt, attemptedAt, reportedAt,
+    ...(commandId === undefined ? {} : { requestId: commandId }),
   };
 }
 
