@@ -181,7 +181,10 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
         <small className="user-admin-seen">{lastSeenText(account.lastActiveAt ?? account.lastSeenAt)}</small>
         {!restricted && <footer className="library-admin-footer">
           {lockedUntil !== undefined && <button onClick={() => void unlock(account)} disabled={busy}>{t("users.unlockSignIn")}</button>}
-          {account.deviceCount !== undefined && <button onClick={() => setDevicesOf(account)} disabled={busy}>
+          {account.deviceCount !== undefined && <button onClick={(event) => {
+            event.currentTarget.focus({ preventScroll: true });
+            setDevicesOf(account);
+          }} disabled={busy}>
             {t("devices.adminButton", { count: account.deviceCount })}</button>}
           {/* The lists are re-read as the dialog opens. They were loaded when Settings mounted,
               and what an addon's switch says is an administrator's to change from another page

@@ -145,10 +145,13 @@ it("offers the current administrator their own devices in the user list too", as
   const devices = [...row.querySelectorAll<HTMLButtonElement>("button")]
     .find((candidate) => candidate.textContent?.trim() === "Devices (2)");
   expect(devices, "the administrator's own card has a device button").toBeTruthy();
+  expect(document.activeElement).not.toBe(devices);
 
   await act(async () => { devices!.click(); });
   await flush();
   expect(host.querySelector('[role="dialog"]')?.getAttribute("aria-label")).toBe("Signed-in devices");
+  await clickLabel("Close");
+  expect(document.activeElement).toBe(devices);
 });
 
 it("says when an account was last active, not only when it last signed in", async () => {
