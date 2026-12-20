@@ -802,8 +802,22 @@ export interface TvUpdateReport {
   reportedAt: number;
 }
 
+export type TvUpdateRequestOutcome = "disabled" | "no-update" | "staged" | "failed" | "unavailable" | "invalid";
+
+export interface TvUpdateRequest {
+  id: string;
+  state: "requested" | "delivered" | "acknowledged" | "completed" | "expired";
+  outcome: TvUpdateRequestOutcome | null;
+  requestedAt: number;
+  expiresAt: number;
+  deliveredAt: number | null;
+  acknowledgedAt: number | null;
+  finishedAt: number | null;
+}
+
 export interface SignedInDevice {
   tvUpdate?: TvUpdateReport;
+  tvUpdateRequest?: TvUpdateRequest;
   id: string;
   name: string | null;
   customName: string | null;

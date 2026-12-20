@@ -58,6 +58,7 @@ class AppUpdaterTest {
     preferences.updateSessionId = null
     preferences.updateNeedsConfirmation = null
     preferences.updateServerOrigin = null
+    preferences.updateRequestId = null
     preferences.updateInstallToken = null
     preferences.updateCheckResult = null
     preferences.updateCheckAttemptedAt = null
@@ -288,6 +289,55 @@ class AppUpdaterTest {
     updater.refresh { TARGET }
     runCurrent()
     assertEquals(3, downloader.calls.size)
+  }
+
+  @Test
+  fun `a browser request bypasses the retry window and keeps its id for the report`() = runTest(dispatcher) {
+    downloader.result = DownloadResult.Failed("offline")
+    val updater = updater()
+    updater.refresh { TARGET }
+    runCurrent()
+    assertEquals(1, downloader.calls.size)
+
+    val id = "a".repeat(24)
+    updater.requestUpdate(id) { TARGET }
+    runCurrent()
+
+    assertEquals(id, updater.updateRequestId.value)
+    assertEquals(id, preferences.updateRequestId)
+    assertEquals(2, downloader.calls.size)
+  }
+
+  @Test
+  fun `a browser request id survives restart and clears when the update scope changes`() = runTest(dispatcher) {
+    val id = "c".repeat(24)
+    val updater = updater()
+    updater.bindServer("https://tv.example", Any())
+    updater.requestUpdate(id) { APP_VERSION }
+    runCurrent()
+
+    val restored = updater()
+    assertEquals(id, restored.updateRequestId.value)
+    restored.bindServer("https://other.example", Any())
+
+    assertNull(restored.updateRequestId.value)
+    assertNull(preferences.updateRequestId)
+  }
+
+  @Test
+  fun `a browser request while updates are off only publishes the disabled outcome`() = runTest(dispatcher) {
+    preferences.autoUpdate = false
+    val updater = updater()
+    updater.refresh { TARGET }
+    runCurrent()
+
+    val id = "b".repeat(24)
+    updater.requestUpdate(id) { TARGET }
+    runCurrent()
+
+    assertEquals(id, updater.updateRequestId.value)
+    assertEquals(UpdateState.Off, updater.state.value)
+    assertTrue(downloader.calls.isEmpty())
   }
 
   @Test

@@ -454,3 +454,136 @@ test("TV observations survive restart without extending activity or following a 
   assert.equal(restored.list(next.id, [next], context)[0]!.tvUpdate, undefined);
   assert.equal(restored.reportUpdate(info, first, channel, 2, report), false);
 });
+
+test("a TV update request survives restart, is retried until confirmed and follows the report outcome", async (t) => {
+  const { registry, settle, reopen, clock } = await setup(t);
+  const user = account();
+  const info = session({ device: "tv" });
+  seen(registry, info, user, true);
+  const row = registry.list(user.id, [user], { playing: new Set() })[0]!;
+  const asked = await registry.requestUpdate(user.id, row.id, [user], user.id);
+  assert.equal(asked?.created, true);
+  assert.equal(asked?.request.state, "requested");
+
+  await settle();
+  const restored = new DeviceRegistry({ now: () => clock.value, homeNetworks: () => [] });
+  await restored.attachDatabase(await reopen());
+  assert.equal(restored.list(user.id, [user], { playing: new Set() })[0]!.tvUpdateRequest?.state, "requested");
+
+  clock.value += 60_000;
+  const delivered = await restored.claimUpdateRequest(info, user);
+  assert.equal(delivered?.state, "delivered");
+  const retried = await restored.claimUpdateRequest(info, user);
+  assert.equal(retried?.id, delivered!.id, "a lost response can collect the same command again");
+  assert.equal(retried?.state, "delivered");
+  const channel = restored.openReportChannel(info, user)!;
+  assert.ok(restored.reportUpdate(info, user, channel, 1, {
+    model: "TV", sdk: 31, installed: "0.7.286", target: "0.7.287", installPermission: "allowed",
+    check: "ok", phase: "ready", failure: null, checkedAt: clock.value, attemptedAt: clock.value,
+    reportedAt: clock.value, requestId: delivered!.id,
+  }));
+  const completed = restored.list(user.id, [user], { playing: new Set() })[0]!.tvUpdateRequest!;
+  assert.equal(completed.state, "completed");
+  assert.equal(completed.outcome, "staged");
+  assert.equal(completed.acknowledgedAt, clock.value);
+  assert.equal(completed.finishedAt, clock.value);
+  assert.equal(await restored.claimUpdateRequest(info, user), undefined);
+});
+
+test("a previous TV report cannot finish a request while the new check is still running", async (t) => {
+  const { registry, clock, settle } = await setup(t);
+  const user = account();
+  const info = session({ device: "tv" });
+  seen(registry, info, user, true);
+  const row = registry.list(user.id, [user], { playing: new Set() })[0]!;
+  const asked = await registry.requestUpdate(user.id, row.id, [user], user.id);
+  assert.ok(await registry.claimUpdateRequest(info, user));
+  await settle();
+  const channel = registry.openReportChannel(info, user)!;
+  const snapshot = {
+    model: "TV", sdk: 31, installed: "0.7.286", target: "0.7.287", installPermission: "allowed",
+    check: "checking", phase: "failed", failure: "network", checkedAt: clock.value, attemptedAt: clock.value,
+    reportedAt: clock.value, requestId: asked!.request.id,
+  } as const;
+
+  assert.ok(registry.reportUpdate(info, user, channel, 1, snapshot));
+  const acknowledged = registry.list(user.id, [user], { playing: new Set() })[0]!.tvUpdateRequest!;
+  assert.equal(acknowledged.state, "acknowledged");
+  assert.equal(acknowledged.outcome, null);
+  assert.equal(acknowledged.finishedAt, null);
+  assert.equal(await registry.claimUpdateRequest(info, user), undefined, "an acknowledged command is not repeated");
+
+  assert.ok(registry.reportUpdate(info, user, channel, 2, {
+    ...snapshot, check: "ok", phase: "confirmation", failure: null, target: "0.7.287",
+  }));
+  const finished = registry.list(user.id, [user], { playing: new Set() })[0]!.tvUpdateRequest!;
+  assert.equal(finished.state, "completed");
+  assert.equal(finished.outcome, "staged");
+});
+
+test("a malformed stored update request cannot become a permanent command", async (t) => {
+  const { registry, database, settle, reopen, clock } = await setup(t);
+  const user = account();
+  const info = session({ device: "tv" });
+  seen(registry, info, user, true);
+  const row = registry.list(user.id, [user], { playing: new Set() })[0]!;
+  await settle();
+  const malformed = (expiresAt: string) => `{"id":"${"a".repeat(24)}","userId":${JSON.stringify(user.id)},`
+    + `"sid":${JSON.stringify(info.sid)},"secretTag":"tag","requestedBy":${JSON.stringify(user.id)},`
+    + `"requestedAt":${clock.value},"expiresAt":${expiresAt},"deliveredAt":null,"acknowledgedAt":null,`
+    + `"finishedAt":null,"outcome":null}`;
+  for (const expiresAt of ["1e309", String(Number.MAX_SAFE_INTEGER)]) {
+    await database.run("UPDATE devices SET tv_update_request = ? WHERE id = ?", [malformed(expiresAt), row.id]);
+    const restored = new DeviceRegistry({ now: () => clock.value, homeNetworks: () => [] });
+    await restored.attachDatabase(await reopen());
+    assert.equal(restored.list(user.id, [user], { playing: new Set() })[0]!.tvUpdateRequest, undefined);
+  }
+
+  const restored = new DeviceRegistry({ now: () => clock.value, homeNetworks: () => [] });
+  await restored.attachDatabase(await reopen());
+  assert.equal((await restored.requestUpdate(user.id, row.id, [user], user.id))?.created, true);
+});
+
+test("a late report cannot revive an expired unconfirmed request", async (t) => {
+  const { registry, clock } = await setup(t);
+  const user = account();
+  const info = session({ device: "tv" });
+  seen(registry, info, user, true);
+  const row = registry.list(user.id, [user], { playing: new Set() })[0]!;
+  const asked = await registry.requestUpdate(user.id, row.id, [user], user.id);
+  await registry.claimUpdateRequest(info, user);
+  clock.value += 16 * 60_000;
+  assert.equal(await registry.claimUpdateRequest(info, user), undefined);
+  const channel = registry.openReportChannel(info, user)!;
+  assert.ok(registry.reportUpdate(info, user, channel, 1, {
+    model: "TV", sdk: 31, installed: "0.7.286", target: null, installPermission: "allowed",
+    check: "ok", phase: "idle", failure: null, checkedAt: clock.value, attemptedAt: clock.value,
+    reportedAt: clock.value, requestId: asked!.request.id,
+  }));
+
+  const expired = registry.list(user.id, [user], { playing: new Set() })[0]!.tvUpdateRequest!;
+  assert.equal(expired.state, "expired");
+  assert.equal(expired.acknowledgedAt, null);
+  assert.equal(expired.finishedAt, null);
+  assert.equal((await registry.requestUpdate(user.id, row.id, [user], user.id))?.created, true);
+});
+
+test("a session or owner change invalidates a queued TV update request", async (t) => {
+  const { registry, clock } = await setup(t);
+  const first = account();
+  const next = account({ id: "another", secret: "next" });
+  const info = session({ device: "tv" });
+  seen(registry, info, first, true);
+  const row = registry.list(first.id, [first], { playing: new Set() })[0]!;
+  await registry.requestUpdate(first.id, row.id, [first], first.id);
+  clock.value += 60_000;
+  registry.adopt("tv", { ...info, sid: "sid-2", secret: "rotated" });
+  const rotated = { ...first, secret: "rotated" };
+  assert.equal(registry.list(first.id, [rotated], { playing: new Set() })[0]!.tvUpdateRequest, undefined);
+  await registry.requestUpdate(first.id, row.id, [rotated], first.id);
+  registry.observe({
+    info: session({ userId: next.id, device: "tv", sid: "sid-3" }), user: next, identify: true,
+    address: () => home,
+  });
+  assert.equal(registry.list(next.id, [next], { playing: new Set() })[0]!.tvUpdateRequest, undefined);
+});

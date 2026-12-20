@@ -835,6 +835,7 @@ class SettingsScreenTest {
     press(Key.DirectionCenter)
 
     assertEquals("Living room TV", preferences().deviceName)
+    assertEquals(1, api.announceDeviceNameCalls)
     focusRow(TagSettingsRowDeviceName)
     compose.onNodeWithTag(TagSettingsRowDeviceName).assertTextContains("Living room TV", substring = true)
 
@@ -843,6 +844,7 @@ class SettingsScreenTest {
     press(Key.DirectionCenter)
 
     assertNull(preferences().deviceName)
+    assertEquals(2, api.announceDeviceNameCalls)
     focusRow(TagSettingsRowDeviceName)
     compose.onNodeWithTag(TagSettingsRowDeviceName).assertTextContains(placeholder, substring = true)
     assertTrue(api.settingsPatches.isEmpty())

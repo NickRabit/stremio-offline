@@ -46,6 +46,10 @@ class AppUpdater internal constructor(
   override val enabled: StateFlow<Boolean> = mutableEnabled
   private val mutableCheck = MutableStateFlow(initialCheck())
   override val check: StateFlow<UpdateCheck> = mutableCheck
+  private val mutableUpdateRequestId = MutableStateFlow(
+    preferences.updateRequestId?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{24}")) },
+  )
+  internal val updateRequestId: StateFlow<String?> = mutableUpdateRequestId
 
   private val lock = Any()
   private var foreground = false
@@ -65,6 +69,9 @@ class AppUpdater internal constructor(
   private var lastServerVersion: (suspend () -> String)? = null
 
   init {
+    if (preferences.updateRequestId != mutableUpdateRequestId.value) {
+      preferences.updateRequestId = mutableUpdateRequestId.value
+    }
     rehydrate()
   }
 
@@ -86,6 +93,8 @@ class AppUpdater internal constructor(
         eligibleExit = false
         confirmedTarget = null
         manualToken = null
+        mutableUpdateRequestId.value = null
+        preferences.updateRequestId = null
         discardStagedLocked()
         clearFailureLocked()
         preferences.updateOfferShownAt = null
@@ -114,6 +123,19 @@ class AppUpdater internal constructor(
       lastServerVersion ?: return
     }
     requestCheck(ask, force = true, bypassRetry = true, replace = false)
+  }
+
+  /** A browser asked for this TV to check now. It changes no local policy or install eligibility. */
+  internal fun requestUpdate(id: String, serverVersion: suspend () -> String) {
+    val ask = synchronized(lock) {
+      lastServerVersion = serverVersion
+      mutableUpdateRequestId.value = id
+      preferences.updateRequestId = id
+      if (!enabled.value || state.value is UpdateState.Installing) return
+      if (state.value is UpdateState.Downloading && refreshJob?.isActive == true) return
+      serverVersion
+    }
+    requestCheck(ask, force = true, bypassRetry = true, replace = true)
   }
 
   private fun requestCheck(
@@ -851,7 +873,8 @@ class AppUpdater internal constructor(
   private fun hasScopedUpdateLocked(): Boolean =
     refreshJob?.isActive == true || rehydrateJob?.isActive == true || installJob?.isActive == true ||
       commitJob?.isActive == true || preferences.updateStagedVersion != null || preferences.updateFailedVersion != null ||
-      preferences.updateServerOrigin != null || mutableCheck.value.result != UpdateCheck.UNKNOWN
+      preferences.updateServerOrigin != null || preferences.updateRequestId != null ||
+      mutableCheck.value.result != UpdateCheck.UNKNOWN
 
   private fun isCurrent(request: Long, scopeId: Long): Boolean =
     enabled.value && request == requestGeneration && scopeId == scopeGeneration

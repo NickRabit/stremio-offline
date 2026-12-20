@@ -258,6 +258,7 @@ open class FakeTvApi : TvApi, ProfileApi {
   var addonsFailure: ApiFailure? = null
   var settingsValue: SettingsResponse = SettingsResponse()
   var settingsCalls = 0
+  var announceDeviceNameCalls = 0
   /** The account's own settings read (`GET /api/settings`); a patch failure is its own field. */
   var settingsReadFailure: ApiFailure? = null
   /** Held open until the test releases it, so a settings answer can land late. */
@@ -267,6 +268,10 @@ open class FakeTvApi : TvApi, ProfileApi {
   var settingFlagPatches: MutableList<Pair<String, Boolean>> = mutableListOf()
   /** When set, every `updateSettings()` throws it instead of answering. */
   var settingsFailure: ApiFailure? = null
+
+  override suspend fun announceDeviceName() {
+    announceDeviceNameCalls++
+  }
   /** Keyed by the 0-based `updateSettings()` call: that one call waits for its gate, then fails. */
   val settingsPatchGates: MutableMap<Int, CompletableDeferred<Unit>> = mutableMapOf()
   val settingsPatchFailuresAt: MutableMap<Int, ApiFailure> = mutableMapOf()

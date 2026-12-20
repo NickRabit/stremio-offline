@@ -15,14 +15,46 @@ const HOUR_MS = 3_600_000;
 const PRUNE_GRACE_MS = 2 * 24 * HOUR_MS;
 const ACTIVE_MS = 5 * 60_000;
 const WARNING_INTERVAL_MS = 60_000;
+const UPDATE_REQUEST_TTL_MS = 15 * 60_000;
+const UPDATE_ACK_WINDOW_MS = 60 * 60_000;
+const UPDATE_CLOCK_SKEW_MS = 5 * 60_000;
+const UPDATE_MAX_LIFETIME_MS = UPDATE_REQUEST_TTL_MS + UPDATE_ACK_WINDOW_MS;
 
 export type DeviceKind = "tv" | "phone" | "desktop" | "browser" | "addon" | "unknown";
+export type TvUpdateRequestState = "requested" | "delivered" | "acknowledged" | "completed" | "expired";
+export type TvUpdateRequestOutcome = "disabled" | "no-update" | "staged" | "failed" | "unavailable" | "invalid";
+
+interface StoredTvUpdateRequest {
+  id: string;
+  userId: string;
+  sid: string;
+  secretTag: string;
+  requestedBy: string;
+  requestedAt: number;
+  expiresAt: number;
+  deliveredAt: number | null;
+  acknowledgedAt: number | null;
+  finishedAt: number | null;
+  outcome: TvUpdateRequestOutcome | null;
+}
+
+export interface TvUpdateRequestView {
+  id: string;
+  state: TvUpdateRequestState;
+  outcome: TvUpdateRequestOutcome | null;
+  requestedAt: number;
+  expiresAt: number;
+  deliveredAt: number | null;
+  acknowledgedAt: number | null;
+  finishedAt: number | null;
+}
 
 /** One signed-in device. A row outlives the session id it was created for: the device key in
  *  the token survives renewal, rotation and profile switches, so the row is re-pointed instead
  *  of duplicated. Whether it still signs anybody in is decided when it is read. */
 interface DeviceRow {
   tvUpdate?: TvUpdate;
+  updateRequest?: StoredTvUpdateRequest;
   reportChannel?: { id: string; sequence: number };
   id: string;
   key: string;
@@ -44,6 +76,7 @@ interface DeviceRow {
 
 interface StoredRow {
   tv_update: string | null;
+  tv_update_request: string | null;
   id: string;
   device_key: string;
   user_id: string;
@@ -62,6 +95,7 @@ interface StoredRow {
 
 export interface DeviceView {
   tvUpdate?: TvUpdate;
+  tvUpdateRequest?: TvUpdateRequestView;
   id: string;
   name: string | null;
   customName: string | null;
@@ -134,6 +168,64 @@ export function readDeviceNameHeader(value: string | undefined): string | null {
 
 const dayOf = (at: number) => Math.floor(at / (24 * HOUR_MS));
 
+const updateOutcomes: readonly TvUpdateRequestOutcome[] = ["disabled", "no-update", "staged", "failed", "unavailable", "invalid"];
+const updateTimestamp = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+
+function storedUpdateRequest(json: string | null, now: number): StoredTvUpdateRequest | undefined {
+  if (!json) return;
+  try {
+    const value = JSON.parse(json) as Partial<StoredTvUpdateRequest>;
+    if (typeof value.id !== "string" || !/^[A-Za-z0-9_-]{24}$/.test(value.id)
+      || typeof value.userId !== "string" || typeof value.sid !== "string" || typeof value.secretTag !== "string"
+      || typeof value.requestedBy !== "string"
+      || !updateTimestamp(value.requestedAt) || !updateTimestamp(value.expiresAt)
+      || value.expiresAt <= value.requestedAt
+      || value.requestedAt > now + UPDATE_CLOCK_SKEW_MS
+      || value.expiresAt - value.requestedAt > UPDATE_MAX_LIFETIME_MS
+      || !(value.deliveredAt === null || updateTimestamp(value.deliveredAt))
+      || !(value.acknowledgedAt === null || updateTimestamp(value.acknowledgedAt))
+      || !(value.finishedAt === null || updateTimestamp(value.finishedAt))
+      || !(value.outcome === null || updateOutcomes.includes(value.outcome as TvUpdateRequestOutcome))
+      || (value.deliveredAt !== null && value.deliveredAt! < value.requestedAt)
+      || (value.deliveredAt !== null && value.deliveredAt! > value.requestedAt + UPDATE_REQUEST_TTL_MS)
+      || (value.acknowledgedAt !== null && (value.deliveredAt === null || value.acknowledgedAt < value.deliveredAt))
+      || (value.acknowledgedAt !== null && value.acknowledgedAt > value.requestedAt + UPDATE_REQUEST_TTL_MS)
+      || (value.acknowledgedAt !== null && value.acknowledgedAt > value.expiresAt)
+      || (value.finishedAt !== null && (value.acknowledgedAt === null || value.finishedAt < value.acknowledgedAt))
+      || (value.finishedAt !== null && value.finishedAt > value.expiresAt)
+      || (value.finishedAt === null) !== (value.outcome === null)) return;
+    return value as StoredTvUpdateRequest;
+  } catch { /* A bad optional request must not prevent device recovery. */ }
+}
+
+function updateRequestView(request: StoredTvUpdateRequest, now: number): TvUpdateRequestView {
+  const state: TvUpdateRequestState = request.finishedAt !== null ? "completed"
+    : now >= request.expiresAt ? "expired"
+      : request.acknowledgedAt !== null ? "acknowledged"
+        : request.deliveredAt !== null ? "delivered" : "requested";
+  return {
+    id: request.id,
+    state,
+    outcome: request.outcome,
+    requestedAt: request.requestedAt,
+    expiresAt: request.expiresAt,
+    deliveredAt: request.deliveredAt,
+    acknowledgedAt: request.acknowledgedAt,
+    finishedAt: request.finishedAt,
+  };
+}
+
+function requestOutcome(update: TvUpdate): TvUpdateRequestOutcome | undefined {
+  if (update.phase === "off") return "disabled";
+  if (update.check === "unavailable") return "unavailable";
+  if (update.check === "invalid") return "invalid";
+  if (update.check !== "ok") return;
+  if (update.phase === "failed") return "failed";
+  if (update.phase === "ready" || update.phase === "confirmation" || update.phase === "installing") return "staged";
+  if (update.phase === "idle") return "no-update";
+}
+
 /** Rows live in memory and in SQLite. A request reads only the map; a row is written when the
  *  session behind it changes, when its expiry moves, when the device describes itself
  *  differently, or on the first request of a new day. Without a database the list still works
@@ -158,7 +250,7 @@ export class DeviceRegistry {
     this.ready = false;
     try {
       const rows = await database.all<StoredRow>(
-        "SELECT id, device_key, user_id, sid, secret_tag, description, reported_name, custom_name, address, first_seen, last_seen, expires_at, max_expires_at, push_endpoint, tv_update FROM devices",
+        "SELECT id, device_key, user_id, sid, secret_tag, description, reported_name, custom_name, address, first_seen, last_seen, expires_at, max_expires_at, push_endpoint, tv_update, tv_update_request FROM devices",
       );
       for (const row of rows) {
         this.byKey.set(row.device_key, {
@@ -177,6 +269,7 @@ export class DeviceRegistry {
           maxExpiresAt: row.max_expires_at,
           pushEndpoint: row.push_endpoint,
           tvUpdate: storedTvUpdate(row.tv_update),
+          updateRequest: storedUpdateRequest(row.tv_update_request, this.now()),
         });
       }
     } catch (error) {
@@ -237,6 +330,7 @@ export class DeviceRegistry {
       const description = deviceDescription(input.userAgent);
       if (description !== "Unknown" && description !== row.description) {
         row.description = description;
+        if (description !== "Android TV app") delete row.updateRequest;
         changed = true;
       }
       if (input.reportedName !== undefined && input.reportedName !== row.reportedName) {
@@ -245,9 +339,13 @@ export class DeviceRegistry {
       }
     }
     if (!changed) return;
-    if (!same) delete row.reportChannel;
+    if (!same) {
+      delete row.reportChannel;
+      delete row.updateRequest;
+    }
     if (row.userId !== info.userId) {
       delete row.tvUpdate;
+      delete row.updateRequest;
       // A profile switch hands the device to another account: a name one account gave it and
       // the other account's notifications stay behind.
       row.customName = null;
@@ -271,6 +369,7 @@ export class DeviceRegistry {
     const tag = secretTag(next.secret);
     if (row.userId === next.userId && row.sid === next.sid && row.secretTag === tag) return;
     delete row.reportChannel;
+    delete row.updateRequest;
     if (row.userId !== next.userId) {
       delete row.tvUpdate;
       row.customName = null;
@@ -321,6 +420,8 @@ export class DeviceRegistry {
         active: now - lastSeen < ACTIVE_MS,
         playing: context.playing.has(row.sid),
         ...(row.tvUpdate && deviceKind(row.description) === "tv" ? { tvUpdate: row.tvUpdate } : {}),
+        ...(row.updateRequest && deviceKind(row.description) === "tv"
+          ? { tvUpdateRequest: updateRequestView(row.updateRequest, now) } : {}),
         current: row.key === context.currentKey,
         expiresAt: row.expiresAt,
       });
@@ -341,14 +442,111 @@ export class DeviceRegistry {
     return row.reportChannel.id;
   }
 
+  canReportUpdate(info: SessionInfo, user: UserRecord): boolean {
+    return this.reportingRow(info, user) !== undefined;
+  }
+
+  /** A command handoff is not viewer activity, but the name it carries is still the device's. */
+  describeCurrent(info: SessionInfo, user: UserRecord, details: { userAgent?: string; reportedName?: string | null }): void {
+    const row = this.reportingRow(info, user);
+    if (!row) return;
+    let changed = false;
+    if (details.userAgent !== undefined) {
+      const description = deviceDescription(details.userAgent);
+      if (description !== "Unknown" && description !== row.description) {
+        row.description = description;
+        if (description !== "Android TV app") delete row.updateRequest;
+        changed = true;
+      }
+    }
+    if (details.reportedName !== undefined && details.reportedName !== row.reportedName) {
+      row.reportedName = details.reportedName;
+      changed = true;
+    }
+    if (changed) this.write(row);
+  }
+
   reportUpdate(info: SessionInfo, user: UserRecord, id: string, sequence: number, update: TvUpdate): boolean {
     const row = this.reportingRow(info, user);
     if (!row || !row.reportChannel || row.reportChannel.id !== id ||
       !Number.isSafeInteger(sequence) || sequence <= row.reportChannel.sequence) return false;
     row.reportChannel.sequence = sequence;
-    row.tvUpdate = update;
+    const { requestId, ...snapshot } = update;
+    row.tvUpdate = snapshot;
+    const request = row.updateRequest;
+    const now = this.now();
+    if (requestId && request?.id === requestId && request.deliveredAt !== null
+      && request.expiresAt > now && request.finishedAt === null) {
+      if (request.acknowledgedAt === null) {
+        request.acknowledgedAt = now;
+        request.expiresAt = now + UPDATE_ACK_WINDOW_MS;
+      }
+      const outcome = requestOutcome(update);
+      if (outcome) {
+        request.finishedAt = now;
+        request.outcome = outcome;
+      }
+    }
     this.write(row);
     return true;
+  }
+
+  async requestUpdate(
+    userId: string,
+    id: string,
+    users: readonly UserRecord[],
+    requestedBy: string,
+  ): Promise<{ request: TvUpdateRequestView; created: boolean } | undefined> {
+    const now = this.now();
+    const row = [...this.byKey.values()].find((candidate) =>
+      candidate.id === id && candidate.userId === userId && deviceKind(candidate.description) === "tv"
+      && this.valid(candidate, users, now));
+    if (!row) return;
+    const current = row.updateRequest;
+    if (current && current.finishedAt === null && now < current.expiresAt) {
+      return { request: updateRequestView(current, now), created: false };
+    }
+    const next: StoredTvUpdateRequest = {
+      id: randomBytes(18).toString("base64url"),
+      userId: row.userId,
+      sid: row.sid,
+      secretTag: row.secretTag,
+      requestedBy,
+      requestedAt: now,
+      expiresAt: now + UPDATE_REQUEST_TTL_MS,
+      deliveredAt: null,
+      acknowledgedAt: null,
+      finishedAt: null,
+      outcome: null,
+    };
+    row.updateRequest = next;
+    try {
+      await this.save(row);
+    } catch (error) {
+      if (row.updateRequest === next) row.updateRequest = current;
+      throw error;
+    }
+    return { request: updateRequestView(next, now), created: true };
+  }
+
+  async claimUpdateRequest(info: SessionInfo, user: UserRecord): Promise<TvUpdateRequestView | undefined> {
+    const row = this.reportingRow(info, user);
+    const request = row?.updateRequest;
+    const now = this.now();
+    if (!row || !request || request.userId !== info.userId || request.sid !== info.sid
+      || request.secretTag !== row.secretTag || request.finishedAt !== null
+      || request.acknowledgedAt !== null || now >= request.expiresAt) return;
+    if (request.deliveredAt === null) {
+      request.deliveredAt = now;
+      try {
+        await this.save(row);
+      } catch (error) {
+        request.deliveredAt = null;
+        this.warn("A TV update request could not be delivered", error);
+        return;
+      }
+    }
+    return updateRequestView(request, now);
   }
 
   nameOf(key: string): string | undefined {
@@ -525,15 +723,18 @@ export class DeviceRegistry {
     const database = this.database;
     if (!database) return;
     await database.run(
-      `INSERT INTO devices (id, device_key, user_id, sid, secret_tag, description, reported_name, custom_name, address, first_seen, last_seen, expires_at, max_expires_at, push_endpoint, tv_update)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO devices (id, device_key, user_id, sid, secret_tag, description, reported_name, custom_name, address, first_seen, last_seen, expires_at, max_expires_at, push_endpoint, tv_update, tv_update_request)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(device_key) DO UPDATE SET id = excluded.id, user_id = excluded.user_id, sid = excluded.sid,
          secret_tag = excluded.secret_tag, description = excluded.description, reported_name = excluded.reported_name,
          custom_name = excluded.custom_name, address = excluded.address, first_seen = excluded.first_seen,
          last_seen = excluded.last_seen, expires_at = excluded.expires_at, max_expires_at = excluded.max_expires_at,
-         push_endpoint = excluded.push_endpoint, tv_update = excluded.tv_update`,
+         push_endpoint = excluded.push_endpoint, tv_update = excluded.tv_update,
+         tv_update_request = excluded.tv_update_request`,
       [row.id, row.key, row.userId, row.sid, row.secretTag, row.description, row.reportedName, row.customName,
-        row.address, row.firstSeen, row.lastSeen, row.expiresAt, row.maxExpiresAt, row.pushEndpoint, row.tvUpdate ? JSON.stringify(row.tvUpdate) : null],
+        row.address, row.firstSeen, row.lastSeen, row.expiresAt, row.maxExpiresAt, row.pushEndpoint,
+        row.tvUpdate ? JSON.stringify(row.tvUpdate) : null,
+        row.updateRequest ? JSON.stringify(row.updateRequest) : null],
     );
   }
 

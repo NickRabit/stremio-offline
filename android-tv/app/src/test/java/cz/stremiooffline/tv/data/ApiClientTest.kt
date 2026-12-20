@@ -270,22 +270,51 @@ class ApiClientTest {
     server.enqueue(MockResponse().setBody("""{"username":"demo"}"""))
     api.me()
     assertNull(api.updateChannel.value)
-    api.reportTvUpdate(channel, payload)
+    assertEquals(TvUpdateReportResult.StaleChannel, api.reportTvUpdate(channel, payload))
     assertEquals(1, server.requestCount)
     assertEquals("1", server.takeRequest().getHeader("X-TV-Update"))
     server.enqueue(MockResponse().setBody("""{"username":"demo"}""").setHeader("X-TV-Update", channel))
     api.me()
     server.takeRequest()
     assertEquals(channel, api.updateChannel.value)
-    api.reportTvUpdate("wrong", payload)
+    assertEquals(TvUpdateReportResult.StaleChannel, api.reportTvUpdate("wrong", payload))
     assertEquals(2, server.requestCount)
     server.enqueue(MockResponse().setResponseCode(204))
-    api.reportTvUpdate(channel, payload)
+    assertEquals(TvUpdateReportResult.Accepted, api.reportTvUpdate(channel, payload))
     val sent = server.takeRequest()
     assertEquals("PUT", sent.method)
     assertEquals("/api/auth/devices/current/tv-update", sent.path)
     assertEquals(channel, sent.getHeader("X-TV-Update"))
     assertEquals("""{"sequence":1}""", sent.body.readUtf8())
+    server.enqueue(MockResponse().setResponseCode(400))
+    assertEquals(TvUpdateReportResult.Rejected, api.reportTvUpdate(channel, payload))
+    server.enqueue(MockResponse().setResponseCode(503))
+    assertEquals(TvUpdateReportResult.Failed, api.reportTvUpdate(channel, payload))
+  }
+
+  @Test
+  fun `a restarted server rejects the old channel and identification supplies a new one`() = runTest {
+    val oldChannel = "a".repeat(24)
+    val newChannel = "b".repeat(24)
+    val payload = kotlinx.serialization.json.JsonObject(emptyMap())
+    server.enqueue(MockResponse().setBody("""{"username":"demo"}""").setHeader("X-TV-Update", oldChannel))
+    val api = client(start())
+    api.me()
+    server.takeRequest()
+    server.enqueue(MockResponse().setResponseCode(409))
+
+    assertEquals(TvUpdateReportResult.StaleChannel, api.reportTvUpdate(oldChannel, payload))
+    assertEquals("PUT", server.takeRequest().method)
+
+    server.enqueue(MockResponse().setBody("""{"username":"demo"}""").setHeader("X-TV-Update", newChannel))
+    api.refreshUpdateChannel()
+    val recovery = server.takeRequest()
+    assertEquals("/api/auth/me", recovery.path)
+    assertEquals("1", recovery.getHeader("X-TV-Update-Channel"))
+    assertNull(recovery.getHeader("X-TV-Update-Command"))
+    assertEquals(newChannel, api.updateChannel.value)
+    server.enqueue(MockResponse().setResponseCode(204))
+    assertEquals(TvUpdateReportResult.Accepted, api.reportTvUpdate(newChannel, payload))
   }
 
   @Test
@@ -306,6 +335,70 @@ class ApiClientTest {
     two.await()
 
     assertEquals(second, api.updateChannel.value)
+  }
+
+  @Test
+  fun `a report cannot overtake identification and use the replaced channel`() = runBlocking(Dispatchers.IO) {
+    val first = "a".repeat(24)
+    val second = "b".repeat(24)
+    val payload = kotlinx.serialization.json.JsonObject(emptyMap())
+    server.enqueue(MockResponse().setBody("""{"username":"demo"}""").setHeader("X-TV-Update", first))
+    server.enqueue(
+      MockResponse().setBody("""{"username":"demo"}""").setHeader("X-TV-Update", second)
+        .setHeadersDelay(200, TimeUnit.MILLISECONDS),
+    )
+    val api = client(start())
+
+    api.me()
+    server.takeRequest()
+    val identification = async { api.me() }
+    assertTrue(server.takeRequest(2, TimeUnit.SECONDS) != null)
+    val staleReport = async { api.reportTvUpdate(first, payload) }
+    identification.await()
+    staleReport.await()
+
+    assertEquals(2, server.requestCount)
+    assertEquals(second, api.updateChannel.value)
+  }
+
+  @Test
+  fun `a TV advertises update commands and consumes a delivered request once`() = runTest {
+    val id = "a".repeat(24)
+    server.enqueue(
+      MockResponse().setBody(
+        """{"username":"demo","tvUpdateRequest":{"id":"$id","expiresAt":1}}""",
+      ).setHeader("X-TV-Update", "b".repeat(24)),
+    )
+    val api = client(start())
+
+    api.me()
+
+    val request = server.takeRequest()
+    assertEquals("1", request.getHeader("X-TV-Update-Command"))
+    assertEquals(id, api.updateRequest.value?.id)
+    api.consumeUpdateRequest(id)
+    assertNull(api.updateRequest.value)
+  }
+
+  @Test
+  fun `a command repeated after a lost response is emitted again only by a restarted client`() = runTest {
+    val id = "c".repeat(24)
+    val body = """{"username":"demo","tvUpdateRequest":{"id":"$id","expiresAt":1}}"""
+    server.enqueue(MockResponse().setBody(body))
+    val address = start()
+    val api = client(address)
+    api.me()
+    assertEquals(id, api.updateRequest.value?.id)
+    api.consumeUpdateRequest(id)
+
+    server.enqueue(MockResponse().setBody(body))
+    api.me()
+    assertNull("the same in-memory request is not started twice", api.updateRequest.value)
+
+    server.enqueue(MockResponse().setBody(body))
+    val restarted = client(address)
+    restarted.me()
+    assertEquals(id, restarted.updateRequest.value?.id)
   }
 
   @Test

@@ -232,6 +232,13 @@ export function registerSignedInDeviceRoutes(app: express.Application, deps: Dev
     res.status(204).end();
   });
 
+  app.post("/api/auth/devices/:id/update-request", asyncRoute(async (req, res) => {
+    const { user } = adult(req);
+    const answer = await devices.requestUpdate(user.id, String(req.params.id), store.users(), user.id);
+    if (!answer) throw unknownDevice();
+    res.status(answer.created ? 202 : 200).json({ request: answer.request });
+  }));
+
   app.get("/api/auth/devices", (req, res) => {
     const { user, info } = adult(req);
     res.setHeader("cache-control", "private, no-store");
@@ -349,6 +356,14 @@ export function registerSignedInDeviceRoutes(app: express.Application, deps: Dev
       persistent: devices.persistent,
     });
   });
+
+  app.post("/api/users/:id/devices/:deviceId/update-request", asyncRoute(async (req, res) => {
+    const { actor, user } = target(req);
+    if (user.child) throw new ForbiddenError();
+    const answer = await devices.requestUpdate(user.id, String(req.params.deviceId), store.users(), actor.id);
+    if (!answer) throw unknownDevice();
+    res.status(answer.created ? 202 : 200).json({ request: answer.request });
+  }));
 
   // Children have no settings, so their devices are named here; an adult names their own.
   app.patch("/api/users/:id/devices/:deviceId", asyncRoute(async (req, res) => {

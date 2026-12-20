@@ -1,7 +1,7 @@
 {
   "name": "stremio-offline",
   "private": true,
-  "version": "0.7.287",
+  "version": "0.7.288",
   "description": "Self-hosted web client for Stremio addons",
   "license": "MIT",
   "repository": {

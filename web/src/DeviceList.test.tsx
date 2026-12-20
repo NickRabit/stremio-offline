@@ -171,6 +171,116 @@ describe("AccountDevices", () => {
     expect(notices).toEqual(["“Obývák” was signed out."]);
   });
 
+  it("requests an update for a TV and shows the server's pending state after reloading", async () => {
+    const request = {
+      id: "a".repeat(24), state: "requested" as const, outcome: null, requestedAt: NOW, expiresAt: NOW + 900_000,
+      deliveredAt: null, acknowledgedAt: null, finishedAt: null,
+    };
+    vi.spyOn(api, "devices")
+      .mockResolvedValueOnce({ devices: mine, persistent: true })
+      .mockResolvedValue({ devices: mine.map((entry) => entry.id === "tv" ? { ...entry, tvUpdateRequest: request } : entry), persistent: true });
+    const ask = vi.spyOn(api, "requestDeviceUpdate").mockResolvedValue({ request });
+    const notices: string[] = [];
+    await act(async () => { root.render(<AccountDevices session={session()} onNotify={(message) => notices.push(message)} onError={() => undefined}/>); });
+    await flush();
+
+    await click(button(row("tv"), "Request update"));
+
+    expect(ask).toHaveBeenCalledWith("tv");
+    expect(notices).toEqual(["Update requested for “Obývák”."]);
+    expect(row("tv").textContent).toContain("Update requested; waiting for the TV to open");
+    expect(button(row("tv"), "Requested")).toHaveProperty("disabled", true);
+  });
+
+  it("distinguishes an unconfirmed delivery, a received request and both kinds of timeout", async () => {
+    const base = {
+      id: "a".repeat(24), outcome: null, requestedAt: NOW, expiresAt: NOW + 900_000,
+      deliveredAt: NOW + 1, acknowledgedAt: null, finishedAt: null,
+    };
+    const withRequest = (request: SignedInDevice["tvUpdateRequest"]) => ({
+      devices: mine.map((entry) => entry.id === "tv" ? { ...entry, tvUpdateRequest: request } : entry),
+      persistent: true,
+    });
+    vi.spyOn(api, "devices")
+      .mockResolvedValueOnce(withRequest({ ...base, state: "delivered" }))
+      .mockResolvedValueOnce(withRequest({ ...base, state: "acknowledged", acknowledgedAt: NOW + 2 }))
+      .mockResolvedValueOnce(withRequest({ ...base, state: "expired", expiresAt: NOW - 1, acknowledgedAt: NOW + 2 }))
+      .mockResolvedValueOnce(withRequest({ ...base, state: "expired", expiresAt: NOW - 1 }));
+    await act(async () => { root.render(<AccountDevices session={session()} onNotify={() => undefined} onError={() => undefined}/>); });
+    await flush();
+
+    const status = () => row("tv").querySelector('[role="status"]')!.textContent;
+    expect(status()).toContain("Waiting for the TV to confirm receipt");
+    expect(status()).not.toContain("The TV received the request");
+    expect(button(row("tv"), "Requested")).toHaveProperty("disabled", true);
+    for (const expected of [
+      "The TV received the request",
+      "The TV received the request, but no result arrived in time",
+      "The TV did not confirm the request",
+    ]) {
+      await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+      await flush();
+      expect(status()).toContain(expected);
+    }
+    expect(button(row("tv"), "Request update")).toBeTruthy();
+  });
+
+  it("keeps polling a server-active request when the browser clock is already past its expiry", async () => {
+    const request = {
+      id: "b".repeat(24), state: "delivered" as const, outcome: null, requestedAt: NOW - 900_000, expiresAt: NOW - 900_001,
+      deliveredAt: NOW - 900_000, acknowledgedAt: null, finishedAt: null,
+    };
+    vi.spyOn(api, "devices").mockResolvedValue({
+      devices: mine.map((entry) => entry.id === "tv" ? { ...entry, tvUpdateRequest: request } : entry),
+      persistent: true,
+    });
+    const schedule = vi.spyOn(window, "setTimeout");
+    await act(async () => { root.render(<AccountDevices session={session()} onNotify={() => undefined} onError={() => undefined}/>); });
+    await flush();
+
+    expect(schedule.mock.calls.some(([, delay]) => delay === 5_000)).toBe(true);
+  });
+
+  it("backs off polling failures and reports the outage only once", async () => {
+    const request = {
+      id: "d".repeat(24), state: "requested" as const, outcome: null, requestedAt: NOW, expiresAt: NOW + 900_000,
+      deliveredAt: null, acknowledgedAt: null, finishedAt: null,
+    };
+    vi.spyOn(api, "devices")
+      .mockResolvedValueOnce({
+        devices: mine.map((entry) => entry.id === "tv" ? { ...entry, tvUpdateRequest: request } : entry),
+        persistent: true,
+      })
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockRejectedValueOnce(new Error("offline"));
+    const nativeSetTimeout = window.setTimeout.bind(window);
+    const scheduled: Array<{ delay: number; run(): Promise<void> }> = [];
+    let fakeTimer = 10_000;
+    const mockSetTimeout = ((handler: (...values: unknown[]) => unknown, delay?: number, ...args: unknown[]) => {
+      if (typeof handler === "function" && Number(delay) >= 5_000) {
+        scheduled.push({
+          delay: Number(delay),
+          run: async () => { await handler(...args); },
+        });
+        return fakeTimer++;
+      }
+      return nativeSetTimeout(handler, delay, ...args);
+    }) as unknown as typeof window.setTimeout;
+    vi.spyOn(window, "setTimeout").mockImplementation(mockSetTimeout);
+    const onError = vi.fn();
+    await act(async () => { root.render(<AccountDevices session={session()} onNotify={() => undefined} onError={onError}/>); });
+    await flush();
+    expect(scheduled.map((entry) => entry.delay)).toEqual([5_000]);
+
+    await act(async () => { await scheduled[0]!.run(); });
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(scheduled.map((entry) => entry.delay)).toEqual([5_000, 10_000]);
+
+    await act(async () => { await scheduled[1]!.run(); });
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(scheduled.map((entry) => entry.delay)).toEqual([5_000, 10_000, 20_000]);
+  });
+
   it("asks for the password and the code before signing the other devices out", async () => {
     vi.spyOn(api, "devices").mockResolvedValue({ devices: mine, persistent: true });
     const others = vi.spyOn(api, "signOutOtherDevices").mockResolvedValue();
@@ -218,6 +328,7 @@ describe("UserDevicesDialog", () => {
       onClose={() => undefined} onNotify={() => undefined} onError={() => undefined} onChanged={changed}/>); });
     await flush();
     expect(button(row("kid-tv"), "Rename")).toBeTruthy();
+    expect(button(row("kid-tv"), "Request update")).toBeUndefined();
     expect(button(row("kid-tv"), "Sign out")).toBeTruthy();
     await click(button(host, "Sign out everywhere"));
     expect(everywhere).toHaveBeenCalledWith("usr_3");
@@ -267,6 +378,21 @@ describe("UserDevicesDialog", () => {
     expect(button(row("phone"), "Rename")).toBeUndefined();
     expect(button(row("phone"), "Sign out")).toBeTruthy();
     expect(row("phone").textContent).toContain("192.168.1.5");
+  });
+
+  it("lets an administrator request an update for an adult's TV", async () => {
+    const request = {
+      id: "b".repeat(24), state: "requested" as const, outcome: null, requestedAt: NOW, expiresAt: NOW + 900_000,
+      deliveredAt: null, acknowledgedAt: null, finishedAt: null,
+    };
+    vi.spyOn(api, "userDevices").mockResolvedValue({ devices: [device({ id: "tv", kind: "tv", description: "Android TV app" })], persistent: true });
+    const ask = vi.spyOn(api, "requestUserDeviceUpdate").mockResolvedValue({ request });
+    await act(async () => { root.render(<UserDevicesDialog account={{ id: "usr_4", username: "adult" }}
+      onClose={() => undefined} onNotify={() => undefined} onError={() => undefined} onChanged={() => undefined}/>); });
+    await flush();
+
+    await click(button(row("tv"), "Request update"));
+    expect(ask).toHaveBeenCalledWith("usr_4", "tv");
   });
 });
 

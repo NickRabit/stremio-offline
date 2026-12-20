@@ -69,6 +69,8 @@ import cz.stremiooffline.tv.data.ServerAddress
 import cz.stremiooffline.tv.data.SessionStore
 import cz.stremiooffline.tv.data.TvApi
 import cz.stremiooffline.tv.data.TvPreferences
+import cz.stremiooffline.tv.data.TvUpdateReportResult
+import cz.stremiooffline.tv.data.TvUpdateRequestDto
 import cz.stremiooffline.tv.ui.components.FocusButton
 import cz.stremiooffline.tv.ui.components.FocusButtonKind
 import cz.stremiooffline.tv.ui.detail.SpoilerSetting
@@ -90,6 +92,8 @@ import cz.stremiooffline.tv.data.tvUpdateReport
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import cz.stremiooffline.tv.update.AppUpdater
 import cz.stremiooffline.tv.update.LocalUpdates
@@ -99,6 +103,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -431,6 +436,12 @@ fun AppRoot() {
   }
 }
 
+internal fun foregroundUpdateRequests(
+  requests: Flow<TvUpdateRequestDto?>,
+  resumed: Flow<Boolean>,
+): Flow<TvUpdateRequestDto> =
+  combine(requests.filterNotNull(), resumed) { request, visible -> request.takeIf { visible } }.filterNotNull()
+
 @Composable
 @Suppress("DEPRECATION")
 @OptIn(ExperimentalCoilApi::class)
@@ -528,10 +539,42 @@ private fun AppContent() {
       }
       LaunchedEffect(api, updater, state.child) {
         if (updater != null && !state.child) {
-          combine(api.updateChannel, updater.state, updater.check, reportVisible) { channel, update, check, visible ->
-            if (visible) channel?.let { it to tvUpdateReport(update, check, context.installPermission()) } else null
+          foregroundUpdateRequests(api.updateRequest, reportVisible).collect { request ->
+            updater.requestUpdate(request.id) { api.serverVersion() }
+            api.consumeUpdateRequest(request.id)
+          }
+        }
+      }
+      LaunchedEffect(api, updater, state.child) {
+        if (updater != null && !state.child) {
+          combine(api.updateChannel, updater.state, updater.check, updater.updateRequestId, reportVisible) {
+              channel, update, check, requestId, visible ->
+            if (visible) channel?.let { it to tvUpdateReport(update, check, context.installPermission(), requestId) } else null
           }.conflate().collect { report ->
-            if (report != null) api.reportTvUpdate(report.first, report.second)
+            if (report == null) return@collect
+            var retryMs = 2_000L
+            while (lifecycleOwner.lifecycle.currentState == Lifecycle.State.RESUMED
+              && api.updateChannel.value == report.first) {
+              when (api.reportTvUpdate(report.first, report.second)) {
+                TvUpdateReportResult.Accepted, TvUpdateReportResult.Rejected -> break
+                TvUpdateReportResult.StaleChannel -> {
+                  if (lifecycleOwner.lifecycle.currentState != Lifecycle.State.RESUMED
+                    || api.updateChannel.value != report.first) break
+                  try {
+                    api.refreshUpdateChannel()
+                    break
+                  } catch (cancelled: CancellationException) {
+                    throw cancelled
+                  } catch (error: ApiError) {
+                    if (error.failure != ApiFailure.Unreachable && error.failure != ApiFailure.Generic) break
+                  } catch (_: Exception) {
+                  }
+                }
+                TvUpdateReportResult.Failed -> Unit
+              }
+              delay(retryMs)
+              retryMs = minOf(retryMs * 2, 60_000L)
+            }
           }
         }
       }

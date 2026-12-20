@@ -314,6 +314,7 @@ export function registerAuthRoutes(
       twoFactorSetupRequired: twoFactorSetupRequired(user, ctx.store.settings()),
       unlock: effectiveUnlock(user),
       ...avatarField(user),
+      ...(res.locals.tvUpdateRequest === undefined ? {} : { tvUpdateRequest: res.locals.tvUpdateRequest }),
     });
   });
 

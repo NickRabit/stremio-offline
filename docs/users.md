@@ -173,6 +173,18 @@ or count as viewer activity. Older clients, remembered accounts, children and
 restricted installations do not send these reports. Administrators can see
 the same details under **Settings → Users → account → Devices**.
 
+On a supported Android TV, **Request update** queues an immediate check for the
+next time the television opens or returns to the foreground. The server repeats
+an unconfirmed request until the TV reports that it received it; it expires
+after 15 minutes without that confirmation. A confirmed request whose check
+does not finish within one hour is shown as timed out. The browser shows each
+of those states. This does not wake the TV, install during playback or override
+the TV's automatic-update switch. Older TV clients cannot collect the request.
+
+Changing **Device name** on the web, desktop or Android TV is sent to the
+server immediately. If the device is offline at that moment, the new name
+appears after its next successful contact.
+
 The home/away label reflects each device's latest observed address. Private
 addresses always count as home, and the label also honours the administrator's
 [Home network ranges](configuration.md#home-network).

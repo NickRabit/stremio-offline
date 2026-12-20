@@ -34,7 +34,11 @@ data class MeResponse(
   val avatar: AvatarDto? = null,
   val twoFactorSetupRequired: Boolean = false,
   val deviceCredential: Boolean = true,
+  val tvUpdateRequest: TvUpdateRequestDto? = null,
 )
+
+@Serializable
+data class TvUpdateRequestDto(val id: String = "", val expiresAt: Long = 0)
 
 @Serializable
 data class SettingsResponse(

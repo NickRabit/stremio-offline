@@ -43,6 +43,24 @@ for this package to avoid competing installs.
 The [device list](users.md#signed-in-devices) shows the last observed version
 after the updated app opens and contacts the server.
 
+### Request an update from the browser
+
+In **Settings → Account → Signed-in devices**, or in the administrator's
+device list, select **Request update** beside an Android TV. The TV receives
+the request the next time it opens or returns to the foreground and immediately
+checks the server, without waiting for the normal 30-minute interval or a
+failed-download backoff. It still follows the TV's automatic-update switch and
+normal installation rules.
+
+Until the TV confirms receipt, the server offers the same request again on its
+next contact so a lost response does not drop it. It expires after 15 minutes
+without confirmation. After confirmation, an unfinished check times out after
+one hour. The browser shows whether the request is waiting, awaiting
+confirmation, received, finished or timed out. This cannot wake a sleeping
+television, install while a film plays, or force confirmation where Android
+requires it. A TV on an older client cannot collect the request; update that
+TV manually once first.
+
 ### Alternative: Obtainium
 
 1. Install [Obtainium](https://github.com/ImranR98/Obtainium) on the television.
