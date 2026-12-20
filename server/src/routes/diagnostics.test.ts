@@ -28,11 +28,17 @@ interface Harness {
 
 /** The routes take everything they need from the context, so the app here is a real express
  *  instance over fake collaborators that record what they were asked to do. */
-const mount = async (jobs: unknown[] = [], options: { user?: UserRecord } = {}): Promise<Harness> => {
+const mount = async (jobs: unknown[] = [], options: {
+  user?: UserRecord;
+  users?: UserRecord[];
+  sessions?: unknown[];
+  addonPlaybacks?: unknown[];
+  playbackUserId?: (id: string) => string | undefined;
+} = {}): Promise<Harness> => {
   const hours: number[] = [];
   const dataDir = await mkdtemp(path.join(tmpdir(), "routes-client-logs-"));
   const deps: DiagnosticsDeps = {
-    store: { addons: () => [], libraries: () => [] } as unknown as Store,
+    store: { addons: () => [], libraries: () => [], users: () => options.users ?? [] } as unknown as Store,
     needsSetup: () => false,
     currentSession: () => undefined,
     currentUser: () => options.user,
@@ -43,7 +49,9 @@ const mount = async (jobs: unknown[] = [], options: { user?: UserRecord } = {}):
     requireAccess: () => undefined,
     stopContentAccess: async () => undefined,
     stats: { summary: (value: number) => { hours.push(value); return { hours: value }; } } as unknown as StatsLog,
-    playback: { active: () => [], diagnostics: () => ({ sessions: [] }) } as unknown as PlaybackManager,
+    playback: { active: () => options.sessions ?? [], diagnostics: () => ({ sessions: [] }) } as unknown as PlaybackManager,
+    ...(options.addonPlaybacks ? { addonPlaybacks: { active: () => options.addonPlaybacks } as unknown as DiagnosticsDeps["addonPlaybacks"] } : {}),
+    ...(options.playbackUserId ? { playbackUserId: options.playbackUserId } : {}),
     throughput: { read: () => ({ bytes: 0, rate: 0 }) } as unknown as Throughput,
     queue: { list: () => jobs, haltInfo: () => null } as unknown as DownloadQueue,
     libraryScan: { snapshot: () => ({ running: false }) } as unknown as LibraryScan,
@@ -90,6 +98,31 @@ test("GET /api/stats passes the hours query through", async (t) => {
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { hours: 24 });
   assert.deepEqual(harness.hours, [24]);
+});
+
+test("GET /api/stats/streams names who plays each stream, by the account's current name", async (t) => {
+  const account = (id: string, username: string) => ({ id, username } as UserRecord);
+  const session = (id: string) => ({
+    id, stream: { url: "https://source.example/film.mkv" }, mode: "direct", hardware: false, quality: null,
+    startedAt: "2026-12-20T19:00:00.000Z", idleSeconds: 0,
+  });
+  const harness = await mount([], {
+    users: [account("usr_00000001", "patrik_renamed"), account("usr_00000002", "sentice")],
+    sessions: [session("web-1"), session("internal-1")],
+    playbackUserId: (id) => id === "web-1" ? "usr_00000001" : undefined,
+    addonPlaybacks: [
+      { id: "tv-1", key: "k1", meta: { title: "TV film", source: "catalog", provider: "example", kind: "other" }, userId: "usr_00000002", username: "sentice_old", startedAt: "2026-12-20T19:00:00.000Z", idleSeconds: 0 },
+      { id: "tv-2", key: "k2", meta: { title: "Gone", source: "catalog", provider: "example", kind: "other" }, userId: "usr_00000009", username: "deleted_account", startedAt: "2026-12-20T19:00:00.000Z", idleSeconds: 0 },
+    ],
+  });
+  t.after(harness.close);
+  const streams = await (await api(harness.base, "/api/stats/streams")).json() as Array<{ id: string; username?: string }>;
+  assert.deepEqual(streams.map(({ id, username }) => [id, username]), [
+    ["web-1", "patrik_renamed"],
+    ["internal-1", undefined],
+    ["tv-1", "sentice"],
+    ["tv-2", "deleted_account"],
+  ]);
 });
 
 test("GET /api/stats defaults to 720 when hours is absent or unparseable", async (t) => {

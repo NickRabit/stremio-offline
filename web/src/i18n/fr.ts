@@ -167,6 +167,7 @@ export const fr: Catalog = {
   "stats.live.buffered": "jouer à partir du tampon",
   "stats.live.quality": "{quality}p",
   "stats.live.hardware": "GPU",
+  "stats.live.user": "Lu par {user}",
   "stats.mode.direct": "Lecture directe",
   "stats.mode.remux": "Remux",
   "stats.mode.transcode": "Transcoder",

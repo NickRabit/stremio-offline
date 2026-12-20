@@ -664,6 +664,8 @@ export interface StatsSummary {
 /** One playback running at this moment; the statistics page polls these. */
 export interface ActiveStream {
   id: string; title: string; source: "download" | "catalog" | "library";
+  /** Who plays it; absent for a session no account started. */
+  username?: string;
   provider?: string; addonName?: string;
   mode: "direct" | "remux" | "transcode"; hardware: boolean; quality: number | null;
   duration?: number; startedAt: string; idleSeconds: number; bytes: number; rate: number;

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { UserRound } from "lucide-react";
 import { api } from "./api";
 import type { StatsActivityPage, ActiveStream, StatsBucket, StatsSeries, StatsSummary } from "./types";
 import { FilterTabs } from "./FilterTabs";
@@ -191,6 +192,9 @@ function Live({ streams, now }: { streams: ActiveStream[]; now: number }) {
             <b title={stream.title}>{stream.title}</b>
           </div>
           <div className="stats-live-tags">
+            {stream.username && <span className="stats-live-user" title={t("stats.live.user", { user: stream.username })}>
+              <UserRound aria-hidden="true"/>{stream.username}
+            </span>}
             <span>{serverText(`stats.source.${stream.source}`, stream.source)}</span>
             <span>{t(`stats.mode.${stream.mode}`)}</span>
             {stream.quality !== null && <span>{t("stats.live.quality", { quality: stream.quality })}</span>}

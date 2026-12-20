@@ -167,6 +167,7 @@ export const sk: Catalog = {
   "stats.live.buffered": "prehrávanie z vyrovnávacej pamäte",
   "stats.live.quality": "{quality}p",
   "stats.live.hardware": "GPU",
+  "stats.live.user": "Prehráva {user}",
   "stats.mode.direct": "Priame prehrávanie",
   "stats.mode.remux": "Remux",
   "stats.mode.transcode": "Prekódovať",
