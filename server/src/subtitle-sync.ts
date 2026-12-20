@@ -100,9 +100,24 @@ function isSoundDescription(value: string): boolean {
   return isWrapped(value, "[", "]") || isWrapped(value, "(", ")") || isWrapped(value, "*", "*");
 }
 
+function withoutTags(text: string): string {
+  let current = text;
+  for (let previous = ""; current !== previous;) {
+    previous = current;
+    current = current.replace(/<[^>]*>/g, "");
+  }
+  return current;
+}
+
+/** A cue line's words without markup, escaped markup included: `&lt;i&gt;♪ la ♪&lt;/i&gt;` is
+ *  music, not dialogue. Only read to tell the two apart, never served, and no bracket survives. */
+function plainText(line: string): string {
+  return withoutTags(decodeEntities(withoutTags(line))).replace(/[<>]/g, "");
+}
+
 function cleanCueText(lines: string[]): string {
   return lines
-    .map((line) => decodeEntities(line.replace(/<[^>]*>/g, "")).replace(SPEAKER_LABEL, "").trim())
+    .map((line) => plainText(line).replace(SPEAKER_LABEL, "").trim())
     .filter(Boolean)
     .join(" ");
 }

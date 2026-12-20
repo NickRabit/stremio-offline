@@ -171,6 +171,17 @@ JOHN: Hello`;
     assert.deepEqual(dialogueCues(vtt), [{ start: 1, end: 2 }]);
   });
 
+  it("strips escaped markup before telling music from dialogue", () => {
+    const vtt = `WEBVTT
+
+00:00:01.000 --> 00:00:02.000
+&lt;i&gt;♪ la la ♪&lt;/i&gt;
+
+00:00:03.000 --> 00:00:04.000
+&lt;b&gt;Hello`;
+    assert.deepEqual(dialogueCues(vtt), [{ start: 3, end: 4 }]);
+  });
+
   it("merges overlapping dialogue cues", () => {
     const vtt = `WEBVTT
 
