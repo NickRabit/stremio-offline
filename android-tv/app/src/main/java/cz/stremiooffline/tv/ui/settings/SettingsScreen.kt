@@ -163,7 +163,7 @@ internal fun openInstallPermissionSettings(context: Context): Boolean {
   val packageUri = Uri.parse("package:${context.packageName}")
   val intents = listOf(
     Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, packageUri),
-    Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri),
+    Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES),
   )
   return intents.any { intent ->
     runCatching {
@@ -223,17 +223,35 @@ fun SettingsRoute(
   val resources = LocalResources.current
   val lifecycleOwner = LocalLifecycleOwner.current
   var permission by remember(context) { mutableStateOf(installPermission(context)) }
+  var resumeCount by remember { mutableStateOf(0) }
+  var awaitingPermissionReturn by remember { mutableStateOf(false) }
+  val updateFocus = remember { FocusRequester() }
   val readInstallPermission by rememberUpdatedState(installPermission)
   DisposableEffect(lifecycleOwner, context) {
     val observer = LifecycleEventObserver { _, event ->
-      if (event == Lifecycle.Event.ON_RESUME) permission = readInstallPermission(context)
+      if (event == Lifecycle.Event.ON_RESUME) {
+        permission = readInstallPermission(context)
+        resumeCount++
+      }
     }
     lifecycleOwner.lifecycle.addObserver(observer)
     onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
   }
+  LaunchedEffect(resumeCount) {
+    if (!awaitingPermissionReturn || resumeCount == 0) return@LaunchedEffect
+    awaitingPermissionReturn = false
+    if (permission != "blocked") {
+      awaitFrame()
+      runCatching { updateFocus.requestFocus() }
+    }
+  }
   val installBlocked = permission == "blocked"
   fun openInstallAccess() {
-    if (!openPermissionSettings(context)) onHint(resources.getString(R.string.tv_update_permission_settings_failed))
+    awaitingPermissionReturn = true
+    if (!openPermissionSettings(context)) {
+      awaitingPermissionReturn = false
+      onHint(resources.getString(R.string.tv_update_permission_settings_failed))
+    }
   }
   val traktViewModel = viewModel<TraktViewModel>(
     key = "trakt-${if (child) "child" else "adult"}",
@@ -295,6 +313,7 @@ fun SettingsRoute(
       if (installBlocked) openInstallAccess() else updates.installNow()
     },
     onAllowInstall = ::openInstallAccess,
+    updateFocusRequester = updateFocus,
     deviceModel = Build.MODEL.orEmpty(),
     deviceRelease = Build.VERSION.RELEASE.orEmpty(),
     capabilities = capabilities,
@@ -391,6 +410,7 @@ fun SettingsScreen(
   onCheck: () -> Unit = {},
   installBlocked: Boolean = false,
   onAllowInstall: () -> Unit = {},
+  updateFocusRequester: FocusRequester? = null,
   deviceModel: String,
   deviceRelease: String,
   capabilities: ClientCapabilitiesDto,
@@ -843,7 +863,9 @@ fun SettingsScreen(
           note = autoUpdateNote,
           value = stringResource(if (autoUpdate) R.string.tv_on else R.string.tv_off),
           onToggle = onToggleAutoUpdate,
-          modifier = Modifier.testTag(TagSettingsRowAutoUpdate),
+          modifier = Modifier.testTag(TagSettingsRowAutoUpdate).then(
+            updateFocusRequester?.let { Modifier.focusRequester(it) } ?: Modifier,
+          ),
         )
       }
       if (autoUpdate != null && installBlocked) {

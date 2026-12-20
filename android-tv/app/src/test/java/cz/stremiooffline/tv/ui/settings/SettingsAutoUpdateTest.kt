@@ -132,6 +132,25 @@ class SettingsAutoUpdateTest {
   }
 
   @Test
+  fun `granting install permission returns focus to automatic updates`() {
+    var permission = "blocked"
+    mount(
+      FakeUpdateController(state = UpdateState.Current, enabled = true),
+      installPermission = { permission },
+      openPermissionSettings = { true },
+    )
+    compose.onNodeWithTag(TagSettingsRowInstallPermission).requestFocus().assertIsFocused()
+    press(Key.DirectionCenter)
+
+    permission = "allowed"
+    scenario.moveToState(Lifecycle.State.STARTED)
+    scenario.moveToState(Lifecycle.State.RESUMED)
+    compose.waitForIdle()
+
+    compose.onNodeWithTag(TagSettingsRowAutoUpdate).assertIsFocused()
+  }
+
+  @Test
   fun `a silent ready update is reachable with the D-pad and installs on center`() {
     val updates = FakeUpdateController(state = UpdateState.Ready("0.7.272", silent = true), enabled = true)
     mount(updates)
@@ -208,6 +227,7 @@ class SettingsAutoUpdateTest {
     updates: UpdateController?,
     child: Boolean = false,
     installPermission: (android.content.Context) -> String = { "unknown" },
+    openPermissionSettings: (android.content.Context) -> Boolean = ::openInstallPermissionSettings,
   ) {
     val api = FakeTvApi().apply {
       settingsValue = SettingsResponse(uiLanguage = "en", audioLanguage = "en", subtitleLanguage = "cs", startView = "home")
@@ -223,6 +243,7 @@ class SettingsAutoUpdateTest {
             onLocale = {},
             child = child,
             installPermission = installPermission,
+            openPermissionSettings = openPermissionSettings,
           )
         } else {
           CompositionLocalProvider(LocalUpdates provides updates) {
@@ -234,6 +255,7 @@ class SettingsAutoUpdateTest {
               onLocale = {},
               child = child,
               installPermission = installPermission,
+              openPermissionSettings = openPermissionSettings,
             )
           }
         }
