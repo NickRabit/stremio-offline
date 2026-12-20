@@ -435,6 +435,9 @@ describe("sync measurement", () => {
     const elapsed = performance.now() - started;
     console.info(`measureSync speed test: ${elapsed.toFixed(1)} ms`);
     assert.equal(result.outcome, "shifted");
-    assert.ok(elapsed < 400);
+    // Coverage instrumentation slows this loop about tenfold, so its run gets a looser budget;
+    // the 400 ms the design states is held in every plain test run.
+    const budget = process.env.NODE_V8_COVERAGE ? 4000 : 400;
+    assert.ok(elapsed < budget, `measureSync took ${elapsed.toFixed(1)} ms, budget ${budget} ms`);
   });
 });
