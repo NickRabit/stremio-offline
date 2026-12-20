@@ -2689,7 +2689,7 @@ export const de: Catalog = {
   "tvUpdate.checkNow": "Nach Updates suchen",
   "tvUpdate.checking": "Suche nach Updates…",
   "tvUpdate.device": "{model} · Android-API {sdk}",
-  "tvUpdate.noUpdate": "Keine neuere Version auf dem Server",
+  "tvUpdate.noUpdate": "Der Server bietet keine neuere Version",
   "tvUpdate.unreachable": "Server nicht erreichbar",
   "tvUpdate.invalidVersion": "Ungültige Serverversion",
   "tvUpdate.unpublished": "Installationsdatei noch nicht verfügbar",

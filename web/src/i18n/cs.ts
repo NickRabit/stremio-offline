@@ -2783,7 +2783,7 @@ export const cs: Catalog = {
   "tvUpdate.checkNow": "Zkontrolovat aktualizace",
   "tvUpdate.checking": "Kontroluji aktualizace…",
   "tvUpdate.device": "{model} · Android API {sdk}",
-  "tvUpdate.noUpdate": "Server nemá novější verzi",
+  "tvUpdate.noUpdate": "Server nenabízí novější verzi",
   "tvUpdate.unreachable": "Server není dostupný",
   "tvUpdate.invalidVersion": "Neplatná verze serveru",
   "tvUpdate.unpublished": "Instalační soubor zatím není k dispozici",

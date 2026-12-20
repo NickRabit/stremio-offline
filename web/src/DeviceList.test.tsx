@@ -482,3 +482,20 @@ it("shows a dated TV report with separate installation and check outcomes", asyn
   expect(row("tv").textContent).toContain("TPM191E");
   expect(row("old").querySelector("details")).toBeNull();
 });
+
+it("says the server does not offer a newer version instead of claiming none exists", async () => {
+  const tvUpdate = {
+    installed: "0.7.284", target: null, sdk: 31, model: "TPM191E", phase: "idle",
+    failure: null, check: "ok", reportedAt: NOW, attemptedAt: NOW, checkedAt: NOW,
+    installPermission: "allowed",
+  } as const;
+  vi.spyOn(api, "devices").mockResolvedValue({
+    devices: [device({ id: "tv", kind: "tv", tvUpdate })],
+    persistent: true,
+  });
+  await act(async () => { root.render(<AccountDevices session={session()} onNotify={() => undefined} onError={() => undefined}/>); });
+  await flush();
+
+  expect(row("tv").querySelector("summary")?.textContent).toContain("The server does not offer a newer version");
+  expect(row("tv").textContent).not.toContain("No newer version on the server");
+});

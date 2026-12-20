@@ -370,7 +370,7 @@
   <string name="tv_version_mismatch">Сервер работает под версией %1$s, приложение — %2$s. Обновите то, что старше.</string>
   <string name="tv_update_check_now">Проверить обновления</string>
   <string name="tv_update_checking">Проверка обновлений…</string>
-  <string name="tv_update_no_update">На сервере нет более новой версии</string>
+  <string name="tv_update_no_update">Сервер не предлагает более новую версию</string>
   <string name="tv_update_unreachable">Сервер недоступен</string>
   <string name="tv_update_invalid_version">Некорректная версия сервера</string>
   <string name="tv_update_unpublished">Файл ещё не опубликован</string>

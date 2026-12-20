@@ -239,7 +239,7 @@ class SettingsAutoUpdateTest {
     press(Key.DirectionCenter)
     assertEquals(1, updates.checkCalls)
     updates.check.value = UpdateCheck(UpdateCheck.OK, 200, 201)
-    action.assertTextContains("No newer version", substring = true)
+    action.assertTextContains("The server does not offer a newer version", substring = true)
     updates.enabled.value = false
     action.assertDoesNotExist()
   }

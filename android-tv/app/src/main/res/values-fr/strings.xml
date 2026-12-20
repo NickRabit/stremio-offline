@@ -364,7 +364,7 @@
   <string name="tv_version_mismatch">Le serveur exécute %1$s, cette app est %2$s. Mettez à jour la plus ancienne.</string>
   <string name="tv_update_check_now">Rechercher des mises à jour</string>
   <string name="tv_update_checking">Recherche en cours…</string>
-  <string name="tv_update_no_update">Aucune version plus récente sur le serveur</string>
+  <string name="tv_update_no_update">Le serveur ne propose pas de version plus récente</string>
   <string name="tv_update_unreachable">Serveur inaccessible</string>
   <string name="tv_update_invalid_version">Version du serveur non valide</string>
   <string name="tv_update_unpublished">Fichier pas encore disponible</string>

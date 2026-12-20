@@ -370,7 +370,7 @@
   <string name="tv_version_mismatch">Serwer działa w wersji %1$s, ta aplikacja to %2$s. Zaktualizuj tę starszą.</string>
   <string name="tv_update_check_now">Sprawdź aktualizacje</string>
   <string name="tv_update_checking">Sprawdzanie aktualizacji…</string>
-  <string name="tv_update_no_update">Brak nowszej wersji na serwerze</string>
+  <string name="tv_update_no_update">Serwer nie oferuje nowszej wersji</string>
   <string name="tv_update_unreachable">Serwer niedostępny</string>
   <string name="tv_update_invalid_version">Nieprawidłowa wersja serwera</string>
   <string name="tv_update_unpublished">Plik instalacyjny jeszcze niedostępny</string>

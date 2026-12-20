@@ -2787,7 +2787,7 @@ export const en = {
   "tvUpdate.checkNow": "Check for updates",
   "tvUpdate.checking": "Checking for updates…",
   "tvUpdate.device": "{model} · Android API {sdk}",
-  "tvUpdate.noUpdate": "No newer version on the server",
+  "tvUpdate.noUpdate": "The server does not offer a newer version",
   "tvUpdate.unreachable": "Could not reach the server",
   "tvUpdate.invalidVersion": "Invalid server version",
   "tvUpdate.unpublished": "Release file not available yet",
