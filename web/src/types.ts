@@ -788,7 +788,22 @@ export interface UserPermissions {
 }
 /** One account as `GET /api/users` sends it: the public fields and the grant counts. */
 export type DeviceKind = "tv" | "phone" | "desktop" | "browser" | "unknown";
+export interface TvUpdateReport {
+  model: string;
+  sdk: number;
+  installed: string;
+  target: string | null;
+  installPermission: "unknown" | "allowed" | "blocked";
+  check: "unknown" | "checking" | "ok" | "unavailable" | "invalid";
+  phase: "off" | "idle" | "downloading" | "ready" | "installing" | "confirmation" | "failed";
+  failure: "unpublished" | "network" | "storage" | "verification" | "install" | null;
+  checkedAt: number | null;
+  attemptedAt: number | null;
+  reportedAt: number;
+}
+
 export interface SignedInDevice {
+  tvUpdate?: TvUpdateReport;
   id: string;
   name: string | null;
   customName: string | null;

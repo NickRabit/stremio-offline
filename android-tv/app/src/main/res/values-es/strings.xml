@@ -355,6 +355,16 @@
   <string name="tv_passthrough">Paso directo</string>
   <string name="tv_version_row">App %1$s · servidor %2$s</string>
   <string name="tv_version_mismatch">El servidor ejecuta %1$s, esta app es %2$s. Actualiza la que sea más antigua.</string>
+  <string name="tv_update_check_now">Buscar actualizaciones</string>
+  <string name="tv_update_checking">Buscando actualizaciones…</string>
+  <string name="tv_update_no_update">No hay versiones más recientes en el servidor</string>
+  <string name="tv_update_unreachable">Servidor inaccesible</string>
+  <string name="tv_update_invalid_version">Versión del servidor no válida</string>
+  <string name="tv_update_unpublished">Archivo de instalación aún no disponible</string>
+  <string name="tv_update_storage">Espacio insuficiente</string>
+  <string name="tv_update_verify">Error al verificar la actualización</string>
+  <string name="tv_update_permission">Permite instalar desde esta app en el televisor</string>
+  <string name="tv_update_network">Error de descarga</string>
   <string name="tv_auto_update">Actualizaciones automáticas</string>
   <string name="tv_auto_update_note">Instala desde GitHub la versión de esta app que corresponde al servidor.</string>
   <string name="tv_update_downloading">Descargando la versión %1$s…</string>

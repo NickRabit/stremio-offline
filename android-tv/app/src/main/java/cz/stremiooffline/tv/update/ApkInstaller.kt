@@ -15,7 +15,7 @@ interface Installer {
    *  On any exception the half-made session is abandoned and the exception rethrown. */
   fun stage(context: Context, file: File, silent: Boolean): Int
   /** Commits [sessionId] with a PendingIntent to [UpdateInstallReceiver]; quick, main-thread safe. */
-  fun commit(context: Context, sessionId: Int, version: String)
+  fun commit(context: Context, sessionId: Int, version: String, token: Long)
   fun abandon(context: Context, sessionId: Int)
   fun exists(context: Context, sessionId: Int): Boolean
 }
@@ -50,11 +50,12 @@ object ApkInstaller : Installer {
     }
   }
 
-  override fun commit(context: Context, sessionId: Int, version: String) {
+  override fun commit(context: Context, sessionId: Int, version: String, token: Long) {
     val flags = PendingIntent.FLAG_UPDATE_CURRENT or
       if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
     val intent = Intent(context, UpdateInstallReceiver::class.java)
       .putExtra(UpdateInstallReceiver.EXTRA_VERSION, version)
+      .putExtra(UpdateInstallReceiver.EXTRA_TOKEN, token)
     val pending = PendingIntent.getBroadcast(context, sessionId, intent, flags)
     context.packageManager.packageInstaller.openSession(sessionId).use { session ->
       session.commit(pending.intentSender)
@@ -81,10 +82,12 @@ class UpdateInstallReceiver : BroadcastReceiver() {
     @Suppress("DEPRECATION")
     val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
     val version = intent.getStringExtra(EXTRA_VERSION).orEmpty()
-    AppUpdater.get(context).onInstallStatus(sessionId, version, status, confirm, message)
+    val token = intent.getLongExtra(EXTRA_TOKEN, -1L).takeIf { it >= 0 }
+    AppUpdater.get(context).onInstallStatus(sessionId, version, status, confirm, message, token)
   }
 
   companion object {
     const val EXTRA_VERSION = "cz.stremiooffline.tv.update.VERSION"
+    const val EXTRA_TOKEN = "cz.stremiooffline.tv.update.TOKEN"
   }
 }

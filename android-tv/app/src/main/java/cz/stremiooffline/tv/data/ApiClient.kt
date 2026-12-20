@@ -5,6 +5,8 @@ import cz.stremiooffline.tv.playback.VersionProgress
 import cz.stremiooffline.tv.diagnostics.AppLog
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -367,8 +369,28 @@ class ApiClient(
     }
   }
 
+  private val reportChannel = MutableStateFlow<String?>(null)
+  internal val updateChannel = reportChannel.asStateFlow()
+  private val reportSequence = java.util.concurrent.atomic.AtomicLong()
+  private val reportingClient by lazy { client.newBuilder().followRedirects(false).build() }
+
+  internal suspend fun reportTvUpdate(channel: String, snapshot: JsonObject) {
+    if (channel != reportChannel.value) return
+    val body = JsonObject(snapshot + ("sequence" to JsonPrimitive(reportSequence.incrementAndGet())))
+    val request = Request.Builder().url(address.resolve("/api/auth/devices/current/tv-update"))
+      .header("X-TV-Update", channel)
+      .put(body.toString().toRequestBody(mediaType)).build()
+    try {
+      call(request, reportingClient, logFailure = false).closing { }
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      // The next state change or identification sends the latest snapshot again.
+    }
+  }
+
   suspend fun me(): MeResult {
-    val builder = Request.Builder().url(address.resolve("/api/auth/me")).get()
+    val builder = Request.Builder().url(address.resolve("/api/auth/me")).get().header("X-TV-Update", "1")
     deviceName?.let { builder.header("X-Device-Name", deviceNameHeader(it()) ?: "") }
     val request = builder.build()
     val started = System.currentTimeMillis()
@@ -382,6 +404,9 @@ class ApiClient(
       if (parsed.setup) return MeResult.Setup
       if (parsed.twoFactorSetupRequired) throw ApiError(ApiFailure.TwoFactorSetup)
       val child = parsed.child
+      reportChannel.value = response.header("X-TV-Update")?.takeIf {
+        !child && it.matches(Regex("[A-Za-z0-9_-]{24}"))
+      }
       return MeResult.SignedIn(
         parsed.username ?: throw ApiError(ApiFailure.SessionExpired),
         parsed.language,

@@ -1,3 +1,4 @@
+import { storedTvUpdate, type TvUpdate } from "./tv-update.js";
 import { createHash, randomBytes } from "node:crypto";
 import type { SessionInfo } from "./auth.js";
 import type { ClientAddress } from "./client-address.js";
@@ -21,6 +22,8 @@ export type DeviceKind = "tv" | "phone" | "desktop" | "browser" | "unknown";
  *  the token survives renewal, rotation and profile switches, so the row is re-pointed instead
  *  of duplicated. Whether it still signs anybody in is decided when it is read. */
 interface DeviceRow {
+  tvUpdate?: TvUpdate;
+  reportChannel?: { id: string; sequence: number };
   id: string;
   key: string;
   userId: string;
@@ -40,6 +43,7 @@ interface DeviceRow {
 }
 
 interface StoredRow {
+  tv_update: string | null;
   id: string;
   device_key: string;
   user_id: string;
@@ -57,6 +61,7 @@ interface StoredRow {
 }
 
 export interface DeviceView {
+  tvUpdate?: TvUpdate;
   id: string;
   name: string | null;
   customName: string | null;
@@ -153,7 +158,7 @@ export class DeviceRegistry {
     this.ready = false;
     try {
       const rows = await database.all<StoredRow>(
-        "SELECT id, device_key, user_id, sid, secret_tag, description, reported_name, custom_name, address, first_seen, last_seen, expires_at, max_expires_at, push_endpoint FROM devices",
+        "SELECT id, device_key, user_id, sid, secret_tag, description, reported_name, custom_name, address, first_seen, last_seen, expires_at, max_expires_at, push_endpoint, tv_update FROM devices",
       );
       for (const row of rows) {
         this.byKey.set(row.device_key, {
@@ -171,6 +176,7 @@ export class DeviceRegistry {
           expiresAt: row.expires_at,
           maxExpiresAt: row.max_expires_at,
           pushEndpoint: row.push_endpoint,
+          tvUpdate: storedTvUpdate(row.tv_update),
         });
       }
     } catch (error) {
@@ -239,7 +245,9 @@ export class DeviceRegistry {
       }
     }
     if (!changed) return;
+    if (!same) delete row.reportChannel;
     if (row.userId !== info.userId) {
+      delete row.tvUpdate;
       // A profile switch hands the device to another account: a name one account gave it and
       // the other account's notifications stay behind.
       row.customName = null;
@@ -262,7 +270,9 @@ export class DeviceRegistry {
     if (!row) return;
     const tag = secretTag(next.secret);
     if (row.userId === next.userId && row.sid === next.sid && row.secretTag === tag) return;
+    delete row.reportChannel;
     if (row.userId !== next.userId) {
+      delete row.tvUpdate;
       row.customName = null;
       row.pushEndpoint = null;
     }
@@ -310,11 +320,35 @@ export class DeviceRegistry {
         lastSeenAt: lastSeen,
         active: now - lastSeen < ACTIVE_MS,
         playing: context.playing.has(row.sid),
+        ...(row.tvUpdate && deviceKind(row.description) === "tv" ? { tvUpdate: row.tvUpdate } : {}),
         current: row.key === context.currentKey,
         expiresAt: row.expiresAt,
       });
     }
     return views.sort((a, b) => Number(b.current) - Number(a.current) || b.lastSeenAt - a.lastSeenAt);
+  }
+
+  private reportingRow(info: SessionInfo, user: UserRecord): DeviceRow | undefined {
+    const row = this.byKey.get(deviceKeyOf(info));
+    if (row && row.userId === user.id && row.sid === info.sid && deviceKind(row.description) === "tv"
+      && this.validFor(row, user, this.now())) return row;
+  }
+
+  openReportChannel(info: SessionInfo, user: UserRecord): string | undefined {
+    const row = this.reportingRow(info, user);
+    if (!row) return;
+    row.reportChannel = { id: randomBytes(18).toString("base64url"), sequence: 0 };
+    return row.reportChannel.id;
+  }
+
+  reportUpdate(info: SessionInfo, user: UserRecord, id: string, sequence: number, update: TvUpdate): boolean {
+    const row = this.reportingRow(info, user);
+    if (!row || !row.reportChannel || row.reportChannel.id !== id ||
+      !Number.isSafeInteger(sequence) || sequence <= row.reportChannel.sequence) return false;
+    row.reportChannel.sequence = sequence;
+    row.tvUpdate = update;
+    this.write(row);
+    return true;
   }
 
   nameOf(key: string): string | undefined {
@@ -463,15 +497,15 @@ export class DeviceRegistry {
     const database = this.database;
     if (!database) return;
     await database.run(
-      `INSERT INTO devices (id, device_key, user_id, sid, secret_tag, description, reported_name, custom_name, address, first_seen, last_seen, expires_at, max_expires_at, push_endpoint)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO devices (id, device_key, user_id, sid, secret_tag, description, reported_name, custom_name, address, first_seen, last_seen, expires_at, max_expires_at, push_endpoint, tv_update)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(device_key) DO UPDATE SET id = excluded.id, user_id = excluded.user_id, sid = excluded.sid,
          secret_tag = excluded.secret_tag, description = excluded.description, reported_name = excluded.reported_name,
          custom_name = excluded.custom_name, address = excluded.address, first_seen = excluded.first_seen,
          last_seen = excluded.last_seen, expires_at = excluded.expires_at, max_expires_at = excluded.max_expires_at,
-         push_endpoint = excluded.push_endpoint`,
+         push_endpoint = excluded.push_endpoint, tv_update = excluded.tv_update`,
       [row.id, row.key, row.userId, row.sid, row.secretTag, row.description, row.reportedName, row.customName,
-        row.address, row.firstSeen, row.lastSeen, row.expiresAt, row.maxExpiresAt, row.pushEndpoint],
+        row.address, row.firstSeen, row.lastSeen, row.expiresAt, row.maxExpiresAt, row.pushEndpoint, row.tvUpdate ? JSON.stringify(row.tvUpdate) : null],
     );
   }
 

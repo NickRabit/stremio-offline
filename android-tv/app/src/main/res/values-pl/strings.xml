@@ -361,6 +361,16 @@
   <string name="tv_passthrough">Przekazywanie</string>
   <string name="tv_version_row">Aplikacja %1$s · serwer %2$s</string>
   <string name="tv_version_mismatch">Serwer działa w wersji %1$s, ta aplikacja to %2$s. Zaktualizuj tę starszą.</string>
+  <string name="tv_update_check_now">Sprawdź aktualizacje</string>
+  <string name="tv_update_checking">Sprawdzanie aktualizacji…</string>
+  <string name="tv_update_no_update">Brak nowszej wersji na serwerze</string>
+  <string name="tv_update_unreachable">Serwer niedostępny</string>
+  <string name="tv_update_invalid_version">Nieprawidłowa wersja serwera</string>
+  <string name="tv_update_unpublished">Plik instalacyjny jeszcze niedostępny</string>
+  <string name="tv_update_storage">Za mało miejsca</string>
+  <string name="tv_update_verify">Weryfikacja aktualizacji nie powiodła się</string>
+  <string name="tv_update_permission">Zezwól na instalowanie z tej aplikacji na telewizorze</string>
+  <string name="tv_update_network">Pobieranie nie powiodło się</string>
   <string name="tv_auto_update">Automatyczne aktualizacje</string>
   <string name="tv_auto_update_note">Instaluje z GitHuba wersję aplikacji zgodną z serwerem.</string>
   <string name="tv_update_downloading">Pobieranie wersji %1$s…</string>

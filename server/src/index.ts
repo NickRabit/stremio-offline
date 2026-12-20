@@ -1428,7 +1428,7 @@ app.use("/api", restrictedMiddleware({
   isOpen: (req) => OPEN_PATHS.has(req.path),
   isInternal: (req) => internalMediaRequest(req) || Boolean(airplayRequest(req)),
 }));
-app.use("/api", sessionRenewal({
+const renewSession = sessionRenewal({
   currentSession,
   currentDevice,
   users: () => store.users(),
@@ -1438,9 +1438,13 @@ app.use("/api", sessionRenewal({
     accessClaims.delete(req);
     devicePrincipals.delete(req);
   },
-}));
+});
+const reportRequest = (req: express.Request) =>
+  req.method === "PUT" && /^\/auth\/devices\/current\/tv-update\/?$/i.test(req.path);
+app.use("/api", (req, res, next) => reportRequest(req) ? next() : renewSession(req, res, next));
 // Reads only memory; a row is written when something about the device changed, or once a day.
-app.use("/api", (req, _res, next) => {
+app.use("/api", (req, res, next) => {
+  if (reportRequest(req)) return next();
   if (installationRequests.has(req)) return next();
   const info = currentSession(req);
   const user = info ? findUserById(store.users(), info.userId) : undefined;
@@ -1458,6 +1462,10 @@ app.use("/api", (req, _res, next) => {
       } : {}),
       address: () => clientAddress(req),
     });
+    if (identify && req.get("x-tv-update") === "1" && !user.child && !restrictedMode()) {
+      const channel = devices.openReportChannel(info, user);
+      if (channel) res.set("X-TV-Update", channel);
+    }
   }
   next();
 });

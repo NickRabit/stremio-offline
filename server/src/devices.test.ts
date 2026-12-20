@@ -397,3 +397,28 @@ test("a device name header is percent-decoded and cleaned", () => {
   assert.equal(readDeviceNameHeader("%E0%A4%A"), null);
   assert.equal(readDeviceNameHeader(undefined), null);
 });
+
+test("TV observations survive restart without extending activity or following a profile switch", async (t) => {
+  const { registry, settle, reopen, clock } = await setup(t);
+  const first = account();
+  const next = account({ id: "another", secret: "next" });
+  const info = session({ device: "tv" });
+  seen(registry, info, first, true);
+  const channel = registry.openReportChannel(info, first)!;
+  clock.value += 600_000;
+  const report = {
+    model: "TV", sdk: 30, installed: "1.0.0", target: null, phase: "off", check: "unknown",
+    attemptedAt: null, checkedAt: null, failure: null, installPermission: "unknown", reportedAt: clock.value,
+  } as const;
+  assert.ok(registry.reportUpdate(info, first, channel, 1, report));
+  await settle();
+  const restored = new DeviceRegistry({ now: () => clock.value, homeNetworks: () => [] });
+  await restored.attachDatabase(await reopen());
+  const context = { playing: new Set<string>() };
+  const row = restored.list(first.id, [first], context)[0]!;
+  assert.equal(row.active, false);
+  assert.deepEqual(row.tvUpdate, report);
+  restored.adopt("tv", { ...info, sid: "new", userId: next.id, secret: next.secret });
+  assert.equal(restored.list(next.id, [next], context)[0]!.tvUpdate, undefined);
+  assert.equal(restored.reportUpdate(info, first, channel, 2, report), false);
+});

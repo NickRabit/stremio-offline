@@ -261,6 +261,32 @@ class ApiClientTest {
   }
 
   @Test
+  fun `an older server or another channel never receives an update report`() = runTest {
+    val api = client(start())
+    val channel = "a".repeat(24)
+    val payload = kotlinx.serialization.json.JsonObject(emptyMap())
+    server.enqueue(MockResponse().setBody("""{"username":"demo"}"""))
+    api.me()
+    assertNull(api.updateChannel.value)
+    api.reportTvUpdate(channel, payload)
+    assertEquals(1, server.requestCount)
+    assertEquals("1", server.takeRequest().getHeader("X-TV-Update"))
+    server.enqueue(MockResponse().setBody("""{"username":"demo"}""").setHeader("X-TV-Update", channel))
+    api.me()
+    server.takeRequest()
+    assertEquals(channel, api.updateChannel.value)
+    api.reportTvUpdate("wrong", payload)
+    assertEquals(2, server.requestCount)
+    server.enqueue(MockResponse().setResponseCode(204))
+    api.reportTvUpdate(channel, payload)
+    val sent = server.takeRequest()
+    assertEquals("PUT", sent.method)
+    assertEquals("/api/auth/devices/current/tv-update", sent.path)
+    assertEquals(channel, sent.getHeader("X-TV-Update"))
+    assertEquals("""{"sequence":1}""", sent.body.readUtf8())
+  }
+
+  @Test
   fun `me tells the server what this television calls itself, empty once cleared, nothing from a staged client`() = runTest {
     server.enqueue(MockResponse().setBody("""{"username":"demo"}"""))
     val address = start()

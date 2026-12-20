@@ -97,6 +97,18 @@ open class TvPreferences(context: Context) {
       prefs.edit().putLongOrRemove(KEY_UPDATE_FAILED_AT, value).apply()
     }
 
+  open var updateFailureCount: Int
+    get() = prefs.getInt(KEY_UPDATE_FAILURE_COUNT, 0)
+    set(value) {
+      prefs.edit().apply { if (value <= 0) remove(KEY_UPDATE_FAILURE_COUNT) else putInt(KEY_UPDATE_FAILURE_COUNT, value) }.apply()
+    }
+
+  open var updateFailedReason: String?
+    get() = prefs.getString(KEY_UPDATE_FAILED_REASON, null)
+    set(value) {
+      prefs.edit().putStringOrRemove(KEY_UPDATE_FAILED_REASON, value).apply()
+    }
+
   open var updateStagedVersion: String?
     get() = prefs.getString(KEY_UPDATE_STAGED_VERSION, null)
     set(value) {
@@ -113,6 +125,36 @@ open class TvPreferences(context: Context) {
     get() = prefs.getString(KEY_UPDATE_NEEDS_CONFIRMATION, null)
     set(value) {
       prefs.edit().putStringOrRemove(KEY_UPDATE_NEEDS_CONFIRMATION, value).apply()
+    }
+
+  open var updateServerOrigin: String?
+    get() = prefs.getString(KEY_UPDATE_SERVER_ORIGIN, null)
+    set(value) {
+      prefs.edit().putStringOrRemove(KEY_UPDATE_SERVER_ORIGIN, value).apply()
+    }
+
+  open var updateInstallToken: Long?
+    get() = prefs.longOrNull(KEY_UPDATE_INSTALL_TOKEN)
+    set(value) {
+      prefs.edit().putLongOrRemove(KEY_UPDATE_INSTALL_TOKEN, value).apply()
+    }
+
+  open var updateCheckResult: String?
+    get() = prefs.getString(KEY_UPDATE_CHECK_RESULT, null)
+    set(value) {
+      prefs.edit().putStringOrRemove(KEY_UPDATE_CHECK_RESULT, value).apply()
+    }
+
+  open var updateCheckAttemptedAt: Long?
+    get() = prefs.longOrNull(KEY_UPDATE_CHECK_ATTEMPTED_AT)
+    set(value) {
+      prefs.edit().putLongOrRemove(KEY_UPDATE_CHECK_ATTEMPTED_AT, value).apply()
+    }
+
+  open var updateCheckCheckedAt: Long?
+    get() = prefs.longOrNull(KEY_UPDATE_CHECK_CHECKED_AT)
+    set(value) {
+      prefs.edit().putLongOrRemove(KEY_UPDATE_CHECK_CHECKED_AT, value).apply()
     }
 
   private fun android.content.SharedPreferences.longOrNull(key: String): Long? =
@@ -148,9 +190,16 @@ open class TvPreferences(context: Context) {
     const val KEY_UPDATE_LAST_CHECK_AT = "update_last_check_at"
     const val KEY_UPDATE_FAILED_VERSION = "update_failed_version"
     const val KEY_UPDATE_FAILED_AT = "update_failed_at"
+    const val KEY_UPDATE_FAILURE_COUNT = "update_failure_count"
+    const val KEY_UPDATE_FAILED_REASON = "update_failed_reason"
     const val KEY_UPDATE_STAGED_VERSION = "update_staged_version"
     const val KEY_UPDATE_SESSION_ID = "update_session_id"
     const val KEY_UPDATE_NEEDS_CONFIRMATION = "update_needs_confirmation"
+    const val KEY_UPDATE_SERVER_ORIGIN = "update_server_origin"
+    const val KEY_UPDATE_INSTALL_TOKEN = "update_install_token"
+    const val KEY_UPDATE_CHECK_RESULT = "update_check_result"
+    const val KEY_UPDATE_CHECK_ATTEMPTED_AT = "update_check_attempted_at"
+    const val KEY_UPDATE_CHECK_CHECKED_AT = "update_check_checked_at"
     val IDLE_SCREEN_CHOICES = listOf(0, 5, 10, 15, 30)
   }
 }

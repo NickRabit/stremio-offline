@@ -11,16 +11,12 @@ import java.security.MessageDigest
 data class PackageFacts(val packageName: String, val versionCode: Long, val signers: Set<String>)
 
 object ApkCheck {
-  /** Pure. Package name and version code must match exactly; signers are compared only when both
-   *  sides are non-empty, and must then be equal. A null archive never matches. */
+  /** Pure. Package name, version code and the complete signer set must match. */
   fun matches(archive: PackageFacts?, installed: PackageFacts, expectedVersion: String): Boolean {
     if (archive == null) return false
     if (archive.packageName != installed.packageName) return false
     if (archive.versionCode != Versions.code(expectedVersion).toLong()) return false
-    if (archive.signers.isNotEmpty() && installed.signers.isNotEmpty() && archive.signers != installed.signers) {
-      return false
-    }
-    return true
+    return archive.signers.isNotEmpty() && archive.signers == installed.signers
   }
 
   /** `getPackageArchiveInfo` with `GET_SIGNING_CERTIFICATES or GET_SIGNATURES` on API 28+

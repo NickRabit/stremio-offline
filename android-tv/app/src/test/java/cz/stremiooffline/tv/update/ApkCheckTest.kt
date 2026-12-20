@@ -13,10 +13,10 @@ class ApkCheckTest {
   )
 
   @Test
-  fun `matching facts pass and unreadable signatures do not fail verification`() {
+  fun `matching facts pass and missing signatures fail verification`() {
     assertTrue(ApkCheck.matches(installed.copy(versionCode = Versions.code("0.7.272").toLong()), installed, "0.7.272"))
-    assertTrue(ApkCheck.matches(installed.copy(versionCode = Versions.code("0.7.272").toLong(), signers = emptySet()), installed, "0.7.272"))
-    assertTrue(ApkCheck.matches(installed.copy(versionCode = Versions.code("0.7.272").toLong()), installed.copy(signers = emptySet()), "0.7.272"))
+    assertFalse(ApkCheck.matches(installed.copy(versionCode = Versions.code("0.7.272").toLong(), signers = emptySet()), installed, "0.7.272"))
+    assertFalse(ApkCheck.matches(installed.copy(versionCode = Versions.code("0.7.272").toLong()), installed.copy(signers = emptySet()), "0.7.272"))
   }
 
   @Test

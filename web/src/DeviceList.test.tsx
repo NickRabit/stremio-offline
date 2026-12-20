@@ -317,3 +317,22 @@ describe("linkPushAfterSignIn", () => {
     expect(subscription).toHaveBeenCalledTimes(1);
   });
 });
+
+it("shows a dated TV report with separate installation and check outcomes", async () => {
+  const tvUpdate = {
+    installed: "0.7.282", target: "0.7.283", sdk: 31, model: "TPM191E", phase: "confirmation",
+    failure: null, check: "unavailable", reportedAt: NOW, attemptedAt: NOW, checkedAt: NOW - 10000,
+    installPermission: "blocked",
+  } as const;
+  vi.spyOn(api, "devices").mockResolvedValue({
+    devices: [device({ id: "tv", kind: "tv", tvUpdate }), device({ id: "old", remembered: true, tvUpdate })],
+    persistent: true,
+  });
+  await act(async () => { root.render(<AccountDevices session={session()} onNotify={() => undefined} onError={() => undefined}/>); });
+  await flush();
+  expect(row("tv").querySelector("summary")?.textContent).toContain("0.7.282 → 0.7.283");
+  expect(row("tv").textContent).toContain("Confirm on the TV");
+  expect(row("tv").textContent).toContain("Could not reach the server");
+  expect(row("tv").textContent).toContain("TPM191E");
+  expect(row("old").querySelector("details")).toBeNull();
+});

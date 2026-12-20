@@ -1,0 +1,46 @@
+const checks = ["unknown", "checking", "ok", "unavailable", "invalid"] as const;
+const phases = ["off", "idle", "downloading", "ready", "installing", "confirmation", "failed"] as const;
+const failures = ["unpublished", "network", "storage", "verification", "install"] as const;
+const permissions = ["unknown", "allowed", "blocked"] as const;
+
+export interface TvUpdate {
+  model: string;
+  sdk: number;
+  installed: string;
+  target: string | null;
+  installPermission: typeof permissions[number];
+  check: typeof checks[number];
+  phase: typeof phases[number];
+  failure: typeof failures[number] | null;
+  checkedAt: number | null;
+  attemptedAt: number | null;
+  reportedAt: number;
+}
+
+const oneOf = <T extends string>(values: readonly T[], value: unknown): value is T =>
+  typeof value === "string" && values.some((entry) => entry === value);
+const date = (value: unknown): value is number | null => value === null ||
+  (typeof value === "number" && Number.isSafeInteger(value) && value > 0 && value <= 8640000000000000);
+const version = (value: unknown): value is string =>
+  typeof value === "string" && /^\d{1,5}\.\d{1,5}\.\d{1,6}$/.test(value);
+
+export function readTvUpdate(value: unknown, reportedAt: number): TvUpdate | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value) || !date(reportedAt)) return;
+  const { model, sdk, installed, target, installPermission, check, phase, failure, checkedAt, attemptedAt } =
+    value as Record<string, unknown>;
+  if (typeof model !== "string" || !model.trim() || model.length > 80 || /[\p{Cc}\p{Cf}]/u.test(model)
+    || typeof sdk !== "number" || !Number.isInteger(sdk) || sdk < 1 || sdk > 999
+    || !version(installed) || !(target === null || version(target))
+    || !oneOf(permissions, installPermission) || !oneOf(checks, check) || !oneOf(phases, phase)
+    || !(failure === null || oneOf(failures, failure)) || (phase === "failed") !== (failure !== null)
+    || !date(checkedAt) || !date(attemptedAt)) return;
+  return { model, sdk, installed, target, installPermission, check, phase, failure, checkedAt, attemptedAt, reportedAt };
+}
+
+export function storedTvUpdate(json: string | null): TvUpdate | undefined {
+  if (!json) return;
+  try {
+    const value = JSON.parse(json);
+    if (typeof value?.reportedAt === "number") return readTvUpdate(value, value.reportedAt);
+  } catch { /* A bad optional report must not prevent device recovery. */ }
+}

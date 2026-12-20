@@ -15,6 +15,7 @@ import okhttp3.Request
 sealed interface DownloadResult {
   data object Done : DownloadResult
   data object NotFound : DownloadResult
+  data object Storage : DownloadResult
   data class Failed(val reason: String) : DownloadResult
 }
 
@@ -50,6 +51,10 @@ class ApkDownloader(
         if (response.code == 404) return@withContext DownloadResult.NotFound
         if (!response.isSuccessful) return@withContext DownloadResult.Failed("HTTP ${response.code}")
         if (response.body.contentLength() > maxBytes) return@withContext DownloadResult.Failed("too large")
+        val required = response.body.contentLength()
+        if (required >= 0 && target.parentFile?.usableSpace?.let { it < required + 1024 * 1024 } == true) {
+          return@withContext DownloadResult.Storage
+        }
 
         var written = 0L
         FileOutputStream(part).use { output ->
@@ -65,15 +70,16 @@ class ApkDownloader(
             }
           }
         }
-        if (target.exists() && !target.delete()) return@withContext DownloadResult.Failed("could not replace file")
-        if (!part.renameTo(target)) return@withContext DownloadResult.Failed("could not save file")
+        if (target.exists() && !target.delete()) return@withContext DownloadResult.Storage
+        if (!part.renameTo(target)) return@withContext DownloadResult.Storage
         return@withContext DownloadResult.Done
       }
     } catch (error: CancellationException) {
       throw error
     } catch (error: Exception) {
       ensureActive()
-      DownloadResult.Failed(error.message ?: error.javaClass.simpleName)
+      if (target.parentFile?.usableSpace?.let { it < 1024 * 1024 } == true) DownloadResult.Storage
+      else DownloadResult.Failed(error.message ?: error.javaClass.simpleName)
     } finally {
       cancel?.dispose()
       if (part.exists()) part.delete()
