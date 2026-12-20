@@ -1221,7 +1221,11 @@ fun PlayerScreen(
   val addonChoice = state.subtitle as? SubtitleChoice.Addon
   val sidecarActive = sidecar != null && embeddedChoice != null
   val resolvedAddonId = addonChoice?.let { state.subtitleIds[it.subtitleId] ?: it.subtitleId }
-  val localPlayedPath = playedStream?.takeIf { Streams.isLocalStream(it) }?.localPath
+  // A library view or a Continue card offers no source rows, so the file the target names stands in.
+  // A source chosen in the player becomes the played row, and then no path is guessed; the server
+  // answers "unsupported" for anything but a library file anyway.
+  val localPlayedPath = playedStream?.let { played -> played.localPath?.takeIf { Streams.isLocalStream(played) } }
+    ?: currentTarget.path?.takeIf { playedStream == null }
   val autoSyncKey = addonChoice?.subtitleId?.takeIf { localPlayedPath != null }?.let {
     "$it|$localPlayedPath|${state.audioTrackIndex}"
   }

@@ -55,6 +55,12 @@ interface Subscriber {
   settled: boolean;
 }
 
+interface Accepted {
+  key: string;
+  controller: AbortController;
+  superseded: boolean;
+}
+
 interface Job {
   key: string;
   request: SyncRequest;
@@ -157,6 +163,8 @@ export class SubtitleSyncRunner {
   private readonly bySession = new Map<string, Job>();
   private running: Job | undefined;
   private waiting: Job | undefined;
+  /** Requests still reading, hashing or waiting on the cache, per playback session. */
+  private readonly accepted = new Map<string, Set<Accepted>>();
 
   constructor(deps: {
     playback: Pick<PlaybackManager, "syncSource" | "conversionStarting" | "onStopped">;
@@ -175,21 +183,58 @@ export class SubtitleSyncRunner {
   async run(request: SyncRequest, signal: AbortSignal): Promise<SyncAnswer> {
     if (signal.aborted) return { outcome: "unsure" };
     const controller = new AbortController();
+    const entry: Accepted = { key: joinKey(request), controller, superseded: false };
+    // Taken before the first await: the newest choice in a session is the one that counts, however
+    // the reads of an older one interleave with it, and the measurement it no longer wants stops.
+    this.accept(request.sessionId, entry);
     const onAbort = () => controller.abort();
     signal.addEventListener("abort", onAbort, { once: true });
+    const unsubscribeStop = this.playback.onStopped(request.sessionId, onAbort);
     const deadline = this.now() + this.deadlineMs;
     const timer = setTimeout(onAbort, Math.min(MAX_TIMER_MS, Math.max(0, deadline - this.now())));
     timer.unref();
+    // A file lookup or a read that cannot be cancelled must not hold the caller past the deadline.
+    const stopped = new Promise<SyncAnswer>((resolve) => {
+      controller.signal.addEventListener("abort", () => resolve({ outcome: "unsure" }), { once: true });
+    });
+    const work = this.runWithDeadline(request, controller.signal, deadline);
+    work.catch(() => undefined);
 
     try {
-      return await this.runWithDeadline(request, controller.signal, deadline);
+      const answer = await Promise.race([work, stopped]);
+      if (entry.superseded) throw new SyncSuperseded();
+      return answer;
     } catch (error) {
+      if (entry.superseded) throw new SyncSuperseded();
       if (controller.signal.aborted) return { outcome: "unsure" };
       throw error;
     } finally {
       clearTimeout(timer);
       signal.removeEventListener("abort", onAbort);
+      unsubscribeStop();
+      this.release(request.sessionId, entry);
     }
+  }
+
+  private accept(sessionId: string, entry: Accepted): void {
+    const entries = this.accepted.get(sessionId) ?? new Set<Accepted>();
+    for (const other of entries) {
+      if (other.key === entry.key) continue;
+      other.superseded = true;
+      other.controller.abort();
+      entries.delete(other);
+    }
+    entries.add(entry);
+    this.accepted.set(sessionId, entries);
+    const job = this.bySession.get(sessionId);
+    if (job && job.key !== entry.key) this.supersede(job);
+  }
+
+  private release(sessionId: string, entry: Accepted): void {
+    const entries = this.accepted.get(sessionId);
+    if (!entries) return;
+    entries.delete(entry);
+    if (!entries.size) this.accepted.delete(sessionId);
   }
 
   private async runWithDeadline(request: SyncRequest, signal: AbortSignal, deadline: number): Promise<SyncAnswer> {
@@ -254,11 +299,9 @@ export class SubtitleSyncRunner {
     const existing = this.jobs.get(job.key);
     if (existing) return this.subscribe(existing, signal, deadline);
 
+    // Another selection's job of this session was superseded when this request was accepted.
     const sessionJob = this.bySession.get(job.request.sessionId);
-    if (sessionJob) {
-      if (sessionJob.state === "running" && this.waiting) return Promise.reject(new SyncBusy());
-      this.supersede(sessionJob);
-    }
+    if (sessionJob) this.supersede(sessionJob);
 
     const answer = new Promise<SyncAnswer>((resolve, reject) => {
       const subscriber: Subscriber = {

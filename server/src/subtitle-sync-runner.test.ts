@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
@@ -309,4 +310,70 @@ test("FFmpeg decodes each window on one thread, set as an input option", () => {
   assert.ok(threads >= 0 && threads < input, args.join(" "));
   assert.equal(args[threads + 1], "1");
   assert.deepEqual(args.slice(args.indexOf("-map"), args.indexOf("-map") + 2), ["-map", "0:a:2"]);
+});
+
+test("an older choice still reading its subtitle cannot supersede the newer one", async (t) => {
+  const harness = await setup(t);
+  let releaseOld!: () => void;
+  const oldRead = new Promise<void>((resolve) => { releaseOld = resolve; });
+  const older = harness.runner.run(harness.request({
+    subtitleKey: "old",
+    readVtt: async () => { await oldRead; return shiftedVtt(3.5); },
+  }), new AbortController().signal);
+  const olderRejected = assert.rejects(older, SyncSuperseded);
+  const newer = harness.runner.run(harness.request({ subtitleKey: "new" }), new AbortController().signal);
+  await tick();
+  releaseOld();
+  await olderRejected;
+  assert.equal((await newer).outcome, "shifted");
+});
+
+test("the deadline and a stopped session also end the preparation", async (t) => {
+  const harness = await setup(t, { deadlineMs: 15 });
+  const never = new Promise<string>(() => {});
+  const late = harness.runner.run(harness.request({ resolveLibraryFile: () => never }), new AbortController().signal);
+  const settled = await Promise.race([late, new Promise((resolve) => setTimeout(() => resolve("pending"), 200))]);
+  assert.deepEqual(settled, { outcome: "unsure" });
+
+  const stopped = await setup(t);
+  const pending = stopped.runner.run(stopped.request({ resolveLibraryFile: () => never }), new AbortController().signal);
+  await tick();
+  stopped.stop("session-a");
+  const answer = await Promise.race([pending, new Promise((resolve) => setTimeout(() => resolve("pending"), 200))]);
+  assert.deepEqual(answer, { outcome: "unsure" });
+});
+
+test("a newer choice answered from the cache still stops the session's older measurement", async (t) => {
+  const held = heldExtract();
+  const harness = await setup(t, { extract: held.extract });
+  const cached = harness.request({ subtitleKey: "cached", readVtt: async () => "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\ncached\n" });
+  harness.cache.values.set(harness.cache.id({
+    userId: "usr_00000001",
+    subtitleHash: createHash("sha256").update("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\ncached\n").digest("hex"),
+    sourceKey: createHash("sha256").update(["lib_00000001", "movies/film.mkv", 0, (await stat(harness.target)).mtimeMs].join("\0")).digest("hex"),
+    audioStream: 0,
+  }), { outcome: "inStep" });
+  const older = harness.runner.run(harness.request({ subtitleKey: "old" }), new AbortController().signal);
+  const olderRejected = assert.rejects(older, SyncSuperseded);
+  await held.entered;
+  assert.deepEqual(await harness.runner.run(cached, new AbortController().signal), { outcome: "inStep" });
+  await olderRejected;
+  assert.equal(held.signals[0]!.aborted, true);
+  assert.equal(harness.cache.puts.length, 0);
+});
+
+test("with the queue full, a session's new choice still stops its own old measurement", async (t) => {
+  const held = heldExtract();
+  const harness = await setup(t, { extract: held.extract });
+  const own = harness.runner.run(harness.request({ sessionId: "session-a", subtitleKey: "old" }), new AbortController().signal);
+  const ownRejected = assert.rejects(own, SyncSuperseded);
+  await held.entered;
+  const other = harness.runner.run(harness.request({ sessionId: "session-b", subtitleKey: "b" }), new AbortController().signal);
+  await tick();
+  const replacement = harness.runner.run(harness.request({ sessionId: "session-a", subtitleKey: "new" }), new AbortController().signal);
+  await ownRejected;
+  assert.equal(held.signals[0]!.aborted, true);
+  // The other session keeps its turn, and the freed place lets the new choice wait behind it.
+  assert.equal((await other).outcome, "shifted");
+  assert.equal((await replacement).outcome, "shifted");
 });

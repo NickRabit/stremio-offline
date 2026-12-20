@@ -50,7 +50,7 @@ class SubtitleAutoSyncTest {
     )
   }
 
-  private fun mount(api: FakeTvApi, library: Boolean = true) {
+  private fun mount(api: FakeTvApi, library: Boolean = true, offered: Boolean = true) {
     val target = if (library) {
       PlayTarget(key = "file:$path", title = "Heat", resume = false, path = path)
     } else {
@@ -63,7 +63,9 @@ class SubtitleAutoSyncTest {
         subtitleTarget = "tt0113277",
       )
     }
-    val sources = if (library) {
+    val sources = if (!offered) {
+      emptyList()
+    } else if (library) {
       listOf(StreamDto(sourceId = "src:$path", kind = "library", playable = true, localPath = path))
     } else {
       listOf(StreamDto(sourceId = "src1", kind = "http", playable = true))
@@ -85,6 +87,15 @@ class SubtitleAutoSyncTest {
       listOf(SubtitleSyncCall("p1", "sid-resolved", "cs", 0, "cs OpenSubtitles v3")),
       api.subtitleSyncRequests,
     )
+  }
+
+  @Test
+  fun `a library file started with no offered source rows is timed too`() {
+    val api = api()
+    mount(api, offered = false)
+
+    compose.waitUntil(5_000) { api.subtitleSyncRequests.isNotEmpty() }
+    assertEquals("sid-resolved", api.subtitleSyncRequests.single().subtitleId)
   }
 
   @Test

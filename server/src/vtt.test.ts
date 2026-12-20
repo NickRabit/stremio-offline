@@ -66,3 +66,14 @@ test("transformVtt never writes a cue whose rounded end is at its start", () => 
   assert.doesNotMatch(transformed, /00:00:00\.000 --> 00:00:00\.000/);
   assert.match(transformed, /00:00:02\.000 --> 00:00:03\.000\nsecond/);
 });
+
+test("offset and delay alone are written exactly as before automatic timing", () => {
+  // The pre-0.7.287 shift, verbatim: one shift of offset minus delay, no rounding.
+  const stamp = (value: number) => { const total = Math.max(0, value); return `${String(Math.floor(total / 3600)).padStart(2, "0")}:${String(Math.floor((total % 3600) / 60)).padStart(2, "0")}:${(total % 60).toFixed(3).padStart(6, "0")}`; };
+  const before = (start: number, end: number, shift: number) => `${stamp(start - shift)} --> ${stamp(end - shift)}`;
+  const source = "WEBVTT\n\n00:00:02.000 --> 00:00:04.000\nline\n";
+  for (const [offset, delay] of [[0.0005, 0], [0, -0.0005], [0.3, 0.1], [1.0004, 0.7]]) {
+    assert.ok(transformVtt(source, { offset, delay }).includes(before(2, 4, offset - delay)), `${offset} ${delay}`);
+  }
+  assert.match(transformVtt(source, { offset: 0.0005 }), /00:00:02\.000 --> 00:00:03\.999/);
+});

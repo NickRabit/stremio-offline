@@ -199,6 +199,11 @@ Hello`;
     assert.deepEqual(dialogueCues(vtt), [{ start: 5, end: 6 }]);
   });
 
+  it("reads only the cues the served subtitle moves", () => {
+    const vtt = "WEBVTT\n\n00:00:02.000  -->  00:00:04.000\nHello\n\n00:00:05.000 --> 00:00:06.000\nThere";
+    assert.deepEqual(dialogueCues(vtt), [{ start: 5, end: 6 }]);
+  });
+
   it("merges overlapping dialogue cues", () => {
     const vtt = `WEBVTT
 
@@ -332,6 +337,12 @@ const FILM_SECONDS = 110 * 60;
 const SPEECH = timeline(FILM_SECONDS, 41);
 
 describe("sync measurement", () => {
+  it("does not let silent windows vouch for a timing at the edge of the search", () => {
+    const silent = new Map([[0, []], [1, []], [2, []]]);
+    const result = measureSync(syncWindows(FILM_SECONDS, SPEECH, silent), inverseTransform(SPEECH, 1, -90), FILM_SECONDS);
+    assert.deepEqual(result, { outcome: "unsure" });
+  });
+
   for (const shift of [3.5, -7.3, 42]) {
     it(`recovers a ${shift} second correction`, () => {
       const result = measureSync(syncWindows(FILM_SECONDS, SPEECH), inverseTransform(SPEECH, 1, shift), FILM_SECONDS);

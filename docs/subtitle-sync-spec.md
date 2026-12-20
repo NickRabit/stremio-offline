@@ -56,7 +56,8 @@ guesses.
 
 The subtitle is read exactly as `/api/subtitle/:id` serves it: decoded with
 the same `lang` the client sends, converted to WebVTT, with no offset, delay or
-stretch. The text is then cleaned:
+stretch. Only cues whose timing line the serving code moves are read, so a cue
+it would leave in place never decides how far the others move. The text is then cleaned:
 
 - **Dropped cues:**
   - cues whose text, once tags are stripped, is only sound description:
@@ -101,7 +102,9 @@ energy reaches both of these:
 
 A 150 ms minimum run and a 200 ms hangover, split evenly before and after the
 run, turn the frames into speech segments. A window where more than 70 % of
-frames count as speech is discarded as noise-dominated. Steady sound (a held
+frames count as speech is discarded as noise-dominated, and one where fewer
+than 5 % do is discarded as too quiet: its correlation curve is flat, and a
+flat curve would vouch for the first shift searched. Steady sound (a held
 chord, constant noise) and silence never clear the floor.
 
 **Why loudness alone.** The first design added spectral tests: at least 55 % of
@@ -189,7 +192,15 @@ did an episode whose separate subtitle file belongs to another release.
   request from a session that has since chosen another subtitle or audio track,
   or another source, replaces that session's waiting one and cancels its
   running one. When the queue is full the answer is `409 busy`.
-- **Deadline:** 90 s, counted from the request, queueing included.
+  - The newest choice is taken the moment its request arrives, before any
+    read: an older choice still reading its subtitle is answered `409
+    superseded` and cannot displace it. A new choice answered from the cache
+    still cancels the session's older measurement, and so does one that finds
+    the queue full.
+- **Deadline:** 90 s, counted from the request, queueing included. It covers
+  the preparation too (resolving the file, reading the subtitle, the cache), as
+  does the session stopping, so a read that cannot be cancelled never holds the
+  caller past it.
 - **Cancellation.** The FFmpeg child is spawned through `media-tools`
   (`runMedia`/`trackMedia`), so server shutdown kills it. In addition, the
   measurement holds its own `AbortController`, aborted by any of these:

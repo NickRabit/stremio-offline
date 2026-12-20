@@ -1,3 +1,4 @@
+import { servedTimingLine } from "./vtt.js";
 export const SYNC = {
   sampleRate: 16_000,
   fftSize: 512,
@@ -9,6 +10,7 @@ export const SYNC = {
   speechMinRunSeconds: 0.15,
   speechHangoverSeconds: 0.2,
   noiseDominatedFraction: 0.7,
+  minSpeechFraction: 0.05,
   cueMaxSeconds: 8,
   windowCount: 4,
   windowSeconds: 300,
@@ -131,7 +133,8 @@ export function dialogueCues(vtt: string): CueSpan[] {
     if (timingIndex < 0) continue;
 
     const timing = TIMING_LINE.exec(lines[timingIndex].trim());
-    if (!timing) continue;
+    // A cue the served subtitle would not move must not decide how far the others move.
+    if (!timing || !servedTimingLine(lines[timingIndex])) continue;
     const start = parseTimestamp(timing[1]);
     const end = parseTimestamp(timing[2]);
     if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || end - start > SYNC.cueMaxSeconds) continue;
@@ -227,11 +230,21 @@ export function speechFrames(pcm: Int16Array, sampleRate: number): Uint8Array {
   return smoothSpeech(candidates, minRun, hangover);
 }
 
-export function noiseDominated(frames: Uint8Array): boolean {
-  if (frames.length === 0) return false;
+function speechFraction(frames: Uint8Array): number {
+  if (frames.length === 0) return 0;
   let speech = 0;
   for (const frame of frames) speech += frame === 0 ? 0 : 1;
-  return speech / frames.length > SYNC.noiseDominatedFraction;
+  return speech / frames.length;
+}
+
+export function noiseDominated(frames: Uint8Array): boolean {
+  return speechFraction(frames) > SYNC.noiseDominatedFraction;
+}
+
+/** A window too quiet to say anything: its correlation curve is flat, and a flat curve peaks at
+ *  the first shift searched, which would count as support for -90 s. */
+export function tooQuiet(frames: Uint8Array): boolean {
+  return speechFraction(frames) < SYNC.minSpeechFraction;
 }
 
 export function windowPlan(
@@ -503,7 +516,7 @@ export function measureSync(windows: SyncWindow[], cues: CueSpan[], duration: nu
   if (windows.length < SYNC.minUsableWindows || cues.length === 0 || !(duration > 0)) return { outcome: "unsure" };
 
   const prepared = windows.map(prepareWindow);
-  const usable = prepared.filter((window) => window.frames.length > 0 && !noiseDominated(window.frames));
+  const usable = prepared.filter((window) => window.frames.length > 0 && !noiseDominated(window.frames) && !tooQuiet(window.frames));
   if (usable.length < SYNC.minUsableWindows) return { outcome: "unsure" };
 
   const eligible = SYNC.stretches

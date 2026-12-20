@@ -7,13 +7,25 @@ const cueStamp = (value: number) => { const total = Math.max(0, value); return `
 // Blocks are found by their blank lines, which a file saved on Windows spells "\r\n\r\n".
 export function transformVtt(text: string, transform: { offset?: number; delay?: number; sync?: number; stretch?: number } = {}) {
   const { offset = 0, delay = 0, sync = 0, stretch = 1 } = transform;
+  const corrected = sync !== 0 || stretch !== 1;
   return text.replace(/\r\n?/g, "\n").split(/\n\n+/).map((block) => {
     const match = block.match(CUE); if (!match) return block;
+    if (!corrected) {
+      // Offset and delay alone are written exactly as before the automatic timing existed.
+      const shift = offset - delay;
+      const end = cueSeconds(match[2]) - shift; if (end <= 0) return "";
+      return block.replace(CUE, `${cueStamp(cueSeconds(match[1]) - shift)} --> ${cueStamp(end)}`);
+    }
     // Judged on the milliseconds that are written, so no cue comes out with an end at its start.
     const end = toMillis(cueSeconds(match[2]) * stretch + sync + delay - offset); if (end <= 0) return "";
     const start = Math.max(0, toMillis(cueSeconds(match[1]) * stretch + sync + delay - offset)); if (end <= start) return "";
     return block.replace(CUE, `${cueStamp(start)} --> ${cueStamp(end)}`);
   }).filter(Boolean).join("\n\n");
+}
+
+/** Whether [transformVtt] moves this timing line: the measurement reads only the cues it serves. */
+export function servedTimingLine(line: string): boolean {
+  return CUE.test(line);
 }
 
 export function shiftVtt(text: string, offset: number) {
