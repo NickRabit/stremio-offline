@@ -2669,7 +2669,6 @@ export const pl: Catalog = {
   "tv.versionRow": "Aplikacja {app} · serwer {server}",
   "tv.versionMismatch": "Serwer działa w wersji {server}, ta aplikacja to {app}. Zaktualizuj tę starszą.",
   "tvUpdate.ready": "Gotowe do instalacji",
-  "tvUpdate.checkNow": "Sprawdź aktualizacje",
   "tvUpdate.checking": "Sprawdzanie aktualizacji…",
   "tvUpdate.noUpdate": "Brak nowszej wersji na serwerze",
   "tvUpdate.unreachable": "Serwer niedostępny",

@@ -768,9 +768,12 @@ class AppUpdaterTest {
     val updater = readyUpdater(sdk = 31, file = true)
     updater.installNow()
     runCurrent()
+    updater.offerShown()
     updater.onInstallStatus(51, TARGET, PackageInstaller.STATUS_FAILURE_ABORTED, null, "cancelled")
 
-    assertEquals(UpdateState.Failed(TARGET, UpdateFailure.Install), updater.state.value)
+    assertEquals(UpdateState.NeedsConfirmation(TARGET), updater.state.value)
+    assertTrue(updater.offerDue())
+    assertNull(preferences.updateFailedAt)
     assertNull(preferences.updateSessionId)
     assertTrue(updatesDir.resolve(UpdatePolicy.assetName(TARGET)).isFile)
 
@@ -778,6 +781,33 @@ class AppUpdaterTest {
     runCurrent()
     assertEquals(1, installer.stages.size)
     assertEquals(installer.stages.last(), installer.commits.last().first)
+  }
+
+  @Test
+  fun `cancelling Android confirmation survives restart without a silent retry or download`() = runTest(dispatcher) {
+    val first = readyUpdater(sdk = 31, file = true)
+    first.refresh(force = true) { TARGET }
+    runCurrent()
+    first.offerShown()
+    first.installNow()
+    runCurrent()
+    first.onInstallStatus(51, TARGET, PackageInstaller.STATUS_FAILURE_ABORTED, null, null)
+    val next = updater(sdk = 31)
+    next.refresh(force = true) { TARGET }
+    runCurrent()
+    assertEquals(UpdateState.NeedsConfirmation(TARGET), next.state.value)
+    assertTrue(next.offerDue())
+    next.offerShown()
+    next.onStop(userLeaving = true, screenInteractive = true)
+    advanceTimeBy(UpdatePolicy.COMMIT_DELAY_MS)
+    runCurrent()
+    assertFalse(next.offerDue())
+    assertEquals(1, installer.commits.size)
+    assertTrue(installer.stages.isEmpty())
+    next.installNow()
+    runCurrent()
+    assertEquals(2, installer.commits.size)
+    assertEquals(1, installer.stages.size)
   }
 
   @Test

@@ -183,6 +183,7 @@ class AppUpdater internal constructor(
       if (!isCurrent(request, scopeId)) return
       val now = clock()
       publishCheckLocked(UpdateCheck(UpdateCheck.OK, mutableCheck.value.attemptedAt, now))
+      AppLog.info("Update versions", mapOf("installed" to appVersion, "server" to version))
       val target = UpdatePolicy.target(appVersion, version)
       if (target == null) {
         confirmedTarget = null
@@ -224,6 +225,11 @@ class AppUpdater internal constructor(
       if (!isCurrent(request, scopeId)) return
       val staged = preferences.updateStagedVersion
       val session = preferences.updateSessionId
+      if (staged == target && preferences.updateNeedsConfirmation == target && verifiedFile(target).isFile) {
+        confirmedTarget = target
+        transition(UpdateState.NeedsConfirmation(target))
+        return
+      }
       if (staged == target && session != null && installer.exists(appContext, session)) {
         retained = true
         clearFailureLocked()
@@ -483,6 +489,7 @@ class AppUpdater internal constructor(
   }
 
   override fun offerShown() {
+    AppLog.info("Update offered", mapOf("version" to (state.value.versionOrNull() ?: "-")))
     preferences.updateOfferShownAt = clock()
   }
 
@@ -562,6 +569,7 @@ class AppUpdater internal constructor(
       if (sessionId != savedSession || version != savedVersion || (suppliedToken != null && suppliedToken != savedToken)) {
         return
       }
+      AppLog.info("Update installer result", mapOf("version" to version, "status" to status.toString()))
       when (status) {
         PackageInstaller.STATUS_PENDING_USER_ACTION -> {
           if (manualToken == savedToken && foreground && confirm != null) {
@@ -572,6 +580,17 @@ class AppUpdater internal constructor(
             manualToken = null
             transition(UpdateState.NeedsConfirmation(version))
           }
+        }
+        PackageInstaller.STATUS_FAILURE_ABORTED -> {
+          // A dismissed Android dialog leaves the verified APK usable, but its session is finished.
+          manualToken = null
+          eligibleExit = false
+          cancelCommitLocked()
+          preferences.updateSessionId = null
+          preferences.updateNeedsConfirmation = version
+          preferences.updateOfferShownAt = null
+          clearFailureLocked()
+          transition(UpdateState.NeedsConfirmation(version))
         }
         PackageInstaller.STATUS_SUCCESS -> {
           confirmedTarget = null
@@ -650,6 +669,11 @@ class AppUpdater internal constructor(
         return
       }
 
+      if (preferences.updateNeedsConfirmation == version) {
+        preferences.updateSessionId = null
+        transition(UpdateState.NeedsConfirmation(version))
+        return
+      }
       val reason = failedReasonLocked()
       val blocked = preferences.updateFailedVersion == version &&
         (reason == UpdateFailure.Verify ||
@@ -789,6 +813,7 @@ class AppUpdater internal constructor(
     preferences.updateSessionId = null
     preferences.updateNeedsConfirmation = null
     manualToken = null
+    AppLog.info("Update failure", mapOf("version" to version, "reason" to failure.name))
     val attempts = if (preferences.updateFailedVersion == version) preferences.updateFailureCount + 1 else 1
     preferences.updateFailedVersion = version
     preferences.updateFailedAt = clock()
@@ -851,6 +876,7 @@ class AppUpdater internal constructor(
   }
 
   private fun publishCheckLocked(next: UpdateCheck) {
+    AppLog.info("Update check", mapOf("result" to next.result))
     mutableCheck.value = next
     preferences.updateCheckResult = next.result
     preferences.updateCheckAttemptedAt = next.attemptedAt

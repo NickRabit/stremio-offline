@@ -2669,7 +2669,6 @@ export const ru: Catalog = {
   "tv.versionRow": "Приложение {app} · сервер {server}",
   "tv.versionMismatch": "Сервер работает под версией {server}, приложение — {app}. Обновите то, что старше.",
   "tvUpdate.ready": "Готово к установке",
-  "tvUpdate.checkNow": "Проверить обновления",
   "tvUpdate.checking": "Проверка обновлений…",
   "tvUpdate.noUpdate": "На сервере нет более новой версии",
   "tvUpdate.unreachable": "Сервер недоступен",

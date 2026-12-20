@@ -2761,7 +2761,6 @@ export const cs: Catalog = {
   "tv.versionRow": "Aplikace {app} · server {server}",
   "tv.versionMismatch": "Server běží ve verzi {server}, aplikace je {app}. Aktualizujte tu starší.",
   "tvUpdate.ready": "Připraveno k instalaci",
-  "tvUpdate.checkNow": "Zkontrolovat aktualizace",
   "tvUpdate.checking": "Kontroluji aktualizace…",
   "tvUpdate.noUpdate": "Server nemá novější verzi",
   "tvUpdate.unreachable": "Server není dostupný",

@@ -150,18 +150,14 @@ class SettingsAutoUpdateTest {
   }
 
   @Test
-  fun `a failed server check is visible and can be retried with the remote`() {
+  fun `a failed automatic check is visible in settings`() {
     val updates = FakeUpdateController(state = UpdateState.Current)
     updates.check.value = UpdateCheck(UpdateCheck.UNAVAILABLE, 100, null)
     mount(updates)
-    val action = compose.onNodeWithTag("settings_row_check_update")
-    action.assertTextContains("Could not reach the server", substring = true).requestFocus()
-    press(Key.DirectionCenter)
-    assertEquals(1, updates.checkCalls)
+    val row = compose.onNodeWithTag(TagSettingsRowAutoUpdate)
+    row.assertTextContains("Could not reach the server", substring = true)
     updates.check.value = UpdateCheck(UpdateCheck.OK, 200, 201)
-    action.assertTextContains("No newer version", substring = true)
-    updates.enabled.value = false
-    action.assertDoesNotExist()
+    row.assertTextContains("No newer version", substring = true)
   }
 
   private fun mount(

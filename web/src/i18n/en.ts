@@ -2765,7 +2765,6 @@ export const en = {
   "tv.versionRow": "App {app} · server {server}",
   "tv.versionMismatch": "The server runs {server}, this app is {app}. Update the one that is older.",
   "tvUpdate.ready": "Ready to install",
-  "tvUpdate.checkNow": "Check for updates",
   "tvUpdate.checking": "Checking for updates…",
   "tvUpdate.noUpdate": "No newer version on the server",
   "tvUpdate.unreachable": "Could not reach the server",

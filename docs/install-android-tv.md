@@ -15,13 +15,11 @@ checks when the app starts or comes back to the foreground, and at most every
 30 minutes. Turn automatic updates on or off under **Settings → Automatic
 updates**.
 
-With automatic updates enabled, choose **Settings → Check for updates** to
-check immediately. The TV distinguishes an unreachable server from an invalid
+**Settings → Automatic updates** distinguishes an unreachable server from an invalid
 version, a missing release file, insufficient space, a failed download and an
 unverified APK. A successful version check alone does not mean an update was
 installed. Transient failures retry on a subsequent eligible check after an
-hour, then after six hours. Verification failures require an explicit retry or
-a new target.
+hour, then after six hours. Verification failures stop automatic retries for that version.
 
 On Android 12 and newer the app requests installation after you leave or
 the screen turns off. Returning during the three-second delay cancels that
@@ -32,7 +30,9 @@ Nothing wakes the TV on a schedule.
 If Android asks for permission, allow **Install unknown apps** for Stremio
 Offline, return to Settings and select **Install version X**. Android may
 still require confirmation. Android 7–11 requires confirmation for each
-release. Home offers that action at most once a day. Use just one updater
+release. Choosing **Later** on Home postpones the offer for a day. Cancelling
+the Android installation dialog keeps the APK and makes the offer available
+again on Home. The next install requires your confirmation. Use just one updater
 for this package to avoid competing installs.
 
 The [device list](users.md#signed-in-devices) shows the last observed version
