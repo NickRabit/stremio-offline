@@ -24,6 +24,7 @@ import cz.stremiooffline.tv.ui.FakeTvApi
 import cz.stremiooffline.tv.update.FakeUpdateController
 import cz.stremiooffline.tv.update.LocalUpdates
 import cz.stremiooffline.tv.update.UpdateController
+import cz.stremiooffline.tv.update.UpdateCheck
 import cz.stremiooffline.tv.update.UpdateFailure
 import cz.stremiooffline.tv.update.UpdateState
 import org.junit.After
@@ -146,6 +147,21 @@ class SettingsAutoUpdateTest {
 
     compose.onNodeWithTag(TagSettingsRowAutoUpdate)
       .assertTextContains("Downloading version 0.7.272", substring = true)
+  }
+
+  @Test
+  fun `a failed server check is visible and can be retried with the remote`() {
+    val updates = FakeUpdateController(state = UpdateState.Current)
+    updates.check.value = UpdateCheck(UpdateCheck.UNAVAILABLE, 100, null)
+    mount(updates)
+    val action = compose.onNodeWithTag("settings_row_check_update")
+    action.assertTextContains("Could not reach the server", substring = true).requestFocus()
+    press(Key.DirectionCenter)
+    assertEquals(1, updates.checkCalls)
+    updates.check.value = UpdateCheck(UpdateCheck.OK, 200, 201)
+    action.assertTextContains("No newer version", substring = true)
+    updates.enabled.value = false
+    action.assertDoesNotExist()
   }
 
   private fun mount(

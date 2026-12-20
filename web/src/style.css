@@ -3617,6 +3617,9 @@ button.dl-chip.dl-limit:hover{border-color:var(--accent)}
 .device-icon{width:22px;height:22px;flex:none;color:var(--muted)}
 /* The buttons move under the text once the text would get narrower than this. */
 .device-text{flex:1 1 240px;display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
+.device-update{flex-basis:100%;font-size:.875rem;overflow-wrap:anywhere}
+.device-update summary{cursor:pointer}
+.device-update small{display:block;margin-top:4px}
 .device-text strong{overflow-wrap:anywhere}
 .device-text small{flex-basis:100%;color:var(--muted);overflow-wrap:anywhere}
 .device-actions{display:flex;flex-wrap:wrap;gap:6px;margin-left:auto}

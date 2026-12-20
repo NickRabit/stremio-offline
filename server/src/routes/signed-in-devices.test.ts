@@ -10,7 +10,7 @@ import { createSession, hashPassword, parseCookies, readSession, SESSION_COOKIE,
 import { configureClientAddresses, clientAddress } from "../client-address.js";
 import { DeviceRegistry, deviceKeyOf, readDeviceNameHeader, secretTag as deviceSecretTag } from "../devices.js";
 import { messageKeyOf } from "../errors.js";
-import { restrictedMiddleware } from "../restricted.js";
+import { restrictedMiddleware, restrictedMode } from "../restricted.js";
 import { roleMiddleware } from "../roles.js";
 import { defaultInstanceSettings, Store } from "../store.js";
 import { emptyUserData, findUserById, type UserRecord } from "../users.js";
@@ -103,7 +103,8 @@ const mount = async (t: TestContext, options: { restricted?: boolean; pushFails?
   }));
   app.use("/api", restrictedMiddleware({ isOpen: (req) => req.path === "/auth/me", isInternal: () => false }));
   // The observer index.ts mounts, in the same place: after every gate, on every request.
-  app.use("/api", (req, _res, next) => {
+  app.use("/api", (req, res, next) => {
+    if (req.method === "PUT" && /^\/auth\/devices\/current\/tv-update\/?$/i.test(req.path)) return next();
     const info = currentSession(req);
     const user = info ? findUserById(store.users(), info.userId) : undefined;
     if (info && user) {
@@ -116,6 +117,10 @@ const mount = async (t: TestContext, options: { restricted?: boolean; pushFails?
         } : {}),
         address: () => clientAddress(req),
       });
+      if (identify && req.get("x-tv-update") === "1" && !user.child && !restrictedMode()) {
+        const channel = devices.openReportChannel(info, user);
+        if (channel) res.set("X-TV-Update", channel);
+      }
     }
     next();
   });
@@ -146,7 +151,7 @@ const mount = async (t: TestContext, options: { restricted?: boolean; pushFails?
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     const text = await response.text();
-    return { status: response.status, body: text ? JSON.parse(text) : undefined, setCookie: response.headers.get("set-cookie") };
+    return { channel: response.headers.get("x-tv-update"), status: response.status, body: text ? JSON.parse(text) : undefined, setCookie: response.headers.get("set-cookie") };
   };
   /** A device starts the way every client does: with /me, its user agent and its own name. */
   const start = async (userId: string, sid: string, agent: string, name?: string) => {
@@ -679,4 +684,48 @@ test("an administrator signing out an account removes its entries and slots ever
   assert.equal(shared.entries[kid.id], undefined);
   assert.ok(shared.entries[owner.id]);
   assert.equal(h.store.deviceAccounts()["kid-only"], undefined);
+});
+
+const snapshot = {
+  schema: 1, sequence: 1, sdk: 31, model: "TPM191E", installed: "0.7.282", target: "0.7.283",
+  check: "ok", checkedAt: 123456, attemptedAt: 123450, phase: "ready", failure: null, installPermission: "allowed",
+};
+const tvPath = "/api/auth/devices/current/tv-update";
+
+test("TV reports belong to this session and reject stale channels, sequence numbers and bad payloads", async (t) => {
+  const h = await mount(t);
+  const tv = h.cookieFor("usr_00000001", "tv-sid");
+  const identify = () => h.call(tv, "GET", "/api/auth/me", undefined, { "user-agent": TV_AGENT, "x-tv-update": "1" });
+  const channel = (await identify()).channel!;
+  assert.ok(channel);
+  const headers = { "x-tv-update": channel };
+  const send = (body: unknown) => h.call(tv, "PUT", tvPath, body, headers);
+  const other = await h.start("usr_00000004", "other", TV_AGENT);
+  assert.equal((await h.call(other, "PUT", tvPath, snapshot, headers)).status, 409);
+  for (const bad of [
+    { phase: "new" }, { model: "\n" }, { model: "TV\u2028Spoof" }, { installed: "foo" }, { padding: "x".repeat(2050) },
+  ]) {
+    assert.equal((await send({ ...snapshot, ...bad })).status, 400);
+  }
+  assert.equal((await send({ ...snapshot, ignored: "discard" })).status, 204);
+  assert.equal((await send(snapshot)).status, 409);
+  const admin = h.cookieFor("usr_00000002", "admin");
+  const view = (await h.call(admin, "GET", "/api/users/usr_00000001/devices")).body.devices[0];
+  assert.equal(view.tvUpdate.installed, snapshot.installed);
+  assert.ok(view.tvUpdate.reportedAt);
+  assert.equal(view.tvUpdate.ignored, undefined);
+  assert.equal(view.playing, true);
+  assert.notEqual((await identify()).channel, channel);
+  assert.equal((await send({ ...snapshot, sequence: 2 })).status, 409);
+  assert.equal((await h.call(other, "GET", "/api/auth/devices")).body.devices[0].tvUpdate, undefined);
+});
+
+test("restricted accounts and children are never offered a TV reporting channel", async (t) => {
+  const h = await mount(t, { restricted: true });
+  for (const id of ["usr_00000001", "usr_00000003"]) {
+    const cookie = h.cookieFor(id, id);
+    const me = await h.call(cookie, "GET", "/api/auth/me", undefined, { "user-agent": TV_AGENT, "x-tv-update": "1" });
+    assert.equal(me.channel, null);
+    assert.equal((await h.call(cookie, "PUT", tvPath, snapshot)).status, 403);
+  }
 });

@@ -1,3 +1,4 @@
+import { readTvUpdate } from "../tv-update.js";
 import { createHash, randomBytes } from "node:crypto";
 import type express from "express";
 import {
@@ -191,6 +192,20 @@ export function registerSignedInDeviceRoutes(app: express.Application, deps: Dev
       log("WARN", "Push subscription cleanup on sign-out failed", { reason: error instanceof Error ? error.message : String(error) });
     }
   };
+
+  app.put("/api/auth/devices/current/tv-update", (req, res) => {
+    const { user, info } = adult(req);
+    if (restrictedMode()) throw new RestrictedError();
+    if (req.body?.schema !== 1 || Buffer.byteLength(JSON.stringify(req.body)) > 2048) {
+      return res.status(400).end();
+    }
+    const report = readTvUpdate(req.body, Date.now());
+    if (!report) return res.status(400).end();
+    if (!devices.reportUpdate(info, user, req.get("x-tv-update") ?? "", req.body.sequence, report)) {
+      return res.status(409).end();
+    }
+    res.status(204).end();
+  });
 
   app.get("/api/auth/devices", (req, res) => {
     const { user, info } = adult(req);

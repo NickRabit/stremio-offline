@@ -52,9 +52,16 @@ class AppUpdaterTest {
     preferences.updateLastCheckAt = null
     preferences.updateFailedVersion = null
     preferences.updateFailedAt = null
+    preferences.updateFailureCount = 0
+    preferences.updateFailedReason = null
     preferences.updateStagedVersion = null
     preferences.updateSessionId = null
     preferences.updateNeedsConfirmation = null
+    preferences.updateServerOrigin = null
+    preferences.updateInstallToken = null
+    preferences.updateCheckResult = null
+    preferences.updateCheckAttemptedAt = null
+    preferences.updateCheckCheckedAt = null
     updatesDir.deleteRecursively()
     downloader = FakeDownloader()
     installer = FakeInstaller()
@@ -148,7 +155,7 @@ class AppUpdaterTest {
   }
 
   @Test
-  fun `malformed and older server versions download nothing and clean staged work`() = runTest(dispatcher) {
+  fun `malformed server version keeps staged work but blocks its automatic commit`() = runTest(dispatcher) {
     seedStaged(version = TARGET, sessionId = 41)
     val file = updatesDir.resolve(UpdatePolicy.assetName(TARGET)).apply {
       parentFile?.mkdirs()
@@ -159,10 +166,11 @@ class AppUpdaterTest {
     updater.refresh { "0.7.272-beta" }
     runCurrent()
 
-    assertEquals(UpdateState.Current, updater.state.value)
+    assertEquals(UpdateState.Ready(TARGET, silent = true), updater.state.value)
+    assertEquals(UpdateCheck.INVALID, updater.check.value.result)
     assertTrue(downloader.calls.isEmpty())
-    assertTrue(41 in installer.abandoned)
-    assertFalse(file.exists())
+    assertFalse(41 in installer.abandoned)
+    assertTrue(file.exists())
   }
 
   @Test
@@ -198,6 +206,104 @@ class AppUpdaterTest {
     }
     runCurrent()
     assertEquals(2, asks)
+  }
+
+  @Test
+  fun `unavailable check keeps the staged update but blocks automatic commit until reconfirmed`() = runTest(dispatcher) {
+    val updater = readyUpdater(sdk = 31)
+
+    updater.refresh(force = true) { error("server unavailable") }
+    runCurrent()
+
+    assertEquals(UpdateState.Ready(TARGET, silent = true), updater.state.value)
+    assertEquals(UpdateCheck.UNAVAILABLE, updater.check.value.result)
+    assertEquals(now, updater.check.value.attemptedAt)
+    assertNull(updater.check.value.checkedAt)
+    updater.onStop(userLeaving = true, screenInteractive = true)
+    advanceTimeBy(UpdatePolicy.COMMIT_DELAY_MS)
+    runCurrent()
+    assertTrue(installer.commits.isEmpty())
+
+    updater.refresh(force = true) { TARGET }
+    runCurrent()
+    assertEquals(UpdateCheck.OK, updater.check.value.result)
+    assertEquals(now, updater.check.value.checkedAt)
+    updater.onStop(userLeaving = true, screenInteractive = true)
+    advanceTimeBy(UpdatePolicy.COMMIT_DELAY_MS)
+    runCurrent()
+    assertEquals(1, installer.commits.size)
+  }
+
+  @Test
+  fun `check now bypasses the throttle and leaves the one active request alone`() = runTest(dispatcher) {
+    var asks = 0
+    val updater = updater()
+    updater.refresh {
+      asks++
+      APP_VERSION
+    }
+    runCurrent()
+
+    updater.checkNow()
+    runCurrent()
+    assertEquals(2, asks)
+
+    val gate = CompletableDeferred<Unit>()
+    updater.refresh(force = true) {
+      asks++
+      gate.await()
+      TARGET
+    }
+    runCurrent()
+    updater.checkNow()
+    runCurrent()
+    assertEquals(3, asks)
+    gate.complete(Unit)
+    runCurrent()
+    assertEquals(UpdateState.Ready(TARGET, silent = true), updater.state.value)
+  }
+
+  @Test
+  fun `a failed download backs off for six hours after the first retry`() = runTest(dispatcher) {
+    downloader.result = DownloadResult.Failed("offline")
+    val updater = updater()
+
+    updater.refresh { TARGET }
+    runCurrent()
+    assertEquals(UpdateState.Failed(TARGET, UpdateFailure.Download), updater.state.value)
+    assertEquals(1, preferences.updateFailureCount)
+
+    now += UpdatePolicy.RETRY_INTERVAL_MS
+    updater.refresh { TARGET }
+    runCurrent()
+    assertEquals(2, downloader.calls.size)
+    assertEquals(2, preferences.updateFailureCount)
+
+    now += UpdatePolicy.RETRY_INTERVAL_MS
+    updater.refresh { TARGET }
+    runCurrent()
+    assertEquals(2, downloader.calls.size)
+
+    now += UpdatePolicy.MAX_RETRY_INTERVAL_MS - UpdatePolicy.RETRY_INTERVAL_MS
+    updater.refresh { TARGET }
+    runCurrent()
+    assertEquals(3, downloader.calls.size)
+  }
+
+  @Test
+  fun `storage failure has its own persisted outcome`() = runTest(dispatcher) {
+    downloader.result = DownloadResult.Storage
+    val updater = updater()
+
+    updater.refresh { TARGET }
+    runCurrent()
+
+    assertEquals(UpdateState.Failed(TARGET, UpdateFailure.Storage), updater.state.value)
+    assertEquals("Storage", preferences.updateFailedReason)
+    assertEquals(
+      UpdateState.Failed(TARGET, UpdateFailure.Storage),
+      updater().state.value,
+    )
   }
 
   @Test
@@ -385,6 +491,8 @@ class AppUpdaterTest {
   @Test
   fun `silent stop commits after three seconds`() = runTest(dispatcher) {
     val updater = readyUpdater(sdk = 31)
+    updater.refresh(force = true) { TARGET }
+    runCurrent()
 
     updater.onStop(userLeaving = true, screenInteractive = true)
     runCurrent()
@@ -399,8 +507,68 @@ class AppUpdaterTest {
   }
 
   @Test
+  fun `staging completion after an eligible stop schedules the commit`() = runTest(dispatcher) {
+    downloader.block()
+    val updater = updater(sdk = 31)
+    updater.refresh { TARGET }
+    runCurrent()
+    assertTrue(downloader.entered.isCompleted)
+    assertEquals(UpdateState.Downloading(TARGET), updater.state.value)
+
+    updater.onStop(userLeaving = true, screenInteractive = true)
+    downloader.release()
+    runCurrent()
+    assertEquals(UpdateState.Ready(TARGET, silent = true), updater.state.value)
+    advanceTimeBy(UpdatePolicy.COMMIT_DELAY_MS)
+    runCurrent()
+
+    assertEquals(listOf(installer.stages.single() to TARGET), installer.commits)
+  }
+
+  @Test
+  fun `manual install wins a scheduled automatic commit without committing twice`() = runTest(dispatcher) {
+    val updater = readyUpdater(sdk = 31)
+    updater.refresh(force = true) { TARGET }
+    runCurrent()
+    updater.onStop(userLeaving = true, screenInteractive = true)
+    advanceTimeBy(UpdatePolicy.COMMIT_DELAY_MS - 1)
+    runCurrent()
+
+    updater.installNow()
+    runCurrent()
+    advanceTimeBy(1)
+    runCurrent()
+
+    assertEquals(1, installer.commits.size)
+    assertEquals(UpdateState.Installing(TARGET), updater.state.value)
+  }
+
+  @Test
+  fun `changing server abandons staging and clears its scoped state`() = runTest(dispatcher) {
+    val first = "https://first.example"
+    val second = "https://second.example"
+    val updater = updater()
+    updater.bindServer(first)
+    updater.refresh { TARGET }
+    runCurrent()
+    assertTrue(preferences.updateSessionId != null)
+
+    updater.bindServer(second)
+    runCurrent()
+
+    assertEquals(UpdateState.Current, updater.state.value)
+    assertEquals(UpdateCheck.UNKNOWN, updater.check.value.result)
+    assertNull(updater.check.value.attemptedAt)
+    assertNull(preferences.updateStagedVersion)
+    assertTrue(installer.abandoned.isNotEmpty())
+    assertTrue(updatesDir.listFiles().isNullOrEmpty())
+  }
+
+  @Test
   fun `returning to the foreground cancels a delayed silent commit`() = runTest(dispatcher) {
     val updater = readyUpdater(sdk = 31)
+    updater.refresh(force = true) { TARGET }
+    runCurrent()
     updater.onStop(userLeaving = true, screenInteractive = true)
     runCurrent()
 
@@ -415,6 +583,8 @@ class AppUpdaterTest {
   @Test
   fun `dreaming before the delay prevents a silent commit`() = runTest(dispatcher) {
     val updater = readyUpdater(sdk = 31)
+    updater.refresh(force = true) { TARGET }
+    runCurrent()
     updater.onStop(userLeaving = true, screenInteractive = true)
     runCurrent()
 
@@ -428,6 +598,8 @@ class AppUpdaterTest {
   @Test
   fun `a stop without user leave on an interactive screen schedules nothing`() = runTest(dispatcher) {
     val updater = readyUpdater(sdk = 31)
+    updater.refresh(force = true) { TARGET }
+    runCurrent()
 
     updater.onStop(userLeaving = false, screenInteractive = true)
     advanceTimeBy(UpdatePolicy.COMMIT_DELAY_MS)
@@ -439,6 +611,8 @@ class AppUpdaterTest {
   @Test
   fun `screen off schedules only while the app is not in front`() = runTest(dispatcher) {
     val background = readyUpdater(sdk = 31)
+    background.refresh(force = true) { TARGET }
+    runCurrent()
     background.onScreenOff()
     runCurrent()
     advanceTimeBy(UpdatePolicy.COMMIT_DELAY_MS)
@@ -447,6 +621,8 @@ class AppUpdaterTest {
 
     setUp()
     val foreground = readyUpdater(sdk = 31)
+    foreground.refresh(force = true) { TARGET }
+    runCurrent()
     foreground.onForeground(true)
     foreground.onScreenOff()
     advanceTimeBy(UpdatePolicy.COMMIT_DELAY_MS)
@@ -457,6 +633,8 @@ class AppUpdaterTest {
   @Test
   fun `returning to the foreground clears a stuck dreaming flag`() = runTest(dispatcher) {
     val updater = readyUpdater(sdk = 31)
+    updater.refresh(force = true) { TARGET }
+    runCurrent()
     updater.onDreaming(true)
     updater.onForeground(true)
     updater.onForeground(false)
@@ -471,6 +649,8 @@ class AppUpdaterTest {
   @Test
   fun `API 30 never commits on stop or screen off`() = runTest(dispatcher) {
     val updater = readyUpdater(sdk = 30)
+    updater.refresh(force = true) { TARGET }
+    runCurrent()
 
     updater.onStop(userLeaving = true, screenInteractive = true)
     updater.onScreenOff()
@@ -536,6 +716,8 @@ class AppUpdaterTest {
   @Test
   fun `a silent pending result becomes needs confirmation and is persisted`() = runTest(dispatcher) {
     val updater = readyUpdater(sdk = 31)
+    updater.refresh(force = true) { TARGET }
+    runCurrent()
     updater.onStop(userLeaving = true, screenInteractive = true)
     advanceTimeBy(UpdatePolicy.COMMIT_DELAY_MS)
     runCurrent()
@@ -564,13 +746,34 @@ class AppUpdaterTest {
   }
 
   @Test
+  fun `a callback with another install token changes nothing`() {
+    val updater = readyUpdater(sdk = 31)
+    updater.installNow()
+
+    updater.onInstallStatus(
+      51,
+      TARGET,
+      PackageInstaller.STATUS_SUCCESS,
+      null,
+      null,
+      token = 999L,
+    )
+
+    assertEquals(UpdateState.Installing(TARGET), updater.state.value)
+    assertTrue(preferences.updateStagedVersion != null)
+  }
+
+  @Test
   fun `an aborted install keeps the file and install now stages a new session`() = runTest(dispatcher) {
     val updater = readyUpdater(sdk = 31, file = true)
     updater.installNow()
     runCurrent()
+    updater.offerShown()
     updater.onInstallStatus(51, TARGET, PackageInstaller.STATUS_FAILURE_ABORTED, null, "cancelled")
 
-    assertEquals(UpdateState.Failed(TARGET, UpdateFailure.Install), updater.state.value)
+    assertEquals(UpdateState.NeedsConfirmation(TARGET), updater.state.value)
+    assertTrue(updater.offerDue())
+    assertNull(preferences.updateFailedAt)
     assertNull(preferences.updateSessionId)
     assertTrue(updatesDir.resolve(UpdatePolicy.assetName(TARGET)).isFile)
 
@@ -578,6 +781,33 @@ class AppUpdaterTest {
     runCurrent()
     assertEquals(1, installer.stages.size)
     assertEquals(installer.stages.last(), installer.commits.last().first)
+  }
+
+  @Test
+  fun `cancelling Android confirmation survives restart without a silent retry or download`() = runTest(dispatcher) {
+    val first = readyUpdater(sdk = 31, file = true)
+    first.refresh(force = true) { TARGET }
+    runCurrent()
+    first.offerShown()
+    first.installNow()
+    runCurrent()
+    first.onInstallStatus(51, TARGET, PackageInstaller.STATUS_FAILURE_ABORTED, null, null)
+    val next = updater(sdk = 31)
+    next.refresh(force = true) { TARGET }
+    runCurrent()
+    assertEquals(UpdateState.NeedsConfirmation(TARGET), next.state.value)
+    assertTrue(next.offerDue())
+    next.offerShown()
+    next.onStop(userLeaving = true, screenInteractive = true)
+    advanceTimeBy(UpdatePolicy.COMMIT_DELAY_MS)
+    runCurrent()
+    assertFalse(next.offerDue())
+    assertEquals(1, installer.commits.size)
+    assertTrue(installer.stages.isEmpty())
+    next.installNow()
+    runCurrent()
+    assertEquals(2, installer.commits.size)
+    assertEquals(1, installer.stages.size)
   }
 
   @Test
@@ -642,6 +872,24 @@ class AppUpdaterTest {
     assertFalse(updater(sdk = 31).offerDue())
   }
 
+  @Test
+  fun `a different account on the same origin cancels pending automatic work`() = runTest(dispatcher) {
+    val updater = updater()
+    val first = Any()
+    updater.bindServer("https://tv.example", first)
+    updater.refresh(force = true) { TARGET }
+    runCurrent()
+    updater.onStop(userLeaving = true, screenInteractive = true)
+    updater.bindServer("https://tv.example", first)
+    assertTrue(updater.state.value is UpdateState.Ready)
+    updater.bindServer("https://tv.example", Any())
+    advanceTimeBy(UpdatePolicy.COMMIT_DELAY_MS)
+    runCurrent()
+    assertTrue(installer.commits.isEmpty())
+    assertEquals(UpdateState.Current, updater.state.value)
+    assertNull(preferences.updateSessionId)
+  }
+
   private fun readyUpdater(sdk: Int, file: Boolean = false): AppUpdater {
     seedStaged(sessionId = nextSessionId++)
     if (file) {
@@ -698,6 +946,10 @@ class AppUpdaterTest {
       gate = CompletableDeferred()
     }
 
+    fun release() {
+      gate?.complete(Unit)
+    }
+
     override suspend fun download(url: String, target: File): DownloadResult {
       calls += url to target
       val waiting = gate
@@ -735,7 +987,7 @@ class AppUpdaterTest {
       return id
     }
 
-    override fun commit(context: Context, sessionId: Int, version: String) {
+    override fun commit(context: Context, sessionId: Int, version: String, token: Long) {
       commits += sessionId to version
     }
 

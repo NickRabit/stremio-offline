@@ -46,6 +46,7 @@ export const USER_ALLOWED: Rule[] = [
   { method: "POST", pattern: /^\/auth\/desktop-recovery-key$/ },
   // Their own signed-in devices; the handler refuses a child.
   { method: "GET", pattern: /^\/auth\/devices$/ },
+  { method: "PUT", pattern: /^\/auth\/devices\/current\/tv-update$/ },
   { method: "PATCH", pattern: /^\/auth\/devices\/[^/]+$/ },
   { method: "DELETE", pattern: /^\/auth\/devices\/[^/]+$/ },
   { method: "POST", pattern: /^\/auth\/devices\/sign-out-others$/ },

@@ -85,6 +85,12 @@ import cz.stremiooffline.tv.ui.signin.SignInMode
 import cz.stremiooffline.tv.ui.signin.SignInViewModel
 import cz.stremiooffline.tv.ui.theme.Tokens
 import cz.stremiooffline.tv.ui.theme.appBackground
+import cz.stremiooffline.tv.data.installPermission
+import cz.stremiooffline.tv.data.tvUpdateReport
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import cz.stremiooffline.tv.update.AppUpdater
 import cz.stremiooffline.tv.update.LocalUpdates
 import cz.stremiooffline.tv.watchnext.WatchNextPublisher
@@ -436,6 +442,14 @@ private fun AppContent() {
   }
   val store = remember { SessionStore(context.applicationContext) }
   val session = viewModel<SessionViewModel>(factory = SessionViewModel.factory(store, context.applicationContext))
+  val updater = LocalUpdates.current as? AppUpdater
+  val activeApi = (session.state as? SessionState.SignedIn)?.api
+  if (session.state !is SessionState.Loading) {
+    DisposableEffect(updater, activeApi) {
+      updater?.bindServer(activeApi?.serverAddress, activeApi)
+      onDispose { }
+    }
+  }
   when (val state = session.state) {
     SessionState.Loading -> Box(Modifier.fillMaxSize().appBackground())
 
@@ -506,6 +520,20 @@ private fun AppContent() {
       LaunchedEffect(api, updates) {
         // A sign-in or another server: ask it now rather than trust what the last one said.
         if (updates is AppUpdater) updates.refresh(force = true) { api.serverVersion() }
+      }
+      val reportVisible = remember(lifecycleOwner.lifecycle) {
+        lifecycleOwner.lifecycle.currentStateFlow
+          .map { it == Lifecycle.State.RESUMED }
+          .distinctUntilChanged()
+      }
+      LaunchedEffect(api, updater, state.child) {
+        if (updater != null && !state.child) {
+          combine(api.updateChannel, updater.state, updater.check, reportVisible) { channel, update, check, visible ->
+            if (visible) channel?.let { it to tvUpdateReport(update, check, context.installPermission()) } else null
+          }.conflate().collect { report ->
+            if (report != null) api.reportTvUpdate(report.first, report.second)
+          }
+        }
       }
       DisposableEffect(lifecycleOwner, api, updates) {
         val observer = LifecycleEventObserver { _, event ->

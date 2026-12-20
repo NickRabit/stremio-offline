@@ -20,6 +20,8 @@ import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
@@ -258,6 +260,52 @@ class ApiClientTest {
   fun `a server without an account asks for setup`() = runTest {
     server.enqueue(MockResponse().setBody("""{"setup":true}"""))
     assertEquals(MeResult.Setup, client(start()).me())
+  }
+
+  @Test
+  fun `an older server or another channel never receives an update report`() = runTest {
+    val api = client(start())
+    val channel = "a".repeat(24)
+    val payload = kotlinx.serialization.json.JsonObject(emptyMap())
+    server.enqueue(MockResponse().setBody("""{"username":"demo"}"""))
+    api.me()
+    assertNull(api.updateChannel.value)
+    api.reportTvUpdate(channel, payload)
+    assertEquals(1, server.requestCount)
+    assertEquals("1", server.takeRequest().getHeader("X-TV-Update"))
+    server.enqueue(MockResponse().setBody("""{"username":"demo"}""").setHeader("X-TV-Update", channel))
+    api.me()
+    server.takeRequest()
+    assertEquals(channel, api.updateChannel.value)
+    api.reportTvUpdate("wrong", payload)
+    assertEquals(2, server.requestCount)
+    server.enqueue(MockResponse().setResponseCode(204))
+    api.reportTvUpdate(channel, payload)
+    val sent = server.takeRequest()
+    assertEquals("PUT", sent.method)
+    assertEquals("/api/auth/devices/current/tv-update", sent.path)
+    assertEquals(channel, sent.getHeader("X-TV-Update"))
+    assertEquals("""{"sequence":1}""", sent.body.readUtf8())
+  }
+
+  @Test
+  fun `overlapping identifications keep the latest reporting channel`() = runBlocking(Dispatchers.IO) {
+    val first = "a".repeat(24)
+    val second = "b".repeat(24)
+    server.enqueue(
+      MockResponse().setBody("""{"username":"demo"}""").setHeader("X-TV-Update", first)
+        .setHeadersDelay(200, TimeUnit.MILLISECONDS),
+    )
+    server.enqueue(MockResponse().setBody("""{"username":"demo"}""").setHeader("X-TV-Update", second))
+    val api = client(start())
+
+    val one = async { api.me() }
+    assertTrue(server.takeRequest(2, TimeUnit.SECONDS) != null)
+    val two = async { api.me() }
+    one.await()
+    two.await()
+
+    assertEquals(second, api.updateChannel.value)
   }
 
   @Test

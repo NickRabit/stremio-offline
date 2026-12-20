@@ -8,7 +8,7 @@ import { PasswordInput } from "./PasswordInput";
 import { currentSubscription, pushSupport } from "./push-subscription";
 import { SettingsSectionHead } from "./settings-ui";
 import { TwoFactorCodeField } from "./TwoFactorCodeField";
-import type { DeviceKind, DeviceList, Session, SignedInDevice } from "./types";
+import type { DeviceKind, DeviceList, Session, SignedInDevice, TvUpdateReport } from "./types";
 
 const KIND_ICONS: Record<DeviceKind, typeof Tv> = {
   tv: Tv, phone: Smartphone, desktop: Monitor, browser: Globe, unknown: CircleHelp,
@@ -49,6 +49,42 @@ function twinTitles(devices: readonly SignedInDevice[]): Set<string> {
   return twins;
 }
 
+function TvReport({ report, now }: { report: TvUpdateReport; now: number }) {
+  const version = report.target ?? report.installed;
+  const phase = () => {
+    switch (report.phase) {
+      case "off": return [t("tv.autoUpdate"), t("tv.off")].join(" · ");
+      case "idle": return report.check === "ok" ? t("tvUpdate.noUpdate") : null;
+      case "downloading": return t("tv.updateDownloading", { version });
+      case "installing": return t("tv.updateInstalling", { version });
+      case "confirmation": return t("tvUpdate.confirm");
+      case "ready":
+        if (report.installPermission === "blocked") return t("tvUpdate.permission");
+        return report.sdk < 31 ? t("tvUpdate.confirm") : t("tvUpdate.ready");
+      case "failed":
+        switch (report.failure) {
+          case "unpublished": return t("tvUpdate.unpublished");
+          case "network": return t("tvUpdate.network");
+          case "storage": return t("tvUpdate.storage");
+          case "verification": return t("tvUpdate.verify");
+          default: return t("tv.updateFailedInstall", { version });
+        }
+    }
+  };
+  const check = report.check === "unavailable" ? t("tvUpdate.unreachable")
+    : report.check === "invalid" ? t("tvUpdate.invalidVersion")
+    : report.check === "checking" ? t("tvUpdate.checking") : null;
+  const build = report.target ? `${report.installed} → ${report.target}` : report.installed;
+  return <details className="device-update">
+    <summary>{[build, phase(), check, t("tvUpdate.reported") + " " + lastSeenText(report.reportedAt, now)].filter(Boolean).join(" · ")}</summary>
+    <small>{t("tvUpdate.device", { model: report.model, sdk: report.sdk })} · {t("tv.autoUpdate")} {t(report.phase === "off" ? "tv.off" : "tv.on")}</small>
+    <small>{t("tvUpdate.reported")} {firstSeenText(report.reportedAt)}</small>
+    {report.installPermission === "blocked" && report.phase !== "off" && report.phase !== "ready" && <small>{t("tvUpdate.permission")}</small>}
+    {report.attemptedAt && <small>{t("tvUpdate.attempted")} {firstSeenText(report.attemptedAt)}</small>}
+    {report.checkedAt && <small>{t("tvUpdate.checked")} {firstSeenText(report.checkedAt)}</small>}
+  </details>;
+}
+
 function DeviceRow({ device, now, twin, canRename, busy, onRename, onSignOut }: {
   device: SignedInDevice;
   now: number;
@@ -75,6 +111,7 @@ function DeviceRow({ device, now, twin, canRename, busy, onRename, onSignOut }: 
       {device.current && <i className="library-badge">{t("devices.thisDevice")}</i>}
       {device.playing && <i className="library-badge">{t("devices.playing")}</i>}
       <small>{details}</small>
+      {device.tvUpdate && !device.remembered && <TvReport report={device.tvUpdate} now={now}/>}
     </div>
     <div className="device-actions">
       {canRename && <button type="button" disabled={busy} onClick={onRename}><Pencil/> {t("devices.rename")}</button>}

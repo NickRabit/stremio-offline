@@ -34,6 +34,8 @@ class UpdatePolicyTest {
     assertTrue(UpdatePolicy.retryDue(null, 10))
     assertFalse(UpdatePolicy.retryDue(10, 10 + UpdatePolicy.RETRY_INTERVAL_MS - 1))
     assertTrue(UpdatePolicy.retryDue(10, 10 + UpdatePolicy.RETRY_INTERVAL_MS))
+    assertFalse(UpdatePolicy.retryDue(10, 10 + UpdatePolicy.RETRY_INTERVAL_MS, attempts = 2))
+    assertTrue(UpdatePolicy.retryDue(10, 10 + UpdatePolicy.MAX_RETRY_INTERVAL_MS, attempts = 2))
 
     assertTrue(UpdatePolicy.offerDue(null, 10))
     assertFalse(UpdatePolicy.offerDue(10, 10 + UpdatePolicy.OFFER_INTERVAL_MS - 1))
@@ -61,5 +63,12 @@ class UpdatePolicyTest {
       "https://x/releases/download/v0.7.272/stremio-offline-tv-0.7.272.apk",
       UpdatePolicy.downloadUrl("https://x/releases/download/", "0.7.272"),
     )
+  }
+
+  @Test
+  fun `version distinguishes malformed values from valid current versions`() {
+    assertEquals("0.7.272", UpdatePolicy.version("v0.7.272"))
+    assertNull(UpdatePolicy.version("0.7.272-beta"))
+    assertNull(UpdatePolicy.version("999999999999.0.0"))
   }
 }

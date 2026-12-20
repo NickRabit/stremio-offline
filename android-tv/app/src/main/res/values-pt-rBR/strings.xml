@@ -355,6 +355,16 @@
   <string name="tv_passthrough">Repasse</string>
   <string name="tv_version_row">App %1$s · servidor %2$s</string>
   <string name="tv_version_mismatch">O servidor executa %1$s, este app é %2$s. Atualize o que for mais antigo.</string>
+  <string name="tv_update_check_now">Verificar atualizações</string>
+  <string name="tv_update_checking">Verificando atualizações…</string>
+  <string name="tv_update_no_update">Não há versão mais recente no servidor</string>
+  <string name="tv_update_unreachable">Servidor inacessível</string>
+  <string name="tv_update_invalid_version">Versão do servidor inválida</string>
+  <string name="tv_update_unpublished">Arquivo ainda indisponível</string>
+  <string name="tv_update_storage">Espaço insuficiente</string>
+  <string name="tv_update_verify">Falha na verificação da atualização</string>
+  <string name="tv_update_permission">Permita instalações deste aplicativo na TV</string>
+  <string name="tv_update_network">Falha no download</string>
   <string name="tv_auto_update">Atualizações automáticas</string>
   <string name="tv_auto_update_note">Instala do GitHub a versão deste app que corresponde ao servidor.</string>
   <string name="tv_update_downloading">Baixando a versão %1$s…</string>

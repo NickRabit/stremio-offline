@@ -88,6 +88,9 @@ import cz.stremiooffline.tv.ui.components.TvTextField
 import cz.stremiooffline.tv.ui.profiles.AvatarPickerScreen
 import cz.stremiooffline.tv.ui.signin.messageRes
 import cz.stremiooffline.tv.ui.theme.Tokens
+import cz.stremiooffline.tv.data.installPermission
+import cz.stremiooffline.tv.update.AppUpdater
+import cz.stremiooffline.tv.update.UpdateCheck
 import cz.stremiooffline.tv.update.LocalUpdates
 import cz.stremiooffline.tv.update.NoUpdates
 import cz.stremiooffline.tv.update.UpdateFailure
@@ -179,6 +182,8 @@ fun SettingsRoute(
 ) {
   val viewModel = viewModel<SettingsViewModel>(factory = SettingsViewModel.factory(api, onLocale))
   val updates = LocalUpdates.current
+  val updater = updates as? AppUpdater
+  val check by updates.check.collectAsState()
   val updateState by updates.state.collectAsState()
   val updateEnabled by updates.enabled.collectAsState()
   val away by NetworkPlace.away.collectAsState()
@@ -249,7 +254,16 @@ fun SettingsRoute(
     autoUpdate = if (child || updates === NoUpdates) null else updateEnabled,
     updateState = updateState,
     onToggleAutoUpdate = { updates.setEnabled(!updateEnabled) },
-    onInstallUpdate = updates::installNow,
+    check = check,
+    onCheck = updates::checkNow,
+    installBlocked = updater != null && context.installPermission() == "blocked",
+    onInstallUpdate = {
+      if (Build.VERSION.SDK_INT >= 26 && updater != null && context.installPermission() == "blocked") {
+        val intent = android.content.Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+          android.net.Uri.parse("package:${context.packageName}"))
+        runCatching { context.startActivity(intent) }.onFailure { updates.installNow() }
+      } else updates.installNow()
+    },
     deviceModel = Build.MODEL.orEmpty(),
     deviceRelease = Build.VERSION.RELEASE.orEmpty(),
     capabilities = capabilities,
@@ -342,6 +356,9 @@ fun SettingsScreen(
   updateState: UpdateState = UpdateState.Off,
   onToggleAutoUpdate: () -> Unit = {},
   onInstallUpdate: () -> Unit = {},
+  check: UpdateCheck? = null,
+  onCheck: () -> Unit = {},
+  installBlocked: Boolean = false,
   deviceModel: String,
   deviceRelease: String,
   capabilities: ClientCapabilitiesDto,
@@ -516,19 +533,27 @@ fun SettingsScreen(
     stringResource(R.string.tv_auto_update_note)
   } else {
     when (updateState) {
-      UpdateState.Off, UpdateState.Current -> stringResource(R.string.tv_auto_update_note)
+      UpdateState.Off, UpdateState.Current -> stringResource(when (check?.result) {
+        UpdateCheck.CHECKING -> R.string.tv_update_checking
+        UpdateCheck.INVALID -> R.string.tv_update_invalid_version
+        UpdateCheck.UNAVAILABLE -> R.string.tv_update_unreachable
+        UpdateCheck.OK -> R.string.tv_update_no_update
+        else -> R.string.tv_auto_update_note
+      })
       is UpdateState.Downloading -> stringResource(R.string.tv_update_downloading, updateState.version)
       is UpdateState.Ready -> stringResource(
-        if (updateState.silent) R.string.tv_update_ready_silent else R.string.tv_update_ready_confirm,
+        if (updateState.silent && !installBlocked) R.string.tv_update_ready_silent else R.string.tv_update_ready_confirm,
         updateState.version,
       )
       is UpdateState.NeedsConfirmation -> stringResource(R.string.tv_update_ready_confirm, updateState.version)
       is UpdateState.Installing -> stringResource(R.string.tv_update_installing, updateState.version)
-      is UpdateState.Failed -> stringResource(
-        if (updateState.failure == UpdateFailure.Install) R.string.tv_update_failed_install
-        else R.string.tv_update_failed_download,
-        updateState.version,
-      )
+      is UpdateState.Failed -> when (updateState.failure) {
+        UpdateFailure.Install -> stringResource(R.string.tv_update_failed_install, updateState.version)
+        UpdateFailure.Download -> stringResource(R.string.tv_update_network)
+        UpdateFailure.Storage -> stringResource(R.string.tv_update_storage)
+        UpdateFailure.Verify -> stringResource(R.string.tv_update_verify)
+        UpdateFailure.NotPublished -> stringResource(R.string.tv_update_unpublished)
+      }
     }
   }
 
@@ -789,7 +814,7 @@ fun SettingsScreen(
           modifier = Modifier.testTag(TagSettingsRowAutoUpdate),
         )
       }
-      if (autoUpdate == true && (
+      if (autoUpdate == true && check?.result !in setOf(UpdateCheck.UNAVAILABLE, UpdateCheck.INVALID) && (
           updateState is UpdateState.Ready ||
             updateState is UpdateState.NeedsConfirmation ||
             // Kept while installing so the focused row does not vanish under the D-pad.
@@ -800,13 +825,28 @@ fun SettingsScreen(
         val version = updateState.versionOrNull().orEmpty()
         DiagnosticsRow(
           label = stringResource(R.string.tv_update_install, version),
-          note = stringResource(
+          note = if (installBlocked) stringResource(R.string.tv_update_permission) else stringResource(
             if (updateState is UpdateState.Ready && updateState.silent) R.string.tv_update_install_silent_note
             else R.string.tv_update_install_confirm_note,
           ),
           value = null,
           onClick = onInstallUpdate,
           modifier = Modifier.testTag(TagSettingsRowInstallUpdate),
+        )
+      }
+      if (autoUpdate == true && check != null) {
+        DiagnosticsRow(
+          label = stringResource(R.string.tv_update_check_now),
+          note = stringResource(when (check.result) {
+            UpdateCheck.CHECKING -> R.string.tv_update_checking
+            UpdateCheck.INVALID -> R.string.tv_update_invalid_version
+            UpdateCheck.UNAVAILABLE -> R.string.tv_update_unreachable
+            UpdateCheck.OK if updateState == UpdateState.Current -> R.string.tv_update_no_update
+            else -> R.string.tv_auto_update_note
+          }),
+          value = null,
+          onClick = onCheck,
+          modifier = Modifier.testTag("settings_row_check_update"),
         )
       }
       DiagnosticsRow(

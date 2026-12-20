@@ -337,12 +337,13 @@ fun Shell(
   var avatarPickerOpen by remember { mutableStateOf(false) }
   val updates = LocalUpdates.current
   val updateState by updates.state.collectAsState()
+  val updateCheck by updates.check.collectAsState()
   var updateOffer by remember { mutableStateOf<String?>(null) }
   var idleShowing by remember { mutableStateOf(false) }
   val homeClear = current == Section.Home && player == null && catalogDetail == null &&
     personScreen == null && rowScreen == null && !switcherOpen && !avatarPickerOpen &&
     !idleShowing && lifecycleState == Lifecycle.State.RESUMED
-  LaunchedEffect(homeClear, updateState) {
+  LaunchedEffect(homeClear, updateState, updateCheck) {
     // An open offer goes away once Home is covered (a Watch Next link opening the player, say)
     // or the update it names is no longer the one Install would start.
     if (updateOffer != null && (!homeClear || updateState.versionOrNull() != updateOffer)) {

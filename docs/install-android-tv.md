@@ -15,19 +15,31 @@ checks when the app starts or comes back to the foreground, and at most every
 30 minutes. Turn automatic updates on or off under **Settings → Automatic
 updates**.
 
-The first update asks once: Android shows **Install unknown apps** for Stremio
-Offline, turn it on and confirm the install. The app offers that update on Home
-at most once a day and in Settings.
+With automatic updates enabled, choose **Settings → Check for updates** to
+check immediately.
 
-After that, on Android 12 and newer, the app installs updates on its own when
-you leave it or the screen turns off. **Settings → Install version X** installs
-one immediately. On Android 7-11, such as an NVIDIA Shield, Android asks for
-confirmation every time, so the app keeps offering each update on Home and in
-Settings.
+**Settings → Automatic updates** distinguishes an unreachable server from an invalid
+version, a missing release file, insufficient space, a failed download and an
+unverified APK. A successful version check alone does not mean an update was
+installed. Transient failures retry on a subsequent eligible check after an
+hour, then after six hours. Verification failures stop automatic retries for that version.
 
-Obtainium is no longer needed. If it is already installed, remove Stremio
-Offline from it: two updaters managing the same app make Android ask on every
-update.
+On Android 12 and newer the app requests installation after you leave or
+the screen turns off. Returning during the three-second delay cancels that
+attempt. If the file arrives after you leave, the app can still install it
+while the process is alive. A sleeping TV may have to resume and check again.
+Nothing wakes the TV on a schedule.
+
+If Android asks for permission, allow **Install unknown apps** for Stremio
+Offline, return to Settings and select **Install version X**. Android may
+still require confirmation. Android 7–11 requires confirmation for each
+release. Choosing **Later** on Home postpones the offer for a day. Cancelling
+the Android installation dialog keeps the APK and makes the offer available
+again on Home. The next install requires your confirmation. Use just one updater
+for this package to avoid competing installs.
+
+The [device list](users.md#signed-in-devices) shows the last observed version
+after the updated app opens and contacts the server.
 
 ### Alternative: Obtainium
 

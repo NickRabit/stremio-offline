@@ -161,6 +161,18 @@ as two *Chrome · Windows*, also show when each was first seen, in the list and
 in the sign-out question. The list is read again when the page comes back to
 the foreground.
 
+On a reporting Android TV, expand the version line to see the model, Android
+API level, update setting and the last attempted and successful checks. The
+arrow points from the version that ran to the intended update. The timestamp
+shows when the server received the report. A TV can go to sleep or lose its
+connection before reporting a change. Reopen the app to confirm the installed
+version. See [TV updates](install-android-tv.md#updates) for actions on the TV.
+
+Reports belong to the current signed-in device. They do not extend a session
+or count as viewer activity. Older clients, remembered accounts, children and
+restricted installations do not send these reports. Administrators can see
+the same details under **Settings → Users → account → Devices**.
+
 The home/away label reflects each device's latest observed address. Private
 addresses always count as home, and the label also honours the administrator's
 [Home network ranges](configuration.md#home-network).

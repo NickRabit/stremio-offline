@@ -361,6 +361,16 @@
   <string name="tv_passthrough">Проброс</string>
   <string name="tv_version_row">Приложение %1$s · сервер %2$s</string>
   <string name="tv_version_mismatch">Сервер работает под версией %1$s, приложение — %2$s. Обновите то, что старше.</string>
+  <string name="tv_update_check_now">Проверить обновления</string>
+  <string name="tv_update_checking">Проверка обновлений…</string>
+  <string name="tv_update_no_update">На сервере нет более новой версии</string>
+  <string name="tv_update_unreachable">Сервер недоступен</string>
+  <string name="tv_update_invalid_version">Некорректная версия сервера</string>
+  <string name="tv_update_unpublished">Файл ещё не опубликован</string>
+  <string name="tv_update_storage">Недостаточно места</string>
+  <string name="tv_update_verify">Ошибка проверки обновления</string>
+  <string name="tv_update_permission">Разрешите установку из этого приложения на телевизоре</string>
+  <string name="tv_update_network">Ошибка загрузки</string>
   <string name="tv_auto_update">Автоматические обновления</string>
   <string name="tv_auto_update_note">Устанавливает с GitHub версию приложения, соответствующую серверу.</string>
   <string name="tv_update_downloading">Загрузка версии %1$s…</string>

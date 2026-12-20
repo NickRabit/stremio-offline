@@ -6,6 +6,7 @@ import cz.stremiooffline.tv.ui.player.releasePlaybackOnStop
 object UpdatePolicy {
   const val CHECK_INTERVAL_MS = 30 * 60 * 1000L
   const val RETRY_INTERVAL_MS = 60 * 60 * 1000L
+  const val MAX_RETRY_INTERVAL_MS = 6 * 60 * 60 * 1000L
   const val OFFER_INTERVAL_MS = 24 * 60 * 60 * 1000L
   const val COMMIT_DELAY_MS = 3_000L
   const val SILENT_MIN_SDK = 31
@@ -13,17 +14,25 @@ object UpdatePolicy {
 
   private val VERSION = Regex("^v?(\\d+)\\.(\\d+)\\.(\\d+)$")
 
-  fun target(app: String, server: String?): String? {
+  fun version(server: String?): String? {
     val match = VERSION.matchEntire(server ?: return null) ?: return null
-    val version = "${match.groupValues[1]}.${match.groupValues[2]}.${match.groupValues[3]}"
-    return version.takeIf { Versions.code(it) > Versions.code(app) }
+    val major = match.groupValues[1].toIntOrNull() ?: return null
+    val minor = match.groupValues[2].toIntOrNull() ?: return null
+    val patch = match.groupValues[3].toIntOrNull() ?: return null
+    if (minor > 999 || patch > 999 || major * 1_000_000L + minor * 1000L + patch > Int.MAX_VALUE) return null
+    return "$major.$minor.$patch"
   }
+
+  fun target(app: String, server: String?): String? =
+    version(server)?.takeIf { Versions.code(it) > Versions.code(app) }
 
   fun checkDue(lastCheckAt: Long?, now: Long): Boolean =
     lastCheckAt == null || now - lastCheckAt >= CHECK_INTERVAL_MS
 
-  fun retryDue(failedAt: Long?, now: Long): Boolean =
-    failedAt == null || now - failedAt >= RETRY_INTERVAL_MS
+  fun retryDue(failedAt: Long?, now: Long, attempts: Int = 1): Boolean {
+    val delay = if (attempts <= 1) RETRY_INTERVAL_MS else MAX_RETRY_INTERVAL_MS
+    return failedAt == null || now - failedAt >= delay
+  }
 
   fun offerDue(lastOfferAt: Long?, now: Long): Boolean =
     lastOfferAt == null || now - lastOfferAt >= OFFER_INTERVAL_MS
