@@ -354,6 +354,8 @@ tvUpdate.unpublished
 tvUpdate.storage
 tvUpdate.verify
 tvUpdate.permission
+tvUpdate.permissionHint
+tvUpdate.permissionSettingsFailed
 tvUpdate.network
 tv.autoUpdate
 tv.autoUpdateNote

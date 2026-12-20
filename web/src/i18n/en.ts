@@ -2776,6 +2776,8 @@ export const en = {
   "tvUpdate.storage": "Not enough storage",
   "tvUpdate.verify": "Update verification failed",
   "tvUpdate.permission": "Allow installs from this app on the TV",
+  "tvUpdate.permissionHint": "Allow it now, before an update is available. Android may still ask to confirm each update.",
+  "tvUpdate.permissionSettingsFailed": "Android's app settings could not be opened.",
   "tvUpdate.confirm": "Confirm on the TV",
   "tvUpdate.reported": "Reported",
   "tvUpdate.checked": "Last successful check",

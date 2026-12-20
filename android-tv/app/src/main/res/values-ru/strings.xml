@@ -370,6 +370,8 @@
   <string name="tv_update_storage">Недостаточно места</string>
   <string name="tv_update_verify">Ошибка проверки обновления</string>
   <string name="tv_update_permission">Разрешите установку из этого приложения на телевизоре</string>
+  <string name="tv_update_permission_hint">Разрешите сейчас, до появления обновления. Android всё равно может запрашивать подтверждение.</string>
+  <string name="tv_update_permission_settings_failed">Не удалось открыть настройки приложения Android.</string>
   <string name="tv_update_network">Ошибка загрузки</string>
   <string name="tv_auto_update">Автоматические обновления</string>
   <string name="tv_auto_update_note">Устанавливает с GitHub версию приложения, соответствующую серверу.</string>

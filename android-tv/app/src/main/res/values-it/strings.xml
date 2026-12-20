@@ -364,6 +364,8 @@
   <string name="tv_update_storage">Spazio insufficiente</string>
   <string name="tv_update_verify">Verifica non riuscita</string>
   <string name="tv_update_permission">Consenti le installazioni da questa app sulla TV</string>
+  <string name="tv_update_permission_hint">Consentilo ora, prima che sia disponibile un aggiornamento. Android può comunque chiedere conferma.</string>
+  <string name="tv_update_permission_settings_failed">Non è stato possibile aprire le impostazioni dell’app Android.</string>
   <string name="tv_update_network">Download non riuscito</string>
   <string name="tv_auto_update">Aggiornamenti automatici</string>
   <string name="tv_auto_update_note">Installa da GitHub la versione di questa app corrispondente al server.</string>

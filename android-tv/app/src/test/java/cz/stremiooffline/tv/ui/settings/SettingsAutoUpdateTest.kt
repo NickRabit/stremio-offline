@@ -19,6 +19,7 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
+import androidx.lifecycle.Lifecycle
 import cz.stremiooffline.tv.data.SettingsResponse
 import cz.stremiooffline.tv.ui.FakeTvApi
 import cz.stremiooffline.tv.update.FakeUpdateController
@@ -35,6 +36,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -78,17 +80,95 @@ class SettingsAutoUpdateTest {
     mount(
       FakeUpdateController(state = UpdateState.Ready("0.7.272", silent = false), enabled = true),
       child = true,
+      installPermission = { "blocked" },
     )
     compose.onNodeWithTag(TagSettingsRowAutoUpdate).assertDoesNotExist()
+    compose.onNodeWithTag(TagSettingsRowInstallPermission).assertDoesNotExist()
     compose.onNodeWithTag(TagSettingsRowInstallUpdate).assertDoesNotExist()
   }
 
   @Test
   fun `the default provider has no update toggle`() {
-    mount(updates = null)
+    mount(updates = null, installPermission = { "blocked" })
 
     compose.onNodeWithTag(TagSettingsRowAutoUpdate).assertDoesNotExist()
+    compose.onNodeWithTag(TagSettingsRowInstallPermission).assertDoesNotExist()
     compose.onNodeWithTag(TagSettingsRowInstallUpdate).assertDoesNotExist()
+  }
+
+  @Test
+  fun `blocked install permission can be opened before an update is available`() {
+    val updates = FakeUpdateController(state = UpdateState.Current, enabled = false)
+    mount(updates, installPermission = { "blocked" })
+
+    compose.onNodeWithTag(TagSettingsRowInstallPermission)
+      .assertTextContains("Allow installs from this app", substring = true)
+      .requestFocus()
+      .assertIsFocused()
+    press(Key.DirectionCenter)
+
+    scenario.onActivity { activity ->
+      val started = shadowOf(activity).nextStartedActivity
+      assertEquals(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, started.action)
+      assertEquals("package:${activity.packageName}", started.dataString)
+    }
+  }
+
+  @Test
+  fun `install permission is read again after returning from Android settings`() {
+    var permission = "blocked"
+    mount(
+      FakeUpdateController(state = UpdateState.Current, enabled = true),
+      installPermission = { permission },
+    )
+    compose.onNodeWithTag(TagSettingsRowInstallPermission).assertExists()
+
+    permission = "allowed"
+    scenario.moveToState(Lifecycle.State.STARTED)
+    scenario.moveToState(Lifecycle.State.RESUMED)
+    compose.waitForIdle()
+
+    compose.onNodeWithTag(TagSettingsRowInstallPermission).assertDoesNotExist()
+  }
+
+  @Test
+  fun `granting install permission returns focus to automatic updates`() {
+    var permission = "blocked"
+    mount(
+      FakeUpdateController(state = UpdateState.Current, enabled = true),
+      installPermission = { permission },
+      openPermissionSettings = { true },
+    )
+    compose.onNodeWithTag(TagSettingsRowInstallPermission).requestFocus().assertIsFocused()
+    press(Key.DirectionCenter)
+
+    permission = "allowed"
+    scenario.moveToState(Lifecycle.State.STARTED)
+    scenario.moveToState(Lifecycle.State.RESUMED)
+    compose.waitForIdle()
+
+    compose.onNodeWithTag(TagSettingsRowAutoUpdate).assertIsFocused()
+  }
+
+  @Test
+  fun `granting permission from install update keeps focus on the install row`() {
+    var permission = "blocked"
+    val updates = FakeUpdateController(state = UpdateState.Ready("0.7.272", silent = true), enabled = true)
+    mount(
+      updates,
+      installPermission = { permission },
+      openPermissionSettings = { true },
+    )
+    compose.onNodeWithTag(TagSettingsRowInstallUpdate).requestFocus().assertIsFocused()
+    press(Key.DirectionCenter)
+    assertEquals(0, updates.installNowCalls)
+
+    permission = "allowed"
+    scenario.moveToState(Lifecycle.State.STARTED)
+    scenario.moveToState(Lifecycle.State.RESUMED)
+    compose.waitForIdle()
+
+    compose.onNodeWithTag(TagSettingsRowInstallUpdate).assertIsFocused()
   }
 
   @Test
@@ -167,6 +247,8 @@ class SettingsAutoUpdateTest {
   private fun mount(
     updates: UpdateController?,
     child: Boolean = false,
+    installPermission: (android.content.Context) -> String = { "unknown" },
+    openPermissionSettings: (android.content.Context) -> Boolean = ::openInstallPermissionSettings,
   ) {
     val api = FakeTvApi().apply {
       settingsValue = SettingsResponse(uiLanguage = "en", audioLanguage = "en", subtitleLanguage = "cs", startView = "home")
@@ -181,6 +263,8 @@ class SettingsAutoUpdateTest {
             onSignOut = {},
             onLocale = {},
             child = child,
+            installPermission = installPermission,
+            openPermissionSettings = openPermissionSettings,
           )
         } else {
           CompositionLocalProvider(LocalUpdates provides updates) {
@@ -191,6 +275,8 @@ class SettingsAutoUpdateTest {
               onSignOut = {},
               onLocale = {},
               child = child,
+              installPermission = installPermission,
+              openPermissionSettings = openPermissionSettings,
             )
           }
         }

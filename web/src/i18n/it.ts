@@ -2678,6 +2678,8 @@ export const it: Catalog = {
   "tvUpdate.storage": "Spazio insufficiente",
   "tvUpdate.verify": "Verifica non riuscita",
   "tvUpdate.permission": "Consenti le installazioni da questa app sulla TV",
+  "tvUpdate.permissionHint": "Consentilo ora, prima che sia disponibile un aggiornamento. Android può comunque chiedere conferma.",
+  "tvUpdate.permissionSettingsFailed": "Non è stato possibile aprire le impostazioni dell’app Android.",
   "tvUpdate.confirm": "Conferma sulla TV",
   "tvUpdate.reported": "Segnalazione",
   "tvUpdate.checked": "Ultimo controllo riuscito",

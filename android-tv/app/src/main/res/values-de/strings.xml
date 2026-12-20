@@ -364,6 +364,8 @@
   <string name="tv_update_storage">Zu wenig Speicherplatz</string>
   <string name="tv_update_verify">Updateprüfung fehlgeschlagen</string>
   <string name="tv_update_permission">Installationen aus dieser App am Fernseher erlauben</string>
+  <string name="tv_update_permission_hint">Jetzt erlauben, bevor ein Update verfügbar ist. Android kann weiterhin jede Installation bestätigen lassen.</string>
+  <string name="tv_update_permission_settings_failed">Die App-Einstellungen von Android konnten nicht geöffnet werden.</string>
   <string name="tv_update_network">Download fehlgeschlagen</string>
   <string name="tv_auto_update">Automatische Updates</string>
   <string name="tv_auto_update_note">Installiert die zum Server passende Version dieser App von GitHub.</string>

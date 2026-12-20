@@ -2680,6 +2680,8 @@ export const ru: Catalog = {
   "tvUpdate.storage": "Недостаточно места",
   "tvUpdate.verify": "Ошибка проверки обновления",
   "tvUpdate.permission": "Разрешите установку из этого приложения на телевизоре",
+  "tvUpdate.permissionHint": "Разрешите сейчас, до появления обновления. Android всё равно может запрашивать подтверждение.",
+  "tvUpdate.permissionSettingsFailed": "Не удалось открыть настройки приложения Android.",
   "tvUpdate.confirm": "Подтвердите на телевизоре",
   "tvUpdate.reported": "Отчёт",
   "tvUpdate.checked": "Последняя успешная проверка",

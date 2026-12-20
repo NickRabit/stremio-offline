@@ -2678,6 +2678,8 @@ export const de: Catalog = {
   "tvUpdate.storage": "Zu wenig Speicherplatz",
   "tvUpdate.verify": "Updateprüfung fehlgeschlagen",
   "tvUpdate.permission": "Installationen aus dieser App am Fernseher erlauben",
+  "tvUpdate.permissionHint": "Jetzt erlauben, bevor ein Update verfügbar ist. Android kann weiterhin jede Installation bestätigen lassen.",
+  "tvUpdate.permissionSettingsFailed": "Die App-Einstellungen von Android konnten nicht geöffnet werden.",
   "tvUpdate.confirm": "Am Fernseher bestätigen",
   "tvUpdate.reported": "Gemeldet",
   "tvUpdate.checked": "Letzte erfolgreiche Prüfung",
