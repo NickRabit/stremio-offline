@@ -947,7 +947,7 @@ class PlayerExpiredSourcesTest {
     api.holdMedia = true
     try {
       press(Key.DirectionCenter)
-      compose.waitUntil(5_000) {
+      advanceUntil {
         api.startedSources.size == tries + 1 && compose.onAllNodesWithText("Try again").fetchSemanticsNodes().isEmpty()
       }
       assertEquals("the file kept the id it played under", 1, api.mints)
