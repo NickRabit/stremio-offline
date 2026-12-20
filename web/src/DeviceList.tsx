@@ -188,6 +188,7 @@ function RenameDeviceDialog({ device, onClose, onSave }: {
 
 function SignOutOthersDialog({ session, onClose, onDone }: { session: Session; onClose(): void; onDone(): void }) {
   const overlay = useRef<HTMLDivElement>(null);
+  const passwordInput = useRef<HTMLInputElement>(null);
   const [password, setPassword] = useState("");
   const [factor, setFactor] = useState("");
   const [recovery, setRecovery] = useState(false);
@@ -195,6 +196,7 @@ function SignOutOthersDialog({ session, onClose, onDone }: { session: Session; o
   const [error, setError] = useState("");
   // Escape reaches only the topmost dialog, so a rename over the admin list closes alone.
   useDialogFocus(overlay, () => { if (!busy) onClose(); });
+  useEffect(() => { passwordInput.current?.focus({ preventScroll: true }); }, []);
   useDialogViewport(overlay);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -223,7 +225,7 @@ function SignOutOthersDialog({ session, onClose, onDone }: { session: Session; o
       <div className="dialog-body">
         <p className="identify-hint">{t("devices.signOutOthersHint")}</p>
         <label><span>{t("auth.currentPassword")}</span>
-          <PasswordInput value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" required autoFocus/></label>
+          <PasswordInput ref={passwordInput} value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" required/></label>
         {session.twoFactor && <TwoFactorCodeField value={factor} onChange={setFactor} recovery={recovery} onRecoveryChange={setRecovery}/>}
         {error && <p className="login-error">{error}</p>}
       </div>
@@ -243,6 +245,24 @@ interface DeviceSource {
   rename?(id: string, name: string): Promise<void>;
   signOut(id: string): Promise<void>;
 }
+
+function ownDeviceSource(session: Session, onSignedOut?: () => void): DeviceSource {
+  return {
+    load: () => api.devices(),
+    ...(!session.child ? { requestUpdate: async (id: string) => { await api.requestDeviceUpdate(id); } } : {}),
+    rename: (id, name) => api.renameDevice(id, name),
+    signOut: async (id) => {
+      await api.signOutDevice(id);
+      onSignedOut?.();
+    },
+  };
+}
+
+const sameAccountName = (left: string, right: string) =>
+  left.normalize("NFKC").trim().toLowerCase() === right.normalize("NFKC").trim().toLowerCase();
+
+const isOwnAccount = (session: Session, account: { id: string; username: string }) =>
+  session.id === undefined ? sameAccountName(session.username, account.username) : session.id === account.id;
 
 function useDevices(source: DeviceSource, onError: (error: unknown) => void) {
   const [list, setList] = useState<DeviceList | null>(null);
@@ -391,12 +411,7 @@ export function AccountDevices({ session, onNotify, onError }: {
   onNotify(message: string): void;
   onError(error: unknown): void;
 }) {
-  const [source] = useState<DeviceSource>(() => ({
-    load: () => api.devices(),
-    ...(!session.child ? { requestUpdate: async (id: string) => { await api.requestDeviceUpdate(id); } } : {}),
-    rename: (id, name) => api.renameDevice(id, name),
-    signOut: (id) => api.signOutDevice(id),
-  }));
+  const [source] = useState<DeviceSource>(() => ownDeviceSource(session));
   const { list, failed, now, reload } = useDevices(source, onError);
   const [othersOpen, setOthersOpen] = useState(false);
   const section = useRef<HTMLElement>(null);
@@ -406,7 +421,10 @@ export function AccountDevices({ session, onNotify, onError }: {
     <DeviceRows source={source} list={list} failed={failed} now={now} reload={reload} onNotify={onNotify} onError={onError}/>
     {onlyThis && list.devices.length > 0 && <p className="identify-hint">{t("devices.onlyThis")}</p>}
     <div className="setting-actions">
-      <button type="button" className="danger" onClick={() => setOthersOpen(true)}><ShieldAlert/> {t("devices.signOutOthers")}</button>
+      <button type="button" className="danger" onClick={(event) => {
+        event.currentTarget.focus({ preventScroll: true });
+        setOthersOpen(true);
+      }}><ShieldAlert/> {t("devices.signOutOthers")}</button>
     </div>
     <small className="setting-note">{t("devices.olderNote")}</small>
     {othersOpen && <SignOutOthersDialog session={session} onClose={() => setOthersOpen(false)} onDone={() => {
@@ -419,23 +437,36 @@ export function AccountDevices({ session, onNotify, onError }: {
   </section>;
 }
 
-/** Settings → Users → an account → Devices, for an administrator. */
-export function UserDevicesDialog({ account, onClose, onNotify, onError, onChanged }: {
+/** Settings → Users → an account → Devices, for an administrator. The administrator's own row
+ *  uses the account endpoints, so it gets the same actions as Settings → Account. */
+interface UserDevicesDialogProps {
   account: { id: string; username: string; child?: boolean };
+  session: Session;
   onClose(): void;
   onNotify(message: string): void;
   onError(error: unknown): void;
   onChanged(): void;
-}) {
+}
+
+export function UserDevicesDialog(props: UserDevicesDialogProps) {
+  const own = isOwnAccount(props.session, props.account);
+  const identity = JSON.stringify([own, props.account.id, props.account.username, props.account.child === true,
+    props.session.id, props.session.username, props.session.child === true]);
+  return <UserDevicesDialogBody key={identity} {...props} own={own}/>;
+}
+
+function UserDevicesDialogBody({ account, session, own, onClose, onNotify, onError, onChanged }:
+  UserDevicesDialogProps & { own: boolean }) {
   const overlay = useRef<HTMLDivElement>(null);
-  const [source] = useState<DeviceSource>(() => ({
+  const [source] = useState<DeviceSource>(() => own ? ownDeviceSource(session, onChanged) : {
     load: () => api.userDevices(account.id),
     ...(!account.child ? { requestUpdate: async (id: string) => { await api.requestUserDeviceUpdate(account.id, id); } } : {}),
     ...(account.child ? { rename: (id: string, name: string) => api.renameUserDevice(account.id, id, name) } : {}),
     signOut: async (id) => { await api.signOutUserDevice(account.id, id); onChanged(); },
-  }));
+  });
   const { list, failed, now, reload } = useDevices(source, onError);
   const [busy, setBusy] = useState(false);
+  const [othersOpen, setOthersOpen] = useState(false);
   // Escape reaches only the topmost dialog, so a rename over the admin list closes alone.
   useDialogFocus(overlay, () => { if (!busy) onClose(); });
   useDialogViewport(overlay);
@@ -453,7 +484,7 @@ export function UserDevicesDialog({ account, onClose, onNotify, onError, onChang
       setBusy(false);
     }
   };
-  const title = t("devices.adminTitle", { name: account.username });
+  const title = own ? t("devices.title") : t("devices.adminTitle", { name: account.username });
   return <div ref={overlay} tabIndex={-1} className="identify-overlay" role="dialog" aria-modal="true" aria-label={title}
     onClick={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}>
     <div className="panel identify-card dialog-split device-dialog device-list-dialog">
@@ -465,9 +496,19 @@ export function UserDevicesDialog({ account, onClose, onNotify, onError, onChang
         <DeviceRows source={source} list={list} failed={failed} now={now} reload={reload} onNotify={onNotify} onError={onError}/>
       </div>
       <footer className="dialog-foot">
-        <button type="button" className="danger" disabled={busy} onClick={() => void signOutEverywhere()}>{t("devices.signOutAccount")}</button>
+        {own ? <button type="button" className="danger" disabled={busy} onClick={(event) => {
+          event.currentTarget.focus({ preventScroll: true });
+          setOthersOpen(true);
+        }}>{t("devices.signOutOthers")}</button>
+          : <button type="button" className="danger" disabled={busy} onClick={() => void signOutEverywhere()}>{t("devices.signOutAccount")}</button>}
         <button type="button" className="primary" disabled={busy} onClick={onClose}>{t("common.close")}</button>
       </footer>
     </div>
+    {own && othersOpen && <SignOutOthersDialog session={session} onClose={() => setOthersOpen(false)} onDone={() => {
+      setOthersOpen(false);
+      onNotify(t("devices.signOutOthersDone"));
+      onChanged();
+      void reload();
+    }}/>}
   </div>;
 }
