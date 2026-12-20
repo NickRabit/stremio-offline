@@ -1067,10 +1067,6 @@ export function App() {
   }), [settings.streamSort, settings.streamSortAway, deviceSort, deviceSortAway, sourceProfiles, away]);
   const defaultStreamSort = orders.order;
   const homeStreamSort = orders.awayInForce ? orders.home : undefined;
-  /** The orders as they are now, for a next-episode pick that resumes after awaiting listings:
-   *  an x-network answer that lands meanwhile must decide it, not the render that started it. */
-  const streamOrdersRef = useRef({ order: defaultStreamSort, home: homeStreamSort });
-  streamOrdersRef.current = { order: defaultStreamSort, home: homeStreamSort };
   const changeDeviceSort = (value: string | null) => {
     rememberDeviceStreamSort(value);
     setDeviceSort(value);
@@ -3338,7 +3334,7 @@ export function App() {
       if (stale()) return false;
       const currentLanguage = playbackPreferences.audioLanguage ?? (currentStream ? streamLanguages(currentStream, metaLanguage)[0] : undefined);
       const preferredLanguage = currentLanguage ?? settings.audioLanguage;
-      let nextStream = pickNextEpisodeStream(nextStreams, currentStream, preferredLanguage, addonPriority, metaLanguage, streamOrdersRef.current.order, localRows, keepProvider, streamOrdersRef.current.home) ?? null;
+      let nextStream = pickNextEpisodeStream(nextStreams, currentStream, preferredLanguage, addonPriority, metaLanguage, defaultStreamSort, localRows, keepProvider, homeStreamSort) ?? null;
       // A listing comes back without the addon that is playing when its request failed or the
       // provider was busy. Asking that one on its own keeps the viewer with the provider they
       // chose instead of moving a binge to another one, in another language.
@@ -3347,7 +3343,7 @@ export function App() {
         if (stale()) return false;
         if (again.length) {
           nextStreams = [...nextStreams, ...again];
-          nextStream = pickNextEpisodeStream(nextStreams, currentStream, preferredLanguage, addonPriority, metaLanguage, streamOrdersRef.current.order, localRows, keepProvider, streamOrdersRef.current.home) ?? nextStream;
+          nextStream = pickNextEpisodeStream(nextStreams, currentStream, preferredLanguage, addonPriority, metaLanguage, defaultStreamSort, localRows, keepProvider, homeStreamSort) ?? nextStream;
         }
       }
       if (currentStream && nextStream && !isLocalStream(nextStream) && nextStream.addonKey !== currentStream.addonKey) {
@@ -4235,7 +4231,7 @@ export function App() {
         nextStreams = [...nextStreams, ...again];
       }
       const preferred = playbackPreferences.audioLanguage ?? (current ? streamLanguages(current, metaLanguage)[0] : undefined) ?? settings.audioLanguage;
-      const nextStream = pickNextEpisodeStream(nextStreams, current, preferred, addonPriority, metaLanguage, streamOrdersRef.current.order, localRows, playing.keepProvider, streamOrdersRef.current.home);
+      const nextStream = pickNextEpisodeStream(nextStreams, current, preferred, addonPriority, metaLanguage, defaultStreamSort, localRows, playing.keepProvider, homeStreamSort);
       if (!nextStream?.playable) return false;
       playCatalogueDetail(nextStream, target, false, undefined, playing.keepProvider);
       return true;

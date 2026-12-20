@@ -205,7 +205,8 @@ export function pickNextEpisodeStream(streams: Stream[], current: Stream | null,
       const fallback = homeSort
         ? homeFallback((next) => catalogSourceRows(
             local,
-            arrangeStreams(ranked, { addon: "", language: "", sort: next }, preferredLanguage, priority, titleLanguage),
+            // From the rows as listed: an addon order keeps their listing order, not the away rank.
+            arrangeStreams(streams.filter((stream) => stream.playable), { addon: "", language: "", sort: next }, preferredLanguage, priority, titleLanguage),
             "",
             next,
             preferredLanguage,

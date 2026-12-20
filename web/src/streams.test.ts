@@ -440,6 +440,13 @@ describe("pickNextEpisodeStream", () => {
     expect(pickNextEpisodeStream([huge, close], current, "cs", new Map(), undefined, "rule:balanced")?.name).toBe("close");
   });
 
+  it("falls back to the home addon order from the rows as listed", () => {
+    const current = stream({ addonKey: "same", addonName: "Same" });
+    const first = stream({ name: "listed first", addonKey: "same", addonName: "Same", rules: { away: verdict([1], "breaks") } });
+    const second = stream({ name: "listed second", addonKey: "same", addonName: "Same", rules: { away: verdict([0], "breaks") } });
+    expect(pickNextEpisodeStream([first, second], current, "cs", new Map(), undefined, "rule:away", [], false, "addon")?.name).toBe("listed first");
+  });
+
   it("picks the next episode by the active rule instead of by the current addon", () => {
     const current = stream({ addonKey: "same", addonName: "Same" });
     const breaking = stream({ name: "same breaking", addonKey: "same", addonName: "Same", rules: { balanced: verdict([0], "breaks") } });
