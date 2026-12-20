@@ -307,6 +307,14 @@
   <string name="settings_stream_sort_device">Na tym urządzeniu</string>
   <string name="settings_stream_sort_device_hint">Tylko do odtwarzania na tym urządzeniu. Pobieranie korzysta z ustawień konta.</string>
   <string name="settings_stream_sort_device_account">Jak na koncie</string>
+  <string name="settings_stream_sort_away">Poza siecią domową</string>
+  <string name="settings_stream_sort_away_hint">Odtwarzanie poza siecią domową używa tej kolejności, na przykład mniejszych plików. Pobieranie podlega regułom konta.</string>
+  <string name="settings_stream_sort_away_same">Tak jak w domu</string>
+  <string name="settings_stream_sort_away_device">Poza siecią domową na tym urządzeniu</string>
+  <string name="settings_stream_sort_away_device_hint">Tylko dla odtwarzania na tym urządzeniu poza siecią domową.</string>
+  <string name="settings_network_home">To urządzenie jest teraz w domu.</string>
+  <string name="settings_network_away">To urządzenie jest teraz poza siecią domową.</string>
+  <string name="sources_away_order">Poza domem: %1$s</string>
   <string name="settings_start_view">Strona startowa</string>
   <string name="settings_up_next_at">Proponuj następny odcinek</string>
   <string name="settings_up_next_end">Gdy odcinek się skończy</string>

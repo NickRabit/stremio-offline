@@ -19,6 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -68,6 +69,7 @@ import cz.stremiooffline.tv.data.RemoteItemContext
 import cz.stremiooffline.tv.data.AddonDto
 import cz.stremiooffline.tv.data.AddonSubtitleDto
 import cz.stremiooffline.tv.data.IntroSegmentsDto
+import cz.stremiooffline.tv.data.NetworkPlace
 import cz.stremiooffline.tv.data.SettingsResponse
 import cz.stremiooffline.tv.data.StreamDto
 import cz.stremiooffline.tv.data.TvApi
@@ -172,6 +174,8 @@ fun PlayerScreen(
 ) {
   val context = LocalContext.current
   val deviceStreamSort = remember(context) { TvPreferences(context).deviceStreamSort }
+  val deviceStreamSortAway = remember(context) { TvPreferences(context).deviceStreamSortAway }
+  val away by NetworkPlace.away.collectAsState()
   val lifecycle = LocalLifecycleOwner.current.lifecycle
   // The device's own decoders decide the routing and the labels; "Prefer server conversion" only
   // changes the lists the start sends, so the server treats the TV like a browser.
@@ -332,7 +336,7 @@ fun PlayerScreen(
     replacementSources = OfferedSources(Streams.deduped(target.initialSources ?: target.remoteSources))
     replacementSourcesLoading = true
     scope.launch {
-      LibraryPlaySources(api, catalogue, unknownProviderLabel, deviceStreamSort).load(target) {
+      LibraryPlaySources(api, catalogue, unknownProviderLabel, deviceStreamSort, deviceStreamSortAway, away).load(target) {
         if (epoch != replacementSourcesEpoch) return@load
         replacementSources = it
         replacementSourcesLoading = it.loading
@@ -695,7 +699,7 @@ fun PlayerScreen(
     val startedAt = clock()
     return scope.launch {
       var renewed = false
-      LibraryPlaySources(api, catalogue, unknownProviderLabel, deviceStreamSort).load(from, renew = true) { found ->
+      LibraryPlaySources(api, catalogue, unknownProviderLabel, deviceStreamSort, deviceStreamSortAway, away).load(from, renew = true) { found ->
         if (epoch != renewalEpoch) return@load
         found.streams.forEach { if (it.sourceId.isNotBlank()) listedAt[it.sourceId] = startedAt }
         renewedSources = found
@@ -724,8 +728,15 @@ fun PlayerScreen(
     ?: playedStream?.let { played -> offeredSources.firstOrNull { sameSource(played, it) } }
   SideEffect { if (playingSource != null) playedStream = playingSource }
   val sourceProfileIds = sourceFilters.profiles.map { it.id }.filter { it.isNotBlank() }
-  val effectiveStreamSort = Streams.effectiveSort(settings.streamSort, deviceStreamSort, sourceProfileIds)
-  val filters = sourceFilters.filters(effectiveStreamSort)
+  val sortOrders = Streams.effectiveOrders(
+    account = settings.streamSort,
+    accountAway = settings.streamSortAway,
+    device = deviceStreamSort,
+    deviceAway = deviceStreamSortAway,
+    profileIds = sourceProfileIds,
+    away = away,
+  )
+  val filters = sourceFilters.filters(sortOrders.order)
   val lists = remember(offeredSources, sourceAddons, filters, settings, currentTarget.remoteItem, unknownProviderLabel) {
     playerSourceLists(
       offered = offeredSources,
@@ -1566,7 +1577,27 @@ fun PlayerScreen(
             sourcesOpen = false
             restoreFocus = sourcesFocus
           },
-          default = Streams.pickDefaultStream(panelSources),
+          // At home the marked default stays the first playable row, as before; only while the
+          // away order is in force does it follow the rule and fall back to the home pick.
+          default = if (sortOrders.awayInForce && sourceFilters.isDefaultSort()) {
+            Streams.pickDefaultStream(
+              panelSources,
+              ruleId = Streams.ruleIdOf(filters.sort),
+              fallback = Streams.homeFallback(filters, sortOrders.home, sourceProfileIds) { homeFilters ->
+                playerSourceLists(
+                  offered = offeredSources,
+                  target = currentTarget,
+                  addons = sourceAddons,
+                  filters = homeFilters,
+                  preferredLanguage = settings.audioLanguage ?: "en",
+                  showTorrents = settings.realDebridConfigured,
+                  unknownProviderLabel = unknownProviderLabel,
+                ).rows
+              },
+            )
+          } else {
+            Streams.pickDefaultStream(panelSources)
+          },
           chosen = playingSource,
           playing = playingSource,
           asking = sourcesAsking,
@@ -1574,7 +1605,15 @@ fun PlayerScreen(
           emptyText = stringResource(R.string.sources_none),
           failureText = stringResource(R.string.tv_load_error),
           remoteNote = remoteFailureNote,
-          ruleNoteProfileId = sourceFilters.noteProfileId(effectiveStreamSort) ?: currentRuleNoteProfileId,
+          ruleNoteProfileId = sourceFilters.noteProfileId(sortOrders.order) ?: currentRuleNoteProfileId,
+          awayOrder = if (offeredSources.size > 1 && sortOrders.awayInForce && sourceFilters.isDefaultSort()) {
+            stringResource(
+              R.string.sources_away_order,
+              chips.firstOrNull { it.key == "sort" }?.value.orEmpty(),
+            )
+          } else {
+            null
+          },
           filters = if (offeredSources.size > 1) chips else emptyList(),
           onFilterSelect = sourceFilters::select,
           countText = if (offeredSources.size > 1) {

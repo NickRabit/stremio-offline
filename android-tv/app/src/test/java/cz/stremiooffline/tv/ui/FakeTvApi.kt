@@ -50,6 +50,7 @@ import cz.stremiooffline.tv.data.MarkWatchedDto
 import cz.stremiooffline.tv.data.MediaDto
 import cz.stremiooffline.tv.data.MetaDto
 import cz.stremiooffline.tv.data.NextFileDto
+import cz.stremiooffline.tv.data.NetworkPlace
 import cz.stremiooffline.tv.data.PersonFilmographyDto
 import cz.stremiooffline.tv.data.PersonSearchDto
 import cz.stremiooffline.tv.data.PersonTitleResolutionDto
@@ -287,6 +288,9 @@ open class FakeTvApi : TvApi, ProfileApi {
     preset?.let { AvatarDto(kind = "preset", id = it) }
   }
   var serverVersionValue: String = "0.5.36"
+  var networkValue: Boolean = false
+  var networkFailure: ApiError? = null
+  var networkCalls = 0
   override var serverAddress: String = "http://server:8090"
   var progressEntries: List<ProgressEntryDto> = emptyList()
   var progressListCalls = 0
@@ -905,6 +909,13 @@ open class FakeTvApi : TvApi, ProfileApi {
 
   override suspend fun serverVersion(): String = serverVersionValue
 
+  override suspend fun network(): Boolean {
+    networkCalls += 1
+    networkFailure?.let { throw it }
+    NetworkPlace.note(networkValue)
+    return networkValue
+  }
+
   override suspend fun trackers(): TrackerOverviewDto = throw ApiError(ApiFailure.NotFound)
 
   override suspend fun updateSettings(field: String, value: String): SettingsResponse {
@@ -920,6 +931,7 @@ open class FakeTvApi : TvApi, ProfileApi {
       "subtitleLanguage" -> settingsValue.copy(subtitleLanguage = value)
       "secondSubtitleLanguage" -> settingsValue.copy(secondSubtitleLanguage = value)
       "streamSort" -> settingsValue.copy(streamSort = value)
+      "streamSortAway" -> settingsValue.copy(streamSortAway = value.ifBlank { null })
       "startView" -> settingsValue.copy(startView = value)
       "upNextAt" -> settingsValue.copy(upNextAt = value)
       "stillWatching" -> settingsValue.copy(stillWatching = value)

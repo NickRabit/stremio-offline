@@ -47,10 +47,11 @@ import { changeViewer, reconcileViewer } from "./push-viewer";
 import { linkPushAfterSignIn } from "./DeviceList";
 import { currentSubscription, meIdentity, pushRefreshPending, pushSupport, refreshSubscription, viewerIdentity } from "./push-subscription";
 import { runtimeLabel } from "./runtime-format";
-import { addonNotices, canQueue, catalogAddonCounts, catalogPlaybackChoice, catalogSourceRows, filmHasNoSource, isLocalStream, isRemoteStream, LOCAL_SOURCE, noticeText, offeredStreams, pickDefaultStream, pickNextEpisodeStream, remoteFilterId, remoteSourceFilter, repickStream, sortRuleId, streamLanguages, visibleCatalogStreams, type StreamOrder, pendingAcrossSettle } from "./streams";
-import { deviceStreamSort, effectiveStreamSort, rememberDeviceStreamSort } from "./device-stream-sort";
+import { addonNotices, canQueue, catalogAddonCounts, catalogPlaybackChoice, catalogSourceRows, filmHasNoSource, homeFallback, isLocalStream, isRemoteStream, LOCAL_SOURCE, noticeText, offeredStreams, pickDefaultStream, pickNextEpisodeStream, remoteFilterId, remoteSourceFilter, repickStream, sortRuleId, streamLanguages, visibleCatalogStreams, type StreamOrder, pendingAcrossSettle } from "./streams";
+import { deviceStreamSort, deviceStreamSortAway, effectiveStreamOrders, rememberDeviceStreamSort, rememberDeviceStreamSortAway } from "./device-stream-sort";
 import { freshPrefetch, NEXT_PREFETCH_FRESH_MS } from "./next-prefetch";
-import { providerLabel, SourceFilters, SourceRows, streamLabel } from "./source-rows";
+import { providerLabel, sourceSortLabel, SourceFilters, SourceRows, streamLabel } from "./source-rows";
+import { refreshNetwork, useNetworkAway } from "./network-place";
 import { alternativeProgressSaved, sourceProgressOwner, type SourceProgressOwner } from "./source-progress";
 import { panelProgressAddonKey } from "./player-progress";
 import { alternativeSaveRequest, type AlternativeSave } from "./alternative-save";
@@ -426,6 +427,7 @@ export function App() {
   const [languages, setLanguages] = useState<Array<{ code: string; name: string }>>([]);
   const [inspection, setInspection] = useState<Inspection | null>(null);
   const [session, setSession] = useState<Session | null | undefined>(undefined);
+  const away = useNetworkAway();
   const [rememberedAccounts, setRememberedAccounts] = useState<ProfilesAnswer | null>(null);
   const [addAccount, setAddAccount] = useState<{ username?: string } | null>(null);
   const deviceCredentialRequested = useRef(false);
@@ -436,6 +438,18 @@ export function App() {
   useEffect(() => {
     if (session === null) void reconcileViewer(null);
   }, [session]);
+  useEffect(() => {
+    if (!session?.username) return;
+    const refresh = () => { void refreshNetwork(); };
+    const onVisibility = () => { if (document.visibilityState === "visible") refresh(); };
+    refresh();
+    window.addEventListener("online", refresh);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("online", refresh);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [session?.username]);
   useEffect(() => {
     return onAccountChange(() => {
       clearHomeCache();
@@ -1042,14 +1056,47 @@ export function App() {
   }
   const [alternativeSave, setAlternativeSave] = useState<AlternativeSave | null>(null);
   const [deviceSort, setDeviceSort] = useState<string | null>(deviceStreamSort);
-  const defaultStreamSort = useMemo(() => effectiveStreamSort(settings.streamSort, deviceSort, sourceProfiles), [settings.streamSort, deviceSort, sourceProfiles]);
+  const [deviceSortAway, setDeviceSortAway] = useState<string | null>(deviceStreamSortAway);
+  const orders = useMemo(() => effectiveStreamOrders({
+    account: settings.streamSort,
+    accountAway: settings.streamSortAway,
+    device: deviceSort,
+    deviceAway: deviceSortAway,
+    profiles: sourceProfiles,
+    away,
+  }), [settings.streamSort, settings.streamSortAway, deviceSort, deviceSortAway, sourceProfiles, away]);
+  const defaultStreamSort = orders.order;
+  const homeStreamSort = orders.awayInForce ? orders.home : undefined;
   const changeDeviceSort = (value: string | null) => {
     rememberDeviceStreamSort(value);
     setDeviceSort(value);
   };
+  const changeDeviceSortAway = (value: string | null) => {
+    rememberDeviceStreamSortAway(value);
+    setDeviceSortAway(value);
+  };
   const defaultRuleId = sortRuleId(defaultStreamSort);
-  const [streamAddon, setStreamAddon] = useState(""); const [streamLanguage, setStreamLanguage] = useState(""); const [streamSort, setStreamSort] = useState<StreamOrder>("recommended");
-  useEffect(() => { setStreamSort(defaultStreamSort); }, [defaultStreamSort]);
+  const [streamAddon, setStreamAddon] = useState(""); const [streamLanguage, setStreamLanguage] = useState(""); const [streamSort, setStreamSort] = useState<StreamOrder>(defaultStreamSort);
+  const streamSortRef = useRef(streamSort);
+  streamSortRef.current = streamSort;
+  // When the order in force changes (the device learns it is away, or a setting changes), a list
+  // still on the old default follows the new one and its automatic pick moves with it; a sort the
+  // viewer chose in the list stays. Kept in an effect, not in render, so a render React throws
+  // away (StrictMode, an interrupted one) cannot swallow the change.
+  const previousDefaultStreamSortRef = useRef(defaultStreamSort);
+  const orderChangedRef = useRef(false);
+  /** The viewer chose this title's list sort themselves: the default no longer moves it, even
+   *  when their choice happens to equal the old or the new default. Cleared when a title opens. */
+  const viewerSortedRef = useRef(false);
+  const chooseStreamSort = (value: StreamOrder) => { viewerSortedRef.current = true; setStreamSort(value); };
+  useEffect(() => {
+    const previous = previousDefaultStreamSortRef.current;
+    if (previous === defaultStreamSort) return;
+    previousDefaultStreamSortRef.current = defaultStreamSort;
+    const following = !viewerSortedRef.current && streamSortRef.current === previous;
+    orderChangedRef.current = following;
+    if (following) setStreamSort(defaultStreamSort);
+  }, [defaultStreamSort]);
   const [submittedQuery, setSubmittedQuery] = useState(""); const [searchScopeValue, setSearchScopeValue] = useState(""); const [searchable, setSearchable] = useState<SearchableCatalog[]>([]); const [typeFilter, setTypeFilter] = useState(""); const [genre, setGenre] = useState(""); const [sort, setSort] = useState("default"); const [searchSort, setSearchSort] = useState("default");
   useUnsavedDraft(search.trim() !== "" && search.trim() !== submittedQuery.trim(), search);
   const [scopePickerOpen, setScopePickerOpen] = useState(false);
@@ -1525,7 +1572,7 @@ export function App() {
     setSelectedCatalog(firstCatalog ? catalogRefKey(refOf(firstCatalog)) : "");
     setSelected(null); setSelectedVideo(null); resetTitleSources(); setSelectedStream(null);
     setGalleryIndex(null);
-    setStreamAddon(""); setStreamLanguage(""); setStreamSort(defaultStreamSort);
+    setStreamAddon(""); setStreamLanguage(""); setStreamSort(defaultStreamSort); viewerSortedRef.current = false;
     setEpisodesOpen(true); setSeason(null); setCatalogReset((value) => value + 1);
   };
   const resetLibrary = () => {
@@ -2929,13 +2976,28 @@ export function App() {
   // When a filter removes the chosen source, the pick moves to the first one left -- unless
   // the film is already playing on it, when moving it would restart playback on another source.
   useEffect(() => {
-    const preferred = pickDefaultStream(sourceRows, sortRuleId(streamSort) ?? defaultRuleId, watchedSourceKey) ?? null;
+    const fallback = homeStreamSort && streamSort === defaultStreamSort
+      ? homeFallback((sort) => catalogSourceRows(
+          localByLanguage,
+          // The addon rows arranged by the home order too: under an addon filter they are the
+          // whole list, and rows still in the away order would pick its row, not home's.
+          visibleCatalogStreams(listedStreams, { addon: addonFilter, language: streamLanguage, sort }, settings.audioLanguage, addonPriority, true, metaLanguage),
+          streamAddon,
+          sort,
+          settings.audioLanguage,
+          addonPriority,
+          metaLanguage,
+          remoteFlat,
+        ), homeStreamSort)
+      : undefined;
+    const preferred = pickDefaultStream(sourceRows, sortRuleId(streamSort) ?? defaultRuleId, watchedSourceKey, fallback) ?? null;
     // The last answers land in the same render that ends the loading: they still count as
     // arriving, or the first addon to answer kept the pick over every better row that came with
     // the last one (Sosáč over the rule's winner, 17 rows down).
     const pending = pendingAcrossSettle(pendingSources + (localLoading ? 1 : 0) + remoteLoading, pendingBeforeRef);
     const next = repickStream({
       playing: playerOpen, picked: pickedRef.current, pending,
+      orderChanged: orderChangedRef.current && streamSort === defaultStreamSort,
       // A late local copy or remote group replaces an automatic addon pick; an explicit pick
       // and a playing source stay where they are (repickStream keeps both).
       upgrade: Boolean(preferred && selectedStream && (
@@ -2945,7 +3007,8 @@ export function App() {
       visible: sourceRows, selected: selectedStream, preferred,
     });
     if (next.move) setSelectedStream(next.to);
-  }, [sourceRows, localStreams, pendingSources, localLoading, remoteLoading, playerOpen, watchedSourceKey]);
+    if (orderChangedRef.current && streamSort === defaultStreamSort) orderChangedRef.current = false;
+  }, [sourceRows, localStreams, pendingSources, localLoading, remoteLoading, playerOpen, watchedSourceKey, streamSort, defaultStreamSort, defaultRuleId, homeStreamSort]);
 
   const catalogProgress = (item: Meta) => resume.find((entry) => item.type === "series"
     ? entry.series?.id === item.id
@@ -3257,7 +3320,7 @@ export function App() {
       // A source the viewer picked by hand keeps its provider for the next episode; one the rule
       // picked lets the rule choose again, among this episode's library copies too.
       const keepProvider = viewerChoseSourceRef.current;
-      const ruleId = keepProvider ? undefined : sortRuleId(defaultStreamSort);
+      const ruleId = keepProvider ? undefined : sortRuleId(defaultStreamSort) ?? sortRuleId(homeStreamSort);
       const prefetched = prefetchedEpisode(id);
       const addonRequest = prefetched
         ? prefetched.promise.catch(() => episodeSources(type, id))
@@ -3271,7 +3334,7 @@ export function App() {
       if (stale()) return false;
       const currentLanguage = playbackPreferences.audioLanguage ?? (currentStream ? streamLanguages(currentStream, metaLanguage)[0] : undefined);
       const preferredLanguage = currentLanguage ?? settings.audioLanguage;
-      let nextStream = pickNextEpisodeStream(nextStreams, currentStream, preferredLanguage, addonPriority, metaLanguage, defaultStreamSort, localRows, keepProvider) ?? null;
+      let nextStream = pickNextEpisodeStream(nextStreams, currentStream, preferredLanguage, addonPriority, metaLanguage, defaultStreamSort, localRows, keepProvider, homeStreamSort) ?? null;
       // A listing comes back without the addon that is playing when its request failed or the
       // provider was busy. Asking that one on its own keeps the viewer with the provider they
       // chose instead of moving a binge to another one, in another language.
@@ -3280,7 +3343,7 @@ export function App() {
         if (stale()) return false;
         if (again.length) {
           nextStreams = [...nextStreams, ...again];
-          nextStream = pickNextEpisodeStream(nextStreams, currentStream, preferredLanguage, addonPriority, metaLanguage, defaultStreamSort, localRows, keepProvider) ?? nextStream;
+          nextStream = pickNextEpisodeStream(nextStreams, currentStream, preferredLanguage, addonPriority, metaLanguage, defaultStreamSort, localRows, keepProvider, homeStreamSort) ?? nextStream;
         }
       }
       if (currentStream && nextStream && !isLocalStream(nextStream) && nextStream.addonKey !== currentStream.addonKey) {
@@ -4155,7 +4218,7 @@ export function App() {
         playCatalogueDetail(match, target, false, undefined, playing.keepProvider);
         return true;
       }
-      const includeLocal = !playing.keepProvider && sortRuleId(defaultStreamSort);
+      const includeLocal = !playing.keepProvider && (sortRuleId(defaultStreamSort) ?? sortRuleId(homeStreamSort));
       const [answer, localRows] = await Promise.all([
         prefetched?.id === id ? prefetched.promise.catch(() => episodeSources(target.type, id)) : episodeSources(target.type, id),
         includeLocal ? api.localStreams(target.type, id).then((rows) => rows.filter(isLocalStream)).catch(() => []) : [],
@@ -4168,7 +4231,7 @@ export function App() {
         nextStreams = [...nextStreams, ...again];
       }
       const preferred = playbackPreferences.audioLanguage ?? (current ? streamLanguages(current, metaLanguage)[0] : undefined) ?? settings.audioLanguage;
-      const nextStream = pickNextEpisodeStream(nextStreams, current, preferred, addonPriority, metaLanguage, defaultStreamSort, localRows, playing.keepProvider);
+      const nextStream = pickNextEpisodeStream(nextStreams, current, preferred, addonPriority, metaLanguage, defaultStreamSort, localRows, playing.keepProvider, homeStreamSort);
       if (!nextStream?.playable) return false;
       playCatalogueDetail(nextStream, target, false, undefined, playing.keepProvider);
       return true;
@@ -4325,6 +4388,7 @@ export function App() {
       onPlayAlternative: playAlternative,
       sourceProfiles,
       defaultSort: defaultStreamSort,
+      homeSort: homeStreamSort,
       realDebridConfigured: settings.realDebridConfigured,
       onSaveAlternative: openAlternativeSave,
       onDownloadToDevice: (stream: Stream) => void downloadAlternativeToDevice(stream),
@@ -4493,6 +4557,7 @@ export function App() {
             preferredLanguage={settings.audioLanguage}
             sourceProfiles={sourceProfiles}
             defaultSort={defaultStreamSort}
+            homeSort={homeStreamSort}
             addonPriority={addonPriority} showTorrents={settings.realDebridConfigured}
             {...(detailPlaying && detailPlaying.target.type === catalogueDetail.type && detailPlaying.target.id === catalogueDetail.id ? {
               playingEpisode: {
@@ -4722,7 +4787,8 @@ export function App() {
                 value: streamLanguage, onChange: setStreamLanguage,
                 all: { label: t("sources.anyLanguage"), count: languageSources.length },
                 options: streamLangs.map(([code, count]) => ({ value: code, label: label(code), count })),
-              } } : {})} sort={{ value: streamSort, onChange: setStreamSort }} profiles={sourceProfiles}/>
+              } } : {})} sort={{ value: streamSort, onChange: chooseStreamSort }} profiles={sourceProfiles}
+              {...(homeStreamSort && streamSort === defaultStreamSort ? { awayOrder: sourceSortLabel(defaultStreamSort, sourceProfiles) } : {})}/>
               <SourceRows rows={sourceRows} selected={selectedStream} onSelect={setSelectedStream} onPicked={() => { pickedRef.current = true; viewerChoseSourceRef.current = true; }}
                 titleLanguage={metaLanguage} ruleId={sortRuleId(streamSort) ?? defaultRuleId}
                 listRef={sourceListRef}
@@ -4759,7 +4825,7 @@ export function App() {
         {searchReturn && <button type="button" className="search-return" onClick={returnToSearch}><ChevronLeft/> {t("searchAll.backToSearch")}</button>}
         <Heading eyebrow={t("library.eyebrow")} title={t("library.title")}/>
         <LazyScreenBoundary><Suspense fallback={remoteRootsFallback}><RemoteLibraryBrowser.Screen onRootPresenceChange={setRemoteRootsPresent} hideRoots={Boolean(browsePath) || Boolean(localDetail)} audioLanguage={settings.audioLanguage} subtitleLanguage={settings.subtitleLanguage} secondSubtitleLanguage={settings.secondSubtitleLanguage ?? "en"} subtitleMenuPreferredOnly={settings.subtitleMenuPreferredOnly === true} onError={fail} hideSpoilers={settings.hideSpoilers === true}
-          sourceProfiles={sourceProfiles} defaultSort={defaultStreamSort}
+          sourceProfiles={sourceProfiles} defaultSort={defaultStreamSort} homeSort={homeStreamSort}
           libraryTileShape={settings.libraryTileShape} onToggleLibraryShape={() => void toggleShape("libraryTileShape")}
           views={views} onPersistPrefs={persistRemotePrefs}
           onOpenChange={(open) => { setRemoteOpen(open); if (!open) setRemoteCompact(false); }}
@@ -5142,7 +5208,7 @@ export function App() {
       {view === "downloads" && <Downloads jobs={downloads} deviceTransfers={deviceTransfers} libraries={libraries} halt={queueHalt} queueWindow={queueWindow} speedLimitMbps={speedLimitMbps} admin={session!.role === "admin"} refresh={loadDownloads} onError={fail} onReveal={revealInLibrary} prefs={views.downloads} onPrefs={persistDownloadPrefs} onOpenSettings={() => { openSettingsSection("downloads"); requestView("settings"); }}/>}
       {view === "stats" && <LazyScreenBoundary><Suspense fallback={null}><StatsPanel.Screen key={statsReset} onError={fail}/></Suspense></LazyScreenBoundary>}
       {view === "following" && <FollowingPage canRetain={session!.role === "admin"} follows={follows} newEpisodes={newEpisodes} libraries={libraries} shape={settings.followingTileShape} onToggleShape={() => void toggleShape("followingTileShape")} downloadSourceProfileId={settings.downloadSourceProfile} followSourceProfileId={settings.followSourceProfile} onRememberDownloadSourceProfile={rememberSourceProfile} onRememberFollowSourceProfile={rememberFollowSourceProfile} onChanged={applyFollowChange} onOpenSeries={(item) => void openFromCatalog(item)} onNotify={notify}/>}
-      {view === "settings" && <LazyScreenBoundary><Suspense fallback={null}><SettingsPage.Screen build={buildInfo} restricted={restricted} settings={settings} deviceStreamSort={deviceSort} onDeviceStreamSort={changeDeviceSort} search={searchState} onSearch={(next) => { if (!next.saveHistory || !next.recent.length) clearPendingRecord(); setSearchState(next); }} languages={languages} libraries={libraries} addons={addons} onAddonsChanged={async () => { await refresh(); }} onSignInHere={(username) => setAddAccount({ username })} session={session!} onSession={setSession} sourceProfiles={sourceProfiles} onSourceProfilesChanged={reloadSourceRules} onAccountSettingsChanged={reloadSettings} onSave={saveSettings} onLibrariesChanged={refreshLibraries} onImported={async (backup) => {
+      {view === "settings" && <LazyScreenBoundary><Suspense fallback={null}><SettingsPage.Screen build={buildInfo} restricted={restricted} settings={settings} deviceStreamSort={deviceSort} onDeviceStreamSort={changeDeviceSort} deviceStreamSortAway={deviceSortAway} onDeviceStreamSortAway={changeDeviceSortAway} search={searchState} onSearch={(next) => { if (!next.saveHistory || !next.recent.length) clearPendingRecord(); setSearchState(next); }} languages={languages} libraries={libraries} addons={addons} onAddonsChanged={async () => { await refresh(); }} onSignInHere={(username) => setAddAccount({ username })} session={session!} onSession={setSession} sourceProfiles={sourceProfiles} onSourceProfilesChanged={reloadSourceRules} onAccountSettingsChanged={reloadSettings} onSave={saveSettings} onLibrariesChanged={refreshLibraries} onImported={async (backup) => {
         const restored = await api.importSettings(backup);
         setSettings(restored.settings);
         rememberChosenStartView(restored.settings.startView);
@@ -5190,6 +5256,7 @@ export function App() {
       }}
       sourceProfiles={sourceProfiles}
       defaultSort={defaultStreamSort}
+      homeSort={homeStreamSort}
       {...(startAtSeconds !== undefined ? { startAtSeconds } : {})}
       onClose={stopPlayback}/>
     </ViewBoundary>
@@ -5211,6 +5278,7 @@ export function App() {
       }}
       sourceProfiles={sourceProfiles}
       defaultSort={defaultStreamSort}
+      homeSort={homeStreamSort}
       {...(alternative.at !== undefined ? { startAtSeconds: alternative.at } : {})}
       onDownload={async () => {
         // The exact row that is playing is the row that is saved, through the same dialog and the

@@ -22,6 +22,7 @@ class TvPreferencesTest {
   @Before
   fun clearDevicePreferences() {
     preferences().deviceStreamSort = null
+    preferences().deviceStreamSortAway = null
     preferences().deviceName = null
     preferences().updateOfferShownAt = null
     preferences().updateLastCheckAt = null
@@ -88,6 +89,20 @@ class TvPreferencesTest {
 
     preferences.deviceStreamSort = null
     assertNull(preferences.deviceStreamSort)
+  }
+
+  @Test
+  fun `deviceStreamSortAway round trips under its own key and null removes it`() {
+    val preferences = preferences()
+
+    preferences.deviceStreamSort = "size-desc"
+    preferences.deviceStreamSortAway = "rule:balanced"
+    assertEquals("rule:balanced", preferences.deviceStreamSortAway)
+    assertEquals("size-desc", preferences.deviceStreamSort)
+
+    preferences.deviceStreamSortAway = null
+    assertNull(preferences.deviceStreamSortAway)
+    assertEquals("size-desc", preferences.deviceStreamSort)
   }
 
   @Test

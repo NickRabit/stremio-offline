@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SOURCE_PROFILE_IDS } from "./source-profiles.js";
 import type { StoredSourceProfile } from "./store.js";
-import { fallbackRulesProfileId, normalizeStreamSort } from "./stream-sort.js";
+import { fallbackRulesProfileId, normalizeStreamSort, normalizeStreamSortAway } from "./stream-sort.js";
 
 const profile = (
   id: string,
@@ -31,4 +31,17 @@ test("the fallback is size-desc when no rules profiles exist", () => {
   const profiles = [profile("travel", "travel")];
   assert.equal(fallbackRulesProfileId(profiles), undefined);
   assert.equal(normalizeStreamSort("recommended", profiles), "size-desc");
+});
+
+test("an away order keeps fixed values and existing rules without falling back", () => {
+  const profiles = [profile("existing"), profile(SOURCE_PROFILE_IDS.balanced)];
+
+  assert.equal(normalizeStreamSortAway("size-asc", profiles), "size-asc");
+  assert.equal(normalizeStreamSortAway("rule:existing", profiles), "rule:existing");
+
+  for (const value of ["recommended", "rule:missing", "", 42, undefined]) {
+    const normalized = normalizeStreamSortAway(value, profiles);
+    assert.equal(normalized, undefined, JSON.stringify(value));
+    assert.notEqual(normalized, `rule:${SOURCE_PROFILE_IDS.balanced}`);
+  }
 });

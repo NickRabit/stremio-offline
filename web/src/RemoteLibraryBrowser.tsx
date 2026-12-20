@@ -23,7 +23,7 @@ import { SaveTargetDialog } from "./SaveTargetDialog";
 import { alternativeSaveRequest } from "./alternative-save";
 import { addonMediaSubject, genericProgressKey, listTitleIdentity, supplementaryIdentity } from "./native-addon-sources";
 import { sourceProgressOwner, versionSavedRow, type SourceProgressOwner } from "./source-progress";
-import { canQueue, isLocalStream, isRemoteStream } from "./streams";
+import { canQueue, isLocalStream, isRemoteStream, type StreamOrder } from "./streams";
 import { sourceTargetRule } from "./save-target";
 import { DetailRatings, ratingsFrom, useCopyPending } from "./detail-copy";
 import type { CatalogueDetailTarget } from "./CatalogueTitleDetail";
@@ -98,6 +98,7 @@ interface Props {
   realDebridConfigured?: boolean;
   sourceProfiles?: SourceProfile[] | null;
   defaultSort?: string;
+  homeSort?: StreamOrder;
 }
 
 type Status = { items: RemoteItem[]; cursor?: string; total: number; loading: boolean; error: string };
@@ -255,7 +256,7 @@ const versionKey = (stream: Stream) => stream.name?.trim() ?? "";
 const episodeOrder = (left: RemoteItem, right: RemoteItem) =>
   (left.season ?? 0) - (right.season ?? 0) || (left.episode ?? 0) - (right.episode ?? 0) || left.name.localeCompare(right.name);
 
-export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLanguage, subtitleLanguage, secondSubtitleLanguage, subtitleMenuPreferredOnly, onError, libraryTileShape, onToggleLibraryShape, views, onPersistPrefs, onOpenChange, compact, onCompactChange, initialTarget, onPersonalChange, uiLanguage, secureMode, hideSpoilers, onTrailer, onGallery, resetSignal, downloadLibraries, onDownloadQueued, onCatalogueDownload, onSeriesBulk, onNotify, accountScope = "", addons = [], realDebridConfigured = false, sourceProfiles = null, defaultSort }: Props) {
+export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLanguage, subtitleLanguage, secondSubtitleLanguage, subtitleMenuPreferredOnly, onError, libraryTileShape, onToggleLibraryShape, views, onPersistPrefs, onOpenChange, compact, onCompactChange, initialTarget, onPersonalChange, uiLanguage, secureMode, hideSpoilers, onTrailer, onGallery, resetSignal, downloadLibraries, onDownloadQueued, onCatalogueDownload, onSeriesBulk, onNotify, accountScope = "", addons = [], realDebridConfigured = false, sourceProfiles = null, defaultSort, homeSort }: Props) {
   useI18n();
   const { child } = useChildMode();
   // The listing effect must not restart when the shape changes. It still warms only the
@@ -2139,6 +2140,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
             placeholder={detail.type === "series" ? <></> : undefined}
             sourceProfiles={sourceProfiles}
             {...(defaultSort ? { defaultSort } : {})}
+            {...(homeSort ? { homeSort } : {})}
             {...(!child && addonIdentity ? {
               sourceGroups: { groups: extra.groups, retry: extra.retry, renew: extra.renew, refind: extra.refind },
               onOpenSources: () => setChooserOpen(true),
@@ -2256,6 +2258,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
         }}
         sourceProfiles={sourceProfiles}
         {...(defaultSort ? { defaultSort } : {})}
+        {...(homeSort ? { homeSort } : {})}
         {...(playing.at !== undefined ? { startAtSeconds: playing.at } : {})}
         onClose={() => {
           endShuffle(); cancelHandoff(); addonSubtitleAbort.current?.abort(); setPlayerSourcesOpen(false); setPlaying(null);

@@ -108,6 +108,32 @@ class LibraryPlaySourcesTest {
   }
 
   @Test
+  fun `the away order applies to library play sources only while away`() = runTest {
+    val api = FakeTvApi()
+    api.settingsValue = SettingsResponse(
+      uiLanguage = "en",
+      audioLanguage = "en",
+      streamSort = "size-desc",
+      streamSortAway = "size-asc",
+    )
+    api.libraryTitleValues["Filmy/Heat/Heat.mkv"] = LibraryTitleDto("movie", "tt1", name = "Heat")
+    api.streamSourcesValues["movie:tt1"] = listOf(StreamSourceDto("alpha", "Alpha"))
+    api.addonStreams["movie:tt1|alpha"] = listOf(
+      alpha("large").copy(title = "Czech 8 GB"),
+      alpha("small").copy(title = "Czech 1 GB"),
+    )
+    api.remoteLibrariesValue = emptyList()
+    val awayReports = mutableListOf<OfferedSources>()
+
+    LibraryPlaySources(api, away = true).load(target("Filmy/Heat/Heat.mkv")) { awayReports += it }
+    assertEquals("small", awayReports.last().streams.first().sourceId)
+
+    val homeReports = mutableListOf<OfferedSources>()
+    LibraryPlaySources(api, away = false).load(target("Filmy/Heat/Heat.mkv")) { homeReports += it }
+    assertEquals("large", homeReports.last().streams.first().sourceId)
+  }
+
+  @Test
   fun `at most two providers and two libraries are asked at a time`() = runTest {
     val api = FakeTvApi()
     api.settingsValue = SettingsResponse(uiLanguage = "en", audioLanguage = "en")

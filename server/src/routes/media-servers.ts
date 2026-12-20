@@ -1,5 +1,6 @@
 import type express from "express";
 import { AppError } from "../errors.js";
+import { requestIsAway } from "../home-network.js";
 import { IMAGE_FROM_HEADER, askedSurface, imageSurface, logPoster } from "../image-stats.js";
 import { log } from "../logger.js";
 import { ResourceError } from "../media-resources.js";
@@ -239,7 +240,7 @@ const streamName = (req: express.Request): string | undefined => {
 };
 
 export function registerMediaServerRoutes(app: express.Application, deps: MediaServersDeps): void {
-  const { mediaServers, mosaics, mosaicComposer = composeMosaic, mediaSources, remotePersonal, playbackReports, ownerOf, currentUser, requireAccess } = deps;
+  const { store, mediaServers, mosaics, mosaicComposer = composeMosaic, mediaSources, remotePersonal, playbackReports, ownerOf, currentUser, requireAccess } = deps;
   const remoteItems = new RemoteItemMatcher(deps.libraryCandidates, { timeoutMs: deps.remoteMatchTimeoutMs });
 
   /** The one request guard: the acting account, the captured library and connection, the abort
@@ -443,12 +444,18 @@ export function registerMediaServerRoutes(app: express.Application, deps: MediaS
     assertNoBody(req);
     return mediaServers.itemEpisodes(authority, req.params.id, req.params.itemId, req.query, signal);
   }, 200, true));
-  app.get("/api/remote-libraries/:id/items/:itemId/sources", handle(async (req, authority, signal) => {
+  /** Where the caller is, on the listings whose rows the client ranks: an order chosen for away
+   *  from home applies from the answer that brings the rows. */
+  const markNetwork: express.RequestHandler = (req, res, next) => {
+    res.setHeader("x-network", requestIsAway(req, store) ? "away" : "home");
+    next();
+  };
+  app.get("/api/remote-libraries/:id/items/:itemId/sources", markNetwork, handle(async (req, authority, signal) => {
     assertNoBody(req);
     assertNoQuery(req.query);
     return { streams: await mediaSources.list(authority, ownerOf(req), String(req.params.id), String(req.params.itemId), signal) };
   }, 200, true));
-  app.get("/api/remote-libraries/:id/streams/:type/:catalogId", handle(async (req, authority, signal) => {
+  app.get("/api/remote-libraries/:id/streams/:type/:catalogId", markNetwork, handle(async (req, authority, signal) => {
     const name = streamName(req);
     return { streams: await mediaSources.matched(authority, ownerOf(req), String(req.params.id), String(req.params.type), String(req.params.catalogId), signal, name) };
   }, 200, true));

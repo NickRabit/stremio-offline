@@ -69,6 +69,7 @@ import cz.stremiooffline.tv.catalog.Streams
 import cz.stremiooffline.tv.data.ClientCapabilitiesDto
 import cz.stremiooffline.tv.data.AvatarDto
 import cz.stremiooffline.tv.data.LanguageDto
+import cz.stremiooffline.tv.data.NetworkPlace
 import cz.stremiooffline.tv.data.SearchStateDto
 import cz.stremiooffline.tv.data.SourceProfileDto
 import cz.stremiooffline.tv.data.TvApi
@@ -116,6 +117,9 @@ const val TagSettingsRowSubtitleStyle = "settings_row_subtitle_style"
 const val TagSettingsRowStreamSort = "settings_row_stream_sort"
 const val TagSettingsRowDeviceName = "settings_row_device_name"
 const val TagSettingsRowDeviceStreamSort = "settings_row_device_stream_sort"
+const val TagSettingsRowStreamSortAway = "settings_row_stream_sort_away"
+const val TagSettingsRowDeviceStreamSortAway = "settings_row_device_stream_sort_away"
+const val TagSettingsNetworkPlace = "settings_network_place"
 const val TagSettingsRowStartView = "settings_row_start_view"
 const val TagSettingsRowUpNext = "settings_row_up_next"
 const val TagSettingsRowStillWatching = "settings_row_still_watching"
@@ -151,7 +155,7 @@ fun settingsOptionTag(kind: String, code: String): String = "settings_${kind}_op
  *  else -- the same value drives the row's label, the panel's tint and the panel's focus. */
 private val START_VIEWS = listOf("home", "catalog", "library")
 
-private enum class SettingsPanel { SignOut, UiLanguage, AudioLanguage, SecondAudioLanguage, SubtitleLanguage, SecondSubtitleLanguage, SubtitleStyle, StreamSort, DeviceName, DeviceStreamSort, StartView, UpNext, StillWatching, HomeLayout, ClearHistory, Trakt }
+private enum class SettingsPanel { SignOut, UiLanguage, AudioLanguage, SecondAudioLanguage, SubtitleLanguage, SecondSubtitleLanguage, SubtitleStyle, StreamSort, StreamSortAway, DeviceName, DeviceStreamSort, DeviceStreamSortAway, StartView, UpNext, StillWatching, HomeLayout, ClearHistory, Trakt }
 
 private val UP_NEXT_VALUES = listOf("end", "pct97", "pct98", "pct99", "sec30", "sec60", "sec120", "sec180")
 
@@ -177,6 +181,7 @@ fun SettingsRoute(
   val updates = LocalUpdates.current
   val updateState by updates.state.collectAsState()
   val updateEnabled by updates.enabled.collectAsState()
+  val away by NetworkPlace.away.collectAsState()
   var avatarPickerOpen by remember { mutableStateOf(false) }
   if (avatarPickerOpen) {
     AvatarPickerScreen(
@@ -216,6 +221,7 @@ fun SettingsRoute(
   var preferConversion by remember(preferences) { mutableStateOf(preferences.preferConversion) }
   var idleScreenMinutes by remember(preferences) { mutableStateOf(preferences.idleScreenMinutes) }
   var deviceStreamSort by remember(preferences) { mutableStateOf(preferences.deviceStreamSort) }
+  var deviceStreamSortAway by remember(preferences) { mutableStateOf(preferences.deviceStreamSortAway) }
   var deviceName by remember(preferences) { mutableStateOf(preferences.deviceName) }
   val appVersion = remember(context) { appVersionOf(context) }
   val device = remember {
@@ -255,6 +261,7 @@ fun SettingsRoute(
     onToggleSubtitleMenuPreferredOnly = viewModel::toggleSubtitleMenuPreferredOnly,
     onSubtitleStyles = viewModel::saveSubtitleStyles,
     onStreamSort = viewModel::setStreamSort,
+    onStreamSortAway = viewModel::setStreamSortAway,
     deviceName = deviceName,
     onDeviceName = {
       deviceName = it
@@ -265,6 +272,12 @@ fun SettingsRoute(
       deviceStreamSort = it
       preferences.deviceStreamSort = it
     },
+    deviceStreamSortAway = deviceStreamSortAway,
+    onDeviceStreamSortAway = {
+      deviceStreamSortAway = it
+      preferences.deviceStreamSortAway = it
+    },
+    away = away,
     onStartView = viewModel::setStartView,
     onUpNextAt = viewModel::setUpNextAt,
     onStillWatching = viewModel::setStillWatching,
@@ -340,10 +353,14 @@ fun SettingsScreen(
   onToggleSubtitleMenuPreferredOnly: () -> Unit = {},
   onSubtitleStyles: (SubtitleStyles) -> Unit = {},
   onStreamSort: (String) -> Unit,
+  onStreamSortAway: (String) -> Unit = {},
   deviceName: String? = null,
   onDeviceName: (String?) -> Unit = {},
   deviceStreamSort: String? = null,
   onDeviceStreamSort: (String?) -> Unit = {},
+  deviceStreamSortAway: String? = null,
+  onDeviceStreamSortAway: (String?) -> Unit = {},
+  away: Boolean = false,
   onStartView: (String) -> Unit,
   onUpNextAt: (String) -> Unit,
   onStillWatching: (String) -> Unit,
@@ -397,8 +414,10 @@ fun SettingsScreen(
   val subtitleMenuPreferredOnlyFocus = remember { FocusRequester() }
   val subtitleStyleFocus = remember { FocusRequester() }
   val streamSortFocus = remember { FocusRequester() }
+  val streamSortAwayFocus = remember { FocusRequester() }
   val deviceNameFocus = remember { FocusRequester() }
   val deviceStreamSortFocus = remember { FocusRequester() }
+  val deviceStreamSortAwayFocus = remember { FocusRequester() }
   val startFocus = remember { FocusRequester() }
   val upNextFocus = remember { FocusRequester() }
   val stillWatchingFocus = remember { FocusRequester() }
@@ -465,6 +484,14 @@ fun SettingsScreen(
   val startView = state.startView?.takeIf { it in START_VIEWS } ?: "home"
   val profileIds = sourceProfiles.map { it.id }.filter { it.isNotBlank() }
   val validDeviceStreamSort = Streams.effectiveSort(null, deviceStreamSort, profileIds)
+  val validDeviceStreamSortAway = Streams.effectiveOrders(
+    account = null,
+    accountAway = null,
+    device = null,
+    deviceAway = deviceStreamSortAway,
+    profileIds = profileIds,
+    away = true,
+  ).order
   val startName = when (startView) {
     "home" -> stringResource(R.string.nav_home)
     "library" -> stringResource(R.string.nav_library)
@@ -629,6 +656,28 @@ fun SettingsScreen(
         note = stringResource(R.string.settings_stream_sort_device_hint),
         onClick = { openPanel(SettingsPanel.DeviceStreamSort, deviceStreamSortFocus) },
         modifier = Modifier.testTag(TagSettingsRowDeviceStreamSort).focusRequester(deviceStreamSortFocus),
+      )
+      SettingsRow(
+        label = stringResource(R.string.settings_stream_sort_away),
+        value = state.streamSortAway?.takeIf { it.isNotBlank() }?.let { streamSortValue(it, sourceProfiles) }
+          ?: stringResource(R.string.settings_stream_sort_away_same),
+        note = stringResource(R.string.settings_stream_sort_away_hint),
+        onClick = { openPanel(SettingsPanel.StreamSortAway, streamSortAwayFocus) },
+        modifier = Modifier.testTag(TagSettingsRowStreamSortAway).focusRequester(streamSortAwayFocus),
+      )
+      SettingsRow(
+        label = stringResource(R.string.settings_stream_sort_away_device),
+        value = validDeviceStreamSortAway?.let { streamSortValue(it, sourceProfiles) }
+          ?: stringResource(R.string.settings_stream_sort_device_account),
+        note = stringResource(R.string.settings_stream_sort_away_device_hint),
+        onClick = { openPanel(SettingsPanel.DeviceStreamSortAway, deviceStreamSortAwayFocus) },
+        modifier = Modifier.testTag(TagSettingsRowDeviceStreamSortAway).focusRequester(deviceStreamSortAwayFocus),
+      )
+      Text(
+        stringResource(if (away) R.string.settings_network_away else R.string.settings_network_home),
+        color = Tokens.Muted,
+        fontSize = 11.sp,
+        modifier = Modifier.testTag(TagSettingsNetworkPlace),
       )
       SettingsRow(
         label = stringResource(R.string.settings_start_view),
@@ -879,6 +928,13 @@ fun SettingsScreen(
       onClose = { closePanel() },
       onPick = { closePanel(); onStreamSort(it) },
     )
+    SettingsPanel.StreamSortAway -> StreamSortAwayPanel(
+      profiles = sourceProfiles,
+      current = state.streamSortAway,
+      panelFocus = panelFocus,
+      onClose = { closePanel() },
+      onPick = { closePanel(); onStreamSortAway(it) },
+    )
     SettingsPanel.DeviceName -> DeviceNamePanel(
       current = deviceName,
       panelFocus = panelFocus,
@@ -891,6 +947,13 @@ fun SettingsScreen(
       panelFocus = panelFocus,
       onClose = { closePanel() },
       onPick = { closePanel(); onDeviceStreamSort(it) },
+    )
+    SettingsPanel.DeviceStreamSortAway -> DeviceStreamSortAwayPanel(
+      profiles = sourceProfiles,
+      current = validDeviceStreamSortAway,
+      panelFocus = panelFocus,
+      onClose = { closePanel() },
+      onPick = { closePanel(); onDeviceStreamSortAway(it) },
     )
     SettingsPanel.StartView -> SidePanel(
       title = stringResource(R.string.settings_start_view),
@@ -1170,6 +1233,50 @@ private fun StreamSortPanel(
 }
 
 @Composable
+private fun StreamSortAwayPanel(
+  profiles: List<SourceProfileDto>,
+  current: String?,
+  panelFocus: FocusRequester,
+  onClose: () -> Unit,
+  onPick: (String) -> Unit,
+) {
+  val options = streamSortOptions(profiles)
+  val normalized = current?.takeIf { it.isNotBlank() }
+  val currentIndex = options.indexOfFirst { it.wire == normalized }
+  val selectedIndex = when {
+    normalized == null -> 0
+    currentIndex >= 0 -> currentIndex + 1
+    options.isNotEmpty() -> 1
+    else -> 0
+  }
+  SidePanel(
+    title = stringResource(R.string.settings_stream_sort_away),
+    onClose = onClose,
+    modifier = Modifier.testTag(TagSettingsPanel),
+    initialFocus = panelFocus,
+  ) {
+    PanelOption(
+      text = stringResource(R.string.settings_stream_sort_away_same),
+      selected = normalized == null,
+      onClick = { onPick("") },
+      modifier = Modifier
+        .testTag(settingsOptionTag("away-sort", "same"))
+        .then(if (selectedIndex == 0) Modifier.focusRequester(panelFocus) else Modifier),
+    )
+    options.forEachIndexed { index, option ->
+      PanelOption(
+        text = option.label,
+        selected = option.wire == normalized,
+        onClick = { onPick(option.wire) },
+        modifier = Modifier
+          .testTag(settingsOptionTag("away-sort", option.wire))
+          .then(if (index + 1 == selectedIndex) Modifier.focusRequester(panelFocus) else Modifier),
+      )
+    }
+  }
+}
+
+@Composable
 private fun DeviceStreamSortPanel(
   profiles: List<SourceProfileDto>,
   current: String?,
@@ -1206,6 +1313,49 @@ private fun DeviceStreamSortPanel(
         onClick = { onPick(option.wire) },
         modifier = Modifier
           .testTag(settingsOptionTag("device-sort", option.wire))
+          .then(if (index + 1 == selectedIndex) Modifier.focusRequester(panelFocus) else Modifier),
+      )
+    }
+  }
+}
+
+@Composable
+private fun DeviceStreamSortAwayPanel(
+  profiles: List<SourceProfileDto>,
+  current: String?,
+  panelFocus: FocusRequester,
+  onClose: () -> Unit,
+  onPick: (String?) -> Unit,
+) {
+  val options = streamSortOptions(profiles)
+  val currentIndex = options.indexOfFirst { it.wire == current }
+  val selectedIndex = when {
+    current == null -> 0
+    currentIndex >= 0 -> currentIndex + 1
+    options.isNotEmpty() -> 1
+    else -> 0
+  }
+  SidePanel(
+    title = stringResource(R.string.settings_stream_sort_away_device),
+    onClose = onClose,
+    modifier = Modifier.testTag(TagSettingsPanel),
+    initialFocus = panelFocus,
+  ) {
+    PanelOption(
+      text = stringResource(R.string.settings_stream_sort_device_account),
+      selected = current == null,
+      onClick = { onPick(null) },
+      modifier = Modifier
+        .testTag(settingsOptionTag("device-away-sort", "account"))
+        .then(if (selectedIndex == 0) Modifier.focusRequester(panelFocus) else Modifier),
+    )
+    options.forEachIndexed { index, option ->
+      PanelOption(
+        text = option.label,
+        selected = option.wire == current,
+        onClick = { onPick(option.wire) },
+        modifier = Modifier
+          .testTag(settingsOptionTag("device-away-sort", option.wire))
           .then(if (index + 1 == selectedIndex) Modifier.focusRequester(panelFocus) else Modifier),
       )
     }

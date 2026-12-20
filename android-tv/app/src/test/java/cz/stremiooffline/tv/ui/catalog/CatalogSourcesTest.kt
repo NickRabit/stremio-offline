@@ -17,6 +17,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import cz.stremiooffline.tv.data.MetaDto
+import cz.stremiooffline.tv.data.NetworkPlace
 import cz.stremiooffline.tv.data.SettingsResponse
 import cz.stremiooffline.tv.data.SourceRuleVerdictDto
 import cz.stremiooffline.tv.data.StreamDto
@@ -26,6 +27,8 @@ import cz.stremiooffline.tv.ui.detail.PlayTarget
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.After
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -40,6 +43,16 @@ class CatalogSourcesTest {
   @get:Rule val compose = createComposeRule()
 
   private val played = mutableListOf<PlayTarget>()
+
+  @Before
+  fun resetNetwork() {
+    NetworkPlace.resetForTests()
+  }
+
+  @After
+  fun cleanUpNetwork() {
+    NetworkPlace.resetForTests()
+  }
 
   private fun settings() = SettingsResponse(uiLanguage = "en", audioLanguage = "en", streamSort = "recommended", realDebridConfigured = true)
 
@@ -273,6 +286,81 @@ class CatalogSourcesTest {
 
     compose.onNodeWithTag(TagSourcesPanel).assertExists()
     assertTrue(played.isEmpty())
+  }
+
+  @Test
+  fun `away uses the away rule's row for the catalogue pick`() {
+    val api = FakeTvApi()
+    api.settingsValue = settings().copy(streamSort = "size-desc", streamSortAway = "rule:away")
+    api.streamSourcesValues["movie:tt1"] = listOf(source("alpha"))
+    api.addonStreams["movie:tt1|alpha"] = listOf(
+      stream("away", "English 1 GB", "Alpha").copy(
+        rules = mapOf("away" to SourceRuleVerdictDto("away", "meets", rank = listOf(0.0))),
+      ),
+      stream("home", "English 8 GB", "Alpha").copy(
+        rules = mapOf("away" to SourceRuleVerdictDto("away", "breaks", listOf("size"), listOf(1.0))),
+      ),
+    )
+    NetworkPlace.note(true)
+    mount(api)
+    compose.waitUntil(5_000) { api.streamsCompleted.contains("movie:tt1|alpha") }
+    compose.waitForIdle()
+
+    compose.onNodeWithTag(TagCatalogPrimary).requestFocus()
+    press(Key.DirectionCenter)
+
+    assertEquals(listOf("away"), played.map { it.sourceId })
+  }
+
+  @Test
+  fun `only rows that break the away rule start the home pick instead of asking`() {
+    val api = FakeTvApi()
+    api.settingsValue = settings().copy(streamSort = "size-desc", streamSortAway = "rule:away")
+    api.streamSourcesValues["movie:tt1"] = listOf(source("alpha"))
+    api.addonStreams["movie:tt1|alpha"] = listOf(
+      stream("away-break", "English 1 GB", "Alpha").copy(
+        rules = mapOf("away" to SourceRuleVerdictDto("away", "breaks", listOf("size"), listOf(0.0))),
+      ),
+      stream("home-largest", "English 8 GB", "Alpha").copy(
+        rules = mapOf("away" to SourceRuleVerdictDto("away", "breaks", listOf("size"), listOf(1.0))),
+      ),
+    )
+    NetworkPlace.note(true)
+    mount(api)
+    compose.waitUntil(5_000) { api.streamsCompleted.contains("movie:tt1|alpha") }
+    compose.waitForIdle()
+
+    compose.onNodeWithTag(TagCatalogPrimary).requestFocus()
+    press(Key.DirectionCenter)
+
+    assertEquals(listOf("home-largest"), played.map { it.sourceId })
+    compose.onNodeWithTag(TagSourcesPanel).assertDoesNotExist()
+  }
+
+  @Test
+  fun `the source panel shows the away order only while the default sort remains selected`() {
+    val api = FakeTvApi()
+    api.settingsValue = settings().copy(streamSort = "size-desc", streamSortAway = "size-asc")
+    api.streamSourcesValues["movie:tt1"] = listOf(source("alpha"))
+    api.addonStreams["movie:tt1|alpha"] = listOf(
+      stream("large", "English 8 GB", "Alpha"),
+      stream("small", "English 1 GB", "Alpha"),
+    )
+    NetworkPlace.note(true)
+    mount(api)
+    compose.waitUntil(5_000) { api.streamsCompleted.contains("movie:tt1|alpha") }
+    compose.waitForIdle()
+    focusSources()
+    press(Key.DirectionCenter)
+
+    compose.onNodeWithTag(TagSourcesAwayOrder)
+      .assertTextContains("Away from home: Smallest first", substring = true)
+    press(Key.DirectionUp)
+    compose.onNodeWithTag(sourceFilterTag("sort")).assertIsFocused()
+    press(Key.DirectionCenter)
+    press(Key.DirectionUp)
+    press(Key.DirectionCenter)
+    compose.onNodeWithTag(TagSourcesAwayOrder).assertDoesNotExist()
   }
 
   @Test

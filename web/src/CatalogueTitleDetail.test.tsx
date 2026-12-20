@@ -7,7 +7,7 @@ import { setLocale, t } from "./i18n";
 import { clearSeasonRatingsCache } from "./episode-ratings";
 import { clearTitleExtras } from "./title-extras";
 import { clearTitleEnrichment } from "./title-enrichment";
-import type { MarkWatchedRequest, Meta, RemoteLibrary, SeasonRatings, SourceRuleVerdict, Stream, Video } from "./types";
+import type { MarkWatchedRequest, Meta, RemoteLibrary, SeasonRatings, SourceProfile, SourceRuleVerdict, Stream, Video } from "./types";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -280,6 +280,49 @@ describe("CatalogueTitleDetail title status", () => {
 });
 
 describe("CatalogueTitleDetail sources", () => {
+  it("shows the away-order note in the source picker only on the default order", async () => {
+    const profiles: SourceProfile[] = [
+      { id: "balanced", nameKey: "rules.preset.balanced", template: "rules", revision: 1, operations: ["play"], policy: {} as SourceProfile["policy"] },
+      { id: "away", nameKey: "rules.preset.smaller", template: "rules", revision: 1, operations: ["play"], policy: {} as SourceProfile["policy"] },
+    ];
+    streamReply = () => json([addon("a1", "One", 1_000), addon("a2", "Two", 2_000)]);
+    await render({
+      target: { type: "movie", id: "tt-film", name: "A film", initialMeta: film() },
+      sourceProfiles: profiles, defaultSort: "rule:away", homeSort: "size-desc",
+    });
+    await until(() => pickerArrow() !== null);
+    await click(pickerArrow());
+    const note = () => document.querySelector(".library-source-card .away-order-note");
+    expect(note()?.textContent).toBe(t("sources.awayOrder", { name: "Smaller files" }));
+
+    const sorts = [...document.querySelectorAll<HTMLSelectElement>(".library-source-card select")];
+    await act(async () => {
+      const select = sorts.at(-1)!;
+      select.value = "size-asc";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(note()).toBeNull();
+  });
+
+  it("plays the home order's pick when every row breaks the away rule and home keeps addon order", async () => {
+    const profiles: SourceProfile[] = [
+      { id: "away", nameKey: "rules.preset.smaller", template: "rules", revision: 1, operations: ["play"], policy: {} as SourceProfile["policy"] },
+    ];
+    const breaks = (rank: number) => ({ away: { profileId: "away", status: "breaks" as const, reasons: ["size"], rank: [rank] } });
+    // The addon lists "first" first, which home's addon order keeps; the away rule ranks "second" first.
+    streamReply = () => json([
+      { ...addon("first", "First", 2_000), rules: breaks(1) },
+      { ...addon("second", "Second", 1_000), rules: breaks(0) },
+    ]);
+    const { onPlay } = await render({
+      target: { type: "movie", id: "tt-film", name: "A film", initialMeta: film() },
+      sourceProfiles: profiles, defaultSort: "rule:away", homeSort: "addon",
+    });
+    await until(() => !playButton().disabled);
+    await click(playButton());
+    expect(onPlay).toHaveBeenCalledWith(expect.objectContaining({ sourceId: "first" }), expect.anything(), false);
+  });
+
   it("enables Play from a local copy while an addon never settles", async () => {
     const hung = new Promise<Response>(() => undefined);
     localReply = () => json([local("Films/Film.mkv", "Film.mkv")]);

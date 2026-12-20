@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { Request } from "express";
+import { configureClientAddresses, DEFAULT_CLIENT_ADDRESS_CONFIG } from "./client-address.js";
 import { AppError } from "./errors.js";
-import { homeVerdict, isAway, parseHomeNetworks } from "./home-network.js";
+import { homeVerdict, isAway, parseHomeNetworks, requestIsAway } from "./home-network.js";
 
 const refused = (input: unknown, entry?: string) => assert.throws(
   () => parseHomeNetworks(input),
@@ -83,4 +85,18 @@ test("an absent or unparsable address is unknown and counts as away", () => {
   }
   assert.equal(homeVerdict("203.0.113.9", []), "away");
   assert.equal(isAway("203.0.113.9", []), true);
+});
+
+test("a request is away unless its resolved address is private or a listed home range", () => {
+  const request = (peer: string) => ({
+    socket: { remoteAddress: peer },
+    headers: {},
+  }) as unknown as Request;
+  const store = (homeNetworks?: string[]) => ({ settings: () => ({ homeNetworks }) });
+
+  configureClientAddresses(DEFAULT_CLIENT_ADDRESS_CONFIG);
+  assert.equal(requestIsAway(request("192.168.1.20"), store()), false);
+  assert.equal(requestIsAway(request("203.0.113.9"), store(["203.0.113.0/24"])), false);
+  assert.equal(requestIsAway(request("203.0.113.9"), store()), true);
+  assert.equal(requestIsAway(request("not-an-address"), store(["203.0.113.0/24"])), true);
 });

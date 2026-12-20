@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -65,6 +66,7 @@ import cz.stremiooffline.tv.data.MediaDto
 import cz.stremiooffline.tv.data.UNKNOWN_MEDIA_SERVER_LABEL
 import cz.stremiooffline.tv.data.mediaServerJoinedLabel
 import cz.stremiooffline.tv.data.MetaDto
+import cz.stremiooffline.tv.data.NetworkPlace
 import cz.stremiooffline.tv.data.ProgressDto
 import cz.stremiooffline.tv.data.ProgressEntryDto
 import cz.stremiooffline.tv.data.RemoteItemContext
@@ -310,7 +312,7 @@ fun CatalogDetailScreen(
   val remote = remember { RemoteSourcesState() }
 
   val context = LocalContext.current
-  val deviceStreamSort = remember(context) { TvPreferences(context).deviceStreamSort }
+  val preferences = remember(context) { TvPreferences(context) }
   val texts = detailTexts()
 
   /** The one place the message line is set, so its kind -- which is what picks the colour --
@@ -640,12 +642,19 @@ fun CatalogDetailScreen(
   }
 
   val sourceProfileIds = sourceFilters.profiles.map { it.id }.filter { it.isNotBlank() }
-  val effectiveStreamSort = Streams.effectiveSort(
-    settings.streamSort,
-    deviceStreamSort,
-    sourceProfileIds,
+  val sortOrders = Streams.effectiveOrders(
+    account = settings.streamSort,
+    accountAway = settings.streamSortAway,
+    device = preferences.deviceStreamSort,
+    deviceAway = preferences.deviceStreamSortAway,
+    profileIds = sourceProfileIds,
+    away = NetworkPlace.away.collectAsState().value,
   )
-  val filters = sourceFilters.filters(effectiveStreamSort)
+  pick.trackOrders(
+    "${sortOrders.order}|${sortOrders.home}|${sortOrders.awayInForce}",
+    sourceFilters.isDefaultSort(),
+  )
+  val filters = sourceFilters.filters(sortOrders.order)
   val unknownProviderLabel = stringResource(R.string.media_server_provider_unknown)
   // Merged, sorted and filtered once per change of the raw list or the filters, never on a
   // focus-driven recomposition: parsing hundreds of sizes and languages on every move is what
@@ -705,6 +714,19 @@ fun CatalogDetailScreen(
       Streams.remoteFirst(rows, args.preferRemote),
       if (isSeries) entries.firstOrNull { it.key == progressKey }?.stableKey else movieProgress?.stableKey,
       Streams.ruleIdOf(filters.sort),
+      fallback = pick.homeFallback(
+        filters = filters,
+        preferRemote = args.preferRemote,
+        homeSort = sortOrders.home,
+        profileIds = sourceProfileIds,
+        addons = addons,
+        settings = settings,
+        metaLanguage = meta.language,
+        remoteGroups = remote.groups,
+        unknownProviderLabel = unknownProviderLabel,
+        awayInForce = sortOrders.awayInForce,
+        followingDefault = sourceFilters.isDefaultSort(),
+      ),
     )
   val chosenStream = pick.selectedStream?.takeIf { pick.pickedStream && rows.contains(it) }
   val activeStream = Streams.selectedPlayRow(
@@ -739,7 +761,15 @@ fun CatalogDetailScreen(
   val totalSources = offered.size + pick.localStreams.size + remoteStreams.size
 
   // A later addon may outrank the one already picked, but only while the viewer has not chosen.
-  LaunchedEffect(rows, anyAsking, preferredStream?.stableKey, remoteProgress.preferred) {
+  LaunchedEffect(
+    rows,
+    anyAsking,
+    preferredStream?.stableKey,
+    remoteProgress.preferred,
+    sortOrders.order,
+    sortOrders.home,
+    sortOrders.awayInForce,
+  ) {
     val storedRow = storedResumeRow(
       rows,
       if (isSeries) entries.firstOrNull { it.key == progressKey } else null,
@@ -757,6 +787,7 @@ fun CatalogDetailScreen(
       visible = rows,
       selected = pick.selectedStream,
       preferred = preferredStream,
+      orderChanged = pick.orderChanged,
       upgrade = preferredStream?.let(Streams::isLocalStream) == true && pick.selectedStream?.let(Streams::isLocalStream) != true,
       restore = (storedRow != null && preferredStream == storedRow) ||
         (origin != null && preferredStream == origin) ||
@@ -768,10 +799,20 @@ fun CatalogDetailScreen(
           ),
     )
     if (next.move) pick.selectedStream = next.to
+    pick.orderChanged = false
   }
 
   // The player applies its own filters to the complete list while the addons keep answering.
-  LaunchedEffect(playbackRows, anyAsking, remoteFailed, remote.discoveryFailed, filters, effectiveStreamSort) {
+  LaunchedEffect(
+    playbackRows,
+    anyAsking,
+    remoteFailed,
+    remote.discoveryFailed,
+    filters,
+    sortOrders.order,
+    sortOrders.home,
+    sortOrders.awayInForce,
+  ) {
     // A title of the viewer's own with a single file has nothing to switch to: no Sources button.
     if (!args.backend.catalogue && playbackRows.size < 2) {
       onSources(OfferedSources())
@@ -782,7 +823,7 @@ fun CatalogDetailScreen(
         playbackRows,
         anyAsking,
         if (remoteFailed) RemoteSourcesFailure(remoteFailedLabels, remote.discoveryFailed) else null,
-        sourceFilters.noteProfileId(effectiveStreamSort),
+        sourceFilters.noteProfileId(sortOrders.order),
       ),
     )
   }
@@ -1731,7 +1772,15 @@ fun CatalogDetailScreen(
           null
         },
         remoteNote = remoteNotice(remoteFailed, remoteFailedLabels),
-        ruleNoteProfileId = sourceFilters.noteProfileId(effectiveStreamSort),
+        ruleNoteProfileId = sourceFilters.noteProfileId(sortOrders.order),
+        awayOrder = if (totalSources > 1 && sortOrders.awayInForce && sourceFilters.isDefaultSort()) {
+          stringResource(
+            R.string.sources_away_order,
+            chips.firstOrNull { it.key == "sort" }?.value.orEmpty(),
+          )
+        } else {
+          null
+        },
         initialFocus = focus.sourcesPanel,
       )
     }
@@ -2267,6 +2316,48 @@ private class SourcePickState {
   var closeToPlay by mutableStateOf(false)
   /** The loading count the last repick saw: answers that land as the loading ends still count. */
   var pendingBefore = 0
+  private var lastOrderSignature: String? = null
+  var orderChanged = false
+
+  /** Notes a change of the order in force for the repick effect, which clears it once it has
+   *  acted. Composition only ever raises the flag: a recomposition that lands before the effect
+   *  runs must not lower it, or a late away answer would never move an automatic pick. */
+  fun trackOrders(signature: String, followingDefault: Boolean) {
+    if (lastOrderSignature != null && lastOrderSignature != signature && followingDefault) orderChanged = true
+    lastOrderSignature = signature
+  }
+
+  /** Play's pick under the home order when the away order leaves nothing to start: the same
+   *  visible rows (the viewer's addon and language filters kept), arranged by the home order. */
+  fun homeFallback(
+    filters: Streams.StreamFilters,
+    preferRemote: Boolean,
+    homeSort: String?,
+    profileIds: List<String>,
+    addons: List<AddonDto>,
+    settings: SettingsResponse,
+    metaLanguage: String?,
+    remoteGroups: List<RemoteMatch>,
+    unknownProviderLabel: String,
+    awayInForce: Boolean,
+    followingDefault: Boolean,
+  ): (() -> StreamDto?)? {
+    if (!awayInForce || !followingDefault) return null
+    return Streams.homeFallback(filters, homeSort, profileIds) { homeFilters ->
+      val rows = Streams.sourceLists(
+        streams = streams,
+        addons = addons,
+        filters = homeFilters,
+        preferredLanguage = settings.audioLanguage ?: "en",
+        showTorrents = settings.realDebridConfigured,
+        metaLanguage = metaLanguage,
+        local = localStreams,
+        remote = remoteGroups.map { it.group() },
+        unknownProviderLabel = unknownProviderLabel,
+      ).rows
+      Streams.remoteFirst(rows, preferRemote)
+    }
+  }
 }
 
 /** The save-to-library flow a pick feeds: the libraries, the panel that chooses one, the stream a

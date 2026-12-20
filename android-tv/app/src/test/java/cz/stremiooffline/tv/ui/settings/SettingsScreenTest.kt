@@ -33,6 +33,7 @@ import cz.stremiooffline.tv.data.SearchStateDto
 import cz.stremiooffline.tv.data.SettingsResponse
 import cz.stremiooffline.tv.data.SourceProfileDto
 import cz.stremiooffline.tv.data.ApiFailure
+import cz.stremiooffline.tv.data.NetworkPlace
 import cz.stremiooffline.tv.data.TvPreferences
 import cz.stremiooffline.tv.ui.FakeTvApi
 import org.junit.After
@@ -62,7 +63,9 @@ class SettingsScreenTest {
   @Before
   fun launchHost() {
     preferences().deviceStreamSort = null
+    preferences().deviceStreamSortAway = null
     preferences().deviceName = null
+    NetworkPlace.resetForTests()
     scenario = ActivityScenario.launch(
       Intent(ApplicationProvider.getApplicationContext(), ComponentActivity::class.java)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -71,6 +74,7 @@ class SettingsScreenTest {
 
   @After
   fun closeHost() {
+    NetworkPlace.resetForTests()
     scenario.close()
   }
 
@@ -121,6 +125,8 @@ class SettingsScreenTest {
     press(Key.DirectionDown); focusRow(TagSettingsRowStreamSort)
     press(Key.DirectionDown); focusRow(TagSettingsRowDeviceName)
     press(Key.DirectionDown); focusRow(TagSettingsRowDeviceStreamSort)
+    press(Key.DirectionDown); focusRow(TagSettingsRowStreamSortAway)
+    press(Key.DirectionDown); focusRow(TagSettingsRowDeviceStreamSortAway)
     press(Key.DirectionDown); focusRow(TagSettingsRowStartView)
     press(Key.DirectionDown); focusRow(TagSettingsRowUpNext)
     press(Key.DirectionDown); focusRow(TagSettingsRowStillWatching)
@@ -142,7 +148,7 @@ class SettingsScreenTest {
     compose.onNodeWithTag(TagSettingsRowDevice).assertExists().assert(notFocusable)
     compose.onNodeWithTag(TagSettingsRowVersion).assertExists().assert(notFocusable)
 
-    repeat(13) { press(Key.DirectionDown) }
+    repeat(15) { press(Key.DirectionDown) }
     focusRow(TagSettingsRowStartView)
     // The playback rows, Home, then the switch, then Send diagnostics: the device facts
     // between and under them are not focusable.
@@ -179,6 +185,7 @@ class SettingsScreenTest {
       TagSettingsRowSecondAudioLanguage,
       TagSettingsRowSubtitle, TagSettingsRowSecondSubtitleLanguage, TagSettingsRowSubtitleMenuPreferredOnly,
       TagSettingsRowSubtitleStyle, TagSettingsRowStreamSort, TagSettingsRowDeviceName, TagSettingsRowDeviceStreamSort,
+      TagSettingsRowStreamSortAway, TagSettingsRowDeviceStreamSortAway,
       TagSettingsRowStartView, TagSettingsRowUpNext, TagSettingsRowStillWatching,
       TagSettingsRowSkipSegments, TagSettingsRowHideSpoilers, TagSettingsRowSkipBackSubtitles, TagSettingsRowResumeOpen,
       TagSettingsRowHomeLayout, TagSettingsRowPreferConversion,
@@ -205,7 +212,7 @@ class SettingsScreenTest {
   @Test
   fun `the prefer conversion row sits between the start page and the device`() {
     mount(fake())
-    repeat(13) { press(Key.DirectionDown) }
+    repeat(15) { press(Key.DirectionDown) }
     focusRow(TagSettingsRowStartView)
     press(Key.DirectionDown)
     focusRow(TagSettingsRowUpNext)
@@ -253,7 +260,7 @@ class SettingsScreenTest {
   fun `OK on the Continue watching row switches to play at once and back, and Home follows`() {
     val api = fake()
     mount(api)
-    repeat(19) { press(Key.DirectionDown) }
+    repeat(21) { press(Key.DirectionDown) }
     focusRow(TagSettingsRowResumeOpen)
     compose.onNodeWithTag(TagSettingsRowResumeOpen).assertTextContains("Open the title detail", substring = true)
 
@@ -284,7 +291,7 @@ class SettingsScreenTest {
   fun `OK on the prefer conversion row flips it and stores it on the device`() {
     preferences().preferConversion = false
     mount(fake())
-    repeat(21) { press(Key.DirectionDown) }
+    repeat(23) { press(Key.DirectionDown) }
     focusRow(TagSettingsRowPreferConversion)
     compose.onNodeWithTag(TagSettingsRowPreferConversion).assertTextContains("Off", substring = true)
 
@@ -298,7 +305,7 @@ class SettingsScreenTest {
   fun `toggling the prefer conversion row writes nothing to the server`() {
     val api = fake()
     mount(api)
-    repeat(21) { press(Key.DirectionDown) }
+    repeat(23) { press(Key.DirectionDown) }
     focusRow(TagSettingsRowPreferConversion)
 
     press(Key.DirectionCenter)
@@ -467,7 +474,7 @@ class SettingsScreenTest {
   fun `the start page panel writes the start view`() {
     val api = fake()
     mount(api)
-    repeat(13) { press(Key.DirectionDown) }
+    repeat(15) { press(Key.DirectionDown) }
     focusRow(TagSettingsRowStartView)
     press(Key.DirectionCenter)
 
@@ -483,7 +490,7 @@ class SettingsScreenTest {
   fun `the start page panel opens on the fallback when the setting is unknown`() {
     val api = FakeTvApi().apply { settingsValue = SettingsResponse(startView = "following") }
     mount(api)
-    repeat(13) { press(Key.DirectionDown) }
+    repeat(15) { press(Key.DirectionDown) }
     focusRow(TagSettingsRowStartView)
     press(Key.DirectionCenter)
 
@@ -522,7 +529,7 @@ class SettingsScreenTest {
     cz.stremiooffline.tv.diagnostics.AppLog.clear()
     cz.stremiooffline.tv.diagnostics.AppLog.record("WARN", "API GET /api/home", mapOf("status" to "403"))
     mount(api)
-    repeat(23) { press(Key.DirectionDown) }
+    repeat(25) { press(Key.DirectionDown) }
     focusRow(TagSettingsRowDiagnostics)
 
     press(Key.DirectionCenter)
@@ -541,7 +548,7 @@ class SettingsScreenTest {
     api.bundleFailure = ApiFailure.Forbidden
     api.bundleFailureMessage = "Client logs are turned off on this server."
     mount(api)
-    repeat(23) { press(Key.DirectionDown) }
+    repeat(25) { press(Key.DirectionDown) }
     focusRow(TagSettingsRowDiagnostics)
 
     press(Key.DirectionCenter)
@@ -556,7 +563,7 @@ class SettingsScreenTest {
     val api = fake()
     api.bundleFailure = ApiFailure.Unreachable
     mount(api)
-    repeat(23) { press(Key.DirectionDown) }
+    repeat(25) { press(Key.DirectionDown) }
     focusRow(TagSettingsRowDiagnostics)
 
     press(Key.DirectionCenter)
@@ -729,6 +736,78 @@ class SettingsScreenTest {
     assertTrue(api.settingsPatches.isEmpty())
     focusRow(TagSettingsRowDeviceStreamSort)
     compose.onNodeWithTag(TagSettingsRowDeviceStreamSort).assertTextContains(accountLabel, substring = true)
+  }
+
+  @Test
+  fun `away source orders save through the account and device and the readout follows the network`() {
+    val api = fake()
+    api.settingsValue = api.settingsValue.copy(streamSortAway = "rule:balanced")
+    api.sourceProfilesValue = sortProfiles()
+    NetworkPlace.note(false)
+    mount(api)
+    compose.waitUntil(5_000) { api.sourceProfilesCalls >= 1 }
+    compose.waitForIdle()
+    val context = ApplicationProvider.getApplicationContext<Context>()
+
+    compose.onNodeWithTag(TagSettingsRowStreamSortAway).assertTextContains(
+      context.getString(R.string.settings_stream_sort_away),
+      substring = true,
+    )
+    compose.onNodeWithTag(TagSettingsRowStreamSortAway).assertTextContains("Balanced", substring = true)
+    compose.onNodeWithTag(TagSettingsRowStreamSortAway).assertTextContains(
+      context.getString(R.string.settings_stream_sort_away_hint),
+      substring = true,
+    )
+
+    compose.onNodeWithTag(TagSettingsRowStreamSortAway).requestFocus()
+    press(Key.DirectionCenter)
+    compose.onNodeWithTag(settingsOptionTag("away-sort", "rule:balanced")).assertIsFocused()
+    compose.onNodeWithTag(settingsOptionTag("away-sort", "same"))
+      .assertTextContains(context.getString(R.string.settings_stream_sort_away_same), substring = true)
+    repeat(3) { press(Key.DirectionDown) }
+    compose.onNodeWithTag(settingsOptionTag("away-sort", "size-asc")).assertIsFocused()
+    press(Key.DirectionCenter)
+
+    assertEquals(listOf("streamSortAway" to "size-asc"), api.settingsPatches)
+    focusRow(TagSettingsRowStreamSortAway)
+    compose.onNodeWithTag(TagSettingsRowStreamSortAway).assertTextContains("Smallest first", substring = true)
+
+    press(Key.DirectionCenter)
+    repeat(4) { press(Key.DirectionUp) }
+    compose.onNodeWithTag(settingsOptionTag("away-sort", "same")).assertIsFocused()
+    press(Key.DirectionCenter)
+    assertEquals(listOf("streamSortAway" to "size-asc", "streamSortAway" to ""), api.settingsPatches)
+    focusRow(TagSettingsRowStreamSortAway)
+    compose.onNodeWithTag(TagSettingsRowStreamSortAway).assertTextContains(
+      context.getString(R.string.settings_stream_sort_away_same),
+      substring = true,
+    )
+
+    val accountLabel = context.getString(R.string.settings_stream_sort_device_account)
+    press(Key.DirectionDown)
+    focusRow(TagSettingsRowDeviceStreamSortAway)
+    compose.onNodeWithTag(TagSettingsRowDeviceStreamSortAway).assertTextContains(accountLabel, substring = true)
+    press(Key.DirectionCenter)
+    compose.onNodeWithTag(settingsOptionTag("device-away-sort", "account")).assertIsFocused()
+    repeat(4) { press(Key.DirectionDown) }
+    compose.onNodeWithTag(settingsOptionTag("device-away-sort", "size-asc")).assertIsFocused()
+    press(Key.DirectionCenter)
+    assertEquals("size-asc", preferences().deviceStreamSortAway)
+    assertEquals(listOf("streamSortAway" to "size-asc", "streamSortAway" to ""), api.settingsPatches)
+    focusRow(TagSettingsRowDeviceStreamSortAway)
+    compose.onNodeWithTag(TagSettingsRowDeviceStreamSortAway).assertTextContains("Smallest first", substring = true)
+
+    compose.onNodeWithTag(TagSettingsNetworkPlace).assertTextContains(
+      context.getString(R.string.settings_network_home),
+      substring = true,
+    )
+    NetworkPlace.note(true)
+    compose.waitForIdle()
+    compose.onNodeWithTag(TagSettingsNetworkPlace).assertTextContains(
+      context.getString(R.string.settings_network_away),
+      substring = true,
+    )
+    compose.onNodeWithText(context.getString(R.string.settings_network_home)).assertDoesNotExist()
   }
 
   @Test

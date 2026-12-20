@@ -1521,6 +1521,107 @@ test("legacy recommended settings read and store as the configured rule", async 
   assert.equal(fallback.streamSort, `rule:${SOURCE_PROFILE_IDS.balanced}`);
 });
 
+test("PATCH /api/settings sets and clears the away source order and rejects unavailable values", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const patch = (streamSortAway: unknown) => api(harness.base, "/api/settings", {
+    method: "PATCH",
+    user: "carol",
+    body: { streamSortAway },
+  });
+
+  const fixed = await patch("size-asc");
+  assert.equal(fixed.status, 200);
+  assert.equal(harness.state.userData?.[CAROL]?.prefs.streamSortAway, "size-asc");
+  assert.equal((await fixed.json() as Record<string, unknown>).streamSortAway, "size-asc");
+
+  const rule = await patch(`rule:${SOURCE_PROFILE_IDS.smaller}`);
+  assert.equal(rule.status, 200);
+  assert.equal(harness.state.userData?.[CAROL]?.prefs.streamSortAway, `rule:${SOURCE_PROFILE_IDS.smaller}`);
+  assert.equal((await rule.json() as Record<string, unknown>).streamSortAway, `rule:${SOURCE_PROFILE_IDS.smaller}`);
+
+  const cleared = await patch(null);
+  assert.equal(cleared.status, 200);
+  assert.equal("streamSortAway" in (harness.state.userData?.[CAROL]?.prefs ?? {}), false);
+  assert.equal("streamSortAway" in (await cleared.json() as Record<string, unknown>), false);
+
+  assert.equal((await patch("addon")).status, 200);
+  const clearedEmpty = await patch("");
+  assert.equal(clearedEmpty.status, 200);
+  assert.equal("streamSortAway" in (harness.state.userData?.[CAROL]?.prefs ?? {}), false);
+  assert.equal("streamSortAway" in (await clearedEmpty.json() as Record<string, unknown>), false);
+
+  assert.equal((await patch("size-asc")).status, 200);
+  for (const invalid of ["recommended", "rule:missing", 42, true]) {
+    const response = await patch(invalid);
+    assert.equal(response.status, 400, JSON.stringify(invalid));
+    assert.equal((await response.json() as { messageKey?: string }).messageKey, "err.streamSortAwayInvalid");
+    assert.equal(harness.state.userData?.[CAROL]?.prefs.streamSortAway, "size-asc");
+  }
+});
+
+test("GET /api/settings omits an away rule whose profile is gone", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.state.userData![CAROL]!.prefs.streamSortAway = "rule:deleted-profile";
+
+  const body = await (await api(harness.base, "/api/settings", { user: "carol" })).json() as Record<string, unknown>;
+
+  assert.equal("streamSortAway" in body, false);
+});
+
+test("an imported settings backup without an away order clears the stored one", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.state.userData![ADA]!.prefs.streamSortAway = "size-asc";
+
+  const response = await api(harness.base, "/api/settings/import", {
+    method: "POST",
+    user: "ada",
+    body: {
+      format: "stremio-offline-settings",
+      version: 2,
+      settings: { streamSort: "addon" },
+      addons: [],
+      libraries: [],
+    },
+  });
+
+  assert.equal(response.status, 200);
+  assert.equal("streamSortAway" in (harness.state.userData?.[ADA]?.prefs ?? {}), false);
+});
+
+test("an exported away rule follows its profile's new id on import", async (t) => {
+  const source = await mount();
+  t.after(source.close);
+  source.state.sourceProfiles!.push(storedVariant({ revision: 2 }));
+  assert.equal((await api(source.base, "/api/settings", {
+    method: "PATCH",
+    user: "ada",
+    body: { streamSortAway: `rule:${PROFILE_ONE}` },
+  })).status, 200);
+  const backup = await (await api(source.base, "/api/settings/export", { user: "ada" })).json() as {
+    settings: { streamSortAway?: string };
+  };
+  assert.equal(backup.settings.streamSortAway, `rule:${PROFILE_ONE}`);
+
+  const target = await mount();
+  t.after(target.close);
+  target.state.sourceProfiles!.push(storedVariant());
+  const response = await api(target.base, "/api/settings/import", {
+    method: "POST",
+    user: "ada",
+    body: backup,
+  });
+
+  assert.equal(response.status, 200);
+  const imported = target.state.sourceProfiles?.find((profile) =>
+    profile.id !== PROFILE_ONE && profile.revision === 2 && profile.template === "rules");
+  assert.ok(imported, "the differing profile received a fresh id");
+  assert.notEqual(imported.id, PROFILE_ONE);
+  assert.equal(target.state.userData?.[ADA]?.prefs.streamSortAway, `rule:${imported.id}`);
+});
+
 test("POST /api/settings/import puts each key of a flat backup back on the side it belongs to", async (t) => {
   const harness = await mount();
   t.after(harness.close);

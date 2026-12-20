@@ -170,6 +170,23 @@ test("remote quality settings survive a backup and invalid values are dropped", 
   assert.equal("remoteQualityDefault" in older, false);
 });
 
+test("an away source order survives a backup and invalid values are dropped", () => {
+  for (const streamSortAway of ["size-asc", "rule:existing-profile"]) {
+    const settings = { ...defaultSettings(), streamSortAway };
+    const backup = JSON.parse(JSON.stringify(createSettingsBackup(settings, []))) as ReturnType<typeof createSettingsBackup>;
+    assert.equal(backup.settings.streamSortAway, streamSortAway);
+    assert.equal(parseSettingsBackup(backup).settings.streamSortAway, streamSortAway);
+  }
+
+  for (const streamSortAway of ["recommended", "rule:", "", 42, true, null, {}]) {
+    const parsed = parseSettingsBackup({
+      format: "stremio-offline-settings", version: 2,
+      settings: { streamSortAway }, addons: [],
+    }).settings;
+    assert.equal("streamSortAway" in parsed, false, JSON.stringify(streamSortAway));
+  }
+});
+
 test("a speed limit survives backup and an invalid one is dropped", () => {
   const settings = { ...defaultSettings(), downloadSpeedLimitMbps: 50 };
   const backup = createSettingsBackup(settings, []);

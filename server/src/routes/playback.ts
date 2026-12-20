@@ -28,8 +28,7 @@ import { contentOf } from "../revocation.js";
 import { readMediaText, rewritePlaylist } from "../media-playlist.js";
 import { clientCapabilities, maxAudioChannels } from "../playback.js";
 import type { PlaybackManager, PlaybackOptions } from "../playback.js";
-import { clientAddress } from "../client-address.js";
-import { isAway } from "../home-network.js";
+import { requestIsAway } from "../home-network.js";
 import type { RangeCache } from "../range-cache.js";
 import { RangeNotSatisfiable, ReadAheadFull, Superseded, UnexpectedAnswer, type OpenRange, type ReadAheadBlock, type RemoteReadAhead } from "../remote-read-ahead.js";
 import { redirectedHeaders, safeFetch, validateRemoteUrl } from "../security.js";
@@ -507,11 +506,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
   }));
   app.post("/api/playback", asyncRoute(async (req, res) => {
     const settings = prefsOf(req);
-    const address = clientAddress(req);
-    const away = isAway(
-      address.resolved ? address.address : undefined,
-      store.settings().homeNetworks ?? [],
-    );
+    const away = requestIsAway(req, store);
     const options: PlaybackOptions = {
       audioLanguage: settings.audioLanguage,
       secondAudioLanguage: settings.secondAudioLanguage,

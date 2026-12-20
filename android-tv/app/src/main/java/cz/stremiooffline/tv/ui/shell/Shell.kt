@@ -79,6 +79,7 @@ import cz.stremiooffline.tv.data.DownloadTargetDto
 import cz.stremiooffline.tv.data.LibraryDto
 import cz.stremiooffline.tv.data.MediaDto
 import cz.stremiooffline.tv.data.MetaDto
+import cz.stremiooffline.tv.data.NetworkPlace
 import cz.stremiooffline.tv.data.RelatedTitleDto
 import cz.stremiooffline.tv.data.TvPreferences
 import cz.stremiooffline.tv.diagnostics.AppLog
@@ -271,6 +272,12 @@ fun Shell(
 ) {
   val lifecycle = LocalLifecycleOwner.current.lifecycle
   val lifecycleState by lifecycle.currentStateFlow.collectAsState()
+  val away by NetworkPlace.away.collectAsState()
+  LaunchedEffect(api, lifecycle) {
+    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+      runCatching { api.network() }
+    }
+  }
   val preferencesContext = LocalContext.current
   val idlePreferences = remember(preferencesContext) { TvPreferences(preferencesContext) }
   var idleScreenMinutes by remember(idlePreferences) { mutableStateOf(idlePreferences.idleScreenMinutes) }
@@ -970,6 +977,8 @@ fun Shell(
         catalogue = !child || childCatalogue,
         unknownProviderLabel = unknownProviderLabel,
         deviceStreamSort = TvPreferences(preferencesContext).deviceStreamSort,
+        deviceStreamSortAway = TvPreferences(preferencesContext).deviceStreamSortAway,
+        away = away,
       )
         .load(openPlayer) { librarySources = it }
     }
