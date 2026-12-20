@@ -1515,8 +1515,18 @@ for (const [shape, headers] of [["a player's", { "user-agent": "okhttp/5.1.0" }]
     const started = Date.now();
     const response = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", ...headers, range: `bytes=${from}-` } });
     assert.equal(response.status, 206);
-    assert.deepEqual(Buffer.from(await response.arrayBuffer()), file.subarray(from), "every byte, the source picked it up");
-    assert.ok(Date.now() - started < 2 * 400, `within one header wait and a little: ${Date.now() - started} ms`);
+    // Timed to the first byte the pick-up brings, past the 300 000 the dropped read gave: the
+    // tens of megabytes after it take as long as the runner's disk and loopback do.
+    const chunks: Buffer[] = [];
+    let received = 0;
+    let pickedUpMs: number | undefined;
+    for await (const chunk of response.body!) {
+      chunks.push(Buffer.from(chunk));
+      received += chunk.byteLength;
+      if (pickedUpMs === undefined && received > 300_000) pickedUpMs = Date.now() - started;
+    }
+    assert.deepEqual(Buffer.concat(chunks), file.subarray(from), "every byte, the source picked it up");
+    assert.ok(pickedUpMs !== undefined && pickedUpMs < 2 * 400, `within one header wait and a little: ${pickedUpMs} ms`);
     assert.equal(long, 3, `the silent address once, then the source once: ${JSON.stringify(host.ranges)}`);
     assert.equal(resolved - before, 1, "the silent address was let go of and the source itself asked");
     assert.deepEqual(pauses.filter((ms) => ms !== 0), [], "asked at once, no wait for a busy host");
