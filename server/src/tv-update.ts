@@ -26,15 +26,18 @@ const version = (value: unknown): value is string =>
 
 export function readTvUpdate(value: unknown, reportedAt: number): TvUpdate | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value) || !date(reportedAt)) return;
-  const { model, sdk, installed, target, installPermission, check, phase, failure, checkedAt, attemptedAt } =
+  const { model: rawModel, sdk, installed, target, installPermission, check, phase, failure, checkedAt, attemptedAt } =
     value as Record<string, unknown>;
-  if (typeof model !== "string" || !model.trim() || model.length > 80 || /[\p{Cc}\p{Cf}]/u.test(model)
+  if (typeof rawModel !== "string" || !rawModel.trim() || rawModel.length > 80
+    || /[\p{Cc}\p{Cf}\u2028\u2029]/u.test(rawModel)
     || typeof sdk !== "number" || !Number.isInteger(sdk) || sdk < 1 || sdk > 999
     || !version(installed) || !(target === null || version(target))
     || !oneOf(permissions, installPermission) || !oneOf(checks, check) || !oneOf(phases, phase)
     || !(failure === null || oneOf(failures, failure)) || (phase === "failed") !== (failure !== null)
     || !date(checkedAt) || !date(attemptedAt)) return;
-  return { model, sdk, installed, target, installPermission, check, phase, failure, checkedAt, attemptedAt, reportedAt };
+  return {
+    model: rawModel.trim(), sdk, installed, target, installPermission, check, phase, failure, checkedAt, attemptedAt, reportedAt,
+  };
 }
 
 export function storedTvUpdate(json: string | null): TvUpdate | undefined {

@@ -11,6 +11,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.EmptyCoroutineContext
@@ -372,6 +374,7 @@ class ApiClient(
   private val reportChannel = MutableStateFlow<String?>(null)
   internal val updateChannel = reportChannel.asStateFlow()
   private val reportSequence = java.util.concurrent.atomic.AtomicLong()
+  private val identificationMutex = Mutex()
   private val reportingClient by lazy { client.newBuilder().followRedirects(false).build() }
 
   internal suspend fun reportTvUpdate(channel: String, snapshot: JsonObject) {
@@ -389,7 +392,9 @@ class ApiClient(
     }
   }
 
-  suspend fun me(): MeResult {
+  suspend fun me(): MeResult = identificationMutex.withLock { identify() }
+
+  private suspend fun identify(): MeResult {
     val builder = Request.Builder().url(address.resolve("/api/auth/me")).get().header("X-TV-Update", "1")
     deviceName?.let { builder.header("X-Device-Name", deviceNameHeader(it()) ?: "") }
     val request = builder.build()

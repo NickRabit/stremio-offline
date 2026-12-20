@@ -255,6 +255,7 @@ fun SettingsRoute(
     updateState = updateState,
     onToggleAutoUpdate = { updates.setEnabled(!updateEnabled) },
     check = check,
+    onCheck = updates::checkNow,
     installBlocked = updater != null && context.installPermission() == "blocked",
     onInstallUpdate = {
       if (Build.VERSION.SDK_INT >= 26 && updater != null && context.installPermission() == "blocked") {
@@ -356,6 +357,7 @@ fun SettingsScreen(
   onToggleAutoUpdate: () -> Unit = {},
   onInstallUpdate: () -> Unit = {},
   check: UpdateCheck? = null,
+  onCheck: () -> Unit = {},
   installBlocked: Boolean = false,
   deviceModel: String,
   deviceRelease: String,
@@ -806,11 +808,7 @@ fun SettingsScreen(
       if (autoUpdate != null) {
         ToggleRow(
           label = stringResource(R.string.tv_auto_update),
-          note = when (check?.result) {
-            UpdateCheck.UNAVAILABLE -> stringResource(R.string.tv_update_unreachable)
-            UpdateCheck.INVALID -> stringResource(R.string.tv_update_invalid_version)
-            else -> autoUpdateNote
-          },
+          note = autoUpdateNote,
           value = stringResource(if (autoUpdate) R.string.tv_on else R.string.tv_off),
           onToggle = onToggleAutoUpdate,
           modifier = Modifier.testTag(TagSettingsRowAutoUpdate),
@@ -834,6 +832,21 @@ fun SettingsScreen(
           value = null,
           onClick = onInstallUpdate,
           modifier = Modifier.testTag(TagSettingsRowInstallUpdate),
+        )
+      }
+      if (autoUpdate == true && check != null) {
+        DiagnosticsRow(
+          label = stringResource(R.string.tv_update_check_now),
+          note = stringResource(when (check.result) {
+            UpdateCheck.CHECKING -> R.string.tv_update_checking
+            UpdateCheck.INVALID -> R.string.tv_update_invalid_version
+            UpdateCheck.UNAVAILABLE -> R.string.tv_update_unreachable
+            UpdateCheck.OK if updateState == UpdateState.Current -> R.string.tv_update_no_update
+            else -> R.string.tv_auto_update_note
+          }),
+          value = null,
+          onClick = onCheck,
+          modifier = Modifier.testTag("settings_row_check_update"),
         )
       }
       DiagnosticsRow(

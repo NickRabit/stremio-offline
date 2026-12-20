@@ -361,6 +361,7 @@
   <string name="tv_passthrough">Priechod</string>
   <string name="tv_version_row">Aplikácia %1$s · server %2$s</string>
   <string name="tv_version_mismatch">Server beží vo verzii %1$s, aplikácia je %2$s. Aktualizujte tú staršiu.</string>
+  <string name="tv_update_check_now">Skontrolovať aktualizácie</string>
   <string name="tv_update_checking">Kontrolujú sa aktualizácie…</string>
   <string name="tv_update_no_update">Server nemá novšiu verziu</string>
   <string name="tv_update_unreachable">Server nie je dostupný</string>

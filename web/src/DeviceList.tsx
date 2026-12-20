@@ -77,7 +77,7 @@ function TvReport({ report, now }: { report: TvUpdateReport; now: number }) {
   const build = report.target ? `${report.installed} → ${report.target}` : report.installed;
   return <details className="device-update">
     <summary>{[build, phase(), check, t("tvUpdate.reported") + " " + lastSeenText(report.reportedAt, now)].filter(Boolean).join(" · ")}</summary>
-    <small>{report.model} · Android API {report.sdk} · {t("tv.autoUpdate")} {t(report.phase === "off" ? "tv.off" : "tv.on")}</small>
+    <small>{t("tvUpdate.device", { model: report.model, sdk: report.sdk })} · {t("tv.autoUpdate")} {t(report.phase === "off" ? "tv.off" : "tv.on")}</small>
     <small>{t("tvUpdate.reported")} {firstSeenText(report.reportedAt)}</small>
     {report.installPermission === "blocked" && report.phase !== "off" && report.phase !== "ready" && <small>{t("tvUpdate.permission")}</small>}
     {report.attemptedAt && <small>{t("tvUpdate.attempted")} {firstSeenText(report.attemptedAt)}</small>}

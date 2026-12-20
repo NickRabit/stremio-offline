@@ -15,6 +15,9 @@ checks when the app starts or comes back to the foreground, and at most every
 30 minutes. Turn automatic updates on or off under **Settings → Automatic
 updates**.
 
+With automatic updates enabled, choose **Settings → Check for updates** to
+check immediately.
+
 **Settings → Automatic updates** distinguishes an unreachable server from an invalid
 version, a missing release file, insufficient space, a failed download and an
 unverified APK. A successful version check alone does not mean an update was

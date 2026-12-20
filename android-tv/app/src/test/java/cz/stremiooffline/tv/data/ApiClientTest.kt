@@ -20,6 +20,8 @@ import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
@@ -284,6 +286,26 @@ class ApiClientTest {
     assertEquals("/api/auth/devices/current/tv-update", sent.path)
     assertEquals(channel, sent.getHeader("X-TV-Update"))
     assertEquals("""{"sequence":1}""", sent.body.readUtf8())
+  }
+
+  @Test
+  fun `overlapping identifications keep the latest reporting channel`() = runBlocking(Dispatchers.IO) {
+    val first = "a".repeat(24)
+    val second = "b".repeat(24)
+    server.enqueue(
+      MockResponse().setBody("""{"username":"demo"}""").setHeader("X-TV-Update", first)
+        .setHeadersDelay(200, TimeUnit.MILLISECONDS),
+    )
+    server.enqueue(MockResponse().setBody("""{"username":"demo"}""").setHeader("X-TV-Update", second))
+    val api = client(start())
+
+    val one = async { api.me() }
+    assertTrue(server.takeRequest(2, TimeUnit.SECONDS) != null)
+    val two = async { api.me() }
+    one.await()
+    two.await()
+
+    assertEquals(second, api.updateChannel.value)
   }
 
   @Test

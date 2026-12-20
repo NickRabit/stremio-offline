@@ -702,7 +702,9 @@ test("TV reports belong to this session and reject stale channels, sequence numb
   const send = (body: unknown) => h.call(tv, "PUT", tvPath, body, headers);
   const other = await h.start("usr_00000004", "other", TV_AGENT);
   assert.equal((await h.call(other, "PUT", tvPath, snapshot, headers)).status, 409);
-  for (const bad of [{ phase: "new" }, { model: "\n" }, { installed: "foo" }, { padding: "x".repeat(2050) }]) {
+  for (const bad of [
+    { phase: "new" }, { model: "\n" }, { model: "TV\u2028Spoof" }, { installed: "foo" }, { padding: "x".repeat(2050) },
+  ]) {
     assert.equal((await send({ ...snapshot, ...bad })).status, 400);
   }
   assert.equal((await send({ ...snapshot, ignored: "discard" })).status, 204);

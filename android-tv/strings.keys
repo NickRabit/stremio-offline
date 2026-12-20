@@ -345,6 +345,7 @@ tv.signOutConfirm
 tv.passthrough
 tv.versionRow
 tv.versionMismatch
+tvUpdate.checkNow
 tvUpdate.checking
 tvUpdate.noUpdate
 tvUpdate.unreachable

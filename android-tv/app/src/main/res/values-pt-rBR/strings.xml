@@ -355,6 +355,7 @@
   <string name="tv_passthrough">Repasse</string>
   <string name="tv_version_row">App %1$s · servidor %2$s</string>
   <string name="tv_version_mismatch">O servidor executa %1$s, este app é %2$s. Atualize o que for mais antigo.</string>
+  <string name="tv_update_check_now">Verificar atualizações</string>
   <string name="tv_update_checking">Verificando atualizações…</string>
   <string name="tv_update_no_update">Não há versão mais recente no servidor</string>
   <string name="tv_update_unreachable">Servidor inacessível</string>
