@@ -167,6 +167,7 @@ export const ptBR: Catalog = {
   "stats.live.buffered": "jogando do buffer",
   "stats.live.quality": "{quality}p",
   "stats.live.hardware": "GPU",
+  "stats.live.user": "Reproduzido por {user}",
   "stats.mode.direct": "Reprodução direta",
   "stats.mode.remux": "Remux",
   "stats.mode.transcode": "Transcodificar",

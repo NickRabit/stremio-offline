@@ -167,6 +167,7 @@ export const es: Catalog = {
   "stats.live.buffered": "jugando desde el buffer",
   "stats.live.quality": "{quality}p",
   "stats.live.hardware": "GPU",
+  "stats.live.user": "Lo reproduce {user}",
   "stats.mode.direct": "Reproducción directa",
   "stats.mode.remux": "Remux",
   "stats.mode.transcode": "Transcodificar",

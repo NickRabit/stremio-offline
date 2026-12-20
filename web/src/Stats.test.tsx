@@ -74,6 +74,26 @@ const render = async () => {
   await act(async () => { await Promise.resolve(); });
 };
 
+it("names who plays each running stream, and shows nothing for a stream no account started", async () => {
+  const stream = (id: string, username?: string) => ({
+    id, title: `Film ${id}`, source: "catalog", provider: "example", mode: "direct", hardware: false, quality: null,
+    startedAt: new Date().toISOString(), idleSeconds: 0, bytes: 0, rate: 1000, ...(username ? { username } : {}),
+  });
+  fetchMock.mockImplementation((input: RequestInfo | URL) => {
+    const url = new URL(String(input), "http://localhost");
+    if (url.pathname.endsWith("/api/stats/streams")) return Promise.resolve(json([stream("a", "sentice"), stream("b")]));
+    if (url.pathname.includes("/api/stats/activity")) return Promise.resolve(json({ items: [], users: [], total: 0 }));
+    return Promise.resolve(json(data));
+  });
+  await render();
+  const rows = [...hostElement.querySelectorAll(".stats-live li")];
+  expect(rows).toHaveLength(2);
+  const user = rows[0]!.querySelector(".stats-live-user")!;
+  expect(user.textContent).toBe("sentice");
+  expect(user.getAttribute("title")).toBe("Played by sentice");
+  expect(rows[1]!.querySelector(".stats-live-user")).toBeNull();
+});
+
 it("shows only the selected-period sum and total, and keeps its counters out of Traffic", async () => {
   const withCounters: StatsSummary = { ...data, images: {
     remote: { memory: 0, disk: 1, upstream: 2 },

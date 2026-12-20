@@ -200,6 +200,7 @@ export const cs: Catalog = {
   "stats.live.buffered": "hraje z bufferu",
   "stats.live.quality": "{quality}p",
   "stats.live.hardware": "GPU",
+  "stats.live.user": "Přehrává {user}",
   "stats.mode.direct": "Přímé přehrávání",
   "stats.mode.remux": "Přebalení",
   "stats.mode.transcode": "Překódování",

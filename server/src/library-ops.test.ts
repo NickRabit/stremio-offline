@@ -833,13 +833,16 @@ test("a re-root keeps both roots covered from its last item until its hook has s
   await queue.load();
   await queue.enqueue({ op: "reroot", items: ["Films"], libraryId: "lib_00000001", from: "/old", to: "/new" });
   await executing;
-  // The save that marks the job done writes through this pipe, and the write waits for a reader:
-  // the moment its first bytes arrive is inside the gap between the last item and the hook.
+  // The save that marks the job done writes through this pipe, and opening it for writing waits
+  // for a reader. Until one opens it the save cannot finish, so once the item is counted done the
+  // queue sits inside the gap between the last item and the hook. The first bytes reaching a
+  // reader prove nothing: by the time they are read, the save, the rename and the hook may all
+  // be through.
   execFileSync("mkfifo", [`${file}.tmp`]);
   finishItem();
-  const reader = createReadStream(`${file}.tmp`);
-  await once(reader, "data");
+  while (queue.snapshot().jobs[0]?.done !== 1) await new Promise((resolve) => setImmediate(resolve));
   const covered = queue.activeRoots();
+  const reader = createReadStream(`${file}.tmp`);
   reader.resume();
   await once(reader, "end");
   assert.deepEqual(covered, ["/old", "/new"], "both roots stay covered while the finished state is being saved");

@@ -16,6 +16,7 @@ import type { ProviderStats } from "../provider-stats.js";
 import type { StatsLog, TrafficMeta } from "../stats.js";
 import type { Throughput } from "../throughput.js";
 import type { StreamItem } from "../types.js";
+import { findUserById } from "../users.js";
 import { asyncRoute, type RouteContext } from "./context.js";
 
 export interface DiagnosticsDeps extends RouteContext {
@@ -27,6 +28,8 @@ export interface DiagnosticsDeps extends RouteContext {
   playback: PlaybackManager;
   /** TV addon viewings, listed beside the app's own playback sessions. */
   addonPlaybacks?: Pick<AddonPlaybacks, "active">;
+  /** The account a playback session was started for. */
+  playbackUserId?(sessionId: string): string | undefined;
   throughput: Throughput;
   queue: DownloadQueue;
   libraryScan: LibraryScan;
@@ -101,11 +104,16 @@ export function registerDiagnosticsRoutes(app: express.Application, deps: Diagno
   });
   /** Playback running at this moment. The statistics otherwise look backwards; this is the
    * one view of what the line is carrying right now. */
+  /** The account's name as it is now, so a renamed account shows its new name. */
+  const usernameOf = (userId: string | undefined, fallback?: string) =>
+    (userId ? findUserById(store.users(), userId)?.username : undefined) ?? fallback;
   app.get("/api/stats/streams", (_req, res) => res.json(playback.active().map((session) => {
     const meta = playbackMeta(session.stream);
     const { bytes, rate } = throughput.read(session.id);
+    const username = usernameOf(deps.playbackUserId?.(session.id));
     return {
       id: session.id,
+      ...(username ? { username } : {}),
       title: safeSourceText(sourceTitle(session.stream), session.stream) || meta.title,
       source: meta.source,
       provider: meta.source === "library" ? undefined : meta.provider,
@@ -116,8 +124,10 @@ export function registerDiagnosticsRoutes(app: express.Application, deps: Diagno
     };
   }).concat((addonPlaybacks?.active() ?? []).map((entry) => {
     const { bytes, rate } = throughput.read(entry.key);
+    const username = usernameOf(entry.userId, entry.username);
     return {
       id: entry.id,
+      ...(username ? { username } : {}),
       title: entry.meta.title,
       source: entry.meta.source,
       provider: entry.meta.source === "library" ? undefined : entry.meta.provider,
