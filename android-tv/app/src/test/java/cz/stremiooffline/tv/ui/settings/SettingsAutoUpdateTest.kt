@@ -151,6 +151,27 @@ class SettingsAutoUpdateTest {
   }
 
   @Test
+  fun `granting permission from install update keeps focus on the install row`() {
+    var permission = "blocked"
+    val updates = FakeUpdateController(state = UpdateState.Ready("0.7.272", silent = true), enabled = true)
+    mount(
+      updates,
+      installPermission = { permission },
+      openPermissionSettings = { true },
+    )
+    compose.onNodeWithTag(TagSettingsRowInstallUpdate).requestFocus().assertIsFocused()
+    press(Key.DirectionCenter)
+    assertEquals(0, updates.installNowCalls)
+
+    permission = "allowed"
+    scenario.moveToState(Lifecycle.State.STARTED)
+    scenario.moveToState(Lifecycle.State.RESUMED)
+    compose.waitForIdle()
+
+    compose.onNodeWithTag(TagSettingsRowInstallUpdate).assertIsFocused()
+  }
+
+  @Test
   fun `a silent ready update is reachable with the D-pad and installs on center`() {
     val updates = FakeUpdateController(state = UpdateState.Ready("0.7.272", silent = true), enabled = true)
     mount(updates)

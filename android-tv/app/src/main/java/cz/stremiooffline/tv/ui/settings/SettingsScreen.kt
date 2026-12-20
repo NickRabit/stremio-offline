@@ -246,8 +246,8 @@ fun SettingsRoute(
     }
   }
   val installBlocked = permission == "blocked"
-  fun openInstallAccess() {
-    awaitingPermissionReturn = true
+  fun openInstallAccess(restoreFocus: Boolean) {
+    awaitingPermissionReturn = restoreFocus
     if (!openPermissionSettings(context)) {
       awaitingPermissionReturn = false
       onHint(resources.getString(R.string.tv_update_permission_settings_failed))
@@ -310,9 +310,9 @@ fun SettingsRoute(
     onCheck = updates::checkNow,
     installBlocked = installBlocked,
     onInstallUpdate = {
-      if (installBlocked) openInstallAccess() else updates.installNow()
+      if (installBlocked) openInstallAccess(restoreFocus = false) else updates.installNow()
     },
-    onAllowInstall = ::openInstallAccess,
+    onAllowInstall = { openInstallAccess(restoreFocus = true) },
     updateFocusRequester = updateFocus,
     deviceModel = Build.MODEL.orEmpty(),
     deviceRelease = Build.VERSION.RELEASE.orEmpty(),
