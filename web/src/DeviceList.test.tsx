@@ -286,10 +286,12 @@ describe("AccountDevices", () => {
     const others = vi.spyOn(api, "signOutOtherDevices").mockResolvedValue();
     await act(async () => { root.render(<AccountDevices session={session({ twoFactor: true })} onNotify={() => undefined} onError={() => undefined}/>); });
     await flush();
-    await click(button(host, "Sign out other devices"));
+    const opener = button(host, "Sign out other devices")!;
+    await click(opener);
     const dialog = host.querySelector<HTMLElement>('[role="dialog"]')!;
     expect(dialog.textContent).toContain("This device stays signed in");
     expect(dialog.textContent).toContain("Stremio addon link stops working");
+    expect(document.activeElement?.getAttribute("autocomplete")).toBe("current-password");
     await type(dialog.querySelector<HTMLInputElement>('input[autocomplete="current-password"]')!, "secret");
     const code = [...dialog.querySelectorAll<HTMLInputElement>("input")].find((input) => input.autocomplete === "one-time-code")!;
     await type(code, "123 456");
@@ -297,6 +299,7 @@ describe("AccountDevices", () => {
     await flush();
     expect(others).toHaveBeenCalledWith({ currentPassword: "secret", code: "123456" });
     expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.activeElement).toBe(opener);
     // The list shrinks to this device; the section comes back into view once it has.
     await act(async () => { await new Promise((done) => requestAnimationFrame(() => done(undefined))); });
     expect(Element.prototype.scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
@@ -436,7 +439,6 @@ describe("UserDevicesDialog", () => {
     expect(ask).toHaveBeenCalledWith("tv");
 
     const opener = button(host, "Sign out other devices")!;
-    opener.focus();
     await click(opener);
     expect(host.querySelectorAll('[role="dialog"]')).toHaveLength(2);
     expect(document.activeElement?.getAttribute("autocomplete")).toBe("current-password");

@@ -421,7 +421,10 @@ export function AccountDevices({ session, onNotify, onError }: {
     <DeviceRows source={source} list={list} failed={failed} now={now} reload={reload} onNotify={onNotify} onError={onError}/>
     {onlyThis && list.devices.length > 0 && <p className="identify-hint">{t("devices.onlyThis")}</p>}
     <div className="setting-actions">
-      <button type="button" className="danger" onClick={() => setOthersOpen(true)}><ShieldAlert/> {t("devices.signOutOthers")}</button>
+      <button type="button" className="danger" onClick={(event) => {
+        event.currentTarget.focus({ preventScroll: true });
+        setOthersOpen(true);
+      }}><ShieldAlert/> {t("devices.signOutOthers")}</button>
     </div>
     <small className="setting-note">{t("devices.olderNote")}</small>
     {othersOpen && <SignOutOthersDialog session={session} onClose={() => setOthersOpen(false)} onDone={() => {
@@ -493,7 +496,10 @@ function UserDevicesDialogBody({ account, session, own, onClose, onNotify, onErr
         <DeviceRows source={source} list={list} failed={failed} now={now} reload={reload} onNotify={onNotify} onError={onError}/>
       </div>
       <footer className="dialog-foot">
-        {own ? <button type="button" className="danger" disabled={busy} onClick={() => setOthersOpen(true)}>{t("devices.signOutOthers")}</button>
+        {own ? <button type="button" className="danger" disabled={busy} onClick={(event) => {
+          event.currentTarget.focus({ preventScroll: true });
+          setOthersOpen(true);
+        }}>{t("devices.signOutOthers")}</button>
           : <button type="button" className="danger" disabled={busy} onClick={() => void signOutEverywhere()}>{t("devices.signOutAccount")}</button>}
         <button type="button" className="primary" disabled={busy} onClick={onClose}>{t("common.close")}</button>
       </footer>
