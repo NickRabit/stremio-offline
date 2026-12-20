@@ -2691,7 +2691,7 @@ export const ru: Catalog = {
   "tvUpdate.checkNow": "Проверить обновления",
   "tvUpdate.checking": "Проверка обновлений…",
   "tvUpdate.device": "{model} · Android API {sdk}",
-  "tvUpdate.noUpdate": "На сервере нет более новой версии",
+  "tvUpdate.noUpdate": "Сервер не предлагает более новую версию",
   "tvUpdate.unreachable": "Сервер недоступен",
   "tvUpdate.invalidVersion": "Некорректная версия сервера",
   "tvUpdate.unpublished": "Файл ещё не опубликован",

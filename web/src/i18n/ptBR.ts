@@ -2689,7 +2689,7 @@ export const ptBR: Catalog = {
   "tvUpdate.checkNow": "Verificar atualizações",
   "tvUpdate.checking": "Verificando atualizações…",
   "tvUpdate.device": "{model} · API do Android {sdk}",
-  "tvUpdate.noUpdate": "Não há versão mais recente no servidor",
+  "tvUpdate.noUpdate": "O servidor não oferece uma versão mais recente",
   "tvUpdate.unreachable": "Servidor inacessível",
   "tvUpdate.invalidVersion": "Versão do servidor inválida",
   "tvUpdate.unpublished": "Arquivo ainda indisponível",

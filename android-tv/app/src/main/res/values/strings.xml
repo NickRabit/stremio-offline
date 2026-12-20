@@ -364,7 +364,7 @@
   <string name="tv_version_mismatch">The server runs %1$s, this app is %2$s. Update the one that is older.</string>
   <string name="tv_update_check_now">Check for updates</string>
   <string name="tv_update_checking">Checking for updates…</string>
-  <string name="tv_update_no_update">No newer version on the server</string>
+  <string name="tv_update_no_update">The server does not offer a newer version</string>
   <string name="tv_update_unreachable">Could not reach the server</string>
   <string name="tv_update_invalid_version">Invalid server version</string>
   <string name="tv_update_unpublished">Release file not available yet</string>

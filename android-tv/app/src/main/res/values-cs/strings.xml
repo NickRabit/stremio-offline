@@ -370,7 +370,7 @@
   <string name="tv_version_mismatch">Server běží ve verzi %1$s, aplikace je %2$s. Aktualizujte tu starší.</string>
   <string name="tv_update_check_now">Zkontrolovat aktualizace</string>
   <string name="tv_update_checking">Kontroluji aktualizace…</string>
-  <string name="tv_update_no_update">Server nemá novější verzi</string>
+  <string name="tv_update_no_update">Server nenabízí novější verzi</string>
   <string name="tv_update_unreachable">Server není dostupný</string>
   <string name="tv_update_invalid_version">Neplatná verze serveru</string>
   <string name="tv_update_unpublished">Instalační soubor zatím není k dispozici</string>

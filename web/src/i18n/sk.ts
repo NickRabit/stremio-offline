@@ -2691,7 +2691,7 @@ export const sk: Catalog = {
   "tvUpdate.checkNow": "Skontrolovať aktualizácie",
   "tvUpdate.checking": "Kontrolujú sa aktualizácie…",
   "tvUpdate.device": "{model} · Android API {sdk}",
-  "tvUpdate.noUpdate": "Server nemá novšiu verziu",
+  "tvUpdate.noUpdate": "Server neponúka novšiu verziu",
   "tvUpdate.unreachable": "Server nie je dostupný",
   "tvUpdate.invalidVersion": "Neplatná verzia servera",
   "tvUpdate.unpublished": "Inštalačný súbor zatiaľ nie je dostupný",
