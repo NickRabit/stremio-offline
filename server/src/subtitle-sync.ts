@@ -196,8 +196,10 @@ function smoothSpeech(candidates: Uint8Array, minRun: number, hangover: number):
     let end = index + 1;
     while (end < candidates.length && candidates[end]) end++;
     if (end - index >= minRun) {
-      speech.fill(1, index, end);
-      speech.fill(1, end, Math.min(candidates.length, end + hangover));
+      // Padded on both sides: a hangover after the run only would move every detected sentence
+      // later than its cue, and the search would report that bias as a shift.
+      const pad = Math.floor(hangover / 2);
+      speech.fill(1, Math.max(0, index - pad), Math.min(candidates.length, end + hangover - pad));
     }
     index = end;
   }
@@ -219,13 +221,15 @@ export function speechFrames(pcm: Int16Array, sampleRate: number): Uint8Array {
   const bandBins = Math.max(0, bandEnd - bandStart + 1);
 
   for (let frame = 0; frame < frameCount; frame++) {
-    const start = frame * hopSamples;
+    // Centred on the frame's own time: a window that starts there looks 16 ms ahead, and every
+    // sentence would be found that much early.
+    const start = frame * hopSamples - SYNC.fftSize / 2;
     let squared = 0;
     real.fill(0);
     imaginary.fill(0);
     for (let index = 0; index < SYNC.fftSize; index++) {
       const sampleIndex = start + index;
-      const sample = sampleIndex < pcm.length ? pcm[sampleIndex] * scale : 0;
+      const sample = sampleIndex >= 0 && sampleIndex < pcm.length ? pcm[sampleIndex] * scale : 0;
       real[index] = sample;
       squared += sample * sample;
     }

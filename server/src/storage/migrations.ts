@@ -217,4 +217,10 @@ export const MIGRATIONS: readonly Migration[] = [
     version: 27,
     statements: ["ALTER TABLE devices ADD COLUMN tv_update TEXT"],
   },
+  {
+    version: 28,
+    statements: [
+      "CREATE TABLE subtitle_sync (user_id TEXT NOT NULL, algorithm INTEGER NOT NULL, subtitle_hash TEXT NOT NULL, source_key TEXT NOT NULL, audio_stream INTEGER NOT NULL, outcome TEXT NOT NULL, shift_ms INTEGER, stretch REAL, measured_at INTEGER NOT NULL, PRIMARY KEY (user_id, algorithm, subtitle_hash, source_key, audio_stream)) STRICT",
+    ],
+  },
 ];

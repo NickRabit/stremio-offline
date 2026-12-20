@@ -203,6 +203,8 @@ export interface UserPrefs {
   upNextAt: UpNextAt;
   /** Skip intro and recap segments without asking. */
   skipSegmentsAuto: boolean;
+  /** Measure subtitles against library audio and apply a confident correction. */
+  subtitleAutoSync?: boolean;
   /** Blur stills of episodes this account has not watched. */
   hideSpoilers: boolean;
   /** Show subtitles after a short skip back while they are off or hidden. */

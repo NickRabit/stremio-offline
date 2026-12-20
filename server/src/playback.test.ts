@@ -2030,6 +2030,65 @@ const remuxSession = (manager: any, overrides: Record<string, unknown> = {}) => 
   return session;
 };
 
+test("the playback manager exposes only the library sync source and its logical audio tracks", () => {
+  const manager = new PlaybackManager(tmp("test-sync-source")) as any;
+  const tracks = [{ index: 2, codec: "aac" }];
+  const session = remuxSession(manager, {
+    id: "syncable",
+    stream: { url: "file://lib_00000001/movies/film.mkv" },
+    info: { duration: 7200, audioTracks: tracks, subtitleTracks: [] },
+  });
+  const source = manager.syncSource(session.id);
+  assert.equal(source.library, true);
+  assert.equal(source.libraryKey, "lib_00000001/movies/film.mkv");
+  assert.equal(source.duration, 7200);
+  assert.equal(source.audioTracks, tracks);
+  assert.match(source.url, new RegExp(`^http://127\\.0\\.0\\.1:.*\\/api\\/media\\/`));
+  assert.equal(manager.syncSource("missing"), undefined);
+});
+
+test("conversionStarting covers a conversion until it produces its initial output", async () => {
+  const manager = new PlaybackManager(tmp("test-sync-conversion")) as any;
+  const session = remuxSession(manager, { id: "starting" });
+  let release!: (url: string) => void;
+  manager.spawnAtNow = () => new Promise<string>((resolve) => { release = resolve; });
+  const starting = manager.spawnAt(session, 0);
+  assert.equal(manager.conversionStarting(), true);
+  release("/api/playback/starting/1/master.m3u8");
+  await starting;
+  assert.equal(manager.conversionStarting(), false);
+});
+
+test("onStopped fires when a session stops and stays silent after the listener is removed", async () => {
+  const manager = new PlaybackManager(tmp("test-sync-stopped")) as any;
+  const session = remuxSession(manager, { id: "stopping", mode: "direct" });
+  let calls = 0;
+  const unsubscribe = manager.onStopped(session.id, () => { calls += 1; });
+  await manager.stop(session.id, "closed");
+  assert.equal(calls, 1);
+  await manager.stop(session.id, "closed");
+  assert.equal(calls, 1);
+
+  const another = remuxSession(manager, { id: "unsubscribe" });
+  manager.onStopped(another.id, () => { calls += 1; })();
+  await manager.stop(another.id);
+  assert.equal(calls, 1);
+  assert.equal(typeof unsubscribe, "function");
+});
+
+test("the idle and unclaimed sweep paths both notify sync through stop", async () => {
+  const manager = new PlaybackManager(tmp("test-sync-reap")) as any;
+  const stopped = new Set<string>();
+  const unclaimed = remuxSession(manager, { id: "unclaimed", mode: "transcode", claimed: false, lastAccess: Date.now() - 46_000 });
+  const idle = remuxSession(manager, { id: "idle", mode: "transcode", claimed: true, clientAt: Date.now(), lastAccess: Date.now() - 301_000 });
+  manager.onStopped(unclaimed.id, () => stopped.add("unclaimed"));
+  manager.onStopped(idle.id, () => stopped.add("idle"));
+  manager.reap();
+  const deadline = Date.now() + 2_000;
+  while (stopped.size < 2 && Date.now() < deadline) await pause(5);
+  assert.deepEqual([...stopped].sort(), ["idle", "unclaimed"]);
+});
+
 const FAKE_FFMPEG_SKIP = process.platform === "win32" ? "Windows cannot run a script as the FFmpeg binary" : false;
 
 const leadDurations = Array.from({ length: 220 }, (_, index) => index < 100 ? 2 : 10);

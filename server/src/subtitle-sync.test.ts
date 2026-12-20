@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import {
   dialogueCues,
   isForcedLabel,
@@ -75,13 +76,13 @@ describe("speech detector", () => {
 
   it("counts formant-like bursts as speech", () => {
     const frames = speechFrames(formantPcm(6, bursts), SAMPLE_RATE);
-    expect(frames).toHaveLength(600);
+    assert.equal((frames).length, 600);
     for (const burst of bursts) {
-      expect(frames[Math.floor(((burst.start + burst.end) / 2) * 100)]).toBe(1);
+      assert.equal(frames[Math.floor(((burst.start + burst.end) / 2) * 100)], 1);
     }
-    expect(frames[105]).toBe(0);
-    expect(frames[220]).toBe(0);
-    expect(frames[370]).toBe(0);
+    assert.equal(frames[105], 0);
+    assert.equal(frames[220], 0);
+    assert.equal(frames[370], 0);
   });
 
   it("rejects a pure tone, a held chord, white and pink noise, and silence", () => {
@@ -118,13 +119,13 @@ describe("speech detector", () => {
     const silence = new Int16Array(6 * SAMPLE_RATE);
 
     for (const input of [tone, chord, white, pink, bandNoise, silence]) {
-      expect(speechCount(speechFrames(input, SAMPLE_RATE))).toBe(0);
+      assert.equal(speechCount(speechFrames(input, SAMPLE_RATE)), 0);
     }
   });
 
   it("marks a window with more than 70 percent speech as noise dominated", () => {
-    expect(noiseDominated(Uint8Array.from({ length: 100 }, (_, index) => (index < 90 ? 1 : 0)))).toBe(true);
-    expect(noiseDominated(Uint8Array.from({ length: 100 }, (_, index) => (index < 70 ? 1 : 0)))).toBe(false);
+    assert.equal(noiseDominated(Uint8Array.from({ length: 100 }, (_, index) => (index < 90 ? 1 : 0))), true);
+    assert.equal(noiseDominated(Uint8Array.from({ length: 100 }, (_, index) => (index < 70 ? 1 : 0))), false);
   });
 });
 
@@ -158,7 +159,7 @@ This cue is far too long
 
 00:00:20.000 --> 00:00:21.000
 <i>Still here</i>`;
-    expect(dialogueCues(vtt)).toEqual([
+    assert.deepEqual(dialogueCues(vtt), [
       { start: 16, end: 17 },
       { start: 20, end: 21 },
     ]);
@@ -169,7 +170,7 @@ This cue is far too long
 
 00:00:01.000 --> 00:00:02.000
 JOHN: Hello`;
-    expect(dialogueCues(vtt)).toEqual([{ start: 1, end: 2 }]);
+    assert.deepEqual(dialogueCues(vtt), [{ start: 1, end: 2 }]);
   });
 
   it("merges overlapping dialogue cues", () => {
@@ -183,7 +184,7 @@ There
 
 00:00:04.000 --> 00:00:05.000
 Again`;
-    expect(dialogueCues(vtt)).toEqual([
+    assert.deepEqual(dialogueCues(vtt), [
       { start: 1, end: 4 },
       { start: 4, end: 5 },
     ]);
@@ -192,10 +193,10 @@ Again`;
 
 describe("forced labels", () => {
   it("recognises forced labels and file names without matching unrelated words", () => {
-    expect(isForcedLabel("English (forced)")).toBe(true);
-    expect(isForcedLabel("Film.cs.forced.srt")).toBe(true);
-    expect(isForcedLabel("Forced")).toBe(true);
-    expect(isForcedLabel("Force Majeure")).toBe(false);
+    assert.equal(isForcedLabel("English (forced)"), true);
+    assert.equal(isForcedLabel("Film.cs.forced.srt"), true);
+    assert.equal(isForcedLabel("Forced"), true);
+    assert.equal(isForcedLabel("Force Majeure"), false);
   });
 });
 
@@ -203,47 +204,47 @@ describe("window plan", () => {
   it("places eight 45-second windows inside the middle of a two-hour film", () => {
     const duration = 2 * 60 * 60;
     const plan = windowPlan(duration);
-    expect(Array.isArray(plan)).toBe(true);
+    assert.equal(Array.isArray(plan), true);
     if (!Array.isArray(plan)) return;
-    expect(plan).toHaveLength(SYNC.windowCount);
+    assert.equal((plan).length, SYNC.windowCount);
     for (const [index, window] of plan.entries()) {
-      expect(window.length).toBe(SYNC.windowSeconds);
-      expect(window.start).toBeGreaterThanOrEqual(duration * 0.08);
-      expect(window.start + window.length).toBeLessThanOrEqual(duration * 0.88);
-      if (index > 0) expect(plan[index - 1].start + plan[index - 1].length).toBeLessThanOrEqual(window.start);
+      assert.equal(window.length, SYNC.windowSeconds);
+      assert.ok(window.start >= duration * 0.08);
+      assert.ok(window.start + window.length <= duration * 0.88);
+      if (index > 0) assert.ok(plan[index - 1].start + plan[index - 1].length <= window.start);
     }
   });
 
   it("spreads a ten-minute film's windows over its middle 80 percent without overlap", () => {
     const duration = 10 * 60;
     const plan = windowPlan(duration);
-    expect(Array.isArray(plan)).toBe(true);
+    assert.equal(Array.isArray(plan), true);
     if (!Array.isArray(plan)) return;
-    expect(plan).toHaveLength(SYNC.windowCount);
+    assert.equal((plan).length, SYNC.windowCount);
     for (const [index, window] of plan.entries()) {
-      expect(window.length).toBe(SYNC.windowSeconds);
-      expect(window.start).toBeGreaterThanOrEqual(duration * 0.1);
-      expect(window.start + window.length).toBeLessThanOrEqual(duration * 0.9);
-      if (index > 0) expect(plan[index - 1].start + plan[index - 1].length).toBeLessThanOrEqual(window.start);
+      assert.equal(window.length, SYNC.windowSeconds);
+      assert.ok(window.start >= duration * 0.1);
+      assert.ok(window.start + window.length <= duration * 0.9);
+      if (index > 0) assert.ok(plan[index - 1].start + plan[index - 1].length <= window.start);
     }
   });
 
   it("shortens short-title windows when needed to tile the middle without overlap", () => {
     const duration = 5 * 60;
     const plan = windowPlan(duration);
-    expect(Array.isArray(plan)).toBe(true);
+    assert.equal(Array.isArray(plan), true);
     if (!Array.isArray(plan)) return;
-    expect(plan).toHaveLength(SYNC.windowCount);
-    expect(plan[0]).toEqual({ start: duration * 0.1, length: duration / 10 });
+    assert.equal((plan).length, SYNC.windowCount);
+    assert.deepEqual(plan[0], { start: duration * 0.1, length: duration / 10 });
     for (let index = 1; index < plan.length; index++) {
-      expect(plan[index - 1].start + plan[index - 1].length).toBeCloseTo(plan[index].start, 10);
+      assert.ok(Math.abs((plan[index - 1].start + plan[index - 1].length) - (plan[index].start)) < 1e-9);
     }
-    expect(plan.at(-1)!.start + plan.at(-1)!.length).toBeCloseTo(duration * 0.9, 10);
+    assert.ok(Math.abs((plan.at(-1)!.start + plan.at(-1)!.length) - (duration * 0.9)) < 1e-9);
   });
 
   it("reports short or unknown durations", () => {
-    expect(windowPlan(3 * 60)).toBe("unsure");
-    expect(windowPlan(undefined)).toBe("unsupported");
+    assert.equal(windowPlan(3 * 60), "unsure");
+    assert.equal(windowPlan(undefined), "unsupported");
   });
 });
 
@@ -313,15 +314,15 @@ describe("sync measurement", () => {
   for (const shift of [3.5, -7.3, 42]) {
     it(`recovers a ${shift} second correction`, () => {
       const result = measureSync(syncWindows(FILM_SECONDS, SPEECH), inverseTransform(SPEECH, 1, shift), FILM_SECONDS);
-      expect(result.outcome).toBe("shifted");
+      assert.equal(result.outcome, "shifted");
       if (result.outcome !== "shifted") return;
-      expect(result.stretch).toBe(1);
-      expect(Math.abs(result.shift - shift)).toBeLessThanOrEqual(0.05);
+      assert.equal(result.stretch, 1);
+      assert.ok(Math.abs(result.shift - shift) <= 0.05);
     });
   }
 
   it("reports identical cues as in step", () => {
-    expect(measureSync(syncWindows(FILM_SECONDS, SPEECH), SPEECH, FILM_SECONDS)).toEqual({ outcome: "inStep" });
+    assert.deepEqual(measureSync(syncWindows(FILM_SECONDS, SPEECH), SPEECH, FILM_SECONDS), { outcome: "inStep" });
   });
 
   it("recovers a stretch and residual shift", () => {
@@ -331,10 +332,10 @@ describe("sync measurement", () => {
       inverseTransform(SPEECH, stretch, 2),
       FILM_SECONDS,
     );
-    expect(result.outcome).toBe("shifted");
+    assert.equal(result.outcome, "shifted");
     if (result.outcome !== "shifted") return;
-    expect(result.stretch).toBe(stretch);
-    expect(Math.abs(result.shift - 2)).toBeLessThanOrEqual(0.05);
+    assert.equal(result.stretch, stretch);
+    assert.ok(Math.abs(result.shift - 2) <= 0.05);
   });
 
   it("refuses agreement that exists only in the first half", () => {
@@ -345,13 +346,13 @@ describe("sync measurement", () => {
       [6, different],
       [7, different],
     ]));
-    expect(measureSync(audio, SPEECH, FILM_SECONDS)).toEqual({ outcome: "unsure" });
+    assert.deepEqual(measureSync(audio, SPEECH, FILM_SECONDS), { outcome: "unsure" });
   });
 
   it("refuses two consecutive middle windows from a different timeline", () => {
     const different = shifted(SPEECH, 20);
     const audio = syncWindows(FILM_SECONDS, SPEECH, new Map([[3, different], [4, different]]));
-    expect(measureSync(audio, SPEECH, FILM_SECONDS)).toEqual({ outcome: "unsure" });
+    assert.deepEqual(measureSync(audio, SPEECH, FILM_SECONDS), { outcome: "unsure" });
   });
 
   it("refuses a periodic cue pattern with ambiguous peaks", () => {
@@ -359,7 +360,7 @@ describe("sync measurement", () => {
     for (let start = 1; start + 0.9 < FILM_SECONDS; start += 3) {
       periodic.push({ start, end: start + 0.9 });
     }
-    expect(measureSync(syncWindows(FILM_SECONDS, periodic), periodic, FILM_SECONDS)).toEqual({ outcome: "unsure" });
+    assert.deepEqual(measureSync(syncWindows(FILM_SECONDS, periodic), periodic, FILM_SECONDS), { outcome: "unsure" });
   });
 
   it("refuses a sparse two-percent track", () => {
@@ -378,17 +379,17 @@ describe("sync measurement", () => {
       sparseCues.push(...cues);
       audio.push({ start: window.start, frames: framesFor(cues, window) });
     }
-    expect(measureSync(audio, sparseCues, FILM_SECONDS)).toEqual({ outcome: "unsure" });
+    assert.deepEqual(measureSync(audio, sparseCues, FILM_SECONDS), { outcome: "unsure" });
   });
 
   it("recovers the shift when two non-consecutive windows are outliers", () => {
     const different = shifted(SPEECH, 20);
     const audio = syncWindows(FILM_SECONDS, SPEECH, new Map([[1, different], [6, different]]));
     const result = measureSync(audio, inverseTransform(SPEECH, 1, 3.5), FILM_SECONDS);
-    expect(result.outcome).toBe("shifted");
+    assert.equal(result.outcome, "shifted");
     if (result.outcome !== "shifted") return;
-    expect(result.stretch).toBe(1);
-    expect(Math.abs(result.shift - 3.5)).toBeLessThanOrEqual(0.05);
+    assert.equal(result.stretch, 1);
+    assert.ok(Math.abs(result.shift - 3.5) <= 0.05);
   });
 
   it("measures eight windows across five stretches in under 400 ms", () => {
@@ -398,7 +399,7 @@ describe("sync measurement", () => {
     const result = measureSync(windows, cues, FILM_SECONDS);
     const elapsed = performance.now() - started;
     console.info(`measureSync speed test: ${elapsed.toFixed(1)} ms`);
-    expect(result.outcome).toBe("shifted");
-    expect(elapsed).toBeLessThan(400);
+    assert.equal(result.outcome, "shifted");
+    assert.ok(elapsed < 400);
   });
 });

@@ -978,20 +978,24 @@ test("PATCH /api/settings stores the next-episode and segment choices for one ac
   const response = await api(harness.base, "/api/settings", {
     method: "PATCH",
     user: "carol",
-    body: { upNextAt: "sec60", skipSegmentsAuto: true },
+    body: { upNextAt: "sec60", skipSegmentsAuto: true, subtitleAutoSync: true },
   });
 
   assert.equal(response.status, 200);
   assert.equal(harness.state.userData?.[CAROL]?.prefs.upNextAt, "sec60");
   assert.equal(harness.state.userData?.[CAROL]?.prefs.skipSegmentsAuto, true);
+  assert.equal(harness.state.userData?.[CAROL]?.prefs.subtitleAutoSync, true);
   assert.equal(harness.state.userData?.[BOB]?.prefs.upNextAt, "end");
   assert.equal(harness.state.userData?.[BOB]?.prefs.skipSegmentsAuto, false);
-  const body = await response.json() as { upNextAt: string; skipSegmentsAuto: boolean };
+  assert.equal(harness.state.userData?.[BOB]?.prefs.subtitleAutoSync, undefined);
+  const body = await response.json() as { upNextAt: string; skipSegmentsAuto: boolean; subtitleAutoSync: boolean };
   assert.equal(body.upNextAt, "sec60");
   assert.equal(body.skipSegmentsAuto, true);
+  assert.equal(body.subtitleAutoSync, true);
   const read = await (await api(harness.base, "/api/settings", { user: "carol" })).json() as Record<string, unknown>;
   assert.equal(read.upNextAt, "sec60");
   assert.equal(read.skipSegmentsAuto, true);
+  assert.equal(read.subtitleAutoSync, true);
 });
 
 test("PATCH /api/settings refuses an unknown next-episode choice without writing either value", async (t) => {
@@ -1019,18 +1023,19 @@ test("the next-episode and segment choices survive a settings backup round trip"
     method: "PATCH",
     user: "ada",
     body: {
-      upNextAt: "sec120", skipSegmentsAuto: true, hideSpoilers: true, stillWatching: "5",
+      upNextAt: "sec120", skipSegmentsAuto: true, subtitleAutoSync: true, hideSpoilers: true, stillWatching: "5",
       secondSubtitleLanguage: "cs", subtitleMenuPreferredOnly: true,
     },
   });
   const backup = await (await api(source.base, "/api/settings/export", { user: "ada" })).json() as {
     settings: {
-      upNextAt: string; skipSegmentsAuto: boolean; hideSpoilers: boolean; stillWatching: string;
+      upNextAt: string; skipSegmentsAuto: boolean; subtitleAutoSync: boolean; hideSpoilers: boolean; stillWatching: string;
       secondSubtitleLanguage: string; subtitleMenuPreferredOnly: boolean;
     };
   };
   assert.equal(backup.settings.upNextAt, "sec120");
   assert.equal(backup.settings.skipSegmentsAuto, true);
+  assert.equal(backup.settings.subtitleAutoSync, true);
   assert.equal(backup.settings.hideSpoilers, true);
   assert.equal(backup.settings.stillWatching, "5");
   assert.equal(backup.settings.secondSubtitleLanguage, "cs");
@@ -1047,6 +1052,7 @@ test("the next-episode and segment choices survive a settings backup round trip"
   assert.equal(restored.status, 200);
   assert.equal(target.state.userData?.[ADA]?.prefs.upNextAt, "sec120");
   assert.equal(target.state.userData?.[ADA]?.prefs.skipSegmentsAuto, true);
+  assert.equal(target.state.userData?.[ADA]?.prefs.subtitleAutoSync, true);
   assert.equal(target.state.userData?.[ADA]?.prefs.hideSpoilers, true);
   assert.equal(target.state.userData?.[ADA]?.prefs.stillWatching, "5");
   assert.equal(target.state.userData?.[ADA]?.prefs.secondSubtitleLanguage, "cs");

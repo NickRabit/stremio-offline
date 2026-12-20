@@ -236,7 +236,7 @@ CREATE TABLE subtitle_sync (
 - **`source_key`** is the SHA-256 of the library id, the relative path, the
   file size and the modification time, read with `stat` just before the
   measurement. A replaced or re-encoded file gets a new key.
-- **`audio_stream`** is the absolute stream index that was decoded.
+- **`audio_stream`** is the per-type audio index that was decoded (`0:a:N`).
 - **Not cached:** `shifted`, `inStep` and `unsure` are stored. `busy`,
   `unsupported`, aborts and errors are not.
 - **Cleanup:** deleting an account deletes its rows, in the same place as the
@@ -247,16 +247,17 @@ CREATE TABLE subtitle_sync (
 ## API
 
 `POST /api/playback/:id/subtitle-sync` with
-`{ "subtitleId": "…", "lang": "cs", "audioStream": 1 }`.
+`{ "subtitleId": "…", "lang": "cs", "audioTrack": 1, "label": "English (forced)" }`.
 
-`audioStream` is the absolute stream index of the audio the viewer hears. A
-converted session must agree with the server's own mapping. Direct play
-(the TV selects audio locally through `PlaybackController.selectAudio`) sends
-its own selection. The server validates the index against the probe:
-
-- an index that is not an audio stream of the file answers `400`;
-- an index that is missing while the session cannot tell which track plays
-  answers `unsupported`.
+- **`audioTrack`** is the logical index into the session's probed audio tracks,
+  the same index `/api/playback/:id/track` takes and both players already hold.
+  The server maps it to the per-type FFmpeg index (`0:a:N`, `Track.index`) the
+  conversion uses. Direct play on the TV selects audio locally
+  (`PlaybackController.selectAudio`), so it sends its own selection. An index
+  outside the probed tracks answers `400`.
+- **`label`** is the subtitle's label as the client lists it. It is optional
+  and used only to refuse forced tracks. For a library subtitle file the server
+  also checks the file name.
 
 - **Ownership.** The route is mounted under the existing
   `app.use("/api/playback/:id", …)` middleware, which establishes that the
@@ -296,7 +297,8 @@ Any other value of either is ignored. The served time is
 `t' = t·stretch + sync + delay − offset`. `delay` keeps its ±30 s clamp, so the
 automatic correction and the manual timing are separate terms and neither
 limits the other. Without the new parameters the route answers byte for byte as
-today. `shiftVtt` gains the stretch. The sidecar route does not change.
+today. A new `transformVtt` applies all four terms; `shiftVtt` stays as the
+offset-only case. The sidecar route does not change.
 
 ## Players
 

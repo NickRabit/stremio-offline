@@ -3,13 +3,19 @@ const CUE = /(\d{2,}:\d{2}:\d{2}\.\d{3}|\d{2}:\d{2}\.\d{3}) --> (\d{2,}:\d{2}:\d
 const cueSeconds = (value: string) => { const parts = value.split(":").map(Number); return parts.length === 3 ? parts[0] * 3600 + parts[1] * 60 + parts[2] : parts[0] * 60 + parts[1]; };
 const cueStamp = (value: number) => { const total = Math.max(0, value); return `${String(Math.floor(total / 3600)).padStart(2, "0")}:${String(Math.floor((total % 3600) / 60)).padStart(2, "0")}:${(total % 60).toFixed(3).padStart(6, "0")}`; };
 
-export function shiftVtt(text: string, offset: number) {
-  // Blocks are found by their blank lines, which a file saved on Windows spells "\r\n\r\n".
+// Blocks are found by their blank lines, which a file saved on Windows spells "\r\n\r\n".
+export function transformVtt(text: string, transform: { offset?: number; delay?: number; sync?: number; stretch?: number } = {}) {
+  const { offset = 0, delay = 0, sync = 0, stretch = 1 } = transform;
   return text.replace(/\r\n?/g, "\n").split(/\n\n+/).map((block) => {
     const match = block.match(CUE); if (!match) return block;
-    const end = cueSeconds(match[2]) - offset; if (end <= 0) return "";
-    return block.replace(CUE, `${cueStamp(cueSeconds(match[1]) - offset)} --> ${cueStamp(end)}`);
+    const end = cueSeconds(match[2]) * stretch + sync + delay - offset; if (end <= 0) return "";
+    const start = cueSeconds(match[1]) * stretch + sync + delay - offset;
+    return block.replace(CUE, `${cueStamp(start)} --> ${cueStamp(end)}`);
   }).filter(Boolean).join("\n\n");
+}
+
+export function shiftVtt(text: string, offset: number) {
+  return transformVtt(text, { offset });
 }
 
 /** A sidecar is read while FFmpeg is still writing it, so the last block can be half a cue. */
