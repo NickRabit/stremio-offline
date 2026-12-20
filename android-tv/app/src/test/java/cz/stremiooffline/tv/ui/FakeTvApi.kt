@@ -79,6 +79,7 @@ import cz.stremiooffline.tv.data.SearchableCatalogDto
 import cz.stremiooffline.tv.data.SeasonRatingsDto
 import cz.stremiooffline.tv.data.SettingsResponse
 import cz.stremiooffline.tv.data.SubtitleStyleDto
+import cz.stremiooffline.tv.data.SubtitleSyncDto
 import cz.stremiooffline.tv.data.ShuffleNextDto
 import cz.stremiooffline.tv.data.ShuffleStartDto
 import cz.stremiooffline.tv.data.SidecarFetch
@@ -946,6 +947,7 @@ open class FakeTvApi : TvApi, ProfileApi {
     settingsFailure?.let { throw ApiError(it) }
     settingsValue = when (field) {
       "skipSegmentsAuto" -> settingsValue.copy(skipSegmentsAuto = value)
+      "subtitleAutoSync" -> settingsValue.copy(subtitleAutoSync = value)
       "hideSpoilers" -> settingsValue.copy(hideSpoilers = value)
       "skipBackSubtitles" -> settingsValue.copy(skipBackSubtitles = value)
       "subtitleMenuPreferredOnly" -> settingsValue.copy(subtitleMenuPreferredOnly = value)
@@ -1329,15 +1331,40 @@ open class FakeTvApi : TvApi, ProfileApi {
   var subtitlesValue: List<AddonSubtitleDto> = emptyList()
   val subtitlesRequests: MutableList<Pair<String, String>> = mutableListOf()
 
-  override suspend fun subtitleText(id: String, offset: Double, delay: Double, lang: String?): String? {
+  override suspend fun subtitleText(
+    id: String,
+    offset: Double,
+    delay: Double,
+    lang: String?,
+    sync: Double,
+    stretch: Double,
+  ): String? {
     subtitleTextRequests += Triple(id, offset, delay)
     subtitleTextLanguages += lang
+    subtitleTextCorrections += sync to stretch
     return subtitleTextValue
   }
 
   var subtitleTextValue: String? = null
   val subtitleTextRequests: MutableList<Triple<String, Double, Double>> = mutableListOf()
   val subtitleTextLanguages: MutableList<String?> = mutableListOf()
+  val subtitleTextCorrections: MutableList<Pair<Double, Double>> = mutableListOf()
+
+  var subtitleSyncValue = SubtitleSyncDto(outcome = "unsure")
+  var subtitleSyncFailure: ApiFailure? = null
+  val subtitleSyncRequests: MutableList<SubtitleSyncCall> = mutableListOf()
+
+  override suspend fun subtitleSync(
+    sessionId: String,
+    subtitleId: String,
+    lang: String?,
+    audioTrack: Int,
+    label: String?,
+  ): SubtitleSyncDto {
+    subtitleSyncRequests += SubtitleSyncCall(sessionId, subtitleId, lang, audioTrack, label)
+    subtitleSyncFailure?.let { throw ApiError(it) }
+    return subtitleSyncValue
+  }
 
   override suspend fun libraryNext(sourceId: String): NextFileDto? {
     libraryNextRequests += sourceId
@@ -1509,6 +1536,14 @@ fun catalogPageKey(addonKey: String, type: String, id: String, extra: Map<String
 
 /** What one start asked the server for: a null language is one the account's settings decide. */
 data class StartLanguages(val audio: String?, val subtitle: String?, val subtitleOff: Boolean)
+
+data class SubtitleSyncCall(
+  val sessionId: String,
+  val subtitleId: String,
+  val lang: String?,
+  val audioTrack: Int,
+  val label: String?,
+)
 
 data class BrowseRequest(val path: String?, val limit: Int, val skip: Int, val query: String)
 

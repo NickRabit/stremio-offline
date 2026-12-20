@@ -309,6 +309,7 @@ fun PlayerScreen(
   var playedStream by remember { mutableStateOf<StreamDto?>(null) }
   // The correction lives with this playback, not beyond it.
   var delaySeconds by remember(target.key) { mutableDoubleStateOf(0.0) }
+  val autoSyncState = remember(target.key) { SubtitleAutoSyncState() }
   var cues by remember { mutableStateOf<List<VttCue>>(emptyList()) }
   val sourceFilters = remember(target.key) { SourceFilterState() }
   BindSourceProfiles(api.takeIf { catalogue }, sourceFilters)
@@ -455,6 +456,7 @@ fun PlayerScreen(
     nextCard = false
     ended = false
     delaySeconds = 0.0
+    autoSyncState.clear()
     cues = emptyList()
     autoSkipped.clear()
     previousPosition = 0.0
@@ -1219,6 +1221,22 @@ fun PlayerScreen(
   val addonChoice = state.subtitle as? SubtitleChoice.Addon
   val sidecarActive = sidecar != null && embeddedChoice != null
   val resolvedAddonId = addonChoice?.let { state.subtitleIds[it.subtitleId] ?: it.subtitleId }
+  val localPlayedPath = playedStream?.takeIf { Streams.isLocalStream(it) }?.localPath
+  val autoSyncKey = addonChoice?.subtitleId?.takeIf { localPlayedPath != null }?.let {
+    "$it|$localPlayedPath|${state.audioTrackIndex}"
+  }
+  val autoSync = bindSubtitleAutoSync(
+    api = api,
+    holder = autoSyncState,
+    enabled = settings.subtitleAutoSync,
+    key = autoSyncKey,
+    sessionId = state.sessionId,
+    subtitleId = resolvedAddonId,
+    listed = addonChoice?.let { choice -> state.addonSubtitles.firstOrNull { it.subtitleId == choice.subtitleId } },
+    audioTrack = state.audioTrackIndex,
+  )
+  val autoSyncSync = autoSync.sync
+  val autoSyncStretch = autoSync.stretch
 
   // The sidecar is polled the way the web watches it; a 404 only means "come back". It stops while
   // the app is in the background, where the session is gone, and resumes with the new one.
@@ -1256,26 +1274,51 @@ fun PlayerScreen(
     if (state.sidecarPending) cues = emptyList()
   }
 
-  // An addon subtitle is read once, and again whenever the delay moves it or a new session starts.
-  LaunchedEffect(resumed, addonChoice, resolvedAddonId, delaySeconds, state.offset) {
+  // An addon subtitle is read once, and again whenever its timing or source changes.
+  LaunchedEffect(
+    resumed,
+    addonChoice,
+    resolvedAddonId,
+    delaySeconds,
+    state.offset,
+    autoSyncSync,
+    autoSyncStretch,
+  ) {
     if (!resumed || addonChoice == null || resolvedAddonId == null) return@LaunchedEffect
     cues = emptyList()
     // The language it is listed under, else the one asked for: a file that is not Unicode is
     // read by the server in that language's code page.
     val lang = state.addonSubtitles.firstOrNull { it.subtitleId == addonChoice.subtitleId }?.lang ?: settings.subtitleLanguage
-    val text = runCatching { api.subtitleText(resolvedAddonId, state.offset, delaySeconds, lang) }.getOrNull() ?: return@LaunchedEffect
+    val text = runCatching {
+      api.subtitleText(resolvedAddonId, state.offset, delaySeconds, lang, autoSyncSync, autoSyncStretch)
+    }.getOrNull() ?: return@LaunchedEffect
     cues = absoluteCues(parseVtt(text), state.offset)
   }
 
   // A replay's addon subtitle is read once per session, offset and delay, and kept for the next skip.
-  LaunchedEffect(resumed, subtitleReplay.source, state.subtitleIds, state.offset, delaySeconds) {
+  LaunchedEffect(
+    resumed,
+    subtitleReplay.source,
+    state.subtitleIds,
+    state.offset,
+    delaySeconds,
+    autoSyncSync,
+    autoSyncStretch,
+  ) {
     val subtitle = (subtitleReplay.source as? ReplaySource.Addon)?.subtitle
     if (!resumed || subtitle == null) return@LaunchedEffect
     val resolvedId = state.subtitleIds[subtitle.subtitleId] ?: subtitle.subtitleId
-    val key = "$resolvedId|${state.offset}|$delaySeconds"
+    val key = "$resolvedId|${state.offset}|$delaySeconds|$autoSyncSync|$autoSyncStretch"
     if (subtitleReplay.addonCuesKey() == key) return@LaunchedEffect
     val text = runCatching {
-      api.subtitleText(resolvedId, state.offset, delaySeconds, subtitle.lang ?: settings.subtitleLanguage)
+      api.subtitleText(
+        resolvedId,
+        state.offset,
+        delaySeconds,
+        subtitle.lang ?: settings.subtitleLanguage,
+        autoSyncSync,
+        autoSyncStretch,
+      )
     }.getOrNull() ?: return@LaunchedEffect
     subtitleReplay.onAddonCues(key, absoluteCues(parseVtt(text), state.offset))
   }
@@ -1518,6 +1561,8 @@ fun PlayerScreen(
           capabilities = capabilities,
           delay = delaySeconds,
           delayEnabled = delayEnabled,
+          autoSyncLine = autoSync.line,
+          onUndoAutoSync = autoSync.onUndo,
           onAudio = { controller.selectAudio(it) },
           onSubtitle = { controller.selectSubtitle(it) },
           onDelay = { delaySeconds = SubtitleDelay.nudge(delaySeconds, it) },

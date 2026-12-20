@@ -255,6 +255,11 @@
   <string name="player_subtitles_off">Vypnuto</string>
   <string name="player_subtitle_delay">Načasování titulků</string>
   <string name="player_subtitle_in_step">sedí</string>
+  <string name="player_subtitle_sync_measuring">Časuji titulky…</string>
+  <string name="player_subtitle_sync_shifted">Načasováno automaticky: %1$s</string>
+  <string name="player_subtitle_sync_in_step">Titulky už sedí</string>
+  <string name="player_subtitle_sync_unsure">Automaticky načasovat nešlo</string>
+  <string name="player_subtitle_sync_undo">Vrátit</string>
   <string name="player_from_addon">Doplněk</string>
   <string name="player_chapters">Kapitoly</string>
   <string name="player_chapter_number">Kapitola %1$s</string>
@@ -301,6 +306,8 @@
   <string name="settings_subtitle_fallback">Druhý jazyk titulků</string>
   <string name="settings_subtitle_fallback_none">Žádný</string>
   <string name="settings_subtitle_menu_preferred">V nabídce titulků jen moje jazyky</string>
+  <string name="settings_subtitle_auto_sync">Automatické načasování titulků</string>
+  <string name="settings_subtitle_auto_sync_hint">Jednou porovná titulky se zvukem filmu z vaší knihovny a posune je, když si je jisté. Serveru to zabere až minutu na jedny titulky.</string>
   <string name="player_subtitles_more_languages">Další jazyky…</string>
   <string name="settings_stream_sort">Výchozí řazení zdrojů</string>
   <string name="settings_default_rules_hint">Podle nich se řadí „Doporučené“ a Přehrát vybere první zdroj, který je splňuje.</string>

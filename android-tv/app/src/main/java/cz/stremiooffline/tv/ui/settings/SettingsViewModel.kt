@@ -41,6 +41,7 @@ data class SettingsState(
   val upNextAt: String? = null,
   val stillWatching: String? = null,
   val skipSegmentsAuto: Boolean = false,
+  val subtitleAutoSync: Boolean = false,
   val hideSpoilers: Boolean = false,
   val skipBackSubtitles: Boolean = true,
   /** A Continue watching card plays at once instead of opening its detail. */
@@ -156,6 +157,7 @@ class SettingsViewModel(
         upNextAt = settings?.upNextAt,
         stillWatching = settings?.stillWatching,
         skipSegmentsAuto = settings?.skipSegmentsAuto ?: false,
+        subtitleAutoSync = settings?.subtitleAutoSync ?: false,
         hideSpoilers = (settings?.hideSpoilers ?: false).also { if (settings != null) SpoilerSetting.lastKnown = it },
         skipBackSubtitles = settings?.skipBackSubtitles ?: true,
         resumePlays = resumeAfterRead(settings),
@@ -465,6 +467,20 @@ class SettingsViewModel(
         state = state.copy(skipSegmentsAuto = answer.skipSegmentsAuto)
       } catch (error: ApiError) {
         state = state.copy(skipSegmentsAuto = before, error = error.failure)
+      }
+    }
+  }
+
+  fun toggleSubtitleAutoSync() {
+    val before = state.subtitleAutoSync
+    val next = !before
+    state = state.copy(subtitleAutoSync = next, error = null)
+    viewModelScope.launch {
+      try {
+        val answer = api.updateSettingFlag("subtitleAutoSync", next)
+        state = state.copy(subtitleAutoSync = answer.subtitleAutoSync)
+      } catch (error: ApiError) {
+        state = state.copy(subtitleAutoSync = before, error = error.failure)
       }
     }
   }

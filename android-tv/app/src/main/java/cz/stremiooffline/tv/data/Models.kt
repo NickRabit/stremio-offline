@@ -53,6 +53,7 @@ data class SettingsResponse(
   val upNextAt: String? = null,
   val stillWatching: String? = null,
   val skipSegmentsAuto: Boolean = false,
+  val subtitleAutoSync: Boolean = false,
   val hideSpoilers: Boolean = false,
   val skipBackSubtitles: Boolean = true,
   val resumeOpen: String? = null,

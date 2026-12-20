@@ -249,6 +249,11 @@
   <string name="player_subtitles_off">Désactivé</string>
   <string name="player_subtitle_delay">Synchronisation des sous-titres</string>
   <string name="player_subtitle_in_step">au pas</string>
+  <string name="player_subtitle_sync_measuring">Synchronisation des sous-titres…</string>
+  <string name="player_subtitle_sync_shifted">Synchronisés automatiquement : %1$s</string>
+  <string name="player_subtitle_sync_in_step">Déjà synchronisés</string>
+  <string name="player_subtitle_sync_unsure">Synchronisation automatique impossible</string>
+  <string name="player_subtitle_sync_undo">Annuler</string>
   <string name="player_from_addon">Module complémentaire</string>
   <string name="player_chapters">Chapitres</string>
   <string name="player_chapter_number">Chapitre %1$s</string>
@@ -295,6 +300,8 @@
   <string name="settings_subtitle_fallback">Deuxième langue des sous-titres</string>
   <string name="settings_subtitle_fallback_none">Aucune</string>
   <string name="settings_subtitle_menu_preferred">Seulement mes langues dans le menu des sous-titres</string>
+  <string name="settings_subtitle_auto_sync">Synchronisation automatique des sous-titres</string>
+  <string name="settings_subtitle_auto_sync_hint">Compare une fois les sous-titres à l\'audio d\'un film de votre bibliothèque et les décale lorsqu\'il est sûr du résultat. Le serveur y passe jusqu\'à une minute par sous-titre.</string>
   <string name="player_subtitles_more_languages">Autres langues…</string>
   <string name="settings_stream_sort">Ordre source par défaut</string>
   <string name="settings_default_rules_hint">« Recommandé » trie les sources selon ces règles, et Lire choisit la première qui les respecte.</string>

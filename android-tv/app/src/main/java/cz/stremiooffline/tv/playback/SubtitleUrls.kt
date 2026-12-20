@@ -5,14 +5,21 @@ import java.util.Locale
 /** The two subtitle addresses the web builds, ported so the app asks for the same thing. */
 object SubtitleUrls {
 
-  /** `subtitleUrl` in `web/src/api.ts`: `offset` and `delay` ride in the query, each only when
-   *  it is not zero, and a comma-free two/three-decimal form keeps the URL stable. `lang` is the
-   *  language the track is shown under, which the server reads a non-Unicode file in. */
-  fun addon(id: String, offset: Double, delay: Double, lang: String? = null): String {
+  /** `subtitleUrl` in `web/src/api.ts`, with each optional value in the same query order. */
+  fun addon(
+    id: String,
+    offset: Double,
+    delay: Double,
+    lang: String? = null,
+    sync: Double = 0.0,
+    stretch: Double = 1.0,
+  ): String {
     val query = buildList {
       if (offset != 0.0) add("offset=" + fixed(offset, 3))
       if (delay != 0.0) add("delay=" + fixed(delay, 2))
       if (!lang.isNullOrBlank()) add("lang=" + encode(lang))
+      if (sync != 0.0) add("sync=" + fixed(sync, 2))
+      if (stretch != 1.0) add("stretch=" + fixed(stretch, 6))
     }.joinToString("&")
     return "/api/subtitle/" + encode(id) + if (query.isEmpty()) "" else "?$query"
   }

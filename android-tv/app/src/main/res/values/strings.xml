@@ -249,6 +249,11 @@
   <string name="player_subtitles_off">Off</string>
   <string name="player_subtitle_delay">Subtitle timing</string>
   <string name="player_subtitle_in_step">in step</string>
+  <string name="player_subtitle_sync_measuring">Timing the subtitle…</string>
+  <string name="player_subtitle_sync_shifted">Timed automatically: %1$s</string>
+  <string name="player_subtitle_sync_in_step">Already in step</string>
+  <string name="player_subtitle_sync_unsure">Could not be timed automatically</string>
+  <string name="player_subtitle_sync_undo">Undo</string>
   <string name="player_from_addon">Addon</string>
   <string name="player_chapters">Chapters</string>
   <string name="player_chapter_number">Chapter %1$s</string>
@@ -295,6 +300,8 @@
   <string name="settings_subtitle_fallback">Second subtitle language</string>
   <string name="settings_subtitle_fallback_none">None</string>
   <string name="settings_subtitle_menu_preferred">Only my languages in the subtitle menu</string>
+  <string name="settings_subtitle_auto_sync">Automatic subtitle timing</string>
+  <string name="settings_subtitle_auto_sync_hint">Measures a subtitle against the audio of a film from your library once and shifts it when it is sure. Takes the server up to a minute per subtitle.</string>
   <string name="player_subtitles_more_languages">More languages…</string>
   <string name="settings_stream_sort">Default source order</string>
   <string name="settings_default_rules_hint">“Recommended” sorts sources by these rules, and Play picks the first one that meets them.</string>

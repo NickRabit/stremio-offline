@@ -255,6 +255,11 @@
   <string name="player_subtitles_off">Выкл.</string>
   <string name="player_subtitle_delay">Время субтитров</string>
   <string name="player_subtitle_in_step">в шаге</string>
+  <string name="player_subtitle_sync_measuring">Синхронизация субтитров…</string>
+  <string name="player_subtitle_sync_shifted">Синхронизировано автоматически: %1$s</string>
+  <string name="player_subtitle_sync_in_step">Уже синхронизированы</string>
+  <string name="player_subtitle_sync_unsure">Не удалось синхронизировать автоматически</string>
+  <string name="player_subtitle_sync_undo">Отменить</string>
   <string name="player_from_addon">Аддон</string>
   <string name="player_chapters">Главы</string>
   <string name="player_chapter_number">Глава %1$s</string>
@@ -301,6 +306,8 @@
   <string name="settings_subtitle_fallback">Второй язык субтитров</string>
   <string name="settings_subtitle_fallback_none">Нет</string>
   <string name="settings_subtitle_menu_preferred">Только мои языки в меню субтитров</string>
+  <string name="settings_subtitle_auto_sync">Автоматическая синхронизация субтитров</string>
+  <string name="settings_subtitle_auto_sync_hint">Один раз сравнивает субтитры со звуком фильма из вашей библиотеки и сдвигает их, когда уверен в результате. Серверу нужно до минуты на одни субтитры.</string>
   <string name="player_subtitles_more_languages">Другие языки…</string>
   <string name="settings_stream_sort">Исходный порядок по умолчанию</string>
   <string name="settings_default_rules_hint">«Рекомендуется» сортирует источники по этим правилам, а «Воспроизвести» выбирает первый подходящий.</string>

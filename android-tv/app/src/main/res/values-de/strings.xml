@@ -249,6 +249,11 @@
   <string name="player_subtitles_off">Aus</string>
   <string name="player_subtitle_delay">Untertitel-Timing</string>
   <string name="player_subtitle_in_step">im Schritt</string>
+  <string name="player_subtitle_sync_measuring">Untertitel werden synchronisiert…</string>
+  <string name="player_subtitle_sync_shifted">Automatisch synchronisiert: %1$s</string>
+  <string name="player_subtitle_sync_in_step">Bereits synchron</string>
+  <string name="player_subtitle_sync_unsure">Automatische Synchronisierung nicht möglich</string>
+  <string name="player_subtitle_sync_undo">Rückgängig</string>
   <string name="player_from_addon">Addon</string>
   <string name="player_chapters">Kapitel</string>
   <string name="player_chapter_number">Kapitel %1$s</string>
@@ -295,6 +300,8 @@
   <string name="settings_subtitle_fallback">Zweite Untertitelsprache</string>
   <string name="settings_subtitle_fallback_none">Keine</string>
   <string name="settings_subtitle_menu_preferred">Nur meine Sprachen im Untertitelmenü</string>
+  <string name="settings_subtitle_auto_sync">Untertitel automatisch synchronisieren</string>
+  <string name="settings_subtitle_auto_sync_hint">Vergleicht Untertitel einmal mit dem Ton eines Films aus Ihrer Bibliothek und verschiebt sie, wenn das Ergebnis sicher ist. Der Server braucht dafür bis zu einer Minute pro Untertitel.</string>
   <string name="player_subtitles_more_languages">Weitere Sprachen…</string>
   <string name="settings_stream_sort">Standard-Quellreihenfolge</string>
   <string name="settings_default_rules_hint">„Empfohlen“ sortiert Quellen nach diesen Regeln, und Abspielen wählt die erste passende.</string>

@@ -44,6 +44,7 @@ enum class ApiFailure {
 
 /** A playback call waits for FFmpeg, not for a plain API answer. */
 internal const val PLAYBACK_READ_TIMEOUT_S = 60L
+internal const val SUBTITLE_SYNC_READ_TIMEOUT_S = 75L
 internal const val STATUS_TIMEOUT_S = 5L
 
 class ApiError(
@@ -129,6 +130,9 @@ class ApiClient(
    *  seconds every other call may wait. The playback calls get their own read timeout. */
   private val playbackClient = client.newBuilder()
     .readTimeout(PLAYBACK_READ_TIMEOUT_S, TimeUnit.SECONDS)
+    .build()
+  private val subtitleSyncClient = client.newBuilder()
+    .readTimeout(SUBTITLE_SYNC_READ_TIMEOUT_S, TimeUnit.SECONDS)
     .build()
   private val statusClient = client.newBuilder()
     .readTimeout(STATUS_TIMEOUT_S, TimeUnit.SECONDS)
@@ -890,11 +894,40 @@ class ApiClient(
     request(Request.Builder().url(address.resolve("/api/subtitles/" + encode(type) + "/" + encode(id))).get().build())
       .decode() ?: emptyList()
 
-  override suspend fun subtitleText(id: String, offset: Double, delay: Double, lang: String?): String? {
-    val path = SubtitleUrls.addon(id, offset, delay, lang)
+  override suspend fun subtitleText(
+    id: String,
+    offset: Double,
+    delay: Double,
+    lang: String?,
+    sync: Double,
+    stretch: Double,
+  ): String? {
+    val path = SubtitleUrls.addon(id, offset, delay, lang, sync, stretch)
     return call(Request.Builder().url(address.resolve(path)).get().build()).closing { response ->
       if (!response.isSuccessful) null else readBody(response, log = false)
     }
+  }
+
+  override suspend fun subtitleSync(
+    sessionId: String,
+    subtitleId: String,
+    lang: String?,
+    audioTrack: Int,
+    label: String?,
+  ): SubtitleSyncDto {
+    val payload = buildJsonObject {
+      put("subtitleId", subtitleId)
+      if (!lang.isNullOrBlank()) put("lang", lang)
+      put("audioTrack", audioTrack)
+      if (label != null) put("label", label)
+    }.toString()
+    return request(
+      Request.Builder()
+        .url(address.resolve("/api/playback/$sessionId/subtitle-sync"))
+        .post(payload.toRequestBody(mediaType))
+        .build(),
+      subtitleSyncClient,
+    ).decode() ?: throw ApiError(ApiFailure.Generic)
   }
 
   override suspend fun libraryNext(sourceId: String): NextFileDto? {

@@ -249,6 +249,11 @@
   <string name="player_subtitles_off">Desligado</string>
   <string name="player_subtitle_delay">Tempo de legenda</string>
   <string name="player_subtitle_in_step">no passo</string>
+  <string name="player_subtitle_sync_measuring">Sincronizando as legendas…</string>
+  <string name="player_subtitle_sync_shifted">Sincronizadas automaticamente: %1$s</string>
+  <string name="player_subtitle_sync_in_step">Já estão sincronizadas</string>
+  <string name="player_subtitle_sync_unsure">Não foi possível sincronizar automaticamente</string>
+  <string name="player_subtitle_sync_undo">Desfazer</string>
   <string name="player_from_addon">Complemento</string>
   <string name="player_chapters">Capítulos</string>
   <string name="player_chapter_number">Capítulo %1$s</string>
@@ -295,6 +300,8 @@
   <string name="settings_subtitle_fallback">Segundo idioma da legenda</string>
   <string name="settings_subtitle_fallback_none">Nenhum</string>
   <string name="settings_subtitle_menu_preferred">Só meus idiomas no menu de legendas</string>
+  <string name="settings_subtitle_auto_sync">Sincronização automática de legendas</string>
+  <string name="settings_subtitle_auto_sync_hint">Compara uma vez as legendas com o áudio de um filme da sua biblioteca e as desloca quando tem certeza. O servidor leva até um minuto por legenda.</string>
   <string name="player_subtitles_more_languages">Mais idiomas…</string>
   <string name="settings_stream_sort">Ordem de origem padrão</string>
   <string name="settings_default_rules_hint">“Recomendado” ordena as fontes por estas regras, e Reproduzir escolhe a primeira que as cumpre.</string>
