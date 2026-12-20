@@ -1429,6 +1429,17 @@ describe("SettingsPage playback options", () => {
     expect(onSave).toHaveBeenCalledWith({ subtitleMenuPreferredOnly: false });
   });
 
+  it("turns automatic subtitle timing on", async () => {
+    const { onSave } = await render();
+    await selectTab("Playback and subtitles");
+    const toggle = host.querySelector<HTMLInputElement>(`input[aria-label="${en["settings.subtitleAutoSync"]}"]`)!;
+    expect(toggle.checked).toBe(false);
+    expect(host.textContent).toContain(en["settings.subtitleAutoSyncHint"]);
+
+    await act(async () => { toggle.click(); });
+    expect(onSave).toHaveBeenCalledWith({ subtitleAutoSync: true });
+  });
+
   it("renders and saves the second audio language", async () => {
     const { onSave } = await render({ secondAudioLanguage: "en" });
     await selectTab("Playback and subtitles");

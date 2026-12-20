@@ -320,7 +320,7 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
     });
   };
 
-  const patch = (body: { role?: UserRole; disabled?: boolean; permissions?: Partial<UserPermissions>; unlock?: "none" | "pin"; child?: boolean; catalogue?: boolean; homeList?: string | null; sessionDays?: number; remoteQuality?: RemoteQualitySetting | null }) => {
+  const patch = (body: { role?: UserRole; disabled?: boolean; permissions?: Partial<UserPermissions>; unlock?: "none" | "pin"; child?: boolean; catalogue?: boolean; homeList?: string | null; sessionDays?: number; remoteQuality?: RemoteQualitySetting | null; subtitleAutoSync?: boolean }) => {
     if (!account) return Promise.resolve();
     return run(async () => { onUpdated(await api.updateUser(account.id, body)); });
   };
@@ -525,6 +525,11 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
                 {REMOTE_QUALITY_TIERS.map((height) => <option key={height} value={height}>{height}p</option>)}
               </select>
               <small>{t("settings.remoteQualityHint")}</small>
+            </label>}
+            {account && <label className="user-edit-field">
+              <span>{t("settings.subtitleAutoSync")}</span>
+              <label className="switch"><input type="checkbox" role="switch" aria-label={t("settings.subtitleAutoSync")} checked={account.subtitleAutoSync === true} disabled={busy || restricted} onChange={(event) => void patch({ subtitleAutoSync: event.target.checked })}/><span/></label>
+              <small>{t("settings.subtitleAutoSyncHint")}</small>
             </label>}
           </div>
           {account && <div className="avatar-setting-row">

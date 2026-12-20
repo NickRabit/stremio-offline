@@ -633,4 +633,43 @@ describe("subtitleUrl", () => {
     expect(subtitleUrl("abc", 120, 0.25, "cs")).toBe("/api/subtitle/abc?offset=120.000&delay=0.25&lang=cs");
     expect(subtitleUrl("abc", 0, 0, "pt-BR")).toBe("/api/subtitle/abc?lang=pt-BR");
   });
+
+  it("adds only a non-zero automatic shift and a non-default stretch", () => {
+    expect(subtitleUrl("abc", 120, 0.25, "cs", 0, 1)).toBe("/api/subtitle/abc?offset=120.000&delay=0.25&lang=cs");
+    expect(subtitleUrl("abc", 0, 0, "", 1.24, 1.001)).toBe("/api/subtitle/abc?sync=1.24&stretch=1.001000");
+    expect(subtitleUrl("abc", 0, 0, "", -1.245, 0.9995)).toBe("/api/subtitle/abc?sync=-1.25&stretch=0.999500");
+  });
+});
+
+describe("subtitleSync", () => {
+  it("posts the resolved subtitle request and keeps the 75 second server deadline", async () => {
+    vi.useFakeTimers();
+    try {
+      fetchMock.mockImplementation((_url: string, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+      }));
+      const body = { subtitleId: "resolved-1", lang: "en", audioTrack: 1, label: "Addon · EN" };
+      let settled: unknown;
+      const pending = api.subtitleSync("sess1", body, new AbortController().signal).then(
+        () => undefined,
+        (error: unknown) => { settled = error; },
+      );
+
+      expect(String(fetchMock.mock.calls[0]![0])).toBe("/api/playback/sess1/subtitle-sync");
+      expect(optionsOf().method).toBe("POST");
+      expect(optionsOf().body).toBe(JSON.stringify(body));
+      expect(optionsOf().signal).toBeInstanceOf(AbortSignal);
+
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(settled).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(44_999);
+      expect(settled).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      await pending;
+      expect(settled).toBeInstanceOf(ApiError);
+      expect(settled).toMatchObject({ status: 408, code: "REQUEST_TIMEOUT" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

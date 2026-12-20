@@ -1301,6 +1301,9 @@ img.broken{visibility:hidden}
 .player-settings .subtitle-delay output{min-width:64px;text-align:center;font-variant-numeric:tabular-nums;opacity:.85}
 .player-settings .subtitle-delay button{min-width:34px}
 .player-settings .subtitle-delay .subtitle-delay-reset svg{width:16px;height:16px}
+.player-settings .subtitle-auto-sync{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;font-size:11px;color:var(--muted)}
+.player-settings .subtitle-auto-sync span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.player-settings .subtitle-auto-sync button{border:0;background:transparent;padding:0;min-width:0;min-height:0;color:var(--accent2);font-size:11px;font-weight:700}
 
 .library-manager{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(440px,100%),1fr));align-items:stretch}
 .library-manager-section{grid-column:1/-1}

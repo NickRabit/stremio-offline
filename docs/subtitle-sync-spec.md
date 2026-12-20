@@ -330,8 +330,11 @@ with the session's source and audio track.
   manual timing before the answer arrived, the answer still applies, and the
   line names it. The viewer's own offset is never discarded.
 - **Restarts and switches.** The handoff does not carry the correction.
-  - After a conversion restart, a quality change or a source switch, the
-    player asks again. A library file is a cache hit and answers at once.
+  - After a conversion restart or a quality change, the file, subtitle and
+    audio track are unchanged, so the player reuses the answer it already
+    settled for that key in this playback, with no new request; the server
+    cache would answer the same. A new playback asks again, and a library file
+    is a cache hit that answers at once.
   - A different subtitle, audio track or source is a different key and is
     asked for afresh. An undone key stays undone for the rest of that playback.
 - **Reloading the track.** The track element is keyed by subtitle, offset,
@@ -436,7 +439,7 @@ Each new test must fail without its change.
 - the manual delay stays separate, and its ±30 s range is unchanged;
 - *Undo* stops further requests for that key;
 - a stale answer for an old key is dropped;
-- a restart asks again, while a restart after Undo does not;
+- a restart keeps the settled correction without a new request, and a restart after Undo stays undone;
 - a subtitle change aborts the request;
 - the settings switch works.
 

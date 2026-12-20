@@ -550,6 +550,10 @@ export const api = {
   // leaves it running with nobody watching.
   startPlayback: (stream: Stream, capabilities: Capabilities, time = 0, subtitleIds: string[] = [], preferences?: { audioLanguage?: string; subtitleLanguage?: string | null; addonSubtitleLanguages?: string[]; audioTrack?: number; subtitleTrack?: number | null; quality?: number | null }) => request<PlaybackSession>("/api/playback", { method: "POST", body: JSON.stringify({ sourceId: stream.sourceId, capabilities, time, subtitleIds, ...preferences }), timeoutMs: PLAYBACK_START_MS }),
   setTrack: (id: string, changes: { audio?: number; subtitle?: number | null; quality?: number | null; maxAudioChannels?: number | null; note?: true; time: number }) => request<PlaybackSession>(`/api/playback/${id}/track`, { method: "POST", body: JSON.stringify(changes), timeoutMs: PLAYBACK_RESTART_MS }),
+  subtitleSync: (id: string, body: { subtitleId: string; lang?: string; audioTrack: number; label?: string }, signal?: AbortSignal) =>
+    request<{ outcome: "shifted"; shift: number; stretch: number } | { outcome: "inStep" | "unsure" | "unsupported" }>(
+      `/api/playback/${id}/subtitle-sync`, { method: "POST", body: JSON.stringify(body), signal, timeoutMs: 75_000 },
+    ),
   seekPlayback: (id: string, time: number, channels: { maxAudioChannels?: 6 | null } = {}) => request<PlaybackSession>(`/api/playback/${id}/seek`, { method: "POST", body: JSON.stringify({ time, ...channels }), timeoutMs: PLAYBACK_RESTART_MS }),
   seekSidecar: (id: string, position: number, seekId: number, signal?: AbortSignal) =>
     request<{ sidecarUrl?: string; seekId: number }>(`/api/playback/${id}/sidecar/seek`, {
@@ -797,7 +801,7 @@ export const api = {
   users: () => request<UserAccount[]>("/api/users"),
   createUser: (body: { username: string; password: string; role?: UserRole; permissions?: Partial<UserPermissions> }) =>
     request<UserAccount>("/api/users", { method: "POST", body: JSON.stringify(body) }),
-  updateUser: (id: string, patch: { role?: UserRole; disabled?: boolean; permissions?: Partial<UserPermissions>; unlock?: "none" | "pin"; child?: boolean; catalogue?: boolean; homeList?: string | null; sessionDays?: number; remoteQuality?: RemoteQualitySetting | null }) =>
+  updateUser: (id: string, patch: { role?: UserRole; disabled?: boolean; permissions?: Partial<UserPermissions>; unlock?: "none" | "pin"; child?: boolean; catalogue?: boolean; homeList?: string | null; sessionDays?: number; remoteQuality?: RemoteQualitySetting | null; subtitleAutoSync?: boolean }) =>
     request<UserAccount>(`/api/users/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) }),
   setUserPassword: (id: string, password: string) =>
     request<UserAccount>(`/api/users/${encodeURIComponent(id)}/password`, { method: "PATCH", body: JSON.stringify({ password }) }),
@@ -934,7 +938,13 @@ export const logDownloadUrl = (options: { tail?: number; level?: string; hours?:
 
 /** `lang` is the language the track is shown under: the server reads a file that is not
  *  Unicode in that language's code page. */
-export const subtitleUrl = (subtitleId: string, offset = 0, delay = 0, lang = "") => {
-  const query = [offset ? `offset=${offset.toFixed(3)}` : "", delay ? `delay=${delay.toFixed(2)}` : "", lang ? `lang=${encodeURIComponent(lang)}` : ""].filter(Boolean).join("&");
+export const subtitleUrl = (subtitleId: string, offset = 0, delay = 0, lang = "", sync = 0, stretch = 1) => {
+  const query = [
+    offset ? `offset=${offset.toFixed(3)}` : "",
+    delay ? `delay=${delay.toFixed(2)}` : "",
+    lang ? `lang=${encodeURIComponent(lang)}` : "",
+    sync ? `sync=${sync.toFixed(2)}` : "",
+    stretch !== 1 ? `stretch=${stretch.toFixed(6)}` : "",
+  ].filter(Boolean).join("&");
   return `/api/subtitle/${encodeURIComponent(subtitleId)}${query ? `?${query}` : ""}`;
 };

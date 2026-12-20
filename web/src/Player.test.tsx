@@ -159,6 +159,13 @@ let trackRequests: Array<Record<string, unknown>>;
 let heldTrack: Promise<void> | null;
 let trackStatus: number;
 let trackShape: ((body: Record<string, unknown>) => Record<string, unknown> | undefined) | null;
+let subtitleSyncRequests: Array<{
+  path: string;
+  body: Record<string, unknown>;
+  signal?: AbortSignal;
+  reply: (answer: unknown, status?: number) => void;
+}>;
+let subtitleSyncIgnoresAbort: boolean;
 let pingRequests: string[];
 let pingBodies: unknown[];
 let pingStatus: number;
@@ -241,6 +248,8 @@ beforeEach(() => {
   heldTrack = null;
   trackStatus = 200;
   trackShape = null;
+  subtitleSyncRequests = [];
+  subtitleSyncIgnoresAbort = false;
   pingRequests = [];
   pingBodies = [];
   pingStatus = 204;
@@ -270,6 +279,22 @@ beforeEach(() => {
       return Promise.resolve(json(session()));
     }
     if (/^\/api\/playback\/[^/]+$/.test(path) && init?.method === "DELETE") return Promise.resolve(new Response(null, { status: 204 }));
+    if (/^\/api\/playback\/[^/]+\/subtitle-sync$/.test(path) && init?.method === "POST") {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      const signal = init.signal ?? undefined;
+      return new Promise<Response>((resolve, reject) => {
+        subtitleSyncRequests.push({
+          path,
+          body,
+          ...(signal ? { signal } : {}),
+          reply: (answer, status = 200) => resolve(json(answer, status)),
+        });
+        if (subtitleSyncIgnoresAbort) return;
+        const abort = () => reject(signal?.reason ?? new DOMException("Aborted", "AbortError"));
+        if (signal?.aborted) abort();
+        else signal?.addEventListener("abort", abort, { once: true });
+      });
+    }
     if (/^\/api\/playback\/[^/]+\/ping$/.test(path)) {
       pingRequests.push(path);
       pingBodies.push(init?.body ? JSON.parse(String(init.body)) : undefined);
@@ -383,6 +408,12 @@ afterEach(() => {
 
 const flush = () => act(async () => { await new Promise((done) => setTimeout(done, 0)); });
 const click = async (element: Element) => { await act(async () => { (element as HTMLElement).click(); }); await flush(); };
+const answerSubtitleSync = async (index: number, answer: unknown, status = 200) => {
+  const request = subtitleSyncRequests[index];
+  expect(request, `subtitle sync request ${index} was sent`).toBeDefined();
+  await act(async () => { request!.reply(answer, status); await Promise.resolve(); });
+  await settle();
+};
 /** The two save actions sit in the player's settings panel, so every assertion is made with it open. */
 const openSettings = async () => {
   if (!host.querySelector("#player-settings")) await click(host.querySelector(".player-settings-toggle")!);
@@ -882,6 +913,164 @@ describe("Player subtitle languages", () => {
 
     expect([...subtitleSelect()!.options].map((option) => option.value))
       .toEqual(["off", "embedded:0", "embedded:1", "embedded:2", "embedded:3", "embedded:4", "addon:0"]);
+  });
+});
+
+describe("Player automatic subtitle timing", () => {
+  const subtitles: Subtitle[] = [
+    { subtitleId: "sub-1", lang: "en", addonName: "English" },
+    { subtitleId: "sub-2", lang: "en", addonName: "English alternate" },
+  ];
+  const subtitleSelect = () => host.querySelector<HTMLSelectElement>('select[aria-label="Subtitles"]');
+  const chooseSubtitle = async (value: string) => {
+    await openSettings();
+    await act(async () => {
+      const select = subtitleSelect()!;
+      select.value = value;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await settle();
+  };
+  const renderTiming = async (over: Partial<Parameters<typeof Player>[0]> = {}) => {
+    await render({
+      stream: ownFile(),
+      subtitles,
+      subtitleLanguage: "fr",
+      audioLanguage: "fr",
+      subtitleAutoSync: true,
+      ...over,
+    });
+    await waitUntil(() => playbackPosts.length > 0);
+    await settle();
+  };
+  const trackUrl = () => host.querySelector("video track")?.getAttribute("src") ?? "";
+  const restartSession = async () => {
+    sessionShape = { id: "sess2", url: "/api/stream/sess2", subtitleIds: { "sub-1": "sess2-sub-1" } };
+    await openSettings();
+    const quality = host.querySelector<HTMLSelectElement>('select[aria-label="Quality"]')!;
+    await act(async () => {
+      quality.value = "720";
+      quality.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await waitUntil(() => trackUrl().includes("/api/subtitle/sess2-sub-1"));
+    await settle();
+  };
+
+  it("times a chosen library subtitle once with its resolved id and raw listing label", async () => {
+    sessionShape = { subtitleIds: { "sub-1": "sess1-sub-1" } };
+    await renderTiming();
+    await chooseSubtitle("addon:0");
+    await waitUntil(() => subtitleSyncRequests.length === 1);
+
+    expect(subtitleSyncRequests[0]!.path).toBe("/api/playback/sess1/subtitle-sync");
+    expect(subtitleSyncRequests[0]!.body).toEqual({
+      subtitleId: "sess1-sub-1",
+      lang: "en",
+      audioTrack: 0,
+      // The listing's own text, where a "forced" marking survives; the menu translates it away.
+      label: "en English",
+    });
+
+    await answerSubtitleSync(0, { outcome: "inStep" });
+    expect(subtitleSyncRequests).toHaveLength(1);
+    expect(host.querySelector(".subtitle-auto-sync")?.textContent).toContain(en["player.subtitleSyncInStep"]);
+  });
+
+  it("applies a shifted answer and reuses it after a same-key session restart", async () => {
+    sessionShape = { subtitleIds: { "sub-1": "sess1-sub-1" } };
+    await renderTiming();
+    await chooseSubtitle("addon:0");
+    await waitUntil(() => subtitleSyncRequests.length === 1);
+    await answerSubtitleSync(0, { outcome: "shifted", shift: 1.24, stretch: 1.001 });
+
+    expect(trackUrl()).toContain("sync=1.24&stretch=1.001000");
+    expect(host.querySelector(".subtitle-auto-sync")?.textContent)
+      .toContain(en["player.subtitleSyncShifted"].replace("{value}", "+1.24 s"));
+
+    await restartSession();
+    expect(subtitleSyncRequests).toHaveLength(1);
+    expect(trackUrl()).toContain("/api/subtitle/sess2-sub-1?");
+    expect(trackUrl()).toContain("sync=1.24&stretch=1.001000");
+    expect(host.querySelector(".subtitle-auto-sync")?.textContent)
+      .toContain(en["player.subtitleSyncShifted"].replace("{value}", "+1.24 s"));
+  });
+
+  it("removes the correction on Undo and never asks again for that key, including after a restart", async () => {
+    sessionShape = { subtitleIds: { "sub-1": "sess1-sub-1" } };
+    await renderTiming();
+    await chooseSubtitle("addon:0");
+    await waitUntil(() => subtitleSyncRequests.length === 1);
+    await answerSubtitleSync(0, { outcome: "shifted", shift: 1.24, stretch: 1.001 });
+    expect(trackUrl()).toContain("sync=1.24");
+
+    const undo = [...host.querySelectorAll<HTMLButtonElement>(".subtitle-auto-sync button")]
+      .find((button) => button.textContent === en["player.subtitleSyncUndo"])!;
+    await click(undo);
+    expect(trackUrl()).not.toContain("sync=");
+    expect(trackUrl()).not.toContain("stretch=");
+    expect(host.querySelector(".subtitle-auto-sync")).toBeNull();
+
+    await restartSession();
+    expect(subtitleSyncRequests).toHaveLength(1);
+    expect(trackUrl()).toContain("/api/subtitle/sess2-sub-1?");
+    expect(trackUrl()).not.toContain("sync=");
+    expect(trackUrl()).not.toContain("stretch=");
+    expect(host.querySelector(".subtitle-auto-sync")).toBeNull();
+  });
+
+  it("drops an answer that arrives after another subtitle replaced its key", async () => {
+    subtitleSyncIgnoresAbort = true;
+    await renderTiming();
+    await chooseSubtitle("addon:0");
+    await waitUntil(() => subtitleSyncRequests.length === 1);
+    await chooseSubtitle("addon:1");
+    await waitUntil(() => subtitleSyncRequests.length === 2);
+    expect(subtitleSyncRequests[0]!.signal?.aborted).toBe(true);
+
+    await answerSubtitleSync(1, { outcome: "inStep" });
+    await answerSubtitleSync(0, { outcome: "shifted", shift: 2, stretch: 1.02 });
+
+    expect(trackUrl()).not.toContain("sync=");
+    expect(trackUrl()).not.toContain("stretch=");
+    expect(host.querySelector(".subtitle-auto-sync")?.textContent).toContain(en["player.subtitleSyncInStep"]);
+  });
+
+  it("aborts a timing request when the subtitle is switched off", async () => {
+    await renderTiming();
+    await chooseSubtitle("addon:0");
+    await waitUntil(() => subtitleSyncRequests.length === 1);
+    expect(subtitleSyncRequests[0]!.signal?.aborted).toBe(false);
+
+    await chooseSubtitle("off");
+    await settle();
+    expect(subtitleSyncRequests[0]!.signal?.aborted).toBe(true);
+    expect(host.querySelector(".subtitle-auto-sync")).toBeNull();
+  });
+
+  it("does not time a non-library source", async () => {
+    await renderTiming({ stream: addonRow() });
+    await chooseSubtitle("addon:0");
+    expect(subtitleSyncRequests).toEqual([]);
+  });
+
+  it("does not time a subtitle when automatic timing is off", async () => {
+    await renderTiming({ subtitleAutoSync: false });
+    await chooseSubtitle("addon:0");
+    expect(subtitleSyncRequests).toEqual([]);
+  });
+
+  it("keeps the manual nudge as a separate delay on top of the correction", async () => {
+    await renderTiming();
+    await chooseSubtitle("addon:0");
+    await waitUntil(() => subtitleSyncRequests.length === 1);
+    await answerSubtitleSync(0, { outcome: "shifted", shift: 1.24, stretch: 1.001 });
+
+    await click(host.querySelector('button[aria-label="Subtitles later"]')!);
+    expect(trackUrl()).toContain("delay=0.25");
+    expect(trackUrl()).toContain("sync=1.24&stretch=1.001000");
+    expect(host.querySelector(".subtitle-delay output")?.textContent).toBe("+0.25 s");
+    expect(host.querySelector(".subtitle-auto-sync")?.textContent)
+      .toContain(en["player.subtitleSyncShifted"].replace("{value}", "+1.24 s"));
   });
 });
 

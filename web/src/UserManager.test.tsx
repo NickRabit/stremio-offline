@@ -244,6 +244,27 @@ it("shows and patches each account's remote quality", async () => {
   expect(select.value).toBe("inherit");
 });
 
+it("shows and patches automatic subtitle timing for an account", async () => {
+  const bob = account({ id: "usr_00000002", username: "bob", role: "user" });
+  const patched: Array<{ url: string; body: Record<string, unknown> }> = [];
+  await mount({
+    session: admin,
+    users: [account(), bob],
+    onWrite: (url, body) => {
+      patched.push({ url, body });
+      return { ...bob, subtitleAutoSync: body.subtitleAutoSync };
+    },
+  });
+  await editAccount("bob");
+  const toggle = host.querySelector<HTMLInputElement>(`input[aria-label="${en["settings.subtitleAutoSync"]}"]`)!;
+  expect(toggle.checked).toBe(false);
+  expect(host.textContent).toContain(en["settings.subtitleAutoSyncHint"]);
+
+  await clickBox(en["settings.subtitleAutoSync"]);
+  expect(patched).toEqual([{ url: "/api/users/usr_00000002", body: { subtitleAutoSync: true } }]);
+  expect(toggle.checked).toBe(true);
+});
+
 it("a demoted account gets its grant panes back with the ticks it had", async () => {
   const bob = account({ id: "usr_00000002", username: "bob", role: "admin" });
   await mount({

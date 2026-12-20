@@ -48,6 +48,11 @@ interface PlaybackHandoff {
 
 type SubtitleHandoff = Pick<PlaybackHandoff, "addonSubtitle" | "addonSubtitleIndex">;
 
+type AutoSync =
+  | { key: string; state: "measuring" }
+  | { key: string; state: "shifted"; sync: number; stretch: number; undone: boolean }
+  | { key: string; state: "inStep" | "unsure" };
+
 function carriedSubtitle(handoff: SubtitleHandoff | null, available: readonly Subtitle[]): Subtitle | null {
   if (!handoff?.addonSubtitle) return null;
   const chosen = handoff.addonSubtitle;
@@ -73,7 +78,7 @@ export interface PlayerSources {
   onSwitch: (stream: Stream, positionSeconds: number) => Promise<void> | void;
 }
 
-interface Props { previousTitle?: string; onPrevious?: () => Promise<boolean>; nextTitle?: string; nextBusy?: boolean; onNext?: () => Promise<boolean>; autoNext?: boolean; open: boolean; title: string; stream: Stream | null; subtitles: Subtitle[]; subtitleLanguage: string; secondSubtitleLanguage?: string; subtitleMenuPreferredOnly?: boolean; audioLanguage: string; onPreferences?: (preferences: { audioLanguage?: string; subtitleLanguage?: string | null }) => void; progressKey?: string; progressPoster?: string; progressAddonKey?: string; favorite?: boolean; fromBeginning?: boolean; onToggleFavorite?: () => void; onDownload: () => Promise<boolean>; onSaveElsewhere?: () => void; onDeviceDownload: () => Promise<boolean>; onProgressSaved?: (key: string) => void; onClose: () => void; upNextAt?: UpNextAt; skipSegmentsAuto?: boolean; skipBackSubtitles?: boolean; stillWatching?: StillWatching; shuffle?: boolean;
+interface Props { previousTitle?: string; onPrevious?: () => Promise<boolean>; nextTitle?: string; nextBusy?: boolean; onNext?: () => Promise<boolean>; autoNext?: boolean; open: boolean; title: string; stream: Stream | null; subtitles: Subtitle[]; subtitleLanguage: string; secondSubtitleLanguage?: string; subtitleMenuPreferredOnly?: boolean; subtitleAutoSync?: boolean; audioLanguage: string; onPreferences?: (preferences: { audioLanguage?: string; subtitleLanguage?: string | null }) => void; progressKey?: string; progressPoster?: string; progressAddonKey?: string; favorite?: boolean; fromBeginning?: boolean; onToggleFavorite?: () => void; onDownload: () => Promise<boolean>; onSaveElsewhere?: () => void; onDeviceDownload: () => Promise<boolean>; onProgressSaved?: (key: string) => void; onClose: () => void; upNextAt?: UpNextAt; skipSegmentsAuto?: boolean; skipBackSubtitles?: boolean; stillWatching?: StillWatching; shuffle?: boolean;
   /** The catalogue title on screen (`series:tt…:1:2`) when the progress key names a library file instead. */
   catalogueKey?: string;
   /** The playing title's sources; absent for a place that offers none at all. */
@@ -317,7 +322,10 @@ const SKIP_KEY: Record<SegmentKind, Key> = {
   outro: "player.skipOutro",
 };
 
-export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext, autoNext, open, title, stream, subtitles, subtitleLanguage, secondSubtitleLanguage = "en", subtitleMenuPreferredOnly = false, audioLanguage, onPreferences, progressKey, progressPoster, progressAddonKey, favorite, fromBeginning = false, onToggleFavorite, onDownload, onSaveElsewhere, onDeviceDownload, onProgressSaved, onClose, sources, startAtSeconds, sourceProfiles = null, defaultSort, homeSort, upNextAt, skipSegmentsAuto = false, skipBackSubtitles = false, stillWatching, shuffle = false, catalogueKey, subtitleStyle, subtitleStyleHdr }: Props) {
+const addonSubtitleLabel = (subtitle: Subtitle) =>
+  `${t("player.fromAddon")} · ${label(subtitle.lang)}${subtitle.addonName ? ` · ${subtitle.addonName}` : ""}`;
+
+export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext, autoNext, open, title, stream, subtitles, subtitleLanguage, secondSubtitleLanguage = "en", subtitleMenuPreferredOnly = false, subtitleAutoSync = false, audioLanguage, onPreferences, progressKey, progressPoster, progressAddonKey, favorite, fromBeginning = false, onToggleFavorite, onDownload, onSaveElsewhere, onDeviceDownload, onProgressSaved, onClose, sources, startAtSeconds, sourceProfiles = null, defaultSort, homeSort, upNextAt, skipSegmentsAuto = false, skipBackSubtitles = false, stillWatching, shuffle = false, catalogueKey, subtitleStyle, subtitleStyleHdr }: Props) {
   const { child } = useChildMode();
   // Subscribes the whole overlay to the language, so a switch behind it redraws every label.
   useI18n();
@@ -586,6 +594,9 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const [subtitleDelay, setSubtitleDelay] = useState(0);
   const subtitleDelayRef = useRef(subtitleDelay);
   subtitleDelayRef.current = subtitleDelay;
+  const [autoSync, setAutoSync] = useState<AutoSync | null>(null);
+  const autoSyncKeyRef = useRef<string | null>(null);
+  const settledAutoSyncRef = useRef(new Map<string, AutoSync>());
   const [session, setSession] = useState<PlaybackSession | null>(null);
   /** The session on screen, for handlers created by an earlier render (hls.js, the ping loop). */
   const currentSessionRef = useRef(session);
@@ -802,6 +813,73 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     return "none";
   };
   const replayAddonSubtitle = replay !== null && replaySource() === "addon" ? replaySubtitle : null;
+  const shownAddonSubtitle = replayAddonSubtitle ?? addonSubtitle;
+  const autoSyncIdentity = session && shownAddonSubtitle && stream?.localPath
+    ? JSON.stringify([shownAddonSubtitle.subtitleId, stream.localPath, session.audioTrack])
+    : null;
+  const canAutoSync = subtitleAutoSync && Boolean(autoSyncIdentity) && subtitleValue !== "off" && !session?.sidecarUrl;
+  const autoSyncKey = canAutoSync ? autoSyncIdentity : null;
+  autoSyncKeyRef.current = autoSyncKey;
+  const resolvedAutoSyncSubtitleId = autoSyncKey && shownAddonSubtitle
+    ? subtitleIds[shownAddonSubtitle.subtitleId] ?? shownAddonSubtitle.subtitleId
+    : null;
+  const currentAutoSync = canAutoSync && autoSync?.key === autoSyncIdentity ? autoSync : null;
+  const subtitleCorrection = currentAutoSync?.state === "shifted" && !currentAutoSync.undone ? currentAutoSync : null;
+  const autoSyncMessage = currentAutoSync?.state === "measuring" ? t("player.subtitleSyncMeasuring")
+    : currentAutoSync?.state === "shifted"
+      ? currentAutoSync.undone ? null : t("player.subtitleSyncShifted", { value: `${currentAutoSync.sync > 0 ? "+" : ""}${currentAutoSync.sync.toFixed(2)} s` })
+      : currentAutoSync?.state === "inStep" ? t("player.subtitleSyncInStep")
+        : currentAutoSync?.state === "unsure" ? t("player.subtitleSyncUnsure")
+          : null;
+
+  // The request depends on the session's identity and audio track only: the session object is
+  // replaced when its sidecar arrives, and restarting the request then would abort the measurement.
+  const autoSyncSessionId = session?.id ?? null;
+  const autoSyncAudioTrack = session?.audioTrack ?? null;
+  useEffect(() => {
+    const session = currentSessionRef.current;
+    if (!open) {
+      settledAutoSyncRef.current.clear();
+      setAutoSync(null);
+      return;
+    }
+    if (!autoSyncKey || !autoSyncIdentity || !canAutoSync || !session || !shownAddonSubtitle || sessionRef.current !== session.id) {
+      setAutoSync(null);
+      return;
+    }
+    const settled = settledAutoSyncRef.current.get(autoSyncIdentity);
+    if (settled) {
+      setAutoSync(settled);
+      return;
+    }
+    const controller = new AbortController();
+    const fail = () => {
+      if (!controller.signal.aborted && autoSyncKeyRef.current === autoSyncIdentity) {
+        setAutoSync((current) => current?.key === autoSyncIdentity && current.state === "measuring" ? null : current);
+      }
+    };
+    setAutoSync({ key: autoSyncIdentity, state: "measuring" });
+    void api.subtitleSync(session.id, {
+      subtitleId: resolvedAutoSyncSubtitleId ?? shownAddonSubtitle.subtitleId,
+      ...(shownAddonSubtitle.lang ? { lang: shownAddonSubtitle.lang } : {}),
+      audioTrack: session.audioTrack,
+      // The raw listing text, not the menu label: the server looks for a "forced" marking in it,
+      // which a translated language name would drop.
+      label: [shownAddonSubtitle.lang, shownAddonSubtitle.addonName].filter(Boolean).join(" "),
+    }, controller.signal).then((answer) => {
+      if (controller.signal.aborted || autoSyncKeyRef.current !== autoSyncIdentity) return;
+      if (answer.outcome === "unsupported") {
+        fail();
+        return;
+      }
+      const next: AutoSync = answer.outcome === "shifted"
+        ? { key: autoSyncIdentity, state: "shifted", sync: answer.shift, stretch: answer.stretch, undone: false }
+        : { key: autoSyncIdentity, state: answer.outcome };
+      settledAutoSyncRef.current.set(autoSyncIdentity, next);
+      setAutoSync(next);
+    }, fail);
+    return () => controller.abort();
+  }, [open, autoSyncKey, autoSyncIdentity, canAutoSync, autoSyncSessionId, autoSyncAudioTrack, resolvedAutoSyncSubtitleId, shownAddonSubtitle?.lang, shownAddonSubtitle?.addonName]);
 
   useEffect(() => {
     const pending = pendingSubtitleRef.current;
@@ -2605,7 +2683,6 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const endAt = endsAt(clockNow, position, duration, speed);
   const segment = activeSegment(segments, position);
   const nextPoint = upNextPoint(upNextAt, duration, segments?.outro);
-  const shownAddonSubtitle = replayAddonSubtitle ?? addonSubtitle;
   const pipLabel = t(pip ? "player.exitPictureInPicture" : "player.pictureInPicture");
   const soundUnavailable = !sound.supported
     ? t("player.soundNoBrowser")
@@ -2729,7 +2806,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
         }}>
         {sidecarReady && session?.sidecarUrl
           ? <track key={`${session.sidecarUrl}:${sidecarEpoch}:${sidecarPass}:${subtitleDelay}`} kind="subtitles" src={`${session.sidecarUrl}&pass=${sidecarPass}${subtitleDelay ? `&delay=${subtitleDelay.toFixed(2)}` : ""}`} srcLang={subtitleLanguage} label={t("player.subtitles")} default />
-          : shownAddonSubtitle && <track key={`${shownAddonSubtitle.subtitleId}:${offset}:${subtitleDelay}`} kind="subtitles" src={subtitleUrl(subtitleIds[shownAddonSubtitle.subtitleId] ?? shownAddonSubtitle.subtitleId, offset, subtitleDelay, shownAddonSubtitle.lang || subtitleLanguage)} srcLang={shownAddonSubtitle.lang || subtitleLanguage} label={label(shownAddonSubtitle.lang)} default />}
+          : shownAddonSubtitle && <track key={`${shownAddonSubtitle.subtitleId}:${offset}:${subtitleDelay}${subtitleCorrection ? `:${subtitleCorrection.sync}:${subtitleCorrection.stretch}` : ""}`} kind="subtitles" src={subtitleUrl(subtitleIds[shownAddonSubtitle.subtitleId] ?? shownAddonSubtitle.subtitleId, offset, subtitleDelay, shownAddonSubtitle.lang || subtitleLanguage, subtitleCorrection?.sync, subtitleCorrection?.stretch)} srcLang={shownAddonSubtitle.lang || subtitleLanguage} label={label(shownAddonSubtitle.lang)} default />}
       </video>
       {subtitleText && <div className="player-subtitles" aria-live="off"><SubtitleText text={subtitleText} style={subtitleStyleForSession}/></div>}
       {resumedFrom > 0 && <div className="player-resumed">{t("player.resumedAt", { time: fmt(resumedFrom) })}<button onClick={() => { setResumedFrom(0); void seekTo(0); }}>{t("player.playFromStart")}</button></div>}
@@ -2909,9 +2986,17 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
             }}>
               <option value="off">{t("player.subtitlesOff")}</option>
               {embeddedSubtitleOptions.map((track) => <option key={`e${track.index}`} value={`embedded:${track.index}`}>{t("player.embedded")} · {trackLabel(track)}</option>)}
-              {addonSubtitleOptions.map(({ item, index }) => <option key={`a${index}`} value={`addon:${index}`}>{t("player.fromAddon")} · {label(item.lang)}{item.addonName ? ` · ${item.addonName}` : ""}</option>)}
+              {addonSubtitleOptions.map(({ item, index }) => <option key={`a${index}`} value={`addon:${index}`}>{addonSubtitleLabel(item)}</option>)}
               {hasHiddenSubtitleOptions && <option value="more">{t("player.subtitlesMoreLanguages")}</option>}
             </select>
+          </div>}
+          {autoSyncMessage && <div className="subtitle-auto-sync" role="status">
+            <span>{autoSyncMessage}</span>
+            {currentAutoSync?.state === "shifted" && !currentAutoSync.undone && <button type="button" onClick={() => {
+              const undone: AutoSync = { ...currentAutoSync, undone: true };
+              settledAutoSyncRef.current.set(undone.key, undone);
+              setAutoSync(undone);
+            }}>{t("player.subtitleSyncUndo")}</button>}
           </div>}
           {(subtitleValue !== "off" || session?.sidecarUrl) && <div className="track-picker subtitle-delay">
             <span className="subtitle-delay-label">{t("player.subtitleDelay")}</span>
