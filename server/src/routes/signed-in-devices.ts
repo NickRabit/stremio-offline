@@ -24,7 +24,13 @@ export interface DeviceRouteDeps extends RouteContext {
   devices: DeviceRegistry;
   /** The session ids holding a playback or a media read right now. */
   playingSids(): ReadonlySet<string>;
+  /** Whether the account's Stremio addon link is playing something now. */
+  addonPlaying?(userId: string): boolean;
 }
+
+/** The Stremio addon link is listed beside the devices; it is not one and cannot be signed out. */
+export const ADDON_DEVICE_ID = "addon";
+export const ADDON_DESCRIPTION = "Stremio addon";
 
 const unknownDevice = () => new AppError("That device is not signed in.", "err.unknownDevice", 404);
 
@@ -103,6 +109,25 @@ export function registerSignedInDeviceRoutes(app: express.Application, deps: Dev
         current: false,
         expiresAt: entry.expiresAt,
         remembered: true,
+      });
+    }
+    const addon = deps.addonUse?.view(user);
+    if (addon) {
+      listed.push({
+        id: ADDON_DEVICE_ID,
+        name: null,
+        customName: null,
+        reportedName: null,
+        description: ADDON_DESCRIPTION,
+        kind: "addon",
+        address: addon.address,
+        home: addon.home,
+        firstSeenAt: addon.firstSeenAt,
+        lastSeenAt: addon.lastSeenAt,
+        active: addon.active,
+        playing: deps.addonPlaying?.(userId) ?? false,
+        current: false,
+        expiresAt: 0,
       });
     }
     return listed;

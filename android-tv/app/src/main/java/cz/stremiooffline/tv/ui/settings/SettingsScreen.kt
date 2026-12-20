@@ -3,6 +3,8 @@
 package cz.stremiooffline.tv.ui.settings
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -58,6 +60,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
@@ -89,7 +94,6 @@ import cz.stremiooffline.tv.ui.profiles.AvatarPickerScreen
 import cz.stremiooffline.tv.ui.signin.messageRes
 import cz.stremiooffline.tv.ui.theme.Tokens
 import cz.stremiooffline.tv.data.installPermission
-import cz.stremiooffline.tv.update.AppUpdater
 import cz.stremiooffline.tv.update.UpdateCheck
 import cz.stremiooffline.tv.update.LocalUpdates
 import cz.stremiooffline.tv.update.NoUpdates
@@ -140,6 +144,7 @@ const val TagSettingsRowClearHistory = "settings_row_clear_history"
 const val TagSettingsRowDevice = "settings_row_device"
 const val TagSettingsRowVersion = "settings_row_version"
 const val TagSettingsRowAutoUpdate = "settings_row_auto_update"
+const val TagSettingsRowInstallPermission = "settings_row_install_permission"
 const val TagSettingsRowInstallUpdate = "settings_row_install_update"
 const val TagSettingsRowDiagnostics = "settings_row_diagnostics"
 const val TagSettingsPanel = "settings_panel"
@@ -154,6 +159,20 @@ const val TagSettingsDeviceNameClear = "settings_device_name_clear"
 const val TagSettingsError = "settings_error"
 
 fun settingsOptionTag(kind: String, code: String): String = "settings_${kind}_option_$code"
+
+internal fun openInstallPermissionSettings(context: Context): Boolean {
+  val packageUri = Uri.parse("package:${context.packageName}")
+  val intents = listOf(
+    Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, packageUri),
+    Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES),
+  )
+  return intents.any { intent ->
+    runCatching {
+      context.startActivity(intent)
+      true
+    }.getOrDefault(false)
+  }
+}
 
 /** The three Start page values the server accepts, with the catalog the fallback for anything
  *  else -- the same value drives the row's label, the panel's tint and the panel's focus. */
@@ -180,10 +199,11 @@ fun SettingsRoute(
   avatar: AvatarDto? = null,
   onAvatarChanged: (AvatarDto?) -> Unit = {},
   child: Boolean = false,
+  installPermission: (Context) -> String = { it.installPermission() },
+  openPermissionSettings: (Context) -> Boolean = ::openInstallPermissionSettings,
 ) {
   val viewModel = viewModel<SettingsViewModel>(factory = SettingsViewModel.factory(api, onLocale))
   val updates = LocalUpdates.current
-  val updater = updates as? AppUpdater
   val check by updates.check.collectAsState()
   val updateState by updates.state.collectAsState()
   val updateEnabled by updates.enabled.collectAsState()
@@ -202,6 +222,38 @@ fun SettingsRoute(
   }
   val context = LocalContext.current
   val resources = LocalResources.current
+  val lifecycleOwner = LocalLifecycleOwner.current
+  var permission by remember(context) { mutableStateOf(installPermission(context)) }
+  var resumeCount by remember { mutableStateOf(0) }
+  var awaitingPermissionReturn by remember { mutableStateOf(false) }
+  val updateFocus = remember { FocusRequester() }
+  val readInstallPermission by rememberUpdatedState(installPermission)
+  DisposableEffect(lifecycleOwner, context) {
+    val observer = LifecycleEventObserver { _, event ->
+      if (event == Lifecycle.Event.ON_RESUME) {
+        permission = readInstallPermission(context)
+        resumeCount++
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+  }
+  LaunchedEffect(resumeCount) {
+    if (!awaitingPermissionReturn || resumeCount == 0) return@LaunchedEffect
+    awaitingPermissionReturn = false
+    if (permission != "blocked") {
+      awaitFrame()
+      runCatching { updateFocus.requestFocus() }
+    }
+  }
+  val installBlocked = permission == "blocked"
+  fun openInstallAccess(restoreFocus: Boolean) {
+    awaitingPermissionReturn = restoreFocus
+    if (!openPermissionSettings(context)) {
+      awaitingPermissionReturn = false
+      onHint(resources.getString(R.string.tv_update_permission_settings_failed))
+    }
+  }
   val traktViewModel = viewModel<TraktViewModel>(
     key = "trakt-${if (child) "child" else "adult"}",
     factory = TraktViewModel.factory(api, child),
@@ -257,14 +309,12 @@ fun SettingsRoute(
     onToggleAutoUpdate = { updates.setEnabled(!updateEnabled) },
     check = check,
     onCheck = updates::checkNow,
-    installBlocked = updater != null && context.installPermission() == "blocked",
+    installBlocked = installBlocked,
     onInstallUpdate = {
-      if (Build.VERSION.SDK_INT >= 26 && updater != null && context.installPermission() == "blocked") {
-        val intent = android.content.Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-          android.net.Uri.parse("package:${context.packageName}"))
-        runCatching { context.startActivity(intent) }.onFailure { updates.installNow() }
-      } else updates.installNow()
+      if (installBlocked) openInstallAccess(restoreFocus = false) else updates.installNow()
     },
+    onAllowInstall = { openInstallAccess(restoreFocus = true) },
+    updateFocusRequester = updateFocus,
     deviceModel = Build.MODEL.orEmpty(),
     deviceRelease = Build.VERSION.RELEASE.orEmpty(),
     capabilities = capabilities,
@@ -361,6 +411,8 @@ fun SettingsScreen(
   check: UpdateCheck? = null,
   onCheck: () -> Unit = {},
   installBlocked: Boolean = false,
+  onAllowInstall: () -> Unit = {},
+  updateFocusRequester: FocusRequester? = null,
   deviceModel: String,
   deviceRelease: String,
   capabilities: ClientCapabilitiesDto,
@@ -822,7 +874,18 @@ fun SettingsScreen(
           note = autoUpdateNote,
           value = stringResource(if (autoUpdate) R.string.tv_on else R.string.tv_off),
           onToggle = onToggleAutoUpdate,
-          modifier = Modifier.testTag(TagSettingsRowAutoUpdate),
+          modifier = Modifier.testTag(TagSettingsRowAutoUpdate).then(
+            updateFocusRequester?.let { Modifier.focusRequester(it) } ?: Modifier,
+          ),
+        )
+      }
+      if (autoUpdate != null && installBlocked) {
+        DiagnosticsRow(
+          label = stringResource(R.string.tv_update_permission),
+          note = stringResource(R.string.tv_update_permission_hint),
+          value = null,
+          onClick = onAllowInstall,
+          modifier = Modifier.testTag(TagSettingsRowInstallPermission),
         )
       }
       if (autoUpdate == true && check?.result !in setOf(UpdateCheck.UNAVAILABLE, UpdateCheck.INVALID) && (

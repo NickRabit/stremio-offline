@@ -194,7 +194,15 @@ addresses always count as home, and the label also honours the administrator's
   so it stops working and has to be installed again.
 
 A device appears in the list the first time it opens the app after signing in,
-and stays until its sign-in runs out or is ended. Restricted mode hides the
+and stays until its sign-in runs out or is ended. A request alone, such as a
+film a player reads, does not add a device: every client opens with the call
+that names it.
+
+The account's TV add-on link is listed below the devices once Stremio or Nuvio
+has used it, with when and from where it was last used and *Playing* while it
+plays. It signs no device in, so it has no **Sign out** or **Rename**: rotate
+or end the link where it is issued. A rotated or ended link drops out of the
+list. Restricted mode hides the
 list, and an installation without SQLite shows it only until a restart.
 Children do not see the list; their devices are managed by an administrator.
 
@@ -205,7 +213,12 @@ account, which uses **Sign out other devices**).
 
 The list costs little: a device row is written when it first appears, when
 its sign-in or name changes, and at most once a day as it keeps being used.
-Last-used times between those writes and *Playing* are kept in memory.
+Last-used times between those writes and *Playing* are kept in memory and
+written once more when the server shuts down, so a restart keeps them. The
+add-on link's last use is kept the same way.
+
+**Settings → Users** says when each account was last active: the latest of its
+last sign-in, its signed-in devices and its TV add-on link.
 
 An administrator can choose how long a remembered sign-in lasts for each
 account: 1, 7, 30, 90 or 365 days, or no limit. The default is 30 days. A

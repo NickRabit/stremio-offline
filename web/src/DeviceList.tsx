@@ -1,5 +1,5 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { CircleHelp, Globe, LogOut, Monitor, MonitorSmartphone, Pencil, ShieldAlert, Smartphone, Tv, X } from "lucide-react";
+import { CircleHelp, Globe, LogOut, Monitor, MonitorSmartphone, Pencil, Puzzle, ShieldAlert, Smartphone, Tv, X } from "lucide-react";
 import { api, describeError } from "./api";
 import { useDialogFocus } from "./dialog-focus";
 import { useDialogViewport } from "./dialog-viewport";
@@ -11,13 +11,14 @@ import { TwoFactorCodeField } from "./TwoFactorCodeField";
 import type { DeviceKind, DeviceList, Session, SignedInDevice, TvUpdateReport } from "./types";
 
 const KIND_ICONS: Record<DeviceKind, typeof Tv> = {
-  tv: Tv, phone: Smartphone, desktop: Monitor, browser: Globe, unknown: CircleHelp,
+  tv: Tv, phone: Smartphone, desktop: Monitor, browser: Globe, addon: Puzzle, unknown: CircleHelp,
 };
 
 /** The server describes a device in English from its user agent; the app names are translated,
  *  a browser and a system keep their own names. */
 export function deviceDescriptionText(description: string): string {
   if (description === "Android TV app") return t("devices.tvApp");
+  if (description === "Stremio addon") return t("devices.addon");
   if (description === "Unknown") return t("devices.unknown");
   if (description.startsWith("Desktop app")) return `${t("devices.desktopApp")}${description.slice("Desktop app".length)}`;
   return description;
@@ -113,10 +114,11 @@ function DeviceRow({ device, now, twin, canRename, busy, onRename, onSignOut }: 
       <small>{details}</small>
       {device.tvUpdate && !device.remembered && <TvReport report={device.tvUpdate} now={now}/>}
     </div>
-    <div className="device-actions">
+    {/* The addon link is rotated or ended where it is issued, not here. */}
+    {device.kind !== "addon" && <div className="device-actions">
       {canRename && <button type="button" disabled={busy} onClick={onRename}><Pencil/> {t("devices.rename")}</button>}
       {!device.current && <button type="button" disabled={busy} onClick={onSignOut}><LogOut/> {t(device.remembered ? "devices.forget" : "devices.signOut")}</button>}
-    </div>
+    </div>}
   </li>;
 }
 
@@ -332,7 +334,7 @@ export function AccountDevices({ session, onNotify, onError }: {
   const { list, failed, now, reload } = useDevices(source, onError);
   const [othersOpen, setOthersOpen] = useState(false);
   const section = useRef<HTMLElement>(null);
-  const onlyThis = list !== null && list.devices.every((device) => device.current);
+  const onlyThis = list !== null && list.devices.every((device) => device.current || device.kind === "addon");
   return <section ref={section} className="panel settings-section device-section">
     <SettingsSectionHead icon={<MonitorSmartphone/>} title={t("devices.title")} text={t("devices.hint")}/>
     <DeviceRows source={source} list={list} failed={failed} now={now} reload={reload} onNotify={onNotify} onError={onError}/>

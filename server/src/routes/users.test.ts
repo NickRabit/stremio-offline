@@ -10,7 +10,8 @@ import { configureClientAddresses } from "../client-address.js";
 import { issueAddonInstallation, rememberAddonInstallation, revealAddonInstallation, resolveAddonInstallation } from "../addon-installation.js";
 import { AirPlayAccess } from "../airplay-access.js";
 import { createSession, hashPassword, parseCookies, readSession, SESSION_COOKIE, sessionUserId, verifyPassword, type SessionInfo } from "../auth.js";
-import { secretTag as deviceSecretTag } from "../devices.js";
+import { AddonUseRegistry } from "../addon-use.js";
+import { DeviceRegistry, secretTag as deviceSecretTag } from "../devices.js";
 import { DownloadQueue, type DownloadJob } from "../downloads.js";
 import { messageKeyOf } from "../errors.js";
 import type { LibraryRecord } from "../libraries.js";
@@ -124,6 +125,8 @@ const mount = async (options: {
   files?: (dir: string) => Promise<void>;
   lists?: Record<string, { ownerId: string; name: string }>;
   trackers?: Record<string, Array<{ provider: "trakt"; serviceUserName: string; state: "ok" | "needs-sign-in" | "limit" }>>;
+  devices?: DeviceRegistry;
+  addonUse?: AddonUseRegistry;
 } = {}): Promise<Harness> => {
   const dir = await mkdtemp(path.join(tmpdir(), "routes-users-"));
   const users = options.users ?? [admin];
@@ -242,6 +245,8 @@ const mount = async (options: {
     },
     requireAccess: () => undefined,
     stopContentAccess: async () => undefined,
+    ...(options.devices ? { devices: options.devices } : {}),
+    ...(options.addonUse ? { addonUse: options.addonUse } : {}),
   };
   const deps: UsersDeps = {
     ...ctx,
@@ -1685,4 +1690,35 @@ test("deleting an account removes its entries everywhere and prunes empty record
   assert.equal(shared.entries[BOB], undefined);
   assert.ok(shared.entries[CAROL], "another account on the device is untouched");
   assert.equal(harness.store.deviceAccounts().lonely, undefined);
+});
+
+test("an account is last active when it last signed in, used a device or used its TV addon link", async (t) => {
+  let now = Date.parse("2026-12-19T18:15:00.000Z");
+  const devices = new DeviceRegistry({ now: () => now });
+  const addonUse = new AddonUseRegistry({ now: () => now });
+  const signedIn = { ...bob, lastSeenAt: new Date(now).toISOString() };
+  const harness = await mount({ users: [admin, signedIn], devices, addonUse });
+  t.after(harness.close);
+  const listed = async () => {
+    const answer = await api(harness.base, "/api/users", { user: ADA });
+    return ((await answer.json()) as Array<{ id: string; lastActiveAt?: string; deviceCount?: number }>).find((entry) => entry.id === BOB)!;
+  };
+  assert.equal((await listed()).lastActiveAt, "2026-12-19T18:15:00.000Z", "the sign-in alone");
+
+  const info: SessionInfo = { userId: BOB, sid: "phone", expiresAt: now + 30 * 86_400_000, maxExpiresAt: now + 30 * 86_400_000, remember: true };
+  devices.observe({ info, user: findUserById(harness.store.users(), BOB)!, identify: true, userAgent: "Mozilla/5.0 (Linux; Android 14) Chrome/131.0 Mobile Safari/537.36", address: () => ({ resolved: true, address: "203.0.113.9" }) });
+  now = Date.parse("2026-12-19T18:32:00.000Z");
+  devices.observe({ info, user: findUserById(harness.store.users(), BOB)!, identify: false, address: () => ({ resolved: true, address: "203.0.113.9" }) });
+  assert.deepEqual(await listed().then(({ lastActiveAt, deviceCount }) => ({ lastActiveAt, deviceCount })),
+    { lastActiveAt: "2026-12-19T18:32:00.000Z", deviceCount: 1 }, "a request of a signed-in device, not only its sign-in");
+
+  await harness.store.update((state) => { issueAddonInstallation(findUserById(state.users ?? [], BOB)!); });
+  now = Date.parse("2026-12-20T12:50:00.000Z");
+  addonUse.note(findUserById(harness.store.users(), BOB)!, { resolved: true, address: "203.0.113.9" });
+  assert.deepEqual(await listed().then(({ lastActiveAt, deviceCount }) => ({ lastActiveAt, deviceCount })),
+    { lastActiveAt: "2026-12-20T12:50:00.000Z", deviceCount: 2 }, "a film played through the TV addon link");
+
+  await harness.store.update((state) => { issueAddonInstallation(findUserById(state.users ?? [], BOB)!); });
+  assert.deepEqual(await listed().then(({ lastActiveAt, deviceCount }) => ({ lastActiveAt, deviceCount })),
+    { lastActiveAt: "2026-12-19T18:32:00.000Z", deviceCount: 1 }, "a rotated link leaves its old use behind");
 });

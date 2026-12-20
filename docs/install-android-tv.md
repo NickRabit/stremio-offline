@@ -30,10 +30,12 @@ attempt. If the file arrives after you leave, the app can still install it
 while the process is alive. A sleeping TV may have to resume and check again.
 Nothing wakes the TV on a schedule.
 
-If Android asks for permission, allow **Install unknown apps** for Stremio
-Offline, return to Settings and select **Install version X**. Android may
-still require confirmation. Android 7–11 requires confirmation for each
-release. Choosing **Later** on Home postpones the offer for a day. Cancelling
+On Android 8 and newer, **Settings → Allow installs from this app on the TV**
+is shown while installation permission is blocked, even before an update is
+available. Select it, allow **Install unknown apps** for Stremio Offline, then
+return to the app. Android may still require confirmation. Android 7–11
+requires confirmation for each release. Choosing **Later** on Home postpones
+the offer for a day. Cancelling
 the Android installation dialog keeps the APK and makes the offer available
 again on Home. The next install requires your confirmation. Use just one updater
 for this package to avoid competing installs.

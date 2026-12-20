@@ -52,6 +52,7 @@ import { matchFactor, spendFactor } from "../two-factor.js";
 import { audioLabel, heightLabel, rangeLabel, sourceFactsLine, sourceLanguagesLine, videoCodecLabel } from "../tv-source-label.js";
 import type { AddonRecord, CatalogDefinition, MetaItem, PublicStream, StreamItem } from "../types.js";
 import { findUserById, twoFactorSetupRequired, USER_ID, type UserRecord } from "../users.js";
+import { clientAddress } from "../client-address.js";
 import type { VerifyAccount } from "./auth.js";
 import { asyncRoute, type RouteContext } from "./context.js";
 import type { HomeBuilder } from "./home.js";
@@ -67,6 +68,8 @@ const ADDON_CATALOGUE_ID = /^ad\.([A-Za-z0-9_-]{1,200})\.([A-Za-z0-9_-]{1,400})$
 const ADDON_CATALOGUE_SOURCE = /^[A-Za-z0-9_.:%-]+$/;
 const ADDON_TICKET_ID = /^[A-Za-z0-9_-]{43}$/;
 const ADDON_BEARER = /^usr_[a-f0-9]{8}\.[A-Za-z0-9_-]{43}$/;
+/** The paths under a link that count as using it. */
+const ADDON_USE_PATH = /^\/(manifest\.json|catalog\/|meta\/|stream\/)/;
 const ADDON_TICKET_TTL_MS = 12 * 60 * 60_000;
 const ADDON_TICKET_LIMIT = 10_000;
 const ADDON_TICKET_INSTALLATION_LIMIT = 1_000;
@@ -1720,6 +1723,16 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     }).catch(() => undefined).finally(() => remembering.delete(userId));
   };
 
+  // Only the routes a link answers: an unknown path stays on the cheap 404 without a lookup.
+  app.use("/tv-addon/:bearer", (req, _res, next) => {
+    const bearer = String(req.params.bearer);
+    if (deps.addonUse && req.method === "GET" && ADDON_BEARER.test(bearer) && ADDON_USE_PATH.test(req.path)) {
+      const install = readAddonInstallation(store, bearer);
+      if (install) deps.addonUse.note(install, clientAddress(req));
+    }
+    next();
+  });
+
   app.get("/tv-addon/:bearer/manifest.json", asyncRoute(async (req, res) => {
     addonHeaders(res);
     const bearer = String(req.params.bearer);
@@ -2801,6 +2814,8 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     const ticketId = String(req.params.ticket);
     const ticket = tickets.get(ticketId);
     if (!ticket) return mediaNotFound(res);
+    const ticketAccount = deps.addonUse ? findUserById(store.users(), ticket.owner.userId) : undefined;
+    if (ticketAccount) deps.addonUse!.note(ticketAccount, clientAddress(req), ticket.owner.sid);
     if (ticket.kind === "media-server") {
       if (!mediaServerTv) return mediaNotFound(res);
       const user = eligibleInstallationAccount(deps, ticket.owner);

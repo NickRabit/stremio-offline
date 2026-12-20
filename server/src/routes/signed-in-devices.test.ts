@@ -8,6 +8,8 @@ import { test, type TestContext } from "node:test";
 import express from "express";
 import { createSession, hashPassword, parseCookies, readSession, SESSION_COOKIE, type SessionInfo } from "../auth.js";
 import { configureClientAddresses, clientAddress } from "../client-address.js";
+import { issueAddonInstallation, revokeAddonInstallation } from "../addon-installation.js";
+import { AddonUseRegistry } from "../addon-use.js";
 import { DeviceRegistry, deviceKeyOf, readDeviceNameHeader, secretTag as deviceSecretTag } from "../devices.js";
 import { messageKeyOf } from "../errors.js";
 import { restrictedMiddleware, restrictedMode } from "../restricted.js";
@@ -50,6 +52,8 @@ const mount = async (t: TestContext, options: { restricted?: boolean; pushFails?
   const store = new Store(dir, dir);
   await store.load();
   const devices = new DeviceRegistry({ now: Date.now, homeNetworks: () => store.settings().homeNetworks ?? [] });
+  const addonUse = new AddonUseRegistry({ now: Date.now, homeNetworks: () => store.settings().homeNetworks ?? [] });
+  const addonPlaying = new Set<string>();
   const stopped: string[] = [];
   const stoppedUsers: string[] = [];
   const pushes: unknown[] = [];
@@ -81,6 +85,7 @@ const mount = async (t: TestContext, options: { restricted?: boolean; pushFails?
     },
     requireAccess: () => undefined,
     stopContentAccess: async () => undefined,
+    addonUse,
   };
   configureClientAddresses({ trusted: ["127.0.0.1/32"], header: "x-forwarded-for" });
   if (options.restricted) process.env.RESTRICTED_MODE = "1";
@@ -125,7 +130,7 @@ const mount = async (t: TestContext, options: { restricted?: boolean; pushFails?
     next();
   });
   app.get("/api/auth/me", (req, res) => currentUser(req) ? res.json({ id: currentUser(req)!.id }) : res.status(401).end());
-  registerSignedInDeviceRoutes(app, { ...ctx, devices, playingSids: () => new Set(["tv-sid"]) }, async (_id, verify) => {
+  registerSignedInDeviceRoutes(app, { ...ctx, devices, playingSids: () => new Set(["tv-sid"]), addonPlaying: (userId) => addonPlaying.has(userId) }, async (_id, verify) => {
     await options.whileVerifying?.();
     return verify();
   });
@@ -162,7 +167,7 @@ const mount = async (t: TestContext, options: { restricted?: boolean; pushFails?
     });
     return cookie;
   };
-  return { store, devices, stopped, stoppedUsers, pushes, call, start, cookieFor };
+  return { store, devices, addonUse, addonPlaying, stopped, stoppedUsers, pushes, call, start, cookieFor };
 };
 
 type Listed = {
@@ -197,6 +202,31 @@ test("an account lists its own devices with this one first, names, kinds and wha
   ]);
   assert.equal(list[0]!.home, true);
   assert.equal((await h.call(tv, "GET", "/api/auth/devices")).body.devices[0].current, true);
+});
+
+test("a used TV addon link is listed beside the devices until it is revoked, and cannot be signed out or renamed", async (t) => {
+  const h = await mount(t);
+  const phone = await h.start("usr_00000001", "phone-sid", PHONE_AGENT);
+  const admin = await h.start("usr_00000002", "admin-sid", PHONE_AGENT);
+  await h.store.update((state) => { issueAddonInstallation(findUserById(state.users ?? [], "usr_00000001")!); });
+  const owned = (await h.call(phone, "GET", "/api/auth/devices")).body.devices as Listed[];
+  assert.deepEqual(owned.map((device) => device.kind), ["phone"], "a link nobody has opened yet is not listed");
+
+  h.addonUse.note(findUserById(h.store.users(), "usr_00000001")!, { resolved: true, address: "203.0.113.9" });
+  h.addonPlaying.add("usr_00000001");
+  const listed = (await h.call(admin, "GET", "/api/users/usr_00000001/devices")).body.devices as Listed[];
+  const addon = listed.find((device) => device.kind === "addon")!;
+  assert.deepEqual({ ...addon, firstSeenAt: 0, lastSeenAt: 0 }, {
+    id: "addon", name: null, customName: null, reportedName: null, description: "Stremio addon", kind: "addon",
+    address: "203.0.113.9", home: false, firstSeenAt: 0, lastSeenAt: 0, active: true, playing: true, current: false, expiresAt: 0,
+  });
+  assert.ok(Date.now() - addon.lastSeenAt < 60_000);
+  assert.equal((await h.call(phone, "DELETE", "/api/auth/devices/addon")).status, 404);
+  assert.equal((await h.call(phone, "PATCH", "/api/auth/devices/addon", { name: "Obývák" })).status, 404);
+
+  await h.store.update((state) => { revokeAddonInstallation(findUserById(state.users ?? [], "usr_00000001")!); });
+  const after = (await h.call(phone, "GET", "/api/auth/devices")).body.devices as Listed[];
+  assert.deepEqual(after.map((device) => device.kind), ["phone"], "a revoked link is gone from the list");
 });
 
 test("signing out another device ends that session at once and stops what it holds", async (t) => {

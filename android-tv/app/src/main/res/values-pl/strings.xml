@@ -377,6 +377,8 @@
   <string name="tv_update_storage">Za mało miejsca</string>
   <string name="tv_update_verify">Weryfikacja aktualizacji nie powiodła się</string>
   <string name="tv_update_permission">Zezwól na instalowanie z tej aplikacji na telewizorze</string>
+  <string name="tv_update_permission_hint">Zezwól teraz, zanim pojawi się aktualizacja. Android nadal może prosić o potwierdzenie.</string>
+  <string name="tv_update_permission_settings_failed">Nie udało się otworzyć ustawień aplikacji Androida.</string>
   <string name="tv_update_network">Pobieranie nie powiodło się</string>
   <string name="tv_auto_update">Automatyczne aktualizacje</string>
   <string name="tv_auto_update_note">Instaluje z GitHuba wersję aplikacji zgodną z serwerem.</string>
