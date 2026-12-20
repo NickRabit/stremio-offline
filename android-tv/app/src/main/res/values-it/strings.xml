@@ -249,6 +249,11 @@
   <string name="player_subtitles_off">Spento</string>
   <string name="player_subtitle_delay">Tempistica dei sottotitoli</string>
   <string name="player_subtitle_in_step">al passo</string>
+  <string name="player_subtitle_sync_measuring">Sincronizzazione dei sottotitoli…</string>
+  <string name="player_subtitle_sync_shifted">Sincronizzati automaticamente: %1$s</string>
+  <string name="player_subtitle_sync_in_step">Già sincronizzati</string>
+  <string name="player_subtitle_sync_unsure">Impossibile sincronizzarli automaticamente</string>
+  <string name="player_subtitle_sync_undo">Annulla</string>
   <string name="player_from_addon">Componente aggiuntivo</string>
   <string name="player_chapters">Capitoli</string>
   <string name="player_chapter_number">Capitolo %1$s</string>
@@ -295,6 +300,8 @@
   <string name="settings_subtitle_fallback">Seconda lingua dei sottotitoli</string>
   <string name="settings_subtitle_fallback_none">Nessuna</string>
   <string name="settings_subtitle_menu_preferred">Solo le mie lingue nel menu dei sottotitoli</string>
+  <string name="settings_subtitle_auto_sync">Sincronizzazione automatica dei sottotitoli</string>
+  <string name="settings_subtitle_auto_sync_hint">Confronta una volta i sottotitoli con l\'audio di un film della tua libreria e li sposta quando è sicuro. Il server impiega fino a un minuto per sottotitolo.</string>
   <string name="player_subtitles_more_languages">Altre lingue…</string>
   <string name="settings_stream_sort">Ordine di origine predefinito</string>
   <string name="settings_default_rules_hint">«Consigliato» ordina le fonti secondo queste regole e Riproduci sceglie la prima che le rispetta.</string>

@@ -48,6 +48,12 @@ describe("loadedSettings", () => {
     expect("subtitleStyleHdr" in next).toBe(false);
     expect(next.uiLanguage).toBe("en");
   });
+
+  it("does not carry automatic subtitle timing into an account whose answer leaves it off", () => {
+    const before = { ...current, subtitleAutoSync: true } as unknown as Settings;
+    expect("subtitleAutoSync" in loadedSettings(before, { uiLanguage: "en" } as Settings)).toBe(false);
+    expect("subtitleAutoSync" in withoutAccountSettings(before)).toBe(false);
+  });
 });
 
 describe("SettingsSaves and the home network ranges", () => {

@@ -32,6 +32,7 @@ import type { StatsLog } from "../stats.js";
 import { defaultInstanceSettings, defaultPrefs, type Store } from "../store.js";
 import type { StreamItem } from "../types.js";
 import type { UserRecord } from "../users.js";
+import { SyncBusy, SyncSuperseded, type SubtitleSyncRunner, type SyncRequest } from "../subtitle-sync-runner.js";
 import { registerPlaybackRoutes, servedMediaType, type PlaybackDeps } from "./playback.js";
 
 const ID = "pb_000001";
@@ -40,9 +41,10 @@ const ADA: ResourceOwner = { userId: "usr_00000001", sid: "sid-ada", expiresAt: 
 const BOB: ResourceOwner = { userId: "usr_00000002", sid: "sid-bob", expiresAt: Date.now() + 3_600_000 };
 // The guard is fail-closed, so the fake session owns a real media resource in the registry.
 const RESOURCE = registry.mediaStream({ url: "https://example.test/video.mp4" } as StreamItem, ADA).resourceId;
-const sealedRemote = (): string => sealRemoteContent({
+const sealedRemote = (subtitleIndex?: number): string => sealRemoteContent({
   provider: "jellyfin", serverId: "server-1", accountId: "account-1", itemId: "item-1",
   connectionId: `mconn_${"a".repeat(32)}`, libraryId: `rlib_${"b".repeat(32)}`, generation: 2, mediaSourceId: "v1",
+  ...(subtitleIndex === undefined ? {} : { subtitleIndex }),
   owner: { userId: ADA.userId, sid: ADA.sid, expiresAt: ADA.expiresAt, secretStamp: "c".repeat(64) },
 });
 
@@ -113,6 +115,13 @@ const mount = async (remoteReadAhead = new RemoteReadAhead(), over: Partial<Play
     track: async () => ({ id: ID, url: "u" }),
     inspect: async () => undefined,
     start: async () => ({ id: "pb_started", url: "/api/playback/pb_started/0/master.m3u8" }),
+    syncSource: () => ({
+      url: "http://127.0.0.1:8080/api/media/sync",
+      library: true,
+      libraryKey: "lib_00000001/movies/film.mkv",
+      duration: 3600,
+      audioTracks: [{ index: 0, codec: "aac" }],
+    }),
   };
 
   const deps: PlaybackDeps = {
@@ -163,6 +172,7 @@ const mount = async (remoteReadAhead = new RemoteReadAhead(), over: Partial<Play
     sourceIsQuiet: () => false,
     stats: { complete: () => undefined, activity: { record: () => undefined } } as unknown as StatsLog,
     subtitleDelay: () => 0,
+    subtitleSync: { run: async () => ({ outcome: "unsure" }) } as unknown as SubtitleSyncRunner,
     trackMedia: (_owner, res, resourceId) => {
       if (!resourceId) return;
       res.once("close", () => {
@@ -266,6 +276,132 @@ const rawGetBody = (base: string, pathname: string, user: "ada" | "bob", acceptE
     request.on("error", reject);
     request.end();
   });
+
+test("subtitle sync passes the logical audio track, label, file name and request-bound readers to the runner", async (t) => {
+  let seen: SyncRequest | undefined;
+  const subtitleId = registry.add({ url: "file://lib_00000002/Film.en.forced.srt" }, ADA, "subtitle");
+  t.after(() => registry.remove(subtitleId));
+  const harness = await mount(undefined, {
+    prefsOf: () => ({ ...defaultPrefs(), subtitleAutoSync: true }),
+    subtitleSync: {
+      run: async (request: SyncRequest) => {
+        seen = request;
+        return { outcome: "shifted", shift: 1.25, stretch: 1 };
+      },
+    } as unknown as SubtitleSyncRunner,
+  });
+  t.after(harness.close);
+
+  const response = await api(harness.base, `/api/playback/${ID}/subtitle-sync`, {
+    method: "POST",
+    user: "ada",
+    body: { subtitleId, lang: "en", audioTrack: 0, label: "English" },
+  });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(await response.json(), { outcome: "shifted", shift: 1.25, stretch: 1 });
+  assert.equal(seen?.audioTrack, 0);
+  assert.equal(seen?.label, "English");
+  assert.equal(seen?.fileName, "Film.en.forced.srt");
+  assert.equal(await seen?.resolveLibraryFile(), "lib_00000001/movies/film.mkv");
+});
+
+test("subtitle sync refuses another account's session, an unknown subtitle and a bad audio track", async (t) => {
+  const subtitleId = registry.add({ url: "file://lib_00000002/Film.srt" }, ADA, "subtitle");
+  t.after(() => registry.remove(subtitleId));
+  const harness = await mount(undefined, { prefsOf: () => ({ ...defaultPrefs(), subtitleAutoSync: true }) });
+  t.after(harness.close);
+
+  const other = await api(harness.base, `/api/playback/${ID}/subtitle-sync`, {
+    method: "POST", user: "bob", body: { subtitleId, audioTrack: 0 },
+  });
+  assert.equal(other.status, 404);
+  const unknown = await api(harness.base, `/api/playback/${ID}/subtitle-sync`, {
+    method: "POST", user: "ada", body: { subtitleId: "sub_unknown", audioTrack: 0 },
+  });
+  assert.equal(unknown.status, 404);
+  for (const audioTrack of [1, -1, 1.5, "0"]) {
+    const bad = await api(harness.base, `/api/playback/${ID}/subtitle-sync`, {
+      method: "POST", user: "ada", body: { subtitleId, audioTrack },
+    });
+    assert.equal(bad.status, 400);
+  }
+});
+
+test("subtitle sync answers unsupported when the setting is off or the subtitle belongs to a media server", async (t) => {
+  let enabled = false;
+  const local = registry.add({ url: "file://lib_00000002/Film.srt" }, ADA, "subtitle");
+  const remote = registry.add({ url: sealedRemote(0) }, ADA, "subtitle");
+  t.after(() => { registry.remove(local); registry.remove(remote); });
+  let calls = 0;
+  const harness = await mount(undefined, {
+    prefsOf: () => ({ ...defaultPrefs(), subtitleAutoSync: enabled }),
+    subtitleSync: { run: async () => { calls += 1; return { outcome: "inStep" }; } } as unknown as SubtitleSyncRunner,
+  });
+  t.after(harness.close);
+
+  const off = await api(harness.base, `/api/playback/${ID}/subtitle-sync`, {
+    method: "POST", user: "ada", body: { subtitleId: local, audioTrack: 0 },
+  });
+  assert.deepEqual(await off.json(), { outcome: "unsupported" });
+  enabled = true;
+  const mediaServer = await api(harness.base, `/api/playback/${ID}/subtitle-sync`, {
+    method: "POST", user: "ada", body: { subtitleId: remote, audioTrack: 0 },
+  });
+  assert.deepEqual(await mediaServer.json(), { outcome: "unsupported" });
+  assert.equal(calls, 0);
+});
+
+for (const revoked of ["playing", "subtitle"] as const) {
+  test(`a revoked ${revoked} library grant during measurement refuses the sync`, async (t) => {
+    const playingId = registry.add({ url: "file://lib_00000001/movies/film.mkv" }, ADA, "media");
+    const subtitleId = registry.add({ url: "file://lib_00000002/Film.srt" }, ADA, "subtitle");
+    t.after(() => { registry.remove(playingId); registry.remove(subtitleId); });
+    const harness = await mount(undefined, {
+      prefsOf: () => ({ ...defaultPrefs(), subtitleAutoSync: true }),
+      requireAccess: (_req, need) => {
+        const revokedLibrary = revoked === "playing" ? "lib_00000001" : "lib_00000002";
+        if (need?.libraryId === revokedLibrary) throw Object.assign(new Error("revoked"), { status: 404 });
+      },
+      subtitleSync: {
+        run: async (request: SyncRequest) => {
+          request.recheck();
+          return { outcome: "inStep" };
+        },
+      } as unknown as SubtitleSyncRunner,
+    });
+    t.after(harness.close);
+    harness.playbackOwners.set(ID, { owner: ADA, resourceId: playingId });
+
+    const response = await api(harness.base, `/api/playback/${ID}/subtitle-sync`, {
+      method: "POST", user: "ada", body: { subtitleId, audioTrack: 0 },
+    });
+    assert.equal(response.status, 404);
+  });
+}
+
+test("subtitle sync maps busy and superseded runner errors to the translated 409 responses", async (t) => {
+  const subtitleId = registry.add({ url: "file://lib_00000002/Film.srt" }, ADA, "subtitle");
+  t.after(() => registry.remove(subtitleId));
+  let failure: Error = new SyncBusy();
+  const harness = await mount(undefined, {
+    prefsOf: () => ({ ...defaultPrefs(), subtitleAutoSync: true }),
+    subtitleSync: { run: async () => { throw failure; } } as unknown as SubtitleSyncRunner,
+  });
+  t.after(harness.close);
+
+  for (const [error, messageKey, code] of [
+    [new SyncBusy(), "err.subtitleSyncBusy", "SUBTITLE_SYNC_BUSY"],
+    [new SyncSuperseded(), "err.subtitleSyncSuperseded", "SUBTITLE_SYNC_SUPERSEDED"],
+  ] as const) {
+    failure = error;
+    const response = await api(harness.base, `/api/playback/${ID}/subtitle-sync`, {
+      method: "POST", user: "ada", body: { subtitleId, audioTrack: 0 },
+    });
+    assert.equal(response.status, 409);
+    assert.deepEqual(await response.json(), { error: error.message, messageKey, code });
+  }
+});
 
 test("POST /api/playback validates and normalizes the offered addon subtitle languages", async (t) => {
   const received: Array<Record<string, unknown>> = [];

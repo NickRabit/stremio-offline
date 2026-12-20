@@ -71,7 +71,8 @@ metadata store, or scheduler for each platform.
 | Implemented | Smaller sources outside the home network | Away from home, playback ranks and picks addon sources by a second order, "away from home", set for the account and overridable per device, with "the same as at home" as the default for both, so nothing changes until someone chooses one. When that order leaves nothing to start, Play takes what the home order would have picked, and the bitrate cap's conversion stays the fallback. Downloads and follows keep the account's rules. Web and Android TV; the server tells a client where it is. Shipped in 0.7.283. See [Player extras](#player-extras) and the [design](source-rule-away-spec.md). |
 | Proposed | Library metadata in NFO files | Read and write `.nfo` files beside the media, so a library survives a reinstall and agrees with Jellyfin or Emby on the same NAS. Approved by the owner on 2026-12-19, off by default. See [NFO files](#nfo-files). |
 | Implemented | More ratings | Rotten Tomatoes, Metacritic and Letterboxd beside IMDb and TMDB, through MDBList (0.7.215). The key lives in Settings → Services, and the ratings show on web, desktop and Android TV detail. |
-| Proposed | Subtitle sync and ASS/SSA | Automatic alignment of addon subtitles to the audio; styled ASS/SSA subtitles with their own fonts, colours and positions. Approved by the owner on 2026-12-19, the sync as a setting. Styling shipped on the web in 0.7.170 and on Android TV in 0.7.213. See [Subtitles](#subtitles). |
+| Implemented | Automatic subtitle timing | A per-account setting, off by default, that times a chosen subtitle to the speech of a library file: the server measures 4 × 5 minutes of the audio once per subtitle, file and audio track, keeps the answer, and serves the subtitle shifted and, for a frame-rate mismatch, stretched. The manual timing stays on top, with Undo for the automatic one. Web and Android TV, 0.7.287. Not yet: addon and media-server sources. See [Subtitles](#subtitles) and [the design](subtitle-sync-spec.md). |
+| Proposed | Styled ASS/SSA subtitles | Styled ASS/SSA subtitles with their own fonts, colours and positions. Approved by the owner on 2026-12-19. Styling of plain subtitles shipped on the web in 0.7.170 and on Android TV in 0.7.213. See [Subtitles](#subtitles). |
 | Implemented | Night audio on the television | Compression, a dialogue lift and a lower bass channel inside the Android TV player, so a quiet evening needs no server transcode (0.7.213). Not on a track passed through to an amplifier; the row says so. See [Night audio on the television](#night-audio-on-the-television). |
 | Implemented | Home spotlight | A slow slideshow of large pictures at the top of Home from up to three rows the account picks in Settings → Home, a click opening the title, like Stremio's Board Spotlight; web and desktop, never for a child (0.7.229). See [Spotlight](home-spec.md#spotlight). |
 | Implemented | Media keys and lock-screen controls | Play, pause, seek and next/previous episode from the keyboard's media keys, the macOS and Windows media overlays, headphones and the phone's lock screen, with the title and poster shown, through the browser's Media Session API in the web and desktop player (0.7.210). See [Media keys and system controls](playback.md#media-keys-and-system-controls). |
@@ -1014,9 +1015,10 @@ subtitles on 2026-12-19.
 
 - **Automatic subtitle sync** (NuvioTV 1.1 AutoSync, on by default; Stremio
   redesigned its live sync in October 2026): align an addon subtitle to the
-  audio without manual offsets. Today only the manual timing adjustment exists.
-  Run the alignment on the server once per subtitle and source, cache the
-  offset, and keep the manual adjustment as the override.
+  audio without manual offsets. Implemented in 0.7.287 for library files, as a
+  per-account setting that is off by default: the server measures the audio
+  once per subtitle, file and audio track, caches the answer, and the manual
+  adjustment stays on top. See [subtitle-sync-spec.md](subtitle-sync-spec.md).
 - **Subtitle styling** (Nuvio, Stremio): size, colour, background, outline and
   vertical position per account, with an optional separate style for HDR and
   Dolby Vision, where white text is blinding. Implemented on the web and

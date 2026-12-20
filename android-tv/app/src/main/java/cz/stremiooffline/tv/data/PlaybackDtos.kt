@@ -106,6 +106,13 @@ data class SidecarFetch(
 )
 
 @Serializable
+data class SubtitleSyncDto(
+  val outcome: String,
+  val shift: Double = 0.0,
+  val stretch: Double = 1.0,
+)
+
+@Serializable
 data class CopyDto(val video: Boolean = true, val audio: Boolean = true)
 
 @Serializable

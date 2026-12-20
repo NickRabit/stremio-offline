@@ -318,8 +318,23 @@ interface TvApi : LibraryApi, FavoritesApi, ListsApi, TitleStatusApi, TrackerApi
   /** The addon subtitles offered for one catalogue title or episode. */
   suspend fun subtitles(type: String, id: String): List<AddonSubtitleDto>
 
-  /** One subtitle as WebVTT, shifted by `offset` and `delay` the way the web asks for it. */
-  suspend fun subtitleText(id: String, offset: Double, delay: Double, lang: String? = null): String?
+  /** One subtitle as WebVTT, with the automatic and manual timing the web asks for. */
+  suspend fun subtitleText(
+    id: String,
+    offset: Double,
+    delay: Double,
+    lang: String? = null,
+    sync: Double = 0.0,
+    stretch: Double = 1.0,
+  ): String?
+
+  suspend fun subtitleSync(
+    sessionId: String,
+    subtitleId: String,
+    lang: String?,
+    audioTrack: Int,
+    label: String?,
+  ): SubtitleSyncDto = throw ApiError(ApiFailure.Generic)
 
   /** The next library file after this source, or null when there is none. */
   suspend fun libraryNext(sourceId: String): NextFileDto?

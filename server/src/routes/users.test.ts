@@ -477,6 +477,46 @@ test("an administrator writing remote quality is rechecked inside the store writ
   assert.equal(harness.store.prefs(BOB).remoteQuality, undefined);
 });
 
+test("the administrator account list shows each account's automatic subtitle timing", async (t) => {
+  const harness = await mount({
+    users: [admin, bob],
+    userData: {
+      [ADA]: emptyUserData(),
+      [BOB]: { ...emptyUserData(), prefs: { subtitleAutoSync: true } },
+    },
+  });
+  t.after(harness.close);
+
+  const rows = await (await api(harness.base, "/api/users")).json() as Array<Record<string, unknown>>;
+  assert.equal(rows.find((row) => row.id === BOB)?.subtitleAutoSync, true);
+  assert.equal("subtitleAutoSync" in rows.find((row) => row.id === ADA)!, false);
+});
+
+test("an administrator turns automatic subtitle timing on and off for a child", async (t) => {
+  const harness = await mount({ users: [admin, { ...bob, child: true }] });
+  t.after(harness.close);
+
+  const enabled = await api(harness.base, `/api/users/${BOB}`, { method: "PATCH", body: { subtitleAutoSync: true } });
+  assert.equal(enabled.status, 200);
+  assert.equal((await enabled.json() as { subtitleAutoSync?: unknown }).subtitleAutoSync, true);
+  assert.equal(harness.store.prefs(BOB).subtitleAutoSync, true);
+
+  const disabled = await api(harness.base, `/api/users/${BOB}`, { method: "PATCH", body: { subtitleAutoSync: false } });
+  assert.equal(disabled.status, 200);
+  assert.equal((await disabled.json() as { subtitleAutoSync?: unknown }).subtitleAutoSync, false);
+  assert.equal(harness.store.prefs(BOB).subtitleAutoSync, false);
+});
+
+test("automatic subtitle timing refuses non-boolean values before writing", async (t) => {
+  const harness = await mount({ users: [admin, bob] });
+  t.after(harness.close);
+
+  const response = await api(harness.base, `/api/users/${BOB}`, { method: "PATCH", body: { subtitleAutoSync: "yes" } });
+  assert.equal(response.status, 400);
+  assert.equal((await response.json() as { messageKey?: string }).messageKey, "err.invalidRequest");
+  assert.equal(harness.store.prefs(BOB).subtitleAutoSync, undefined);
+});
+
 test("POST /api/users creates an account with the defaults of a new user", async (t) => {
   const harness = await mount();
   t.after(harness.close);

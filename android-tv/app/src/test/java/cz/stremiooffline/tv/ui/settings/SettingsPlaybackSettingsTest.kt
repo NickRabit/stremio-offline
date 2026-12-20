@@ -135,6 +135,23 @@ class SettingsPlaybackSettingsTest {
   }
 
   @Test
+  fun `automatic subtitle timing follows skip and writes the flag`() {
+    val api = FakeTvApi()
+    mount(api)
+    compose.onNodeWithTag(TagSettingsRowSkipSegments).requestFocus()
+
+    press(Key.DirectionDown)
+
+    compose.onNodeWithTag(TagSettingsRowSubtitleAutoSync).assertIsFocused()
+    compose.onNodeWithTag(TagSettingsRowSubtitleAutoSync).assertTextContains("Automatic subtitle timing", substring = true)
+    compose.onNodeWithTag(TagSettingsRowSubtitleAutoSync).assertTextContains("Measures a subtitle", substring = true)
+    press(Key.DirectionCenter)
+
+    assertEquals(listOf("subtitleAutoSync" to true), api.settingFlagPatches)
+    compose.onNodeWithTag(TagSettingsRowSubtitleAutoSync).assertTextContains("On", substring = true)
+  }
+
+  @Test
   fun `a switch shows its value in the same column as a choice, beside its label`() {
     mount(FakeTvApi().apply { settingsValue = SettingsResponse(upNextAt = "end") })
     compose.onNodeWithTag(TagSettingsRowUpNext).performScrollTo()
@@ -157,6 +174,8 @@ class SettingsPlaybackSettingsTest {
     mount(api)
     compose.onNodeWithTag(TagSettingsRowSkipSegments).requestFocus()
     press(Key.DirectionDown)
+    compose.onNodeWithTag(TagSettingsRowSubtitleAutoSync).assertIsFocused()
+    press(Key.DirectionDown)
     compose.onNodeWithTag(TagSettingsRowHideSpoilers).assertIsFocused()
     compose.onNodeWithTag(TagSettingsRowHideSpoilers).assertTextContains("Blur unwatched episode images", substring = true)
     compose.onNodeWithTag(TagSettingsRowHideSpoilers).assertTextContains("Off", substring = true)
@@ -165,6 +184,8 @@ class SettingsPlaybackSettingsTest {
 
     assertEquals(listOf("hideSpoilers" to true), api.settingFlagPatches)
     compose.onNodeWithTag(TagSettingsRowHideSpoilers).assertTextContains("On", substring = true)
+    press(Key.DirectionUp)
+    compose.onNodeWithTag(TagSettingsRowSubtitleAutoSync).assertIsFocused()
     press(Key.DirectionUp)
     compose.onNodeWithTag(TagSettingsRowSkipSegments).assertIsFocused()
   }

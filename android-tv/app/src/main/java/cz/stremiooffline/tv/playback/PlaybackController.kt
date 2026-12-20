@@ -152,6 +152,7 @@ data class TrackPreferences(
 data class PlaybackState(
   val loading: Boolean = false,
   val started: Boolean = false,
+  val sessionId: String? = null,
   val url: String? = null,
   val playlist: Boolean = false,
   val offset: Double = 0.0,
@@ -707,7 +708,13 @@ class PlaybackController(
     subtitle = SubtitleChoice.Off
     // An accepted switch stands where it was asked for, so a sleep before it lands resumes it there.
     if (prepared != null) lastPosition = next.explicitTime ?: 0.0
-    _state.value = PlaybackState(loading = true, startedAt = clock(), switchKept = _state.value.switchKept, handover = prepared != null)
+    _state.value = PlaybackState(
+      loading = true,
+      sessionId = null,
+      startedAt = clock(),
+      switchKept = _state.value.switchKept,
+      handover = prepared != null,
+    )
     scope.launch {
       // The outgoing stop reaches the server before the new start is asked for.
       if (outgoingReported != null) sendReport(ReportEvent.Stop, outgoingReported, outgoingPosition, outgoingPaused)
@@ -1270,6 +1277,7 @@ class PlaybackController(
     reported = null
     val payload = if (hasPosition) SavePayload(key, position, duration, title, path, poster, addonKey, remote, stableKey, shuffle) else null
     sessionId = null
+    _state.update { it.copy(sessionId = null) }
     if (outgoingReported != null) report(ReportEvent.Stop, outgoingReported, outgoingPosition, paused = !playing)
     if (payload != null || id != null) {
       scope.launch {
@@ -1472,6 +1480,7 @@ class PlaybackController(
         loading = false,
         started = true,
         handover = false,
+        sessionId = descriptor.id,
         url = descriptor.url,
         playlist = playlist,
         offset = offset,

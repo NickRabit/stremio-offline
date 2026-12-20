@@ -984,6 +984,53 @@ class ApiClientTest {
   }
 
   @Test
+  fun `the addon subtitle text carries automatic sync and stretch`() = runTest {
+    server.enqueue(MockResponse().setBody("WEBVTT\n\n"))
+    client(start()).subtitleText("sid", 120.0, 0.25, "cs", sync = -1.236, stretch = 1.0123456)
+
+    assertEquals(
+      "/api/subtitle/sid?offset=120.000&delay=0.25&lang=cs&sync=-1.24&stretch=1.012346",
+      server.takeRequest().path,
+    )
+  }
+
+  @Test
+  fun `automatic subtitle sync posts the session's choices and reads a shifted answer`() = runTest {
+    server.enqueue(MockResponse().setBody("""{"outcome":"shifted","shift":1.24,"stretch":1.012346}"""))
+
+    val answer = client(start()).subtitleSync("p1", "sid", "cs", 1, "cs OpenSubtitles")
+    val request = server.takeRequest()
+
+    assertEquals("/api/playback/p1/subtitle-sync", request.path)
+    assertEquals("POST", request.method)
+    assertEquals(
+      """{"subtitleId":"sid","lang":"cs","audioTrack":1,"label":"cs OpenSubtitles"}""",
+      request.body.readUtf8(),
+    )
+    assertEquals("shifted", answer.outcome)
+    assertEquals(1.24, answer.shift, 0.0001)
+    assertEquals(1.012346, answer.stretch, 0.000001)
+  }
+
+  @Test
+  fun `automatic subtitle sync drops nullable fields and a 409 throws`() = runTest {
+    server.enqueue(MockResponse().setBody("""{"outcome":"unsure"}"""))
+    val answer = client(start()).subtitleSync("p1", "sid", null, 0, null)
+    assertEquals("""{"subtitleId":"sid","audioTrack":0}""", server.takeRequest().body.readUtf8())
+    assertEquals("unsure", answer.outcome)
+    assertEquals(0.0, answer.shift, 0.0)
+    assertEquals(1.0, answer.stretch, 0.0)
+
+    server.enqueue(MockResponse().setResponseCode(409).setBody("""{"error":"busy"}"""))
+    try {
+      client(start()).subtitleSync("p1", "sid", "cs", 0, "cs")
+      fail("expected 409")
+    } catch (error: ApiError) {
+      assertEquals(409, error.status)
+    }
+  }
+
+  @Test
   fun `the sidecar is polled with the picture position and the delay`() = runTest {
     server.enqueue(
       MockResponse().setHeader("x-sidecar-complete", "0").setHeader("x-sidecar-coverage", "600").setBody("WEBVTT\n\n")

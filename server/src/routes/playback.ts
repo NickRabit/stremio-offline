@@ -38,9 +38,11 @@ import { SourceLanding } from "../source-landing.js";
 import type { StatsLog, TrafficMeta } from "../stats.js";
 import type { UserPrefs } from "../store.js";
 import type { StreamItem } from "../types.js";
-import { asyncRoute, type RouteContext } from "./context.js";
+import { asyncRoute, routeDisconnectSignal, type RouteContext } from "./context.js";
 import { addonBaseUrl } from "./tv-addon.js";
 import type { AddonPlaybacks } from "../addon-playback.js";
+import { SyncBusy, SyncSuperseded, type SubtitleSyncRunner, type SyncAnswer } from "../subtitle-sync-runner.js";
+import { readSubtitleVtt, type SubtitleReadDeps } from "./catalog.js";
 import { toHttpError } from "./media-servers.js";
 
 /** Inspection, the playback sessions and the media reader. */
@@ -77,6 +79,7 @@ export interface PlaybackDeps extends RouteContext {
   sourceIsQuiet(key: string): boolean;
   stats: StatsLog;
   subtitleDelay(value: unknown): number;
+  subtitleSync: SubtitleSyncRunner;
   trackMedia(owner: ResourceOwner, res: express.Response, resourceId?: string): void;
   SOURCE_ATTEMPTS: number;
   SOURCE_RETRY_MS: number;
@@ -450,7 +453,7 @@ async function sendPatched(req: express.Request, res: express.Response, target: 
 
 export function registerPlaybackRoutes(app: express.Application, deps: PlaybackDeps): void {
   const seekIndexPatches = new SeekIndexPatches();
-  const { airplayAccess, airplayRequest, answerHeaders, countBytes, currentSession, currentUser, httpSourceOf, internalMediaRequest, libraryTarget, mediaSources, noteSourceQuiet, ownerOf, playback, playbackMeta, playbackOwners, playbackResponse, prefsOf, quietSources, rangeCache, remoteReadAhead, requireAccess, sharedReads, safeInspection, sleep, sourceIsQuiet, stats, store, subtitleDelay, trackMedia, SOURCE_ATTEMPTS, SOURCE_RETRY_MS, SOURCE_RESUMES, SOURCE_HEADER_MS, SOURCE_QUIET_HEADER_MS } = deps;
+  const { airplayAccess, airplayRequest, answerHeaders, countBytes, currentSession, currentUser, httpSourceOf, internalMediaRequest, libraryTarget, mediaSources, noteSourceQuiet, ownerOf, playback, playbackMeta, playbackOwners, playbackResponse, prefsOf, quietSources, rangeCache, remoteReadAhead, requireAccess, sharedReads, safeInspection, sleep, sourceIsQuiet, stats, store, subtitleDelay, subtitleSync, trackMedia, SOURCE_ATTEMPTS, SOURCE_RETRY_MS, SOURCE_RESUMES, SOURCE_HEADER_MS, SOURCE_QUIET_HEADER_MS } = deps;
   const refusingSources = new Map<string, number>();
 
   /** The synchronous local guard on a playback session's own resource: a remote original whose
@@ -679,6 +682,78 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     });
     guardOwned(id);
     res.json(playbackResponse(value));
+  }));
+  app.post("/api/playback/:id/subtitle-sync", asyncRoute(async (req, res) => {
+    const id = String(req.params.id);
+    guardOwned(id);
+    const audioTrack = req.body?.audioTrack;
+    if (typeof audioTrack !== "number" || !Number.isInteger(audioTrack) || audioTrack < 0) {
+      throw new ResourceError(400, "INVALID_AUDIO_TRACK");
+    }
+    const subtitleId = req.body?.subtitleId;
+    if (typeof subtitleId !== "string" || !subtitleId) throw new ResourceError(404, "RESOURCE_NOT_FOUND");
+    const owned = playbackOwners.get(id)!;
+    const resource = mediaResources.get(subtitleId, owned.owner.sid, "subtitle");
+    if (isRemoteMediaStream(resource.stream)) return void res.json({ outcome: "unsupported" } satisfies SyncAnswer);
+    const source = playback.syncSource(id);
+    if (!source) throw new ResourceError(404, "RESOURCE_NOT_FOUND");
+    if (!source.audioTracks[audioTrack]) throw new ResourceError(400, "INVALID_AUDIO_TRACK");
+    if (prefsOf(req).subtitleAutoSync !== true) return void res.json({ outcome: "unsupported" } satisfies SyncAnswer);
+    const label = typeof req.body.label === "string" && req.body.label.length <= 200 ? req.body.label : undefined;
+    const fileName = resource.stream.url?.startsWith("file://")
+      ? resource.stream.url.slice(resource.stream.url.lastIndexOf("/") + 1)
+      : undefined;
+    const lang = typeof req.body.lang === "string" ? req.body.lang : undefined;
+    const readDeps: SubtitleReadDeps = { currentUser, libraryTarget, ownerOf, requireAccess };
+    const recheck = (): void => {
+      guardOwned(id);
+      const current = playback.syncSource(id);
+      if (!current || current.url !== source.url || current.libraryKey !== source.libraryKey) throw new SyncSuperseded();
+      const playing = mediaResources.get(owned.resourceId, owned.owner.sid, "media").stream;
+      requireAccess(req, contentOf(playing));
+      const subtitle = mediaResources.get(subtitleId, owned.owner.sid, "subtitle");
+      requireAccess(req, contentOf(subtitle.stream));
+      if (prefsOf(req).subtitleAutoSync !== true) throw new SyncSuperseded();
+    };
+    const disconnect = routeDisconnectSignal(req, res);
+    try {
+      const answer = await subtitleSync.run({
+        userId: owned.owner.userId,
+        sessionId: id,
+        subtitleKey: resource.id,
+        audioTrack,
+        ...(label === undefined ? {} : { label }),
+        ...(fileName === undefined ? {} : { fileName }),
+        readVtt: async (signal) => {
+          const text = await readSubtitleVtt(resource, req, lang, signal, readDeps);
+          guardOwned(id);
+          return text;
+        },
+        resolveLibraryFile: async () => {
+          if (!source.libraryKey) throw new SyncSuperseded();
+          const target = await libraryTarget(source.libraryKey, currentUser(req));
+          guardOwned(id);
+          return target;
+        },
+        recheck,
+      }, disconnect.signal);
+      if (disconnect.signal.aborted) return;
+      guardOwned(id);
+      res.json(answer);
+    } catch (error) {
+      if (disconnect.signal.aborted) return;
+      if (error instanceof SyncBusy) {
+        res.status(409).json({ error: error.message, messageKey: "err.subtitleSyncBusy", code: "SUBTITLE_SYNC_BUSY" });
+        return;
+      }
+      if (error instanceof SyncSuperseded) {
+        res.status(409).json({ error: error.message, messageKey: "err.subtitleSyncSuperseded", code: "SUBTITLE_SYNC_SUPERSEDED" });
+        return;
+      }
+      throw error;
+    } finally {
+      disconnect.dispose();
+    }
   }));
   app.post("/api/playback/:id/sidecar/seek", asyncRoute(async (req, res) => {
     const id = String(req.params.id);

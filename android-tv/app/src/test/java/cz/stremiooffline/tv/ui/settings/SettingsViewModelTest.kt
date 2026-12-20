@@ -192,6 +192,28 @@ class SettingsViewModelTest {
   }
 
   @Test
+  fun `automatic subtitle timing writes its flag and rolls back on failure`() = runTest(dispatcher) {
+    val api = fake()
+    val viewModel = SettingsViewModel(api, onLocale = {})
+    advanceUntilIdle()
+    assertFalse(viewModel.state.subtitleAutoSync)
+
+    viewModel.toggleSubtitleAutoSync()
+    advanceUntilIdle()
+
+    assertEquals(listOf("subtitleAutoSync" to true), api.settingFlagPatches)
+    assertTrue(viewModel.state.subtitleAutoSync)
+
+    api.settingsFailure = ApiFailure.Forbidden
+    viewModel.toggleSubtitleAutoSync()
+    advanceUntilIdle()
+
+    assertEquals(listOf("subtitleAutoSync" to true, "subtitleAutoSync" to false), api.settingFlagPatches)
+    assertTrue(viewModel.state.subtitleAutoSync)
+    assertEquals(ApiFailure.Forbidden, viewModel.state.error)
+  }
+
+  @Test
   fun `second subtitle language saves and rolls back on failure`() = runTest(dispatcher) {
     val api = fake()
     api.settingsValue = api.settingsValue.copy(secondSubtitleLanguage = "en")

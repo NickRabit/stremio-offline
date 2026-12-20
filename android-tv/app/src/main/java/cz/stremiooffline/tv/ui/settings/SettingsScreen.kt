@@ -131,6 +131,7 @@ const val TagSettingsRowStartView = "settings_row_start_view"
 const val TagSettingsRowUpNext = "settings_row_up_next"
 const val TagSettingsRowStillWatching = "settings_row_still_watching"
 const val TagSettingsRowSkipSegments = "settings_row_skip_segments"
+const val TagSettingsRowSubtitleAutoSync = "settings_row_subtitle_auto_sync"
 const val TagSettingsRowHideSpoilers = "settings_row_hide_spoilers"
 const val TagSettingsRowSkipBackSubtitles = "settings_row_skip_back_subtitles"
 const val TagSettingsRowSecondSubtitleLanguage = "settings_row_second_subtitle_language"
@@ -346,6 +347,7 @@ fun SettingsRoute(
     onUpNextAt = viewModel::setUpNextAt,
     onStillWatching = viewModel::setStillWatching,
     onToggleSkipSegmentsAuto = viewModel::toggleSkipSegmentsAuto,
+    onToggleSubtitleAutoSync = viewModel::toggleSubtitleAutoSync,
     onToggleHideSpoilers = viewModel::toggleHideSpoilers,
     onToggleSkipBackSubtitles = viewModel::toggleSkipBackSubtitles,
     onToggleResumePlays = viewModel::toggleResumePlays,
@@ -434,6 +436,7 @@ fun SettingsScreen(
   onUpNextAt: (String) -> Unit,
   onStillWatching: (String) -> Unit,
   onToggleSkipSegmentsAuto: () -> Unit,
+  onToggleSubtitleAutoSync: () -> Unit = {},
   onToggleHideSpoilers: () -> Unit,
   onToggleSkipBackSubtitles: () -> Unit,
   onToggleResumePlays: () -> Unit = {},
@@ -491,6 +494,7 @@ fun SettingsScreen(
   val upNextFocus = remember { FocusRequester() }
   val stillWatchingFocus = remember { FocusRequester() }
   val skipSegmentsFocus = remember { FocusRequester() }
+  val subtitleAutoSyncFocus = remember { FocusRequester() }
   val hideSpoilersFocus = remember { FocusRequester() }
   val skipBackSubtitlesFocus = remember { FocusRequester() }
   val resumeOpenFocus = remember { FocusRequester() }
@@ -780,6 +784,13 @@ fun SettingsScreen(
         value = stringResource(if (state.skipSegmentsAuto) R.string.tv_on else R.string.tv_off),
         onToggle = onToggleSkipSegmentsAuto,
         modifier = Modifier.testTag(TagSettingsRowSkipSegments).focusRequester(skipSegmentsFocus),
+      )
+      ToggleRow(
+        label = stringResource(R.string.settings_subtitle_auto_sync),
+        note = stringResource(R.string.settings_subtitle_auto_sync_hint),
+        value = stringResource(if (state.subtitleAutoSync) R.string.tv_on else R.string.tv_off),
+        onToggle = onToggleSubtitleAutoSync,
+        modifier = Modifier.testTag(TagSettingsRowSubtitleAutoSync).focusRequester(subtitleAutoSyncFocus),
       )
       ToggleRow(
         label = stringResource(R.string.tv_hide_spoilers),

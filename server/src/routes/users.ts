@@ -84,7 +84,8 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
   };
 
   const view = (user: UserRecord, usage = deviceUsage(store.users())) => {
-    const remoteQuality = store.prefs(user.id).remoteQuality;
+    const prefs = store.prefs(user.id);
+    const remoteQuality = prefs.remoteQuality;
     const active = lastActive(user, usage?.lastUse.get(user.id));
     const addonListed = deps.addonUse?.view(user) ? 1 : 0;
     return {
@@ -103,6 +104,7 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
       ...(usage ? { deviceCount: (usage.counts.get(user.id) ?? 0) + addonListed } : {}),
       ...(active ? { lastActiveAt: active } : {}),
       ...(remoteQuality !== undefined ? { remoteQuality } : {}),
+      ...(prefs.subtitleAutoSync !== undefined ? { subtitleAutoSync: prefs.subtitleAutoSync } : {}),
     };
   };
 
@@ -249,8 +251,12 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
     if (remoteQuality !== undefined && remoteQuality !== null && !isRemoteQualitySetting(remoteQuality)) {
       throw remoteQualityInvalid();
     }
-    const onlyRemoteQuality = remoteQuality !== undefined
-      && Object.keys(req.body ?? {}).every((key) => key === "remoteQuality");
+    const subtitleAutoSync = req.body?.subtitleAutoSync;
+    if (subtitleAutoSync !== undefined && typeof subtitleAutoSync !== "boolean") {
+      throw new AppError("The automatic subtitle timing setting is either true or false.", "err.invalidRequest", 400);
+    }
+    const onlyPreferences = (remoteQuality !== undefined || subtitleAutoSync !== undefined)
+      && Object.keys(req.body ?? {}).every((key) => key === "remoteQuality" || key === "subtitleAutoSync");
     // The body's rights are refused here; a key it leaves out keeps the value the record has
     // when the write lands, so the fallback is taken from the record inside the mutator.
     if (req.body?.permissions !== undefined) permissionsOf(req.body.permissions, newUserPermissions());
@@ -263,6 +269,7 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
     let cleanupDevices = false;
     let setChildLatch = false;
     let remoteQualityChanged = false;
+    let subtitleAutoSyncChanged = false;
     const securityChange: SecurityChange | undefined =
       role === "admin" && targetBefore.role === "user"
         ? "adminPromoted"
@@ -276,7 +283,7 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
     await update(
       securityChange ? { change: securityChange, accountId: id } : undefined,
       () => store.update((state) => {
-      if (remoteQuality !== undefined) assertStillAdmin(state.users ?? [], actor);
+      if (remoteQuality !== undefined || subtitleAutoSync !== undefined) assertStillAdmin(state.users ?? [], actor);
       const current = findUserById(state.users ?? [], id);
       if (!current) throw new AppError("That account does not exist.", "err.unknownUser", 404);
       before = current;
@@ -358,9 +365,19 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
           remoteQualityChanged = true;
         }
       }
+      if (subtitleAutoSync !== undefined) {
+        const data = state.userData?.[id] ?? emptyUserData();
+        if (data.prefs.subtitleAutoSync !== subtitleAutoSync) {
+          state.userData = {
+            ...(state.userData ?? {}),
+            [id]: { ...data, prefs: { ...data.prefs, subtitleAutoSync } },
+          };
+          subtitleAutoSyncChanged = true;
+        }
+      }
       if (cleanupDevices) removeAccountFromDevices(state, id, Date.now());
       after = findUserById(state.users ?? [], id)!;
-      if (onlyRemoteQuality && !remoteQualityChanged) return false;
+      if (onlyPreferences && !remoteQualityChanged && !subtitleAutoSyncChanged) return false;
     }));
     // The account that stops being an administrator is no longer reached by the alert itself.
     if (securityChange === "adminDemoted" || securityChange === "adminDisabled") {

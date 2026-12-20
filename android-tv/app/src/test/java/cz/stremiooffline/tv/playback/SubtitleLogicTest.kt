@@ -34,6 +34,18 @@ class SubtitleLogicTest {
   }
 
   @Test
+  fun `automatic sync and stretch are formatted after lang and omitted at their defaults`() {
+    assertEquals(
+      "/api/subtitle/abc?offset=120.000&delay=0.25&lang=cs",
+      SubtitleUrls.addon("abc", 120.0, 0.25, "cs", sync = 0.0, stretch = 1.0),
+    )
+    assertEquals(
+      "/api/subtitle/abc?offset=120.000&delay=0.25&lang=cs&sync=-1.24&stretch=1.012346",
+      SubtitleUrls.addon("abc", 120.0, 0.25, "cs", sync = -1.236, stretch = 1.0123456),
+    )
+  }
+
+  @Test
   fun `a webvtt document is read into cues and the active one is chosen`() {
     val cues = parseVtt(
       """

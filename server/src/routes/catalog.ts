@@ -31,7 +31,7 @@ import { tmdbExternalIdResult, tmdbGallery } from "../tmdb.js";
 import { tmdbIds } from "../tmdb-ids.js";
 import type { MetaItem, StreamItem } from "../types.js";
 import { subtitleVtt } from "../subtitle-text.js";
-import { shiftVtt } from "../vtt.js";
+import { shiftVtt, transformVtt } from "../vtt.js";
 import { listedLocalCopyEvidence } from "../local-copy-admission.js";
 import { listedAddonSourceEvidence } from "../source-addon-evidence.js";
 import { ruleSnapshots, ruleVerdictsForProfiles, sourceVideoFacts } from "../source-rule-verdict.js";
@@ -74,17 +74,100 @@ export interface CatalogDeps extends RouteContext {
 
 const SUBTITLE_MAX_BYTES = 2 * 1024 * 1024;
 const SUBTITLE_DEADLINE_MS = 20_000;
+const SUBTITLE_SYNC_LIMIT_S = 90;
+const SUBTITLE_STRETCH_MIN = 0.95;
+const SUBTITLE_STRETCH_MAX = 1.05;
 const SVG_CONTENT_SECURITY_POLICY = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 const TMDB_ID = /^[1-9]\d{0,9}$/;
 
 const malformedPersonRequest = () =>
   new AppError("The request was not understood.", "err.invalidRequest", 400);
 
+export interface SubtitleReadDeps {
+  currentUser: CatalogDeps["currentUser"];
+  libraryTarget: CatalogDeps["libraryTarget"];
+  ownerOf: CatalogDeps["ownerOf"];
+  requireAccess: CatalogDeps["requireAccess"];
+}
+
+export async function readSubtitleVtt(
+  resource: { id: string; stream: StreamItem },
+  req: express.Request,
+  lang: string | undefined,
+  signal: AbortSignal,
+  deps: SubtitleReadDeps,
+): Promise<string> {
+  requireSubtitleAccess(resource, req, deps);
+  const raw = resource.stream.url!;
+  if (raw.startsWith("file://")) {
+    const key = raw.slice(7);
+    const parsed = parseLibraryPath(key);
+    const target = await deps.libraryTarget(key, deps.currentUser(req));
+    const text = subtitleVtt(await readFile(target), lang);
+    signal.throwIfAborted();
+    const need = contentOf(resource.stream);
+    if (parsed) need.libraryId = parsed.libraryId;
+    deps.requireAccess(req, need);
+    mediaResources.get(resource.id, deps.ownerOf(req).sid, "subtitle");
+    return text;
+  }
+
+  const downloaded = await guardedBody<Buffer | null>(
+    raw,
+    {},
+    async (response, downloadSignal) => {
+      if (!response.ok) {
+        cancelResponseBody(response);
+        return null;
+      }
+      return readMediaBytes(response, SUBTITLE_MAX_BYTES, downloadSignal);
+    },
+    { signal, deadlineMs: SUBTITLE_DEADLINE_MS },
+  );
+  if (downloaded === null) throw new Error("Subtitle source unavailable.");
+  const text = subtitleVtt(downloaded, lang);
+  requireSubtitleAccess(resource, req, deps);
+  return text;
+}
+
+function requireSubtitleAccess(
+  resource: { id: string; stream: StreamItem },
+  req: express.Request,
+  deps: SubtitleReadDeps,
+): void {
+  deps.requireAccess(req, { addonKey: resource.stream.addonKey });
+  mediaResources.get(resource.id, deps.ownerOf(req).sid, "subtitle");
+}
+
+const optionalSync = (value: unknown): number | undefined => {
+  if (typeof value !== "string" || value.trim() === "") return undefined;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed >= -SUBTITLE_SYNC_LIMIT_S && parsed <= SUBTITLE_SYNC_LIMIT_S ? parsed : undefined;
+};
+
+const optionalStretch = (value: unknown): number | undefined => {
+  if (typeof value !== "string" || value.trim() === "") return undefined;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed >= SUBTITLE_STRETCH_MIN && parsed <= SUBTITLE_STRETCH_MAX ? parsed : undefined;
+};
+
 export function registerCatalogRoutes(app: express.Application, deps: CatalogDeps): void {
   const { store, currentUser, cachedMeta, prefsOf, libraryTarget, nestedHidden, ownerOf, trackMedia, libraryKey, localCopies, ownedTitles, localCopyFacts, libraryUnits, ownRecord, metaStore, externalIds, connectivity, subtitleDelay, mediaSources, requireAccess } = deps;
   const imageProxy = deps.imageProxy ?? images;
   const catalogPages = deps.catalogPages ?? new CatalogPageCache();
   const orderSource = storeOrderSource(store);
+  const subtitleReadDeps: SubtitleReadDeps = { currentUser, libraryTarget, ownerOf, requireAccess };
+  const serveSubtitle = (text: string, req: express.Request): string => {
+    const offset = Number(req.query.offset) || 0;
+    const delay = subtitleDelay(req.query.delay);
+    const sync = optionalSync(req.query.sync);
+    const stretch = optionalStretch(req.query.stretch);
+    if (sync !== undefined || stretch !== undefined) {
+      return transformVtt(text, { offset, delay, sync: sync ?? 0, stretch: stretch ?? 1 });
+    }
+    const shift = offset - delay;
+    return shift ? shiftVtt(text, shift) : text;
+  };
 
   /** The addons this caller may use, read once per request. A disabled addon is left out
    *  later by the helpers that honour `enabled`; visibility narrows an enabled addon only. */
@@ -668,8 +751,7 @@ export function registerCatalogRoutes(app: express.Application, deps: CatalogDep
       res.once("close", () => { if (!res.writableEnded) controller.abort(); });
       const asset = await mediaSources.readSubtitle(resource.stream, owner, controller.signal);
       let text = subtitleVtt(asset.bytes, subtitleLanguage(req.query.lang));
-      const shift = (Number(req.query.offset) || 0) - subtitleDelay(req.query.delay);
-      if (shift) text = shiftVtt(text, shift);
+      text = serveSubtitle(text, req);
       // The session, the grant and the resource are all re-read after the await and the
       // conversion, so a revocation that landed while the bytes were in flight refuses.
       requireAccess(req, need);
@@ -680,47 +762,14 @@ export function registerCatalogRoutes(app: express.Application, deps: CatalogDep
         .setHeader("x-content-type-options", "nosniff")
         .send(text);
     }
-    // Re-checked against the addon it came from, the way a stream is: the resource may have
-    // been minted while the account still had it.
-    requireAccess(req, { addonKey: resource.stream.addonKey });
     trackMedia(owner, res, resource.parent ?? resource.id);
-    const raw = resource.stream.url!;
-    if (raw.startsWith("file://")) {
-      const key = raw.slice(7);
-      const parsed = parseLibraryPath(key);
-      const target = await libraryTarget(key, currentUser(req));
-      let text = subtitleVtt(await readFile(target), subtitleLanguage(req.query.lang));
-      // Shifted like an addon's: the player asks with the same offset and delay for both.
-      const shift = (Number(req.query.offset) || 0) - subtitleDelay(req.query.delay);
-      if (shift) text = shiftVtt(text, shift);
-      const need = contentOf(resource.stream);
-      if (parsed) need.libraryId = parsed.libraryId;
-      requireAccess(req, need);
-      mediaResources.get(resource.id, owner.sid, "subtitle");
-      if (res.destroyed || res.writableEnded) return;
-      return void res.type("text/vtt; charset=utf-8").setHeader("x-content-type-options", "nosniff").send(text);
-    }
     const disconnect = routeDisconnectSignal(req, res);
     try {
       if (disconnect.signal.aborted) return;
-      const downloaded = await guardedBody<Buffer | null>(
-        raw,
-        {},
-        async (response, signal) => {
-          if (!response.ok) {
-            cancelResponseBody(response);
-            return null;
-          }
-          return readMediaBytes(response, SUBTITLE_MAX_BYTES, signal);
-        },
-        { signal: disconnect.signal, deadlineMs: SUBTITLE_DEADLINE_MS },
+      const text = serveSubtitle(
+        await readSubtitleVtt(resource, req, subtitleLanguage(req.query.lang), disconnect.signal, subtitleReadDeps),
+        req,
       );
-      if (downloaded === null) throw new Error("Subtitle source unavailable.");
-      let text = subtitleVtt(downloaded, subtitleLanguage(req.query.lang));
-      const shift = (Number(req.query.offset) || 0) - subtitleDelay(req.query.delay);
-      if (shift) text = shiftVtt(text, shift);
-      requireAccess(req, { addonKey: resource.stream.addonKey });
-      mediaResources.get(resource.id, owner.sid, "subtitle");
       if (disconnect.signal.aborted || res.destroyed || res.writableEnded) return;
       res.type("text/vtt; charset=utf-8")
         .setHeader("cache-control", "private, no-store")

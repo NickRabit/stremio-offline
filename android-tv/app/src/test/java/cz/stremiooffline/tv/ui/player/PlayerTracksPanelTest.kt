@@ -62,8 +62,14 @@ class PlayerTracksPanelTest {
   private var subtitleCalls = mutableListOf<SubtitleChoice>()
   private var delayCalls = mutableListOf<Double>()
   private var closes = 0
+  private var undoAutoSyncCalls = 0
 
-  private fun mount(subtitle: SubtitleChoice = SubtitleChoice.Embedded(0), delayEnabled: Boolean = true) {
+  private fun mount(
+    subtitle: SubtitleChoice = SubtitleChoice.Embedded(0),
+    delayEnabled: Boolean = true,
+    autoSyncLine: String? = null,
+    onUndoAutoSync: (() -> Unit)? = null,
+  ) {
     compose.setContent {
       PlayerTracksPanel(
         audioTracks = audio,
@@ -74,6 +80,8 @@ class PlayerTracksPanelTest {
         capabilities = capabilities,
         delay = 0.0,
         delayEnabled = delayEnabled,
+        autoSyncLine = autoSyncLine,
+        onUndoAutoSync = onUndoAutoSync,
         onAudio = { audioCalls += it },
         onSubtitle = { subtitleCalls += it },
         onDelay = { delayCalls += it },
@@ -121,6 +129,74 @@ class PlayerTracksPanelTest {
     compose.waitForIdle()
 
     assertEquals(listOf(0.25, -0.25), delayCalls)
+  }
+
+  @Test
+  fun `DOWN reaches the automatic timing row before the delay row`() {
+    mount(autoSyncLine = "Timed automatically: +1.24 s", onUndoAutoSync = { undoAutoSyncCalls += 1 })
+
+    compose.onNodeWithTag(addonRowTag(0)).requestFocus()
+    compose.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
+    compose.waitForIdle()
+
+    compose.onNodeWithTag(TagAutoSyncRow).assertIsFocused()
+    compose.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(TagDelayRow).assertIsFocused()
+  }
+
+  @Test
+  fun `ENTER on the automatic timing row undoes it`() {
+    mount(autoSyncLine = "Timed automatically: +1.24 s", onUndoAutoSync = { undoAutoSyncCalls += 1 })
+
+    compose.onNodeWithTag(TagAutoSyncRow).requestFocus()
+    compose.onRoot().performKeyInput { pressKey(Key.Enter) }
+    compose.waitForIdle()
+
+    assertEquals(1, undoAutoSyncCalls)
+    compose.onNodeWithText("Undo").assertExists()
+  }
+
+  @Test
+  fun `undoing the automatic timing hands focus to the delay row, not to the player behind`() {
+    var line by mutableStateOf<String?>("Timed automatically: +1.24 s")
+    compose.setContent {
+      PlayerTracksPanel(
+        audioTracks = audio,
+        audioTrackIndex = 1,
+        subtitleTracks = embedded,
+        subtitle = SubtitleChoice.Addon("sid"),
+        addonSubtitles = addons,
+        capabilities = capabilities,
+        delay = 0.0,
+        delayEnabled = true,
+        autoSyncLine = line,
+        onUndoAutoSync = { undoAutoSyncCalls += 1; line = null },
+        onAudio = {},
+        onSubtitle = {},
+        onDelay = { delayCalls += it },
+        onClose = {},
+      )
+    }
+
+    compose.onNodeWithTag(TagAutoSyncRow).requestFocus()
+    compose.onRoot().performKeyInput { pressKey(Key.Enter) }
+    compose.waitForIdle()
+
+    assertEquals(1, undoAutoSyncCalls)
+    compose.onNodeWithTag(TagAutoSyncRow).assertDoesNotExist()
+    compose.onNodeWithTag(TagDelayRow).assertIsFocused()
+    compose.onRoot().performKeyInput { pressKey(Key.DirectionRight) }
+    compose.waitForIdle()
+    assertEquals(listOf(0.25), delayCalls)
+  }
+
+  @Test
+  fun `an automatic timing line without undo is not focusable`() {
+    mount(autoSyncLine = "Timing the subtitle…")
+
+    compose.onNodeWithTag(TagAutoSyncRow).assertExists()
+    assertTrue(compose.onAllNodes(hasTestTag(TagAutoSyncRow) and isFocusable()).fetchSemanticsNodes().isEmpty())
   }
 
   @Test

@@ -239,6 +239,11 @@ player.subtitles
 player.subtitlesOff
 player.subtitleDelay
 player.subtitleInStep
+player.subtitleSyncMeasuring
+player.subtitleSyncShifted
+player.subtitleSyncInStep
+player.subtitleSyncUnsure
+player.subtitleSyncUndo
 player.fromAddon
 player.chapters
 player.chapterNumber
@@ -285,6 +290,8 @@ settings.subtitleLanguage
 settings.subtitleFallback
 settings.subtitleFallbackNone
 settings.subtitleMenuPreferred
+settings.subtitleAutoSync
+settings.subtitleAutoSyncHint
 player.subtitlesMoreLanguages
 settings.streamSort
 settings.defaultRulesHint

@@ -2965,6 +2965,37 @@ test("a subtitle beside a library file is shifted to the playing position like a
   assert.match(fromSrt, /00:00:05\.000 --> 00:00:07\.000/);
 });
 
+test("a library subtitle applies sync and stretch while invalid values leave the bytes unchanged", async (t) => {
+  const folder = await mkdtemp(path.join(os.tmpdir(), "subtitle-sync-serving-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const file = path.join(folder, "Film.vtt");
+  const original = Buffer.from("WEBVTT\r\n\r\n00:10:00.000 --> 00:10:02.000\r\nfirst\r\n");
+  await writeFile(file, original);
+  const subtitleId = mediaResources.add({ url: `file://${file}` }, subtitleOwner, "subtitle");
+  t.after(() => mediaResources.remove(subtitleId));
+  const harness = await mount();
+  t.after(harness.close);
+
+  const plain = Buffer.from(await (await api(harness.base, `/api/subtitle/${subtitleId}`)).arrayBuffer());
+  assert.equal(plain.equals(original), true);
+  const invalid = Buffer.from(await (await api(harness.base, `/api/subtitle/${subtitleId}?sync=91&stretch=1.5`)).arrayBuffer());
+  assert.equal(invalid.equals(original), true);
+  const corrected = await (await api(harness.base, `/api/subtitle/${subtitleId}?sync=60&stretch=1.05`)).text();
+  assert.match(corrected, /00:11:30\.000 --> 00:11:32\.100/);
+});
+
+test("an addon subtitle applies sync and stretch", async (t) => {
+  const subtitleId = externalSubtitle(`https://subtitle-transform.example/movie.srt`);
+  t.after(() => mediaResources.remove(subtitleId));
+  const harness = await mount();
+  t.after(harness.close);
+
+  await withStubbedAddons(() => new Response("100\r\n00:01:40,000 --> 00:01:42,000\r\ntext\r\n"), async () => {
+    const text = await (await api(harness.base, `/api/subtitle/${subtitleId}?sync=-5&stretch=0.95`)).text();
+    assert.match(text, /00:01:30\.000 --> 00:01:31\.900/);
+  });
+});
+
 test("a subtitle that is not UTF-8 is read in the code page of the language it is shown under", async (t) => {
   const folder = await mkdtemp(path.join(os.tmpdir(), "legacy-subtitle-"));
   t.after(() => rm(folder, { recursive: true, force: true }));

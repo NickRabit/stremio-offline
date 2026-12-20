@@ -12,7 +12,7 @@ export function mergeSettings(current: Settings, update: Partial<Settings>, patc
 }
 
 /** Optional keys one account's settings carry only when that account set them. */
-const ACCOUNT_OPTIONAL = ["subtitleStyle", "subtitleStyleHdr", "remoteQuality", "streamSortAway"] as const;
+const ACCOUNT_OPTIONAL = ["subtitleAutoSync", "subtitleStyle", "subtitleStyleHdr", "remoteQuality", "streamSortAway"] as const;
 
 /** A full settings answer laid over `current`: an optional key the answer leaves out is the
  *  signed-in account's default, never a value kept from whoever was signed in before. */

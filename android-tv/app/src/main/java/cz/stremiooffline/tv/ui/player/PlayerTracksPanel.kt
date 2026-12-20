@@ -53,6 +53,7 @@ import kotlinx.coroutines.android.awaitFrame
 
 const val TagTracksPanel = "tracks_panel"
 const val TagDelayRow = "tracks_delay"
+const val TagAutoSyncRow = "tracks_auto_sync"
 fun audioRowTag(index: Int) = "tracks_audio_$index"
 fun embeddedRowTag(index: Int) = "tracks_sub_e$index"
 fun addonRowTag(index: Int) = "tracks_sub_a$index"
@@ -192,6 +193,8 @@ fun PlayerTracksPanel(
   preferredOnly: Boolean = false,
   preferred: String? = null,
   second: String? = null,
+  autoSyncLine: String? = null,
+  onUndoAutoSync: (() -> Unit)? = null,
 ) {
   val entry = tracksEntry(audioTracks, audioTrackIndex, subtitleTracks, subtitle, addonSubtitles)
   val addonLabels = addonSubtitleLabels(addonSubtitles)
@@ -199,6 +202,9 @@ fun PlayerTracksPanel(
   var showAll by rememberSaveable { mutableStateOf(false) }
   var focusRevealed by remember { mutableStateOf(false) }
   val revealFocus = remember { FocusRequester() }
+  // Undo removes the focused automatic-timing row; focus moves to the delay row below it first,
+  // or it would fall out of the panel onto the seek bar behind.
+  val delayFocus = remember { FocusRequester() }
   val languages = subtitleLanguageOrder(preferred, second).toSet()
 
   fun preferredEmbedded(index: Int, track: DescriptorTrack): Boolean {
@@ -363,7 +369,70 @@ fun PlayerTracksPanel(
         }
       }
 
-      item(key = "delay") { DelayRow(delay = delay, enabled = delayEnabled, onDelay = onDelay) }
+      if (autoSyncLine != null) {
+        item(key = "autoSync") {
+          AutoSyncRow(
+            line = autoSyncLine,
+            onUndo = onUndoAutoSync?.let { undo ->
+              {
+                if (delayEnabled) runCatching { delayFocus.requestFocus() }
+                undo()
+              }
+            },
+          )
+        }
+      }
+      item(key = "delay") { DelayRow(delay = delay, enabled = delayEnabled, onDelay = onDelay, focusRequester = delayFocus) }
+    }
+  }
+}
+
+@Composable
+private fun AutoSyncRow(line: String, onUndo: (() -> Unit)?) {
+  var focused by remember { mutableStateOf(false) }
+  val focusable = onUndo != null
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .testTag(TagAutoSyncRow)
+      .then(
+        if (focusable) {
+          Modifier
+            .onFocusChanged { focused = it.isFocused }
+            .focusable()
+            .semantics { this[OsdFocused] = focused }
+            .onPreviewKeyEvent { event ->
+              if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+              when (event.key) {
+                Key.DirectionCenter, Key.Enter -> {
+                  onUndo?.invoke()
+                  true
+                }
+                else -> false
+              }
+            }
+            .then(if (focused) Modifier.background(Tokens.Panel2, RoundedCornerShape(8.dp)) else Modifier)
+        } else {
+          Modifier
+        },
+      )
+      .padding(horizontal = 12.dp, vertical = 10.dp),
+    horizontalArrangement = Arrangement.SpaceBetween,
+  ) {
+    Text(
+      line,
+      color = Tokens.Muted,
+      fontSize = 13.sp,
+      fontWeight = FontWeight.SemiBold,
+      modifier = Modifier.weight(1f),
+    )
+    if (onUndo != null) {
+      Text(
+        stringResource(R.string.player_subtitle_sync_undo),
+        color = Tokens.Accent,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Bold,
+      )
     }
   }
 }
@@ -371,7 +440,7 @@ fun PlayerTracksPanel(
 /** The delay row: LEFT/RIGHT change it by a quarter of a second, and it is disabled while only
  *  an embedded track the client draws itself is playing. */
 @Composable
-private fun DelayRow(delay: Double, enabled: Boolean, onDelay: (Double) -> Unit) {
+private fun DelayRow(delay: Double, enabled: Boolean, onDelay: (Double) -> Unit, focusRequester: FocusRequester) {
   var focused by remember { mutableStateOf(false) }
   val label = stringResource(R.string.player_subtitle_delay)
   val disabled = stringResource(R.string.tv_delay_embedded)
@@ -380,6 +449,7 @@ private fun DelayRow(delay: Double, enabled: Boolean, onDelay: (Double) -> Unit)
     modifier = Modifier
       .fillMaxWidth()
       .testTag(TagDelayRow)
+      .focusRequester(focusRequester)
       // Observes the row's own focus target, so it has to sit before `focusable()`.
       .onFocusChanged { focused = it.isFocused }
       .focusable(enabled)

@@ -309,6 +309,7 @@ interface Session {
   splitLayout?: boolean;
   ending?: { generation: number; short: boolean; failed?: boolean; reached?: number };
   ledger?: ConversionLedger;
+  conversionStarting?: boolean;
 }
 
 /** Main and Main 10 are two different codecs to a browser. A ten-bit stream must not be copied
@@ -492,6 +493,7 @@ function overlaps(a: string, b: string): boolean {
 export class PlaybackManager {
   private previews = new PlayerPreviews();
   private sessions = new Map<string, Session>();
+  private readonly stopListeners = new Map<string, Set<() => void>>();
   /** Conversions this manager SIGKILLed after they timed out. Their exit event can lag behind the
    *  retry, and a process already sent SIGKILL is not one the purge has to protect. */
   private readonly abandoned = new WeakSet<ChildProcess>();
@@ -1298,6 +1300,39 @@ export class PlaybackManager {
     return this.previews.frame(id, this.localUrl(this.proxyPath(session.stream)), at, signal);
   }
 
+  syncSource(id: string): {
+    url: string;
+    library: boolean;
+    libraryKey?: string;
+    duration?: number;
+    audioTracks: Track[];
+  } | undefined {
+    const session = this.playing(id);
+    if (!session) return undefined;
+    const library = session.stream.url?.startsWith("file://") ?? false;
+    return {
+      url: this.localUrl(this.proxyPath(session.stream)),
+      library,
+      ...(library ? { libraryKey: session.stream.url!.slice(7) } : {}),
+      ...(session.info?.duration === undefined ? {} : { duration: session.info.duration }),
+      audioTracks: session.info?.audioTracks ?? [],
+    };
+  }
+
+  conversionStarting(): boolean {
+    return [...this.sessions.values()].some((session) => !session.stopped && session.conversionStarting === true);
+  }
+
+  onStopped(id: string, listener: () => void): () => void {
+    const listeners = this.stopListeners.get(id) ?? new Set<() => void>();
+    listeners.add(listener);
+    this.stopListeners.set(id, listeners);
+    return () => {
+      listeners.delete(listener);
+      if (listeners.size === 0) this.stopListeners.delete(id);
+    };
+  }
+
   touch(id: string) {
     const session = this.sessions.get(id);
     if (session) { session.lastAccess = Date.now(); session.claimed = true; }
@@ -1325,6 +1360,11 @@ export class PlaybackManager {
     session.stopped = true;
     this.resume(session);
     this.sessions.delete(id);
+    const listeners = this.stopListeners.get(id);
+    this.stopListeners.delete(id);
+    for (const listener of listeners ?? []) {
+      try { listener(); } catch (error) { log("WARN", "A playback stop listener failed", { id, error }); }
+    }
     await Promise.all([this.sidecars.stop(id), this.kill(session)]);
     this.onStop(id);
     await session.operations.wait();
@@ -2072,6 +2112,15 @@ export class PlaybackManager {
   }
 
   private async spawnAt(session: Session, offset: number): Promise<string> {
+    session.conversionStarting = true;
+    try {
+      return await this.spawnAtNow(session, offset);
+    } finally {
+      session.conversionStarting = false;
+    }
+  }
+
+  private async spawnAtNow(session: Session, offset: number): Promise<string> {
     await this.capabilitiesReady();
     this.assertActive(session);
     session.generationSequence = Math.max(session.generationSequence ?? 0, session.generation) + 1;
