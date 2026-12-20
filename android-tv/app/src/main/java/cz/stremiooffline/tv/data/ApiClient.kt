@@ -211,6 +211,14 @@ class ApiClient(
   /** The version `/api/status` reports, read for the Settings screen's mismatch line. */
   override suspend fun serverVersion(): String = status().version
 
+  override suspend fun network(): Boolean {
+    val answer = request(Request.Builder().url(address.resolve("/api/network")).get().build())
+      .decode<NetworkResponseDto>() ?: throw ApiError(ApiFailure.Generic)
+    val away = answer.away ?: throw ApiError(ApiFailure.Generic)
+    NetworkPlace.note(away)
+    return away
+  }
+
   suspend fun login(username: String, password: String, deviceName: String? = null): LoginResult {
     val started = System.currentTimeMillis()
     val payload = json.encodeToString(LoginRequest.serializer(), LoginRequest(username, password, true, deviceName))
@@ -1497,6 +1505,7 @@ class ApiClient(
       }
 
       override fun onResponse(call: okhttp3.Call, response: Response) {
+        if (response.isSuccessful) NetworkPlace.note(response.header("x-network"))
         continuation.resume(response) { _, response, _ -> closeOffMain(response) }
       }
     })
@@ -1562,6 +1571,9 @@ private data class PollRequest(val revision: Int)
 
 @Serializable
 private data class PageRevision(val revision: Int = 0)
+
+@Serializable
+private data class NetworkResponseDto(val away: Boolean? = null)
 
 /** The PATCH body's own shape: `null` clears the arrangement. */
 @Serializable

@@ -72,6 +72,7 @@ const val TagSourcesEmpty = "catalog_sources_empty"
 const val TagSourcesLoading = "catalog_sources_loading"
 const val TagSourcesFilters = "catalog_sources_filters"
 const val TagSourcesCount = "catalog_sources_count"
+const val TagSourcesAwayOrder = "catalog_sources_away_order"
 const val TagSourceFilterOptions = "catalog_source_filter_options"
 
 fun sourceRowTag(index: Int): String = "source_row_$index"
@@ -128,6 +129,7 @@ fun SourcesPanel(
   canSaveToLibrary: (StreamDto) -> Boolean = { false },
   /** The rules profile whose break the row names, or null when this sort shows no note. */
   ruleNoteProfileId: String? = null,
+  awayOrder: String? = null,
   modifier: Modifier = Modifier,
   initialFocus: FocusRequester? = null,
 ) {
@@ -217,6 +219,14 @@ fun SourcesPanel(
           }
         },
       )
+      if (awayOrder != null && filters.isNotEmpty()) {
+        Text(
+          awayOrder,
+          color = Tokens.Muted,
+          fontSize = 10.sp,
+          modifier = Modifier.padding(top = 6.dp).testTag(TagSourcesAwayOrder),
+        )
+      }
       Spacer(Modifier.height(8.dp))
     }
     LazyColumn(
@@ -849,6 +859,8 @@ internal class SourceFilterState {
   }
 
   fun isDefault(): Boolean = addon.isEmpty() && language.isEmpty() && sort == null
+
+  fun isDefaultSort(): Boolean = sort == null
 
   fun reset() {
     addon = ""

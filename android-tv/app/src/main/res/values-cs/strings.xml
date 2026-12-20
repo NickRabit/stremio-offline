@@ -307,6 +307,14 @@
   <string name="settings_stream_sort_device">Na tomto zařízení</string>
   <string name="settings_stream_sort_device_hint">Platí jen pro přehrávání na tomto zařízení. Stahování se řídí nastavením účtu.</string>
   <string name="settings_stream_sort_device_account">Podle účtu</string>
+  <string name="settings_stream_sort_away">Mimo domácí síť</string>
+  <string name="settings_stream_sort_away_hint">Přehrávání mimo domácí síť použije toto pořadí, třeba menší soubory. Stahování se řídí pravidly účtu.</string>
+  <string name="settings_stream_sort_away_same">Stejně jako doma</string>
+  <string name="settings_stream_sort_away_device">Mimo domácí síť na tomto zařízení</string>
+  <string name="settings_stream_sort_away_device_hint">Platí jen pro přehrávání na tomto zařízení mimo domácí síť.</string>
+  <string name="settings_network_home">Toto zařízení je teď doma.</string>
+  <string name="settings_network_away">Toto zařízení je teď mimo domácí síť.</string>
+  <string name="sources_away_order">Mimo domov: %1$s</string>
   <string name="settings_start_view">Úvodní stránka</string>
   <string name="settings_up_next_at">Nabídnout další díl</string>
   <string name="settings_up_next_end">Až díl skončí</string>

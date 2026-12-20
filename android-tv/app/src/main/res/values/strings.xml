@@ -301,6 +301,14 @@
   <string name="settings_stream_sort_device">On this device</string>
   <string name="settings_stream_sort_device_hint">Only for playback on this device. Downloads keep the account\'s rules.</string>
   <string name="settings_stream_sort_device_account">Same as account</string>
+  <string name="settings_stream_sort_away">Away from home</string>
+  <string name="settings_stream_sort_away_hint">Playback outside the home network uses this order, for example smaller files. Downloads keep the account\'s rules.</string>
+  <string name="settings_stream_sort_away_same">Same as at home</string>
+  <string name="settings_stream_sort_away_device">Away from home on this device</string>
+  <string name="settings_stream_sort_away_device_hint">Only for playback on this device outside the home network.</string>
+  <string name="settings_network_home">This device is now at home.</string>
+  <string name="settings_network_away">This device is now away from home.</string>
+  <string name="sources_away_order">Away from home: %1$s</string>
   <string name="settings_start_view">Start page</string>
   <string name="settings_up_next_at">Offer the next episode</string>
   <string name="settings_up_next_end">When the episode ends</string>

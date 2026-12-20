@@ -39,6 +39,7 @@ import okio.BufferedSource
 import okio.ForwardingSource
 import okio.buffer
 import org.junit.After
+import org.junit.Before
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -53,8 +54,14 @@ class ApiClientTest {
 
   private val DESCRIPTOR = """{"id":"p1","url":"stream.mp4"}"""
 
+  @Before
+  fun resetNetwork() {
+    NetworkPlace.resetForTests()
+  }
+
   @After
   fun shutdown() {
+    NetworkPlace.resetForTests()
     server.shutdown()
   }
 
@@ -62,6 +69,21 @@ class ApiClientTest {
   fun `status answers with the version`() = runTest {
     server.enqueue(MockResponse().setBody("""{"status":"ok","version":"0.5.36","restricted":false}"""))
     assertEquals("0.5.36", client(start()).status().version)
+  }
+
+  @Test
+  fun `a network header on any successful response updates the place`() = runTest {
+    server.enqueue(MockResponse().setBody("[]").addHeader("x-network", "away"))
+    client(start()).addons()
+    assertTrue(NetworkPlace.away.value)
+  }
+
+  @Test
+  fun `network reads and notes the answer`() = runTest {
+    server.enqueue(MockResponse().setBody("""{"away":true}"""))
+    assertTrue(client(start()).network())
+    assertEquals("/api/network", server.takeRequest().path)
+    assertTrue(NetworkPlace.away.value)
   }
 
   @Test

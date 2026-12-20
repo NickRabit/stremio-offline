@@ -54,6 +54,22 @@ class SettingsViewModelTest {
   }
 
   @Test
+  fun `a failed away source order write restores the old order`() = runTest(dispatcher) {
+    val api = fake()
+    api.settingsValue = api.settingsValue.copy(streamSortAway = "rule:balanced")
+    api.settingsFailure = ApiFailure.Forbidden
+    val viewModel = SettingsViewModel(api, onLocale = {})
+    advanceUntilIdle()
+
+    viewModel.setStreamSortAway("size-asc")
+    advanceUntilIdle()
+
+    assertEquals(listOf("streamSortAway" to "size-asc"), api.settingsPatches)
+    assertEquals("rule:balanced", viewModel.state.streamSortAway)
+    assertEquals(ApiFailure.Forbidden, viewModel.state.error)
+  }
+
+  @Test
   fun `a write that lands clears an earlier failure`() = runTest(dispatcher) {
     val api = fake()
     api.settingsFailure = ApiFailure.Generic

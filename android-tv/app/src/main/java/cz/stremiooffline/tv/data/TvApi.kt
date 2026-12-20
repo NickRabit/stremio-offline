@@ -304,6 +304,8 @@ interface TvApi : LibraryApi, FavoritesApi, ListsApi, TitleStatusApi, TrackerApi
   fun url(path: String): String
   /** The server's own version from `/api/status`. */
   suspend fun serverVersion(): String
+  /** Whether this device is outside the home networks (`GET /api/network`). */
+  suspend fun network(): Boolean
   suspend fun librarySource(path: String): SourceDto
   suspend fun avatarPresets(): List<String>
   suspend fun setAvatar(preset: String?): AvatarDto?

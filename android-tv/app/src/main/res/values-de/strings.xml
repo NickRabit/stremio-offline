@@ -301,6 +301,14 @@
   <string name="settings_stream_sort_device">Auf diesem Gerät</string>
   <string name="settings_stream_sort_device_hint">Gilt nur für die Wiedergabe auf diesem Gerät. Downloads folgen den Kontoeinstellungen.</string>
   <string name="settings_stream_sort_device_account">Wie im Konto</string>
+  <string name="settings_stream_sort_away">Außerhalb des Heimnetzes</string>
+  <string name="settings_stream_sort_away_hint">Die Wiedergabe außerhalb des Heimnetzes nutzt diese Reihenfolge, etwa kleinere Dateien. Downloads folgen den Regeln des Kontos.</string>
+  <string name="settings_stream_sort_away_same">Wie zu Hause</string>
+  <string name="settings_stream_sort_away_device">Außerhalb des Heimnetzes auf diesem Gerät</string>
+  <string name="settings_stream_sort_away_device_hint">Nur für die Wiedergabe auf diesem Gerät außerhalb des Heimnetzes.</string>
+  <string name="settings_network_home">Dieses Gerät ist gerade zu Hause.</string>
+  <string name="settings_network_away">Dieses Gerät ist gerade außerhalb des Heimnetzes.</string>
+  <string name="sources_away_order">Unterwegs: %1$s</string>
   <string name="settings_start_view">Startseite</string>
   <string name="settings_up_next_at">Nächste Folge anbieten</string>
   <string name="settings_up_next_end">Wenn die Folge endet</string>

@@ -36,6 +36,7 @@ data class SettingsState(
   val subtitleMenuPreferredOnly: Boolean = false,
   /** Wire value of the account's default source order: `rule:<id>`, a fixed order, or legacy `recommended`. */
   val streamSort: String? = null,
+  val streamSortAway: String? = null,
   val startView: String? = null,
   val upNextAt: String? = null,
   val stillWatching: String? = null,
@@ -150,6 +151,7 @@ class SettingsViewModel(
         secondSubtitleLanguage = settings?.secondSubtitleLanguage,
         subtitleMenuPreferredOnly = settings?.subtitleMenuPreferredOnly ?: false,
         streamSort = settings?.streamSort,
+        streamSortAway = settings?.streamSortAway,
         startView = settings?.startView,
         upNextAt = settings?.upNextAt,
         stillWatching = settings?.stillWatching,
@@ -397,6 +399,19 @@ class SettingsViewModel(
         answer.streamSort?.let { state = state.copy(streamSort = it) }
       } catch (error: ApiError) {
         state = state.copy(streamSort = before, error = error.failure)
+      }
+    }
+  }
+
+  fun setStreamSortAway(value: String) {
+    val before = state.streamSortAway
+    state = state.copy(streamSortAway = value, error = null)
+    viewModelScope.launch {
+      try {
+        val answer = api.updateSettings("streamSortAway", value)
+        state = state.copy(streamSortAway = answer.streamSortAway)
+      } catch (error: ApiError) {
+        state = state.copy(streamSortAway = before, error = error.failure)
       }
     }
   }

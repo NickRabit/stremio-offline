@@ -111,6 +111,8 @@ object Streams {
 
   data class StreamFilters(val addon: String = "", val language: String = "", val sort: StreamSort = StreamSort.FirstRule)
 
+  data class SortOrders(val order: String?, val home: String?, val awayInForce: Boolean)
+
   /** [FirstRule] becomes the first profile id. It stays unresolved when [profileIds] is empty. */
   fun resolveRuleSort(sort: StreamSort, profileIds: List<String>): StreamSort {
     if (sort !is StreamSort.FirstRule) return sort
@@ -126,6 +128,33 @@ object Streams {
     if (parsed == StreamSort.FirstRule) return account
     if (parsed is StreamSort.Rule && profileIds.isNotEmpty() && parsed.profileId !in profileIds) return account
     return device
+  }
+
+  private fun applicableAway(value: String?, profileIds: List<String>): String? {
+    if (value.isNullOrBlank()) return null
+    val parsed = StreamSort.of(value)
+    if (parsed == StreamSort.FirstRule) return null
+    if (parsed is StreamSort.Rule && profileIds.isNotEmpty() && parsed.profileId !in profileIds) return null
+    return value
+  }
+
+  fun effectiveOrders(
+    account: String?,
+    accountAway: String?,
+    device: String?,
+    deviceAway: String?,
+    profileIds: List<String>,
+    away: Boolean,
+  ): SortOrders {
+    val home = effectiveSort(account, device, profileIds)
+    val order = if (!away) {
+      home
+    } else {
+      applicableAway(deviceAway, profileIds)
+        ?: applicableAway(accountAway, profileIds)
+        ?: home
+    }
+    return SortOrders(order, home, away && order != home)
   }
 
   /** The profile a rule sort orders and plays by. A size sort, an addon sort and an unresolved
@@ -233,18 +262,30 @@ object Streams {
     streams: List<StreamDto>,
     preferredStableKey: String? = null,
     ruleId: String? = null,
+    fallback: (() -> StreamDto?)? = null,
   ): StreamDto? {
     preferredStableKey?.takeIf { it.isNotBlank() }?.let { key ->
       streams.firstOrNull { it.stableKey == key }
     }?.let { return it }
     val playable = streams.filter { it.playable }
     if (ruleId.isNullOrEmpty() || playable.none { it.rules[ruleId] != null }) {
-      return playable.firstOrNull() ?: streams.firstOrNull()
+      return playable.firstOrNull() ?: fallback?.invoke() ?: streams.firstOrNull()
     }
     // A copy already in a library is the last resort when the rule leaves nothing else to start.
     return playable.firstOrNull { it.rules[ruleId]?.status == "meets" }
       ?: playable.firstOrNull { it.rules[ruleId]?.status == "unverified" }
-      ?: playable.firstOrNull { isLocalStream(it) }
+      ?: (if (fallback != null) fallback.invoke() else playable.firstOrNull { isLocalStream(it) })
+  }
+
+  fun homeFallback(
+    filters: StreamFilters,
+    homeSort: String?,
+    profileIds: List<String>,
+    rows: (StreamFilters) -> List<StreamDto>,
+  ): () -> StreamDto? {
+    val sort = resolveRuleSort(StreamSort.of(homeSort), profileIds)
+    val homeFilters = filters.copy(sort = sort)
+    return { pickDefaultStream(rows(homeFilters), ruleId = ruleIdOf(sort)) }
   }
 
   /** The row of [current]'s addon among [rows] for the next episode, the web's keepProvider pick:
@@ -499,6 +540,7 @@ object Streams {
     preferred: T?,
     upgrade: Boolean = false,
     restore: Boolean = false,
+    orderChanged: Boolean = false,
   ): Repick<T> {
     if (visible.isEmpty()) return if (selected != null && !playing) Repick(true, null) else Repick(false)
     if (playing) return Repick(false)
@@ -507,6 +549,7 @@ object Streams {
     // A local copy may land after every addon finished, when the pending counter is already
     // zero: it replaces an automatic pick, but never the viewer's own one or a playing source.
     if (!picked && upgrade && preferred != null && selected != preferred) return Repick(true, preferred)
+    if (!picked && orderChanged && selected != preferred) return Repick(true, preferred)
     // A better source may arrive while paging, but the viewer's own pick is never overridden.
     if (!picked && pending > 0 && preferred != null && selected != preferred) return Repick(true, preferred)
     return Repick(false)

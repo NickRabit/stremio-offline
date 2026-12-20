@@ -51,6 +51,14 @@ open class TvPreferences(context: Context) {
       }.apply()
     }
 
+  open var deviceStreamSortAway: String?
+    get() = prefs.getString(KEY_DEVICE_STREAM_SORT_AWAY, null)
+    set(value) {
+      prefs.edit().apply {
+        if (value == null) remove(KEY_DEVICE_STREAM_SORT_AWAY) else putString(KEY_DEVICE_STREAM_SORT_AWAY, value)
+      }.apply()
+    }
+
   open var deviceName: String?
     get() = prefs.getString(KEY_DEVICE_NAME, null)
     set(value) {
@@ -133,6 +141,7 @@ open class TvPreferences(context: Context) {
     const val KEY_PICTURE_FILL = "picture_fill"
     const val KEY_IDLE_SCREEN_MINUTES = "idle_screen_minutes"
     const val KEY_DEVICE_STREAM_SORT = "device_stream_sort"
+    const val KEY_DEVICE_STREAM_SORT_AWAY = "device_stream_sort_away"
     const val KEY_DEVICE_NAME = "device_name"
     const val KEY_AUTO_UPDATE = "auto_update"
     const val KEY_UPDATE_OFFER_SHOWN_AT = "update_offer_shown_at"

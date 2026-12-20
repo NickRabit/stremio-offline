@@ -307,6 +307,14 @@
   <string name="settings_stream_sort_device">На этом устройстве</string>
   <string name="settings_stream_sort_device_hint">Только для воспроизведения на этом устройстве. Загрузки следуют настройкам аккаунта.</string>
   <string name="settings_stream_sort_device_account">Как в аккаунте</string>
+  <string name="settings_stream_sort_away">Вне домашней сети</string>
+  <string name="settings_stream_sort_away_hint">Воспроизведение вне домашней сети использует этот порядок, например файлы поменьше. Загрузки следуют правилам аккаунта.</string>
+  <string name="settings_stream_sort_away_same">Как дома</string>
+  <string name="settings_stream_sort_away_device">Вне домашней сети на этом устройстве</string>
+  <string name="settings_stream_sort_away_device_hint">Только для воспроизведения на этом устройстве вне домашней сети.</string>
+  <string name="settings_network_home">Сейчас это устройство дома.</string>
+  <string name="settings_network_away">Сейчас это устройство вне домашней сети.</string>
+  <string name="sources_away_order">Вне дома: %1$s</string>
   <string name="settings_start_view">Начальная страница</string>
   <string name="settings_up_next_at">Предлагать следующий эпизод</string>
   <string name="settings_up_next_end">Когда эпизод закончится</string>

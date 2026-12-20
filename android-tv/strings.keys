@@ -291,6 +291,14 @@ settings.defaultRulesHint
 settings.streamSortDevice
 settings.streamSortDeviceHint
 settings.streamSortDeviceAccount
+settings.streamSortAway
+settings.streamSortAwayHint
+settings.streamSortAwaySame
+settings.streamSortAwayDevice
+settings.streamSortAwayDeviceHint
+settings.networkHome
+settings.networkAway
+sources.awayOrder
 settings.startView
 settings.upNextAt
 settings.upNextEnd
