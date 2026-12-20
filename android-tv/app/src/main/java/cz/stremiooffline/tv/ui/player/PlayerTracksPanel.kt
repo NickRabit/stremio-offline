@@ -3,6 +3,7 @@ package cz.stremiooffline.tv.ui.player
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
@@ -466,20 +467,24 @@ private fun DelayRow(delay: Double, enabled: Boolean, onDelay: (Double) -> Unit,
       .padding(horizontal = 12.dp, vertical = 10.dp),
     horizontalArrangement = Arrangement.SpaceBetween,
   ) {
-    Text(
-      label,
-      color = if (enabled) Tokens.Text else Tokens.Muted,
-      fontSize = 13.sp,
-      fontWeight = FontWeight.SemiBold,
-      modifier = Modifier
-        .semantics { contentDescription = if (enabled) "$label $value" else disabled }
-        .weight(1f),
-    )
-    Text(
-      if (enabled) value else disabled,
-      color = if (enabled) Tokens.Accent else Tokens.Muted,
-      fontSize = 13.sp,
-      fontWeight = FontWeight.Bold,
-    )
+    if (enabled) {
+      Text(
+        label,
+        color = Tokens.Text,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier
+          .semantics { contentDescription = "$label $value" }
+          .weight(1f),
+      )
+      Text(value, color = Tokens.Accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+    } else {
+      // The hint is a sentence, not a value: beside the label it took the whole row and squeezed
+      // the label to one letter per line, so it goes underneath instead.
+      Column(modifier = Modifier.weight(1f).semantics(mergeDescendants = true) { contentDescription = disabled }) {
+        Text(label, color = Tokens.Muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Text(disabled, color = Tokens.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
+      }
+    }
   }
 }

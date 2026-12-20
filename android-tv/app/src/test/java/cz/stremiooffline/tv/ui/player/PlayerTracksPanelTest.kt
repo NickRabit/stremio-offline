@@ -43,6 +43,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w960dp-h540dp-xhdpi")
@@ -205,6 +206,24 @@ class PlayerTracksPanelTest {
 
     assertTrue(compose.onAllNodes(hasTestTag(TagDelayRow) and isFocusable()).fetchSemanticsNodes().isEmpty())
     compose.onNodeWithText("Delay works for server and addon subtitles.").assertExists()
+  }
+
+  // On a television the long hint took the whole row and squeezed the label beside it to one
+  // letter per line. The hint now sits under the label, which keeps its own line.
+  @Test
+  @GraphicsMode(GraphicsMode.Mode.NATIVE) // real text measuring, so the hint takes its true width
+  fun `the disabled delay row keeps its label on one line above the hint`() {
+    mount(delayEnabled = false)
+
+    val label = compose.onNodeWithText("Subtitle timing", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+    val hint = compose.onNodeWithText("Delay works for server and addon subtitles.", useUnmergedTree = true)
+      .fetchSemanticsNode().boundsInRoot
+    assertTrue("the hint sits under the label, not beside it: label=$label hint=$hint", hint.top >= label.bottom)
+    val oneLine = compose.onNodeWithText("Subtitle timing", useUnmergedTree = true).fetchSemanticsNode()
+      .let { node -> node.layoutInfo.height }
+    val hintLine = compose.onNodeWithText("Delay works for server and addon subtitles.", useUnmergedTree = true)
+      .fetchSemanticsNode().layoutInfo.height
+    assertTrue("the label is one line high: label=$oneLine hint=$hintLine", oneLine <= hintLine * 1.5)
   }
 
   // Same bug as the OSD buttons: the row wrote `onFocusChanged` after `focusable()`, so its

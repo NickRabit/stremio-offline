@@ -222,10 +222,11 @@ fun LibraryRoute(
   val allGridFocus = remember { FocusRequester() }
   val allGridState = rememberLazyGridState()
   val allRequesters = remember { mutableMapOf<String, FocusRequester>() }
-  var libraryIds by remember { mutableStateOf(emptyList<String>()) }
+  var libraries by remember { mutableStateOf(emptyList<LibraryDto>()) }
   LaunchedEffect(Unit) {
-    libraryIds = runCatching { api.libraries().map { it.id } }.getOrDefault(emptyList())
+    libraries = runCatching { api.libraries() }.getOrDefault(emptyList())
   }
+  val libraryIds = libraries.map { it.id }
   LaunchedEffect(searchEverywhereEnabled) {
     viewModel.setSearchEngine(searchEverywhereEnabled)
   }
@@ -270,6 +271,13 @@ fun LibraryRoute(
         backToken++
       }
     }
+  }
+  // The one library of a single-library setup opens on the Files root itself, so there is no page
+  // to pop: Back from it goes straight back to the All grid it was opened from.
+  BackHandler(
+    enabled = segment == LibrarySegment.Files && backEnabled && state.pages.size == 1 && enteredFromAll != null,
+  ) {
+    segment = LibrarySegment.All
   }
 
   // Returning to the All grid focuses the tile that was opened, then forgets it.
@@ -368,7 +376,7 @@ fun LibraryRoute(
       shuffleNotice?.let { Text(it, color = Tokens.Red, fontSize = 11.sp) }
 
       if (segment == LibrarySegment.All) {
-        val local = state.pages.firstOrNull()?.items.orEmpty().filterIsInstance<BrowseItem.Library>()
+        val local = allLocalTiles(state.pages.firstOrNull(), libraries)
         val remote = remoteViewModel.state.libraries
         // The All grid draws the same rows the two halves do, so it loads the root and the list itself.
         LaunchedEffect(Unit) { if (viewModel.state.pages.isEmpty()) viewModel.start() }
@@ -410,7 +418,8 @@ fun LibraryRoute(
                     onClick = {
                       enteredFromAll = key
                       segment = LibrarySegment.Files
-                      viewModel.open(item.path, item.title)
+                      // The one library of a single-library setup is the root the Files half already holds.
+                      if (item.path.isNotEmpty()) viewModel.open(item.path, item.title)
                     },
                     modifier = Modifier
                       .focusRequester(requester)
@@ -693,6 +702,36 @@ private fun progressFraction(item: BrowseItem): Float? {
   val position = file.progress?.position ?: 0.0
   if (duration <= 0 || position <= 0) return null
   return (position / duration).toFloat()
+}
+
+/**
+ * The local tiles of the All grid. With more than one library configured the root lists the
+ * libraries themselves; with one, the server's root is that library's own titles, so the grid
+ * stands one tile for the whole library in their place rather than showing nothing.
+ */
+internal fun allLocalTiles(root: LibraryPage?, libraries: List<LibraryDto>): List<BrowseItem.Library> {
+  if (root == null) return emptyList()
+  val listed = root.items.filterIsInstance<BrowseItem.Library>()
+  if (listed.isNotEmpty()) return listed
+  val only = libraries.singleOrNull() ?: return emptyList()
+  val files = root.items.sumOf { item ->
+    when (item) {
+      is BrowseItem.Folder -> item.fileCount
+      is BrowseItem.File -> 1
+      else -> 0
+    }
+  }
+  return listOf(
+    BrowseItem.Library(
+      path = "",
+      libraryId = only.id,
+      name = only.name,
+      label = only.name,
+      fileCount = files,
+      unreachable = only.unreachable,
+      posters = root.items.mapNotNull { it.poster }.take(4).ifEmpty { null },
+    ),
+  )
 }
 
 internal fun localSearchScope(page: LibraryPage?, libraryIds: List<String>): GlobalSearchLibraryDto? {

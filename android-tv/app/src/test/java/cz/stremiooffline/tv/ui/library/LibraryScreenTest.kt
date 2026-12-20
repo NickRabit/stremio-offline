@@ -42,6 +42,7 @@ import cz.stremiooffline.tv.data.ShuffleStartDto
 import cz.stremiooffline.tv.data.ShuffleUpcomingDto
 import cz.stremiooffline.tv.R
 import cz.stremiooffline.tv.data.GlobalSearchLibraryDto
+import cz.stremiooffline.tv.data.LibraryDto
 import cz.stremiooffline.tv.data.RemoteItemDto
 import cz.stremiooffline.tv.data.RemoteItemContext
 import cz.stremiooffline.tv.data.RemoteItemsPageDto
@@ -984,6 +985,31 @@ class LibraryScreenTest {
     compose.onNodeWithTag("Shows").assertIsFocused()
     press(Key.DirectionUp)
     compose.onNodeWithTag(TagLibrarySearchAction).assertIsFocused()
+  }
+
+  // With one library configured the server's root lists that library's titles, not a tile for
+  // it, and the All grid, which kept only library tiles, came up empty beside a full Files view.
+  @Test
+  fun `with one library the All grid shows a tile for it that opens its titles`() {
+    val api = FakeTvApi()
+    api.librariesValue = listOf(LibraryDto(id = "lib_one", name = "Series"))
+    api.pages[null] = BrowseResult("", listOf(folder("Shows", "Shows", fileCount = 3), folder("Films", "Films", fileCount = 2)), 2, false)
+    mount(api)
+    compose.waitForIdle()
+    compose.mainClock.advanceTimeBy(200)
+    compose.waitForIdle()
+
+    compose.onNodeWithTag("all_local:").assertExists()
+    compose.onNodeWithText("Series").assertExists()
+    compose.onNodeWithText("5 files", substring = true).assertExists()
+    compose.onNodeWithText("Series").performSemanticsAction(SemanticsActions.RequestFocus)
+    press(Key.DirectionCenter)
+    compose.onNodeWithTag("Shows").assertExists()
+    compose.onNodeWithTag("Films").assertExists()
+    // Back from the library's root returns to the All grid it was opened from.
+    scenario.onActivity { host!!.onBackPressedDispatcher.onBackPressed() }
+    compose.waitForIdle()
+    compose.onNodeWithTag(TagLibraryAllGrid).assertExists()
   }
 
   @Test
