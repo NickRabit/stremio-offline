@@ -188,6 +188,7 @@ function RenameDeviceDialog({ device, onClose, onSave }: {
 
 function SignOutOthersDialog({ session, onClose, onDone }: { session: Session; onClose(): void; onDone(): void }) {
   const overlay = useRef<HTMLDivElement>(null);
+  const passwordInput = useRef<HTMLInputElement>(null);
   const [password, setPassword] = useState("");
   const [factor, setFactor] = useState("");
   const [recovery, setRecovery] = useState(false);
@@ -195,6 +196,7 @@ function SignOutOthersDialog({ session, onClose, onDone }: { session: Session; o
   const [error, setError] = useState("");
   // Escape reaches only the topmost dialog, so a rename over the admin list closes alone.
   useDialogFocus(overlay, () => { if (!busy) onClose(); });
+  useEffect(() => { passwordInput.current?.focus({ preventScroll: true }); }, []);
   useDialogViewport(overlay);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -223,7 +225,7 @@ function SignOutOthersDialog({ session, onClose, onDone }: { session: Session; o
       <div className="dialog-body">
         <p className="identify-hint">{t("devices.signOutOthersHint")}</p>
         <label><span>{t("auth.currentPassword")}</span>
-          <PasswordInput value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" required autoFocus/></label>
+          <PasswordInput ref={passwordInput} value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" required/></label>
         {session.twoFactor && <TwoFactorCodeField value={factor} onChange={setFactor} recovery={recovery} onRecoveryChange={setRecovery}/>}
         {error && <p className="login-error">{error}</p>}
       </div>

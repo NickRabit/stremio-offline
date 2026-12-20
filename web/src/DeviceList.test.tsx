@@ -435,11 +435,15 @@ describe("UserDevicesDialog", () => {
     await click(button(row("tv"), "Request update"));
     expect(ask).toHaveBeenCalledWith("tv");
 
-    await click(button(host, "Sign out other devices"));
+    const opener = button(host, "Sign out other devices")!;
+    opener.focus();
+    await click(opener);
     expect(host.querySelectorAll('[role="dialog"]')).toHaveLength(2);
+    expect(document.activeElement?.getAttribute("autocomplete")).toBe("current-password");
     await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
     expect(host.querySelectorAll('[role="dialog"]')).toHaveLength(1);
     expect(closed).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(opener);
 
     await click(button(host, "Sign out other devices"));
     const signOut = host.querySelector<HTMLFormElement>('[role="dialog"] form')!;
