@@ -2308,6 +2308,27 @@ export class MediaServerManager {
     return items;
   }
 
+  /** The movies and shows in one visible library that list a person of exactly this name, for
+   *  the ownership marks of a filmography. One person search and one bounded list; nothing is
+   *  minted from them. A provider without the lookup (Plex) answers nothing. */
+  async titlesWithPerson(authority: MediaServerAuthority, libraryId: unknown, name: unknown, signal?: AbortSignal): Promise<ProviderItem[]> {
+    const request = this.requestSignal(signal);
+    const user = this.currentActor(authority, request);
+    const library = this.requireVisibleLibrary(user, libraryId);
+    const connection = this.requireConnection(library.connectionId);
+    if (typeof name !== "string" || name.trim().length === 0 || name.length > 256) {
+      throw new MediaServerError("invalid-input", "The media-server person name is not allowed.");
+    }
+    const session = await this.liveSession(authority, connection, { libraryRemoteId: library.remoteId, libraryRemoteUuid: library.remoteUuid }, request);
+    this.recheckContent(authority, request, library.id, connection);
+    const lookup = session.provider.titlesWithPerson;
+    if (!lookup) return [];
+    const items = await this.upstream(connection, request, () =>
+      lookup(session.token, connection.accountId, { kind: "library", id: library.remoteId }, name, request));
+    this.recheckContent(authority, request, library.id, connection);
+    return items;
+  }
+
   /** The verified original versions behind one exact external id, each re-read after the match
    *  so a candidate whose metadata moved mints no sources. An episode is proved again against
    *  its series after its versions, under the same captured connection and generation, so an

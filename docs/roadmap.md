@@ -2044,8 +2044,8 @@ Recorded follow-ups, not part of this verification block:
   one show, and bounding the upstream transfers of a large batch.
 - App-local manual catalogue matching for unidentified remote items, without
   changing the provider metadata; use the match for enrichment and addon sources.
-- Reading Jellyfin/Emby `People`, and marking titles held on a media server as
-  owned in a person's filmography (today only local libraries are marked).
+- Marking titles held on a Plex library as owned in a person's filmography
+  (Jellyfin and Emby libraries are marked since 0.7.295).
 
 ### Unified source selection and administrator-managed profiles
 

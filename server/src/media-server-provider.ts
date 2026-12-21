@@ -215,6 +215,15 @@ export interface MediaServerProvider {
     nameHint?: string,
     signal?: AbortSignal,
   ): Promise<ProviderItem[]>;
+  /** The movies and shows in `target` that list a person of exactly this name: one bounded
+   *  person search, then one bounded list by the ids it found -- nothing when it found none. */
+  titlesWithPerson?(
+    token: string,
+    accountId: string,
+    target: ProviderTarget,
+    name: string,
+    signal?: AbortSignal,
+  ): Promise<ProviderItem[]>;
 }
 
 const LIBRARIES_MAX = MEDIA_SERVER_LIMITS.libraries;
@@ -233,6 +242,11 @@ const SEARCH_MAX = 256;
 const DIRECTORY_LIMIT_DEFAULT = 60;
 const SEASON_MAX = 10_000;
 const MATCH_LIMIT = 200;
+const PERSON_SEARCH_LIMIT = 20;
+const PERSON_IDS_MAX = 10;
+
+/** Two spellings of one name compare equal across case, composition and spacing. */
+const personName = (value: string): string => value.normalize("NFC").trim().replace(/\s+/gu, " ").toLocaleLowerCase("en");
 
 const invalid = (message: string): MediaServerError => new MediaServerError("invalid-input", message);
 const invalidResponse = (message: string): MediaServerError => new MediaServerError("invalid-response", message);
@@ -1038,6 +1052,45 @@ function createJellyfinCompatibleProvider(kind: MediaServerKind, transport: Medi
     return response.Items.map((raw) => providerItem(raw)).filter((item) => item.providerIds[matched] === wanted);
   }
 
+  async function titlesWithPerson(
+    token: string,
+    accountId: string,
+    target: ProviderTarget,
+    name: string,
+    signal?: AbortSignal,
+  ): Promise<ProviderItem[]> {
+    targetId(target);
+    if (typeof name !== "string" || name.trim().length === 0 || name.length > SEARCH_MAX) {
+      throw invalid("The media-server person name is not allowed.");
+    }
+    const wanted = personName(name);
+    const people = asObject(await transport.requestJson("persons", {
+      userId: accountId,
+      searchTerm: name.trim().replace(/\s+/gu, " "),
+      limit: PERSON_SEARCH_LIMIT,
+    }, token, signal), "The person response");
+    if (!Array.isArray(people.Items)) throw invalidResponse("The person response has no item array.");
+    if (people.Items.length > PERSON_SEARCH_LIMIT) throw invalidResponse("The person response returned too many people.");
+    // The search matches parts of names; only the same name counts, so a search for one person
+    // never lends the titles of a longer name that contains it.
+    const personIds = people.Items
+      .map((raw) => asObject(raw, "The person entry"))
+      .filter((person) => typeof person.Name === "string" && personName(person.Name) === wanted)
+      .map((person) => requiredString(person.Id, MEDIA_SERVER_LIMITS.upstreamId, "person id"))
+      .filter((id) => !id.includes(","))
+      .slice(0, PERSON_IDS_MAX);
+    if (personIds.length === 0) return [];
+    const response = asObject(await transport.requestJson("personItems", {
+      userId: accountId,
+      parentId: target.id,
+      personIds,
+      limit: MATCH_LIMIT,
+    }, token, signal), "The person title response");
+    if (!Array.isArray(response.Items)) throw invalidResponse("The person title response has no item array.");
+    if (response.Items.length > MATCH_LIMIT) throw invalidResponse("The person title response returned too many items.");
+    return response.Items.map((raw) => providerItem(raw)).filter((item) => item.type === "movie" || item.type === "series");
+  }
+
   async function ancestors(token: string, accountId: string, itemId: string, signal?: AbortSignal): Promise<string[]> {
     const response = await transport.requestJson("ancestors", { itemId, userId: accountId }, token, signal);
     if (!Array.isArray(response)) throw invalidResponse("The ancestor response is not an array.");
@@ -1172,7 +1225,7 @@ function createJellyfinCompatibleProvider(kind: MediaServerKind, transport: Medi
     return (await ancestors(token, accountId, itemId, signal)).includes(library.remoteId);
   }
 
-  return { verifyIdentity, authenticate, logout, currentAccount, listLibraries, pageItems, pageDirectory, detail, findByProviderIds, inLibrary, versions, playbackInfo, reportPlayback };
+  return { verifyIdentity, authenticate, logout, currentAccount, listLibraries, pageItems, pageDirectory, detail, findByProviderIds, titlesWithPerson, inLibrary, versions, playbackInfo, reportPlayback };
 }
 
 export function createMediaServerProvider(kind: MediaServerKind, transport: MediaServerTransport): MediaServerProvider {

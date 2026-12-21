@@ -274,6 +274,88 @@ export function ownedTitleKeys(
   return owned;
 }
 
+/** A media-server library as the viewer sees it, enough to decide whether to ask it. */
+export interface RemoteLibraryView {
+  id: string;
+  enabled: boolean;
+  type: string;
+}
+
+/** One request's view of the media servers: its account, and the reads made under it. */
+export interface RemoteOwnershipViewer {
+  id: string;
+  libraries(signal: AbortSignal): Promise<readonly RemoteLibraryView[]>;
+  titlesWithPerson(libraryId: string, name: string, signal: AbortSignal): Promise<ReadonlyArray<RemoteTitleIds>>;
+}
+
+export interface RemoteTitleIds {
+  type: string;
+  providerIds: { imdb?: string; tmdb?: string };
+}
+
+export interface RemoteOwnershipDeps {
+  tmdbOf(type: "movie" | "series", imdb: string): number | null | undefined;
+  now?: () => number;
+}
+
+const REMOTE_OWNED_TTL_MS = 10 * 60_000;
+const REMOTE_OWNED_LIMIT = 500;
+const REMOTE_LIBRARY_TYPES = new Set(["movie", "series", "mixed"]);
+
+/** `${type}:${tmdbId}` of the titles the viewer's media-server libraries hold with this person
+ *  in their cast or crew. Each library is asked once per viewer, person and ten minutes; a
+ *  library that fails adds nothing and is asked again next time. Which libraries the viewer may
+ *  see is read for every request, so a library taken away stops counting at once. */
+export function createRemoteOwnership(deps: RemoteOwnershipDeps) {
+  const answers = new Map<string, { at: number; keys: readonly string[] }>();
+  const now = deps.now ?? Date.now;
+  const keysOf = (items: ReadonlyArray<RemoteTitleIds>): string[] => {
+    const keys: string[] = [];
+    for (const item of items) {
+      if (item.type !== "movie" && item.type !== "series") continue;
+      const tmdb = item.providerIds.tmdb;
+      if (tmdb !== undefined && /^[1-9]\d{0,9}$/.test(tmdb)) {
+        keys.push(`${item.type}:${Number(tmdb)}`);
+        continue;
+      }
+      const imdb = item.providerIds.imdb;
+      if (imdb === undefined || !/^tt\d+$/.test(imdb)) continue;
+      const tmdbId = deps.tmdbOf(item.type, imdb);
+      if (typeof tmdbId === "number") keys.push(`${item.type}:${tmdbId}`);
+    }
+    return keys;
+  };
+  return async (viewer: RemoteOwnershipViewer, name: string, signal: AbortSignal): Promise<Set<string>> => {
+    const owned = new Set<string>();
+    let libraries: readonly RemoteLibraryView[];
+    try {
+      libraries = await viewer.libraries(signal);
+    } catch {
+      return owned;
+    }
+    await Promise.all(libraries
+      .filter((library) => library.enabled && REMOTE_LIBRARY_TYPES.has(library.type))
+      .map(async (library) => {
+        const key = `${viewer.id}\0${library.id}\0${name}`;
+        const at = now();
+        const hit = answers.get(key);
+        let keys = hit && at - hit.at < REMOTE_OWNED_TTL_MS ? hit.keys : undefined;
+        if (!keys) {
+          try {
+            keys = keysOf(await viewer.titlesWithPerson(library.id, name, signal));
+          } catch {
+            return;
+          }
+          answers.delete(key);
+          answers.set(key, { at, keys });
+          if (answers.size > REMOTE_OWNED_LIMIT) answers.delete(answers.keys().next().value!);
+        }
+        for (const title of keys) owned.add(title);
+      }));
+    return owned;
+  };
+}
+
 interface PersonCacheEntry {
   at: number;
   ttl: number;

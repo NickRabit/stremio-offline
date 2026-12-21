@@ -62,7 +62,7 @@ import { FilmSeriesNames } from "./film-series-names.js";
 import { TitleFactsStore } from "./title-facts.js";
 import { ListStore, newListId } from "./lists.js";
 import { ListSync } from "./list-sync.js";
-import { ownedTitleKeys } from "./person-filmography.js";
+import { createRemoteOwnership, ownedTitleKeys } from "./person-filmography.js";
 import { attachTitleExtrasDisk } from "./title-extras.js";
 import { createLibraryCandidates } from "./library-candidates.js";
 import { ExternalIdStore } from "./external-ids.js";
@@ -2242,6 +2242,7 @@ const tvAddonTitleArtwork = async (key: string, role: "poster" | "background") =
   return generatedRoot && isInside(file, generatedRoot) ? file : undefined;
 };
 const catalogPages = new CatalogPageCache();
+const remoteOwnership = createRemoteOwnership({ tmdbOf: (kind, imdb) => tmdbIds.tmdbOf(kind, imdb) });
 registerCatalogRoutes(app, {
   ...routeContext, tmdbProvider, cachedMeta, prefsOf, libraryTarget, ownerOf, trackMedia, libraryKey, nestedHidden, connectivity,
   catalogPages,
@@ -2258,6 +2259,14 @@ registerCatalogRoutes(app, {
       })
       .map(([, record]) => record);
     return ownedTitleKeys(records, (kind, imdb) => tmdbIds.tmdbOf(kind, imdb));
+  },
+  remoteOwnedTitles: (req, name, signal) => {
+    const authority = authorityOf(req);
+    return remoteOwnership({
+      id: authority.actor.id,
+      libraries: (abort) => mediaServers.visibleLibraries(authority, abort),
+      titlesWithPerson: (libraryId, person, abort) => mediaServers.titlesWithPerson(authority, libraryId, person, abort),
+    }, name, signal);
   },
   localCopyFacts,
   // The same two reads, and for the same reason: only the last walk of a library is needed to

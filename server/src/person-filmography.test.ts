@@ -7,6 +7,7 @@ import type { FetchLike } from "./debrid.js";
 import {
   clearPersonCache,
   composePerson,
+  createRemoteOwnership,
   normalizePeople,
   normalizePerson,
   ownedTitleKeys,
@@ -379,4 +380,49 @@ test("a people search is asked once per query and remembers a failure briefly", 
   fail = false;
   assert.ok((await searchPeople("nobody known", "en-US", deps))?.length);
   assert.equal(calls.length, 3);
+});
+
+test("remote ownership asks each library once per viewer and person for ten minutes", async () => {
+  let at = 0;
+  const asked: string[] = [];
+  const ownership = createRemoteOwnership({ tmdbOf: () => undefined, now: () => at });
+  const viewer = (id: string, visible: string[]) => ({
+    id,
+    libraries: async () => visible.map((library) => ({ id: library, enabled: true, type: "series" })),
+    titlesWithPerson: async (library: string, name: string) => {
+      asked.push(`${id}:${library}:${name}`);
+      return [{ type: "series", providerIds: { tmdb: "1396" } }, { type: "episode", providerIds: { tmdb: "62085" } }];
+    },
+  });
+  const signal = new AbortController().signal;
+  assert.deepEqual([...await ownership(viewer("alice", ["a"]), "Bryan Cranston", signal)], ["series:1396"]);
+  await ownership(viewer("alice", ["a"]), "Bryan Cranston", signal);
+  await ownership(viewer("bob", ["a"]), "Bryan Cranston", signal);
+  assert.deepEqual(asked, ["alice:a:Bryan Cranston", "bob:a:Bryan Cranston"]);
+  assert.deepEqual([...await ownership(viewer("alice", []), "Bryan Cranston", signal)], [], "a library no longer visible stops counting at once");
+  at = 10 * 60_000;
+  await ownership(viewer("alice", ["a"]), "Bryan Cranston", signal);
+  assert.equal(asked.length, 3);
+});
+
+test("remote ownership forgets a failed library and marks nothing when the list fails", async () => {
+  let fail = true;
+  let calls = 0;
+  const ownership = createRemoteOwnership({ tmdbOf: () => undefined });
+  const signal = new AbortController().signal;
+  const viewer = {
+    id: "alice",
+    libraries: async () => [{ id: "a", enabled: true, type: "movie" }],
+    titlesWithPerson: async () => {
+      calls += 1;
+      if (fail) throw new Error("down");
+      return [{ type: "movie", providerIds: { tmdb: "680" } }];
+    },
+  };
+  assert.deepEqual([...await ownership(viewer, "Quentin Tarantino", signal)], []);
+  fail = false;
+  assert.deepEqual([...await ownership(viewer, "Quentin Tarantino", signal)], ["movie:680"]);
+  assert.equal(calls, 2);
+  const broken = { ...viewer, libraries: async () => { throw new Error("no media servers"); } };
+  assert.deepEqual([...await ownership(broken, "Quentin Tarantino", signal)], []);
 });

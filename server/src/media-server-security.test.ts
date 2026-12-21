@@ -1892,6 +1892,42 @@ test("match builds Emby's exact AnyProviderIdEquals and Jellyfin's documented Ha
   }
 });
 
+test("the filmography lookups search people by name and list a library's titles by the ids found", async () => {
+  const captured: string[] = [];
+  const transport = createMediaServerTransport({ baseUrl: "http://media.example", allowLan: false, allowLoopback: false }, {
+    lookupAll: async () => [{ address: "93.184.216.34", family: 4 }],
+    fetch: async (url) => {
+      captured.push(url);
+      return new Response(JSON.stringify({ Items: [] }), { status: 200, headers: { "content-type": "application/json" } });
+    },
+  });
+  try {
+    await transport.requestJson("persons", { userId: "u1", searchTerm: "Ada Example", limit: 20 }, "tok");
+    await transport.requestJson("personItems", { userId: "u1", parentId: "lib-1", personIds: ["p1", "55"], limit: 200 }, "tok");
+    const persons = new URL(captured[0]!);
+    assert.equal(persons.pathname, "/Persons");
+    assert.equal(persons.searchParams.get("SearchTerm"), "Ada Example");
+    assert.equal(persons.searchParams.get("UserId"), "u1");
+    assert.equal(persons.searchParams.get("Limit"), "20");
+    const titles = new URL(captured[1]!);
+    assert.equal(titles.pathname, "/Users/u1/Items");
+    assert.equal(titles.searchParams.get("PersonIds"), "p1,55");
+    assert.equal(titles.searchParams.get("Person"), null, "Emby ignores an unknown person name and would list everything");
+    assert.equal(titles.searchParams.get("ParentId"), "lib-1");
+    assert.equal(titles.searchParams.get("Recursive"), "true");
+    assert.equal(titles.searchParams.get("IncludeItemTypes"), "Movie,Series");
+    assert.equal(titles.searchParams.get("Fields"), "ProviderIds");
+    assert.equal(titles.searchParams.get("Limit"), "200");
+    for (const personIds of [[], ["a,b"], ["a/b"], Array.from({ length: 11 }, (_, i) => `p${i}`), "p1"]) {
+      await assert.rejects(transport.requestJson("personItems", { userId: "u1", parentId: "lib-1", personIds: personIds as string[] }, "tok"), { code: "invalid-input" }, JSON.stringify(personIds));
+    }
+    await assert.rejects(transport.requestJson("persons", { userId: "u1", searchTerm: "" }, "tok"), { code: "invalid-input" });
+    assert.equal(captured.length, 2, "a refused lookup never reaches the socket");
+  } finally {
+    await transport.close();
+  }
+});
+
 test("directory sends ParentIndexNumber and EnableTotalRecordCount only when asked", async () => {
   const captured: string[] = [];
   const transport = createMediaServerTransport({ baseUrl: "http://media.example", allowLan: false, allowLoopback: false }, {
