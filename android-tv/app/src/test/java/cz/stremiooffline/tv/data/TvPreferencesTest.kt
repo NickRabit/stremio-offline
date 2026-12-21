@@ -24,7 +24,7 @@ class TvPreferencesTest {
     preferences().deviceStreamSort = null
     preferences().deviceStreamSortAway = null
     preferences().deviceName = null
-    preferences().updateOfferShownAt = null
+    preferences().updateDeferredAt = null
     preferences().updateLastCheckAt = null
     preferences().updateFailedVersion = null
     preferences().updateFailedAt = null
@@ -54,7 +54,7 @@ class TvPreferencesTest {
   @Test
   fun `nullable update fields round trip and null removes them`() {
     val preferences = preferences()
-    preferences.updateOfferShownAt = 1L
+    preferences.updateDeferredAt = 1L
     preferences.updateLastCheckAt = 2L
     preferences.updateFailedVersion = "0.7.272"
     preferences.updateFailedAt = 3L
@@ -69,7 +69,7 @@ class TvPreferencesTest {
     preferences.updateCheckAttemptedAt = 4L
     preferences.updateCheckCheckedAt = 5L
 
-    assertEquals(1L, preferences.updateOfferShownAt)
+    assertEquals(1L, preferences.updateDeferredAt)
     assertEquals(2L, preferences.updateLastCheckAt)
     assertEquals("0.7.272", preferences.updateFailedVersion)
     assertEquals(3L, preferences.updateFailedAt)
@@ -84,7 +84,7 @@ class TvPreferencesTest {
     assertEquals(4L, preferences.updateCheckAttemptedAt)
     assertEquals(5L, preferences.updateCheckCheckedAt)
 
-    preferences.updateOfferShownAt = null
+    preferences.updateDeferredAt = null
     preferences.updateLastCheckAt = null
     preferences.updateFailedVersion = null
     preferences.updateFailedAt = null
@@ -99,7 +99,7 @@ class TvPreferencesTest {
     preferences.updateCheckAttemptedAt = null
     preferences.updateCheckCheckedAt = null
 
-    assertNull(preferences.updateOfferShownAt)
+    assertNull(preferences.updateDeferredAt)
     assertNull(preferences.updateLastCheckAt)
     assertNull(preferences.updateFailedVersion)
     assertNull(preferences.updateFailedAt)

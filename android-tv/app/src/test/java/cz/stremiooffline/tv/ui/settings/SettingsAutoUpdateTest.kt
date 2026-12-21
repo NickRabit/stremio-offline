@@ -21,6 +21,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.lifecycle.Lifecycle
 import cz.stremiooffline.tv.data.SettingsResponse
+import cz.stremiooffline.tv.data.TvPreferences
 import cz.stremiooffline.tv.ui.FakeTvApi
 import cz.stremiooffline.tv.update.FakeUpdateController
 import cz.stremiooffline.tv.update.LocalUpdates
@@ -57,6 +58,23 @@ class SettingsAutoUpdateTest {
   @After
   fun closeHost() {
     scenario.close()
+  }
+
+  @Test
+  fun `the remote cycles the local check interval and turning updates off hides it`() {
+    val preferences = TvPreferences(ApplicationProvider.getApplicationContext())
+    assertEquals(1440, preferences.updateIntervalMinutes)
+    val updates = FakeUpdateController(state = UpdateState.Current, enabled = true)
+    mount(updates)
+    val row = compose.onNodeWithTag("settings_row_update_interval")
+    row.assertTextContains("1 day", substring = true).requestFocus()
+    for (minutes in listOf(4320, 10080, 20160, 30, 1440)) {
+      press(Key.DirectionCenter)
+      row.assertIsFocused()
+      assertEquals(minutes, preferences.updateIntervalMinutes)
+    }
+    updates.enabled.value = false
+    row.assertDoesNotExist()
   }
 
   @Test

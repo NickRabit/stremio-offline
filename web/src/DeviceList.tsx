@@ -8,6 +8,7 @@ import { PasswordInput } from "./PasswordInput";
 import { currentSubscription, pushSupport } from "./push-subscription";
 import { SettingsSectionHead } from "./settings-ui";
 import { TwoFactorCodeField } from "./TwoFactorCodeField";
+import { AUTO_INSTALL_MIN_SDK, supportsTvUpdateRequest, TV_UPDATE_REQUEST_MIN_VERSION, tvReportFreshness } from "./tv-update";
 import type { DeviceKind, DeviceList, Session, SignedInDevice, TvUpdateReport, TvUpdateRequest } from "./types";
 
 const KIND_ICONS: Record<DeviceKind, typeof Tv> = {
@@ -50,18 +51,19 @@ function twinTitles(devices: readonly SignedInDevice[]): Set<string> {
   return twins;
 }
 
-function TvReport({ report, now }: { report: TvUpdateReport; now: number }) {
+function TvReport({ report, serverVersion, now }: { report: TvUpdateReport; serverVersion?: string; now: number }) {
+  const freshness = tvReportFreshness(report, serverVersion, now);
   const version = report.target ?? report.installed;
   const phase = () => {
     switch (report.phase) {
       case "off": return [t("tv.autoUpdate"), t("tv.off")].join(" · ");
-      case "idle": return report.check === "ok" ? t("tvUpdate.noUpdate") : null;
+      case "idle": return report.check === "ok" && !freshness.stale ? t("tvUpdate.noUpdate") : null;
       case "downloading": return t("tv.updateDownloading", { version });
       case "installing": return t("tv.updateInstalling", { version });
       case "confirmation": return t("tvUpdate.confirm");
       case "ready":
         if (report.installPermission === "blocked") return t("tvUpdate.permission");
-        return report.sdk < 31 ? t("tvUpdate.confirm") : t("tvUpdate.ready");
+        return report.sdk < AUTO_INSTALL_MIN_SDK ? t("tvUpdate.confirm") : t("tvUpdate.ready");
       case "failed":
         switch (report.failure) {
           case "unpublished": return t("tvUpdate.unpublished");
@@ -77,8 +79,12 @@ function TvReport({ report, now }: { report: TvUpdateReport; now: number }) {
     : report.check === "checking" ? t("tvUpdate.checking") : null;
   const build = report.target ? `${report.installed} → ${report.target}` : report.installed;
   return <details className="device-update">
-    <summary>{[build, phase(), check, t("tvUpdate.reported") + " " + lastSeenText(report.reportedAt, now)].filter(Boolean).join(" · ")}</summary>
+    <summary>{[build, phase(), check, freshness.stale ? t("tvUpdate.stale") : null,
+      t("tvUpdate.reported") + " " + lastSeenText(report.reportedAt, now)].filter(Boolean).join(" · ")}</summary>
     <small>{t("tvUpdate.device", { model: report.model, sdk: report.sdk })} · {t("tv.autoUpdate")} {t(report.phase === "off" ? "tv.off" : "tv.on")}</small>
+    <small>{t(report.sdk < AUTO_INSTALL_MIN_SDK ? "tvUpdate.localConfirmation" : "tvUpdate.automaticInstall")}</small>
+    {freshness.age && <small>{t("tvUpdate.staleAge")}</small>}
+    {freshness.version && <small>{t("tvUpdate.staleVersion")}</small>}
     <small>{t("tvUpdate.reported")} {firstSeenText(report.reportedAt)}</small>
     {report.installPermission === "blocked" && report.phase !== "off" && report.phase !== "ready" && <small>{t("tvUpdate.permission")}</small>}
     {report.attemptedAt && <small>{t("tvUpdate.attempted")} {firstSeenText(report.attemptedAt)}</small>}
@@ -96,8 +102,9 @@ function updateRequestText(request: TvUpdateRequest): string {
   }
 }
 
-function DeviceRow({ device, now, twin, canRename, busy, onRename, onSignOut, onRequestUpdate }: {
+function DeviceRow({ device, serverVersion, now, twin, canRename, busy, onRename, onSignOut, onRequestUpdate }: {
   device: SignedInDevice;
+  serverVersion?: string;
   now: number;
   twin: boolean;
   canRename: boolean;
@@ -107,6 +114,9 @@ function DeviceRow({ device, now, twin, canRename, busy, onRename, onSignOut, on
   onRequestUpdate?: () => void;
 }) {
   const Icon = KIND_ICONS[device.kind];
+  const unsupportedVersion = device.tvUpdate && !supportsTvUpdateRequest(device.tvUpdate.installed)
+    ? device.tvUpdate.installed : null;
+  const requestPending = ["requested", "delivered", "acknowledged"].includes(device.tvUpdateRequest?.state ?? "");
   const place = device.home === null ? null : t(device.home ? "devices.home" : "devices.away");
   const details = [
     device.name ? deviceDescriptionText(device.description) : null,
@@ -123,15 +133,19 @@ function DeviceRow({ device, now, twin, canRename, busy, onRename, onSignOut, on
       {device.current && <i className="library-badge">{t("devices.thisDevice")}</i>}
       {device.playing && <i className="library-badge">{t("devices.playing")}</i>}
       <small>{details}</small>
-      {device.tvUpdate && !device.remembered && <TvReport report={device.tvUpdate} now={now}/>}
+      {device.kind === "tv" && !device.remembered && serverVersion && <small>{t("devices.serverTarget", { version: serverVersion })}</small>}
+      {device.tvUpdate && !device.remembered && <TvReport report={device.tvUpdate} serverVersion={serverVersion} now={now}/>}
+      {onRequestUpdate && unsupportedVersion && <small>{t("err.tvUpdateUnsupported", {
+        version: unsupportedVersion, required: TV_UPDATE_REQUEST_MIN_VERSION,
+      })}</small>}
       {device.tvUpdateRequest && !device.remembered && <small role="status" aria-live="polite" aria-atomic="true"
         className="device-update-request">{updateRequestText(device.tvUpdateRequest)}</small>}
     </div>
     {/* The addon link is rotated or ended where it is issued, not here. */}
     {device.kind !== "addon" && <div className="device-actions">
       {onRequestUpdate && device.kind === "tv" && !device.remembered && <button type="button"
-        disabled={busy || ["requested", "delivered", "acknowledged"].includes(device.tvUpdateRequest?.state ?? "")}
-        onClick={onRequestUpdate}><RefreshCw/> {t(device.tvUpdateRequest && ["requested", "delivered", "acknowledged"].includes(device.tvUpdateRequest.state)
+        disabled={busy || Boolean(unsupportedVersion) || requestPending}
+        onClick={onRequestUpdate}><RefreshCw/> {t(requestPending
           ? "devices.updateRequested" : "devices.requestUpdate")}</button>}
       {canRename && <button type="button" disabled={busy} onClick={onRename}><Pencil/> {t("devices.rename")}</button>}
       {!device.current && <button type="button" disabled={busy} onClick={onSignOut}><LogOut/> {t(device.remembered ? "devices.forget" : "devices.signOut")}</button>}
@@ -277,7 +291,11 @@ function useDevices(source: DeviceSource, onError: (error: unknown) => void) {
     try {
       const next = await source.load();
       if (asked !== latest.current) return true;
-      setList({ devices: next.devices ?? [], persistent: next.persistent !== false });
+      setList({
+        devices: next.devices ?? [],
+        persistent: next.persistent !== false,
+        ...(next.serverVersion ? { serverVersion: next.serverVersion } : {}),
+      });
       setFailed(false);
       setNow(Date.now());
       reportedFailure.current = false;
@@ -381,7 +399,8 @@ function DeviceRows({ source, list, failed, now, reload, onNotify, onError }: {
     {!list.persistent && <p className="identify-hint">{t("devices.notPersistent")}</p>}
     {list.devices.length
       ? <ul className="device-list">
-        {list.devices.map((device) => <DeviceRow key={device.id} device={device} now={now} busy={busy} twin={twins.has(deviceTitle(device))}
+        {list.devices.map((device) => <DeviceRow key={device.id} device={device} serverVersion={list.serverVersion} now={now} busy={busy}
+          twin={twins.has(deviceTitle(device))}
           canRename={Boolean(source.rename)} onRename={() => setRenaming(device)} onSignOut={() => void signOut(device)}
           onRequestUpdate={source.requestUpdate ? () => void requestUpdate(device) : undefined}/>)}
       </ul>

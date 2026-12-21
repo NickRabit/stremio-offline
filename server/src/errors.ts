@@ -128,6 +128,7 @@ const TABLE: Record<string, ErrorClassification> = {
   "err.avatarTooLarge": { category: "configuration", retry: "action" },
   "err.avatarNotFound": { category: "configuration", retry: "permanent" },
   "err.notSignedIn": { category: "authentication", retry: "action" },
+  "err.tvUpdateUnsupported": { category: "configuration", retry: "action" },
   "err.tooManyAttempts": { category: "authentication", retry: "manual" },
   "err.tooManyRequests": { category: "network", retry: "manual" },
   "err.pairBusy": { category: "authentication", retry: "manual" },

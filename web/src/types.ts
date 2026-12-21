@@ -836,7 +836,7 @@ export interface SignedInDevice {
   expiresAt: number;
   remembered?: boolean;
 }
-export interface DeviceList { devices: SignedInDevice[]; persistent: boolean }
+export interface DeviceList { devices: SignedInDevice[]; persistent: boolean; serverVersion?: string }
 
 export interface UserAccount {
   id: string; username: string; role: UserRole; disabled: boolean; mustChangePassword: boolean;

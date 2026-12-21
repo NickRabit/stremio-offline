@@ -382,6 +382,9 @@
   <string name="tv_update_network">Pobieranie nie powiodło się</string>
   <string name="tv_auto_update">Automatyczne aktualizacje</string>
   <string name="tv_auto_update_note">Instaluje z GitHuba wersję aplikacji zgodną z serwerem.</string>
+  <string name="tv_update_interval">Odstęp między sprawdzeniami aktualizacji</string>
+  <string name="tv_update_interval_note">Minimalny czas między automatycznymi kontrolami na tym telewizorze. Aktualizacje można sprawdzić ręcznie w dowolnej chwili.</string>
+  <string name="episodes_minutes">%1$s min</string>
   <string name="tv_update_downloading">Pobieranie wersji %1$s…</string>
   <string name="tv_update_ready_silent">Wersja %1$s zainstaluje się, gdy opuścisz aplikację.</string>
   <string name="tv_update_ready_confirm">Wersja %1$s jest gotowa do instalacji.</string>

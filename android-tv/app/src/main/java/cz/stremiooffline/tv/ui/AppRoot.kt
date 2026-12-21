@@ -529,8 +529,7 @@ private fun AppContent() {
       val updates = LocalUpdates.current
       val api = state.api
       LaunchedEffect(api, updates) {
-        // A sign-in or another server: ask it now rather than trust what the last one said.
-        if (updates is AppUpdater) updates.refresh(force = true) { api.serverVersion() }
+        if (updates is AppUpdater) updates.refresh { api.serverVersion() }
       }
       val reportVisible = remember(lifecycleOwner.lifecycle) {
         lifecycleOwner.lifecycle.currentStateFlow

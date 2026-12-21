@@ -134,7 +134,7 @@ class UpdateOfferShellTest {
   }
 
   @Test
-  fun `Back closes the offer and it waits for a later day`() {
+  fun `Back closes the offer without deferring it`() {
     val updates = FakeUpdateController(state = UpdateState.NeedsConfirmation(version)).apply {
       offerDue = true
     }
@@ -147,12 +147,17 @@ class UpdateOfferShellTest {
     frames(3)
     compose.onNode(isFocused()).assertExists()
     assertEquals(0, updates.installNowCalls)
-    updates.offerDue = false
+    selectSection(Section.Catalog)
+    selectSection(Section.Home)
+    untilTag(TagUpdateOffer)
+    assertEquals(2, updates.offerShownCalls)
+    press(Key.DirectionRight)
+    press(Key.DirectionCenter)
     selectSection(Section.Catalog)
     selectSection(Section.Home)
     frames(6)
     compose.onNodeWithTag(TagUpdateOffer).assertDoesNotExist()
-    assertEquals(1, updates.offerShownCalls)
+    compose.onNodeWithTag("update_pending", useUnmergedTree = true).assertExists()
   }
 
   @Test

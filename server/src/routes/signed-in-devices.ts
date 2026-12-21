@@ -15,6 +15,7 @@ import { log } from "../logger.js";
 import { RestrictedError, restrictedMode } from "../restricted.js";
 import { assertStillAdmin, ForbiddenError } from "../roles.js";
 import { cleanDeviceName } from "../sign-in-history.js";
+import { build } from "../build.js";
 import { matchFactor, spendFactor } from "../two-factor.js";
 import { findUserById, type UserRecord } from "../users.js";
 import { asyncRoute, sendRotatedSession, type RouteContext } from "./context.js";
@@ -242,7 +243,7 @@ export function registerSignedInDeviceRoutes(app: express.Application, deps: Dev
   app.get("/api/auth/devices", (req, res) => {
     const { user, info } = adult(req);
     res.setHeader("cache-control", "private, no-store");
-    res.json({ devices: listFor(user.id, deviceKeyOf(info)), persistent: devices.persistent });
+    res.json({ devices: listFor(user.id, deviceKeyOf(info)), persistent: devices.persistent, serverVersion: build.version });
   });
 
   app.patch("/api/auth/devices/:id", asyncRoute(async (req, res) => {
@@ -354,6 +355,7 @@ export function registerSignedInDeviceRoutes(app: express.Application, deps: Dev
     res.json({
       devices: listFor(user.id, user.id === actor.id && info ? deviceKeyOf(info) : undefined),
       persistent: devices.persistent,
+      serverVersion: build.version,
     });
   });
 

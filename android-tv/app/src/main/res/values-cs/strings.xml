@@ -382,6 +382,9 @@
   <string name="tv_update_network">Stažení selhalo</string>
   <string name="tv_auto_update">Automatické aktualizace</string>
   <string name="tv_auto_update_note">Instaluje verzi aplikace podle serveru z GitHubu.</string>
+  <string name="tv_update_interval">Interval kontroly aktualizací</string>
+  <string name="tv_update_interval_note">Minimální doba mezi automatickými kontrolami na této televizi. Ruční kontrolu můžete spustit kdykoli.</string>
+  <string name="episodes_minutes">%1$s min</string>
   <string name="tv_update_downloading">Stahuji verzi %1$s…</string>
   <string name="tv_update_ready_silent">Verze %1$s se nainstaluje, až aplikaci opustíte.</string>
   <string name="tv_update_ready_confirm">Verze %1$s je připravená k instalaci.</string>

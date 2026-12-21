@@ -54,6 +54,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.pluralStringResource
+import cz.stremiooffline.tv.update.UpdatePolicy
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -277,6 +279,7 @@ fun SettingsRoute(
   // in the account settings the screen patches.
   val preferences = remember(context) { TvPreferences(context) }
   var preferConversion by remember(preferences) { mutableStateOf(preferences.preferConversion) }
+  var updateInterval by remember(preferences) { mutableStateOf(preferences.updateIntervalMinutes) }
   var idleScreenMinutes by remember(preferences) { mutableStateOf(preferences.idleScreenMinutes) }
   var deviceStreamSort by remember(preferences) { mutableStateOf(preferences.deviceStreamSort) }
   var deviceStreamSortAway by remember(preferences) { mutableStateOf(preferences.deviceStreamSortAway) }
@@ -307,6 +310,12 @@ fun SettingsRoute(
     autoUpdate = if (child || updates === NoUpdates) null else updateEnabled,
     updateState = updateState,
     onToggleAutoUpdate = { updates.setEnabled(!updateEnabled) },
+    updateInterval = updateInterval,
+    onUpdateInterval = {
+      val choices = UpdatePolicy.checkIntervals
+      updateInterval = choices[(choices.indexOf(updateInterval) + 1) % choices.size]
+      preferences.updateIntervalMinutes = updateInterval
+    },
     check = check,
     onCheck = updates::checkNow,
     installBlocked = installBlocked,
@@ -408,6 +417,8 @@ fun SettingsScreen(
   autoUpdate: Boolean? = null,
   updateState: UpdateState = UpdateState.Off,
   onToggleAutoUpdate: () -> Unit = {},
+  updateInterval: Int = UpdatePolicy.DAY_MINUTES,
+  onUpdateInterval: () -> Unit = {},
   onInstallUpdate: () -> Unit = {},
   check: UpdateCheck? = null,
   onCheck: () -> Unit = {},
@@ -907,6 +918,17 @@ fun SettingsScreen(
           value = null,
           onClick = onInstallUpdate,
           modifier = Modifier.testTag(TagSettingsRowInstallUpdate),
+        )
+      }
+      if (autoUpdate == true) {
+        val days = updateInterval / UpdatePolicy.DAY_MINUTES
+        ToggleRow(
+          label = stringResource(R.string.tv_update_interval),
+          note = stringResource(R.string.tv_update_interval_note),
+          value = if (days == 0) stringResource(R.string.episodes_minutes, updateInterval.toString())
+            else pluralStringResource(R.plurals.rules_wait_days, days, days),
+          onToggle = onUpdateInterval,
+          modifier = Modifier.testTag("settings_row_update_interval"),
         )
       }
       if (autoUpdate == true && check != null) {

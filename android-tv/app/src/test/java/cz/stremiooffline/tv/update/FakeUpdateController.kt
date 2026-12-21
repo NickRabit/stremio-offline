@@ -29,6 +29,8 @@ class FakeUpdateController(
 
   override fun offerDue(): Boolean = offerDue
 
+  override fun deferOffer(version: String) { offerDue = false }
+
   override fun offerShown() {
     offerShownCalls++
   }

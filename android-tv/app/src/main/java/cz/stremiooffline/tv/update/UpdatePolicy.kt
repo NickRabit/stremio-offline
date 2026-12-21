@@ -4,11 +4,14 @@ import cz.stremiooffline.tv.Versions
 import cz.stremiooffline.tv.ui.player.releasePlaybackOnStop
 
 object UpdatePolicy {
-  const val CHECK_INTERVAL_MS = 30 * 60 * 1000L
+  const val DAY_MINUTES = 24 * 60
+  val checkIntervals = listOf(30, DAY_MINUTES, 3 * DAY_MINUTES, 7 * DAY_MINUTES, 14 * DAY_MINUTES)
+  const val CHECK_INTERVAL_MS = DAY_MINUTES * 60_000L
   const val RETRY_INTERVAL_MS = 60 * 60 * 1000L
   const val MAX_RETRY_INTERVAL_MS = 6 * 60 * 60 * 1000L
   const val OFFER_INTERVAL_MS = 24 * 60 * 60 * 1000L
-  const val COMMIT_DELAY_MS = 3_000L
+  const val COMMIT_DELAY_MS = 15 * 60_000L
+  const val SCREEN_OFF_DELAY_MS = 60_000L
   const val SILENT_MIN_SDK = 31
   const val MAX_APK_BYTES = 100L * 1024 * 1024
 
@@ -26,16 +29,16 @@ object UpdatePolicy {
   fun target(app: String, server: String?): String? =
     version(server)?.takeIf { Versions.code(it) > Versions.code(app) }
 
-  fun checkDue(lastCheckAt: Long?, now: Long): Boolean =
-    lastCheckAt == null || now - lastCheckAt >= CHECK_INTERVAL_MS
+  fun checkDue(lastCheckAt: Long?, now: Long, intervalMs: Long = CHECK_INTERVAL_MS): Boolean =
+    lastCheckAt == null || now < lastCheckAt || now - lastCheckAt >= intervalMs
 
   fun retryDue(failedAt: Long?, now: Long, attempts: Int = 1): Boolean {
     val delay = if (attempts <= 1) RETRY_INTERVAL_MS else MAX_RETRY_INTERVAL_MS
     return failedAt == null || now - failedAt >= delay
   }
 
-  fun offerDue(lastOfferAt: Long?, now: Long): Boolean =
-    lastOfferAt == null || now - lastOfferAt >= OFFER_INTERVAL_MS
+  fun offerDue(lastOfferAt: Long?, now: Long, intervalMs: Long = CHECK_INTERVAL_MS): Boolean =
+    checkDue(lastOfferAt, now, maxOf(intervalMs, OFFER_INTERVAL_MS))
 
   fun silent(sdk: Int): Boolean = sdk >= SILENT_MIN_SDK
 

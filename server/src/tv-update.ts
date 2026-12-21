@@ -2,6 +2,7 @@ const checks = ["unknown", "checking", "ok", "unavailable", "invalid"] as const;
 const phases = ["off", "idle", "downloading", "ready", "installing", "confirmation", "failed"] as const;
 const failures = ["unpublished", "network", "storage", "verification", "install"] as const;
 const permissions = ["unknown", "allowed", "blocked"] as const;
+export const TV_UPDATE_REQUEST_MIN_VERSION = "0.7.288";
 
 export interface TvUpdate {
   model: string;
@@ -24,6 +25,13 @@ const date = (value: unknown): value is number | null => value === null ||
   (typeof value === "number" && Number.isSafeInteger(value) && value > 0 && value <= 8640000000000000);
 const version = (value: unknown): value is string =>
   typeof value === "string" && /^\d{1,5}\.\d{1,5}\.\d{1,6}$/.test(value);
+export function supportsTvUpdateRequest(installed: string): boolean {
+  if (!version(installed)) return false;
+  const current = installed.split(".").map(Number);
+  const minimum = TV_UPDATE_REQUEST_MIN_VERSION.split(".").map(Number);
+  const different = current.findIndex((part, index) => part !== minimum[index]);
+  return different === -1 || current[different]! > minimum[different]!;
+}
 const requestId = (value: unknown): value is string =>
   typeof value === "string" && /^[A-Za-z0-9_-]{24}$/.test(value);
 

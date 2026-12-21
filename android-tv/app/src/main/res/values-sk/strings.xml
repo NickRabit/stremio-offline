@@ -382,6 +382,9 @@
   <string name="tv_update_network">Sťahovanie zlyhalo</string>
   <string name="tv_auto_update">Automatické aktualizácie</string>
   <string name="tv_auto_update_note">Inštaluje verziu aplikácie podľa servera z GitHubu.</string>
+  <string name="tv_update_interval">Interval kontroly aktualizácií</string>
+  <string name="tv_update_interval_note">Minimálny čas medzi automatickými kontrolami na tomto televízore. Ručnú kontrolu môžete spustiť kedykoľvek.</string>
+  <string name="episodes_minutes">%1$s min</string>
   <string name="tv_update_downloading">Sťahujem verziu %1$s…</string>
   <string name="tv_update_ready_silent">Verzia %1$s sa nainštaluje, keď aplikáciu opustíte.</string>
   <string name="tv_update_ready_confirm">Verzia %1$s je pripravená na inštaláciu.</string>

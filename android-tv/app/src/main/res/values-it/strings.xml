@@ -376,6 +376,9 @@
   <string name="tv_update_network">Download non riuscito</string>
   <string name="tv_auto_update">Aggiornamenti automatici</string>
   <string name="tv_auto_update_note">Installa da GitHub la versione di questa app corrispondente al server.</string>
+  <string name="tv_update_interval">Intervallo di controllo aggiornamenti</string>
+  <string name="tv_update_interval_note">Tempo minimo tra i controlli automatici su questa TV. Puoi controllare manualmente in qualsiasi momento.</string>
+  <string name="episodes_minutes">%1$s min</string>
   <string name="tv_update_downloading">Download della versione %1$s…</string>
   <string name="tv_update_ready_silent">La versione %1$s verrà installata quando esci dall\'app.</string>
   <string name="tv_update_ready_confirm">La versione %1$s è pronta da installare.</string>
