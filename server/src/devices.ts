@@ -1,7 +1,8 @@
-import { storedTvUpdate, type TvUpdate } from "./tv-update.js";
+import { storedTvUpdate, supportsTvUpdateRequest, TV_UPDATE_REQUEST_MIN_VERSION, type TvUpdate } from "./tv-update.js";
 import { createHash, randomBytes } from "node:crypto";
 import type { SessionInfo } from "./auth.js";
 import type { ClientAddress } from "./client-address.js";
+import { AppError } from "./errors.js";
 import { homeVerdict } from "./home-network.js";
 import { log } from "./logger.js";
 import { cleanDeviceName, deviceDescription } from "./sign-in-history.js";
@@ -15,7 +16,7 @@ const HOUR_MS = 3_600_000;
 const PRUNE_GRACE_MS = 2 * 24 * HOUR_MS;
 const ACTIVE_MS = 5 * 60_000;
 const WARNING_INTERVAL_MS = 60_000;
-const UPDATE_REQUEST_TTL_MS = 15 * 60_000;
+const UPDATE_REQUEST_TTL_MS = 24 * HOUR_MS;
 const UPDATE_ACK_WINDOW_MS = 60 * 60_000;
 const UPDATE_CLOCK_SKEW_MS = 5 * 60_000;
 const UPDATE_MAX_LIFETIME_MS = UPDATE_REQUEST_TTL_MS + UPDATE_ACK_WINDOW_MS;
@@ -502,6 +503,14 @@ export class DeviceRegistry {
       candidate.id === id && candidate.userId === userId && deviceKind(candidate.description) === "tv"
       && this.valid(candidate, users, now));
     if (!row) return;
+    if (row.tvUpdate && !supportsTvUpdateRequest(row.tvUpdate.installed)) {
+      throw new AppError(
+        `This TV reports ${row.tvUpdate.installed}. Remote updates require ${TV_UPDATE_REQUEST_MIN_VERSION} or newer. Update the TV app first.`,
+        "err.tvUpdateUnsupported",
+        409,
+        { version: row.tvUpdate.installed, required: TV_UPDATE_REQUEST_MIN_VERSION },
+      );
+    }
     const current = row.updateRequest;
     if (current && current.finishedAt === null && now < current.expiresAt) {
       return { request: updateRequestView(current, now), created: false };

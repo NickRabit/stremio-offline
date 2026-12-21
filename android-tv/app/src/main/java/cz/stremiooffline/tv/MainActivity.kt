@@ -26,6 +26,7 @@ class MainActivity : AppCompatActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    AppUpdater.get(this).onForeground(true)
     WatchNextLaunch.pendingKey = watchNextKey(intent?.dataString)
     // The crash of a run that dies is written before the process goes, for the next start to send.
     AppLog.installCrashHandler(AppLog.crashFile(filesDir))
@@ -45,6 +46,7 @@ class MainActivity : AppCompatActivity() {
   }
 
   override fun onStart() {
+    AppUpdater.get(this).onForeground(true)
     super.onStart()
     AppLog.info("App start")
   }

@@ -592,3 +592,74 @@ it("says the server does not offer a newer version instead of claiming none exis
   expect(row("tv").querySelector("summary")?.textContent).toContain("The server does not offer a newer version");
   expect(row("tv").textContent).not.toContain("No newer version on the server");
 });
+
+it("disables requests below 0.7.288 and describes installation by Android API level", async () => {
+  const older = {
+    installed: "0.7.287", target: "0.7.292", sdk: 30, model: "TPM191E", phase: "ready",
+    failure: null, check: "ok", reportedAt: NOW, attemptedAt: NOW, checkedAt: NOW,
+    installPermission: "allowed",
+  } as const;
+  const automatic = {
+    ...older, installed: "0.7.292", target: null, sdk: 31, phase: "ready",
+  } as const;
+  const confirmed = {
+    ...automatic, phase: "confirmation",
+  } as const;
+  vi.spyOn(api, "devices").mockResolvedValue({
+    devices: [
+      device({ id: "old", kind: "tv", description: "Android TV app", tvUpdate: older }),
+      device({ id: "auto", kind: "tv", description: "Android TV app", tvUpdate: automatic }),
+      device({ id: "confirm", kind: "tv", description: "Android TV app", tvUpdate: confirmed }),
+    ],
+    persistent: true,
+    serverVersion: "0.7.292",
+  });
+  await act(async () => { root.render(<AccountDevices session={session()} onNotify={() => undefined} onError={() => undefined}/>); });
+  await flush();
+
+  expect((button(row("old"), "Request update") as HTMLButtonElement).disabled).toBe(true);
+  expect(row("old").textContent).toContain("Remote updates require 0.7.288 or newer");
+  expect(row("old").textContent).toContain("Confirm on the TV");
+  expect(row("old").textContent).toContain("Android requires local confirmation");
+
+  expect((button(row("auto"), "Request update") as HTMLButtonElement).disabled).toBe(false);
+  expect(row("auto").querySelector("summary")?.textContent).toContain("Ready to install automatically");
+  expect(row("auto").textContent).toContain("Android supports automatic installation");
+
+  expect(row("confirm").querySelector("summary")?.textContent).toContain("Confirm on the TV");
+  expect(row("confirm").textContent).toContain("Android supports automatic installation");
+});
+
+it("shows the current server target separately and labels old or obsolete checks as stale", async () => {
+  const at = NOW;
+  const current = {
+    installed: "0.7.291", target: "0.7.292", sdk: 31, model: "TV", phase: "ready",
+    failure: null, check: "ok", reportedAt: at, attemptedAt: at, checkedAt: at,
+    installPermission: "allowed",
+  } as const;
+  const old = { ...current, reportedAt: at - 24 * 3_600_000 - 1 };
+  const obsolete = { ...current, target: "0.7.291" };
+  vi.spyOn(Date, "now").mockReturnValue(at);
+  vi.spyOn(api, "devices").mockResolvedValue({
+    devices: [
+      device({ id: "current", kind: "tv", description: "Android TV app", tvUpdate: current }),
+      device({ id: "old", kind: "tv", description: "Android TV app", tvUpdate: old }),
+      device({ id: "obsolete", kind: "tv", description: "Android TV app", tvUpdate: obsolete }),
+      device({ id: "idle", kind: "tv", description: "Android TV app", tvUpdate: { ...current, target: null, phase: "idle" } }),
+    ],
+    persistent: true,
+    serverVersion: "0.7.292",
+  });
+  await act(async () => { root.render(<AccountDevices session={session()} onNotify={() => undefined} onError={() => undefined}/>); });
+  await flush();
+
+  expect(row("current").textContent).toContain("Server target 0.7.292");
+  expect(row("current").querySelector("summary")?.textContent).toContain("0.7.291 → 0.7.292");
+  expect(row("current").querySelector("summary")?.textContent).not.toContain("Stale report");
+  expect(row("old").querySelector("summary")?.textContent).toContain("Stale report");
+  expect(row("old").textContent).toContain("This report is more than 24 hours old.");
+  expect(row("obsolete").querySelector("summary")?.textContent).toContain("Stale report");
+  expect(row("obsolete").textContent).toContain("checked a different server target");
+  expect(row("idle").textContent).toContain("Stale report");
+  expect(row("idle").textContent).not.toContain("The server does not offer a newer version");
+});

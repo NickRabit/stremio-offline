@@ -176,10 +176,13 @@ the same details under **Settings → Users → account → Devices**.
 On a supported Android TV, **Request update** queues an immediate check for the
 next time the television opens or returns to the foreground. The server repeats
 an unconfirmed request until the TV reports that it received it; it expires
-after 15 minutes without that confirmation. A confirmed request whose check
+after 24 hours without that confirmation. A confirmed request whose check
 does not finish within one hour is shown as timed out. The browser shows each
 of those states. This does not wake the TV, install during playback or override
-the TV's automatic-update switch. Older TV clients cannot collect the request.
+the TV's automatic-update switch. TV clients older than 0.7.288 cannot collect the request. When a TV reports
+such a version the button is disabled. Compare the current server version
+with the last TV report. Reports older than 24 hours or showing an outdated
+target are marked stale. Android 11 and older require local confirmation.
 
 Changing **Device name** on the web, desktop or Android TV is sent to the
 server immediately. If the device is offline at that moment, the new name

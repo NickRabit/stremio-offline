@@ -73,10 +73,22 @@ open class TvPreferences(context: Context) {
       prefs.edit().putBoolean(KEY_AUTO_UPDATE, value).apply()
     }
 
-  open var updateOfferShownAt: Long?
-    get() = prefs.longOrNull(KEY_UPDATE_OFFER_SHOWN_AT)
+  var updateWorkId: String?
+    get() = prefs.getString("update_work_id", null)
+    set(value) { prefs.edit().putString("update_work_id", value).apply() }
+
+  var lastInstallAttempt: String?
+    get() = prefs.getString("last_install_attempt", null)
     set(value) {
-      prefs.edit().putLongOrRemove(KEY_UPDATE_OFFER_SHOWN_AT, value).apply()
+      // The installer can terminate this process immediately after commit.
+      @Suppress("ApplySharedPref")
+      prefs.edit().putString("last_install_attempt", value).commit()
+    }
+
+  open var updateDeferredAt: Long?
+    get() = prefs.longOrNull(KEY_UPDATE_DEFERRED_AT)
+    set(value) {
+      prefs.edit().putLongOrRemove(KEY_UPDATE_DEFERRED_AT, value).apply()
     }
 
   open var updateLastCheckAt: Long?
@@ -193,7 +205,7 @@ open class TvPreferences(context: Context) {
     const val KEY_DEVICE_STREAM_SORT_AWAY = "device_stream_sort_away"
     const val KEY_DEVICE_NAME = "device_name"
     const val KEY_AUTO_UPDATE = "auto_update"
-    const val KEY_UPDATE_OFFER_SHOWN_AT = "update_offer_shown_at"
+    const val KEY_UPDATE_DEFERRED_AT = "update_deferred_at"
     const val KEY_UPDATE_LAST_CHECK_AT = "update_last_check_at"
     const val KEY_UPDATE_FAILED_VERSION = "update_failed_version"
     const val KEY_UPDATE_FAILED_AT = "update_failed_at"

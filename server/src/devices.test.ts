@@ -5,7 +5,8 @@ import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { createSession, readSession, rotatedSessionCookie, SESSION_COOKIE, type SessionInfo } from "./auth.js";
 import type { ClientAddress } from "./client-address.js";
-import { DeviceRegistry, readDeviceNameHeader } from "./devices.js";
+import { DeviceRegistry, readDeviceNameHeader, secretTag } from "./devices.js";
+import { AppError } from "./errors.js";
 import { openAppDatabase, type AppDatabase, type SqlValue } from "./storage/app-database.js";
 import type { UserRecord } from "./users.js";
 
@@ -478,7 +479,7 @@ test("a TV update request survives restart, is retried until confirmed and follo
   assert.equal(retried?.state, "delivered");
   const channel = restored.openReportChannel(info, user)!;
   assert.ok(restored.reportUpdate(info, user, channel, 1, {
-    model: "TV", sdk: 31, installed: "0.7.286", target: "0.7.287", installPermission: "allowed",
+    model: "TV", sdk: 31, installed: "0.7.292", target: "0.7.293", installPermission: "allowed",
     check: "ok", phase: "ready", failure: null, checkedAt: clock.value, attemptedAt: clock.value,
     reportedAt: clock.value, requestId: delivered!.id,
   }));
@@ -488,6 +489,58 @@ test("a TV update request survives restart, is retried until confirmed and follo
   assert.equal(completed.acknowledgedAt, clock.value);
   assert.equal(completed.finishedAt, clock.value);
   assert.equal(await restored.claimUpdateRequest(info, user), undefined);
+});
+
+test("a TV update request waits for 24 hours and an acknowledgement keeps its one-hour window", async (t) => {
+  const { registry, clock, settle } = await setup(t);
+  const user = account();
+  const info = session({ device: "tv" });
+  seen(registry, info, user, true);
+  const row = registry.list(user.id, [user], { playing: new Set() })[0]!;
+  const asked = await registry.requestUpdate(user.id, row.id, [user], user.id);
+  assert.ok(asked);
+  assert.equal(asked.request.expiresAt - asked.request.requestedAt, DAY);
+  await settle();
+
+  clock.value += 23 * 60 * 60_000;
+  const delivered = await registry.claimUpdateRequest(info, user);
+  assert.equal(delivered?.state, "delivered");
+  const channel = registry.openReportChannel(info, user)!;
+  assert.ok(registry.reportUpdate(info, user, channel, 1, {
+    model: "TV", sdk: 31, installed: "0.7.292", target: null, installPermission: "allowed",
+    check: "checking", phase: "idle", failure: null, checkedAt: null, attemptedAt: clock.value,
+    reportedAt: clock.value, requestId: delivered!.id,
+  }));
+  const acknowledged = registry.list(user.id, [user], { playing: new Set() })[0]!.tvUpdateRequest!;
+  assert.equal(acknowledged.state, "acknowledged");
+  assert.equal(acknowledged.expiresAt, clock.value + 60 * 60_000);
+
+  clock.value += 60 * 60_000;
+  assert.equal(registry.list(user.id, [user], { playing: new Set() })[0]!.tvUpdateRequest?.state, "expired");
+});
+
+test("a persisted 15-minute update request from an earlier release keeps its original expiry", async (t) => {
+  const { registry, database, settle, reopen, clock } = await setup(t);
+  const user = account();
+  const info = session({ device: "tv" });
+  seen(registry, info, user, true);
+  const row = registry.list(user.id, [user], { playing: new Set() })[0]!;
+  await settle();
+  const expiresAt = clock.value + 15 * 60_000;
+  const old = {
+    id: "a".repeat(24), userId: user.id, sid: info.sid, secretTag: secretTag(user.secret),
+    requestedBy: user.id, requestedAt: clock.value, expiresAt,
+    deliveredAt: null, acknowledgedAt: null, finishedAt: null, outcome: null,
+  };
+  await database.run("UPDATE devices SET tv_update_request = ? WHERE id = ?", [JSON.stringify(old), row.id]);
+
+  const restored = new DeviceRegistry({ now: () => clock.value, homeNetworks: () => [] });
+  await restored.attachDatabase(await reopen());
+  const view = restored.list(user.id, [user], { playing: new Set() })[0]!.tvUpdateRequest!;
+  assert.equal(view.id, old.id);
+  assert.equal(view.state, "requested");
+  assert.equal(view.expiresAt, expiresAt);
+  assert.equal((await restored.claimUpdateRequest(info, user))?.id, old.id);
 });
 
 test("a previous TV report cannot finish a request while the new check is still running", async (t) => {
@@ -501,7 +554,7 @@ test("a previous TV report cannot finish a request while the new check is still 
   await settle();
   const channel = registry.openReportChannel(info, user)!;
   const snapshot = {
-    model: "TV", sdk: 31, installed: "0.7.286", target: "0.7.287", installPermission: "allowed",
+    model: "TV", sdk: 31, installed: "0.7.292", target: "0.7.293", installPermission: "allowed",
     check: "checking", phase: "failed", failure: "network", checkedAt: clock.value, attemptedAt: clock.value,
     reportedAt: clock.value, requestId: asked!.request.id,
   } as const;
@@ -514,7 +567,7 @@ test("a previous TV report cannot finish a request while the new check is still 
   assert.equal(await registry.claimUpdateRequest(info, user), undefined, "an acknowledged command is not repeated");
 
   assert.ok(registry.reportUpdate(info, user, channel, 2, {
-    ...snapshot, check: "ok", phase: "confirmation", failure: null, target: "0.7.287",
+    ...snapshot, check: "ok", phase: "confirmation", failure: null, target: "0.7.293",
   }));
   const finished = registry.list(user.id, [user], { playing: new Set() })[0]!.tvUpdateRequest!;
   assert.equal(finished.state, "completed");
@@ -544,6 +597,31 @@ test("a malformed stored update request cannot become a permanent command", asyn
   assert.equal((await restored.requestUpdate(user.id, row.id, [user], user.id))?.created, true);
 });
 
+test("remote updates reject reported Android TV versions older than 0.7.288", async (t) => {
+  const { registry, clock } = await setup(t);
+  const user = account();
+  const info = session({ device: "tv" });
+  seen(registry, info, user, true);
+  const row = registry.list(user.id, [user], { playing: new Set() })[0]!;
+  const channel = registry.openReportChannel(info, user)!;
+  const report = {
+    model: "TV", sdk: 31, installed: "0.7.287", target: null, installPermission: "allowed",
+    check: "ok", phase: "idle", failure: null, checkedAt: clock.value, attemptedAt: clock.value,
+    reportedAt: clock.value,
+  } as const;
+  assert.ok(registry.reportUpdate(info, user, channel, 1, report));
+  await assert.rejects(registry.requestUpdate(user.id, row.id, [user], user.id), (error: unknown) => {
+    assert.ok(error instanceof AppError);
+    assert.equal(error.messageKey, "err.tvUpdateUnsupported");
+    assert.equal(error.status, 409);
+    return true;
+  });
+  assert.equal(registry.list(user.id, [user], { playing: new Set() })[0]!.tvUpdateRequest, undefined);
+
+  assert.ok(registry.reportUpdate(info, user, channel, 2, { ...report, installed: "0.7.288", reportedAt: clock.value }));
+  assert.equal((await registry.requestUpdate(user.id, row.id, [user], user.id))?.created, true);
+});
+
 test("a late report cannot revive an expired unconfirmed request", async (t) => {
   const { registry, clock } = await setup(t);
   const user = account();
@@ -552,11 +630,11 @@ test("a late report cannot revive an expired unconfirmed request", async (t) => 
   const row = registry.list(user.id, [user], { playing: new Set() })[0]!;
   const asked = await registry.requestUpdate(user.id, row.id, [user], user.id);
   await registry.claimUpdateRequest(info, user);
-  clock.value += 16 * 60_000;
+  clock.value += DAY + 1;
   assert.equal(await registry.claimUpdateRequest(info, user), undefined);
   const channel = registry.openReportChannel(info, user)!;
   assert.ok(registry.reportUpdate(info, user, channel, 1, {
-    model: "TV", sdk: 31, installed: "0.7.286", target: null, installPermission: "allowed",
+    model: "TV", sdk: 31, installed: "0.7.292", target: null, installPermission: "allowed",
     check: "ok", phase: "idle", failure: null, checkedAt: clock.value, attemptedAt: clock.value,
     reportedAt: clock.value, requestId: asked!.request.id,
   }));

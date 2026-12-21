@@ -132,6 +132,7 @@ import cz.stremiooffline.tv.ui.settings.SettingsRoute
 import cz.stremiooffline.tv.ui.theme.Tokens
 import cz.stremiooffline.tv.ui.theme.appBackground
 import cz.stremiooffline.tv.update.LocalUpdates
+import cz.stremiooffline.tv.update.UpdateState
 import cz.stremiooffline.tv.update.UpdateOfferPanel
 import cz.stremiooffline.tv.update.versionOrNull
 import cz.stremiooffline.tv.watchnext.WatchNextEffects
@@ -1073,7 +1074,11 @@ fun Shell(
           updateOffer = null
           updates.installNow()
         },
-        onLater = { updateOffer = null },
+        onLater = {
+          updates.deferOffer(version)
+          updateOffer = null
+        },
+        onDismiss = { updateOffer = null },
       )
     }
   }
@@ -1287,15 +1292,26 @@ private fun Rail(
 
     Spacer(Modifier.weight(1f))
 
+    val update by LocalUpdates.current.state.collectAsState()
+    val pending = update is UpdateState.NeedsConfirmation || (update as? UpdateState.Ready)?.silent == false
+    val notice = if (pending) stringResource(R.string.tv_update_offer_title, update.versionOrNull().orEmpty()) else null
     RailItem(
-      label = username,
+      label = if (notice == null) username else "$username, $notice",
       selected = current == Section.Account,
       modifier = Modifier
         .fillMaxWidth()
         .testTag(railTag(Section.Account))
         .focusRequester(requesters.getValue(Section.Account))
         .focusProperties { right = contentRequester() },
-      leading = { ProfileFace(name = username, seed = username, avatar = avatar, size = 22.dp) },
+      leading = {
+        Box {
+          ProfileFace(name = username, seed = username, avatar = avatar, size = 22.dp)
+          if (pending) Box(
+            Modifier.align(Alignment.TopEnd).size(9.dp).background(Tokens.Accent2, CircleShape)
+              .border(1.dp, Tokens.Bg, CircleShape).testTag("update_pending"),
+          )
+        }
+      },
       onFocusChanged = { onFocusChanged(Section.Account, it) },
       onClick = { onSelect(Section.Account) },
       onLongPress = if (canSwitch || child) onAccountLongPress else null,

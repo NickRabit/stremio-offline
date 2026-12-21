@@ -8,7 +8,8 @@ object UpdatePolicy {
   const val RETRY_INTERVAL_MS = 60 * 60 * 1000L
   const val MAX_RETRY_INTERVAL_MS = 6 * 60 * 60 * 1000L
   const val OFFER_INTERVAL_MS = 24 * 60 * 60 * 1000L
-  const val COMMIT_DELAY_MS = 3_000L
+  const val COMMIT_DELAY_MS = 15 * 60_000L
+  const val SCREEN_OFF_DELAY_MS = 60_000L
   const val SILENT_MIN_SDK = 31
   const val MAX_APK_BYTES = 100L * 1024 * 1024
 

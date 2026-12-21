@@ -48,7 +48,9 @@ class AppUpdaterTest {
     application = ApplicationProvider.getApplicationContext()
     preferences = TvPreferences(application)
     preferences.autoUpdate = true
-    preferences.updateOfferShownAt = null
+    preferences.updateWorkId = null
+    preferences.lastInstallAttempt = null
+    preferences.updateDeferredAt = null
     preferences.updateLastCheckAt = null
     preferences.updateFailedVersion = null
     preferences.updateFailedAt = null
@@ -539,7 +541,7 @@ class AppUpdaterTest {
   }
 
   @Test
-  fun `silent stop commits after three seconds`() = runTest(dispatcher) {
+  fun `silent stop commits after fifteen minutes`() = runTest(dispatcher) {
     val updater = readyUpdater(sdk = 31)
     updater.refresh(force = true) { TARGET }
     runCurrent()
@@ -678,6 +680,62 @@ class AppUpdaterTest {
     advanceTimeBy(UpdatePolicy.COMMIT_DELAY_MS)
     runCurrent()
     assertTrue(installer.commits.isEmpty())
+  }
+
+  @Test
+  fun `screen off shortens background grace and screen on cancels it`() = runTest(dispatcher) {
+    val updater = readyUpdater(31)
+    updater.refresh(force = true) { TARGET }
+    runCurrent()
+    updater.onStop(true, true)
+    advanceTimeBy(30_000)
+    updater.onScreenOff()
+    advanceTimeBy(59_999)
+    runCurrent()
+    assertTrue(installer.commits.isEmpty())
+    updater.onScreenOn()
+    advanceTimeBy(15 * 60_000L)
+    runCurrent()
+    assertTrue(installer.commits.isEmpty())
+    updater.onStop(false, false)
+    advanceTimeBy(60_000)
+    runCurrent()
+    assertEquals(1, installer.commits.size)
+    assertTrue(preferences.lastInstallAttempt.orEmpty().contains("screen-off"))
+  }
+
+  @Test
+  fun `a return invalidates the persisted backup before a cold recovery`() = runTest(dispatcher) {
+    val updater = updater()
+    updater.bindServer("https://example.test")
+    updater.refresh(force = true) { TARGET }
+    runCurrent()
+    updater.onStop(true, true)
+    assertEquals("backup-900000", preferences.updateWorkId)
+    updater.onScreenOff()
+    assertEquals("backup-60000", preferences.updateWorkId)
+    updater.onForeground(true)
+    assertNull(preferences.updateWorkId)
+    advanceTimeBy(UpdatePolicy.COMMIT_DELAY_MS)
+    runCurrent()
+    assertTrue(installer.commits.isEmpty())
+  }
+
+  @Test
+  fun `only the current work ticket can recover the staged session once after process loss`() = runTest(dispatcher) {
+    seedStaged(sessionId = 51)
+    preferences.updateServerOrigin = "https://example.test"
+    preferences.updateInstallToken = 7L
+    preferences.updateCheckResult = UpdateCheck.OK
+    preferences.updateWorkId = "scheduled"
+    val updater = updater()
+    updater.recoverIdleInstall("old", TARGET, 7L)
+    updater.recoverIdleInstall("scheduled", TARGET, 6L)
+    assertTrue(installer.commits.isEmpty())
+    updater.recoverIdleInstall("scheduled", TARGET, 7L)
+    updater.recoverIdleInstall("scheduled", TARGET, 7L)
+    assertEquals(listOf(51 to TARGET), installer.commits)
+    assertNull(preferences.updateWorkId)
   }
 
   @Test
@@ -847,7 +905,7 @@ class AppUpdaterTest {
     runCurrent()
     assertEquals(UpdateState.NeedsConfirmation(TARGET), next.state.value)
     assertTrue(next.offerDue())
-    next.offerShown()
+    next.deferOffer(TARGET)
     next.onStop(userLeaving = true, screenInteractive = true)
     advanceTimeBy(UpdatePolicy.COMMIT_DELAY_MS)
     runCurrent()
@@ -908,6 +966,8 @@ class AppUpdaterTest {
     assertTrue(updater.offerDue())
 
     updater.offerShown()
+    assertTrue(updater.offerDue())
+    updater.deferOffer(TARGET)
     assertFalse(updater.offerDue())
     now += UpdatePolicy.OFFER_INTERVAL_MS - 1
     assertFalse(updater.offerDue())
@@ -974,6 +1034,8 @@ class AppUpdaterTest {
     clock = { now },
     scope = CoroutineScope(SupervisorJob() + dispatcher),
     mainScope = CoroutineScope(SupervisorJob() + dispatcher),
+    scheduleBackup = { _, _, _, wait -> "backup-$wait" },
+    interactive = { false },
     updatesDir = updatesDir,
   )
 

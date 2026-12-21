@@ -861,7 +861,7 @@ test("a browser update request is repeated until a capable TV confirms it and th
   assert.ok(replay.channel);
 
   const reported = await h.call(tv, "PUT", tvPath, {
-    schema: 1, sequence: 1, sdk: 31, model: "TPM191E", installed: "0.7.286", target: null,
+    schema: 1, sequence: 1, sdk: 31, model: "TPM191E", installed: "0.7.292", target: null,
     check: "ok", checkedAt: 100, attemptedAt: 90, phase: "idle", failure: null, installPermission: "allowed",
     requestId: first.body.request.id,
   }, { "x-tv-update": replay.channel! });
@@ -882,6 +882,34 @@ test("a browser update request is repeated until a capable TV confirms it and th
   assert.notEqual(adminRequest.body.request.id, first.body.request.id);
 });
 
+test("a browser update request rejects a reported TV older than 0.7.288", async (t) => {
+  const h = await mount(t);
+  const tv = await h.start("usr_00000001", "tv-sid", TV_AGENT);
+  const owner = h.cookieFor("usr_00000001", "phone-sid");
+  await h.call(owner, "GET", "/api/auth/me", undefined, { "user-agent": PHONE_AGENT });
+  const listed = await h.call(owner, "GET", "/api/auth/devices");
+  assert.equal(typeof listed.body.serverVersion, "string");
+  const target = (listed.body.devices as Listed[]).find((device) => device.description === "Android TV app")!;
+  const channel = (await h.call(tv, "GET", "/api/auth/me", undefined, {
+    "user-agent": TV_AGENT, "x-tv-update": "1",
+  })).channel!;
+  const report = {
+    schema: 1, sequence: 1, sdk: 31, model: "TPM191E", installed: "0.7.287", target: null,
+    check: "ok", checkedAt: Date.now(), attemptedAt: Date.now(), phase: "idle", failure: null,
+    installPermission: "allowed",
+  };
+  assert.equal((await h.call(tv, "PUT", tvPath, report, { "x-tv-update": channel })).status, 204);
+
+  const refused = await h.call(owner, "POST", `/api/auth/devices/${target.id}/update-request`, {});
+  assert.equal(refused.status, 409);
+  assert.equal(refused.body.messageKey, "err.tvUpdateUnsupported");
+
+  assert.equal((await h.call(tv, "PUT", tvPath, { ...report, sequence: 2, installed: "0.7.288" }, {
+    "x-tv-update": channel,
+  })).status, 204);
+  assert.equal((await h.call(owner, "POST", `/api/auth/devices/${target.id}/update-request`, {})).status, 202);
+});
+
 test("an acknowledged command recovers its report channel without activity or session renewal", async (t) => {
   const h = await mount(t);
   const nearExpiry = Date.now() + DAY;
@@ -899,7 +927,7 @@ test("an acknowledged command recovers its report channel without activity or se
   const before = ((await h.call(owner, "GET", "/api/auth/devices")).body.devices as Listed[])
     .find((device) => device.id === target.id)!.lastSeenAt;
   const checking = {
-    schema: 1, sequence: 1, sdk: 31, model: "TPM191E", installed: "0.7.286", target: null,
+    schema: 1, sequence: 1, sdk: 31, model: "TPM191E", installed: "0.7.292", target: null,
     check: "checking", checkedAt: null, attemptedAt: null, phase: "idle", failure: null,
     installPermission: "allowed", requestId: asked.body.request.id,
   };
@@ -941,7 +969,7 @@ test("command recovery stays quiet when a policy change stops channel issuance",
     "user-agent": TV_AGENT, "x-tv-update": "1", "x-tv-update-command": "1",
   });
   assert.equal((await h.call(tv, "PUT", tvPath, {
-    schema: 1, sequence: 1, sdk: 31, model: "TPM191E", installed: "0.7.286", target: null,
+    schema: 1, sequence: 1, sdk: 31, model: "TPM191E", installed: "0.7.292", target: null,
     check: "checking", checkedAt: null, attemptedAt: null, phase: "idle", failure: null,
     installPermission: "allowed", requestId: asked.body.request.id,
   }, { "x-tv-update": delivered.channel! })).status, 204);

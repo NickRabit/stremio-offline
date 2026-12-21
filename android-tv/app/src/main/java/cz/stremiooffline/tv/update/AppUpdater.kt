@@ -38,6 +38,8 @@ class AppUpdater internal constructor(
   private val clock: () -> Long = System::currentTimeMillis,
   private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
   private val mainScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+  private val scheduleBackup: ((Context, String, Long, Long) -> String)? = null,
+  private val interactive: () -> Boolean = { appContext.getSystemService(android.os.PowerManager::class.java).isInteractive },
   private val updatesDir: File = File(appContext.filesDir, "updates"),
 ) : UpdateController {
   private val mutableState = MutableStateFlow<UpdateState>(UpdateState.Off)
@@ -55,6 +57,7 @@ class AppUpdater internal constructor(
   private var foreground = false
   private var dreaming = false
   private var eligibleExit = false
+  private var screenOff = false
   private var boundOrigin: String? = null
   private var boundSession: Any? = null
   private var scopeGeneration = 0L
@@ -71,6 +74,9 @@ class AppUpdater internal constructor(
   init {
     if (preferences.updateRequestId != mutableUpdateRequestId.value) {
       preferences.updateRequestId = mutableUpdateRequestId.value
+    }
+    preferences.lastInstallAttempt?.let {
+      AppLog.info("Previous install attempt", mapOf("attempt" to it, "installed" to appVersion))
     }
     rehydrate()
   }
@@ -97,7 +103,7 @@ class AppUpdater internal constructor(
         preferences.updateRequestId = null
         discardStagedLocked()
         clearFailureLocked()
-        preferences.updateOfferShownAt = null
+        preferences.updateDeferredAt = null
         publishCheckLocked(UpdateCheck(UpdateCheck.UNKNOWN, null, null))
         transition(if (enabled.value) UpdateState.Current else UpdateState.Off)
       }
@@ -216,7 +222,7 @@ class AppUpdater internal constructor(
         transition(UpdateState.Current)
         return
       }
-      if (preferences.updateStagedVersion != target) preferences.updateOfferShownAt = null
+      if (preferences.updateStagedVersion != target) preferences.updateDeferredAt = null
       val failedVersion = preferences.updateFailedVersion
       if (failedVersion == target && !bypassRetry) {
         val reason = failedReasonLocked()
@@ -410,7 +416,7 @@ class AppUpdater internal constructor(
         manualToken = null
         discardStagedLocked()
         clearFailureLocked()
-        preferences.updateOfferShownAt = null
+        preferences.updateDeferredAt = null
         preferences.updateServerOrigin = boundOrigin
         transition(UpdateState.Off)
       }
@@ -492,6 +498,7 @@ class AppUpdater internal constructor(
           throw CancellationException("Install scope changed")
         }
         manualToken = staged.token
+        recordAttempt(version, "manual")
       }
       installer.commit(appContext, staged.sessionId, version, staged.token)
     } catch (error: CancellationException) {
@@ -507,18 +514,24 @@ class AppUpdater internal constructor(
     if (!enabled.value || (boundSession != null && check.value.result != UpdateCheck.OK)) return false
     val eligible = state.value is UpdateState.NeedsConfirmation ||
       (state.value as? UpdateState.Ready)?.silent == false
-    return eligible && UpdatePolicy.offerDue(preferences.updateOfferShownAt, clock())
+    return eligible && UpdatePolicy.offerDue(preferences.updateDeferredAt, clock())
   }
 
   override fun offerShown() {
     AppLog.info("Update offered", mapOf("version" to (state.value.versionOrNull() ?: "-")))
-    preferences.updateOfferShownAt = clock()
+  }
+
+  override fun deferOffer(version: String) {
+    synchronized(lock) {
+      if (state.value.versionOrNull() == version && offerDue()) preferences.updateDeferredAt = clock()
+    }
   }
 
   fun onForeground(foreground: Boolean) {
     synchronized(lock) {
       this.foreground = foreground
       if (foreground) {
+        screenOff = false
         dreaming = false
         eligibleExit = false
         cancelCommitLocked()
@@ -541,6 +554,9 @@ class AppUpdater internal constructor(
     synchronized(lock) {
       if (!enabled.value) return
       if (UpdatePolicy.installOnStop(sdk, userLeaving, screenInteractive, dreaming)) {
+        val turningOff = !screenInteractive
+        if (screenOff != turningOff) cancelCommitLocked()
+        screenOff = turningOff
         eligibleExit = true
         toStart = maybeScheduleCommitLocked()
       }
@@ -548,10 +564,22 @@ class AppUpdater internal constructor(
     toStart?.start()
   }
 
+  fun onScreenOn() {
+    synchronized(lock) {
+      if (screenOff || boundOrigin == null) {
+        eligibleExit = false
+        screenOff = false
+        cancelCommitLocked()
+      }
+    }
+  }
+
   fun onScreenOff() {
     var toStart: Job? = null
     synchronized(lock) {
       if (!enabled.value || foreground || sdk < UpdatePolicy.SILENT_MIN_SDK) return
+      if (!screenOff) cancelCommitLocked()
+      screenOff = true
       eligibleExit = true
       toStart = maybeScheduleCommitLocked()
     }
@@ -610,7 +638,7 @@ class AppUpdater internal constructor(
           cancelCommitLocked()
           preferences.updateSessionId = null
           preferences.updateNeedsConfirmation = version
-          preferences.updateOfferShownAt = null
+          preferences.updateDeferredAt = null
           clearFailureLocked()
           transition(UpdateState.NeedsConfirmation(version))
         }
@@ -735,13 +763,23 @@ class AppUpdater internal constructor(
     if (preferences.updateStagedVersion != ready.version || preferences.updateSessionId == null) return null
     val token = preferences.updateInstallToken ?: return null
     if (preferences.updateServerOrigin != boundOrigin) return null
+    val forScreenOff = screenOff
+    val wait = if (forScreenOff) UpdatePolicy.SCREEN_OFF_DELAY_MS else UpdatePolicy.COMMIT_DELAY_MS
+    val reason = if (screenOff) "screen-off" else "background"
+    AppLog.info("Update scheduled", mapOf("reason" to reason, "delayMs" to wait.toString()))
+    val backup = scheduleBackup
+    if (boundOrigin != null && backup != null) {
+      preferences.updateWorkId = runCatching { backup(appContext, ready.version, token, wait) }
+        .onFailure { AppLog.warn("Idle install backup unavailable") }.getOrNull()
+    }
     val serial = ++commitSerial
     val scopeId = scopeGeneration
     val request = requestGeneration
     lateinit var job: Job
     job = mainScope.launch(start = CoroutineStart.LAZY) {
       try {
-        delay(UpdatePolicy.COMMIT_DELAY_MS)
+        delay(wait)
+        if (forScreenOff && interactive()) return@launch
         val attempt = beginAutomaticCommit(ready.version, token, serial, request, scopeId) ?: return@launch
         commitAttempt(attempt)
       } finally {
@@ -770,9 +808,31 @@ class AppUpdater internal constructor(
       if (preferences.updateStagedVersion != version || preferences.updateServerOrigin != boundOrigin) return null
       if (!installer.exists(appContext, session)) return null
       eligibleExit = false
+      preferences.updateWorkId = null
       manualToken = null
+      recordAttempt(version, if (screenOff) "screen-off" else "background")
       transition(UpdateState.Installing(version))
       return CommitAttempt(version, session, token, request, scopeId)
+    }
+  }
+
+  private fun recordAttempt(version: String, reason: String) {
+    preferences.lastInstallAttempt = "${clock()} $appVersion -> $version ($reason)"
+    AppLog.info("Install requested", mapOf("version" to version, "reason" to reason))
+  }
+
+  internal fun recoverIdleInstall(workId: String, version: String, token: Long) {
+    synchronized(lock) {
+      if (preferences.updateWorkId != workId || !enabled.value || foreground || dreaming || interactive() ||
+        boundOrigin != null || preferences.updateServerOrigin == null || preferences.updateInstallToken != token ||
+        state.value != UpdateState.Ready(version, true) || check.value.result != UpdateCheck.OK
+      ) return
+      val session = preferences.updateSessionId ?: return
+      if (!installer.exists(appContext, session)) return
+      preferences.updateWorkId = null
+      recordAttempt(version, "idle-recovery")
+      transition(UpdateState.Installing(version))
+      commitAttempt(CommitAttempt(version, session, token, requestGeneration, scopeGeneration))
     }
   }
 
@@ -855,6 +915,7 @@ class AppUpdater internal constructor(
   }
 
   private fun cancelCommitLocked() {
+    if (preferences.updateWorkId != null) preferences.updateWorkId = null
     commitSerial++
     commitJob?.cancel()
     commitJob = null
@@ -942,6 +1003,7 @@ class AppUpdater internal constructor(
         when (intent.action) {
           Intent.ACTION_DREAMING_STARTED -> instance?.onDreaming(true)
           Intent.ACTION_DREAMING_STOPPED -> instance?.onDreaming(false)
+          Intent.ACTION_SCREEN_ON -> instance?.onScreenOn()
           Intent.ACTION_SCREEN_OFF -> instance?.onScreenOff()
         }
       }
@@ -951,11 +1013,12 @@ class AppUpdater internal constructor(
       val app = context.applicationContext
       instance?.let { return it }
       return synchronized(this) {
-        instance ?: AppUpdater(app, TvPreferences(app), BuildConfig.VERSION_NAME).also { updater ->
+        instance ?: AppUpdater(app, TvPreferences(app), BuildConfig.VERSION_NAME, scheduleBackup = IdleInstallWorker::schedule).also { updater ->
           instance = updater
           val filter = IntentFilter().apply {
             addAction(Intent.ACTION_DREAMING_STARTED)
             addAction(Intent.ACTION_DREAMING_STOPPED)
+            addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_SCREEN_OFF)
           }
           ContextCompat.registerReceiver(app, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
