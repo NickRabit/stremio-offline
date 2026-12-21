@@ -168,6 +168,7 @@ export const ru: Catalog = {
   "stats.live.quality": "{quality}р",
   "stats.live.hardware": "графический процессор",
   "stats.live.user": "Воспроизводит {user}",
+  "stats.live.userFilter": "Воспроизводит {user} · показать активность",
   "stats.mode.direct": "Прямое воспроизведение",
   "stats.mode.remux": "Ремукс",
   "stats.mode.transcode": "Перекодировать",

@@ -205,6 +205,7 @@ export const en = {
   "stats.live.quality": "{quality}p",
   "stats.live.hardware": "GPU",
   "stats.live.user": "Played by {user}",
+  "stats.live.userFilter": "Played by {user} · show their activity",
   "stats.mode.direct": "Direct play",
   "stats.mode.remux": "Remux",
   "stats.mode.transcode": "Transcode",

@@ -104,16 +104,19 @@ export function registerDiagnosticsRoutes(app: express.Application, deps: Diagno
   });
   /** Playback running at this moment. The statistics otherwise look backwards; this is the
    * one view of what the line is carrying right now. */
-  /** The account's name as it is now, so a renamed account shows its new name. */
-  const usernameOf = (userId: string | undefined, fallback?: string) =>
-    (userId ? findUserById(store.users(), userId)?.username : undefined) ?? fallback;
+  /** The account's name as it is now, so a renamed account shows its new name, and its id while
+   *  the account exists, which the activity history filters by. */
+  const playerOf = (userId: string | undefined, fallback?: string) => {
+    const account = userId ? findUserById(store.users(), userId) : undefined;
+    const username = account?.username ?? fallback;
+    return { ...(account ? { userId: account.id } : {}), ...(username ? { username } : {}) };
+  };
   app.get("/api/stats/streams", (_req, res) => res.json(playback.active().map((session) => {
     const meta = playbackMeta(session.stream);
     const { bytes, rate } = throughput.read(session.id);
-    const username = usernameOf(deps.playbackUserId?.(session.id));
     return {
       id: session.id,
-      ...(username ? { username } : {}),
+      ...playerOf(deps.playbackUserId?.(session.id)),
       title: safeSourceText(sourceTitle(session.stream), session.stream) || meta.title,
       source: meta.source,
       provider: meta.source === "library" ? undefined : meta.provider,
@@ -124,10 +127,9 @@ export function registerDiagnosticsRoutes(app: express.Application, deps: Diagno
     };
   }).concat((addonPlaybacks?.active() ?? []).map((entry) => {
     const { bytes, rate } = throughput.read(entry.key);
-    const username = usernameOf(entry.userId, entry.username);
     return {
       id: entry.id,
-      ...(username ? { username } : {}),
+      ...playerOf(entry.userId, entry.username),
       title: entry.meta.title,
       source: entry.meta.source,
       provider: entry.meta.source === "library" ? undefined : entry.meta.provider,

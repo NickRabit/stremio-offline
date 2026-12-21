@@ -168,6 +168,7 @@ export const es: Catalog = {
   "stats.live.quality": "{quality}p",
   "stats.live.hardware": "GPU",
   "stats.live.user": "Lo reproduce {user}",
+  "stats.live.userFilter": "Lo reproduce {user} · ver su actividad",
   "stats.mode.direct": "Reproducción directa",
   "stats.mode.remux": "Remux",
   "stats.mode.transcode": "Transcodificar",
