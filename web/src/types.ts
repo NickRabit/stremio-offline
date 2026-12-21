@@ -666,6 +666,8 @@ export interface ActiveStream {
   id: string; title: string; source: "download" | "catalog" | "library";
   /** Who plays it; absent for a session no account started. */
   username?: string;
+  /** That account's id while it exists: the activity history filters by it. */
+  userId?: string;
   provider?: string; addonName?: string;
   mode: "direct" | "remux" | "transcode"; hardware: boolean; quality: number | null;
   duration?: number; startedAt: string; idleSeconds: number; bytes: number; rate: number;

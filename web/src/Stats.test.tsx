@@ -94,6 +94,43 @@ it("names who plays each running stream, and shows nothing for a stream no accou
   expect(rows[1]!.querySelector(".stats-live-user")).toBeNull();
 });
 
+it("narrows Recent activity to the account whose name is clicked under Running now", async () => {
+  const stream = (id: string, extra: Record<string, string>) => ({
+    id, title: `Film ${id}`, source: "catalog", provider: "example", mode: "direct", hardware: false, quality: null,
+    startedAt: new Date().toISOString(), idleSeconds: 0, bytes: 0, rate: 1000, ...extra,
+  });
+  const asked: string[] = [];
+  fetchMock.mockImplementation((input: RequestInfo | URL) => {
+    const url = new URL(String(input), "http://localhost");
+    if (url.pathname.endsWith("/api/stats/streams")) {
+      return Promise.resolve(json([stream("a", { userId: "usr_2", username: "sentice" }), stream("b", { username: "deleted_account" })]));
+    }
+    if (url.pathname.includes("/api/stats/activity")) {
+      asked.push(url.searchParams.get("user") ?? "");
+      // Sentice has nothing in the period yet, so the history's own list does not name the account.
+      return Promise.resolve(json({ items: [], users: [{ id: "usr_1", username: "ada" }], total: 0 }));
+    }
+    return Promise.resolve(json(data));
+  });
+  await render();
+  const rows = [...hostElement.querySelectorAll(".stats-live li")];
+  expect(rows[1]!.querySelector("button.stats-live-user"), "a gone account cannot be filtered by").toBeNull();
+  const name = rows[0]!.querySelector<HTMLButtonElement>("button.stats-live-user")!;
+  expect(name.getAttribute("title")).toBe("Played by sentice · show their activity");
+  await act(async () => { name.click(); });
+  await act(async () => { await Promise.resolve(); });
+  expect(asked.at(-1)).toBe("usr_2");
+  const select = [...hostElement.querySelectorAll<HTMLSelectElement>(".stats-history select")][1]!;
+  expect(select.value).toBe("usr_2");
+  expect(select.selectedOptions[0]!.textContent).toBe("sentice");
+  await act(async () => {
+    select.value = "";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await act(async () => { await Promise.resolve(); });
+  expect(asked.at(-1)).toBe("");
+});
+
 it("shows only the selected-period sum and total, and keeps its counters out of Traffic", async () => {
   const withCounters: StatsSummary = { ...data, images: {
     remote: { memory: 0, disk: 1, upstream: 2 },

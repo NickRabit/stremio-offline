@@ -168,6 +168,7 @@ export const ptBR: Catalog = {
   "stats.live.quality": "{quality}p",
   "stats.live.hardware": "GPU",
   "stats.live.user": "Reproduzido por {user}",
+  "stats.live.userFilter": "Reproduzido por {user} · ver a atividade",
   "stats.mode.direct": "Reprodução direta",
   "stats.mode.remux": "Remux",
   "stats.mode.transcode": "Transcodificar",

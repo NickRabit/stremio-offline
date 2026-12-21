@@ -116,12 +116,13 @@ test("GET /api/stats/streams names who plays each stream, by the account's curre
     ],
   });
   t.after(harness.close);
-  const streams = await (await api(harness.base, "/api/stats/streams")).json() as Array<{ id: string; username?: string }>;
-  assert.deepEqual(streams.map(({ id, username }) => [id, username]), [
-    ["web-1", "patrik_renamed"],
-    ["internal-1", undefined],
-    ["tv-1", "sentice"],
-    ["tv-2", "deleted_account"],
+  const streams = await (await api(harness.base, "/api/stats/streams")).json() as Array<{ id: string; userId?: string; username?: string }>;
+  // The id comes only with an account that still exists: the activity history filters by it.
+  assert.deepEqual(streams.map(({ id, userId, username }) => [id, userId, username]), [
+    ["web-1", "usr_00000001", "patrik_renamed"],
+    ["internal-1", undefined, undefined],
+    ["tv-1", "usr_00000002", "sentice"],
+    ["tv-2", undefined, "deleted_account"],
   ]);
 });
 

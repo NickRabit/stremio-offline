@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type Ref } from "react";
 import { UserRound } from "lucide-react";
 import { api } from "./api";
 import type { StatsActivityPage, ActiveStream, StatsBucket, StatsSeries, StatsSummary } from "./types";
@@ -176,7 +176,11 @@ function Breakdown({ title, kind, items, chosen, onToggle, colors, cap }: {
   </section>;
 }
 
-function Live({ streams, now }: { streams: ActiveStream[]; now: number }) {
+/** The account the activity history is narrowed to; `username` names it while the history's
+ *  own list of accounts does not, as when it has no activity in the period yet. */
+type HistoryUser = { id: string; username?: string };
+
+function Live({ streams, now, onUser }: { streams: ActiveStream[]; now: number; onUser: (user: HistoryUser) => void }) {
   const rate = streams.reduce((sum, stream) => sum + stream.rate, 0);
   return <section className="panel stats-live">
     <div className="stats-live-head">
@@ -192,9 +196,14 @@ function Live({ streams, now }: { streams: ActiveStream[]; now: number }) {
             <b title={stream.title}>{stream.title}</b>
           </div>
           <div className="stats-live-tags">
-            {stream.username && <span className="stats-live-user" title={t("stats.live.user", { user: stream.username })}>
-              <UserRound aria-hidden="true"/>{stream.username}
-            </span>}
+            {stream.username && (stream.userId
+              ? <button type="button" className="stats-live-user" title={t("stats.live.userFilter", { user: stream.username })}
+                onClick={() => onUser({ id: stream.userId!, username: stream.username })}>
+                <UserRound aria-hidden="true"/>{stream.username}
+              </button>
+              : <span className="stats-live-user" title={t("stats.live.user", { user: stream.username })}>
+                <UserRound aria-hidden="true"/>{stream.username}
+              </span>)}
             <span>{serverText(`stats.source.${stream.source}`, stream.source)}</span>
             <span>{t(`stats.mode.${stream.mode}`)}</span>
             {stream.quality !== null && <span>{t("stats.live.quality", { quality: stream.quality })}</span>}
@@ -214,12 +223,18 @@ function Live({ streams, now }: { streams: ActiveStream[]; now: number }) {
   </section>;
 }
 
-function ActivityHistory({ hours, onError }: { hours: number; onError: (error: unknown) => void }) {
+function ActivityHistory({ hours, user: chosenUser, onUser, sectionRef, onError }: {
+  hours: number; user: HistoryUser | undefined; onUser: (user: HistoryUser | undefined) => void;
+  sectionRef: Ref<HTMLElement>; onError: (error: unknown) => void;
+}) {
   const { t } = useI18n();
   const [kind, setKind] = useState("");
-  const [user, setUser] = useState("");
+  const user = chosenUser?.id ?? "";
   const [before, setBefore] = useState<number>();
   const [previous, setPrevious] = useState<Array<number | undefined>>([]);
+  // A name picked under Running now starts the history from its first page, as the select does.
+  const [pagedUser, setPagedUser] = useState(user);
+  if (pagedUser !== user) { setPagedUser(user); setBefore(undefined); setPrevious([]); }
   const [page, setPage] = useState<StatsActivityPage>();
   const [loading, setLoading] = useState(true);
   const [revision, setRevision] = useState(0);
@@ -235,7 +250,11 @@ function ActivityHistory({ hours, onError }: { hours: number; onError: (error: u
     return () => { alive = false; };
   }, [hours, kind, user, before, revision]);
 
-  return <section className="panel stats-history" aria-busy={loading}>
+  const known = page?.users ?? [];
+  const users = chosenUser && !known.some((item) => item.id === chosenUser.id)
+    ? [...known, { id: chosenUser.id, username: chosenUser.username ?? chosenUser.id }] : known;
+
+  return <section ref={sectionRef} className="panel stats-history" aria-busy={loading}>
     <div className="stats-history-head">
       <h3>{t("stats.history.title")}</h3>
       <div className="stats-history-filters">
@@ -243,9 +262,9 @@ function ActivityHistory({ hours, onError }: { hours: number; onError: (error: u
           <option value="">{t("stats.history.all")}</option>
           {(["playback", "library", "device"] as const).map((value) => <option key={value} value={value}>{t(`stats.history.${value}`)}</option>)}
         </select></label>
-        <label>{t("stats.history.user")}<select value={user} onChange={(event) => { setUser(event.target.value); reset(); }}>
+        <label>{t("stats.history.user")}<select value={user} onChange={(event) => { onUser(event.target.value ? { id: event.target.value } : undefined); reset(); }}>
           <option value="">{t("stats.history.allUsers")}</option>
-          {page?.users.map((item) => <option key={item.id} value={item.id}>{item.username}</option>)}
+          {users.map((item) => <option key={item.id} value={item.id}>{item.username}</option>)}
         </select></label>
         <button disabled={loading} onClick={() => { reset(); setRevision((value) => value + 1); }}>{t("stats.history.refresh")}</button>
       </div>
@@ -276,6 +295,12 @@ export function StatsPanel({ onError }: { onError: (error: unknown) => void }) {
   const [loading, setLoading] = useState(true);
   const [chosen, setChosen] = useState<Set<string>>(new Set());
   const [streams, setStreams] = useState<ActiveStream[]>([]);
+  const [historyUser, setHistoryUser] = useState<HistoryUser>();
+  const historyRef = useRef<HTMLElement>(null);
+  const showUser = (user: HistoryUser) => {
+    setHistoryUser(user);
+    historyRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+  };
   const [now, setNow] = useState(() => Date.now());
 
   // Polled rather than pushed: the page is open for a moment and a socket for this alone
@@ -359,7 +384,7 @@ export function StatsPanel({ onError }: { onError: (error: unknown) => void }) {
     </div>
 
     <>
-      <Live streams={streams} now={now}/>
+      <Live streams={streams} now={now} onUser={showUser}/>
 
       {!summary ? <p className="stats-empty">{loading ? t("common.loading") : t("stats.loadFailed")}</p> : <div
         className={stale ? "stats-body stats-stale" : "stats-body"} aria-busy={stale ? true : undefined}>
@@ -381,7 +406,8 @@ export function StatsPanel({ onError }: { onError: (error: unknown) => void }) {
             : <p className="stats-empty">{t("stats.noTraffic")}</p>}
         </section>
 
-        <ActivityHistory key={displayed!.hours} hours={displayed!.hours} onError={onError}/>
+        <ActivityHistory key={displayed!.hours} hours={displayed!.hours} user={historyUser} onUser={setHistoryUser}
+          sectionRef={historyRef} onError={onError}/>
 
         <p className="stats-hint">{t("stats.hint")}</p>
 

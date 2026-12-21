@@ -201,6 +201,7 @@ export const cs: Catalog = {
   "stats.live.quality": "{quality}p",
   "stats.live.hardware": "GPU",
   "stats.live.user": "Přehrává {user}",
+  "stats.live.userFilter": "Přehrává {user} · zobrazit jeho aktivitu",
   "stats.mode.direct": "Přímé přehrávání",
   "stats.mode.remux": "Přebalení",
   "stats.mode.transcode": "Překódování",
