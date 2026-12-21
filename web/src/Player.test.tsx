@@ -204,6 +204,7 @@ beforeEach(() => {
   setLocale("en");
   localStorage.removeItem("player-speed");
   localStorage.removeItem("player-sound");
+  localStorage.removeItem("player-zoom");
   soundMock.reset();
   // The player measures its control bar and its viewport; jsdom ships neither.
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -2344,6 +2345,58 @@ describe("Player stall advice", () => {
     await stallAt(12);
     await flush();
     expect(hint()).toBeNull();
+  });
+});
+
+describe("Player picture zoom", () => {
+  const zoomSelect = () => host.querySelector<HTMLSelectElement>('select[aria-label="Zoom"]');
+  const overlay = () => host.querySelector<HTMLElement>(".player-overlay")!;
+  const chooseZoom = async (value: string) => {
+    await openSettings();
+    const select = zoomSelect()!;
+    await act(async () => {
+      select.value = value;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await flush();
+  };
+
+  it("offers off and 105 to 150 % in the picture group, after quality", async () => {
+    await render();
+    await openSettings();
+    const picture = host.querySelector("#player-settings-picture")!.closest("section")!;
+    const selects = [...picture.querySelectorAll("select")].map((select) => select.getAttribute("aria-label"));
+    expect(selects).toEqual(["Speed", "Quality", "Zoom"]);
+    expect(zoomSelect()!.value).toBe("100");
+    expect([...zoomSelect()!.options].map((option) => option.textContent))
+      .toEqual(["Zoom: Off", ...[105, 110, 115, 120, 125, 130, 135, 140, 145, 150].map((value) => `Zoom: ${value}%`)]);
+    expect(overlay().classList.contains("picture-zoomed")).toBe(false);
+    expect(overlay().style.getPropertyValue("--picture-zoom")).toBe("");
+  });
+
+  it("enlarges the picture, keeps the choice in this browser, and off clears it", async () => {
+    await render();
+    await chooseZoom("120");
+
+    expect(overlay().classList.contains("picture-zoomed")).toBe(true);
+    expect(overlay().style.getPropertyValue("--picture-zoom")).toBe("1.2");
+    expect(localStorage.getItem("player-zoom")).toBe("120");
+
+    await chooseZoom("100");
+
+    expect(overlay().classList.contains("picture-zoomed")).toBe(false);
+    expect(localStorage.getItem("player-zoom")).toBeNull();
+  });
+
+  it("starts with the zoom this browser kept and ignores a value that is no step", async () => {
+    localStorage.setItem("player-zoom", "135");
+    await render();
+    expect(overlay().style.getPropertyValue("--picture-zoom")).toBe("1.35");
+
+    await act(async () => { root.render(<></>); });
+    localStorage.setItem("player-zoom", "300");
+    await render();
+    expect(overlay().classList.contains("picture-zoomed")).toBe(false);
   });
 });
 

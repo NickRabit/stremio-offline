@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import cz.stremiooffline.tv.R
+import cz.stremiooffline.tv.data.PictureZoomSteps
 import cz.stremiooffline.tv.playback.QualityChoice
 import cz.stremiooffline.tv.ui.catalog.PanelOption
 import cz.stremiooffline.tv.ui.catalog.SidePanel
@@ -26,6 +27,7 @@ const val TagQualityPanel = "quality_panel"
 const val TagQualityForceNote = "quality_force_note"
 const val TagSpeedRow = "quality_speed"
 const val TagFillRow = "quality_fill"
+const val TagZoomRow = "quality_zoom"
 
 fun qualityRowTag(name: String): String = "quality_row_$name"
 
@@ -69,6 +71,10 @@ fun PlayerQualityPanel(
   onSpeedStep: (Int) -> Unit = {},
   fill: Boolean = false,
   onFill: () -> Unit = {},
+  /** The picture's zoom in percent, 100 for none; LEFT and RIGHT step it, OK goes round. */
+  zoom: Int = PictureZoomSteps.OFF,
+  onZoomStep: (Int) -> Unit = {},
+  onZoomCycle: () -> Unit = {},
   /** The server's away-from-home cap. Rows above it stay selectable, so focus never skips a row,
    *  but say that the server plays them at the cap. */
   limit: Int? = null,
@@ -122,6 +128,25 @@ fun PlayerQualityPanel(
       onClick = onFill,
       modifier = Modifier.testTag(TagFillRow),
     )
+    val zoomValue = if (zoom <= PictureZoomSteps.OFF) stringResource(R.string.player_zoom_off) else formatZoom(zoom, locale)
+    val zoomNote = stringResource(R.string.player_zoom_note)
+    PanelOption(
+      text = stringResource(R.string.player_zoom),
+      supportingText = "$zoomValue · $zoomNote",
+      selected = zoom > PictureZoomSteps.OFF,
+      onClick = onZoomCycle,
+      modifier = Modifier
+        .testTag(TagZoomRow)
+        .onPreviewKeyEvent { event ->
+          val step = when (event.key) {
+            Key.DirectionLeft -> -1
+            Key.DirectionRight -> 1
+            else -> return@onPreviewKeyEvent false
+          }
+          if (event.type == KeyEventType.KeyDown) onZoomStep(step)
+          true
+        },
+    )
     PanelOption(
       text = originalLabel(limit),
       onClick = onOriginal,
@@ -152,3 +177,7 @@ fun PlayerQualityPanel(
     )
   }
 }
+
+/** A zoom step as the viewer's language writes a percentage, "120 %" or "120%". */
+internal fun formatZoom(percent: Int, locale: java.util.Locale): String =
+  java.text.NumberFormat.getPercentInstance(locale).format(percent / 100.0)

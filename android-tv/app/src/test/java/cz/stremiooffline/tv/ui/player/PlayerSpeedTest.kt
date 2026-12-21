@@ -99,6 +99,7 @@ class PlayerSpeedTest {
     compose.onNodeWithTag(qualityRowTag("original")).assertIsFocused()
     press(Key.DirectionUp)
     press(Key.DirectionUp)
+    press(Key.DirectionUp)
     compose.onNodeWithTag(TagSpeedRow).assertIsFocused()
   }
 
@@ -171,12 +172,14 @@ class PlayerSpeedTest {
   }
 
   @Test
-  fun `the remote leaves the speed row downwards through Fill screen to the heights`() {
+  fun `the remote leaves the speed row downwards through Fill screen and Zoom to the heights`() {
     mount()
     openSpeedRow()
 
     press(Key.DirectionDown)
     compose.onNodeWithTag(TagFillRow).assertIsFocused()
+    press(Key.DirectionDown)
+    compose.onNodeWithTag(TagZoomRow).assertIsFocused()
     press(Key.DirectionDown)
 
     compose.onNodeWithTag(qualityRowTag("original")).assertIsFocused()

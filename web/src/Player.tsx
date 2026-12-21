@@ -1,8 +1,8 @@
 import { enterPlayerFullscreen, exitPlayerFullscreen, playerIsFullscreen, supportsPlayerFullscreen } from "./player-fullscreen";
 import { exitPictureInPicture, inPictureInPicture, nativeVideoPresentation, pictureInPictureFacts, pictureInPictureSupported, togglePictureInPicture } from "./player-presentation";
 import type Hls from "hls.js";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { AudioLines, Captions, CaptionsOff, Check, ChevronDown, ChevronLeft, ChevronRight, Download, HardDrive, ListVideo, Star, Gauge, Maximize, Minimize, Pause, PictureInPicture2, Play, RectangleHorizontal, RotateCcw, RotateCw, Settings, SlidersHorizontal, SkipBack, SkipForward, Volume2, X } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { AudioLines, Captions, CaptionsOff, Check, ChevronDown, ChevronLeft, ChevronRight, Download, HardDrive, ListVideo, Star, Gauge, Maximize, Minimize, Pause, PictureInPicture2, Play, RectangleHorizontal, RotateCcw, RotateCw, Settings, SlidersHorizontal, SkipBack, SkipForward, Volume2, X, ZoomIn } from "lucide-react";
 import { ApiError, api, describeError, guardChildRequest, subtitleUrl } from "./api";
 import { useChildMode } from "./child-mode";
 import { hlsIfLoaded, loadHls } from "./hls-loader";
@@ -11,6 +11,7 @@ import { label, languageCode, pickAddonSubtitle } from "./languages";
 import { hostOf, report } from "./diagnostics";
 import { releaseMediaElement, AHEAD_CATCHUP_MS, HLS_PLAYER_CONFIG, ignoreHlsErrorDuringRestart, planDecodeRecovery, planSeek, recordDecodeRecover, watchDirectStart, watchRemuxStart, waitForSeekable } from "./player-hls";
 import { clampVolume, readVolume, writeVolume } from "./player-volume";
+import { formatZoom, parseZoom, readZoom, writeZoom, ZOOMS, type Zoom } from "./player-zoom";
 import { applySpeed, formatSpeed, parseSpeed, readSpeed, SPEEDS, stepSpeed, writeSpeed, type Speed } from "./player-speed";
 import { bindMediaSession, claimMediaSession, clearMediaSession, mediaPositionState, mediaSession, ownsMediaSession, releaseMediaSession, setMediaMetadata } from "./player-media-session";
 import { PlaybackWakeLock, screenWakeLock } from "./playback-wake-lock";
@@ -348,6 +349,12 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const [soundPrefs, setSoundPrefs] = useState<SoundPrefs>(() => readSound());
   const speedRef = useRef(speed);
   speedRef.current = speed;
+  // The picture's zoom on top of Fit or Fill screen, kept by this browser like the speed.
+  const [zoom, setZoomState] = useState<Zoom>(() => readZoom());
+  const setZoom = (next: Zoom) => {
+    setZoomState(next);
+    writeZoom(next);
+  };
   const setSpeed = (next: Speed) => {
     if (next <= 1) setSpeedHint(false);
     setSpeedState(next);
@@ -2692,7 +2699,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const soundConvertible = !!session && sound.supported && !soundEligible(session) && !seekInFlightRef.current
     && (soundPrefs.dialogue || soundPrefs.level || elementCaptured(videoRef.current));
 
-  return <div ref={overlayRef} className={`player-overlay${nativeSubtitles ? " native-subtitles" : ""}${mobileLandscape ? " mobile-landscape" : ""}${pictureFilled ? " picture-filled" : ""}${controlsVisible ? "" : " controls-hidden"}${cursorHidden ? " cursor-hidden" : ""}${Object.keys(subtitleVars).length ? " custom-subtitles" : ""}`} style={subtitleVars} role="dialog" aria-modal="true" onPointerMove={(event) => { if (event.pointerType !== "touch") revealControls(); }} onPointerDown={(event) => { keyboardControlsRef.current = false; if (!(event.target as HTMLElement).closest(".player-host")) revealControls(); }} onFocusCapture={revealControls} onBlurCapture={revealControls}>
+  return <div ref={overlayRef} className={`player-overlay${nativeSubtitles ? " native-subtitles" : ""}${mobileLandscape ? " mobile-landscape" : ""}${pictureFilled ? " picture-filled" : ""}${zoom === 100 ? "" : " picture-zoomed"}${controlsVisible ? "" : " controls-hidden"}${cursorHidden ? " cursor-hidden" : ""}${Object.keys(subtitleVars).length ? " custom-subtitles" : ""}`} style={zoom === 100 ? subtitleVars : { ...subtitleVars, "--picture-zoom": String(zoom / 100) } as CSSProperties} role="dialog" aria-modal="true" onPointerMove={(event) => { if (event.pointerType !== "touch") revealControls(); }} onPointerDown={(event) => { keyboardControlsRef.current = false; if (!(event.target as HTMLElement).closest(".player-host")) revealControls(); }} onFocusCapture={revealControls} onBlurCapture={revealControls}>
     <div className="player-head">
       <div><small>{t(session ? MODE_KEY[session.mode] : "player.mode.preparing")}{session?.mode === "transcode" ? ` · ${t(session.hardware ? "player.hardware" : "player.software")}` : ""}</small><strong>{title}</strong>{badges.length > 0 && <span className="player-badges">{badges.map((badge) => <i key={badge}>{badge}</i>)}</span>}</div>
       {onToggleFavorite && <button className={`player-star ${favorite ? "on" : ""}`} aria-label={favorite ? t("favorite.remove") : t("favorite.add")} aria-pressed={Boolean(favorite)} title={favorite ? t("favorite.remove") : t("favorite.add")} onClick={onToggleFavorite}>
@@ -2936,6 +2943,12 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
               })}
             </select>
           </label>}
+          <label className="track-picker" title={t("player.zoomNote")}>
+            <ZoomIn />
+            <select aria-label={t("player.zoom")} value={zoom} onChange={(event) => setZoom(parseZoom(event.target.value))}>
+              {ZOOMS.map((value) => <option key={value} value={value}>{value === 100 ? `${t("player.zoom")}: ${t("player.zoomOff")}` : `${t("player.zoom")}: ${formatZoom(value)}`}</option>)}
+            </select>
+          </label>
         </section>
         <section className="player-settings-group player-sound" aria-labelledby="player-sound-heading">
           <strong id="player-sound-heading">{t("player.sound")}</strong>

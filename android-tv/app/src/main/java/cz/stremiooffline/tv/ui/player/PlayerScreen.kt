@@ -9,7 +9,10 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
 import android.os.PowerManager
+import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -65,6 +68,7 @@ import java.util.UUID
 import cz.stremiooffline.tv.R
 import cz.stremiooffline.tv.catalog.ProgressKey
 import cz.stremiooffline.tv.catalog.Streams
+import cz.stremiooffline.tv.data.PictureZoomSteps
 import cz.stremiooffline.tv.data.RemoteItemContext
 import cz.stremiooffline.tv.data.AddonDto
 import cz.stremiooffline.tv.data.AddonSubtitleDto
@@ -198,6 +202,7 @@ fun PlayerScreen(
 
   val nightAudio = rememberNightAudio()
   val pictureFill = rememberPictureFill()
+  val pictureZoom = rememberPictureZoom()
   val exoPlayer = remember(api, nightAudio.processor) { createPlayer(context, api.http, nightAudio.processor) }
   val mediaSession = remember(exoPlayer) {
     MediaSession.Builder(context, exoPlayer).setId("stremio-offline-tv-${UUID.randomUUID()}").build()
@@ -1697,6 +1702,9 @@ fun PlayerScreen(
           onSpeedStep = speed::step,
           fill = pictureFill.on,
           onFill = pictureFill::toggle,
+          zoom = pictureZoom.percent,
+          onZoomStep = pictureZoom::step,
+          onZoomCycle = pictureZoom::cycle,
         )
       }
 
@@ -1816,7 +1824,7 @@ fun PlayerScreen(
       }
     },
   ) {
-    PlayerVideoSurface(exoPlayer, subtitleLook, pictureFill.on)
+    PlayerVideoSurface(exoPlayer, subtitleLook, pictureFill.on, pictureZoom.percent)
 
     if (state.error == null && (!state.started || advancing || state.switching)) LoadingOverlay(title = if (advancing) currentNext?.title ?: title else title)
   }
@@ -2153,7 +2161,7 @@ internal fun remoteSelectedSubtitles(target: PlayTarget, offered: List<StreamDto
 
 /** The picture: Media3's view, which also draws embedded text tracks in direct play in [subtitleLook]. */
 @Composable
-private fun PlayerVideoSurface(exoPlayer: ExoPlayer, subtitleLook: SubtitleLook?, fill: Boolean) {
+private fun PlayerVideoSurface(exoPlayer: ExoPlayer, subtitleLook: SubtitleLook?, fill: Boolean, zoom: Int) {
   AndroidView(
     factory = { ctx ->
       PlayerView(ctx).apply {
@@ -2162,6 +2170,12 @@ private fun PlayerVideoSurface(exoPlayer: ExoPlayer, subtitleLook: SubtitleLook?
         isFocusable = false
         isFocusableInTouchMode = false
         descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        // The zoomed frame is sized from the view's own size, which is known only once it is laid out.
+        addOnLayoutChangeListener { changed, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+          if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
+            changed.post { zoomPicture(changed as PlayerView, (changed.tag as? Int) ?: PictureZoomSteps.OFF) }
+          }
+        }
       }
     },
     update = { view ->
@@ -2171,7 +2185,9 @@ private fun PlayerVideoSurface(exoPlayer: ExoPlayer, subtitleLook: SubtitleLook?
       } else {
         AspectRatioFrameLayout.RESIZE_MODE_FIT
       }
-      placeSubtitles(view, fill)
+      view.tag = zoom
+      zoomPicture(view, zoom)
+      placeSubtitles(view, fill || zoom > PictureZoomSteps.OFF)
       view.subtitleView?.let { applySubtitleLook(it, subtitleLook) }
     },
     modifier = Modifier.fillMaxSize(),
@@ -2184,6 +2200,25 @@ private fun PlayerVideoSurface(exoPlayer: ExoPlayer, subtitleLook: SubtitleLook?
  * the screen they move to the overlay, which keeps the view's own bounds, and they go back into
  * the frame, under the buffering spinner, when it does not.
  */
+/**
+ * Enlarges the picture by [percent] around its centre: the content frame is sized past the view and
+ * Media3 fits or fills the picture into that larger box, so the edges fall outside the screen. The
+ * frame is sized rather than scaled because a SurfaceView does not follow a view's scale on older
+ * televisions; this is the same overflow Media3's own ZOOM mode lays out for Fill screen.
+ */
+internal fun zoomPicture(view: PlayerView, percent: Int) {
+  val frame = view.findViewById<View>(androidx.media3.ui.R.id.exo_content_frame) ?: return
+  val params = frame.layoutParams as? FrameLayout.LayoutParams ?: return
+  val zoomed = percent > PictureZoomSteps.OFF && view.width > 0 && view.height > 0
+  val width = if (zoomed) view.width * percent / 100 else ViewGroup.LayoutParams.MATCH_PARENT
+  val height = if (zoomed) view.height * percent / 100 else ViewGroup.LayoutParams.MATCH_PARENT
+  if (params.width == width && params.height == height && params.gravity == Gravity.CENTER) return
+  params.width = width
+  params.height = height
+  params.gravity = Gravity.CENTER
+  frame.layoutParams = params
+}
+
 internal fun placeSubtitles(view: PlayerView, fill: Boolean) {
   val subtitles = view.subtitleView ?: return
   val frame = view.findViewById<ViewGroup>(androidx.media3.ui.R.id.exo_content_frame) ?: return

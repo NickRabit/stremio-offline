@@ -37,6 +37,13 @@ open class TvPreferences(context: Context) {
       prefs.edit().putBoolean(KEY_PICTURE_FILL, value).apply()
     }
 
+  /** How far the picture is enlarged, in percent; 100 leaves it as Fit or Fill screen draws it. */
+  open var pictureZoom: Int
+    get() = PictureZoomSteps.clamp(prefs.getInt(KEY_PICTURE_ZOOM, PictureZoomSteps.OFF))
+    set(value) {
+      prefs.edit().putInt(KEY_PICTURE_ZOOM, PictureZoomSteps.clamp(value)).apply()
+    }
+
   open var idleScreenMinutes: Int
     get() = prefs.getInt(KEY_IDLE_SCREEN_MINUTES, 10)
     set(value) {
@@ -209,6 +216,7 @@ open class TvPreferences(context: Context) {
     const val KEY_PLAYBACK_SPEED = "playback_speed"
     const val KEY_NIGHT_AUDIO = "night_audio"
     const val KEY_PICTURE_FILL = "picture_fill"
+    const val KEY_PICTURE_ZOOM = "picture_zoom"
     const val KEY_IDLE_SCREEN_MINUTES = "idle_screen_minutes"
     const val KEY_DEVICE_STREAM_SORT = "device_stream_sort"
     const val KEY_DEVICE_STREAM_SORT_AWAY = "device_stream_sort_away"
@@ -231,4 +239,13 @@ open class TvPreferences(context: Context) {
     const val KEY_UPDATE_CHECK_CHECKED_AT = "update_check_checked_at"
     val IDLE_SCREEN_CHOICES = listOf(0, 5, 10, 15, 30)
   }
+}
+
+/** The zoom steps the player offers: off at 100 %, then 5 % at a time up to 150 %. */
+object PictureZoomSteps {
+  const val OFF = 100
+  const val MAX = 150
+  const val STEP = 5
+
+  fun clamp(percent: Int): Int = (percent.coerceIn(OFF, MAX) / STEP) * STEP
 }

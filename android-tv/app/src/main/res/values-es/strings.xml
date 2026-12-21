@@ -397,6 +397,9 @@
   <string name="player_quality_auto_limited">Automática (fuera de casa hasta %1$sp)</string>
   <string name="player_quality_above_limit">Por encima del límite fuera de casa</string>
   <string name="player_fill_screen">Rellenar pantalla</string>
+  <string name="player_zoom">Zoom</string>
+  <string name="player_zoom_off">Desactivado</string>
+  <string name="player_zoom_note">Amplía la imagen y recorta sus bordes.</string>
   <string name="tv_now_playing">Reproduciendo</string>
   <string name="tv_force_conversion">Convertir en el servidor</string>
   <string name="tv_force_conversion_note">Úsalo cuando la imagen o el sonido se reproduzcan mal. El servidor recodifica el vídeo.</string>

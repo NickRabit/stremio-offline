@@ -387,6 +387,9 @@ player.qualityOriginal
 player.qualityAutoLimited
 player.qualityAboveLimit
 player.fillScreen
+player.zoom
+player.zoomOff
+player.zoomNote
 tv.nowPlaying
 tv.forceConversion
 tv.forceConversionNote

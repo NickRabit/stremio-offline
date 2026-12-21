@@ -194,6 +194,15 @@ Subtitles move above the bottom controls while they are visible.
 lasts for that playback. On Android TV it is a row in the **Quality** panel,
 below the speed, and the television keeps the choice for every later playback.
 
+**Zoom** enlarges the picture around its centre on top of either, from off
+(100 %) to 150 % in 5 % steps, and crops what falls outside the screen. It is
+for a film whose black bars are part of the picture itself, which Fill screen
+cannot see. Subtitles stay on the screen. On the web and the desktop app it is
+a choice in the **Picture** group of the player settings; on Android TV it is
+the row below **Fill screen**, where LEFT and RIGHT change it a step at a time
+and OK goes round the steps. Each browser and each television keeps its own
+zoom for every later playback; it is off until someone chooses one.
+
 The close button and favorite star stay at the top right in every orientation.
 Playback, seeking, subtitle visibility, settings and fullscreen are available
 from the bottom controls. Playback settings contain quality, audio and subtitle
