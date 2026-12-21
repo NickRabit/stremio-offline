@@ -2806,6 +2806,8 @@ export const cs: Catalog = {
   "tvUpdate.automaticInstall": "Android podporuje automatickou instalaci po opuštění aplikace.",
   "tvUpdate.network": "Stažení selhalo",
   "tv.autoUpdate": "Automatické aktualizace",
+  "tv.updateInterval": "Interval kontroly aktualizací",
+  "tv.updateIntervalNote": "Minimální doba mezi automatickými kontrolami na této televizi. Ruční kontrolu můžete spustit kdykoli.",
   "tv.autoUpdateNote": "Instaluje verzi aplikace podle serveru z GitHubu.",
   "tv.updateDownloading": "Stahuji verzi {version}…",
   "tv.updateReadySilent": "Verze {version} se nainstaluje, až aplikaci opustíte.",

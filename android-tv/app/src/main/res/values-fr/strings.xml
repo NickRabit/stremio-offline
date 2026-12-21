@@ -376,6 +376,9 @@
   <string name="tv_update_network">Échec du téléchargement</string>
   <string name="tv_auto_update">Mises à jour automatiques</string>
   <string name="tv_auto_update_note">Installe depuis GitHub la version de cette app correspondant au serveur.</string>
+  <string name="tv_update_interval">Intervalle de vérification des mises à jour</string>
+  <string name="tv_update_interval_note">Délai minimal entre les vérifications automatiques sur ce téléviseur. Vous pouvez vérifier manuellement à tout moment.</string>
+  <string name="episodes_minutes">%1$s min</string>
   <string name="tv_update_downloading">Téléchargement de la version %1$s…</string>
   <string name="tv_update_ready_silent">La version %1$s s\'installera quand vous quitterez l\'app.</string>
   <string name="tv_update_ready_confirm">La version %1$s est prête à être installée.</string>

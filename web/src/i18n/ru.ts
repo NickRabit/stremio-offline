@@ -2714,6 +2714,8 @@ export const ru: Catalog = {
   "tvUpdate.automaticInstall": "Android поддерживает автоматическую установку после выхода из приложения.",
   "tvUpdate.network": "Ошибка загрузки",
   "tv.autoUpdate": "Автоматические обновления",
+  "tv.updateInterval": "Интервал проверки обновлений",
+  "tv.updateIntervalNote": "Минимальное время между автоматическими проверками на этом телевизоре. Проверить вручную можно в любой момент.",
   "tv.autoUpdateNote": "Устанавливает с GitHub версию приложения, соответствующую серверу.",
   "tv.updateDownloading": "Загрузка версии {version}…",
   "tv.updateReadySilent": "Версия {version} установится, когда вы выйдете из приложения.",

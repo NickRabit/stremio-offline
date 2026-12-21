@@ -382,6 +382,9 @@
   <string name="tv_update_network">Ошибка загрузки</string>
   <string name="tv_auto_update">Автоматические обновления</string>
   <string name="tv_auto_update_note">Устанавливает с GitHub версию приложения, соответствующую серверу.</string>
+  <string name="tv_update_interval">Интервал проверки обновлений</string>
+  <string name="tv_update_interval_note">Минимальное время между автоматическими проверками на этом телевизоре. Проверить вручную можно в любой момент.</string>
+  <string name="episodes_minutes">%1$s мин</string>
   <string name="tv_update_downloading">Загрузка версии %1$s…</string>
   <string name="tv_update_ready_silent">Версия %1$s установится, когда вы выйдете из приложения.</string>
   <string name="tv_update_ready_confirm">Версия %1$s готова к установке.</string>

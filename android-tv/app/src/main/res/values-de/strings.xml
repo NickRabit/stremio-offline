@@ -376,6 +376,9 @@
   <string name="tv_update_network">Download fehlgeschlagen</string>
   <string name="tv_auto_update">Automatische Updates</string>
   <string name="tv_auto_update_note">Installiert die zum Server passende Version dieser App von GitHub.</string>
+  <string name="tv_update_interval">Intervall für Updateprüfungen</string>
+  <string name="tv_update_interval_note">Mindestabstand zwischen automatischen Prüfungen auf diesem Fernseher. Eine manuelle Prüfung ist jederzeit möglich.</string>
+  <string name="episodes_minutes">%1$s Min.</string>
   <string name="tv_update_downloading">Version %1$s wird heruntergeladen…</string>
   <string name="tv_update_ready_silent">Version %1$s wird installiert, sobald Sie die App verlassen.</string>
   <string name="tv_update_ready_confirm">Version %1$s ist bereit zur Installation.</string>

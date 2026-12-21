@@ -376,6 +376,9 @@
   <string name="tv_update_network">Error de descarga</string>
   <string name="tv_auto_update">Actualizaciones automáticas</string>
   <string name="tv_auto_update_note">Instala desde GitHub la versión de esta app que corresponde al servidor.</string>
+  <string name="tv_update_interval">Intervalo de búsqueda de actualizaciones</string>
+  <string name="tv_update_interval_note">Tiempo mínimo entre búsquedas automáticas en este televisor. Puedes buscar actualizaciones manualmente en cualquier momento.</string>
+  <string name="episodes_minutes">%1$s min</string>
   <string name="tv_update_downloading">Descargando la versión %1$s…</string>
   <string name="tv_update_ready_silent">La versión %1$s se instalará cuando salgas de la app.</string>
   <string name="tv_update_ready_confirm">La versión %1$s está lista para instalar.</string>

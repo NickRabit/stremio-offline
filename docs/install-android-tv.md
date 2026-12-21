@@ -11,9 +11,12 @@ and it is not in Google Play: the APK is attached to each
 
 The app updates itself to the server's version from the
 `stremio-offline-tv-<version>.apk` file attached to the GitHub release. It
-checks when the app starts or comes back to the foreground, and at most every
-30 minutes. Turn automatic updates on or off under **Settings → Automatic
-updates**.
+checks when the app starts or returns to the foreground, subject to a minimum
+interval saved on each TV. Under **Settings → Update check interval**, press OK
+to cycle through 30 minutes, 1 day (default), 3 days, 7 days and 14 days.
+The interval survives restarts. A new server or sign-in starts a fresh check.
+Turning **Automatic updates** back on also checks immediately. A restored APK
+can still be validated against the server before automatic installation.
 
 With automatic updates enabled, choose **Settings → Check for updates** to
 check immediately.
@@ -40,7 +43,8 @@ is shown while installation permission is blocked, even before an update is
 available. Select it, allow **Install unknown apps** for Stremio Offline, then
 return to the app. Android may still require confirmation. Android 7–11
 requires confirmation for each release. Only choosing **Later** on Home postpones
-the offer for a day. Back closes it without snoozing. A dot on the account
+the offer for the selected interval or one day, whichever is longer, even
+if another release arrives. Back closes it without snoozing. A dot on the account
 icon marks an update awaiting confirmation. Cancelling
 the Android installation dialog keeps the APK and makes the offer available
 again on Home. The next install requires your confirmation. Use just one updater
@@ -54,7 +58,7 @@ after the updated app opens and contacts the server.
 In **Settings → Account → Signed-in devices**, or in the administrator's
 device list, select **Request update** beside an Android TV. TV app 0.7.288 or newer receives
 the request the next time it opens or returns to the foreground and immediately
-checks the server, without waiting for the normal 30-minute interval or a
+checks the server, without waiting for the selected interval or a
 failed-download backoff. It still follows the TV's automatic-update switch and
 normal installation rules.
 

@@ -2810,6 +2810,8 @@ export const en = {
   "tvUpdate.automaticInstall": "Android supports automatic installation after you leave the app.",
   "tvUpdate.network": "Download failed",
   "tv.autoUpdate": "Automatic updates",
+  "tv.updateInterval": "Update check interval",
+  "tv.updateIntervalNote": "Minimum time between automatic checks on this TV. You can check manually at any time.",
   "tv.autoUpdateNote": "Installs the server's version of this app from GitHub.",
   "tv.updateDownloading": "Downloading version {version}…",
   "tv.updateReadySilent": "Version {version} installs when you leave the app.",

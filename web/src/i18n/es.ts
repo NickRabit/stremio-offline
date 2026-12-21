@@ -2712,6 +2712,8 @@ export const es: Catalog = {
   "tvUpdate.automaticInstall": "Android admite la instalación automática al salir de la app.",
   "tvUpdate.network": "Error de descarga",
   "tv.autoUpdate": "Actualizaciones automáticas",
+  "tv.updateInterval": "Intervalo de búsqueda de actualizaciones",
+  "tv.updateIntervalNote": "Tiempo mínimo entre búsquedas automáticas en este televisor. Puedes buscar actualizaciones manualmente en cualquier momento.",
   "tv.autoUpdateNote": "Instala desde GitHub la versión de esta app que corresponde al servidor.",
   "tv.updateDownloading": "Descargando la versión {version}…",
   "tv.updateReadySilent": "La versión {version} se instalará cuando salgas de la app.",

@@ -2712,6 +2712,8 @@ export const de: Catalog = {
   "tvUpdate.automaticInstall": "Android unterstützt die automatische Installation, nachdem Sie die App verlassen.",
   "tvUpdate.network": "Download fehlgeschlagen",
   "tv.autoUpdate": "Automatische Updates",
+  "tv.updateInterval": "Intervall für Updateprüfungen",
+  "tv.updateIntervalNote": "Mindestabstand zwischen automatischen Prüfungen auf diesem Fernseher. Eine manuelle Prüfung ist jederzeit möglich.",
   "tv.autoUpdateNote": "Installiert die zum Server passende Version dieser App von GitHub.",
   "tv.updateDownloading": "Version {version} wird heruntergeladen…",
   "tv.updateReadySilent": "Version {version} wird installiert, sobald Sie die App verlassen.",

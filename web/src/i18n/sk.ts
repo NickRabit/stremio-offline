@@ -2714,6 +2714,8 @@ export const sk: Catalog = {
   "tvUpdate.automaticInstall": "Android podporuje automatickú inštaláciu po opustení aplikácie.",
   "tvUpdate.network": "Sťahovanie zlyhalo",
   "tv.autoUpdate": "Automatické aktualizácie",
+  "tv.updateInterval": "Interval kontroly aktualizácií",
+  "tv.updateIntervalNote": "Minimálny čas medzi automatickými kontrolami na tomto televízore. Ručnú kontrolu môžete spustiť kedykoľvek.",
   "tv.autoUpdateNote": "Inštaluje verziu aplikácie podľa servera z GitHubu.",
   "tv.updateDownloading": "Sťahujem verziu {version}…",
   "tv.updateReadySilent": "Verzia {version} sa nainštaluje, keď aplikáciu opustíte.",

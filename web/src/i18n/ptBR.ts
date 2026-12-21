@@ -2712,6 +2712,8 @@ export const ptBR: Catalog = {
   "tvUpdate.automaticInstall": "O Android oferece suporte à instalação automática depois que você sai do app.",
   "tvUpdate.network": "Falha no download",
   "tv.autoUpdate": "Atualizações automáticas",
+  "tv.updateInterval": "Intervalo de busca de atualizações",
+  "tv.updateIntervalNote": "Tempo mínimo entre buscas automáticas nesta TV. Você pode verificar manualmente a qualquer momento.",
   "tv.autoUpdateNote": "Instala do GitHub a versão deste app que corresponde ao servidor.",
   "tv.updateDownloading": "Baixando a versão {version}…",
   "tv.updateReadySilent": "A versão {version} será instalada quando você sair do app.",

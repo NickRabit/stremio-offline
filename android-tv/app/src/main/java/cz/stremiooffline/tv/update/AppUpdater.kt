@@ -101,6 +101,7 @@ class AppUpdater internal constructor(
         manualToken = null
         mutableUpdateRequestId.value = null
         preferences.updateRequestId = null
+        preferences.updateLastCheckAt = null
         discardStagedLocked()
         clearFailureLocked()
         preferences.updateDeferredAt = null
@@ -160,7 +161,7 @@ class AppUpdater internal constructor(
         refreshJob?.cancel()
       }
       val now = clock()
-      if (!force && !UpdatePolicy.checkDue(preferences.updateLastCheckAt, now)) return
+      if (!force && !UpdatePolicy.checkDue(preferences.updateLastCheckAt, now, preferences.updateIntervalMinutes * 60_000L)) return
       cancelCommitLocked()
       val request = ++requestGeneration
       val scopeId = scopeGeneration
@@ -222,7 +223,6 @@ class AppUpdater internal constructor(
         transition(UpdateState.Current)
         return
       }
-      if (preferences.updateStagedVersion != target) preferences.updateDeferredAt = null
       val failedVersion = preferences.updateFailedVersion
       if (failedVersion == target && !bypassRetry) {
         val reason = failedReasonLocked()
@@ -348,7 +348,7 @@ class AppUpdater internal constructor(
           clearFailureLocked()
           confirmedTarget = if (confirm) version else null
           transition(UpdateState.Ready(version, UpdatePolicy.silent(sdk)))
-          if (confirm) scheduleJob = maybeScheduleCommitLocked()
+          scheduleJob = maybeScheduleCommitLocked()
           true
         }
       }
@@ -442,7 +442,9 @@ class AppUpdater internal constructor(
         return
       }
       val version = current.versionOrNull() ?: return
-      if (boundSession != null && current !is UpdateState.Failed && confirmedTarget != version) return
+      if (boundSession != null && current !is UpdateState.Failed && confirmedTarget != version &&
+        !cachedForServer(version)
+      ) return
       val scopeId = scopeGeneration
       cancelCommitLocked()
       transition(UpdateState.Installing(version))
@@ -514,7 +516,7 @@ class AppUpdater internal constructor(
     if (!enabled.value || (boundSession != null && check.value.result != UpdateCheck.OK)) return false
     val eligible = state.value is UpdateState.NeedsConfirmation ||
       (state.value as? UpdateState.Ready)?.silent == false
-    return eligible && UpdatePolicy.offerDue(preferences.updateDeferredAt, clock())
+    return eligible && UpdatePolicy.offerDue(preferences.updateDeferredAt, clock(), preferences.updateIntervalMinutes * 60_000L)
   }
 
   override fun offerShown() {
@@ -756,10 +758,19 @@ class AppUpdater internal constructor(
     toStart?.start()
   }
 
+  private fun cachedForServer(version: String): Boolean =
+    boundOrigin != null && preferences.updateServerOrigin == boundOrigin &&
+      preferences.updateStagedVersion == version && mutableCheck.value.result == UpdateCheck.OK
+
   private fun maybeScheduleCommitLocked(): Job? {
     if (!enabled.value || !eligibleExit || foreground || dreaming || commitJob?.isActive == true) return null
     val ready = state.value as? UpdateState.Ready ?: return null
-    if (!ready.silent || confirmedTarget != ready.version || mutableCheck.value.result != UpdateCheck.OK) return null
+    if (!ready.silent || mutableCheck.value.result != UpdateCheck.OK) return null
+    // A cold start inside the interval restores the APK but must not silently install a withdrawn build.
+    val validate = if (confirmedTarget == ready.version) null else {
+      if (!cachedForServer(ready.version)) return null
+      lastServerVersion ?: return null
+    }
     if (preferences.updateStagedVersion != ready.version || preferences.updateSessionId == null) return null
     val token = preferences.updateInstallToken ?: return null
     if (preferences.updateServerOrigin != boundOrigin) return null
@@ -779,6 +790,26 @@ class AppUpdater internal constructor(
     job = mainScope.launch(start = CoroutineStart.LAZY) {
       try {
         delay(wait)
+        if (validate != null) {
+          val target = try {
+            UpdatePolicy.version(validate())
+          } catch (error: CancellationException) {
+            throw error
+          } catch (_: Exception) {
+            null
+          }
+          synchronized(lock) {
+            if (serial != commitSerial || !isCurrent(request, scopeId) || target == null) return@launch
+            if (target != ready.version) {
+              preferences.updateWorkId = null
+              discardStagedLocked()
+              transition(UpdateState.Current)
+              setUnknownCheck()
+              return@launch
+            }
+            confirmedTarget = target
+          }
+        }
         if (forScreenOff && interactive()) return@launch
         val attempt = beginAutomaticCommit(ready.version, token, serial, request, scopeId) ?: return@launch
         commitAttempt(attempt)
