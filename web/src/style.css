@@ -326,7 +326,8 @@ main.view-catalog .catalog-layout{flex:1 1 auto;min-height:340px;height:auto}
 .stats-live-tags{display:flex;gap:6px;flex-wrap:wrap;grid-column:1;color:var(--muted);font-size:11px}
 .stats-live-tags span{border:1px solid var(--line);border-radius:999px;padding:1px 8px;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .stats-live-tags .stats-live-user{display:inline-flex;align-items:center;gap:4px;color:var(--text);font-weight:600}
-.stats-live-tags button.stats-live-user{border:1px solid var(--line);border-radius:999px;padding:1px 8px;background:transparent;font-size:inherit}
+.stats-live-tags button.stats-live-user{border:1px solid var(--line);border-radius:999px;padding:1px 8px;background:transparent;font-size:inherit;max-width:220px;min-width:0}
+.stats-live-tags button.stats-live-user b{font-weight:inherit;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .stats-live-tags button.stats-live-user:hover,.stats-live-tags button.stats-live-user:focus-visible{border-color:var(--accent);color:var(--accent2)}
 .stats-live-user svg{width:11px;height:11px;flex:none}
 .stats-live-flow{grid-column:2;grid-row:1 / span 2;display:flex;flex-direction:column;align-items:flex-end;gap:2px;text-align:right}

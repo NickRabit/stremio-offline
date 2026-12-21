@@ -198,8 +198,9 @@ function Live({ streams, now, onUser }: { streams: ActiveStream[]; now: number; 
           <div className="stats-live-tags">
             {stream.username && (stream.userId
               ? <button type="button" className="stats-live-user" title={t("stats.live.userFilter", { user: stream.username })}
+                aria-label={t("stats.live.userFilter", { user: stream.username })}
                 onClick={() => onUser({ id: stream.userId!, username: stream.username })}>
-                <UserRound aria-hidden="true"/>{stream.username}
+                <UserRound aria-hidden="true"/><b>{stream.username}</b>
               </button>
               : <span className="stats-live-user" title={t("stats.live.user", { user: stream.username })}>
                 <UserRound aria-hidden="true"/>{stream.username}
@@ -232,9 +233,10 @@ function ActivityHistory({ hours, user: chosenUser, onUser, sectionRef, onError 
   const user = chosenUser?.id ?? "";
   const [before, setBefore] = useState<number>();
   const [previous, setPrevious] = useState<Array<number | undefined>>([]);
-  // A name picked under Running now starts the history from its first page, as the select does.
-  const [pagedUser, setPagedUser] = useState(user);
-  if (pagedUser !== user) { setPagedUser(user); setBefore(undefined); setPrevious([]); }
+  // Every pick, the same account again included, starts the history from its first page, as the
+  // select does: each pick is a new object.
+  const [pagedUser, setPagedUser] = useState(chosenUser);
+  if (pagedUser !== chosenUser) { setPagedUser(chosenUser); setBefore(undefined); setPrevious([]); }
   const [page, setPage] = useState<StatsActivityPage>();
   const [loading, setLoading] = useState(true);
   const [revision, setRevision] = useState(0);
@@ -297,9 +299,11 @@ export function StatsPanel({ onError }: { onError: (error: unknown) => void }) {
   const [streams, setStreams] = useState<ActiveStream[]>([]);
   const [historyUser, setHistoryUser] = useState<HistoryUser>();
   const historyRef = useRef<HTMLElement>(null);
+  // The history mounts with the first summary: a name clicked before then scrolls once it is there.
+  const [scrollToHistory, setScrollToHistory] = useState(0);
   const showUser = (user: HistoryUser) => {
     setHistoryUser(user);
-    historyRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+    setScrollToHistory((value) => value + 1);
   };
   const [now, setNow] = useState(() => Date.now());
 
@@ -368,6 +372,12 @@ export function StatsPanel({ onError }: { onError: (error: unknown) => void }) {
     });
     return { lines, colors };
   }, [summary, chosen]);
+
+  useEffect(() => {
+    if (!scrollToHistory || !historyRef.current) return;
+    historyRef.current.scrollIntoView?.({ behavior: "smooth", block: "start" });
+    setScrollToHistory(0);
+  }, [scrollToHistory, displayed]);
 
   return <section className="stats-page">
     <div className="stats-head">
