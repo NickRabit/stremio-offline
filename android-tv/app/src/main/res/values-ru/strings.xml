@@ -403,6 +403,9 @@
   <string name="player_quality_auto_limited">Автоматически (вне дома не выше %1$sp)</string>
   <string name="player_quality_above_limit">Выше ограничения вне дома</string>
   <string name="player_fill_screen">Заполнить экран</string>
+  <string name="player_zoom">Масштаб</string>
+  <string name="player_zoom_off">Выкл.</string>
+  <string name="player_zoom_note">Увеличивает изображение и обрезает края.</string>
   <string name="tv_now_playing">Воспроизводится</string>
   <string name="tv_force_conversion">Конвертировать на сервере</string>
   <string name="tv_force_conversion_note">Используйте, если изображение или звук воспроизводится плохо. Сервер перекодирует видео.</string>

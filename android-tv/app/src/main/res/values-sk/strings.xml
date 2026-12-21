@@ -403,6 +403,9 @@
   <string name="player_quality_auto_limited">Automaticky (mimo domova najviac %1$sp)</string>
   <string name="player_quality_above_limit">Nad limitom mimo domova</string>
   <string name="player_fill_screen">Vyplniť obrazovku</string>
+  <string name="player_zoom">Priblíženie</string>
+  <string name="player_zoom_off">Vypnuté</string>
+  <string name="player_zoom_note">Zväčší obraz a oreže jeho okraje.</string>
   <string name="tv_now_playing">Prehráva sa</string>
   <string name="tv_force_conversion">Prevádzať na serveri</string>
   <string name="tv_force_conversion_note">Použite, keď sa obraz alebo zvuk prehráva zle. Server video prekóduje.</string>

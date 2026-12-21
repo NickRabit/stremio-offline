@@ -397,6 +397,9 @@
   <string name="player_quality_auto_limited">Automatic (up to %1$sp away from home)</string>
   <string name="player_quality_above_limit">Above the limit away from home</string>
   <string name="player_fill_screen">Fill screen</string>
+  <string name="player_zoom">Zoom</string>
+  <string name="player_zoom_off">Off</string>
+  <string name="player_zoom_note">Enlarges the picture and crops its edges.</string>
   <string name="tv_now_playing">Playing</string>
   <string name="tv_force_conversion">Convert on the server</string>
   <string name="tv_force_conversion_note">Use when the picture or sound plays badly. The server re-encodes the video.</string>

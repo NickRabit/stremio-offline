@@ -397,6 +397,9 @@
   <string name="player_quality_auto_limited">Automatisch (unterwegs höchstens %1$sp)</string>
   <string name="player_quality_above_limit">Über der Grenze für unterwegs</string>
   <string name="player_fill_screen">Bildschirm ausfüllen</string>
+  <string name="player_zoom">Zoom</string>
+  <string name="player_zoom_off">Aus</string>
+  <string name="player_zoom_note">Vergrößert das Bild und schneidet die Ränder ab.</string>
   <string name="tv_now_playing">Läuft</string>
   <string name="tv_force_conversion">Auf dem Server konvertieren</string>
   <string name="tv_force_conversion_note">Verwenden, wenn Bild oder Ton schlecht wiedergegeben wird. Der Server kodiert das Video neu.</string>

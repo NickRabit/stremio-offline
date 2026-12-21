@@ -403,6 +403,9 @@
   <string name="player_quality_auto_limited">Automatycznie (poza domem najwyżej %1$sp)</string>
   <string name="player_quality_above_limit">Powyżej limitu poza domem</string>
   <string name="player_fill_screen">Wypełnij ekran</string>
+  <string name="player_zoom">Powiększenie</string>
+  <string name="player_zoom_off">Wyłączone</string>
+  <string name="player_zoom_note">Powiększa obraz i przycina jego krawędzie.</string>
   <string name="tv_now_playing">Odtwarzane</string>
   <string name="tv_force_conversion">Konwertuj na serwerze</string>
   <string name="tv_force_conversion_note">Użyj, gdy obraz lub dźwięk odtwarza się źle. Serwer ponownie koduje wideo.</string>
