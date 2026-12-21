@@ -426,3 +426,29 @@ test("remote ownership forgets a failed library and marks nothing when the list 
   const broken = { ...viewer, libraries: async () => { throw new Error("no media servers"); } };
   assert.deepEqual([...await ownership(broken, "Quentin Tarantino", signal)], []);
 });
+
+test("remote ownership waits for the media servers no longer than its budget", async () => {
+  const ownership = createRemoteOwnership({ tmdbOf: () => undefined, budgetMs: 50 });
+  let hungAborted = false;
+  const asked: string[] = [];
+  const viewer = {
+    id: "alice",
+    libraries: async () => [
+      { id: "fast", enabled: true, type: "movie", provider: "jellyfin" },
+      { id: "hung", enabled: true, type: "movie", provider: "emby" },
+      { id: "plex", enabled: true, type: "movie", provider: "plex" },
+    ],
+    titlesWithPerson: (library: string, _name: string, signal: AbortSignal) => {
+      asked.push(library);
+      if (library !== "hung") return Promise.resolve([{ type: "movie", providerIds: { tmdb: "680" } }]);
+      // A server that ignores the cancellation too: the answer must still not wait for it.
+      signal.addEventListener("abort", () => { hungAborted = true; });
+      return new Promise<never>(() => undefined);
+    },
+  };
+  const started = Date.now();
+  assert.deepEqual([...await ownership(viewer, "Quentin Tarantino", new AbortController().signal)], ["movie:680"]);
+  assert.ok(Date.now() - started < 2_000, "the filmography is answered without the hung library");
+  assert.equal(hungAborted, true, "the hung lookup is cancelled");
+  assert.deepEqual(asked.sort(), ["fast", "hung"], "a Plex library is never asked");
+});

@@ -2794,6 +2794,19 @@ test("titlesWithPerson asks only a library the account may see, under its grant"
   });
 });
 
+test("titlesWithPerson answers a Plex library with nothing and asks it nothing", async () => {
+  await withHarness(async (harness) => {
+    const connection = await connect(harness, { provider: "plex" });
+    harness.server.libraries.push({ id: "lib-1", name: "Library lib-1", type: "movie", uuid: "11111111-1111-4111-8111-111111111111" });
+    const library = await harness.manager.attachLibrary(harness.admin, connection.id, { remoteId: "lib-1" });
+    harness.server.catalogue = [movie("m1")];
+    harness.server.peopleOf = { m1: ["Ada Example"] };
+    const before = harness.server.calls.length;
+    assert.deepEqual(await harness.manager.titlesWithPerson(harness.admin, library.id, "Ada Example"), []);
+    assert.equal(harness.server.calls.length, before, "no session check, no lookup");
+  });
+});
+
 test("matchingItems resolves an episode only through a proven series parent and a single range", async () => {
   await withHarness(async (harness) => {
     const show: ProviderItem = { id: "show", name: "Show", type: "series", providerIds: { imdb: "tt1" } };

@@ -2319,6 +2319,8 @@ export class MediaServerManager {
     if (typeof name !== "string" || name.trim().length === 0 || name.length > 256) {
       throw new MediaServerError("invalid-input", "The media-server person name is not allowed.");
     }
+    // Plex has no person lookup: answer before a session is checked, so it costs no request.
+    if (connection.provider === "plex") return this.unmatchable(authority, request, library, connection);
     const session = await this.liveSession(authority, connection, { libraryRemoteId: library.remoteId, libraryRemoteUuid: library.remoteUuid }, request);
     this.recheckContent(authority, request, library.id, connection);
     const lookup = session.provider.titlesWithPerson;

@@ -201,9 +201,13 @@ Titles on a Jellyfin or Emby library the viewer may see count too:
 3. The answer is kept in memory for ten minutes per account, library and name.
    The visible libraries are read for every request, so a library taken away
    stops counting at once. A library that fails adds nothing and is asked
-   again next time; the filmography never waits for or fails on it.
+   again next time; the filmography never fails on it.
+4. The whole collection has a budget of four seconds. A library still
+   answering then is cancelled and adds nothing, so a hanging server never
+   holds the filmography.
 
-Plex libraries are not consulted yet.
+Plex libraries are not consulted yet, and cost no request: they are left out
+before any session is checked.
 
 ### Cache
 

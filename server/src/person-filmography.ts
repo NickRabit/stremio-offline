@@ -279,6 +279,7 @@ export interface RemoteLibraryView {
   id: string;
   enabled: boolean;
   type: string;
+  provider?: string;
 }
 
 /** One request's view of the media servers: its account, and the reads made under it. */
@@ -296,9 +297,12 @@ export interface RemoteTitleIds {
 export interface RemoteOwnershipDeps {
   tmdbOf(type: "movie" | "series", imdb: string): number | null | undefined;
   now?: () => number;
+  /** How long a filmography waits for the media servers; a library still asking then adds nothing. */
+  budgetMs?: number;
 }
 
 const REMOTE_OWNED_TTL_MS = 10 * 60_000;
+const REMOTE_OWNED_BUDGET_MS = 4_000;
 const REMOTE_OWNED_LIMIT = 500;
 const REMOTE_LIBRARY_TYPES = new Set(["movie", "series", "mixed"]);
 
@@ -327,14 +331,33 @@ export function createRemoteOwnership(deps: RemoteOwnershipDeps) {
   };
   return async (viewer: RemoteOwnershipViewer, name: string, signal: AbortSignal): Promise<Set<string>> => {
     const owned = new Set<string>();
+    // One budget for the whole collection: a hanging server must not hold the filmography.
+    const budget = new AbortController();
+    const timer = setTimeout(() => budget.abort(), deps.budgetMs ?? REMOTE_OWNED_BUDGET_MS);
+    const stop = () => budget.abort();
+    signal.addEventListener("abort", stop, { once: true });
+    if (signal.aborted) budget.abort();
+    const expired = new Promise<void>((resolve) => budget.signal.addEventListener("abort", () => resolve(), { once: true }));
+    try {
+      await Promise.race([expired, collect(viewer, name, budget.signal, owned)]);
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", stop);
+      budget.abort();
+    }
+    return new Set(owned);
+  };
+
+  async function collect(viewer: RemoteOwnershipViewer, name: string, signal: AbortSignal, owned: Set<string>): Promise<void> {
     let libraries: readonly RemoteLibraryView[];
     try {
       libraries = await viewer.libraries(signal);
     } catch {
-      return owned;
+      return;
     }
+    if (signal.aborted) return;
     await Promise.all(libraries
-      .filter((library) => library.enabled && REMOTE_LIBRARY_TYPES.has(library.type))
+      .filter((library) => library.enabled && REMOTE_LIBRARY_TYPES.has(library.type) && library.provider !== "plex")
       .map(async (library) => {
         const key = `${viewer.id}\0${library.id}\0${name}`;
         const at = now();
@@ -350,10 +373,10 @@ export function createRemoteOwnership(deps: RemoteOwnershipDeps) {
           answers.set(key, { at, keys });
           if (answers.size > REMOTE_OWNED_LIMIT) answers.delete(answers.keys().next().value!);
         }
+        if (signal.aborted) return;
         for (const title of keys) owned.add(title);
       }));
-    return owned;
-  };
+  }
 }
 
 interface PersonCacheEntry {
