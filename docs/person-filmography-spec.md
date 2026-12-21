@@ -184,8 +184,30 @@ Computed for each request, never cached with the filmography:
 3. A record whose pairing is not known is not marked. No request is made to
    find out.
 
-No file is walked and nothing is written. Jellyfin and Emby libraries are not
-consulted in this version.
+No file is walked and nothing is written.
+
+Titles on a Jellyfin or Emby library the viewer may see count too:
+
+1. Each enabled movie, series or mixed library is asked once: a search for
+   people of the person's TMDB name (`/Persons`, at most 20), then, only when a
+   person of exactly that name (ignoring case and spacing) was found, one list
+   of the library's movies and shows by those person ids (`PersonIds`, at most
+   200). No ids found means no second request: Emby ignores an unknown
+   `Person=<name>` filter and would list the whole library.
+2. A returned title counts by its TMDB id, or by the TMDB id
+   `tmdbIds.tmdbOf` already knows for its IMDb id. A title the person's TMDB
+   credits do not list is never marked, so a namesake on the server lends
+   nothing.
+3. The answer is kept in memory for ten minutes per account, library and name.
+   The visible libraries are read for every request, so a library taken away
+   stops counting at once. A library that fails adds nothing and is asked
+   again next time; the filmography never fails on it.
+4. The whole collection has a budget of four seconds. A library still
+   answering then is cancelled and adds nothing, so a hanging server never
+   holds the filmography.
+
+Plex libraries are not consulted yet, and cost no request: they are left out
+before any session is checked.
 
 ### Cache
 

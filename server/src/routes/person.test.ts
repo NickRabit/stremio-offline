@@ -19,6 +19,7 @@ import { defaultPrefs, type Store } from "../store.js";
 import { clearTitleExtrasCache } from "../title-extras.js";
 import { clearTmdbCache } from "../tmdb.js";
 import type { UserRecord } from "../users.js";
+import { createRemoteOwnership } from "../person-filmography.js";
 import { registerCatalogRoutes, type CatalogDeps } from "./catalog.js";
 
 interface Harness {
@@ -45,6 +46,7 @@ async function mount(options: {
   viewer?: UserRecord;
   apiKey?: string;
   owned?: ReadonlySet<string>;
+  remoteOwnedTitles?: CatalogDeps["remoteOwnedTitles"];
   imageProxy?: ImageProxy;
 } = {}): Promise<Harness> {
   const viewer = options.viewer ?? alice;
@@ -91,6 +93,7 @@ async function mount(options: {
     subtitleDelay: () => 0,
     mediaSources: {} as unknown as CatalogDeps["mediaSources"],
     ...(options.imageProxy ? { imageProxy: options.imageProxy } : {}),
+    ...(options.remoteOwnedTitles ? { remoteOwnedTitles: options.remoteOwnedTitles } : {}),
   };
   const app = express();
   app.use(express.json());
@@ -190,6 +193,47 @@ test("two viewers share the cached filmography but get their own library marks",
     assert.equal("inLibrary" in pulp(bobBody)!, false);
   });
   assert.equal(requests, 1);
+});
+
+test("titles on the viewer's media-server libraries are marked owned beside the local ones", async (t) => {
+  fresh();
+  t.after(fresh);
+  const asked: Array<[string, string]> = [];
+  const remoteOwnership = createRemoteOwnership({ tmdbOf: (type, imdb) => (type === "movie" && imdb === "tt0110912" ? 680 : undefined) });
+  const harness = await mount({
+    apiKey: "route-key",
+    owned: new Set(["movie:500"]),
+    remoteOwnedTitles: (_req, name, signal) => remoteOwnership({
+      id: alice.id,
+      libraries: async () => [
+        { id: "jf-movies", enabled: true, type: "movie" },
+        { id: "emby-mixed", enabled: true, type: "mixed" },
+        { id: "down", enabled: true, type: "movie" },
+        { id: "off", enabled: false, type: "movie" },
+        { id: "music", enabled: true, type: "music" },
+      ],
+      titlesWithPerson: async (libraryId, person) => {
+        asked.push([libraryId, person]);
+        if (libraryId === "down") throw new Error("unreachable");
+        return libraryId === "jf-movies"
+          ? [{ type: "movie", providerIds: { imdb: "tt0110912" } }]
+          : [{ type: "movie", providerIds: { tmdb: "24" } }, { type: "movie", providerIds: { tmdb: "999999" } }];
+      },
+    }, name, signal),
+  });
+  t.after(harness.close);
+
+  await withStubbedTmdb(() => json(tarantino), async () => {
+    const response = await personRequest(harness, "/api/person/138");
+    assert.equal(response.status, 200);
+    const body = await response.json() as { sections: Array<{ titles: Array<{ tmdbId: number; inLibrary?: boolean }> }> };
+    const titles = body.sections.flatMap((section) => section.titles);
+    const marked = new Set(titles.filter((title) => title.inLibrary).map((title) => title.tmdbId));
+    assert.deepEqual([...marked].sort((a, b) => a - b), [24, 500, 680], "local Reservoir Dogs, Pulp Fiction by its IMDb id, Kill Bill by its TMDB id");
+    assert.equal(titles.find((title) => title.tmdbId === 16869)?.inLibrary, undefined);
+  });
+  assert.deepEqual(asked.sort(), [["down", "Quentin Tarantino"], ["emby-mixed", "Quentin Tarantino"], ["jf-movies", "Quentin Tarantino"]],
+    "a disabled or music library is never asked");
 });
 
 test("person failures distinguish unavailable, missing, failed and malformed requests", async (t) => {

@@ -456,6 +456,14 @@ this stage does not claim exhaustive remote parental-policy support.
   catalogue source. Legacy callers without a title search one bounded ID-bearing
   page. This never guesses a match or starts a full-library scan on a click;
   opening and playing an item directly from its library remains unaffected.
+- **A filmography asks two bounded questions per library.** To mark which of a
+  person's titles a library holds, the server searches `/Persons` for the
+  person's name (at most 20 people), keeps only people of exactly that name,
+  and lists the library's movies and shows with `PersonIds` (at most 200). It
+  never sends `Person=<name>`, which Emby 4.9 ignores when nobody has that name
+  and answers with the whole library. Both calls count as `match` in the
+  provider statistics. See
+  [person-filmography-spec.md](person-filmography-spec.md#owned-titles).
 - **A remote failure stays local to its own half.** A failed remote read drops
   the remote part of a row or marks it `partial`; the filesystem rows, the
   add-on rows and the other destinations are unaffected, and no cached remote

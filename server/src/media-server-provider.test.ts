@@ -1017,6 +1017,35 @@ test("pageDirectory bounds the season and binds it into the cursor", async () =>
   );
 });
 
+test("titlesWithPerson lists a library's titles for the people of exactly that name", async () => {
+  const { calls, provider } = fixture((operation) => operation === "persons"
+    ? { Items: [
+      { Name: "Ada  example", Id: "p1" },
+      { Name: "Ada Example-Smith", Id: "p2" },
+      { Name: "ADA EXAMPLE", Id: "p3" },
+    ] }
+    : { Items: [
+      { Id: "m1", Name: "Film", Type: "Movie", ProviderIds: { Tmdb: "603", Imdb: "tt0133093" } },
+      { Id: "s1", Name: "Show", Type: "Series", ProviderIds: { Imdb: "tt0096697" } },
+      { Id: "e1", Name: "Episode", Type: "Episode", ProviderIds: { Imdb: "tt0000001" } },
+    ] }, "emby");
+  const found = await provider.titlesWithPerson!("tok", "user-1", library("lib-1"), " Ada  Example ", undefined);
+  assert.deepEqual(found.map((item) => [item.id, item.type, item.providerIds]), [
+    ["m1", "movie", { tmdb: "603", imdb: "tt0133093" }],
+    ["s1", "series", { imdb: "tt0096697" }],
+  ]);
+  assert.deepEqual(calls.map((call) => call.operation), ["persons", "personItems"]);
+  assert.equal(calls[0]!.args.searchTerm, "Ada Example");
+  assert.deepEqual(calls[1]!.args.personIds, ["p1", "p3"], "a longer name that contains the search is not the person");
+  assert.equal(calls[1]!.args.parentId, "lib-1");
+});
+
+test("titlesWithPerson asks for no titles when no person has that name", async () => {
+  const { calls, provider } = fixture(() => ({ Items: [{ Name: "Someone Else", Id: "p9" }] }), "emby");
+  assert.deepEqual(await provider.titlesWithPerson!("tok", "user-1", library("lib-1"), "Ada Example", undefined), []);
+  assert.deepEqual(calls.map((call) => call.operation), ["persons"], "Emby would list the whole library for an unknown person");
+});
+
 test("findByProviderIds issues one exact Emby query and re-checks every id locally", async () => {
   const { calls, provider } = fixture(() => ({
     Items: [

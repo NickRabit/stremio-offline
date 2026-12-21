@@ -56,6 +56,9 @@ export interface CatalogDeps extends RouteContext {
   localCopies(type: string, id: string, viewer: Viewer): Promise<Array<{ key: string; libraryId: string; libraryName: string; path: string; size: number; modified: string }>>;
   /** `${type}:${tmdbId}` of the titles in the libraries this viewer may see. */
   ownedTitles(viewer: Viewer): ReadonlySet<string>;
+  /** `${type}:${tmdbId}` of the titles on the media-server libraries this request may see that
+   *  list the person by this name; a library that fails adds nothing. */
+  remoteOwnedTitles?(req: express.Request, name: string, signal: AbortSignal): Promise<ReadonlySet<string>>;
   /** What ffprobe read out of each copy, and the languages of the subtitle files beside it. A
    *  copy not read yet is missing, and is read behind the answer for the next one. */
   localCopyFacts(copies: ReadonlyArray<{ key: string; size: number; modified: string }>): Promise<Map<string, { info: MediaInfo; subtitleSidecars: Array<string | undefined> }>>;
@@ -400,9 +403,15 @@ export function registerCatalogRoutes(app: express.Application, deps: CatalogDep
       if (lookup.status === "failed") {
         throw new AppError("The filmography could not be loaded.", "err.personLookupFailed", 502);
       }
+      const remote = deps.remoteOwnedTitles
+        ? await deps.remoteOwnedTitles(req, lookup.credits.name, disconnect.signal)
+        : undefined;
+      if (disconnect.signal.aborted) return;
+      requireAccess(req);
       const viewer = viewerOf(currentUser(req));
+      const local = ownedTitles(viewer);
       const person = composePerson(lookup.credits, {
-        owned: ownedTitles(viewer),
+        owned: remote?.size ? new Set([...local, ...remote]) : local,
         imdbOf: (type, id) => tmdbIds.imdbOf(type, id),
       });
       res.json(imageProxy.rewritePerson(person));
