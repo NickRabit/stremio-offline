@@ -13,6 +13,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -110,6 +111,8 @@ fun CatalogScreen(
   val genreFocus = remember { FocusRequester() }
   val genreLabel = genreLabeler()
   val gridFocus = remember { FocusRequester() }
+  val openedFocus = remember { FocusRequester() }
+  var openedKey by rememberSaveable { mutableStateOf<String?>(null) }
 
   var panel by remember { mutableStateOf<CatalogPanel?>(null) }
   var panelOpener by remember { mutableStateOf<FocusRequester?>(null) }
@@ -123,7 +126,7 @@ fun CatalogScreen(
     if (panel == null) runCatching { panelOpener?.requestFocus() }
   }
 
-  // The first control takes focus on entry; a return from detail or the player goes to the grid.
+  // The first control takes focus on entry; a return from detail or the player goes to the opened card.
   LaunchedEffect(state.loading, state.catalogs.size) {
     if (!firstFocusDone && !state.loading) {
       firstFocusDone = true
@@ -132,7 +135,10 @@ fun CatalogScreen(
   }
   LaunchedEffect(restoreToken) {
     if (restoreToken == 0) return@LaunchedEffect
-    if (viewModel.state.items.isNotEmpty()) runCatching { gridFocus.requestFocus() }
+    val items = viewModel.state.items
+    val key = openedKey
+    val present = key != null && items.any { posterKey(it) == key }
+    if (!present && items.isNotEmpty()) runCatching { gridFocus.requestFocus() }
   }
 
   Box(modifier.fillMaxSize()) {
@@ -192,6 +198,7 @@ fun CatalogScreen(
             items = state.items,
             imageUrl = imageUrl,
             onOpen = { item ->
+              openedKey = posterKey(item)
               onOpenDetail(
                 CatalogDetailArgs(
                   item,
@@ -203,6 +210,9 @@ fun CatalogScreen(
             },
             onNearEnd = { viewModel.loadMore() },
             gridFocus = gridFocus,
+            restoreKey = openedKey,
+            restoreFocus = openedFocus,
+            restoreToken = restoreToken,
             modifier = Modifier.fillMaxSize(),
           )
         }

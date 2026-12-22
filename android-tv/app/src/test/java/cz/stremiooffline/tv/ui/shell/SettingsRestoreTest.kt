@@ -57,9 +57,10 @@ class SettingsRestoreTest {
     compose.waitForIdle()
     press(Key.DirectionCenter)
 
-    // The account item of the rail opens Settings.
-    press(Key.DirectionLeft)
+    // Left leaves the page for the current rail item. Down stays inside the rail and reaches Account.
     var guard = 0
+    while (!isFocusedOn(railTag(Section.Library)) && guard++ < 4) press(Key.DirectionLeft)
+    guard = 0
     while (!isFocusedOn(railTag(Section.Account)) && guard++ < 8) press(Key.DirectionDown)
     compose.onNodeWithTag(railTag(Section.Account)).assertIsFocused()
     press(Key.DirectionCenter)

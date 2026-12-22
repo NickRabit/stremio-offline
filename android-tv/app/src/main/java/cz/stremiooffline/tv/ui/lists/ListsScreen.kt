@@ -40,6 +40,7 @@ import cz.stremiooffline.tv.data.MetaDto
 import cz.stremiooffline.tv.data.TvApi
 import cz.stremiooffline.tv.ui.catalog.CatalogDetailArgs
 import cz.stremiooffline.tv.ui.catalog.PosterGrid
+import cz.stremiooffline.tv.ui.catalog.posterKey
 import cz.stremiooffline.tv.ui.components.CardRowInset
 import cz.stremiooffline.tv.ui.components.FocusButton
 import cz.stremiooffline.tv.ui.components.FocusButtonKind
@@ -73,8 +74,10 @@ fun ListsRoute(
   val pinFocus = remember { FocusRequester() }
   val gridFocus = remember { FocusRequester() }
   val firstPosterFocus = remember { FocusRequester() }
+  val openedItemFocus = remember { FocusRequester() }
   val tileFocuses = remember { mutableMapOf<String, FocusRequester>() }
   var lastOpenedId by rememberSaveable { mutableStateOf<String?>(null) }
+  var openedItemKey by rememberSaveable { mutableStateOf<String?>(null) }
 
   val failure = state.notice
   val failureText = failure?.failure?.let { stringResource(it.messageRes()) }
@@ -105,6 +108,9 @@ fun ListsRoute(
 
   LaunchedEffect(restoreToken) {
     if (restoreToken == 0 || state.opened == null || state.items.isEmpty()) return@LaunchedEffect
+    val key = openedItemKey
+    val present = key != null && state.items.any { posterKey(it.toMeta()) == key }
+    if (present) return@LaunchedEffect
     awaitFrame()
     runCatching { firstPosterFocus.requestFocus() }
   }
@@ -129,20 +135,18 @@ fun ListsRoute(
       pinFocus = pinFocus,
       gridFocus = gridFocus,
       firstPosterFocus = firstPosterFocus,
+      restoreKey = openedItemKey,
+      restoreFocus = openedItemFocus,
+      restoreToken = restoreToken,
       imageUrl = { path -> path?.let(api::url) },
       onPin = viewModel::togglePin,
       onRetry = viewModel::retryDetail,
       onNearEnd = viewModel::loadMore,
       onOpen = { item ->
+        openedItemKey = posterKey(item.toMeta())
         onOpenCatalog(
           CatalogDetailArgs(
-            meta = MetaDto(
-              id = item.id,
-              type = item.type,
-              name = item.name,
-              poster = item.poster,
-              year = item.year?.let(::JsonPrimitive),
-            ),
+            meta = item.toMeta(),
             addonName = "",
             type = item.type,
           ),
@@ -253,12 +257,23 @@ private fun listCaption(list: ListSummary, shared: Boolean): String = listOfNotN
   if (list.pinned) stringResource(R.string.lists_pinned) else null,
 ).joinToString(" · ")
 
+private fun ListItemView.toMeta() = MetaDto(
+  id = id,
+  type = type,
+  name = name,
+  poster = poster,
+  year = year?.let(::JsonPrimitive),
+)
+
 @Composable
 private fun ListDetail(
   state: ListsState,
   pinFocus: FocusRequester,
   gridFocus: FocusRequester,
   firstPosterFocus: FocusRequester,
+  restoreKey: String?,
+  restoreFocus: FocusRequester,
+  restoreToken: Int,
   imageUrl: (String?) -> String?,
   onPin: () -> Unit,
   onRetry: () -> Unit,
@@ -310,15 +325,7 @@ private fun ListDetail(
         state.detailFailed -> ErrorRetry(onRetry, TagListsDetailRetry)
         state.items.isEmpty() -> Note(R.string.lists_empty_list)
         else -> PosterGrid(
-          items = state.items.map { item ->
-            MetaDto(
-              id = item.id,
-              type = item.type,
-              name = item.name,
-              poster = item.poster,
-              year = item.year?.let(::JsonPrimitive),
-            )
-          },
+          items = state.items.map { it.toMeta() },
           imageUrl = imageUrl,
           onOpen = { item ->
             state.items.firstOrNull { it.type == item.type && it.id == item.id }?.let(onOpen)
@@ -326,6 +333,9 @@ private fun ListDetail(
           onNearEnd = onNearEnd,
           gridFocus = gridFocus,
           firstItemFocus = firstPosterFocus,
+          restoreKey = restoreKey,
+          restoreFocus = restoreFocus,
+          restoreToken = restoreToken,
           modifier = Modifier.fillMaxSize(),
         )
       }

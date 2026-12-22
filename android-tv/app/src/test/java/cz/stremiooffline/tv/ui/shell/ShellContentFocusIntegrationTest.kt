@@ -98,6 +98,26 @@ class ShellContentFocusIntegrationTest {
   }
 
   @Test
+  fun `down from the only library row stays on that row`() {
+    val api = FakeTvApi().apply {
+      pages[null] = BrowseResult("", listOf(BrowseItem.Library(path = "Films", name = "Films")), 1, false)
+    }
+    mount(Section.Library, api)
+    compose.waitUntil(5_000) {
+      compose.onAllNodes(androidx.compose.ui.test.hasTestTag("all_local:Films")).fetchSemanticsNodes().isNotEmpty()
+    }
+    compose.onNodeWithTag(railTag(Section.Library)).performSemanticsAction(SemanticsActions.RequestFocus)
+    compose.waitForIdle()
+    compose.onNodeWithTag(railTag(Section.Library)).performKeyInput { pressKey(Key.DirectionRight) }
+    compose.waitForIdle()
+    compose.onNodeWithTag("all_local:Films").assertIsFocused()
+
+    compose.onNodeWithTag("all_local:Films").performKeyInput { pressKey(Key.DirectionDown) }
+    compose.waitForIdle()
+    compose.onNodeWithTag("all_local:Films").assertIsFocused()
+  }
+
+  @Test
   fun `Home rail enters the real first card and left returns`() {
     val api = FakeTvApi()
     val card = HomeCard.ResumeFile(key = "k1", title = "First", path = "Films/First.mkv")

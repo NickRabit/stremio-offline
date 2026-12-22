@@ -97,20 +97,26 @@ fun SearchScreen(
   voiceAvailable: Boolean = voiceSearchAvailable(),
   /** Test seam: answers a mic press without a device. Null asks the platform recognizer. */
   voiceLauncher: VoiceLauncher? = null,
+  /** Bumped when a detail or the player closes, so focus returns to the opened poster. */
+  restoreToken: Int = 0,
 ) {
   val viewModel = viewModel<SearchViewModel>(factory = SearchViewModel.factory(api, catalogSessions))
   val state = viewModel.state
   var text by rememberSaveable { mutableStateOf("") }
   val fieldFocus = remember { FocusRequester() }
   val gridFocus = remember { FocusRequester() }
+  val openedFocus = remember { FocusRequester() }
+  var openedKey by rememberSaveable { mutableStateOf<String?>(null) }
   val scopeFocus = remember { FocusRequester() }
   val panelEntry = remember { FocusRequester() }
   var scopePanel by remember { mutableStateOf(false) }
   var panelOpener by remember { mutableStateOf<FocusRequester?>(null) }
 
   // Search is everywhere, so an item carries its own addon name for the detail's eyebrow.
-  fun open(item: cz.stremiooffline.tv.data.MetaDto) =
+  fun open(item: cz.stremiooffline.tv.data.MetaDto) {
+    openedKey = posterKey(item)
     onOpenDetail(CatalogDetailArgs(item, item.addonName.orEmpty(), item.type ?: "movie"))
+  }
 
   // A heard query is a typed one: the field shows it and the same submit runs, so whatever a
   // submit records it records here too.
@@ -229,6 +235,9 @@ fun SearchScreen(
           onOpen = { open(it) },
           onNearEnd = { viewModel.loadMore() },
           gridFocus = gridFocus,
+          restoreKey = openedKey,
+          restoreFocus = openedFocus,
+          restoreToken = restoreToken,
           modifier = Modifier.fillMaxSize(),
         )
       }

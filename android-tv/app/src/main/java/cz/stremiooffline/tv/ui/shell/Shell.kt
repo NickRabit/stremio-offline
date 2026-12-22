@@ -797,6 +797,7 @@ fun Shell(
                   shellState.pick(Section.Catalog)
                 }
               } else null,
+              restoreToken = returnToken,
             )
           }
         }
@@ -1213,9 +1214,14 @@ fun ShellScaffold(
         .padding(start = CollapsedRail)
         .focusProperties {
           onExit = {
-            if (requestedFocusDirection == FocusDirection.Left) {
-              runCatching { railFocusRequesters.getValue(current).requestFocus() }
-              cancelFocusChange()
+            when (requestedFocusDirection) {
+              FocusDirection.Left -> {
+                runCatching { railFocusRequesters.getValue(current).requestFocus() }
+                cancelFocusChange()
+              }
+              // A short row has nothing past its last card; these would land on a rail icon beside it.
+              FocusDirection.Down, FocusDirection.Up, FocusDirection.Right -> cancelFocusChange()
+              else -> Unit
             }
           }
         }
