@@ -88,7 +88,7 @@ private fun liveSource(stream: StreamDto, resources: Resources, unknownProvider:
   val facts = sourceMeta(
     stream = stream,
     titleLanguage = null,
-    resolutionValue = stream.videoFacts?.heightPixels?.takeIf { it > 0 }?.let { resources.getString(R.string.rules_resolution_value, it) },
+    resolutionValue = stream.videoFacts?.heightPixels?.takeIf { it > 0 }?.let { resources.getString(R.string.rules_resolution_value, it.toString()) },
     codecLabels = mapOf(
       "h264" to resources.getString(R.string.sources_codec_h264),
       "hevc" to resources.getString(R.string.sources_codec_hevc),
