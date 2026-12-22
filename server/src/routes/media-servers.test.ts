@@ -1362,6 +1362,8 @@ test("in a party only the recording device writes, and any device may end what i
     assert.equal(skipped.status, 200);
     assert.equal((await skipped.json() as { position: number }).position, 0);
     assert.equal(harness.stateWrites, 0);
+    const starred = await (await send("PATCH", "/state", "other-records", { favorite: true, position: 900 })).json() as { favorite: boolean; position: number };
+    assert.deepEqual([starred.favorite, starred.position], [true, 0]);
     assert.equal((await send("PATCH", "/state", "records", { position: 900, duration: 3600 })).status, 200);
     const playing = { mediaSourceId: "v1", position: 900, paused: false };
     for (const event of ["progress", "stop"]) assert.equal((await send("POST", "/playing", "other-records", { ...playing, event })).status, 204);

@@ -32,6 +32,15 @@ export function namedTitle(ref: { type: string; id: string } | null | undefined)
   return numbered && { kind: "title", type: "series", id: numbered[1]!, season: Number(numbered[2]), episode: Number(numbered[3]) };
 }
 
+/** A title a party can be about: the named one whatever row plays it, with the file to fall back on. */
+export function partyTitle(stream: Stream, ask: (stream: Stream) => TvRequest | null): (TvRequest & { fallback?: LiveTitle }) | null {
+  if (!stream.localPath) return ask(stream);
+  const file = { kind: "file" as const, path: stream.localPath };
+  const { localPath: _file, ...row } = stream;
+  const named = ask(row as Stream);
+  return named?.title.kind === "title" ? { ...named, fallback: file } : { title: file };
+}
+
 /** A catalogue detail's title. A series without an episode names nothing that can play. */
 export function targetTitle(target: { type: "movie" | "series"; id: string; season?: number; episode?: number }): LiveTitle | null {
   if (target.type === "movie") return { kind: "title", type: "movie", id: target.id };
@@ -60,9 +69,19 @@ export function eventReader(onEvent: (event: string, data: unknown) => void): (c
   };
 }
 
-/** Follows one television until the returned function is called. The stream is read with `fetch`,
- *  because `EventSource` shows neither the heartbeats nor the status of a refusal. */
-export function followTelevision(id: string, onTarget: (target: LiveTarget | null) => void): () => void {
+interface LiveListener {
+  on(event: string, data: unknown): void;
+  /** The connection dropped; another one is on its way. */
+  lost(): void;
+  /** The server refused for good. */
+  gone(): void;
+  /** Kept open behind another tab, where the page still plays. */
+  hidden?: boolean;
+}
+
+/** Reads a live stream until the returned function is called. It is read with `fetch`, because
+ *  `EventSource` shows neither the heartbeats nor the status of a refusal. */
+export function followLive(url: string, listener: LiveListener): () => void {
   let stopped = false;
   let attempt = 0;
   let retry: ReturnType<typeof setTimeout> | undefined;
@@ -82,12 +101,12 @@ export function followTelevision(id: string, onTarget: (target: LiveTarget | nul
     let openedAt = Infinity;
     try {
       heard();
-      const response = await fetch(api.liveStreamUrl(id), { signal: controller.signal, headers: { accept: "text/event-stream" }, cache: "no-store" });
+      const response = await fetch(url, { signal: controller.signal, headers: { accept: "text/event-stream" }, cache: "no-store" });
       refused = [400, 401, 403, 404].includes(response.status);
       if (response.ok && response.body) {
         openedAt = Date.now();
         const read = eventReader((event, data) => {
-          if (event === "target" && running === controller && !stopped) onTarget(data as LiveTarget);
+          if (running === controller && !stopped) listener.on(event, data);
         });
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
@@ -99,9 +118,8 @@ export function followTelevision(id: string, onTarget: (target: LiveTarget | nul
     } catch { /* the connection ended, however it ended */ }
     clearTimeout(silence);
     if (stopped || running !== controller) return;
-    // A device that is no longer this account's is not coming back.
-    if (refused) { stopped = true; onTarget(null); return; }
-    onTarget({ reachable: false, state: null, ageMs: 0 });
+    if (refused) { stopped = true; listener.gone(); return; }
+    listener.lost();
     if (Date.now() - openedAt >= STEADY_MS) attempt = 0;
     const wait = RETRY_MS[Math.min(attempt, RETRY_MS.length - 1)]!;
     attempt += 1;
@@ -110,10 +128,11 @@ export function followTelevision(id: string, onTarget: (target: LiveTarget | nul
   // A page nobody looks at gives its connection up: a browser has only about six for all its tabs,
   // and one that slept would be dead without the page knowing.
   const visible = () => {
+    if (listener.hidden && (running || retry) && document.visibilityState !== "visible") return;
     clearTimeout(retry);
     running?.abort();
     running = undefined;
-    if (stopped || document.visibilityState !== "visible") return;
+    if (stopped || (!listener.hidden && document.visibilityState !== "visible")) return;
     attempt = 0;
     void connect();
   };
@@ -126,6 +145,15 @@ export function followTelevision(id: string, onTarget: (target: LiveTarget | nul
     document.removeEventListener("visibilitychange", visible);
   };
 }
+
+/** Follows one television until the returned function is called. */
+export const followTelevision = (id: string, onTarget: (target: LiveTarget | null) => void): (() => void) =>
+  followLive(api.liveStreamUrl(id), {
+    on: (event, data) => { if (event === "target") onTarget(data as LiveTarget); },
+    lost: () => onTarget({ reachable: false, state: null, ageMs: 0 }),
+    // A device that is no longer this account's is not coming back.
+    gone: () => onTarget(null),
+  });
 
 /** Where the television's timeline stands `elapsedMs` after its report arrived here. */
 export function livePosition(target: LiveTarget, elapsedMs: number): number {

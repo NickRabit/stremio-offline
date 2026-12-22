@@ -2,7 +2,7 @@ import { cloneElement, Fragment, useEffect, useLayoutEffect, useMemo, useRef, us
 import { createPortal } from "react-dom";
 import { useDialogFocus } from "./dialog-focus";
 import { useDialogViewport } from "./dialog-viewport";
-import { Check, ChevronDown, CirclePlay, Download, FolderOpen, HardDrive, Images, ListPlus, ListRestart, Play, RotateCcw, Star, Tv, X } from "lucide-react";
+import { Check, ChevronDown, CirclePlay, Download, FolderOpen, HardDrive, Images, ListPlus, ListRestart, Play, RotateCcw, Star, Tv, Users, X } from "lucide-react";
 import { ClampedDescription, CrewLine, DetailFavoriteButton, DetailIcon, DetailTrailerButton } from "./detail-copy";
 import { DetailBackdrop, DetailHero, LIBRARY_HERO_EMPTY_GRADIENT, useBackdrop } from "./DetailHero";
 import type { GalleryImage } from "./gallery-images";
@@ -19,7 +19,8 @@ import { useSourceInspection } from "./source-inspection";
 import { trailerAction } from "./trailers";
 import { TitleStatusMenu } from "./TitleStatusMenu";
 import { useLiveTv } from "./LiveTv";
-import type { TvRequest } from "./live-tv";
+import { partyTitle, type TvRequest } from "./live-tv";
+import { useParty } from "./Party";
 import type { Inspection, SourceProfile, Stream, TitlePerson, TitleStatus, TitleStatusAnswer, Trailer, VideoFacts } from "./types";
 
 export interface LibraryTitleDetailProps {
@@ -205,6 +206,8 @@ function factPieces(facts: string): ReactNode {
 export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, backdrops, gallery, onGallery, facts, factsExtra, originalLine, ratings, heroExtra, people, trailer, onTrailer, secureMode, extras, description, chips, age, favorite, onToggleFavorite, onAddToList, titleStatus, onTitleStatus, favoriteDisabled, favoriteAriaLabel, favoriteTitle, watched, onToggleWatched, watchedDisabled, watchedLabel, onOpenFolder, sources, initialSource, preferredSource, resumeStableKey, keepOrder, addonPriority, defaultSources, ownFallback = false, preferLocalCopy = false, sourceGroups, onOpenSources, nativeSourceLabel, preferredLanguage, inspect, sourceProfiles = null, defaultSort = "recommended", homeSort, sourceError, onRetry, placeholder, descriptionLoading, copyPending = false, trailerPending = false, progressPending = false, episodes, episodeCard, added, progress, onSourceChange, onClearProgress, onPlay, onSaveToLibrary, onSaveElsewhere, onDownloadToDevice, saveSupported, sourceBadge, tvRequest }: LibraryTitleDetailProps) {
   useI18n();
   const tv = useLiveTv();
+  const party = useParty();
+  const [partyBusy, setPartyBusy] = useState(false);
   const backdrop = useBackdrop(backdrops ?? [], backdropKey ?? identityKey);
   const [chosen, setChosen] = useState<{ identity: string; key: string } | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -303,6 +306,16 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
   const ruleRefusal = Boolean(ruleAware && !selected && pickable.some((stream) => stream.playable));
   const multiple = own.length > 1 || sourceGroups != null || ruleRefusal;
   const onTv = selected ? tvRequest?.(selected) ?? null : null;
+  const playTogether = async () => {
+    const request = selected && tvRequest && partyTitle(selected, tvRequest);
+    if (!selected || !request) return;
+    setPartyBusy(true);
+    const started = await party.start({ ...request, position: savedPosition?.position ?? 0 });
+    setPartyBusy(false);
+    if (!started) return;
+    party.alias(request.fallback);
+    onPlay(selected, false);
+  };
   const canSave = selected !== null && (saveSupported?.(selected) ?? true);
   // A device save is offered wherever the caller can hand the row to the server: a file of this
   // machine, an addon answer, and a media server's own original, whose projection carries the
@@ -674,6 +687,8 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
             aria-label={deviceStandIn ? t("common.loading") : t("library.downloadToDevice")}/>)}
         {tv.available && tvRequest && <DetailIcon icon={<Tv/>} label={t("live.action")} aria-label={t("live.playOnTv")} title={t("live.playOnTv")}
           disabled={!onTv} onClick={() => { if (onTv) void tv.play(onTv); }}/>}
+        {party.available && tvRequest && (!party.party || party.party.host) && <DetailIcon icon={<Users/>} label={t("party.action")} aria-label={t("party.title")} title={t("party.title")}
+          disabled={!onTv || partyBusy} onClick={() => void playTogether()}/>}
         {onToggleFavorite && <DetailFavoriteButton favorite={favorite} disabled={favoriteDisabled} onToggle={onToggleFavorite}
           {...(favoriteAriaLabel ? { ariaLabel: favoriteAriaLabel } : {})} {...(favoriteTitle ? { title: favoriteTitle } : {})}/>}
         {onAddToList && <DetailIcon icon={<ListPlus/>} label={t("detail.action.list")} aria-label={t("lists.addTo")} title={t("lists.addTo")} onClick={onAddToList}/>}

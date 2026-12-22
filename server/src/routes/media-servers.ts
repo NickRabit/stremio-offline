@@ -593,9 +593,13 @@ export function registerMediaServerRoutes(app: express.Application, deps: MediaS
     return remotePersonal.read(authority, req.params.id, req.params.itemId, signal);
   }, 200, true));
   app.patch("/api/remote-libraries/:id/items/:itemId/state", handle(async (req, authority, signal) => {
-    const patch = body(req) as { final?: unknown } | undefined;
+    const patch = body(req) as Record<string, unknown> | undefined;
     const recorder = deps.partyRecorder?.(req);
-    if (recorder?.record === false) return remotePersonal.read(authority, req.params.id, req.params.itemId, signal);
+    if (recorder?.record === false && patch) {
+      // Only the position is another device's to write; a favourite is still a favourite.
+      for (const key of ["position", "duration", "mediaSourceId", "final"]) delete patch[key];
+      if (!Object.keys(patch).length) return remotePersonal.read(authority, req.params.id, req.params.itemId, signal);
+    }
     if (recorder?.final === false && patch) delete patch.final;
     return remotePersonal.patch(authority, req.params.id, req.params.itemId, patch, signal);
   }, 200, true));

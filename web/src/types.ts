@@ -1352,6 +1352,23 @@ export interface LiveState {
   source?: string;
   lastCommand?: string;
 }
+export type PartyStatus = "loading" | "ready" | "stalled" | "apart";
+export type PartyDeed = "pause" | "resume" | "seek" | "title" | "joined" | "left" | "refused" | "host" | "control";
+export interface PartyTimeline { revision: number; state: "waiting" | "playing" | "paused"; position: number; at: number }
+export interface PartyTitle { title: LiveTitle; name: string; episode?: string; poster?: string }
+export interface PartyMember { id: string; name: string; you: boolean; host: boolean; child: boolean; status: PartyStatus | "lost" }
+/** What the server tells one device about the party it is in. */
+export interface PartyView {
+  id: string; you: string; host: boolean; canControl: boolean; canInvite: boolean; control: "all" | "host";
+  own: PartyTitle; source?: string; next?: string; timeline: PartyTimeline; duration?: number;
+  waitingFor: string[]; members: PartyMember[]; last?: { seq: number; by: string; deed: PartyDeed }; now: number;
+}
+export interface PartyPreview {
+  nonce: string; host: string; members: string[]; position: number; state: PartyTimeline["state"];
+  name: string; episode?: string; poster?: string;
+}
+export interface PartyListed { id: string; own: PartyTitle; here: boolean; members: string[] }
+export type PartyCommand = { action: "pause" | "resume" } | { action: "next"; revision: number } | { action: "seek"; revision: number; position: number };
 export interface LiveTarget { reachable: boolean; state: LiveState | null; ageMs: number }
 export interface LiveTelevision { id: string; name: string; reachable: boolean; playing: string | null }
 export type LiveResult = "accepted" | "busy" | "refused" | "unreachable";

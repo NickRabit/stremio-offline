@@ -99,6 +99,8 @@ import type { HomeCard } from "../../server/src/home";
 import { homeListRowId, parseHomeCatalogRowId } from "../../server/src/home";
 import { MoreMenu, type MoreItem } from "./MoreMenu";
 import { LiveTvProvider, PlayOnTvMenuItem } from "./LiveTv";
+import { PartyMenuItem, PartyProvider } from "./Party";
+import { sameTitle } from "./party-sync";
 import { namedTitle, targetTitle } from "./live-tv";
 import { MediaGallery } from "./MediaGallery";
 import { catalogueGalleryImages, mergeGallery, localGalleryImage, type GalleryImage } from "./gallery-images";
@@ -118,7 +120,7 @@ import { streamGroupLabel } from "./source-rows";
 import { playbackIdentity } from "./playback-identity";
 import { episodeWatched, useWatchedTitle } from "./watch-history";
 import { useTitleStatus } from "./title-status";
-import type { Addon, Avatar, BuildInfo, BrowseItem, BrowseLibrary, BrowseSeries, DeviceTransfer, DownloadsViewPrefs, FavoriteCatalogItem, FavoriteFilter, FavoriteItem, FavoriteLibraryItem, FavoriteRemoteItem, FollowView, LibraryOp, LibraryOpsState, LibrarySort, LibraryView, LibraryViewPrefs, MediaServerProvider, NewEpisode, ProfileSelection, ProfilesAnswer, ProgressEntry, RemoteLibrary, ResumeFilter, SeriesBulkRequest, TitleStatus, UserViews, WatchlistEntry, AddonDownloadSettings, Catalog, CatalogViewPrefs, Download as DownloadJob, DownloadSelection, Inspection, Meta, QueueHalt, ScanState, SearchableCatalog, Session, Settings as AppSettings, SettingsPatch, SiteLink, SourceProfile, Stream, Subtitle, TitleRow, Trailer, Video, SearchState } from "./types";
+import type { Addon, Avatar, BuildInfo, BrowseItem, BrowseLibrary, BrowseSeries, DeviceTransfer, DownloadsViewPrefs, FavoriteCatalogItem, FavoriteFilter, FavoriteItem, FavoriteLibraryItem, FavoriteRemoteItem, FollowView, LibraryOp, LibraryOpsState, LibrarySort, LibraryView, LibraryViewPrefs, LiveTitle, PartyTitle, MediaServerProvider, NewEpisode, ProfileSelection, ProfilesAnswer, ProgressEntry, RemoteLibrary, ResumeFilter, SeriesBulkRequest, TitleStatus, UserViews, WatchlistEntry, AddonDownloadSettings, Catalog, CatalogViewPrefs, Download as DownloadJob, DownloadSelection, Inspection, Meta, QueueHalt, ScanState, SearchableCatalog, Session, Settings as AppSettings, SettingsPatch, SiteLink, SourceProfile, Stream, Subtitle, TitleRow, Trailer, Video, SearchState } from "./types";
 import type { DownloadDrainView, DownloadWindowState } from "../../server/src/api-types";
 import { AddonLogo } from "./AddonLogo";
 import { CatalogFilters, consumePickerFocusReturn } from "./CatalogFilters";
@@ -4256,11 +4258,14 @@ export function App() {
   /** Plays the row the shared detail selected: a file the account owns plays as itself, and every
    *  other row travels under the detail's own title and episode. The browse panel's selection --
    *  the title it shows, the episode and source it picked -- is never moved by it. */
+  /** The title a file was opened as, when the detail behind it knows one the file is not bound to. */
+  const [localNamed, setLocalNamed] = useState<{ path: string; title: LiveTitle | null } | null>(null);
   const playCatalogueDetail = (stream: Stream, target: CatalogueDetailTarget, fromBeginning: boolean, startAt?: number, keepProvider = detailSourcePicked || Boolean(target.initialSource && sourceIdentity(target.initialSource) === sourceIdentity(stream))) => {
     endShuffle();
     const anchor = { kind: "catalog" as const, key: `${target.type}:${target.id}` };
     if (isLocalStream(stream) && stream.localPath) {
       setDetailPlaying(null);
+      setLocalNamed({ path: stream.localPath, title: targetTitle(target) });
       void playLocal(detailPlaybackTitle(target), stream.localPath, target.poster, target.season != null, anchor, fromBeginning, undefined, undefined, false, startAt);
       return;
     }
@@ -4347,6 +4352,27 @@ export function App() {
       return true;
     } catch { return false; }
     finally { nextBusyRef.current = false; setNextBusy(false); }
+  };
+
+  /** Opens what the others watch, as this account has it. Whatever played here stops first: the
+   *  film of a minute ago must not go on behind the one being looked up. */
+  const [partyOpening, setPartyOpening] = useState(0);
+  const openForParty = async (own: PartyTitle, source?: string) => {
+    const { title } = own;
+    setAlternative(null);
+    if (title.kind === "title" && nextDetailEpisode && playerOpen && detailPlaying
+      && sameTitle(targetTitle(detailEpisodeTarget(nextDetailEpisode)), title) && await playNextDetailEpisode()) return;
+    stopPlayback();
+    if (title.kind === "file") { void playLocal(own.name, title.path, own.poster, Boolean(own.episode)); return; }
+    if (title.kind === "remote") {
+      setCatalogueDetail(null);
+      openRemoteCard({ libraryId: title.libraryId, itemId: title.itemId }, true);
+      return;
+    }
+    // Opened afresh, so an episode of the show already on screen starts as well.
+    setPartyOpening((value) => value + 1);
+    openCatalogueDetail({ type: title.type, id: title.id, name: own.name, ...(own.poster ? { poster: own.poster } : {}),
+      ...(title.season !== undefined ? { season: title.season, episode: title.episode! } : {}), resume: source ? { stableKey: source } : {} });
   };
 
   /** Whether the player's own Sources panel is open. The panel and the detail's chooser read the
@@ -4590,6 +4616,7 @@ export function App() {
 
   return <ChildModeProvider child={child} catalogue={childCatalogue}>
   <LiveTvProvider account={session!.username} enabled={!restricted}>
+  <PartyProvider account={session!.username} child={child} enabled={!restricted} onNotify={notify} onOpen={(own, source) => void openForParty(own, source)}>
   <TitleExtrasActions.Provider value={{ searchPerson, openTitle: openRelatedTitle, openRow }}>
   <div className={`app-shell${tilesKnown ? "" : " tiles-pending"} tile-size-${settings.tileSize} catalog-shape-${settings.catalogTileShape} library-shape-${settings.libraryTileShape} home-shape-${settings.homeTileShape}${sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
     <header className="topbar"><button className="brand brand-home" title={t(startHome ? "app.goToStart" : "app.goToCleanCatalog")} onClick={goToStart}><div className="brand-mark"><CirclePlay/></div><div><small>{t("auth.brandEyebrow")}</small><h1>Stremio <span>Offline</span></h1></div></button><div className="topbar-right">{restricted && <div className="restricted-chip">{t("restricted.chip")}</div>}{buildInfo?.searchEverywhere && <button className="topbar-search" aria-label={t("searchAll.open")} title={t("searchAll.open")} onClick={() => openSearch()}><Search/><span>{t("searchAll.open")}</span></button>}{serverAway
@@ -4677,6 +4704,7 @@ export function App() {
         <div className="browse-scroll" ref={catalogueDetailScroll}>
           <ViewBoundary resetKey={`${catalogueDetail.type}:${catalogueDetail.id}`}>
           <CatalogueTitleDetail
+            key={partyOpening}
             target={catalogueDetail}
             {...(catalogueDetail.initialSources ? { initialSources: catalogueDetail.initialSources } : {})}
             {...(catalogueDetail.libraryFirst ? { libraryFirst: true } : {})}
@@ -5301,6 +5329,8 @@ export function App() {
                       {item.progress && <button onClick={() => revealInLibrary(item.path)}><HardDrive/> {t("library.showInLibrary")}</button>}
                       {item.progress && <button onClick={() => void forgetWatched(item.path)}><RotateCcw/> {t("library.markUnwatched")}</button>}
                       <PlayOnTvMenuItem title={{ kind: "file", path: item.path }} onSelect={() => setMenuFor(null)}/>
+                      <PartyMenuItem title={{ kind: "file", path: item.path }} position={item.progress?.position ?? 0} onSelect={() => setMenuFor(null)}
+                        onStarted={() => void playLocal(item.label, item.path, item.poster, item.season != null)}/>
                       {!child && <button onClick={() => { setMenuFor(null); void downloadLibraryFile(item.path); }}><Download/> {t("library.downloadToDevice")}</button>}
                       {admin && (libraryReadOnly
                         ? copyTargets && <button onClick={() => openMove(item.path, item.label, item.titleType, true)}><Copy/> {t("library.copy")}</button>
@@ -5393,7 +5423,7 @@ export function App() {
       defaultSort={defaultStreamSort}
       homeSort={homeStreamSort}
       {...(startAtSeconds !== undefined ? { startAtSeconds } : {})}
-      tvTitle={detailPlaying ? targetTitle(detailPlaying.target)
+      tvTitle={localStream ? (localNamed?.path === localStream.localPath ? localNamed?.title : null) : detailPlaying ? targetTitle(detailPlaying.target)
         : playerSubject?.panel && selected && (selected.type === "movie" || selected.type === "series")
           ? targetTitle({ type: selected.type, id: selected.id, ...(selectedVideo ? { season: selectedVideo.season, episode: selectedVideo.episode } : {}) }) : null}
       onClose={stopPlayback}/>
@@ -5515,6 +5545,7 @@ export function App() {
     {(message || error) && <div role={error ? "alert" : "status"} className={`toast ${error ? "error" : ""}`}>{error || message}<button aria-label={t("common.close")} title={t("common.close")} onClick={() => {setError("");setMessage("");}}><X aria-hidden="true"/></button></div>}
   </div>
   </TitleExtrasActions.Provider>
+  </PartyProvider>
   </LiveTvProvider>
   </ChildModeProvider>;
 }
