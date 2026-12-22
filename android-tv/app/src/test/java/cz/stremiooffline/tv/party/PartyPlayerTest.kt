@@ -23,6 +23,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.common.util.Clock
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.drm.DrmSessionManagerProvider
@@ -226,7 +227,8 @@ class PartyPlayerTest {
       }
     }
     scope.launch { room.run() }
-    until("plays") { player.isPlaying }
+    // A party joined before the player holds it as soon as it is ready.
+    until("plays") { player.isPlaying || (room.seated && player.playbackState == Player.STATE_READY) }
   }
 
   /** A party of two that this television has started. */
