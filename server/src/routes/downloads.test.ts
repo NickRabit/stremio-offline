@@ -35,6 +35,7 @@ interface Harness {
   actions: string[];
   moves: Array<{ id: string; direction: number }>;
   reorders: Array<{ ids: string[]; position: "top" | "bottom" }>;
+  cleared: string[][];
   viewed: Array<{ id?: string; media?: MediaInfo; target?: string }>;
   pending: Array<{ type?: string; videoId?: string; selection?: DownloadSelection; media?: MediaInfo; ownerUserId?: string; sourceAdmission?: SourceAdmissionSnapshotV1; remoteItem?: { libraryId: string; connectionId: string; itemId: string } }>;
   pendingBatches: PendingAdmissionRequest[][];
@@ -159,6 +160,7 @@ const mount = async (
   const actions: string[] = [];
   const moves: Array<{ id: string; direction: number }> = [];
   const reorders: Harness["reorders"] = [];
+  const cleared: string[][] = [];
   const viewed: Array<{ id?: string; media?: MediaInfo; target?: string }> = [];
   const pending: Harness["pending"] = [];
   const pendingBatches: Harness["pendingBatches"] = [];
@@ -268,7 +270,11 @@ const mount = async (
       reorders.push({ ids: [...ids], position });
       return options.moveBlock?.(ids, position) ?? jobs.filter((job) => ids.includes(job.id)).length;
     },
-    clearCompleted: async () => undefined,
+    clearCompleted: async (include: (job: RouteJob) => boolean = () => true) => {
+      const removed = jobs.filter((job) => job.status === "completed" && include(job));
+      cleared.push(removed.map((job) => job.id));
+      for (const job of removed) jobs.splice(jobs.indexOf(job), 1);
+    },
   };
   const deps: DownloadsDeps = {
     store: {
@@ -362,6 +368,7 @@ const mount = async (
     actions,
     moves,
     reorders,
+    cleared,
     viewed,
     pending,
     pendingBatches,
@@ -1537,6 +1544,23 @@ test("acting on somebody else's job answers exactly like an id that is not there
   }
   assert.deepEqual(harness.actions, [], "the queue is never asked to act on a job the caller does not own");
   assert.deepEqual(harness.moves, [], "a foreign job is never reordered");
+});
+
+test("DELETE /api/downloads clears an ordinary account's completed jobs only and lets an administrator clear all", async (t) => {
+  const jobs = () => [
+    { id: "ada-done", ownerUserId: ADA, status: "completed" as const },
+    { id: "ada-active", ownerUserId: ADA, status: "downloading" as const },
+    { id: "bob-done", ownerUserId: BOB, status: "completed" as const },
+  ];
+  const user = await mount(undefined, { viewer: ordinary, jobs: jobs() });
+  t.after(user.close);
+  assert.equal((await api(user.base, "/api/downloads", { method: "DELETE" })).status, 204);
+  assert.deepEqual(user.cleared, [["bob-done"]]);
+
+  const administrator = await mount(undefined, { viewer: admin, jobs: jobs() });
+  t.after(administrator.close);
+  assert.equal((await api(administrator.base, "/api/downloads", { method: "DELETE" })).status, 204);
+  assert.deepEqual(administrator.cleared, [["ada-done", "bob-done"]]);
 });
 
 test("POST /api/downloads/actions scopes ordinary accounts to their own jobs", async (t) => {

@@ -1750,6 +1750,54 @@ test("GET /api/library/thumb answers 404 for a key whose artwork is missing", as
   assert.deepEqual(harness.calls.artworkAsked, ["lib_00000001/Films"], "the key is looked up among the library entries");
 });
 
+test("a library thumbnail cannot follow an artwork symlink outside every root", async (t) => {
+  const root = await makeRoot();
+  const outside = await makeRoot();
+  t.after(() => Promise.all([rm(root, { recursive: true, force: true }), rm(outside, { recursive: true, force: true })]));
+  await put(root, "Films/Film.mkv");
+  const secret = path.join(outside, "secret.jpg");
+  await writeFile(secret, "outside picture");
+  const linked = path.join(root, "Films/Film.jpg");
+  await symlink(secret, linked);
+  const harness = await mount([library("lib_00000001", root, 0, [ADA])], [], () => [], { artwork: () => linked });
+  t.after(harness.close);
+
+  const response = await fetch(`${harness.base}/api/library/thumb?path=${encodeURIComponent("Films/Film.mkv")}`);
+  assert.equal(response.status, 404);
+  assert.notEqual(await response.text(), "outside picture");
+});
+
+test("a library thumbnail follows a symlink to a picture inside the same library", async (t) => {
+  const root = await makeRoot();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await put(root, "Films/Film.mkv");
+  const picture = path.join(root, "art", "picture.jpg");
+  await mkdir(path.dirname(picture), { recursive: true });
+  await writeFile(picture, "inside picture");
+  const linked = path.join(root, "Films/Film.jpg");
+  await symlink(picture, linked);
+  const harness = await mount([library("lib_00000001", root, 0, [ADA])], [], () => [], { artwork: () => linked });
+  t.after(harness.close);
+
+  const response = await fetch(`${harness.base}/api/library/thumb?path=${encodeURIComponent("Films/Film.mkv")}`);
+  assert.equal(response.status, 200);
+  assert.equal(await response.text(), "inside picture");
+});
+
+test("a library thumbnail still serves an ordinary picture", async (t) => {
+  const root = await makeRoot();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await put(root, "Films/Film.mkv");
+  const picture = path.join(root, "Films/Film.jpg");
+  await writeFile(picture, "ordinary picture");
+  const harness = await mount([library("lib_00000001", root, 0, [ADA])], [], () => [], { artwork: () => picture });
+  t.after(harness.close);
+
+  const response = await fetch(`${harness.base}/api/library/thumb?path=${encodeURIComponent("Films/Film.mkv")}`);
+  assert.equal(response.status, 200);
+  assert.equal(await response.text(), "ordinary picture");
+});
+
 test("stored gallery addresses carry a replacement-sensitive version and use safe browser caching", async (t) => {
   const root = await makeRoot();
   t.after(() => rm(root, { recursive: true, force: true }));

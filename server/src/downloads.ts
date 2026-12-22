@@ -2787,8 +2787,8 @@ export class DownloadQueue {
       addonName: job.stream?.addonName, title: job.title, kind: job.media?.kind,
     }));
   }
-  async clearCompleted() {
-    const completed = this.jobs.filter((job) => job.status === "completed");
+  async clearCompleted(include: (job: Readonly<DownloadJob>) => boolean = () => true) {
+    const completed = this.jobs.filter((job) => job.status === "completed" && include(job));
     await this.beforeClearCompleted?.(completed);
     let before: DownloadJob[] = [];
     await this.persist({

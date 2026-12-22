@@ -45,6 +45,15 @@ import {
   type StoredTitleStatus, type TitleStatusAnswer,
 } from "../title-status.js";
 
+const WATCHLIST_LIMIT = 5_000;
+const TITLE_STATUS_LIMIT = 10_000;
+const WATCHLIST_TYPE_MAX = 40;
+const WATCHLIST_ID_MAX = 300;
+const WATCHLIST_NAME_MAX = 300;
+
+const savedTitlesLimit = (limit: number) =>
+  new AppError(`An account can hold at most ${limit} saved titles.`, "err.watchlistLimit", 400, { n: limit });
+
 /** The shape of the personal maps, pinned beside the endpoints that read and write them. */
 
 export interface PersonalDeps extends RouteContext {
@@ -575,8 +584,12 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     const type = String(req.body.type ?? "movie");
     const id = String(req.body.id ?? "").trim();
     if (!id) throw new AppError("Missing title id.", "err.missingTitleId");
+    if (type.length > WATCHLIST_TYPE_MAX || id.length > WATCHLIST_ID_MAX) {
+      throw new AppError("The request was invalid.", "err.invalidRequest", 400);
+    }
     const key = `${type}:${id}`;
     const wanted = Boolean(req.body.favorite);
+    const name = String(req.body.name ?? id).slice(0, WATCHLIST_NAME_MAX);
     const addonKey = typeof req.body.addonKey === "string" ? req.body.addonKey.trim() : "";
     // One title wears one star: clearing the catalogue's own clears the library paths that stand
     // for it too, or the star would come straight back from the other side.
@@ -586,7 +599,9 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       .filter((path) => { const title = titleOfPath(path, records, units); return Boolean(title && `${title.type}:${title.id}` === key); }));
     await updateData(req, (data) => {
       const all = { ...watchlistOf(data) };
-      if (wanted) all[key] = { type, id, name: String(req.body.name ?? id), poster: posterOf(req.body.poster), addedAt: new Date().toISOString(), ...(addonKey ? { addonKey } : {}) };
+      const existing = Object.prototype.hasOwnProperty.call(all, key);
+      if (wanted && !existing && Object.keys(all).length >= WATCHLIST_LIMIT) throw savedTitlesLimit(WATCHLIST_LIMIT);
+      if (wanted) all[key] = { type, id, name, poster: posterOf(req.body.poster), addedAt: new Date().toISOString(), ...(addonKey ? { addonKey } : {}) };
       else delete all[key];
       data.watchlist = all;
       if (starredPaths.size) data.favorites = data.favorites.filter((path) => !starredPaths.has(path));
@@ -942,12 +957,13 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       const all = { ...titleStatusOf(data) };
       const current = statusOfData(data, titleType, resolved.ids, units ? { units } : undefined);
       if (status !== null && current.explicit && current.status === status) return;
-      for (const [key, entry] of Object.entries(all)) {
-        if (!key.startsWith(`${titleType}:`)) continue;
-        const related = resolved.ids.some((id) => key === titleStatusKey(titleType, id))
-          || entry.ids.some((id) => resolved.ids.includes(id));
-        if (related) delete all[key];
-      }
+      const related = Object.entries(all)
+        .filter(([key, entry]) => key.startsWith(`${titleType}:`)
+          && (resolved.ids.some((id) => key === titleStatusKey(titleType, id))
+            || entry.ids.some((id) => resolved.ids.includes(id))))
+        .map(([key]) => key);
+      if (status !== null && related.length === 0 && Object.keys(all).length >= TITLE_STATUS_LIMIT) throw savedTitlesLimit(TITLE_STATUS_LIMIT);
+      for (const key of related) delete all[key];
       if (status !== null) {
         all[titleStatusKey(titleType, resolved.ids[0]!)] = {
           status,

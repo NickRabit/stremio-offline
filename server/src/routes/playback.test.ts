@@ -455,6 +455,26 @@ test("POST /api/playback passes the account's second audio language", async (t) 
   assert.equal(received[0]!.secondAudioLanguage, "fr");
 });
 
+test("POST /api/playback passes the session's account to the conversion limiter", async (t) => {
+  let accountUserId: string | undefined;
+  const harness = await mount();
+  t.after(harness.close);
+  harness.playback.start = async (
+    _stream: StreamItem,
+    _caps: unknown,
+    _options: unknown,
+    _signal?: AbortSignal,
+    account?: string,
+  ) => {
+    accountUserId = account;
+    return { id: "pb_account", mode: "direct", url: "/api/playback/pb_account/0/master.m3u8", offset: 0 };
+  };
+
+  const response = await api(harness.base, "/api/playback", { method: "POST", user: "ada", body: {} });
+  assert.equal(response.status, 201);
+  assert.equal(accountUserId, "usr_00000001");
+});
+
 test("POST /api/playback applies the away limit and takes a fresh verdict on every start", async (t) => {
   const previous = installedClientAddressConfig();
   configureClientAddresses({ trusted: ["127.0.0.1/32"], header: "x-forwarded-for" });

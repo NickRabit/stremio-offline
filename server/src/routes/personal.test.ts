@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import express from "express";
-import { messageKeyOf } from "../errors.js";
+import { AppError, messageKeyOf } from "../errors.js";
 import type { RemoteHomeCard } from "../home.js";
 import { parseLibraryPath, type LibraryRecord } from "../libraries.js";
 import type { LibraryMetaRecord, TitleUnit } from "../library-match.js";
@@ -246,6 +246,7 @@ const mount = async (libraries: LibraryRecord[] = [], backing?: Store): Promise<
       error: error instanceof Error ? error.message : String(error),
       code: error instanceof ResourceError ? error.code : undefined,
       messageKey: messageKeyOf(error),
+      vars: error instanceof AppError ? error.vars : undefined,
     });
   });
   const server = app.listen(0, "127.0.0.1");
@@ -326,6 +327,65 @@ test("GET /api/watchlist answers each caller with their own rows", async (t) => 
 
   assert.deepEqual(aliceRows.map((row) => [row.key, row.name]), [["movie:tt1", "Alice's film"]]);
   assert.deepEqual(bobRows.map((row) => [row.key, row.name]), [["series:tt2", "Bob's show"]]);
+});
+
+test("watchlist entries bound their type, id and name while preserving poster handling", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+
+  for (const body of [
+    { type: "m".repeat(41), id: "tt1", favorite: true },
+    { type: "movie", id: `tt${"1".repeat(299)}`, favorite: true },
+  ]) {
+    const refused = await api(harness.base, "/api/watchlist", { method: "POST", user: ALICE, body });
+    assert.equal(refused.status, 400);
+    assert.equal((await refused.json() as { messageKey?: string }).messageKey, "err.invalidRequest");
+  }
+
+  const accepted = await api(harness.base, "/api/watchlist", {
+    method: "POST",
+    user: ALICE,
+    body: { type: "m".repeat(40), id: "x".repeat(300), name: "N".repeat(301), favorite: true, poster: "poster.jpg" },
+  });
+  assert.equal(accepted.status, 200);
+  const stored = Object.values(harness.data(ALICE).watchlist)[0] as WatchlistEntry;
+  assert.equal(stored.type.length, 40);
+  assert.equal(stored.id.length, 300);
+  assert.equal(stored.name, "N".repeat(300));
+  assert.equal(stored.poster, "poster.jpg");
+});
+
+test("watchlists refuse a new entry at the cap but still replace and remove saved entries", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const at = "2026-01-01T00:00:00.000Z";
+  harness.data(ALICE).watchlist = Object.fromEntries(Array.from({ length: 5_000 }, (_, index) => {
+    const id = `tt${index}`;
+    return [`movie:${id}`, { type: "movie", id, name: `Film ${index}`, addedAt: at }];
+  }));
+
+  const refused = await api(harness.base, "/api/watchlist", {
+    method: "POST", user: ALICE, body: { type: "movie", id: "new", favorite: true },
+  });
+  assert.equal(refused.status, 400);
+  assert.deepEqual(
+    await refused.json() as { messageKey?: string; vars?: unknown },
+    { error: "An account can hold at most 5000 saved titles.", messageKey: "err.watchlistLimit", vars: { n: 5_000 } },
+  );
+  assert.equal(Object.keys(harness.data(ALICE).watchlist).length, 5_000);
+
+  (harness.data(ALICE).watchlist as Record<string, WatchlistEntry>)["movie:extra"] =
+    { type: "movie", id: "extra", name: "Extra", addedAt: at };
+  const replaced = await api(harness.base, "/api/watchlist", {
+    method: "POST", user: ALICE, body: { type: "movie", id: "tt0", name: "Replacement", favorite: true },
+  });
+  assert.equal(replaced.status, 200);
+  assert.equal((harness.data(ALICE).watchlist as Record<string, WatchlistEntry>)["movie:tt0"]!.name, "Replacement");
+  const removed = await api(harness.base, "/api/watchlist", {
+    method: "POST", user: ALICE, body: { type: "movie", id: "extra", favorite: false },
+  });
+  assert.equal(removed.status, 200);
+  assert.equal("movie:extra" in harness.data(ALICE).watchlist, false);
 });
 
 test("POST /api/progress writes the position through the deferred helper", async (t) => {
@@ -792,6 +852,39 @@ test("PUT /api/title-status removes only stored entries of the requested type", 
   assert.deepEqual(await movie.json(), { enabled: true, status: "dropped", explicit: true });
   assert.equal((harness.data(ALICE).titleStatus!["series:tt0133093"] as StoredTitleStatus).status, "planned");
   assert.equal((harness.data(ALICE).titleStatus!["movie:tt0133093"] as StoredTitleStatus).status, "dropped");
+});
+
+test("title statuses refuse a new entry at the cap but still replace and remove stored entries", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const at = "2026-01-01T00:00:00.000Z";
+  harness.data(ALICE).titleStatus = Object.fromEntries(Array.from({ length: 10_000 }, (_, index) => {
+    const id = `tt${index}`;
+    return [`movie:${id}`, { status: "planned" as const, updatedAt: at, ids: [id] }];
+  }));
+
+  const refused = await api(harness.base, "/api/title-status/movie/new", {
+    method: "PUT", user: ALICE, body: { status: "dropped" },
+  });
+  assert.equal(refused.status, 400);
+  assert.deepEqual(
+    await refused.json() as { messageKey?: string; vars?: unknown },
+    { error: "An account can hold at most 10000 saved titles.", messageKey: "err.watchlistLimit", vars: { n: 10_000 } },
+  );
+  assert.equal(Object.keys(harness.data(ALICE).titleStatus!).length, 10_000);
+
+  (harness.data(ALICE).titleStatus as Record<string, StoredTitleStatus>)["movie:extra"] =
+    { status: "planned", updatedAt: at, ids: ["extra"] };
+  const replaced = await api(harness.base, "/api/title-status/movie/tt0", {
+    method: "PUT", user: ALICE, body: { status: "dropped" },
+  });
+  assert.equal(replaced.status, 200);
+  assert.equal((harness.data(ALICE).titleStatus as Record<string, StoredTitleStatus>)["movie:tt0"]!.status, "dropped");
+  const removed = await api(harness.base, "/api/title-status/movie/extra", {
+    method: "PUT", user: ALICE, body: { status: null },
+  });
+  assert.equal(removed.status, 200);
+  assert.equal("movie:extra" in harness.data(ALICE).titleStatus!, false);
 });
 
 test("a finished film overrides an older dropped mark even with watch history off", async (t) => {

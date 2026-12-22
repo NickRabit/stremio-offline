@@ -127,6 +127,7 @@ import {
 import { subtitleSidecars } from "./library-sidecars.js";
 import { createRenameEntry } from "./library-rename-entry.js";
 import { artworks } from "./artwork-cache.js";
+import { resolveArtworkFile } from "./artwork-file.js";
 import { FileSnapCache, preheatFileSnaps } from "./byte-cache.js";
 import { RemoteImageCache } from "./remote-image-cache.js";
 import type { AddonRecord, MetaItem, StreamItem } from "./types.js";
@@ -2233,16 +2234,6 @@ const tvAddonTitleFiles = async (key: string, viewer: Viewer) => {
     }];
   });
 };
-/** Roots resolved for the TV's artwork guard, kept a minute: a grid asks for dozens at once. */
-const realRoots = new Map<string, { real: string | undefined; at: number }>();
-const realRoot = async (root: string): Promise<string | undefined> => {
-  const held = realRoots.get(root);
-  if (held && Date.now() - held.at < 60_000) return held.real;
-  const real = await realpath(root).catch(() => undefined);
-  if (realRoots.size > 1_000) realRoots.clear();
-  realRoots.set(root, { real, at: Date.now() });
-  return real;
-};
 const tvAddonTitleArtwork = async (key: string, role: "poster" | "background") => {
   const located = isVideo(posixBase(key))
     ? await locateFileArtwork(key, role === "poster" ? "poster" : "wide")
@@ -2250,12 +2241,7 @@ const tvAddonTitleArtwork = async (key: string, role: "poster" | "background") =
   const parsed = parseLibraryPath(key);
   const library = parsed ? libraryFor(store.libraries(), parsed.libraryId) : undefined;
   if (!located || !parsed || !library) return undefined;
-  const file = await realpath(located).catch(() => undefined);
-  if (!file) return undefined;
-  const libraryRoot = await realRoot(library.root);
-  if (libraryRoot && isInside(file, libraryRoot)) return file;
-  const generatedRoot = await realRoot(artworks.dirOf(parsed.libraryId));
-  return generatedRoot && isInside(file, generatedRoot) ? file : undefined;
+  return (await resolveArtworkFile(located, store.libraries(), artworks.directory))?.path;
 };
 const catalogPages = new CatalogPageCache();
 const remoteOwnership = createRemoteOwnership({ tmdbOf: (kind, imdb) => tmdbIds.tmdbOf(kind, imdb) });

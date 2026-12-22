@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { mkdir, readFile, readdir, stat } from "node:fs/promises";
 import { artworks } from "../artwork-cache.js";
+import { resolveArtworkFile } from "../artwork-file.js";
 import { askedSurface, imageSurface, logPoster, noteImage, type ImageFrom } from "../image-stats.js";
 import { etagMatches, FileSnapCache, fileEtag } from "../byte-cache.js";
 import type { ArtShape } from "../artwork.js";
@@ -94,6 +95,7 @@ export interface ContentDeps extends RouteContext {
 
 export function registerContentRoutes(app: express.Application, deps: ContentDeps): void {
   const { artStamp, artworkBusy, store, currentUser, attachBrowseMeta, carveOutsOf, nestedHidden, dataOf, deleteLibraryItem, fileExists, filmSeriesMembers, filmSeriesNames, galleryArtwork, galleryOf, healthOf, heldTreeOf, invalidateLibrary, libraryEntries, libraryKey, libraryPathBusy, libraryPathsBusy, libraryRootBrowse, libraryUnits, locateArtwork, pathReservations, locateFileArtwork, locateFolderArtwork, locateFolderArtworkPair, markBrowsed, markersOf, metaStore, prefsOf, progressOf, relativeKeyIn, renameLibraryItem, scheduleFileArtwork, scheduleFolderArtwork, sweepArtwork, thumbUrl, tmdbIds, transferLibraryItem, wirePath, withFavorites } = deps;
+  const artworkFile = (file: string) => resolveArtworkFile(file, store.libraries(), artworks.directory);
   const fileSnaps = deps.fileSnaps ?? new FileSnapCache();
   const mosaics = deps.mosaics ?? new MosaicCache(path.join(os.tmpdir(), `mosaics-${randomBytes(6).toString("hex")}`));
   const renameEntry = createRenameEntry({
@@ -650,6 +652,8 @@ export function registerContentRoutes(app: express.Application, deps: ContentDep
       ? await rootFan(resolved.library, viewer)
       : await folderFan(resolved.key, resolved.library, await libraryUnits({ stale: true }));
     if (fan.files.length < 2 || !fan.stamp) return void res.status(404).end();
+    const files = (await Promise.all(fan.files.map(artworkFile))).flatMap((file) => file ? [file.path] : []);
+    if (files.length < 2) return void res.status(404).end();
     const versioned = typeof req.query.v === "string" && req.query.v === fan.stamp;
     const etag = `"${fan.stamp}"`;
     if (req.headers["if-none-match"] === etag) {
@@ -658,8 +662,7 @@ export function registerContentRoutes(app: express.Application, deps: ContentDep
       return void res.status(304).end();
     }
     const key = `${resolved.key}\u0000${shape}\u0000${fan.stamp}`;
-    const composed = await mosaics.compose(key, async () => composeMosaic(
-      await Promise.all(fan.files.map((file) => readFile(file))), shape));
+    const composed = await mosaics.compose(key, async () => composeMosaic(await Promise.all(files.map((file) => readFile(file))), shape));
     res.setHeader("content-type", "image/jpeg");
     res.setHeader("x-content-type-options", "nosniff");
     res.setHeader("cache-control", versioned ? MOSAIC_IMMUTABLE_CACHE_CONTROL : MOSAIC_CACHE_CONTROL);
@@ -722,8 +725,9 @@ export function registerContentRoutes(app: express.Application, deps: ContentDep
       const key = filePath ?? dirPath;
       if (!key || !Number.isInteger(slot) || slot < 0 || slot >= galleryOf(key).length) return res.status(404).end();
       const file = galleryArtwork(key, slot);
-      const info = file ? await stat(file).catch(() => undefined) : undefined;
-      if (!file || !info?.isFile()) return res.status(404).end();
+      const resolved = file ? await artworkFile(file) : undefined;
+      if (!file || !resolved) return res.status(404).end();
+      const { path: resolvedFile, info } = resolved;
       const stamp = `${info.size.toString(36)}-${await artStamp(file)}`;
       const versioned = typeof req.query.v === "string" && req.query.v === stamp;
       const etag = fileEtag(info.size, info.mtime.getTime());
@@ -731,7 +735,7 @@ export function registerContentRoutes(app: express.Application, deps: ContentDep
       res.setHeader("etag", etag);
       void artworks.served(file);
       if (etagMatches(req.headers["if-none-match"], etag)) return res.status(304).end();
-      return res.sendFile(file, { dotfiles: "allow" }, (error) => { if (error && !res.headersSent) res.status(404).end(); });
+      return res.sendFile(resolvedFile, { dotfiles: "allow" }, (error) => { if (error && !res.headersSent) res.status(404).end(); });
     }
     let art: string | undefined;
     if (filePath) art = await locateFileArtwork(filePath, shape);
@@ -744,6 +748,9 @@ export function registerContentRoutes(app: express.Application, deps: ContentDep
       art = entry && await locateArtwork(entry, shape);
     }
     if (!art) return res.status(404).end();
+    const resolved = await artworkFile(art);
+    if (!resolved) return res.status(404).end();
+    const { path: real, info } = resolved;
     // The listing address carries the file's mtime, so a replaced picture is a new URL the
     // browser has never seen. This one may therefore be kept for a year, and the bytes may come
     // straight from memory -- as long as they are still what this file holds. A request that does
@@ -759,8 +766,6 @@ export function registerContentRoutes(app: express.Application, deps: ContentDep
     // fills a hole. Answering from memory without looking would hand the browser the picture it
     // has just stopped drawing, under the new address it would then keep for a year.
     const snap = fileSnaps.get(art);
-    const info = await stat(art).catch(() => undefined);
-    if (!info?.isFile()) return res.status(404).end();
     const etag = fileEtag(info.size, info.mtime.getTime());
     res.setHeader("cache-control", cacheControl);
     res.setHeader("etag", etag);
@@ -768,7 +773,7 @@ export function registerContentRoutes(app: express.Application, deps: ContentDep
       // The snapshot is only a copy: the file may have been replaced under the same address,
       // in which case the fresh bytes are read now so the next unconditional GET is up to date.
       if (snap && (snap.size !== info.size || snap.mtimeMs !== info.mtime.getTime())) {
-        const fresh = await readFile(art).catch(() => undefined);
+        const fresh = await readFile(real).catch(() => undefined);
         if (fresh) fileSnaps.put(art, { bytes: fresh, etag, size: info.size, mtimeMs: info.mtime.getTime() });
       }
       artworks.touch(art);
@@ -783,7 +788,7 @@ export function registerContentRoutes(app: express.Application, deps: ContentDep
       res.end(snap.bytes);
       return;
     }
-    const data = await readFile(art).catch(() => undefined);
+    const data = await readFile(real).catch(() => undefined);
     if (!data) return res.status(404).end();
     fileSnaps.put(art, { bytes: data, etag, size: info.size, mtimeMs: info.mtime.getTime() });
     artworks.touch(art);
