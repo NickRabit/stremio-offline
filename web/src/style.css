@@ -49,6 +49,8 @@
   /* The gap belongs to the open row: folded to nothing, it left an empty strip under the trail. */
   .library-page .browse-bar{row-gap:0}
   .library-page .browse-fold:not(.closed)>.browse-fold-inner:not(:empty){padding-top:12px}
+  /* An open title has no tools at all: easing their gap away would slide the whole title up. */
+  .library-page .browse-fold>.browse-fold-inner:empty{transition:none}
   .library-page .browse-keep{display:flex;align-self:flex-start;flex:0 0 auto;gap:6px}
   .library-page .browse-keep>button,.library-page .browse-keep .library-maintenance-toggle{flex:0 0 auto;width:44px;height:44px;min-height:44px;padding:8px}
   .library-page.library-compact .browse-keep .library-maintenance{display:none}
