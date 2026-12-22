@@ -4141,6 +4141,10 @@ app.use((error: unknown, req: express.Request, res: express.Response, _next: exp
   } else if (error instanceof SearchError && (error.status ?? 400) < 500) {
     // An expired or replaced search session is routine for a client that polls it.
     log("DEBUG", "A search request was refused", { req: req.id, path: req.path, status, key: error.messageKey });
+  } else if ((error as { code?: unknown }).code === "ECONNABORTED" && res.destroyed) {
+    // The browser moved on before the file was sent, so nobody is waiting for an answer.
+    log("DEBUG", "The client left before the answer was sent", { req: req.id, method: req.method, path: logPath });
+    return;
   } else {
     const cause = (error as { cause?: unknown }).cause;
     const fields = {
@@ -4153,6 +4157,8 @@ app.use((error: unknown, req: express.Request, res: express.Response, _next: exp
     else log("ERROR", "Request failed", fields);
   }
   if (mediaRead && answerMediaFailure(error, req, res)) return;
+  // Half an answer is already out: only cutting the connection tells the client it is not whole.
+  if (res.headersSent) { res.destroy(); return; }
   const mediaRoute = addonPath || /^(?:\/api)?\/(?:media|playback|inspect|streams|subtitle|subtitles|device-download|library\/source)(?:\/|$)/.test(req.path);
   // A breaker refusal is the server's own sentence about its own state, not a source's
   // answer, so the media routes have nothing to hide behind a generic 502 here.
