@@ -1,7 +1,7 @@
 # Send to the television, watch together
 
 Status: approved by the owner on 2026-12-22 with every recommendation under [Decisions](#decisions).
-Slices 1 to 3 shipped in 0.7.296; what differs from the first design is described as built. Slice 4 has begun with its [measurement](#measured-on-the-web); no code of slices 4 to 6 exists yet. Both features were approved as roadmap items on 2026-12-19.
+Slices 1 to 3 shipped in 0.7.296; what differs from the first design is described as built. Slices 4 to 6 are built, not released yet; [As built](#as-built) lists what differs. Both features were approved as roadmap items on 2026-12-19.
 Written against `main` at 0.7.295.
 
 ## Outcome
@@ -328,7 +328,6 @@ member is told that its version may be a different cut: the positions then do no
 correction can fix that.
 
 Two devices mean two streams from the NAS and possibly two conversions. Nothing here changes that.
-The invite panel says so when the member's stream has to be converted.
 
 ### Keeping in step
 
@@ -389,7 +388,15 @@ time of the frame on screen, after a start at 103.3 s and after a seek to 403.3 
 
 So the web player has to declare `startsInside` and count from `streamStart` during a party, as the
 television already does; subtitles stay timed against `offset`. The thresholds above can then stay.
-The television has not been measured yet.
+
+#### Measured on the television
+
+Measured on 2026-12-22 on the Android 12 emulator against Chrome, the original file on both sides.
+The television's own idea of its place came within 0.1 to 0.2 s of the browser. Its picture, read
+from screenshots that take 0.35 s each, was 0.25 to 0.4 s behind, up to 0.55 s in the first seconds
+after a start; the part above the television's own idea stays the same all the time and is the
+emulator's display and the screenshot. After a pause the two stood 0.12 s apart. A real television,
+a converted stream there and sound passed through to an amplifier have not been measured.
 
 ### When somebody stalls
 
@@ -488,6 +495,22 @@ Members see each other's account name and picture, and the shared title. They do
 other's source, library, addon names, address or device list. For a file with no known title the
 name shown is the file's own, and only members who can see that library are in the party at all.
 
+### As built
+
+- The invite panel does not say that a stream has to be converted; it would come after the choice
+  was made and changes nothing about it.
+- **Invite** shows the code that is still valid and makes a new one only in its last two minutes, so
+  a link already sent keeps working. **Join with a code** is in the account menu.
+- On the television *Back* leaves the player and the party. On the web, closing the player leaves a
+  bar with **Return** and **Leave**; meanwhile the device neither records nor holds the others up.
+- A member that does not lead the party may put on an episode of the same show, or the file before
+  or after the one that plays. Anything else is up to the host.
+- When the host leaves, a connected adult takes over before one that is away at the moment, though
+  the other one may have been there longer.
+- A stream that lands short after three seeks plays from where it is, and the speed closes the gap.
+- With sound that cannot change its speed the television stands still when it is ahead, up to ten
+  seconds; beyond that it seeks.
+
 ### Routes
 
 | Route | User | Child | Restricted mode |
@@ -542,7 +565,7 @@ Each slice works on its own. Slices 1 to 3 share one pull request, 4 to 6 a seco
 | Position in converted streams is less exact than the correction assumes | Measured first in slice 4; the thresholds follow from it |
 | Correction loops on a weak NAS | Speed before seek, one seek in 30 s, dead zone, two waits in five minutes |
 | A proxy buffers or cuts the stream | Header, heartbeat, clear message; long polling later if needed |
-| More load on the NAS from two conversions | Said in the invite panel; no change to conversion limits |
+| More load on the NAS from two conversions | No change to conversion limits |
 | Other work on the players at the same time (styled ASS/SSA) | Different files where possible; rebase before each slice |
 
 ## Decisions
