@@ -4801,7 +4801,7 @@ export function App() {
             {catalogCompact && submittedQuery && <button type="button" className="search-summary"
               onClick={(event) => expandCatalogToolbar(event.currentTarget)}>„{submittedQuery}“ · {scopeLabel}</button>}
           </div></div></div>
-          <div className="catalog-layout"><section className={`panel result-panel${staleGrid ? " refreshing" : ""}`}><div className={`panel-head${submittedQuery ? " search-head" : ""}`}><h3>{submittedQuery ? t("catalog.searchHeading", { query: submittedQuery }) : t("catalog.results")}</h3><small className="search-status" role="status">{liveState === "pending" || (busy && submittedQuery) ? t("catalog.searchUpdating") : liveState === "tooShort" ? t("catalog.searchMinChars") : ""}</small><span>{t(hasMore ? "catalog.itemCountMore" : "catalog.itemCount", { count: visibleItems.length })}</span>
+          <div className="catalog-layout"><section className={`panel result-panel${staleGrid ? " refreshing" : ""}`}><div className={`panel-head${submittedQuery ? " search-head" : ""}`}><h3>{submittedQuery ? t("catalog.searchHeading", { query: submittedQuery }) : t("catalog.results")}</h3><small className="search-status" role="status">{liveState === "pending" || (busy && submittedQuery) ? t("catalog.searchUpdating") : liveState === "tooShort" ? t("catalog.searchMinChars") : ""}</small>{!(pageFailed && !items.length) && <span>{t(hasMore ? "catalog.itemCountMore" : "catalog.itemCount", { count: visibleItems.length })}</span>}
             {!child && !restricted && <span className="open-mode" role="group" aria-label={t("catalog.openMode")}>
               <button type="button" aria-pressed={!catalogOpensDetail} title={t("catalog.openInPanel")} onClick={() => { if (catalogOpensDetail) toggleCatalogOpen(); }}><PanelRight/>{t("catalog.openModePanel")}</button>
               <button type="button" aria-pressed={catalogOpensDetail} title={t("catalog.openInDetail")} onClick={() => { if (!catalogOpensDetail) toggleCatalogOpen(); }}><Maximize2/>{t("catalog.openModeDetail")}</button>
@@ -5468,7 +5468,7 @@ export function App() {
     {galleryIndex !== null && shownGallery[galleryIndex] && <MediaGallery images={shownGallery} index={galleryIndex} onIndex={setGalleryIndex} onClose={closeGallery}/>}
     {pairLink && !restricted && <PairDeviceDialog session={session!} initialCode={pairLink} onClose={() => setPairLink(null)} onNotify={notify}/>}
     {addToListTitle && !child && <AddToListDialog title={addToListTitle} onClose={() => setAddToListTitle(null)}/>}
-    {(message || error) && <div className={`toast ${error ? "error" : ""}`}>{error || message}<button aria-label={t("common.close")} title={t("common.close")} onClick={() => {setError("");setMessage("");}}><X aria-hidden="true"/></button></div>}
+    {(message || error) && <div role={error ? "alert" : "status"} className={`toast ${error ? "error" : ""}`}>{error || message}<button aria-label={t("common.close")} title={t("common.close")} onClick={() => {setError("");setMessage("");}}><X aria-hidden="true"/></button></div>}
   </div>
   </TitleExtrasActions.Provider>
   </LiveTvProvider>

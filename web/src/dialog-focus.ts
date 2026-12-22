@@ -1,5 +1,23 @@
 import { useEffect, useRef, type RefObject } from "react";
 
+// Where the keyboard last stood outside a dialog, from the control up to the body. A dialog opened
+// from a menu outlives its opener, and then the nearest thing still there takes the focus back.
+let trail: Element[] = [];
+if (typeof document !== "undefined") {
+  document.addEventListener("focusin", ({ target }) => {
+    if (!(target instanceof HTMLElement) || target.closest('[role="dialog"]')) return;
+    trail = [];
+    if (target.matches(":focus-visible")) for (let node: Element | null = target; node && node !== document.body; node = node.parentElement) trail.push(node);
+  });
+  document.addEventListener("pointerdown", () => { trail = []; }, true);
+}
+const survivor = (path: Element[]) => {
+  const place = path.find((node) => node.isConnected);
+  // A menu hangs next to its own button; anything larger than that is no longer the same place.
+  return path.indexOf(place!) > 4 ? undefined
+    : place?.querySelector<HTMLElement>('button.browse-menu,[aria-haspopup],[aria-expanded]') ?? undefined;
+};
+
 // `onEscape`, when given, closes the dialog on Escape -- only the topmost modal
 // hears it, so a dialog opened over another one closes alone.
 export function useDialogFocus(ref: RefObject<HTMLElement | null>, onEscape?: () => void) {
@@ -8,6 +26,7 @@ export function useDialogFocus(ref: RefObject<HTMLElement | null>, onEscape?: ()
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
+    const opened = trail;
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const controls = () => [...dialog.querySelectorAll<HTMLElement>(
       'button:not([disabled]),a[href],input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])',
@@ -28,7 +47,8 @@ export function useDialogFocus(ref: RefObject<HTMLElement | null>, onEscape?: ()
     document.addEventListener("keydown", onKey, true);
     return () => {
       document.removeEventListener("keydown", onKey, true);
-      if (previous?.isConnected && (dialog.contains(document.activeElement) || document.activeElement === document.body)) previous.focus({ preventScroll: true });
+      if (previous?.isConnected && previous !== document.body && (dialog.contains(document.activeElement) || document.activeElement === document.body)) previous.focus({ preventScroll: true });
+      else if (document.activeElement === document.body || dialog.contains(document.activeElement)) survivor(opened)?.focus({ preventScroll: true });
     };
   }, [ref]);
 }

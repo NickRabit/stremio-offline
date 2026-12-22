@@ -76,3 +76,17 @@ it("is used by every modal dialog", () => {
     });
   expect(missing).toEqual([]);
 });
+
+it("returns to the menu's own button when the item that opened the dialog is gone", () => {
+  act(() => root.render(null));
+  const tile = document.createElement("div");
+  tile.innerHTML = '<button class="browse-menu">More</button><span><button>Rename</button></span>';
+  document.body.append(tile);
+  const item = tile.querySelector<HTMLButtonElement>("span button")!;
+  item.focus();
+  act(() => root.render(<Dialog/>));
+  item.parentElement!.remove();
+  act(() => root.render(null));
+  expect(document.activeElement).toBe(tile.querySelector(".browse-menu"));
+  tile.remove();
+});
