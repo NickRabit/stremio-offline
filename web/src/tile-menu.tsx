@@ -1,9 +1,26 @@
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 
 /** The actions hanging from a tile's right edge. They may be wider than the tile, so in the
- *  leftmost column they open rightwards instead of running past the page. */
-export function TileMenu({ className, children }: { className?: string; children: ReactNode }) {
+ *  leftmost column they open rightwards instead of running past the page. Escape and a click
+ *  outside the tile close them, as they close every other menu. */
+export function TileMenu({ className, onClose, children }: { className?: string; onClose: () => void; children: ReactNode }) {
   const menu = useRef<HTMLSpanElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    const tile = menu.current?.parentElement;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      // The page behind has its own Escape; this one belongs to the menu.
+      event.stopPropagation();
+      close.current();
+      (tile?.querySelector<HTMLElement>("button.browse-menu") ?? tile?.closest<HTMLElement>("button"))?.focus();
+    };
+    const onOutside = (event: MouseEvent) => { if (!tile?.contains(event.target as Node)) close.current(); };
+    document.addEventListener("keydown", onKey, true);
+    document.addEventListener("click", onOutside, true);
+    return () => { document.removeEventListener("keydown", onKey, true); document.removeEventListener("click", onOutside, true); };
+  }, []);
   useLayoutEffect(() => {
     const element = menu.current;
     if (!element) return;

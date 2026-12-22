@@ -4788,7 +4788,7 @@ export function App() {
                   </span>
                   <strong>{item.name}</strong>
                   <small title={metadata}>{metadata}</small>
-                  {menuFor === klic && <TileMenu>
+                  {menuFor === klic && <TileMenu onClose={() => setMenuFor(null)}>
                     <button onClick={() => { setMenuFor(null); void toggleWatchlist(item, panelAddonKey()); }}><Star/> {t(vSeznamu ? "watchlist.remove" : "watchlist.add")}</button>
                     {postup && <button onClick={() => void forgetCatalogWatched(postup)}><RotateCcw/> {t("library.markUnwatched")}</button>}
                   </TileMenu>}

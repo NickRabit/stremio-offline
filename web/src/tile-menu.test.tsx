@@ -23,7 +23,7 @@ const open = async (menuLeft: number) => {
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
     return { left: this.classList.contains("browse-actions") ? menuLeft : 12 } as DOMRect;
   });
-  await act(async () => { root.render(<main><TileMenu className="home-actions"><button>Remove</button></TileMenu></main>); });
+  await act(async () => { root.render(<main><TileMenu className="home-actions" onClose={vi.fn()}><button>Remove</button></TileMenu></main>); });
   return host.querySelector(".browse-actions")!;
 };
 
@@ -33,4 +33,23 @@ it("opens rightwards when it would start left of the page", async () => {
 
 it("stays on the tile's right edge when there is room", async () => {
   expect((await open(40)).className).toBe("browse-actions home-actions");
+});
+
+it("closes on Escape, returning to its trigger, and on a click outside the tile", async () => {
+  const onClose = vi.fn();
+  const behind = vi.fn();
+  document.addEventListener("keydown", behind);
+  await act(async () => {
+    root.render(<main><article><button className="browse-menu">More</button><TileMenu onClose={onClose}><button>Remove</button></TileMenu></article><p>Page</p></main>);
+  });
+  const trigger = host.querySelector<HTMLButtonElement>(".browse-menu")!;
+  trigger.click();
+  expect(onClose).not.toHaveBeenCalled();
+  host.querySelector<HTMLElement>("p")!.click();
+  expect(onClose).toHaveBeenCalledTimes(1);
+  host.querySelector<HTMLElement>("p")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  expect(onClose).toHaveBeenCalledTimes(2);
+  expect(document.activeElement).toBe(trigger);
+  expect(behind).not.toHaveBeenCalled();
+  document.removeEventListener("keydown", behind);
 });

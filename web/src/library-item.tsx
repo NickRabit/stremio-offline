@@ -57,6 +57,6 @@ export function LibraryItem({ art, artRef, title, meta, description, action, onO
 export function LibraryItemMenu({ name, open, onToggle, children }: { name: string; open: boolean; onToggle: () => void; children: ReactNode }) {
   return <>
     <button className="browse-menu" aria-label={t("library.options", { name })} aria-expanded={open} onClick={(event) => { event.stopPropagation(); onToggle(); }}><MoreVertical/></button>
-    {open && <TileMenu>{children}</TileMenu>}
+    {open && <TileMenu onClose={onToggle}>{children}</TileMenu>}
   </>;
 }

@@ -14,6 +14,6 @@ export function OverviewCard({ className, open, menu }: {
       {open}
       {menu && <button type="button" className="browse-menu" aria-label={menu.label} aria-expanded={menu.open} onClick={menu.onToggle}><MoreVertical/></button>}
     </div>
-    {menu?.open && <TileMenu>{menu.children}</TileMenu>}
+    {menu?.open && <TileMenu onClose={menu.onToggle}>{menu.children}</TileMenu>}
   </article>;
 }

@@ -95,7 +95,7 @@ export const HomeCard = memo(function HomeCard({ card, shape, actions, eager, ar
       </button>
       {menu && <button className="browse-menu" aria-label={t("home.menu", { title })} aria-expanded={menuOpen} onClick={() => setMenuOpen((open) => !open)}><MoreVertical/></button>}
     </div>
-    {menu && menuOpen && <TileMenu className="home-actions">
+    {menu && menuOpen && <TileMenu className="home-actions" onClose={() => setMenuOpen(false)}>
       {resuming && resumePlays
         ? <button onClick={() => { setMenuOpen(false); actions.open(card); }}><Maximize2/> {t("home.openDetail")}</button>
         : (card.kind === "completed" || card.kind === "recent" || resuming) && <button onClick={() => { setMenuOpen(false); actions.play(card); }}><CirclePlay/> {t("player.play")}</button>}
