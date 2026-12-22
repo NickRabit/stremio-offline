@@ -337,13 +337,13 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
     return <div className="favorites-view lists-view">
       <div className="heading"><small>{t("home.eyebrow")}</small><h2>{t("nav.lists")}</h2></div>
       <div className="filterbar section-filter lists-toolbar">
-        {overview?.available && <button type="button" className="primary" onClick={() => setCreateOpen(true)}><Plus/> {t("lists.new")}</button>}
-        {overview?.available && <div className="lists-outside">
-          <button type="button" aria-haspopup="menu" aria-expanded={outsideOpen} onClick={() => setOutsideOpen((open) => !open)}>
+        {(overview?.available ?? true) && <button type="button" className="primary" disabled={!overview} onClick={() => setCreateOpen(true)}><Plus/> {t("lists.new")}</button>}
+        {(overview?.available ?? true) && <div className="lists-outside">
+          <button type="button" disabled={!overview} aria-haspopup="menu" aria-expanded={outsideOpen} onClick={() => setOutsideOpen((open) => !open)}>
             <ChevronDown/> {t("lists.fromOutside")}
           </button>
           {outsideOpen && <div className="browse-actions lists-outside-menu" role="menu">
-            {overview.mdblist && <button type="button" role="menuitem" onClick={() => { setOutsideOpen(false); setMdblistOpen(true); }}>
+            {overview?.mdblist && <button type="button" role="menuitem" onClick={() => { setOutsideOpen(false); setMdblistOpen(true); }}>
               {t("lists.fromMdblist")}
             </button>}
             <button type="button" role="menuitem" onClick={() => { setOutsideOpen(false); setImportOpen(true); }}>

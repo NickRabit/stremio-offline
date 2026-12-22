@@ -529,6 +529,16 @@ export function App() {
   const catalogueDetailScroll = useRef<HTMLDivElement | null>(null);
   const detailStack = useRef<DetailStackEntry[]>([]);
   const pendingCatalogueScroll = useRef<number | null>(null);
+  /** On a phone held sideways the whole page scrolls and the detail's own box does not. */
+  const detailRidesPage = () => {
+    const node = catalogueDetailScroll.current;
+    return node !== null && getComputedStyle(node).overflowY === "visible";
+  };
+  const readDetailScroll = () => (detailRidesPage() && window.scrollY) || (catalogueDetailScroll.current?.scrollTop ?? 0);
+  const applyDetailScroll = (top: number) => {
+    if (detailRidesPage()) window.scrollTo(0, top);
+    if (catalogueDetailScroll.current) catalogueDetailScroll.current.scrollTop = top;
+  };
   const [searchReturn, setSearchReturn] = useState(false);
   /** The destination dialog the shared detail's save arrow opens, with the row it was clicked for. */
   const [catalogueSave, setCatalogueSave] = useState<{ title: string; kind: "movie" | "series"; stream: Stream; media: Record<string, unknown>; season?: number; rule?: AddonDownloadSettings; ruleUnavailable?: boolean } | null>(null);
@@ -2233,10 +2243,13 @@ export function App() {
       return [...next];
     });
   }, [browse]);
+  const listingAfterPlayer = useRef(false);
   useEffect(() => {
     if (!ready) return;
+    if (playerOpen) listingAfterPlayer.current = true;
     // After the player closes the last position is still on its way, so we wait a moment.
-    // Both the catalogue and the library need the list; only the library needs the folder listing.
+    // Both the catalogue and the library need the list; the folder listing is read again only
+    // after a playback, because entering the library reads it anyway.
     // The first read is not held back: a view changed within the wait would push it out again,
     // and a detail opened meanwhile would learn of its saved position only after it had drawn.
     const first = !resumeRead.current;
@@ -2246,7 +2259,10 @@ export function App() {
         setResume(entries);
         if (!playerOpen) setLocalProgressRevision((value) => value + 1);
       }).catch(() => undefined).finally(() => setResumeKnown(true));
-      if (!playerOpen && view === "library") void refreshBrowse(browse?.items.length ?? 60);
+      if (!playerOpen && listingAfterPlayer.current) {
+        listingAfterPlayer.current = false;
+        if (view === "library") void refreshBrowse(browse?.items.length ?? 60);
+      }
     }, playerOpen || first ? 0 : 900);
     return () => clearTimeout(timer);
   }, [ready, view, playerOpen]);
@@ -3758,7 +3774,7 @@ export function App() {
         anchor: view === "catalog" && gridRef.current ? firstVisibleAnchor("catalog", gridRef.current) : null };
       detailStack.current = [];
     } else if (!options?.keepStack) detailStack.current = [];
-    if (options?.keepStack) pendingCatalogueScroll.current = 0;
+    pendingCatalogueScroll.current = 0;
     // Nothing the previous title read survives the next one: the episode it was on, the source it
     // selected, the follow it carried and the saved position drawn beside it all belong to it.
     setDetailRead(null); setDetailSource(null); setDetailSourcePicked(false); setCatalogueFollow(null); setDetailFollowOpen(false);
@@ -3850,7 +3866,7 @@ export function App() {
     const current = detailOnScreen();
     if (current) {
       if (detailStack.current.length >= 10) detailStack.current.shift();
-      detailStack.current.push({ kind: "title", target: current, scrollTop: catalogueDetailScroll.current?.scrollTop ?? 0 });
+      detailStack.current.push({ kind: "title", target: current, scrollTop: readDetailScroll() });
     }
     openCatalogueDetail({
       type: title.type, id: title.id, name: title.name, ...(title.poster ? { poster: title.poster } : {}),
@@ -3867,14 +3883,14 @@ export function App() {
       source: { type: title.type, id: title.id },
       ...(current?.name ? { sourceName: current.name } : {}),
       ...(current?.remoteFirst ? { remoteFirst: true } : {}),
-      ...(current ? { catalogue: true as const, detailScroll: catalogueDetailScroll.current?.scrollTop ?? 0 } : {}),
+      ...(current ? { catalogue: true as const, detailScroll: readDetailScroll() } : {}),
     });
   };
   const openTitleFromRow = (title: { type: "movie" | "series"; id: string; name: string; poster?: string }) => {
     const layer = rowLayer;
     if (!layer) return;
     const under = detailOnScreen();
-    const scrollTop = catalogueDetailScroll.current?.scrollTop ?? 0;
+    const scrollTop = layer.detailScroll ?? 0;
     const rowView = document.querySelector<HTMLElement>("main > .addon-row-view");
     const rowScroll = captureScroll(rowView ?? document.querySelector("main") ?? document);
     openCatalogueDetail({ type: title.type, id: title.id, name: title.name, ...(title.poster ? { poster: title.poster } : {}) },
@@ -4008,9 +4024,7 @@ export function App() {
     if (rowLayer || pendingRowReturn.current == null) return;
     const top = pendingRowReturn.current;
     pendingRowReturn.current = null;
-    const apply = () => {
-      if (catalogueDetailScroll.current) catalogueDetailScroll.current.scrollTop = top;
-    };
+    const apply = () => applyDetailScroll(top);
     apply();
     const handle = requestAnimationFrame(apply);
     return () => cancelAnimationFrame(handle);
@@ -4055,15 +4069,13 @@ export function App() {
       for (const event of ["wheel", "touchstart", "keydown"]) window.removeEventListener(event, stop);
     };
   }, [catalogueDetail, view]);
-  // A related title starts at the top; Back puts the previous title's own scroll back.
+  // Every title starts at the top; Back puts the previous title's own scroll back.
   useEffect(() => {
     const top = pendingCatalogueScroll.current;
     if (top == null || !catalogueDetail) return;
     pendingCatalogueScroll.current = null;
-    const node = catalogueDetailScroll.current;
-    if (!node) return;
-    node.scrollTop = top;
-    const handle = requestAnimationFrame(() => { node.scrollTop = top; });
+    applyDetailScroll(top);
+    const handle = requestAnimationFrame(() => applyDetailScroll(top));
     return () => cancelAnimationFrame(handle);
   }, [catalogueDetail]);
   /** The way into the full detail for whatever the panel holds: its title, the episode it is on,
@@ -4515,7 +4527,7 @@ export function App() {
           const person = personLayer;
           if (!person) return;
           const under = detailOnScreen();
-          const scrollTop = catalogueDetailScroll.current?.scrollTop ?? 0;
+          const scrollTop = detailRidesPage() ? personPageSnapshot.current?.windowY ?? 0 : readDetailScroll();
           const personView = document.querySelector<HTMLElement>("main > .person-view");
           const personScroll = captureScroll(personView ?? document.querySelector("main") ?? document);
           openCatalogueDetail({ type: title.type, id: title.id, name: title.name, ...(title.poster ? { poster: title.poster } : {}) }, undefined, { keepStack: true });

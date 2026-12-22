@@ -273,7 +273,7 @@ function ActivityHistory({ hours, user: chosenUser, onUser, sectionRef, onError 
     </div>
     <p className="stats-hint">{t("stats.history.hint")}</p>
     {loading ? <p>{t("common.loading")}</p> : !page?.items.length ? <p className="stats-empty">{t("stats.history.empty")}</p> : <>
-      <ul className="stats-history-list">{page.items.map((item) => <li key={item.id}>
+      <ul className="stats-history-list" tabIndex={0} aria-label={t("stats.history.title")}>{page.items.map((item) => <li key={item.id}>
         <div><strong>{item.title}</strong>{item.filename && item.filename !== item.title && <small>{item.filename}</small>}</div>
         <div><span>{t(`stats.history.${item.kind}`)}{item.partial ? ` · ${t("stats.history.partial")}` : ""}</span><small>{item.username ?? t("stats.history.unknownUser")}</small></div>
         <div><time dateTime={item.at}>{new Date(item.at).toLocaleString(localeTag())}</time>{item.bytes !== undefined && <small>{size(item.bytes)}</small>}</div>
