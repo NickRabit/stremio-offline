@@ -16,8 +16,10 @@ object UpdatePolicy {
   const val OFFER_INTERVAL_MS = 24 * 60 * 60 * 1000L
   const val COMMIT_DELAY_MS = 15 * 60_000L
   const val SCREEN_OFF_DELAY_MS = 60_000L
-  /** How long a return from Android's dialog waits for its result; Home leaves none. */
-  const val DIALOG_RESULT_MS = 5_000L
+  /** How long a return from Android's dialog waits for its result. Home leaves none, while an accepted
+   *  install brings the app back too and may take a slow TV a while. */
+  const val DIALOG_RESULT_MS = 30_000L
+  const val SETTLE_MS = 2_000L
   const val IDLE_INSTALL_WINDOW_MS = 24 * 60 * 60_000L
   const val SILENT_MIN_SDK = 31
   const val MAX_APK_BYTES = 100L * 1024 * 1024

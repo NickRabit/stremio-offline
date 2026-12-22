@@ -574,6 +574,33 @@ test("a previous TV report cannot finish a request while the new check is still 
   assert.equal(finished.outcome, "staged");
 });
 
+test("a report that only moves its times is written every six hours, a change at once", async (t) => {
+  const { registry, database, clock, settle } = await setup(t);
+  const user = account();
+  const info = session({ device: "tv" });
+  seen(registry, info, user, true);
+  const channel = registry.openReportChannel(info, user)!;
+  let sequence = 0;
+  const start = clock.value;
+  const report = async (minutes: number, over: object = {}) => {
+    clock.value = start + minutes * 60_000;
+    assert.ok(registry.reportUpdate(info, user, channel, ++sequence, {
+      model: "TV", sdk: 31, installed: "0.7.292", target: null, installPermission: "allowed", check: "ok", phase: "idle",
+      failure: null, checkedAt: clock.value, attemptedAt: clock.value, reportedAt: clock.value, ...over,
+    }));
+    await settle();
+    const [row] = await database.all<{ tv_update: string }>("SELECT tv_update FROM devices");
+    return (JSON.parse(row!.tv_update).reportedAt - start) / 60_000;
+  };
+
+  assert.equal(await report(0), 0);
+  assert.equal(await report(30), 0);
+  assert.equal(registry.list(user.id, [user], { playing: new Set() })[0]!.tvUpdate!.reportedAt, clock.value);
+  assert.equal(await report(60, { phase: "ready", target: "0.7.293" }), 60);
+  assert.equal(await report(90, { phase: "ready", target: "0.7.293" }), 60);
+  assert.equal(await report(60 + 360, { phase: "ready", target: "0.7.293" }), 420);
+});
+
 test("a malformed stored update request cannot become a permanent command", async (t) => {
   const { registry, database, settle, reopen, clock } = await setup(t);
   const user = account();

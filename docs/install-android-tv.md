@@ -46,7 +46,7 @@ available. Select it, allow **Install unknown apps** for Stremio Offline, then
 return to the app. Android may still require confirmation. Android 7–11
 requires confirmation for each release. Only choosing **Later** on Home postpones
 the offer, for one day, even if another release arrives; a request from the
-browser or a manual check brings it back. Back closes it without snoozing. A
+browser brings it back. Back closes it until Home is opened again. A
 child account gets no offer. A dot on the account
 icon marks an update awaiting confirmation. Cancelling
 the Android installation dialog, or leaving it with Home, keeps the APK and makes

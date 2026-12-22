@@ -34,6 +34,7 @@ import cz.stremiooffline.tv.update.FakeUpdateController
 import cz.stremiooffline.tv.update.LocalUpdates
 import cz.stremiooffline.tv.update.TagUpdateOffer
 import cz.stremiooffline.tv.update.TagUpdateOfferInstall
+import cz.stremiooffline.tv.update.UpdateCheck
 import cz.stremiooffline.tv.update.UpdateState
 import kotlinx.serialization.json.JsonObject
 import org.junit.After
@@ -182,6 +183,12 @@ class UpdateOfferShellTest {
     frames(3)
     compose.onNode(isFocused()).assertExists()
     assertEquals(0, updates.installNowCalls)
+    // The next check of the open app reports, and the closed offer stays closed.
+    updates.check.value = UpdateCheck(UpdateCheck.CHECKING, 1, null)
+    frames(3)
+    updates.check.value = UpdateCheck(UpdateCheck.UNAVAILABLE, 1, null)
+    frames(3)
+    compose.onNodeWithTag(TagUpdateOffer).assertDoesNotExist()
     selectSection(Section.Catalog)
     selectSection(Section.Home)
     untilTag(TagUpdateOffer)

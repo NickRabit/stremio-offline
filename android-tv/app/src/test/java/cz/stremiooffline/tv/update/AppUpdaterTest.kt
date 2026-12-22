@@ -13,6 +13,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.android.asCoroutineDispatcher
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -978,6 +979,120 @@ class AppUpdaterTest {
   }
 
   @Test
+  fun `the background job installs for a live process that Android froze`() = runTest(dispatcher) {
+    val updater = updater()
+    updater.onForeground(true)
+    updater.bindServer("https://tv.example", "demo")
+    updater.refresh { TARGET }
+    runCurrent()
+    updater.onDreaming(true)
+    updater.onForeground(false)
+    updater.onStop(userLeaving = false, screenInteractive = true)
+    val ticket = preferences.updateWorkId
+
+    assertEquals("backup-900000", ticket)
+    updater.recoverIdleInstall(ticket!!, TARGET, preferences.updateInstallToken!!)
+    updater.onScreenOff()
+    updater.onDreaming(false)
+    advanceTimeBy(UpdatePolicy.COMMIT_DELAY_MS)
+    runCurrent()
+
+    assertEquals(1, installer.commits.size)
+    assertNull(preferences.updateWorkId)
+  }
+
+  @Test
+  fun `waking the TV keeps the background job for the next time it sleeps`() = runTest(dispatcher) {
+    val updater = updater()
+    updater.bindServer("https://tv.example", "demo")
+    updater.refresh { TARGET }
+    runCurrent()
+    updater.onStop(userLeaving = false, screenInteractive = false)
+    updater.onScreenOn()
+    advanceTimeBy(UpdatePolicy.COMMIT_DELAY_MS)
+    runCurrent()
+
+    assertTrue(installer.commits.isEmpty())
+    assertEquals("backup-60000", preferences.updateWorkId)
+    updater.onForeground(true)
+    assertNull(preferences.updateWorkId)
+  }
+
+  @Test
+  fun `leaving during a check still hands over the staged update`() = runTest(dispatcher) {
+    val updater = updater()
+    updater.onForeground(true)
+    updater.bindServer("https://tv.example", "demo")
+    updater.refresh { TARGET }
+    runCurrent()
+    val gate = CompletableDeferred<String>()
+    updater.refresh(force = true) { gate.await() }
+    runCurrent()
+    updater.onForeground(false)
+    updater.onStop(userLeaving = true, screenInteractive = true)
+
+    val ticket = preferences.updateWorkId
+    assertEquals("backup-900000", ticket)
+    updater.recoverIdleInstall(ticket!!, TARGET, preferences.updateInstallToken!!)
+    gate.complete(TARGET)
+    runCurrent()
+    assertEquals(1, installer.commits.size)
+    assertEquals(UpdateState.Installing(TARGET), updater.state.value)
+  }
+
+  @Test
+  fun `a withdrawn version takes its background job along`() = runTest(dispatcher) {
+    val updater = updater()
+    updater.bindServer("https://tv.example", "demo")
+    updater.refresh { TARGET }
+    runCurrent()
+    updater.onStop(userLeaving = true, screenInteractive = true)
+    updater.refresh(force = true) { APP_VERSION }
+    runCurrent()
+
+    assertNull(preferences.updateWorkId)
+  }
+
+  @Test
+  fun `an overdue timer lets a return to the app go first`() = runTest(dispatcher) {
+    val main = shadowOf(android.os.Looper.getMainLooper())
+    val updater = updater(mainScope = CoroutineScope(SupervisorJob() + android.os.Handler(android.os.Looper.getMainLooper()).asCoroutineDispatcher()))
+    updater.bindServer("https://tv.example", "demo")
+    updater.refresh { TARGET }
+    runCurrent()
+    updater.onStop(userLeaving = true, screenInteractive = true)
+    main.idle()
+    org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(2 * UpdatePolicy.COMMIT_DELAY_MS))
+    android.os.Handler(android.os.Looper.getMainLooper()).post { updater.onForeground(true) }
+    main.idle()
+    main.idleFor(java.time.Duration.ofMillis(2 * UpdatePolicy.SETTLE_MS))
+    assertTrue(installer.commits.isEmpty())
+
+    // The same timer does install when nobody came back.
+    updater.onForeground(false)
+    updater.onStop(userLeaving = true, screenInteractive = true)
+    main.idleFor(java.time.Duration.ofMillis(UpdatePolicy.COMMIT_DELAY_MS))
+    assertEquals(1, installer.commits.size)
+  }
+
+  @Test
+  fun `reopening the app for the same account keeps the staged update and Later`() = runTest(dispatcher) {
+    val updater = updater(sdk = 30)
+    updater.bindServer("https://tv.example", String("demo".toCharArray()))
+    updater.refresh { TARGET }
+    runCurrent()
+    updater.deferOffer(TARGET)
+
+    updater.bindServer("https://tv.example", String("demo".toCharArray()))
+    updater.refresh(force = true) { TARGET }
+    runCurrent()
+
+    assertEquals(1, downloader.calls.size)
+    assertTrue(installer.abandoned.isEmpty())
+    assertFalse(updater.offerDue())
+  }
+
+  @Test
   fun `returning to the foreground clears a stuck dreaming flag`() = runTest(dispatcher) {
     val updater = readyUpdater(sdk = 31)
     updater.refresh(force = true) { TARGET }
@@ -1283,7 +1398,10 @@ class AppUpdaterTest {
     if (sessionId >= nextSessionId) nextSessionId = sessionId + 1
   }
 
-  private fun updater(sdk: Int = 31): AppUpdater = AppUpdater(
+  private fun updater(
+    sdk: Int = 31,
+    mainScope: CoroutineScope = CoroutineScope(SupervisorJob() + dispatcher),
+  ): AppUpdater = AppUpdater(
     appContext = application,
     preferences = preferences,
     appVersion = APP_VERSION,
@@ -1295,7 +1413,7 @@ class AppUpdaterTest {
     baseUrl = BASE_URL,
     clock = { now },
     scope = CoroutineScope(SupervisorJob() + dispatcher),
-    mainScope = CoroutineScope(SupervisorJob() + dispatcher),
+    mainScope = mainScope,
     scheduleBackup = { _, _, _, wait -> "backup-$wait" },
     interactive = { false },
     updatesDir = updatesDir,

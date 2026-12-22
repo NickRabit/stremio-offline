@@ -347,11 +347,14 @@ fun Shell(
   val updateState by updates.state.collectAsState()
   val updateCheck by updates.check.collectAsState()
   var updateOffer by remember { mutableStateOf<String?>(null) }
+  // Back closes the offer until Home is left; the checks of an open app must not bring it back.
+  var closedOffer by remember { mutableStateOf<String?>(null) }
   var idleShowing by remember { mutableStateOf(false) }
   val homeClear = current == Section.Home && player == null && catalogDetail == null &&
     personScreen == null && rowScreen == null && !switcherOpen && !avatarPickerOpen &&
     !idleShowing && lifecycleState == Lifecycle.State.RESUMED
   LaunchedEffect(homeClear, updateState, updateCheck) {
+    if (!homeClear) closedOffer = null
     // An open offer goes away once Home is covered (a Watch Next link opening the player, say)
     // or the update it names is no longer the one Install would start.
     if (updateOffer != null && (!homeClear || updateState.versionOrNull() != updateOffer)) {
@@ -360,6 +363,7 @@ fun Shell(
     }
     if (homeClear && updateOffer == null && updates.offerDue()) {
       val version = updateState.versionOrNull() ?: return@LaunchedEffect
+      if (version == closedOffer) return@LaunchedEffect
       updateOffer = version
       updates.offerShown()
     }
@@ -1090,7 +1094,10 @@ fun Shell(
           updates.deferOffer(version)
           updateOffer = null
         },
-        onDismiss = { updateOffer = null },
+        onDismiss = {
+          updateOffer = null
+          closedOffer = version
+        },
       )
     }
   }

@@ -51,6 +51,8 @@ class IdleInstallWorker(context: Context, params: WorkerParameters) : CoroutineW
     }
     if (!isStopped && UpdatePolicy.version(target) == version) {
       AppUpdater.get(applicationContext).recoverIdleInstall(id.toString(), version, token)
+      // The ticket is spent by an install and withdrawn by a return to the app; otherwise try later.
+      if (prefs.updateWorkId == id.toString()) return Result.retry()
     }
     return Result.success()
   }

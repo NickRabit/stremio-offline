@@ -128,6 +128,20 @@ sealed interface SessionState {
   data class Offline(val server: String) : SessionState
 }
 
+/** The account an update belongs to. */
+internal sealed interface UpdateScope {
+  /** Neither an unreachable server nor adding an account ends the session an update belongs to. */
+  data object Unchanged : UpdateScope
+  data object None : UpdateScope
+  data class Account(val server: String, val username: String) : UpdateScope
+}
+
+internal fun updateScope(state: SessionState): UpdateScope = when (state) {
+  SessionState.Loading, is SessionState.Offline, is SessionState.AddAccount -> UpdateScope.Unchanged
+  is SessionState.SignedIn -> UpdateScope.Account(state.api.serverAddress, state.username)
+  is SessionState.SignedOut, is SessionState.Chooser -> UpdateScope.None
+}
+
 class SessionViewModel(
   private val store: SessionStore,
   private val appContext: Context? = null,
@@ -467,15 +481,14 @@ private fun AppContent() {
   val store = remember { SessionStore(context.applicationContext) }
   val session = viewModel<SessionViewModel>(factory = SessionViewModel.factory(store, context.applicationContext))
   val updater = LocalUpdates.current as? AppUpdater
-  val activeApi = (session.state as? SessionState.SignedIn)?.api
-  // Neither an unreachable server nor adding an account ends the session the update belongs to.
-  if (session.state !is SessionState.Loading && session.state !is SessionState.Offline &&
-    session.state !is SessionState.AddAccount
-  ) {
-    DisposableEffect(updater, activeApi) {
-      updater?.bindServer(activeApi?.serverAddress, activeApi)
-      onDispose { }
+  val scope = updateScope(session.state)
+  DisposableEffect(updater, scope) {
+    when (scope) {
+      UpdateScope.Unchanged -> Unit
+      UpdateScope.None -> updater?.bindServer(null)
+      is UpdateScope.Account -> updater?.bindServer(scope.server, scope.username)
     }
+    onDispose { }
   }
   when (val state = session.state) {
     SessionState.Loading -> Box(Modifier.fillMaxSize().appBackground())
