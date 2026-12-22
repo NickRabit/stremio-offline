@@ -191,7 +191,7 @@ test("a title the account may not open is refused before the television hears of
   await receiver.close();
 });
 
-test("an open stream does not hold the shutdown", async () => {
+test("an open stream does not hold the shutdown", { skip: process.platform === "win32" ? "Windows ends the process on SIGTERM without telling it" : false }, async () => {
   const receiver = await listen(await television("keeper", "Study"), "receiver=1");
   await receiver.event("hello");
   const started = Date.now();
