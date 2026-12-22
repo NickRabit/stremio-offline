@@ -78,8 +78,10 @@ before that point is downloaded, so a jump anywhere in a film takes about a
 second. Subtitles shift by the same amount. Direct play seeks natively in the
 browser.
 
-Because remux copies video, playback starts at the nearest keyframe before the
-requested time — usually a few seconds off. Emby and Jellyfin do the same.
+Because remux copies video, the stream starts at the nearest keyframe before the
+requested time. The browser plays from there, usually a few seconds early, as Emby
+and Jellyfin do. The TV app sends the `startsInside` capability, is told where the
+stream really starts (`streamStart`) and goes on to the requested time by itself.
 
 When restarting conversion at a new position fails twice, the session returns to
 the previous generation if its conversion is still running or exited cleanly and

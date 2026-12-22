@@ -44,7 +44,9 @@ export class ProgressReader {
     for (const line of lines) {
       const [key, value = ""] = line.trim().split("=", 2);
       // out_time_us is N/A until the first packet is written, and briefly negative after a copied seek.
-      if (key === "out_time_us" && /^-?\d+$/.test(value)) this.outTime = Math.max(0, Number(value) / 1e6);
+      // FFmpeg 7.1 to 8.1 names the least advanced output in its last report, which is the one-frame
+      // output of `firstFrameArgs`: what has been produced never goes back.
+      if (key === "out_time_us" && /^-?\d+$/.test(value)) this.outTime = Math.max(this.outTime ?? 0, Number(value) / 1e6);
       if (key === "progress" && this.outTime !== undefined) this.latest = { outTime: this.outTime, ended: value === "end" };
     }
   }

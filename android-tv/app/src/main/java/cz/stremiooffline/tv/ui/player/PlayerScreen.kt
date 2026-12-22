@@ -88,6 +88,7 @@ import cz.stremiooffline.tv.playback.PlaybackController
 import cz.stremiooffline.tv.playback.PlaybackDiagnostics
 import cz.stremiooffline.tv.playback.PlaybackError
 import cz.stremiooffline.tv.playback.PlaybackMode
+import cz.stremiooffline.tv.playback.PlaybackState
 import cz.stremiooffline.tv.playback.PlayerTrack
 import cz.stremiooffline.tv.playback.PlayerTrackGroup
 import cz.stremiooffline.tv.playback.Progress
@@ -1092,7 +1093,7 @@ fun PlayerScreen(
       exoPlayer.prepare()
     }
     val target = playerStartAt ?: state.target
-    exoPlayer.seekTo(((target - state.offset).coerceAtLeast(0.0) * 1000).toLong())
+    exoPlayer.seekTo(playerStartMs(target, state))
     playerStartAt = null
     exoPlayer.playWhenReady = !startPaused
     startPaused = false
@@ -1612,7 +1613,7 @@ fun PlayerScreen(
           nightAudio = nightAudio.on,
           nightAudioHeld = soundPassesThrough(state.mode, state.copyAudio, state.audioTrack?.codec, capabilities),
           onNightAudio = {
-            val current = absolutePlayerPosition(exoPlayer.currentPosition, state.offset)
+            val current = absolutePlayerPosition(exoPlayer.currentPosition, state.streamStart)
             controller.onPlayerPosition(exoPlayer.currentPosition / 1000.0)
             playerStartAt = current
             startPaused = !wantsPlay
@@ -1909,6 +1910,15 @@ internal fun enabledNightAudio(processor: NightAudioProcessor?): NightAudioProce
 
 internal fun absolutePlayerPosition(currentMs: Long, offset: Double): Double =
   offset + currentMs.coerceAtLeast(0L) / 1000.0
+
+/**
+ * The player's own position for the film time [target]. A conversion's playlist is still growing,
+ * and there Media3 takes exactly 0 for "no position asked" and starts near the live end instead.
+ */
+internal fun playerStartMs(target: Double, state: PlaybackState): Long {
+  val ms = ((target - state.streamStart).coerceAtLeast(0.0) * 1000).toLong()
+  return if (state.playlist && state.mode != PlaybackMode.Direct) ms.coerceAtLeast(1L) else ms
+}
 
 /**
  * The media keys work whether or not the OSD is up; a null answer means the key is not ours. Back

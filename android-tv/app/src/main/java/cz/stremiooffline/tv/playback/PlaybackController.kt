@@ -155,7 +155,10 @@ data class PlaybackState(
   val sessionId: String? = null,
   val url: String? = null,
   val playlist: Boolean = false,
+  /** What the server times subtitles against; the picture itself starts at [streamStart]. */
   val offset: Double = 0.0,
+  /** Film time of the player's zero. */
+  val streamStart: Double = 0.0,
   val duration: Double = 0.0,
   val mode: PlaybackMode = PlaybackMode.Direct,
   val copyAudio: Boolean = true,
@@ -227,7 +230,7 @@ class PlaybackController(
   private var sessionId: String? = null
   private var sourceId: String? = null
   private var playlist = false
-  private var offset = 0.0
+  private var streamStart = 0.0
   private var duration = 0.0
   private var mode = PlaybackMode.Direct
   private var copyAudio = true
@@ -362,8 +365,8 @@ class PlaybackController(
    *  may run out: the server drops it as soon as the next one is ready. */
   val movingOnServer: Boolean get() = seekingOnServer || trackJob?.isActive == true
 
-  /** Where a restart goes: the place it began at, or the position the player is at now. */
-  private val restartPosition: Double get() = restartAt ?: position
+  /** Where a restart goes: the place it began at, a seek still unanswered, or the player's position. */
+  private val restartPosition: Double get() = restartAt ?: shownPosition
 
   /**
    * The track choices in effect right now, as a switch onto another source must carry them: the
@@ -383,7 +386,7 @@ class PlaybackController(
     return TrackPreferences(audio, subtitle, subtitleOff = snapshot.subtitle is SubtitleChoice.Off)
   }
 
-  private fun absolute(playerPosition: Double) = if (playlist) offset + playerPosition else playerPosition
+  private fun absolute(playerPosition: Double) = if (playlist) streamStart + playerPosition else playerPosition
 
   private fun startPlan(
     sourceId: String?,
@@ -708,7 +711,7 @@ class PlaybackController(
     shortRestartFrom = null
     stopped = false
     playlist = false
-    offset = 0.0
+    streamStart = 0.0
     duration = 0.0
     copyAudio = true
     copyVideo = true
@@ -936,7 +939,7 @@ class PlaybackController(
     val descriptor = runCatching { api.seekPlayback(id, target) }.getOrElse { error ->
       if (error is CancellationException) throw error
       if (stopped || mine != generation) return
-      if (isDead(error)) onDeadSession()
+      if (isDead(error)) onDeadSession(target)
       else _state.update { it.copy(error = PlaybackError.SourceStopped) }
       return
     }
@@ -946,7 +949,7 @@ class PlaybackController(
       return
     }
     apply(descriptor, target = target)
-    lastPosition = target - offset
+    lastPosition = target - streamStart
     hasPosition = true
   }
 
@@ -1017,13 +1020,13 @@ class PlaybackController(
       if (error is CancellationException) throw error
       if (mine == generation && token == shownSeekToken) {
         shownSeekTarget = null
-        if (isDead(error)) onDeadSession()
+        if (isDead(error)) onDeadSession(target)
         else {
           AppLog.warn("Seek failed", mapOf(
             "source" to (sourceId ?: ""),
             "error" to (error.message ?: error.javaClass.simpleName),
           ))
-          keptSeek(target)
+          keptSeek(target, error)
         }
       }
       return
@@ -1041,19 +1044,26 @@ class PlaybackController(
       return
     }
     apply(descriptor, target = target)
-    lastPosition = target - offset
+    lastPosition = target - streamStart
     hasPosition = true
     saveNow()
     report(ReportEvent.Progress, reported, position, paused = !playing)
   }
 
   /** The film goes on where it was, unless there is nothing left of the old stream to go on with. */
-  private suspend fun keptSeek(target: Double) {
+  private suspend fun keptSeek(target: Double, error: Throwable? = null) {
     if (stranded == null) _state.update { it.copy(seekKept = it.seekKept + 1) }
-    else {
-      stranded = null
-      restartAt(target)
-    }
+    else goOnAt(target, error)
+  }
+
+  /** The move failed and its old stream is over too, so [target] has to come from the server. One
+   *  that cannot be reached is waited for, as when the player loses its media while playing. */
+  private suspend fun goOnAt(target: Double, error: Throwable?) {
+    stranded = null
+    if ((error as? ApiError)?.failure != ApiFailure.Unreachable) return restartAt(target)
+    trackJob = null
+    restartAt = target
+    onMediaLost()
   }
 
   /** A chosen audio track: selected in ExoPlayer for direct play, or converted by the server. */
@@ -1175,7 +1185,7 @@ class PlaybackController(
         if (error is CancellationException) throw error
         if (mine == generation) {
           shownSeekTarget = pendingSeek
-          if (isDead(error)) onDeadSession()
+          if (isDead(error)) onDeadSession(pendingSeek ?: before)
           else {
             AppLog.warn("Track switch failed", mapOf(
               "change" to request.wire,
@@ -1190,10 +1200,7 @@ class PlaybackController(
                 sidecarRevision = it.sidecarRevision + if (resume) 1 else 0,
               )
             }
-            if (stranded != null && playlist && pendingSeek == null) {
-              stranded = null
-              restartAt(before)
-            }
+            if (stranded != null && playlist && pendingSeek == null) goOnAt(before, error)
           }
         }
         return@launch
@@ -1206,8 +1213,12 @@ class PlaybackController(
       val keepAudio = change is TrackChange.Subtitle && sameItem
       val said = stranded.takeIf { sameItem }
       apply(descriptor, target = before, bumpRevision = !sameItem, addon = addon, keepAudio = keepAudio, subtitleChange = change is TrackChange.Subtitle)
-      lastPosition = before - offset
-      if (said != null) scope.launch { said() }
+      lastPosition = before - streamStart
+      if (said != null) {
+        // This job still counts as a move while it runs, and what the player said would wait on it.
+        trackJob = null
+        said()
+      }
     }
   }
 
@@ -1288,7 +1299,7 @@ class PlaybackController(
       return
     }
     AppLog.warn("Player lost its media, starting it again", details + mapOf("source" to (sourceId ?: "")))
-    val from = position
+    val from = restartPosition
     networkWaits = MEDIA_LOST_WAITS_MS
     wakeWaits = networkWaits.size
     wakeStarting = true
@@ -1297,17 +1308,17 @@ class PlaybackController(
     recoveredFrom = from
   }
 
-  /** A session the server has forgotten: restart once at the absolute position, else give up. */
-  private fun onDeadSession() {
+  /** A session the server has forgotten: restart once at [target], else give up. */
+  private fun onDeadSession(target: Double = restartPosition) {
+    restartAt = target
     if (recovered) {
       AppLog.error("Playback session lost")
       _state.update { it.copy(error = PlaybackError.Session) }
       return
     }
-    val from = position
     retry()
     recovered = true
-    recoveredFrom = from
+    recoveredFrom = target
   }
 
   /** Leaving the player: a final save, then the delete. Both are best-effort and never throw. */
@@ -1318,7 +1329,8 @@ class PlaybackController(
     AppLog.info("Session stop", mapOf("source" to (sourceId ?: "")))
     // A restart that never got its session keeps the place it aimed at: the player's clock still
     // runs on the old session's, so it no longer says where the play stood.
-    if (_state.value.started) restartAt = null
+    // A seek still unanswered keeps its target the same way, so a wake goes on there.
+    if (_state.value.started) restartAt = restartAt ?: shownSeekTarget
     // Superseding an in-flight start makes it delete its own session once it lands.
     generation++
     cancelLoops()
@@ -1486,7 +1498,7 @@ class PlaybackController(
     sessionId = descriptor.id
     restartAt = null
     playlist = descriptor.playlist
-    offset = descriptor.offset
+    streamStart = descriptor.streamStart ?: descriptor.offset
     duration = descriptor.duration ?: duration
     mode = modeOf(descriptor.mode)
     val priorMode = _state.value.mode
@@ -1510,7 +1522,7 @@ class PlaybackController(
       plan != null -> descriptor.subtitleTrack?.let { SubtitleChoice.Embedded(it) } ?: SubtitleChoice.Off
       else -> _state.value.subtitle
     }
-    lastPosition = target - offset
+    lastPosition = target - streamStart
     // Subtitles offered while the start was under way are on the current plan, not on the copy
     // the start began with.
     val addons = plan?.let { started -> this.plan?.takeIf { it == started.copy(subtitles = it.subtitles) } ?: started }?.subtitles
@@ -1538,7 +1550,8 @@ class PlaybackController(
         sessionId = descriptor.id,
         url = descriptor.url,
         playlist = playlist,
-        offset = offset,
+        offset = descriptor.offset,
+        streamStart = streamStart,
         duration = duration,
         mode = mode,
         copyAudio = copyAudio,

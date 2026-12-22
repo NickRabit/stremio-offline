@@ -21,8 +21,10 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -1330,6 +1332,168 @@ class PlaybackControllerTest {
     runCurrent()
 
     assertEquals(2, api.started.size)
+  }
+
+  /** A converted session playing at 1000 s whose player has reported in. */
+  private fun TestScope.convertedAt1000(api: FakeApi): PlaybackController {
+    api.descriptor = PlaybackDescriptorDto(
+      id = "p1", mode = "transcode", url = "old.m3u8", offset = 1_000.0, duration = 7_000.0, playlist = true,
+      copy = CopyDto(video = false, audio = false), audioTracks = tracks("aac"),
+    )
+    val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
+    controller.start("src", "file:a", "A", "a", resume = false)
+    runCurrent()
+    controller.onPlayerReady()
+    controller.onPlayerPosition(12.0)
+    return controller
+  }
+
+  @Test
+  fun `a seek the forgotten session refuses reopens at the wanted place`() = runTest {
+    val api = FakeApi()
+    val controller = convertedAt1000(api)
+
+    api.seekFailure = ApiError(ApiFailure.NotFound)
+    controller.seekTo(300.0)
+    advanceTimeBy(601L)
+    runCurrent()
+
+    assertEquals(2, api.started.size)
+    assertEquals(300.0, api.started.last().third, 0.001)
+  }
+
+  @Test
+  fun `media lost while a seek is unanswered reopens at the wanted place`() = runTest {
+    val api = FakeApi()
+    val controller = convertedAt1000(api)
+
+    api.seekFailure = ApiError(ApiFailure.NotFound)
+    controller.seekTo(300.0)
+    controller.onMediaLost(mapOf("http" to "404"))
+    advanceTimeBy(601L)
+    runCurrent()
+
+    assertEquals(2, api.started.size)
+    assertEquals(300.0, api.started.last().third, 0.001)
+  }
+
+  @Test
+  fun `a server out of reach during a seek is waited for, and the title goes on at the target`() = runTest {
+    val api = FakeApi()
+    val controller = convertedAt1000(api)
+
+    api.seekFailure = ApiError(ApiFailure.Unreachable)
+    controller.seekTo(300.0)
+    controller.onMediaLost(mapOf("http" to "404"))
+    advanceTimeBy(601L)
+    runCurrent()
+
+    assertEquals(2, api.started.size)
+    assertEquals(300.0, api.started.last().third, 0.001)
+    assertNull(controller.state.value.error)
+  }
+
+  @Test
+  fun `a server out of reach during a track change is waited for as well`() = runTest {
+    val api = FakeApi()
+    val controller = convertedAt1000(api)
+
+    api.trackDelayMs = 1_000
+    api.trackFailure = ApiError(ApiFailure.Unreachable)
+    controller.selectQuality(720)
+    controller.onMediaLost(mapOf("http" to "404"))
+    advanceTimeBy(1_001L)
+    runCurrent()
+
+    assertEquals(2, api.started.size)
+    assertEquals(1_012.0, api.started.last().third, 0.001)
+    assertNull(controller.state.value.error)
+  }
+
+  @Test
+  fun `the end of the title during a subtitle change still ends the play`() = runTest {
+    val api = FakeApi()
+    api.trackDelayMs = 1_000
+    // Subtitles read from the server: turning them off is a change it has to answer.
+    api.descriptor = api.descriptor.copy(sidecarUrl = "subtitles.vtt")
+    api.trackAnswer = api.descriptor.copy(sidecarUrl = null)
+    // The screen's scope runs on Main.immediate, which starts a launch in place as this one does.
+    val controller = PlaybackController(api, CoroutineScope(backgroundScope.coroutineContext + UnconfinedTestDispatcher(testScheduler)), { 0L }, capabilities)
+    controller.start("src", "file:a", "A", "a", resume = false)
+    controller.onPlayerPosition(990.0)
+    controller.selectSubtitle(SubtitleChoice.Off)
+    assertEquals(1, api.tracks.size)
+    var ended = 0
+    controller.onEnded { ended++ }
+    assertEquals(0, ended)
+    advanceTimeBy(1_001L)
+    runCurrent()
+
+    assertEquals(1, ended)
+  }
+
+  @Test
+  fun `a track change the forgotten session refuses keeps the pending seek`() = runTest {
+    val api = FakeApi()
+    val controller = convertedAt1000(api)
+
+    api.trackFailure = ApiError(ApiFailure.NotFound)
+    controller.seekTo(300.0)
+    controller.selectAudio(0)
+    runCurrent()
+
+    assertEquals(2, api.started.size)
+    assertEquals(300.0, api.started.last().third, 0.001)
+  }
+
+  @Test
+  fun `a track change carries a seek whose request is already on its way`() = runTest {
+    val api = FakeApi()
+    val controller = convertedAt1000(api)
+
+    api.seekGate = CompletableDeferred()
+    controller.seekTo(300.0)
+    advanceTimeBy(601L)
+    runCurrent()
+    assertEquals(listOf(300.0), api.seeks)
+    controller.selectAudio(0)
+    runCurrent()
+
+    assertEquals(300.0, (api.tracks.single() as TrackChange.Audio).time, 0.001)
+  }
+
+  @Test
+  fun `leaving while a seek is unanswered comes back at the wanted place`() = runTest {
+    val api = FakeApi()
+    val controller = convertedAt1000(api)
+
+    controller.seekTo(300.0)
+    controller.stop()
+    runCurrent()
+    controller.retryAfterWake()
+    runCurrent()
+
+    assertEquals(2, api.started.size)
+    assertEquals(300.0, api.started.last().third, 0.001)
+  }
+
+  @Test
+  fun `a copied picture is timed from the keyframe it starts on, its subtitles from the wanted place`() = runTest {
+    val api = FakeApi()
+    val controller = convertedAt1000(api)
+
+    api.seekAnswer = PlaybackDescriptorDto(
+      id = "p1", mode = "remux", url = "new.m3u8", offset = 607.0, streamStart = 600.0, duration = 7_000.0, playlist = true,
+    )
+    controller.seekTo(607.0)
+    advanceTimeBy(601L)
+    runCurrent()
+
+    assertEquals(607.0, controller.position, 0.001)
+    assertEquals(600.0, controller.state.value.streamStart, 0.001)
+    assertEquals(607.0, controller.state.value.offset, 0.001)
+    controller.onPlayerPosition(9.0)
+    assertEquals(609.0, controller.position, 0.001)
   }
 
   @Test
