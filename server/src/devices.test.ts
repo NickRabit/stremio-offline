@@ -575,7 +575,7 @@ test("a previous TV report cannot finish a request while the new check is still 
 });
 
 test("a report that only moves its times is written every six hours, a change at once", async (t) => {
-  const { registry, database, clock, settle } = await setup(t);
+  const { registry, database, clock, settle, reopen } = await setup(t);
   const user = account();
   const info = session({ device: "tv" });
   seen(registry, info, user, true);
@@ -599,6 +599,22 @@ test("a report that only moves its times is written every six hours, a change at
   assert.equal(await report(60, { phase: "ready", target: "0.7.293" }), 60);
   assert.equal(await report(90, { phase: "ready", target: "0.7.293" }), 60);
   assert.equal(await report(60 + 360, { phase: "ready", target: "0.7.293" }), 420);
+
+  // A restart counts from the report on disk, not from the last one it heard.
+  const restored = new DeviceRegistry({ now: () => clock.value, homeNetworks: () => [] });
+  const reopened = await reopen();
+  await restored.attachDatabase(reopened);
+  const next = restored.openReportChannel(info, user)!;
+  for (const minutes of [450, 600, 779, 780]) {
+    clock.value = start + minutes * 60_000;
+    assert.ok(restored.reportUpdate(info, user, next, minutes, {
+      model: "TV", sdk: 31, installed: "0.7.292", target: "0.7.293", installPermission: "allowed", check: "ok", phase: "ready",
+      failure: null, checkedAt: clock.value, attemptedAt: clock.value, reportedAt: clock.value,
+    }));
+    await restored.flush();
+    const [row] = await reopened.all<{ tv_update: string }>("SELECT tv_update FROM devices");
+    assert.equal((JSON.parse(row!.tv_update).reportedAt - start) / 60_000, minutes === 780 ? 780 : 420);
+  }
 });
 
 test("a malformed stored update request cannot become a permanent command", async (t) => {

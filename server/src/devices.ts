@@ -487,6 +487,7 @@ export class DeviceRegistry {
     row.reportChannel.sequence = sequence;
     const { requestId, ...snapshot } = update;
     const before = row.tvUpdate;
+    row.updateSavedAt ??= before?.reportedAt;
     row.tvUpdate = snapshot;
     const request = row.updateRequest;
     const requestBefore = JSON.stringify(request);
@@ -506,7 +507,7 @@ export class DeviceRegistry {
     // An open TV checks every half hour. The list reads memory, so a report that only moves its times
     // reaches the disk just often enough not to look stale after a restart.
     if (!before || JSON.stringify(request) !== requestBefore || !sameUpdate(before, snapshot)
-      || snapshot.reportedAt - (row.updateSavedAt ?? before.reportedAt) >= UPDATE_REPORT_SAVE_MS) {
+      || snapshot.reportedAt - row.updateSavedAt! >= UPDATE_REPORT_SAVE_MS) {
       row.updateSavedAt = snapshot.reportedAt;
       this.write(row);
     }
