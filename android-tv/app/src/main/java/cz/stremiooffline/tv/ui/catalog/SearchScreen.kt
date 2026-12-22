@@ -124,6 +124,7 @@ fun SearchScreen(
     val query = spoken.trim()
     if (query.isEmpty()) return
     text = query
+    openedKey = null
     viewModel.submit(query)
   }
 
@@ -161,7 +162,7 @@ fun SearchScreen(
         surfaceRequester = fieldFocus,
         testTag = TagSearchField,
         inputTestTag = TagSearchInput,
-        onSubmit = { viewModel.submit(text) },
+        onSubmit = { openedKey = null; viewModel.submit(text) },
         modifier = Modifier.width(520.dp),
       )
       Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -213,6 +214,7 @@ fun SearchScreen(
           fieldFocus = fieldFocus,
           onPick = { picked ->
             text = picked
+            openedKey = null
             viewModel.submit(picked)
           },
           onForget = { viewModel.forget(it) },
@@ -251,6 +253,7 @@ fun SearchScreen(
       rows = rows,
       focusIndex = entry,
       onPick = { picked ->
+        openedKey = null
         viewModel.setScope(picked)
         onScopeChange(picked)
         scopePanel = false

@@ -124,6 +124,7 @@ fun ListsRoute(
       onRetry = viewModel::retry,
       onOpen = { list ->
         lastOpenedId = list.id
+        openedItemKey = null
         viewModel.openList(list)
       },
       imageUrl = { path -> path?.let(api::url) },

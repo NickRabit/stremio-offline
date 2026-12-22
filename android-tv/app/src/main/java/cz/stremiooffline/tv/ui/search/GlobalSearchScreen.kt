@@ -154,11 +154,6 @@ fun GlobalSearchScreen(
     if (query.isNotEmpty()) viewModel.submit(query)
   }
 
-  /** Picking a filter is a request to see results, so text typed but never sent goes with it. */
-  fun submitUnsent() {
-    if (draft.trim() != viewModel.state.committed) submit()
-  }
-
   fun onVoice(spoken: String) {
     val query = spoken.trim()
     if (query.isEmpty()) return
@@ -353,8 +348,7 @@ fun GlobalSearchScreen(
       downFocus = contentFocus?.takeIf { state.submitted || showRecent },
       onFocusChanged = { toolbarFocusIndex = it },
       onSources = {
-        viewModel.setSources(it)
-        submitUnsent()
+        viewModel.setSources(it, draft)
         if (catalogueAvailable && (SourceClass.Catalog in it || it.isEmpty())) {
           viewModel.loadSearchable()
         } else {
@@ -442,8 +436,7 @@ fun GlobalSearchScreen(
       rows = rows,
       focusIndex = entry,
       onPick = { picked ->
-        viewModel.setScope(picked)
-        submitUnsent()
+        viewModel.setScope(picked, draft)
         scopePanel = false
       },
       onClose = { scopePanel = false },
@@ -454,8 +447,7 @@ fun GlobalSearchScreen(
     GlobalSearchKindPanel(
       kind = state.kind,
       onPick = {
-        viewModel.setKind(it)
-        submitUnsent()
+        viewModel.setKind(it, draft)
         kindPanel = false
       },
       onClose = { kindPanel = false },

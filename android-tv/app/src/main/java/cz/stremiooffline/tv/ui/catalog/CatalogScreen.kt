@@ -239,7 +239,7 @@ fun CatalogScreen(
               PanelOption(
                 text = catalogOptionText(catalog),
                 selected = index == state.catalogIndex,
-                onClick = { viewModel.select(index); closePanel() },
+                onClick = { openedKey = null; viewModel.select(index); closePanel() },
                 modifier = Modifier
                   .padding(start = ScopeIndent)
                   .testTag(catalogOptionTag(index))
