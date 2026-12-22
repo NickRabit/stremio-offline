@@ -3623,6 +3623,8 @@ export const pl: Catalog = {
   "live.phase.buffering": "Wczytywanie…",
   "live.phase.paused": "Wstrzymano",
   "live.phase.failed": "Telewizor nie mógł odtworzyć tego tytułu.",
+  "live.commandLost": "Telewizor nie zareagował. Spróbuj ponownie.",
+  "live.commandRefused": "Telewizor nie może teraz tego zrobić.",
   "live.back": "10 sekund wstecz",
   "live.forward": "10 sekund do przodu",
   "live.stop": "Zatrzymaj",

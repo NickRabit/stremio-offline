@@ -41,6 +41,7 @@ export function targetTitle(target: { type: "movie" | "series"; id: string; seas
 
 const SILENCE_MS = 45_000;
 const RETRY_MS = [1_000, 2_000, 5_000, 10_000, 30_000];
+const STEADY_MS = 5_000;
 
 /** Reads the events of one `text/event-stream` body. A comment line is a heartbeat: it says only
  *  that the connection is alive. */
@@ -78,13 +79,14 @@ export function followTelevision(id: string, onTarget: (target: LiveTarget | nul
       silence = setTimeout(() => controller.abort(), SILENCE_MS);
     };
     let refused = false;
+    let openedAt = Infinity;
     try {
       heard();
       const response = await fetch(api.liveStreamUrl(id), { signal: controller.signal, headers: { accept: "text/event-stream" }, cache: "no-store" });
       refused = [400, 401, 403, 404].includes(response.status);
       if (response.ok && response.body) {
+        openedAt = Date.now();
         const read = eventReader((event, data) => {
-          attempt = 0;
           if (event === "target" && running === controller && !stopped) onTarget(data as LiveTarget);
         });
         const reader = response.body.getReader();
@@ -100,18 +102,23 @@ export function followTelevision(id: string, onTarget: (target: LiveTarget | nul
     // A device that is no longer this account's is not coming back.
     if (refused) { stopped = true; onTarget(null); return; }
     onTarget({ reachable: false, state: null, ageMs: 0 });
+    if (Date.now() - openedAt >= STEADY_MS) attempt = 0;
     const wait = RETRY_MS[Math.min(attempt, RETRY_MS.length - 1)]!;
     attempt += 1;
     retry = setTimeout(() => void connect(), wait * (0.8 + Math.random() * 0.4));
   };
-  // A page that slept holds a dead connection it does not know about.
+  // A page nobody looks at gives its connection up: a browser has only about six for all its tabs,
+  // and one that slept would be dead without the page knowing.
   const visible = () => {
-    if (document.visibilityState !== "visible") return;
+    clearTimeout(retry);
+    running?.abort();
+    running = undefined;
+    if (stopped || document.visibilityState !== "visible") return;
     attempt = 0;
     void connect();
   };
   document.addEventListener("visibilitychange", visible);
-  void connect();
+  visible();
   return () => {
     stopped = true;
     clearTimeout(retry);

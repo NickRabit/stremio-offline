@@ -93,13 +93,17 @@ fun LiveReceiverEffects(
   LaunchedEffect(receiver, lifecycle) {
     val allowed = TvPreferences(context).playFromPhoneChanges()
     lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-      allowed.collectLatest { on -> if (on) receiver.run() }
+      try {
+        allowed.collectLatest { on -> if (on) receiver.run() }
+      } finally {
+        receiver.away()
+      }
     }
   }
 
   DisposableEffect(receiver, screens, bridge) {
     receiver.screens = screens
-    bridge.onUnresolved = receiver::choosing
+    bridge.onUnresolved = { receiver.choosing(possible = it) }
     onDispose {
       if (receiver.screens === screens) receiver.screens = null
       bridge.onUnresolved = {}
@@ -168,7 +172,7 @@ private class SentTitleScreens(
     asked = true
     act(action)
     delay(STILL_OPENING_MS)
-    if (detailOpen || playerOpen) receiver.choosing() else receiver.left()
+    if (detailOpen || playerOpen) receiver.choosing() else receiver.failed()
   }
 
   override fun cancel() {

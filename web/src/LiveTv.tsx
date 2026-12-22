@@ -27,6 +27,7 @@ export function useLiveTv(): LiveTvValue {
 
 const FRESH_MS = 5 * 60_000;
 const LOST_MS = 2 * 60_000;
+const NOTICE_MS = 5_000;
 const KEPT = "live-remote";
 
 interface Followed { account: string; id: string; name: string }
@@ -199,6 +200,7 @@ function FollowedTelevision({ television, open, onOpen, onGone }: {
 }) {
   useI18n();
   const [target, setTarget] = useState<LiveTarget | null>(null);
+  const [notice, setNotice] = useState("");
   const arrivedAt = useRef(0);
   const goneRef = useRef(onGone);
   goneRef.current = onGone;
@@ -218,12 +220,20 @@ function FollowedTelevision({ television, open, onOpen, onGone }: {
   const send = useCallback(async (action: LiveAction) => {
     const playId = target?.state?.playId;
     if (!playId) return;
-    await api.controlTelevision(television.id, { commandId: commandId(), playId, ...action }).catch(() => undefined);
+    setNotice("");
+    const { result } = await api.controlTelevision(television.id, { commandId: commandId(), playId, ...action })
+      .catch(() => ({ result: "unreachable" as const }));
+    if (result !== "accepted") setNotice(t(result === "unreachable" ? "live.commandLost" : "live.commandRefused"));
   }, [television.id, target?.state?.playId]);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(""), NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [notice]);
 
   const position = () => target?.reachable ? livePosition(target, performance.now() - arrivedAt.current) : target?.state?.position ?? 0;
   const state = target?.state;
-  const status = lost ? t("live.lost")
+  const status = notice ? notice : lost ? t("live.lost")
     : !state ? t("live.sending")
       : state.phase === "playing" ? t("live.playingOn", { tv: television.name })
         : t(`live.phase.${state.phase as Exclude<typeof state.phase, "playing" | "ended">}`);
@@ -256,6 +266,8 @@ function TvRemote({ television, target, status, toggle, position, onSend, onClos
   const [, tick] = useState(0);
   const [scrub, setScrub] = useState<number | null>(null);
   const state = target?.state ?? null;
+  // Nothing here can help: the television needs its own viewer, or another title.
+  const guided = Boolean(target?.reachable && state && ["choosing", "failed"].includes(state.phase));
   const live = Boolean(target?.reachable && state && ["playing", "paused", "buffering"].includes(state.phase));
   useEffect(() => {
     if (state?.phase !== "playing") return;
@@ -278,19 +290,19 @@ function TvRemote({ television, target, status, toggle, position, onSend, onClos
       <div className="dialog-body">
         {state?.poster ? <img className="live-tv-poster" src={state.poster} alt=""/> : <div className="live-tv-poster" aria-hidden="true"><Tv/></div>}
         <strong className="live-tv-title">{state?.title}</strong>
-        <p className="identify-hint" role="status">{status}</p>
-        <div className="live-tv-timeline">
+        <p className={guided ? "live-tv-guide" : "identify-hint"} role="status">{status}</p>
+        {!guided && <><div className="live-tv-timeline">
           <input type="range" min={0} max={Math.max(1, Math.round(state?.duration ?? 0))} value={Math.round(at)} disabled={!live || !state?.duration}
             aria-label={t("player.position")} aria-valuetext={clock(at)}
             onChange={(event) => setScrub(Number(event.target.value))} onPointerUp={seek} onKeyUp={seek} onBlur={seek}/>
-          <span>{clock(at)}</span><span>{clock(state?.duration ?? 0)}</span>
+          <span>{state?.duration ? clock(at) : ""}</span><span>{state?.duration ? clock(state.duration) : ""}</span>
         </div>
         <div className="live-tv-controls">
           <button type="button" disabled={!live} aria-label={t("live.back")} onClick={() => void onSend({ action: "skip", seconds: -10 })}><RotateCcw/> 10</button>
           {toggle}
           <button type="button" disabled={!live} aria-label={t("live.forward")} onClick={() => void onSend({ action: "skip", seconds: 10 })}>10 <RotateCw/></button>
-        </div>
-        {state && state.audio.length > 1 && <label className="live-tv-track"><span>{t("player.audioTrack")}</span>
+        </div></>}
+        {!guided && <div className="live-tv-tracks">{state && state.audio.length > 1 && <label className="live-tv-track"><span>{t("player.audioTrack")}</span>
           <select value={state.audioTrack ?? ""} disabled={!live} onChange={(event) => void onSend({ action: "audio", track: event.target.value })}>
             {state.audioTrack === undefined && <option value=""/>}
             {state.audio.map((track) => <option key={track.id} value={track.id}>{track.label}</option>)}
@@ -299,7 +311,7 @@ function TvRemote({ television, target, status, toggle, position, onSend, onClos
           <select value={state.subtitleTrack ?? ""} disabled={!live} onChange={(event) => void onSend({ action: "subtitle", track: event.target.value || null })}>
             <option value="">{t("player.subtitlesOff")}</option>
             {state.subtitles.map((track) => <option key={track.id} value={track.id}>{track.label}</option>)}
-          </select></label>}
+          </select></label>}</div>}
       </div>
       <footer className="dialog-foot">
         {state?.next && <button type="button" disabled={!live} title={state.next} onClick={() => void onSend({ action: "next" })}><SkipForward/> {t("player.nextEpisode")}</button>}

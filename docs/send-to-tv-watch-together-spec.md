@@ -76,9 +76,8 @@ answer.
 
 **Choice: server-sent events down, ordinary POST and PUT up.** Traffic is mostly one-way, commands
 are rare, and every security gate keeps working without a second implementation. The only place it
-fails is a Quick Tunnel, which Cloudflare offers for testing only. If no `hello` event arrives
-within eight seconds, the client says that the connection does not support live control instead of
-showing an empty list. Long polling over the same subscriptions can be added later if a real
+fails is a Quick Tunnel, which Cloudflare offers for testing only: a television reached through one
+is listed as not answering. Long polling over the same subscriptions can be added later if a real
 installation needs it; it is not built up front.
 
 Sources: [Quick Tunnels](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/),
@@ -110,8 +109,8 @@ Rules:
 - **Bounds.** One receiver stream per device (a new one replaces the old), four streams per session,
   200 in all. A client that lets 64 KB pile up is disconnected.
 - **When it is open.** On the TV while the app is on screen (`STARTED`). On the phone only while
-  the remote or a party is on screen; never as a permanent background connection of every tab,
-  because of the six-connection limit.
+  the remote, its bar or a party is on screen and the page is visible; never as a permanent
+  background connection of every tab, because of the six-connection limit.
 - **Revocation.** A stream is held under the same claim as any request. It is closed by
   `stopOwnedPlayback`, `stopUserSessions`, `permissionsChanged` and account deletion, and every
   heartbeat checks `accessLost` as well. Changes that take away content but not the session (library
@@ -199,7 +198,9 @@ replies, at most five seconds. The answer to the phone is `accepted`, `busy`, `r
    preferred source. If that source is not in its own list, the account's rules pick one, exactly as
    Continue watching does today;
 4. reports `opening`, then `playing` or `failed`. When nothing can be chosen by itself the detail
-   stays open on the television and the phone says "Choose a source on the TV".
+   stays open on the television and the phone says "Choose a source on the TV". A title with no
+   playable source, or one that did not open, is `failed`. A title still opening when the app leaves
+   the screen is dropped.
 
 A short line on the television names the sender: "Playing from *phone name*".
 
@@ -209,7 +210,7 @@ A short line on the television names the sender: "Playing from *phone name*".
 | Browsing, or the idle screen | Opens at once; the idle screen closes as if a key had been pressed |
 | Already playing | The phone asks "*Title* is playing on *TV*. Replace it?" ([decision 2](#decisions)) |
 | Account switched between listing and sending | Refused: the device no longer belongs to the account |
-| The TV goes to sleep while playing | The player parks as today; the phone shows "The TV is asleep" and picks up again when it returns |
+| The TV goes to sleep while playing | The player parks as today; the phone shows that it lost the TV and picks up again when it returns |
 
 **Handing over from the phone's own player.** Some sources allow one connection, so the phone must
 let go before the television opens the source:
@@ -217,8 +218,8 @@ let go before the television opens the source:
 1. the list of televisions is fresh, so the phone already knows whether to ask about replacing;
 2. the phone saves its position, stops its playback session and waits for that to finish;
 3. only then it sends the title with the position;
-4. if the answer is anything but `accepted`, the phone opens the title again at the same position,
-   paused, and says why.
+4. if the answer is anything but `accepted`, the phone stays paused at the same position and says
+   why; Play opens the source again and goes on from there.
 
 ### The remote
 
@@ -230,7 +231,7 @@ let go before the television opens the source:
   dropped, so a late *Stop* never closes the next episode and a late *Next* never skips one.
 - `skip` is relative and applied on the television to the position its own timeline shows, so quick
   repeated taps add up the way remote presses do.
-- Commands are not kept: one that cannot be delivered now fails now.
+- Commands are not kept: one that cannot be delivered now fails now, and the remote says so.
 - The answer to a command is `{result}`, like the answer to *play*. The television replies with the
   state that already includes it, naming the last `commandId`.
 - A command counts as viewer input for *Still watching?*, and can answer that question.
@@ -238,7 +239,8 @@ let go before the television opens the source:
 The television reports with `PUT /api/live/receiver/state`: `null` when nothing plays, otherwise
 `playId`, phase (`opening`, `choosing`, `playing`, `paused`, `buffering`, `ended`, `failed`), name
 and poster, position, duration, speed, the name of the next episode if there is one, and the audio
-and subtitle choices as labels with opaque ids. It sends on every change, and every ten
+and subtitle choices as labels with opaque ids. The end of an episode with another one after it is
+`paused`, because the countdown or *Still watching?* is on screen; `ended` means that nothing follows. It sends on every change, and every ten
 seconds **only while a phone is watching**; the server tells it when the first one arrives and the
 last one leaves. Between reports the phone moves the timeline by itself.
 

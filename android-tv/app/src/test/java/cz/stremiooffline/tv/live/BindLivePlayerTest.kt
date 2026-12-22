@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.drm.DrmSessionManagerProvider
 import androidx.media3.exoplayer.source.MediaSource
@@ -196,6 +197,19 @@ class BindLivePlayerTest {
     until { state()?.title == "Show · E2" && state()?.next == null }
     assertNotEquals(first, state()!!.playId)
     assertEquals(LiveResult.Refused, send(LiveAction.Next))
+  }
+
+  @Test
+  fun `the end of an episode is a pause while the next one is offered`() {
+    mount()
+    val first = state()!!.playId
+    send(LiveAction.Pause)
+    compose.runOnUiThread { player.seekTo(3_599_500); player.play() }
+    until { compose.runOnUiThread<Int> { player.playbackState } == Player.STATE_ENDED }
+    assertEquals("paused", state()?.phase)
+    assertEquals(first, state()?.playId)
+    assertEquals(LiveResult.Accepted, send(LiveAction.Resume))
+    until { api.startedSources.lastOrNull() == "src:Show/E2.mkv" }
   }
 
   @Test

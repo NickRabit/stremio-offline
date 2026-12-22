@@ -1109,7 +1109,7 @@ fun CatalogDetailScreen(
       pick.chosenInPanel = true
     }
     val stream = carried ?: preferredStream
-    if (stream?.playable != true) nextBridge?.fail()
+    if (stream?.playable != true) nextBridge?.fail(choice = rows.any { it.playable })
     if (stream?.playable == true) {
       play(stream)
     } else if (Streams.needsSourceChoice(rows, Streams.ruleIdOf(filters.sort), stream)) {

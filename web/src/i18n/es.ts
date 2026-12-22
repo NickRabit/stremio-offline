@@ -3606,6 +3606,8 @@ export const es: Catalog = {
   "live.phase.buffering": "Cargando…",
   "live.phase.paused": "En pausa",
   "live.phase.failed": "El televisor no ha podido reproducir este título.",
+  "live.commandLost": "La TV no ha respondido. Inténtalo de nuevo.",
+  "live.commandRefused": "La TV no puede hacerlo ahora.",
   "live.back": "Retroceder 10 segundos",
   "live.forward": "Avanzar 10 segundos",
   "live.stop": "Detener",

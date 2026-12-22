@@ -113,13 +113,37 @@ describe("following a television", () => {
     stop();
   });
 
-  it("connects anew when the page comes back to the screen", async () => {
-    const stop = followTelevision("tv", vi.fn());
+  it("holds no connection while the page is hidden, and connects anew when it is back", async () => {
+    const seen = vi.fn();
+    const stop = followTelevision("tv", seen);
     await settle();
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(streams[0]!.signal.aborted).toBe(true);
+    expect(streams).toHaveLength(1);
+    // Nobody lost the television; nobody was looking.
+    expect(seen).not.toHaveBeenCalled();
+    visibility.mockReturnValue("visible");
     document.dispatchEvent(new Event("visibilitychange"));
     await settle();
-    expect(streams[0]!.signal.aborted).toBe(true);
     expect(streams).toHaveLength(2);
+    stop();
+  });
+
+  it("waits longer each time a connection is taken from it at once", async () => {
+    const stop = followTelevision("tv", vi.fn());
+    for (const wait of [1_000, 2_000, 5_000]) {
+      await settle();
+      const before = streams.length;
+      streams.at(-1)!.send(event({ reachable: true, state, ageMs: 0 }));
+      await settle();
+      streams.at(-1)!.end();
+      await vi.advanceTimersByTimeAsync(wait - 1);
+      expect(streams).toHaveLength(before);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(streams).toHaveLength(before + 1);
+    }
     stop();
   });
 });

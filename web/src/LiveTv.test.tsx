@@ -26,6 +26,7 @@ let plays: Array<Record<string, unknown>>;
 let commands: Array<Record<string, unknown>>;
 let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
 let answers: boolean[];
+let commandResult: string;
 
 const flush = async () => { for (let pass = 0; pass < 6; pass += 1) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); }); };
 const show = async (target: Partial<LiveTarget>) => {
@@ -57,6 +58,7 @@ beforeEach(() => {
   results = [];
   plays = [];
   commands = [];
+  commandResult = "accepted";
   answers = [];
   stream = undefined;
   vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
@@ -64,7 +66,7 @@ beforeEach(() => {
     if (path === "/api/live/targets") return json({ targets });
     if (path === "/api/live") return new Response(new ReadableStream<Uint8Array>({ start: (control) => { stream = control; } }));
     if (path.endsWith("/play")) { plays.push(JSON.parse(String(init!.body))); return json({ result: results.shift() ?? "accepted" }); }
-    if (path.endsWith("/command")) { commands.push(JSON.parse(String(init!.body))); return json({ result: "accepted" }); }
+    if (path.endsWith("/command")) { commands.push(JSON.parse(String(init!.body))); return json({ result: commandResult }); }
     return json({}, 404);
   }));
   host = document.createElement("div");
@@ -192,8 +194,24 @@ describe("the remote", () => {
     expect(commands[0]).toMatchObject({ action: "resume" });
     await show({ state: { ...playing, phase: "choosing" } });
     expect(remote()?.querySelector('[role="status"]')?.textContent).toBe("Choose a source on the TV");
-    expect(button("Forward 10 seconds")?.disabled).toBe(true);
+    // Nothing to control yet, so nothing is offered but leaving.
+    expect(button("Forward 10 seconds")).toBeUndefined();
+    expect(document.querySelector(".live-tv-timeline")).toBeNull();
     expect(button("Stop")?.disabled).toBe(false);
+  });
+
+  it("says when the television did not do what was asked", async () => {
+    await start();
+    const status = () => remote()?.querySelector('[role="status"]')?.textContent;
+    commandResult = "unreachable";
+    await click(button("Pause"));
+    expect(status()).toBe("The TV did not get that. Try again.");
+    commandResult = "refused";
+    await click(button("Next episode") ?? button("Pause"));
+    expect(status()).toBe("The TV cannot do that right now.");
+    commandResult = "accepted";
+    await click(button("Pause"));
+    expect(status()).not.toContain("cannot");
   });
 
   it("seeks once, when the finger leaves the timeline", async () => {

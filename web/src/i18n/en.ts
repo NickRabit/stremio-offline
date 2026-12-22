@@ -3669,6 +3669,8 @@ export const en = {
   "live.phase.buffering": "Loading…",
   "live.phase.paused": "Paused",
   "live.phase.failed": "The TV could not play this title.",
+  "live.commandLost": "The TV did not get that. Try again.",
+  "live.commandRefused": "The TV cannot do that right now.",
   "live.back": "Back 10 seconds",
   "live.forward": "Forward 10 seconds",
   "live.stop": "Stop",

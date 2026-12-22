@@ -2537,8 +2537,10 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
       ...onTv,
       ...(at > 0 ? { position: Math.round(at * 10) / 10 } : {}),
       ...(audioPreferenceRef.current ? { audio: audioPreferenceRef.current } : {}),
-      ...(subtitleValue === "off" || subtitlesHidden ? { subtitle: null }
-        : subtitlePreferenceRef.current ? { subtitle: subtitlePreferenceRef.current } : {}),
+      // Off only when the viewer turned them off. A source without the right subtitles shows none
+      // either, and says nothing about the ones the television finds.
+      ...(subtitlesHidden || subtitlePreferenceRef.current === null ? { subtitle: null }
+        : subtitleValue !== "off" ? { subtitle: subtitlePreferenceRef.current } : {}),
       release: async () => {
         const id = sessionRef.current;
         if (!id) return;

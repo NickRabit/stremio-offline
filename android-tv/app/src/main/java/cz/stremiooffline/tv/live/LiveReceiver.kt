@@ -96,6 +96,8 @@ class LiveReceiver(
   private var reportedAt: Long? = null
   private val changes = Channel<Unit>(Channel.CONFLATED)
   private val sending = Mutex()
+  /** The report on its way. An answer the server waits for takes its place. */
+  private var reporting: Job? = null
 
   /** Keeps the channel open until it is cancelled, or until the server says it is not for this
    *  television: an older server without the channel, a restricted one, an ended session. */
@@ -166,11 +168,29 @@ class LiveReceiver(
     touch()
   }
 
-  /** The sent title is open but nothing can start by itself. */
-  fun choosing() {
+  /** The sent title is open but does not start by itself: the viewer has to choose a source, or
+   *  there is none [possible]. */
+  fun choosing(possible: Boolean = true) {
     val waiting = sent?.takeIf { it.phase == LivePhase.Opening } ?: return
-    waiting.phase = LivePhase.Choosing
+    waiting.phase = if (possible) LivePhase.Choosing else LivePhase.Failed
     touch()
+  }
+
+  /** Nothing opened. The phone is told so for a while, because no screen here shows it. */
+  suspend fun failed() {
+    val waiting = sent ?: return
+    waiting.phase = LivePhase.Failed
+    touch()
+    delay(FAILED_SHOWN_MS)
+    if (sent === waiting) left()
+  }
+
+  /** The app left the screen: a title still opening must not start when somebody comes back. */
+  fun away() {
+    if (sent?.phase != LivePhase.Opening) return
+    opening?.cancel()
+    sent = null
+    screens?.cancel()
   }
 
   /** The sent title is off the screen without having played. */
@@ -183,9 +203,11 @@ class LiveReceiver(
   /** Gives the play of a sent title the place and the tracks the phone was at. */
   fun dress(target: PlayTarget): PlayTarget {
     val request = sent?.request ?: return target
-    val episode = (request.title as? LiveTitle.Title)?.episode
-    // The viewer picked another episode on the television: the phone's place is not its place.
-    if (episode != null && target.subtitleTarget?.endsWith(":$episode") == false) return target
+    if (!plays(target, request.title)) {
+      // The viewer went on to something else here: neither its place nor its id is the phone's.
+      left()
+      return target
+    }
     val subtitle = request.subtitle
     return target.copy(
       startAt = request.position,
@@ -195,6 +217,19 @@ class LiveReceiver(
         TrackPreferences(request.audio, subtitle?.language, subtitleOff = subtitle != null && subtitle.language == null)
       },
     )
+  }
+
+  private fun plays(target: PlayTarget, title: LiveTitle): Boolean = when (title) {
+    is LiveTitle.File -> target.path == title.path
+    is LiveTitle.Remote -> target.remoteItem?.let { it.libraryId == title.libraryId && it.itemId == title.itemId } == true
+    is LiveTitle.Title -> target.subtitleTarget?.let { video ->
+      when {
+        title.season == null || title.episode == null -> video == title.id
+        video.startsWith("${title.id}:") -> video == "${title.id}:${title.season}:${title.episode}"
+        // An addon may name its episodes in its own way; the number is all there is to go by.
+        else -> video.endsWith(":${title.episode}")
+      }
+    } != false
   }
 
   fun state(): LiveStateDto? {
@@ -256,7 +291,7 @@ class LiveReceiver(
         throw cancelled
       } catch (error: Exception) {
         AppLog.warn("Sent title failed to open", mapOf("type" to error.javaClass.name))
-        if (sent === waiting) left()
+        if (sent === waiting) failed()
       }
     }
     return LiveResult.Accepted
@@ -283,6 +318,7 @@ class LiveReceiver(
   }
 
   private fun reply(id: String, result: LiveResult) {
+    reporting?.cancel()
     scope.launch {
       send { api.liveReply(id, result, it) }
     }
@@ -314,7 +350,13 @@ class LiveReceiver(
     touch()
     for (change in changes) {
       if (!due()) continue
-      if (!send { api.liveReport(it) }) {
+      var arrived = false
+      val call = launch { arrived = send { api.liveReport(it) } }
+      reporting = call
+      call.join()
+      // The answer that took its place carries the same news.
+      if (call.isCancelled) continue
+      if (!arrived) {
         reportedAt = null
         delay(REPORT_RETRY_MS)
       } else {
@@ -351,6 +393,7 @@ class LiveReceiver(
     const val REPORT_GAP_MS = 250L
     const val REPORT_RETRY_MS = 5_000L
     const val REPORT_EVERY_MS = 10_000L
+    const val FAILED_SHOWN_MS = 20_000L
     const val STEADY_MS = 5_000L
     const val POSITION_SLACK_SECONDS = 1.5
     const val MAX_SECONDS = 48 * 3600.0

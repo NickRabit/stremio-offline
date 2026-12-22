@@ -12,12 +12,14 @@ import cz.stremiooffline.tv.data.LiveStateDto
 import cz.stremiooffline.tv.data.LiveSubtitle
 import cz.stremiooffline.tv.data.LiveTitle
 import cz.stremiooffline.tv.data.LiveTrackDto
+import cz.stremiooffline.tv.data.RemoteItemContext
 import cz.stremiooffline.tv.playback.TrackPreferences
 import cz.stremiooffline.tv.ui.detail.PlayTarget
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -39,6 +41,7 @@ class LiveReceiverTest {
     val replies = mutableListOf<Triple<String, LiveResult, LiveStateDto?>>()
     val reports = mutableListOf<LiveStateDto?>()
     var reportFailure: ApiError? = null
+    var reportTakes = 0L
 
     override fun liveEvents(): Flow<LiveEvent> = flow {
       connections++
@@ -54,6 +57,7 @@ class LiveReceiverTest {
 
     override suspend fun liveReport(state: LiveStateDto?) {
       reports += state
+      delay(reportTakes)
       reportFailure?.let { throw it }
     }
   }
@@ -130,8 +134,32 @@ class LiveReceiverTest {
   fun `another episode chosen on the television does not take the place of the sent one`() = rig {
     say(play().copy(title = LiveTitle.Title("series", "tt9", 1, 2)))
     fun target(id: String) = receiver.dress(PlayTarget(key = "k", title = "E", resume = true, subtitleTarget = id)).startAt
-    assertNull(target("tt9:1:3"))
     assertEquals(42.0, target("tt9:1:2")!!, 0.0)
+    assertEquals(42.0, target("other:77:2")!!, 0.0)
+    assertNull(target("tt9:2:2"))
+    // Whatever plays now is the viewer's own.
+    assertNull(receiver.state())
+    assertNull(target("tt9:1:2"))
+  }
+
+  @Test
+  fun `another title chosen on the television is a play of its own`() = rig {
+    val others = listOf(
+      LiveTitle.Title("movie", "tt1") to PlayTarget(key = "movie:tt2", title = "It", resume = true, subtitleTarget = "tt2"),
+      LiveTitle.File("A.mkv") to PlayTarget(key = "k", title = "B", resume = true, path = "B.mkv"),
+      LiveTitle.Remote("lib", "a") to PlayTarget(key = "k", title = "B", resume = true, remoteItem = RemoteItemContext("lib", "b")),
+    )
+    others.forEachIndexed { index, (title, other) ->
+      say(play("play-100$index").copy(title = title))
+      receiver.choosing()
+      val asked = receiver.state()!!.playId
+      assertNull(receiver.dress(other).startAt)
+      receiver.attach(Port(shot))
+      assertNotEquals(asked, receiver.state()!!.playId)
+      receiver.detach(Port(shot))
+      say(LiveEvent.Command("stop-100$index", asked, LiveAction.Stop))
+      assertEquals(LiveResult.Refused, api.replies.last().second)
+    }
   }
 
   @Test
@@ -200,7 +228,7 @@ class LiveReceiverTest {
   }
 
   @Test
-  fun `a title that needs a choice says so, and one that cannot open or is left ends`() = rig {
+  fun `a title that needs a choice says so, and one that cannot open says that for a while`() = rig {
     say(play())
     receiver.choosing()
     assertEquals("choosing", receiver.state()?.phase)
@@ -208,7 +236,41 @@ class LiveReceiverTest {
     assertNull(receiver.state())
     screens.failure = ApiError(ApiFailure.NotFound)
     say(play("play-0002"))
+    assertEquals("failed", receiver.state()?.phase)
+    after(LiveReceiver.FAILED_SHOWN_MS)
     assertNull(receiver.state())
+    say(play("play-0003"))
+    receiver.choosing(possible = false)
+    assertEquals("failed", receiver.state()?.phase)
+  }
+
+  @Test
+  fun `a title still opening when the app leaves the screen never starts later`() = rig {
+    say(play())
+    receiver.away()
+    assertNull(receiver.state())
+    assertEquals(1, screens.cancelled)
+    receiver.attach(Port(shot))
+    receiver.away()
+    assertEquals("playing", receiver.state()?.phase)
+    assertEquals(1, screens.cancelled)
+  }
+
+  @Test
+  fun `an answer does not wait behind a slow report`() = rig {
+    receiver.attach(Port(shot))
+    after(1_000)
+    api.reportTakes = 8_000
+    receiver.attach(Port(shot.copy(phase = LivePhase.Paused)))
+    after(500)
+    say(LiveEvent.Probe("probe-0001"))
+    assertEquals("paused", api.replies.single().third?.phase)
+    api.reportTakes = 0
+    after(2_000)
+    assertEquals(1, api.connections)
+    receiver.attach(Port(shot.copy(phase = LivePhase.Buffering)))
+    after(1_000)
+    assertEquals("buffering", api.reports.last()?.phase)
   }
 
   @Test

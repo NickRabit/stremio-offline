@@ -4096,7 +4096,7 @@ describe("Player handing over to a television", () => {
   /** Everything that reached the server for the hand-over, in order. */
   let order: string[];
   let result: string;
-  const mount = async () => {
+  const mount = async (over: Partial<Parameters<typeof Player>[0]> = {}) => {
     sent = [];
     order = [];
     const inner = globalThis.fetch as typeof fetch;
@@ -4114,7 +4114,7 @@ describe("Player handing over to a television", () => {
       return inner(input, init);
     }));
     const onClose = vi.fn();
-    const value = props({ stream: addonRow({ stableKey: "cinema-4k" }), progressKey: "movie:tt1", tvTitle: title, onClose });
+    const value = props({ stream: addonRow({ stableKey: "cinema-4k" }), progressKey: "movie:tt1", tvTitle: title, onClose, ...over });
     await act(async () => { root.render(<LiveTvProvider account="owner" enabled><Player {...value}/></LiveTvProvider>); });
     await settle();
     const video = host.querySelector<HTMLVideoElement>("video")!;
@@ -4135,8 +4135,16 @@ describe("Player handing over to a television", () => {
     result = "accepted";
     const { onClose } = await mount();
     expect(order.slice(0, 3)).toEqual(["progress", "stop", "play"]);
-    expect(sent[0]).toMatchObject({ title, source: "cinema-4k", position: 42, subtitle: null });
+    expect(sent[0]).toMatchObject({ title, source: "cinema-4k", position: 42 });
+    // This source has no subtitles; nobody turned them off, so the television looks for its own.
+    expect(sent[0]).not.toHaveProperty("subtitle");
     expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("tells the television to show no subtitles when the viewer turned them off", async () => {
+    result = "accepted";
+    await mount({ subtitleLanguage: null as never });
+    expect(sent[0]).toMatchObject({ subtitle: null });
   });
 
   it("stays paused where it was when the television refuses, and Play goes on from there", async () => {

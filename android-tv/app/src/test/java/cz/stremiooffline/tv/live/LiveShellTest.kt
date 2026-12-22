@@ -187,11 +187,11 @@ class LiveShellTest {
   }
 
   @Test
-  fun `a title with nothing to start says that the television has to choose, until it is left`() {
+  fun `a title without a source says that it cannot play, until it is left`() {
     val api = phone().apply { addonStreams["movie:tt1|s"] = emptyList() }
     mount(api)
     api.say(movie)
-    compose.waitUntil(10_000) { api.state?.phase == "choosing" }
+    compose.waitUntil(10_000) { api.state?.phase == "failed" }
     assertTrue(shown(TagCatalogPrimary))
     scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
     compose.waitUntil(5_000) { api.state == null }

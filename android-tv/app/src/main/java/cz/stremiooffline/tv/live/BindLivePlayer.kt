@@ -88,7 +88,8 @@ private class PlayerPort(
         state.error != null -> LivePhase.Failed
         !state.started -> LivePhase.Opening
         waiting || state.switching || state.handover -> LivePhase.Buffering
-        ended -> LivePhase.Ended
+        // The countdown or the question before the next episode: the play goes on after it.
+        ended -> if (next == null) LivePhase.Ended else LivePhase.Paused
         !player.playWhenReady -> LivePhase.Paused
         player.playbackState == Player.STATE_READY -> LivePhase.Playing
         else -> LivePhase.Buffering
@@ -120,7 +121,9 @@ private class PlayerPort(
     when (action) {
       LiveAction.Stop -> Unit
       LiveAction.Pause -> player.pause()
-      LiveAction.Resume -> if (!player.playWhenReady) {
+      LiveAction.Resume -> if (ended && next != null && !waiting) {
+        onNext()
+      } else if (!player.playWhenReady) {
         controller.onPlayRequested()
         player.play()
       }

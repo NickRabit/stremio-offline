@@ -3623,6 +3623,8 @@ export const ru: Catalog = {
   "live.phase.buffering": "Загрузка…",
   "live.phase.paused": "Пауза",
   "live.phase.failed": "Телевизору не удалось воспроизвести это название.",
+  "live.commandLost": "Телевизор не ответил. Попробуйте ещё раз.",
+  "live.commandRefused": "Телевизор сейчас не может это сделать.",
   "live.back": "Назад на 10 секунд",
   "live.forward": "Вперёд на 10 секунд",
   "live.stop": "Остановить",

@@ -3620,6 +3620,8 @@ export const sk: Catalog = {
   "live.phase.buffering": "Načítavam…",
   "live.phase.paused": "Pozastavené",
   "live.phase.failed": "Televízia tento titul neprehrala.",
+  "live.commandLost": "Televízor na to nezareagoval. Skúste to znova.",
+  "live.commandRefused": "Televízor to teraz nemôže urobiť.",
   "live.back": "Späť o 10 sekúnd",
   "live.forward": "Vpred o 10 sekúnd",
   "live.stop": "Zastaviť",

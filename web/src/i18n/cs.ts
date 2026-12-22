@@ -3676,6 +3676,8 @@ export const cs: Catalog = {
   "live.phase.buffering": "Načítám…",
   "live.phase.paused": "Pozastaveno",
   "live.phase.failed": "Televize tento titul nepřehrála.",
+  "live.commandLost": "Televize na to nezareagovala. Zkuste to znovu.",
+  "live.commandRefused": "Televize to teď nemůže udělat.",
   "live.back": "Zpět o 10 sekund",
   "live.forward": "Vpřed o 10 sekund",
   "live.stop": "Zastavit",
