@@ -231,6 +231,7 @@ fun PlayerScreen(
   var startPaused by remember { mutableStateOf(false) }
   // The window lost its target while a screensaver or another activity covered it.
   var reclaimFocus by remember { mutableIntStateOf(0) }
+  var steered by remember { mutableStateOf<SteeredSeek?>(null) }
   var settings by remember { mutableStateOf(SettingsResponse()) }
   var rawSegments by remember(target.key) { mutableStateOf<IntroSegmentsDto?>(null) }
   val segments = remember(rawSegments, state.duration) { fitSegments(rawSegments, state.duration) }
@@ -1062,6 +1063,10 @@ fun PlayerScreen(
     waiting = advancing,
     ended = ended,
     onInput = stillWatching::noteInput,
+    onSeek = {
+      steered = it
+      timelinePosition = controller.shownPosition
+    },
     onNext = { startNext() },
     onLeave = leave,
   )
@@ -1510,6 +1515,7 @@ fun PlayerScreen(
     eyebrow = if (state.started) stringResource(pathLabel(diagPath(state.mode, state.copyAudio))) else "",
     playFocus = playFocus,
     reclaimFocus = reclaimFocus,
+    steered = steered,
     seekKept = state.seekKept,
     trackKept = state.trackKept,
     sourceKept = sourceKept,

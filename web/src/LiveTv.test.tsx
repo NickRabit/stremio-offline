@@ -27,6 +27,7 @@ let commands: Array<Record<string, unknown>>;
 let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
 let answers: boolean[];
 let commandResult: string;
+let commandAnswer: Promise<unknown> | undefined;
 
 const flush = async () => { for (let pass = 0; pass < 6; pass += 1) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); }); };
 const show = async (target: Partial<LiveTarget>) => {
@@ -59,6 +60,7 @@ beforeEach(() => {
   plays = [];
   commands = [];
   commandResult = "accepted";
+  commandAnswer = undefined;
   answers = [];
   stream = undefined;
   vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
@@ -66,7 +68,7 @@ beforeEach(() => {
     if (path === "/api/live/targets") return json({ targets });
     if (path === "/api/live") return new Response(new ReadableStream<Uint8Array>({ start: (control) => { stream = control; } }));
     if (path.endsWith("/play")) { plays.push(JSON.parse(String(init!.body))); return json({ result: results.shift() ?? "accepted" }); }
-    if (path.endsWith("/command")) { commands.push(JSON.parse(String(init!.body))); return json({ result: commandResult }); }
+    if (path.endsWith("/command")) { commands.push(JSON.parse(String(init!.body))); await commandAnswer; return json({ result: commandResult }); }
     return json({}, 404);
   }));
   host = document.createElement("div");
@@ -214,50 +216,58 @@ describe("the remote", () => {
     expect(status()).not.toContain("cannot");
   });
 
-  it("seeks once, when the finger leaves the timeline", async () => {
+  const finger = async (type: string, x: number) => {
+    const bar = document.querySelector<HTMLElement>(".live-tv-timeline [role=slider]")!;
+    bar.getBoundingClientRect = () => ({ left: 0, width: 100 }) as DOMRect;
+    await act(async () => { bar.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x })); });
+  };
+  const shown = () => document.querySelector(".live-tv-timeline>span")?.textContent;
+
+  it("follows the finger and seeks once, when it leaves the timeline", async () => {
     await start();
-    const slider = document.querySelector<HTMLInputElement>(".live-tv-timeline input")!;
-    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
-    for (const value of ["1000", "2000"]) await act(async () => { set.call(slider, value); slider.dispatchEvent(new Event("input", { bubbles: true })); });
+    const from = shown();
+    await finger("pointerdown", 50);
+    expect(shown()).toBe(from);
+    for (const x of [60, 70, 75]) await finger("pointermove", x);
+    expect(shown()).not.toBe(from);
     expect(commands).toEqual([]);
-    await act(async () => { slider.dispatchEvent(new Event("pointerup", { bubbles: true })); });
+    await finger("pointerup", 75);
     await flush();
     expect(commands).toHaveLength(1);
-    expect(commands[0]).toMatchObject({ action: "seek", position: 2000 });
-    await act(async () => { slider.dispatchEvent(new Event("change", { bubbles: true })); });
-    expect(commands).toHaveLength(1);
+    expect(commands[0]).toMatchObject({ action: "seek" });
   });
 
-  it("seeks on a tap, which an iPhone turns into a value only after the finger is up", async () => {
+  it("seeks to the place that was tapped", async () => {
     await start();
-    const slider = document.querySelector<HTMLInputElement>(".live-tv-timeline input")!;
-    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
-    await act(async () => {
-      slider.dispatchEvent(new Event("pointerdown", { bubbles: true }));
-      slider.dispatchEvent(new Event("pointerup", { bubbles: true }));
-    });
-    await act(async () => { set.call(slider, "758"); slider.dispatchEvent(new Event("input", { bubbles: true })); });
-    await act(async () => { slider.dispatchEvent(new Event("change", { bubbles: true })); });
+    await finger("pointerdown", 50);
+    await finger("pointerup", 50);
     await flush();
     expect(commands).toHaveLength(1);
-    expect(commands[0]).toMatchObject({ action: "seek", position: 758 });
+    expect(commands[0]).toMatchObject({ action: "seek", position: playing.duration / 2 });
   });
 
-  it("seeks once when an arrow key is held down", async () => {
-    await start();
-    const slider = document.querySelector<HTMLInputElement>(".live-tv-timeline input")!;
-    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
-    for (const value of ["1000", "1001"]) await act(async () => {
-      slider.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
-      set.call(slider, value);
-      slider.dispatchEvent(new Event("input", { bubbles: true }));
-      slider.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    expect(commands).toEqual([]);
-    await act(async () => { slider.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowRight", bubbles: true })); });
+  it("shows at once where a step goes, and says so while the television still gets there", async () => {
+    await start({ phase: "paused" });
+    expect(shown()).toBe("10:00");
+    let arrive = () => {};
+    commandAnswer = new Promise((done) => { arrive = () => done(undefined); });
+    await click(button("Forward 10 seconds"));
+    await click(button("Forward 10 seconds"));
+    expect(shown()).toBe("10:20");
+    expect(commands.map(({ action, seconds }) => [action, seconds])).toEqual([["skip", 10], ["skip", 10]]);
+    await show({ state: { ...playing, phase: "buffering", position: 620 } });
+    arrive();
     await flush();
-    expect(commands).toHaveLength(1);
-    expect(commands[0]).toMatchObject({ action: "seek", position: 1001 });
+    expect(remote()?.querySelector('[role="status"]')?.textContent).toBe("Moving to 10:20…");
+    await show({ state: { ...playing, phase: "buffering", position: 900 } });
+    expect(remote()?.querySelector('[role="status"]')?.textContent).toBe("Loading…");
+  });
+
+  it("steps with the arrow keys", async () => {
+    await start();
+    const slider = document.querySelector(".live-tv-timeline [role=slider]")!;
+    await act(async () => { slider.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true })); });
+    expect(commands[0]).toMatchObject({ action: "skip", seconds: -10 });
   });
 
   it("leaves a bar behind when closed, which brings it back", async () => {

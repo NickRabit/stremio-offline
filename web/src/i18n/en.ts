@@ -3667,6 +3667,7 @@ export const en = {
   "live.phase.opening": "Opening on the TV…",
   "live.phase.choosing": "Choose a source on the TV",
   "live.phase.buffering": "Loading…",
+  "live.movingTo": "Moving to {time}…",
   "live.phase.paused": "Paused",
   "live.phase.failed": "The TV could not play this title.",
   "live.commandLost": "The TV did not get that. Try again.",

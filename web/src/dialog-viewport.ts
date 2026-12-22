@@ -29,8 +29,6 @@ export function useDialogViewport(ref: RefObject<HTMLElement | null>) {
     if (locks++ === 0) document.documentElement.classList.add("dialog-locked");
     const overlay = ref.current;
     const onTouchMove = (event: TouchEvent) => {
-      // Cancelling the move would take the thumb of a slider from the finger.
-      if (event.target instanceof HTMLInputElement && event.target.type === "range") return;
       if (overlay && !scrollableAncestor(event.target, overlay)) event.preventDefault();
     };
     overlay?.addEventListener("touchmove", onTouchMove, { passive: false });

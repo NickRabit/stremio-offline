@@ -4,6 +4,7 @@ import { ChevronRight, Pause, Play, RotateCcw, RotateCw, SkipForward, Square, Tv
 import { api, ApiError, describeError } from "./api";
 import { useDialogFocus } from "./dialog-focus";
 import { useDialogViewport } from "./dialog-viewport";
+import { TimelineBar } from "./TimelineBar";
 import { t, useI18n } from "./i18n";
 import { commandId, followTelevision, livePosition, type TvRequest } from "./live-tv";
 import type { LiveAction, LiveTarget, LiveTelevision, LiveTitle } from "./types";
@@ -264,7 +265,9 @@ function TvRemote({ television, target, status, toggle, position, onSend, onClos
   useDialogFocus(overlay, onClose);
   useDialogViewport(overlay);
   const [, tick] = useState(0);
-  const [scrub, setScrub] = useState<number | null>(null);
+  /** Where the finger holds the timeline, or where the television was just told to go. */
+  const [aim, setAim] = useState<number | null>(null);
+  const [goal, setGoal] = useState<number | null>(null);
   const state = target?.state ?? null;
   // Nothing here can help: the television needs its own viewer, or another title.
   const guided = Boolean(target?.reachable && state && ["choosing", "failed"].includes(state.phase));
@@ -274,27 +277,16 @@ function TvRemote({ television, target, status, toggle, position, onSend, onClos
     const timer = setInterval(() => tick((value) => value + 1), 500);
     return () => clearInterval(timer);
   }, [state?.phase]);
-  const slider = useRef<HTMLInputElement | null>(null);
-  const wanted = useRef<number | null>(null);
-  const keyHeld = useRef(false);
-  const seek = () => {
-    const position = wanted.current;
-    if (position === null) return;
-    wanted.current = null;
-    void onSend({ action: "seek", position }).finally(() => setScrub((current) => current === position ? null : current));
+  const at = aim ?? position();
+  const go = (to: number, action: LiveAction) => {
+    setAim(to);
+    setGoal(to);
+    void onSend(action).finally(() => setAim((current) => current === to ? null : current));
   };
-  const seekRef = useRef(seek);
-  seekRef.current = seek;
-  // A tap on an iPhone moves the slider only after the finger is up. The browser's own `change`
-  // comes last everywhere; React's onChange is the `input` event.
-  useEffect(() => {
-    const input = slider.current;
-    if (!input || guided) return;
-    const settled = () => { if (!keyHeld.current) seekRef.current(); };
-    input.addEventListener("change", settled);
-    return () => input.removeEventListener("change", settled);
-  }, [guided]);
-  const at = scrub ?? position();
+  const skip = (seconds: number) => {
+    if (live) go(Math.min(state?.duration || Infinity, Math.max(0, at + seconds)), { action: "skip", seconds });
+  };
+  const moving = state?.phase === "buffering" && goal !== null && Math.abs(goal - state.position) < 2;
 
   return createPortal(<div ref={overlay} tabIndex={-1} className="identify-overlay" role="dialog" aria-modal="true" aria-label={t("live.remote")}
     onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
@@ -306,19 +298,22 @@ function TvRemote({ television, target, status, toggle, position, onSend, onClos
       <div className="dialog-body">
         {state?.poster ? <img className="live-tv-poster" src={state.poster} alt=""/> : <div className="live-tv-poster" aria-hidden="true"><Tv/></div>}
         <strong className="live-tv-title">{state?.title}</strong>
-        <p className={guided ? "live-tv-guide" : "identify-hint"} role="status">{status}</p>
+        <p className={guided ? "live-tv-guide" : "identify-hint"} role="status">{moving ? t("live.movingTo", { time: clock(goal) }) : status}</p>
         {!guided && <><div className="live-tv-timeline">
-          <input ref={slider} type="range" min={0} max={Math.max(1, Math.round(state?.duration ?? 0))} value={Math.round(at)} disabled={!live || !state?.duration}
-            aria-label={t("player.position")} aria-valuetext={clock(at)}
-            onChange={(event) => { wanted.current = Number(event.target.value); setScrub(wanted.current); }}
-            onKeyDown={() => { keyHeld.current = true; }} onKeyUp={() => { keyHeld.current = false; seek(); }}
-            onPointerUp={seek} onBlur={() => { keyHeld.current = false; seek(); }}/>
+          <div onKeyDown={(event) => {
+            if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+            event.preventDefault();
+            skip(event.key === "ArrowLeft" ? -10 : 10);
+          }}>
+            <TimelineBar value={at} max={state?.duration ?? 0} disabled={!live || !state?.duration} onScrub={setAim}
+              onSeek={(to) => go(to, { action: "seek", position: to })}/>
+          </div>
           <span>{state?.duration ? clock(at) : ""}</span><span>{state?.duration ? clock(state.duration) : ""}</span>
         </div>
         <div className="live-tv-controls">
-          <button type="button" disabled={!live} aria-label={t("live.back")} onClick={() => void onSend({ action: "skip", seconds: -10 })}><RotateCcw/> 10</button>
+          <button type="button" disabled={!live} aria-label={t("live.back")} onClick={() => skip(-10)}><RotateCcw/> 10</button>
           {toggle}
-          <button type="button" disabled={!live} aria-label={t("live.forward")} onClick={() => void onSend({ action: "skip", seconds: 10 })}>10 <RotateCw/></button>
+          <button type="button" disabled={!live} aria-label={t("live.forward")} onClick={() => skip(10)}>10 <RotateCw/></button>
         </div></>}
         {!guided && <div className="live-tv-tracks">{state && state.audio.length > 1 && <label className="live-tv-track"><span>{t("player.audioTrack")}</span>
           <select value={state.audioTrack ?? ""} disabled={!live} onChange={(event) => void onSend({ action: "audio", track: event.target.value })}>

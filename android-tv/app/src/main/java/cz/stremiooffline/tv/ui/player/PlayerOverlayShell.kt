@@ -53,6 +53,9 @@ private const val BUBBLE_MS = 900L
 /** How long the seek timeline stays up after the seek is sent, with the controls hidden. */
 const val SEEK_STRIP_MS = 2_000L
 
+/** A seek sent from a phone. [moving] is true until the picture can go on from the new place. */
+class SteeredSeek(val seconds: Long, val moving: () -> Boolean)
+
 /** How long the refused-seek message stays up, as the web shows it. */
 const val SEEK_KEPT_MS = 3_000L
 
@@ -94,6 +97,8 @@ fun PlayerOverlayShell(
   /** Bumped when the window comes back, including from the screensaver, so the remote has a
    *  target again even if the controls never left. */
   reclaimFocus: Int = 0,
+  /** A seek made from elsewhere, shown as one of the remote's own. */
+  steered: SteeredSeek? = null,
   /** Bumped when the server refused a seek or a track change; the message shows for [SEEK_KEPT_MS]. */
   seekKept: Int = 0,
   trackKept: Int = 0,
@@ -206,6 +211,14 @@ fun PlayerOverlayShell(
     if (stripToken == 0) return@LaunchedEffect
     stripShown = true
     delay(PlaybackController.SEEK_DEBOUNCE_MS + SEEK_STRIP_MS)
+    stripShown = false
+  }
+  LaunchedEffect(steered) {
+    if (steered == null) return@LaunchedEffect
+    bubble = seekBubble(steered.seconds)
+    stripShown = true
+    delay(PlaybackController.SEEK_DEBOUNCE_MS + SEEK_STRIP_MS)
+    while (steered.moving()) delay(200)
     stripShown = false
   }
   LaunchedEffect(showControls) {

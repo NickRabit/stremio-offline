@@ -3621,6 +3621,7 @@ export const pl: Catalog = {
   "live.phase.opening": "Otwieranie na telewizorze…",
   "live.phase.choosing": "Wybierz źródło na telewizorze",
   "live.phase.buffering": "Wczytywanie…",
+  "live.movingTo": "Przechodzenie do {time}…",
   "live.phase.paused": "Wstrzymano",
   "live.phase.failed": "Telewizor nie mógł odtworzyć tego tytułu.",
   "live.commandLost": "Telewizor nie zareagował. Spróbuj ponownie.",

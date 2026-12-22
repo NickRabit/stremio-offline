@@ -3618,6 +3618,7 @@ export const sk: Catalog = {
   "live.phase.opening": "Otváram na televízii…",
   "live.phase.choosing": "Vyberte zdroj na televízii",
   "live.phase.buffering": "Načítavam…",
+  "live.movingTo": "Presúvam na {time}…",
   "live.phase.paused": "Pozastavené",
   "live.phase.failed": "Televízia tento titul neprehrala.",
   "live.commandLost": "Televízia na to nezareagovala. Skúste to znova.",

@@ -3604,6 +3604,7 @@ export const de: Catalog = {
   "live.phase.opening": "Wird auf dem Fernseher geöffnet…",
   "live.phase.choosing": "Wählen Sie eine Quelle auf dem Fernseher",
   "live.phase.buffering": "Wird geladen…",
+  "live.movingTo": "Springt zu {time}…",
   "live.phase.paused": "Pausiert",
   "live.phase.failed": "Der Fernseher konnte diesen Titel nicht abspielen.",
   "live.commandLost": "Der Fernseher hat nicht reagiert. Versuchen Sie es erneut.",

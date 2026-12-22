@@ -9,15 +9,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalResources
 import androidx.media3.common.Player
 import cz.stremiooffline.tv.R
-import cz.stremiooffline.tv.playback.DescriptorTrack
+import cz.stremiooffline.tv.catalog.Languages
 import cz.stremiooffline.tv.data.LiveAction
 import cz.stremiooffline.tv.data.LiveTrackDto
+import cz.stremiooffline.tv.playback.DescriptorTrack
 import cz.stremiooffline.tv.playback.PlaybackController
 import cz.stremiooffline.tv.playback.SubtitleChoice
 import cz.stremiooffline.tv.ui.detail.PlayTarget
+import cz.stremiooffline.tv.ui.player.SteeredSeek
 import cz.stremiooffline.tv.ui.player.addonSubtitleLabels
 import cz.stremiooffline.tv.ui.player.channelLabel
-import cz.stremiooffline.tv.catalog.Languages
+import kotlin.math.roundToLong
 
 /** Connects the player on screen to the live channel. All of it lives here: `PlayerScreen` is as
  *  large as older devices can still run. */
@@ -32,6 +34,7 @@ internal fun BindLivePlayer(
   waiting: Boolean,
   ended: Boolean,
   onInput: () -> Unit,
+  onSeek: (SteeredSeek) -> Unit,
   onNext: () -> Unit,
   onLeave: () -> Unit,
 ) {
@@ -46,6 +49,7 @@ internal fun BindLivePlayer(
     port.waiting = waiting
     port.ended = ended
     port.onInput = onInput
+    port.onSeek = onSeek
     port.onNext = onNext
     port.onLeave = onLeave
   }
@@ -75,6 +79,7 @@ private class PlayerPort(
   var waiting = false
   var ended = false
   var onInput: () -> Unit = {}
+  var onSeek: (SteeredSeek) -> Unit = {}
   var onNext: () -> Unit = {}
   var onLeave: () -> Unit = {}
 
@@ -141,7 +146,10 @@ private class PlayerPort(
   }
 
   private fun seek(position: Double, duration: Double) {
-    controller.seekTo(if (duration > 0) position.coerceIn(0.0, duration) else position.coerceAtLeast(0.0))
+    val from = controller.shownPosition
+    val target = if (duration > 0) position.coerceIn(0.0, duration) else position.coerceAtLeast(0.0)
+    controller.seekTo(target)
+    onSeek(SteeredSeek((target - from).roundToLong()) { controller.movingOnServer })
   }
 
   private fun choice(track: String?): SubtitleChoice? {

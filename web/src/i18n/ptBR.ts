@@ -3604,6 +3604,7 @@ export const ptBR: Catalog = {
   "live.phase.opening": "Abrindo na TV…",
   "live.phase.choosing": "Escolha uma fonte na TV",
   "live.phase.buffering": "Carregando…",
+  "live.movingTo": "Indo para {time}…",
   "live.phase.paused": "Pausado",
   "live.phase.failed": "A TV não conseguiu reproduzir este título.",
   "live.commandLost": "A TV não respondeu. Tente novamente.",

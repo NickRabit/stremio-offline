@@ -4,7 +4,10 @@ import android.content.Context
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
@@ -29,6 +32,9 @@ import cz.stremiooffline.tv.playback.Progress
 import cz.stremiooffline.tv.ui.FakeTvApi
 import cz.stremiooffline.tv.ui.detail.PlayTarget
 import cz.stremiooffline.tv.ui.player.PlayerScreen
+import cz.stremiooffline.tv.ui.player.TAG_OSD_PLAY
+import cz.stremiooffline.tv.ui.player.TAG_OVERLAY_BUBBLE
+import cz.stremiooffline.tv.ui.player.TAG_SEEK_STRIP
 import java.time.Duration
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -181,6 +187,17 @@ class BindLivePlayerTest {
   }
 
   @Test
+  fun `a step from the phone shows on the television like one of its own remote`() {
+    mount(startAt = 500.0)
+    // The controls the player opened with are gone before the phone steps in.
+    until { compose.onAllNodesWithTag(TAG_SEEK_STRIP).fetchSemanticsNodes().isEmpty() && compose.onAllNodesWithTag(TAG_OSD_PLAY).fetchSemanticsNodes().isEmpty() }
+    send(LiveAction.Skip(10.0))
+    compose.onNodeWithTag(TAG_OVERLAY_BUBBLE).assertTextEquals("+0:10")
+    compose.onNodeWithTag(TAG_SEEK_STRIP).assertExists()
+    until { compose.onAllNodesWithTag(TAG_SEEK_STRIP).fetchSemanticsNodes().isEmpty() }
+  }
+
+  @Test
   fun `tracks are chosen by the ids the television gave`() {
     mount()
     send(LiveAction.Pause)
@@ -240,7 +257,7 @@ class BindLivePlayerTest {
       CompositionLocalProvider(LocalLiveReceiver provides receiver) {
         BindLivePlayer(
           controller, player, PlayTarget("movie:tt1", "Heat", resume = false), "Heat",
-          next = null, waiting = false, ended = false, onInput = {}, onNext = {}, onLeave = {},
+          next = null, waiting = false, ended = false, onInput = {}, onSeek = {}, onNext = {}, onLeave = {},
         )
       }
     }

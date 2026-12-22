@@ -4198,11 +4198,10 @@ div.live-tv-poster svg{width:44px;height:44px}
 .live-tv-title{font-size:17px;line-height:1.3;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;overflow-wrap:anywhere}
 .live-tv-guide{margin:0;font-size:15px;line-height:1.5;color:var(--text)}
 .live-tv-remote .identify-hint{margin:0}
-.live-tv-timeline{width:100%;display:grid;grid-template-columns:1fr auto;min-height:62px;gap:4px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
-.live-tv-timeline input{touch-action:none;grid-column:1/-1;width:100%;min-height:44px;margin:0;padding:0;border-color:transparent;background:none;accent-color:var(--accent)}
-.live-tv-timeline input:focus{border-color:transparent;box-shadow:none}
-.live-tv-timeline input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.live-tv-timeline span:first-of-type{text-align:left}
+.live-tv-timeline{width:100%;display:grid;grid-template-columns:1fr auto;gap:4px;font-size:14px;color:var(--muted);font-variant-numeric:tabular-nums}
+.live-tv-timeline>div{grid-column:1/-1}
+.live-tv-timeline [aria-disabled]{opacity:.5;cursor:default}
+.live-tv-timeline>span:first-of-type{text-align:left;color:var(--text)}
 .live-tv-controls{display:flex;align-items:center;justify-content:center;gap:16px}
 .live-tv-controls button{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:64px;min-height:52px}
 .live-tv-controls .play-toggle{min-width:68px;min-height:68px;border-radius:50%;border-color:transparent;background:linear-gradient(135deg,var(--accent),var(--accent2));color:#fff}

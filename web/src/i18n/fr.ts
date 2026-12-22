@@ -3604,6 +3604,7 @@ export const fr: Catalog = {
   "live.phase.opening": "Ouverture sur la télé…",
   "live.phase.choosing": "Choisissez une source sur la télé",
   "live.phase.buffering": "Chargement…",
+  "live.movingTo": "Déplacement à {time}…",
   "live.phase.paused": "En pause",
   "live.phase.failed": "La télé n’a pas pu lire ce titre.",
   "live.commandLost": "La télé n’a pas réagi. Réessayez.",

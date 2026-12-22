@@ -3674,6 +3674,7 @@ export const cs: Catalog = {
   "live.phase.opening": "Otevírám na televizi…",
   "live.phase.choosing": "Vyberte zdroj na televizi",
   "live.phase.buffering": "Načítám…",
+  "live.movingTo": "Přesouvám na {time}…",
   "live.phase.paused": "Pozastaveno",
   "live.phase.failed": "Televize tento titul nepřehrála.",
   "live.commandLost": "Televize na to nezareagovala. Zkuste to znovu.",

@@ -3604,6 +3604,7 @@ export const es: Catalog = {
   "live.phase.opening": "Abriendo en el televisor…",
   "live.phase.choosing": "Elige una fuente en el televisor",
   "live.phase.buffering": "Cargando…",
+  "live.movingTo": "Saltando a {time}…",
   "live.phase.paused": "En pausa",
   "live.phase.failed": "El televisor no ha podido reproducir este título.",
   "live.commandLost": "El televisor no ha respondido. Inténtalo de nuevo.",

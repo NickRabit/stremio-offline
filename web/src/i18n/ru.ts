@@ -3621,6 +3621,7 @@ export const ru: Catalog = {
   "live.phase.opening": "Открывается на телевизоре…",
   "live.phase.choosing": "Выберите источник на телевизоре",
   "live.phase.buffering": "Загрузка…",
+  "live.movingTo": "Переход к {time}…",
   "live.phase.paused": "Пауза",
   "live.phase.failed": "Телевизору не удалось воспроизвести это название.",
   "live.commandLost": "Телевизор не ответил. Попробуйте ещё раз.",
