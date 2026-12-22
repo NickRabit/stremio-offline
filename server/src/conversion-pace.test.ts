@@ -28,8 +28,11 @@ test("progress is read from whole blocks, split wherever the pipe cuts them", ()
   assert.equal(reader.latest, undefined);
   reader.push("ess=continue\n");
   assert.deepEqual(reader.latest, { outTime: 4.5, ended: false });
-  reader.push("out_time_us=-80000\nprogress=end\n");
-  assert.deepEqual(reader.latest, { outTime: 0, ended: true });
+  reader.push("out_time_us=-6959000\nprogress=end\n");
+  assert.deepEqual(reader.latest, { outTime: 4.5, ended: true }, "a last report of another output takes nothing back");
+  const copied = new ProgressReader();
+  copied.push("out_time_us=-80000\nprogress=continue\n");
+  assert.deepEqual(copied.latest, { outTime: 0, ended: false });
 });
 
 test("the side the proxy waits on names the likely cause", () => {

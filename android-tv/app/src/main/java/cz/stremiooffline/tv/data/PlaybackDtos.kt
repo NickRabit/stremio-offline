@@ -25,6 +25,8 @@ data class ClientCapabilitiesDto(
   val audioPassthrough: List<String> = emptyList(),
   val subtitles: List<String> = emptyList(),
   val deepColor: List<String> = emptyList(),
+  /** The player seeks to the wanted place itself when a copied picture has to start before it. */
+  val startsInside: Boolean = false,
 )
 
 /** `POST /api/library/source` mints one playable source for a library file. */
@@ -144,6 +146,8 @@ data class PlaybackDescriptorDto(
   val mode: String = "direct",
   val url: String,
   val offset: Double = 0.0,
+  /** Film time of the stream's first frame when a copied picture starts before [offset]. */
+  val streamStart: Double? = null,
   val duration: Double? = null,
   val playlist: Boolean = false,
   /** The server kept the stream it had when a seek was refused. */
