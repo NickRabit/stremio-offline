@@ -4274,3 +4274,6 @@ div.live-tv-poster svg{width:44px;height:44px}
   .panel-head>.open-mode>button{height:32px;padding:0 10px}
   .home-search-action{min-height:36px}
 }
+
+/* The space under a page is there for the bottom navigation, which signing in does not have. */
+body:has(.login-screen){padding-bottom:0}
