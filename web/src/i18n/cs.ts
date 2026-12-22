@@ -523,7 +523,6 @@ export const cs: Catalog = {
   "catalog.oneMovie": "Film",
   "catalog.oneSeries": "Seriál",
   "catalog.browse": "Procházet katalog",
-  "catalog.myList": "Můj seznam",
   "catalog.genre": "Žánr",
   "catalog.allGenres": "Všechny",
   "catalog.sorting": "Řazení katalogu",
@@ -766,10 +765,6 @@ export const cs: Catalog = {
   "gallery.show": "Zobrazit: {label}",
 
   // Můj seznam.
-  "watchlist.add": "Přidat do mého seznamu",
-  "watchlist.remove": "Odebrat z mého seznamu",
-  "watchlist.added": "Přidáno do mého seznamu.",
-  "watchlist.removed": "Odebráno z mého seznamu.",
 
   // Sledované seriály.
   "follow.follow": "Sledovat",

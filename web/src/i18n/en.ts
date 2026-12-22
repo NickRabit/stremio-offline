@@ -528,7 +528,6 @@ export const en = {
   "catalog.oneMovie": "Movie",
   "catalog.oneSeries": "Series",
   "catalog.browse": "Browse catalog",
-  "catalog.myList": "My list",
   "catalog.genre": "Genre",
   "catalog.allGenres": "All",
   "catalog.sorting": "Catalog sorting",
@@ -767,12 +766,6 @@ export const en = {
   "gallery.next": "Next image",
   "gallery.caption": "{label} · {index} of {total}",
   "gallery.show": "Show: {label}",
-
-  // My list.
-  "watchlist.add": "Add to my list",
-  "watchlist.remove": "Remove from my list",
-  "watchlist.added": "Added to your list.",
-  "watchlist.removed": "Removed from your list.",
 
   // Followed series.
   "follow.follow": "Follow",

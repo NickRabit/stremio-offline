@@ -751,7 +751,7 @@ export function App() {
       setWatchlist(await api.watchlist());
       // The library's own stars follow the title's: the listing draws them from the browse rows.
       await loadBrowse(browsePath);
-      notify(t(favorite ? "watchlist.added" : "watchlist.removed"));
+      notify(t(favorite ? "favorite.added" : "favorite.removed"));
     } catch (error) { fail(error); }
   };
   /** The player's star points where it belongs: a file to the library, a title to the list. */
@@ -4399,7 +4399,7 @@ export function App() {
   const detailWatchlisted = inWatchlist(catalogueDetail?.type, catalogueDetail?.id);
   // The shared detail has no catalogue behind it: the source it has selected names the add-on.
   const detailAddonKey = detailSource?.addonKey || catalogueDetail?.initialSource?.addonKey || undefined;
-  const detailWatchTitle = t(detailWatchlisted ? "watchlist.remove" : "watchlist.add");
+  const detailWatchTitle = t(detailWatchlisted ? "favorite.remove" : "favorite.add");
   const detailChips = catalogueDetail ? <TitleChips
     kind={t(catalogueDetail.type === "series" ? "catalog.oneSeries" : "catalog.oneMovie")}
     onTrailer={setTrailerOpen} secureMode={settings.secureMode}
@@ -4804,7 +4804,7 @@ export function App() {
                   <strong>{item.name}</strong>
                   <small title={metadata}>{metadata}</small>
                   {menuFor === klic && <TileMenu onClose={() => setMenuFor(null)}>
-                    <button onClick={() => { setMenuFor(null); void toggleWatchlist(item, panelAddonKey()); }}><Star/> {t(vSeznamu ? "watchlist.remove" : "watchlist.add")}</button>
+                    <button onClick={() => { setMenuFor(null); void toggleWatchlist(item, panelAddonKey()); }}><Star/> {t(vSeznamu ? "favorite.remove" : "favorite.add")}</button>
                     {postup && <button onClick={() => void forgetCatalogWatched(postup)}><RotateCcw/> {t("library.markUnwatched")}</button>}
                   </TileMenu>}
                 </button>;
@@ -4824,7 +4824,7 @@ export function App() {
             </div>
             <div className="detail-primary"><DetailHero className={selected.videos?.length ? "series-hero" : ""} background={selected.background}
               gallery={panelGallery.length > 0 ? <button className={`gallery-open ${panelGallery[0].shape}`} onClick={() => presentGallery(panelGallery, panelRef)} title={t("gallery.openHint")}><img src={panelGallery[0].url} alt="" onError={hideBroken}/><span><Images/> {panelGallery.length > 1 ? t("gallery.stillCount", { count: panelGallery.length }) : t("gallery.enlarge")}</span></button> : undefined}
-              chips={<TitleChips leading={<><button className={`watch-star ${inWatchlist(selected.type, selected.id) ? "on" : ""}`} title={t(inWatchlist(selected.type, selected.id) ? "watchlist.remove" : "watchlist.add")}
+              chips={<TitleChips leading={<><button className={`watch-star ${inWatchlist(selected.type, selected.id) ? "on" : ""}`} title={t(inWatchlist(selected.type, selected.id) ? "favorite.remove" : "favorite.add")}
                 onClick={() => void toggleWatchlist(selected, panelAddonKey(selectedStream?.addonKey))}><Star/></button>{!child && (selected.type === "movie" || selected.type === "series") && <button className="list-chip" aria-label={t("lists.addTo")} title={t("lists.addTo")} onClick={() => setAddToListTitle({ type: selected.type as "movie" | "series", id: selected.id, name: selected.name, ...(selected.year ? { year: String(selected.year) } : {}), ...(selected.poster ? { poster: selected.poster } : {}), origin: { kind: "catalog" as const } })}><ListPlus/></button>}{(selected.type === "series" || selected.type === "movie" || Boolean(selected.videos?.length)) && (detailFollow ? <button className="follow-chip on" aria-label={t("follow.following")} title={t("follow.following")} onClick={() => setFollowDialogOpen(true)}><BellRing/><span className="follow-chip-label">{t("follow.following")}</span>{detailFollow.autoDownload && <span className="follow-chip-download" aria-hidden="true" title={t("follow.autoOnHint")}><Download/></span>}</button> : (selected.type !== "movie" || movieHasNoSource) && <button className="follow-chip" onClick={() => { const addonKey = panelAddonKey(selectedStream?.addonKey); setFollowStart(addonKey ? { ...selected, addonKey } : selected); }} aria-label={t("follow.follow")} title={t("follow.follow")}><Bell/><span className="follow-chip-label">{t("follow.follow")}</span></button>)}</>} kind={t(selected.type === "series" ? "catalog.oneSeries" : "catalog.oneMovie")} age={panelAge} trailer={titleTrailer} onTrailer={setTrailerOpen} secureMode={settings.secureMode}
                 {...(selected.type === "movie" || selected.type === "series" ? { trailing: <button type="button" className="detail-info" aria-label={t("catalog.openDetail")} title={t("catalog.openDetail")} onClick={openSelectedDetail}><Info/></button> } : {})}/>}
               copy={<><h2>{selected.name}</h2>{selectedFactText && <p className="meta-line">{selectedFactText}</p>}<DetailRatings imdb={panelScores.imdb} tmdb={panelScores.tmdb} tmdbVotes={panelScores.tmdbVotes} rottenTomatoes={panelScores.rottenTomatoes} metacritic={panelScores.metacritic} letterboxd={panelScores.letterboxd} {...(panelScores.links ? { links: panelScores.links } : {})} sites={titleLinks}/><DetailDescription text={selected.description} loading={metaLoading} identityKey={selected.id} skeleton={skeletonLines}/></>}/></div>

@@ -4277,3 +4277,7 @@ div.live-tv-poster svg{width:44px;height:44px}
 
 /* The space under a page is there for the bottom navigation, which signing in does not have. */
 body:has(.login-screen){padding-bottom:0}
+
+/* A notice waits above the open title's Play and save buttons instead of over them. */
+@media(max-width:700px){body:has(.detail-panel.mobile-open .source-footer) .toast{bottom:calc(138px + env(safe-area-inset-bottom, 0px))}}
+@media(max-height:500px) and (orientation:landscape){body:has(.detail-panel.mobile-open .source-footer) .toast{bottom:max(58px, env(safe-area-inset-bottom, 0px))}}
