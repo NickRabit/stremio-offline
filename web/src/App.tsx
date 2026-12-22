@@ -1,7 +1,7 @@
 import { FormEvent, ReactNode, Suspense, TouchEvent as ReactTouchEvent, UIEvent, WheelEvent as ReactWheelEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { genreLabel } from "./genres";
 import { useCrumbsAtEnd } from "./crumbs";
-import { ArrowDown, BarChart3, Bell, BellRing, History, ArrowUp, Check, RectangleHorizontal, RectangleVertical, Copy, FolderInput, FolderOpen, Home as HomeIcon, ImageOff, Images, Info, LayoutGrid, Layers, Maximize2, PanelRight, List, ListPlus, ListVideo, MoreVertical, PanelLeftClose, PanelLeftOpen, Pencil, PenLine, RotateCcw, ShieldQuestion, Shuffle, SlidersHorizontal, Sparkles, Star, Link2, ChevronDown, ChevronLeft, ChevronRight, CirclePlay, Download, Film, FolderCog, HardDrive, Library, PackagePlus, Play, Plus, RefreshCw, Search, SearchX, Settings, Subtitles, Trash2, X } from "lucide-react";
+import { ArrowDown, BarChart3, Bell, BellRing, History, ArrowUp, Check, RectangleHorizontal, RectangleVertical, Copy, FolderInput, FolderOpen, Home as HomeIcon, ImageOff, Images, Info, LayoutGrid, Layers, Maximize2, PanelRight, List, ListPlus, ListVideo, MoreVertical, PanelLeftClose, PanelLeftOpen, Pencil, PenLine, RotateCcw, ShieldQuestion, Shuffle, SlidersHorizontal, Sparkles, Star, Link2, ChevronDown, ChevronLeft, ChevronRight, CirclePlay, Download, Film, FolderCog, HardDrive, Library, PackagePlus, Play, Plus, RefreshCw, Search, SearchX, Settings, Subtitles, Trash2, X, WifiOff } from "lucide-react";
 import { preloadLibraryPosters, scheduleIdle } from "./library-preload";
 import { CLEARABLE_SETTINGS, SettingsSaves, withoutAccountSettings } from "./settings-merge";
 import { addonsSectionFor, openSettingsSection } from "./settings-sections";
@@ -1303,7 +1303,7 @@ export function App() {
     onError: fail,
   });
   const {
-    browse, busy: browseBusy, load: loadBrowse, refresh: refreshBrowse, location: browseLocation,
+    browse, busy: browseBusy, failed: browseFailed, load: loadBrowse, refresh: refreshBrowse, location: browseLocation,
   } = useLibraryBrowse({
     ready,
     active: view === "library",
@@ -1792,6 +1792,7 @@ export function App() {
     return nextCatalogs;
   };
   const downloadsSeen = useRef(false);
+  const [downloadsKnown, setDownloadsKnown] = useState(false);
   const jobsRef = useRef<DownloadJob[]>([]);
   const jobStatus = useRef(new Map<string, DownloadJob["status"]>());
   const lastDrainNotified = useRef<string | null>(null);
@@ -1819,6 +1820,7 @@ export function App() {
       : session ? queueDrainNotice(snapshot.drain ?? null, session.username, lastDrainNotified) : null;
     if (drainNotice) notify(drainNotice);
     downloadsSeen.current = true;
+    setDownloadsKnown(true);
     jobStatus.current = new Map(jobs.map((job) => [job.id, job.status]));
     const halt = Array.isArray(snapshot) ? null : snapshot.halt ?? null;
     const queueWindowNext = Array.isArray(snapshot) ? null : snapshot.window ?? null;
@@ -1930,7 +1932,8 @@ export function App() {
       return status === "offline" ? { status, ...(offlineSince ? { offlineSince } : {}) } : { status: "online" };
     });
   };
-  useEffect(() => { void loadBuildInfo().then((info) => { setBuildInfo(info); setBuildKnown(true); if (info) applyInternet(info); }); }, []);
+  const readBuildInfo = () => loadBuildInfo().then((info) => { setBuildInfo(info); setBuildKnown(true); if (info) applyInternet(info); });
+  useEffect(() => { void readBuildInfo(); }, []);
   useEffect(() => {
     let timer: number | undefined;
     let stopped = false;
@@ -1940,7 +1943,10 @@ export function App() {
       if (stopped || document.visibilityState !== "visible") return;
       try {
         const info = await api.status();
-        if (!stopped) applyInternet(info);
+        if (stopped) return;
+        applyInternet(info);
+        // A start that found no server left the application without what this build can do.
+        setBuildInfo((current) => current ?? info);
       } catch { /* keep the last known internet state */ }
       if (stopped || document.visibilityState !== "visible") return;
       // A visibility change during the request may have scheduled its own timer already.
@@ -1969,9 +1975,15 @@ export function App() {
   }, [buildInfo?.searchEverywhere, view, catalogueDetail]);
   // The sign-in and setup screens render before anything else, so the stored language
   // rides along on this one call. Only a fresh install falls back to the browser's guess.
+  const [unreachable, setUnreachable] = useState(false);
+  const startRef = useRef<() => void>(() => {});
   useEffect(() => {
-    api.me()
+    let timer: number | undefined;
+    let attempt = 0;
+    const start = () => { window.clearTimeout(timer); api.me()
       .then(async (status) => {
+        setUnreachable(false);
+        if (attempt) { buildInfoRequest.current = null; void readBuildInfo(); }
         if (status.language) setLocale(status.language);
         // Recorded alongside start-up, never ahead of it: the app does not wait on IndexedDB.
         void reconcileViewer(viewerIdentity(status), {
@@ -1998,6 +2010,14 @@ export function App() {
         }
       })
       .catch(async (error: unknown) => {
+        // No answer says nothing about the sign-in. A sign-in form here would read as having been
+        // signed out, and would stay up after the server came back.
+        if (error instanceof ApiError && (error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500)) {
+          setUnreachable(true);
+          timer = window.setTimeout(start, Math.min(15_000, 2_000 * 2 ** attempt++));
+          return;
+        }
+        setUnreachable(false);
         void reconcileViewer(null, {
           signIn: t("notify.push.signIn"),
           something: t("notify.push.something"),
@@ -2008,7 +2028,10 @@ export function App() {
           if (answer?.profiles.length) setRememberedAccounts(answer);
           setSession(null);
         } else setSession(null);
-      });
+      }); };
+    startRef.current = start;
+    start();
+    return () => window.clearTimeout(timer);
   }, []);
   // Loading data only makes sense after signing in; before that it would just throw 401s.
   // Every settings answer is merged into the state rather than assigned over it: an ordinary
@@ -4453,6 +4476,7 @@ export function App() {
     };
   };
 
+  if (session === undefined && unreachable) return <div className="login-screen"><div role="status"><Empty icon={<WifiOff/>} title={t("tv.offlineTitle")} onRetry={() => startRef.current()}/></div></div>;
   if (session === undefined) return <div className="login-screen"><div className="loading">{t("common.loading")}</div></div>;
   const signedIn = (next: Session) => {
     setSetupNeeded(false);
@@ -4810,10 +4834,11 @@ export function App() {
                   </TileMenu>}
                 </button>;
               })}
-              {hasMore && <div className="load-more">{loadingMore ? <span>{t("common.loadingMore")}</span> : <button onClick={() => void loadPage(false)}>{t(pageFailed ? "common.retry" : "common.loadMore")}</button>}</div>}
+              {hasMore && !(pageFailed && !items.length) && <div className="load-more">{loadingMore ? <span>{t("common.loadingMore")}</span> : <button onClick={() => void loadPage(false)}>{t(pageFailed ? "common.retry" : "common.loadMore")}</button>}</div>}
               </ArtworkProximity>
             </div>
-            {!items.length && !busy && <Empty icon={<Search/>}
+            {!items.length && !busy && pageFailed && <Empty icon={<Search/>} title={t("detail.row.failed")} onRetry={() => void loadPage(true)}/>}
+            {!items.length && !busy && !pageFailed && <Empty icon={<Search/>}
               title={t(submittedQuery ? "catalog.emptySearchTitle" : searchRequired ? "catalog.needQueryTitle" : "catalog.emptyTitle")}
               text={submittedQuery ? t("catalog.emptySearchText", { count: sourceCount }) : t(searchRequired ? "catalog.needQueryText" : "catalog.emptyText")}/>}
             {busy && <div className="loading">{t("common.loading")}</div>}
@@ -5145,7 +5170,8 @@ export function App() {
           <button type="button" onClick={() => setSuggestionsOpen(true)}>{t("library.suggestionsReview")}</button>
         </div>}
         {!listedBrowse || !listedBrowse.items.length
-          ? (browseBusy ? <div className="loading">{t("common.loading")}</div>
+          ? (browseBusy || (!listedBrowse && !browseFailed) ? <div className="loading">{t("common.loading")}</div>
+            : browseFailed ? <Empty icon={<HardDrive/>} title={t("mediaServer.loadFailed")} onRetry={() => void loadBrowse(browsePath)}/>
             : <Empty icon={<HardDrive/>} title={t(browseQuery ? "library.emptyFilterTitle" : onlyUnconfirmed ? "library.emptyUnconfirmedTitle" : browsePath === ":favorites" ? "library.emptyFavoritesTitle" : child ? "library.childEmptyTitle" : "library.emptyTitle")} text={t(browseQuery ? "library.emptyFilterText" : onlyUnconfirmed ? "library.emptyUnconfirmedText" : browsePath === ":favorites" ? "library.emptyFavoritesText" : child ? "library.childEmptyText" : "library.emptyText")}/>)
           : <>
             <div className={browseView === "grid" ? "browse-grid" : "browse-rows"}>
@@ -5266,7 +5292,7 @@ export function App() {
         hasMore={favoritesList.hasMore} loadingMore={favoritesList.loadingMore}
         onLoadMore={() => void favoritesList.loadMore()}/>}
       {view === "lists" && <ListsPage shape={settings.listsTileShape} onToggleShape={() => void toggleShape("listsTileShape")} onOpenTitle={(item) => openCatalogueDetail(item)} onPinned={(id) => home.refresh([homeListRowId(id)])}/>}
-      {view === "downloads" && <Downloads jobs={downloads} deviceTransfers={deviceTransfers} libraries={libraries} halt={queueHalt} queueWindow={queueWindow} speedLimitMbps={speedLimitMbps} admin={session!.role === "admin"} refresh={loadDownloads} onError={fail} onReveal={revealInLibrary} prefs={views.downloads} onPrefs={persistDownloadPrefs} onOpenSettings={() => { openSettingsSection("downloads"); requestView("settings"); }}/>}
+      {view === "downloads" && <Downloads jobs={downloads} known={downloadsKnown} deviceTransfers={deviceTransfers} libraries={libraries} halt={queueHalt} queueWindow={queueWindow} speedLimitMbps={speedLimitMbps} admin={session!.role === "admin"} refresh={loadDownloads} onError={fail} onReveal={revealInLibrary} prefs={views.downloads} onPrefs={persistDownloadPrefs} onOpenSettings={() => { openSettingsSection("downloads"); requestView("settings"); }}/>}
       {view === "stats" && <LazyScreenBoundary><Suspense fallback={null}><StatsPanel.Screen key={statsReset} onError={fail}/></Suspense></LazyScreenBoundary>}
       {view === "following" && <FollowingPage canRetain={session!.role === "admin"} follows={follows} newEpisodes={newEpisodes} libraries={libraries} shape={settings.followingTileShape} onToggleShape={() => void toggleShape("followingTileShape")} downloadSourceProfileId={settings.downloadSourceProfile} followSourceProfileId={settings.followSourceProfile} onRememberDownloadSourceProfile={rememberSourceProfile} onRememberFollowSourceProfile={rememberFollowSourceProfile} onChanged={applyFollowChange} onOpenSeries={(item) => void openFromCatalog(item)} onNotify={notify}/>}
       {view === "settings" && <LazyScreenBoundary><Suspense fallback={null}><SettingsPage.Screen build={buildInfo} restricted={restricted} settings={settings} deviceStreamSort={deviceSort} onDeviceStreamSort={changeDeviceSort} deviceStreamSortAway={deviceSortAway} onDeviceStreamSortAway={changeDeviceSortAway} search={searchState} onSearch={(next) => { if (!next.saveHistory || !next.recent.length) clearPendingRecord(); setSearchState(next); }} languages={languages} libraries={libraries} addons={addons} onAddonsChanged={async () => { await refresh(); }} onSignInHere={(username) => setAddAccount({ username })} session={session!} onSession={setSession} sourceProfiles={sourceProfiles} onSourceProfilesChanged={reloadSourceRules} onAccountSettingsChanged={reloadSettings} onSave={saveSettings} onLibrariesChanged={refreshLibraries} onImported={async (backup) => {

@@ -269,7 +269,8 @@ export function useCatalogLoader(options: CatalogLoaderOptions): CatalogLoader {
           updateItems([]);
           recordIntentRef.current = null;
           setHasMore(false);
-        } else setPageFailed(true);
+        }
+        setPageFailed(true);
         optionsRef.current.onError(error);
       }
     } finally {
@@ -295,7 +296,9 @@ export function useCatalogLoader(options: CatalogLoaderOptions): CatalogLoader {
 
   useEffect(() => {
     if (options.view !== "catalog") stopSearch();
-  }, [options.view, stopSearch]);
+    // Whatever stopped the first page may be over by the time the viewer comes back.
+    else if (pageFailedRef.current && !itemsRef.current.length) void loadPage(true);
+  }, [options.view, stopSearch, loadPage]);
   useEffect(() => () => stopSearch(), [stopSearch]);
 
   const reloadScope = options.query && options.scopeValue;

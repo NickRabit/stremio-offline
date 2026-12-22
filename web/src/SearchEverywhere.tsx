@@ -424,7 +424,7 @@ export function SearchEverywhere({ search, shape, onToggleShape, searchable, rec
       ?? (search.sources.length || 3)
     : 0;
   // The strip earns its row only while sources still answer or one of them did not.
-  const stripShown = !!search.committed && (waiting > 0
+  const stripShown = !!search.committed && !(search.error && !search.snapshot) && (waiting > 0
     || (search.snapshot?.sources ?? []).some((source) => source.retryable || (source.state !== "ready" && source.state !== "exhausted")));
 
   useEffect(() => {

@@ -13,9 +13,9 @@ const films = (start: number, count: number): Meta[] =>
 let root: Root;
 let hook: CatalogLoader;
 let onError: () => void = () => undefined;
-const Probe = () => {
+const Probe = ({ view = "catalog" }: { view?: string }) => {
   hook = useCatalogLoader({
-    view: "catalog", query: "", scopeValue: "", scope: {}, typeFilter: "", effectiveTypeFilter: "", genre: "",
+    view, query: "", scopeValue: "", scope: {}, typeFilter: "", effectiveTypeFilter: "", genre: "",
     catalog, resetKey: 0, searchSessionEnabled: false,
     onFirstPageStart: () => undefined, onItems: () => undefined, onRecordSearch: () => undefined,
     onSearchReset: () => undefined, onError: () => onError(), onBusyChange: () => undefined,
@@ -60,4 +60,19 @@ it("a scroll that lands between a failed page and its render does not ask for th
   await act(async () => hook.loadPage(false));
   expect(hook.pageFailed).toBe(false);
   expect(hook.items.map((item) => item.id)).toContain("tt80");
+});
+
+it("asks again for a first page that failed once the viewer comes back", async () => {
+  let down = true;
+  vi.spyOn(api, "catalog").mockImplementation(async () => {
+    if (down) throw new Error("unreachable");
+    return films(0, 3);
+  });
+  await act(async () => root.render(<Probe/>));
+  expect([hook.items.length, hook.pageFailed]).toEqual([0, true]);
+
+  down = false;
+  await act(async () => root.render(<Probe view="home"/>));
+  await act(async () => root.render(<Probe/>));
+  expect([hook.items.length, hook.pageFailed]).toEqual([3, false]);
 });

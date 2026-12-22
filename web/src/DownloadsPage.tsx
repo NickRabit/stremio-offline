@@ -46,7 +46,7 @@ const PAGED_SECTIONS = ["queued", "paused", "completed"] as const;
 type PagedSection = (typeof PAGED_SECTIONS)[number];
 type MenuState = { kind: "row"; id: string } | { kind: "bar" } | null;
 
-export function Downloads({ jobs, deviceTransfers, libraries, halt, queueWindow, speedLimitMbps, admin, refresh, onError, onReveal, prefs, onPrefs, onOpenSettings }: { jobs: DownloadJob[]; deviceTransfers: DeviceTransfer[]; libraries: LibraryView[]; halt: QueueHalt | null; queueWindow: DownloadWindowState | null; speedLimitMbps: number | null; admin: boolean; refresh: () => Promise<void>; onError: (e: unknown) => void; onReveal: (target: string) => void; prefs: DownloadsViewPrefs; onPrefs: (prefs: DownloadsViewPrefs) => void; onOpenSettings?: () => void }) {
+export function Downloads({ jobs, known = true, deviceTransfers, libraries, halt, queueWindow, speedLimitMbps, admin, refresh, onError, onReveal, prefs, onPrefs, onOpenSettings }: { jobs: DownloadJob[]; /** False until the queue was read once: nothing is known about it yet. */ known?: boolean; deviceTransfers: DeviceTransfer[]; libraries: LibraryView[]; halt: QueueHalt | null; queueWindow: DownloadWindowState | null; speedLimitMbps: number | null; admin: boolean; refresh: () => Promise<void>; onError: (e: unknown) => void; onReveal: (target: string) => void; prefs: DownloadsViewPrefs; onPrefs: (prefs: DownloadsViewPrefs) => void; onOpenSettings?: () => void }) {
   const [query, setQuery] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -614,7 +614,7 @@ export function Downloads({ jobs, deviceTransfers, libraries, halt, queueWindow,
     </>}
 
     {jobs.length === 0 && deviceTransfers.length === 0
-      ? <div className="dl-empty"><h3>{t("downloads.emptyTitle")}</h3><p>{t("downloads.emptyText")}</p></div>
+      ? !known ? <div className="loading">{t("common.loading")}</div> : <div className="dl-empty"><h3>{t("downloads.emptyTitle")}</h3><p>{t("downloads.emptyText")}</p></div>
       : <>
         {jobs.length > 0 && filtered.length === 0 && <div className="dl-empty"><h3>{t("downloads.noMatches")}</h3><button type="button" onClick={() => { setQuery(""); setFrom(""); setTo(""); onPrefs({ ...prefs, status: "" }); }}>{t("downloads.reset")}</button></div>}
         {SECTIONS.map(({ key, heading }) => {

@@ -21,6 +21,8 @@ export interface LibraryBrowseOptions {
 export interface LibraryBrowse {
   browse: BrowseResult | null;
   busy: boolean;
+  /** The listing on screen could not be read, which is not the same as an empty library. */
+  failed: boolean;
   load(target?: string, skip?: number): Promise<void>;
   refresh(limit: number): Promise<void>;
   location(): string;
@@ -33,6 +35,7 @@ export function useLibraryBrowse(options: LibraryBrowseOptions): LibraryBrowse {
   const { ready, active, applied, path, query, sort, desc, unconfirmed, status, groupSeries, series, scanEpoch, fail } = options;
   const [browse, setBrowse] = useState<BrowseResult | null>(null);
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
   const browseRequest = useRef(0);
   // Bumped whenever a load lands; a refresh started before that would otherwise drop an appended page.
   const browseApplied = useRef(0);
@@ -46,6 +49,7 @@ export function useLibraryBrowse(options: LibraryBrowseOptions): LibraryBrowse {
     const request = ++browseRequest.current;
     const wanted = JSON.stringify([target, query, sort, desc, unconfirmed, status, groupSeries, series]);
     setBusy(true);
+    setFailed(false);
     try {
       const options = { skip, limit: 60, sort, order: desc ? "desc" : "asc", seed: browseSeed.current };
       // Favorites include entries from the entire library tree.
@@ -55,7 +59,11 @@ export function useLibraryBrowse(options: LibraryBrowseOptions): LibraryBrowse {
       if (request !== browseRequest.current || wanted !== browseLocation.current) return;
       browseApplied.current += 1;
       setBrowse((previous) => skip && previous ? { ...page, items: [...previous.items, ...page.items] } : page);
-    } catch (error) { if (request === browseRequest.current && wanted === browseLocation.current) fail(error); }
+    } catch (error) {
+      if (request !== browseRequest.current || wanted !== browseLocation.current) return;
+      setFailed(true);
+      fail(error);
+    }
     finally { if (request === browseRequest.current) setBusy(false); }
   }, [path, query, sort, desc, unconfirmed, status, groupSeries, series, fail]);
 
@@ -83,7 +91,7 @@ export function useLibraryBrowse(options: LibraryBrowseOptions): LibraryBrowse {
         pending ||= next.pending;
       }
       if (location === browseLocation.current && request === browseRequest.current
-        && landed === browseApplied.current) setBrowse({ ...page, items, pending });
+        && landed === browseApplied.current) { setBrowse({ ...page, items, pending }); setFailed(false); }
     } catch { /* Artwork refresh is optional. */ }
   }, [path, query, sort, desc, unconfirmed, status, groupSeries, series]);
 
@@ -121,5 +129,5 @@ export function useLibraryBrowse(options: LibraryBrowseOptions): LibraryBrowse {
     return () => clearTimeout(timer);
   }, [active, browse, path, query, sort, desc, unconfirmed, status, groupSeries, series]);
 
-  return { browse, busy, load, refresh, location };
+  return { browse, busy, failed, load, refresh, location };
 }

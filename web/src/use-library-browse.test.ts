@@ -114,4 +114,14 @@ describe("useLibraryBrowse grouping", () => {
 
     expect(latest.browse!.items).toEqual(rows.slice(0, 180));
   });
+
+  it("tells a listing it could not read from an empty one, until a read lands", async () => {
+    vi.mocked(api.browse).mockRejectedValueOnce(new Error("unreachable"));
+    await render();
+    await waitForCalls(1);
+    expect([latest.browse, latest.busy, latest.failed]).toEqual([null, false, true]);
+
+    await act(async () => { await latest.load(); });
+    expect([latest.browse?.items.length, latest.failed]).toEqual([0, false]);
+  });
 });

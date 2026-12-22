@@ -24,6 +24,7 @@ const json = (body: unknown, status = 200) =>
 let root: Root;
 let host: HTMLDivElement;
 let me: Record<string, unknown>;
+let meStatus: number;
 
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -31,6 +32,7 @@ beforeEach(() => {
   sessionStorage.clear();
   localStorage.clear();
   me = { username: "ada", role: "admin", twoFactorSetupRequired: true };
+  meStatus = 200;
   vi.stubGlobal("matchMedia", () => ({
     matches: false, media: "", onchange: null,
     addEventListener: vi.fn(), removeEventListener: vi.fn(),
@@ -41,8 +43,12 @@ beforeEach(() => {
   Element.prototype.scrollTo = () => undefined;
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
     const path = new URL(String(input), "http://test").pathname;
-    if (path === "/api/auth/me") return json(me);
+    if (path === "/api/auth/me") {
+      if (!meStatus) throw new TypeError("Failed to fetch");
+      return json(me, meStatus);
+    }
     if (path === "/api/settings") return json(settings);
+    if (path === "/api/status" && !meStatus) throw new TypeError("Failed to fetch");
     if (path === "/api/status") return json({ status: "ok", version: "test", searchEverywhere: false });
     if (path === "/api/addons" || path === "/api/catalogs" || path === "/api/searchable" || path === "/api/languages" || path === "/api/progress" || path === "/api/watchlist") return json([]);
     if (path === "/api/downloads") return json({ jobs: [], halt: null, deviceTransfers: [] });
@@ -92,5 +98,26 @@ describe("App sign-in gates", () => {
     expect(host.textContent).toContain("An administrator set the password ada just signed in with");
     expect(host.textContent).not.toContain("Set up two-factor sign-in");
     expect(host.querySelector("aside.sidebar")).toBeNull();
+  });
+
+  it.each([0, 502])("says the server cannot be reached instead of asking to sign in (%i)", async (status) => {
+    meStatus = status;
+    await act(async () => { root.render(<App/>); });
+    await until(() => host.textContent?.includes("Can't reach the server") ?? false);
+
+    expect(host.textContent).toContain("Can't reach the server");
+    expect(host.querySelector("input[type=password]")).toBeNull();
+
+    meStatus = 200;
+    await act(async () => { [...host.querySelectorAll("button")].find((button) => button.textContent === "Try again")!.click(); });
+    await until(() => host.textContent?.includes("Set up two-factor sign-in") ?? false);
+    expect(host.textContent).toContain("Set up two-factor sign-in");
+  });
+
+  it("asks to sign in when the server says nobody is", async () => {
+    meStatus = 401;
+    await act(async () => { root.render(<App/>); });
+    await until(() => host.querySelector("input[type=password]") !== null);
+    expect(host.querySelector("input[type=password]")).not.toBeNull();
   });
 });
