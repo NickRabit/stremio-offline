@@ -638,7 +638,7 @@ export function App() {
   const leaveSelection = () => { setSelectionMode(false); setSelectedPaths(new Set()); };
   const refreshLibraryOps = async () => {
     const snapshot = await api.libraryOps();
-    setLibraryOps(snapshot.jobs);
+    setLibraryOps((previous) => sameJson(previous, snapshot.jobs) ? previous : snapshot.jobs);
     return snapshot.jobs;
   };
   const finishLibraryOp = async (job: LibraryOpsState) => {
@@ -2345,7 +2345,7 @@ export function App() {
           if (previous && (previous === "running" || previous === "paused") && terminal) completed = job;
           opsStatus.current.set(job.id, job.status);
         }
-        setLibraryOps(jobs.jobs);
+        setLibraryOps((previous) => sameJson(previous, jobs.jobs) ? previous : jobs.jobs);
         if (completed) await finishLibraryOp(completed);
       } catch { /* operation status is optional chrome */ }
     };

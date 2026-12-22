@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import type { ArtShape } from "../artwork.js";
 import express from "express";
 import { messageKeyOf } from "../errors.js";
 import { starredPath } from "../favorite-identity.js";
@@ -82,7 +83,7 @@ interface LibraryState {
   tmdbIds?: Map<string, number>;
   filmSeriesNames?: Pick<FilmSeriesNames, "get" | "want">;
   /** A fake catalogue picture per key, so a test can see where a mosaic reads its posters. */
-  artwork?: (key: string) => string | undefined;
+  artwork?: (key: string, shape?: ArtShape) => string | undefined;
   /** Whether a picture for this key is being written right now. */
   writing?: (key: string) => boolean;
   gallery?: GalleryEntry[];
@@ -259,7 +260,7 @@ const mount = async (libraries: LibraryRecord[], entries: LibraryEntry[] = [], a
       return state.units ?? [];
     },
     locateArtwork: async (entry) => { calls.artworkAsked.push(entry.key); return undefined; },
-    locateFileArtwork: async (key) => { calls.thumbAsked.push(key); return state.artwork?.(key); },
+    locateFileArtwork: async (key, shape) => { calls.thumbAsked.push(key); return state.artwork?.(key, shape); },
     locateFolderArtwork: async (key) => { calls.thumbAsked.push(key); return state.artwork?.(key); },
     locateFolderArtworkPair: async (key) => ({ poster: state.artwork?.(key), wide: state.artwork?.(key) }),
     markBrowsed: (record) => { calls.browsed.push(record.id); },
@@ -981,6 +982,22 @@ test("GET /api/library/browse gives a collection folder a mosaic of its distinct
   assert.equal(solo.posters, undefined, "a folder holding one film keeps its own poster");
   assert.equal(solo.poster, "dir:Solo");
   assert.equal(body.pending, false, "a mosaic is not a missing poster and does not keep the page asking");
+});
+
+test("a missing backdrop keeps the page asking only while its picture is on the way", async (t) => {
+  const root = await makeRoot();
+  await put(root, "Films/Heat.mkv");
+  let writing = false;
+  const harness = await mount([library("lib_00000001", root)], [], () => [], {
+    artwork: (_key, shape) => (shape === "wide" ? undefined : "heat.jpg"),
+    writing: () => writing,
+  });
+  t.after(async () => { await harness.close(); await rm(root, { recursive: true, force: true }); });
+  const pending = async () => (await (await api(harness.base, "/api/library/browse?path=Films")).json() as { pending: boolean }).pending;
+
+  assert.equal(await pending(), false);
+  writing = true;
+  assert.equal(await pending(), true);
 });
 
 test("a row whose picture is being written keeps the page asking until the write lands", async (t) => {

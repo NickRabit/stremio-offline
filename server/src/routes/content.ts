@@ -347,7 +347,7 @@ export function registerContentRoutes(app: express.Application, deps: ContentDep
           ...withMeta, path,
           poster: await thumbUrl("dir", path, art),
           wide: await thumbUrl("dir", path, wide, "wide"),
-          backfill, moving,
+          backfill, moving: moving || (!wide && artworkBusy(key)),
         };
       }
       const art = await locateFileArtwork(key);
@@ -377,7 +377,7 @@ export function registerContentRoutes(app: express.Application, deps: ContentDep
         progress: watched
           ? { position: watched.position, duration: watched.duration }
           : covered ? { position: 1, duration: 1 } : undefined,
-        backfill, moving,
+        backfill, moving: moving || (!wide && artworkBusy(key)),
       };
     }));
     // Ask the page again only while a name is really on its way; one that failed or cannot be
@@ -405,10 +405,11 @@ export function registerContentRoutes(app: express.Application, deps: ContentDep
       }),
       // A picture still being written is as much a reason to ask again as one that is missing:
       // the address the row carries names the file that job is about to replace, and the browser
-      // keeps an address of the thumbnail route for a year.
+      // keeps an address of the thumbnail route for a year. A missing backdrop counts only while
+      // its job is queued: one that was tried lately, or waits for a player, is not on its way.
       pending: pendingName || marked.some((item) => item.kind !== "series" && (collage(item)
         ? Boolean(item.backfill) || item.moving
-        : !item.poster || !item.wide || item.backfill || item.moving)),
+        : !item.poster || item.backfill || item.moving)),
     });
   }));
 

@@ -109,7 +109,15 @@ export function useLibraryBrowse(options: LibraryBrowseOptions): LibraryBrowse {
     if (attempt >= 8) return;
     // Only as many entries as are already loaded are refreshed, so the list does not scroll back.
     const loaded = browse.items.length;
-    const timer = setTimeout(() => { artworkPolls.current = attempt + 1; void refresh(loaded); }, Math.min(8000, 1000 * 2 ** attempt));
+    let timer: ReturnType<typeof setTimeout>;
+    const wait = () => {
+      timer = setTimeout(() => {
+        if (document.hidden) return wait();
+        artworkPolls.current = attempt + 1;
+        void refresh(loaded);
+      }, Math.min(8000, 1000 * 2 ** attempt));
+    };
+    wait();
     return () => clearTimeout(timer);
   }, [active, browse, path, query, sort, desc, unconfirmed, status, groupSeries, series]);
 
