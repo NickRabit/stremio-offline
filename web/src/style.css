@@ -3364,6 +3364,7 @@ button.dl-chip.dl-limit:hover{border-color:var(--accent)}
 .dl-section>.dl-sec-head{border-radius:13px 13px 0 0}
 .dl-section>.dl-section-body:last-child{border-radius:0 0 13px 13px}
 .dl-sec-head{display:flex;align-items:center;gap:9px;min-height:52px;padding:8px 14px;border-bottom:1px solid var(--line)}
+.dl-section>.dl-sec-head:has([aria-expanded="false"]){border-bottom:0;border-radius:13px}
 .dl-sec-head h2{display:flex;align-items:center;gap:8px;min-width:0;margin:0;font-size:15px;color:var(--text)}
 .dl-sec-head h2>span:not(.dl-dot):not(.dl-count){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dl-dot{width:8px;height:8px;flex:none;border-radius:50%;background:var(--muted)}
@@ -3483,6 +3484,9 @@ button.dl-chip.dl-limit:hover{border-color:var(--accent)}
   .dl-summary{flex-wrap:nowrap}
   .dl-chip-label{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0,0,0,0)}
   .dl-chip-short{display:inline}
+  /* A lone count has the room to say what it counts. */
+  .dl-chip:only-child .dl-chip-label{position:static;width:auto;height:auto;margin:0;overflow:visible;clip:auto}
+  .dl-chip:only-child .dl-chip-short{display:none}
   .dl-chip.dl-limit .dl-link{display:none}
   .dl-row{grid-template-columns:32px minmax(0,1fr) 140px 190px 44px;grid-template-areas:"check title status metric menu"}
   .dl-speed{display:none}
