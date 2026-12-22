@@ -4268,6 +4268,7 @@ div.live-tv-poster svg{width:44px;height:44px}
 @media(pointer:coarse){
   .switch{position:relative}
   .switch::before{content:"";position:absolute;inset:-9px -6px}
+  .home-layout-controls .switch::before{inset-inline:0}
   .rules-check{min-height:36px}
   .library-admin-order .icon-button{width:36px;height:36px}
   .source-profile-actions button{min-height:36px}

@@ -18,6 +18,7 @@ import { bytes, Heading, hideBroken } from "./settings-ui";
 import { Player } from "./Player";
 import { TrailerPlayer } from "./TrailerPlayer";
 import { IdentifyDialog } from "./IdentifyDialog";
+import { NameDialog } from "./NameDialog";
 import { RenamePatternDialog } from "./RenamePatternDialog";
 import { LibraryManagerDialog, libraryTypeLabel } from "./LibraryManager";
 import { LocalLibraryDetail, boundRef, type AlternativePlay } from "./LocalLibraryDetail";
@@ -578,6 +579,7 @@ export function App() {
   const [libraryOps, setLibraryOps] = useState<LibraryOpsState[]>([]);
   const [bulkIdentifyPaths, setBulkIdentifyPaths] = useState<string[] | null>(null);
   const [renamePaths, setRenamePaths] = useState<string[] | null>(null);
+  const [naming, setNaming] = useState<{ path: string; name: string } | "folder" | null>(null);
   const [suggestionsOpen, setSuggestionsOpen] = useState(false);
   // Identification opened from the suggestion list sits above it rather than replacing it:
   // the list keeps its rows, its scroll position and its filter while the dialog is open.
@@ -714,14 +716,10 @@ export function App() {
     const items = [...selectedPaths];
     if (items.length && confirm(t("library.bulkDeleteConfirm", { count: items.length }))) void startBulk({ op: "delete", items });
   };
-  const createFolder = async () => {
-    const name = prompt(t("library.createFolderPrompt"));
-    if (!name) return;
-    try {
-      await api.createLibraryFolder(browsePath, name);
-      notify(t("library.folderCreated"));
-      await loadBrowse(browsePath);
-    } catch (error) { fail(error); }
+  const createFolder = async (name: string) => {
+    await api.createLibraryFolder(browsePath, name);
+    notify(t("library.folderCreated"));
+    await loadBrowse(browsePath);
   };
 
   const removeItem = async (itemPath: string, label: string, folder: boolean) => {
@@ -863,11 +861,10 @@ export function App() {
     try { await api.forgetProgress(`file:${itemPath}`, { unwatched: true }); await loadBrowse(browsePath); setResume(await api.progressList()); return true; }
     catch (error) { fail(error); return false; }
   };
-  const renameItem = async (itemPath: string, label: string) => {
-    setMenuFor(null);
-    const wanted = prompt(t("library.renamePrompt"), label);
-    if (!wanted || wanted === label) return;
-    try { await api.renameLibraryItem(itemPath, wanted); notify(t("library.renamed")); await loadBrowse(browsePath); } catch (error) { fail(error); }
+  const renameItem = async (itemPath: string, name: string) => {
+    await api.renameLibraryItem(itemPath, name);
+    notify(t("library.renamed"));
+    await loadBrowse(browsePath);
   };
   const openMove = (itemPath: string, label: string, type?: "movie" | "series", copy = false) => { setMenuFor(null); setMovePath({ path: itemPath, label, type, ...(copy ? { copy } : {}) }); };
   const openIdentify = (itemPath: string) => { setMenuFor(null); setIdentifyPath(itemPath); };
@@ -5014,7 +5011,7 @@ export function App() {
                 <button title={t("library.recheckAutomaticHint")} onClick={() => void recheckAutomatic()} disabled={scanning || !currentLibraryId}>
                   <ShieldQuestion/> {t("library.recheckAutomatic")}
                 </button>
-                {!libraryList && !localDetail && !openLocalSeries && !browsePath.startsWith(":") && !libraryReadOnly && <button title={t("library.createFolder")} onClick={() => { setMenuFor(null); void createFolder(); }}>
+                {!libraryList && !localDetail && !openLocalSeries && !browsePath.startsWith(":") && !libraryReadOnly && <button title={t("library.createFolder")} onClick={() => { setMenuFor(null); setNaming("folder"); }}>
                   <Plus/> {t("library.createFolder")}
                 </button>}
                 {/* One library is one thing to manage: the settings section holds it, and the
@@ -5192,7 +5189,7 @@ export function App() {
                       {admin && (libraryReadOnly
                         ? copyTargets && <button onClick={() => openMove(item.path, item.name, item.titleType, true)}><Copy/> {t("library.copy")}</button>
                         : <>
-                          <button onClick={() => void renameItem(item.path, item.name)}><Pencil/> {t("library.rename")}</button>
+                          <button onClick={() => { setMenuFor(null); setNaming({ path: item.path, name: item.name }); }}><Pencil/> {t("library.rename")}</button>
                           <button onClick={() => openMove(item.path, item.name, item.titleType)}><FolderInput/> {t("library.move")}</button>
                           <button className="danger" onClick={() => void removeItem(item.path, item.name, true)}><Trash2/> {t("common.delete")}</button>
                         </>)}
@@ -5230,7 +5227,7 @@ export function App() {
                       {admin && (libraryReadOnly
                         ? copyTargets && <button onClick={() => openMove(item.path, item.label, item.titleType, true)}><Copy/> {t("library.copy")}</button>
                         : <>
-                          <button onClick={() => void renameItem(item.path, item.label)}><Pencil/> {t("library.rename")}</button>
+                          <button onClick={() => { setMenuFor(null); setNaming({ path: item.path, name: item.label }); }}><Pencil/> {t("library.rename")}</button>
                           <button onClick={() => openMove(item.path, item.label, item.titleType)}><FolderInput/> {t("library.move")}</button>
                           <button className="danger" onClick={() => void removeItem(item.path, item.label, false)}><Trash2/> {t("common.delete")}</button>
                         </>)}
@@ -5403,6 +5400,11 @@ export function App() {
       onApplied={() => { setIdentifyPath(null); void loadSuggestionCount(); void loadBrowse(browsePath); }}/>}
     {bulkIdentifyPaths?.length && <IdentifyDialog path={bulkIdentifyPaths[0]!} paths={bulkIdentifyPaths}
       onClose={() => setBulkIdentifyPaths(null)} onApplied={(id) => { setBulkIdentifyPaths(null); leaveSelection(); if (id) void trackQueuedOp(id); }}/>}
+    {naming && <NameDialog title={t(naming === "folder" ? "library.createFolder" : "library.rename")}
+      label={t(naming === "folder" ? "library.createFolderPrompt" : "library.renamePrompt")}
+      submitLabel={t(naming === "folder" ? "lists.create" : "common.save")}
+      initial={naming === "folder" ? "" : naming.name} onClose={() => setNaming(null)}
+      onSubmit={(name) => naming === "folder" ? createFolder(name) : renameItem(naming.path, name)}/>}
     {renamePaths?.length ? <RenamePatternDialog paths={renamePaths} onClose={() => setRenamePaths(null)}
       onStart={(operations) => { void startRenameOps(operations); }}/> : null}
     {suggestionsOpen && <SuggestionsDialog
