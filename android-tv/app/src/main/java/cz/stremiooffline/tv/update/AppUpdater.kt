@@ -561,10 +561,11 @@ class AppUpdater internal constructor(
 
   override fun offerDue(): Boolean {
     if (!enabled.value || (boundSession != null && !serverUsableLocked())) return false
-    val eligible = state.value is UpdateState.NeedsConfirmation ||
-      (state.value as? UpdateState.Ready)?.silent == false
-    return eligible && UpdatePolicy.offerDue(preferences.updateDeferredAt, clock())
+    return needsViewer() && UpdatePolicy.offerDue(preferences.updateDeferredAt, clock())
   }
+
+  private fun needsViewer(): Boolean = state.value is UpdateState.NeedsConfirmation ||
+    (state.value as? UpdateState.Ready)?.silent == false
 
   override fun offerShown() {
     AppLog.info("Update offered", mapOf("version" to (state.value.versionOrNull() ?: "-")))
@@ -572,7 +573,10 @@ class AppUpdater internal constructor(
 
   override fun deferOffer(version: String) {
     synchronized(lock) {
-      if (state.value.versionOrNull() == version && offerDue()) preferences.updateDeferredAt = clock()
+      // Later answers the offer on screen, whatever a check does behind it.
+      if (enabled.value && state.value.versionOrNull() == version && needsViewer()) {
+        preferences.updateDeferredAt = clock()
+      }
     }
   }
 
@@ -856,11 +860,8 @@ class AppUpdater internal constructor(
     if (!enabled.value || !eligibleExit || foreground || dreaming || commitJob?.isActive == true) return null
     val ready = state.value as? UpdateState.Ready ?: return null
     if (!ready.silent || !serverUsableLocked()) return null
-    // A cold start inside the interval restores the APK but must not silently install a withdrawn build.
-    val validate = if (confirmedTarget == ready.version) null else {
-      if (!cachedForServer(ready.version)) return null
-      lastServerVersion ?: return null
-    }
+    // The server may have moved on since the last check, so nothing goes in unattended unasked.
+    val validate = lastServerVersion ?: return null
     if (preferences.updateStagedVersion != ready.version || preferences.updateSessionId == null) return null
     val token = preferences.updateInstallToken ?: return null
     if (preferences.updateServerOrigin != boundOrigin) return null
@@ -877,25 +878,20 @@ class AppUpdater internal constructor(
         // A frozen process wakes with this long overdue; the pause lets a return to the app go first.
         delay(wait - UpdatePolicy.SETTLE_MS)
         delay(UpdatePolicy.SETTLE_MS)
-        if (validate != null) {
-          val target = try {
-            UpdatePolicy.version(validate())
-          } catch (error: CancellationException) {
-            throw error
-          } catch (_: Exception) {
-            null
+        val target = try {
+          UpdatePolicy.version(validate())
+        } catch (error: CancellationException) {
+          throw error
+        } catch (_: Exception) {
+          null
+        }
+        synchronized(lock) {
+          if (serial != commitSerial || !isCurrent(request, scopeId) || target == null) return@launch
+          if (target != ready.version) {
+            withdrawLocked()
+            return@launch
           }
-          synchronized(lock) {
-            if (serial != commitSerial || !isCurrent(request, scopeId) || target == null) return@launch
-            if (target != ready.version) {
-              preferences.updateWorkId = null
-              discardStagedLocked()
-              transition(UpdateState.Current)
-              setUnknownCheck()
-              return@launch
-            }
-            confirmedTarget = target
-          }
+          confirmedTarget = target
         }
         if (forScreenOff && interactive()) return@launch
         val attempt = beginAutomaticCommit(ready.version, token, serial, request, scopeId) ?: return@launch
@@ -955,6 +951,26 @@ class AppUpdater internal constructor(
       transition(UpdateState.Installing(version))
       commitAttempt(CommitAttempt(version, session, token, requestGeneration, scopeGeneration))
     }
+  }
+
+  /** Called by the background job when the server answered with another version than the staged one. */
+  internal fun withdrawIdleInstall(workId: String, version: String, token: Long) {
+    synchronized(lock) {
+      if (preferences.updateWorkId != workId || foreground || preferences.updateInstallToken != token ||
+        state.value.versionOrNull() != version || state.value is UpdateState.Installing
+      ) return
+      cancelTimerLocked()
+      withdrawLocked()
+    }
+  }
+
+  /** Drops the staged version the server no longer offers; the next look asks again at once. */
+  private fun withdrawLocked() {
+    discardStagedLocked()
+    transition(UpdateState.Current)
+    if (mutableCheck.value.result == UpdateCheck.CHECKING) return
+    setUnknownCheck()
+    preferences.updateLastCheckAt = null
   }
 
   private fun commitAttempt(attempt: CommitAttempt) {
@@ -1059,8 +1075,10 @@ class AppUpdater internal constructor(
     val backup = scheduleBackup ?: return
     val ready = state.value as? UpdateState.Ready ?: return
     val token = preferences.updateInstallToken ?: return
+    // An app opened out of the server's reach has bound nothing yet; the job checks the stored session.
+    val origin = preferences.updateServerOrigin ?: return
     if (!enabled.value || foreground || !ready.silent || preferences.updateStagedVersion != ready.version ||
-      boundOrigin == null || preferences.updateServerOrigin != boundOrigin
+      (boundOrigin != null && boundOrigin != origin)
     ) return
     val wait = if (screenOff) UpdatePolicy.SCREEN_OFF_DELAY_MS else UpdatePolicy.COMMIT_DELAY_MS
     preferences.updateWorkId = runCatching { backup(appContext, ready.version, token, wait) }

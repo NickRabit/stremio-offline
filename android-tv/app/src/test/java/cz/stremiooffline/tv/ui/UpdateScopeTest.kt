@@ -11,6 +11,7 @@ class UpdateScopeTest {
     assertEquals(UpdateScope.None, updateScope(SessionState.Chooser("https://tv.example")))
     assertEquals(UpdateScope.Unchanged, updateScope(SessionState.Loading))
     assertEquals(UpdateScope.Unchanged, updateScope(SessionState.Offline("https://tv.example")))
+    assertEquals(UpdateScope.None, updateScope(SessionState.Offline("https://tv.example", signedOut = true)))
     assertEquals(UpdateScope.Unchanged, updateScope(SessionState.AddAccount("https://tv.example", out)))
   }
 }

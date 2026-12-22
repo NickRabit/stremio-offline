@@ -49,12 +49,15 @@ class IdleInstallWorker(context: Context, params: WorkerParameters) : CoroutineW
     } catch (_: IOException) {
       return Result.retry()
     }
-    if (!isStopped && UpdatePolicy.version(target) == version) {
-      AppUpdater.get(applicationContext).recoverIdleInstall(id.toString(), version, token)
-      // The ticket is spent by an install and withdrawn by a return to the app; otherwise try later.
-      if (prefs.updateWorkId == id.toString()) return Result.retry()
+    if (isStopped) return Result.success()
+    val updater = AppUpdater.get(applicationContext)
+    when (UpdatePolicy.version(target)) {
+      null -> Unit
+      version -> updater.recoverIdleInstall(id.toString(), version, token)
+      else -> updater.withdrawIdleInstall(id.toString(), version, token)
     }
-    return Result.success()
+    // The ticket is spent by an install and withdrawn by a return to the app; otherwise try later.
+    return if (prefs.updateWorkId == id.toString()) Result.retry() else Result.success()
   }
 
   companion object {

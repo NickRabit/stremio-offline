@@ -11,9 +11,9 @@ and it is not in Google Play: the APK is attached to each
 
 The app updates itself to the server's version from the
 `stremio-offline-tv-<version>.apk` file attached to the GitHub release. While
-the app is open it asks the server when it starts, when it returns to the
-foreground and then every 30 minutes. A server that does not answer is asked
-again after two minutes, so a television that wakes before its network still
+the app is open it asks the server every 30 minutes; starting it or returning
+to it asks at once when the last answer is older than that. A server that does
+not answer is asked again after two minutes, so a television that wakes before its network still
 catches up. A new server or sign-in starts a fresh check, and so does turning
 **Automatic updates** back on.
 

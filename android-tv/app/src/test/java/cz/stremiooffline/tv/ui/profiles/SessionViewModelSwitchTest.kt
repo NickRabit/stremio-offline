@@ -568,7 +568,7 @@ class SessionViewModelSwitchTest {
     session.signOut()
     val state = settle(session)
 
-    assertEquals(SessionState.Offline(address.display), state)
+    assertEquals(SessionState.Offline(address.display, signedOut = true), state)
     assertNull(store.loadSession(address.origin))
     assertEquals("nas.device", store.loadDevice(address.origin))
   }

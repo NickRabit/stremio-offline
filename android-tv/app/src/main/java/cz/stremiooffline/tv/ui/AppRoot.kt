@@ -125,7 +125,8 @@ sealed interface SessionState {
     val catalogue: Boolean = false,
     val avatar: AvatarDto? = null,
   ) : SessionState
-  data class Offline(val server: String) : SessionState
+  /** [signedOut]: the session is gone, and only who may sign in next could not be asked. */
+  data class Offline(val server: String, val signedOut: Boolean = false) : SessionState
 }
 
 /** The account an update belongs to. */
@@ -137,7 +138,8 @@ internal sealed interface UpdateScope {
 }
 
 internal fun updateScope(state: SessionState): UpdateScope = when (state) {
-  SessionState.Loading, is SessionState.Offline, is SessionState.AddAccount -> UpdateScope.Unchanged
+  SessionState.Loading, is SessionState.AddAccount -> UpdateScope.Unchanged
+  is SessionState.Offline -> if (state.signedOut) UpdateScope.None else UpdateScope.Unchanged
   is SessionState.SignedIn -> UpdateScope.Account(state.api.serverAddress, state.username)
   is SessionState.SignedOut, is SessionState.Chooser -> UpdateScope.None
 }
@@ -425,7 +427,7 @@ class SessionViewModel(
     } catch (cancelled: CancellationException) {
       throw cancelled
     } catch (error: ApiError) {
-      if (error.failure == ApiFailure.Unreachable) return SessionState.Offline(address.display)
+      if (error.failure == ApiFailure.Unreachable) return SessionState.Offline(address.display, signedOut = true)
       null
     } catch (_: Exception) {
       null
@@ -457,7 +459,8 @@ internal fun foregroundUpdateRequests(
   requests: Flow<TvUpdateRequestDto?>,
   resumed: Flow<Boolean>,
 ): Flow<TvUpdateRequestDto> =
-  combine(requests.filterNotNull(), resumed) { request, visible -> request.takeIf { visible } }.filterNotNull()
+  // Null goes through too: it says the request was consumed, so the next resume must not repeat it.
+  combine(requests, resumed) { request, visible -> request.takeIf { visible } }.filterNotNull()
 
 /** An open app keeps looking for a due check, so one that failed before the network came up is made
  *  up for without leaving the app. [refresh] decides whether anything is due. */

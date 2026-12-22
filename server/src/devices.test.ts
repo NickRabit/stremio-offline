@@ -617,6 +617,40 @@ test("a report that only moves its times is written every six hours, a change at
   }
 });
 
+test("a report the database refused is written by the next one", async (t) => {
+  const { registry, database, clock, settle } = await setup(t);
+  const user = account();
+  const info = session({ device: "tv" });
+  let refuse = false;
+  await registry.attachDatabase({
+    get info() { return database.info; },
+    get state() { return database.state; },
+    run: (sql, params) => refuse ? Promise.reject(new Error("disk full")) : database.run(sql, params),
+    get: (sql, params) => database.get(sql, params),
+    all: (sql, params) => database.all(sql, params),
+    batch: (statements) => database.batch(statements),
+    close: () => database.close(),
+  });
+  seen(registry, info, user, true);
+  const channel = registry.openReportChannel(info, user)!;
+  await settle();
+  const report = async (sequence: number) => {
+    clock.value += 30 * 60_000;
+    assert.ok(registry.reportUpdate(info, user, channel, sequence, {
+      model: "TV", sdk: 31, installed: "0.7.292", target: "0.7.293", installPermission: "allowed", check: "ok", phase: "ready",
+      failure: null, checkedAt: clock.value, attemptedAt: clock.value, reportedAt: clock.value,
+    }));
+    await settle();
+    const [row] = await database.all<{ tv_update: string | null }>("SELECT tv_update FROM devices");
+    return row!.tv_update && JSON.parse(row!.tv_update).phase;
+  };
+
+  refuse = true;
+  assert.equal(await report(1), null);
+  refuse = false;
+  assert.equal(await report(2), "ready");
+});
+
 test("a malformed stored update request cannot become a permanent command", async (t) => {
   const { registry, database, settle, reopen, clock } = await setup(t);
   const user = account();

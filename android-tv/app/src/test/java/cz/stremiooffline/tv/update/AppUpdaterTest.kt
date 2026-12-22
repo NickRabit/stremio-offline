@@ -1041,6 +1041,89 @@ class AppUpdaterTest {
   }
 
   @Test
+  fun `an unattended install asks the server even after an answered check`() = runTest(dispatcher) {
+    for (off in listOf(false, true)) {
+      setUp()
+      val updater = updater()
+      updater.bindServer("https://tv.example", "demo")
+      var offered = TARGET
+      updater.refresh { offered }
+      runCurrent()
+      offered = APP_VERSION
+      updater.onStop(userLeaving = true, screenInteractive = !off)
+      advanceTimeBy(UpdatePolicy.COMMIT_DELAY_MS)
+      runCurrent()
+
+      assertTrue("screen off $off", installer.commits.isEmpty())
+      assertEquals(UpdateState.Current, updater.state.value)
+      assertNull(preferences.updateStagedVersion)
+      assertNull(preferences.updateWorkId)
+      assertNull(preferences.updateLastCheckAt)
+    }
+  }
+
+  @Test
+  fun `the background job drops a version the server no longer offers`() = runTest(dispatcher) {
+    val updater = updater()
+    updater.bindServer("https://tv.example", "demo")
+    updater.refresh { TARGET }
+    runCurrent()
+    updater.onStop(userLeaving = true, screenInteractive = true)
+    val ticket = preferences.updateWorkId!!
+    val token = preferences.updateInstallToken!!
+
+    updater.withdrawIdleInstall("another ticket", TARGET, token)
+    assertEquals(UpdateState.Ready(TARGET, silent = true), updater.state.value)
+    updater.withdrawIdleInstall(ticket, TARGET, token)
+
+    assertEquals(UpdateState.Current, updater.state.value)
+    assertNull(preferences.updateStagedVersion)
+    assertNull(preferences.updateWorkId)
+    assertNull(preferences.updateLastCheckAt)
+    advanceTimeBy(UpdatePolicy.COMMIT_DELAY_MS)
+    runCurrent()
+    assertTrue(installer.commits.isEmpty())
+  }
+
+  @Test
+  fun `leaving an app that never reached its server keeps the background job`() = runTest(dispatcher) {
+    val first = updater()
+    first.bindServer("https://tv.example", "demo")
+    first.refresh { TARGET }
+    runCurrent()
+    first.onStop(userLeaving = true, screenInteractive = true)
+
+    val next = updater()
+    next.onForeground(true)
+    assertNull(preferences.updateWorkId)
+    next.onForeground(false)
+    next.onStop(userLeaving = true, screenInteractive = true)
+    assertEquals("backup-900000", preferences.updateWorkId)
+
+    next.bindServer(null)
+    next.onStop(userLeaving = true, screenInteractive = true)
+    assertNull(preferences.updateWorkId)
+  }
+
+  @Test
+  fun `Later chosen while a check runs still counts`() = runTest(dispatcher) {
+    val updater = updater(sdk = 30)
+    updater.bindServer("https://tv.example", "demo")
+    updater.refresh { TARGET }
+    runCurrent()
+    assertTrue(updater.offerDue())
+    val gate = CompletableDeferred<String>()
+    updater.refresh(force = true) { gate.await() }
+    runCurrent()
+    updater.deferOffer(TARGET)
+    gate.complete(TARGET)
+    runCurrent()
+
+    assertEquals(UpdateCheck.OK, updater.check.value.result)
+    assertFalse(updater.offerDue())
+  }
+
+  @Test
   fun `a withdrawn version takes its background job along`() = runTest(dispatcher) {
     val updater = updater()
     updater.bindServer("https://tv.example", "demo")

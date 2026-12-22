@@ -31,6 +31,13 @@ class ForegroundUpdateRequestsTest {
     resumed.value = true
     runCurrent()
     assertEquals(listOf(id), received)
+
+    requests.value = null
+    resumed.value = false
+    runCurrent()
+    resumed.value = true
+    runCurrent()
+    assertEquals("a consumed command is not repeated", listOf(id), received)
     job.cancel()
   }
 

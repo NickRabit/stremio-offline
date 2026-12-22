@@ -509,7 +509,11 @@ export class DeviceRegistry {
     if (!before || JSON.stringify(request) !== requestBefore || !sameUpdate(before, snapshot)
       || snapshot.reportedAt - row.updateSavedAt! >= UPDATE_REPORT_SAVE_MS) {
       row.updateSavedAt = snapshot.reportedAt;
-      this.write(row);
+      // A write that failed is made up for by the next report, however little that one changes.
+      void this.save(row).catch((error: unknown) => {
+        row.updateSavedAt = 0;
+        this.warn("A TV update report could not be saved", error);
+      });
     }
     return true;
   }
