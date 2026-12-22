@@ -1015,6 +1015,10 @@ html.dialog-locked,html.dialog-locked body{overflow:hidden;overscroll-behavior:n
   .player-overlay .player-subtitles{font-size:min(calc(clamp(15px,calc(3vw / var(--ui-scale, 1)),22px) * var(--sub-scale, 1)),30px)}
   .player-settings{right:max(8px,env(safe-area-inset-right));max-height:calc(100% - var(--player-bottom-height,120px) - 16px)}
 }
+/* On an upright phone the panel takes the width of the picture instead of leaving a strip beside it. */
+@media(max-width:700px) and (orientation:portrait){
+  .player-settings:not(.player-sources){left:8px;right:8px;width:auto;max-width:480px;margin-inline:auto}
+}
 @media(prefers-reduced-motion:reduce){.player-overlay .player-subtitles,.player-head,.player-bottom{transition:none}}
 
 .player-head{transition:opacity .18s ease}
@@ -4371,6 +4375,18 @@ body:has(>.live-tv-bar:not(.party-bar)) .party-bar{bottom:92px}
 .party-qr svg{display:block;width:100%;height:auto}
 .party-code{justify-self:center;font-family:inherit;font-size:24px;font-weight:800;letter-spacing:3px;color:var(--text);background:none}
 .party-code+.party-hint{text-align:center}
+.party-code-card{display:grid;gap:8px}
+/* In a short window the code stands beside its picture, or the button under it would be out of sight. */
+@media(max-height:720px){
+  .party-code-card:has(.party-qr){grid-template-columns:auto minmax(0,1fr);column-gap:14px;align-items:center}
+  .party-code-card .party-qr{grid-row:1/4;width:122px}
+}
+@media(max-height:560px){
+  .player-party{width:min(460px,calc(100% - 32px))}
+  .player-party .party-members{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:20px}
+  .player-overlay:has(.player-party) .player-party-says{display:none}
+}
+.party-link{color:var(--text);overflow-wrap:anywhere;user-select:all;-webkit-user-select:all}
 .party-tv{display:grid;gap:6px}
 .party-tv small{font-size:12px;line-height:1.4;color:var(--muted)}
 .party-members{display:grid;gap:4px;margin:0;padding:0;list-style:none}

@@ -22,7 +22,7 @@ const setup = (t: TestContext) => {
     },
   });
   t.after(() => parties.close());
-  const ann = device("Ann");
+  const ann = device("Ann", { label: "Ann's laptop" });
   const id = parties.create(ann, FILM, OWN, { position: 100 });
   const enter = (who: PartyDevice, own = OWN) => {
     const { nonce } = parties.preview(who.userId, id);
@@ -236,6 +236,20 @@ test("one device of an account records, and the last one left is the one that fi
   assert.deepEqual(parties.recorder(id, tv), { record: true, final: true });
   assert.deepEqual(parties.recorder(id, ann), { record: true, final: true }, "outside the party it is a device like any other");
   assert.deepEqual(parties.recorder("unknown", tv), { record: true, final: true });
+});
+
+test("two devices of one account are told apart, others are not described", (t) => {
+  const { parties, id, enter, view, ready } = setup(t);
+  const tv = device("Ann", { key: "key-tv", sid: "sid-tv", label: "Living room" });
+  const bob = device("Bob", { label: "Bob's phone" });
+  enter(tv);
+  enter(bob);
+  assert.deepEqual(view().members.map((member) => [member.name, member.device]), [["Ann", "Ann's laptop"], ["Ann", "Living room"], ["Bob", undefined]]);
+  ready(device("Ann"), bob);
+  parties.command(id, bob, { action: "resume" });
+  assert.deepEqual(view().waitingFor, ["Ann · Living room"]);
+  parties.leave(id, tv);
+  assert.equal(view().members[0]!.device, undefined);
 });
 
 test("the film stops at its end instead of running past it", (t) => {

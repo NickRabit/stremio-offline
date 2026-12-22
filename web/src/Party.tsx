@@ -1,8 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Check, ChevronRight, Copy, Crown, Link2, LogOut, Play, Tv, Users, X } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Copy, Crown, Link2, LogOut, Play, Tv, UserPlus, Users, X } from "lucide-react";
 import { renderSVG } from "uqr";
 import { api, ApiError, describeError, partyReportsSent } from "./api";
+import { copyText } from "./clipboard";
 import { useDialogFocus } from "./dialog-focus";
 import { useDialogViewport } from "./dialog-viewport";
 import { t, useI18n } from "./i18n";
@@ -449,17 +450,24 @@ function JoinDialog({ code: linked, id, instead, onClose, onJoined, onNotify }: 
   </div>, document.body);
 }
 
-const memberStatus = (member: PartyMember): string => t(`party.status.${member.status}`);
+const memberStatus = (member: PartyMember): string => [member.device, t(`party.status.${member.status}`)].filter(Boolean).join(" · ");
 
 /** The panel beside the picture: whom to invite, who is here and who controls it. */
 export function PartyPanel({ otherCut, onClose, onLeave }: { otherCut: boolean; onClose: () => void; onLeave: () => void }) {
   useI18n();
   const { party, code, renewCode, setControl } = useParty();
+  const canInvite = party?.canInvite === true;
   const [left, setLeft] = useState(0);
   const [copied, setCopied] = useState(false);
+  const [refused, setRefused] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const alone = (party?.members.length ?? 0) < 2;
+  const inviting = canInvite && (alone || asking);
+  const panel = useRef<HTMLDivElement>(null);
+  // The panel itself scrolls on a short screen, its body on a tall one.
+  useEffect(() => { for (const box of [panel.current, panel.current?.children[1]]) if (box) box.scrollTop = 0; }, [inviting]);
   const [televisions, setTelevisions] = useState<LiveTelevision[]>([]);
   const [asked, setAsked] = useState<{ id: string; text: string; busy?: boolean } | null>(null);
-  const canInvite = party?.canInvite === true;
   useEffect(() => {
     if (!code) { setLeft(0); return; }
     const tick = () => setLeft(Math.max(0, Math.ceil((code.until - Date.now()) / 1000)));
@@ -482,7 +490,10 @@ export function PartyPanel({ otherCut, onClose, onLeave }: { otherCut: boolean; 
       await navigator.share({ title: t("party.title"), text: named(party.own), url: link }).catch(() => undefined);
       return;
     }
-    await navigator.clipboard?.writeText(link).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2_500); }, () => undefined);
+    setRefused(false);
+    try { await copyText(link); } catch { setRefused(true); return; }
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2_500);
   };
   const add = async (television: LiveTelevision, replace: boolean) => {
     setAsked({ id: television.id, text: t("live.sending"), busy: true });
@@ -496,42 +507,48 @@ export function PartyPanel({ otherCut, onClose, onLeave }: { otherCut: boolean; 
     } catch (failure) { setAsked({ id: television.id, text: describeError(failure) }); }
   };
 
-  return <div id="player-party" className="player-settings player-party" role="region" aria-label={t("party.title")}>
-    <div className="player-settings-head"><strong>{t("party.title")}</strong><button aria-label={t("common.close")} onClick={onClose}><X/></button></div>
+  return <div id="player-party" ref={panel} className="player-settings player-party" role="region" aria-label={t("party.title")}>
+    <div className="player-settings-head">
+      {inviting && !alone && <button type="button" className="player-settings-back" aria-label={t("person.back")} title={t("person.back")} onClick={() => setAsking(false)}><ChevronLeft/></button>}
+      <strong>{t(inviting && !alone ? "party.invite" : "party.title")}</strong><button aria-label={t("common.close")} onClick={onClose}><X/></button>
+    </div>
     <div className="player-settings-body">
       {otherCut && <p className="notice">{t("party.otherCut")}</p>}
-      {canInvite && <section className="player-settings-group" aria-labelledby="party-invite">
-        <strong id="party-invite">{t("party.invite")}</strong>
-        <p className="party-hint">{t("party.inviteHint")}</p>
-        {left > 0 && code ? <>
-          {qr && <span className="party-qr" role="img" aria-label={t("party.qr")} dangerouslySetInnerHTML={{ __html: qr }}/>}
-          <code className="party-code">{spaced(code.value)}</code>
-          <small className="party-hint">{t("party.codeValid", { time: clock(left) })}</small>
-          {link && <button type="button" className="player-settings-row" onClick={() => void share()}>
-            {copied ? <Check/> : shares ? <Link2/> : <Copy/>}<span>{t(copied ? "party.copied" : shares ? "party.share" : "party.copy")}</span></button>}
-        </> : <button type="button" className="player-settings-row" onClick={renewCode}><Link2/><span>{t("party.newCode")}</span></button>}
-        {televisions.map((television) => <div key={television.id} className="party-tv">
-          <button type="button" className="player-settings-row" disabled={asked?.busy} onClick={() => void add(television, false)}><Tv/><span>{t("party.addTv", { tv: television.name })}</span></button>
-          {asked?.id === television.id && <small role="status">{asked.text}</small>}
-          {asked?.id === television.id && !asked.busy && <button type="button" onClick={() => void add(television, true)}>{t("live.replace")}</button>}
-        </div>)}
-      </section>}
-      <section className="player-settings-group" aria-labelledby="party-members">
+      {!inviting && <section className="player-settings-group" aria-labelledby="party-members">
         <strong id="party-members">{t("party.members")}</strong>
         <ul className="party-members">
           {party.members.map((member) => <li key={member.id}>
             <span className={`party-dot ${member.status}`} aria-hidden="true"/>
-            <span><strong>{member.name}{member.you ? ` (${t("party.you")})` : ""}</strong>{(party.members.length > 1 || member.status !== "ready") && <small>{memberStatus(member)}</small>}</span>
+            <span><strong>{member.name}{member.you ? ` (${t("party.you")})` : ""}</strong><small>{memberStatus(member)}</small></span>
             {member.host && <Crown role="img" aria-label={t("party.host")}/>}
           </li>)}
         </ul>
-        {party.host && party.members.length > 1 && <label className="player-sound-option">
+        {party.host && <label className="player-sound-option">
           <span className="switch"><input type="checkbox" role="switch" aria-checked={party.control === "host"} aria-label={t("party.onlyMe")}
             checked={party.control === "host"} onChange={(event) => setControl(event.target.checked ? "host" : "all")}/><span/></span>
           <span><strong>{t("party.onlyMe")}</strong><small>{t("party.onlyMeNote")}</small></span>
         </label>}
         {!party.canControl && <p className="party-hint">{t("party.hostControls")}</p>}
-      </section>
+      </section>}
+      {inviting && <section className="player-settings-group" aria-label={t("party.invite")}>
+        <p className="party-hint">{t("party.inviteHint")}</p>
+        {left > 0 && code ? <>
+          <div className="party-code-card">
+          {qr && <span className="party-qr" role="img" aria-label={t("party.qr")} dangerouslySetInnerHTML={{ __html: qr }}/>}
+          <code className="party-code">{spaced(code.value)}</code>
+          <small className="party-hint">{t("party.codeValid", { time: clock(left) })}</small>
+          {link && <button type="button" className="player-settings-row" onClick={() => void share()}>
+            {copied ? <Check/> : shares ? <Link2/> : <Copy/>}<span>{t(copied ? "party.copied" : shares ? "party.share" : "party.copy")}</span></button>}
+          </div>
+          {link && refused && <p className="party-hint" role="alert">{t("api.copyRefused")} <span className="party-link">{link}</span></p>}
+        </> : <button type="button" className="player-settings-row" onClick={renewCode}><Link2/><span>{t("party.newCode")}</span></button>}
+        {televisions.map((television) => <div key={television.id} className="party-tv">
+          <button type="button" className="player-settings-row" disabled={asked?.busy} onClick={() => void add(television, false)}><Tv/><span>{t("party.addTv")}</span><small>{television.name}</small></button>
+          {asked?.id === television.id && <small role="status">{asked.text}</small>}
+          {asked?.id === television.id && !asked.busy && <button type="button" onClick={() => void add(television, true)}>{t("live.replace")}</button>}
+        </div>)}
+      </section>}
+      {canInvite && !inviting && <button type="button" className="player-settings-row" onClick={() => setAsking(true)}><UserPlus/><span>{t("party.invite")}</span></button>}
     </div>
     <div className="player-settings-foot"><button type="button" className="player-action" onClick={onLeave}><LogOut/> <span>{t("party.leave")}</span></button></div>
   </div>;

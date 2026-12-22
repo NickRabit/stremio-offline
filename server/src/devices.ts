@@ -589,6 +589,11 @@ export class DeviceRegistry {
     return row?.customName ?? row?.reportedName ?? undefined;
   }
 
+  /** The name somebody gave the device, or what kind of device it is. */
+  labelOf(key: string): string | undefined {
+    return this.nameOf(key) ?? this.byKey.get(key)?.description;
+  }
+
   has(key: string): boolean {
     return this.byKey.has(key);
   }

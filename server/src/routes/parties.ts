@@ -40,7 +40,8 @@ export function registerPartyRoutes(app: express.Application, deps: PartyRouteDe
     const user = deps.currentUser(req);
     const info = deps.currentSession(req);
     if (!user || !info) throw new AppError("Not signed in.", "err.notSignedIn", 401);
-    return { user, device: { key: deviceKeyOf(info), userId: user.id, sid: info.sid, name: user.username, child: user.child === true } };
+    const key = deviceKeyOf(info);
+    return { user, device: { key, userId: user.id, sid: info.sid, name: user.username, child: user.child === true, label: devices.labelOf(key) } };
   };
   const answered = (res: express.Response) => res.setHeader("cache-control", "private, no-store");
   const codeLimit = authRequestLimiter({ userId: (req) => deps.currentUser(req)?.id });

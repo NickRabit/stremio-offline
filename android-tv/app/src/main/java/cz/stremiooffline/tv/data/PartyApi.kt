@@ -95,6 +95,8 @@ data class PartyTitleDto(val title: LiveTitleDto, val name: String = "", val epi
 data class PartyMemberDto(
   val id: String,
   val name: String,
+  /** Named only where one account is here on more than one device. */
+  val device: String? = null,
   val you: Boolean = false,
   val host: Boolean = false,
   val child: Boolean = false,

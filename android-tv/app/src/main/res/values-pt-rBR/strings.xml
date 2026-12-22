@@ -891,7 +891,7 @@
   <string name="trakt_skipped">Não importados (sem ID do IMDb ou TMDB): %1$s</string>
   <string name="party_title">Assistir juntos</string>
   <string name="party_action">Juntos</string>
-  <string name="party_invite_hint">Os outros abrem o link ou digitam o código, conectados à própria conta.</string>
+  <string name="party_invite_hint">Os outros abrem o link ou digitam o código no menu da própria conta: Entrar com um código.</string>
   <string name="party_code_valid">Válido por %1$s</string>
   <string name="party_new_code">Novo convite</string>
   <string name="party_members">Assistindo</string>
@@ -900,7 +900,7 @@
   <string name="party_status_loading">Carregando…</string>
   <string name="party_status_ready">Junto com os outros</string>
   <string name="party_status_stalled">Conexão lenta</string>
-  <string name="party_status_apart">Pausado só aqui</string>
+  <string name="party_status_apart">Não está assistindo com os outros agora</string>
   <string name="party_status_lost">Sem conexão</string>
   <string name="party_only_me">Só eu controlo a reprodução</string>
   <string name="party_only_me_note">Os outros só podem pausar para si.</string>
@@ -909,7 +909,7 @@
   <string name="party_reconnecting">Conexão perdida. Reconectando…</string>
   <string name="party_waiting_for">Esperando %1$s</string>
   <string name="party_did_pause">%1$s: pausa</string>
-  <string name="party_did_resume">%1$s: reproduzir</string>
+  <string name="party_did_resume">%1$s: reprodução</string>
   <string name="party_did_seek">%1$s: salto para %2$s</string>
   <string name="party_did_title">%1$s: coloca %2$s</string>
   <string name="party_did_joined">%1$s chegou</string>

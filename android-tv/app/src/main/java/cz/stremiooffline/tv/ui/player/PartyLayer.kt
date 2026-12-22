@@ -219,6 +219,7 @@ private fun Member(member: PartyMemberDto, alone: Boolean) {
       val you = if (member.you) " (" + stringResource(R.string.party_you) + ")" else ""
       Text(member.name + you, color = Tokens.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
       val facts = listOfNotNull(
+        member.device,
         if (member.host) stringResource(R.string.party_host) else null,
         if (alone && member.status == "ready") null else stringResource(statusRes(member.status)),
       )

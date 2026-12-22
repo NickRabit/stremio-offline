@@ -891,7 +891,7 @@
   <string name="trakt_skipped">Not taken over (no IMDb or TMDB id): %1$s</string>
   <string name="party_title">Watch together</string>
   <string name="party_action">Together</string>
-  <string name="party_invite_hint">Others open the link or type the code, signed in to their own account.</string>
+  <string name="party_invite_hint">Others open the link, or enter the code in their account menu under Join with a code.</string>
   <string name="party_code_valid">Valid for %1$s</string>
   <string name="party_new_code">New invitation</string>
   <string name="party_members">Watching</string>
@@ -900,7 +900,7 @@
   <string name="party_status_loading">Loading…</string>
   <string name="party_status_ready">Together with the others</string>
   <string name="party_status_stalled">Slow connection</string>
-  <string name="party_status_apart">Paused only here</string>
+  <string name="party_status_apart">Not watching along right now</string>
   <string name="party_status_lost">Not connected</string>
   <string name="party_only_me">Only I control playback</string>
   <string name="party_only_me_note">The others can pause only for themselves.</string>
@@ -909,7 +909,7 @@
   <string name="party_reconnecting">Connection lost. Reconnecting…</string>
   <string name="party_waiting_for">Waiting for %1$s</string>
   <string name="party_did_pause">%1$s: paused</string>
-  <string name="party_did_resume">%1$s: play</string>
+  <string name="party_did_resume">%1$s: playing</string>
   <string name="party_did_seek">%1$s: moved to %2$s</string>
   <string name="party_did_title">%1$s: playing %2$s</string>
   <string name="party_did_joined">%1$s is here</string>

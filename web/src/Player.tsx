@@ -2779,6 +2779,9 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   };
   useEffect(() => { setPartyLength(duration); }, [duration]);
   useEffect(() => { if (!party) setPartyOpen(false); }, [Boolean(party)]);
+  // Started from a title's page, with nobody else here yet: the invitation is what comes next.
+  const invites = open && party?.host === true && party.members.length < 2 && partyAccount.code !== null;
+  useEffect(() => { if (invites) setPartyOpen(true); }, [open, party?.id]);
   // Anybody acting answers Still watching? for all.
   useEffect(() => {
     if (!party?.last || !["resume", "seek", "title"].includes(party.last.deed)) return;

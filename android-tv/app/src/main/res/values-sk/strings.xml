@@ -931,7 +931,7 @@
   <string name="trakt_skipped">Neprevzaté (bez ID IMDb ani TMDB): %1$s</string>
   <string name="party_title">Sledovať spoločne</string>
   <string name="party_action">Spoločne</string>
-  <string name="party_invite_hint">Ostatní otvoria odkaz alebo opíšu kód, prihlásení k svojmu účtu.</string>
+  <string name="party_invite_hint">Ostatní otvoria odkaz alebo zadajú kód v ponuke svojho účtu pod Pripojiť sa kódom.</string>
   <string name="party_code_valid">Platí ešte %1$s</string>
   <string name="party_new_code">Nová pozvánka</string>
   <string name="party_members">Sledujú</string>
@@ -940,7 +940,7 @@
   <string name="party_status_loading">Načítava sa…</string>
   <string name="party_status_ready">Spolu s ostatnými</string>
   <string name="party_status_stalled">Pomalé pripojenie</string>
-  <string name="party_status_apart">Pozastavené len u seba</string>
+  <string name="party_status_apart">Teraz nepozerá s ostatnými</string>
   <string name="party_status_lost">Odpojené</string>
   <string name="party_only_me">Prehrávanie ovládam len ja</string>
   <string name="party_only_me_note">Ostatní si môžu film pozastaviť len u seba.</string>
@@ -949,7 +949,7 @@
   <string name="party_reconnecting">Spojenie sa prerušilo. Pripájam sa znova…</string>
   <string name="party_waiting_for">Čaká sa na: %1$s</string>
   <string name="party_did_pause">%1$s: pauza</string>
-  <string name="party_did_resume">%1$s: prehrať</string>
+  <string name="party_did_resume">%1$s: prehrávanie</string>
   <string name="party_did_seek">%1$s: posun na %2$s</string>
   <string name="party_did_title">%1$s: púšťa %2$s</string>
   <string name="party_did_joined">%1$s je tu</string>

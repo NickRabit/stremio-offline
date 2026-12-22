@@ -891,7 +891,7 @@
   <string name="trakt_skipped">Non repris (aucun identifiant IMDb ou TMDB) : %1$s</string>
   <string name="party_title">Regarder ensemble</string>
   <string name="party_action">Ensemble</string>
-  <string name="party_invite_hint">Les autres ouvrent le lien ou saisissent le code, connectés à leur propre compte.</string>
+  <string name="party_invite_hint">Les autres ouvrent le lien ou saisissent le code dans le menu de leur compte : Rejoindre avec un code.</string>
   <string name="party_code_valid">Valable encore %1$s</string>
   <string name="party_new_code">Nouvelle invitation</string>
   <string name="party_members">Spectateurs</string>
@@ -900,7 +900,7 @@
   <string name="party_status_loading">Chargement…</string>
   <string name="party_status_ready">Avec les autres</string>
   <string name="party_status_stalled">Connexion lente</string>
-  <string name="party_status_apart">En pause seulement ici</string>
+  <string name="party_status_apart">Ne regarde pas avec les autres en ce moment</string>
   <string name="party_status_lost">Déconnecté</string>
   <string name="party_only_me">Moi seul contrôle la lecture</string>
   <string name="party_only_me_note">Les autres ne peuvent mettre en pause que chez eux.</string>

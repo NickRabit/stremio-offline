@@ -891,7 +891,7 @@
   <string name="trakt_skipped">Nicht übernommen (keine IMDb- oder TMDB-ID): %1$s</string>
   <string name="party_title">Gemeinsam ansehen</string>
   <string name="party_action">Gemeinsam</string>
-  <string name="party_invite_hint">Andere öffnen den Link oder geben den Code ein, angemeldet mit ihrem eigenen Konto.</string>
+  <string name="party_invite_hint">Andere öffnen den Link oder geben den Code in ihrem Kontomenü unter „Mit Code beitreten“ ein.</string>
   <string name="party_code_valid">Noch %1$s gültig</string>
   <string name="party_new_code">Neue Einladung</string>
   <string name="party_members">Zuschauer</string>
@@ -900,7 +900,7 @@
   <string name="party_status_loading">Lädt…</string>
   <string name="party_status_ready">Mit den anderen zusammen</string>
   <string name="party_status_stalled">Langsame Verbindung</string>
-  <string name="party_status_apart">Nur hier pausiert</string>
+  <string name="party_status_apart">Schaut gerade nicht mit</string>
   <string name="party_status_lost">Nicht verbunden</string>
   <string name="party_only_me">Nur ich steuere die Wiedergabe</string>
   <string name="party_only_me_note">Die anderen können nur bei sich pausieren.</string>

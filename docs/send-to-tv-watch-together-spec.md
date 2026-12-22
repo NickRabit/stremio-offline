@@ -511,6 +511,12 @@ name shown is the file's own, and only members who can see that library are in t
 - When the host leaves, a connected adult takes over before one that is away at the moment, though
   the other one may have been there longer.
 - A stream that lands short after three seeks plays from where it is, and the speed closes the gap.
+- On the web the panel shows the invitation while the host is alone, and opens by itself when one
+  starts from a title's page. Once somebody else is there it shows the people, with the invitation
+  behind **Invite**. The television shows both at once.
+- One account on several devices gets their names in the list and among those waited for.
+- An `http://` address has no clipboard API; the link is copied the old way, and shown to be copied
+  by hand when the browser refuses that too.
 - With sound that cannot change its speed the television stands still when it is ahead, up to ten
   seconds; beyond that it seeks.
 

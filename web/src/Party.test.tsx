@@ -295,10 +295,57 @@ describe("The player in a party", () => {
     await loaded();
     await act(async () => { button("Watch together")!.click(); });
     await flush();
-    await show();
+    await show(alone);
     expect(started[0]).toMatchObject({ title: film, source: "key-one" });
     expect(document.querySelector("#player-party")?.textContent).toContain("ABCD 2345");
+    expect(document.querySelector(".party-members")).toBeNull();
+  });
+
+  it("opens the invitation by itself when one was started on the title's page", async () => {
+    await together(alone);
+    expect(document.querySelector(".party-code")?.textContent).toBe("ABCD 2345");
+  });
+
+  it("names the device when one account is here twice", async () => {
+    await together({ members: view().members.map((entry) => ({ ...entry, name: "Ann", device: entry.you ? "Safari · iOS" : "Living room" })) });
+    await click(button("Watch together"));
+    expect([...document.querySelectorAll(".party-members small")].map((entry) => entry.textContent)).toEqual(["Safari · iOS · Together with the others", "Living room · Together with the others"]);
+  });
+
+  it("keeps the panel closed for somebody who joined", async () => {
+    await together({ host: false, members: view().members.map((entry) => ({ ...entry, host: !entry.host })) });
+    expect(document.querySelector("#player-party")).toBeNull();
+  });
+
+  it("shows the others first once they are here, and the invitation on request", async () => {
+    await together();
+    await click(button("Watch together"));
     expect([...document.querySelectorAll(".party-members strong")].map((entry) => entry.textContent)).toEqual(["Ann (you)", "Ben"]);
+    expect(document.querySelector(".party-code")).toBeNull();
+    await click(button("Invite"));
+    expect(document.querySelector(".party-code")?.textContent).toBe("ABCD 2345");
+    expect(document.querySelector(".party-members")).toBeNull();
+    await click(button("Back"));
+    expect(document.querySelectorAll(".party-members li")).toHaveLength(2);
+  });
+
+  it("copies the link on a server without HTTPS, and shows it when the browser refuses", async () => {
+    const page = (globalThis as unknown as { jsdom: { reconfigure(options: { url: string }): void } }).jsdom;
+    const before = location.href;
+    let allowed = true;
+    let copied = "";
+    document.execCommand = vi.fn(() => { copied = [...document.querySelectorAll("textarea")].at(-1)!.value; return allowed; });
+    page.reconfigure({ url: "http://nas.example:8080/" });
+    try {
+      await together(alone);
+      await click(button("Copy the link"));
+      expect(copied).toBe("http://nas.example:8080/?party=ABCD2345");
+      expect(button("Copied")).toBeTruthy();
+      await later(2_600);
+      allowed = false;
+      await click(button("Copy the link"));
+      expect(document.querySelector("#player-party [role=alert]")?.textContent).toContain("http://nas.example:8080/?party=ABCD2345");
+    } finally { page.reconfigure({ url: before }); }
   });
 
   it("goes where the time line stands and reports itself ready", async () => {

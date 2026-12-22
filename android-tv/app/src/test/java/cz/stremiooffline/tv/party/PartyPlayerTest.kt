@@ -264,6 +264,15 @@ class PartyPlayerTest {
   }
 
   @Test
+  fun `the panel tells two devices of one account apart`() {
+    together { party -> party.copy(members = party.members.map { it.copy(name = "Ben", device = if (it.you) "Living room" else "Safari · iOS") }) }
+    key(Key.DirectionCenter)
+    pass(300)
+    compose.onNodeWithText("Safari · iOS", substring = true, useUnmergedTree = true).assertExists()
+    compose.onNodeWithText("Living room", substring = true, useUnmergedTree = true).assertExists()
+  }
+
+  @Test
   fun `the remote moves everybody and the picture follows the time line`() {
     together()
     key(Key.MediaPlayPause)

@@ -1356,7 +1356,7 @@ export type PartyStatus = "loading" | "ready" | "stalled" | "apart";
 export type PartyDeed = "pause" | "resume" | "seek" | "title" | "joined" | "left" | "refused" | "host" | "control";
 export interface PartyTimeline { revision: number; state: "waiting" | "playing" | "paused"; position: number; at: number }
 export interface PartyTitle { title: LiveTitle; name: string; episode?: string; poster?: string }
-export interface PartyMember { id: string; name: string; you: boolean; host: boolean; child: boolean; status: PartyStatus | "lost" }
+export interface PartyMember { id: string; name: string; device?: string; you: boolean; host: boolean; child: boolean; status: PartyStatus | "lost" }
 /** What the server tells one device about the party it is in. */
 export interface PartyView {
   id: string; you: string; host: boolean; canControl: boolean; canInvite: boolean; control: "all" | "host";

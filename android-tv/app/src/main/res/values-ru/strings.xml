@@ -931,7 +931,7 @@
   <string name="trakt_skipped">Не перенесено (нет ID IMDb или TMDB): %1$s</string>
   <string name="party_title">Смотреть вместе</string>
   <string name="party_action">Вместе</string>
-  <string name="party_invite_hint">Другие открывают ссылку или вводят код, войдя в свою учётную запись.</string>
+  <string name="party_invite_hint">Другие открывают ссылку или вводят код в меню своей учётной записи: Присоединиться по коду.</string>
   <string name="party_code_valid">Действует ещё %1$s</string>
   <string name="party_new_code">Новое приглашение</string>
   <string name="party_members">Смотрят</string>
@@ -940,7 +940,7 @@
   <string name="party_status_loading">Загрузка…</string>
   <string name="party_status_ready">Вместе с остальными</string>
   <string name="party_status_stalled">Медленное соединение</string>
-  <string name="party_status_apart">На паузе только здесь</string>
+  <string name="party_status_apart">Сейчас не смотрит вместе с другими</string>
   <string name="party_status_lost">Нет соединения</string>
   <string name="party_only_me">Воспроизведением управляю только я</string>
   <string name="party_only_me_note">Остальные могут ставить на паузу только у себя.</string>

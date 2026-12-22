@@ -39,7 +39,7 @@ export interface OwnTitle {
   poster?: string;
 }
 
-export interface PartyDevice { key: string; userId: string; sid: string; name: string; child: boolean }
+export interface PartyDevice { key: string; userId: string; sid: string; name: string; child: boolean; label?: string }
 
 export const MEMBER_STATUSES = ["loading", "ready", "stalled", "apart"] as const;
 export type MemberStatus = (typeof MEMBER_STATUSES)[number];
@@ -100,7 +100,8 @@ export interface PartyView {
   /** How long the host's version is, to tell a different cut. */
   duration?: number;
   waitingFor: string[];
-  members: Array<{ id: string; name: string; you: boolean; host: boolean; child: boolean; status: MemberStatus | "lost" }>;
+  /** `device` is named only where one account is here on more than one device. */
+  members: Array<{ id: string; name: string; device?: string; you: boolean; host: boolean; child: boolean; status: MemberStatus | "lost" }>;
   last?: { seq: number; by: string; deed: PartyDeed };
   now: number;
 }
@@ -585,6 +586,7 @@ export class PartyRegistry {
     const stalled = missing.filter((member) => member.id === party.waitFor);
     const waiting = stalled.length ? stalled : missing;
     const duration = party.members.get(party.hostId)?.duration;
+    const device = (member: Member) => members.some((other) => other !== member && other.userId === member.userId) ? member.label : undefined;
     return {
       id: party.id, you: viewer.id, host: viewer.id === party.hostId, canControl: this.controls(party, viewer),
       canInvite: !viewer.child, control: party.control, own: viewer.own,
@@ -592,9 +594,9 @@ export class PartyRegistry {
       ...(party.next ? { next: party.next.name } : {}),
       timeline: line,
       ...(duration ? { duration } : {}),
-      waitingFor: waiting.map((member) => member.name),
+      waitingFor: waiting.map((member) => [member.name, device(member)].filter(Boolean).join(" · ")),
       members: members.map((member) => ({
-        id: member.id, name: member.name, you: member.id === viewer.id, host: member.id === party.hostId, child: member.child,
+        id: member.id, name: member.name, ...(device(member) ? { device: device(member) } : {}), you: member.id === viewer.id, host: member.id === party.hostId, child: member.child,
         status: member.connected ? member.status : "lost" as const,
       })),
       ...(party.last ? { last: party.last } : {}),

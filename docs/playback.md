@@ -480,6 +480,8 @@ account on this server: browsers, phones and televisions with the
 - Every device plays its **own source**, chosen for its own account. Two devices
   mean two streams, possibly two conversions. When the lengths differ, the
   player says that it may be a different cut; the scenes then do not match.
+- The panel lists who is watching. Where one account is there on more than one
+  device, it names the device too; **Invite** brings the code back.
 - Pause, seek, **Skip intro** and the next episode apply to everyone, and the
   others are told who did it. The host can choose **Only I control playback**;
   another person's pause then stops only their own device, and Play returns
