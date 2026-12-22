@@ -515,7 +515,7 @@ Each slice works on its own. Slices 1 to 3 share one pull request, 4 to 6 a seco
 - **TV:** `LiveReceiver` and the drift decision as unit tests; Robolectric for the shell opening a
   sent title and for *Back* afterwards. The built APK is started on the emulator on API 28, 31 and
   34 after every change near `PlayerScreen`; `lintDebug` before any push.
-- **By hand, once:** the owner's Philips television with the phone at home, and from outside
+- **By hand, once:** an older real television with the phone at home, and from outside
   through the reverse proxy.
 
 ## Risks
