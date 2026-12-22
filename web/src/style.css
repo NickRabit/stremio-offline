@@ -4263,3 +4263,14 @@ div.live-tv-poster svg{width:44px;height:44px}
 
 /* Why a source was turned down is worth a second line; the ellipsis used to hide the reason. */
 .stream-list button>span>.stream-rule-break{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
+
+/* Small controls keep their drawing and gain reach where a finger has to hit them. */
+@media(pointer:coarse){
+  .switch{position:relative}
+  .switch::before{content:"";position:absolute;inset:-9px -6px}
+  .rules-check{min-height:36px}
+  .library-admin-order .icon-button{width:36px;height:36px}
+  .source-profile-actions button{min-height:36px}
+  .panel-head>.open-mode>button{height:32px;padding:0 10px}
+  .home-search-action{min-height:36px}
+}
