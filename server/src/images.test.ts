@@ -1185,6 +1185,19 @@ test("a retired link answers 404 and is issued again on the next emission", asyn
   assert.deepEqual(calls, [REMOTE]);
 });
 
+test("the oldest links beyond the cap are dropped, stored pictures stay", async () => {
+  let clock = 1_000_000;
+  const { proxy } = await harness(jpeg, 1024 * 1024, 0, 0, () => clock);
+  proxy.linkCap = 2;
+  const stored = proxy.proxied(REMOTE)!;
+  assert.ok(await proxy.fetch(stored.split("/").pop()!));
+  const links: string[] = [];
+  for (let i = 0; i < 4; i += 1) { clock += 10; links.push(proxy.proxied(`${REMOTE}&link=${i}`)!); }
+  await proxy.maintain();
+  assert.deepEqual(links.map((link) => proxy.original(link) !== undefined), [false, false, true, true]);
+  assert.equal(proxy.original(stored), REMOTE);
+});
+
 test("a cached image that cannot be removed is kept and retried", async () => {
   let clock = 1_000_000;
   const { proxy, calls, dir } = await harness(jpeg, 1024 * 1024, 1000, 90 * DAY, () => clock);

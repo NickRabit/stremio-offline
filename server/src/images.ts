@@ -53,6 +53,9 @@ const FAILURE_WARN_IDS = 2000;
 /** How long a picture its host says does not exist is not asked for again. */
 const GONE_MS = 10 * 60_000;
 const GONE_IDS = 2_000;
+/** Links kept without bytes behind them. Lists and stars accept any poster address, so their
+ *  number needs a bound of its own next to the age; a dropped one is issued again when shown. */
+const LINK_CAP = 200_000;
 /** A link handed out again only moves its retirement, which is months away. An open page
  *  re-reads the same posters every few seconds, and rewriting an index of many megabytes each
  *  time kept a NAS busy while nobody was doing anything. */
@@ -200,6 +203,7 @@ export class ImageProxy {
   private loaded = false;
   private storedBytes = 0;
   private oldestStoredAt = Infinity;
+  linkCap = LINK_CAP;
 
   constructor(
     private dir = path.join(process.env.DATA_DIR ?? "/data", "images"),
@@ -388,13 +392,23 @@ export class ImageProxy {
   /** A link nobody used for `indexTtlMs` and with no bytes behind it is forgotten. Entries
    *  with bytes are left alone: byte expiry turns them into links first, and they retire later. */
   private retireMappings(): number {
-    if (!(this.indexTtlMs > 0)) return 0;
     let removed = 0;
+    const links: { id: string; at: number }[] = [];
     for (const [id, entry] of [...this.index.entries()]) {
       if (entry.ext || this.inflight.has(id)) continue;
-      if (this.now() - entry.at <= this.indexTtlMs) continue;
+      if (!(this.indexTtlMs > 0) || this.now() - entry.at <= this.indexTtlMs) {
+        links.push({ id, at: entry.at });
+        continue;
+      }
       this.deleteEntry(id);
       removed += 1;
+    }
+    if (links.length > this.linkCap) {
+      links.sort((left, right) => left.at - right.at);
+      for (const { id } of links.slice(0, links.length - this.linkCap)) {
+        this.deleteEntry(id);
+        removed += 1;
+      }
     }
     if (removed) { log("INFO", "Unused image links dropped", { removed }); this.save(); }
     return removed;
