@@ -267,6 +267,20 @@ class GlobalSearchScreenTest {
   }
 
   @Test
+  fun `picking a source searches for text that was typed but not sent`() {
+    val api = FakeTvApi()
+    mount(api)
+
+    focus(TagGlobalSearchField)
+    press(Key.DirectionCenter)
+    compose.onNodeWithTag(TagGlobalSearchInput).performTextInput("matrix")
+    chooseCatalogSource()
+    compose.waitForIdle()
+
+    assertEquals("matrix", api.globalStartCalls.single().query)
+  }
+
+  @Test
   fun `People sits above results and the D-pad moves through people to the first result`() {
     val api = FakeTvApi()
     start(api, listOf(cluster("matrix", "m1", title = "The Matrix")))
