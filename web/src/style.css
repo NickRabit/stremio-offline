@@ -4199,7 +4199,9 @@ div.live-tv-poster svg{width:44px;height:44px}
 .live-tv-guide{margin:0;font-size:15px;line-height:1.5;color:var(--text)}
 .live-tv-remote .identify-hint{margin:0}
 .live-tv-timeline{width:100%;display:grid;grid-template-columns:1fr auto;min-height:62px;gap:4px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
-.live-tv-timeline input{grid-column:1/-1;width:100%;min-height:44px;margin:0;padding:0;accent-color:var(--accent)}
+.live-tv-timeline input{grid-column:1/-1;width:100%;min-height:44px;margin:0;padding:0;border-color:transparent;background:none;accent-color:var(--accent)}
+.live-tv-timeline input:focus{border-color:transparent;box-shadow:none}
+.live-tv-timeline input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .live-tv-timeline span:first-of-type{text-align:left}
 .live-tv-controls{display:flex;align-items:center;justify-content:center;gap:16px}
 .live-tv-controls button{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:64px;min-height:52px}

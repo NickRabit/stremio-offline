@@ -1468,7 +1468,8 @@ fun Hint(text: String, modifier: Modifier = Modifier) {
     horizontalArrangement = Arrangement.spacedBy(7.dp),
   ) {
     Box(Modifier.size(5.dp).clip(CircleShape).background(Tokens.Green))
-    Text(text, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+    // Drawn above the player too, where nothing around it sets a light text.
+    Text(text, color = Tokens.Text, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
   }
 }
 

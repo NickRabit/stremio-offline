@@ -6,9 +6,13 @@ import android.content.Context
 import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import cz.stremiooffline.tv.data.HomeResponseDto
@@ -32,6 +36,7 @@ import cz.stremiooffline.tv.ui.idle.IdleInput
 import cz.stremiooffline.tv.ui.player.TAG_OVERLAY_ROOT
 import cz.stremiooffline.tv.ui.shell.Section
 import cz.stremiooffline.tv.ui.shell.Shell
+import cz.stremiooffline.tv.ui.theme.Tokens
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -126,6 +131,9 @@ class LiveShellTest {
     mount(api)
     api.say(movie.copy(position = 1234.0, audio = "cs", subtitle = LiveSubtitle(null)))
     compose.waitUntil(5_000) { shown(TagLiveSender) }
+    val line = mutableListOf<TextLayoutResult>()
+    compose.onNodeWithText("Playing from Phone").performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(line) }
+    assertEquals(Tokens.Text, line.single().layoutInput.style.color)
     compose.waitUntil(10_000) { api.startedSources.isNotEmpty() }
     assertEquals(listOf("second"), api.startedSources)
     assertEquals(listOf(1234.0), api.startedTimes)

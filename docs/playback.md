@@ -443,11 +443,14 @@ remote.
 - When something already plays there, the phone asks before replacing it.
 - The source chosen on the phone is used when the television finds the same one.
   Otherwise the account's [source rules](downloads.md) choose, and when they
-  choose none, the phone says **Choose a source on the TV**.
+  choose none, the phone says **Choose a source on the TV**. A title without
+  any source says so.
 - The remote has the timeline, ten seconds back and forward, pause, next
-  episode, audio, subtitles and stop. Closed, it leaves a bar at the bottom of
-  the page until the play ends. Another phone on the account reaches it through
-  **Play on TV → Remote**. The television's own remote keeps working.
+  episode, audio, subtitles and stop. It stays while one episode follows
+  another, and says when the television did not do what was asked. Closed, it
+  leaves a bar at the bottom of the page until the play ends. Another phone on
+  the account reaches it through **Play on TV → Remote**. The television's own
+  remote keeps working.
 - **Settings → Play from the phone** on the television turns it off there.
 - A child account can use it with a television open on its own account. It is not
   available in [restricted mode](users.md#restricted-mode).
