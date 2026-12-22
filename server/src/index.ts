@@ -2391,6 +2391,7 @@ if (searchEverywhereEnabled()) {
     addonOrder: (user) => orderFor(user, "search", storeOrderSource(store)),
     libraries: () => store.libraries(),
     localIndex: index,
+    localPoster: (entry) => currentTargetArtwork(entry.key),
     remote: {
       visibleLibraries: (authority) => mediaServers.visibleLibraries(authority),
       searchLibrary: (authority, libraryId, query, signal) =>

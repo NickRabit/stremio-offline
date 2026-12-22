@@ -146,6 +146,7 @@ const deps = (over: Partial<DiscoverDeps> & { index?: LocalSearchIndex } = {}): 
   addonOrder: () => undefined,
   libraries: () => [],
   localIndex: over.index ?? fakeIndex(),
+  localPoster: async () => undefined,
   remote: {
     visibleLibraries: async () => [],
     searchLibrary: async () => ({ items: [] }),
@@ -419,6 +420,37 @@ const libraryEntry = (
   size: 1,
   modified: "2026-01-01T00:00:00.000Z",
   ...over,
+});
+
+test("a local row shows the picture its library tile shows", async () => {
+  const entries = [
+    libraryEntry("lib_00000001/Alien", "Alien", {
+      meta: { type: "movie", id: "tt1", name: "Alien", poster: "meta-poster" },
+    }),
+    libraryEntry("lib_00000001/Loose.mkv", "Loose"),
+    libraryEntry("lib_00000001/Broken", "Broken", {
+      meta: { type: "movie", id: "tt2", name: "Broken", poster: "meta-poster" },
+    }),
+  ];
+  const sources = await discoverSources(
+    deps({
+      libraries: () => [localLibrary("lib_00000001", "Films")],
+      index: fakeIndex({ search: async () => ({ generation: 1, entries }) }),
+      localPoster: async (entry) => {
+        if (entry.title === "Broken") throw new Error("disk away");
+        return `/api/library/thumb?key=${encodeURIComponent(entry.key)}&v=1`;
+      },
+    }),
+    authority(),
+    request({ sources: ["local"] }),
+    "ss_test",
+  );
+  const page = await sources[0]!.next(undefined, signal());
+  assert.deepEqual(page.records.map((record) => record.poster), [
+    "/api/library/thumb?key=lib_00000001%2FAlien&v=1",
+    "/api/library/thumb?key=lib_00000001%2FLoose.mkv&v=1",
+    "/proxy?url=meta-poster",
+  ]);
 });
 
 test("local rows map identified titles and unnamed files or folders", async () => {

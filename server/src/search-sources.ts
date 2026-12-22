@@ -48,6 +48,8 @@ export interface DiscoverDeps {
   addonOrder(user: { id: string; role: string }): string[] | undefined;
   libraries(): LibraryRecord[];
   localIndex: LocalSearchIndex;
+  /** The address of the picture the library's own tile draws, when one is on disk. */
+  localPoster(entry: LibraryEntry): Promise<string | undefined>;
   remote: {
     visibleLibraries(authority: MediaServerAuthority): Promise<PublicRemoteLibrary[]>;
     searchLibrary: MediaServerManager["searchLibrary"];
@@ -214,7 +216,7 @@ const localCursor = (cursor: unknown): LocalCursor | undefined => {
   return { generation: value.generation as number, offset: value.offset as number };
 };
 
-const localRecord = (entry: LibraryEntry, libraryId: string, deps: DiscoverDeps): RawSearchRecord => {
+const localRecord = async (entry: LibraryEntry, libraryId: string, deps: DiscoverDeps): Promise<RawSearchRecord> => {
   const meta = entry.meta;
   const identified = meta !== undefined && (meta.type === "movie" || meta.type === "series");
   const singleFile = entry.files.length === 1 && isVideo(posixBase(entry.files[0]!.path));
@@ -225,9 +227,9 @@ const localRecord = (entry: LibraryEntry, libraryId: string, deps: DiscoverDeps)
     ...(relative === undefined || relative === "" ? {} : { path: relative }),
   };
   const posterSource = entry.poster ?? meta?.poster;
-  const poster = posterSource === undefined
+  const poster = await deps.localPoster(entry).catch(() => undefined) ?? (posterSource === undefined
     ? undefined
-    : deps.rewriteMeta({ poster: posterSource } as MetaItem).poster;
+    : deps.rewriteMeta({ poster: posterSource } as MetaItem).poster);
   if (identified) {
     const id = meta.id;
     const ids = strongIdsFromStremioId(id);
@@ -291,7 +293,7 @@ const localSource = (
       const entries = scoped.slice(offset, offset + LOCAL_PAGE_SIZE);
       const nextOffset = offset + entries.length;
       return {
-        records: entries.map((entry) => localRecord(entry, libraryId, deps)),
+        records: await Promise.all(entries.map((entry) => localRecord(entry, libraryId, deps))),
         cursor: { generation: result.generation, offset: nextOffset },
         exhausted: nextOffset >= scoped.length,
         stale: deps.localIndex.state().stale,
@@ -308,9 +310,9 @@ const localSource = (
     },
     async expand(ids, kind): Promise<RawSearchRecord[]> {
       if (kind !== "movie" && kind !== "series") return [];
-      return deps.localIndex.byIds(libraryId, ids, kind)
+      return Promise.all(deps.localIndex.byIds(libraryId, ids, kind)
         .filter(withinScope)
-        .map((entry) => localRecord(entry, libraryId, deps));
+        .map((entry) => localRecord(entry, libraryId, deps)));
     },
   };
 };
