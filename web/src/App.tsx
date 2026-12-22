@@ -1551,6 +1551,8 @@ export function App() {
     active: view === "library" && !localDetail && !browseFocus,
     scroller: browseScrollRef,
     position: () => scrollByView.current.library ?? 0,
+    rows: browse?.items.length,
+    more: browse !== null && browse.items.length < browse.total,
   });
   useEffect(() => {
     const panel = detailRef.current;
@@ -2423,6 +2425,8 @@ export function App() {
     const parts = file.split("/");
     revealInLibrary(parts.length > 2 ? parts.slice(0, -1).join("/") : file);
   };
+  const openTileTrailer = (trailer: Trailer) => { setMenuFor(null); setTrailerOpen(trailer); };
+
   const revealInLibrary = (target: string) => {
     navigated.current = true;
     const slash = target.lastIndexOf("/");
@@ -2431,7 +2435,9 @@ export function App() {
     pendingSeriesFocus.current = null;
     setLocalDetail(null);
     setOpenSeries(null);
-    setBrowsePath(slash > 0 ? target.slice(0, slash) : "");
+    const folder = slash > 0 ? target.slice(0, slash) : "";
+    if (folder !== browsePath) folderScroll.leave();
+    setBrowsePath(folder);
     focusScrolled.current = null;
     setBrowseFocus(target);
     // The view is switched in this same tick, so the scroller of the new listing need not exist
@@ -5179,7 +5185,7 @@ export function App() {
                     {!selectionMode && (item.gallery ?? 0) > 0 && <button className="browse-gallery" aria-label={t("gallery.openStored", { name: item.name })} title={t("gallery.openStored", { name: item.name })} onClick={(event) => { event.stopPropagation(); void openStoredGallery(item.path); }}><Images/></button>}
                     {!selectionMode && <LibraryItemMenu name={item.name} open={menuFor === item.path} onToggle={() => openMenu(item)}>
                       <button onClick={() => void startRandom(item.path)}><Shuffle/> {t("library.playRandom")}</button>
-                      {item.match === "matched" && <TitleChips trailer={libraryTrailers[item.path] ?? null} links={libraryLinks[item.path] ?? []} onTrailer={setTrailerOpen} secureMode={settings.secureMode}/>}
+                      {item.match === "matched" && <TitleChips trailer={libraryTrailers[item.path] ?? null} links={libraryLinks[item.path] ?? []} onTrailer={openTileTrailer} secureMode={settings.secureMode}/>}
                       {admin && matchActions(item)}
                       <button onClick={() => void toggleFavorite(item.path, !item.favorite)}><Star/> {t(item.favorite ? "favorite.remove" : "favorite.add")}</button>
                       {!child && item.match === "matched" && <button onClick={() => void addLibraryItemToList(item)}><ListPlus/> {t("detail.action.list")}</button>}
@@ -5213,7 +5219,7 @@ export function App() {
                     {selectionMode && <button className="browse-select" aria-label={t("library.selectItem", { name: item.label })} aria-pressed={selectedPaths.has(item.path)} onClick={(event) => { event.stopPropagation(); toggleSelection(item.path); }}>{selectedPaths.has(item.path) && <Check/>}</button>}
                     {!selectionMode && (item.gallery ?? 0) > 0 && <button className="browse-gallery" aria-label={t("gallery.openStored", { name: item.label })} title={t("gallery.openStored", { name: item.label })} onClick={(event) => { event.stopPropagation(); void openStoredGallery(item.path); }}><Images/></button>}
                     {!selectionMode && <LibraryItemMenu name={item.label} open={menuFor === item.path} onToggle={() => openMenu(item)}>
-                      {item.match === "matched" && <TitleChips trailer={libraryTrailers[item.path] ?? null} links={libraryLinks[item.path] ?? []} onTrailer={setTrailerOpen} secureMode={settings.secureMode}/>}
+                      {item.match === "matched" && <TitleChips trailer={libraryTrailers[item.path] ?? null} links={libraryLinks[item.path] ?? []} onTrailer={openTileTrailer} secureMode={settings.secureMode}/>}
                       {admin && matchActions(item)}
                       <button onClick={() => void toggleFavorite(item.path, !item.favorite)}><Star/> {t(item.favorite ? "favorite.remove" : "favorite.add")}</button>
                       {!child && item.match === "matched" && <button onClick={() => void addLibraryItemToList(item)}><ListPlus/> {t("detail.action.list")}</button>}

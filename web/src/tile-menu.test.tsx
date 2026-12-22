@@ -53,3 +53,15 @@ it("closes on Escape, returning to its trigger, and on a click outside the tile"
   expect(behind).not.toHaveBeenCalled();
   document.removeEventListener("keydown", behind);
 });
+it("leaves Escape to a dialog opened above the menu", async () => {
+  const onClose = vi.fn();
+  const dialog = vi.fn();
+  window.addEventListener("keydown", dialog);
+  await act(async () => {
+    root.render(<main><article><TileMenu onClose={onClose}><button>Trailer</button></TileMenu></article><section role="dialog" aria-modal="true"/></main>);
+  });
+  host.querySelector<HTMLElement>("article")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  expect(onClose).not.toHaveBeenCalled();
+  expect(dialog).toHaveBeenCalledTimes(1);
+  window.removeEventListener("keydown", dialog);
+});

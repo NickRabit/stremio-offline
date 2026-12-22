@@ -10,7 +10,7 @@ export function TileMenu({ className, onClose, children }: { className?: string;
   useEffect(() => {
     const tile = menu.current?.parentElement;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || document.querySelector("[aria-modal=true]")) return;
       // The page behind has its own Escape; this one belongs to the menu.
       event.stopPropagation();
       close.current();
