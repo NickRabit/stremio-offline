@@ -3238,10 +3238,48 @@ describe("Player copied picture that starts on an earlier keyframe", () => {
     hlsMock.enabled = true;
     sessionShape = copied({ streamStart: undefined });
     await render();
-    expect(hlsMock.instances[0]!.config).toMatchObject({ startOnSegmentBoundary: true });
-    expect(hlsMock.instances[0]!.config).not.toHaveProperty("startPosition");
+    expect(hlsMock.instances[0]!.config).toMatchObject({ startPosition: 0, startOnSegmentBoundary: true });
     await at(element(), 2);
     expect(clock()).toBe(609);
+  });
+});
+
+describe("Player start of a growing playlist", () => {
+  const converted = { mode: "transcode", url: "/api/playback/sess1/1/master.m3u8", playlist: true, offset: 607 };
+  const retry = (hls: (typeof hlsMock.instances)[number]) =>
+    act(async () => { hls.emit("error", { fatal: true, type: "networkError", details: "fragLoadError" }); });
+
+  it("starts a conversion at its beginning, not near the end of what is converted", async () => {
+    hlsMock.enabled = true;
+    sessionShape = converted;
+    await render();
+    const hls = hlsMock.instances[0]!;
+    expect(hls.config).toMatchObject({ startPosition: 0, startOnSegmentBoundary: true });
+    await retry(hls);
+    host.querySelector("video")!.currentTime = 5;
+    await retry(hls);
+    expect(hls.startLoadPositions, "a retry before the start keeps it, a later one goes on").toEqual([0, -1]);
+  });
+
+  it("moves a native HLS element to the beginning too", async () => {
+    hlsMock.enabled = true;
+    hlsMock.supported = false;
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("maybe");
+    sessionShape = converted;
+    await render();
+    const video = host.querySelector("video")!;
+    await act(async () => { video.dispatchEvent(new Event("loadedmetadata")); });
+    expect(video.currentTime, "Safari ignores a move to exactly 0").toBe(0.01);
+  });
+
+  it("leaves the start of the source's own playlist to hls.js", async () => {
+    hlsMock.enabled = true;
+    sessionShape = { mode: "direct", url: "/api/media/live.m3u8", playlist: true };
+    await render();
+    const hls = hlsMock.instances[0]!;
+    expect(hls.config).not.toHaveProperty("startPosition");
+    await retry(hls);
+    expect(hls.startLoadPositions).toEqual([-1]);
   });
 });
 
@@ -3374,7 +3412,7 @@ describe("Player refused direct stream", () => {
       const video = host.querySelector("video")!;
       video.currentTime = 0;
       await act(async () => { video.dispatchEvent(new Event("loadedmetadata")); });
-      expect(video.currentTime).toBe(0);
+      expect(video.currentTime).toBeLessThan(1);
     } finally { vi.useRealTimers(); }
   });
 

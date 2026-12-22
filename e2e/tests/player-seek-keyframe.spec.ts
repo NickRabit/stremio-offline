@@ -54,11 +54,13 @@ const agree = async (page: Page, wanted: number) => {
   expect(Math.abs(now.cue! - now.picture), JSON.stringify(now)).toBeLessThanOrEqual(1);
 };
 
-test("in a copied stream the picture, the clock and the subtitles agree after a start and a seek", async ({ page }) => {
-  // The film starts far in, so that a seek back leaves what is converted and starts a new stream.
-  await page.route("**/api/playback", (route) => route.request().method() === "POST"
-    ? route.continue({ postData: JSON.stringify({ ...route.request().postDataJSON(), time: 97.5 }) })
-    : route.continue());
+/** Plays the film from `time` and shows its subtitles. */
+const play = async (page: Page, time: number, capabilities = {}) => {
+  await page.route("**/api/playback", (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    const body = route.request().postDataJSON();
+    return route.continue({ postData: JSON.stringify({ ...body, time, capabilities: { ...body.capabilities, ...capabilities } }) });
+  });
   await page.route("**/api/progress", (route) => route.request().method() === "POST" ? route.fulfill({ status: 204 }) : route.continue());
   await page.goto("/");
   await page.getByRole("button", { name: "Knihovna", exact: true }).click();
@@ -71,7 +73,12 @@ test("in a copied stream the picture, the clock and the subtitles agree after a 
   await overlay.getByRole("button", { name: "Nastavení přehrávání", exact: true }).click();
   await overlay.getByRole("combobox", { name: "Titulky", exact: true }).selectOption("embedded:0");
   await page.keyboard.press("Escape");
-  await agree(page, 97.5);
+  await agree(page, time);
+};
+
+test("in a copied stream the picture, the clock and the subtitles agree after a start and a seek", async ({ page }) => {
+  // The film starts far in, so that a seek back leaves what is converted and starts a new stream.
+  await play(page, 97.5);
 
   const slider = page.getByRole("slider", { name: "Pozice", exact: true });
   const box = (await slider.boundingBox())!;
@@ -81,4 +88,13 @@ test("in a copied stream the picture, the clock and the subtitles agree after a 
   expect(descriptor.mode).toBe("remux");
   expect(descriptor.offset - descriptor.streamStart, "the keyframe is well before the wanted place").toBeGreaterThan(5);
   await agree(page, 47.5);
+});
+
+test("a converted stream starts at the wanted place when its playlist comes late", async ({ page }) => {
+  // By the time the playlist answers, half a minute of the film is converted and named in it.
+  await page.route("**/index-0.m3u8", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+    await route.continue();
+  });
+  await play(page, 37.5, { h264: false });
 });

@@ -912,7 +912,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
     if (id) void api.stopPlayback(id).catch(() => undefined);
   };
 
-  const attach = (url: string, mode: PlaybackMode, autoplay = true, playlist = false, startInside = 0) => {
+  const attach = (url: string, mode: PlaybackMode, autoplay = true, playlist = false, startInside?: number) => {
     const video = videoRef.current; if (!video) return;
     detach();
     const seq = attachSeqRef.current;
@@ -930,8 +930,10 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
       return;
     }
     const attachNative = () => {
-      if (startInside > 0) video.addEventListener("loadedmetadata", () => {
-        if (seq === attachSeqRef.current && startInsideRef.current > 0) video.currentTime = startInsideRef.current;
+      // Safari starts a growing playlist near its end, and a move to exactly 0, where the element
+      // still says it is, does nothing about that.
+      if (startInside !== undefined) video.addEventListener("loadedmetadata", () => {
+        if (seq === attachSeqRef.current) video.currentTime = Math.max(startInsideRef.current, 0.01);
       }, { once: true });
       video.src = url;
       if (autoplay) void video.play().catch(() => undefined);
@@ -983,7 +985,11 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
           if (!data.fatal) return;
           if (recoveries < 2) {
             recoveries += 1;
-            if (data.type === Hls.ErrorTypes.NETWORK_ERROR) { hls.startLoad(startInsideRef.current || -1); return; }
+            if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+              // Before the start -1 would mean the live end, afterwards it means the place it is at.
+              hls.startLoad(startInside === undefined || (video.currentTime > 0 && !startInsideRef.current) ? -1 : startInsideRef.current);
+              return;
+            }
             if (data.type === Hls.ErrorTypes.MEDIA_ERROR) { hls.recoverMediaError(); return; }
           }
           if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
@@ -1013,7 +1019,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
       hls.loadSource(url); hls.attachMedia(video);
       // Named before the element holds anything, the place is where it starts rather than a seek
       // through media it is just being given.
-      if (startInside > 0) video.currentTime = startInside;
+      if (startInside) video.currentTime = startInside;
     } else if (video.canPlayType("application/vnd.apple.mpegurl")) attachNative();
     else {
       report("ERROR", "The browser supports neither MSE nor native HLS", { ...context(), userAgent: navigator.userAgent });
@@ -1186,7 +1192,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
     setSession(next); setOffset(start); showTime(next.offset);
     if (next.duration) { probeDurationRef.current = next.duration; setDuration(next.duration); }
     if (next.subtitleIds) setSubtitleIds(next.subtitleIds);
-    attach(next.url, next.mode, autoplay, Boolean(next.playlist), startInsideRef.current);
+    attach(next.url, next.mode, autoplay, Boolean(next.playlist), next.mode === "direct" ? undefined : startInsideRef.current);
   };
 
   const capturePlaybackHandoff = (): PlaybackHandoff | null => {
