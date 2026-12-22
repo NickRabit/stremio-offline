@@ -219,7 +219,7 @@ test("saved-position controls remain usable across desktop and mobile viewports"
     const key = decodeURIComponent(new URL(route.request().url()).pathname.slice("/api/progress/".length));
     await route.fulfill({ json: { key, position: 3723, duration: 7200 } });
   });
-  for (const viewport of [{ width: 1440, height: 900 }, { width: 820, height: 1180 }, { width: 390, height: 844 }, { width: 844, height: 390 }, { width: 851, height: 393 }]) {
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 820, height: 1180 }, { width: 390, height: 844 }, { width: 360, height: 780 }, { width: 844, height: 390 }, { width: 851, height: 393 }]) {
     await page.setViewportSize(viewport);
     await openDetail(page);
     const detail = page.locator(".library-title-detail");
