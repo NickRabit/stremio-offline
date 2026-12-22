@@ -82,7 +82,8 @@ interface Party {
   emptySince?: number;
   code?: { value: string; until: number };
   last?: { seq: number; by: string; deed: PartyDeed };
-  next?: string;
+  /** One for everybody: accounts may see different lists of episodes. */
+  next?: { title: LiveTitle; name: string };
 }
 
 export interface PartyView {
@@ -286,11 +287,11 @@ export class PartyRegistry {
   }
 
   /** Whether the member may put another title on, asked before the title is checked for everybody. */
-  mayChangeTitle(partyId: string, device: PartyDevice, revision: number, next: boolean): { title: LiveTitle; people: string[] } {
+  mayChangeTitle(partyId: string, device: PartyDevice, revision: number, next: boolean): LiveTitle {
     const { party, member } = this.controller(partyId, device);
     if (!next && member.id !== party.hostId) throw denied();
     if (revision !== party.timeline.revision) throw moved();
-    return { title: party.title, people: [...new Set([...party.members.values()].map((entry) => entry.userId))] };
+    return party.title;
   }
 
   /** `own` says how each account opens the new title; one that is missing may not and leaves. */
@@ -312,9 +313,18 @@ export class PartyRegistry {
     return party.timeline;
   }
 
-  setNext(partyId: string, title: LiveTitle, next: string | undefined): void {
+  nextOf(partyId: string): LiveTitle | undefined {
+    return this.need(partyId).next?.title;
+  }
+
+  /** The accounts taking part. */
+  people(partyId: string): string[] {
+    return [...new Set([...this.need(partyId).members.values()].map((entry) => entry.userId))];
+  }
+
+  setNext(partyId: string, title: LiveTitle, next: { title: LiveTitle; name: string } | undefined): void {
     const party = this.parties.get(partyId);
-    if (party?.title !== title || party.next === next) return;
+    if (party?.title !== title || party.next?.name === next?.name) return;
     if (next) party.next = next; else delete party.next;
     this.publish(party);
   }
@@ -333,9 +343,9 @@ export class PartyRegistry {
     const member = this.of(party, device);
     if (!member) throw gone();
     const now = this.now();
-    if (report.duration) member.duration = report.duration;
     // A report about a place everybody has left says nothing about the one they are at.
     if (report.revision !== party.timeline.revision) return party.timeline;
+    if (report.duration) member.duration = report.duration;
     const before = member.status;
     member.status = report.status;
     member.revision = report.revision;
@@ -579,7 +589,7 @@ export class PartyRegistry {
       id: party.id, you: viewer.id, host: viewer.id === party.hostId, canControl: this.controls(party, viewer),
       canInvite: !viewer.child, control: party.control, own: viewer.own,
       ...(party.source ? { source: party.source } : {}),
-      ...(party.next ? { next: party.next } : {}),
+      ...(party.next ? { next: party.next.name } : {}),
       timeline: line,
       ...(duration ? { duration } : {}),
       waitingFor: waiting.map((member) => member.name),

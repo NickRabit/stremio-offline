@@ -264,3 +264,34 @@ test("a party holds eight devices, and a device is in one party at a time", (t) 
   assert.equal(parties.member(id, ann), undefined);
   assert.ok(parties.member(other, ann));
 });
+
+test("a report that comes late does not give a new title the length of the last one", (t) => {
+  const { parties, id, ann, view, ready, pass } = setup(t);
+  parties.report(id, ann, { revision: 1, status: "ready", duration: 1_200 });
+  const second: LiveTitle = { ...FILM, episode: 2 };
+  parties.changeTitle(id, ann, 1, second, new Map([[ann.userId, { title: second, name: "Long Lane" }]]));
+  parties.report(id, ann, { revision: 2, status: "ready", duration: 2_400 });
+  parties.report(id, ann, { revision: 1, status: "ready", duration: 1_200 });
+  parties.command(id, ann, { action: "resume" });
+  ready(ann);
+  pass(1_300_000);
+  assert.equal(view().timeline.state, "playing");
+});
+
+test("whoever presses Next, everybody gets the episode that was offered", (t) => {
+  const { parties, id, view } = setup(t);
+  const second: LiveTitle = { ...FILM, episode: 2 };
+  parties.setNext(id, FILM, { title: second, name: "S1 · E2" });
+  assert.equal(view().next, "S1 · E2");
+  assert.deepEqual(parties.nextOf(id), second);
+});
+
+test("a device that closed the player leaves the recording to the one that goes on", (t) => {
+  const { parties, id, ann, enter, ready } = setup(t);
+  const tv = device("tv", { userId: ann.userId });
+  enter(tv);
+  ready(ann, tv);
+  assert.equal(parties.recorder(id, tv).record, false);
+  parties.report(id, ann, { revision: 1, status: "apart" });
+  assert.equal(parties.recorder(id, tv).record, true);
+});

@@ -76,3 +76,38 @@ export async function nextTitle(deps: PartyTitleDeps, viewer: PartyViewer, title
   if (!next || (next.season === 0) !== (title.season === 0)) return undefined;
   return { title: { ...title, season: next.season, episode: next.episode }, name: episodeLabel(next) };
 }
+
+const same = (a: LiveTitle | undefined, b: LiveTitle) => a?.kind === "file" && b.kind === "file" && a.path === b.path;
+
+/** Whether `wanted` belongs beside what plays: an episode of the same show, or the file before or
+ *  after. Anything else is another title, which only the host puts on. */
+export async function besides(deps: PartyTitleDeps, viewer: PartyViewer, current: LiveTitle, wanted: LiveTitle): Promise<boolean> {
+  if (current.kind === "title" && wanted.kind === "title") return current.type === "series" && wanted.type === "series" && current.id === wanted.id;
+  if (current.kind !== "file" || wanted.kind !== "file") return false;
+  return same(wanted, current) || same((await nextTitle(deps, viewer, current))?.title, wanted) || same((await nextTitle(deps, viewer, wanted))?.title, current);
+}
+
+/** How each account opens a title, those included that joined while the others were asked. */
+export async function ownForAll(people: () => string[], open: (userId: string) => Promise<OwnTitle | undefined>): Promise<Map<string, OwnTitle>> {
+  const asked = new Set<string>();
+  const own = new Map<string, OwnTitle>();
+  for (let missing = people(); missing.length; missing = people().filter((userId) => !asked.has(userId))) {
+    await Promise.all(missing.map(async (userId) => {
+      asked.add(userId);
+      const theirs = await open(userId).catch(() => undefined);
+      if (theirs) own.set(userId, theirs);
+    }));
+  }
+  return own;
+}
+
+/** Asks again when the account's rights changed while the answer was looked for. */
+export async function underOneSetOfRights<T>(version: () => number | undefined, ask: () => Promise<T>): Promise<T | undefined> {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const before = version();
+    if (before === undefined) return undefined;
+    const answer = await ask();
+    if (version() === before) return answer;
+  }
+  return undefined;
+}

@@ -100,7 +100,7 @@ fun LiveReceiverEffects(
     val allowed = TvPreferences(context).playFromPhoneChanges()
     lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
       try {
-        allowed.collectLatest { on -> if (on) receiver.run() else receiver.away() }
+        allowed.collectLatest { on -> if (on) receiver.run() else receiver.away(stopped = false) }
       } finally {
         receiver.away()
       }

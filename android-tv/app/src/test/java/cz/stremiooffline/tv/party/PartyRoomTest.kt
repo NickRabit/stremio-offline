@@ -15,6 +15,7 @@ import cz.stremiooffline.tv.data.PartyMemberDto
 import cz.stremiooffline.tv.data.PartyStartedDto
 import cz.stremiooffline.tv.data.PartyTimelineDto
 import cz.stremiooffline.tv.data.PartyTitleDto
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -56,7 +57,11 @@ class PartyRoomTest {
       if (title in refused) throw ApiError(ApiFailure.Generic, status = 422, messageKey = "err.partyTitle")
       return PartyStartedDto("p1", "ABCD2345", 600)
     }
-    override suspend fun joinParty(nonce: String): String = if (nonce == "stale") throw ApiError(ApiFailure.NotFound, status = 404, messageKey = "err.partyCode") else "p1"
+    var slow: CompletableDeferred<Unit>? = null
+    override suspend fun joinParty(nonce: String): String = if (nonce == "slow") {
+      slow!!.await()
+      "p0"
+    } else if (nonce == "stale") throw ApiError(ApiFailure.NotFound, status = 404, messageKey = "err.partyCode") else "p1"
     override suspend fun commandParty(id: String, command: PartyCommand) { sent += command; answer?.let { throw it } }
     override suspend fun leaveParty(id: String) { log += "leave $id" }
     override fun reportForParty(id: String?) { log += "for $id" }
@@ -163,6 +168,31 @@ class PartyRoomTest {
     room.detach(follower)
     after(0)
     assertFalse("leave p1" in server.log)
+  }
+
+  @Test
+  fun `of two places taken at once the later one stands`() = rig {
+    server.slow = CompletableDeferred()
+    room.join("slow")
+    room.join("nonce")
+    after(0)
+    server.slow!!.complete(Unit)
+    after(0)
+    view()
+    assertEquals("p1", room.view?.id)
+  }
+
+  @Test
+  fun `an opening cut short by leaving the app begins again on the way back`() = rig {
+    join()
+    room.interrupted()
+    opened.last().outcome(false)
+    after(0)
+    assertFalse("leave p1" in server.log)
+    view()
+    assertEquals(2, opened.size)
+    play()
+    assertTrue(room.seated)
   }
 
   @Test

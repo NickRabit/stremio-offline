@@ -4,7 +4,7 @@ import { AppError } from "../errors.js";
 import type { LiveHub } from "../live/hub.js";
 import { readMember, readPartyChange, readPartyCommand, readPartyStart, type LiveTitle } from "../live/messages.js";
 import type { OwnTitle, PartyDevice, PartyRegistry } from "../live/party.js";
-import { nextTitle, ownTitle, type PartyTitleDeps, type PartyViewer } from "../live/party-title.js";
+import { besides, nextTitle, ownForAll, ownTitle, underOneSetOfRights, type PartyTitleDeps, type PartyViewer } from "../live/party-title.js";
 import { log } from "../logger.js";
 import { authRequestLimiter } from "../request-limits.js";
 import { findUserById, type UserRecord } from "../users.js";
@@ -20,21 +20,21 @@ export interface PartyRouteDeps extends RouteContext {
 /** Nothing about the title: neither its name nor that it was found. */
 const notYours = () => new AppError("Your account cannot open what this party is playing.", "err.partyTitle", 403);
 
-const folder = (value: string) => value.slice(0, value.lastIndexOf("/") + 1);
-/** Whether the second title is another part of what the first one is; only the host may leave it. */
-const sameWork = (a: LiveTitle, b: LiveTitle): boolean =>
-  a.kind === "title" && b.kind === "title" ? a.type === "series" && b.type === "series" && a.id === b.id
-    : a.kind === "file" && b.kind === "file" && folder(a.path) === folder(b.path);
-
 export function registerPartyRoutes(app: express.Application, deps: PartyRouteDeps): { recheck(): void } {
   const { store, devices, parties, titles } = deps;
 
   const viewerFor = (user: UserRecord): PartyViewer => ({
     id: user.id, role: user.role, catalogue: !user.child || user.catalogue === true, language: store.prefs(user.id).uiLanguage,
   });
-  const openedBy = async (userId: string, title: LiveTitle): Promise<OwnTitle | undefined> => {
-    const user = findUserById(store.users(), userId);
-    return user && !user.disabled ? ownTitle(titles, viewerFor(user), title) : undefined;
+  const openedBy = (userId: string, title: LiveTitle): Promise<OwnTitle | undefined> => {
+    const active = () => {
+      const user = findUserById(store.users(), userId);
+      return user && !user.disabled ? user : undefined;
+    };
+    return underOneSetOfRights(() => active()?.permissionsVersion, async () => {
+      const user = active();
+      return user && ownTitle(titles, viewerFor(user), title);
+    });
   };
   const signedIn = (req: express.Request): { user: UserRecord; device: PartyDevice } => {
     const user = deps.currentUser(req);
@@ -48,7 +48,7 @@ export function registerPartyRoutes(app: express.Application, deps: PartyRouteDe
   /** Reads what follows without holding anybody up; the party learns it when it is known. */
   const lookAhead = (partyId: string, title: LiveTitle, user: UserRecord) => {
     void nextTitle(titles, viewerFor(user), title)
-      .then((next) => parties.setNext(partyId, title, next?.name), () => undefined);
+      .then((next) => parties.setNext(partyId, title, next), () => undefined);
   };
 
   app.get("/api/parties", (req, res) => {
@@ -99,12 +99,11 @@ export function registerPartyRoutes(app: express.Application, deps: PartyRouteDe
     res.json(parties.invite(String(req.params.id), device));
   });
 
-  const change = async (req: express.Request, id: string, revision: number, start: { title: LiveTitle; source?: string; position?: number }) => {
+  const change = async (req: express.Request, id: string, revision: number, start: { title: LiveTitle; source?: string; position?: number }, offered = false) => {
     const { user, device } = signedIn(req);
-    const { title: current, people } = parties.mayChangeTitle(id, device, revision, true);
-    if (!sameWork(current, start.title)) parties.mayChangeTitle(id, device, revision, false);
-    const found = await Promise.all(people.map(async (userId) => [userId, await openedBy(userId, start.title).catch(() => undefined)] as const));
-    const own = new Map(found.flatMap(([userId, theirs]) => theirs ? [[userId, theirs] as const] : []));
+    const current = parties.mayChangeTitle(id, device, revision, true);
+    if (!offered && !await besides(titles, viewerFor(user), current, start.title)) parties.mayChangeTitle(id, device, revision, false);
+    const own = await ownForAll(() => parties.people(id), (userId) => openedBy(userId, start.title));
     deps.requireAccess(req);
     if (!own.has(user.id)) throw notYours();
     const timeline = parties.changeTitle(id, device, revision, start.title, own, start);
@@ -118,10 +117,10 @@ export function registerPartyRoutes(app: express.Application, deps: PartyRouteDe
     const command = readPartyCommand(req.body);
     answered(res);
     if (command.action !== "next") return void res.json({ timeline: parties.command(id, device, command) });
-    const { title } = parties.mayChangeTitle(id, device, command.revision, true);
-    const next = await nextTitle(titles, viewerFor(user), title);
+    const title = parties.mayChangeTitle(id, device, command.revision, true);
+    const next = parties.nextOf(id) ?? (await nextTitle(titles, viewerFor(user), title))?.title;
     if (!next) throw new AppError("There is no next episode.", "err.partyNoNext", 404);
-    res.json({ timeline: await change(req, id, command.revision, { title: next.title }) });
+    res.json({ timeline: await change(req, id, command.revision, { title: next }, true) });
   }));
 
   app.patch("/api/parties/:id", asyncRoute(async (req, res) => {

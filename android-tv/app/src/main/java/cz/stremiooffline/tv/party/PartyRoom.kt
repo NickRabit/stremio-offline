@@ -15,15 +15,17 @@ import cz.stremiooffline.tv.data.PartyEvent
 import cz.stremiooffline.tv.data.PartyStatus
 import cz.stremiooffline.tv.data.PartyTimelineDto
 import cz.stremiooffline.tv.diagnostics.AppLog
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 
@@ -91,6 +93,7 @@ class PartyRoom(
   /** The title the player was opened for, or is about to be. */
   private var opened: LiveTitle? = null
   private var opening = false
+  private val joining = Mutex()
   private var attempts = 0
   private var first: CompletableDeferred<Unit>? = null
   private var actedAt = Long.MIN_VALUE / 2
@@ -239,15 +242,26 @@ class PartyRoom(
       open(wanted, view?.source)
       return
     }
+    val was = seated
     seated = false
-    if (!opening && current.value != null) leave()
+    if (was && !opening && current.value != null) leave()
+  }
+
+  /** The app left the screen while a title was opening. It opens again with the next view. */
+  fun interrupted() {
+    if (!opening) return
+    attempts++
+    opening = false
+    seated = false
+    opened = null
   }
 
   /** Takes the place a phone was given. */
   fun join(nonce: String) {
     scope.launch {
       try {
-        val id = api.joinParty(nonce)
+        // One after another, so that the last one asked for is the last one the server hears of.
+        val id = joining.withLock { api.joinParty(nonce) }
         AppLog.info("Joined a party")
         val here = view?.takeIf { it.id == id && connected }
         if (here == null) {

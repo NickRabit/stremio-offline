@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { LiveTitle } from "./messages.js";
-import { nextTitle, ownTitle, type PartyTitleDeps, type PartyViewer } from "./party-title.js";
+import { besides, nextTitle, ownForAll, ownTitle, underOneSetOfRights, type PartyTitleDeps, type PartyViewer } from "./party-title.js";
 
 const adult: PartyViewer = { id: "a", role: "user", catalogue: true, language: "en" };
 const child: PartyViewer = { ...adult, id: "c", catalogue: false };
@@ -45,4 +45,36 @@ test("the next episode goes on in the next season and never into the specials", 
   assert.deepEqual((await nextTitle(deps(), adult, episode(1, 1)))?.name, "S1 · E2 · Two");
   assert.equal(await nextTitle(deps(), adult, episode(2, 1)), undefined);
   assert.equal(await nextTitle(deps(), adult, { kind: "title", type: "movie", id: "tt1" }), undefined);
+});
+
+test("who does not lead the party may go only to the part before or after", async () => {
+  const files = ["Films/A.mkv", "Films/B.mkv", "Films/C.mkv", "Show/Season 1/2.mkv", "Show/Season 2/1.mkv"];
+  const held = deps({ nextFile: async (value) => value === "Films/C.mkv" ? undefined : files[files.indexOf(value) + 1] });
+  const file = (path: string): LiveTitle => ({ kind: "file", path });
+  assert.equal(await besides(held, adult, file("Films/A.mkv"), file("Films/B.mkv")), true);
+  assert.equal(await besides(held, adult, file("Films/B.mkv"), file("Films/A.mkv")), true);
+  assert.equal(await besides(held, adult, file("Films/A.mkv"), file("Films/C.mkv")), false, "another film of the same folder");
+  assert.equal(await besides(held, adult, file("Show/Season 1/2.mkv"), file("Show/Season 2/1.mkv")), true, "the next season has a folder of its own");
+  assert.equal(await besides(held, adult, episode(1, 1), episode(2, 1)), true);
+  assert.equal(await besides(held, adult, episode(1, 1), { kind: "title", type: "movie", id: "tt1" }), false);
+});
+
+test("somebody who comes while a new title is checked is checked as well", async () => {
+  let people = ["ann"];
+  const asked: string[] = [];
+  const own = await ownForAll(() => people, async (userId) => {
+    asked.push(userId);
+    people = ["ann", "bob"];
+    return userId === "bob" ? undefined : { title: episode(1, 2), name: userId };
+  });
+  assert.deepEqual(asked, ["ann", "bob"]);
+  assert.deepEqual([...own.keys()], ["ann"]);
+});
+
+test("an answer found under rights that have changed since does not count", async () => {
+  let version = 1;
+  const answers = ["old", "new"];
+  assert.equal(await underOneSetOfRights(() => version, async () => { if (answers.length === 2) version = 2; return answers.shift(); }), "new");
+  assert.equal(await underOneSetOfRights(() => version, async () => { version += 1; return "never settled"; }), undefined);
+  assert.equal(await underOneSetOfRights(() => undefined, async () => "signed out"), undefined);
 });

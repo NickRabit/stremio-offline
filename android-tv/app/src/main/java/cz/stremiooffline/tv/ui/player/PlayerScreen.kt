@@ -366,6 +366,7 @@ fun PlayerScreen(
 
   /** Every way out of the player releases the session first, whether or not the caller unmounts us. */
   val leave = {
+    seat.closing()
     controller.release()
     closeShuffle()
     onExit(state.sourceId)

@@ -305,6 +305,11 @@ export function PartyProvider({ account, child, enabled, onOpen, onNotify, child
     askToJoin: () => setJoining({}),
   };
 
+  // The others do not wait for a device without the player, nor does it record for its account.
+  useEffect(() => {
+    if (party && !following) void value.report("apart").catch(() => undefined);
+  }, [party?.id, following]);
+
   // Following without a player happens while one is being opened. Longer than that, it failed or
   // was closed some other way, and the bar offers the way back.
   useEffect(() => {

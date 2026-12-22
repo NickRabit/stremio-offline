@@ -240,6 +240,11 @@ class PartySeat internal constructor(
     driver.apart(on)
   }
 
+  /** The viewer closes the player. On the way to the next title it would look like making room. */
+  internal fun closing() {
+    if (room?.advancing == true) room.leave()
+  }
+
   override fun advance(title: LiveTitle): Boolean {
     val next = ownNext ?: return false
     val named = target.named

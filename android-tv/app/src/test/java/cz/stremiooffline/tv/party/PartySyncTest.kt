@@ -53,6 +53,10 @@ class PartySyncTest {
       correctDrift(ahead, direct, 60_000, sinceSeek, 1.0, fixedRate = true)
     assertEquals(Correction.Rate(1.0), fixed(0.25))
     assertEquals(Correction.Wait, fixed(0.4))
+    // Standing still brings it back for certain; a seek of a stream may not.
+    assertEquals(Correction.Wait, fixed(3.1))
+    assertEquals(Correction.Wait, fixed(9.9, direct = false))
+    assertEquals(Correction.Seek, fixed(10.1))
     assertEquals(Correction.Rate(1.0), fixed(-1.4))
     assertEquals(Correction.Seek, fixed(-1.6))
     assertEquals(Correction.Rate(1.0), fixed(-1.6, sinceSeek = 10_000))
@@ -95,6 +99,7 @@ class PartySyncTest {
     var opened = true
     var fixed = false
     var over = false
+    var short = 0.0
     val seeks = mutableListOf<Double>()
 
     fun pass(ms: Int) {
@@ -110,7 +115,7 @@ class PartySyncTest {
     override fun fixedRate() = fixed
     override fun run() { playing = true }
     override fun stop() { playing = false }
-    override fun seek(position: Double) { seeks += position; at = position; loading = loadMs }
+    override fun seek(position: Double) { seeks += position; at = position - short; loading = loadMs }
     override fun setRate(rate: Double) { speed = rate }
   }
 
@@ -193,6 +198,19 @@ class PartySyncTest {
     pass(1_500)
     assertEquals(1.0, film.speed, 0.0)
     assertEquals(0.0, ahead, 0.1)
+  }
+
+  @Test
+  fun `a stream that lands short every time is not sought for ever`() = rig {
+    film.short = 6.0
+    film.loadMs = 300
+    go("playing")
+    film.at = 40.0
+    pass(20_000)
+    assertTrue(film.playing)
+    assertTrue("${film.seeks}", film.seeks.size <= 4)
+    pass(60_000)
+    assertTrue("${film.seeks}", film.seeks.size <= 7)
   }
 
   @Test

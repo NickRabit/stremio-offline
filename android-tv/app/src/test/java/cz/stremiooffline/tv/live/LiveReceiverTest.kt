@@ -11,17 +11,24 @@ import cz.stremiooffline.tv.data.LiveResult
 import cz.stremiooffline.tv.data.LiveStateDto
 import cz.stremiooffline.tv.data.LiveSubtitle
 import cz.stremiooffline.tv.data.LiveTitle
+import cz.stremiooffline.tv.data.LiveTitleDto
 import cz.stremiooffline.tv.data.LiveTrackDto
 import cz.stremiooffline.tv.data.PartyApi
+import cz.stremiooffline.tv.data.PartyDto
+import cz.stremiooffline.tv.data.PartyEvent
+import cz.stremiooffline.tv.data.PartyTimelineDto
+import cz.stremiooffline.tv.data.PartyTitleDto
 import cz.stremiooffline.tv.data.RemoteItemContext
 import cz.stremiooffline.tv.party.PartyRoom
+import cz.stremiooffline.tv.party.PartyStage
 import cz.stremiooffline.tv.playback.TrackPreferences
 import cz.stremiooffline.tv.ui.detail.PlayTarget
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -456,5 +463,38 @@ class LiveReceiverTest {
     open()
     say(play("play-0009", replace = true))
     assertEquals(listOf(true, false, false), outcomes)
+  }
+
+  @Test
+  fun `leaving the app while a party's title opens keeps the place in the party`() = runTest {
+    val api = Api()
+    val left = mutableListOf<String>()
+    val view = PartyDto(id = "p1", own = PartyTitleDto(LiveTitleDto("title", type = "movie", id = "tt1"), "Heat"), timeline = PartyTimelineDto(1, "paused", 0.0, 0))
+    val room = PartyRoom(object : PartyApi {
+      override suspend fun joinParty(nonce: String) = "p1"
+      override fun partyEvents(id: String) = flow { emit(PartyEvent.View(view)); awaitCancellation() }
+      override suspend fun leaveParty(id: String) { left += id }
+    }, backgroundScope, mayStart = false, local = { currentTime })
+    val receiver = LiveReceiver(api, backgroundScope, room, now = { currentTime })
+    val screens = Screens()
+    receiver.screens = screens
+    room.stage = PartyStage(receiver::openForParty)
+    val first = backgroundScope.launch { room.run() }
+    room.join("nonce")
+    runCurrent()
+    assertEquals(1, screens.opened.size)
+    // The setting that keeps phones out has no say in a party.
+    receiver.away(stopped = false)
+    assertEquals(0, screens.cancelled)
+    first.cancel()
+    receiver.away()
+    advanceTimeBy(60_000)
+    assertEquals(emptyList<String>(), left)
+    backgroundScope.launch { room.run() }
+    runCurrent()
+    assertEquals(2, screens.opened.size)
+    receiver.dress(PlayTarget(key = "movie:tt1", title = "Heat", resume = true, playedFor = "tt1"))
+    receiver.attach(Port(shot))
+    assertTrue(room.seated)
   }
 }

@@ -249,6 +249,8 @@ describe("Watching together", () => {
     await mount();
     await show();
     expect(bar()?.textContent).toContain("Watching: Ben");
+    // Its account may be watching on another device, which records then.
+    expect(reports.at(-1)).toMatchObject({ status: "apart" });
     await end("ended");
     expect(bar()).toBeNull();
     expect(notes).toEqual(["Watching together has ended."]);

@@ -41,7 +41,7 @@ it("tells titles apart by what names them", () => {
 /** A film that plays on fake time, with a load after each seek. */
 class Film {
   at = 0; playing = false; rate = 1; loadMs = 0; loading = 0; opened = true; refuse = false; first = false;
-  seeks: number[] = []; plays = 0;
+  seeks: number[] = []; plays = 0; short = 0;
   pass(ms: number) {
     if (this.loading > 0) { this.loading -= ms; return; }
     if (this.playing) this.at += ms / 1000 * this.rate;
@@ -51,7 +51,7 @@ class Film {
     direct: () => true, covers: () => true, mustPlayFirst: () => this.first,
     play: async () => { this.plays += 1; if (this.refuse) throw Object.assign(new Error("no"), { name: "NotAllowedError" }); this.playing = true; },
     pause: () => { this.playing = false; },
-    seek: (to: number) => { this.seeks.push(to); this.at = to; this.loading = this.loadMs; },
+    seek: (to: number) => { this.seeks.push(to); this.at = to - this.short; this.loading = this.loadMs; },
     setRate: (rate: number) => { this.rate = rate; },
   };
 }
@@ -132,6 +132,17 @@ describe("PartyDriver", () => {
     await pass(1_500);
     expect(film.rate).toBe(1);
     expect(Math.abs(ahead())).toBeLessThan(0.1);
+  });
+
+  it("does not go on seeking a stream that lands short every time", async () => {
+    film.short = 6;
+    film.loadMs = 300;
+    go({ state: "playing", position: 400 });
+    await pass(20_000);
+    expect(film.playing).toBe(true);
+    expect(film.seeks.length).toBeLessThanOrEqual(4);
+    await pass(60_000);
+    expect(film.seeks.length).toBeLessThanOrEqual(7);
   });
 
   it("joins late: opens ahead of the others and starts when they get there", async () => {

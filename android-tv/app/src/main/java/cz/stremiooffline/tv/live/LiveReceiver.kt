@@ -235,10 +235,16 @@ class LiveReceiver(
     if (sent === waiting) left()
   }
 
-  /** The app left the screen or the phone may not play here any more: a title still opening must
-   *  not start later. */
-  fun away() {
-    if (sent?.settled == false) drop()
+  /** The app left the screen ([stopped]) or the phone may not play here any more: a title still
+   *  opening must not start later. A party keeps this device and opens its title on the way back. */
+  fun away(stopped: Boolean = true) {
+    val waiting = sent ?: return
+    if (waiting.settled) return
+    if (waiting.outcome != null) {
+      if (!stopped) return
+      party?.interrupted()
+    }
+    drop()
   }
 
   private fun drop() {

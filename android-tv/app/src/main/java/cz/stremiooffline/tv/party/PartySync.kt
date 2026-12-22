@@ -17,9 +17,12 @@ internal const val SETTLE_MS = 5_000L
 internal const val SEEK_AGAIN_MS = 30_000L
 private const val STALLED_MS = 1_500L
 private const val EARLY_S = 0.04
+private const val ALIGN_SEEKS = 3
 /** Sound sent to an amplifier as it is cannot be slowed down or sped up. */
 private const val FIXED_BEHIND_S = 1.5
 private const val FIXED_BEHIND_CONVERTED_S = 5.0
+/** Up to here it stands still for the difference; a frozen picture for longer looks broken. */
+private const val FIXED_AHEAD_S = 10.0
 
 sealed interface Correction {
   data class Rate(val rate: Double) : Correction
@@ -41,7 +44,8 @@ fun correctDrift(
   if (sinceMoveMs < SETTLE_MS) return Correction.Rate(1.0)
   val off = abs(ahead)
   val far = when {
-    fixedRate && ahead < 0 -> if (direct) FIXED_BEHIND_S else FIXED_BEHIND_CONVERTED_S
+    fixedRate && ahead > 0 -> FIXED_AHEAD_S
+    fixedRate -> if (direct) FIXED_BEHIND_S else FIXED_BEHIND_CONVERTED_S
     direct -> 3.0
     else -> 10.0
   }
@@ -153,6 +157,7 @@ class PartyDriver(
     seekingSince = null
     rate = 1.0
     aligning = true
+    attempts = 0
     movedAt = now()
   }
 
@@ -181,6 +186,7 @@ class PartyDriver(
 
   private fun hold(line: PartyTimelineDto, now: Long) {
     starvedSince = null
+    attempts = 0
     rate(1.0)
     if (!player.paused()) player.stop()
     val place = line.revision to line.position
@@ -208,14 +214,15 @@ class PartyDriver(
         startIn((ahead * 1000).toLong())
         return report(PartyStatus.Ready)
       }
-      if (ahead < (if (attempts < 2 && player.direct()) -0.4 else -1.0) || ahead >= 60) return seekAhead(line, now)
+      // A stream that never lands close enough plays from where it is, and the correction below takes over.
+      if (attempts < ALIGN_SEEKS && (ahead < (if (attempts < 2 && player.direct()) -0.4 else -1.0) || ahead >= 60)) return seekAhead(line, now)
       start()
       return report(PartyStatus.Ready)
     }
     report(PartyStatus.Ready)
     if (aligning && ahead > 0.15 && ahead < 60) return stand()
     aligning = false
-    attempts = 0
+    if (abs(ahead) < 1) attempts = 0
     val answer = correctDrift(ahead, player.direct(), now - movedAt, now - soughtAt, rate, player.fixedRate())
     when (answer) {
       is Correction.Rate -> rate(answer.rate)

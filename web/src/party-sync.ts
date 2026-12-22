@@ -17,6 +17,7 @@ const STALLED_MS = 1_500;
 /** A paused picture is set exactly; one that only waits for somebody is not moved for a trifle. */
 const PLACED_S = { paused: 0.2, waiting: 0.5, playing: 0.5 };
 const EARLY_S = 0.04;
+const ALIGN_SEEKS = 3;
 
 export interface Drift {
   /** Seconds the picture is ahead of the time line; negative when it is behind. */
@@ -143,6 +144,7 @@ export class PartyDriver {
     this.seekingSince = undefined;
     this.rate = 1;
     this.aligning = true;
+    this.attempts = 0;
     this.movedAt = this.deps.now();
   }
 
@@ -178,6 +180,7 @@ export class PartyDriver {
   private hold(timeline: PartyTimeline, now: number) {
     const { player } = this.deps;
     this.starvedSince = undefined;
+    this.attempts = 0;
     this.setRate(1);
     if (player.mustPlayFirst() && !this.played) {
       if (player.paused()) { this.start(); this.report("loading"); return; }
@@ -217,7 +220,8 @@ export class PartyDriver {
         return;
       }
       const quick = this.attempts < 2 && player.covers(partyPosition(timeline, now) + this.lead);
-      if (ahead < (quick ? -0.4 : -1) || ahead >= 60) { this.seekAhead(timeline, now); return; }
+      // A stream that never lands close enough plays from where it is, and the correction below takes over.
+      if (this.attempts < ALIGN_SEEKS && (ahead < (quick ? -0.4 : -1) || ahead >= 60)) { this.seekAhead(timeline, now); return; }
       this.start();
       this.report(this.touch ? "loading" : "ready");
       return;
@@ -225,7 +229,7 @@ export class PartyDriver {
     this.report("ready");
     if (this.aligning && ahead > 0.15 && ahead < 60) { this.setRate(1); player.pause(); return; }
     this.aligning = false;
-    this.attempts = 0;
+    if (Math.abs(ahead) < 1) this.attempts = 0;
     const answer = correctDrift({
       ahead, direct: player.direct(), sinceMoveMs: now - this.movedAt, sinceSeekMs: now - this.soughtAt, rate: this.rate,
     });

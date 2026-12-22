@@ -51,6 +51,7 @@ import cz.stremiooffline.tv.data.SegmentRangeDto
 import cz.stremiooffline.tv.data.TvPreferences
 import cz.stremiooffline.tv.live.LiveReceiver
 import cz.stremiooffline.tv.live.LocalLiveReceiver
+import cz.stremiooffline.tv.playback.CatalogueNext
 import cz.stremiooffline.tv.playback.Progress
 import cz.stremiooffline.tv.ui.FakeTvApi
 import cz.stremiooffline.tv.ui.detail.PlayTarget
@@ -162,6 +163,7 @@ class PartyPlayerTest {
       line.trySend(PartyEvent.View(party))
     }
     override suspend fun leaveParty(id: String) { left++ }
+    override suspend fun joinParty(nonce: String) = "p1"
     override suspend fun libraryNext(sourceId: String): NextFileDto? =
       if (sourceId.endsWith("E1.mkv")) NextFileDto(path = "Show/E2.mkv", title = "Show · E2") else null
   }
@@ -207,12 +209,14 @@ class PartyPlayerTest {
     compose.onNodeWithTag(tag).assertIsFocused()
   }
 
-  private fun mount(startAt: Double = 500.0) {
+  private fun mount(startAt: Double = 500.0, next: CatalogueNext? = null) {
     compose.setContent {
       CompositionLocalProvider(LocalLiveReceiver provides receiver) {
         if (shown) PlayerScreen(
           api = api,
-          target = PlayTarget(Progress.libraryKey("Show/E1.mkv"), "Show · E1", resume = false, path = "Show/E1.mkv", startAt = startAt),
+          target = PlayTarget(Progress.libraryKey("Show/E1.mkv"), "Show · E1", resume = false, path = "Show/E1.mkv", startAt = startAt,
+            catalogue = next != null, named = next?.let { LiveTitle.Title("series", "tt1", 1, 1) }),
+          catalogueNext = next,
           onExit = { shown = false },
           createPlayer = { context: Context, _: OkHttpClient, _ ->
             // The film runs on the same clock as the party, not on one of its own.
@@ -402,6 +406,22 @@ class PartyPlayerTest {
     until("runs") { player.isPlaying }
     until("the controls are gone") { !there(TAG_OSD_PLAY) }
     key(Key.Back)
+    until("left") { !shown && api.left == 1 }
+  }
+
+  @Test
+  fun `leaving while the next episode is on its way leaves the party, too`() {
+    val asked = mutableListOf<Unit>()
+    room.stage = PartyStage { _, _, _, outcome -> outcome(true) }
+    room.join("nonce")
+    mount(next = CatalogueNext("Show · E2", advance = { asked += Unit }))
+    until("follows") { room.seated }
+    compose.runOnUiThread {
+      api.change(api.party.copy(own = PartyTitleDto(LiveTitleDto("title", type = "series", id = "tt1", season = 1, episode = 2), "Show 2")), "playing", 0.0)
+    }
+    until("on its way") { room.advancing && asked.isNotEmpty() }
+    key(Key.Back)
+    if (compose.runOnUiThread<Boolean> { shown }) key(Key.Back)
     until("left") { !shown && api.left == 1 }
   }
 
