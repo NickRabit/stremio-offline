@@ -1210,6 +1210,7 @@ export class PlaybackManager {
         if (this.directAllowed(session).ok && !await this.checkLayout(session)) {
           session.pendingKill = this.kill(session);
           session.mode = "direct"; session.offset = 0;
+          this.releaseConversion(session);
           if (session.subtitleTrack !== null && !this.clientRendersSubtitle(session)) this.extractSidecar(session, changes.time ?? 0);
           else await this.sidecars.stop(id);
           log("INFO", "Back to direct play", { id });
@@ -1287,6 +1288,7 @@ export class PlaybackManager {
           // comes back whole, so the descriptor still names the stream the player keeps; the
           // generation sequence stays advanced, so the failed number is never reused.
           Object.assign(session, playing);
+          this.releaseConversion(session);
           if (session.ledger) session.ledger.mode = "direct";
           if (playingMonitor) this.monitors.set(id, playingMonitor);
           else this.monitors.delete(id);
@@ -1385,7 +1387,6 @@ export class PlaybackManager {
     if (!session) return;
     log("DEBUG", "Playback session stopped", { id, mode: session.mode, generation: session.generation, position: Math.round(session.offset) });
     session.stopped = true;
-    this.releaseConversion(session);
     this.resume(session);
     this.sessions.delete(id);
     const listeners = this.stopListeners.get(id);
@@ -1393,10 +1394,13 @@ export class PlaybackManager {
     for (const listener of listeners ?? []) {
       try { listener(); } catch (error) { log("WARN", "A playback stop listener failed", { id, error }); }
     }
-    await Promise.all([this.sidecars.stop(id), this.kill(session)]);
-    this.onStop(id);
-    await session.operations.wait();
-    await this.kill(session);
+    // The account's conversion is over once its process is gone, not when it was told to end.
+    try {
+      await Promise.all([this.sidecars.stop(id), this.kill(session)]);
+      this.onStop(id);
+      await session.operations.wait();
+      await this.kill(session);
+    } finally { this.releaseConversion(session); }
     await this.settleLedger(session);
     if (session.ledger) {
       const generations = [...session.ledger.generations.values()];

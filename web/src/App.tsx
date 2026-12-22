@@ -188,7 +188,8 @@ const legacyLibraryView = (): LibraryViewPrefs | null => {
 const forgetLegacy = () => { try { for (const key of LEGACY_KEYS) localStorage.removeItem(`library-${key}`); } catch { /* storage may be unavailable */ } };
 
 export type View = "home" | "catalog" | "library" | "search" | "resume" | "favorites" | "following" | "lists" | "downloads" | "stats" | "settings";
-const SETTLED_DOWNLOADS: ReadonlySet<DownloadJob["status"]> = new Set(["completed", "failed"]);
+/** A job that will not move by itself. */
+const SETTLED_DOWNLOADS: ReadonlySet<DownloadJob["status"]> = new Set(["completed", "failed", "paused"]);
 const KNOWN_VIEWS: readonly View[] = ["home", "catalog", "library", "search", "resume", "favorites", "following", "lists", "downloads", "stats", "settings"];
 const legacyView = (value: string | undefined): string | undefined => value === "addons" ? "settings" : value;
 const isView = (value: string | undefined): value is View => KNOWN_VIEWS.includes(value as View);
@@ -2870,7 +2871,8 @@ export function App() {
         && ![...jobStatus.current.values()].some((status) => !SETTLED_DOWNLOADS.has(status));
       if (idle) {
         const running = await api.downloads(8000, true);
-        if (!running.jobs?.length) {
+        if ((running.jobs ?? []).filter((job) => job.status !== "paused").length === 0
+          && (running.jobs ?? []).length === jobsRef.current.filter((job) => job.status === "paused").length) {
           quietReads += 1;
           return { ...running, jobs: jobsRef.current };
         }
@@ -4436,19 +4438,26 @@ export function App() {
   };
 
   if (session === undefined) return <div className="login-screen"><div className="loading">{t("common.loading")}</div></div>;
+  const signedIn = (next: Session) => {
+    setSetupNeeded(false);
+    setSession(next);
+    linkPending.current = true;
+    // Safari leaves the page shifted by the keyboard that has just closed.
+    window.scrollTo(0, 0);
+  };
   if (addAccount) return <LoginScreen
     setup={false}
     add={{ ...(addAccount.username === undefined ? {} : { username: addAccount.username }), onBack: () => setAddAccount(null) }}
     phoneSignIn={!restricted}
     tmdbStep={!restricted}
-    onSession={(next) => { setSetupNeeded(false); setSession(next); linkPending.current = true; }}
+    onSession={(next) => { signedIn(next); }}
   />;
   if (!ready && rememberedAccounts?.profiles.length) return <ProfileSwitcher
     fullPage
     confirmStop={false}
     onAddAccount={() => setAddAccount({})}
   />;
-  if (!ready) return <LoginScreen setup={setupNeeded} signedOut={signedOut} pairCode={pairLink} phoneSignIn={!restricted} tmdbStep={!restricted} onSession={(next) => { setSetupNeeded(false); setSession(next); linkPending.current = true; }}/>;
+  if (!ready) return <LoginScreen setup={setupNeeded} signedOut={signedOut} pairCode={pairLink} phoneSignIn={!restricted} tmdbStep={!restricted} onSession={(next) => { signedIn(next); }}/>;
   // Signed in, but on a password an administrator chose: the server allows this form, reading
   // one's own name and signing out, and nothing else. Rendering the application here would
   // render a shell whose every request comes back refused with nothing to explain it.
@@ -4528,7 +4537,7 @@ export function App() {
       {session!.role === "admin" && <Nav secondary icon={<BarChart3/>} label={t("nav.stats")} active={!personCoversNav && view === "stats"} onClick={() => requestView("stats")}/>}
       <MoreMenu items={moreItems} badge={followingBadge} active={moreActive}/>
       </>}
-    </nav><div className="sidebar-bottom"><button className="sidebar-toggle" onClick={toggleSidebar} title={t(sidebarCollapsed ? "app.expandMenu" : "app.collapseMenu")} aria-label={t(sidebarCollapsed ? "app.expandMenu" : "app.collapseMenu")}>{sidebarCollapsed ? <PanelLeftOpen/> : <PanelLeftClose/>}<span>{t(sidebarCollapsed ? "app.expandMenu" : "app.collapseMenu")}</span></button><div className="addon-status"><small>{t("app.activeAddons")}</small><strong>{catalogsKnown ? addons.filter((a) => a.enabled).length : "–"}</strong><span>{t("app.catalogsAndSources")}</span></div></div></aside>
+    </nav><div className="sidebar-bottom"><button className="sidebar-toggle" onClick={toggleSidebar} title={t(sidebarCollapsed ? "app.expandMenu" : "app.collapseMenu")} aria-label={t(sidebarCollapsed ? "app.expandMenu" : "app.collapseMenu")}>{sidebarCollapsed ? <PanelLeftOpen/> : <PanelLeftClose/>}<span>{t(sidebarCollapsed ? "app.expandMenu" : "app.collapseMenu")}</span></button>{(!child || childCatalogue) && <div className="addon-status"><small>{t("app.activeAddons")}</small><strong>{catalogsKnown ? addons.filter((a) => a.enabled).length : "–"}</strong><span>{t("app.catalogsAndSources")}</span></div>}</div></aside>
     <main className={`view-${view}${catalogueDetail ? " view-title-detail" : ""}${personLayer ? " person-open" : ""}${rowLayer ? " row-open" : ""}`}>
       {personLayer && <ViewBoundary resetKey={String(personLayer.id)} fallbackClassName="person-view"><PersonView key={personLayer.id} person={personLayer} language={settings.uiLanguage} shape={settings.searchTileShape}
         onToggleShape={() => void toggleShape("searchTileShape")} onSearchText={searchTypedText}

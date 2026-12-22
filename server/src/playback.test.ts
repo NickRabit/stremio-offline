@@ -2113,6 +2113,41 @@ test("stopping a conversion releases its slot for the next session", async () =>
   assert.equal((await start("alice")).mode, "transcode");
 });
 
+test("a session that went back to direct play gives its conversion slot up", async () => {
+  const manager = new PlaybackManager(tmp("test-conversion-limit-direct")) as any;
+  const start = conversionStarter(manager);
+  const started = [];
+  for (let index = 0; index < 8; index += 1) started.push(await start("alice"));
+  await assert.rejects(start("alice"), rejectsConversionLimit);
+
+  manager.directAllowed = () => ({ ok: true, reason: "test" });
+  manager.checkLayout = async () => undefined;
+  assert.equal((await manager.track(started[0]!.id, { quality: null })).mode, "direct");
+  manager.directAllowed = () => ({ ok: false, reason: "test" });
+
+  assert.equal((await start("alice")).mode, "transcode");
+});
+
+test("a stopped conversion keeps its slot until its process has ended", async () => {
+  const manager = new PlaybackManager(tmp("test-conversion-limit-ending")) as any;
+  const start = conversionStarter(manager);
+  const started: Array<{ id: string }> = [];
+  for (let index = 0; index < 8; index += 1) started.push(await start("alice"));
+  let end!: () => void;
+  const ended = new Promise<void>((resolve) => { end = resolve; });
+  const kill = manager.kill.bind(manager);
+  manager.kill = async (session: any) => {
+    if (session.id === started[0]!.id) await ended;
+    return kill(session);
+  };
+
+  const stopping = manager.stop(started[0]!.id);
+  await assert.rejects(start("alice"), rejectsConversionLimit);
+  end();
+  await stopping;
+  assert.equal((await start("alice")).mode, "transcode");
+});
+
 test("a failed conversion start releases its slot", async () => {
   const manager = new PlaybackManager(tmp("test-conversion-limit-failure")) as any;
   const start = conversionStarter(manager);

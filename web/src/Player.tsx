@@ -2549,7 +2549,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
         return;
       }
       keyboardControlsRef.current = true;
-      if (event.target instanceof HTMLSelectElement) return;
+      const closesPanel = event.key === "Escape" && (settingsOpen || sourcesOpen);
+      if (!closesPanel && event.target instanceof HTMLSelectElement) return;
       if (event.target instanceof HTMLInputElement && event.target.type !== "range") return;
       revealControls();
       // A mouse click leaves focus on the button. The browser draws no ring for it, but the
