@@ -687,6 +687,8 @@ fun TitleExtrasRows(
     // Focus entering any row asks for the first addon row that has only a catalogue, so it is
     // usually there by the time the D-pad reaches it; opening the detail asks for nothing.
     modifier = Modifier
+      // A short cast would otherwise end the band, with a visible edge, in the middle of the screen.
+      .fillMaxWidth()
       .onFocusChanged { if (it.hasFocus) state.addonRows.onAboveFocused() }
       // A key press moves on: a row still loading no longer takes focus when it arrives. The
       // parent sees the key before the rows, so a Down into a loading row sets it again.

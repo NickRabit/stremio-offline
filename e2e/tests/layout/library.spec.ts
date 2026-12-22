@@ -284,7 +284,7 @@ test("the filters keep their distance from the header once a folder opens", asyn
   await expect(filter).toBeVisible();
   const gap = async () => {
     const field = (await page.locator(".browse-fold-inner .search-input").boundingBox())!;
-    const kept = (await page.locator(".browse-keep").boundingBox())!;
+    const kept = (await page.getByRole("button", { name: "Nástroje knihovny", exact: true }).boundingBox())!;
     // Side by side is fine; stacked they need air between them.
     return field.y >= kept.y + kept.height - 1 ? field.y - kept.y - kept.height : 99;
   };
