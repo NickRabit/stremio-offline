@@ -1351,6 +1351,27 @@ test("a locked index file still gets written while the index schedule is driven 
   }
 });
 
+test("a picture its host does not have is asked for once per ten minutes, a failing host every time", async () => {
+  let clock = Date.UTC(2026, 10, 4);
+  let status = 404;
+  let calls = 0;
+  const { proxy } = await harness(async () => { calls += 1; return imageResponse(PNG, "image/png", status); },
+    undefined, undefined, undefined, () => clock);
+  const id = proxy.proxied(`${REMOTE}&gone=1`)!.split("/").pop()!;
+  for (let i = 0; i < 3; i += 1) assert.equal(await proxy.fetch(id), undefined);
+  assert.equal(calls, 1);
+  clock += 11 * 60_000;
+  status = 200;
+  assert.ok(await proxy.fetch(id), "a picture that appeared later is found");
+  assert.equal(calls, 2);
+
+  status = 503;
+  const busy = proxy.proxied(`${REMOTE}&busy=1`)!.split("/").pop()!;
+  await proxy.fetch(busy);
+  await proxy.fetch(busy);
+  assert.equal(calls, 4);
+});
+
 test("a failed download is a warning once per picture per window, without the address", async () => {
   let clock = Date.UTC(2026, 10, 4);
   const { proxy } = await harness(async () => imageResponse(PNG, "image/png", 503), undefined, undefined, undefined, () => clock);

@@ -50,6 +50,9 @@ export const downloadQueue = () => ({ running: downloadGate.running, queued: dow
 const SAVE_MS = 2000;
 const FAILURE_WARN_MS = 6 * 60 * 60_000;
 const FAILURE_WARN_IDS = 2000;
+/** How long a picture its host says does not exist is not asked for again. */
+const GONE_MS = 10 * 60_000;
+const GONE_IDS = 2_000;
 /** A link handed out again only moves its retirement, which is months away. An open page
  *  re-reads the same posters every few seconds, and rewriting an index of many megabytes each
  *  time kept a NAS busy while nobody was doing anything. */
@@ -696,6 +699,24 @@ export class ImageProxy {
     return true;
   }
 
+  /** Pictures whose host answered that they do not exist, with the time of that answer. Every tile
+   *  that draws one would otherwise cost a round trip and a download slot on every page. */
+  private gone = new Map<string, number>();
+
+  private isGone(id: string): boolean {
+    const since = this.gone.get(id);
+    if (since === undefined) return false;
+    if (this.now() - since < GONE_MS) return true;
+    this.gone.delete(id);
+    return false;
+  }
+
+  private rememberGone(id: string): void {
+    this.gone.delete(id);
+    this.gone.set(id, this.now());
+    if (this.gone.size > GONE_IDS) this.gone.delete(this.gone.keys().next().value!);
+  }
+
   /** Fewer bytes on disk: the fetched picture is re-encoded once, or comes back as it was.
    *  A picture already at or under the target width is never scaled up; a tile only a little
    *  wider is kept too. */
@@ -761,6 +782,7 @@ export class ImageProxy {
       }
       return { file: this.path(id, entry.ext), type: TYPES[entry.ext]!, etag: `"${id}-${entry.bytes ?? 0}"` };
     }
+    if (this.isGone(id)) return undefined;
     let flight = this.inflight.get(id);
     if (!flight) {
       const controller = new AbortController();
@@ -891,14 +913,14 @@ export class ImageProxy {
 
   /** Downloads one picture and re-encodes it to its stored size. The original is dropped as
    *  soon as this returns, so it is what `downloadGate` bounds. */
-  private async fetchAndShrink(entry: Entry, signal: AbortSignal): Promise<{ data: Buffer; storedExt: string } | { reason: string }> {
-    const result = await guardedBody<{ data: Buffer; ext: string } | { reason: string }>(
+  private async fetchAndShrink(entry: Entry, signal: AbortSignal): Promise<{ data: Buffer; storedExt: string } | { reason: string; gone?: boolean }> {
+    const result = await guardedBody<{ data: Buffer; ext: string } | { reason: string; gone?: boolean }>(
       entry.url,
       {},
       async (response, signal) => {
         if (!response.ok) {
           cancelResponseBody(response);
-          return { reason: `HTTP ${response.status}` };
+          return { reason: `HTTP ${response.status}`, gone: response.status === 404 || response.status === 410 };
         }
         const type = (response.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
         const ext = EXTENSIONS[type];
@@ -930,8 +952,8 @@ export class ImageProxy {
   private async download(id: string, entry: Entry, signal: AbortSignal): Promise<Entry | undefined> {
     const rejected = (reason: string) => {
       // A visitor who left is no failure. Anything else is a hidden picture on someone's screen,
-      // so it is a warning, once per picture per window: a dead address is asked for again on
-      // every page, and a log line per request would only wear the disk.
+      // so it is a warning, once per picture per window: a failing address is asked for again
+      // and again, and a log line per request would only wear the disk.
       const warn = !signal.aborted && !mediaStopping() && this.warnable(id);
       log(warn ? "WARN" : "DEBUG", "The image was not cached", { id, host: hostOf(entry.url), reason });
       return undefined;
@@ -951,7 +973,10 @@ export class ImageProxy {
         await writeFile(temp, prepared.data, { mode: 0o600, signal });
         return { target, temp, storedExt: prepared.storedExt, bytes: prepared.data.length };
       }, signal);
-      if ("reason" in written) return rejected(written.reason);
+      if ("reason" in written) {
+        if (written.gone) this.rememberGone(id);
+        return rejected(written.reason);
+      }
       const { target, storedExt, bytes } = written;
       try {
         await this.exclusively(async () => {
