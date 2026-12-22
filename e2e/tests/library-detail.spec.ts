@@ -226,12 +226,14 @@ test("saved-position controls remain usable across desktop and mobile viewports"
     await expect(detail.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "52");
     for (const name of ["Přehrát", "Přehrát od začátku", "Zapomenout postup", "Vybrat zdroj"]) {
       const button = detail.getByRole("button", { name, exact: true });
-      await button.scrollIntoViewIfNeeded();
-      await expect(button).toBeVisible();
-      const box = await button.boundingBox();
-      expect(box).not.toBeNull();
-      expect(box!.x).toBeGreaterThanOrEqual(0);
-      expect(box!.x + box!.width).toBeLessThanOrEqual(viewport.width + 1);
+      // A late progress answer swaps the row for its skeleton between two steps.
+      await expect(async () => {
+        await button.scrollIntoViewIfNeeded({ timeout: 2000 });
+        const box = await button.boundingBox();
+        expect(box).not.toBeNull();
+        expect(box!.x).toBeGreaterThanOrEqual(0);
+        expect(box!.x + box!.width).toBeLessThanOrEqual(viewport.width + 1);
+      }).toPass({ timeout: 10_000 });
     }
     await expect(detail.locator(":is(.detail-poster, .detail-heading-poster, .gallery-open):visible")).toHaveCount(1);
     await expect(detail.locator(".detail-ratings a")).toHaveCount(3);

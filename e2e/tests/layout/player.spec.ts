@@ -65,14 +65,9 @@ test("player keeps its picture stable and its overlay controls reachable", async
   const fullscreenButton = await overlay.locator(".fullscreen-action").count() ? await overlay.locator(".fullscreen-action").boundingBox() : null;
   if (fullscreenButton) expect(fullscreenButton.x - settingsButton!.x - settingsButton!.width).toBeLessThanOrEqual(8);
   const viewItems = await overlay.locator(".player-view-controls button").all();
-  expect(await viewItems[0].getAttribute("aria-label")).toBe("Vyplnit obrazovku");
-  expect(await viewItems[1].getAttribute("aria-label")).toBe("Zdroje");
-  if (await overlay.locator(".player-view-controls .player-pip-toggle").count()) {
-    expect(await viewItems[2].getAttribute("aria-label")).toBe("Obraz v obraze (P)");
-    expect(await viewItems[3].getAttribute("aria-label")).toBe("Nastavení přehrávání");
-  } else {
-    expect(await viewItems[2].getAttribute("aria-label")).toBe("Nastavení přehrávání");
-  }
+  const pictureInPicture = await overlay.locator(".player-view-controls .player-pip-toggle").count() > 0;
+  expect((await Promise.all(viewItems.map((button) => button.getAttribute("aria-label")))).slice(0, pictureInPicture ? 5 : 4))
+    .toEqual(["Vyplnit obrazovku", "Zdroje", ...(pictureInPicture ? ["Obraz v obraze (P)"] : []), "Sledovat společně", "Nastavení přehrávání"]);
   const viewBoxes = await Promise.all(viewItems.map((button) => button.boundingBox()));
   expect(viewBoxes.map((box) => box!.x)).toEqual(viewBoxes.map((box) => box!.x).sort((a, b) => a - b));
   // The same quiet bar at every size and orientation: its buttons are bare icons until the pointer
