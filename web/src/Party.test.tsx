@@ -32,7 +32,6 @@ let refused: string[];
 let commands: PartyCommand[];
 let reports: Array<Record<string, unknown>>;
 let changes: Array<Record<string, unknown>>;
-let seeks: Array<Record<string, unknown>>;
 let plays: Array<Record<string, unknown>>;
 let progress: Array<{ party: string | null }>;
 let requests: string[];
@@ -81,7 +80,7 @@ beforeEach(() => {
   setLocale("en");
   localStorage.clear();
   history.replaceState(null, "", "/");
-  listed = []; started = []; refused = []; commands = []; reports = []; changes = []; seeks = []; plays = []; progress = []; requests = []; opened = []; notes = [];
+  listed = []; started = []; refused = []; commands = []; reports = []; changes = []; plays = []; progress = []; requests = []; opened = []; notes = [];
   session = {};
   playing = false;
   rate = 1;
@@ -130,8 +129,8 @@ beforeEach(() => {
       return json({ id: "s1", mode: "direct", url: "/api/stream/s1", offset: 0, duration: 3600, hardware: false, acceleration: false,
         audioTracks: [], subtitleTracks: [], audioTrack: 0, subtitleTrack: null, quality: null, ...session });
     }
-    if (/\/seek$/.test(path)) { seeks.push(body); return json({ id: "s1", mode: "remux", url: "/api/stream/s1", offset: body.time, streamStart: body.time - 2, duration: 3600,
-      hardware: false, acceleration: false, audioTracks: [], subtitleTracks: [], audioTrack: 0, subtitleTrack: null, quality: null }); }
+    if (/\/seek$/.test(path)) return json({ id: "s1", mode: "remux", url: "/api/stream/s1", offset: body.time, streamStart: body.time - 2, duration: 3600,
+      hardware: false, acceleration: false, audioTracks: [], subtitleTracks: [], audioTrack: 0, subtitleTrack: null, quality: null });
     return json(null);
   }));
   host = document.createElement("div");

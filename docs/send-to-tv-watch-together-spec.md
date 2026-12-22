@@ -386,8 +386,8 @@ time of the frame on screen, after a start at 103.3 s and after a seek to 403.3 
 | Copied picture (remux) | 0.01 to 0.04 s | **3.3 s**, up to one keyframe interval |
 | Converted picture | no `streamStart`, not needed | 0.10 s |
 
-So the web player has to declare `startsInside` and count from `streamStart` during a party, as the
-television already does; subtitles stay timed against `offset`. The thresholds above can then stay.
+So the web player has to count from `streamStart`, as the television already does. It does so in
+every playback since 0.7.297. The thresholds above can then stay.
 
 #### Measured on the television
 
