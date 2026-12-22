@@ -749,7 +749,7 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
             </div>}
       </nav>
       <div className="settings-content" hidden={narrow && !detail}>
-        {narrow && <button type="button" className="settings-back" onClick={returnToIndex}><ChevronLeft aria-hidden="true"/>{t("settings.back")}</button>}
+        {narrow && <button type="button" className="settings-back" data-back="" onClick={returnToIndex}><ChevronLeft aria-hidden="true"/>{t("settings.back")}</button>}
         <header ref={headerRef} className="settings-section-header">
           <i>{(() => { const Icon = selectedSection.icon; return <Icon aria-hidden="true"/>; })()}</i>
           <div><h2 id={SETTINGS_HEADING_ID} tabIndex={-1}>{t(selectedSection.title)}</h2><p>{t(selectedSection.text)}</p></div>

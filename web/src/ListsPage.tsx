@@ -393,7 +393,7 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
   }
 
   return <div className="favorites-view lists-view list-detail-view">
-    <button type="button" className="lists-back" onClick={() => { epoch.current += 1; setOutsideNotice(""); setSelectedId(null); }}><ChevronLeft/> {t("lists.back")}</button>
+    <button type="button" data-back="" className="lists-back" onClick={() => { epoch.current += 1; setOutsideNotice(""); setSelectedId(null); }}><ChevronLeft/> {t("lists.back")}</button>
     {outsideNotice && <p className="notice" role="status">{outsideNotice}</p>}
     {error && <div className="remote-error" role="alert"><span>{error}</span></div>}
     {busy && !current ? <div className="loading" role="status">{t("common.loading")}</div>

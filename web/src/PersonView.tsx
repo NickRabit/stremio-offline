@@ -157,7 +157,7 @@ export function PersonView({ person, language, shape, initialScroll, fromTitle, 
 
   return <section ref={pageRef} className="person-view" tabIndex={-1}
     aria-label={t("person.label", { name: displayName })}>
-      <button type="button" className="search-return" onClick={onBack}>
+      <button type="button" data-back="" className="search-return" onClick={onBack}>
         <ChevronLeft/> {backLabel ?? (fromTitle ? t("person.backTo", { title: fromTitle }) : t("person.back"))}
       </button>
       <Heading eyebrow={t("searchAll.eyebrow")} title={t("searchAll.title")}/>

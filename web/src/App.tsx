@@ -85,6 +85,7 @@ import { PersonView } from "./PersonView";
 import { captureScroll, restoreScroll, snapshotScrollTop, type ScrollSnapshot } from "./scroll-snapshot";
 import { useSearchEverywhere } from "./useSearchEverywhere";
 import { usePagedList } from "./use-paged-list";
+import { useSystemBack } from "./use-system-back";
 import { useCatalogLoader } from "./use-catalog-loader";
 import { useLibraryBrowse } from "./use-library-browse";
 import { firstVisibleAnchor, useScrollMemory, type PlaybackAnchor } from "./use-scroll-memory";
@@ -1715,6 +1716,11 @@ export function App() {
     }
     openViewNow(target);
   };
+  const rootView: View = restricted ? "catalog" : "home";
+  useSystemBack({
+    view, root: rootView, enabled: session === undefined ? undefined : Boolean(session),
+    goRoot: () => openView(rootView),
+  });
   const requestView = (target: View) => {
     const ticket = ++openViewTicket.current;
     const account = sessionRef.current?.username;
@@ -4663,7 +4669,7 @@ export function App() {
       {catalogueDetail && <section className="panel browse-panel" aria-label={catalogueDetail.name}>
         <div className="browse-head"><div className="browse-bar">
           <nav className="crumbs" aria-label={t("library.breadcrumbs")}>
-            <button type="button" className="library-back" aria-label={t("mediaServer.back")} title={t("mediaServer.back")} onClick={backFromCatalogueDetail}><ChevronLeft/></button>
+            <button type="button" data-back="" className="library-back" aria-label={t("mediaServer.back")} title={t("mediaServer.back")} onClick={backFromCatalogueDetail}><ChevronLeft/></button>
             <button type="button" disabled>{catalogueDetail.name}</button>
           </nav>
         </div></div>
@@ -4881,7 +4887,7 @@ export function App() {
               text={submittedQuery ? t("catalog.emptySearchText", { count: sourceCount }) : t(searchRequired ? "catalog.needQueryText" : "catalog.emptyText")}/>}
             {busy && <div className="loading">{t("common.loading")}</div>}
           </section><section ref={detailRef} className={`panel detail-panel ${selected ? "mobile-open" : ""} ${selected?.videos?.length && episodesOpen ? "series-episodes-layout" : ""} ${sourcesLoaded && (selected?.videos?.length ? selectedVideo && !episodesOpen : true) ? "series-sources-layout" : ""} ${detailCompact ? "hero-compact" : ""}`}>{selected ? <>
-            <div className="mobile-detail-head catalog-detail-head"><button onClick={selected.videos?.length && selectedVideo && !episodesOpen ? () => setEpisodesOpen(true) : closeMeta}><ChevronLeft/> {t(selected.videos?.length && selectedVideo && !episodesOpen ? "episodes.heading" : "catalog.results")}</button><strong>{selected.name}</strong>
+            <div className="mobile-detail-head catalog-detail-head"><button data-back="" onClick={selected.videos?.length && selectedVideo && !episodesOpen ? () => setEpisodesOpen(true) : closeMeta}><ChevronLeft/> {t(selected.videos?.length && selectedVideo && !episodesOpen ? "episodes.heading" : "catalog.results")}</button><strong>{selected.name}</strong>
               {/* A phone has no room for one more chip in the row, and the head is where that
                   layout keeps its chrome: the same control, in the corner its own spacer held. */}
               {(selected.type === "movie" || selected.type === "series") && <button type="button" className="detail-info detail-info-head" aria-label={t("catalog.openDetail")} title={t("catalog.openDetail")} onClick={openSelectedDetail}><Info/></button>}
@@ -4947,7 +4953,7 @@ export function App() {
         onOpenPerson={(person) => openPersonLayer(person, { backLabel: t("searchAll.backToSearch") })}
         nameSearchNotice={Boolean(personNameSearch)}/>}
       {view === "library" && <section ref={libraryPageRef} hidden={catalogueDetail ? true : undefined} className={`library-page${remoteRootsPresent && !remoteOpen && !browsePath && !localDetail ? " library-remote-roots" : ""}${(remoteOpen ? remoteCompact : libraryCompact) ? " library-compact" : ""}`} {...chromeGestures(() => browseScrollRef.current)} onKeyDown={(event) => { if (event.key === "Escape") setMenuFor(null); }} onClick={() => menuFor && setMenuFor(null)}>
-        {searchReturn && <button type="button" className="search-return" onClick={returnToSearch}><ChevronLeft/> {t("searchAll.backToSearch")}</button>}
+        {searchReturn && <button type="button" data-back="" className="search-return" onClick={returnToSearch}><ChevronLeft/> {t("searchAll.backToSearch")}</button>}
         <Heading eyebrow={t("library.eyebrow")} title={t("library.title")}/>
         <LazyScreenBoundary><Suspense fallback={remoteRootsFallback}><RemoteLibraryBrowser.Screen onRootPresenceChange={setRemoteRootsPresent} hideRoots={Boolean(browsePath) || Boolean(localDetail)} audioLanguage={settings.audioLanguage} subtitleLanguage={settings.subtitleLanguage} secondSubtitleLanguage={settings.secondSubtitleLanguage ?? "en"} subtitleMenuPreferredOnly={settings.subtitleMenuPreferredOnly === true} onError={fail} hideSpoilers={settings.hideSpoilers === true}
           sourceProfiles={sourceProfiles} defaultSort={defaultStreamSort} homeSort={homeStreamSort}
@@ -4968,7 +4974,7 @@ export function App() {
         <div className="browse-head">
         <div className="browse-bar">
           <nav className="crumbs" ref={localCrumbsRef} aria-label={t("library.breadcrumbs")}>
-            {(browsePath || localDetail) && <button className="library-back" aria-label={localDetail ? t("mediaServer.back") : t("library.folderUp")} onClick={libraryBack}><ChevronLeft/></button>}
+            {(browsePath || localDetail || openSeries) && <button data-back="" className="library-back" aria-label={localDetail ? t("mediaServer.back") : t("library.folderUp")} onClick={libraryBack}><ChevronLeft/></button>}
             <button onClick={() => {
               setFromFavorites(false);
               // The root crumb is the group's own listing only while the group sits at the root.

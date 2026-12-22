@@ -161,7 +161,7 @@ export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true, tm
   if (phone) return <div className="login-screen">
     <div className="panel login-card">
       {adding && <div className="login-add-head">
-        <button type="button" className="icon-button" aria-label={t("profiles.back")} disabled={busy} onClick={() => add?.onBack()}><ChevronLeft/></button>
+        <button type="button" className="icon-button" data-back="" aria-label={t("profiles.back")} disabled={busy} onClick={() => add?.onBack()}><ChevronLeft/></button>
         <h2>{t("auth.addAccount")}</h2>
       </div>}
       {brand}
@@ -186,7 +186,7 @@ export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true, tm
   return <div className="login-screen">
     <form className="panel login-card" onSubmit={submit}>
       {adding && <div className="login-add-head">
-        <button type="button" className="icon-button" aria-label={t("profiles.back")} disabled={busy} onClick={() => add?.onBack()}><ChevronLeft/></button>
+        <button type="button" className="icon-button" data-back="" aria-label={t("profiles.back")} disabled={busy} onClick={() => add?.onBack()}><ChevronLeft/></button>
         <h2>{t("auth.addAccount")}</h2>
       </div>}
       {brand}

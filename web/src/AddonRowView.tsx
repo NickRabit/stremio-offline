@@ -251,7 +251,7 @@ export function AddonRowView({ row, currentTitle, sourceName, initialScroll, onB
     <div className="panel browse-panel addon-row-panel">
     <div className="browse-head"><div className="browse-bar">
       <nav className="crumbs" aria-label={t("library.breadcrumbs")}>
-        <button type="button" className="library-back" aria-label={t("mediaServer.back")} title={t("mediaServer.back")} onClick={onBack}><ChevronLeft/></button>
+        <button type="button" data-back="" className="library-back" aria-label={t("mediaServer.back")} title={t("mediaServer.back")} onClick={onBack}><ChevronLeft/></button>
         {sourceName && <button type="button" className="row-source-crumb" title={sourceName} onClick={onBack}>{sourceName}</button>}
         <span>{sourceName && <ChevronRight/>}<button type="button" disabled>{heading}</button></span>
       </nav>
