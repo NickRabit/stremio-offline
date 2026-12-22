@@ -52,6 +52,8 @@ data class PlayTarget(
    *  reads it: the file's binding names the title its rows are listed again for, while the play
    *  itself keeps its own key, subtitles and source. */
   val originPath: String? = null,
+  /** The title or episode a detail played this for, whatever kind of row started it. */
+  val playedFor: String? = null,
   /** Where this play begins, in seconds, instead of the stored position: a phone handed it over. */
   val startAt: Double? = null,
   /** The languages the phone was playing with, taken over with the position. */

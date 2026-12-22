@@ -1383,6 +1383,8 @@ fun PlayerScreen(
           } else {
             AppLog.info("Screensaver stop")
             exoPlayer.pause()
+            // A source still on its way would start behind the screensaver.
+            if (loadedUrl == null) startPaused = true
           }
         }
         Lifecycle.Event.ON_START -> {

@@ -56,7 +56,9 @@ interface LivePlayerPort {
 interface LiveScreens {
   suspend fun open(request: LiveEvent.Play)
 
-  fun cancel()
+  /** [unopened]: no player is up, so one already asked for must not come up either. A player that
+   *  is up leaves by its own exit. */
+  fun cancel(unopened: Boolean)
 }
 
 /**
@@ -72,6 +74,8 @@ class LiveReceiver(
   /** A title a phone sent that no player has taken up yet. */
   private class Sent(val playId: String, val request: LiveEvent.Play) {
     var phase = LivePhase.Opening
+    /** The play that is on its way to a player is this one. */
+    var dressed = false
     var title = ""
     var poster: String? = null
   }
@@ -98,6 +102,8 @@ class LiveReceiver(
   private val sending = Mutex()
   /** The report on its way. An answer the server waits for takes its place. */
   private var reporting: Job? = null
+  /** A report given up on its way may still arrive, and after the answer: one more follows it. */
+  private var overtaken = false
 
   /** Keeps the channel open until it is cancelled, or until the server says it is not for this
    *  television: an older server without the channel, a restricted one, an ended session. */
@@ -139,9 +145,10 @@ class LiveReceiver(
   fun attach(port: LivePlayerPort) {
     player = port
     playKey = null
-    val taken = sent
-    sent = null
+    // Anything else that starts meanwhile is the viewer's own.
+    val taken = sent?.takeIf(Sent::dressed)
     if (taken != null) {
+      sent = null
       playId = taken.playId
       playKey = port.snapshot().key
     }
@@ -187,10 +194,13 @@ class LiveReceiver(
 
   /** The app left the screen: a title still opening must not start when somebody comes back. */
   fun away() {
-    if (sent?.phase != LivePhase.Opening) return
+    if (sent?.phase == LivePhase.Opening) drop()
+  }
+
+  private fun drop() {
     opening?.cancel()
     sent = null
-    screens?.cancel()
+    screens?.cancel(unopened = player == null)
   }
 
   /** The sent title is off the screen without having played. */
@@ -208,6 +218,7 @@ class LiveReceiver(
       left()
       return target
     }
+    sent?.dressed = true
     val subtitle = request.subtitle
     return target.copy(
       startAt = request.position,
@@ -222,14 +233,15 @@ class LiveReceiver(
   private fun plays(target: PlayTarget, title: LiveTitle): Boolean = when (title) {
     is LiveTitle.File -> target.path == title.path
     is LiveTitle.Remote -> target.remoteItem?.let { it.libraryId == title.libraryId && it.itemId == title.itemId } == true
-    is LiveTitle.Title -> target.subtitleTarget?.let { video ->
+    is LiveTitle.Title -> target.playedFor.let { video ->
       when {
+        video == null -> false
         title.season == null || title.episode == null -> video == title.id
         video.startsWith("${title.id}:") -> video == "${title.id}:${title.season}:${title.episode}"
         // An addon may name its episodes in its own way; the number is all there is to go by.
         else -> video.endsWith(":${title.episode}")
       }
-    } != false
+    }
   }
 
   fun state(): LiveStateDto? {
@@ -307,9 +319,7 @@ class LiveReceiver(
     if (state()?.playId != command.playId) return LiveResult.Refused
     if (sent != null) {
       if (command.action != LiveAction.Stop) return LiveResult.Refused
-      opening?.cancel()
-      sent = null
-      screens?.cancel()
+      drop()
       return LiveResult.Accepted
     }
     if (player?.run(command.action) != true) return LiveResult.Refused
@@ -354,8 +364,11 @@ class LiveReceiver(
       val call = launch { arrived = send { api.liveReport(it) } }
       reporting = call
       call.join()
-      // The answer that took its place carries the same news.
-      if (call.isCancelled) continue
+      if (call.isCancelled) {
+        overtaken = true
+        continue
+      }
+      overtaken = false
       if (!arrived) {
         reportedAt = null
         delay(REPORT_RETRY_MS)
@@ -367,6 +380,7 @@ class LiveReceiver(
 
   private fun due(): Boolean {
     val at = reportedAt ?: return true
+    if (overtaken) return true
     val last = reported
     val state = state()
     if (state == null || last == null) return state != last

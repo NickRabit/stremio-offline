@@ -206,6 +206,22 @@ class LiveShellTest {
   }
 
   @Test
+  fun `stop takes a title away wherever on its way to the player it is`() {
+    val api = phone()
+    mount(api)
+    compose.mainClock.autoAdvance = false
+    repeat(12) { frames ->
+      api.say(LiveEvent.Play("play-10$frames", LiveTitle.File("Show/E$frames.mkv")))
+      repeat(frames) { compose.mainClock.advanceTimeByFrame() }
+      compose.waitUntil(5_000) { api.replies.any { it.first == "play-10$frames" } }
+      api.say(LiveEvent.Command("stop-10$frames", api.replies.last { it.first == "play-10$frames" }.third!!.playId, LiveAction.Stop))
+      compose.waitUntil(5_000) { api.replies.any { it.first == "stop-10$frames" } }
+      repeat(30) { compose.mainClock.advanceTimeByFrame() }
+      assertEquals("after $frames frames", false, shown(TAG_OVERLAY_ROOT))
+    }
+  }
+
+  @Test
   fun `stop closes the player and the phone hears that nothing plays`() {
     val api = phone()
     mount(api)

@@ -7,12 +7,15 @@ import android.os.PowerManager
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.Lifecycle
+import androidx.media3.exoplayer.ExoPlayer
 import cz.stremiooffline.tv.data.ClientCapabilitiesDto
 import cz.stremiooffline.tv.data.PlaybackDescriptorDto
 import cz.stremiooffline.tv.ui.FakeTvApi
 import cz.stremiooffline.tv.ui.detail.PlayTarget
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -103,20 +106,40 @@ class PlayerScreenLifecycleTest {
     assertEquals(listOf("p1"), api.deleted)
   }
 
-  private fun mount(): RecordingApi {
-    val api = RecordingApi()
+  @Test
+  fun `a source that arrives behind the screensaver waits for the viewer`() {
+    val gate = CompletableDeferred<Unit>()
+    var player: ExoPlayer? = null
+    val api = mount(gate) { player = it }
+    PlayerDream.active = true
+    compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+    compose.waitForIdle()
+    gate.complete(Unit)
+    compose.waitForIdle()
+    compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+    compose.waitForIdle()
+    assertEquals(1, api.started.size)
+    compose.runOnIdle {
+      assertEquals(1, player!!.mediaItemCount)
+      assertFalse(player!!.playWhenReady)
+    }
+  }
+
+  private fun mount(gate: CompletableDeferred<Unit>? = null, onPlayer: (ExoPlayer) -> Unit = {}): RecordingApi {
+    val api = RecordingApi(gate)
     compose.setContent {
       PlayerScreen(
         api = api,
         target = PlayTarget(key = "movie:tt1", title = "It", resume = false, sourceId = "src1"),
         onExit = {},
+        createPlayer = { context, _, _ -> ExoPlayer.Builder(context).build().also(onPlayer) },
       )
     }
     compose.waitForIdle()
     return api
   }
 
-  private class RecordingApi : FakeTvApi() {
+  private class RecordingApi(private val gate: CompletableDeferred<Unit>?) : FakeTvApi() {
     val started = mutableListOf<Triple<String, ClientCapabilitiesDto, Double>>()
     val deleted = mutableListOf<String>()
 
@@ -132,6 +155,7 @@ class PlayerScreenLifecycleTest {
       addonSubtitleLanguages: List<String>,
     ): PlaybackDescriptorDto {
       started += Triple(sourceId, capabilities, time)
+      gate?.await()
       return PlaybackDescriptorDto(id = "p1", url = "/stream.mp4")
     }
 

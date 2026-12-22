@@ -79,15 +79,18 @@ fun LiveReceiverEffects(
   playerOpen: Boolean,
   /** Takes every detail and dialog off the screen. */
   onClear: () -> Unit,
+  /** Takes a player off the screen that has not come up yet. */
+  onDropPlayer: () -> Unit,
   onAction: (HomeAction) -> Unit,
 ) {
   val context = LocalContext.current
   val lifecycle = LocalLifecycleOwner.current.lifecycle
   val scope = rememberCoroutineScope()
   val clear by rememberUpdatedState(onClear)
+  val drop by rememberUpdatedState(onDropPlayer)
   val act by rememberUpdatedState(onAction)
   val screens = remember(receiver) {
-    SentTitleScreens(receiver, api, scope, clear = { clear() }, act = { act(it) })
+    SentTitleScreens(receiver, api, scope, clear = { clear() }, drop = { drop() }, act = { act(it) })
   }
 
   LaunchedEffect(receiver, lifecycle) {
@@ -133,6 +136,7 @@ private class SentTitleScreens(
   private val api: TvApi,
   private val scope: CoroutineScope,
   private val clear: () -> Unit,
+  private val drop: () -> Unit,
   private val act: (HomeAction) -> Unit,
 ) : LiveScreens {
   var sender by mutableStateOf<Sender?>(null)
@@ -175,9 +179,10 @@ private class SentTitleScreens(
     if (detailOpen || playerOpen) receiver.choosing() else receiver.failed()
   }
 
-  override fun cancel() {
+  override fun cancel(unopened: Boolean) {
     asked = false
     seen = false
+    if (unopened) drop()
     clear()
   }
 

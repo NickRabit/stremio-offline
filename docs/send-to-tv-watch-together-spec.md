@@ -210,7 +210,7 @@ A short line on the television names the sender: "Playing from *phone name*".
 | Browsing, or the idle screen | Opens at once; the idle screen closes as if a key had been pressed |
 | Already playing | The phone asks "*Title* is playing on *TV*. Replace it?" ([decision 2](#decisions)) |
 | Account switched between listing and sending | Refused: the device no longer belongs to the account |
-| The TV goes to sleep while playing | The player parks as today; the phone shows that it lost the TV and picks up again when it returns |
+| The TV goes to sleep while playing | The player parks as today; the phone shows that it lost the TV and picks up again when it returns within two minutes. After that the bar goes away, so that a TV switched off for the night does not keep one; **Play on TV → Remote** brings it back |
 
 **Handing over from the phone's own player.** Some sources allow one connection, so the phone must
 let go before the television opens the source:

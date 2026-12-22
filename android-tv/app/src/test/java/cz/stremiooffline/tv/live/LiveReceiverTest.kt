@@ -70,7 +70,8 @@ class LiveReceiverTest {
       opened += request
       failure?.let { throw it }
     }
-    override fun cancel() { cancelled++ }
+    var dropped = 0
+    override fun cancel(unopened: Boolean) { cancelled++; if (unopened) dropped++ }
   }
 
   private class Port(var shot: LivePlayerSnapshot) : LivePlayerPort {
@@ -119,7 +120,7 @@ class LiveReceiverTest {
     assertEquals("opening", api.replies.single().third?.phase)
     assertEquals(listOf(play()), screens.opened)
     receiver.describe("Heat")
-    val dressed = receiver.dress(PlayTarget(key = "movie:tt1", title = "Heat", resume = true))
+    val dressed = receiver.dress(PlayTarget(key = "movie:tt1", title = "Heat", resume = true, playedFor = "tt1"))
     assertEquals(42.0, dressed.startAt!!, 0.0)
     assertEquals(TrackPreferences("cs", null, true), dressed.trackChoice)
     receiver.attach(Port(shot))
@@ -133,7 +134,7 @@ class LiveReceiverTest {
   @Test
   fun `another episode chosen on the television does not take the place of the sent one`() = rig {
     say(play().copy(title = LiveTitle.Title("series", "tt9", 1, 2)))
-    fun target(id: String) = receiver.dress(PlayTarget(key = "k", title = "E", resume = true, subtitleTarget = id)).startAt
+    fun target(id: String) = receiver.dress(PlayTarget(key = "k", title = "E", resume = true, playedFor = id)).startAt
     assertEquals(42.0, target("tt9:1:2")!!, 0.0)
     assertEquals(42.0, target("other:77:2")!!, 0.0)
     assertNull(target("tt9:2:2"))
@@ -145,7 +146,7 @@ class LiveReceiverTest {
   @Test
   fun `another title chosen on the television is a play of its own`() = rig {
     val others = listOf(
-      LiveTitle.Title("movie", "tt1") to PlayTarget(key = "movie:tt2", title = "It", resume = true, subtitleTarget = "tt2"),
+      LiveTitle.Title("movie", "tt1") to PlayTarget(key = "library:It.mkv", title = "It", resume = true, path = "It.mkv", playedFor = "tt2"),
       LiveTitle.File("A.mkv") to PlayTarget(key = "k", title = "B", resume = true, path = "B.mkv"),
       LiveTitle.Remote("lib", "a") to PlayTarget(key = "k", title = "B", resume = true, remoteItem = RemoteItemContext("lib", "b")),
     )
@@ -250,10 +251,30 @@ class LiveReceiverTest {
     receiver.away()
     assertNull(receiver.state())
     assertEquals(1, screens.cancelled)
+    assertEquals(1, screens.dropped)
     receiver.attach(Port(shot))
     receiver.away()
     assertEquals("playing", receiver.state()?.phase)
     assertEquals(1, screens.cancelled)
+    // The player it was to replace is still leaving, and saves its place on the way.
+    say(play("play-0002", replace = true))
+    receiver.away()
+    assertEquals(2, screens.cancelled)
+    assertEquals(1, screens.dropped)
+  }
+
+  @Test
+  fun `a player the viewer starts while the sent title is still looked up is not the sent one`() = rig {
+    say(play())
+    val asked = receiver.state()!!.playId
+    val own = Port(shot.copy(title = "It"))
+    receiver.attach(own)
+    assertEquals("opening", receiver.state()?.phase)
+    receiver.detach(own)
+    receiver.dress(PlayTarget(key = "movie:tt1", title = "Heat", resume = true, playedFor = "tt1"))
+    receiver.attach(Port(shot))
+    assertEquals(asked, receiver.state()?.playId)
+    assertEquals("playing", receiver.state()?.phase)
   }
 
   @Test
@@ -266,7 +287,11 @@ class LiveReceiverTest {
     say(LiveEvent.Probe("probe-0001"))
     assertEquals("paused", api.replies.single().third?.phase)
     api.reportTakes = 0
+    // The report given up may still reach the server, after the answer: the truth follows it.
+    val before = api.reports.size
     after(2_000)
+    assertEquals(before + 1, api.reports.size)
+    assertEquals("paused", api.reports.last()?.phase)
     assertEquals(1, api.connections)
     receiver.attach(Port(shot.copy(phase = LivePhase.Buffering)))
     after(1_000)

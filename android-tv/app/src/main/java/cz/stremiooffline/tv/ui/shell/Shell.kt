@@ -1115,6 +1115,7 @@ fun Shell(
       avatarPickerOpen = false
       updateOffer = null
     },
+    onDropPlayer = { player = null },
     onAction = ::onHomeAction,
   )
 }
