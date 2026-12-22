@@ -207,8 +207,9 @@ fun PlayerScreen(
   val pictureFill = rememberPictureFill()
   val pictureZoom = rememberPictureZoom()
   val exoPlayer = remember(api, nightAudio.processor) { createPlayer(context, api.http, nightAudio.processor) }
+  val seat = rememberPartySeat(controller)
   val mediaSession = remember(exoPlayer) {
-    MediaSession.Builder(context, exoPlayer).setId("stremio-offline-tv-${UUID.randomUUID()}").build()
+    MediaSession.Builder(context, partyAware(exoPlayer, seat)).setId("stremio-offline-tv-${UUID.randomUUID()}").build()
   }
   val speed = rememberPlayerSpeed(exoPlayer)
 
@@ -223,7 +224,7 @@ fun PlayerScreen(
   // The intent to play: true from the start, so the OSD offers Pause while the video is still buffering.
   var wantsPlay by remember { mutableStateOf(true) }
   // The set stays awake for as long as the viewer means to be watching and nothing has failed.
-  KeepScreenOn(enabled = wantsPlay && state.error == null)
+  KeepScreenOn(enabled = (wantsPlay || seat.awake) && state.error == null)
   var position by remember { mutableDoubleStateOf(0.0) }
   // What the timeline draws: the target of a seek the server has not answered yet. Subtitle cues,
   // segment skips and the next-episode point follow the picture, so they keep [position].
@@ -472,6 +473,7 @@ fun PlayerScreen(
     autoSkipped.clear()
     previousPosition = 0.0
     upNextTrigger.reset()
+    stillAsk = false
     reclaimFocus++
   }
 
@@ -547,18 +549,30 @@ fun PlayerScreen(
     nextSubtitlesFor = nextTarget
   }
 
+  val offeredNext = seat.nextOf(nextEpisode)
+
+  /** The next title at the viewer's word: for everybody, when others watch too. */
+  fun askNext() {
+    if (seat.next()) {
+      nextCard = false
+      reclaimFocus++
+    } else {
+      startNext()
+    }
+  }
+
   // The remote's play key answers the question, so the ten-minute wait never closes a title
   // someone is watching: at the end it means "go on" and starts the next title, before the end
   // it resumes this one.
   LaunchedEffect(wantsPlay) {
     if (!wantsPlay || !stillAsk) return@LaunchedEffect
     stillAsk = false
-    if (ended && currentNext != null) startNext() else upNextTrigger.dismiss()
+    if (ended && offeredNext != null) askNext() else upNextTrigger.dismiss()
   }
 
   fun offerNext() {
-    if (stillWatching.shouldAsk(settings.stillWatching)) {
-      exoPlayer.pause()
+    if (seat.countsDown && stillWatching.shouldAsk(settings.stillWatching)) {
+      if (!seat.pause() || ended) exoPlayer.pause()
       stillAsk = true
     } else {
       nextCard = true
@@ -580,7 +594,7 @@ fun PlayerScreen(
       key = next.key,
       title = next.title,
       path = next.path,
-      resume = next.resume,
+      resume = next.resume && seat.resumes,
       poster = next.poster,
       sourceId = next.sourceId,
       remoteItem = next.remoteItem,
@@ -985,7 +999,7 @@ fun PlayerScreen(
     }
     if (!errorShown) return@LaunchedEffect
     errorShown = false
-    if (nextCard && currentNext != null) {
+    if (nextCard && offeredNext != null) {
       awaitFrame()
       runCatching { nextFocus.requestFocus() }
     } else {
@@ -1015,7 +1029,7 @@ fun PlayerScreen(
       if (resumeAfterSwitch) exoPlayer.pause()
     } else if (resumeAfterSwitch) {
       resumeAfterSwitch = false
-      if (state.started && state.error == null) exoPlayer.play()
+      if (state.started && state.error == null && !seat.holds) exoPlayer.play()
     }
   }
 
@@ -1061,12 +1075,23 @@ fun PlayerScreen(
     )
   }
 
+  BindParty(
+    seat = seat,
+    player = exoPlayer,
+    speed = speed,
+    target = currentTarget,
+    next = nextEpisode,
+    startedAt = state.startedAt,
+    passesThrough = soundPassesThrough(state.mode, state.copyAudio, state.audioTrack?.codec, capabilities),
+    onAdvance = { startNext() },
+  )
+
   BindLivePlayer(
     controller = controller,
     player = exoPlayer,
     target = currentTarget,
     title = title,
-    next = nextEpisode?.title,
+    next = offeredNext?.title,
     waiting = advancing,
     ended = ended,
     onInput = stillWatching::noteInput,
@@ -1080,8 +1105,9 @@ fun PlayerScreen(
         exoPlayer.play()
       }
     },
-    onNext = { startNext() },
+    onNext = { askNext() },
     onLeave = leave,
+    seat = seat,
     sources = panelSources,
     playingSource = playingSource,
     onSource = { chooseSource(it) },
@@ -1109,8 +1135,9 @@ fun PlayerScreen(
     val target = playerStartAt ?: state.target
     exoPlayer.seekTo(playerStartMs(target, state))
     playerStartAt = null
-    if (startPaused || !moved) exoPlayer.playWhenReady = !startPaused
+    if (startPaused || !moved || seat.holds) exoPlayer.playWhenReady = !startPaused && !seat.holds
     startPaused = false
+    seat.applied = state.revision
     applyTracks()
   }
 
@@ -1229,9 +1256,9 @@ fun PlayerScreen(
 
   // The end offers the next episode; a film or the last episode hands the screen back to the
   // detail instead of leaving the viewer on its last frame.
-  LaunchedEffect(ended, currentNext, nextPending, advancing, state.error) {
-    if (!ended || advancing || state.error != null) return@LaunchedEffect
-    when (endAction(currentNext != null, nextPending)) {
+  LaunchedEffect(ended, offeredNext, nextPending, advancing, state.error, seat.waitsForHost) {
+    if (!ended || advancing || state.error != null || seat.waitsForHost) return@LaunchedEffect
+    when (endAction(offeredNext != null, nextPending)) {
       EndAction.OfferNext -> offerNext()
       EndAction.Wait -> Unit
       EndAction.Leave -> leave()
@@ -1245,12 +1272,13 @@ fun PlayerScreen(
     settings.skipSegmentsAuto,
     settings.upNextAt,
     state.duration,
-    currentNext?.path,
+    offeredNext?.title,
   ) {
     val previous = previousPosition
     val segment = activeSegment(segments, position)
     if (
       settings.skipSegmentsAuto &&
+      seat.party == null &&
       playing &&
       segment != null &&
       segment.kind != SegmentKind.Outro &&
@@ -1261,7 +1289,7 @@ fun PlayerScreen(
       controller.seekTo(segment.range.end)
     }
     val nextPoint = upNextPoint(settings.upNextAt, state.duration, segments?.outro)
-    if (!stillAsk && upNextTrigger.observe(position, nextPoint, playing && currentNext != null)) offerNext()
+    if (!stillAsk && upNextTrigger.observe(position, nextPoint, playing && offeredNext != null)) offerNext()
     previousPosition = position
   }
 
@@ -1523,8 +1551,8 @@ fun PlayerScreen(
   }
   val skip = segment?.let { active ->
     {
-      if (active.kind == SegmentKind.Outro && currentNext != null) startNext()
-      else controller.seekTo(active.range.end)
+      if (active.kind == SegmentKind.Outro && offeredNext != null) askNext()
+      else if (!seat.seekAll(active.range.end)) controller.seekTo(active.range.end)
     }
   }
   // Both panels act on the running session, so their buttons wait for it: a choice made before
@@ -1535,11 +1563,11 @@ fun PlayerScreen(
   var controlsUp by remember { mutableStateOf(false) }
   val subtitleLook = effectiveSubtitleLook(settings, hdr = state.playing?.hdr != null)
   PlayerOverlayShell(
-    position = timelinePosition,
+    position = seat.shown(timelinePosition),
     duration = state.duration,
     playing = playing,
     facts = state.playing,
-    pauseShown = wantsPlay,
+    pauseShown = !seat.paused(!wantsPlay),
     title = title,
     // Before the server answers there is no path to name; a failed start must not claim direct play.
     eyebrow = if (state.started) stringResource(pathLabel(diagPath(state.mode, state.copyAudio))) else "",
@@ -1550,10 +1578,11 @@ fun PlayerScreen(
     seekKept = state.seekKept,
     trackKept = state.trackKept,
     sourceKept = sourceKept,
-    modal = tracksOpen || diagnosticsOpen || sourcesOpen || qualityOpen || chaptersOpen || nextCard || stillAsk || state.error != null,
+    modal = tracksOpen || diagnosticsOpen || sourcesOpen || qualityOpen || chaptersOpen || nextCard || stillAsk || seat.panelOpen || state.error != null,
     // The timeline takes the target at once: a press inside the next poll would otherwise be
     // counted from the old place.
-    onSeek = {
+    onSeek = seek@{
+      if (seat.seekAll(it)) return@seek
       val from = timelinePosition
       controller.seekTo(it)
       timelinePosition = controller.shownPosition
@@ -1575,7 +1604,8 @@ fun PlayerScreen(
       )
     },
     onTogglePause = {
-      if (exoPlayer.playWhenReady) exoPlayer.pause()
+      if (seat.toggle()) Unit
+      else if (exoPlayer.playWhenReady) exoPlayer.pause()
       else {
         controller.onPlayRequested()
         exoPlayer.play()
@@ -1599,7 +1629,7 @@ fun PlayerScreen(
     onChapters = if (state.chapters.size >= 2) ({ chaptersOpen = true }) else null,
     chaptersLabel = stringResource(R.string.tv_chapters_button),
     chaptersFocus = chaptersFocus,
-    onNext = if (currentNext != null) ({ startNext() }) else null,
+    onNext = if (offeredNext != null) ({ askNext() }) else null,
     nextLabel = stringResource(R.string.player_next_episode),
     skipLabel = skipLabel,
     onSkip = skip,
@@ -1609,13 +1639,18 @@ fun PlayerScreen(
     subtitleText = subtitleText,
     onControls = { controlsUp = it },
     subtitleLook = subtitleLook ?: DEFAULT_SUBTITLE_LOOK,
-    speed = speed.effective,
+    party = partyButton(seat, position, state.started),
+    speed = if (seat.party == null) speed.effective else 1f,
     modifier = Modifier.onPreviewKeyEvent { event ->
       if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
       stillWatching.noteInput()
-      mediaKey(event.key, exoPlayer, playing, onExit) ?: false
+      seat.mediaKey(event.key) ?: mediaKey(event.key, exoPlayer, playing, onExit) ?: false
     },
     topLayer = {
+      if (state.error == null) {
+        PartyLayer(seat, { api.url("/?party=$it") }, state.duration) { restoreFocus = seat.focus }
+      }
+
       if (tracksOpen && state.error == null) {
         PlayerTracksPanel(
           audioTracks = state.audioTracks,
@@ -1756,7 +1791,7 @@ fun PlayerScreen(
           initialFocus = qualityEntry,
           speed = speed.requested,
           speedHeld = speed.held,
-          onSpeedStep = speed::step,
+          onSpeedStep = if (seat.party == null) speed::step else null,
           fill = pictureFill.on,
           onFill = pictureFill::toggle,
           zoom = pictureZoom.percent,
@@ -1771,7 +1806,7 @@ fun PlayerScreen(
           position = position,
           onSeek = {
             subtitleReplay.end()
-            controller.seekTo(it)
+            if (!seat.seekAll(it)) controller.seekTo(it)
           },
           onClose = {
             chaptersOpen = false
@@ -1781,20 +1816,21 @@ fun PlayerScreen(
         )
       }
 
-      if (nextCard && currentNext != null) {
+      if (nextCard && offeredNext != null) {
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)), contentAlignment = Alignment.BottomEnd) {
           Box(Modifier.padding(48.dp)) {
             NextEpisodeOffer(
-              title = currentNext!!.title,
-              rating = currentNext!!.rating,
+              title = offeredNext.title,
+              rating = offeredNext.rating,
               onPlay = {
                 stillWatching.noteInput()
-                startNext()
+                askNext()
               },
               onTimeout = {
                 stillWatching.autoAdvanced()
-                startNext()
+                askNext()
               },
+              countsDown = seat.countsDown,
               onDismiss = {
                 nextCard = false
                 upNextTrigger.dismiss()
@@ -1814,13 +1850,13 @@ fun PlayerScreen(
           contentAlignment = Alignment.Center,
         ) {
           StillWatchingPrompt(
-            nextTitle = currentNext?.title,
+            nextTitle = offeredNext?.title,
             onContinue = {
               stillWatching.noteInput()
               stillAsk = false
-              when (stillWatchingContinue(currentNext != null, ended)) {
-                StillWatchingContinue.NEXT -> startNext()
-                StillWatchingContinue.RESUME -> exoPlayer.play()
+              when (stillWatchingContinue(offeredNext != null, ended)) {
+                StillWatchingContinue.NEXT -> askNext()
+                StillWatchingContinue.RESUME -> if (!seat.resume()) exoPlayer.play()
                 StillWatchingContinue.LEAVE -> leave()
               }
             },
@@ -2148,6 +2184,8 @@ internal fun switchedTarget(current: PlayTarget, stream: StreamDto): PlayTarget 
       subtitleTarget = current.subtitleTarget,
       subtitleName = current.subtitleName,
       catalogue = current.catalogue,
+      playedFor = current.playedFor,
+      named = current.named,
       remoteItem = incomingRemote,
       // Only the same item's versions: another library or item never lends its list.
       // The chosen row stands in for its own version: a row read again under a new id carries
@@ -2173,6 +2211,8 @@ internal fun switchedTarget(current: PlayTarget, stream: StreamDto): PlayTarget 
       subtitleTarget = current.subtitleTarget,
       subtitleName = current.subtitleName,
       catalogue = current.catalogue,
+      playedFor = current.playedFor,
+      named = current.named,
       initialSources = current.initialSources,
       shuffle = current.shuffle,
     )
@@ -2193,6 +2233,8 @@ internal fun switchedTarget(current: PlayTarget, stream: StreamDto): PlayTarget 
     subtitleTarget = current.subtitleTarget,
     subtitleName = current.subtitleName,
     catalogue = current.catalogue,
+    playedFor = current.playedFor,
+    named = current.named,
     initialSources = current.initialSources,
     shuffle = current.shuffle,
     originPath = current.path ?: current.originPath,

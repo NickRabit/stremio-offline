@@ -12,7 +12,9 @@ import cz.stremiooffline.tv.data.LiveStateDto
 import cz.stremiooffline.tv.data.LiveSubtitle
 import cz.stremiooffline.tv.data.LiveTitle
 import cz.stremiooffline.tv.data.LiveTrackDto
+import cz.stremiooffline.tv.data.PartyApi
 import cz.stremiooffline.tv.data.RemoteItemContext
+import cz.stremiooffline.tv.party.PartyRoom
 import cz.stremiooffline.tv.playback.TrackPreferences
 import cz.stremiooffline.tv.ui.detail.PlayTarget
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -66,7 +68,7 @@ class LiveReceiverTest {
     val opened = mutableListOf<LiveEvent.Play>()
     var cancelled = 0
     var failure: Exception? = null
-    override suspend fun open(request: LiveEvent.Play) {
+    override suspend fun open(request: LiveEvent.Play, party: Boolean) {
       opened += request
       failure?.let { throw it }
       opening()
@@ -410,5 +412,49 @@ class LiveReceiverTest {
       assertFalse(running.isActive)
       assertEquals(1, api.connections)
     }
+  }
+
+  @Test
+  fun `a place in a party is taken when nothing plays, or when the phone insists`() = runTest {
+    val api = Api()
+    val taken = mutableListOf<String>()
+    val room = PartyRoom(object : PartyApi {
+      override suspend fun joinParty(nonce: String): String { taken += nonce; return "p1" }
+    }, backgroundScope, mayStart = false, local = { currentTime })
+    val receiver = LiveReceiver(api, backgroundScope, room, now = { currentTime })
+    backgroundScope.launch { receiver.run() }
+    runCurrent()
+    fun say(id: String, replace: Boolean = false): LiveResult {
+      api.line.trySend(LiveEvent.Join(id, id, replace))
+      runCurrent()
+      return api.replies.last().second
+    }
+    assertEquals(LiveResult.Accepted, say("join-0001"))
+    receiver.attach(Port(shot))
+    assertEquals(LiveResult.Busy, say("join-0002"))
+    assertEquals(LiveResult.Accepted, say("join-0003", replace = true))
+    assertEquals(listOf("join-0001", "join-0003"), taken)
+  }
+
+  @Test
+  fun `a party's title starts where the party is by then and says whether it started`() = rig {
+    var at = 10.0
+    val outcomes = mutableListOf<Boolean>()
+    fun open() = receiver.openForParty(LiveTitle.Title("movie", "tt1"), "k", { at }) { outcomes += it }
+    fun dress() = receiver.dress(PlayTarget(key = "movie:tt1", title = "Heat", resume = true, playedFor = "tt1"))
+    open()
+    after(0)
+    at = 25.0
+    assertEquals(25.0, dress().startAt!!, 0.0)
+    assertNull(dress().trackChoice)
+    receiver.attach(Port(shot))
+    assertEquals(listOf(true), outcomes)
+
+    open()
+    receiver.left()
+    assertEquals(listOf(true, false), outcomes)
+    open()
+    say(play("play-0009", replace = true))
+    assertEquals(listOf(true, false, false), outcomes)
   }
 }

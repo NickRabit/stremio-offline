@@ -54,17 +54,20 @@ fun NextEpisodeOffer(
   focus: FocusRequester? = null,
   rating: String? = null,
   onTimeout: () -> Unit = onPlay,
+  /** False where somebody else's television counts down for everybody. */
+  countsDown: Boolean = true,
 ) {
   var seconds by remember(title) { mutableIntStateOf(NEXT_EPISODE_COUNTDOWN_S) }
   BackHandler { onDismiss() }
-  LaunchedEffect(title) {
+  LaunchedEffect(title, countsDown) {
+    if (!countsDown) return@LaunchedEffect
     while (seconds > 0) {
       delay(1_000)
       seconds -= 1
     }
     onTimeout()
   }
-  NextEpisodeCard(title = title, seconds = seconds, onPlay = onPlay, focus = focus, rating = rating)
+  NextEpisodeCard(title = title, seconds = seconds.takeIf { countsDown }, onPlay = onPlay, focus = focus, rating = rating)
 }
 
 /**
@@ -74,7 +77,7 @@ fun NextEpisodeOffer(
 @Composable
 fun NextEpisodeCard(
   title: String,
-  seconds: Int,
+  seconds: Int?,
   onPlay: () -> Unit,
   focus: FocusRequester? = null,
   rating: String? = null,
@@ -111,7 +114,7 @@ fun NextEpisodeCard(
         modifier = Modifier.semantics { contentDescription = ratingDescription.orEmpty() },
       )
     }
-    Text(stringResource(R.string.player_up_next_countdown, seconds.toString()), color = Tokens.Muted, fontSize = 12.sp)
+    if (seconds != null) Text(stringResource(R.string.player_up_next_countdown, seconds.toString()), color = Tokens.Muted, fontSize = 12.sp)
     Text(stringResource(R.string.player_play_now), color = Tokens.Text, fontSize = 13.sp, fontWeight = FontWeight.Bold)
   }
 }

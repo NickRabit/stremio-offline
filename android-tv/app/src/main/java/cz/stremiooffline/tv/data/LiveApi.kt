@@ -61,6 +61,8 @@ sealed interface LiveEvent {
     val from: String? = null,
   ) : LiveEvent
   data class Command(val id: String, val playId: String, val action: LiveAction) : LiveEvent
+  /** A place in a party, which the television takes with [nonce] by itself. */
+  data class Join(val id: String, val nonce: String, val replace: Boolean = false, val from: String? = null) : LiveEvent
 }
 
 @Serializable
@@ -98,11 +100,11 @@ internal data class LiveReplyBody(val id: String, val result: String, val state:
 
 /** Puts the lines of an event stream together. A comment (the heartbeat) and an event this app
  *  does not know give nothing, so a newer server can say more. */
-internal class LiveEventParser {
+internal class EventParser<T : Any>(private val parse: (event: String, data: String) -> T?) {
   private var event = ""
   private val data = StringBuilder()
 
-  fun line(line: String): LiveEvent? {
+  fun line(line: String): T? {
     when {
       line.isEmpty() -> {
         val parsed = if (event.isEmpty()) null else runCatching { parse(event, data.toString()) }.getOrNull()
@@ -115,8 +117,10 @@ internal class LiveEventParser {
     }
     return null
   }
+}
 
-  private fun parse(event: String, data: String): LiveEvent? {
+internal object LiveEvents {
+  fun parse(event: String, data: String): LiveEvent? {
     val body = ApiJson.parseToJsonElement(data).jsonObject
     return when (event) {
       "hello" -> LiveEvent.Hello
@@ -136,6 +140,12 @@ internal class LiveEventParser {
         id = body.text("id") ?: return null,
         playId = body.text("playId") ?: return null,
         action = action(body) ?: return null,
+      )
+      "join" -> LiveEvent.Join(
+        id = body.text("id") ?: return null,
+        nonce = body.text("nonce") ?: return null,
+        replace = body.text("replace") == "true",
+        from = body.text("from"),
       )
       else -> null
     }

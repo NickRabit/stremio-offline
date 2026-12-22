@@ -23,6 +23,7 @@ import cz.stremiooffline.tv.ui.catalog.sourceGroupName
 import cz.stremiooffline.tv.ui.catalog.sourceMeta
 import cz.stremiooffline.tv.ui.catalog.streamLabel
 import cz.stremiooffline.tv.ui.detail.PlayTarget
+import cz.stremiooffline.tv.ui.player.PartySeat
 import cz.stremiooffline.tv.ui.player.SteeredSeek
 import cz.stremiooffline.tv.ui.player.addonSubtitleLabels
 import cz.stremiooffline.tv.ui.player.channelLabel
@@ -48,10 +49,12 @@ internal fun BindLivePlayer(
   sources: List<StreamDto> = emptyList(),
   playingSource: StreamDto? = null,
   onSource: (StreamDto) -> Unit = {},
+  /** In a party the phone steers it for everybody, like the television's own remote. */
+  seat: PartySeat? = null,
 ) {
   val receiver = LocalLiveReceiver.current ?: return
   val resources = LocalResources.current
-  val port = remember(receiver, controller, player) { PlayerPort(controller, player, target, title) }
+  val port = remember(receiver, controller, player, seat) { PlayerPort(controller, player, target, title, seat) }
   val unknownProvider = stringResource(R.string.media_server_provider_unknown)
   val rows = remember(sources, resources) { sources.map { it to liveSource(it, resources, unknownProvider) } }
   SideEffect {
@@ -114,6 +117,7 @@ private class PlayerPort(
   private val player: Player,
   var target: PlayTarget,
   var title: String,
+  private val seat: PartySeat?,
 ) : LivePlayerPort {
   var resources: Resources? = null
   var next: String? = null
@@ -139,15 +143,15 @@ private class PlayerPort(
         waiting || state.switching || state.handover -> LivePhase.Buffering
         // The countdown or the question before the next episode: the play goes on after it.
         ended -> if (next == null) LivePhase.Ended else LivePhase.Paused
-        !player.playWhenReady -> LivePhase.Paused
+        seat?.paused(!player.playWhenReady) ?: !player.playWhenReady -> LivePhase.Paused
         controller.movingOnServer -> LivePhase.Buffering
-        player.playbackState == Player.STATE_READY -> LivePhase.Playing
+        player.playbackState == Player.STATE_READY && player.playWhenReady -> LivePhase.Playing
         else -> LivePhase.Buffering
       },
       moving = controller.seekingOnServer,
-      position = controller.shownPosition,
+      position = seat?.shown(controller.shownPosition) ?: controller.shownPosition,
       duration = state.duration,
-      speed = player.playbackParameters.speed.toDouble(),
+      speed = if (seat?.party == null) player.playbackParameters.speed.toDouble() else 1.0,
       next = next,
       audio = state.audioTracks.mapIndexed { index, track -> LiveTrackDto(index.toString(), audioLabel(track)) },
       audioTrack = state.audioTrackIndex.toString().takeIf { state.audioTrack != null },
@@ -173,16 +177,16 @@ private class PlayerPort(
     onInput()
     when (action) {
       LiveAction.Stop -> Unit
-      LiveAction.Pause -> player.pause()
+      LiveAction.Pause -> if (seat?.pause() != true) player.pause()
       LiveAction.Resume -> if (ended && next != null && !waiting) {
         onNext()
-      } else if (!player.playWhenReady) {
+      } else if (seat?.resume() != true && !player.playWhenReady) {
         controller.onPlayRequested()
         player.play()
       }
       LiveAction.Next -> if (next == null || waiting) return false else onNext()
       is LiveAction.Seek -> seek(action.position, state.duration)
-      is LiveAction.Skip -> seek(controller.shownPosition + action.seconds, state.duration)
+      is LiveAction.Skip -> seek((seat?.shown(controller.shownPosition) ?: controller.shownPosition) + action.seconds, state.duration)
       is LiveAction.Audio -> {
         val index = action.track.toIntOrNull()?.takeIf { it in state.audioTracks.indices } ?: return false
         if (index != state.audioTrackIndex) controller.selectAudio(index)
@@ -196,6 +200,7 @@ private class PlayerPort(
   private fun seek(position: Double, duration: Double) {
     val from = controller.shownPosition
     val target = if (duration > 0) position.coerceIn(0.0, duration) else position.coerceAtLeast(0.0)
+    if (seat?.seekAll(target) == true) return
     controller.seekTo(target)
     onSeek(SteeredSeek((target - from).roundToLong()))
   }

@@ -4,6 +4,7 @@ package cz.stremiooffline.tv.live
 
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.ui.semantics.SemanticsActions
@@ -15,6 +16,8 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
+import cz.stremiooffline.tv.data.ApiError
+import cz.stremiooffline.tv.data.ApiFailure
 import cz.stremiooffline.tv.data.HomeResponseDto
 import cz.stremiooffline.tv.data.LibraryTitleDto
 import cz.stremiooffline.tv.data.LiveAction
@@ -23,7 +26,14 @@ import cz.stremiooffline.tv.data.LiveResult
 import cz.stremiooffline.tv.data.LiveStateDto
 import cz.stremiooffline.tv.data.LiveSubtitle
 import cz.stremiooffline.tv.data.LiveTitle
+import cz.stremiooffline.tv.data.LiveTitleDto
 import cz.stremiooffline.tv.data.MetaDto
+import cz.stremiooffline.tv.data.PartyDto
+import cz.stremiooffline.tv.data.PartyEvent
+import cz.stremiooffline.tv.data.PartyMemberDto
+import cz.stremiooffline.tv.data.PartyStatus
+import cz.stremiooffline.tv.data.PartyTimelineDto
+import cz.stremiooffline.tv.data.PartyTitleDto
 import cz.stremiooffline.tv.data.ProgressEntryDto
 import cz.stremiooffline.tv.data.SettingsResponse
 import cz.stremiooffline.tv.data.StreamDto
@@ -34,6 +44,7 @@ import cz.stremiooffline.tv.ui.FakeTvApi
 import cz.stremiooffline.tv.ui.catalog.TagCatalogPrimary
 import cz.stremiooffline.tv.ui.idle.IdleInput
 import cz.stremiooffline.tv.ui.player.TAG_OVERLAY_ROOT
+import cz.stremiooffline.tv.ui.player.TagPartyNotice
 import cz.stremiooffline.tv.ui.shell.Section
 import cz.stremiooffline.tv.ui.shell.Shell
 import cz.stremiooffline.tv.ui.theme.Tokens
@@ -88,6 +99,19 @@ class LiveShellTest {
     }
 
     override suspend fun liveReport(state: LiveStateDto?) { this.state = state }
+
+    val party = Channel<PartyEvent>(Channel.UNLIMITED)
+    val joined = mutableListOf<String>()
+    val statuses = mutableListOf<PartyStatus>()
+    var joinFailure: ApiError? = null
+    var leftParties = 0
+    var reportingFor: String? = null
+    override fun partyEvents(id: String): Flow<PartyEvent> = flow { for (event in party) emit(event) }
+    override suspend fun liveClock() = SystemClock.elapsedRealtime()
+    override suspend fun joinParty(nonce: String): String { joinFailure?.let { throw it }; joined += nonce; return "party-1" }
+    override suspend fun reportToParty(id: String, revision: Int, status: PartyStatus, duration: Double?) { statuses += status }
+    override suspend fun leaveParty(id: String) { leftParties++ }
+    override fun reportForParty(id: String?) { reportingFor = id }
 
     override suspend fun home(rows: List<String>) = HomeResponseDto()
   }
@@ -280,5 +304,51 @@ class LiveShellTest {
     compose.waitUntil(5_000) { api.open == 0 }
     scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
     compose.waitUntil(5_000) { api.open == 1 }
+  }
+
+  private fun party(revision: Int = 1, title: LiveTitleDto = LiveTitleDto("title", type = "movie", id = "tt1")) = PartyDto(
+    id = "party-1", canControl = true, own = PartyTitleDto(title, "Night Harbour"), source = "key-second",
+    timeline = PartyTimelineDto(revision, "paused", 1234.0, 0),
+    members = listOf(PartyMemberDto("m1", "Ann", host = true, status = "ready"), PartyMemberDto("m2", "Ben", you = true)),
+  )
+
+  @Test
+  fun `a place in a party opens its title at its place, without naming a phone, and closing leaves`() {
+    val api = phone()
+    api.party.trySend(PartyEvent.View(party()))
+    mount(api)
+    api.say(LiveEvent.Join("join-0001", "nonce", from = "Phone"))
+    compose.waitUntil(10_000) { api.startedSources.isNotEmpty() }
+    assertEquals(LiveResult.Accepted, api.replies.single().second)
+    assertEquals(listOf("nonce"), api.joined)
+    assertEquals(listOf("second"), api.startedSources)
+    assertEquals(listOf(1234.0), api.startedTimes)
+    assertEquals(false, shown(TagLiveSender))
+    compose.waitUntil(5_000) { api.statuses.isNotEmpty() }
+    assertEquals("party-1", api.reportingFor)
+
+    // Another title: the player makes room for it, and stays a member.
+    api.metaValues["movie:tt2"] = MetaDto(id = "tt2", type = "movie", name = "Long Lane")
+    api.streamSourcesValues["movie:tt2"] = listOf(StreamSourceDto("s", "Source"))
+    api.addonStreams["movie:tt2|s"] = listOf(row("other"))
+    api.party.trySend(PartyEvent.View(party(2, LiveTitleDto("title", type = "movie", id = "tt2"))))
+    compose.waitUntil(10_000) { api.startedSources.size == 2 }
+    assertEquals("other", api.startedSources.last())
+    assertEquals(0, api.leftParties)
+
+    compose.waitUntil(5_000) { shown(TAG_OVERLAY_ROOT) }
+    scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+    if (shown(TAG_OVERLAY_ROOT)) scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+    compose.waitUntil(5_000) { api.leftParties == 1 }
+    assertEquals(null, api.reportingFor)
+  }
+
+  @Test
+  fun `a place that is no longer free is said on the television`() {
+    val api = phone().apply { joinFailure = ApiError(ApiFailure.NotFound, status = 404, messageKey = "err.partyCode") }
+    mount(api)
+    api.say(LiveEvent.Join("join-0001", "nonce"))
+    compose.waitUntil(5_000) { shown(TagPartyNotice) }
+    assertTrue(api.startedSources.isEmpty())
   }
 }

@@ -9,6 +9,10 @@ import cz.stremiooffline.tv.data.LiveResult
 import cz.stremiooffline.tv.data.LiveStateDto
 import cz.stremiooffline.tv.data.LiveSubtitle
 import cz.stremiooffline.tv.data.LiveTitle
+import cz.stremiooffline.tv.data.PartyCommand
+import cz.stremiooffline.tv.data.PartyEvent
+import cz.stremiooffline.tv.data.PartyStatus
+import cz.stremiooffline.tv.data.PartyTimelineDto
 import cz.stremiooffline.tv.data.ServerAddress
 import cz.stremiooffline.tv.data.SessionPersistence
 import java.util.concurrent.TimeUnit
@@ -143,5 +147,69 @@ class LiveApiTest {
       assertEquals("POST /api/live/receiver/reply", "${it.method} ${it.path}")
       assertEquals("""{"id":"cmd-00001","result":"busy","state":null}""", it.body.readUtf8())
     }
+  }
+
+  @Test
+  fun `the party is read, an unknown message passed over, and the end says why`() = runBlocking {
+    server.enqueue(stream(
+      """
+      event: party
+      data: {"id":"p1","you":"m1","host":true,"canControl":true,"canInvite":true,"control":"all","own":{"title":{"kind":"title","type":"series","id":"tt9","season":2,"episode":3},"name":"Show","episode":"S2 E3"},"next":"Show","timeline":{"revision":4,"state":"waiting","position":61.5,"at":1700000000000},"waitingFor":["Ann"],"members":[{"id":"m1","name":"Ben","you":true,"host":true,"child":false,"status":"ready"}],"last":{"seq":2,"by":"Ann","deed":"joined"},"now":1700000000100}
+
+      event: later
+      data: {"x":1}
+
+      event: party-end
+      data: {"reason":"access"}
+
+
+      """.trimIndent(),
+    ))
+    val seen = client().partyEvents("p1").toList()
+    val party = (seen.first() as PartyEvent.View).party
+    assertEquals(LiveTitle.Title("series", "tt9", 2, 3), party.own.title.title())
+    assertEquals("Show · S2 E3", party.own.label)
+    assertEquals(PartyTimelineDto(4, "waiting", 61.5, 1_700_000_000_000), party.timeline)
+    assertEquals(PartyEvent.End("access"), seen.last())
+    assertEquals("/api/live?party=p1", server.takeRequest().path)
+  }
+
+  @Test
+  fun `what the television asks of a party is written the way the server reads it`() = runBlocking {
+    server.enqueue(MockResponse().setBody("""{"id":"p1","code":"ABCD2345","expiresIn":600}"""))
+    repeat(5) { server.enqueue(MockResponse().setBody("{}")) }
+    val api = client()
+    assertEquals("ABCD2345", api.startParty(LiveTitle.Title("movie", "tt1"), null, 12.5).code)
+    api.commandParty("p1", PartyCommand.Pause)
+    api.commandParty("p1", PartyCommand.Seek(3, 60.0))
+    api.controlParty("p1", hostOnly = true)
+    api.reportToParty("p1", 3, PartyStatus.Ready, null)
+    api.leaveParty("p1")
+    val said = List(6) { server.takeRequest().let { "${it.method} ${it.path} ${it.body.readUtf8()}" } }
+    assertEquals(
+      listOf(
+        """POST /api/parties {"title":{"kind":"title","type":"movie","id":"tt1"},"position":12.5}""",
+        """POST /api/parties/p1/command {"action":"pause"}""",
+        """POST /api/parties/p1/command {"action":"seek","revision":3,"position":60.0}""",
+        """PATCH /api/parties/p1 {"control":"host"}""",
+        """PUT /api/parties/p1/member {"revision":3,"status":"ready"}""",
+        "DELETE /api/parties/p1/member ",
+      ),
+      said,
+    )
+  }
+
+  @Test
+  fun `progress names the party while the television is in one`() = runBlocking {
+    repeat(3) { server.enqueue(MockResponse().setBody("{}")) }
+    val api = client()
+    suspend fun save() = api.saveProgress("movie:tt1", 5.0, 10.0, title = "Heat", path = null)
+    save()
+    api.reportForParty("p1")
+    save()
+    withTimeout(1_000) { api.partyReportsSent() }
+    api.reportForParty(null)
+    save()
+    assertEquals(listOf(null, "p1", null), List(3) { server.takeRequest().getHeader("x-party") })
   }
 }

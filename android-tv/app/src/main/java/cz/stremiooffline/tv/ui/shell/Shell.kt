@@ -558,7 +558,7 @@ fun Shell(
     onAction = ::onHomeAction,
     onMissing = { shellState.pick(Section.Home) },
   )
-  val live = rememberLiveReceiver(api)
+  val live = rememberLiveReceiver(api, mayStartParty = !child)
   fun openPersonSearch(name: String) {
     if (child) return
     catalogDetail = null

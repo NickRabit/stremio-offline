@@ -136,6 +136,7 @@ fun PlayerOverlayShell(
   onDiagnostics: () -> Unit = {},
   diagnosticsLabel: String = "",
   diagnosticsFocus: FocusRequester? = null,
+  party: PartyButton? = null,
   /** The server-delivered cue over the picture, or null when nothing is on screen. */
   subtitleText: String? = null,
   /** Tells the picture underneath whether the controls are up, for the subtitles it draws itself. */
@@ -394,6 +395,7 @@ fun PlayerOverlayShell(
         onDiagnostics = onDiagnostics,
         diagnosticsLabel = diagnosticsLabel,
         diagnosticsFocus = diagnosticsFocus,
+        party = party,
         speed = speed,
       )
     }
