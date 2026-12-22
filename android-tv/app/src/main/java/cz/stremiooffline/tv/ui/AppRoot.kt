@@ -280,7 +280,8 @@ class SessionViewModel(
     viewModelScope.launch {
       val api = ApiClient(address, CookieStore(address.origin, store), deviceName = deviceName)
       appContext?.let { WatchNextPublisher.clear(it) }
-      state = sessionState(api, address)
+      // Whoever was signed in before is not any more, even when the server drops out right after.
+      state = sessionState(api, address).let { if (it is SessionState.Offline) it.copy(signedOut = true) else it }
     }
   }
 

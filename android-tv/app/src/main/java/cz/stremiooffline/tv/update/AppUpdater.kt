@@ -243,7 +243,7 @@ class AppUpdater internal constructor(
       if (failedVersion == target && !bypassRetry) {
         val reason = failedReasonLocked()
         if (reason == UpdateFailure.Verify ||
-          !UpdatePolicy.retryDue(preferences.updateFailedAt, clock(), preferences.updateFailureCount)
+          !retryDueLocked(reason)
         ) {
           publishAnsweredLocked()
           return
@@ -809,7 +809,7 @@ class AppUpdater internal constructor(
       val reason = failedReasonLocked()
       val blocked = preferences.updateFailedVersion == version &&
         (reason == UpdateFailure.Verify ||
-          !UpdatePolicy.retryDue(preferences.updateFailedAt, clock(), preferences.updateFailureCount))
+          !retryDueLocked(reason))
       if (blocked) {
         preferences.updateSessionId = null
         preferences.updateNeedsConfirmation = null
@@ -1044,6 +1044,11 @@ class AppUpdater internal constructor(
     cancelCommitLocked()
     transition(UpdateState.Failed(version, failure))
   }
+
+  /** Only a failed download waits longer each time; the file of a failed install is already here. */
+  private fun retryDueLocked(reason: UpdateFailure): Boolean = UpdatePolicy.retryDue(
+    preferences.updateFailedAt, clock(), if (reason == UpdateFailure.Install) 1 else preferences.updateFailureCount,
+  )
 
   private fun clearFailureLocked() {
     preferences.updateFailedVersion = null

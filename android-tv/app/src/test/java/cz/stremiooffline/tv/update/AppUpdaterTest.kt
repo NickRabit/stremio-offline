@@ -1106,6 +1106,24 @@ class AppUpdaterTest {
   }
 
   @Test
+  fun `an install that keeps failing is tried again every hour`() = runTest(dispatcher) {
+    installer.stageFailure = IllegalStateException("no space")
+    val updater = updater()
+    repeat(3) {
+      updater.refresh(force = true) { TARGET }
+      runCurrent()
+      assertEquals(UpdateState.Failed(TARGET, UpdateFailure.Install), updater.state.value)
+      now += UpdatePolicy.RETRY_INTERVAL_MS
+    }
+    installer.stageFailure = null
+    updater.refresh(force = true) { TARGET }
+    runCurrent()
+
+    assertEquals(UpdateState.Ready(TARGET, silent = true), updater.state.value)
+    assertEquals(1, downloader.calls.size)
+  }
+
+  @Test
   fun `Later chosen while a check runs still counts`() = runTest(dispatcher) {
     val updater = updater(sdk = 30)
     updater.bindServer("https://tv.example", "demo")
