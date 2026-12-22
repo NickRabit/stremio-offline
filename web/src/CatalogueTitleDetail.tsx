@@ -9,6 +9,7 @@ import { matchSeasonRatings, matchSeasonTexts, useSeasonRatings, type RatingCand
 import { localeTag, t, useI18n } from "./i18n";
 import { runtimeLabel } from "./runtime-format";
 import { LibraryTitleDetail } from "./LibraryTitleDetail";
+import { targetTitle, tvRequest } from "./live-tv";
 import { galleryPayload, gridArt } from "./meta";
 import { synopsisOf, TitleExtraFacts, TitleExtrasRows, trailerFromExtras } from "./TitleExtras";
 import { useTitleExtras } from "./title-extras";
@@ -724,6 +725,7 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
         onSaveElsewhere: (stream: Stream) => onSaveElsewhere(stream, effective),
       } : {})}
       saveSupported={saveSupported}
+      tvRequest={(stream) => tvRequest(stream, targetTitle(effective))}
       {...(!child ? { onDownloadToDevice: (stream: Stream) => onDownloadToDevice(stream, effective) } : {})}
     />
   </div>;

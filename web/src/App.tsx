@@ -93,6 +93,8 @@ import type { ShowAllTarget } from "./home-cards";
 import type { HomeCard } from "../../server/src/home";
 import { homeListRowId, parseHomeCatalogRowId } from "../../server/src/home";
 import { MoreMenu, type MoreItem } from "./MoreMenu";
+import { LiveTvProvider, PlayOnTvMenuItem } from "./LiveTv";
+import { namedTitle, targetTitle } from "./live-tv";
 import { MediaGallery } from "./MediaGallery";
 import { catalogueGalleryImages, mergeGallery, localGalleryImage, type GalleryImage } from "./gallery-images";
 import { loadTitleGallery, useCatalogueStills, type CatalogueRef } from "./title-enrichment";
@@ -4464,6 +4466,7 @@ export function App() {
   const playerStreamKey = playingStream ? sourceIdentity(playingStream) : "none";
 
   return <ChildModeProvider child={child} catalogue={childCatalogue}>
+  <LiveTvProvider account={session!.username} enabled={!restricted}>
   <TitleExtrasActions.Provider value={{ searchPerson, openTitle: openRelatedTitle, openRow }}>
   <div className={`app-shell${tilesKnown ? "" : " tiles-pending"} tile-size-${settings.tileSize} catalog-shape-${settings.catalogTileShape} library-shape-${settings.libraryTileShape} home-shape-${settings.homeTileShape}${sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
     <header className="topbar"><button className="brand brand-home" title={t(startHome ? "app.goToStart" : "app.goToCleanCatalog")} onClick={goToStart}><div className="brand-mark"><CirclePlay/></div><div><small>{t("auth.brandEyebrow")}</small><h1>Stremio <span>Offline</span></h1></div></button><div className="topbar-right">{restricted && <div className="restricted-chip">{t("restricted.chip")}</div>}{buildInfo?.searchEverywhere && <button className="topbar-search" aria-label={t("searchAll.open")} title={t("searchAll.open")} onClick={() => openSearch()}><Search/><span>{t("searchAll.open")}</span></button>}{internet.status === "offline"
@@ -5166,6 +5169,7 @@ export function App() {
                       {!child && item.match === "matched" && <button onClick={() => void addLibraryItemToList(item)}><ListPlus/> {t("detail.action.list")}</button>}
                       {item.progress && <button onClick={() => revealInLibrary(item.path)}><HardDrive/> {t("library.showInLibrary")}</button>}
                       {item.progress && <button onClick={() => void forgetWatched(item.path)}><RotateCcw/> {t("library.markUnwatched")}</button>}
+                      <PlayOnTvMenuItem title={{ kind: "file", path: item.path }} onSelect={() => setMenuFor(null)}/>
                       {!child && <button onClick={() => { setMenuFor(null); void downloadLibraryFile(item.path); }}><Download/> {t("library.downloadToDevice")}</button>}
                       {admin && (libraryReadOnly
                         ? copyTargets && <button onClick={() => openMove(item.path, item.label, item.titleType, true)}><Copy/> {t("library.copy")}</button>
@@ -5258,6 +5262,9 @@ export function App() {
       defaultSort={defaultStreamSort}
       homeSort={homeStreamSort}
       {...(startAtSeconds !== undefined ? { startAtSeconds } : {})}
+      tvTitle={detailPlaying ? targetTitle(detailPlaying.target)
+        : playerSubject?.panel && selected && (selected.type === "movie" || selected.type === "series")
+          ? targetTitle({ type: selected.type, id: selected.id, ...(selectedVideo ? { season: selectedVideo.season, episode: selectedVideo.episode } : {}) }) : null}
       onClose={stopPlayback}/>
     </ViewBoundary>
     <ViewBoundary resetKey={alternative ? `open:${sourceIdentity(alternative.stream)}` : "closed"} {...(alternative ? { onClose: () => { setAlternative(null); } } : {})}>
@@ -5265,6 +5272,7 @@ export function App() {
       subtitleLanguage={settings.subtitleLanguage} secondSubtitleLanguage={settings.secondSubtitleLanguage ?? "en"} subtitleMenuPreferredOnly={settings.subtitleMenuPreferredOnly === true} subtitleAutoSync={settings.subtitleAutoSync === true} audioLanguage={settings.audioLanguage}
       {...(alternative.stream.localPath ? { progressKey: `file:${alternative.stream.localPath}` } : alternative.owner.kind === "remote" ? {} : { progressKey: alternative.owner.progressKey })}
       progressPoster={alternative.poster}
+      tvTitle={namedTitle(alternative.catalogue)}
       {...(alternative.fromBeginning ? { fromBeginning: true } : {})} nextBusy={false}
       // The row this play started on leads, and the title's other groups follow once the panel
       // asks for them -- the same state the library detail behind the player offers.
@@ -5371,5 +5379,6 @@ export function App() {
     {(message || error) && <div className={`toast ${error ? "error" : ""}`}>{error || message}<button aria-label={t("common.close")} title={t("common.close")} onClick={() => {setError("");setMessage("");}}><X aria-hidden="true"/></button></div>}
   </div>
   </TitleExtrasActions.Provider>
+  </LiveTvProvider>
   </ChildModeProvider>;
 }

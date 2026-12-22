@@ -1323,3 +1323,34 @@ export interface SignInLock {
   until: number;
 }
 export type Unavailable = { available: false };
+
+/** What a television is asked to play: a name, never an address or a source id. */
+export type LiveTitle =
+  | { kind: "title"; type: "movie" | "series"; id: string; season?: number; episode?: number }
+  | { kind: "file"; path: string }
+  | { kind: "remote"; libraryId: string; itemId: string };
+export interface LiveTrack { id: string; label: string }
+export interface LiveState {
+  playId: string;
+  phase: "opening" | "choosing" | "playing" | "paused" | "buffering" | "ended" | "failed";
+  title: string;
+  poster?: string;
+  position: number;
+  duration: number;
+  speed: number;
+  next?: string;
+  audio: LiveTrack[];
+  audioTrack?: string;
+  subtitles: LiveTrack[];
+  subtitleTrack?: string | null;
+  lastCommand?: string;
+}
+export interface LiveTarget { reachable: boolean; state: LiveState | null; ageMs: number }
+export interface LiveTelevision { id: string; name: string; reachable: boolean; playing: string | null }
+export type LiveResult = "accepted" | "busy" | "refused" | "unreachable";
+export type LiveAction =
+  | { action: "pause" | "resume" | "next" | "stop" }
+  | { action: "seek"; position: number }
+  | { action: "skip"; seconds: number }
+  | { action: "audio"; track: string }
+  | { action: "subtitle"; track: string | null };

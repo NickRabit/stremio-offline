@@ -29,7 +29,7 @@ test("each remote command carries only its own value", () => {
   const head = { commandId: "command-1", playId: "play-0001" };
   assert.deepEqual(readCommand({ ...head, action: "pause", position: 4 }), { ...head, action: "pause" });
   assert.deepEqual(readCommand({ ...head, action: "subtitle", track: null }), { ...head, action: "subtitle", track: null });
-  assert.throws(() => readCommand({ ...head, action: "audio", track: 1.5 }), invalid);
+  assert.throws(() => readCommand({ ...head, action: "audio", track: 1 }), invalid);
   assert.throws(() => readCommand({ ...head, action: "seek" }), invalid);
   assert.throws(() => readCommand({ ...head, action: "reboot" }), invalid);
   assert.throws(() => readCommand({ commandId: "command-1", action: "pause" }), invalid);

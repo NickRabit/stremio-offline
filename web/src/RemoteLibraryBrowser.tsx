@@ -12,6 +12,7 @@ import { clampMediaServerSort, mediaServerLabel, memberMediaServerSorts, type Me
 import { LibraryItem, LibraryItemMenu } from "./library-item";
 import { LibraryTile } from "./library-tile";
 import { LibraryTitleDetail } from "./LibraryTitleDetail";
+import { namedTitle, tvRequest } from "./live-tv";
 import { EpisodeCard, EpisodePicker } from "./EpisodePicker";
 import { NativeLibrarySaveDialog, type NativeSaveLibrary } from "./NativeLibrarySaveDialog";
 import { defaultSource, sourceIdentity } from "./library-detail-sources";
@@ -2166,6 +2167,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
                 : clearAlternativeProgress(stream);
             }}
             onPlay={playDetailStream}
+            tvRequest={(stream) => tvRequest(stream, stream.remoteItem?.libraryId === selected!.id ? null : namedTitle(addonIdentity))}
             // Every row is saved as the row it is: the native dialog for this library's own
             // version, the copy's own projected destination for another library's, the addon's
             // rule for an answer, and nothing at all for a file that is already here.
@@ -2222,6 +2224,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
         fromBeginning={playing.fromBeginning}
         onToggleFavorite={away ? undefined : () => void togglePlayingFavorite()}
         progressKey={playing.owner.kind === "remote" ? undefined : playing.owner.progressKey}
+        tvTitle={playing.stream.remoteItem ? null : namedTitle(addon?.identity)}
         progressPoster={addon?.poster ?? playing.poster ?? playing.item.poster}
         // The row that is playing is the row that is saved, whichever way it was started: an addon
         // answer through its own captured subject, a copy of another media server through the

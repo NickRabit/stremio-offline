@@ -2,7 +2,7 @@ import { enterPlayerFullscreen, exitPlayerFullscreen, playerIsFullscreen, suppor
 import { exitPictureInPicture, inPictureInPicture, nativeVideoPresentation, pictureInPictureFacts, pictureInPictureSupported, togglePictureInPicture } from "./player-presentation";
 import type Hls from "hls.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { AudioLines, Captions, CaptionsOff, Check, ChevronDown, ChevronLeft, ChevronRight, Download, HardDrive, ListVideo, Star, Gauge, Maximize, Minimize, Pause, PictureInPicture2, Play, RectangleHorizontal, RotateCcw, RotateCw, Settings, SlidersHorizontal, SkipBack, SkipForward, Volume2, X, ZoomIn } from "lucide-react";
+import { AudioLines, Captions, CaptionsOff, Check, ChevronDown, ChevronLeft, ChevronRight, Download, HardDrive, ListVideo, Star, Gauge, Maximize, Minimize, Pause, PictureInPicture2, Play, RectangleHorizontal, RotateCcw, RotateCw, Settings, SlidersHorizontal, SkipBack, SkipForward, Tv, Volume2, X, ZoomIn } from "lucide-react";
 import { ApiError, api, describeError, guardChildRequest, subtitleUrl } from "./api";
 import { useChildMode } from "./child-mode";
 import { hlsIfLoaded, loadHls } from "./hls-loader";
@@ -27,7 +27,9 @@ import { chapterAt, chapterLabel } from "./player-chapters";
 import { endsAt, formatTimeOfDay } from "./player-clock";
 import { activeSegment, fitSegments, introQueryOf, upNextPoint, type SegmentKind } from "./player-segments";
 import { shouldAskStillWatching, STILL_WATCHING_TIMEOUT_MS } from "./still-watching";
-import type { Capabilities, IntroSegments, PlaybackChapter, PlaybackMode, PlaybackSession, SourceProfile, StillWatching, Stream, Subtitle, Track, UpNextAt } from "./types";
+import { useLiveTv } from "./LiveTv";
+import { tvRequest } from "./live-tv";
+import type { Capabilities, IntroSegments, LiveTitle, PlaybackChapter, PlaybackMode, PlaybackSession, SourceProfile, StillWatching, Stream, Subtitle, Track, UpNextAt } from "./types";
 import { toCssPx } from "./ui-scale";
 import { SubtitleText, effectiveSubtitleStyle, subtitleStyleVars, type SubtitleStyle } from "./subtitle-style";
 import { pickReplaySubtitle, replayAfterSkip, replayAtPosition, replayShowing, type SubtitleReplay } from "./subtitle-replay";
@@ -79,7 +81,8 @@ export interface PlayerSources {
   onSwitch: (stream: Stream, positionSeconds: number) => Promise<void> | void;
 }
 
-interface Props { previousTitle?: string; onPrevious?: () => Promise<boolean>; nextTitle?: string; nextBusy?: boolean; onNext?: () => Promise<boolean>; autoNext?: boolean; open: boolean; title: string; stream: Stream | null; subtitles: Subtitle[]; subtitleLanguage: string; secondSubtitleLanguage?: string; subtitleMenuPreferredOnly?: boolean; subtitleAutoSync?: boolean; audioLanguage: string; onPreferences?: (preferences: { audioLanguage?: string; subtitleLanguage?: string | null }) => void; progressKey?: string; progressPoster?: string; progressAddonKey?: string; favorite?: boolean; fromBeginning?: boolean; onToggleFavorite?: () => void; onDownload: () => Promise<boolean>; onSaveElsewhere?: () => void; onDeviceDownload: () => Promise<boolean>; onProgressSaved?: (key: string) => void; onClose: () => void; upNextAt?: UpNextAt; skipSegmentsAuto?: boolean; skipBackSubtitles?: boolean; stillWatching?: StillWatching; shuffle?: boolean;
+interface Props { /** The title a television is asked for; a library file or a media-server version names itself. */
+  tvTitle?: LiveTitle | null; previousTitle?: string; onPrevious?: () => Promise<boolean>; nextTitle?: string; nextBusy?: boolean; onNext?: () => Promise<boolean>; autoNext?: boolean; open: boolean; title: string; stream: Stream | null; subtitles: Subtitle[]; subtitleLanguage: string; secondSubtitleLanguage?: string; subtitleMenuPreferredOnly?: boolean; subtitleAutoSync?: boolean; audioLanguage: string; onPreferences?: (preferences: { audioLanguage?: string; subtitleLanguage?: string | null }) => void; progressKey?: string; progressPoster?: string; progressAddonKey?: string; favorite?: boolean; fromBeginning?: boolean; onToggleFavorite?: () => void; onDownload: () => Promise<boolean>; onSaveElsewhere?: () => void; onDeviceDownload: () => Promise<boolean>; onProgressSaved?: (key: string) => void; onClose: () => void; upNextAt?: UpNextAt; skipSegmentsAuto?: boolean; skipBackSubtitles?: boolean; stillWatching?: StillWatching; shuffle?: boolean;
   /** The catalogue title on screen (`series:tt…:1:2`) when the progress key names a library file instead. */
   catalogueKey?: string;
   /** The playing title's sources; absent for a place that offers none at all. */
@@ -326,7 +329,7 @@ const SKIP_KEY: Record<SegmentKind, Key> = {
 const addonSubtitleLabel = (subtitle: Subtitle) =>
   `${t("player.fromAddon")} · ${label(subtitle.lang)}${subtitle.addonName ? ` · ${subtitle.addonName}` : ""}`;
 
-export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext, autoNext, open, title, stream, subtitles, subtitleLanguage, secondSubtitleLanguage = "en", subtitleMenuPreferredOnly = false, subtitleAutoSync = false, audioLanguage, onPreferences, progressKey, progressPoster, progressAddonKey, favorite, fromBeginning = false, onToggleFavorite, onDownload, onSaveElsewhere, onDeviceDownload, onProgressSaved, onClose, sources, startAtSeconds, sourceProfiles = null, defaultSort, homeSort, upNextAt, skipSegmentsAuto = false, skipBackSubtitles = false, stillWatching, shuffle = false, catalogueKey, subtitleStyle, subtitleStyleHdr }: Props) {
+export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, nextBusy, onNext, autoNext, open, title, stream, subtitles, subtitleLanguage, secondSubtitleLanguage = "en", subtitleMenuPreferredOnly = false, subtitleAutoSync = false, audioLanguage, onPreferences, progressKey, progressPoster, progressAddonKey, favorite, fromBeginning = false, onToggleFavorite, onDownload, onSaveElsewhere, onDeviceDownload, onProgressSaved, onClose, sources, startAtSeconds, sourceProfiles = null, defaultSort, homeSort, upNextAt, skipSegmentsAuto = false, skipBackSubtitles = false, stillWatching, shuffle = false, catalogueKey, subtitleStyle, subtitleStyleHdr }: Props) {
   const { child } = useChildMode();
   // Subscribes the whole overlay to the language, so a switch behind it redraws every label.
   useI18n();
@@ -570,6 +573,8 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const directStartRef = useRef(0);
   const lostRecoveredRef = useRef(false);
   const lostWhilePausedRef = useRef(false);
+  /** Writes the title's position now. A media-server version without a title reports its own. */
+  const saveNowRef = useRef<() => Promise<void>>(async () => undefined);
   /** A new session is already being obtained for the lost one, possibly through a renewed source. */
   const recoveryInFlightRef = useRef(false);
   const sourceHandoffRef = useRef<{
@@ -2108,8 +2113,9 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     };
     const leaving = () => { const body = payload(); if (body) api.saveProgressOnUnload({ ...body, final: true }); };
     const timer = setInterval(send, 10_000);
+    saveNowRef.current = async () => { const body = payload(); if (body) await api.saveProgress({ ...body, final: true }); };
     window.addEventListener("pagehide", leaving);
-    return () => { clearInterval(timer); window.removeEventListener("pagehide", leaving); send(true); };
+    return () => { saveNowRef.current = async () => undefined; clearInterval(timer); window.removeEventListener("pagehide", leaving); send(true); };
   }, [open, stream, progressKey, remoteItem, title, progressPoster, progressAddonKey, shuffle]);
 
   // The same cadence for a media-server version the catalogue cannot name: the only one that keeps
@@ -2514,6 +2520,38 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const switchedRef = useRef<{ row: Stream; at: number; renewed: boolean } | null>(null);
 
 
+  const tv = useLiveTv();
+  const onTv = tvRequest(stream, tvTitle);
+  /** Hands the title over. The session ends before the television opens the source, as after a
+   *  long pause, so a hand-over that fails leaves a paused player whose Play starts a new one. */
+  const playOnTv = async () => {
+    if (!onTv) return;
+    const video = videoRef.current;
+    if (!userPausedRef.current) { setUserPaused(true); userPausedRef.current = true; }
+    video?.pause();
+    if (video && inPictureInPicture(video)) void exitPictureInPicture(video).catch(() => undefined);
+    // The dialog is drawn beside the player, where a fullscreen element would cover it.
+    if (playerIsFullscreen(overlayRef.current)) void exitPlayerFullscreen();
+    const at = timeRef.current;
+    const taken = await tv.play({
+      ...onTv,
+      ...(at > 0 ? { position: Math.round(at * 10) / 10 } : {}),
+      ...(audioPreferenceRef.current ? { audio: audioPreferenceRef.current } : {}),
+      ...(subtitleValue === "off" || subtitlesHidden ? { subtitle: null }
+        : subtitlePreferenceRef.current ? { subtitle: subtitlePreferenceRef.current } : {}),
+      release: async () => {
+        const id = sessionRef.current;
+        if (!id) return;
+        lostWhilePausedRef.current = true;
+        lostRecoveredRef.current = false;
+        hlsRef.current?.stopLoad();
+        await saveNowRef.current().catch(() => undefined);
+        await api.stopPlayback(id).catch(() => undefined);
+      },
+    });
+    if (taken) closePlayerRef.current();
+  };
+
   const downloadToDevice = async () => {
     if (deviceDownloadBusy) return;
     setDeviceDownloadBusy(true);
@@ -2882,6 +2920,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
           <button className="player-fill-toggle" aria-label={t("player.fillScreen")} title={t("player.fillScreen")} aria-pressed={pictureFilled} onClick={() => setPictureFilled(!pictureFilled)}><RectangleHorizontal /></button>
           {sources && <button className="player-action player-sources-toggle" aria-label={t("sources.heading")} title={t("sources.heading")} aria-expanded={sourcesOpen} aria-controls="player-sources" onClick={() => sourcesOpen ? setSourcesOpen(false) : openSources()}><ListVideo /> <span>{t("sources.heading")}</span></button>}
           {pipAvailable && !phonePortrait && <button className="player-pip-toggle" aria-label={pipLabel} title={pipLabel} aria-pressed={pip} onClick={togglePip}><PictureInPicture2 /></button>}
+          {tv.available && onTv && session && <button className="player-tv-toggle" aria-label={t("live.playOnTv")} title={t("live.playOnTv")} onClick={() => void playOnTv()}><Tv /></button>}
           <button className="player-settings-toggle" aria-label={t("player.settings")} title={t("player.settings")} aria-expanded={settingsOpen} aria-controls="player-settings" onClick={() => setSettingsOpen(!settingsOpen)}><Settings /></button>
           {fullscreenSupported && <button className="player-action fullscreen-action" onClick={() => void toggleFullscreen()} title={t(browserFullscreen ? "player.exitFullscreen" : "player.fullscreen")} aria-label={t(browserFullscreen ? "player.exitFullscreen" : "player.fullscreen")}>{browserFullscreen ? <Minimize/> : <Maximize/>} <span>{t(browserFullscreen ? "player.exitFullscreen" : "player.fullscreen")}</span></button>}
         </div>

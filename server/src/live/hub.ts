@@ -33,6 +33,8 @@ interface Receiver {
   connection: Connection;
   state: LiveState | null;
   stateAt: number;
+  /** Whether the television has said what it plays. Until then nobody is told it plays nothing. */
+  reported: boolean;
 }
 
 interface Pending {
@@ -92,11 +94,11 @@ export class LiveHub {
       const before = this.receivers.get(input.receiver);
       const same = before?.connection.owner.userId === input.owner.userId;
       this.receivers.set(input.receiver, {
-        id: input.receiver, connection, state: same ? before!.state : null, stateAt: before?.stateAt ?? 0,
+        id: input.receiver, connection,
+        state: same ? before!.state : null, stateAt: same ? before!.stateAt : 0, reported: same && before!.reported,
       });
       if (before) this.drop(before.connection);
       this.watched(input.receiver);
-      this.publish(input.receiver);
     }
     if (input.watch) {
       this.send(connection, "target", this.targetState(input.owner.userId, input.watch));
@@ -225,12 +227,13 @@ export class LiveHub {
   private setState(receiver: Receiver, state: LiveState | null): void {
     receiver.state = state;
     receiver.stateAt = this.now();
+    receiver.reported = true;
     this.publish(receiver.id);
   }
 
   private targetState(userId: string, id: string): LiveTargetState {
     const receiver = this.receivers.get(id);
-    if (!receiver || receiver.connection.owner.userId !== userId) return { reachable: false, state: null, ageMs: 0 };
+    if (!receiver?.reported || receiver.connection.owner.userId !== userId) return { reachable: false, state: null, ageMs: 0 };
     return { reachable: true, state: receiver.state, ageMs: receiver.state ? Math.max(0, this.now() - receiver.stateAt) : 0 };
   }
 

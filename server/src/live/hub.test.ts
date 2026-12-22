@@ -128,6 +128,18 @@ test("a phone sees the state at once, every change, its age, and the television 
   assert.equal(sink.last("target").reachable, false);
 });
 
+test("a television that came back is not said to play nothing before it says so itself", (t) => {
+  const { hub, television, phone } = setup(t);
+  const first = television();
+  hub.report(TV, "tv-1", playing);
+  const { sink } = phone();
+  first.close();
+  television();
+  assert.equal(sink.last("target").reachable, false);
+  hub.report(TV, "tv-1", playing);
+  assert.deepEqual(sink.last("target"), { reachable: true, state: playing, ageMs: 0 });
+});
+
 test("a television that reconnects replaces its old stream and keeps its state", (t) => {
   const { hub, television, phone } = setup(t);
   const first = television();

@@ -1,0 +1,263 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { LibraryTitleDetail } from "./LibraryTitleDetail";
+import { LiveTvProvider, useLiveTv } from "./LiveTv";
+import { setLocale } from "./i18n";
+import type { TvRequest } from "./live-tv";
+import type { LiveState, LiveTarget, LiveTelevision } from "./types";
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const living: LiveTelevision = { id: "tv-1", name: "Living room", reachable: true, playing: null };
+const asleep: LiveTelevision = { id: "tv-2", name: "Bedroom", reachable: false, playing: null };
+const movie: TvRequest = { title: { kind: "title", type: "movie", id: "tt1" } };
+const playing: LiveState = {
+  playId: "play-0001", phase: "playing", title: "Night Harbour", position: 600, duration: 6000, speed: 1,
+  audio: [{ id: "0", label: "Czech" }, { id: "1", label: "English" }], audioTrack: "0",
+  subtitles: [{ id: "e0", label: "Czech" }], subtitleTrack: null,
+};
+
+let root: Root;
+let host: HTMLDivElement;
+let targets: LiveTelevision[];
+let results: string[];
+let plays: Array<Record<string, unknown>>;
+let commands: Array<Record<string, unknown>>;
+let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
+let answers: boolean[];
+
+const flush = async () => { for (let pass = 0; pass < 6; pass += 1) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); }); };
+const show = async (target: Partial<LiveTarget>) => {
+  stream!.enqueue(new TextEncoder().encode(`event: target\ndata: ${JSON.stringify({ reachable: true, state: null, ageMs: 0, ...target })}\n\n`));
+  await flush();
+};
+const click = async (element: Element | null | undefined) => { await act(async () => { (element as HTMLElement).click(); }); await flush(); };
+const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>("button")]
+  .find((entry) => entry.getAttribute("aria-label") === label || entry.textContent?.trim() === label);
+const rows = () => [...document.querySelectorAll<HTMLButtonElement>(".live-tv-row")];
+const remote = () => document.querySelector(".live-tv-remote");
+const bar = () => document.querySelector(".live-tv-bar");
+
+function Sender({ request }: { request: TvRequest }) {
+  const tv = useLiveTv();
+  return tv.available ? <button onClick={() => void tv.play(request).then((taken) => answers.push(taken))}>send</button> : null;
+}
+const mount = async (request: TvRequest = movie, over: { account?: string; enabled?: boolean } = {}) => {
+  await act(async () => { root.render(<LiveTvProvider account={over.account ?? "owner"} enabled={over.enabled ?? true}><Sender request={request}/></LiveTvProvider>); });
+  await flush();
+};
+const openPicker = async (request?: TvRequest) => { await mount(request); await click(button("send")); };
+
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  setLocale("en");
+  localStorage.removeItem("live-remote");
+  targets = [living, asleep];
+  results = [];
+  plays = [];
+  commands = [];
+  answers = [];
+  stream = undefined;
+  vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+    const path = new URL(input, "http://localhost").pathname;
+    if (path === "/api/live/targets") return json({ targets });
+    if (path === "/api/live") return new Response(new ReadableStream<Uint8Array>({ start: (control) => { stream = control; } }));
+    if (path.endsWith("/play")) { plays.push(JSON.parse(String(init!.body))); return json({ result: results.shift() ?? "accepted" }); }
+    if (path.endsWith("/command")) { commands.push(JSON.parse(String(init!.body))); return json({ result: "accepted" }); }
+    return json({}, 404);
+  }));
+  host = document.createElement("div");
+  document.body.appendChild(host);
+  root = createRoot(host);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  vi.unstubAllGlobals();
+});
+
+describe("Play on TV", () => {
+  it("is offered only while the account has a television, and never in restricted mode", async () => {
+    targets = [];
+    await mount();
+    expect(button("send")).toBeUndefined();
+    targets = [living];
+    await mount(movie, { account: "other" });
+    expect(button("send")).toBeDefined();
+    await mount(movie, { account: "guest", enabled: false });
+    expect(button("send")).toBeUndefined();
+  });
+
+  it("lists a television that does not answer without letting it be chosen", async () => {
+    await openPicker();
+    expect(rows().map((row) => [row.querySelector("strong")!.textContent, row.disabled])).toEqual([["Living room", false], ["Bedroom", true]]);
+    expect(rows()[1]!.textContent).toContain("Open Stremio Offline on this TV");
+    expect(document.body.textContent).toContain("Play from the phone");
+  });
+
+  it("sends the title and opens the remote", async () => {
+    await openPicker({ ...movie, source: "k", position: 12 });
+    await click(rows()[0]);
+    expect(plays).toHaveLength(1);
+    expect(plays[0]).toMatchObject({ ...movie, source: "k", position: 12 });
+    expect(plays[0]!.commandId).toMatch(/^[0-9a-f]{24}$/);
+    expect(plays[0]).not.toHaveProperty("replace");
+    expect(answers).toEqual([true]);
+    await show({ state: playing });
+    expect(remote()?.textContent).toContain("Night Harbour");
+  });
+
+  it("asks before replacing what plays, and sends nothing until then", async () => {
+    targets = [{ ...living, playing: "Night Harbour" }];
+    await openPicker();
+    await click(rows()[0]);
+    expect(plays).toEqual([]);
+    expect(document.querySelector(".live-tv-question")?.textContent).toBe("Night Harbour is playing on Living room. Replace it?");
+    await click(button("Replace"));
+    expect(plays[0]).toMatchObject({ replace: true });
+  });
+
+  it("asks as well when the television started something meanwhile, with a new command", async () => {
+    results = ["busy", "accepted"];
+    const release = vi.fn(async () => undefined);
+    await openPicker({ ...movie, release });
+    await click(rows()[0]);
+    await click(button("Replace"));
+    expect(plays.map((body) => body.replace)).toEqual([undefined, true]);
+    expect(plays[0]!.commandId).not.toBe(plays[1]!.commandId);
+    expect(release).toHaveBeenCalledOnce();
+    expect(plays[0]).not.toHaveProperty("release");
+  });
+
+  it("says why it failed and stays open", async () => {
+    results = ["unreachable"];
+    await openPicker();
+    await click(rows()[0]);
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe("Living room did not answer. Open Stremio Offline on it and try again.");
+    expect(remote()).toBeNull();
+    await click(button("Cancel"));
+    expect(answers).toEqual([false]);
+  });
+
+  it("asks another account's televisions and drops the remote of the first after a switch", async () => {
+    await openPicker();
+    await click(rows()[0]);
+    await show({ state: playing });
+    await mount(movie, { account: "other" });
+    expect(remote()).toBeNull();
+    expect(bar()).toBeNull();
+  });
+});
+
+describe("the remote", () => {
+  const start = async (state: Partial<LiveState> = {}) => {
+    await openPicker();
+    await click(rows()[0]);
+    await show({ state: { ...playing, ...state } });
+  };
+  const choose = async (label: string, value: string) => {
+    const select = [...document.querySelectorAll<HTMLLabelElement>(".live-tv-track")].find((entry) => entry.textContent!.startsWith(label))!.querySelector("select")!;
+    await act(async () => { select.value = value; select.dispatchEvent(new Event("change", { bubbles: true })); });
+    await flush();
+  };
+
+  it("sends each control for the play it shows", async () => {
+    await start({ next: "Episode 2" });
+    await click(button("Pause"));
+    await click(button("Back 10 seconds"));
+    await click(button("Forward 10 seconds"));
+    await click(button("Next episode"));
+    await choose("Audio", "1");
+    await choose("Subtitles", "e0");
+    await choose("Subtitles", "");
+    await click(button("Stop"));
+    expect(commands.map(({ commandId: _id, playId, ...rest }) => { expect(playId).toBe("play-0001"); return rest; })).toEqual([
+      { action: "pause" }, { action: "skip", seconds: -10 }, { action: "skip", seconds: 10 }, { action: "next" },
+      { action: "audio", track: "1" }, { action: "subtitle", track: "e0" }, { action: "subtitle", track: null }, { action: "stop" },
+    ]);
+  });
+
+  it("resumes a paused television and says where a source has to be chosen", async () => {
+    await start({ phase: "paused" });
+    await click(button("Play"));
+    expect(commands[0]).toMatchObject({ action: "resume" });
+    await show({ state: { ...playing, phase: "choosing" } });
+    expect(remote()?.querySelector('[role="status"]')?.textContent).toBe("Choose a source on the TV");
+    expect(button("Forward 10 seconds")?.disabled).toBe(true);
+    expect(button("Stop")?.disabled).toBe(false);
+  });
+
+  it("seeks once, when the finger leaves the timeline", async () => {
+    await start();
+    const slider = document.querySelector<HTMLInputElement>(".live-tv-timeline input")!;
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    for (const value of ["1000", "2000"]) await act(async () => { set.call(slider, value); slider.dispatchEvent(new Event("input", { bubbles: true })); });
+    expect(commands).toEqual([]);
+    await act(async () => { slider.dispatchEvent(new Event("pointerup", { bubbles: true })); });
+    await flush();
+    expect(commands).toHaveLength(1);
+    expect(commands[0]).toMatchObject({ action: "seek", position: 2000 });
+  });
+
+  it("leaves a bar behind when closed, which brings it back", async () => {
+    await start();
+    await click(remote()!.querySelector('[aria-label="Close"]'));
+    expect(remote()).toBeNull();
+    expect(bar()?.textContent).toContain("Night Harbour");
+    await click(bar()!.querySelector('[aria-label="Pause"]'));
+    expect(commands[0]).toMatchObject({ action: "pause" });
+    await click(bar()!.querySelector(".live-tv-bar-open"));
+    expect(remote()).not.toBeNull();
+  });
+
+  it("goes away when the play ends, and stays through a lost connection", async () => {
+    await start();
+    await show({ reachable: false });
+    expect(remote()?.textContent).toContain("Night Harbour");
+    expect(remote()?.querySelector('[role="status"]')?.textContent).toContain("Reconnecting");
+    expect(button("Pause")?.disabled).toBe(true);
+    await show({ state: playing });
+    expect(button("Pause")?.disabled).toBe(false);
+    await show({ state: null });
+    expect(remote()).toBeNull();
+    expect(bar()).toBeNull();
+    expect(localStorage.getItem("live-remote")).toBeNull();
+  });
+
+  it("comes back as the bar after a reload, for the same account only", async () => {
+    await start();
+    act(() => root.unmount());
+    root = createRoot(host);
+    await mount();
+    expect(remote()).toBeNull();
+    await show({ state: playing });
+    expect(bar()?.textContent).toContain("Night Harbour");
+    act(() => root.unmount());
+    root = createRoot(host);
+    await mount(movie, { account: "other" });
+    expect(bar()).toBeNull();
+  });
+
+  it("is reachable from the list on a phone that sent nothing", async () => {
+    targets = [{ ...living, playing: "Night Harbour" }];
+    await openPicker();
+    await click(button("Remote"));
+    expect(plays).toEqual([]);
+    expect(answers).toEqual([false]);
+    await show({ state: playing });
+    expect(remote()?.textContent).toContain("Night Harbour");
+  });
+});
+
+it("the title detail sends the row on screen", async () => {
+  const row = { sourceId: "s1", kind: "library", playable: true, name: "1080p", localPath: "Films/Heat.mkv" } as const;
+  await act(async () => {
+    root.render(<LiveTvProvider account="owner" enabled><LibraryTitleDetail identityKey="t1" title="Heat" sources={[row]} onPlay={() => undefined}
+      tvRequest={(stream) => stream.localPath ? { title: { kind: "file", path: stream.localPath } } : null}/></LiveTvProvider>);
+  });
+  await flush();
+  await click(button("Play on TV"));
+  await click(rows()[0]);
+  expect(plays[0]).toMatchObject({ title: { kind: "file", path: "Films/Heat.mkv" } });
+});

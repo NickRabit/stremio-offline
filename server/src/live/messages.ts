@@ -10,7 +10,6 @@ export type LiveTitle =
 export interface LivePlay {
   commandId: string;
   title: LiveTitle;
-  label?: string;
   source?: string;
   position?: number;
   audio?: string;
@@ -22,7 +21,7 @@ export type LiveAction =
   | { action: "pause" | "resume" | "next" | "stop" }
   | { action: "seek"; position: number }
   | { action: "skip"; seconds: number }
-  | { action: "audio"; track: number }
+  | { action: "audio"; track: string }
   | { action: "subtitle"; track: string | null };
 export type LiveCommand = { commandId: string; playId: string } & LiveAction;
 
@@ -109,7 +108,6 @@ export function readPlay(value: unknown): LivePlay {
   return defined({
     commandId: token(body.commandId),
     title: readTitle(body.title),
-    label: optional(body.label, (entry) => text(entry, 300)),
     source: optional(body.source, (entry) => text(entry, 200)),
     position: optional(body.position, (entry) => number(entry, 0, MAX_SECONDS)),
     audio: optional(body.audio, (entry) => text(entry, 40)),
@@ -129,7 +127,7 @@ export function readCommand(value: unknown): LiveCommand {
     case "skip":
       return { ...head, action: "skip", seconds: number(body.seconds, -600, 600) };
     case "audio":
-      return { ...head, action: "audio", track: whole(body.track, MAX_TRACKS) };
+      return { ...head, action: "audio", track: text(body.track, 200) };
     case "subtitle":
       return { ...head, action: "subtitle", track: body.track === null ? null : text(body.track, 200) };
     default:

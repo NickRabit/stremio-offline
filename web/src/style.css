@@ -4176,3 +4176,46 @@ main.view-catalog .catalog-view.catalog-compact .filterbar>:is(.catalog-trigger,
   .library-title-detail.has-poster .detail-heading-text>.detail-copy-skeleton{justify-items:start}
   .library-title-detail.has-poster .detail-copy>.detail-crew-skeleton{justify-content:flex-start}
 }
+
+/* Playing on a television: which one, its remote, and the bar that brings the remote back. */
+.live-tv-card{width:min(480px,100%)}
+.live-tv-question{margin:16px 0;font-size:15px;line-height:1.5}
+.live-tv-list{display:grid;gap:8px;margin:0 0 14px;padding:0;list-style:none}
+.live-tv-list li{display:flex;gap:8px}
+.live-tv-row{flex:1;min-width:0;display:flex;align-items:center;gap:12px;padding:12px 14px;text-align:left}
+.live-tv-row>svg{flex:0 0 auto}
+.live-tv-row>span{flex:1;min-width:0;display:grid;gap:3px}
+.live-tv-row strong,.live-tv-row small{overflow:hidden;text-overflow:ellipsis}
+.live-tv-row small{color:var(--muted);font-weight:400}
+.live-tv-remote{width:min(420px,100%)}
+.live-tv-remote .dialog-body{display:grid;justify-items:center;align-content:start;gap:12px;text-align:center}
+.live-tv-poster{width:auto;max-width:100%;height:min(300px,calc(34vh / var(--ui-scale, 1)));border-radius:12px;object-fit:contain}
+div.live-tv-poster{display:grid;place-items:center;aspect-ratio:2/3;background:var(--panel2);color:var(--muted)}
+div.live-tv-poster svg{width:44px;height:44px}
+.live-tv-title{font-size:17px;overflow-wrap:anywhere}
+.live-tv-remote .identify-hint{margin:0}
+.live-tv-timeline{width:100%;display:grid;grid-template-columns:1fr auto;gap:4px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.live-tv-timeline input{grid-column:1/-1;width:100%;min-height:32px;padding:0}
+.live-tv-timeline span:first-of-type{text-align:left}
+.live-tv-controls{display:flex;align-items:center;justify-content:center;gap:16px}
+.live-tv-controls button{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:64px;min-height:52px}
+.live-tv-controls .play-toggle{min-width:68px;min-height:68px;border-radius:50%}
+.live-tv-track{width:100%;display:grid;gap:5px;text-align:left}
+.live-tv-track span{font-size:12px;color:var(--muted)}
+.live-tv-bar{position:fixed;z-index:55;right:20px;bottom:20px;width:min(360px,calc(100vw / var(--ui-scale, 1) - 40px));display:flex;align-items:center;gap:6px;padding:6px;border:1px solid var(--line);border-radius:12px;background:#141922f5;box-shadow:0 12px 34px #0009}
+.live-tv-bar button{border:0;background:transparent;box-shadow:none}
+.live-tv-bar-open{flex:1;min-width:0;display:flex;align-items:center;gap:11px;padding:6px 8px;text-align:left}
+.live-tv-bar-open svg{flex:0 0 auto;color:var(--accent2)}
+.live-tv-bar-open span{min-width:0;display:grid;gap:2px}
+.live-tv-bar-open strong,.live-tv-bar-open small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.live-tv-bar-open small{color:var(--muted);font-weight:400}
+.live-tv-bar .play-toggle{flex:0 0 44px;height:44px;padding:0;display:grid;place-items:center}
+@media(max-width:700px){
+  .live-tv-bar{left:8px;right:8px;width:auto;bottom:calc(74px + env(safe-area-inset-bottom, 0px))}
+  body:has(>.live-tv-bar){padding-bottom:calc(138px + env(safe-area-inset-bottom, 0px))}
+}
+@media(max-height:500px) and (orientation:landscape){
+  .live-tv-bar{right:max(12px, env(safe-area-inset-right, 0px));bottom:max(10px, env(safe-area-inset-bottom, 0px))}
+  .live-tv-poster{display:none}
+  div.live-tv-poster{display:none}
+}
