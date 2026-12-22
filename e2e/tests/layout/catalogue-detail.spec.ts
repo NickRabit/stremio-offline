@@ -102,7 +102,7 @@ test("a film opens the full detail over the catalogue and comes back to it", asy
   // The row the buttons act on is named above them, so Play, To library and To device visibly act
   // on the version the catalogue had chosen.
   await expect(detail.locator(".detail-tech")).toContainText(pickedRow);
-  await expect(detail.locator(".detail-tech")).toContainText("900.0 MB");
+  await expect(detail.locator(".detail-tech")).toContainText("900,0 MB");
 
   // The way back is outside the scroller, so it is reachable from wherever the reader has got to.
   const back = main.locator(".browse-head .library-back");

@@ -347,7 +347,7 @@ describe("Downloads page", () => {
     expect(host.contains(dialog)).toBe(false);
     expect(dialog?.textContent).toContain("1 unfinished download");
     expect(dialog?.textContent).toContain("1 completed download");
-    expect(dialog?.textContent).toContain("Partial data to delete: 1 kB.");
+    expect(dialog?.textContent).toContain("Partial data to delete: 1\u00a0kB.");
     expect(dialog?.textContent).toContain("1 episode of a followed series");
 
     await renderDownloads([

@@ -4,12 +4,13 @@ import { api } from "./api";
 import type { StatsActivityPage, ActiveStream, StatsBucket, StatsSeries, StatsSummary } from "./types";
 import { FilterTabs } from "./FilterTabs";
 import { localeTag, serverText, t, useI18n } from "./i18n";
+import { decimal } from "./settings-ui";
 
-const size = (value: number) => !value ? "0 B"
-  : value >= 1e12 ? `${(value / 1e12).toFixed(2)} TB`
-  : value >= 1e9 ? `${(value / 1e9).toFixed(1)} GB`
-  : value >= 1e6 ? `${Math.round(value / 1e6)} MB`
-  : `${Math.round(value / 1e3)} kB`;
+const size = (value: number) => !value ? "0\u00a0B"
+  : value >= 1e12 ? `${decimal(value / 1e12, 2)}\u00a0TB`
+  : value >= 1e9 ? `${decimal(value / 1e9, 1)}\u00a0GB`
+  : value >= 1e6 ? `${Math.round(value / 1e6)}\u00a0MB`
+  : `${Math.round(value / 1e3)}\u00a0kB`;
 
 // Only a transfer that ended counts; one still running adds its bytes and nothing here.
 const files = (count: number) => t("stats.finished", { count });

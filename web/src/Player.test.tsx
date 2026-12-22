@@ -1604,7 +1604,7 @@ describe("Player source switching", () => {
     expect(sourceRows()).toHaveLength(2);
     expect(sourceRows()[0]!.querySelector("i")!.textContent).toBe("HTTP");
     expect(sourceRows()[0]!.textContent).toContain("4K");
-    expect(sourceRows()[0]!.textContent).toContain("8.0 GB");
+    expect(sourceRows()[0]!.textContent).toContain("8.0\u00a0GB");
     expect(sourceRows()[1]!.textContent).toContain("1080p");
     expect(sourceRows()[0]!.getAttribute("aria-pressed")).toBe("true");
     expect(sourceRows()[1]!.getAttribute("aria-pressed")).toBe("false");

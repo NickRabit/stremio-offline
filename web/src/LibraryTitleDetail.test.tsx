@@ -770,7 +770,7 @@ describe("LibraryTitleDetail supplementary source groups", () => {
     // and an addon answer keeps its transport tag with its own name as the caption.
     expect(pickerRows().map((row) => row.querySelector("i")!.textContent)).toEqual(["Jellyfin", "HTTP"]);
     expect(pickerRows()[1]!.querySelector("small")!.textContent).toBe("Torrentio");
-    expect(pickerRows()[1]!.textContent).toContain("8.0 GB");
+    expect(pickerRows()[1]!.textContent).toContain("8.0\u00a0GB");
   });
 
   it("tags a copy from another library with its own provider, never the one the detail came from", () => {
@@ -1261,7 +1261,7 @@ describe("LibraryTitleDetail hero slots and the source that will play", () => {
     expect(follows(actions, host.querySelector(".title-extras")!)).toBe(true);
     expect(host.querySelector(".split-button-toggle")).toBeNull();
     expect(host.querySelector(".detail-tech")!.textContent).toContain("Jellyfin");
-    expect(host.querySelector(".detail-tech")!.textContent).toContain("2.0 GB");
+    expect(host.querySelector(".detail-tech")!.textContent).toContain("2.0\u00a0GB");
   });
 
   it("keeps the host facts and appends the extra at the end of the same line", () => {
