@@ -104,7 +104,7 @@ test("a re-encoded picture starts where it was asked to and needs no second outp
   assert.equal(manager.args(copied, 0, "/out", false).includes("framecrc"), false, "the start of the film is its first frame");
   assert.equal(manager.args(session({ codec: "mpeg4" }, { h264: true, aac: true, startsInside: true }), 607, "/out", false).includes("framecrc"), false);
   assert.equal(manager.args(session({ codec: "h264" }, { h264: true, aac: true }), 607, "/out", false).includes("framecrc"), false,
-    "a browser or an older app is served as before");
+    "a client that does not ask for it is served as before");
 });
 
 test("a target inside the first segment waits for the next one too", () => {

@@ -6,10 +6,10 @@ import { AudioLines, Captions, CaptionsOff, Check, ChevronDown, ChevronLeft, Che
 import { ApiError, api, describeError, guardChildRequest, subtitleUrl } from "./api";
 import { useChildMode } from "./child-mode";
 import { hlsIfLoaded, loadHls } from "./hls-loader";
-import { watchSidecar } from "./player-sidecar";
+import { sidecarFrom, watchSidecar } from "./player-sidecar";
 import { label, languageCode, pickAddonSubtitle } from "./languages";
 import { hostOf, report } from "./diagnostics";
-import { releaseMediaElement, AHEAD_CATCHUP_MS, HLS_PLAYER_CONFIG, ignoreHlsErrorDuringRestart, planDecodeRecovery, planSeek, recordDecodeRecover, watchDirectStart, watchRemuxStart, waitForSeekable } from "./player-hls";
+import { releaseMediaElement, AHEAD_CATCHUP_MS, hlsPlayerConfig, ignoreHlsErrorDuringRestart, planDecodeRecovery, planSeek, recordDecodeRecover, watchDirectStart, watchRemuxStart, waitForSeekable } from "./player-hls";
 import { clampVolume, readVolume, writeVolume } from "./player-volume";
 import { formatZoom, parseZoom, readZoom, writeZoom, ZOOMS, type Zoom } from "./player-zoom";
 import { applySpeed, formatSpeed, parseSpeed, readSpeed, SPEEDS, stepSpeed, writeSpeed, type Speed } from "./player-speed";
@@ -105,7 +105,9 @@ const supports = (type: string) => {
   try { if (typeof MediaSource !== "undefined" && MediaSource.isTypeSupported) return MediaSource.isTypeSupported(type); } catch { /* MSE may be unavailable */ }
   try { return document.createElement("video").canPlayType(type) !== ""; } catch { return false; }
 };
-const capabilities = (): Capabilities => detectCapabilities(supports, navigator.userAgent, navigator.maxTouchPoints);
+const capabilities = (): Capabilities => ({
+  ...detectCapabilities(supports, navigator.userAgent, navigator.maxTouchPoints), startsInside: true,
+});
 
 const MODE_KEY: Record<PlaybackMode, Key> = {
   direct: "player.mode.direct",
@@ -380,7 +382,10 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
   const remotePlayIdRef = useRef<string | null>(null);
   const lastRemoteReportAt = useRef(Date.now());
   const modeRef = useRef<PlaybackMode>("transcode");
+  /** Film time of the element's zero. */
   const offsetRef = useRef(0);
+  /** Where in the element's own time a copied picture is wanted from, until the element gets there. */
+  const startInsideRef = useRef(0);
   const probeDurationRef = useRef(0);
   const timeRef = useRef(0);
   const seekingRef = useRef(false);
@@ -907,7 +912,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
     if (id) void api.stopPlayback(id).catch(() => undefined);
   };
 
-  const attach = (url: string, mode: PlaybackMode, autoplay = true, playlist = false) => {
+  const attach = (url: string, mode: PlaybackMode, autoplay = true, playlist = false, startInside?: number) => {
     const video = videoRef.current; if (!video) return;
     detach();
     const seq = attachSeqRef.current;
@@ -924,14 +929,23 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
         (waited) => refuseDirectRef.current("stalled", { waitedMs: waited, readyState: video.readyState, networkState: video.networkState }));
       return;
     }
+    const attachNative = () => {
+      // Safari starts a growing playlist near its end, and a move to exactly 0, where the element
+      // still says it is, does nothing about that.
+      if (startInside !== undefined) video.addEventListener("loadedmetadata", () => {
+        if (seq === attachSeqRef.current) video.currentTime = Math.max(startInsideRef.current, 0.01);
+      }, { once: true });
+      video.src = url;
+      if (autoplay) void video.play().catch(() => undefined);
+    };
     const Hls = hlsIfLoaded();
     if (!Hls) {
       void loadHls().then(
-        () => { if (seq === attachSeqRef.current && !abandonedRef.current) attach(url, mode, autoplay, playlist); },
+        () => { if (seq === attachSeqRef.current && !abandonedRef.current) attach(url, mode, autoplay, playlist, startInside); },
         (error: unknown) => {
           if (seq !== attachSeqRef.current || abandonedRef.current) return;
           report("ERROR", "hls.js could not be loaded", { ...context(), reason: error instanceof Error ? error.message : String(error) });
-          if (video.canPlayType("application/vnd.apple.mpegurl")) { video.src = url; if (autoplay) void video.play().catch(() => undefined); }
+          if (video.canPlayType("application/vnd.apple.mpegurl")) attachNative();
           else abandon(t("player.playbackFailed", { details: "hls.js", type: "load" }));
         },
       );
@@ -942,7 +956,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
       // skip itself, immediately, instead of restarting FFmpeg on the server.
       // maxBufferHole bridges the small gaps at segment boundaries (a video copy only cuts
       // on key frames) instead of letting playback freeze on them.
-      const hls = new Hls({ ...HLS_PLAYER_CONFIG });
+      const hls = new Hls(hlsPlayerConfig(startInside));
       hlsRef.current = hls;
       hls.on(Hls.Events.MANIFEST_PARSED, () => { if (autoplay) void video.play().catch(() => undefined); });
       let recoveries = 0;
@@ -971,7 +985,11 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
           if (!data.fatal) return;
           if (recoveries < 2) {
             recoveries += 1;
-            if (data.type === Hls.ErrorTypes.NETWORK_ERROR) { hls.startLoad(); return; }
+            if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+              // Before the start -1 would mean the live end, afterwards it means the place it is at.
+              hls.startLoad(startInside === undefined || (video.currentTime > 0 && !startInsideRef.current) ? -1 : startInsideRef.current);
+              return;
+            }
             if (data.type === Hls.ErrorTypes.MEDIA_ERROR) { hls.recoverMediaError(); return; }
           }
           if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
@@ -999,7 +1017,10 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
         handleFailure();
       });
       hls.loadSource(url); hls.attachMedia(video);
-    } else if (video.canPlayType("application/vnd.apple.mpegurl")) { video.src = url; if (autoplay) void video.play().catch(() => undefined); }
+      // Named before the element holds anything, the place is where it starts rather than a seek
+      // through media it is just being given.
+      if (startInside) video.currentTime = startInside;
+    } else if (video.canPlayType("application/vnd.apple.mpegurl")) attachNative();
     else {
       report("ERROR", "The browser supports neither MSE nor native HLS", { ...context(), userAgent: navigator.userAgent });
       setError(t("player.noHls"));
@@ -1007,6 +1028,12 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
     }
   };
 
+  /** Film time the element stands at. On its way to a place inside the stream it counts as there already. */
+  const filmTime = (video: HTMLVideoElement) => {
+    if (video.currentTime >= startInsideRef.current - 0.25) startInsideRef.current = 0;
+    return offsetRef.current + Math.max(video.currentTime, startInsideRef.current);
+  };
+  const moveInside = (video: HTMLVideoElement, relative: number) => { startInsideRef.current = 0; video.currentTime = relative; };
   const showTime = (value: number) => { timeRef.current = value; setTime(value); };
   const nudgeSubtitlesRef = useRef((_by: number) => {});
   // Read in the teardown below, which runs before the new render's props are visible.
@@ -1151,7 +1178,9 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
     if (next.sidecarUrl !== currentSessionRef.current?.sidecarUrl) {
       sidecarStartRef.current = next.mode === "direct" && directStart !== undefined ? Math.max(0, directStart) : next.offset;
     }
-    sessionRef.current = next.id; modeRef.current = next.mode; offsetRef.current = next.offset;
+    sessionRef.current = next.id; modeRef.current = next.mode;
+    const start = next.streamStart ?? next.offset;
+    offsetRef.current = start; startInsideRef.current = Math.max(0, next.offset - start);
     audioPreferenceRef.current = next.audioTracks[next.audioTrack]?.language ?? audioPreferenceRef.current;
     const chosenSubtitleLanguage = next.subtitleTrack !== null ? next.subtitleTracks[next.subtitleTrack]?.language : undefined;
     const chosenIsSecond = Boolean(secondSubtitleCode) && languageCode(chosenSubtitleLanguage) === secondSubtitleCode;
@@ -1160,10 +1189,10 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
       subtitlePreferenceRef.current = chosenSubtitleLanguage;
     }
     onPreferences?.({ audioLanguage: audioPreferenceRef.current, subtitleLanguage: subtitlePreferenceRef.current });
-    setSession(next); setOffset(next.offset); showTime(next.offset);
+    setSession(next); setOffset(start); showTime(next.offset);
     if (next.duration) { probeDurationRef.current = next.duration; setDuration(next.duration); }
     if (next.subtitleIds) setSubtitleIds(next.subtitleIds);
-    attach(next.url, next.mode, autoplay, Boolean(next.playlist));
+    attach(next.url, next.mode, autoplay, Boolean(next.playlist), next.mode === "direct" ? undefined : startInsideRef.current);
   };
 
   const capturePlaybackHandoff = (): PlaybackHandoff | null => {
@@ -1196,7 +1225,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
       ? { sourceId: stream.sourceId, addonSubtitle: handoff.addonSubtitle, addonSubtitleIndex: handoff.addonSubtitleIndex }
       : null;
     setError(""); setUserPaused(false); setPlaybackFailed(false); setBuffering(true); setTime(0); setDuration(0); setOffset(0); setScrub(null); setSession(null); setAddonSubtitle(handoffSubtitle); updateReplay(null);
-    timeRef.current = 0; offsetRef.current = 0; probeDurationRef.current = 0; seekingRef.current = false; pendingSeekRef.current = null; seekBeganAtRef.current = null; seekResumedAtRef.current = null;
+    timeRef.current = 0; offsetRef.current = 0; startInsideRef.current = 0; probeDurationRef.current = 0; seekingRef.current = false; pendingSeekRef.current = null; seekBeganAtRef.current = null; seekResumedAtRef.current = null;
     reportRef.current = { position: 0, duration: 0 }; setResumedFrom(0);
     stallsRef.current = []; stallAdviceEpochRef.current += 1; setQualityHint(null); setSpeedHint(false); setDownloadState("idle");
     decodeRecoversRef.current = []; shortEndsRef.current = 0; shortRestartFromRef.current = null; shortRestartRef.current = false; abandonedRef.current = false; lostRecoveredRef.current = handoff ? lostRecoveredRef.current : false; lostWhilePausedRef.current = false; escalateRef.current = false; escalateStalledRef.current = false; stalledCopyRef.current = false; directStartRef.current = 0; playedRef.current = false; directRefusedRef.current = false; setSidecarReady(false); setSidecarPass(0); sidecarHoldingRef.current = false; sidecarLastStateRef.current = null; sidecarCoverageRef.current = -Infinity; sidecarStartRef.current = -Infinity; cancelSidecarMove(); setSubtitleDelay(handoff?.subtitleDelay ?? 0);
@@ -1363,7 +1392,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
     const end = video.seekable.length ? video.seekable.end(video.seekable.length - 1) : 0;
     const plan = forceRestart || seekInFlightRef.current ? "restart" : planSeek(relative, end);
     if (plan === "native") {
-      video.currentTime = relative;
+      moveInside(video, relative);
       void moveSidecar(bounded);
       return;
     }
@@ -1380,7 +1409,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
       clearBuffering();
       if (token !== catchupRef.current || epoch !== seekEpochRef.current) return;
       if (covered) {
-        video.currentTime = relative;
+        moveInside(video, relative);
         void moveSidecar(bounded);
         return;
       }
@@ -1465,8 +1494,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
           recoveryInFlightRef.current = false;
           setSession(next);
           sidecarFinished = finishSidecarMove(sidecarEpoch, next.sidecarUrl, requested, id);
-          showTime(next.offset + video.currentTime);
-          hlsRef.current?.startLoad(video.currentTime);
+          showTime(filmTime(video));
+          hlsRef.current?.startLoad(Math.max(video.currentTime, startInsideRef.current));
           if (autoplay) void video.play().catch(() => undefined);
         } else {
           applySession(next, autoplay, requested);
@@ -1775,7 +1804,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
       }, SEEK_STALL_GRACE_MS);
       return;
     }
-    if (modeRef.current === "direct" ? video.currentTime < 1 : video.currentTime < CONVERSION_SETTLE_S) {
+    const began = Math.max(0, (currentSessionRef.current?.offset ?? 0) - offsetRef.current);
+    if (modeRef.current === "direct" ? video.currentTime < 1 : video.currentTime < began + CONVERSION_SETTLE_S) {
       if (modeRef.current === "direct" || earlyStallRef.current !== undefined) return;
       earlyStallRef.current = window.setTimeout(() => {
         earlyStallRef.current = undefined;
@@ -2621,7 +2651,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
         }} onPause={() => setPaused(true)} onSeeking={() => { seekBeganAtRef.current = Date.now(); seekResumedAtRef.current = null; cancelEarlyStall(); cancelNext(); }} onSeeked={reportSeek}
         onEnded={() => { void playbackEnded(); }}
         onTimeUpdate={(event) => {
-          const absolute = offsetRef.current + event.currentTarget.currentTime;
+          const absolute = filmTime(event.currentTarget);
           if (replayRef.current) updateReplay(replayAtPosition(replayRef.current, absolute));
           if (shortRestartFromRef.current !== null && absolute >= shortRestartFromRef.current + SHORT_END_PROGRESS_S) {
             shortEndsRef.current = 0;
@@ -2695,7 +2725,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
           });
         }}>
         {sidecarReady && session?.sidecarUrl
-          ? <track key={`${session.sidecarUrl}:${sidecarEpoch}:${sidecarPass}:${subtitleDelay}`} kind="subtitles" src={`${session.sidecarUrl}&pass=${sidecarPass}${subtitleDelay ? `&delay=${subtitleDelay.toFixed(2)}` : ""}`} srcLang={subtitleLanguage} label={t("player.subtitles")} default />
+          ? <track key={`${session.sidecarUrl}:${sidecarEpoch}:${sidecarPass}:${subtitleDelay}`} kind="subtitles" src={`${sidecarFrom(session)}&pass=${sidecarPass}${subtitleDelay ? `&delay=${subtitleDelay.toFixed(2)}` : ""}`} srcLang={subtitleLanguage} label={t("player.subtitles")} default />
           : shownAddonSubtitle && <track key={`${shownAddonSubtitle.subtitleId}:${offset}:${subtitleDelay}${subtitleCorrection ? `:${subtitleCorrection.sync}:${subtitleCorrection.stretch}` : ""}`} kind="subtitles" src={subtitleUrl(subtitleIds[shownAddonSubtitle.subtitleId] ?? shownAddonSubtitle.subtitleId, offset, subtitleDelay, shownAddonSubtitle.lang || subtitleLanguage, subtitleCorrection?.sync, subtitleCorrection?.stretch)} srcLang={shownAddonSubtitle.lang || subtitleLanguage} label={label(shownAddonSubtitle.lang)} default />}
       </video>
       {subtitleText && <div className="player-subtitles" aria-live="off"><SubtitleText text={subtitleText} style={subtitleStyleForSession}/></div>}

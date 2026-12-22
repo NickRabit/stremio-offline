@@ -50,14 +50,16 @@ const hlsMock = vi.hoisted(() => {
     static isSupported = () => mock.supported;
     listeners = new Map<string, Listener[]>();
     startLoadCalls = 0;
+    startLoadPositions: (number | undefined)[] = [];
     recoverMediaErrorCalls = 0;
     destroyed = false;
+    constructor(readonly config: Record<string, unknown> = {}) {}
     on(event: string, listener: Listener) {
       this.listeners.set(event, [...(this.listeners.get(event) ?? []), listener]);
     }
     loadSource() {}
     attachMedia() {}
-    startLoad() { this.startLoadCalls += 1; }
+    startLoad(position?: number) { this.startLoadCalls += 1; this.startLoadPositions.push(position); }
     recoverMediaError() { this.recoverMediaErrorCalls += 1; }
     destroy() { this.destroyed = true; }
     emit(event: string, data: unknown) {
@@ -66,8 +68,8 @@ const hlsMock = vi.hoisted(() => {
   }
   const instances: FakeHls[] = [];
   const Hls = class extends FakeHls {
-    constructor() {
-      super();
+    constructor(config?: Record<string, unknown>) {
+      super(config);
       instances.push(this);
     }
   };
@@ -3142,6 +3144,145 @@ describe("Player sound adjustments", () => {
   });
 });
 
+describe("Player copied picture that starts on an earlier keyframe", () => {
+  const copied = (over: Record<string, unknown> = {}) => ({
+    mode: "remux", url: "/api/playback/sess1/1/master.m3u8", playlist: true, offset: 607, streamStart: 600, ...over,
+  });
+  const clock = () => Number(host.querySelector('[role="slider"][aria-label="Position"]')!.getAttribute("aria-valuenow"));
+  const element = (end = 60) => {
+    const video = host.querySelector<HTMLVideoElement>("video")!;
+    let position = 0;
+    Object.defineProperty(video, "currentTime", { configurable: true, get: () => position, set: (value: number) => { position = value; } });
+    Object.defineProperty(video, "seekable", { configurable: true, get: () => ({ length: 1, start: () => 0, end: () => end }) });
+    return video;
+  };
+  const at = async (video: HTMLVideoElement, seconds: number) => {
+    video.currentTime = seconds;
+    await act(async () => { video.dispatchEvent(new Event("timeupdate", { bubbles: true })); });
+    await flush();
+  };
+  const press = async (key: string) => {
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })); });
+    await flush();
+  };
+
+  it("starts at the wanted place inside the stream and keeps the clock with the picture", async () => {
+    hlsMock.enabled = true;
+    sessionShape = copied();
+    await render();
+    expect(playbackPosts[0]!.capabilities).toMatchObject({ startsInside: true });
+    expect(hlsMock.instances[0]!.config).toMatchObject({ startPosition: 7, startOnSegmentBoundary: false });
+
+    expect(host.querySelector("video")!.currentTime, "the place is named before the element holds anything").toBe(7);
+    const video = element();
+    await at(video, 0);
+    expect(clock(), "the element is still on its way").toBe(607);
+    await at(video, 7);
+    expect(clock()).toBe(607);
+    await at(video, 9);
+    expect(clock()).toBe(609);
+  });
+
+  it("goes back before the wanted place without a new conversion", async () => {
+    hlsMock.enabled = true;
+    sessionShape = copied();
+    await render();
+    const video = element();
+    await at(video, 14);
+    await press("ArrowLeft");
+    expect(video.currentTime).toBe(4);
+    await at(video, 4);
+    expect(clock()).toBe(604);
+    expect(seekRequests).toHaveLength(0);
+  });
+
+  it("keeps the wanted place when hls.js has to load again before it got there", async () => {
+    hlsMock.enabled = true;
+    sessionShape = copied();
+    await render();
+    const hls = hlsMock.instances[0]!;
+    const video = element();
+    const broken = () => act(async () => { hls.emit("error", { fatal: true, type: "networkError", details: "fragLoadError" }); });
+    await broken();
+    await at(video, 9);
+    await broken();
+    expect(hls.startLoadPositions).toEqual([7, -1]);
+  });
+
+  it("moves a native HLS element to the wanted place once it can take it", async () => {
+    hlsMock.enabled = true;
+    hlsMock.supported = false;
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("maybe");
+    sessionShape = copied();
+    await render();
+    const video = element();
+    await act(async () => { video.dispatchEvent(new Event("loadedmetadata")); });
+    expect(video.currentTime).toBe(7);
+  });
+
+  it("times addon subtitles against the first frame", async () => {
+    sessionShape = copied();
+    await render({ subtitles: [{ subtitleId: "sub-en", lang: "en" }], subtitleLanguage: "en" });
+    await settle();
+    expect(host.querySelector("track")?.getAttribute("src")).toContain("offset=600.000");
+  });
+
+  it("times embedded subtitles against the first frame", async () => {
+    sessionShape = copied(sidecarSession({ sidecarUrl: "/api/playback/sess1/sidecar.vtt?revision=old&offset=607.000" }));
+    await render();
+    await waitUntil(() => host.querySelector("track") !== null);
+    expect(host.querySelector("track")!.getAttribute("src")).toContain("revision=old&offset=600.000&pass=0");
+  });
+
+  it("starts where the server says when it names no earlier frame", async () => {
+    hlsMock.enabled = true;
+    sessionShape = copied({ streamStart: undefined });
+    await render();
+    expect(hlsMock.instances[0]!.config).toMatchObject({ startPosition: 0, startOnSegmentBoundary: true });
+    await at(element(), 2);
+    expect(clock()).toBe(609);
+  });
+});
+
+describe("Player start of a growing playlist", () => {
+  const converted = { mode: "transcode", url: "/api/playback/sess1/1/master.m3u8", playlist: true, offset: 607 };
+  const retry = (hls: (typeof hlsMock.instances)[number]) =>
+    act(async () => { hls.emit("error", { fatal: true, type: "networkError", details: "fragLoadError" }); });
+
+  it("starts a conversion at its beginning, not near the end of what is converted", async () => {
+    hlsMock.enabled = true;
+    sessionShape = converted;
+    await render();
+    const hls = hlsMock.instances[0]!;
+    expect(hls.config).toMatchObject({ startPosition: 0, startOnSegmentBoundary: true });
+    await retry(hls);
+    host.querySelector("video")!.currentTime = 5;
+    await retry(hls);
+    expect(hls.startLoadPositions, "a retry before the start keeps it, a later one goes on").toEqual([0, -1]);
+  });
+
+  it("moves a native HLS element to the beginning too", async () => {
+    hlsMock.enabled = true;
+    hlsMock.supported = false;
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("maybe");
+    sessionShape = converted;
+    await render();
+    const video = host.querySelector("video")!;
+    await act(async () => { video.dispatchEvent(new Event("loadedmetadata")); });
+    expect(video.currentTime, "Safari ignores a move to exactly 0").toBe(0.01);
+  });
+
+  it("leaves the start of the source's own playlist to hls.js", async () => {
+    hlsMock.enabled = true;
+    sessionShape = { mode: "direct", url: "/api/media/live.m3u8", playlist: true };
+    await render();
+    const hls = hlsMock.instances[0]!;
+    expect(hls.config).not.toHaveProperty("startPosition");
+    await retry(hls);
+    expect(hls.startLoadPositions).toEqual([-1]);
+  });
+});
+
 describe("Player refused direct stream", () => {
   let escalations: string[];
   let escalationBodies: Record<string, unknown>[];
@@ -3271,7 +3412,7 @@ describe("Player refused direct stream", () => {
       const video = host.querySelector("video")!;
       video.currentTime = 0;
       await act(async () => { video.dispatchEvent(new Event("loadedmetadata")); });
-      expect(video.currentTime).toBe(0);
+      expect(video.currentTime).toBeLessThan(1);
     } finally { vi.useRealTimers(); }
   });
 
