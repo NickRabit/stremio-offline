@@ -395,8 +395,11 @@ Measured on 2026-12-22 on the Android 12 emulator against Chrome, the original f
 The television's own idea of its place came within 0.1 to 0.2 s of the browser. Its picture, read
 from screenshots that take 0.35 s each, was 0.25 to 0.4 s behind, up to 0.55 s in the first seconds
 after a start; the part above the television's own idea stays the same all the time and is the
-emulator's display and the screenshot. After a pause the two stood 0.12 s apart. A real television,
-a converted stream there and sound passed through to an amplifier have not been measured.
+emulator's display and the screenshot. After a pause the two stood 0.12 s apart. On Android 9, whose
+screenshots take 0.05 s, the picture was 0.05 to 0.08 s from the browser's. A converted stream
+settled within 0.1 s, after up to 0.7 s in the first seconds behind a far seek. Safari on the iPhone
+simulator started with sound when somebody else pressed play, and stood within 0.1 s. A real
+television and sound passed through to an amplifier have not been measured.
 
 ### When somebody stalls
 
