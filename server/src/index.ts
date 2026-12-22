@@ -1201,7 +1201,8 @@ const deleteUserAccess = async (userId: string, avatar?: UserRecord["avatar"]) =
 const permissionsChanged = async (before: UserRecord, after: UserRecord) => {
   searchSessions?.invalidateContent();
   catalogSearchSessions?.invalidateContent();
-  liveHub.recheck();
+  // The devices come back at once, under what the account may do now.
+  liveHub.dropUser(after.id);
   if (!before.child && after.child) deleteNotificationAccount(after.id);
   if ((after.child && !before.child) || (after.disabled && !before.disabled)) {
     await trackerService.forgetAccount(after.id);

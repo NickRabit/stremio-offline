@@ -3686,5 +3686,5 @@ export const cs: Catalog = {
   "tv.playFromPhoneHint": "Telefon přihlášený ke stejnému účtu tu může spouštět tituly a ovládat je.",
   "tv.playingFrom": "Přehrává se z: {name}",
   "tv.playingFromPhone": "Přehrává se z telefonu",
-  "err.liveBusy": "Server je vytížený. Zkus to za chvíli.",
+  "err.liveBusy": "Server je vytížený. Zkuste to za chvíli.",
 };

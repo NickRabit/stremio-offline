@@ -3616,5 +3616,5 @@ export const de: Catalog = {
   "tv.playFromPhoneHint": "Ein mit diesem Konto angemeldetes Handy kann hier Titel abspielen und steuern.",
   "tv.playingFrom": "Wiedergabe von {name}",
   "tv.playingFromPhone": "Wiedergabe vom Handy",
-  "err.liveBusy": "Der Server ist ausgelastet. Versuche es gleich noch einmal.",
+  "err.liveBusy": "Der Server ist ausgelastet. Versuchen Sie es gleich noch einmal.",
 };

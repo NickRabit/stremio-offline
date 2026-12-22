@@ -384,8 +384,12 @@ export const hlsCanStart = (playlist: string, segments = 1) => {
  *  length, so a player handed a single segment runs dry just before it learns of the next one and
  *  stalls -- though FFmpeg is far ahead by then. Two segments cover that first reload. A remux cuts
  *  at the source's keyframes, usually longer, and starts on one. A player that then goes on to the
- *  wanted place inside that segment (`insideFirst`) may have next to nothing of it left. */
-export const handoverSegments = (mode: PlaybackMode, insideFirst = false) => mode === "transcode" || insideFirst ? 2 : 1;
+ *  wanted place, `lead` seconds inside that segment, may have next to nothing of it left. */
+export const handoverSegments = (mode: PlaybackMode, playlist = "", lead = 0) => {
+  if (mode === "transcode") return 2;
+  const first = Number(/#EXTINF:([\d.]+)/.exec(playlist)?.[1] ?? 0);
+  return lead > 0 && first - lead < FIRST_SEGMENT_LEFT_S ? 2 : 1;
+};
 
 /** Init and segment files the playlist already names. All of them must exist before we hand the URL over. */
 export const hlsPlaylistFiles = (playlist: string) => {
@@ -399,20 +403,20 @@ export const hlsPlaylistFiles = (playlist: string) => {
   return files;
 };
 
-/** A copied picture this close before the wanted place counts as starting at it. */
-const FIRST_FRAME_SLACK_S = 0.5;
+/** With this much of its first segment still to play, a player has the next one in time. */
+const FIRST_SEGMENT_LEFT_S = 4;
 /** A slow source is not waited on for the segment after the wanted place any longer than this. */
 const NEXT_SEGMENT_WAIT_MS = 10_000;
 
 /** How often a conversion's first segments are looked for. Reads of one small playlist, no writes. */
 const HLS_READY_POLL_MS = 25;
 
-export async function waitForHlsOutput(directory: string, finished: () => boolean, cancelled: () => boolean, timeoutMs = 40_000, segments: number | (() => number) = 1, pause: (ms: number) => Promise<unknown> = sleep): Promise<string | undefined> {
+export async function waitForHlsOutput(directory: string, finished: () => boolean, cancelled: () => boolean, timeoutMs = 40_000, segments: number | ((playlist: string) => number) = 1, pause: (ms: number) => Promise<unknown> = sleep): Promise<string | undefined> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline && !cancelled()) {
     try {
       const playlist = await readFile(path.join(directory, "index-0.m3u8"), "utf8");
-      if (hlsCanStart(playlist, typeof segments === "number" ? segments : segments())) {
+      if (hlsCanStart(playlist, typeof segments === "number" ? segments : segments(playlist))) {
         const files = await Promise.all(hlsPlaylistFiles(playlist).map((name) => stat(path.join(directory, name)).then((value) => value.size > 0, () => false)));
         if (files.every(Boolean)) return playlist;
       }
@@ -2309,8 +2313,8 @@ export class PlaybackManager {
       if (finished || session.stopped) return;
       log("WARN", "The new position is still not open", { id: session.id, generation, offset: Math.round(offset), ms: Date.now() - startedAt, stderr: redact(stderr).slice(-400) });
     }, 10_000);
-    const wanted = () => handoverSegments(session.mode,
-      (firstFrame.seconds ?? 0) < -FIRST_FRAME_SLACK_S && Date.now() - startedAt < NEXT_SEGMENT_WAIT_MS);
+    const wanted = (playlist: string) => handoverSegments(session.mode, playlist,
+      Date.now() - startedAt < NEXT_SEGMENT_WAIT_MS ? -(firstFrame.seconds ?? 0) : 0);
     const output = await waitForHlsOutput(directory, () => finished, () => session.stopped, undefined, wanted).finally(() => clearTimeout(slow));
     if (session.stopped) {
       killMediaChild(child, "SIGTERM");

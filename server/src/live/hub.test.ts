@@ -209,3 +209,16 @@ test("a closing server says so, ends every stream and takes no new one", (t) => 
   assert.equal(sink.ended, true);
   assert.equal(phone().close, undefined);
 });
+
+test("an answer nobody waits for any more does not bring back what the television played before", async (t) => {
+  const { hub, television } = setup(t);
+  television();
+  const silent = hub.probe("usr_1", ["tv-1"]);
+  t.mock.timers.tick(1_500);
+  await silent;
+  hub.report(TV, "tv-1", { ...playing, phase: "paused" });
+  assert.equal(hub.reply(TV, "tv-1", { id: "gone", result: "here", state: playing }), false);
+  const sink = new Sink();
+  hub.open({ owner: PHONE, sink, current: () => true, watch: "tv-1" });
+  assert.equal(sink.last("target").state.phase, "paused");
+});

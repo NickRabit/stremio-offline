@@ -138,13 +138,15 @@ export class LiveHub {
     return answer;
   }
 
-  /** The television answered a probe or a command. False when it is not the live receiver. */
+  /** The television answered a probe or a command. False when it is not the live receiver, or when
+   *  nobody waits for the answer any more: the state in it may be older than one already here. */
   reply(owner: LiveOwner, id: string, reply: LiveReply): boolean {
     const receiver = this.receiverFor(owner, id);
     if (!receiver) return false;
+    const asked = this.pending.get(`${id}\0${reply.id}`);
+    if (asked?.receiver !== receiver) return false;
     this.setState(receiver, reply.state);
-    const key = `${id}\0${reply.id}`;
-    this.pending.get(key)?.resolve(reply.result);
+    asked.resolve(reply.result);
     return true;
   }
 

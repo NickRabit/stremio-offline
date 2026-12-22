@@ -1115,6 +1115,8 @@ fun PlayerScreen(
   }
 
   DisposableEffect(exoPlayer) {
+    // What the player still says about a stream the controller has already replaced is not news.
+    fun outdated() = loadedUrl != controller.state.value.url?.let(api::url)
     val listener = object : Player.Listener {
       override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
         wantsPlay = playWhenReady
@@ -1128,6 +1130,7 @@ fun PlayerScreen(
       override fun onPlaybackStateChanged(playbackState: Int) {
         if (playbackState == Player.STATE_READY) controller.onPlayerReady()
         if (playbackState == Player.STATE_ENDED) {
+          if (outdated()) return
           controller.onEnded { ended = true }
         } else if (playbackState != Player.STATE_IDLE) {
           ended = false
@@ -1143,6 +1146,7 @@ fun PlayerScreen(
       }
 
       override fun onPlayerError(error: PlaybackException) {
+        if (outdated()) return
         val details = playerErrorDetails(error, controller.position.toLong())
         when {
           isDecoderError(error) -> controller.onDecoderError(details)

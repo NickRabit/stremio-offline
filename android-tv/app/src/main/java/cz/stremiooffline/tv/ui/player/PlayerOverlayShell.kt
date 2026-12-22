@@ -232,6 +232,10 @@ fun PlayerOverlayShell(
   }
   LaunchedEffect(steered) {
     if (steered == null) return@LaunchedEffect
+    seekTimer?.cancel()
+    seekTimer = null
+    preview = Double.NaN
+    previewDirection = 0
     bubble = seekBubble(steered.seconds)
     stripShown = true
     delay(PlaybackController.SEEK_DEBOUNCE_MS + SEEK_STRIP_MS)

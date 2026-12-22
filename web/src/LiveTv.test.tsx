@@ -134,6 +134,17 @@ describe("Play on TV", () => {
     expect(plays[0]).not.toHaveProperty("release");
   });
 
+  it("sends nothing while the source is still held here, and lets go of it on the next try", async () => {
+    const release = vi.fn(async () => undefined).mockRejectedValueOnce(new Error("no connection"));
+    await openPicker({ ...movie, release });
+    await click(rows()[0]);
+    expect(plays).toEqual([]);
+    expect(document.querySelector('[role="alert"]')).not.toBeNull();
+    await click(rows()[0]);
+    expect(release).toHaveBeenCalledTimes(2);
+    expect(plays).toHaveLength(1);
+  });
+
   it("says why it failed and stays open", async () => {
     results = ["unreachable"];
     await openPicker();
@@ -285,6 +296,21 @@ describe("the remote", () => {
     await act(async () => { audio().value = "1"; audio().dispatchEvent(new Event("change", { bubbles: true })); });
     await flush();
     expect(audio().value).toBe("0");
+  });
+
+  it("takes neither a choice nor a drag over to the next play", async () => {
+    await start();
+    const audio = () => document.querySelector<HTMLSelectElement>(".live-tv-track select")!;
+    await act(async () => { audio().value = "1"; audio().dispatchEvent(new Event("change", { bubbles: true })); });
+    await flush();
+    await finger("pointerdown", 50);
+    await finger("pointermove", 75);
+    await show({ state: { ...playing, playId: "play-next", phase: "buffering", position: 5 } });
+    expect(audio().value).toBe("0");
+    expect(shown()).toBe("0:05");
+    await act(async () => { window.dispatchEvent(new MouseEvent("pointerup", { clientX: 75 })); });
+    await flush();
+    expect(commands.map(({ action }) => action)).toEqual(["audio"]);
   });
 
   it("changes the source from the television's own list", async () => {

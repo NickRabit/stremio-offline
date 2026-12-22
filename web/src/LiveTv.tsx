@@ -107,6 +107,8 @@ function TvPicker({ request, onClose, onSent, onRemote }: {
   useDialogFocus(overlay, close);
   useDialogViewport(overlay);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  // Every button is disabled meanwhile, and keys pressed with no focus here would reach the player.
+  useEffect(() => { if (sending) overlay.current?.focus(); }, [sending]);
   useEffect(() => {
     const controller = new AbortController();
     setTelevisions(null);
@@ -124,8 +126,8 @@ function TvPicker({ request, onClose, onSent, onRemote }: {
     setError("");
     try {
       if (!released.current) {
-        released.current = true;
         await request.release?.();
+        released.current = true;
       }
       const { release: _release, ...body } = request;
       const { result } = await api.playOnTelevision(television.id, { ...body, commandId: commandId(), ...(replace ? { replace: true as const } : {}) });
@@ -283,6 +285,9 @@ function TvRemote({ television, target, status, toggle, position, onSend, onClos
     const timer = setInterval(() => tick((value) => value + 1), 500);
     return () => clearInterval(timer);
   }, [state?.phase]);
+  const playId = state?.playId;
+  // What was chosen or aimed at belongs to the play it was chosen for.
+  useEffect(() => { setAim(null); setPicked({}); setChoosing(false); }, [playId]);
   const chosen = { audio: state?.audioTrack ?? "", subtitle: state?.subtitleTrack ?? "", source: state?.source ?? "" };
   const settled = state?.phase !== "buffering";
   useEffect(() => {
@@ -334,7 +339,7 @@ function TvRemote({ television, target, status, toggle, position, onSend, onClos
             event.preventDefault();
             skip(event.key === "ArrowLeft" ? -10 : 10);
           }}>
-            <TimelineBar value={at} max={state?.duration ?? 0} disabled={!live || !state?.duration} onScrub={setAim}
+            <TimelineBar key={playId} value={at} max={state?.duration ?? 0} disabled={!live || !state?.duration} onScrub={setAim}
               onSeek={(to) => go(to, { action: "seek", position: to })}/>
           </div>
           <span>{state?.duration ? clock(at) : ""}</span><span>{state?.duration ? clock(state.duration) : ""}</span>

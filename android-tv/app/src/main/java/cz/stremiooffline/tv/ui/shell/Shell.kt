@@ -928,7 +928,7 @@ fun Shell(
             playerNext = it
           } else {
             playedSourceId = null
-            player = live.dress(it)
+            player = live.dress(it, openCatalogDetail.meta.id)
           }
         },
         onSources = { playerSources = it },

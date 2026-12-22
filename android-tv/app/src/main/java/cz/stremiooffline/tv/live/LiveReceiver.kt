@@ -80,6 +80,8 @@ class LiveReceiver(
     var phase = LivePhase.Opening
     /** The play that is on its way to a player is this one. */
     var dressed = false
+    /** Nothing starts by itself any more: the viewer decides, or it cannot play at all. */
+    var settled = false
     var title = ""
     var poster: String? = null
   }
@@ -155,6 +157,9 @@ class LiveReceiver(
       sent = null
       playId = taken.playId
       playKey = port.snapshot().key
+    } else {
+      opening?.cancel()
+      sent = null
     }
     touch()
   }
@@ -180,9 +185,10 @@ class LiveReceiver(
   }
 
   /** The sent title is open but does not start by itself: the viewer has to choose a source, or
-   *  there is none [possible]. */
-  fun choosing(possible: Boolean = true) {
-    val waiting = sent?.takeIf { it.phase == LivePhase.Opening } ?: return
+   *  there is none [possible]. Not [settled]: it only takes long, and may start yet. */
+  fun choosing(possible: Boolean = true, settled: Boolean = true) {
+    val waiting = sent?.takeIf { !it.settled } ?: return
+    waiting.settled = settled
     waiting.phase = if (possible) LivePhase.Choosing else LivePhase.Failed
     touch()
   }
@@ -190,15 +196,17 @@ class LiveReceiver(
   /** Nothing opened. The phone is told so for a while, because no screen here shows it. */
   suspend fun failed() {
     val waiting = sent ?: return
+    waiting.settled = true
     waiting.phase = LivePhase.Failed
     touch()
     delay(FAILED_SHOWN_MS)
     if (sent === waiting) left()
   }
 
-  /** The app left the screen: a title still opening must not start when somebody comes back. */
+  /** The app left the screen or the phone may not play here any more: a title still opening must
+   *  not start later. */
   fun away() {
-    if (sent?.phase == LivePhase.Opening) drop()
+    if (sent?.settled == false) drop()
   }
 
   private fun drop() {
@@ -214,11 +222,13 @@ class LiveReceiver(
     touch()
   }
 
-  /** Gives the play of a sent title the place and the tracks the phone was at. */
-  fun dress(target: PlayTarget): PlayTarget {
+  /** Gives the play of a sent title the place and the tracks the phone was at. [of] is the title
+   *  whose detail starts it. */
+  fun dress(target: PlayTarget, of: String? = null): PlayTarget {
     val request = sent?.request ?: return target
-    if (!plays(target, request.title)) {
+    if (!plays(target, of, request.title)) {
       // The viewer went on to something else here: neither its place nor its id is the phone's.
+      opening?.cancel()
       left()
       return target
     }
@@ -234,7 +244,7 @@ class LiveReceiver(
     )
   }
 
-  private fun plays(target: PlayTarget, title: LiveTitle): Boolean = when (title) {
+  private fun plays(target: PlayTarget, of: String?, title: LiveTitle): Boolean = when (title) {
     is LiveTitle.File -> target.path == title.path
     is LiveTitle.Remote -> target.remoteItem?.let { it.libraryId == title.libraryId && it.itemId == title.itemId } == true
     is LiveTitle.Title -> target.playedFor.let { video ->
@@ -243,7 +253,7 @@ class LiveReceiver(
         title.season == null || title.episode == null -> video == title.id
         video.startsWith("${title.id}:") -> video == "${title.id}:${title.season}:${title.episode}"
         // An addon may name its episodes in its own way; the number is all there is to go by.
-        else -> video.endsWith(":${title.episode}")
+        else -> of == title.id && video.endsWith(":${title.episode}")
       }
     }
   }

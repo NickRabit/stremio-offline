@@ -97,7 +97,7 @@ fun LiveReceiverEffects(
     val allowed = TvPreferences(context).playFromPhoneChanges()
     lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
       try {
-        allowed.collectLatest { on -> if (on) receiver.run() }
+        allowed.collectLatest { on -> if (on) receiver.run() else receiver.away() }
       } finally {
         receiver.away()
       }
@@ -176,7 +176,7 @@ private class SentTitleScreens(
     asked = true
     act(action)
     delay(STILL_OPENING_MS)
-    if (detailOpen || playerOpen) receiver.choosing() else receiver.failed()
+    if (detailOpen || playerOpen) receiver.choosing(settled = false) else receiver.failed()
   }
 
   override fun cancel(unopened: Boolean) {

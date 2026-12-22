@@ -633,6 +633,7 @@ class PlaybackController(
     }
     val token = ++switchToken
     val outgoing = generation
+    val seeks = shownSeekToken
     AppLog.info("Session switch", mapOf("source" to (next.sourceId ?: "mint")))
     _state.update { it.copy(switching = true) }
     scope.launch {
@@ -665,11 +666,12 @@ class PlaybackController(
         _state.update { it.copy(switching = false, switchKept = token, switchRefused = refused) }
         return@launch
       }
-      begin(next.copy(sourceId = resolved, mint = null), prepared = descriptor)
+      // A seek made meanwhile still belongs to the title, whichever source plays it.
+      begin(next.copy(sourceId = resolved, mint = null), prepared = descriptor, seek = shownPosition.takeIf { shownSeekToken != seeks })
     }
   }
 
-  private fun begin(next: StartPlan, prepared: PlaybackDescriptorDto? = null) {
+  private fun begin(next: StartPlan, prepared: PlaybackDescriptorDto? = null, seek: Double? = null) {
     val mine = ++generation
     switchToken++
     AppLog.info("Session start", mapOf("source" to (next.sourceId ?: "mint")))
@@ -729,6 +731,8 @@ class PlaybackController(
       startedAt = clock(),
       switchKept = _state.value.switchKept,
       handover = prepared != null,
+      // Only ever grows: a screen that never drew the loading in between still sees a new stream.
+      revision = _state.value.revision,
     )
     scope.launch {
       // The outgoing stop reaches the server before the new start is asked for.
@@ -792,6 +796,7 @@ class PlaybackController(
         reported = play
         report(ReportEvent.Start, play, position, paused = true)
       }
+      if (seek != null) seekTo(seek)
     }
   }
 
@@ -898,6 +903,7 @@ class PlaybackController(
       return
     }
     val mine = generation
+    val url = _state.value.url
     scope.launch {
       val status = try {
         api.playbackStatus(id)
@@ -911,6 +917,8 @@ class PlaybackController(
         stranded = { onEnded(onRealEnd) }
         return@launch
       }
+      // Another stream took over while the server was asked about the one that ended.
+      if (_state.value.url != url) return@launch
       if (status?.conversion == "short" || status?.conversion == "failed") {
         shortEnds += 1
         if (shortEnds > 3) {
@@ -1043,8 +1051,11 @@ class PlaybackController(
       keptSeek(target)
       return
     }
-    apply(descriptor, target = target)
-    lastPosition = target - streamStart
+    // Kept, but another stream than the one on screen: an earlier seek whose answer was given up.
+    if (descriptor.seekRestored) _state.update { it.copy(seekKept = it.seekKept + 1) }
+    val at = if (descriptor.seekRestored) descriptor.offset else target
+    apply(descriptor, target = at)
+    lastPosition = at - streamStart
     hasPosition = true
     saveNow()
     report(ReportEvent.Progress, reported, position, paused = !playing)
@@ -1174,6 +1185,7 @@ class PlaybackController(
     // A seek that has been asked for but not answered yet is the position the viewer wants; a track
     // change in that window must carry it, or the server restarts at the stale position.
     val change = request.withTime(shownPosition)
+    val seeking = seekingOnServer
     seekJob?.cancel()
     seekSending?.cancel()
     sidecarResponseSequence += 1
@@ -1200,7 +1212,13 @@ class PlaybackController(
                 sidecarRevision = it.sidecarRevision + if (resume) 1 else 0,
               )
             }
-            if (stranded != null && playlist && pendingSeek == null) goOnAt(before, error)
+            val said = stranded
+            if (said != null && !playlist) {
+              stranded = null
+              trackJob = null
+              said()
+            } else if (said != null && pendingSeek == null) goOnAt(before, error)
+            else if (seeking && pendingSeek == null) seekTo(before)
           }
         }
         return@launch
@@ -1213,6 +1231,12 @@ class PlaybackController(
       val keepAudio = change is TrackChange.Subtitle && sameItem
       val said = stranded.takeIf { sameItem }
       apply(descriptor, target = before, bumpRevision = !sameItem, addon = addon, keepAudio = keepAudio, subtitleChange = change is TrackChange.Subtitle)
+      if (seeking && sameItem) {
+        // The stream stayed where it was, so the place the change carried is still to be reached.
+        stranded = said
+        if (pendingSeek == null) seekTo(before)
+        return@launch
+      }
       lastPosition = before - streamStart
       if (said != null) {
         // This job still counts as a move while it runs, and what the player said would wait on it.

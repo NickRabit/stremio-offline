@@ -37,6 +37,7 @@ import cz.stremiooffline.tv.ui.player.TAG_OVERLAY_ROOT
 import cz.stremiooffline.tv.ui.shell.Section
 import cz.stremiooffline.tv.ui.shell.Shell
 import cz.stremiooffline.tv.ui.theme.Tokens
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -243,6 +244,22 @@ class LiveShellTest {
     preferences.playFromPhone = true
     compose.waitUntil(5_000) { api.open == 1 }
     assertEquals(2, api.connections)
+  }
+
+  @Test
+  fun `turning the setting off takes back a title that has not started yet`() {
+    val api = phone()
+    val sources = CompletableDeferred<Unit>()
+    api.streamsGates["movie:tt1"] = sources
+    mount(api)
+    api.say(movie)
+    compose.waitUntil(5_000) { api.streamsInFlight > 0 }
+    preferences.playFromPhone = false
+    compose.waitUntil(5_000) { api.open == 0 }
+    sources.complete(Unit)
+    compose.mainClock.advanceTimeBy(5_000)
+    compose.waitForIdle()
+    assertEquals(emptyList<String>(), api.startedSources)
   }
 
   @Test

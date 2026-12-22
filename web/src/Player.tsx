@@ -1984,8 +1984,9 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
     };
     const leaving = () => { const body = payload(); if (body) api.saveRemoteStateOnUnload(remoteItem.libraryId, remoteItem.itemId, { ...body, final: true }); };
     const timer = setInterval(send, 10_000);
+    saveNowRef.current = async () => { const body = payload(); if (body) await api.saveRemoteState(remoteItem.libraryId, remoteItem.itemId, { ...body, final: true }); };
     window.addEventListener("pagehide", leaving);
-    return () => { clearInterval(timer); window.removeEventListener("pagehide", leaving); send(true); };
+    return () => { saveNowRef.current = async () => undefined; clearInterval(timer); window.removeEventListener("pagehide", leaving); send(true); };
   }, [open, remoteItem, progressKey]);
 
   useEffect(() => {
@@ -2389,7 +2390,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
         lostRecoveredRef.current = false;
         hlsRef.current?.stopLoad();
         await saveNowRef.current().catch(() => undefined);
-        await api.stopPlayback(id).catch(() => undefined);
+        // The television cannot open a source that is still held here.
+        await api.stopPlayback(id).catch((failure) => { if (!isSessionGone(failure)) throw failure; });
       },
     });
     if (taken) closePlayerRef.current();

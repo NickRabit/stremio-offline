@@ -69,7 +69,9 @@ class LiveReceiverTest {
     override suspend fun open(request: LiveEvent.Play) {
       opened += request
       failure?.let { throw it }
+      opening()
     }
+    var opening: suspend () -> Unit = {}
     var dropped = 0
     override fun cancel(unopened: Boolean) { cancelled++; if (unopened) dropped++ }
   }
@@ -134,13 +136,20 @@ class LiveReceiverTest {
   @Test
   fun `another episode chosen on the television does not take the place of the sent one`() = rig {
     say(play().copy(title = LiveTitle.Title("series", "tt9", 1, 2)))
-    fun target(id: String) = receiver.dress(PlayTarget(key = "k", title = "E", resume = true, playedFor = id)).startAt
+    fun target(id: String, of: String = "tt9") = receiver.dress(PlayTarget(key = "k", title = "E", resume = true, playedFor = id), of).startAt
     assertEquals(42.0, target("tt9:1:2")!!, 0.0)
     assertEquals(42.0, target("other:77:2")!!, 0.0)
     assertNull(target("tt9:2:2"))
     // Whatever plays now is the viewer's own.
     assertNull(receiver.state())
     assertNull(target("tt9:1:2"))
+  }
+
+  @Test
+  fun `an episode of another series with the same number is not the sent one`() = rig {
+    say(play().copy(title = LiveTitle.Title("series", "tt9", 1, 2)))
+    assertNull(receiver.dress(PlayTarget(key = "k", title = "E", resume = true, playedFor = "other:77:2"), "tt8").startAt)
+    assertNull(receiver.state())
   }
 
   @Test
@@ -264,17 +273,32 @@ class LiveReceiverTest {
   }
 
   @Test
-  fun `a player the viewer starts while the sent title is still looked up is not the sent one`() = rig {
+  fun `a player the viewer starts while the sent title is still looked up stays`() = rig {
+    var opened = false
+    screens.opening = { delay(4_000); opened = true }
     say(play())
     val asked = receiver.state()!!.playId
-    val own = Port(shot.copy(title = "It"))
-    receiver.attach(own)
-    assertEquals("opening", receiver.state()?.phase)
-    receiver.detach(own)
-    receiver.dress(PlayTarget(key = "movie:tt1", title = "Heat", resume = true, playedFor = "tt1"))
-    receiver.attach(Port(shot))
-    assertEquals(asked, receiver.state()?.playId)
-    assertEquals("playing", receiver.state()?.phase)
+    receiver.attach(Port(shot.copy(title = "It")))
+    assertEquals("It", receiver.state()?.title)
+    assertNotEquals(asked, receiver.state()?.playId)
+    after(5_000)
+    assertFalse(opened)
+  }
+
+  @Test
+  fun `a title that may still start by itself never starts after the app left the screen`() = rig {
+    say(play())
+    receiver.choosing(settled = false)
+    assertEquals("choosing", receiver.state()?.phase)
+    receiver.away()
+    assertEquals(1, screens.cancelled)
+    // One that waits for the viewer's choice is still there when they come back.
+    say(play("play-0002"))
+    receiver.choosing(settled = false)
+    receiver.choosing()
+    receiver.away()
+    assertEquals(1, screens.cancelled)
+    assertEquals("choosing", receiver.state()?.phase)
   }
 
   @Test
