@@ -73,7 +73,8 @@ class MainActivity : AppCompatActivity() {
   override fun onStop() {
     AppLog.info("App stop")
     AppUpdater.get(this).onStop(
-      PlayerLeave.requested,
+      // Back out of the app finishes it without a leave hint.
+      PlayerLeave.requested || isFinishing,
       getSystemService(PowerManager::class.java).isInteractive,
     )
     super.onStop()

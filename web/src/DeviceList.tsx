@@ -92,13 +92,27 @@ function TvReport({ report, serverVersion, now }: { report: TvUpdateReport; serv
   </details>;
 }
 
-function updateRequestText(request: TvUpdateRequest): string {
+const UPDATE_RESULT_SHOWN_MS = 24 * 60 * 60_000;
+
+/** An ended request is news for a day; after that the TV's own report is all that still holds. */
+function updateRequestText(request: TvUpdateRequest, now: number): string | null {
+  const endedAt = request.state === "completed" ? request.finishedAt : request.state === "expired" ? request.expiresAt : null;
+  if (endedAt !== null && now - endedAt > UPDATE_RESULT_SHOWN_MS) return null;
   switch (request.state) {
     case "requested": return t("devices.updateRequestWaiting");
     case "delivered": return t("devices.updateRequestConfirming");
     case "acknowledged": return t("devices.updateRequestReceived");
     case "expired": return t(request.acknowledgedAt === null ? "devices.updateRequestExpired" : "devices.updateRequestTimedOut");
-    case "completed": return t("devices.updateRequestFinished");
+    case "completed": return updateOutcomeText(request.outcome);
+  }
+}
+
+function updateOutcomeText(outcome: TvUpdateRequest["outcome"]): string {
+  switch (outcome) {
+    case "staged": return t("devices.updateRequestStaged");
+    case "no-update": return t("devices.updateRequestNoUpdate");
+    case "disabled": return t("devices.updateRequestDisabled");
+    default: return t("devices.updateRequestFailed");
   }
 }
 
@@ -117,6 +131,7 @@ function DeviceRow({ device, serverVersion, now, twin, canRename, busy, onRename
   const unsupportedVersion = device.tvUpdate && !supportsTvUpdateRequest(device.tvUpdate.installed)
     ? device.tvUpdate.installed : null;
   const requestPending = ["requested", "delivered", "acknowledged"].includes(device.tvUpdateRequest?.state ?? "");
+  const requestText = device.tvUpdateRequest ? updateRequestText(device.tvUpdateRequest, now) : null;
   const place = device.home === null ? null : t(device.home ? "devices.home" : "devices.away");
   const details = [
     device.name ? deviceDescriptionText(device.description) : null,
@@ -138,8 +153,8 @@ function DeviceRow({ device, serverVersion, now, twin, canRename, busy, onRename
       {onRequestUpdate && unsupportedVersion && <small>{t("err.tvUpdateUnsupported", {
         version: unsupportedVersion, required: TV_UPDATE_REQUEST_MIN_VERSION,
       })}</small>}
-      {device.tvUpdateRequest && !device.remembered && <small role="status" aria-live="polite" aria-atomic="true"
-        className="device-update-request">{updateRequestText(device.tvUpdateRequest)}</small>}
+      {requestText && !device.remembered && <small role="status" aria-live="polite" aria-atomic="true"
+        className="device-update-request">{requestText}</small>}
     </div>
     {/* The addon link is rotated or ended where it is issued, not here. */}
     {device.kind !== "addon" && <div className="device-actions">

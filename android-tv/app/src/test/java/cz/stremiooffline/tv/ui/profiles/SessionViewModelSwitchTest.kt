@@ -118,6 +118,20 @@ class SessionViewModelSwitchTest {
   }
 
   @Test
+  fun `a switch that loses the server does not keep the previous account's session`() {
+    server.start()
+    val address = ServerAddress.parse(server.url("/").toString())!!
+    val store = MemoryStore(context)
+    val session = session(store)
+    store.serverUrl = address.display
+    store.saveSession(address.origin, "new-token")
+    server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
+    session.switchedProfile()
+
+    assertEquals(SessionState.Offline(address.display, signedOut = true), settle(session))
+  }
+
+  @Test
   fun `setAvatar updates the signed-in session`() {
     server.start()
     val address = ServerAddress.parse(server.url("/").toString())!!
@@ -568,7 +582,7 @@ class SessionViewModelSwitchTest {
     session.signOut()
     val state = settle(session)
 
-    assertEquals(SessionState.Offline(address.display), state)
+    assertEquals(SessionState.Offline(address.display, signedOut = true), state)
     assertNull(store.loadSession(address.origin))
     assertEquals("nas.device", store.loadDevice(address.origin))
   }

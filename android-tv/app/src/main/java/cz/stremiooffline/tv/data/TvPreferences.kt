@@ -2,7 +2,6 @@ package cz.stremiooffline.tv.data
 
 import android.content.Context
 import android.content.SharedPreferences
-import cz.stremiooffline.tv.update.UpdatePolicy
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -121,14 +120,6 @@ open class TvPreferences(context: Context) {
     get() = prefs.longOrNull(KEY_UPDATE_DEFERRED_AT)
     set(value) {
       prefs.edit().putLongOrRemove(KEY_UPDATE_DEFERRED_AT, value).apply()
-    }
-
-  var updateIntervalMinutes: Int
-    get() = prefs.getInt("update_interval_minutes", UpdatePolicy.DAY_MINUTES)
-      .takeIf { it in UpdatePolicy.checkIntervals } ?: UpdatePolicy.DAY_MINUTES
-    set(value) {
-      require(value in UpdatePolicy.checkIntervals)
-      prefs.edit().putInt("update_interval_minutes", value).apply()
     }
 
   open var updateLastCheckAt: Long?

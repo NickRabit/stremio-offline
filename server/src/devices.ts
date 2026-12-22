@@ -18,6 +18,7 @@ const ACTIVE_MS = 5 * 60_000;
 const WARNING_INTERVAL_MS = 60_000;
 const UPDATE_REQUEST_TTL_MS = 24 * HOUR_MS;
 const UPDATE_ACK_WINDOW_MS = 60 * 60_000;
+const UPDATE_REPORT_SAVE_MS = 6 * 60 * 60_000;
 const UPDATE_CLOCK_SKEW_MS = 5 * 60_000;
 const UPDATE_MAX_LIFETIME_MS = UPDATE_REQUEST_TTL_MS + UPDATE_ACK_WINDOW_MS;
 
@@ -55,6 +56,8 @@ export interface TvUpdateRequestView {
  *  of duplicated. Whether it still signs anybody in is decided when it is read. */
 interface DeviceRow {
   tvUpdate?: TvUpdate;
+  /** When the report on disk was made; later ones that said the same are only in memory. */
+  updateSavedAt?: number;
   updateRequest?: StoredTvUpdateRequest;
   reportChannel?: { id: string; sequence: number };
   id: string;
@@ -216,6 +219,11 @@ function updateRequestView(request: StoredTvUpdateRequest, now: number): TvUpdat
     finishedAt: request.finishedAt,
   };
 }
+
+const sameUpdate = (left: TvUpdate, right: TvUpdate): boolean => {
+  const facts = (update: TvUpdate) => JSON.stringify({ ...update, reportedAt: 0, checkedAt: 0, attemptedAt: 0 });
+  return facts(left) === facts(right);
+};
 
 function requestOutcome(update: TvUpdate): TvUpdateRequestOutcome | undefined {
   if (update.phase === "off") return "disabled";
@@ -478,8 +486,11 @@ export class DeviceRegistry {
       !Number.isSafeInteger(sequence) || sequence <= row.reportChannel.sequence) return false;
     row.reportChannel.sequence = sequence;
     const { requestId, ...snapshot } = update;
+    const before = row.tvUpdate;
+    row.updateSavedAt ??= before?.reportedAt;
     row.tvUpdate = snapshot;
     const request = row.updateRequest;
+    const requestBefore = JSON.stringify(request);
     const now = this.now();
     if (requestId && request?.id === requestId && request.deliveredAt !== null
       && request.expiresAt > now && request.finishedAt === null) {
@@ -493,7 +504,17 @@ export class DeviceRegistry {
         request.outcome = outcome;
       }
     }
-    this.write(row);
+    // An open TV checks every half hour. The list reads memory, so a report that only moves its times
+    // reaches the disk just often enough not to look stale after a restart.
+    if (!before || JSON.stringify(request) !== requestBefore || !sameUpdate(before, snapshot)
+      || snapshot.reportedAt - row.updateSavedAt! >= UPDATE_REPORT_SAVE_MS) {
+      row.updateSavedAt = snapshot.reportedAt;
+      // A write that failed is made up for by the next report, however little that one changes.
+      void this.save(row).catch((error: unknown) => {
+        row.updateSavedAt = 0;
+        this.warn("A TV update report could not be saved", error);
+      });
+    }
     return true;
   }
 

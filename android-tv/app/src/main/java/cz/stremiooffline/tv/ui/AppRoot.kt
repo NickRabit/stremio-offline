@@ -89,6 +89,7 @@ import cz.stremiooffline.tv.ui.theme.Tokens
 import cz.stremiooffline.tv.ui.theme.appBackground
 import cz.stremiooffline.tv.data.installPermission
 import cz.stremiooffline.tv.data.tvUpdateReport
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -97,6 +98,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import cz.stremiooffline.tv.update.AppUpdater
 import cz.stremiooffline.tv.update.LocalUpdates
+import cz.stremiooffline.tv.update.UpdateCheck
+import cz.stremiooffline.tv.update.UpdatePolicy
 import cz.stremiooffline.tv.watchnext.WatchNextPublisher
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -122,7 +125,23 @@ sealed interface SessionState {
     val catalogue: Boolean = false,
     val avatar: AvatarDto? = null,
   ) : SessionState
-  data class Offline(val server: String) : SessionState
+  /** [signedOut]: the session is gone, and only who may sign in next could not be asked. */
+  data class Offline(val server: String, val signedOut: Boolean = false) : SessionState
+}
+
+/** The account an update belongs to. */
+internal sealed interface UpdateScope {
+  /** Neither an unreachable server nor adding an account ends the session an update belongs to. */
+  data object Unchanged : UpdateScope
+  data object None : UpdateScope
+  data class Account(val server: String, val username: String) : UpdateScope
+}
+
+internal fun updateScope(state: SessionState): UpdateScope = when (state) {
+  SessionState.Loading, is SessionState.AddAccount -> UpdateScope.Unchanged
+  is SessionState.Offline -> if (state.signedOut) UpdateScope.None else UpdateScope.Unchanged
+  is SessionState.SignedIn -> UpdateScope.Account(state.api.serverAddress, state.username)
+  is SessionState.SignedOut, is SessionState.Chooser -> UpdateScope.None
 }
 
 class SessionViewModel(
@@ -261,7 +280,8 @@ class SessionViewModel(
     viewModelScope.launch {
       val api = ApiClient(address, CookieStore(address.origin, store), deviceName = deviceName)
       appContext?.let { WatchNextPublisher.clear(it) }
-      state = sessionState(api, address)
+      // Whoever was signed in before is not any more, even when the server drops out right after.
+      state = sessionState(api, address).let { if (it is SessionState.Offline) it.copy(signedOut = true) else it }
     }
   }
 
@@ -408,7 +428,7 @@ class SessionViewModel(
     } catch (cancelled: CancellationException) {
       throw cancelled
     } catch (error: ApiError) {
-      if (error.failure == ApiFailure.Unreachable) return SessionState.Offline(address.display)
+      if (error.failure == ApiFailure.Unreachable) return SessionState.Offline(address.display, signedOut = true)
       null
     } catch (_: Exception) {
       null
@@ -440,7 +460,18 @@ internal fun foregroundUpdateRequests(
   requests: Flow<TvUpdateRequestDto?>,
   resumed: Flow<Boolean>,
 ): Flow<TvUpdateRequestDto> =
-  combine(requests.filterNotNull(), resumed) { request, visible -> request.takeIf { visible } }.filterNotNull()
+  // Null goes through too: it says the request was consumed, so the next resume must not repeat it.
+  combine(requests, resumed) { request, visible -> request.takeIf { visible } }.filterNotNull()
+
+/** An open app keeps looking for a due check, so one that failed before the network came up is made
+ *  up for without leaving the app. [refresh] decides whether anything is due. */
+internal suspend fun refreshWhileResumed(resumed: Flow<Boolean>, refresh: () -> Unit) =
+  resumed.collectLatest { visible ->
+    while (visible) {
+      refresh()
+      delay(UpdatePolicy.CHECK_TICK_MS)
+    }
+  }
 
 @Composable
 @Suppress("DEPRECATION")
@@ -454,12 +485,14 @@ private fun AppContent() {
   val store = remember { SessionStore(context.applicationContext) }
   val session = viewModel<SessionViewModel>(factory = SessionViewModel.factory(store, context.applicationContext))
   val updater = LocalUpdates.current as? AppUpdater
-  val activeApi = (session.state as? SessionState.SignedIn)?.api
-  if (session.state !is SessionState.Loading) {
-    DisposableEffect(updater, activeApi) {
-      updater?.bindServer(activeApi?.serverAddress, activeApi)
-      onDispose { }
+  val scope = updateScope(session.state)
+  DisposableEffect(updater, scope) {
+    when (scope) {
+      UpdateScope.Unchanged -> Unit
+      UpdateScope.None -> updater?.bindServer(null)
+      is UpdateScope.Account -> updater?.bindServer(scope.server, scope.username)
     }
+    onDispose { }
   }
   when (val state = session.state) {
     SessionState.Loading -> Box(Modifier.fillMaxSize().appBackground())
@@ -526,15 +559,14 @@ private fun AppContent() {
 
     is SessionState.SignedIn -> {
       val lifecycleOwner = LocalLifecycleOwner.current
-      val updates = LocalUpdates.current
       val api = state.api
-      LaunchedEffect(api, updates) {
-        if (updates is AppUpdater) updates.refresh { api.serverVersion() }
-      }
       val reportVisible = remember(lifecycleOwner.lifecycle) {
         lifecycleOwner.lifecycle.currentStateFlow
           .map { it == Lifecycle.State.RESUMED }
           .distinctUntilChanged()
+      }
+      LaunchedEffect(api, updater) {
+        if (updater != null) refreshWhileResumed(reportVisible) { updater.refresh { api.serverVersion() } }
       }
       LaunchedEffect(api, updater, state.child) {
         if (updater != null && !state.child) {
@@ -548,7 +580,8 @@ private fun AppContent() {
         if (updater != null && !state.child) {
           combine(api.updateChannel, updater.state, updater.check, updater.updateRequestId, reportVisible) {
               channel, update, check, requestId, visible ->
-            if (visible) channel?.let { it to tvUpdateReport(update, check, context.installPermission(), requestId) } else null
+            // The result follows at once, and each accepted report is a write on the server's disk.
+            if (visible && check.result != UpdateCheck.CHECKING) channel?.let { it to tvUpdateReport(update, check, context.installPermission(), requestId) } else null
           }.conflate().collect { report ->
             if (report == null) return@collect
             var retryMs = 2_000L
@@ -577,11 +610,10 @@ private fun AppContent() {
           }
         }
       }
-      DisposableEffect(lifecycleOwner, api, updates) {
+      DisposableEffect(lifecycleOwner, api) {
         val observer = LifecycleEventObserver { _, event ->
           if (event == Lifecycle.Event.ON_RESUME) {
             session.refreshPolicy()
-            if (updates is AppUpdater) updates.refresh { api.serverVersion() }
           }
         }
         lifecycleOwner.lifecycle.addObserver(observer)

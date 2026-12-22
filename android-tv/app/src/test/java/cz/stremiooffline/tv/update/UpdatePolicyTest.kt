@@ -31,7 +31,11 @@ class UpdatePolicyTest {
     assertFalse(UpdatePolicy.checkDue(10, 10 + UpdatePolicy.CHECK_INTERVAL_MS - 1))
     assertTrue(UpdatePolicy.checkDue(10, 10 + UpdatePolicy.CHECK_INTERVAL_MS))
 
+    assertFalse(UpdatePolicy.checkDue(10, 10 + UpdatePolicy.UNANSWERED_INTERVAL_MS - 1, answered = false))
+    assertTrue(UpdatePolicy.checkDue(10, 10 + UpdatePolicy.UNANSWERED_INTERVAL_MS, answered = false))
+
     assertTrue(UpdatePolicy.retryDue(null, 10))
+    assertTrue(UpdatePolicy.retryDue(10, 9))
     assertFalse(UpdatePolicy.retryDue(10, 10 + UpdatePolicy.RETRY_INTERVAL_MS - 1))
     assertTrue(UpdatePolicy.retryDue(10, 10 + UpdatePolicy.RETRY_INTERVAL_MS))
     assertFalse(UpdatePolicy.retryDue(10, 10 + UpdatePolicy.RETRY_INTERVAL_MS, attempts = 2))
@@ -40,6 +44,15 @@ class UpdatePolicyTest {
     assertTrue(UpdatePolicy.offerDue(null, 10))
     assertFalse(UpdatePolicy.offerDue(10, 10 + UpdatePolicy.OFFER_INTERVAL_MS - 1))
     assertTrue(UpdatePolicy.offerDue(10, 10 + UpdatePolicy.OFFER_INTERVAL_MS))
+  }
+
+  @Test
+  fun `the idle backup waits for the screen to go off for a day`() {
+    assertEquals(IdleStep.Wait, UpdatePolicy.idleStep(current = true, ageMs = 0, interactive = true))
+    assertEquals(IdleStep.Install, UpdatePolicy.idleStep(current = true, ageMs = UpdatePolicy.IDLE_INSTALL_WINDOW_MS, interactive = false))
+    assertEquals(IdleStep.Drop, UpdatePolicy.idleStep(current = true, ageMs = UpdatePolicy.IDLE_INSTALL_WINDOW_MS + 1, interactive = true))
+    assertEquals(IdleStep.Drop, UpdatePolicy.idleStep(current = true, ageMs = -1, interactive = false))
+    assertEquals(IdleStep.Drop, UpdatePolicy.idleStep(current = false, ageMs = 0, interactive = false))
   }
 
   @Test

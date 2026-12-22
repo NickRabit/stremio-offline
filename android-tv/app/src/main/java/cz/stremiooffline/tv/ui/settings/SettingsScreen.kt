@@ -54,8 +54,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.res.pluralStringResource
-import cz.stremiooffline.tv.update.UpdatePolicy
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -148,7 +146,7 @@ const val TagSettingsRowDevice = "settings_row_device"
 const val TagSettingsRowVersion = "settings_row_version"
 const val TagSettingsRowAutoUpdate = "settings_row_auto_update"
 const val TagSettingsRowInstallPermission = "settings_row_install_permission"
-const val TagSettingsRowInstallUpdate = "settings_row_install_update"
+const val TagSettingsRowUpdateAction = "settings_row_update_action"
 const val TagSettingsRowDiagnostics = "settings_row_diagnostics"
 const val TagSettingsPanel = "settings_panel"
 const val TagSettingsSignOutCancel = "settings_sign_out_cancel"
@@ -280,7 +278,6 @@ fun SettingsRoute(
   // in the account settings the screen patches.
   val preferences = remember(context) { TvPreferences(context) }
   var preferConversion by remember(preferences) { mutableStateOf(preferences.preferConversion) }
-  var updateInterval by remember(preferences) { mutableStateOf(preferences.updateIntervalMinutes) }
   var idleScreenMinutes by remember(preferences) { mutableStateOf(preferences.idleScreenMinutes) }
   var playFromPhone by remember(preferences) { mutableStateOf(preferences.playFromPhone) }
   var deviceStreamSort by remember(preferences) { mutableStateOf(preferences.deviceStreamSort) }
@@ -312,12 +309,6 @@ fun SettingsRoute(
     autoUpdate = if (child || updates === NoUpdates) null else updateEnabled,
     updateState = updateState,
     onToggleAutoUpdate = { updates.setEnabled(!updateEnabled) },
-    updateInterval = updateInterval,
-    onUpdateInterval = {
-      val choices = UpdatePolicy.checkIntervals
-      updateInterval = choices[(choices.indexOf(updateInterval) + 1) % choices.size]
-      preferences.updateIntervalMinutes = updateInterval
-    },
     check = check,
     onCheck = updates::checkNow,
     installBlocked = installBlocked,
@@ -424,8 +415,6 @@ fun SettingsScreen(
   autoUpdate: Boolean? = null,
   updateState: UpdateState = UpdateState.Off,
   onToggleAutoUpdate: () -> Unit = {},
-  updateInterval: Int = UpdatePolicy.DAY_MINUTES,
-  onUpdateInterval: () -> Unit = {},
   onInstallUpdate: () -> Unit = {},
   check: UpdateCheck? = null,
   onCheck: () -> Unit = {},
@@ -606,34 +595,6 @@ fun SettingsScreen(
   val passthroughLine = passthroughLabels(capabilities).let {
     if (it.isEmpty()) "" else stringResource(R.string.tv_passthrough) + " " + it.joinToString(" · ")
   }
-  val autoUpdateNote = if (autoUpdate != true) {
-    stringResource(R.string.tv_auto_update_note)
-  } else {
-    when (updateState) {
-      UpdateState.Off, UpdateState.Current -> stringResource(when (check?.result) {
-        UpdateCheck.CHECKING -> R.string.tv_update_checking
-        UpdateCheck.INVALID -> R.string.tv_update_invalid_version
-        UpdateCheck.UNAVAILABLE -> R.string.tv_update_unreachable
-        UpdateCheck.OK -> R.string.tv_update_no_update
-        else -> R.string.tv_auto_update_note
-      })
-      is UpdateState.Downloading -> stringResource(R.string.tv_update_downloading, updateState.version)
-      is UpdateState.Ready -> stringResource(
-        if (updateState.silent && !installBlocked) R.string.tv_update_ready_silent else R.string.tv_update_ready_confirm,
-        updateState.version,
-      )
-      is UpdateState.NeedsConfirmation -> stringResource(R.string.tv_update_ready_confirm, updateState.version)
-      is UpdateState.Installing -> stringResource(R.string.tv_update_installing, updateState.version)
-      is UpdateState.Failed -> when (updateState.failure) {
-        UpdateFailure.Install -> stringResource(R.string.tv_update_failed_install, updateState.version)
-        UpdateFailure.Download -> stringResource(R.string.tv_update_network)
-        UpdateFailure.Storage -> stringResource(R.string.tv_update_storage)
-        UpdateFailure.Verify -> stringResource(R.string.tv_update_verify)
-        UpdateFailure.NotPublished -> stringResource(R.string.tv_update_unpublished)
-      }
-    }
-  }
-
   Column(
     // The list grew past one screen; it scrolls so the bottom rows still take focus.
     modifier = Modifier.fillMaxSize().padding(start = Tokens.SafeX, top = Tokens.SafeY).verticalScroll(rememberScrollState()),
@@ -899,7 +860,7 @@ fun SettingsScreen(
       if (autoUpdate != null) {
         ToggleRow(
           label = stringResource(R.string.tv_auto_update),
-          note = autoUpdateNote,
+          note = stringResource(R.string.tv_auto_update_note),
           value = stringResource(if (autoUpdate) R.string.tv_on else R.string.tv_off),
           onToggle = onToggleAutoUpdate,
           modifier = Modifier.testTag(TagSettingsRowAutoUpdate).then(
@@ -916,51 +877,8 @@ fun SettingsScreen(
           modifier = Modifier.testTag(TagSettingsRowInstallPermission),
         )
       }
-      if (autoUpdate == true && check?.result !in setOf(UpdateCheck.UNAVAILABLE, UpdateCheck.INVALID) && (
-          updateState is UpdateState.Ready ||
-            updateState is UpdateState.NeedsConfirmation ||
-            // Kept while installing so the focused row does not vanish under the D-pad.
-            updateState is UpdateState.Installing ||
-            updateState is UpdateState.Failed && updateState.failure == UpdateFailure.Install
-          )
-      ) {
-        val version = updateState.versionOrNull().orEmpty()
-        DiagnosticsRow(
-          label = stringResource(R.string.tv_update_install, version),
-          note = if (installBlocked) stringResource(R.string.tv_update_permission) else stringResource(
-            if (updateState is UpdateState.Ready && updateState.silent) R.string.tv_update_install_silent_note
-            else R.string.tv_update_install_confirm_note,
-          ),
-          value = null,
-          onClick = onInstallUpdate,
-          modifier = Modifier.testTag(TagSettingsRowInstallUpdate),
-        )
-      }
       if (autoUpdate == true) {
-        val days = updateInterval / UpdatePolicy.DAY_MINUTES
-        ToggleRow(
-          label = stringResource(R.string.tv_update_interval),
-          note = stringResource(R.string.tv_update_interval_note),
-          value = if (days == 0) stringResource(R.string.episodes_minutes, updateInterval.toString())
-            else pluralStringResource(R.plurals.rules_wait_days, days, days),
-          onToggle = onUpdateInterval,
-          modifier = Modifier.testTag("settings_row_update_interval"),
-        )
-      }
-      if (autoUpdate == true && check != null) {
-        DiagnosticsRow(
-          label = stringResource(R.string.tv_update_check_now),
-          note = stringResource(when (check.result) {
-            UpdateCheck.CHECKING -> R.string.tv_update_checking
-            UpdateCheck.INVALID -> R.string.tv_update_invalid_version
-            UpdateCheck.UNAVAILABLE -> R.string.tv_update_unreachable
-            UpdateCheck.OK if updateState == UpdateState.Current -> R.string.tv_update_no_update
-            else -> R.string.tv_auto_update_note
-          }),
-          value = null,
-          onClick = onCheck,
-          modifier = Modifier.testTag("settings_row_check_update"),
-        )
+        UpdateActionRow(updateState, check, installBlocked, onCheck = onCheck, onInstall = onInstallUpdate)
       }
       DiagnosticsRow(
         label = stringResource(R.string.tv_send_diagnostics),
@@ -1210,6 +1128,54 @@ fun SettingsScreen(
       modifier = Modifier.testTag(TagSettingsPanel),
     )
   }
+}
+
+/**
+ * The one update action: it checks, says how that went, and becomes the install once there is
+ * something to install. A single row, so focus stays put while the state moves under the D-pad, and
+ * a function of its own, because SettingsScreen is near ART's size limit.
+ */
+@Composable
+private fun UpdateActionRow(
+  state: UpdateState,
+  check: UpdateCheck?,
+  installBlocked: Boolean,
+  onCheck: () -> Unit,
+  onInstall: () -> Unit,
+) {
+  val installable = check?.result != UpdateCheck.INVALID && (
+    state is UpdateState.Ready || state is UpdateState.NeedsConfirmation || state is UpdateState.Installing ||
+      state is UpdateState.Failed && state.failure == UpdateFailure.Install
+    )
+  val version = state.versionOrNull().orEmpty()
+  DiagnosticsRow(
+    label = if (installable) stringResource(R.string.tv_update_install, version) else stringResource(R.string.tv_update_check_now),
+    note = when {
+      check?.result == UpdateCheck.INVALID -> stringResource(R.string.tv_update_invalid_version)
+      state is UpdateState.Installing -> stringResource(R.string.tv_update_installing, version)
+      installable && installBlocked -> stringResource(R.string.tv_update_permission)
+      state is UpdateState.Ready && state.silent ->
+        stringResource(R.string.tv_update_install_silent_note) + " " + stringResource(R.string.tv_update_ready_silent)
+      state is UpdateState.Ready || state is UpdateState.NeedsConfirmation ->
+        stringResource(R.string.tv_update_install_confirm_note)
+      check?.result == UpdateCheck.CHECKING -> stringResource(R.string.tv_update_checking)
+      state is UpdateState.Downloading -> stringResource(R.string.tv_update_downloading, version)
+      // A failure stands until a later check answers; an unreachable server is the newer news.
+      check?.result == UpdateCheck.UNAVAILABLE && !installable -> stringResource(R.string.tv_update_unreachable)
+      state is UpdateState.Failed -> when (state.failure) {
+        UpdateFailure.Install -> stringResource(R.string.tv_update_failed_install, version)
+        UpdateFailure.Download -> stringResource(R.string.tv_update_network)
+        UpdateFailure.Storage -> stringResource(R.string.tv_update_storage)
+        UpdateFailure.Verify -> stringResource(R.string.tv_update_verify)
+        UpdateFailure.NotPublished -> stringResource(R.string.tv_update_unpublished)
+      }
+      check?.result == UpdateCheck.OK -> stringResource(R.string.tv_update_no_update)
+      else -> ""
+    },
+    value = null,
+    onClick = if (installable) onInstall else onCheck,
+    modifier = Modifier.testTag(TagSettingsRowUpdateAction),
+  )
 }
 
 @Composable

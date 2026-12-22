@@ -574,6 +574,83 @@ test("a previous TV report cannot finish a request while the new check is still 
   assert.equal(finished.outcome, "staged");
 });
 
+test("a report that only moves its times is written every six hours, a change at once", async (t) => {
+  const { registry, database, clock, settle, reopen } = await setup(t);
+  const user = account();
+  const info = session({ device: "tv" });
+  seen(registry, info, user, true);
+  const channel = registry.openReportChannel(info, user)!;
+  let sequence = 0;
+  const start = clock.value;
+  const report = async (minutes: number, over: object = {}) => {
+    clock.value = start + minutes * 60_000;
+    assert.ok(registry.reportUpdate(info, user, channel, ++sequence, {
+      model: "TV", sdk: 31, installed: "0.7.292", target: null, installPermission: "allowed", check: "ok", phase: "idle",
+      failure: null, checkedAt: clock.value, attemptedAt: clock.value, reportedAt: clock.value, ...over,
+    }));
+    await settle();
+    const [row] = await database.all<{ tv_update: string }>("SELECT tv_update FROM devices");
+    return (JSON.parse(row!.tv_update).reportedAt - start) / 60_000;
+  };
+
+  assert.equal(await report(0), 0);
+  assert.equal(await report(30), 0);
+  assert.equal(registry.list(user.id, [user], { playing: new Set() })[0]!.tvUpdate!.reportedAt, clock.value);
+  assert.equal(await report(60, { phase: "ready", target: "0.7.293" }), 60);
+  assert.equal(await report(90, { phase: "ready", target: "0.7.293" }), 60);
+  assert.equal(await report(60 + 360, { phase: "ready", target: "0.7.293" }), 420);
+
+  // A restart counts from the report on disk, not from the last one it heard.
+  const restored = new DeviceRegistry({ now: () => clock.value, homeNetworks: () => [] });
+  const reopened = await reopen();
+  await restored.attachDatabase(reopened);
+  const next = restored.openReportChannel(info, user)!;
+  for (const minutes of [450, 600, 779, 780]) {
+    clock.value = start + minutes * 60_000;
+    assert.ok(restored.reportUpdate(info, user, next, minutes, {
+      model: "TV", sdk: 31, installed: "0.7.292", target: "0.7.293", installPermission: "allowed", check: "ok", phase: "ready",
+      failure: null, checkedAt: clock.value, attemptedAt: clock.value, reportedAt: clock.value,
+    }));
+    await restored.flush();
+    const [row] = await reopened.all<{ tv_update: string }>("SELECT tv_update FROM devices");
+    assert.equal((JSON.parse(row!.tv_update).reportedAt - start) / 60_000, minutes === 780 ? 780 : 420);
+  }
+});
+
+test("a report the database refused is written by the next one", async (t) => {
+  const { registry, database, clock, settle } = await setup(t);
+  const user = account();
+  const info = session({ device: "tv" });
+  let refuse = false;
+  await registry.attachDatabase({
+    get info() { return database.info; },
+    get state() { return database.state; },
+    run: (sql, params) => refuse ? Promise.reject(new Error("disk full")) : database.run(sql, params),
+    get: (sql, params) => database.get(sql, params),
+    all: (sql, params) => database.all(sql, params),
+    batch: (statements) => database.batch(statements),
+    close: () => database.close(),
+  });
+  seen(registry, info, user, true);
+  const channel = registry.openReportChannel(info, user)!;
+  await settle();
+  const report = async (sequence: number) => {
+    clock.value += 30 * 60_000;
+    assert.ok(registry.reportUpdate(info, user, channel, sequence, {
+      model: "TV", sdk: 31, installed: "0.7.292", target: "0.7.293", installPermission: "allowed", check: "ok", phase: "ready",
+      failure: null, checkedAt: clock.value, attemptedAt: clock.value, reportedAt: clock.value,
+    }));
+    await settle();
+    const [row] = await database.all<{ tv_update: string | null }>("SELECT tv_update FROM devices");
+    return row!.tv_update && JSON.parse(row!.tv_update).phase;
+  };
+
+  refuse = true;
+  assert.equal(await report(1), null);
+  refuse = false;
+  assert.equal(await report(2), "ready");
+});
+
 test("a malformed stored update request cannot become a permanent command", async (t) => {
   const { registry, database, settle, reopen, clock } = await setup(t);
   const user = account();

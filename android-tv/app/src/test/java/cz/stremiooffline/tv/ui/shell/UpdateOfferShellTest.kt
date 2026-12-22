@@ -34,6 +34,7 @@ import cz.stremiooffline.tv.update.FakeUpdateController
 import cz.stremiooffline.tv.update.LocalUpdates
 import cz.stremiooffline.tv.update.TagUpdateOffer
 import cz.stremiooffline.tv.update.TagUpdateOfferInstall
+import cz.stremiooffline.tv.update.UpdateCheck
 import cz.stremiooffline.tv.update.UpdateState
 import kotlinx.serialization.json.JsonObject
 import org.junit.After
@@ -44,6 +45,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -105,6 +107,7 @@ class UpdateOfferShellTest {
     val updates = FakeUpdateController(state = UpdateState.NeedsConfirmation(version)).apply {
       offerDue = true
     }
+    allowInstalls(true)
     mount(updates)
 
     untilTag(TagUpdateOffer)
@@ -115,6 +118,39 @@ class UpdateOfferShellTest {
 
     compose.onNodeWithTag(TagUpdateOffer).assertDoesNotExist()
     assertEquals(1, updates.installNowCalls)
+  }
+
+  @Test
+  fun `Update asks for the install permission first when Android blocks it`() {
+    val updates = FakeUpdateController(state = UpdateState.NeedsConfirmation(version)).apply {
+      offerDue = true
+    }
+    allowInstalls(false)
+    mount(updates)
+    untilTag(TagUpdateOffer)
+
+    press(Key.DirectionCenter)
+
+    assertEquals(0, updates.installNowCalls)
+    scenario.onActivity { activity ->
+      assertEquals(
+        android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+        shadowOf(activity).nextStartedActivity.action,
+      )
+    }
+  }
+
+  @Test
+  fun `a child account sees neither the offer nor its dot`() {
+    val updates = FakeUpdateController(state = UpdateState.NeedsConfirmation(version)).apply {
+      offerDue = true
+    }
+    mount(updates, child = true)
+
+    frames(10)
+
+    compose.onNodeWithTag(TagUpdateOffer).assertDoesNotExist()
+    compose.onNodeWithTag("update_pending", useUnmergedTree = true).assertDoesNotExist()
   }
 
   @Test
@@ -147,6 +183,12 @@ class UpdateOfferShellTest {
     frames(3)
     compose.onNode(isFocused()).assertExists()
     assertEquals(0, updates.installNowCalls)
+    // The next check of the open app reports, and the closed offer stays closed.
+    updates.check.value = UpdateCheck(UpdateCheck.CHECKING, 1, null)
+    frames(3)
+    updates.check.value = UpdateCheck(UpdateCheck.UNAVAILABLE, 1, null)
+    frames(3)
+    compose.onNodeWithTag(TagUpdateOffer).assertDoesNotExist()
     selectSection(Section.Catalog)
     selectSection(Section.Home)
     untilTag(TagUpdateOffer)
@@ -232,6 +274,11 @@ class UpdateOfferShellTest {
     compose.onNodeWithTag(TagIdleScreen).assertDoesNotExist()
   }
 
+  private fun allowInstalls(allowed: Boolean) {
+    val application: android.app.Application = ApplicationProvider.getApplicationContext()
+    shadowOf(application.packageManager).setCanRequestPackageInstalls(allowed)
+  }
+
   private fun preferences(): TvPreferences =
     TvPreferences(ApplicationProvider.getApplicationContext<Context>())
 
@@ -239,11 +286,12 @@ class UpdateOfferShellTest {
     updates: FakeUpdateController,
     api: FakeTvApi = FakeTvApi(),
     start: Section = Section.Home,
+    child: Boolean = false,
   ) {
     scenario.onActivity { activity ->
       activity.setContent {
         CompositionLocalProvider(LocalUpdates provides updates) {
-          Shell(start = start, api = api, username = "demo", onSignOut = {}, idleNow = { clock })
+          Shell(start = start, api = api, username = "demo", onSignOut = {}, child = child, idleNow = { clock })
         }
       }
     }

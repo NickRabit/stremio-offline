@@ -13,7 +13,10 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.android.asCoroutineDispatcher
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -112,32 +115,24 @@ class AppUpdaterTest {
   }
 
   @Test
-  fun `two weeks suppress checks across restarts but not browser and manual requests`() = runTest(dispatcher) {
-    preferences.updateIntervalMinutes = 14 * 1440
+  fun `the interval holds back open-app checks but not browser and manual requests or another server`() = runTest(dispatcher) {
     var checks = 0
-    val first = updater()
-    first.bindServer("https://tv.example", Any())
-    first.refresh { checks++; APP_VERSION }
+    val updater = updater()
+    updater.bindServer("https://tv.example", Any())
+    updater.refresh { checks++; APP_VERSION }
     runCurrent()
-    now += 14 * 86_400_000L - 1
-    val second = updater()
-    second.bindServer("https://tv.example", Any())
-    second.refresh { checks++; TARGET }
+    updater.refresh { checks++; APP_VERSION }
     runCurrent()
     assertEquals(1, checks)
-    now++
-    second.refresh { checks++; APP_VERSION }
+    updater.checkNow()
     runCurrent()
-    assertEquals(2, checks)
-    second.checkNow()
+    updater.requestUpdate("a".repeat(24)) { checks++; APP_VERSION }
     runCurrent()
-    second.requestUpdate("a".repeat(24)) { checks++; APP_VERSION }
+    assertEquals(3, checks)
+    updater.bindServer("https://other.example", Any())
+    updater.refresh { checks++; APP_VERSION }
     runCurrent()
     assertEquals(4, checks)
-    second.bindServer("https://other.example", Any())
-    second.refresh { checks++; APP_VERSION }
-    runCurrent()
-    assertEquals(5, checks)
   }
 
   @Test
@@ -161,16 +156,25 @@ class AppUpdaterTest {
   }
 
   @Test
-  fun `a deferred offer respects the longer local interval`() = runTest(dispatcher) {
-    preferences.updateIntervalMinutes = 14 * 1440
-    val updater = readyUpdater(30)
+  fun `Later holds for a day across releases until somebody asks again`() = runTest(dispatcher) {
+    val updater = updater(sdk = 30)
+    updater.bindServer("https://tv.example", Any())
+    updater.refresh { TARGET }
+    runCurrent()
     updater.deferOffer(TARGET)
     updater.refresh(force = true) { "0.7.273" }
     runCurrent()
     assertEquals(UpdateState.Ready("0.7.273", silent = false), updater.state.value)
-    now += 13 * 86_400_000L
     assertFalse(updater.offerDue())
-    now += 86_400_000L
+
+    updater.requestUpdate("a".repeat(24)) { "0.7.273" }
+    runCurrent()
+    assertTrue(updater.offerDue())
+
+    updater.deferOffer("0.7.273")
+    assertFalse(updater.offerDue())
+    updater.checkNow()
+    runCurrent()
     assertTrue(updater.offerDue())
   }
 
@@ -240,7 +244,7 @@ class AppUpdaterTest {
   }
 
   @Test
-  fun `default interval survives a new updater and expires after one day`() = runTest(dispatcher) {
+  fun `the check interval survives a new updater`() = runTest(dispatcher) {
     val first = updater()
     var asks = 0
     first.refresh {
@@ -275,29 +279,166 @@ class AppUpdaterTest {
   }
 
   @Test
-  fun `unavailable check keeps the staged update but blocks automatic commit until reconfirmed`() = runTest(dispatcher) {
-    val updater = readyUpdater(sdk = 31)
+  fun `an unreachable server is asked again after two minutes`() = runTest(dispatcher) {
+    val updater = updater()
+    updater.bindServer("https://tv.example", Any())
+    updater.refresh { error("no network yet") }
+    runCurrent()
+    assertEquals(UpdateCheck.UNAVAILABLE, updater.check.value.result)
+
+    now += UpdatePolicy.UNANSWERED_INTERVAL_MS - 1
+    updater.refresh { TARGET }
+    runCurrent()
+    assertEquals(UpdateState.Current, updater.state.value)
+    now += 1
+    updater.refresh { TARGET }
+    runCurrent()
+    assertEquals(UpdateState.Ready(TARGET, silent = true), updater.state.value)
+  }
+
+  @Test
+  fun `an unreachable server leaves a staged update offered and installable`() = runTest(dispatcher) {
+    val updater = updater(sdk = 30)
+    updater.bindServer("https://tv.example", Any())
+    updater.refresh { TARGET }
+    runCurrent()
 
     updater.refresh(force = true) { error("server unavailable") }
     runCurrent()
 
-    assertEquals(UpdateState.Ready(TARGET, silent = true), updater.state.value)
     assertEquals(UpdateCheck.UNAVAILABLE, updater.check.value.result)
-    assertEquals(now, updater.check.value.attemptedAt)
-    assertNull(updater.check.value.checkedAt)
-    updater.onStop(userLeaving = true, screenInteractive = true)
-    advanceTimeBy(UpdatePolicy.COMMIT_DELAY_MS)
-    runCurrent()
-    assertTrue(installer.commits.isEmpty())
-
-    updater.refresh(force = true) { TARGET }
-    runCurrent()
-    assertEquals(UpdateCheck.OK, updater.check.value.result)
-    assertEquals(now, updater.check.value.checkedAt)
-    updater.onStop(userLeaving = true, screenInteractive = true)
-    advanceTimeBy(UpdatePolicy.COMMIT_DELAY_MS)
+    assertTrue(updater.offerDue())
+    updater.installNow()
     runCurrent()
     assertEquals(1, installer.commits.size)
+  }
+
+  @Test
+  fun `after a failed check the automatic install asks the server once more`() = runTest(dispatcher) {
+    for ((answer, commits) in listOf(TARGET to 1, APP_VERSION to 0, null to 0)) {
+      setUp()
+      val updater = updater()
+      updater.bindServer("https://tv.example", Any())
+      updater.refresh { TARGET }
+      runCurrent()
+      var up = false
+      updater.refresh(force = true) { if (up && answer != null) answer else error("server unavailable") }
+      runCurrent()
+      up = true
+      updater.onStop(userLeaving = true, screenInteractive = true)
+      advanceTimeBy(UpdatePolicy.COMMIT_DELAY_MS)
+      runCurrent()
+      assertEquals("$answer", commits, installer.commits.size)
+    }
+  }
+
+  @Test
+  fun `a check that fails after the app was left still schedules the staged update`() = runTest(dispatcher) {
+    val updater = updater()
+    updater.bindServer("https://tv.example", Any())
+    updater.refresh { TARGET }
+    runCurrent()
+    val gate = CompletableDeferred<Unit>()
+    var asks = 0
+    updater.refresh(force = true) {
+      if (asks++ == 0) { gate.await(); error("server unavailable") }
+      TARGET
+    }
+    runCurrent()
+    updater.onStop(userLeaving = true, screenInteractive = true)
+    gate.complete(Unit)
+    runCurrent()
+    advanceTimeBy(UpdatePolicy.COMMIT_DELAY_MS)
+    runCurrent()
+
+    assertEquals(1, installer.commits.size)
+  }
+
+  @Test
+  fun `install does not wait for a check in flight`() = runTest(dispatcher) {
+    val updater = updater(sdk = 30)
+    updater.bindServer("https://tv.example", Any())
+    updater.refresh { TARGET }
+    runCurrent()
+    val gate = CompletableDeferred<String>()
+    updater.refresh(force = true) { gate.await() }
+    runCurrent()
+    assertEquals(UpdateCheck.CHECKING, updater.check.value.result)
+
+    updater.installNow()
+    gate.complete(TARGET)
+    runCurrent()
+
+    assertEquals(1, installer.commits.size)
+    assertEquals(UpdateState.Installing(TARGET), updater.state.value)
+    assertEquals(UpdateCheck.OK, updater.check.value.result)
+  }
+
+  @Test
+  fun `a process that dies while downloading asks again at the next launch`() = runTest(dispatcher) {
+    downloader.block()
+    val first = updater()
+    first.bindServer("https://tv.example", Any())
+    first.refresh { TARGET }
+    runCurrent()
+    assertEquals(UpdateState.Downloading(TARGET), first.state.value)
+
+    downloader = FakeDownloader()
+    val next = updater()
+    next.bindServer("https://tv.example", Any())
+    next.refresh { TARGET }
+    runCurrent()
+
+    assertEquals(UpdateState.Ready(TARGET, silent = true), next.state.value)
+  }
+
+  @Test
+  fun `an answered check is never published beside an idle state while an update follows`() = runTest(dispatcher) {
+    for (cached in listOf(false, true)) {
+      setUp()
+      if (cached) {
+        updatesDir.mkdirs()
+        updatesDir.resolve(UpdatePolicy.assetName(TARGET)).writeText("apk")
+      }
+      val updater = updater()
+      val idle = mutableListOf<UpdateCheck>()
+      val watch = launch(UnconfinedTestDispatcher(testScheduler)) { updater.check.collect { if (it.result == UpdateCheck.OK && updater.state.value == UpdateState.Current) idle += it } }
+      updater.refresh { TARGET }
+      runCurrent()
+      assertEquals(UpdateState.Ready(TARGET, silent = true), updater.state.value)
+      assertTrue(idle.isEmpty())
+      watch.cancel()
+    }
+  }
+
+  @Test
+  fun `a browser request is not paired with the previous check`() = runTest(dispatcher) {
+    val updater = updater()
+    updater.refresh { APP_VERSION }
+    runCurrent()
+    val gate = CompletableDeferred<String>()
+
+    updater.requestUpdate("a".repeat(24)) { gate.await() }
+
+    assertEquals(UpdateCheck.CHECKING, updater.check.value.result)
+    assertEquals("a".repeat(24), updater.updateRequestId.value)
+    gate.complete(APP_VERSION)
+    runCurrent()
+    assertEquals(UpdateCheck.OK, updater.check.value.result)
+  }
+
+  @Test
+  fun `a failure stored by a clock running ahead does not hold retries back`() = runTest(dispatcher) {
+    downloader.result = DownloadResult.Failed("offline")
+    val updater = updater()
+    now += 30 * 86_400_000L
+    updater.refresh { TARGET }
+    runCurrent()
+    now -= 30 * 86_400_000L
+    updater.refresh { TARGET }
+    runCurrent()
+
+    assertEquals(2, downloader.calls.size)
   }
 
   @Test
@@ -331,7 +472,6 @@ class AppUpdaterTest {
 
   @Test
   fun `a failed download backs off for six hours after the first retry`() = runTest(dispatcher) {
-    preferences.updateIntervalMinutes = 30
     downloader.result = DownloadResult.Failed("offline")
     val updater = updater()
 
@@ -424,7 +564,6 @@ class AppUpdaterTest {
 
   @Test
   fun `a missing release waits an hour before another download across restarts`() = runTest(dispatcher) {
-    preferences.updateIntervalMinutes = 30
     downloader.result = DownloadResult.NotFound
     val first = updater()
     first.refresh { TARGET }
@@ -698,7 +837,7 @@ class AppUpdaterTest {
   }
 
   @Test
-  fun `dreaming before the delay prevents a silent commit`() = runTest(dispatcher) {
+  fun `a screensaver holds the install back until it ends`() = runTest(dispatcher) {
     val updater = readyUpdater(sdk = 31)
     updater.refresh(force = true) { TARGET }
     runCurrent()
@@ -706,6 +845,42 @@ class AppUpdaterTest {
     runCurrent()
 
     updater.onDreaming(true)
+    advanceTimeBy(UpdatePolicy.COMMIT_DELAY_MS)
+    runCurrent()
+    assertTrue(installer.commits.isEmpty())
+
+    updater.onDreaming(false)
+    advanceTimeBy(UpdatePolicy.COMMIT_DELAY_MS)
+    runCurrent()
+    assertEquals(1, installer.commits.size)
+  }
+
+  @Test
+  fun `a TV going to sleep from the screensaver installs whichever broadcast comes first`() = runTest(dispatcher) {
+    for (screenFirst in listOf(false, true)) {
+      setUp()
+      val updater = readyUpdater(sdk = 31)
+      updater.refresh(force = true) { TARGET }
+      runCurrent()
+      updater.onDreaming(true)
+      if (screenFirst) updater.onScreenOff() else updater.onDreaming(false)
+      if (screenFirst) updater.onDreaming(false) else updater.onScreenOff()
+      advanceTimeBy(UpdatePolicy.SCREEN_OFF_DELAY_MS)
+      runCurrent()
+      assertEquals("screen off first: $screenFirst", 1, installer.commits.size)
+    }
+  }
+
+  @Test
+  fun `a screensaver over the open app never leads to an install`() = runTest(dispatcher) {
+    val updater = readyUpdater(sdk = 31)
+    updater.refresh(force = true) { TARGET }
+    runCurrent()
+    updater.onForeground(true)
+    updater.onDreaming(true)
+    updater.onForeground(false)
+    updater.onStop(userLeaving = false, screenInteractive = true)
+    updater.onDreaming(false)
     advanceTimeBy(UpdatePolicy.COMMIT_DELAY_MS)
     runCurrent()
 
@@ -804,6 +979,221 @@ class AppUpdaterTest {
   }
 
   @Test
+  fun `the background job installs for a live process that Android froze`() = runTest(dispatcher) {
+    val updater = updater()
+    updater.onForeground(true)
+    updater.bindServer("https://tv.example", "demo")
+    updater.refresh { TARGET }
+    runCurrent()
+    updater.onDreaming(true)
+    updater.onForeground(false)
+    updater.onStop(userLeaving = false, screenInteractive = true)
+    val ticket = preferences.updateWorkId
+
+    assertEquals("backup-900000", ticket)
+    updater.recoverIdleInstall(ticket!!, TARGET, preferences.updateInstallToken!!)
+    updater.onScreenOff()
+    updater.onDreaming(false)
+    advanceTimeBy(UpdatePolicy.COMMIT_DELAY_MS)
+    runCurrent()
+
+    assertEquals(1, installer.commits.size)
+    assertNull(preferences.updateWorkId)
+  }
+
+  @Test
+  fun `waking the TV keeps the background job for the next time it sleeps`() = runTest(dispatcher) {
+    val updater = updater()
+    updater.bindServer("https://tv.example", "demo")
+    updater.refresh { TARGET }
+    runCurrent()
+    updater.onStop(userLeaving = false, screenInteractive = false)
+    updater.onScreenOn()
+    advanceTimeBy(UpdatePolicy.COMMIT_DELAY_MS)
+    runCurrent()
+
+    assertTrue(installer.commits.isEmpty())
+    assertEquals("backup-60000", preferences.updateWorkId)
+    updater.onForeground(true)
+    assertNull(preferences.updateWorkId)
+  }
+
+  @Test
+  fun `leaving during a check still hands over the staged update`() = runTest(dispatcher) {
+    val updater = updater()
+    updater.onForeground(true)
+    updater.bindServer("https://tv.example", "demo")
+    updater.refresh { TARGET }
+    runCurrent()
+    val gate = CompletableDeferred<String>()
+    updater.refresh(force = true) { gate.await() }
+    runCurrent()
+    updater.onForeground(false)
+    updater.onStop(userLeaving = true, screenInteractive = true)
+
+    val ticket = preferences.updateWorkId
+    assertEquals("backup-900000", ticket)
+    updater.recoverIdleInstall(ticket!!, TARGET, preferences.updateInstallToken!!)
+    gate.complete(TARGET)
+    runCurrent()
+    assertEquals(1, installer.commits.size)
+    assertEquals(UpdateState.Installing(TARGET), updater.state.value)
+  }
+
+  @Test
+  fun `an unattended install asks the server even after an answered check`() = runTest(dispatcher) {
+    for (off in listOf(false, true)) {
+      setUp()
+      val updater = updater()
+      updater.bindServer("https://tv.example", "demo")
+      var offered = TARGET
+      updater.refresh { offered }
+      runCurrent()
+      offered = APP_VERSION
+      updater.onStop(userLeaving = true, screenInteractive = !off)
+      advanceTimeBy(UpdatePolicy.COMMIT_DELAY_MS)
+      runCurrent()
+
+      assertTrue("screen off $off", installer.commits.isEmpty())
+      assertEquals(UpdateState.Current, updater.state.value)
+      assertNull(preferences.updateStagedVersion)
+      assertNull(preferences.updateWorkId)
+      assertNull(preferences.updateLastCheckAt)
+    }
+  }
+
+  @Test
+  fun `the background job drops a version the server no longer offers`() = runTest(dispatcher) {
+    val updater = updater()
+    updater.bindServer("https://tv.example", "demo")
+    updater.refresh { TARGET }
+    runCurrent()
+    updater.onStop(userLeaving = true, screenInteractive = true)
+    val ticket = preferences.updateWorkId!!
+    val token = preferences.updateInstallToken!!
+
+    updater.withdrawIdleInstall("another ticket", TARGET, token)
+    assertEquals(UpdateState.Ready(TARGET, silent = true), updater.state.value)
+    updater.withdrawIdleInstall(ticket, TARGET, token)
+
+    assertEquals(UpdateState.Current, updater.state.value)
+    assertNull(preferences.updateStagedVersion)
+    assertNull(preferences.updateWorkId)
+    assertNull(preferences.updateLastCheckAt)
+    advanceTimeBy(UpdatePolicy.COMMIT_DELAY_MS)
+    runCurrent()
+    assertTrue(installer.commits.isEmpty())
+  }
+
+  @Test
+  fun `leaving an app that never reached its server keeps the background job`() = runTest(dispatcher) {
+    val first = updater()
+    first.bindServer("https://tv.example", "demo")
+    first.refresh { TARGET }
+    runCurrent()
+    first.onStop(userLeaving = true, screenInteractive = true)
+
+    val next = updater()
+    next.onForeground(true)
+    assertNull(preferences.updateWorkId)
+    next.onForeground(false)
+    next.onStop(userLeaving = true, screenInteractive = true)
+    assertEquals("backup-900000", preferences.updateWorkId)
+
+    next.bindServer(null)
+    next.onStop(userLeaving = true, screenInteractive = true)
+    assertNull(preferences.updateWorkId)
+  }
+
+  @Test
+  fun `an install that keeps failing is tried again every hour`() = runTest(dispatcher) {
+    installer.stageFailure = IllegalStateException("no space")
+    val updater = updater()
+    repeat(3) {
+      updater.refresh(force = true) { TARGET }
+      runCurrent()
+      assertEquals(UpdateState.Failed(TARGET, UpdateFailure.Install), updater.state.value)
+      now += UpdatePolicy.RETRY_INTERVAL_MS
+    }
+    installer.stageFailure = null
+    updater.refresh(force = true) { TARGET }
+    runCurrent()
+
+    assertEquals(UpdateState.Ready(TARGET, silent = true), updater.state.value)
+    assertEquals(1, downloader.calls.size)
+  }
+
+  @Test
+  fun `Later chosen while a check runs still counts`() = runTest(dispatcher) {
+    val updater = updater(sdk = 30)
+    updater.bindServer("https://tv.example", "demo")
+    updater.refresh { TARGET }
+    runCurrent()
+    assertTrue(updater.offerDue())
+    val gate = CompletableDeferred<String>()
+    updater.refresh(force = true) { gate.await() }
+    runCurrent()
+    updater.deferOffer(TARGET)
+    gate.complete(TARGET)
+    runCurrent()
+
+    assertEquals(UpdateCheck.OK, updater.check.value.result)
+    assertFalse(updater.offerDue())
+  }
+
+  @Test
+  fun `a withdrawn version takes its background job along`() = runTest(dispatcher) {
+    val updater = updater()
+    updater.bindServer("https://tv.example", "demo")
+    updater.refresh { TARGET }
+    runCurrent()
+    updater.onStop(userLeaving = true, screenInteractive = true)
+    updater.refresh(force = true) { APP_VERSION }
+    runCurrent()
+
+    assertNull(preferences.updateWorkId)
+  }
+
+  @Test
+  fun `an overdue timer lets a return to the app go first`() = runTest(dispatcher) {
+    val main = shadowOf(android.os.Looper.getMainLooper())
+    val updater = updater(mainScope = CoroutineScope(SupervisorJob() + android.os.Handler(android.os.Looper.getMainLooper()).asCoroutineDispatcher()))
+    updater.bindServer("https://tv.example", "demo")
+    updater.refresh { TARGET }
+    runCurrent()
+    updater.onStop(userLeaving = true, screenInteractive = true)
+    main.idle()
+    org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(2 * UpdatePolicy.COMMIT_DELAY_MS))
+    android.os.Handler(android.os.Looper.getMainLooper()).post { updater.onForeground(true) }
+    main.idle()
+    main.idleFor(java.time.Duration.ofMillis(2 * UpdatePolicy.SETTLE_MS))
+    assertTrue(installer.commits.isEmpty())
+
+    // The same timer does install when nobody came back.
+    updater.onForeground(false)
+    updater.onStop(userLeaving = true, screenInteractive = true)
+    main.idleFor(java.time.Duration.ofMillis(UpdatePolicy.COMMIT_DELAY_MS))
+    assertEquals(1, installer.commits.size)
+  }
+
+  @Test
+  fun `reopening the app for the same account keeps the staged update and Later`() = runTest(dispatcher) {
+    val updater = updater(sdk = 30)
+    updater.bindServer("https://tv.example", String("demo".toCharArray()))
+    updater.refresh { TARGET }
+    runCurrent()
+    updater.deferOffer(TARGET)
+
+    updater.bindServer("https://tv.example", String("demo".toCharArray()))
+    updater.refresh(force = true) { TARGET }
+    runCurrent()
+
+    assertEquals(1, downloader.calls.size)
+    assertTrue(installer.abandoned.isEmpty())
+    assertFalse(updater.offerDue())
+  }
+
+  @Test
   fun `returning to the foreground clears a stuck dreaming flag`() = runTest(dispatcher) {
     val updater = readyUpdater(sdk = 31)
     updater.refresh(force = true) { TARGET }
@@ -865,6 +1255,29 @@ class AppUpdaterTest {
     assertEquals("cz.stremiooffline.tv.CONFIRM", started.action)
     assertEquals(Intent.FLAG_ACTIVITY_NEW_TASK, started.flags and Intent.FLAG_ACTIVITY_NEW_TASK)
     assertEquals(UpdateState.Installing(TARGET), updater.state.value)
+  }
+
+  @Test
+  fun `an Android dialog left without a result asks for confirmation again on return`() = runTest(dispatcher) {
+    val updater = readyUpdater(sdk = 30, file = true)
+    updater.onForeground(true)
+    updater.installNow()
+    runCurrent()
+    updater.onInstallStatus(51, TARGET, PackageInstaller.STATUS_PENDING_USER_ACTION, Intent("confirm"), null)
+    updater.onForeground(false)
+    advanceTimeBy(UpdatePolicy.DIALOG_RESULT_MS)
+    runCurrent()
+    assertEquals(UpdateState.Installing(TARGET), updater.state.value)
+
+    updater.onForeground(true)
+    advanceTimeBy(UpdatePolicy.DIALOG_RESULT_MS)
+    runCurrent()
+    assertEquals(UpdateState.NeedsConfirmation(TARGET), updater.state.value)
+    assertTrue(updater.offerDue())
+
+    updater.installNow()
+    runCurrent()
+    assertEquals(2, installer.commits.size)
   }
 
   @Test
@@ -1086,7 +1499,10 @@ class AppUpdaterTest {
     if (sessionId >= nextSessionId) nextSessionId = sessionId + 1
   }
 
-  private fun updater(sdk: Int = 31): AppUpdater = AppUpdater(
+  private fun updater(
+    sdk: Int = 31,
+    mainScope: CoroutineScope = CoroutineScope(SupervisorJob() + dispatcher),
+  ): AppUpdater = AppUpdater(
     appContext = application,
     preferences = preferences,
     appVersion = APP_VERSION,
@@ -1098,7 +1514,7 @@ class AppUpdaterTest {
     baseUrl = BASE_URL,
     clock = { now },
     scope = CoroutineScope(SupervisorJob() + dispatcher),
-    mainScope = CoroutineScope(SupervisorJob() + dispatcher),
+    mainScope = mainScope,
     scheduleBackup = { _, _, _, wait -> "backup-$wait" },
     interactive = { false },
     updatesDir = updatesDir,

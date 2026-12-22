@@ -21,7 +21,6 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.lifecycle.Lifecycle
 import cz.stremiooffline.tv.data.SettingsResponse
-import cz.stremiooffline.tv.data.TvPreferences
 import cz.stremiooffline.tv.ui.FakeTvApi
 import cz.stremiooffline.tv.update.FakeUpdateController
 import cz.stremiooffline.tv.update.LocalUpdates
@@ -61,23 +60,6 @@ class SettingsAutoUpdateTest {
   }
 
   @Test
-  fun `the remote cycles the local check interval and turning updates off hides it`() {
-    val preferences = TvPreferences(ApplicationProvider.getApplicationContext())
-    assertEquals(1440, preferences.updateIntervalMinutes)
-    val updates = FakeUpdateController(state = UpdateState.Current, enabled = true)
-    mount(updates)
-    val row = compose.onNodeWithTag("settings_row_update_interval")
-    row.assertTextContains("1 day", substring = true).requestFocus()
-    for (minutes in listOf(4320, 10080, 20160, 30, 1440)) {
-      press(Key.DirectionCenter)
-      row.assertIsFocused()
-      assertEquals(minutes, preferences.updateIntervalMinutes)
-    }
-    updates.enabled.value = false
-    row.assertDoesNotExist()
-  }
-
-  @Test
   fun `an adult toggles automatic updates with the center key`() {
     val updates = FakeUpdateController(state = UpdateState.Current, enabled = true)
     mount(updates)
@@ -102,7 +84,7 @@ class SettingsAutoUpdateTest {
     )
     compose.onNodeWithTag(TagSettingsRowAutoUpdate).assertDoesNotExist()
     compose.onNodeWithTag(TagSettingsRowInstallPermission).assertDoesNotExist()
-    compose.onNodeWithTag(TagSettingsRowInstallUpdate).assertDoesNotExist()
+    compose.onNodeWithTag(TagSettingsRowUpdateAction).assertDoesNotExist()
   }
 
   @Test
@@ -111,7 +93,7 @@ class SettingsAutoUpdateTest {
 
     compose.onNodeWithTag(TagSettingsRowAutoUpdate).assertDoesNotExist()
     compose.onNodeWithTag(TagSettingsRowInstallPermission).assertDoesNotExist()
-    compose.onNodeWithTag(TagSettingsRowInstallUpdate).assertDoesNotExist()
+    compose.onNodeWithTag(TagSettingsRowUpdateAction).assertDoesNotExist()
   }
 
   @Test
@@ -177,7 +159,7 @@ class SettingsAutoUpdateTest {
       installPermission = { permission },
       openPermissionSettings = { true },
     )
-    compose.onNodeWithTag(TagSettingsRowInstallUpdate).requestFocus().assertIsFocused()
+    compose.onNodeWithTag(TagSettingsRowUpdateAction).requestFocus().assertIsFocused()
     press(Key.DirectionCenter)
     assertEquals(0, updates.installNowCalls)
 
@@ -186,7 +168,7 @@ class SettingsAutoUpdateTest {
     scenario.moveToState(Lifecycle.State.RESUMED)
     compose.waitForIdle()
 
-    compose.onNodeWithTag(TagSettingsRowInstallUpdate).assertIsFocused()
+    compose.onNodeWithTag(TagSettingsRowUpdateAction).assertIsFocused()
   }
 
   @Test
@@ -194,11 +176,11 @@ class SettingsAutoUpdateTest {
     val updates = FakeUpdateController(state = UpdateState.Ready("0.7.272", silent = true), enabled = true)
     mount(updates)
 
-    compose.onNodeWithTag(TagSettingsRowInstallUpdate)
+    compose.onNodeWithTag(TagSettingsRowUpdateAction)
       .assertTextContains("0.7.272", substring = true)
     compose.onNodeWithTag(TagSettingsRowAutoUpdate).requestFocus().assertIsFocused()
     press(Key.DirectionDown)
-    compose.onNodeWithTag(TagSettingsRowInstallUpdate).assertIsFocused()
+    compose.onNodeWithTag(TagSettingsRowUpdateAction).assertIsFocused()
     press(Key.DirectionCenter)
 
     assertEquals(1, updates.installNowCalls)
@@ -212,38 +194,58 @@ class SettingsAutoUpdateTest {
 
     compose.onNodeWithTag(TagSettingsRowAutoUpdate).requestFocus().assertIsFocused()
     press(Key.DirectionDown)
-    compose.onNodeWithTag(TagSettingsRowInstallUpdate).assertIsFocused()
+    compose.onNodeWithTag(TagSettingsRowUpdateAction).assertIsFocused()
     press(Key.DirectionCenter)
-    compose.onNodeWithTag(TagSettingsRowInstallUpdate).assertIsFocused()
+    compose.onNodeWithTag(TagSettingsRowUpdateAction).assertIsFocused()
 
     updates.state.value = UpdateState.Failed("0.7.272", UpdateFailure.Install)
     compose.waitForIdle()
-    compose.onNodeWithTag(TagSettingsRowInstallUpdate).assertIsFocused()
+    compose.onNodeWithTag(TagSettingsRowUpdateAction).assertIsFocused()
     press(Key.DirectionCenter)
     assertEquals(2, updates.installNowCalls)
   }
 
   @Test
-  fun `install is shown for a failed install and hidden for non-install states`() {
+  fun `one row checks first and installs once there is something to install`() {
     val updates = FakeUpdateController(state = UpdateState.Current, enabled = true)
     mount(updates)
-    compose.onNodeWithTag(TagSettingsRowInstallUpdate).assertDoesNotExist()
+    val action = compose.onNodeWithTag(TagSettingsRowUpdateAction)
+    compose.onNodeWithTag(TagSettingsRowAutoUpdate).requestFocus().assertIsFocused()
+    press(Key.DirectionDown)
+    action.assertIsFocused().assertTextContains("Check for updates")
+    press(Key.DirectionCenter)
+    assertEquals(1, updates.checkCalls)
 
     updates.state.value = UpdateState.Failed("0.7.272", UpdateFailure.Download)
     compose.waitForIdle()
-    compose.onNodeWithTag(TagSettingsRowInstallUpdate).assertDoesNotExist()
+    action.assertTextContains("Check for updates").assertTextContains("Download failed")
 
-    updates.state.value = UpdateState.Failed("0.7.272", UpdateFailure.Install)
+    updates.state.value = UpdateState.Ready("0.7.272", silent = false)
     compose.waitForIdle()
-    compose.onNodeWithTag(TagSettingsRowInstallUpdate)
-      .assertTextContains("0.7.272", substring = true)
+    action.assertIsFocused().assertTextContains("Install version 0.7.272")
+    press(Key.DirectionCenter)
+    assertEquals(1, updates.checkCalls)
+    assertEquals(1, updates.installNowCalls)
   }
 
   @Test
-  fun `the toggle note describes a download in progress`() {
+  fun `a server out of reach keeps the install and an invalid one takes it away`() {
+    val updates = FakeUpdateController(state = UpdateState.Ready("0.7.272", silent = false), enabled = true)
+    updates.check.value = UpdateCheck(UpdateCheck.UNAVAILABLE, 200, 100)
+    mount(updates)
+    val action = compose.onNodeWithTag(TagSettingsRowUpdateAction)
+    action.assertTextContains("Install version 0.7.272")
+
+    updates.check.value = UpdateCheck(UpdateCheck.INVALID, 200, 100)
+    compose.waitForIdle()
+    action.assertTextContains("Check for updates").assertTextContains("Invalid server version")
+  }
+
+  @Test
+  fun `the action row describes a download in progress`() {
     mount(FakeUpdateController(state = UpdateState.Downloading("0.7.272"), enabled = true))
 
-    compose.onNodeWithTag(TagSettingsRowAutoUpdate)
+    compose.onNodeWithTag(TagSettingsRowUpdateAction)
       .assertTextContains("Downloading version 0.7.272", substring = true)
   }
 
@@ -252,7 +254,7 @@ class SettingsAutoUpdateTest {
     val updates = FakeUpdateController(state = UpdateState.Current)
     updates.check.value = UpdateCheck(UpdateCheck.UNAVAILABLE, 100, null)
     mount(updates)
-    val action = compose.onNodeWithTag("settings_row_check_update")
+    val action = compose.onNodeWithTag(TagSettingsRowUpdateAction)
     action.assertTextContains("Could not reach the server", substring = true).requestFocus()
     press(Key.DirectionCenter)
     assertEquals(1, updates.checkCalls)

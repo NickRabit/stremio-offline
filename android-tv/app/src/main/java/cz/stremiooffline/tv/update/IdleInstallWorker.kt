@@ -2,6 +2,7 @@ package cz.stremiooffline.tv.update
 
 import android.content.Context
 import android.os.PowerManager
+import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
@@ -19,17 +20,22 @@ import cz.stremiooffline.tv.data.TvPreferences
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-/** Backup for a process reclaimed during the grace period. Never starts an install on an awake TV. */
+/** Backup for a process reclaimed during the grace period. Never starts an install on an awake TV:
+ *  it comes back until the screen is off or the ticket is a day old. */
 class IdleInstallWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
   override suspend fun doWork(): Result {
     val prefs = TvPreferences(applicationContext)
     val version = inputData.getString("version") ?: return Result.success()
     val token = inputData.getLong("token", -1)
     val age = System.currentTimeMillis() - inputData.getLong("created", 0)
-    if (prefs.updateWorkId != id.toString() || !prefs.autoUpdate ||
-      age !in 0L..24 * 60 * 60_000L || prefs.updateStagedVersion != version ||
-      prefs.updateInstallToken != token || applicationContext.getSystemService(PowerManager::class.java).isInteractive
-    ) return Result.success()
+    val current = prefs.updateWorkId == id.toString() && prefs.autoUpdate &&
+      prefs.updateStagedVersion == version && prefs.updateInstallToken == token
+    val interactive = applicationContext.getSystemService(PowerManager::class.java).isInteractive
+    when (UpdatePolicy.idleStep(current, age, interactive)) {
+      IdleStep.Drop -> return Result.success()
+      IdleStep.Wait -> return Result.retry()
+      IdleStep.Install -> Unit
+    }
 
     val store = SessionStore(applicationContext)
     val address = store.serverUrl?.let(ServerAddress::parse) ?: return Result.success()
@@ -39,14 +45,19 @@ class IdleInstallWorker(context: Context, params: WorkerParameters) : CoroutineW
     val target = try {
       ApiClient(address, CookieStore(address.origin, store)).serverVersion()
     } catch (_: ApiError) {
-      return if (runAttemptCount < 3) Result.retry() else Result.success()
+      return Result.retry()
     } catch (_: IOException) {
-      return if (runAttemptCount < 3) Result.retry() else Result.success()
+      return Result.retry()
     }
-    if (!isStopped && UpdatePolicy.version(target) == version) {
-      AppUpdater.get(applicationContext).recoverIdleInstall(id.toString(), version, token)
+    if (isStopped) return Result.success()
+    val updater = AppUpdater.get(applicationContext)
+    when (UpdatePolicy.version(target)) {
+      null -> Unit
+      version -> updater.recoverIdleInstall(id.toString(), version, token)
+      else -> updater.withdrawIdleInstall(id.toString(), version, token)
     }
-    return Result.success()
+    // The ticket is spent by an install and withdrawn by a return to the app; otherwise try later.
+    return if (prefs.updateWorkId == id.toString()) Result.retry() else Result.success()
   }
 
   companion object {
@@ -54,6 +65,7 @@ class IdleInstallWorker(context: Context, params: WorkerParameters) : CoroutineW
       val request = OneTimeWorkRequestBuilder<IdleInstallWorker>()
         .setInputData(workDataOf("version" to version, "token" to token, "created" to System.currentTimeMillis()))
         .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
+        .setBackoffCriteria(BackoffPolicy.LINEAR, UpdatePolicy.COMMIT_DELAY_MS, TimeUnit.MILLISECONDS)
         .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
         .build()
       WorkManager.getInstance(context).enqueueUniqueWork("tv-idle-install", ExistingWorkPolicy.REPLACE, request)
