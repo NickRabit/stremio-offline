@@ -77,7 +77,7 @@ export function MoveDialog({ path, paths, copy = false, label, itemType, librari
     onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
     <div className="panel identify-card dialog-split move-card">
       <div className="identify-head">
-        <h2>{t(copy ? "library.copyTitle" : "library.moveTitle", { name: label })}</h2>
+        <h2>{paths ? `${t(copy ? "library.copy" : "library.move")} · ${label}` : t(copy ? "library.copyTitle" : "library.moveTitle", { name: label })}</h2>
         <button type="button" className="icon-button" aria-label={t("common.close")} onClick={onClose}><X/></button>
       </div>
       {offered.length > 1 && <div className="move-libraries" ref={chips} role="group" aria-label={t("library.moveToLibrary")}>

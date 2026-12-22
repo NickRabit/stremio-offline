@@ -423,6 +423,19 @@ describe("Downloads page", () => {
     await vi.waitFor(() => expect(bulk).toHaveBeenCalledWith("remove", ["alpha"], expect.any(String)));
   });
 
+  it("asks before it clears the whole finished history", async () => {
+    const clear = vi.spyOn(api, "clearCompleted").mockResolvedValue(undefined);
+    await renderDownloads([
+      job({ id: "alpha", title: "Alpha", status: "completed", completedAt: "2026-01-02T00:00:00.000Z" }),
+      job({ id: "beta", title: "Beta", status: "completed", order: 1, completedAt: "2026-01-02T00:00:00.000Z" }),
+    ], { admin: true });
+    await click([...host.querySelectorAll<HTMLButtonElement>(".dl-sec-action")].find((button) => button.textContent === "Clear completed") ?? null);
+    expect(clear).not.toHaveBeenCalled();
+    expect(document.body.querySelector(".dl-remove-card")?.textContent).toContain("Remove 2 items?");
+    await click(document.body.querySelector(".dl-remove-card .primary.danger"));
+    await vi.waitFor(() => expect(clear).toHaveBeenCalledOnce());
+  });
+
   it("closes a row menu once a refresh moves its row out of the page", async () => {
     await renderDownloads([job()]);
     await click(host.querySelector('button[aria-label="Actions: Film"]'));

@@ -59,6 +59,8 @@ export function Downloads({ jobs, deviceTransfers, libraries, halt, queueWindow,
   const [selectMode, setSelectMode] = useState(false);
   const [menu, setMenu] = useState<MenuState>(null);
   const [removeJobs, setRemoveJobs] = useState<DownloadJob[] | null>(null);
+  /** The dialog is about the whole finished history, which the server clears in one go. */
+  const [clearing, setClearing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ text: string; token: number } | null>(null);
   const resultToken = useRef(0);
@@ -294,8 +296,9 @@ export function Downloads({ jobs, deviceTransfers, libraries, halt, queueWindow,
     });
   };
 
-  const openRemove = (ids: string[]) => {
+  const openRemove = (ids: string[], everyCompleted = false) => {
     setRemoveJobs(jobs.filter((job) => ids.includes(job.id)));
+    setClearing(everyCompleted);
   };
 
   const rowMenuJob = menu?.kind === "row" ? jobs.find((job) => job.id === menu.id) : undefined;
@@ -672,7 +675,7 @@ export function Downloads({ jobs, deviceTransfers, libraries, halt, queueWindow,
               {key === "attention" && failed > 0 && <button type="button" className="dl-sec-action" disabled={busy} onClick={() => void runBulk("retry", items.filter(eligible.retry).map((job) => job.id))}>{t("downloads.action.retryFailed", { count: failed })}</button>}
               {key === "active" && <span className="dl-live">{speed(sectionSpeed)}</span>}
               {key === "paused" && manualPaused > 0 && <button type="button" className="dl-sec-action" disabled={busy} onClick={() => void runBulk("resume", items.filter((job) => job.pauseReason === "user").map((job) => job.id))}>{t("downloads.action.resumeManual", { count: manualPaused })}</button>}
-              {key === "completed" && admin && <button type="button" className="dl-sec-action danger" disabled={busy} onClick={() => query || status || from || to ? openRemove(grouped.completed.map((job) => job.id)) : void runAction(api.clearCompleted)}>{t("downloads.clearCompleted")}</button>}
+              {key === "completed" && admin && <button type="button" className="dl-sec-action danger" disabled={busy} onClick={() => openRemove(grouped.completed.map((job) => job.id), !(query || status || from || to))}>{t("downloads.clearCompleted")}</button>}
             </div>
             {body && <div className="dl-section-body" id={key === "completed" ? "dl-completed-content" : undefined}>{body}</div>}
           </section>;
@@ -740,7 +743,8 @@ export function Downloads({ jobs, deviceTransfers, libraries, halt, queueWindow,
       onClose={() => setRemoveJobs(null)}
       onConfirm={(ids) => {
         setRemoveJobs(null);
-        void runBulk("remove", ids);
+        if (clearing) void runAction(api.clearCompleted);
+        else void runBulk("remove", ids);
       }}
     />}
   </section>;
