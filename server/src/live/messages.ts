@@ -22,11 +22,13 @@ export type LiveAction =
   | { action: "seek"; position: number }
   | { action: "skip"; seconds: number }
   | { action: "audio"; track: string }
-  | { action: "subtitle"; track: string | null };
+  | { action: "subtitle"; track: string | null }
+  | { action: "source"; source: string };
 export type LiveCommand = { commandId: string; playId: string } & LiveAction;
 
 export const LIVE_PHASES = ["opening", "choosing", "playing", "paused", "buffering", "ended", "failed"] as const;
 export interface LiveTrack { id: string; label: string }
+export interface LiveSource { id: string; label: string; detail?: string }
 export interface LiveState {
   playId: string;
   phase: (typeof LIVE_PHASES)[number];
@@ -34,12 +36,16 @@ export interface LiveState {
   poster?: string;
   position: number;
   duration: number;
+  /** A seek is on its way and `position` is its target. */
+  moving?: true;
   speed: number;
   next?: string;
   audio: LiveTrack[];
   audioTrack?: string;
   subtitles: LiveTrack[];
   subtitleTrack?: string | null;
+  sources?: LiveSource[];
+  source?: string;
   lastCommand?: string;
 }
 
@@ -130,6 +136,8 @@ export function readCommand(value: unknown): LiveCommand {
       return { ...head, action: "audio", track: text(body.track, 200) };
     case "subtitle":
       return { ...head, action: "subtitle", track: body.track === null ? null : text(body.track, 200) };
+    case "source":
+      return { ...head, action: "source", source: text(body.source, 200) };
     default:
       throw invalid();
   }
@@ -140,6 +148,14 @@ const tracks = (value: unknown): LiveTrack[] => {
   return value.slice(0, MAX_TRACKS).map((entry) => {
     const track = record(entry);
     return { id: text(track.id, 200), label: text(track.label, 200) };
+  });
+};
+
+const sources = (value: unknown): LiveSource[] => {
+  if (!Array.isArray(value)) throw invalid();
+  return value.slice(0, MAX_TRACKS).map((entry) => {
+    const source = record(entry);
+    return defined({ id: text(source.id, 200), label: text(source.label, 200), detail: optional(source.detail, (line) => text(line, 300)) });
   });
 };
 
@@ -160,12 +176,15 @@ export function readState(value: unknown): LiveState | null {
     poster: optional(body.poster, poster),
     position: number(body.position, 0, MAX_SECONDS),
     duration: number(body.duration, 0, MAX_SECONDS),
+    moving: body.moving === true ? true as const : undefined,
     speed: number(body.speed, 0.1, 8),
     next: optional(body.next, (entry) => text(entry, 300)),
     audio: tracks(body.audio),
     audioTrack: optional(body.audioTrack, (entry) => text(entry, 200)),
     subtitles: tracks(body.subtitles),
     subtitleTrack: body.subtitleTrack === null ? null : optional(body.subtitleTrack, (entry) => text(entry, 200)),
+    sources: optional(body.sources, sources),
+    source: optional(body.source, (entry) => text(entry, 200)),
     lastCommand: optional(body.lastCommand, token),
   });
 }

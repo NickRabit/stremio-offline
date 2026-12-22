@@ -7,14 +7,21 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.stringResource
 import androidx.media3.common.Player
 import cz.stremiooffline.tv.R
 import cz.stremiooffline.tv.catalog.Languages
+import cz.stremiooffline.tv.catalog.Streams
 import cz.stremiooffline.tv.data.LiveAction
+import cz.stremiooffline.tv.data.LiveSourceDto
 import cz.stremiooffline.tv.data.LiveTrackDto
+import cz.stremiooffline.tv.data.StreamDto
 import cz.stremiooffline.tv.playback.DescriptorTrack
 import cz.stremiooffline.tv.playback.PlaybackController
 import cz.stremiooffline.tv.playback.SubtitleChoice
+import cz.stremiooffline.tv.ui.catalog.sourceGroupName
+import cz.stremiooffline.tv.ui.catalog.sourceMeta
+import cz.stremiooffline.tv.ui.catalog.streamLabel
 import cz.stremiooffline.tv.ui.detail.PlayTarget
 import cz.stremiooffline.tv.ui.player.SteeredSeek
 import cz.stremiooffline.tv.ui.player.addonSubtitleLabels
@@ -37,11 +44,20 @@ internal fun BindLivePlayer(
   onSeek: (SteeredSeek) -> Unit,
   onNext: () -> Unit,
   onLeave: () -> Unit,
+  /** The rows of the television's own Sources panel, and the one that plays. */
+  sources: List<StreamDto> = emptyList(),
+  playingSource: StreamDto? = null,
+  onSource: (StreamDto) -> Unit = {},
 ) {
   val receiver = LocalLiveReceiver.current ?: return
   val resources = LocalResources.current
   val port = remember(receiver, controller, player) { PlayerPort(controller, player, target, title) }
+  val unknownProvider = stringResource(R.string.media_server_provider_unknown)
+  val rows = remember(sources, resources) { sources.map { it to liveSource(it, resources, unknownProvider) } }
   SideEffect {
+    port.sources = rows
+    port.source = playingSource
+    port.onSource = onSource
     port.resources = resources
     port.target = target
     port.title = title
@@ -53,7 +69,7 @@ internal fun BindLivePlayer(
     port.onNext = onNext
     port.onLeave = onLeave
   }
-  LaunchedEffect(receiver, target.key, title, next, waiting, ended) { receiver.touch() }
+  LaunchedEffect(receiver, target.key, title, next, waiting, ended, rows, playingSource) { receiver.touch() }
   LaunchedEffect(receiver, controller) { controller.state.collect { receiver.touch() } }
   DisposableEffect(receiver, port) {
     val listener = object : Player.Listener {
@@ -66,6 +82,31 @@ internal fun BindLivePlayer(
       player.removeListener(listener)
     }
   }
+}
+
+private fun liveSource(stream: StreamDto, resources: Resources, unknownProvider: String): LiveSourceDto {
+  val facts = sourceMeta(
+    stream = stream,
+    titleLanguage = null,
+    resolutionValue = stream.videoFacts?.heightPixels?.takeIf { it > 0 }?.let { resources.getString(R.string.rules_resolution_value, it) },
+    codecLabels = mapOf(
+      "h264" to resources.getString(R.string.sources_codec_h264),
+      "hevc" to resources.getString(R.string.sources_codec_hevc),
+      "av1" to resources.getString(R.string.sources_codec_av1),
+    ),
+    rangeLabels = mapOf(
+      "hdr" to resources.getString(R.string.sources_range_hdr),
+      "dolbyVision" to resources.getString(R.string.sources_range_dolby_vision),
+    ),
+  )
+  val group = sourceGroupName(stream, unknownProvider)
+  val name = stream.behaviorHints?.filename?.takeIf { Streams.isLocalStream(stream) } ?: streamLabel(stream)
+  return LiveSourceDto(
+    // Never the source id or a path: they mean nothing on another device.
+    id = stream.stableKey?.takeIf(String::isNotBlank) ?: "row-${Streams.rowIdentity(stream).hashCode().toUInt().toString(16)}",
+    label = name.ifBlank { group.orEmpty() },
+    detail = (listOfNotNull(group.takeIf { name.isNotBlank() }) + facts).joinToString(" · ").ifEmpty { null },
+  )
 }
 
 private class PlayerPort(
@@ -82,6 +123,9 @@ private class PlayerPort(
   var onSeek: (SteeredSeek) -> Unit = {}
   var onNext: () -> Unit = {}
   var onLeave: () -> Unit = {}
+  var sources: List<Pair<StreamDto, LiveSourceDto>> = emptyList()
+  var source: StreamDto? = null
+  var onSource: (StreamDto) -> Unit = {}
 
   override fun snapshot(): LivePlayerSnapshot {
     val state = controller.state.value
@@ -100,6 +144,7 @@ private class PlayerPort(
         player.playbackState == Player.STATE_READY -> LivePhase.Playing
         else -> LivePhase.Buffering
       },
+      moving = controller.seekingOnServer,
       position = controller.shownPosition,
       duration = state.duration,
       speed = player.playbackParameters.speed.toDouble(),
@@ -113,6 +158,8 @@ private class PlayerPort(
         is SubtitleChoice.Embedded -> "$EMBEDDED${shown.index}"
         is SubtitleChoice.Addon -> ADDON + shown.subtitleId
       },
+      sources = sources.map { it.second },
+      source = sources.firstOrNull { it.first === source }?.second?.id,
     )
   }
 
@@ -140,6 +187,7 @@ private class PlayerPort(
         val index = action.track.toIntOrNull()?.takeIf { it in state.audioTracks.indices } ?: return false
         if (index != state.audioTrackIndex) controller.selectAudio(index)
       }
+      is LiveAction.Source -> onSource(sources.firstOrNull { it.second.id == action.source }?.first ?: return false)
       is LiveAction.Subtitle -> controller.selectSubtitle(choice(action.track) ?: return false)
     }
     return true
@@ -149,7 +197,7 @@ private class PlayerPort(
     val from = controller.shownPosition
     val target = if (duration > 0) position.coerceIn(0.0, duration) else position.coerceAtLeast(0.0)
     controller.seekTo(target)
-    onSeek(SteeredSeek((target - from).roundToLong()) { controller.movingOnServer })
+    onSeek(SteeredSeek((target - from).roundToLong()))
   }
 
   private fun choice(track: String?): SubtitleChoice? {

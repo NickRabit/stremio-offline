@@ -149,6 +149,11 @@ class PlayerScreenSeekTargetTest {
     assertEquals(listOf(110.0), api.seekTimes)
 
     compose.onNode(isFocused()).performKeyInput { pressKey(Key.DirectionRight) }
+    advance(PlaybackController.SEEK_DEBOUNCE_MS + 1_000)
+    waitForPosition("02:00")
+    // The server prepares one place at a time, so the second is sent once the first is answered.
+    assertEquals(1, api.seekTimes.size)
+    api.answer.complete(Unit)
     advanceUntil { api.seekTimes.size == 2 }
     assertEquals(120.0, api.seekTimes.last(), 0.001)
   }

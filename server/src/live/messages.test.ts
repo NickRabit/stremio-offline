@@ -29,6 +29,8 @@ test("each remote command carries only its own value", () => {
   const head = { commandId: "command-1", playId: "play-0001" };
   assert.deepEqual(readCommand({ ...head, action: "pause", position: 4 }), { ...head, action: "pause" });
   assert.deepEqual(readCommand({ ...head, action: "subtitle", track: null }), { ...head, action: "subtitle", track: null });
+  assert.deepEqual(readCommand({ ...head, action: "source", source: "k1" }), { ...head, action: "source", source: "k1" });
+  assert.throws(() => readCommand({ ...head, action: "source" }));
   assert.throws(() => readCommand({ ...head, action: "audio", track: 1 }), invalid);
   assert.throws(() => readCommand({ ...head, action: "seek" }), invalid);
   assert.throws(() => readCommand({ ...head, action: "reboot" }), invalid);
@@ -43,5 +45,8 @@ test("a state is bounded, and a poster is an ordinary image address", () => {
   assert.throws(() => readState(state({ poster: "javascript:alert(1)" })), invalid);
   assert.throws(() => readState(state({ poster: "//host.example/x.png" })), invalid);
   assert.throws(() => readState(state({ phase: "idle" })), invalid);
+  assert.deepEqual(readState(state({ moving: true, source: "k1", sources: [{ id: "k1", label: "Film 1080p", url: "x" }, { id: "k2", label: "b", detail: "Films" }] })), {
+    ...state(), moving: true, source: "k1", sources: [{ id: "k1", label: "Film 1080p" }, { id: "k2", label: "b", detail: "Films" }],
+  });
   assert.throws(() => readReply({ id: "command-1", result: "maybe", state: null }), invalid);
 });

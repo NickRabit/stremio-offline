@@ -43,6 +43,7 @@ sealed interface LiveAction {
   data class Skip(val seconds: Double) : LiveAction
   data class Audio(val track: String) : LiveAction
   data class Subtitle(val track: String?) : LiveAction
+  data class Source(val source: String) : LiveAction
 }
 
 sealed interface LiveEvent {
@@ -66,6 +67,9 @@ sealed interface LiveEvent {
 data class LiveTrackDto(val id: String, val label: String)
 
 @Serializable
+data class LiveSourceDto(val id: String, val label: String, val detail: String? = null)
+
+@Serializable
 data class LiveStateDto(
   val playId: String,
   val phase: String,
@@ -73,12 +77,16 @@ data class LiveStateDto(
   val poster: String? = null,
   val position: Double = 0.0,
   val duration: Double = 0.0,
+  /** A seek is on its way and [position] is its target. */
+  val moving: Boolean = false,
   val speed: Double = 1.0,
   val next: String? = null,
   val audio: List<LiveTrackDto> = emptyList(),
   val audioTrack: String? = null,
   val subtitles: List<LiveTrackDto> = emptyList(),
   val subtitleTrack: String? = null,
+  val sources: List<LiveSourceDto> = emptyList(),
+  val source: String? = null,
   val lastCommand: String? = null,
 )
 
@@ -154,6 +162,7 @@ internal class LiveEventParser {
     "skip" -> body.number("seconds")?.let(LiveAction::Skip)
     "audio" -> body.text("track")?.let(LiveAction::Audio)
     "subtitle" -> LiveAction.Subtitle(body.text("track"))
+    "source" -> body.text("source")?.let(LiveAction::Source)
     else -> null
   }
 

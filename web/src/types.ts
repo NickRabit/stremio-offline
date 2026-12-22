@@ -1330,6 +1330,7 @@ export type LiveTitle =
   | { kind: "file"; path: string }
   | { kind: "remote"; libraryId: string; itemId: string };
 export interface LiveTrack { id: string; label: string }
+export interface LiveSource { id: string; label: string; detail?: string }
 export interface LiveState {
   playId: string;
   phase: "opening" | "choosing" | "playing" | "paused" | "buffering" | "ended" | "failed";
@@ -1337,12 +1338,16 @@ export interface LiveState {
   poster?: string;
   position: number;
   duration: number;
+  /** A seek is on its way and `position` is its target. */
+  moving?: true;
   speed: number;
   next?: string;
   audio: LiveTrack[];
   audioTrack?: string;
   subtitles: LiveTrack[];
   subtitleTrack?: string | null;
+  sources?: LiveSource[];
+  source?: string;
   lastCommand?: string;
 }
 export interface LiveTarget { reachable: boolean; state: LiveState | null; ageMs: number }
@@ -1353,4 +1358,5 @@ export type LiveAction =
   | { action: "seek"; position: number }
   | { action: "skip"; seconds: number }
   | { action: "audio"; track: string }
-  | { action: "subtitle"; track: string | null };
+  | { action: "subtitle"; track: string | null }
+  | { action: "source"; source: string };

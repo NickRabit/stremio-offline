@@ -225,7 +225,7 @@ let go before the television opens the source:
 
 `POST /api/live/targets/:id/command` with `commandId`, `playId` and one of:
 `pause`, `resume`, `seek {position}`, `skip {seconds}`, `next`, `stop`, `audio {track}`,
-`subtitle {track | null}`.
+`subtitle {track | null}`, `source {source}`.
 
 - `playId` is a random id the television gives every play. A command for a play that has ended is
   dropped, so a late *Stop* never closes the next episode and a late *Next* never skips one.
@@ -239,7 +239,9 @@ let go before the television opens the source:
 The television reports with `PUT /api/live/receiver/state`: `null` when nothing plays, otherwise
 `playId`, phase (`opening`, `choosing`, `playing`, `paused`, `buffering`, `ended`, `failed`), name
 and poster, position, duration, speed, the name of the next episode if there is one, and the audio
-and subtitle choices as labels with opaque ids. The end of an episode with another one after it is
+and subtitle choices as labels with opaque ids. The rows of the television's own Sources panel go
+the same way: a name, a line of facts and an id (the `stableKey`, or a hash where there is none).
+`moving` says that a seek is on its way and `position` is its target. The end of an episode with another one after it is
 `paused`, because the countdown or *Still watching?* is on screen; `ended` means that nothing follows. It sends on every change, and every ten
 seconds **only while a phone is watching**; the server tells it when the first one arrives and the
 last one leaves. Between reports the phone moves the timeline by itself.
@@ -250,7 +252,7 @@ last one leaves. Between reports the phone moves the timeline by itself.
   The catalogue's side panel is left as it is. It is offered only when the account has a television among its signed-in devices.
 - The list of televisions uses the standard dialog ([ui-conventions.md](ui-conventions.md)).
 - The remote is a full-screen dialog on a phone: poster, title, timeline, ten seconds back and
-  forward, play/pause, next, tracks, stop. When it is closed a thin bar at the bottom brings it
+  forward, play/pause, next, tracks, source, stop. When it is closed a thin bar at the bottom brings it
   back while the television plays.
 - The bar appears only on a phone that sent something or opened the remote, and only until the
   play ends. Other phones on the account reach the remote through **Play on TV**, where the

@@ -255,12 +255,56 @@ describe("the remote", () => {
     await click(button("Forward 10 seconds"));
     expect(shown()).toBe("10:20");
     expect(commands.map(({ action, seconds }) => [action, seconds])).toEqual([["skip", 10], ["skip", 10]]);
-    await show({ state: { ...playing, phase: "buffering", position: 620 } });
+    await show({ state: { ...playing, phase: "buffering", moving: true, position: 620 } });
     arrive();
     await flush();
     expect(remote()?.querySelector('[role="status"]')?.textContent).toBe("Moving to 10:20…");
-    await show({ state: { ...playing, phase: "buffering", position: 900 } });
+    await show({ state: { ...playing, phase: "buffering", position: 620 } });
     expect(remote()?.querySelector('[role="status"]')?.textContent).toBe("Loading…");
+  });
+
+  it("shows a seek made on the television itself", async () => {
+    await start({ phase: "buffering", moving: true, position: 660 });
+    expect(shown()).toBe("11:00");
+    expect(remote()?.querySelector('[role="status"]')?.textContent).toBe("Moving to 11:00…");
+  });
+
+  it("keeps a chosen track on screen until the television plays it", async () => {
+    await start();
+    const audio = () => document.querySelector<HTMLSelectElement>(".live-tv-track select")!;
+    await act(async () => { audio().value = "1"; audio().dispatchEvent(new Event("change", { bubbles: true })); });
+    await flush();
+    expect(commands[0]).toMatchObject({ action: "audio", track: "1" });
+    await show({ state: { ...playing, phase: "buffering" } });
+    expect(audio().value).toBe("1");
+    await show({ state: { ...playing, audioTrack: "1" } });
+    await show({ state: { ...playing, audioTrack: "0" } });
+    expect(audio().value).toBe("0");
+
+    commandResult = "refused";
+    await act(async () => { audio().value = "1"; audio().dispatchEvent(new Event("change", { bubbles: true })); });
+    await flush();
+    expect(audio().value).toBe("0");
+  });
+
+  it("changes the source from the television's own list", async () => {
+    const sources = [{ id: "k1", label: "Night.Harbour.2160p.mkv", detail: "Films · 17.3 GB" }, { id: "k2", label: "Night Harbour 1080p" }];
+    await start({ sources: sources.slice(0, 1), source: "k1" });
+    expect(document.querySelector(".live-tv-source")).toBeNull();
+    await show({ state: { ...playing, sources, source: "k1" } });
+    expect(document.querySelector(".live-tv-source")?.textContent).toContain("Night.Harbour.2160p.mkv");
+    await click(document.querySelector(".live-tv-source"));
+    expect(rows().map((row) => row.getAttribute("aria-current"))).toEqual(["true", null]);
+    await click(rows()[1]);
+    expect(commands).toHaveLength(1);
+    expect(commands[0]).toMatchObject({ action: "source", source: "k2" });
+    expect(document.querySelector(".live-tv-source")?.textContent).toContain("Night Harbour 1080p");
+
+    // Closing the list goes back to the remote, not away from it.
+    await click(document.querySelector(".live-tv-source"));
+    await click(remote()!.querySelector('[aria-label="Close"]'));
+    expect(document.querySelector(".live-tv-source")).not.toBeNull();
+    expect(commands).toHaveLength(1);
   });
 
   it("steps with the arrow keys", async () => {

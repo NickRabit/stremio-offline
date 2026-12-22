@@ -328,6 +328,11 @@ class PlaybackController(
   private var reportJob: Job? = null
   private var seekJob: Job? = null
   private var trackJob: Job? = null
+  /** The one `/seek` on its way. The server prepares one place after another, so a later target
+   *  waits here and the ones between are never sent. */
+  private var seekSending: Job? = null
+  /** What the player said when the old stream ran out or was taken away during a move. */
+  private var stranded: (() -> Unit)? = null
   private var pendingSeek: Double? = null
   private var shownSeekTarget: Double? = null
   private var shownSeekToken = 0L
@@ -350,8 +355,12 @@ class PlaybackController(
    *  yet, otherwise [position]. Only the screen's timeline reads it. */
   val shownPosition: Double get() = shownSeekTarget ?: position
 
-  /** The server is preparing another place of the stream; the old one still plays meanwhile. */
-  val movingOnServer: Boolean get() = playlist && shownSeekTarget != null
+  /** The server is preparing the place of a seek. */
+  val seekingOnServer: Boolean get() = playlist && shownSeekTarget != null
+
+  /** The server is preparing another stream for a seek or a track. The old one plays meanwhile and
+   *  may run out: the server drops it as soon as the next one is ready. */
+  val movingOnServer: Boolean get() = seekingOnServer || trackJob?.isActive == true
 
   /** Where a restart goes: the place it began at, or the position the player is at now. */
   private val restartPosition: Double get() = restartAt ?: position
@@ -876,6 +885,10 @@ class PlaybackController(
 
   fun onEnded(onRealEnd: () -> Unit) {
     val id = sessionId
+    if (id != null && movingOnServer) {
+      stranded = { onEnded(onRealEnd) }
+      return
+    }
     if (!playlist || id == null) {
       saveNow(final = true)
       onRealEnd()
@@ -891,6 +904,10 @@ class PlaybackController(
         null
       }
       if (stopped || mine != generation) return@launch
+      if (movingOnServer) {
+        stranded = { onEnded(onRealEnd) }
+        return@launch
+      }
       if (status?.conversion == "short" || status?.conversion == "failed") {
         shortEnds += 1
         if (shortEnds > 3) {
@@ -936,7 +953,7 @@ class PlaybackController(
   /** Direct play hands the seek to the player; HLS debounces it into one `/seek`. */
   fun seekTo(absolute: Double) {
     if (stopped || sessionId == null) return
-    if (!playlist) {
+    if (!playlist && trackJob?.isActive != true) {
       lastPosition = absolute
       hasPosition = true
       shownSeekTarget = absolute
@@ -983,43 +1000,59 @@ class PlaybackController(
     val mine = generation
     seekJob = scope.launch {
       delay(SEEK_DEBOUNCE_MS)
+      trackJob?.join()
+      seekSending?.join()
       if (stopped || mine != generation || token != shownSeekToken) return@launch
       val target = pendingSeek ?: return@launch
       pendingSeek = null
-      val stamp = ++sequence
-      val id = sessionId ?: return@launch
-      val descriptor = runCatching { api.seekPlayback(id, target) }.getOrElse { error ->
-        if (error is CancellationException) throw error
-        if (mine == generation && token == shownSeekToken) {
-          shownSeekTarget = null
-          if (isDead(error)) onDeadSession()
-          else {
-            AppLog.warn("Seek failed", mapOf(
-              "source" to (sourceId ?: ""),
-              "error" to (error.message ?: error.javaClass.simpleName),
-            ))
-            _state.update { it.copy(seekKept = it.seekKept + 1) }
-          }
+      if (playlist) seekSending = scope.launch { sendSeek(target, mine, token) }
+      else seekTo(target)
+    }
+  }
+
+  private suspend fun sendSeek(target: Double, mine: Int, token: Long) {
+    val stamp = ++sequence
+    val id = sessionId ?: return
+    val descriptor = runCatching { api.seekPlayback(id, target) }.getOrElse { error ->
+      if (error is CancellationException) throw error
+      if (mine == generation && token == shownSeekToken) {
+        shownSeekTarget = null
+        if (isDead(error)) onDeadSession()
+        else {
+          AppLog.warn("Seek failed", mapOf(
+            "source" to (sourceId ?: ""),
+            "error" to (error.message ?: error.javaClass.simpleName),
+          ))
+          keptSeek(target)
         }
-        return@launch
       }
-      if (stopped || mine != generation || token != shownSeekToken) return@launch
-      // A track change overtook the answer: the seek is dropped, and so is its target.
-      if (stamp != sequence) {
-        shownSeekTarget = null
-        return@launch
-      }
-      // The server kept the stream it had: the player must not move, and the position stays put.
-      if (descriptor.seekRestored && descriptor.id == id && descriptor.url == _state.value.url) {
-        shownSeekTarget = null
-        _state.update { it.copy(seekKept = it.seekKept + 1) }
-        return@launch
-      }
-      apply(descriptor, target = target)
-      lastPosition = target - offset
-      hasPosition = true
-      saveNow()
-      report(ReportEvent.Progress, reported, position, paused = !playing)
+      return
+    }
+    if (stopped || mine != generation || token != shownSeekToken) return
+    // A track change overtook the answer: the seek is dropped, and so is its target.
+    if (stamp != sequence) {
+      shownSeekTarget = null
+      return
+    }
+    // The server kept the stream it had: the player must not move, and the position stays put.
+    if (descriptor.seekRestored && descriptor.id == id && descriptor.url == _state.value.url) {
+      shownSeekTarget = null
+      keptSeek(target)
+      return
+    }
+    apply(descriptor, target = target)
+    lastPosition = target - offset
+    hasPosition = true
+    saveNow()
+    report(ReportEvent.Progress, reported, position, paused = !playing)
+  }
+
+  /** The film goes on where it was, unless there is nothing left of the old stream to go on with. */
+  private suspend fun keptSeek(target: Double) {
+    if (stranded == null) _state.update { it.copy(seekKept = it.seekKept + 1) }
+    else {
+      stranded = null
+      restartAt(target)
     }
   }
 
@@ -1130,17 +1163,18 @@ class PlaybackController(
     val stamp = ++sequence
     // A seek that has been asked for but not answered yet is the position the viewer wants; a track
     // change in that window must carry it, or the server restarts at the stale position.
-    val change = request.withTime(pendingSeek ?: position)
+    val change = request.withTime(shownPosition)
     seekJob?.cancel()
+    seekSending?.cancel()
     sidecarResponseSequence += 1
     pendingSeek = null
-    shownSeekTarget = null
     val before = change.time
     trackJob?.cancel()
     trackJob = scope.launch {
       val descriptor = runCatching { api.trackPlayback(id, change) }.getOrElse { error ->
         if (error is CancellationException) throw error
         if (mine == generation) {
+          shownSeekTarget = pendingSeek
           if (isDead(error)) onDeadSession()
           else {
             AppLog.warn("Track switch failed", mapOf(
@@ -1156,6 +1190,10 @@ class PlaybackController(
                 sidecarRevision = it.sidecarRevision + if (resume) 1 else 0,
               )
             }
+            if (stranded != null && playlist && pendingSeek == null) {
+              stranded = null
+              restartAt(before)
+            }
           }
         }
         return@launch
@@ -1166,8 +1204,10 @@ class PlaybackController(
       // audio was chosen inside ExoPlayer, so the server's descriptor still names its own default
       // and must not re-tick the panel. Every restart answer re-derives the choice.
       val keepAudio = change is TrackChange.Subtitle && sameItem
+      val said = stranded.takeIf { sameItem }
       apply(descriptor, target = before, bumpRevision = !sameItem, addon = addon, keepAudio = keepAudio, subtitleChange = change is TrackChange.Subtitle)
       lastPosition = before - offset
+      if (said != null) scope.launch { said() }
     }
   }
 
@@ -1224,6 +1264,10 @@ class PlaybackController(
     // While a wake's restart waits for the network, the player can only be failing on the session
     // that is already gone; the waiting decides what the viewer sees.
     if (wakeStarting) return
+    if (movingOnServer) {
+      stranded = { onNetworkError(details) }
+      return
+    }
     _state.update { it.copy(error = PlaybackError.Network, lastErrorDetails = context) }
   }
 
@@ -1235,6 +1279,10 @@ class PlaybackController(
    */
   fun onMediaLost(details: Map<String, String> = emptyMap()) {
     if (wakeStarting) return
+    if (movingOnServer) {
+      stranded = { onMediaLost(details) }
+      return
+    }
     if (stopped || sessionId == null || recovered || plan == null) {
       onNetworkError(details)
       return
@@ -1381,6 +1429,8 @@ class PlaybackController(
     saveJob?.cancel(); saveJob = null
     reportJob?.cancel(); reportJob = null
     seekJob?.cancel(); seekJob = null
+    seekSending?.cancel(); seekSending = null
+    stranded = null
     trackJob?.cancel(); trackJob = null
     pendingSeek = null
     shownSeekTarget = null
@@ -1430,7 +1480,9 @@ class PlaybackController(
     /** True only for a `/track` answer to a subtitle the viewer picked. */
     subtitleChange: Boolean = false,
   ) {
-    shownSeekTarget = null
+    // A seek made while a track was changed is still to be sent.
+    shownSeekTarget = pendingSeek
+    stranded = null
     sessionId = descriptor.id
     restartAt = null
     playlist = descriptor.playlist

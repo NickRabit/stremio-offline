@@ -5,6 +5,7 @@ import cz.stremiooffline.tv.data.LiveAction
 import cz.stremiooffline.tv.data.LiveApi
 import cz.stremiooffline.tv.data.LiveEvent
 import cz.stremiooffline.tv.data.LiveResult
+import cz.stremiooffline.tv.data.LiveSourceDto
 import cz.stremiooffline.tv.data.LiveStateDto
 import cz.stremiooffline.tv.data.LiveTitle
 import cz.stremiooffline.tv.data.LiveTrackDto
@@ -42,6 +43,9 @@ data class LivePlayerSnapshot(
   val audioTrack: String?,
   val subtitles: List<LiveTrackDto>,
   val subtitleTrack: String?,
+  val moving: Boolean = false,
+  val sources: List<LiveSourceDto> = emptyList(),
+  val source: String? = null,
 )
 
 /** The player on screen, as the live channel sees it. */
@@ -259,12 +263,17 @@ class LiveReceiver(
       poster = poster(shown.poster),
       position = seconds(shown.position),
       duration = seconds(shown.duration),
+      moving = shown.moving,
       speed = shown.speed.coerceIn(0.1, 8.0),
       next = shown.next?.take(300)?.takeIf(String::isNotEmpty),
       audio = tracks(shown.audio),
       audioTrack = shown.audioTrack,
       subtitles = tracks(shown.subtitles),
       subtitleTrack = shown.subtitleTrack,
+      sources = shown.sources.take(100)
+        .filter { it.id.length in 1..200 && it.label.isNotEmpty() }
+        .map { it.copy(label = it.label.take(200), detail = it.detail?.take(300)?.takeIf(String::isNotEmpty)) },
+      source = shown.source,
       lastCommand = lastCommand,
     )
   }

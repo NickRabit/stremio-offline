@@ -564,7 +564,7 @@ fun SeekStrip(position: Double, duration: Double) {
 }
 
 @Composable
-private fun Spinner() {
+internal fun Spinner() {
   val transition = rememberInfiniteTransition(label = "spin")
   val angle by transition.animateFloat(
     initialValue = 0f,

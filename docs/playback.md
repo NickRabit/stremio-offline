@@ -446,7 +446,8 @@ remote.
   choose none, the phone says **Choose a source on the TV**. A title without
   any source says so.
 - The remote has the timeline, ten seconds back and forward, pause, next
-  episode, audio, subtitles and stop. It stays while one episode follows
+  episode, audio, subtitles, another source and stop. A seek or a change the
+  television is still preparing is shown on both screens. It stays while one episode follows
   another, and says when the television did not do what was asked. Closed, it
   leaves a bar at the bottom of the page until the play ends. Another phone on
   the account reaches it through **Play on TV → Remote**. The television's own

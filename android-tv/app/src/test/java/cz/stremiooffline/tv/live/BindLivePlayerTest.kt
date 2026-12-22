@@ -26,6 +26,7 @@ import cz.stremiooffline.tv.data.LiveResult
 import cz.stremiooffline.tv.data.LiveStateDto
 import cz.stremiooffline.tv.data.NextFileDto
 import cz.stremiooffline.tv.data.PlaybackDescriptorDto
+import cz.stremiooffline.tv.data.StreamDto
 import cz.stremiooffline.tv.data.TrackChange
 import cz.stremiooffline.tv.playback.PlaybackController
 import cz.stremiooffline.tv.playback.Progress
@@ -139,13 +140,14 @@ class BindLivePlayerTest {
 
   private fun state() = compose.runOnUiThread<LiveStateDto?> { receiver.state() }
 
-  private fun mount(startAt: Double? = null) {
+  private fun mount(startAt: Double? = null, sources: List<StreamDto> = emptyList()) {
     compose.setContent {
       CompositionLocalProvider(LocalLiveReceiver provides receiver) {
         PlayerScreen(
           api = api,
           target = PlayTarget(Progress.libraryKey("Show/E1.mkv"), "Show · E1", resume = false, path = "Show/E1.mkv", startAt = startAt),
           onExit = { exits++ },
+          sources = sources,
           createPlayer = { context: Context, _: OkHttpClient, _ ->
             TestExoPlayerBuilder(context).setMediaSourceFactory(FakeMedia()).build().also { player = it }
           },
@@ -215,6 +217,24 @@ class BindLivePlayerTest {
   }
 
   @Test
+  fun `a source is chosen from the television's own rows, by an id that names no address`() {
+    val rows = listOf("Harbour 2160p" to "k-one", "Harbour 1080p" to null).mapIndexed { index, (name, key) ->
+      StreamDto(sourceId = "secret$index", kind = "http", playable = true, name = name, addonName = "Addon", stableKey = key)
+    }
+    mount(startAt = 500.0, sources = rows)
+    val offered = state()!!.sources
+    assertEquals(setOf("Harbour 2160p", "Harbour 1080p"), offered.map { it.label }.toSet())
+    assertTrue(offered.all { it.detail == "Addon" && "secret" !in it.id })
+    assertEquals(LiveResult.Refused, send(LiveAction.Source("gone")))
+
+    val other = offered.single { it.label == "Harbour 1080p" }
+    assertEquals(LiveResult.Accepted, send(LiveAction.Source(other.id)))
+    until { api.startedSources.lastOrNull() == "secret1" }
+    assertEquals(500.0, api.startedTimes.last(), 1.0)
+    until { state()?.source == other.id }
+  }
+
+  @Test
   fun `next starts the next episode as a play of its own, and the last one has none`() {
     mount()
     val first = state()!!.playId
@@ -265,6 +285,7 @@ class BindLivePlayerTest {
     until { state()?.phase == "playing" }
     send(LiveAction.Seek(1000.0))
     assertEquals("buffering", line.replies.last().second?.phase)
+    assertTrue(line.replies.last().second!!.moving)
     assertEquals(1000.0, line.replies.last().second!!.position, 0.5)
     gate.complete(Unit)
     until { state()?.phase == "playing" }

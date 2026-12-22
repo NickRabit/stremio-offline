@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ChevronRight, Pause, Play, RotateCcw, RotateCw, SkipForward, Square, Tv, X } from "lucide-react";
+import { Check, ChevronRight, Pause, Play, RotateCcw, RotateCw, SkipForward, Square, Tv, X } from "lucide-react";
 import { api, ApiError, describeError } from "./api";
 import { useDialogFocus } from "./dialog-focus";
 import { useDialogViewport } from "./dialog-viewport";
@@ -28,6 +28,7 @@ export function useLiveTv(): LiveTvValue {
 
 const FRESH_MS = 5 * 60_000;
 const LOST_MS = 2 * 60_000;
+const PICK_MS = 2_500;
 const NOTICE_MS = 5_000;
 const KEPT = "live-remote";
 
@@ -220,11 +221,12 @@ function FollowedTelevision({ television, open, onOpen, onGone }: {
 
   const send = useCallback(async (action: LiveAction) => {
     const playId = target?.state?.playId;
-    if (!playId) return;
+    if (!playId) return false;
     setNotice("");
     const { result } = await api.controlTelevision(television.id, { commandId: commandId(), playId, ...action })
       .catch(() => ({ result: "unreachable" as const }));
     if (result !== "accepted") setNotice(t(result === "unreachable" ? "live.commandLost" : "live.commandRefused"));
+    return result === "accepted";
   }, [television.id, target?.state?.playId]);
   useEffect(() => {
     if (!notice) return;
@@ -236,6 +238,7 @@ function FollowedTelevision({ television, open, onOpen, onGone }: {
   const state = target?.state;
   const status = notice ? notice : lost ? t("live.lost")
     : !state ? t("live.sending")
+      : state.moving ? t("live.movingTo", { time: clock(state.position) })
       : state.phase === "playing" ? t("live.playingOn", { tv: television.name })
         : t(`live.phase.${state.phase as Exclude<typeof state.phase, "playing" | "ended">}`);
   const toggles = state?.phase === "playing" || state?.phase === "paused" || state?.phase === "buffering";
@@ -258,16 +261,19 @@ function TvRemote({ television, target, status, toggle, position, onSend, onClos
   status: string;
   toggle: ReactNode;
   position: () => number;
-  onSend: (action: LiveAction) => Promise<void>;
+  onSend: (action: LiveAction) => Promise<boolean>;
   onClose: () => void;
 }) {
   const overlay = useRef<HTMLDivElement | null>(null);
-  useDialogFocus(overlay, onClose);
+  const leave = () => { if (choosing) setChoosing(false); else onClose(); };
+  useDialogFocus(overlay, leave);
   useDialogViewport(overlay);
   const [, tick] = useState(0);
   /** Where the finger holds the timeline, or where the television was just told to go. */
   const [aim, setAim] = useState<number | null>(null);
-  const [goal, setGoal] = useState<number | null>(null);
+  const [choosing, setChoosing] = useState(false);
+  /** Chosen here and not on the television yet: a new track or source takes it a while. */
+  const [picked, setPicked] = useState<{ audio?: string; subtitle?: string; source?: string }>({});
   const state = target?.state ?? null;
   // Nothing here can help: the television needs its own viewer, or another title.
   const guided = Boolean(target?.reachable && state && ["choosing", "failed"].includes(state.phase));
@@ -277,28 +283,51 @@ function TvRemote({ television, target, status, toggle, position, onSend, onClos
     const timer = setInterval(() => tick((value) => value + 1), 500);
     return () => clearInterval(timer);
   }, [state?.phase]);
+  const chosen = { audio: state?.audioTrack ?? "", subtitle: state?.subtitleTrack ?? "", source: state?.source ?? "" };
+  const settled = state?.phase !== "buffering";
+  useEffect(() => {
+    if (!Object.keys(picked).length) return;
+    if (Object.entries(picked).every(([kind, id]) => chosen[kind as keyof typeof chosen] === id)) { setPicked({}); return; }
+    if (!settled) return;
+    // The television went on without it, and has said why on its own screen.
+    const timer = setTimeout(() => setPicked({}), PICK_MS);
+    return () => clearTimeout(timer);
+  }, [picked, settled, chosen.audio, chosen.subtitle, chosen.source]);
+  const pick = (choice: typeof picked, action: LiveAction) => {
+    setPicked((current) => ({ ...current, ...choice }));
+    void onSend(action).then((taken) => { if (!taken) setPicked({}); });
+  };
+  const sources = state?.sources ?? [];
+  const source = sources.find((entry) => entry.id === (picked.source ?? chosen.source));
   const at = aim ?? position();
   const go = (to: number, action: LiveAction) => {
     setAim(to);
-    setGoal(to);
     void onSend(action).finally(() => setAim((current) => current === to ? null : current));
   };
   const skip = (seconds: number) => {
     if (live) go(Math.min(state?.duration || Infinity, Math.max(0, at + seconds)), { action: "skip", seconds });
   };
-  const moving = state?.phase === "buffering" && goal !== null && Math.abs(goal - state.position) < 2;
 
   return createPortal(<div ref={overlay} tabIndex={-1} className="identify-overlay" role="dialog" aria-modal="true" aria-label={t("live.remote")}
     onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
     <div className="panel identify-card dialog-split live-tv-remote">
       <div className="identify-head">
-        <h2>{television.name}</h2>
-        <button type="button" className="icon-button" aria-label={t("common.close")} onClick={onClose}><X/></button>
+        <h2>{choosing ? t("sources.heading") : television.name}</h2>
+        <button type="button" className="icon-button" aria-label={t("common.close")} onClick={leave}><X/></button>
       </div>
       <div className="dialog-body">
+        {choosing ? <ul className="live-tv-list">
+          {sources.map((entry) => <li key={entry.id}>
+            <button type="button" className="live-tv-row" disabled={!live} aria-current={entry.id === source?.id ? "true" : undefined}
+              onClick={() => { setChoosing(false); if (entry.id !== source?.id) pick({ source: entry.id }, { action: "source", source: entry.id }); }}>
+              <span><strong>{entry.label}</strong>{entry.detail && <small>{entry.detail}</small>}</span>
+              {entry.id === source?.id && <Check aria-label={t("tv.nowPlaying")}/>}
+            </button>
+          </li>)}
+        </ul> : <>
         {state?.poster ? <img className="live-tv-poster" src={state.poster} alt=""/> : <div className="live-tv-poster" aria-hidden="true"><Tv/></div>}
         <strong className="live-tv-title">{state?.title}</strong>
-        <p className={guided ? "live-tv-guide" : "identify-hint"} role="status">{moving ? t("live.movingTo", { time: clock(goal) }) : status}</p>
+        <p className={guided ? "live-tv-guide" : "identify-hint"} role="status">{status}</p>
         {!guided && <><div className="live-tv-timeline">
           <div onKeyDown={(event) => {
             if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
@@ -316,19 +345,23 @@ function TvRemote({ television, target, status, toggle, position, onSend, onClos
           <button type="button" disabled={!live} aria-label={t("live.forward")} onClick={() => skip(10)}>10 <RotateCw/></button>
         </div></>}
         {!guided && <div className="live-tv-tracks">{state && state.audio.length > 1 && <label className="live-tv-track"><span>{t("player.audioTrack")}</span>
-          <select value={state.audioTrack ?? ""} disabled={!live} onChange={(event) => void onSend({ action: "audio", track: event.target.value })}>
+          <select value={picked.audio ?? chosen.audio} disabled={!live} onChange={(event) => pick({ audio: event.target.value }, { action: "audio", track: event.target.value })}>
             {state.audioTrack === undefined && <option value=""/>}
             {state.audio.map((track) => <option key={track.id} value={track.id}>{track.label}</option>)}
           </select></label>}
         {state && state.subtitles.length > 0 && <label className="live-tv-track"><span>{t("player.subtitles")}</span>
-          <select value={state.subtitleTrack ?? ""} disabled={!live} onChange={(event) => void onSend({ action: "subtitle", track: event.target.value || null })}>
+          <select value={picked.subtitle ?? chosen.subtitle} disabled={!live} onChange={(event) => pick({ subtitle: event.target.value }, { action: "subtitle", track: event.target.value || null })}>
             <option value="">{t("player.subtitlesOff")}</option>
             {state.subtitles.map((track) => <option key={track.id} value={track.id}>{track.label}</option>)}
           </select></label>}</div>}
+        {!guided && sources.length > 1 && <button type="button" className="live-tv-row live-tv-source" disabled={!live} onClick={() => setChoosing(true)}>
+          <span><small>{t("detail.tech.source")}</small><strong>{source?.label ?? t("sources.heading")}</strong>{source?.detail && <small>{source.detail}</small>}</span><ChevronRight/>
+        </button>}</>}
       </div>
       <footer className="dialog-foot">
+        {choosing ? <button type="button" onClick={() => setChoosing(false)}>{t("common.cancel")}</button> : <>
         {state?.next && <button type="button" disabled={!live} title={state.next} onClick={() => void onSend({ action: "next" })}><SkipForward/> {t("player.nextEpisode")}</button>}
-        <button type="button" disabled={!target?.reachable || !state} onClick={() => void onSend({ action: "stop" })}><Square/> {t("live.stop")}</button>
+        <button type="button" disabled={!target?.reachable || !state} onClick={() => void onSend({ action: "stop" })}><Square/> {t("live.stop")}</button></>}
       </footer>
     </div>
   </div>, document.body);

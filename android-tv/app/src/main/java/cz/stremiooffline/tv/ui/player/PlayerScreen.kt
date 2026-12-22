@@ -841,8 +841,9 @@ fun PlayerScreen(
 
   /** Choosing a row: the one already playing only closes the panel, any other starts a new session. */
   fun chooseSource(stream: StreamDto) {
+    // A phone chooses while the panel may be closed; the focus stays where it is then.
+    if (sourcesOpen) restoreFocus = sourcesFocus
     sourcesOpen = false
-    restoreFocus = sourcesFocus
     // The row that plays: a switch still on its way to another one is given up.
     if (playingSource === stream) {
       if (switchTarget != null) dropPendingSwitch(restore = true)
@@ -855,7 +856,7 @@ fun PlayerScreen(
     switchTarget = target
     switchStream = stream
     expiredRetried = false
-    switchAt = controller.position
+    switchAt = controller.shownPosition
     startSwitch(target, switchAt)
   }
 
@@ -1069,6 +1070,9 @@ fun PlayerScreen(
     },
     onNext = { startNext() },
     onLeave = leave,
+    sources = panelSources,
+    playingSource = playingSource,
+    onSource = { chooseSource(it) },
   )
 
   LaunchedEffect(exoPlayer, state.revision) {
@@ -1516,6 +1520,7 @@ fun PlayerScreen(
     playFocus = playFocus,
     reclaimFocus = reclaimFocus,
     steered = steered,
+    moving = { controller.movingOnServer },
     seekKept = state.seekKept,
     trackKept = state.trackKept,
     sourceKept = sourceKept,
