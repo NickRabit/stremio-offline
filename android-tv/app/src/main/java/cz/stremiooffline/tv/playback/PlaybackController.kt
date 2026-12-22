@@ -31,6 +31,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlin.math.abs
 import kotlin.math.round
 
 private enum class ReportEvent(val wire: String) {
@@ -354,6 +355,9 @@ class PlaybackController(
   /** The absolute position, converted through the HLS offset the way the spec defines it. */
   val position: Double get() = absolute(lastPosition)
 
+  /** How many times a place was asked for; tells whether one was between two moments. */
+  val seekCount: Long get() = shownSeekToken
+
   /** Where the timeline stands for the viewer: the target of a seek the server has not answered
    *  yet, otherwise [position]. Only the screen's timeline reads it. */
   val shownPosition: Double get() = shownSeekTarget ?: position
@@ -436,6 +440,8 @@ class PlaybackController(
     shuffle: Boolean = false,
     /** A switch: the running session stays until the new one has started. */
     keepRunning: Boolean = false,
+    /** [seekCount] when the switch was chosen: a seek made since belongs to the new source too. */
+    seeksBefore: Long = seekCount,
   ) {
     if (released) return
     if (!keepRunning) hasPlayed = false
@@ -446,7 +452,7 @@ class PlaybackController(
       trackChoice?.let { it.subtitle == null && !it.subtitleOff } ?: true
     }
     val next = startPlan(sourceId, key, title, path, at, resume, poster, addonKey, subtitles, audioPreference, subtitlePreference, secondSubtitlePreference, trackChoice = trackChoice, stableKey = stableKey, mint = mint, remote = remoteItem, shuffle = shuffle)
-    if (keepRunning) beginKeeping(next) else begin(next)
+    if (keepRunning) beginKeeping(next, seeksBefore) else begin(next)
   }
 
   /**
@@ -626,14 +632,13 @@ class PlaybackController(
     if (_state.value.switching) _state.update { it.copy(switching = false) }
   }
 
-  private fun beginKeeping(next: StartPlan) {
+  private fun beginKeeping(next: StartPlan, seeks: Long = seekCount) {
     if (!canKeep()) {
       begin(next)
       return
     }
     val token = ++switchToken
     val outgoing = generation
-    val seeks = shownSeekToken
     AppLog.info("Session switch", mapOf("source" to (next.sourceId ?: "mint")))
     _state.update { it.copy(switching = true) }
     scope.launch {
@@ -912,13 +917,12 @@ class PlaybackController(
       } catch (_: Throwable) {
         null
       }
-      if (stopped || mine != generation) return@launch
+      // Another stream took over while the server was asked about the one that ended.
+      if (stopped || mine != generation || _state.value.url != url) return@launch
       if (movingOnServer) {
         stranded = { onEnded(onRealEnd) }
         return@launch
       }
-      // Another stream took over while the server was asked about the one that ended.
-      if (_state.value.url != url) return@launch
       if (status?.conversion == "short" || status?.conversion == "failed") {
         shortEnds += 1
         if (shortEnds > 3) {
@@ -1230,9 +1234,11 @@ class PlaybackController(
       // and must not re-tick the panel. Every restart answer re-derives the choice.
       val keepAudio = change is TrackChange.Subtitle && sameItem
       val said = stranded.takeIf { sameItem }
-      apply(descriptor, target = before, bumpRevision = !sameItem, addon = addon, keepAudio = keepAudio, subtitleChange = change is TrackChange.Subtitle)
-      if (seeking && sameItem) {
-        // The stream stayed where it was, so the place the change carried is still to be reached.
+      // The stream did not move for this change, or it stands where an earlier seek had left it.
+      val missed = seeking && (sameItem || abs(descriptor.offset - before) > 1)
+      val at = if (missed && !sameItem) descriptor.offset else before
+      apply(descriptor, target = at, bumpRevision = !sameItem, addon = addon, keepAudio = keepAudio, subtitleChange = change is TrackChange.Subtitle)
+      if (missed) {
         stranded = said
         if (pendingSeek == null) seekTo(before)
         return@launch

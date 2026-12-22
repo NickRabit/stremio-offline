@@ -313,6 +313,27 @@ describe("the remote", () => {
     expect(commands.map(({ action }) => action)).toEqual(["audio"]);
   });
 
+  it("does not let a late answer of the last play undo a choice made in this one", async () => {
+    await start();
+    const audio = () => document.querySelector<HTMLSelectElement>(".live-tv-track select")!;
+    const choose = async () => {
+      await act(async () => { audio().value = "1"; audio().dispatchEvent(new Event("change", { bubbles: true })); });
+      await flush();
+    };
+    let arrive = () => {};
+    commandAnswer = new Promise((done) => { arrive = () => done(undefined); });
+    commandResult = "refused";
+    await choose();
+    await show({ state: { ...playing, playId: "play-next" } });
+    expect(audio().value).toBe("0");
+    commandAnswer = new Promise(() => undefined);
+    await choose();
+    expect(audio().value).toBe("1");
+    arrive();
+    await flush();
+    expect(audio().value).toBe("1");
+  });
+
   it("changes the source from the television's own list", async () => {
     const sources = [{ id: "k1", label: "Night.Harbour.2160p.mkv", detail: "Films · 17.3 GB" }, { id: "k2", label: "Night Harbour 1080p" }];
     await start({ sources: sources.slice(0, 1), source: "k1" });

@@ -601,6 +601,62 @@ class PlaybackControllerTest {
   }
 
   @Test
+  fun `the end of a replaced stream is not kept for a later change either`() = runTest {
+    val gate = CompletableDeferred<Unit>()
+    val api = object : FakeApi() {
+      override suspend fun playbackStatus(id: String): PlaybackStatusDto? { gate.await(); return null }
+    }
+    val controller = convertedAt1000(api)
+    controller.onEnded { error("the play has not ended") }
+    api.seekAnswer = api.descriptor.copy(url = "at-300.m3u8", offset = 300.0, sidecarUrl = "subtitles.vtt")
+    seek(controller, 300.0)
+    api.trackDelayMs = 1_000
+    api.trackAnswer = api.seekAnswer!!.copy(sidecarUrl = null)
+    controller.selectSubtitle(SubtitleChoice.Off)
+    runCurrent()
+    assertTrue(controller.movingOnServer)
+    gate.complete(Unit)
+    runCurrent()
+    advanceTimeBy(1_001L)
+    runCurrent()
+    assertEquals(SubtitleChoice.Off, controller.state.value.subtitle)
+  }
+
+  @Test
+  fun `a subtitle change answered from an earlier seek still goes to the last one`() = runTest {
+    val api = SlowSeeks()
+    api.descriptor = api.descriptor.copy(sidecarUrl = "subtitles.vtt")
+    val controller = converted(api)
+    seek(controller, 400.0)
+    controller.seekTo(100.0)
+    // The first seek has landed on the server, and the subtitle change leaves it there.
+    api.trackAnswer = api.descriptor.copy(url = "at-400.0.m3u8", offset = 400.0, sidecarUrl = null)
+    controller.selectSubtitle(SubtitleChoice.Off)
+    runCurrent()
+    advanceTimeBy(PlaybackController.SEEK_DEBOUNCE_MS + 1)
+    runCurrent()
+    assertEquals(listOf(400.0, 100.0), api.seeks)
+    api.answer(1)
+    runCurrent()
+    assertEquals("at-100.0.m3u8", controller.state.value.url)
+    assertEquals(100.0, controller.position, 0.001)
+  }
+
+  @Test
+  fun `a seek made before a chosen source is even asked for lands in that source`() = runTest {
+    val api = FakeApi()
+    val controller = convertedAt1000(api)
+    val seeks = controller.seekCount
+    seek(controller, 2_000.0)
+    api.descriptor = api.descriptor.copy(id = "p2", url = "other.m3u8")
+    controller.start("other", "file:a", "A", null, resume = false, at = 1_012.0, keepRunning = true, seeksBefore = seeks)
+    advanceTimeBy(1_000)
+    runCurrent()
+    assertEquals("p2", controller.state.value.sessionId)
+    assertEquals(listOf(2_000.0, 2_000.0), api.seeks)
+  }
+
+  @Test
   fun `a direct film that ends while a track change fails still ends`() = runTest {
     val api = FakeApi()
     api.trackDelayMs = 1_000

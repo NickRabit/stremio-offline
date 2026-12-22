@@ -286,6 +286,8 @@ function TvRemote({ television, target, status, toggle, position, onSend, onClos
     return () => clearInterval(timer);
   }, [state?.phase]);
   const playId = state?.playId;
+  const playNow = useRef(playId);
+  playNow.current = playId;
   // What was chosen or aimed at belongs to the play it was chosen for.
   useEffect(() => { setAim(null); setPicked({}); setChoosing(false); }, [playId]);
   const chosen = { audio: state?.audioTrack ?? "", subtitle: state?.subtitleTrack ?? "", source: state?.source ?? "" };
@@ -300,14 +302,14 @@ function TvRemote({ television, target, status, toggle, position, onSend, onClos
   }, [picked, settled, chosen.audio, chosen.subtitle, chosen.source]);
   const pick = (choice: typeof picked, action: LiveAction) => {
     setPicked((current) => ({ ...current, ...choice }));
-    void onSend(action).then((taken) => { if (!taken) setPicked({}); });
+    void onSend(action).then((taken) => { if (!taken && playNow.current === playId) setPicked({}); });
   };
   const sources = state?.sources ?? [];
   const source = sources.find((entry) => entry.id === (picked.source ?? chosen.source));
   const at = aim ?? position();
   const go = (to: number, action: LiveAction) => {
     setAim(to);
-    void onSend(action).finally(() => setAim((current) => current === to ? null : current));
+    void onSend(action).finally(() => { if (playNow.current === playId) setAim((current) => current === to ? null : current); });
   };
   const skip = (seconds: number) => {
     if (live) go(Math.min(state?.duration || Infinity, Math.max(0, at + seconds)), { action: "skip", seconds });

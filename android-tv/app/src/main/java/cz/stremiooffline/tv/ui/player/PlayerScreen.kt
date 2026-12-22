@@ -783,6 +783,7 @@ fun PlayerScreen(
     // fresh session would have taken: a switch keeps what is on screen, position and language alike,
     // and the server is told the same choices.
     val trackChoice = controller.trackPreferences()
+    val seeks = controller.seekCount
     title = target.title
     currentTarget = target
     scope.launch {
@@ -807,6 +808,7 @@ fun PlayerScreen(
         stableKey = target.stableKey,
         shuffle = target.shuffle != null && target.remoteItem == null,
         keepRunning = true,
+        seeksBefore = seeks,
       )
       pendingSwitch = controller.lastSwitch
     }

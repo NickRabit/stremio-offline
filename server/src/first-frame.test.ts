@@ -107,13 +107,10 @@ test("a re-encoded picture starts where it was asked to and needs no second outp
     "a browser or an older app is served as before");
 });
 
-test("a place late in the first segment waits for the next one too", () => {
-  const listed = (seconds: number) => `#EXTM3U\n#EXTINF:${seconds.toFixed(6)},\nseg-0-0.m4s\n`;
-  assert.equal(handoverSegments("remux", listed(10)), 1);
-  assert.equal(handoverSegments("remux", listed(10), 1), 1, "nine seconds are left to play");
-  assert.equal(handoverSegments("remux", listed(10), 8), 2);
-  assert.equal(handoverSegments("remux", listed(2), 0.4), 2);
-  assert.equal(handoverSegments("transcode", listed(10)), 2);
+test("a target inside the first segment waits for the next one too", () => {
+  assert.equal(handoverSegments("remux"), 1);
+  assert.equal(handoverSegments("remux", true), 2);
+  assert.equal(handoverSegments("transcode"), 2);
 });
 
 test("real FFmpeg names the keyframe a copied picture starts on", { skip: hasX264 ? false : "real FFmpeg with libx264 is not available" }, async (t) => {
