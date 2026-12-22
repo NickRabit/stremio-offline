@@ -1347,7 +1347,8 @@ img.broken{visibility:hidden}
 /* Several actions straight in the footer (a media server, an account) share a row when there is room. */
 .library-admin-footer:has(>button+button){display:flex;flex-wrap:wrap;gap:8px}
 .library-admin-footer:has(>button+button)>button{flex:1 1 auto;white-space:nowrap}
-.library-admin-buttons{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.library-admin-buttons{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.library-admin-buttons button{overflow-wrap:anywhere}
 .library-admin-buttons button{padding:7px 11px;font-size:11px}
 .library-admin-buttons .library-admin-scan{grid-column:1/-1;border-color:#ff5b3855;color:var(--accent2);background:#ff5b3810}
 .library-admin-danger{min-width:0}
@@ -1484,7 +1485,7 @@ img.broken{visibility:hidden}
 .library-picker-outcome{gap:10px}
 .library-picker-footer .primary{justify-self:end;min-width:180px}
 .library-picker-footer .primary:disabled{border-color:var(--line);background:#252c37;color:var(--muted);box-shadow:none}
-@media(max-width:700px){.library-picker-fields,.library-manager-section .library-manager{grid-template-columns:1fr}.library-admin-row{padding:14px}.library-admin-head{display:grid}.library-admin-flags{justify-content:flex-start;max-width:none}.library-admin-controls{grid-template-columns:1fr}.library-admin-controls label.library-check:last-child{grid-column:auto}.library-admin-buttons button{width:100%}.library-picker-card,.library-edit-card,.library-split-card,.rename-card{width:100%;border-radius:16px 16px 0 0}.library-picker-manual{grid-template-columns:1fr}.library-picker-manual button{width:100%}.library-edit-folder{grid-template-columns:1fr}.library-edit-folder button{justify-self:start}.library-edit-footer{display:grid}.library-edit-footer button{width:100%}}
+@media(max-width:700px){.library-picker-fields,.library-manager-section .library-manager{grid-template-columns:1fr}.library-admin-row{padding:14px}.library-admin-head{display:grid;grid-template-columns:minmax(0,1fr)}.library-admin-flags{justify-content:flex-start;max-width:none}.library-admin-controls{grid-template-columns:1fr}.library-admin-controls label.library-check:last-child{grid-column:auto}.library-admin-buttons button{width:100%}.library-picker-card,.library-edit-card,.library-split-card,.rename-card{width:100%;border-radius:16px 16px 0 0}.library-picker-manual{grid-template-columns:1fr}.library-picker-manual button{width:100%}.library-edit-folder{grid-template-columns:1fr}.library-edit-folder button{justify-self:start}.library-edit-footer{display:grid}.library-edit-footer button{width:100%}}
 
 /* Safari in a tab lays this fixed overlay out against the large viewport, so its own chrome
    pushed the video past the bottom edge. --player-viewport-* track the visual viewport. */
@@ -4259,3 +4260,6 @@ div.live-tv-poster svg{width:44px;height:44px}
 @media(max-height:620px){
   .live-tv-poster,div.live-tv-poster{display:none}
 }
+
+/* Why a source was turned down is worth a second line; the ellipsis used to hide the reason. */
+.stream-list button>span>.stream-rule-break{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}

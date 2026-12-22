@@ -200,7 +200,7 @@ export function SourceRows({ rows, selected, onSelect, onPicked, probe, badgeOf,
         <i className={local ? "local" : remote ? "remote" : stream.kind === "torrent" ? "rd" : stream.playable ? undefined : "ext"}>
           {local ? <><HardDrive/>{t("sources.localBadge")}</> : badge}
         </i>
-        <span><strong>{streamLabel(stream)}</strong>{line && <small>{line}</small>}{ruleBreak && <small>{ruleBreak}</small>}</span>
+        <span><strong>{streamLabel(stream)}</strong>{line && <small>{line}</small>}{ruleBreak && <small className="stream-rule-break">{ruleBreak}</small>}</span>
         <span className="stream-meta">{size ? <b>{bytes(size)}</b> : null}
           <small>{languages.map((code) => <em className="lang-badge" key={code} title={audioInFile ? t("sources.audioInFile") : t("sources.languageGuess")}>{label(code)}</em>)}</small>
           {videoFacts.length > 0 && <small title={t("sources.videoFactsHint")}>{videoFacts.join(" · ")}</small>}
