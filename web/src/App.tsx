@@ -87,6 +87,7 @@ import { usePagedList } from "./use-paged-list";
 import { useCatalogLoader } from "./use-catalog-loader";
 import { useLibraryBrowse } from "./use-library-browse";
 import { firstVisibleAnchor, useScrollMemory, type PlaybackAnchor } from "./use-scroll-memory";
+import { useFolderScroll } from "./use-folder-scroll";
 import { useTitleSources } from "./use-title-sources";
 import type { HomeCardActions } from "./HomeCard";
 import { useHome } from "./useHome";
@@ -1544,6 +1545,13 @@ export function App() {
     catalogCompact,
     setCatalogCompact,
   });
+  const folderScroll = useFolderScroll({
+    path: browsePath,
+    loadedPath: browse?.path,
+    active: view === "library" && !localDetail && !browseFocus,
+    scroller: browseScrollRef,
+    position: () => scrollByView.current.library ?? 0,
+  });
   useEffect(() => {
     const panel = detailRef.current;
     if (!panel || !selected) return;
@@ -1658,6 +1666,7 @@ export function App() {
     // remote title included; nothing is remembered for it.
     if (target === "library") {
       scrollByView.current.library = 0;
+      folderScroll.forget();
       setView("library");
       resetLibrary();
       pendingRootReset.current = true;
