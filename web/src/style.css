@@ -4292,3 +4292,5 @@ body:has(.login-screen){padding-bottom:0}
 /* A notice waits above the open title's Play and save buttons instead of over them. */
 @media(max-width:700px){body:has(.detail-panel.mobile-open .source-footer) .toast{bottom:calc(138px + env(safe-area-inset-bottom, 0px))}}
 @media(max-height:500px) and (orientation:landscape){body:has(.detail-panel.mobile-open .source-footer) .toast{bottom:max(58px, env(safe-area-inset-bottom, 0px))}}
+/* Over a film the corner belongs to the player's own buttons, so a notice goes under the title. */
+body:has(.player-overlay) .toast{inset:calc(max(12px, env(safe-area-inset-top, 0px)) + 60px) 12px auto!important;width:fit-content;max-width:min(430px, 100% - 24px);margin-inline:auto}

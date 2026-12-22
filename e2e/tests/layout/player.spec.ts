@@ -157,6 +157,33 @@ test("player keeps its picture stable and its overlay controls reachable", async
   await expect(overlay).toHaveCount(0);
 });
 
+test("a notice over a film covers neither the player's buttons nor its head", async ({ page, request }) => {
+  await request.get(new URL("/proxy-control?mode=browser", addonManifest).href);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Katalog", exact: true }).click();
+  await chooseCatalog(page, /Filmy/, "movie");
+  await page.getByRole("button", { name: /Zkušební film/ }).click();
+  await pickAddonStream(page);
+  await page.getByRole("button", { name: "Přehrát", exact: true }).click();
+  const overlay = page.locator(".player-overlay");
+  await expect(overlay.locator(".player-bottom")).toBeVisible();
+  // Notices come from work running elsewhere; one put beside the player stands for them all.
+  await overlay.evaluate((element) => {
+    const toast = document.createElement("div");
+    toast.className = "toast";
+    toast.textContent = "Metadata byla nalezena pro všechny položky v knihovně.";
+    element.parentElement!.append(toast);
+  });
+  const notice = (await page.locator(".toast").last().boundingBox())!;
+  const viewport = page.viewportSize()!;
+  expect(notice.x).toBeGreaterThanOrEqual(0);
+  expect(notice.x + notice.width).toBeLessThanOrEqual(viewport.width);
+  const close = (await overlay.getByRole("button", { name: "Zavřít přehrávač", exact: true }).boundingBox())!;
+  expect(notice.y).toBeGreaterThanOrEqual(close.y + close.height);
+  const bottom = (await overlay.locator(".player-bottom").boundingBox())!;
+  expect(notice.y + notice.height).toBeLessThanOrEqual(bottom.y);
+});
+
 test("large raised subtitles stay above the controls on phones", async ({ page, request }, testInfo) => {
   test.skip(!["mobile", "mobile-landscape", "mobile-landscape-small"].includes(testInfo.project.name), "phone subtitle layout");
   const saved = await request.patch("/api/settings", {
