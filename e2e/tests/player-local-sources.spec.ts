@@ -80,7 +80,13 @@ test.describe("the player's sources for a library file", () => {
   /** The list is read once per source, so opening it again shows the rows the session now has. */
   const openSources = async (page: Page) => {
     const panel = page.locator("#player-sources");
-    if (!(await panel.isVisible().catch(() => false))) await page.getByRole("button", { name: "Zdroje", exact: true }).click();
+    if (!(await panel.isVisible().catch(() => false))) {
+      // A toast can lie over the button until the controls have hidden, and only a pointer brings them back.
+      await expect(page.locator(".toast")).toHaveCount(0);
+      await page.mouse.move(600, 300);
+      await page.mouse.move(640, 340);
+      await page.getByRole("button", { name: "Zdroje", exact: true }).click();
+    }
     await expect(panel).toBeVisible();
     await expect.poll(async () => sources(page).count()).toBeGreaterThan(1);
     await expect(panel.locator(".identify-hint")).toHaveCount(0);
