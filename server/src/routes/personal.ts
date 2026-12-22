@@ -98,6 +98,8 @@ export interface PersonalDeps extends RouteContext {
   linkedTrackers(userId: string): readonly TrackerProvider[];
   trackerQueued(userId: string): void;
   trackerScrobble?: (userId: string, report: ScrobbleReport) => void;
+  /** Whether this device writes for its account; in a party only one of them does. */
+  partyRecorder?: (req: express.Request) => { record: boolean; final: boolean };
 }
 
 /** What `GET /api/progress` hands the interface: one row per show, already wire-keyed and
@@ -364,7 +366,7 @@ const metadataArtwork = (meta: MetaItem | null): TitleArtwork => {
 };
 
 export function registerPersonalRoutes(app: express.Application, deps: PersonalDeps): PersonalApi {
-  const { store, currentUser, attachBrowseMeta, cachedMeta, nestedHidden, dataOf, describeLibraryPath, libraryKey, libraryOfKey, libraryUnits, locateFileArtwork, locateFolderArtworkPair, markersOf, metaStore, posterOf, prefsOf, progressOf, scheduleFileArtwork, scheduleFolderArtwork, setLibraryFavorite, titleArtworkUrls, thumbUrl, updateData, updateDataLater, updateDataUnlessUnchanged, watchlistOf, titleStatusOf, wirePath, remotePersonal, authorityOf, watchHistoryEnabled, titleIdentity, linkedTrackers, trackerQueued, trackerScrobble } = deps;
+  const { store, currentUser, attachBrowseMeta, cachedMeta, nestedHidden, dataOf, describeLibraryPath, libraryKey, libraryOfKey, libraryUnits, locateFileArtwork, locateFolderArtworkPair, markersOf, metaStore, posterOf, prefsOf, progressOf, scheduleFileArtwork, scheduleFolderArtwork, setLibraryFavorite, titleArtworkUrls, thumbUrl, updateData, updateDataLater, updateDataUnlessUnchanged, watchlistOf, titleStatusOf, wirePath, remotePersonal, authorityOf, watchHistoryEnabled, titleIdentity, linkedTrackers, trackerQueued, trackerScrobble, partyRecorder } = deps;
   /** The ids a catalogue title's watched rows live under: the canonical id first, then its aliases. */
   const catalogueTitleIds = (type: "movie" | "series", requested: string): string[] => {
     const identity = titleIdentity(type, requested);
@@ -1174,6 +1176,9 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
   app.post("/api/progress", asyncRoute(async (req, res) => {
     // With tracking switched off the position is written nowhere.
     if (!prefsOf(req).trackProgress) return res.status(204).end();
+    const recorder = partyRecorder?.(req);
+    if (recorder?.record === false) return res.status(204).end();
+    if (recorder?.final === false) delete req.body.final;
     const sent = storedProgressKey(String(req.body.key ?? "").trim());
     const position = Number(req.body.position) || 0;
     const duration = Number(req.body.duration) || 0;

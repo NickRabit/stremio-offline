@@ -3,7 +3,8 @@ import { deviceKeyOf, type DeviceRegistry } from "../devices.js";
 import { AppError } from "../errors.js";
 import type { Viewer } from "../libraries.js";
 import type { LiveHub } from "../live/hub.js";
-import { readCommand, readPlay, readReply, readState, type LiveTitle } from "../live/messages.js";
+import { readCommand, readPartyInvite, readPlay, readReply, readState, type LiveTitle } from "../live/messages.js";
+import type { PartyRegistry } from "../live/party.js";
 import { log } from "../logger.js";
 import { ResourceError } from "../media-resources.js";
 import type { UserRecord } from "../users.js";
@@ -12,6 +13,7 @@ import { asyncRoute, viewerOf, type RouteContext } from "./context.js";
 export interface LiveRouteDeps extends RouteContext {
   devices: DeviceRegistry;
   hub: LiveHub;
+  parties: PartyRegistry;
   /** Refuses a file outside the libraries the viewer may see, and one that is not there. */
   libraryTarget(value: string, viewer: Viewer): Promise<string>;
   /** The viewer's own library files of one title or episode. */
@@ -22,7 +24,7 @@ const unknownTelevision = () => new AppError("That device is not signed in.", "e
 const notOpenable = () => new ResourceError(404, "RESOURCE_NOT_FOUND");
 
 export function registerLiveRoutes(app: express.Application, deps: LiveRouteDeps): void {
-  const { store, devices, hub } = deps;
+  const { store, devices, hub, parties } = deps;
 
   const signedIn = (req: express.Request) => {
     const user = deps.currentUser(req);
@@ -73,7 +75,10 @@ export function registerLiveRoutes(app: express.Application, deps: LiveRouteDeps
     const televisionId = isReceiver ? devices.televisionId(info, user) : undefined;
     if (isReceiver && !televisionId) throw unknownTelevision();
     const watch = typeof req.query.watch === "string" ? target(user, req.query.watch) : undefined;
-    if (!televisionId && !watch) throw new AppError("The request is invalid.", "err.invalidRequest", 400);
+    const partyId = typeof req.query.party === "string" ? req.query.party : undefined;
+    const member = partyId && parties.member(partyId, { key: deviceKeyOf(info), userId: user.id });
+    if (partyId && !member) throw new AppError("This party has ended.", "err.partyGone", 404);
+    if (!televisionId && !watch && !member) throw new AppError("The request is invalid.", "err.invalidRequest", 400);
 
     res.setHeader("content-type", "text/event-stream; charset=utf-8");
     res.setHeader("cache-control", "private, no-store");
@@ -97,12 +102,19 @@ export function registerLiveRoutes(app: express.Application, deps: LiveRouteDeps
       },
       ...(televisionId ? { receiver: televisionId } : {}),
       ...(watch ? { watch } : {}),
+      ...(partyId && member ? { party: { memberId: member.id, closed: () => parties.lost(partyId, member.id) } } : {}),
     });
     if (!forget) {
       res.removeHeader("content-type");
       throw new AppError("The server is busy. Try again in a moment.", "err.liveBusy", 503);
     }
     res.once("close", forget);
+    if (partyId && member) parties.connected(partyId, member.id, info.sid);
+  });
+
+  app.get("/api/live/clock", (_req, res) => {
+    res.setHeader("cache-control", "private, no-store");
+    res.json({ now: Date.now() });
   });
 
   app.get("/api/live/targets", asyncRoute(async (req, res) => {
@@ -139,6 +151,13 @@ export function registerLiveRoutes(app: express.Application, deps: LiveRouteDeps
     const { user } = signedIn(req);
     const id = target(user, String(req.params.id));
     res.json({ result: await hub.control(user.id, id, readCommand(req.body)) });
+  }));
+
+  app.post("/api/live/targets/:id/join", asyncRoute(async (req, res) => {
+    const { user, info } = signedIn(req);
+    const id = target(user, String(req.params.id));
+    const { commandId, ...rest } = readPartyInvite(req.body);
+    res.json({ result: await hub.invite(user.id, id, { id: commandId, ...rest, from: devices.nameOf(deviceKeyOf(info)) ?? null }) });
   }));
 
   app.post("/api/live/receiver/reply", (req, res) => {

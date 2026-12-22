@@ -104,7 +104,9 @@ import { sessionRenewal } from "./session-renewal.js";
 import { deviceKeyOf, DeviceRegistry, readDeviceNameHeader } from "./devices.js";
 import { AddonUseRegistry } from "./addon-use.js";
 import { registerLiveRoutes } from "./routes/live.js";
+import { adjacentFile } from "./next-file.js";
 import { LiveHub } from "./live/hub.js";
+import { PartyRegistry } from "./live/party.js";
 import { registerSignedInDeviceRoutes } from "./routes/signed-in-devices.js";
 import { RepeatFilter } from "./access-log.js";
 import { randomUUID } from "node:crypto";
@@ -158,6 +160,7 @@ import { registerListRoutes } from "./routes/lists.js";
 import { registerMediaServerRoutes } from "./routes/media-servers.js";
 import { registerNotificationRoutes } from "./routes/notifications.js";
 import { registerNetworkRoutes } from "./routes/network.js";
+import { registerPartyRoutes } from "./routes/parties.js";
 import { registerPersonalRoutes } from "./routes/personal.js";
 import { registerSecurityRoutes } from "./routes/security.js";
 import { registerHomeRoutes } from "./routes/home.js";
@@ -1146,10 +1149,22 @@ const revocations = new Revocations({
 });
 /** The live connections between an account's phone and television. In memory only. */
 const liveHub = new LiveHub();
+const parties = new PartyRegistry({
+  tell: (memberId, event, data) => liveHub.tell(memberId, event, data),
+  release: (memberId) => liveHub.release(memberId),
+});
+/** Set once the routes that know the titles are mounted. */
+let recheckParties = () => {};
+const partyRecorder = (req: express.Request) => {
+  const party = req.get("x-party");
+  const info = party ? currentSession(req) : undefined;
+  return info ? parties.recorder(party, { key: deviceKeyOf(info), userId: info.userId }) : { record: true, final: true };
+};
 /** One session: what signing out one device drops. */
 const stopOwnedPlayback = (sid: string) => {
   searchSessions?.dropSession(sid);
   catalogSearchSessions?.dropSession(sid);
+  parties.dropSession(sid);
   liveHub.dropSession(sid);
   return revocations.stopSession(sid);
 };
@@ -1159,6 +1174,7 @@ const stopOwnedPlayback = (sid: string) => {
 const stopUserSessions = (userId: string) => {
   searchSessions?.dropUser(userId);
   catalogSearchSessions?.dropUser(userId);
+  parties.dropUser(userId);
   liveHub.dropUser(userId);
   return revocations.stopUserSessions(userId);
 };
@@ -1187,6 +1203,7 @@ const deleteListAccount = async (userId: string) => {
 const deleteUserAccess = async (userId: string, avatar?: UserRecord["avatar"]) => {
   searchSessions?.dropUser(userId);
   catalogSearchSessions?.dropUser(userId);
+  parties.dropUser(userId);
   liveHub.dropUser(userId);
   deleteNotificationAccount(userId);
   // Tracker work first: a watchlist list a running Trakt sync is still writing must exist
@@ -1205,6 +1222,8 @@ const permissionsChanged = async (before: UserRecord, after: UserRecord) => {
   catalogSearchSessions?.invalidateContent();
   // The devices come back at once, under what the account may do now.
   liveHub.dropUser(after.id);
+  if (after.disabled) parties.dropUser(after.id);
+  recheckParties();
   if (!before.child && after.child) deleteNotificationAccount(after.id);
   if ((after.child && !before.child) || (after.disabled && !before.disabled)) {
     await trackerService.forgetAccount(after.id);
@@ -1216,6 +1235,7 @@ const permissionsChanged = async (before: UserRecord, after: UserRecord) => {
 const stopContentAccess = (opts: StopContentOptions) => {
   searchSessions?.invalidateContent();
   catalogSearchSessions?.invalidateContent();
+  recheckParties();
   return revocations.stopContent(opts);
 };
 
@@ -1224,6 +1244,7 @@ const stopContentAccess = (opts: StopContentOptions) => {
 mediaServers.setContentInvalidator((scope) => {
   searchSessions?.invalidateContent();
   catalogSearchSessions?.invalidateContent();
+  recheckParties();
   return revocations.stopContent(scope);
 });
 
@@ -1565,6 +1586,7 @@ registerLiveRoutes(app, {
   ...routeContext,
   devices,
   hub: liveHub,
+  parties,
   libraryTarget: (value, viewer) => libraryTarget(value, viewer),
   localCopies: (type, id, viewer) => localCopiesForViewer(type, id, viewer),
 });
@@ -3252,7 +3274,7 @@ const titleIdentity = (type: "movie" | "series", id: string): { canonical: strin
   }
   return { canonical: id, aliases: [] };
 };
-const personal = registerPersonalRoutes(app, { ...routeContext, attachBrowseMeta, cachedMeta, nestedHidden, dataOf, describeLibraryPath, libraryKey, libraryOfKey, libraryUnits: () => libraryUnits({ stale: true }), locateFileArtwork, locateFolderArtworkPair, markersOf, metaStore, posterOf, prefsOf, progressOf, scheduleFileArtwork, scheduleFolderArtwork, setLibraryFavorite, titleArtworkUrls: (key) => titleArtworkUrls(key), thumbUrl, updateData, updateDataLater, updateDataUnlessUnchanged, watchlistOf, titleStatusOf, wirePath, remotePersonal: mediaServerPersonal, authorityOf, watchHistoryEnabled: () => store.watchHistoryActive, titleIdentity, linkedTrackers: (userId) => (trackerAccountActive(userId) ? trackerLinks.providers(userId) : []), trackerQueued: (userId) => { if (!testInstance()) trackerWorker.kick(userId); }, trackerScrobble: (userId, report) => { if (!testInstance()) trackerScrobbler.report(userId, report); } });
+const personal = registerPersonalRoutes(app, { ...routeContext, attachBrowseMeta, cachedMeta, nestedHidden, dataOf, describeLibraryPath, libraryKey, libraryOfKey, libraryUnits: () => libraryUnits({ stale: true }), locateFileArtwork, locateFolderArtworkPair, markersOf, metaStore, posterOf, prefsOf, progressOf, scheduleFileArtwork, scheduleFolderArtwork, setLibraryFavorite, titleArtworkUrls: (key) => titleArtworkUrls(key), thumbUrl, updateData, updateDataLater, updateDataUnlessUnchanged, watchlistOf, titleStatusOf, wirePath, remotePersonal: mediaServerPersonal, authorityOf, watchHistoryEnabled: () => store.watchHistoryActive, titleIdentity, linkedTrackers: (userId) => (trackerAccountActive(userId) ? trackerLinks.providers(userId) : []), trackerQueued: (userId) => { if (!testInstance()) trackerWorker.kick(userId); }, trackerScrobble: (userId, report) => { if (!testInstance()) trackerScrobbler.report(userId, report); }, partyRecorder });
 
 /** The followed series: the daily check reads the owner's addons in the owner's language,
  *  past the cache, so a new episode is seen the day it appears. */
@@ -3960,6 +3982,35 @@ registerLibrariesRoutes(app, {
   libraryItemsBusy: (keys) => libraryPathsBusy(keys),
 });
 
+({ recheck: recheckParties } = registerPartyRoutes(app, {
+  ...routeContext,
+  devices,
+  hub: liveHub,
+  parties,
+  titles: {
+    meta: async (type, id, viewer) => {
+      const meta = await cachedMeta(type, id, viewer.language, viewer);
+      return meta && images.rewriteMeta(meta);
+    },
+    file: (value, viewer) => libraryTarget(value, viewer),
+    fileName: (value) => metaStore.qualifiedMeta()[libraryKey(value)]?.name,
+    nextFile: async (value, viewer) => {
+      const next = await adjacentFile(libraryKey(value), (candidate) => libraryTarget(candidate, viewer));
+      return next && wirePath(next.path);
+    },
+    copies: (type, id, viewer) => localCopiesForViewer(type, id, viewer),
+    remote: async (libraryId, itemId, viewer) => {
+      const user = findUserById(store.users(), viewer.id);
+      if (!user) throw new ResourceError(401, "AUTH_REQUIRED");
+      const { item } = await mediaServers.itemDetail(authorityFromUser(user), libraryId, itemId);
+      return {
+        name: item.name,
+        ...(item.season !== undefined && item.episode !== undefined ? { episode: `S${item.season} · E${item.episode}` } : {}),
+        ...(item.poster ? { poster: item.poster } : {}),
+      };
+    },
+  },
+}));
 const curate = registerCurateRoutes(app, { ...routeContext, candidates: libraryCandidates, nestedHidden, invalidateLibrary, invalidateLibraryMeta, libraryAutoScan, libraryOps, libraryPathBusy, libraryScan, libraryTarget, libraryUnits: (read) => libraryUnits(read), matchLibraryItem, metaStore, ownRecord, ownerOf, prefsOf, proxyImage: (url) => images.proxied(url), refreshLibraryHealth, scheduleMetaBackfill, wirePath });
 
 registerShuffleRoutes(app, {
@@ -4025,6 +4076,7 @@ registerMediaServerRoutes(app, {
   mediaSources: mediaServerSources,
   remotePersonal: mediaServerPersonal,
   playbackReports,
+  partyRecorder,
   ownerOf,
   libraryCandidates,
   language: () => prefsOf().uiLanguage,
@@ -4308,6 +4360,7 @@ const shutdown = createShutdown({
   setTimer: (callback, ms) => setTimeout(callback, ms),
 });
 installSignalHandlers(async (signal) => {
+  parties.close();
   liveHub.close();
   searchSessions?.close();
   catalogSearchSessions?.close();

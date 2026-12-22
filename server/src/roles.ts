@@ -54,9 +54,18 @@ export const USER_ALLOWED: Rule[] = [
   // A television of their own account, played on and controlled from another of its devices.
   { method: "GET", pattern: /^\/live$/ },
   { method: "GET", pattern: /^\/live\/targets$/ },
-  { method: "POST", pattern: /^\/live\/targets\/[^/]+\/(play|command)$/ },
+  { method: "POST", pattern: /^\/live\/targets\/[^/]+\/(play|command|join)$/ },
+  { method: "GET", pattern: /^\/live\/clock$/ },
   { method: "PUT", pattern: /^\/live\/receiver\/state$/ },
   { method: "POST", pattern: /^\/live\/receiver\/reply$/ },
+  // Watching together; the handler checks the title for each account and who may do what.
+  { method: "GET", pattern: /^\/parties$/ },
+  { method: "POST", pattern: /^\/parties$/ },
+  { method: "POST", pattern: /^\/parties\/(inspect|join)$/ },
+  { method: "PATCH", pattern: /^\/parties\/[^/]+$/ },
+  { method: "POST", pattern: /^\/parties\/[^/]+\/(code|command)$/ },
+  { method: "PUT", pattern: /^\/parties\/[^/]+\/member$/ },
+  { method: "DELETE", pattern: /^\/parties\/[^/]+\/member$/ },
   // Their own picture, and the pictures of the profiles they may switch to (the handler decides).
   { method: "PATCH", pattern: /^\/auth\/avatar$/ },
   { method: "PUT", pattern: /^\/auth\/avatar\/image$/ },
@@ -373,6 +382,15 @@ export const CHILD_ALLOWED: Rule[] = rulesFor([
   ["POST", "/live/targets/abc/command"],
   ["PUT", "/live/receiver/state"],
   ["POST", "/live/receiver/reply"],
+  ["POST", "/live/targets/abc/join"],
+  ["GET", "/live/clock"],
+  // A child joins a party for a title it could open itself; starting, inviting and changing one
+  // stay with adults.
+  ["GET", "/parties"],
+  ["POST", "/parties/inspect"],
+  ["POST", "/parties/join"],
+  ["PUT", "/parties/abc/member"],
+  ["DELETE", "/parties/abc/member"],
   // Read only: both clients read these on the way in, and the player takes its languages
   // from them. Changing either stays refused.
   ["GET", "/settings"],

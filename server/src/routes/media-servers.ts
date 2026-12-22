@@ -30,6 +30,8 @@ export interface MediaServersDeps extends RouteContext {
   libraryCandidates: LibraryCandidateSource;
   language(): string;
   remoteMatchTimeoutMs?: number;
+  /** Whether this device writes for its account; in a party only one of them does. */
+  partyRecorder?: (req: express.Request) => { record: boolean; final: boolean };
 }
 
 /** Fixed English text for every mapped failure. The internal message is never forwarded: a
@@ -590,11 +592,18 @@ export function registerMediaServerRoutes(app: express.Application, deps: MediaS
     assertNoQuery(req.query);
     return remotePersonal.read(authority, req.params.id, req.params.itemId, signal);
   }, 200, true));
-  app.patch("/api/remote-libraries/:id/items/:itemId/state", handle(async (req, authority, signal) =>
-    remotePersonal.patch(authority, req.params.id, req.params.itemId, body(req), signal), 200, true));
+  app.patch("/api/remote-libraries/:id/items/:itemId/state", handle(async (req, authority, signal) => {
+    const patch = body(req) as { final?: unknown } | undefined;
+    const recorder = deps.partyRecorder?.(req);
+    if (recorder?.record === false) return remotePersonal.read(authority, req.params.id, req.params.itemId, signal);
+    if (recorder?.final === false && patch) delete patch.final;
+    return remotePersonal.patch(authority, req.params.id, req.params.itemId, patch, signal);
+  }, 200, true));
   app.post("/api/remote-libraries/:id/items/:itemId/playing", handle(async (req, authority) => {
     assertNoQuery(req.query);
     const report = readPlaybackReport(body(req));
+    // A stop always passes: it ends what this very device told the media server about.
+    if (report.event !== "stop" && deps.partyRecorder?.(req).record === false) return;
     await playbackReports.report(authority, String(req.params.id), String(req.params.itemId), report);
   }, 204, true));
   app.get("/api/remote-libraries/:id/items/:itemId", handle(async (req, authority, signal) => {

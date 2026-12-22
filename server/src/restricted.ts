@@ -50,6 +50,8 @@ export const DENIED_GETS: Rule[] = [
   // Neither is the television another guest is watching.
   { method: "GET", pattern: /^\/live$/ },
   { method: "GET", pattern: /^\/live\/targets$/ },
+  { method: "GET", pattern: /^\/live\/clock$/ },
+  { method: "GET", pattern: /^\/parties$/ },
   { method: "GET", pattern: /^\/trackers\/trakt\/connect$/ },
   // Both name directories on the host, which the picker exists to disclose on an install
   // whose owner is at the keyboard. `GET /libraries` stays allowed: it carries names,

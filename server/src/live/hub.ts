@@ -26,7 +26,11 @@ interface Connection {
   current(): boolean;
   receiver?: string;
   watch?: string;
+  party?: PartySeat;
 }
+
+/** A member of a party on this stream; `closed` runs once it no longer hears anything. */
+export interface PartySeat { memberId: string; closed(): void }
 
 interface Receiver {
   id: string;
@@ -55,6 +59,8 @@ export interface OpenLive {
   receiver?: string;
   /** The device id of the television this stream follows. The caller checked whose it is. */
   watch?: string;
+  /** The place in a party this stream speaks for. A new stream takes it over from the old one. */
+  party?: PartySeat;
 }
 
 /**
@@ -87,6 +93,7 @@ export class LiveHub {
       current: input.current,
       ...(input.receiver ? { receiver: input.receiver } : {}),
       ...(input.watch ? { watch: input.watch } : {}),
+      ...(input.party ? { party: input.party } : {}),
     };
     this.connections.add(connection);
     this.send(connection, "hello", { protocol: LIVE_PROTOCOL });
@@ -99,6 +106,13 @@ export class LiveHub {
       });
       if (before) this.drop(before.connection);
       this.watched(input.receiver);
+    }
+    if (input.party) {
+      for (const other of [...this.connections]) {
+        if (other === connection || other.party?.memberId !== input.party.memberId) continue;
+        delete other.party;
+        this.drop(other);
+      }
     }
     if (input.watch) {
       this.send(connection, "target", this.targetState(input.owner.userId, input.watch));
@@ -116,6 +130,21 @@ export class LiveHub {
     return new Map(ids.map((id, index) => [
       id, answers[index] === "here" ? this.targetState(userId, id) : { reachable: false, state: null, ageMs: 0 },
     ]));
+  }
+
+  /** Tells one member of a party; a member whose stream is away hears nothing. */
+  tell(memberId: string, event: string, data: unknown): void {
+    for (const connection of [...this.connections]) if (connection.party?.memberId === memberId) this.send(connection, event, data);
+  }
+
+  /** Ends the stream of a member that is no longer one. */
+  release(memberId: string): void {
+    this.dropWhere((entry) => entry.party?.memberId === memberId);
+  }
+
+  /** Asks a television to take a place in a party. It redeems the nonce itself. */
+  invite(userId: string, id: string, message: { id: string; nonce: string; from: string | null; replace?: true }): Promise<LiveAnswer> {
+    return this.command(userId, id, "join", message);
   }
 
   play(userId: string, id: string, play: LivePlay, from: string | null): Promise<LiveAnswer> {
@@ -279,5 +308,6 @@ export class LiveHub {
       this.publish(connection.receiver);
     }
     if (connection.watch) this.watched(connection.watch);
+    connection.party?.closed();
   }
 }
