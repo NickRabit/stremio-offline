@@ -1,7 +1,7 @@
 # Send to the television, watch together
 
 Status: approved by the owner on 2026-12-22 with every recommendation under [Decisions](#decisions).
-Slices 1 to 3 are in progress. Both features were approved as roadmap items on 2026-12-19.
+Slices 1 to 3 are built and waiting for release; what differs from the first design is described as built. Slices 4 to 6 have not started. Both features were approved as roadmap items on 2026-12-19.
 Written against `main` at 0.7.295.
 
 ## Outcome
@@ -97,8 +97,8 @@ Sources: [Quick Tunnels](https://developers.cloudflare.com/cloudflare-one/connec
 
 Rules:
 
-- **Snapshots, not history.** The first event is `hello` (server time, protocol version), then the
-  full current state of what was asked for. Later events carry full state too. A client that lost
+- **Snapshots, not history.** The first event is `hello` (protocol version; the server time comes
+  with slice 4), then the full current state of what was asked for. Later events carry full state too. A client that lost
   the connection needs nothing it missed, so there is no replay and no `Last-Event-ID`.
 - **Heartbeat** every 20 s as an SSE comment. A client that hears nothing for 45 s reconnects:
   1, 2, 5, 10, then every 30 s, with jitter; the same after 429 and 5xx. 401 stops it (the ordinary
@@ -135,7 +135,8 @@ A television that loses power leaves its connection looking alive for minutes. P
 therefore asked for, not assumed: listing the targets sends every receiver of the account a
 `probe`, and those that answer within 1.5 s are available. There is no periodic traffic for it.
 The television answers through `POST /api/live/receiver/reply`, with the probe's or the command's
-id and a result (`here`, `accepted`, `busy`, `refused`). A command without a reply within five
+id, a result (`here`, `accepted`, `busy`, `refused`) and its state. A television that has connected
+but not said anything yet is not offered. A command without a reply within five
 seconds closes that receiver's stream, and the phone says the television is not responding.
 
 ## Send to the television
@@ -171,8 +172,8 @@ it opens no receiver stream.
   commandId: string;              // random, new for every attempt; a repeat is not run again
   title:
     | { kind: "title"; type: "movie" | "series"; id: string; season?: number; episode?: number }
-    | { kind: "file"; path: string }               // a library file with no known title
-    | { kind: "remote"; libraryId: string; itemId: string; mediaSourceId?: string };
+    | { kind: "file"; path: string }               // the row is a library file
+    | { kind: "remote"; libraryId: string; itemId: string };
   source?: string;                // stableKey of the source chosen on the phone
   position?: number;              // seconds; absent = resume as the account would
   audio?: string;                 // language chosen in the phone's player
@@ -181,10 +182,10 @@ it opens no receiver stream.
 }
 ```
 
-A library file that is bound to a title is sent as the title, with its `stableKey` as the source,
-so the television opens the ordinary detail with all its sources. An account without the catalogue
-cannot read title metadata or stream listings, so for it the server turns the title into the
-account's own library file or media-server item, and the television opens the library's detail.
+A library row is sent as its file, and the television plays that file at once, under the name of the
+title it is bound to. It needs no source lookup, and it is the file the viewer chose. An account
+without the catalogue cannot read title metadata or stream listings, so for it the server turns the
+title into the account's own library file.
 
 The server checks the target (same account, live receiver), works out what the account can open
 ([Access](#access)), passes the command on, and holds the phone's request until the television
@@ -194,7 +195,7 @@ replies, at most five seconds. The answer to the phone is `accepted`, `busy`, `r
 1. replies `accepted`, or `busy` when something is playing and `replace` is missing;
 2. leaves the running player through its own exit, so its position is saved and its session is
    deleted;
-3. reads the title's metadata with its own session and opens the detail with `autoPlay` and the
+3. for a title, reads its metadata with its own session and opens the detail with `autoPlay` and the
    preferred source. If that source is not in its own list, the account's rules pick one, exactly as
    Continue watching does today;
 4. reports `opening`, then `playing` or `failed`. When nothing can be chosen by itself the detail
@@ -230,21 +231,21 @@ let go before the television opens the source:
 - `skip` is relative and applied on the television to the position its own timeline shows, so quick
   repeated taps add up the way remote presses do.
 - Commands are not kept: one that cannot be delivered now fails now.
-- The server passes a command on and answers 202. The television replies to it as above, and the
-  result is the next state event, which names the last `commandId` it includes.
+- The answer to a command is `{result}`, like the answer to *play*. The television replies with the
+  state that already includes it, naming the last `commandId`.
 - A command counts as viewer input for *Still watching?*, and can answer that question.
 
-The television reports with `PUT /api/live/receiver/state`: `playId`, phase (`idle`, `opening`,
-`choosing`, `playing`, `paused`, `buffering`, `ended`, `failed`), title identity, name and poster,
-position, duration, speed, whether there is a next episode and its name, the audio and subtitle
-choices as labels with opaque indexes, and an error key. It sends on every change, and every ten
+The television reports with `PUT /api/live/receiver/state`: `null` when nothing plays, otherwise
+`playId`, phase (`opening`, `choosing`, `playing`, `paused`, `buffering`, `ended`, `failed`), name
+and poster, position, duration, speed, the name of the next episode if there is one, and the audio
+and subtitle choices as labels with opaque ids. It sends on every change, and every ten
 seconds **only while a phone is watching**; the server tells it when the first one arrives and the
 last one leaves. Between reports the phone moves the timeline by itself.
 
 ### On the phone
 
-- **Play on TV** in the title detail's action menu, the library file menu and the web player's
-  controls. It is offered only when the account has a television among its signed-in devices.
+- **Play on TV** in the title detail's actions, the library file menu and the web player's controls.
+  The catalogue's side panel is left as it is. It is offered only when the account has a television among its signed-in devices.
 - The list of televisions uses the standard dialog ([ui-conventions.md](ui-conventions.md)).
 - The remote is a full-screen dialog on a phone: poster, title, timeline, ten seconds back and
   forward, play/pause, next, tracks, stop. When it is closed a thin bar at the bottom brings it
@@ -425,6 +426,11 @@ A device that leaves the party and plays on alone reports like any device today.
 nothing changes.
 
 ## Access
+
+Sending to one's own television needs less than what follows: `openable` in `routes/live.ts` checks
+the library or the media-server grant, and turns a title into the account's own file for a child
+without the catalogue. The television then asks for the title with the same account, which is the
+check for everybody else. The rest of this section is for parties.
 
 One function decides what an account can open, `titleFor(user, title)`. It returns **that account's
 own way in** (the title, its own library file, or its own media-server item) or nothing. It is built

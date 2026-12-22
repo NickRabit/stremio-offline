@@ -424,6 +424,40 @@ entry for the rest of the title. See [Languages](languages.md).
 In the source list, language is guessed from the title the addon sent. The
 selected source also shows the real languages found by probing the file.
 
+## Playing on a television
+
+A title can be sent from the web app, on a phone or a computer, to a television
+that runs the [Android TV app](install-android-tv.md) **signed in to the same
+account**. The television plays it through its own session; the phone becomes a
+remote.
+
+- **Play on TV** is in a title's details (**On TV**), in the menu of a library
+  file and among the player's controls. It appears once the account has a
+  television among its [signed-in devices](users.md#signed-in-devices). Sent
+  from the player, the title goes on at the same place, in the same languages;
+  the phone lets go of the source first, because some sources allow only one
+  connection.
+- The television has to have the app on the screen. One that is off, asleep or
+  in another app is listed but cannot be chosen, and nothing waits for it: a
+  film never starts by itself hours later.
+- When something already plays there, the phone asks before replacing it.
+- The source chosen on the phone is used when the television finds the same one.
+  Otherwise the account's [source rules](downloads.md) choose, and when they
+  choose none, the phone says **Choose a source on the TV**.
+- The remote has the timeline, ten seconds back and forward, pause, next
+  episode, audio, subtitles and stop. Closed, it leaves a bar at the bottom of
+  the page until the play ends. Another phone on the account reaches it through
+  **Play on TV → Remote**. The television's own remote keeps working.
+- **Settings → Play from the phone** on the television turns it off there.
+- A child account can use it with a television open on its own account. It is not
+  available in [restricted mode](users.md#restricted-mode).
+
+The connection behind it is a long-lived `GET /api/live` (server-sent events).
+A reverse proxy must pass the response on as it comes; the server asks for that
+with `X-Accel-Buffering: no` and sends something every 20 seconds. If a
+television stays unavailable only behind a proxy, turn response buffering off
+for that path. Nothing about it is written to disk.
+
 ## Remote playback
 
 AirPlay is currently disabled in the custom player following playback and seek

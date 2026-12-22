@@ -422,6 +422,10 @@
   <string name="tv_idle_screen_note">Obrázky z vašich knihoven, když televizi necháte být. Vlastní úsporné nastavení televize platí dál.</string>
   <string name="tv_idle_screen_after">Po %1$s min</string>
   <string name="tv_idle_screen_hint">OK otevře titul · jiné tlačítko vrátí zpět</string>
+  <string name="tv_play_from_phone">Přehrávání z telefonu</string>
+  <string name="tv_play_from_phone_hint">Telefon přihlášený ke stejnému účtu tu může spouštět tituly a ovládat je.</string>
+  <string name="tv_playing_from">Přehrává se z: %1$s</string>
+  <string name="tv_playing_from_phone">Přehrává se z telefonu</string>
   <string name="tv_on">Zapnuto</string>
   <string name="tv_off">Vypnuto</string>
   <string name="tv_chapters_button">Kapitoly</string>

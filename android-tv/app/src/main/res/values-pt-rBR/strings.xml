@@ -416,6 +416,10 @@
   <string name="tv_idle_screen_note">Imagens das suas bibliotecas quando a TV fica parada. As configurações de repouso da própria TV continuam valendo.</string>
   <string name="tv_idle_screen_after">Após %1$s min</string>
   <string name="tv_idle_screen_hint">OK abre o título · qualquer outro botão volta</string>
+  <string name="tv_play_from_phone">Reproduzir pelo celular</string>
+  <string name="tv_play_from_phone_hint">Um celular conectado a esta conta pode iniciar títulos aqui e controlá-los.</string>
+  <string name="tv_playing_from">Reproduzindo de %1$s</string>
+  <string name="tv_playing_from_phone">Reproduzindo do celular</string>
   <string name="tv_on">Ativado</string>
   <string name="tv_off">Desativado</string>
   <string name="tv_chapters_button">Capítulos</string>

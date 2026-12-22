@@ -142,6 +142,7 @@ const val TagSettingsRowResumeOpen = "settings_row_resume_open"
 const val TagSettingsRowHomeLayout = "settings_row_home_layout"
 const val TagSettingsRowPreferConversion = "settings_row_prefer_conversion"
 const val TagSettingsRowIdleScreen = "settings_row_idle_screen"
+const val TagSettingsRowPlayFromPhone = "settings_row_play_from_phone"
 const val TagSettingsRowClearHistory = "settings_row_clear_history"
 const val TagSettingsRowDevice = "settings_row_device"
 const val TagSettingsRowVersion = "settings_row_version"
@@ -281,6 +282,7 @@ fun SettingsRoute(
   var preferConversion by remember(preferences) { mutableStateOf(preferences.preferConversion) }
   var updateInterval by remember(preferences) { mutableStateOf(preferences.updateIntervalMinutes) }
   var idleScreenMinutes by remember(preferences) { mutableStateOf(preferences.idleScreenMinutes) }
+  var playFromPhone by remember(preferences) { mutableStateOf(preferences.playFromPhone) }
   var deviceStreamSort by remember(preferences) { mutableStateOf(preferences.deviceStreamSort) }
   var deviceStreamSortAway by remember(preferences) { mutableStateOf(preferences.deviceStreamSortAway) }
   var deviceName by remember(preferences) { mutableStateOf(preferences.deviceName) }
@@ -379,6 +381,11 @@ fun SettingsRoute(
       preferences.idleScreenMinutes = idleScreenMinutes
       onIdleScreenMinutes(idleScreenMinutes)
     },
+    playFromPhone = playFromPhone,
+    onPlayFromPhone = {
+      playFromPhone = !playFromPhone
+      preferences.playFromPhone = playFromPhone
+    },
     diagnosticsValue = diagnosticsValue,
     onSendDiagnostics = { viewModel.sendDiagnostics(appVersion, device, AppLog.readCrash(crashFile)) },
     searchState = viewModel.searchState,
@@ -464,6 +471,8 @@ fun SettingsScreen(
   onPreferConversion: () -> Unit,
   idleScreenMinutes: Int = 10,
   onIdleScreenMinutes: () -> Unit = {},
+  playFromPhone: Boolean = true,
+  onPlayFromPhone: () -> Unit = {},
   diagnosticsValue: String? = null,
   onSendDiagnostics: () -> Unit = {},
   searchState: SearchStateDto? = null,
@@ -862,6 +871,13 @@ fun SettingsScreen(
         },
         onToggle = onIdleScreenMinutes,
         modifier = Modifier.testTag(TagSettingsRowIdleScreen),
+      )
+      ToggleRow(
+        label = stringResource(R.string.tv_play_from_phone),
+        note = stringResource(R.string.tv_play_from_phone_hint),
+        value = stringResource(if (playFromPhone) R.string.tv_on else R.string.tv_off),
+        onToggle = onPlayFromPhone,
+        modifier = Modifier.testTag(TagSettingsRowPlayFromPhone),
       )
       InfoRow(
         label = stringResource(R.string.tv_device),

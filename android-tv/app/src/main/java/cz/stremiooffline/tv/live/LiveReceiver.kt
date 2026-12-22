@@ -1,0 +1,361 @@
+package cz.stremiooffline.tv.live
+
+import cz.stremiooffline.tv.data.ApiError
+import cz.stremiooffline.tv.data.LiveAction
+import cz.stremiooffline.tv.data.LiveApi
+import cz.stremiooffline.tv.data.LiveEvent
+import cz.stremiooffline.tv.data.LiveResult
+import cz.stremiooffline.tv.data.LiveStateDto
+import cz.stremiooffline.tv.data.LiveTitle
+import cz.stremiooffline.tv.data.LiveTrackDto
+import cz.stremiooffline.tv.diagnostics.AppLog
+import cz.stremiooffline.tv.playback.TrackPreferences
+import cz.stremiooffline.tv.ui.detail.PlayTarget
+import java.util.UUID
+import kotlin.math.abs
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+enum class LivePhase(val wire: String) {
+  Opening("opening"), Choosing("choosing"), Playing("playing"), Paused("paused"),
+  Buffering("buffering"), Ended("ended"), Failed("failed"),
+}
+
+/** What a player on screen shows at one moment. [key] tells one title or episode from the next. */
+data class LivePlayerSnapshot(
+  val key: String,
+  val title: String,
+  val poster: String?,
+  val phase: LivePhase,
+  val position: Double,
+  val duration: Double,
+  val speed: Double,
+  val next: String?,
+  val audio: List<LiveTrackDto>,
+  val audioTrack: String?,
+  val subtitles: List<LiveTrackDto>,
+  val subtitleTrack: String?,
+)
+
+/** The player on screen, as the live channel sees it. */
+interface LivePlayerPort {
+  fun snapshot(): LivePlayerSnapshot
+
+  /** False when the player cannot do it now, such as Next after the last episode. */
+  fun run(action: LiveAction): Boolean
+}
+
+/** The screens around the player: they open a sent title and take one away again. */
+interface LiveScreens {
+  suspend fun open(request: LiveEvent.Play)
+
+  fun cancel()
+}
+
+/**
+ * The television's end of the live channel. Holds the connection, answers the phone and reports
+ * what plays. Everything runs on the one thread of [scope], the player's own.
+ */
+class LiveReceiver(
+  private val api: LiveApi,
+  private val scope: CoroutineScope,
+  private val newId: () -> String = { UUID.randomUUID().toString() },
+  private val now: () -> Long = { System.nanoTime() / 1_000_000 },
+) {
+  /** A title a phone sent that no player has taken up yet. */
+  private class Sent(val playId: String, val request: LiveEvent.Play) {
+    var phase = LivePhase.Opening
+    var title = ""
+    var poster: String? = null
+  }
+
+  var screens: LiveScreens? = null
+
+  private var sent: Sent? = null
+  private var opening: Job? = null
+  private var player: LivePlayerPort? = null
+  private var playId = ""
+  private var playKey: String? = null
+  private var lastCommand: String? = null
+
+  /** The commands already run, so one delivered twice is answered and not run again. */
+  private val answered = object : LinkedHashMap<String, LiveResult>() {
+    override fun removeEldestEntry(eldest: Map.Entry<String, LiveResult>) = size > REMEMBERED_COMMANDS
+  }
+
+  private var watched = false
+  private var reported: LiveStateDto? = null
+  /** Null until this connection has said anything; the server lists the television only then. */
+  private var reportedAt: Long? = null
+  private val changes = Channel<Unit>(Channel.CONFLATED)
+  private val sending = Mutex()
+
+  /** Keeps the channel open until it is cancelled, or until the server says it is not for this
+   *  television: an older server without the channel, a restricted one, an ended session. */
+  suspend fun run() {
+    var attempt = 0
+    while (true) {
+      var openedAt: Long? = null
+      try {
+        coroutineScope {
+          var reports: Job? = null
+          api.liveEvents().collect { event ->
+            if (event is LiveEvent.Hello) {
+              openedAt = now()
+              reportedAt = null
+              watched = false
+              reports?.cancel()
+              reports = launch { report() }
+              AppLog.info("Live channel open")
+            } else {
+              handle(event)
+            }
+          }
+          reports?.cancel()
+        }
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (error: ApiError) {
+        if (error.status in REFUSALS) {
+          AppLog.info("Live channel refused", mapOf("status" to error.status.toString()))
+          return
+        }
+      }
+      if (openedAt?.let { now() - it >= STEADY_MS } == true) attempt = 0
+      delay((RECONNECT_MS[attempt.coerceAtMost(RECONNECT_MS.lastIndex)] * (0.8 + Math.random() * 0.4)).toLong())
+      attempt++
+    }
+  }
+
+  fun attach(port: LivePlayerPort) {
+    player = port
+    playKey = null
+    val taken = sent
+    sent = null
+    if (taken != null) {
+      playId = taken.playId
+      playKey = port.snapshot().key
+    }
+    touch()
+  }
+
+  fun detach(port: LivePlayerPort) {
+    if (player !== port) return
+    player = null
+    playKey = null
+    touch()
+  }
+
+  /** Something the phone draws may have changed. */
+  fun touch() {
+    changes.trySend(Unit)
+  }
+
+  /** The name of the sent title, as soon as the television knows it. */
+  fun describe(title: String, poster: String? = null) {
+    val waiting = sent ?: return
+    waiting.title = title
+    waiting.poster = poster
+    touch()
+  }
+
+  /** The sent title is open but nothing can start by itself. */
+  fun choosing() {
+    val waiting = sent?.takeIf { it.phase == LivePhase.Opening } ?: return
+    waiting.phase = LivePhase.Choosing
+    touch()
+  }
+
+  /** The sent title is off the screen without having played. */
+  fun left() {
+    if (sent == null) return
+    sent = null
+    touch()
+  }
+
+  /** Gives the play of a sent title the place and the tracks the phone was at. */
+  fun dress(target: PlayTarget): PlayTarget {
+    val request = sent?.request ?: return target
+    val episode = (request.title as? LiveTitle.Title)?.episode
+    // The viewer picked another episode on the television: the phone's place is not its place.
+    if (episode != null && target.subtitleTarget?.endsWith(":$episode") == false) return target
+    val subtitle = request.subtitle
+    return target.copy(
+      startAt = request.position,
+      trackChoice = if (request.audio == null && subtitle == null) {
+        null
+      } else {
+        TrackPreferences(request.audio, subtitle?.language, subtitleOff = subtitle != null && subtitle.language == null)
+      },
+    )
+  }
+
+  fun state(): LiveStateDto? {
+    sent?.let { return LiveStateDto(it.playId, it.phase.wire, it.title.take(300), poster(it.poster)) }
+    val shown = player?.snapshot() ?: return null
+    if (shown.key != playKey) {
+      playKey = shown.key
+      playId = newId()
+      lastCommand = null
+    }
+    return LiveStateDto(
+      playId = playId,
+      phase = shown.phase.wire,
+      title = shown.title.take(300),
+      poster = poster(shown.poster),
+      position = seconds(shown.position),
+      duration = seconds(shown.duration),
+      speed = shown.speed.coerceIn(0.1, 8.0),
+      next = shown.next?.take(300)?.takeIf(String::isNotEmpty),
+      audio = tracks(shown.audio),
+      audioTrack = shown.audioTrack,
+      subtitles = tracks(shown.subtitles),
+      subtitleTrack = shown.subtitleTrack,
+      lastCommand = lastCommand,
+    )
+  }
+
+  private fun handle(event: LiveEvent) {
+    when (event) {
+      LiveEvent.Hello -> Unit
+      is LiveEvent.Watched -> {
+        watched = event.on
+        touch()
+      }
+      is LiveEvent.Probe -> reply(event.id, LiveResult.Here)
+      is LiveEvent.Play -> once(event.id) { play(event) }
+      is LiveEvent.Command -> once(event.id) { command(event) }
+    }
+  }
+
+  private fun once(id: String, action: () -> LiveResult) {
+    reply(id, answered[id] ?: action().also { answered[id] = it })
+  }
+
+  private fun play(request: LiveEvent.Play): LiveResult {
+    val open = screens ?: return LiveResult.Refused
+    if (player != null && !request.replace) return LiveResult.Busy
+    AppLog.info("Play from a phone", mapOf("kind" to kindOf(request.title)))
+    val waiting = Sent(newId(), request)
+    sent = waiting
+    lastCommand = null
+    // Its own exit saves the position and closes the session before anything new opens.
+    player?.run(LiveAction.Stop)
+    opening?.cancel()
+    opening = scope.launch {
+      try {
+        open.open(request)
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (error: Exception) {
+        AppLog.warn("Sent title failed to open", mapOf("type" to error.javaClass.name))
+        if (sent === waiting) left()
+      }
+    }
+    return LiveResult.Accepted
+  }
+
+  private fun kindOf(title: LiveTitle) = when (title) {
+    is LiveTitle.Title -> title.type
+    is LiveTitle.File -> "file"
+    is LiveTitle.Remote -> "remote"
+  }
+
+  private fun command(command: LiveEvent.Command): LiveResult {
+    if (state()?.playId != command.playId) return LiveResult.Refused
+    if (sent != null) {
+      if (command.action != LiveAction.Stop) return LiveResult.Refused
+      opening?.cancel()
+      sent = null
+      screens?.cancel()
+      return LiveResult.Accepted
+    }
+    if (player?.run(command.action) != true) return LiveResult.Refused
+    lastCommand = command.id
+    return LiveResult.Accepted
+  }
+
+  private fun reply(id: String, result: LiveResult) {
+    scope.launch {
+      send { api.liveReply(id, result, it) }
+    }
+  }
+
+  /** One message at a time, each with the state of the moment it leaves, so an older report can
+   *  never arrive after a newer answer. */
+  private suspend fun send(call: suspend (LiveStateDto?) -> Unit): Boolean = sending.withLock {
+    val state = state()
+    try {
+      call(state)
+      reported = state
+      reportedAt = now()
+      true
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: ApiError) {
+      false
+    }
+  }
+
+  private suspend fun report() = coroutineScope {
+    launch {
+      while (true) {
+        delay(TICK_MS)
+        touch()
+      }
+    }
+    touch()
+    for (change in changes) {
+      if (!due()) continue
+      if (!send { api.liveReport(it) }) {
+        reportedAt = null
+        delay(REPORT_RETRY_MS)
+      } else {
+        delay(REPORT_GAP_MS)
+      }
+    }
+  }
+
+  private fun due(): Boolean {
+    val at = reportedAt ?: return true
+    val last = reported
+    val state = state()
+    if (state == null || last == null) return state != last
+    if (state.copy(position = 0.0) != last.copy(position = 0.0)) return true
+    val elapsed = now() - at
+    if (watched && elapsed >= REPORT_EVERY_MS) return true
+    val running = last.phase == LivePhase.Playing.wire
+    val expected = last.position + if (running) elapsed / 1000.0 * last.speed else 0.0
+    return abs(state.position - expected) > POSITION_SLACK_SECONDS
+  }
+
+  // Only what the server accepts: one field it refused would lose the whole report.
+  private fun poster(value: String?): String? = value?.takeIf { it.length <= 2048 && POSTER.containsMatchIn(it) }
+
+  private fun seconds(value: Double): Double = if (value.isFinite()) value.coerceIn(0.0, MAX_SECONDS) else 0.0
+
+  private fun tracks(tracks: List<LiveTrackDto>): List<LiveTrackDto> = tracks.take(100)
+    .filter { it.id.length in 1..200 && it.label.isNotEmpty() }
+    .map { it.copy(label = it.label.take(200)) }
+
+  internal companion object {
+    const val REMEMBERED_COMMANDS = 32
+    const val TICK_MS = 1_000L
+    const val REPORT_GAP_MS = 250L
+    const val REPORT_RETRY_MS = 5_000L
+    const val REPORT_EVERY_MS = 10_000L
+    const val STEADY_MS = 5_000L
+    const val POSITION_SLACK_SECONDS = 1.5
+    const val MAX_SECONDS = 48 * 3600.0
+    val RECONNECT_MS = longArrayOf(1_000, 2_000, 5_000, 10_000, 30_000)
+    val REFUSALS = setOf(401, 403, 404)
+    val POSTER = Regex("^(/(?!/)|https?://)", RegexOption.IGNORE_CASE)
+  }
+}

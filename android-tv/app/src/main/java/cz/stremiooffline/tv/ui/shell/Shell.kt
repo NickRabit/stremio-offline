@@ -131,6 +131,9 @@ import cz.stremiooffline.tv.ui.profiles.ProfileFace
 import cz.stremiooffline.tv.ui.settings.SettingsRoute
 import cz.stremiooffline.tv.ui.theme.Tokens
 import cz.stremiooffline.tv.ui.theme.appBackground
+import cz.stremiooffline.tv.live.LiveReceiverEffects
+import cz.stremiooffline.tv.live.LocalLiveReceiver
+import cz.stremiooffline.tv.live.rememberLiveReceiver
 import cz.stremiooffline.tv.update.LocalUpdates
 import cz.stremiooffline.tv.update.UpdateState
 import cz.stremiooffline.tv.update.UpdateOfferPanel
@@ -547,6 +550,7 @@ fun Shell(
     onAction = ::onHomeAction,
     onMissing = { shellState.pick(Section.Home) },
   )
+  val live = rememberLiveReceiver(api)
   fun openPersonSearch(name: String) {
     if (child) return
     catalogDetail = null
@@ -924,7 +928,7 @@ fun Shell(
             playerNext = it
           } else {
             playedSourceId = null
-            player = it
+            player = live.dress(it)
           }
         },
         onSources = { playerSources = it },
@@ -994,29 +998,31 @@ fun Shell(
     }
     val offer = nextBridge.offer.takeIf { openPlayer.catalogue && catalogDetail != null }
     val catalogueNext = remember(offer) { offer?.let { CatalogueNext(it.title, it.rating) { nextBridge.advance() } } }
-    PlayerScreen(
-      api = api,
-      target = openPlayer,
-      catalogue = !child || childCatalogue,
-      sources = sourcesNow.streams,
-      sourcesLoading = sourcesNow.loading,
-      sourcesRemoteFailure = sourcesNow.remoteFailure,
-      ruleNoteProfileId = sourcesNow.ruleNoteProfileId,
-      // The catalogue detail owns its own discovery; its Retry re-reads it through the token, and
-      // a library-bound play reloads the loader it is bound to.
-      onSourcesRetry = if (openPlayer.catalogue) ({ catalogueSourcesRetry++ }) else ({ librarySourcesRetry++ }),
-      catalogueNext = catalogueNext,
-      onSourceChosen = { if (openPlayer.catalogue) nextBridge.choseInPlayer(it) },
-      nextTarget = playerNext,
-      onNextTargetTaken = { playerNext = null },
-      onExit = { endedSourceId ->
-        nextBridge.cancel()
-        playerNext = null
-        playedSourceId = endedSourceId
-        player = null
-        if (catalogDetail != null) detailReturnToken++ else returnToken++
-      },
-    )
+    CompositionLocalProvider(LocalLiveReceiver provides live) {
+      PlayerScreen(
+        api = api,
+        target = openPlayer,
+        catalogue = !child || childCatalogue,
+        sources = sourcesNow.streams,
+        sourcesLoading = sourcesNow.loading,
+        sourcesRemoteFailure = sourcesNow.remoteFailure,
+        ruleNoteProfileId = sourcesNow.ruleNoteProfileId,
+        // The catalogue detail owns its own discovery; its Retry re-reads it through the token, and
+        // a library-bound play reloads the loader it is bound to.
+        onSourcesRetry = if (openPlayer.catalogue) ({ catalogueSourcesRetry++ }) else ({ librarySourcesRetry++ }),
+        catalogueNext = catalogueNext,
+        onSourceChosen = { if (openPlayer.catalogue) nextBridge.choseInPlayer(it) },
+        nextTarget = playerNext,
+        onNextTargetTaken = { playerNext = null },
+        onExit = { endedSourceId ->
+          nextBridge.cancel()
+          playerNext = null
+          playedSourceId = endedSourceId
+          player = null
+          if (catalogDetail != null) detailReturnToken++ else returnToken++
+        },
+      )
+    }
   }
 
   if (switcherOpen && profileApi != null) OverlayFocusTrap(fenced = true) {
@@ -1093,6 +1099,23 @@ fun Shell(
       player != null || updateOffer != null || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
     },
     onShowingChange = { idleShowing = it },
+  )
+
+  LiveReceiverEffects(
+    receiver = live,
+    api = api,
+    bridge = nextBridge,
+    detailOpen = catalogDetail != null,
+    playerOpen = player != null,
+    onClear = {
+      detailLookup.cancel()
+      clearCatalogHistory()
+      catalogDetail = null
+      switcherOpen = false
+      avatarPickerOpen = false
+      updateOffer = null
+    },
+    onAction = ::onHomeAction,
   )
 }
 

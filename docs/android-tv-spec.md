@@ -310,6 +310,23 @@ leaves the last confirmed one in place.
 - HDR, Dolby Vision, passthrough and refresh-rate matching are detected and
   reported in diagnostics, not promised. No HDR-to-SDR conversion.
 
+### Playing from a phone
+
+A phone or a browser on the same account can play a title here and control it;
+the whole design is in
+[send-to-tv-watch-together-spec.md](send-to-tv-watch-together-spec.md).
+
+- `live/LiveReceiver` holds the channel while the app is on screen and
+  **Settings → Play from the phone** is on (`TvPreferences`, on by default). A
+  server that has no channel, or refuses it, is left alone until the app comes
+  back to the screen.
+- `live/LiveReceiverEffects` opens a sent title the way a Continue watching card
+  opens: over whatever is on screen, dialogs included, and it closes the idle
+  screen. A short line names the phone.
+- `live/BindLivePlayer` is the one touch in `PlayerScreen`. A command counts as
+  viewer input for *Still watching?*.
+- Nothing is reported while no phone watches, except changes.
+
 ### Idle screen
 
 After a chosen time without a key or a touch outside the player (Settings →

@@ -33,6 +33,8 @@ class CatalogueNextBridge {
   private var lastSourceId: String? = null
   /** Set by the owner: the player closes on the next episode's detail. */
   var onFailed: () -> Unit = {}
+  /** Set by the owner: a detail opened to play has nothing it can start by itself. */
+  var onUnresolved: () -> Unit = {}
 
   fun advance() {
     val next = offer ?: return
@@ -48,7 +50,10 @@ class CatalogueNextBridge {
   }
 
   fun fail() {
-    if (!advancing) return
+    if (!advancing) {
+      onUnresolved()
+      return
+    }
     advancing = false
     onFailed()
   }

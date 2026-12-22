@@ -42,6 +42,11 @@ open in a regular browser tab.
 
 See [Google's instructions for Android](https://support.google.com/chrome/answer/9658361?co=GENIE.Platform%3DAndroid&hl=en).
 
+## Playing on a television
+
+The web app can send a title to a television with the Android TV app and act as
+its remote: see [Playing on a television](playback.md#playing-on-a-television).
+
 ## Server access and downloads
 
 Adding the app to your Home Screen does not copy your library to the device.

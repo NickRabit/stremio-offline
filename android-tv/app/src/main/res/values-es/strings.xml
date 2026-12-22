@@ -416,6 +416,10 @@
   <string name="tv_idle_screen_note">Imágenes de tus bibliotecas cuando la tele se queda sin usar. Los ajustes de reposo del televisor siguen aplicándose.</string>
   <string name="tv_idle_screen_after">Tras %1$s min</string>
   <string name="tv_idle_screen_hint">OK abre el título · cualquier otro botón vuelve</string>
+  <string name="tv_play_from_phone">Reproducir desde el teléfono</string>
+  <string name="tv_play_from_phone_hint">Un teléfono con esta cuenta puede reproducir títulos aquí y controlarlos.</string>
+  <string name="tv_playing_from">Reproduciendo desde %1$s</string>
+  <string name="tv_playing_from_phone">Reproduciendo desde el teléfono</string>
   <string name="tv_on">Activado</string>
   <string name="tv_off">Desactivado</string>
   <string name="tv_chapters_button">Capítulos</string>

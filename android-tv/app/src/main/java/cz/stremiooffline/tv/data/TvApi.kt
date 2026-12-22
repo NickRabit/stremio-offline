@@ -297,7 +297,7 @@ interface RemoteLibraryApi {
 }
 
 /** Everything a signed-in screen does: library, detail, catalogue, Home, images and playback. */
-interface TvApi : LibraryApi, FavoritesApi, ListsApi, TitleStatusApi, TrackerApi, ResumeApi, DetailApi, PlaybackApi, CatalogApi, FollowApi, GlobalSearchApi, HomeApi, DownloadsApi, RemoteLibraryApi {
+interface TvApi : LibraryApi, FavoritesApi, ListsApi, TitleStatusApi, TrackerApi, ResumeApi, DetailApi, PlaybackApi, CatalogApi, FollowApi, GlobalSearchApi, HomeApi, DownloadsApi, RemoteLibraryApi, LiveApi {
   suspend fun announceDeviceName(): Unit = throw ApiError(ApiFailure.Generic)
   val http: OkHttpClient
   /** The address as the user typed it, shown on the Settings screen. */

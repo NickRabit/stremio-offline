@@ -100,6 +100,7 @@ import cz.stremiooffline.tv.playback.VersionProgress
 import cz.stremiooffline.tv.playback.VttCue
 import cz.stremiooffline.tv.playback.SegmentKind
 import cz.stremiooffline.tv.playback.StillWatchingContinue
+import cz.stremiooffline.tv.live.BindLivePlayer
 import cz.stremiooffline.tv.playback.StillWatchingGate
 import cz.stremiooffline.tv.playback.stillWatchingContinue
 import cz.stremiooffline.tv.playback.fitSegments
@@ -1047,8 +1048,23 @@ fun PlayerScreen(
       remoteItem = episode.remoteItem,
       stableKey = episode.stableKey,
       shuffle = episode.shuffle != null && episode.remoteItem == null,
+      at = episode.startAt,
+      trackChoice = episode.trackChoice,
     )
   }
+
+  BindLivePlayer(
+    controller = controller,
+    player = exoPlayer,
+    target = currentTarget,
+    title = title,
+    next = nextEpisode?.title,
+    waiting = advancing,
+    ended = ended,
+    onInput = stillWatching::noteInput,
+    onNext = { startNext() },
+    onLeave = leave,
+  )
 
   LaunchedEffect(exoPlayer, state.revision) {
     val url = state.url?.let(api::url) ?: return@LaunchedEffect

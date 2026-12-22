@@ -4,6 +4,7 @@ import { AppError } from "../errors.js";
 import type { Viewer } from "../libraries.js";
 import type { LiveHub } from "../live/hub.js";
 import { readCommand, readPlay, readReply, readState, type LiveTitle } from "../live/messages.js";
+import { log } from "../logger.js";
 import { ResourceError } from "../media-resources.js";
 import type { UserRecord } from "../users.js";
 import { asyncRoute, viewerOf, type RouteContext } from "./context.js";
@@ -129,7 +130,9 @@ export function registerLiveRoutes(app: express.Application, deps: LiveRouteDeps
     const play = readPlay(req.body);
     const title = await openable(req, user, play.title);
     deps.requireAccess(req);
-    res.json({ result: await hub.play(user.id, id, { ...play, title }, devices.nameOf(deviceKeyOf(info)) ?? null) });
+    const result = await hub.play(user.id, id, { ...play, title }, devices.nameOf(deviceKeyOf(info)) ?? null);
+    log("INFO", "Title sent to a television", { kind: title.kind, result });
+    res.json({ result });
   }));
 
   app.post("/api/live/targets/:id/command", asyncRoute(async (req, res) => {
