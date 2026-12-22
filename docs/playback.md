@@ -480,14 +480,15 @@ account on this server: browsers, phones and televisions with the
 - Every device plays its **own source**, chosen for its own account. Two devices
   mean two streams, possibly two conversions. When the lengths differ, the
   player says that it may be a different cut; the scenes then do not match.
-- The panel lists who is watching. Where one account is there on more than one
-  device, it names the device too; **Invite** brings the code back.
+- The panel lists who is watching. Where your own account is there on more than
+  one device, it names the device too; **Invite** brings the code back.
 - Pause, seek, **Skip intro** and the next episode apply to everyone, and the
   others are told who did it. The host can choose **Only I control playback**;
   another person's pause then stops only their own device, and Play returns
   them to the others.
 - When somebody's playback stalls, the others wait for them, at most 30 seconds.
-  Who joins late or falls behind catches up by themselves.
+  Who joins late, falls behind or picks another source catches up by themselves,
+  and nobody waits for a source that failed to play.
 - The speed is 1× and intros are not skipped automatically meanwhile. Both are
   back afterwards.
 - Progress, history and trackers belong to each account separately. Of several

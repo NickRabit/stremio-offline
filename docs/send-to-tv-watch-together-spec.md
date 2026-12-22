@@ -514,7 +514,10 @@ name shown is the file's own, and only members who can see that library are in t
 - On the web the panel shows the invitation while the host is alone, and opens by itself when one
   starts from a title's page. Once somebody else is there it shows the people, with the invitation
   behind **Invite**. The television shows both at once.
-- One account on several devices gets their names in the list and among those waited for.
+- A player whose source failed counts as not watching along until it has another one, so the others do
+  not wait for it at each start and seek.
+- An account on several devices sees their names in the list and among those waited for; the other
+  members do not.
 - An `http://` address has no clipboard API; the link is copied the old way, and shown to be copied
   by hand when the browser refuses that too.
 - With sound that cannot change its speed the television stands still when it is ahead, up to ten

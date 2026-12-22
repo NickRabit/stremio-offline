@@ -49,6 +49,7 @@ import cz.stremiooffline.tv.data.PartyTimelineDto
 import cz.stremiooffline.tv.data.PartyTitleDto
 import cz.stremiooffline.tv.data.PlaybackDescriptorDto
 import cz.stremiooffline.tv.data.SegmentRangeDto
+import cz.stremiooffline.tv.data.StreamDto
 import cz.stremiooffline.tv.data.TvPreferences
 import cz.stremiooffline.tv.live.LiveReceiver
 import cz.stremiooffline.tv.live.LocalLiveReceiver
@@ -60,6 +61,7 @@ import cz.stremiooffline.tv.ui.player.PlayerScreen
 import cz.stremiooffline.tv.ui.player.TAG_OSD_NEXT
 import cz.stremiooffline.tv.ui.player.TAG_OSD_PARTY
 import cz.stremiooffline.tv.ui.player.TAG_OSD_PLAY
+import cz.stremiooffline.tv.ui.player.TAG_OSD_SOURCES
 import cz.stremiooffline.tv.ui.player.TAG_PLAYER_SKIP
 import cz.stremiooffline.tv.ui.player.TagNextCard
 import cz.stremiooffline.tv.ui.player.TagPartyCode
@@ -210,7 +212,7 @@ class PartyPlayerTest {
     compose.onNodeWithTag(tag).assertIsFocused()
   }
 
-  private fun mount(startAt: Double = 500.0, next: CatalogueNext? = null) {
+  private fun mount(startAt: Double = 500.0, next: CatalogueNext? = null, sources: List<StreamDto> = emptyList()) {
     compose.setContent {
       CompositionLocalProvider(LocalLiveReceiver provides receiver) {
         if (shown) PlayerScreen(
@@ -218,6 +220,7 @@ class PartyPlayerTest {
           target = PlayTarget(Progress.libraryKey("Show/E1.mkv"), "Show · E1", resume = false, path = "Show/E1.mkv", startAt = startAt,
             catalogue = next != null, named = next?.let { LiveTitle.Title("series", "tt1", 1, 1) }),
           catalogueNext = next,
+          sources = sources,
           onExit = { shown = false },
           createPlayer = { context: Context, _: OkHttpClient, _ ->
             // The film runs on the same clock as the party, not on one of its own.
@@ -232,8 +235,8 @@ class PartyPlayerTest {
   }
 
   /** A party of two that this television has started. */
-  private fun together(change: (PartyDto) -> PartyDto = { it }) {
-    mount()
+  private fun together(sources: List<StreamDto> = emptyList(), change: (PartyDto) -> PartyDto = { it }) {
+    mount(sources = sources)
     focus(TAG_OSD_PARTY)
     key(Key.DirectionCenter)
     until("the panel is open") { room.view != null }
@@ -351,6 +354,53 @@ class PartyPlayerTest {
     pass(3_000)
     assertEquals(api.now(), place(), 0.3)
     assertEquals(emptyList<PartyCommand>(), api.commands)
+  }
+
+  /** Picks the version under the one that plays. */
+  private fun switchSource() {
+    if (!there(TAG_OSD_SOURCES)) key(Key.DirectionDown)
+    repeat(12) { if (compose.onAllNodes(hasTestTag(TAG_OSD_SOURCES) and isFocused()).fetchSemanticsNodes().isEmpty()) key(Key.DirectionLeft) }
+    compose.onNodeWithTag(TAG_OSD_SOURCES).assertIsFocused()
+    key(Key.DirectionCenter)
+    key(Key.DirectionDown)
+    key(Key.DirectionCenter)
+    until("the other version is asked for") { api.startedSources.lastOrNull() == "other" }
+  }
+
+  private val versions = listOf(
+    StreamDto(kind = "library", playable = true, localPath = "Show/E1.mkv", name = "this one"),
+    StreamDto(sourceId = "other", kind = "remote", playable = true, name = "the other"),
+  )
+
+  @Test
+  fun `another version goes on with the others`() {
+    api.startAnswers["other"] = PlaybackDescriptorDto(id = "p2", url = "/other.mp4", duration = 3600.0)
+    together(versions)
+    compose.runOnUiThread { api.change(state = "playing", position = 700.0) }
+    until("runs") { player.isPlaying && player.currentPosition > 700_000 }
+    compose.runOnUiThread { api.commands.clear() }
+    switchSource()
+    until("is back") { player.isPlaying && abs(player.currentPosition / 1000.0 - api.now()) < 0.5 }
+    pass(3_000)
+    assertEquals(api.now(), place(), 0.3)
+    assertEquals(emptyList<PartyCommand>(), api.commands)
+  }
+
+  @Test
+  fun `another version stays paused where the viewer paused only for themselves`() {
+    api.startAnswers["other"] = PlaybackDescriptorDto(id = "p2", url = "/other.mp4", duration = 3600.0)
+    together(versions) { it.copy(host = false, canControl = false, control = "host") }
+    compose.runOnUiThread { api.change(state = "playing", position = 700.0) }
+    until("runs") { player.isPlaying && player.currentPosition > 700_000 }
+    key(Key.MediaPlayPause)
+    pass(500)
+    val at = place()
+    switchSource()
+    pass(4_000)
+    assertFalse(plays())
+    assertEquals(at, place(), 0.5)
+    key(Key.MediaPlayPause)
+    until("is back") { player.isPlaying && abs(player.currentPosition / 1000.0 - api.now()) < 0.5 }
   }
 
   @Test

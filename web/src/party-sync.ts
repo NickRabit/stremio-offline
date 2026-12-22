@@ -71,6 +71,8 @@ export interface PartyPlayer {
   position(): number;
   /** The stream is being opened, or restarted elsewhere. */
   busy(): boolean;
+  /** Nothing plays until the viewer tries again or picks another source. */
+  failed(): boolean;
   /** The picture at the position is there to be played. */
   ready(): boolean;
   paused(): boolean;
@@ -167,6 +169,8 @@ export class PartyDriver {
     if (!timeline || this.apart) return;
     const now = this.deps.now();
     if (player.ended() && partyPosition(timeline, now) > player.position() - 2) { this.report("ready"); return; }
+    // The others would wait in vain at every start and seek.
+    if (player.failed()) { this.starvedSince = undefined; this.report("apart"); return; }
     if (player.busy()) { this.starvedSince = undefined; this.report("loading"); return; }
     if (this.seekingSince !== undefined && player.ready()) {
       this.lead = Math.min(8, Math.max(0.2, (now - this.seekingSince) / 1000));

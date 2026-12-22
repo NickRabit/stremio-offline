@@ -90,6 +90,8 @@ interface PartyPlayer {
   fun position(): Double
   /** The stream is being opened, or restarted elsewhere. */
   fun busy(): Boolean
+  /** Nothing plays until the viewer tries again or picks another source. */
+  fun failed(): Boolean
   /** The picture at the position is there to be played. */
   fun ready(): Boolean
   fun paused(): Boolean
@@ -172,6 +174,11 @@ class PartyDriver(
     if (apart) return
     val now = now()
     if (player.ended() && partyPosition(line, now) > player.position() - 2) return report(PartyStatus.Ready)
+    // The others would wait in vain at every start and seek.
+    if (player.failed()) {
+      starvedSince = null
+      return report(PartyStatus.Apart)
+    }
     if (player.busy()) {
       starvedSince = null
       return report(PartyStatus.Loading)

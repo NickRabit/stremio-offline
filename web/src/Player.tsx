@@ -104,7 +104,7 @@ interface Props { /** The title a television is asked for; a library file or a m
 
 const PARTY_SEEK_MS = 350;
 const NO_PLAYER: PartyPlayer = {
-  position: () => 0, busy: () => true, ready: () => false, paused: () => true, ended: () => false, direct: () => true, covers: () => false,
+  position: () => 0, busy: () => true, failed: () => false, ready: () => false, paused: () => true, ended: () => false, direct: () => true, covers: () => false,
   play: async () => undefined, pause: () => undefined, seek: () => undefined, setRate: () => undefined, mustPlayFirst: () => false,
 };
 /** `series:tt…:1:2` as the pair a title is named by. */
@@ -2752,6 +2752,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     // Safari may load nothing at all before it is asked to play.
     busy: () => !sessionRef.current || seekInFlightRef.current || recoveryInFlightRef.current || catchingUpRef.current
       || (!startsAfterTouch(navigator.userAgent) && (directStartRef.current > 0 || (videoRef.current?.readyState ?? 0) < 1)),
+    failed: () => playbackFailed,
     ready: () => (videoRef.current?.readyState ?? 0) >= 3 && !videoRef.current!.seeking,
     paused: () => videoRef.current?.paused !== false,
     ended: () => videoRef.current?.ended === true,

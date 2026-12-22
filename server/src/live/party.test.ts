@@ -238,16 +238,18 @@ test("one device of an account records, and the last one left is the one that fi
   assert.deepEqual(parties.recorder("unknown", tv), { record: true, final: true });
 });
 
-test("two devices of one account are told apart, others are not described", (t) => {
+test("two devices of one account are told apart for that account only", (t) => {
   const { parties, id, enter, view, ready } = setup(t);
   const tv = device("Ann", { key: "key-tv", sid: "sid-tv", label: "Living room" });
   const bob = device("Bob", { label: "Bob's phone" });
   enter(tv);
-  enter(bob);
+  const guest = enter(bob);
   assert.deepEqual(view().members.map((member) => [member.name, member.device]), [["Ann", "Ann's laptop"], ["Ann", "Living room"], ["Bob", undefined]]);
   ready(device("Ann"), bob);
   parties.command(id, bob, { action: "resume" });
   assert.deepEqual(view().waitingFor, ["Ann · Living room"]);
+  assert.deepEqual(view(guest).members.map((member) => member.device), [undefined, undefined, undefined]);
+  assert.deepEqual(view(guest).waitingFor, ["Ann"]);
   parties.leave(id, tv);
   assert.equal(view().members[0]!.device, undefined);
 });

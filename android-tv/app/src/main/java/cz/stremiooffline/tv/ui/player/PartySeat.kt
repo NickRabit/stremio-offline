@@ -103,8 +103,8 @@ class PartySeat internal constructor(
   private var askedRateAt = 0L
   private var rateRefused = false
 
-  /** The time line says when the picture runs. */
-  val holds: Boolean get() = party != null && !apart
+  /** The time line says when the picture runs, or the viewer who paused only here. */
+  val holds: Boolean get() = party != null
   /** Whether a play begins where the viewer stopped last time. */
   val resumes: Boolean get() = room?.advancing != true
   val offered: Boolean get() = party != null || (room?.available == true && room.view == null && partyTitles(target).isNotEmpty())
@@ -280,9 +280,10 @@ class PartySeat internal constructor(
 
   override fun busy(): Boolean {
     val state = controller.state.value
-    return !state.started || state.error != null || state.switching || state.handover || controller.movingOnServer || applied != state.revision
+    return !state.started || state.switching || state.handover || controller.movingOnServer || applied != state.revision
   }
 
+  override fun failed(): Boolean = controller.state.value.error != null
   override fun ready(): Boolean = player.playbackState == Player.STATE_READY
   override fun paused(): Boolean = !player.playWhenReady
   override fun ended(): Boolean = player.playbackState == Player.STATE_ENDED

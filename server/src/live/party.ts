@@ -100,7 +100,7 @@ export interface PartyView {
   /** How long the host's version is, to tell a different cut. */
   duration?: number;
   waitingFor: string[];
-  /** `device` is named only where one account is here on more than one device. */
+  /** `device` is told only to its own account, when that one is here on more than one. */
   members: Array<{ id: string; name: string; device?: string; you: boolean; host: boolean; child: boolean; status: MemberStatus | "lost" }>;
   last?: { seq: number; by: string; deed: PartyDeed };
   now: number;
@@ -586,7 +586,7 @@ export class PartyRegistry {
     const stalled = missing.filter((member) => member.id === party.waitFor);
     const waiting = stalled.length ? stalled : missing;
     const duration = party.members.get(party.hostId)?.duration;
-    const device = (member: Member) => members.some((other) => other !== member && other.userId === member.userId) ? member.label : undefined;
+    const device = (member: Member) => member.userId === viewer.userId && members.some((other) => other !== member && other.userId === member.userId) ? member.label : undefined;
     return {
       id: party.id, you: viewer.id, host: viewer.id === party.hostId, canControl: this.controls(party, viewer),
       canInvite: !viewer.child, control: party.control, own: viewer.own,

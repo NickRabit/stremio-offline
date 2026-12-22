@@ -68,7 +68,7 @@ export function usePartySeat(player: RefObject<PartyPlayer>, { open, source, tit
       (latest.current.player.current[name] as (...args: unknown[]) => unknown)(...args)) as PartyPlayer[K];
     const driver = new PartyDriver({
       player: {
-        position: ask("position"), busy: ask("busy"), ready: ask("ready"), paused: ask("paused"), ended: ask("ended"), direct: ask("direct"), covers: ask("covers"),
+        position: ask("position"), busy: ask("busy"), failed: ask("failed"), ready: ask("ready"), paused: ask("paused"), ended: ask("ended"), direct: ask("direct"), covers: ask("covers"),
         play: ask("play"), pause: ask("pause"), seek: ask("seek"), setRate: ask("setRate"), mustPlayFirst: ask("mustPlayFirst"),
       },
       now: () => latest.current.value.now(), report: send, onTouchNeeded: setTouchNeeded,

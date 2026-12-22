@@ -40,14 +40,14 @@ it("tells titles apart by what names them", () => {
 
 /** A film that plays on fake time, with a load after each seek. */
 class Film {
-  at = 0; playing = false; rate = 1; loadMs = 0; loading = 0; opened = true; refuse = false; first = false;
+  at = 0; playing = false; rate = 1; loadMs = 0; loading = 0; opened = true; broken = false; refuse = false; first = false;
   seeks: number[] = []; plays = 0; short = 0;
   pass(ms: number) {
     if (this.loading > 0) { this.loading -= ms; return; }
     if (this.playing) this.at += ms / 1000 * this.rate;
   }
   player = {
-    position: () => this.at, busy: () => !this.opened, ready: () => this.loading <= 0, paused: () => !this.playing, ended: () => false,
+    position: () => this.at, busy: () => !this.opened, failed: () => this.broken, ready: () => this.loading <= 0, paused: () => !this.playing, ended: () => false,
     direct: () => true, covers: () => true, mustPlayFirst: () => this.first,
     play: async () => { this.plays += 1; if (this.refuse) throw Object.assign(new Error("no"), { name: "NotAllowedError" }); this.playing = true; },
     pause: () => { this.playing = false; },
@@ -172,6 +172,17 @@ describe("PartyDriver", () => {
     expect(reports.at(-1)).toBe("stalled");
     await pass(1_500);
     expect(reports.at(-1)).toBe("ready");
+  });
+
+  it("does not hold the others up with a source that cannot be played", () => {
+    film.opened = false;
+    film.broken = true;
+    driver.follow({ revision: 1, state: "waiting", position: 100, at: Date.now() });
+    expect(reports).toEqual(["apart"]);
+    film.broken = false;
+    driver.opened();
+    driver.tick();
+    expect(reports).toEqual(["apart", "loading"]);
   });
 
   it("asks for a touch when the browser refuses to start, and starts after it", async () => {

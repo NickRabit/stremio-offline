@@ -97,6 +97,7 @@ class PartySyncTest {
     var loadMs = 0
     var loading = 0
     var opened = true
+    var broken = false
     var fixed = false
     var over = false
     var short = 0.0
@@ -108,6 +109,7 @@ class PartySyncTest {
 
     override fun position() = at
     override fun busy() = !opened
+    override fun failed() = broken
     override fun ready() = loading <= 0
     override fun paused() = !playing
     override fun ended() = over
@@ -242,6 +244,18 @@ class PartySyncTest {
     assertEquals(PartyStatus.Stalled, reports.last())
     pass(1_500)
     assertEquals(PartyStatus.Ready, reports.last())
+  }
+
+  @Test
+  fun `a source that cannot be played does not hold the others up`() = rig {
+    film.opened = false
+    film.broken = true
+    go("waiting")
+    assertEquals(listOf(PartyStatus.Apart), reports)
+    film.broken = false
+    driver.opened()
+    driver.tick()
+    assertEquals(listOf(PartyStatus.Apart, PartyStatus.Loading), reports)
   }
 
   @Test
