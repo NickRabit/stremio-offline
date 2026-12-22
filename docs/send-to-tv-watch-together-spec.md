@@ -1,7 +1,7 @@
 # Send to the television, watch together
 
-Status: design, waiting for the owner's decisions (see [Open decisions](#open-decisions)).
-Nothing here is implemented. Both features were approved as roadmap items on 2026-12-19.
+Status: approved by the owner on 2026-12-22 with every recommendation under [Decisions](#decisions).
+Slices 1 to 3 are in progress. Both features were approved as roadmap items on 2026-12-19.
 Written against `main` at 0.7.295.
 
 ## Outcome
@@ -143,7 +143,7 @@ seconds closes that receiver's stream, and the phone says the television is not 
 ### Which televisions are listed
 
 `GET /api/live/targets` lists the televisions **signed in to the same account as the phone**
-([decision 1](#open-decisions)):
+([decision 1](#decisions)):
 
 | State | Shown as |
 | --- | --- |
@@ -206,7 +206,7 @@ A short line on the television names the sender: "Playing from *phone name*".
 | --- | --- |
 | Off, asleep, screensaver, app in the background | Not available. Nothing is queued: a film must not start by itself when somebody opens the app hours later |
 | Browsing, or the idle screen | Opens at once; the idle screen closes as if a key had been pressed |
-| Already playing | The phone asks "*Title* is playing on *TV*. Replace it?" ([decision 2](#open-decisions)) |
+| Already playing | The phone asks "*Title* is playing on *TV*. Replace it?" ([decision 2](#decisions)) |
 | Account switched between listing and sending | Refused: the device no longer belongs to the account |
 | The TV goes to sleep while playing | The player parks as today; the phone shows "The TV is asleep" and picks up again when it returns |
 
@@ -375,7 +375,7 @@ the emulator.
 A device that has been out of data for 1.5 s reports it. The party goes to `waiting` at the **time
 line's** position, so nobody else is moved back, and everyone sees "Waiting for *name*". The stalled
 device moves up to that position while the others wait. It goes on when the device is ready, or
-after 30 s without it ([decision 4](#open-decisions)). Loading after a seek, a new episode or a late
+after 30 s without it ([decision 4](#decisions)). Loading after a seek, a new episode or a late
 join is not a stall: for ten seconds after those a report does not stop the others. A device that
 has stopped the others twice in five minutes no longer does; it catches up alone, so one weak
 connection cannot make the film unwatchable for the rest.
@@ -397,7 +397,7 @@ dropped from waiting after 15 s and from the party after two minutes.
 ### Who controls
 
 Every adult, by default: pause, resume, seek and the next episode. The host can switch to **Only I
-control** ([decision 3](#open-decisions)). Only the host changes that switch or picks a different
+control** ([decision 3](#decisions)). Only the host changes that switch or picks a different
 title. Every change names who made it ("Petr paused"). The server enforces the switch. A member without
 control who pauses pauses only their own device and returns to the time line on resume.
 
@@ -456,7 +456,7 @@ follows a refusal:
 
 Children: a child account can send to a television its own account is open on, and can join a party
 for a title it could open itself. It cannot start a party or invite, and never controls one started
-by somebody else ([decision 5](#open-decisions)).
+by somebody else ([decision 5](#decisions)).
 
 Members see each other's account name and picture, and the shared title. They do not see each
 other's source, library, addon names, address or device list. For a file with no known title the
@@ -519,7 +519,9 @@ Each slice works on its own. Slices 1 to 3 share one pull request, 4 to 6 a seco
 | More load on the NAS from two conversions | Said in the invite panel; no change to conversion limits |
 | Other work on the players at the same time (styled ASS/SSA) | Different files where possible; rebase before each slice |
 
-## Open decisions
+## Decisions
+
+The owner chose the recommendation in every row on 2026-12-22.
 
 | # | Question | Recommendation | Alternative |
 | --- | --- | --- | --- |
