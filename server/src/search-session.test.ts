@@ -751,6 +751,24 @@ test("an episode waits for its parent when the series arrives on a later page", 
   manager.close();
 });
 
+test("the title page gets the catalogue's picture, never the address of a library file", async () => {
+  const local = new FakeSource("local", "local");
+  const { manager } = build(() => [local]);
+  const auth = authority();
+  const starting = manager.start(auth, request("alien"));
+  const file = "/api/library/thumb?path=lib_private%2FAlien.mkv&v=1";
+  const row: RawSearchRecord = {
+    itemKey: "lib_private/Alien.mkv", kind: "movie", title: "Alien", ids: { imdb: "tt0078748" }, poster: file, titlePoster: "/api/image/aa",
+    locator: { kind: "local", key: "lib_private/Alien.mkv", libraryId: "lib_private", itemKind: "file" },
+  };
+  local.respond(page([row]));
+  const started = await starting;
+  const cluster = started.snapshot.clusters[0]!;
+  assert.equal(cluster.poster, file);
+  assert.equal(manager.members(auth, started.id, cluster.primaryMemberKey, 0).canonical?.poster, "/api/image/aa");
+  manager.close();
+});
+
 test("canonical prefers an IMDb id carried by a remote member", async () => {
   const catalog = new FakeSource("catalog", "catalog");
   const remote = new FakeSource("remote", "remote");

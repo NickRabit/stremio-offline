@@ -1573,12 +1573,16 @@ export class SearchSessionManager {
     group: RawGroup,
   ): { type: "movie" | "series"; id: string; name: string; poster?: string } | undefined {
     if ((group.kind !== "movie" && group.kind !== "series") || group.conflict) return undefined;
+    const fromLibrary = group.members.some(({ record }) => record.locator.kind === "local" && record.poster === group.view.poster);
+    const poster = !fromLibrary ? group.view.poster : group.members
+      .map(({ record }) => record.locator.kind === "local" ? record.titlePoster : record.poster)
+      .find((value) => value !== undefined);
     if (group.ids.imdb !== undefined) {
       return {
         type: group.kind,
         id: group.ids.imdb,
         name: group.view.title,
-        ...(group.view.poster === undefined ? {} : { poster: group.view.poster }),
+        ...(poster === undefined ? {} : { poster }),
       };
     }
     const catalog = [...group.members].sort((left, right) =>
@@ -1591,7 +1595,7 @@ export class SearchSessionManager {
           type: locator.type,
           id: locator.id,
           name: group.view.title,
-          ...(group.view.poster === undefined ? {} : { poster: group.view.poster }),
+          ...(poster === undefined ? {} : { poster }),
         };
       }
     }
@@ -1604,7 +1608,7 @@ export class SearchSessionManager {
       type,
       id,
       name: group.view.title,
-      ...(group.view.poster === undefined ? {} : { poster: group.view.poster }),
+      ...(poster === undefined ? {} : { poster }),
     };
   }
 

@@ -79,6 +79,9 @@ export interface RawSearchRecord {
   year?: number;
   description?: string;
   poster?: string;
+  /** The catalogue's own picture, where `poster` is a file of the library: the title page can
+   *  be saved to a shared list, and a library address must not travel with it. */
+  titlePoster?: string;
   background?: string;
   ids?: StrongIds;
   opaque?: string;
@@ -497,7 +500,7 @@ export function projectRecord(raw: RawSearchRecord): RawSearchRecord | undefined
   const description = optionalCut(raw.description, SEARCH_LIMITS.descriptionMaxCodePoints);
   if (description !== undefined) result.description = description;
 
-  for (const key of ["poster", "background", "opaque", "parentRef"] as const) {
+  for (const key of ["poster", "titlePoster", "background", "opaque", "parentRef"] as const) {
     const value = raw[key];
     if (value === undefined) continue;
     const projected = bounded(value);

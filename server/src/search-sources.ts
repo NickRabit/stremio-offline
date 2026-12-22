@@ -227,9 +227,8 @@ const localRecord = async (entry: LibraryEntry, libraryId: string, deps: Discove
     ...(relative === undefined || relative === "" ? {} : { path: relative }),
   };
   const posterSource = entry.poster ?? meta?.poster;
-  const poster = await deps.localPoster(entry).catch(() => undefined) ?? (posterSource === undefined
-    ? undefined
-    : deps.rewriteMeta({ poster: posterSource } as MetaItem).poster);
+  const titlePoster = posterSource === undefined ? undefined : deps.rewriteMeta({ poster: posterSource } as MetaItem).poster;
+  const poster = await deps.localPoster(entry).catch(() => undefined) ?? titlePoster;
   if (identified) {
     const id = meta.id;
     const ids = strongIdsFromStremioId(id);
@@ -240,6 +239,7 @@ const localRecord = async (entry: LibraryEntry, libraryId: string, deps: Discove
       title: meta.name ?? entry.title,
       ...(Number.isInteger(rawYear) ? { year: rawYear } : {}),
       ...(poster === undefined ? {} : { poster }),
+      ...(titlePoster === undefined ? {} : { titlePoster }),
       ...(Object.keys(searchText).length === 0 ? {} : { searchText }),
       ...(hasIds(ids) ? { ids } : { opaque: `local:${libraryId}:${meta.type}:${id}` }),
       locator: { kind: "local", key: entry.key, libraryId, itemKind: singleFile ? "file" : "folder" },
