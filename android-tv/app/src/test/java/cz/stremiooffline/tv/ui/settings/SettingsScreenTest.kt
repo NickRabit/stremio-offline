@@ -175,6 +175,8 @@ class SettingsScreenTest {
     press(Key.DirectionDown)
     focusRow(TagSettingsRowIdleScreen)
     press(Key.DirectionDown)
+    focusRow(TagSettingsRowPlayFromPhone)
+    press(Key.DirectionDown)
     focusRow(TagSettingsRowDiagnostics)
     press(Key.DirectionDown)
     focusRow(TagSettingsRowDiagnostics)
@@ -194,7 +196,7 @@ class SettingsScreenTest {
       TagSettingsRowSkipSegments, TagSettingsRowSubtitleAutoSync, TagSettingsRowHideSpoilers,
       TagSettingsRowSkipBackSubtitles, TagSettingsRowResumeOpen,
       TagSettingsRowHomeLayout, TagSettingsRowPreferConversion,
-      TagSettingsRowIdleScreen, TagSettingsRowDiagnostics,
+      TagSettingsRowIdleScreen, TagSettingsRowPlayFromPhone, TagSettingsRowDiagnostics,
     )
     rows.forEachIndexed { index, tag ->
       if (index > 0) press(Key.DirectionDown)
@@ -343,6 +345,23 @@ class SettingsScreenTest {
       }
       compose.onNodeWithTag(TagSettingsRowIdleScreen).assertTextContains(value, substring = true)
     }
+  }
+
+  @Test
+  fun `OK on the play from the phone row turns it off on this device only`() {
+    val api = fake()
+    mount(api)
+    repeat(26) { press(Key.DirectionDown) }
+    focusRow(TagSettingsRowPlayFromPhone)
+    compose.onNodeWithTag(TagSettingsRowPlayFromPhone).assertTextContains("On", substring = true)
+
+    press(Key.DirectionCenter)
+
+    compose.onNodeWithTag(TagSettingsRowPlayFromPhone).assertTextContains("Off", substring = true)
+    assertFalse(preferences().playFromPhone)
+    press(Key.DirectionCenter)
+    assertTrue(preferences().playFromPhone)
+    assertTrue(api.settingsPatches.isEmpty())
   }
 
   @Test
@@ -538,7 +557,7 @@ class SettingsScreenTest {
     cz.stremiooffline.tv.diagnostics.AppLog.clear()
     cz.stremiooffline.tv.diagnostics.AppLog.record("WARN", "API GET /api/home", mapOf("status" to "403"))
     mount(api)
-    repeat(26) { press(Key.DirectionDown) }
+    repeat(27) { press(Key.DirectionDown) }
     focusRow(TagSettingsRowDiagnostics)
 
     press(Key.DirectionCenter)
@@ -557,7 +576,7 @@ class SettingsScreenTest {
     api.bundleFailure = ApiFailure.Forbidden
     api.bundleFailureMessage = "Client logs are turned off on this server."
     mount(api)
-    repeat(26) { press(Key.DirectionDown) }
+    repeat(27) { press(Key.DirectionDown) }
     focusRow(TagSettingsRowDiagnostics)
 
     press(Key.DirectionCenter)
@@ -572,7 +591,7 @@ class SettingsScreenTest {
     val api = fake()
     api.bundleFailure = ApiFailure.Unreachable
     mount(api)
-    repeat(26) { press(Key.DirectionDown) }
+    repeat(27) { press(Key.DirectionDown) }
     focusRow(TagSettingsRowDiagnostics)
 
     press(Key.DirectionCenter)

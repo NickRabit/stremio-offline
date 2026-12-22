@@ -134,7 +134,8 @@ buttons: back 10, play/pause in the accent, forward 10, audio and subtitles
 (labelled with the current choice), next episode, diagnostics. With the
 controls hidden, OK pauses and shows them, and left or right seek with a bubble
 and a timeline at the bottom (target time, bar, length) inside the safe area;
-it follows a held key and stays two seconds after the seek is sent, with
+it follows a held key and stays two seconds after the seek is sent, or until a
+converted stream gets there, with
 nothing focusable, so the pad keeps seeking. The controls hide after 5 seconds
 of playback without input. Over video, whose colours the app does not control,
 focus is a white fill instead of the accent, and play/pause keeps the web's
@@ -309,6 +310,23 @@ leaves the last confirmed one in place.
   No background playback in v1.
 - HDR, Dolby Vision, passthrough and refresh-rate matching are detected and
   reported in diagnostics, not promised. No HDR-to-SDR conversion.
+
+### Playing from a phone
+
+A phone or a browser on the same account can play a title here and control it;
+the whole design is in
+[send-to-tv-watch-together-spec.md](send-to-tv-watch-together-spec.md).
+
+- `live/LiveReceiver` holds the channel while the app is on screen and
+  **Settings → Play from the phone** is on (`TvPreferences`, on by default). A
+  server that has no channel, or refuses it, is left alone until the app comes
+  back to the screen.
+- `live/LiveReceiverEffects` opens a sent title the way a Continue watching card
+  opens: over whatever is on screen, dialogs included, and it closes the idle
+  screen. A short line names the phone.
+- `live/BindLivePlayer` is the one touch in `PlayerScreen`. A command counts as
+  viewer input for *Still watching?*.
+- Nothing is reported while no phone watches, except changes.
 
 ### Idle screen
 

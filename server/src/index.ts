@@ -102,6 +102,8 @@ import {
 import { sessionRenewal } from "./session-renewal.js";
 import { deviceKeyOf, DeviceRegistry, readDeviceNameHeader } from "./devices.js";
 import { AddonUseRegistry } from "./addon-use.js";
+import { registerLiveRoutes } from "./routes/live.js";
+import { LiveHub } from "./live/hub.js";
 import { registerSignedInDeviceRoutes } from "./routes/signed-in-devices.js";
 import { RepeatFilter } from "./access-log.js";
 import { randomUUID } from "node:crypto";
@@ -1140,10 +1142,13 @@ const revocations = new Revocations({
   queue,
   follows: followStore,
 });
+/** The live connections between an account's phone and television. In memory only. */
+const liveHub = new LiveHub();
 /** One session: what signing out one device drops. */
 const stopOwnedPlayback = (sid: string) => {
   searchSessions?.dropSession(sid);
   catalogSearchSessions?.dropSession(sid);
+  liveHub.dropSession(sid);
   return revocations.stopSession(sid);
 };
 /** Everything one account holds, across all its devices. */
@@ -1152,6 +1157,7 @@ const stopOwnedPlayback = (sid: string) => {
 const stopUserSessions = (userId: string) => {
   searchSessions?.dropUser(userId);
   catalogSearchSessions?.dropUser(userId);
+  liveHub.dropUser(userId);
   return revocations.stopUserSessions(userId);
 };
 const deleteNotificationAccount = (userId: string) => {
@@ -1179,6 +1185,7 @@ const deleteListAccount = async (userId: string) => {
 const deleteUserAccess = async (userId: string, avatar?: UserRecord["avatar"]) => {
   searchSessions?.dropUser(userId);
   catalogSearchSessions?.dropUser(userId);
+  liveHub.dropUser(userId);
   deleteNotificationAccount(userId);
   // Tracker work first: a watchlist list a running Trakt sync is still writing must exist
   // before the list sweep, or it would outlive the account.
@@ -1194,6 +1201,8 @@ const deleteUserAccess = async (userId: string, avatar?: UserRecord["avatar"]) =
 const permissionsChanged = async (before: UserRecord, after: UserRecord) => {
   searchSessions?.invalidateContent();
   catalogSearchSessions?.invalidateContent();
+  // The devices come back at once, under what the account may do now.
+  liveHub.dropUser(after.id);
   if (!before.child && after.child) deleteNotificationAccount(after.id);
   if ((after.child && !before.child) || (after.disabled && !before.disabled)) {
     await trackerService.forgetAccount(after.id);
@@ -1550,6 +1559,13 @@ registerSignedInDeviceRoutes(app, {
   },
   addonPlaying: (userId) => addonPlaybacks.active().some((entry) => entry.userId === userId),
 }, verifyAccount);
+registerLiveRoutes(app, {
+  ...routeContext,
+  devices,
+  hub: liveHub,
+  libraryTarget: (value, viewer) => libraryTarget(value, viewer),
+  localCopies: (type, id, viewer) => localCopiesForViewer(type, id, viewer),
+});
 registerProfilesRoutes(app, routeContext);
 registerTrackerRoutes(app, {
   ...routeContext,
@@ -4289,6 +4305,7 @@ const shutdown = createShutdown({
   setTimer: (callback, ms) => setTimeout(callback, ms),
 });
 installSignalHandlers(async (signal) => {
+  liveHub.close();
   searchSessions?.close();
   catalogSearchSessions?.close();
   localSearchIndex?.close();

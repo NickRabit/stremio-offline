@@ -406,6 +406,10 @@ tv.idleScreen
 tv.idleScreenNote
 tv.idleScreenAfter
 tv.idleScreenHint
+tv.playFromPhone
+tv.playFromPhoneHint
+tv.playingFrom
+tv.playingFromPhone
 tv.on
 tv.off
 tv.chaptersButton

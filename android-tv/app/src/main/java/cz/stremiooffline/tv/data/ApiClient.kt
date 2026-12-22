@@ -5,8 +5,12 @@ import cz.stremiooffline.tv.playback.VersionProgress
 import cz.stremiooffline.tv.diagnostics.AppLog
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.channels.trySendBlocking
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -46,6 +50,8 @@ enum class ApiFailure {
 internal const val PLAYBACK_READ_TIMEOUT_S = 60L
 internal const val SUBTITLE_SYNC_READ_TIMEOUT_S = 105L
 internal const val STATUS_TIMEOUT_S = 5L
+/** The live channel says something at least every twenty seconds. */
+internal const val LIVE_READ_TIMEOUT_S = 45L
 
 class ApiError(
   val failure: ApiFailure,
@@ -140,6 +146,14 @@ class ApiClient(
     .readTimeout(STATUS_TIMEOUT_S, TimeUnit.SECONDS)
     .callTimeout(STATUS_TIMEOUT_S, TimeUnit.SECONDS)
     .build()
+
+  /** The live channel stays open for hours, so it does not take one of the shared request slots. */
+  private val liveClient by lazy {
+    client.newBuilder()
+      .dispatcher(okhttp3.Dispatcher())
+      .readTimeout(LIVE_READ_TIMEOUT_S, TimeUnit.SECONDS)
+      .build()
+  }
 
   /** The one HTTP client of the session: images and the player share it so they share the cookie. */
   override val http: OkHttpClient get() = client
@@ -1524,6 +1538,56 @@ class ApiClient(
       ProgressRequest(key, position, duration, title, path, poster, addonKey, VersionProgress.writer(remote)?.let { ProgressWriter(it.first, it.second, it.third) }, stableKey, final.takeIf { it }, shuffle.takeIf { it }),
     )
     request(Request.Builder().url(address.resolve("/api/progress")).post(payload.toRequestBody(mediaType)).build())
+  }
+
+  override fun liveEvents(): Flow<LiveEvent> = callbackFlow {
+    val call = liveClient.newCall(
+      Request.Builder().url(address.resolve("/api/live?receiver=1")).header("Accept", "text/event-stream").get().build(),
+    )
+    call.enqueue(object : okhttp3.Callback {
+      override fun onFailure(call: okhttp3.Call, e: IOException) {
+        close(ApiError(ApiFailure.Unreachable))
+      }
+
+      override fun onResponse(call: okhttp3.Call, response: Response) {
+        val failure = response.use {
+          when {
+            !it.isSuccessful -> ApiError(if (it.code == 401) ApiFailure.SessionExpired else ApiFailure.Generic, status = it.code)
+            // An older server, or a page in front of it, answers something else here.
+            it.header("Content-Type")?.startsWith("text/event-stream") != true -> ApiError(ApiFailure.NotFound, status = 404)
+            else -> readLive(it)
+          }
+        }
+        close(failure)
+      }
+
+      private fun readLive(response: Response): ApiError? = try {
+        val parser = LiveEventParser()
+        val source = response.body.source()
+        while (true) {
+          val line = source.readUtf8Line() ?: break
+          parser.line(line)?.let { event -> trySendBlocking(event) }
+        }
+        null
+      } catch (_: IOException) {
+        ApiError(ApiFailure.Unreachable)
+      }
+    })
+    awaitClose { call.cancel() }
+  }
+
+  override suspend fun liveReply(id: String, result: LiveResult, state: LiveStateDto?) {
+    val payload = trackJson.encodeToString(LiveReplyBody.serializer(), LiveReplyBody(id, result.wire, state))
+    requestCancellable(
+      Request.Builder().url(address.resolve("/api/live/receiver/reply")).post(payload.toRequestBody(mediaType)).build(),
+    )
+  }
+
+  override suspend fun liveReport(state: LiveStateDto?) {
+    val payload = trackJson.encodeToString(LiveReportBody.serializer(), LiveReportBody(state))
+    requestCancellable(
+      Request.Builder().url(address.resolve("/api/live/receiver/state")).put(payload.toRequestBody(mediaType)).build(),
+    )
   }
 
   private suspend fun request(request: Request, http: OkHttpClient = client): String {

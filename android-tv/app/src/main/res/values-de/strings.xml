@@ -416,6 +416,10 @@
   <string name="tv_idle_screen_note">Bilder aus Ihren Bibliotheken, wenn der Fernseher unbenutzt bleibt. Die Energiespareinstellungen des Fernsehers gelten weiter.</string>
   <string name="tv_idle_screen_after">Nach %1$s Min.</string>
   <string name="tv_idle_screen_hint">OK öffnet den Titel · jede andere Taste kehrt zurück</string>
+  <string name="tv_play_from_phone">Wiedergabe vom Handy</string>
+  <string name="tv_play_from_phone_hint">Ein mit diesem Konto angemeldetes Handy kann hier Titel abspielen und steuern.</string>
+  <string name="tv_playing_from">Wiedergabe von %1$s</string>
+  <string name="tv_playing_from_phone">Wiedergabe vom Handy</string>
   <string name="tv_on">Ein</string>
   <string name="tv_off">Aus</string>
   <string name="tv_chapters_button">Kapitel</string>

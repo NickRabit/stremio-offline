@@ -416,6 +416,10 @@
   <string name="tv_idle_screen_note">Pictures from your libraries when the TV is left alone. The TV\'s own sleep settings still apply.</string>
   <string name="tv_idle_screen_after">After %1$s min</string>
   <string name="tv_idle_screen_hint">OK opens the title · any other button returns</string>
+  <string name="tv_play_from_phone">Play from the phone</string>
+  <string name="tv_play_from_phone_hint">A phone signed in to this account can play titles here and control them.</string>
+  <string name="tv_playing_from">Playing from %1$s</string>
+  <string name="tv_playing_from_phone">Playing from the phone</string>
   <string name="tv_on">On</string>
   <string name="tv_off">Off</string>
   <string name="tv_chapters_button">Chapters</string>

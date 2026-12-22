@@ -78,8 +78,10 @@ before that point is downloaded, so a jump anywhere in a film takes about a
 second. Subtitles shift by the same amount. Direct play seeks natively in the
 browser.
 
-Because remux copies video, playback starts at the nearest keyframe before the
-requested time — usually a few seconds off. Emby and Jellyfin do the same.
+Because remux copies video, the stream starts at the nearest keyframe before the
+requested time. The browser plays from there, usually a few seconds early, as Emby
+and Jellyfin do. The TV app sends the `startsInside` capability, is told where the
+stream really starts (`streamStart`) and goes on to the requested time by itself.
 
 When restarting conversion at a new position fails twice, the session returns to
 the previous generation if its conversion is still running or exited cleanly and
@@ -423,6 +425,44 @@ entry for the rest of the title. See [Languages](languages.md).
 
 In the source list, language is guessed from the title the addon sent. The
 selected source also shows the real languages found by probing the file.
+
+## Playing on a television
+
+A title can be sent from the web app, on a phone or a computer, to a television
+that runs the [Android TV app](install-android-tv.md) **signed in to the same
+account**. The television plays it through its own session; the phone becomes a
+remote.
+
+- **Play on TV** is in a title's details (**On TV**), in the menu of a library
+  file and among the player's controls. It appears once the account has a
+  television among its [signed-in devices](users.md#signed-in-devices). Sent
+  from the player, the title goes on at the same place, in the same languages;
+  the phone lets go of the source first, because some sources allow only one
+  connection.
+- The television has to have the app on the screen. One that is off, asleep or
+  in another app is listed but cannot be chosen, and nothing waits for it: a
+  film never starts by itself hours later.
+- When something already plays there, the phone asks before replacing it.
+- The source chosen on the phone is used when the television finds the same one.
+  Otherwise the account's [source rules](downloads.md) choose, and when they
+  choose none, the phone says **Choose a source on the TV**. A title without
+  any source says so.
+- The remote has the timeline, ten seconds back and forward, pause, next
+  episode, audio, subtitles, another source and stop. A seek or a change the
+  television is still preparing is shown on both screens. It stays while one episode follows
+  another, and says when the television did not do what was asked. Closed, it
+  leaves a bar at the bottom of the page until the play ends. Another phone on
+  the account reaches it through **Play on TV → Remote**. The television's own
+  remote keeps working.
+- **Settings → Play from the phone** on the television turns it off there.
+- A child account can use it with a television open on its own account. It is not
+  available in [restricted mode](users.md#restricted-mode).
+
+The connection behind it is a long-lived `GET /api/live` (server-sent events).
+A reverse proxy must pass the response on as it comes; the server asks for that
+with `X-Accel-Buffering: no` and sends something every 20 seconds. If a
+television stays unavailable only behind a proxy, turn response buffering off
+for that path. Nothing about it is written to disk.
 
 ## Remote playback
 

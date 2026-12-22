@@ -416,6 +416,10 @@
   <string name="tv_idle_screen_note">Immagini delle tue librerie quando la TV resta inutilizzata. Le impostazioni di standby del televisore restano valide.</string>
   <string name="tv_idle_screen_after">Dopo %1$s min</string>
   <string name="tv_idle_screen_hint">OK apre il titolo · qualsiasi altro tasto torna indietro</string>
+  <string name="tv_play_from_phone">Riproduzione dal telefono</string>
+  <string name="tv_play_from_phone_hint">Un telefono con questo account può avviare qui i titoli e controllarli.</string>
+  <string name="tv_playing_from">Riproduzione da %1$s</string>
+  <string name="tv_playing_from_phone">Riproduzione dal telefono</string>
   <string name="tv_on">Attivo</string>
   <string name="tv_off">Disattivo</string>
   <string name="tv_chapters_button">Capitoli</string>

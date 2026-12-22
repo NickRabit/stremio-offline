@@ -91,6 +91,7 @@ class PlayerOverlayTest {
     seekKept: Int = 0,
     trackKept: Int = 0,
     reclaimFocus: Int = 0,
+    moving: () -> Boolean = { false },
   ) {
     compose.setContent {
       val playFocus = remember { FocusRequester() }
@@ -98,6 +99,7 @@ class PlayerOverlayTest {
         position = position,
         duration = duration,
         playing = playing,
+        moving = moving,
         title = "It",
         eyebrow = "Direct play",
         playFocus = playFocus,
@@ -247,6 +249,22 @@ class PlayerOverlayTest {
     compose.onNodeWithTag(TAG_SEEK_STRIP).assertIsDisplayed()
     compose.mainClock.advanceTimeBy(SEEK_STRIP_MS + 100)
     compose.onNodeWithTag(TAG_SEEK_STRIP).assertDoesNotExist()
+  }
+
+  @Test
+  fun `a seek the server still prepares keeps the timeline up and shows that it waits`() {
+    var moving = false
+    mount(initiallyShown = false, moving = { moving })
+    compose.onNodeWithTag("video").performKeyInput { pressKey(Key.DirectionRight) }
+    moving = true
+    compose.mainClock.advanceTimeBy(PlaybackController.SEEK_DEBOUNCE_MS + SEEK_STRIP_MS + 5_000)
+    compose.onNodeWithTag(TAG_SEEK_STRIP).assertIsDisplayed()
+    compose.onNodeWithTag(TAG_OVERLAY_WAITING).assertExists()
+
+    moving = false
+    compose.mainClock.advanceTimeBy(500)
+    compose.onNodeWithTag(TAG_SEEK_STRIP).assertDoesNotExist()
+    compose.onNodeWithTag(TAG_OVERLAY_WAITING).assertDoesNotExist()
   }
 
   @Test

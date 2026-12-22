@@ -56,10 +56,23 @@ class PlayerExpiredSourcesTest {
   private val beta = StreamDto(sourceId = "srcB", kind = "remote", playable = true, name = "big", title = "Czech 8 GB", addonKey = "beta", addonName = "Beta", stableKey = "keyB")
   private var now = 1_000_000L
 
-  @After fun reset() { PlayerLeave.requested = false }
+  /** Counted down once a test is over, so the requests it held do not outlive it. */
+  private val testOver = java.util.concurrent.CountDownLatch(1)
+
+  @After fun reset() {
+    PlayerLeave.requested = false
+    testOver.countDown()
+  }
 
   /** A title whose addon now lists the alpha row under a new id, as the server does once the old one expired. */
-  private open class RelistingApi : FakeTvApi() {
+  private open inner class RelistingApi : FakeTvApi() {
+    // The stream is never answered. Left to the real network it failed whenever the lookup of its
+    // host did, and the restart or the error that follows raced what the tests count.
+    override val http: okhttp3.OkHttpClient = okhttp3.OkHttpClient.Builder().addInterceptor {
+      testOver.await()
+      throw java.io.IOException("test finished")
+    }.build()
+
     init {
       streamSourcesValues["movie:tt1"] = listOf(StreamSourceDto("alpha", "Alpha"))
     }
@@ -72,7 +85,7 @@ class PlayerExpiredSourcesTest {
   }
 
   /** Every id in [expired] is refused the way the server refuses an id it dropped. */
-  private open class ExpiringApi(val expired: MutableSet<String>, private val status: Int = 410) : RelistingApi() {
+  private open inner class ExpiringApi(val expired: MutableSet<String>, private val status: Int = 410) : RelistingApi() {
     fun relistBeta(id: String) {
       streamSourcesValues["movie:tt1"] = listOf(StreamSourceDto("alpha", "Alpha"), StreamSourceDto("beta", "Beta"))
       addonStreams["movie:tt1|beta"] = listOf(
@@ -462,7 +475,7 @@ class PlayerExpiredSourcesTest {
   private val gamma = StreamDto(sourceId = "srcG", kind = "remote", playable = true, name = "mid", title = "Czech 4 GB", addonKey = "gamma", addonName = "Gamma", stableKey = "keyG")
 
   /** Alpha's start is held until [alphaAnswer] lets it fail the way an expired id does. */
-  private class HeldAlphaApi : RelistingApi() {
+  private inner class HeldAlphaApi : RelistingApi() {
     val alphaAnswer = kotlinx.coroutines.CompletableDeferred<Unit>()
 
     override suspend fun startPlayback(
@@ -547,7 +560,7 @@ class PlayerExpiredSourcesTest {
   }
 
   /** Alpha's start is held and then succeeds. */
-  private class HeldAlphaSuccessApi : RelistingApi() {
+  private inner class HeldAlphaSuccessApi : RelistingApi() {
     val alphaAnswer = kotlinx.coroutines.CompletableDeferred<Unit>()
 
     override suspend fun startPlayback(
@@ -929,23 +942,23 @@ class PlayerExpiredSourcesTest {
   @Test
   fun `a wake whose network never comes back offers Try again after a short wait`() {
     val api = WifiLateApi(downStarts = Int.MAX_VALUE)
-    playFileThenWake(api)
-    advanceUntil { compose.onAllNodesWithText("Try again").fetchSemanticsNodes().isNotEmpty() }
-    val tries = api.startedSources.size
-    idleFor(60)
-
-    // The waiting is bounded: once Try again is offered, nothing starts again on its own.
-    assertEquals(tries, api.startedSources.size)
-    // The play itself, the wake's restart and one start after each wait.
-    assertEquals(2 + WAKE_NETWORK_WAITS_MS.size, tries)
-    compose.onNodeWithText("Try again").assertIsFocused()
-
-    // Emulator: Try again once the network was back started the film over from the beginning.
-    api.downStarts = 0
-    // The restarted stream is refused too, and that error offers Try again of its own: held until
-    // the screen has been looked at, it cannot race the check that the wake's prompt is gone.
+    // A refused stream offers Try again of its own, and the first session's refusal could land as
+    // late as after the restart below. Held from the start, only the wake's prompt is ever shown.
     api.holdMedia = true
     try {
+      playFileThenWake(api)
+      advanceUntil { compose.onAllNodesWithText("Try again").fetchSemanticsNodes().isNotEmpty() }
+      val tries = api.startedSources.size
+      idleFor(60)
+
+      // The waiting is bounded: once Try again is offered, nothing starts again on its own.
+      assertEquals(tries, api.startedSources.size)
+      // The play itself, the wake's restart and one start after each wait.
+      assertEquals(2 + WAKE_NETWORK_WAITS_MS.size, tries)
+      compose.onNodeWithText("Try again").assertIsFocused()
+
+      // Emulator: Try again once the network was back started the film over from the beginning.
+      api.downStarts = 0
       press(Key.DirectionCenter)
       advanceUntil {
         api.startedSources.size == tries + 1 && compose.onAllNodesWithText("Try again").fetchSemanticsNodes().isEmpty()

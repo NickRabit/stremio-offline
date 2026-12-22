@@ -9,6 +9,7 @@ import { EpisodeCard } from "./EpisodePicker";
 import { localeTag, t, useI18n } from "./i18n";
 import { runtimeLabel } from "./runtime-format";
 import { LibraryTitleDetail } from "./LibraryTitleDetail";
+import { namedTitle, tvRequest } from "./live-tv";
 import { orderSources, sourceIdentity } from "./library-detail-sources";
 import { useLibrarySources } from "./library-sources";
 import { sourceProgressOwner, versionSavedRow } from "./source-progress";
@@ -542,6 +543,7 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
     // as a detail standing for one file does.
     {...(!child && downloadToDevice ? { onDownloadToDevice: (stream: Stream) => downloadToDevice(stream) } : {})}
     {...(preferredLanguage ? { preferredLanguage } : {})}
+    tvRequest={(stream) => tvRequest(stream, namedTitle(catalogue))}
     onPlay={(stream, fromBeginning) => {
       // The library's own file plays through the library player; a row that belongs to an addon or
       // to another media server is handed on as the source it really is, with its own identity.

@@ -10,6 +10,7 @@ import { PlayerSidecars } from "./player-sidecars.js";
 import { internalUrl } from "./internal-url.js";
 import { log } from "./logger.js";
 import { ConversionMonitor, sourcePace } from "./conversion-pace.js";
+import { FirstFrameReader, firstFrameArgs } from "./first-frame.js";
 import { pickByLanguage } from "./language.js";
 import { ffmpegPath, killMediaChild, mediaChildSuspended, mediaStopping, resumeMediaChild, runMedia, suspendMediaChild, trackMedia } from "./media-tools.js";
 import { playlistArgs, probe, type MediaInfo, type Track } from "./probe.js";
@@ -67,9 +68,11 @@ export interface ClientCapabilities {
   subtitles?: string[];
   /** Video codecs ("h264", "hevc", "vp9", "av1") the native client also decodes at 10 bits. */
   deepColor?: string[];
+  /** The player goes to the wanted place by itself when a copied picture has to start before it. */
+  startsInside?: boolean;
 }
 
-const CAPABILITY_BOOLEANS = ["h264", "hevc", "hevc10", "vp8", "vp9", "av1", "aac", "mp3", "opus", "vorbis", "ac3", "eac3", "flac"] as const;
+const CAPABILITY_BOOLEANS = ["h264", "hevc", "hevc10", "vp8", "vp9", "av1", "aac", "mp3", "opus", "vorbis", "ac3", "eac3", "flac", "startsInside"] as const;
 const CAPABILITY_LISTS = ["containers", "audioDecode", "audioPassthrough", "subtitles", "deepColor"] as const;
 const CAPABILITY_ENTRY = /^[a-z0-9._-]{1,32}$/;
 const CAPABILITY_LIST_LIMIT = 32;
@@ -152,6 +155,10 @@ export interface PlaybackDescriptor {
   /** A failed seek restored this generation; the client should resume it. */
   seekRestored?: boolean;
   id: string; mode: PlaybackMode; url: string; offset: number;
+  /** Film time of the stream's first frame, when a copied picture starts on the keyframe before
+   *  `offset` rather than at it. Only for a client that declared `startsInside`; subtitles are
+   *  still served against `offset`. */
+  streamStart?: number;
   duration?: number; video?: string; audio?: string; hardware: boolean;
   /** Whether the server can transcode with hardware acceleration; unused in remux mode. */
   acceleration: boolean;
@@ -283,6 +290,7 @@ interface ConversionLedger {
 interface Session {
   id: string; stream: StreamItem; capabilities: ClientCapabilities; info?: MediaInfo;
   mode: PlaybackMode; generation: number; offset: number; hardware: boolean;
+  streamStart?: number;
   /** The newest client-side seek acknowledged for the sidecar reader. */
   sidecarSeekId?: number;
   /** Failed attempts must not reuse output directories after a rollback. */
@@ -375,8 +383,10 @@ export const hlsCanStart = (playlist: string, segments = 1) => {
 /** A transcode's segments are exactly 2 s and hls.js reloads a live playlist only once per segment
  *  length, so a player handed a single segment runs dry just before it learns of the next one and
  *  stalls -- though FFmpeg is far ahead by then. Two segments cover that first reload. A remux cuts
- *  at the source's keyframes, usually longer, and starts on one. */
-export const handoverSegments = (mode: PlaybackMode) => mode === "transcode" ? 2 : 1;
+ *  at the source's keyframes, usually longer, and starts on one. A player that then goes on to the
+ *  wanted place inside that segment (`insideFirst`) may have next to nothing of it left, and it
+ *  reads the playlist again only after a whole segment's length. */
+export const handoverSegments = (mode: PlaybackMode, insideFirst = false) => mode === "transcode" || insideFirst ? 2 : 1;
 
 /** Init and segment files the playlist already names. All of them must exist before we hand the URL over. */
 export const hlsPlaylistFiles = (playlist: string) => {
@@ -390,15 +400,20 @@ export const hlsPlaylistFiles = (playlist: string) => {
   return files;
 };
 
+/** A copied picture this close before the wanted place counts as starting at it. */
+const FIRST_FRAME_SLACK_S = 0.5;
+/** A slow source is not waited on for the segment after the wanted place any longer than this. */
+const NEXT_SEGMENT_WAIT_MS = 10_000;
+
 /** How often a conversion's first segments are looked for. Reads of one small playlist, no writes. */
 const HLS_READY_POLL_MS = 25;
 
-export async function waitForHlsOutput(directory: string, finished: () => boolean, cancelled: () => boolean, timeoutMs = 40_000, segments = 1, pause: (ms: number) => Promise<unknown> = sleep): Promise<string | undefined> {
+export async function waitForHlsOutput(directory: string, finished: () => boolean, cancelled: () => boolean, timeoutMs = 40_000, segments: number | (() => number) = 1, pause: (ms: number) => Promise<unknown> = sleep): Promise<string | undefined> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline && !cancelled()) {
     try {
       const playlist = await readFile(path.join(directory, "index-0.m3u8"), "utf8");
-      if (hlsCanStart(playlist, segments)) {
+      if (hlsCanStart(playlist, typeof segments === "number" ? segments : segments())) {
         const files = await Promise.all(hlsPlaylistFiles(playlist).map((name) => stat(path.join(directory, name)).then((value) => value.size > 0, () => false)));
         if (files.every(Boolean)) return playlist;
       }
@@ -1229,7 +1244,7 @@ export class PlaybackManager {
     // What is playing is worth more than the seek: the film keeps running while the new position
     // is opened, so a source that refuses the connection costs the viewer a jump, not the film.
     const playingMonitor = this.monitors.get(id);
-    const playing = { process: session.process, generation: session.generation, directory: session.directory, offset: session.offset, mode: session.mode, retired: session.retired, hardware: session.hardware, error: session.error };
+    const playing = { process: session.process, generation: session.generation, directory: session.directory, offset: session.offset, streamStart: session.streamStart, mode: session.mode, retired: session.retired, hardware: session.hardware, error: session.error };
     if (playing.directory) session.fallback = { generation: playing.generation, directory: playing.directory };
     if (session.mode === "direct") session.mode = this.plan(session).copyVideo ? "remux" : "transcode";
     session.offset = target;
@@ -1612,6 +1627,7 @@ export class PlaybackManager {
     });
     return {
       id: session.id, mode: session.mode, url, offset: session.offset,
+      ...(session.mode === "remux" && session.streamStart !== undefined ? { streamStart: session.streamStart } : {}),
       duration: session.info?.duration, video: session.info?.video?.codec, audio: session.info?.audio?.codec,
       hardware: session.hardware, acceleration: this.hasAcceleration(),
       audioTracks: (session.info?.audioTracks ?? []).map((track) => ({ ...track, title: safeSourceText(track.title, session.stream) })),
@@ -2228,7 +2244,8 @@ export class PlaybackManager {
     // last "/". A Windows path has none, so there init.mp4 landed in FFmpeg's working folder and
     // the start waited for it in vain. Working in the output folder puts it where it belongs.
     const child = trackMedia(spawn(ffmpegPath(), args, { cwd: directory, stdio: ["ignore", "pipe", "pipe"] }));
-    session.process = child; session.hardware = hardware; session.error = undefined;
+    session.process = child; session.hardware = hardware; session.error = undefined; session.streamStart = undefined;
+    const firstFrame = new FirstFrameReader();
     const generation = session.generation;
     const monitor = new ConversionMonitor({
       id: session.id, generation, offset, mode: session.mode, hardware, pid: child.pid,
@@ -2240,7 +2257,7 @@ export class PlaybackManager {
     this.monitors.set(session.id, monitor);
     monitor.start();
     child.stdout?.setEncoding("utf8");
-    child.stdout?.on("data", (chunk: string) => monitor.push(chunk));
+    child.stdout?.on("data", (chunk: string) => { monitor.push(chunk); firstFrame.push(chunk); });
     let stderr = ""; let finished = false; let exitCode: number | null = null; let handedToClient = false;
     child.stderr?.on("data", (chunk) => { stderr = `${stderr}${String(chunk)}`.slice(-16_000); });
     child.once("error", (error) => { finished = true; session.error = error.message; });
@@ -2293,7 +2310,9 @@ export class PlaybackManager {
       if (finished || session.stopped) return;
       log("WARN", "The new position is still not open", { id: session.id, generation, offset: Math.round(offset), ms: Date.now() - startedAt, stderr: redact(stderr).slice(-400) });
     }, 10_000);
-    const output = await waitForHlsOutput(directory, () => finished, () => session.stopped, undefined, handoverSegments(session.mode)).finally(() => clearTimeout(slow));
+    const wanted = () => handoverSegments(session.mode,
+      (firstFrame.seconds ?? 0) < -FIRST_FRAME_SLACK_S && Date.now() - startedAt < NEXT_SEGMENT_WAIT_MS);
+    const output = await waitForHlsOutput(directory, () => finished, () => session.stopped, undefined, wanted).finally(() => clearTimeout(slow));
     if (session.stopped) {
       killMediaChild(child, "SIGTERM");
       log("DEBUG", "Conversion abandoned, the session is gone", { id: session.id, generation: session.generation, ms: Date.now() - startedAt });
@@ -2301,6 +2320,7 @@ export class PlaybackManager {
     }
     if (output !== undefined) {
       handedToClient = true;
+      if (firstFrame.seconds !== undefined) session.streamStart = Math.max(0, offset + firstFrame.seconds);
       const segments = (output.match(/#EXTINF/g) ?? []).length;
       log("DEBUG", "FFmpeg is producing segments", { id: session.id, generation: session.generation, hardware, segments, ms: Date.now() - startedAt });
       return url;
@@ -2491,6 +2511,7 @@ export class PlaybackManager {
       "-master_pl_name", "master.m3u8",
       "-var_stream_map", hasAudio ? "v:0,a:0" : "v:0",
       "-hls_segment_filename", path.join(directory, "seg-%v-%06d.m4s"), path.join(directory, "index-%v.m3u8"));
+    if (session.capabilities.startsInside && offset > 0 && copyVideo && session.info?.video) args.push(...firstFrameArgs(`0:${variant ? variant.video : "v:0"}`));
     return args;
   }
 

@@ -416,6 +416,10 @@
   <string name="tv_idle_screen_note">Des images de vos bibliothèques quand la TV reste inutilisée. Les réglages de veille du téléviseur s’appliquent toujours.</string>
   <string name="tv_idle_screen_after">Après %1$s min</string>
   <string name="tv_idle_screen_hint">OK ouvre le titre · tout autre bouton revient</string>
+  <string name="tv_play_from_phone">Lecture depuis le téléphone</string>
+  <string name="tv_play_from_phone_hint">Un téléphone connecté à ce compte peut lancer des titres ici et les contrôler.</string>
+  <string name="tv_playing_from">Lecture depuis %1$s</string>
+  <string name="tv_playing_from_phone">Lecture depuis le téléphone</string>
   <string name="tv_on">Activé</string>
   <string name="tv_off">Désactivé</string>
   <string name="tv_chapters_button">Chapitres</string>

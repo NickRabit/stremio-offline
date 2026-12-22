@@ -24,6 +24,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -999,6 +1000,7 @@ fun CatalogDetailScreen(
           path = path,
           sourceId = null,
           stableKey = stream.stableKey,
+          playedFor = streamVideoId,
           poster = args.meta.poster ?: meta.poster,
           catalogue = true,
         ),
@@ -1016,6 +1018,7 @@ fun CatalogDetailScreen(
           resume = resuming || args.autoPlay,
           sourceId = stream.sourceId,
           stableKey = stream.stableKey,
+          playedFor = streamVideoId,
           poster = args.meta.poster ?: meta.poster,
           addonKey = args.addonKey ?: stream.addonKey?.takeIf { it.isNotBlank() },
           subtitleType = streamType.takeIf { args.backend.catalogue },
@@ -1108,7 +1111,7 @@ fun CatalogDetailScreen(
       pick.chosenInPanel = true
     }
     val stream = carried ?: preferredStream
-    if (stream?.playable != true) nextBridge?.fail()
+    if (stream?.playable != true) nextBridge?.fail(choice = rows.any { it.playable })
     if (stream?.playable == true) {
       play(stream)
     } else if (Streams.needsSourceChoice(rows, Streams.ruleIdOf(filters.sort), stream)) {
@@ -1166,6 +1169,7 @@ fun CatalogDetailScreen(
             path = path,
             sourceId = null,
             stableKey = stream.stableKey,
+            playedFor = streamVideoId,
             poster = args.meta.poster ?: meta.poster,
             catalogue = true,
           ),
@@ -1184,6 +1188,7 @@ fun CatalogDetailScreen(
             resume = false,
             sourceId = stream.sourceId,
             stableKey = stream.stableKey,
+            playedFor = streamVideoId,
             poster = args.meta.poster ?: meta.poster,
             addonKey = args.addonKey ?: stream.addonKey?.takeIf { it.isNotBlank() },
             subtitleType = streamType.takeIf { args.backend.catalogue },
@@ -1328,6 +1333,9 @@ fun CatalogDetailScreen(
     val playable =
       (nextBridge?.carriedRow(rows, titleLanguage, settings.audioLanguage) ?: preferredStream)?.playable == true
     if (anyAsking && !(playTimeoutReached && playable)) return@LaunchedEffect
+    // The episode can arrive in the very frame that drew "nothing to ask for". Its own sources then
+    // start this effect again, so the empty list is only believed once it has stood for a moment.
+    if (!playable) repeat(2) { withFrameNanos { } }
     resolvePendingPlay()
   }
 

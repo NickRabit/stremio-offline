@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { Player } from "./Player";
 import type { PlayerSources } from "./Player";
 import { ChildModeProvider } from "./child-mode";
+import { LiveTvProvider } from "./LiveTv";
 import { setLocale } from "./i18n";
 import { en } from "./i18n/en";
 import type { LibrarySourceGroup } from "./library-sources";
@@ -4086,6 +4087,79 @@ describe("Player lost playback session", () => {
     await flush();
 
     expect(pingRequests).toEqual(["/api/playback/sess1/ping"]);
+  });
+});
+
+describe("Player handing over to a television", () => {
+  const title = { kind: "title", type: "movie", id: "tt1" } as const;
+  let sent: Array<Record<string, unknown>>;
+  /** Everything that reached the server for the hand-over, in order. */
+  let order: string[];
+  let result: string;
+  const mount = async (over: Partial<Parameters<typeof Player>[0]> = {}) => {
+    sent = [];
+    order = [];
+    const inner = globalThis.fetch as typeof fetch;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), "http://localhost").pathname;
+      if (path === "/api/live/targets") return Promise.resolve(json({ targets: [{ id: "tv-1", name: "Living room", reachable: true, playing: null }] }));
+      if (path === "/api/live") return new Promise<Response>(() => undefined);
+      if (path === "/api/live/targets/tv-1/play") {
+        order.push("play");
+        sent.push(JSON.parse(String(init!.body)) as Record<string, unknown>);
+        return Promise.resolve(json({ result }));
+      }
+      if (path === "/api/progress" && init?.method === "POST") order.push("progress");
+      if (path === "/api/playback/sess1" && init?.method === "DELETE") order.push("stop");
+      return inner(input, init);
+    }));
+    const onClose = vi.fn();
+    const value = props({ stream: addonRow({ stableKey: "cinema-4k" }), progressKey: "movie:tt1", tvTitle: title, onClose, ...over });
+    await act(async () => { root.render(<LiveTvProvider account="owner" enabled><Player {...value}/></LiveTvProvider>); });
+    await settle();
+    const video = host.querySelector<HTMLVideoElement>("video")!;
+    await act(async () => {
+      video.currentTime = 42;
+      video.dispatchEvent(new Event("timeupdate", { bubbles: true }));
+    });
+    order = [];
+    await click(host.querySelector(".player-tv-toggle")!);
+    await settle();
+    await click(document.querySelector(".live-tv-row")!);
+    await settle();
+    return { onClose, video };
+  };
+  afterEach(() => localStorage.removeItem("live-remote"));
+
+  it("saves the position and lets go of the source before the television opens it", async () => {
+    result = "accepted";
+    const { onClose } = await mount();
+    expect(order.slice(0, 3)).toEqual(["progress", "stop", "play"]);
+    expect(sent[0]).toMatchObject({ title, source: "cinema-4k", position: 42 });
+    // This source has no subtitles; nobody turned them off, so the television looks for its own.
+    expect(sent[0]).not.toHaveProperty("subtitle");
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("tells the television to show no subtitles when the viewer turned them off", async () => {
+    result = "accepted";
+    await mount({ subtitleLanguage: null as never });
+    expect(sent[0]).toMatchObject({ subtitle: null });
+  });
+
+  it("stays paused where it was when the television refuses, and Play goes on from there", async () => {
+    result = "refused";
+    const { onClose, video } = await mount();
+    seekGone = true;
+    expect(document.querySelector(".login-error")?.textContent).toContain("Living room");
+    await click(document.querySelector('.live-tv-card [aria-label="Close"]')!);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(playbackPosts).toHaveLength(1);
+    Object.defineProperty(video, "paused", { configurable: true, get: () => true });
+    await click(host.querySelector(".play-toggle")!);
+    await settle();
+    expect(playbackPosts).toHaveLength(2);
+    expect(playbackPosts[1]!.time).toBeCloseTo(42, 1);
   });
 });
 

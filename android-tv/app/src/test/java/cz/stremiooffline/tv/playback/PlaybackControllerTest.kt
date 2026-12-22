@@ -21,13 +21,17 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -444,6 +448,273 @@ class PlaybackControllerTest {
     assertEquals(100.0, controller.position, 0.001)
   }
 
+  /** A converted stream whose seeks the test answers one by one. */
+  private class SlowSeeks : FakeApi() {
+    val gates = mutableListOf<CompletableDeferred<PlaybackDescriptorDto>>()
+
+    init {
+      descriptor = PlaybackDescriptorDto(id = "p1", mode = "transcode", url = "old.m3u8", offset = 0.0, duration = 1_000.0, playlist = true)
+    }
+
+    override suspend fun seekPlayback(id: String, time: Double): PlaybackDescriptorDto {
+      seeks += time
+      return CompletableDeferred<PlaybackDescriptorDto>().also { gates += it }.await()
+    }
+
+    fun answer(index: Int) = gates[index].complete(descriptor.copy(offset = seeks[index], url = "at-${seeks[index]}.m3u8"))
+  }
+
+  private fun TestScope.converted(api: FakeApi) = PlaybackController(api, backgroundScope, { 0L }, capabilities).also {
+    it.start("src", "file:a", "A", "a", resume = false)
+    runCurrent()
+    playing(it, 100.0)
+  }
+
+  private fun TestScope.seek(controller: PlaybackController, target: Double) {
+    controller.seekTo(target)
+    advanceTimeBy(PlaybackController.SEEK_DEBOUNCE_MS + 1)
+    runCurrent()
+  }
+
+  @Test
+  fun `seeks made while the server prepares one wait, and only the last is sent`() = runTest {
+    val api = SlowSeeks()
+    val controller = converted(api)
+    seek(controller, 200.0)
+    seek(controller, 300.0)
+    seek(controller, 400.0)
+    assertEquals(listOf(200.0), api.seeks)
+    assertEquals(400.0, controller.shownPosition, 0.001)
+
+    api.answer(0)
+    runCurrent()
+    assertEquals(listOf(200.0, 400.0), api.seeks)
+    assertEquals("old.m3u8", controller.state.value.url)
+    api.answer(1)
+    runCurrent()
+    assertEquals("at-400.0.m3u8", controller.state.value.url)
+    assertFalse(controller.movingOnServer)
+  }
+
+  @Test
+  fun `the old stream running out during a seek does not end the play`() = runTest {
+    val api = SlowSeeks()
+    val controller = converted(api)
+    seek(controller, 200.0)
+    seek(controller, 400.0)
+    var ended = 0
+    controller.onEnded { ended++ }
+    controller.onMediaLost()
+    runCurrent()
+    assertEquals(0, ended)
+    assertEquals(1, api.started.size)
+
+    api.answer(0)
+    runCurrent()
+    api.answer(1)
+    runCurrent()
+    assertEquals("at-400.0.m3u8", controller.state.value.url)
+    assertEquals(0, ended)
+
+    // At its own end the play still ends.
+    controller.onEnded { ended++ }
+    runCurrent()
+    assertEquals(1, ended)
+  }
+
+  @Test
+  fun `a refused seek whose old stream ran out meanwhile is asked for once more`() = runTest {
+    val api = SlowSeeks()
+    val controller = converted(api)
+    seek(controller, 400.0)
+    controller.onEnded { error("the play has not ended") }
+    api.gates[0].completeExceptionally(ApiError(ApiFailure.Generic))
+    runCurrent()
+    assertEquals(listOf(400.0, 400.0), api.seeks)
+    api.answer(1)
+    runCurrent()
+    assertEquals("at-400.0.m3u8", controller.state.value.url)
+    assertNull(controller.state.value.error)
+  }
+
+  @Test
+  fun `a refused seek that comes back to an earlier place stands at that place`() = runTest {
+    val api = SlowSeeks()
+    val controller = converted(api)
+    seek(controller, 200.0)
+    seek(controller, 400.0)
+    api.answer(0)
+    runCurrent()
+    // The server had moved to the first place already, and that is the stream it kept.
+    api.gates[1].complete(api.descriptor.copy(offset = 200.0, url = "at-200.0.m3u8", seekRestored = true))
+    runCurrent()
+    assertEquals("at-200.0.m3u8", controller.state.value.url)
+    assertEquals(200.0, controller.position, 0.001)
+    assertEquals(200.0, controller.state.value.target!!, 0.001)
+    assertEquals(1, controller.state.value.seekKept)
+  }
+
+  @Test
+  fun `a seek outlives a subtitle change that leaves the stream as it is`() = runTest {
+    val api = SlowSeeks()
+    api.descriptor = api.descriptor.copy(sidecarUrl = "subtitles.vtt")
+    api.trackAnswer = api.descriptor.copy(sidecarUrl = null)
+    val controller = converted(api)
+    seek(controller, 400.0)
+    controller.selectSubtitle(SubtitleChoice.Off)
+    runCurrent()
+    assertEquals(400.0, controller.shownPosition, 0.001)
+    advanceTimeBy(PlaybackController.SEEK_DEBOUNCE_MS + 1)
+    runCurrent()
+    assertEquals(listOf(400.0, 400.0), api.seeks)
+    api.answer(1)
+    runCurrent()
+    assertEquals("at-400.0.m3u8", controller.state.value.url)
+  }
+
+  @Test
+  fun `a seek outlives a track change the server refuses`() = runTest {
+    val api = SlowSeeks()
+    api.trackFailure = ApiError(ApiFailure.Generic)
+    val controller = converted(api)
+    seek(controller, 400.0)
+    controller.selectQuality(720)
+    runCurrent()
+    advanceTimeBy(PlaybackController.SEEK_DEBOUNCE_MS + 1)
+    runCurrent()
+    assertEquals(listOf(400.0, 400.0), api.seeks)
+    assertEquals(400.0, controller.shownPosition, 0.001)
+  }
+
+  @Test
+  fun `the end of a stream a seek has replaced does not end the play`() = runTest {
+    val gate = CompletableDeferred<Unit>()
+    val api = object : FakeApi() {
+      override suspend fun playbackStatus(id: String): PlaybackStatusDto? { gate.await(); return null }
+    }
+    val controller = convertedAt1000(api)
+    controller.onEnded { error("the play has not ended") }
+    seek(controller, 300.0)
+    assertEquals(300.0, controller.position, 0.001)
+    gate.complete(Unit)
+    runCurrent()
+  }
+
+  @Test
+  fun `the end of a replaced stream is not kept for a later change either`() = runTest {
+    val gate = CompletableDeferred<Unit>()
+    val api = object : FakeApi() {
+      override suspend fun playbackStatus(id: String): PlaybackStatusDto? { gate.await(); return null }
+    }
+    val controller = convertedAt1000(api)
+    controller.onEnded { error("the play has not ended") }
+    api.seekAnswer = api.descriptor.copy(url = "at-300.m3u8", offset = 300.0, sidecarUrl = "subtitles.vtt")
+    seek(controller, 300.0)
+    api.trackDelayMs = 1_000
+    api.trackAnswer = api.seekAnswer!!.copy(sidecarUrl = null)
+    controller.selectSubtitle(SubtitleChoice.Off)
+    runCurrent()
+    assertTrue(controller.movingOnServer)
+    gate.complete(Unit)
+    runCurrent()
+    advanceTimeBy(1_001L)
+    runCurrent()
+    assertEquals(SubtitleChoice.Off, controller.state.value.subtitle)
+  }
+
+  @Test
+  fun `a subtitle change answered from an earlier seek still goes to the last one`() = runTest {
+    val api = SlowSeeks()
+    api.descriptor = api.descriptor.copy(sidecarUrl = "subtitles.vtt")
+    val controller = converted(api)
+    seek(controller, 400.0)
+    controller.seekTo(100.0)
+    // The first seek has landed on the server, and the subtitle change leaves it there.
+    api.trackAnswer = api.descriptor.copy(url = "at-400.0.m3u8", offset = 400.0, sidecarUrl = null)
+    controller.selectSubtitle(SubtitleChoice.Off)
+    runCurrent()
+    advanceTimeBy(PlaybackController.SEEK_DEBOUNCE_MS + 1)
+    runCurrent()
+    assertEquals(listOf(400.0, 100.0), api.seeks)
+    api.answer(1)
+    runCurrent()
+    assertEquals("at-100.0.m3u8", controller.state.value.url)
+    assertEquals(100.0, controller.position, 0.001)
+  }
+
+  @Test
+  fun `a seek made before a chosen source is even asked for lands in that source`() = runTest {
+    val api = FakeApi()
+    val controller = convertedAt1000(api)
+    val seeks = controller.seekCount
+    seek(controller, 2_000.0)
+    api.descriptor = api.descriptor.copy(id = "p2", url = "other.m3u8")
+    controller.start("other", "file:a", "A", null, resume = false, at = 1_012.0, keepRunning = true, seeksBefore = seeks)
+    advanceTimeBy(1_000)
+    runCurrent()
+    assertEquals("p2", controller.state.value.sessionId)
+    assertEquals(listOf(2_000.0, 2_000.0), api.seeks)
+  }
+
+  @Test
+  fun `a direct film that ends while a track change fails still ends`() = runTest {
+    val api = FakeApi()
+    api.trackDelayMs = 1_000
+    api.trackFailure = ApiError(ApiFailure.Generic)
+    val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
+    controller.start("src", "file:a", "A", "a", resume = false)
+    runCurrent()
+    controller.onPlayerPosition(990.0)
+    controller.selectQuality(720)
+    runCurrent()
+    var ended = 0
+    controller.onEnded { ended++ }
+    assertEquals(0, ended)
+    advanceTimeBy(1_001L)
+    runCurrent()
+    assertEquals(1, ended)
+  }
+
+  @Test
+  fun `a seek made while another source starts lands in that source`() = runTest {
+    val api = FakeApi()
+    val controller = convertedAt1000(api)
+    api.startDelayMs = 3_000
+    controller.switchSource("other")
+    runCurrent()
+    seek(controller, 2_000.0)
+    api.descriptor = api.descriptor.copy(id = "p2", url = "other.m3u8")
+    advanceTimeBy(4_000)
+    runCurrent()
+    assertEquals("p2", controller.state.value.sessionId)
+    assertEquals(2_000.0, controller.shownPosition, 0.001)
+    assertEquals(2_000.0, api.seeks.last(), 0.001)
+    assertEquals(2, api.seeks.size)
+  }
+
+  @Test
+  fun `a track changed during a seek starts at its target, and a later seek waits for the track`() = runTest {
+    val api = SlowSeeks()
+    api.trackDelayMs = 5_000
+    val controller = converted(api)
+    seek(controller, 400.0)
+    controller.selectQuality(720)
+    runCurrent()
+    assertEquals(400.0, api.tracks.single().time, 0.001)
+    assertTrue(controller.movingOnServer)
+    controller.onEnded { error("the play has not ended") }
+
+    seek(controller, 600.0)
+    assertEquals(listOf(400.0), api.seeks)
+    advanceTimeBy(5_000)
+    runCurrent()
+    assertEquals(listOf(400.0, 600.0), api.seeks)
+    assertEquals(600.0, controller.shownPosition, 0.001)
+    api.answer(1)
+    runCurrent()
+    assertEquals("at-600.0.m3u8", controller.state.value.url)
+  }
+
   @Test
   fun `a direct seek never hits the server`() = runTest {
     val api = FakeApi()
@@ -594,7 +865,7 @@ class PlaybackControllerTest {
   }
 
   @Test
-  fun `a direct sidecar seek does not drop an in-flight quality change`() = runTest {
+  fun `a seek during a quality change of a direct film follows it`() = runTest {
     val api = FakeApi()
     api.descriptor = PlaybackDescriptorDto(
       id = "p1", mode = "direct", url = "direct.mp4", offset = 0.0, duration = 600.0,
@@ -616,11 +887,15 @@ class PlaybackControllerTest {
     controller.seekTo(300.0)
     advanceTimeBy(PlaybackController.SEEK_DEBOUNCE_MS + 1)
     runCurrent()
-    advanceTimeBy(3_000)
+    assertEquals(300.0, controller.shownPosition, 0.001)
+    api.seekAnswer = api.trackAnswer!!.copy(url = "quality-300.m3u8", offset = 300.0)
+    advanceTimeBy(1_600)
     runCurrent()
 
     assertEquals(1, api.tracks.size)
-    assertEquals("quality.m3u8", controller.state.value.url)
+    assertEquals(listOf(300.0), api.seeks)
+    assertEquals("quality-300.m3u8", controller.state.value.url)
+    assertEquals(720, controller.state.value.quality)
   }
 
   @Test
@@ -996,7 +1271,7 @@ class PlaybackControllerTest {
     advanceTimeBy(601L)
     runCurrent()
     controller.seekTo(700.0)
-    advanceTimeBy(6_000L)
+    advanceTimeBy(11_000L)
     runCurrent()
 
     assertEquals(listOf(500.0, 700.0), api.seeks)
@@ -1212,6 +1487,168 @@ class PlaybackControllerTest {
     runCurrent()
 
     assertEquals(2, api.started.size)
+  }
+
+  /** A converted session playing at 1000 s whose player has reported in. */
+  private fun TestScope.convertedAt1000(api: FakeApi): PlaybackController {
+    api.descriptor = PlaybackDescriptorDto(
+      id = "p1", mode = "transcode", url = "old.m3u8", offset = 1_000.0, duration = 7_000.0, playlist = true,
+      copy = CopyDto(video = false, audio = false), audioTracks = tracks("aac"),
+    )
+    val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
+    controller.start("src", "file:a", "A", "a", resume = false)
+    runCurrent()
+    controller.onPlayerReady()
+    controller.onPlayerPosition(12.0)
+    return controller
+  }
+
+  @Test
+  fun `a seek the forgotten session refuses reopens at the wanted place`() = runTest {
+    val api = FakeApi()
+    val controller = convertedAt1000(api)
+
+    api.seekFailure = ApiError(ApiFailure.NotFound)
+    controller.seekTo(300.0)
+    advanceTimeBy(601L)
+    runCurrent()
+
+    assertEquals(2, api.started.size)
+    assertEquals(300.0, api.started.last().third, 0.001)
+  }
+
+  @Test
+  fun `media lost while a seek is unanswered reopens at the wanted place`() = runTest {
+    val api = FakeApi()
+    val controller = convertedAt1000(api)
+
+    api.seekFailure = ApiError(ApiFailure.NotFound)
+    controller.seekTo(300.0)
+    controller.onMediaLost(mapOf("http" to "404"))
+    advanceTimeBy(601L)
+    runCurrent()
+
+    assertEquals(2, api.started.size)
+    assertEquals(300.0, api.started.last().third, 0.001)
+  }
+
+  @Test
+  fun `a server out of reach during a seek is waited for, and the title goes on at the target`() = runTest {
+    val api = FakeApi()
+    val controller = convertedAt1000(api)
+
+    api.seekFailure = ApiError(ApiFailure.Unreachable)
+    controller.seekTo(300.0)
+    controller.onMediaLost(mapOf("http" to "404"))
+    advanceTimeBy(601L)
+    runCurrent()
+
+    assertEquals(2, api.started.size)
+    assertEquals(300.0, api.started.last().third, 0.001)
+    assertNull(controller.state.value.error)
+  }
+
+  @Test
+  fun `a server out of reach during a track change is waited for as well`() = runTest {
+    val api = FakeApi()
+    val controller = convertedAt1000(api)
+
+    api.trackDelayMs = 1_000
+    api.trackFailure = ApiError(ApiFailure.Unreachable)
+    controller.selectQuality(720)
+    controller.onMediaLost(mapOf("http" to "404"))
+    advanceTimeBy(1_001L)
+    runCurrent()
+
+    assertEquals(2, api.started.size)
+    assertEquals(1_012.0, api.started.last().third, 0.001)
+    assertNull(controller.state.value.error)
+  }
+
+  @Test
+  fun `the end of the title during a subtitle change still ends the play`() = runTest {
+    val api = FakeApi()
+    api.trackDelayMs = 1_000
+    // Subtitles read from the server: turning them off is a change it has to answer.
+    api.descriptor = api.descriptor.copy(sidecarUrl = "subtitles.vtt")
+    api.trackAnswer = api.descriptor.copy(sidecarUrl = null)
+    // The screen's scope runs on Main.immediate, which starts a launch in place as this one does.
+    val controller = PlaybackController(api, CoroutineScope(backgroundScope.coroutineContext + UnconfinedTestDispatcher(testScheduler)), { 0L }, capabilities)
+    controller.start("src", "file:a", "A", "a", resume = false)
+    controller.onPlayerPosition(990.0)
+    controller.selectSubtitle(SubtitleChoice.Off)
+    assertEquals(1, api.tracks.size)
+    var ended = 0
+    controller.onEnded { ended++ }
+    assertEquals(0, ended)
+    advanceTimeBy(1_001L)
+    runCurrent()
+
+    assertEquals(1, ended)
+  }
+
+  @Test
+  fun `a track change the forgotten session refuses keeps the pending seek`() = runTest {
+    val api = FakeApi()
+    val controller = convertedAt1000(api)
+
+    api.trackFailure = ApiError(ApiFailure.NotFound)
+    controller.seekTo(300.0)
+    controller.selectAudio(0)
+    runCurrent()
+
+    assertEquals(2, api.started.size)
+    assertEquals(300.0, api.started.last().third, 0.001)
+  }
+
+  @Test
+  fun `a track change carries a seek whose request is already on its way`() = runTest {
+    val api = FakeApi()
+    val controller = convertedAt1000(api)
+
+    api.seekGate = CompletableDeferred()
+    controller.seekTo(300.0)
+    advanceTimeBy(601L)
+    runCurrent()
+    assertEquals(listOf(300.0), api.seeks)
+    controller.selectAudio(0)
+    runCurrent()
+
+    assertEquals(300.0, (api.tracks.single() as TrackChange.Audio).time, 0.001)
+  }
+
+  @Test
+  fun `leaving while a seek is unanswered comes back at the wanted place`() = runTest {
+    val api = FakeApi()
+    val controller = convertedAt1000(api)
+
+    controller.seekTo(300.0)
+    controller.stop()
+    runCurrent()
+    controller.retryAfterWake()
+    runCurrent()
+
+    assertEquals(2, api.started.size)
+    assertEquals(300.0, api.started.last().third, 0.001)
+  }
+
+  @Test
+  fun `a copied picture is timed from the keyframe it starts on, its subtitles from the wanted place`() = runTest {
+    val api = FakeApi()
+    val controller = convertedAt1000(api)
+
+    api.seekAnswer = PlaybackDescriptorDto(
+      id = "p1", mode = "remux", url = "new.m3u8", offset = 607.0, streamStart = 600.0, duration = 7_000.0, playlist = true,
+    )
+    controller.seekTo(607.0)
+    advanceTimeBy(601L)
+    runCurrent()
+
+    assertEquals(607.0, controller.position, 0.001)
+    assertEquals(600.0, controller.state.value.streamStart, 0.001)
+    assertEquals(607.0, controller.state.value.offset, 0.001)
+    controller.onPlayerPosition(9.0)
+    assertEquals(609.0, controller.position, 0.001)
   }
 
   @Test

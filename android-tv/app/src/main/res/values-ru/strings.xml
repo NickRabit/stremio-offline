@@ -422,6 +422,10 @@
   <string name="tv_idle_screen_note">Картинки из ваших библиотек, когда телевизор не используется. Собственные настройки сна телевизора продолжают действовать.</string>
   <string name="tv_idle_screen_after">Через %1$s мин</string>
   <string name="tv_idle_screen_hint">OK открывает фильм · любая другая кнопка возвращает</string>
+  <string name="tv_play_from_phone">Воспроизведение с телефона</string>
+  <string name="tv_play_from_phone_hint">Телефон с этим аккаунтом может запускать здесь фильмы и сериалы и управлять ими.</string>
+  <string name="tv_playing_from">Воспроизводится с: %1$s</string>
+  <string name="tv_playing_from_phone">Воспроизводится с телефона</string>
   <string name="tv_on">Включено</string>
   <string name="tv_off">Выключено</string>
   <string name="tv_chapters_button">Главы</string>

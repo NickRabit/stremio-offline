@@ -422,6 +422,10 @@
   <string name="tv_idle_screen_note">Obrazy z Twoich bibliotek, gdy telewizor nie jest używany. Ustawienia uśpienia telewizora nadal obowiązują.</string>
   <string name="tv_idle_screen_after">Po %1$s min</string>
   <string name="tv_idle_screen_hint">OK otwiera tytuł · inny przycisk wraca</string>
+  <string name="tv_play_from_phone">Odtwarzanie z telefonu</string>
+  <string name="tv_play_from_phone_hint">Telefon zalogowany na to konto może tu uruchamiać tytuły i nimi sterować.</string>
+  <string name="tv_playing_from">Odtwarzanie z: %1$s</string>
+  <string name="tv_playing_from_phone">Odtwarzanie z telefonu</string>
   <string name="tv_on">Włączone</string>
   <string name="tv_off">Wyłączone</string>
   <string name="tv_chapters_button">Rozdziały</string>

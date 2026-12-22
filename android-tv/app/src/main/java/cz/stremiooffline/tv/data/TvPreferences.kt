@@ -1,7 +1,13 @@
 package cz.stremiooffline.tv.data
 
 import android.content.Context
+import android.content.SharedPreferences
 import cz.stremiooffline.tv.update.UpdatePolicy
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 /**
  * The device-local choices the TV keeps for itself: nothing here belongs to the account, so it
@@ -49,6 +55,24 @@ open class TvPreferences(context: Context) {
     set(value) {
       prefs.edit().putInt(KEY_IDLE_SCREEN_MINUTES, value).apply()
     }
+
+  /** Whether a phone signed in to the same account may play titles here and control them. */
+  open var playFromPhone: Boolean
+    get() = prefs.getBoolean(KEY_PLAY_FROM_PHONE, true)
+    set(value) {
+      prefs.edit().putBoolean(KEY_PLAY_FROM_PHONE, value).apply()
+    }
+
+  /** [playFromPhone] now and after every change of it. */
+  fun playFromPhoneChanges(): Flow<Boolean> = callbackFlow {
+    // The preferences hold the listener weakly; this scope keeps it alive.
+    val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+      if (key == KEY_PLAY_FROM_PHONE) trySend(playFromPhone)
+    }
+    prefs.registerOnSharedPreferenceChangeListener(listener)
+    trySend(playFromPhone)
+    awaitClose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+  }.conflate().distinctUntilChanged()
 
   /** The source order this device uses for playback; null follows the account's `streamSort`. */
   open var deviceStreamSort: String?
@@ -218,6 +242,7 @@ open class TvPreferences(context: Context) {
     const val KEY_PICTURE_FILL = "picture_fill"
     const val KEY_PICTURE_ZOOM = "picture_zoom"
     const val KEY_IDLE_SCREEN_MINUTES = "idle_screen_minutes"
+    const val KEY_PLAY_FROM_PHONE = "play_from_phone"
     const val KEY_DEVICE_STREAM_SORT = "device_stream_sort"
     const val KEY_DEVICE_STREAM_SORT_AWAY = "device_stream_sort_away"
     const val KEY_DEVICE_NAME = "device_name"

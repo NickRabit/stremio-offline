@@ -88,6 +88,7 @@ import cz.stremiooffline.tv.playback.PlaybackController
 import cz.stremiooffline.tv.playback.PlaybackDiagnostics
 import cz.stremiooffline.tv.playback.PlaybackError
 import cz.stremiooffline.tv.playback.PlaybackMode
+import cz.stremiooffline.tv.playback.PlaybackState
 import cz.stremiooffline.tv.playback.PlayerTrack
 import cz.stremiooffline.tv.playback.PlayerTrackGroup
 import cz.stremiooffline.tv.playback.Progress
@@ -100,6 +101,7 @@ import cz.stremiooffline.tv.playback.VersionProgress
 import cz.stremiooffline.tv.playback.VttCue
 import cz.stremiooffline.tv.playback.SegmentKind
 import cz.stremiooffline.tv.playback.StillWatchingContinue
+import cz.stremiooffline.tv.live.BindLivePlayer
 import cz.stremiooffline.tv.playback.StillWatchingGate
 import cz.stremiooffline.tv.playback.stillWatchingContinue
 import cz.stremiooffline.tv.playback.fitSegments
@@ -230,6 +232,7 @@ fun PlayerScreen(
   var startPaused by remember { mutableStateOf(false) }
   // The window lost its target while a screensaver or another activity covered it.
   var reclaimFocus by remember { mutableIntStateOf(0) }
+  var steered by remember { mutableStateOf<SteeredSeek?>(null) }
   var settings by remember { mutableStateOf(SettingsResponse()) }
   var rawSegments by remember(target.key) { mutableStateOf<IntroSegmentsDto?>(null) }
   val segments = remember(rawSegments, state.duration) { fitSegments(rawSegments, state.duration) }
@@ -780,6 +783,7 @@ fun PlayerScreen(
     // fresh session would have taken: a switch keeps what is on screen, position and language alike,
     // and the server is told the same choices.
     val trackChoice = controller.trackPreferences()
+    val seeks = controller.seekCount
     title = target.title
     currentTarget = target
     scope.launch {
@@ -804,6 +808,7 @@ fun PlayerScreen(
         stableKey = target.stableKey,
         shuffle = target.shuffle != null && target.remoteItem == null,
         keepRunning = true,
+        seeksBefore = seeks,
       )
       pendingSwitch = controller.lastSwitch
     }
@@ -839,8 +844,9 @@ fun PlayerScreen(
 
   /** Choosing a row: the one already playing only closes the panel, any other starts a new session. */
   fun chooseSource(stream: StreamDto) {
+    // A phone chooses while the panel may be closed; the focus stays where it is then.
+    if (sourcesOpen) restoreFocus = sourcesFocus
     sourcesOpen = false
-    restoreFocus = sourcesFocus
     // The row that plays: a switch still on its way to another one is given up.
     if (playingSource === stream) {
       if (switchTarget != null) dropPendingSwitch(restore = true)
@@ -853,7 +859,7 @@ fun PlayerScreen(
     switchTarget = target
     switchStream = stream
     expiredRetried = false
-    switchAt = controller.position
+    switchAt = controller.shownPosition
     startSwitch(target, switchAt)
   }
 
@@ -1047,8 +1053,30 @@ fun PlayerScreen(
       remoteItem = episode.remoteItem,
       stableKey = episode.stableKey,
       shuffle = episode.shuffle != null && episode.remoteItem == null,
+      at = episode.startAt,
+      trackChoice = episode.trackChoice,
     )
   }
+
+  BindLivePlayer(
+    controller = controller,
+    player = exoPlayer,
+    target = currentTarget,
+    title = title,
+    next = nextEpisode?.title,
+    waiting = advancing,
+    ended = ended,
+    onInput = stillWatching::noteInput,
+    onSeek = {
+      steered = it
+      timelinePosition = controller.shownPosition
+    },
+    onNext = { startNext() },
+    onLeave = leave,
+    sources = panelSources,
+    playingSource = playingSource,
+    onSource = { chooseSource(it) },
+  )
 
   LaunchedEffect(exoPlayer, state.revision) {
     val url = state.url?.let(api::url) ?: return@LaunchedEffect
@@ -1067,7 +1095,7 @@ fun PlayerScreen(
       exoPlayer.prepare()
     }
     val target = playerStartAt ?: state.target
-    exoPlayer.seekTo(((target - state.offset).coerceAtLeast(0.0) * 1000).toLong())
+    exoPlayer.seekTo(playerStartMs(target, state))
     playerStartAt = null
     exoPlayer.playWhenReady = !startPaused
     startPaused = false
@@ -1089,6 +1117,8 @@ fun PlayerScreen(
   }
 
   DisposableEffect(exoPlayer) {
+    // What the player still says about a stream the controller has already replaced is not news.
+    fun outdated() = loadedUrl != controller.state.value.url?.let(api::url)
     val listener = object : Player.Listener {
       override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
         wantsPlay = playWhenReady
@@ -1102,6 +1132,7 @@ fun PlayerScreen(
       override fun onPlaybackStateChanged(playbackState: Int) {
         if (playbackState == Player.STATE_READY) controller.onPlayerReady()
         if (playbackState == Player.STATE_ENDED) {
+          if (outdated()) return
           controller.onEnded { ended = true }
         } else if (playbackState != Player.STATE_IDLE) {
           ended = false
@@ -1117,6 +1148,7 @@ fun PlayerScreen(
       }
 
       override fun onPlayerError(error: PlaybackException) {
+        if (outdated()) return
         val details = playerErrorDetails(error, controller.position.toLong())
         when {
           isDecoderError(error) -> controller.onDecoderError(details)
@@ -1367,6 +1399,8 @@ fun PlayerScreen(
           } else {
             AppLog.info("Screensaver stop")
             exoPlayer.pause()
+            // A source still on its way would start behind the screensaver.
+            if (loadedUrl == null) startPaused = true
           }
         }
         Lifecycle.Event.ON_START -> {
@@ -1492,6 +1526,8 @@ fun PlayerScreen(
     eyebrow = if (state.started) stringResource(pathLabel(diagPath(state.mode, state.copyAudio))) else "",
     playFocus = playFocus,
     reclaimFocus = reclaimFocus,
+    steered = steered,
+    moving = { controller.movingOnServer },
     seekKept = state.seekKept,
     trackKept = state.trackKept,
     sourceKept = sourceKept,
@@ -1583,7 +1619,7 @@ fun PlayerScreen(
           nightAudio = nightAudio.on,
           nightAudioHeld = soundPassesThrough(state.mode, state.copyAudio, state.audioTrack?.codec, capabilities),
           onNightAudio = {
-            val current = absolutePlayerPosition(exoPlayer.currentPosition, state.offset)
+            val current = absolutePlayerPosition(exoPlayer.currentPosition, state.streamStart)
             controller.onPlayerPosition(exoPlayer.currentPosition / 1000.0)
             playerStartAt = current
             startPaused = !wantsPlay
@@ -1880,6 +1916,15 @@ internal fun enabledNightAudio(processor: NightAudioProcessor?): NightAudioProce
 
 internal fun absolutePlayerPosition(currentMs: Long, offset: Double): Double =
   offset + currentMs.coerceAtLeast(0L) / 1000.0
+
+/**
+ * The player's own position for the film time [target]. A conversion's playlist is still growing,
+ * and there Media3 takes exactly 0 for "no position asked" and starts near the live end instead.
+ */
+internal fun playerStartMs(target: Double, state: PlaybackState): Long {
+  val ms = ((target - state.streamStart).coerceAtLeast(0.0) * 1000).toLong()
+  return if (state.playlist && state.mode != PlaybackMode.Direct) ms.coerceAtLeast(1L) else ms
+}
 
 /**
  * The media keys work whether or not the OSD is up; a null answer means the key is not ours. Back
