@@ -976,6 +976,33 @@ class SignInViewModelTest {
     settle(viewModel)
   }
 
+  @Test
+  fun `an empty form asks for its field instead of sending a failed attempt`() {
+    Dispatchers.setMain(Dispatchers.Unconfined)
+    val server = MockWebServer()
+    server.start()
+    try {
+      val address = ServerAddress.parse(server.url("/").toString())!!
+      val viewModel = SignInViewModel(MemoryStore(context), { _, _, _, _, _, _, _ -> }, deviceLabel = "Test TV")
+      repeat(2) { server.enqueue(MockResponse().setBody("""{"status":"ok","version":"0.7.61"}""")) }
+      viewModel.reset(address.display, null, SignInMode.AddAccount)
+
+      viewModel.signIn()
+      settle(viewModel)
+      assertEquals(SignInField.Username, viewModel.state.missing)
+      assertEquals(false, viewModel.state.busy)
+
+      viewModel.onUsernameChange("new")
+      viewModel.signIn()
+      settle(viewModel)
+      assertEquals(SignInField.Password, viewModel.state.missing)
+      assertNull(viewModel.state.error)
+      assertEquals(listOf("/api/status", "/api/status"), List(server.requestCount) { server.takeRequest().path })
+    } finally {
+      server.shutdown()
+    }
+  }
+
   private fun settle(viewModel: SignInViewModel) {
     runBlocking {
       val work = viewModel.viewModelScope.coroutineContext.job
