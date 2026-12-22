@@ -366,14 +366,9 @@ tvUpdate.permissionSettingsFailed
 tvUpdate.network
 tv.autoUpdate
 tv.autoUpdateNote
-tv.updateInterval
-tv.updateIntervalNote
-episodes.minutes
 tv.updateDownloading
 tv.updateReadySilent
-tv.updateReadyConfirm
 tv.updateInstalling
-tv.updateFailedDownload
 tv.updateFailedInstall
 tv.updateInstall
 tv.updateInstallSilentNote

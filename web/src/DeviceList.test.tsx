@@ -188,7 +188,7 @@ describe("AccountDevices", () => {
 
     expect(ask).toHaveBeenCalledWith("tv");
     expect(notices).toEqual(["Update requested for “Obývák”."]);
-    expect(row("tv").textContent).toContain("Update requested; waiting for the TV to open");
+    expect(row("tv").textContent).toContain("Requested. The TV picks it up the next time the app is opened.");
     expect(button(row("tv"), "Requested")).toHaveProperty("disabled", true);
   });
 
@@ -223,6 +223,33 @@ describe("AccountDevices", () => {
       expect(status()).toContain(expected);
     }
     expect(button(row("tv"), "Request update")).toBeTruthy();
+  });
+
+  it("says how a finished request ended and drops it after a day", async () => {
+    const show = async (outcome: NonNullable<SignedInDevice["tvUpdateRequest"]>["outcome"], finishedAt: number) => {
+      vi.spyOn(api, "devices").mockResolvedValue({
+        devices: mine.map((entry) => entry.id === "tv" ? { ...entry, tvUpdateRequest: {
+          id: "a".repeat(24), state: "completed" as const, outcome, requestedAt: finishedAt - 2, expiresAt: finishedAt + 900_000,
+          deliveredAt: finishedAt - 1, acknowledgedAt: finishedAt - 1, finishedAt,
+        } } : entry),
+        persistent: true,
+      });
+      await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+      await flush();
+      return row("tv").querySelector('[role="status"]')?.textContent;
+    };
+    vi.spyOn(api, "devices").mockResolvedValue({ devices: mine, persistent: true });
+    await act(async () => { root.render(<AccountDevices session={session()} onNotify={() => undefined} onError={() => undefined}/>); });
+    await flush();
+
+    const now = Date.now();
+    expect(await show("staged", now)).toBe("The TV has downloaded the update");
+    expect(await show("no-update", now)).toBe("The TV found no newer version");
+    expect(await show("disabled", now)).toBe("Automatic updates are off on the TV");
+    for (const outcome of ["failed", "unavailable", "invalid"] as const) {
+      expect(await show(outcome, now)).toBe("The update did not succeed");
+    }
+    expect(await show("staged", now - 25 * 3_600_000)).toBeUndefined();
   });
 
   it("keeps polling a server-active request when the browser clock is already past its expiry", async () => {

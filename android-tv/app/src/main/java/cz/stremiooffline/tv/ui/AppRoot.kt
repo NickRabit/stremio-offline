@@ -89,6 +89,7 @@ import cz.stremiooffline.tv.ui.theme.Tokens
 import cz.stremiooffline.tv.ui.theme.appBackground
 import cz.stremiooffline.tv.data.installPermission
 import cz.stremiooffline.tv.data.tvUpdateReport
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -97,6 +98,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import cz.stremiooffline.tv.update.AppUpdater
 import cz.stremiooffline.tv.update.LocalUpdates
+import cz.stremiooffline.tv.update.UpdateCheck
+import cz.stremiooffline.tv.update.UpdatePolicy
 import cz.stremiooffline.tv.watchnext.WatchNextPublisher
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -442,6 +445,16 @@ internal fun foregroundUpdateRequests(
 ): Flow<TvUpdateRequestDto> =
   combine(requests.filterNotNull(), resumed) { request, visible -> request.takeIf { visible } }.filterNotNull()
 
+/** An open app keeps looking for a due check, so one that failed before the network came up is made
+ *  up for without leaving the app. [refresh] decides whether anything is due. */
+internal suspend fun refreshWhileResumed(resumed: Flow<Boolean>, refresh: () -> Unit) =
+  resumed.collectLatest { visible ->
+    while (visible) {
+      refresh()
+      delay(UpdatePolicy.CHECK_TICK_MS)
+    }
+  }
+
 @Composable
 @Suppress("DEPRECATION")
 @OptIn(ExperimentalCoilApi::class)
@@ -455,7 +468,10 @@ private fun AppContent() {
   val session = viewModel<SessionViewModel>(factory = SessionViewModel.factory(store, context.applicationContext))
   val updater = LocalUpdates.current as? AppUpdater
   val activeApi = (session.state as? SessionState.SignedIn)?.api
-  if (session.state !is SessionState.Loading) {
+  // Neither an unreachable server nor adding an account ends the session the update belongs to.
+  if (session.state !is SessionState.Loading && session.state !is SessionState.Offline &&
+    session.state !is SessionState.AddAccount
+  ) {
     DisposableEffect(updater, activeApi) {
       updater?.bindServer(activeApi?.serverAddress, activeApi)
       onDispose { }
@@ -526,15 +542,14 @@ private fun AppContent() {
 
     is SessionState.SignedIn -> {
       val lifecycleOwner = LocalLifecycleOwner.current
-      val updates = LocalUpdates.current
       val api = state.api
-      LaunchedEffect(api, updates) {
-        if (updates is AppUpdater) updates.refresh { api.serverVersion() }
-      }
       val reportVisible = remember(lifecycleOwner.lifecycle) {
         lifecycleOwner.lifecycle.currentStateFlow
           .map { it == Lifecycle.State.RESUMED }
           .distinctUntilChanged()
+      }
+      LaunchedEffect(api, updater) {
+        if (updater != null) refreshWhileResumed(reportVisible) { updater.refresh { api.serverVersion() } }
       }
       LaunchedEffect(api, updater, state.child) {
         if (updater != null && !state.child) {
@@ -548,7 +563,8 @@ private fun AppContent() {
         if (updater != null && !state.child) {
           combine(api.updateChannel, updater.state, updater.check, updater.updateRequestId, reportVisible) {
               channel, update, check, requestId, visible ->
-            if (visible) channel?.let { it to tvUpdateReport(update, check, context.installPermission(), requestId) } else null
+            // The result follows at once, and each accepted report is a write on the server's disk.
+            if (visible && check.result != UpdateCheck.CHECKING) channel?.let { it to tvUpdateReport(update, check, context.installPermission(), requestId) } else null
           }.conflate().collect { report ->
             if (report == null) return@collect
             var retryMs = 2_000L
@@ -577,11 +593,10 @@ private fun AppContent() {
           }
         }
       }
-      DisposableEffect(lifecycleOwner, api, updates) {
+      DisposableEffect(lifecycleOwner, api) {
         val observer = LifecycleEventObserver { _, event ->
           if (event == Lifecycle.Event.ON_RESUME) {
             session.refreshPolicy()
-            if (updates is AppUpdater) updates.refresh { api.serverVersion() }
           }
         }
         lifecycleOwner.lifecycle.addObserver(observer)

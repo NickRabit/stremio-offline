@@ -10,32 +10,34 @@ and it is not in Google Play: the APK is attached to each
 ## Updates
 
 The app updates itself to the server's version from the
-`stremio-offline-tv-<version>.apk` file attached to the GitHub release. It
-checks when the app starts or returns to the foreground, subject to a minimum
-interval saved on each TV. Under **Settings → Update check interval**, press OK
-to cycle through 30 minutes, 1 day (default), 3 days, 7 days and 14 days.
-The interval survives restarts. A new server or sign-in starts a fresh check.
-Turning **Automatic updates** back on also checks immediately. A restored APK
-can still be validated against the server before automatic installation.
+`stremio-offline-tv-<version>.apk` file attached to the GitHub release. While
+the app is open it asks the server when it starts, when it returns to the
+foreground and then every 30 minutes. A server that does not answer is asked
+again after two minutes, so a television that wakes before its network still
+catches up. A new server or sign-in starts a fresh check, and so does turning
+**Automatic updates** back on.
 
-With automatic updates enabled, choose **Settings → Check for updates** to
-check immediately.
+Under **Automatic updates** in Settings, a single row checks and installs. It
+reads **Check for updates** and says how the last check went: an unreachable
+server, an invalid version, a missing release file, insufficient space, a failed
+download or an unverified APK. Once a version is downloaded, the same row
+becomes **Install version …**. A server that is only out of reach does not take
+back an update that is already downloaded.
 
-**Settings → Automatic updates** distinguishes an unreachable server from an invalid
-version, a missing release file, insufficient space, a failed download and an
-unverified APK. A successful version check alone does not mean an update was
-installed. Transient failures retry on a subsequent eligible check after an
-hour, then after six hours. Verification failures stop automatic retries for that version.
+A failed download is retried after an hour, then every six hours. **Check for
+updates** retries it at once. A failed verification stops automatic retries for
+that version.
 
 On Android 12 and newer, a check can stage an APK while the app is open.
 Automatic installation waits for 15 minutes after leaving the app or one
-minute after the screen turns off. Returning cancels the pending attempt.
-Waking the screen cancels the screen-off timer. A screensaver alone does
-not count as leaving. Manual installation starts immediately.
+minute after the screen turns off. Leaving with Back counts too. Returning
+cancels the pending attempt. Waking the screen cancels the screen-off timer. A
+screensaver alone does not count as leaving. Manual installation starts
+immediately.
 
 If Android reclaims the process, WorkManager can recover a staged install
-while the screen is off, within 24 hours and only after checking the server
-version again. A sleeping TV may not run the job. The next launch checks again.
+while the screen is off, trying again for 24 hours and only after checking the
+server version. A sleeping TV may not run the job. The next launch checks again.
 Diagnostics include the previous installation attempt, time and trigger.
 
 On Android 8 and newer, **Settings → Allow installs from this app on the TV**
@@ -43,11 +45,12 @@ is shown while installation permission is blocked, even before an update is
 available. Select it, allow **Install unknown apps** for Stremio Offline, then
 return to the app. Android may still require confirmation. Android 7–11
 requires confirmation for each release. Only choosing **Later** on Home postpones
-the offer for the selected interval or one day, whichever is longer, even
-if another release arrives. Back closes it without snoozing. A dot on the account
+the offer, for one day, even if another release arrives; a request from the
+browser or a manual check brings it back. Back closes it without snoozing. A
+child account gets no offer. A dot on the account
 icon marks an update awaiting confirmation. Cancelling
-the Android installation dialog keeps the APK and makes the offer available
-again on Home. The next install requires your confirmation. Use just one updater
+the Android installation dialog, or leaving it with Home, keeps the APK and makes
+the offer available again on Home. The next install requires your confirmation. Use just one updater
 for this package to avoid competing installs.
 
 The [device list](users.md#signed-in-devices) shows the last observed version
@@ -58,15 +61,16 @@ after the updated app opens and contacts the server.
 In **Settings → Account → Signed-in devices**, or in the administrator's
 device list, select **Request update** beside an Android TV. TV app 0.7.288 or newer receives
 the request the next time it opens or returns to the foreground and immediately
-checks the server, without waiting for the selected interval or a
-failed-download backoff. It still follows the TV's automatic-update switch and
+checks the server, without waiting for the next check or a failed-download
+backoff. It still follows the TV's automatic-update switch and
 normal installation rules.
 
 Until the TV confirms receipt, the server offers the same request again on its
 next contact so a lost response does not drop it. It expires after 24 hours
 without confirmation. After confirmation, an unfinished check times out after
 one hour. The browser shows whether the request is waiting, awaiting
-confirmation, received, finished or timed out. This cannot wake a sleeping
+confirmation, received or timed out, and for a day afterwards how it ended:
+downloaded, nothing newer, updates turned off on the TV, or failed. This cannot wake a sleeping
 television, install while a film plays, or force confirmation where Android
 requires it. A TV on an older client cannot collect the request; update that
 TV manually once first.

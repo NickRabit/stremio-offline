@@ -82,6 +82,7 @@ import cz.stremiooffline.tv.data.MetaDto
 import cz.stremiooffline.tv.data.NetworkPlace
 import cz.stremiooffline.tv.data.RelatedTitleDto
 import cz.stremiooffline.tv.data.TvPreferences
+import cz.stremiooffline.tv.data.installPermission
 import cz.stremiooffline.tv.diagnostics.AppLog
 import cz.stremiooffline.tv.diagnostics.CrashReporter
 import cz.stremiooffline.tv.ui.components.BrandMark
@@ -129,12 +130,14 @@ import cz.stremiooffline.tv.ui.profiles.ProfileSwitcherViewModel
 import cz.stremiooffline.tv.ui.profiles.AvatarPickerScreen
 import cz.stremiooffline.tv.ui.profiles.ProfileFace
 import cz.stremiooffline.tv.ui.settings.SettingsRoute
+import cz.stremiooffline.tv.ui.settings.openInstallPermissionSettings
 import cz.stremiooffline.tv.ui.theme.Tokens
 import cz.stremiooffline.tv.ui.theme.appBackground
 import cz.stremiooffline.tv.live.LiveReceiverEffects
 import cz.stremiooffline.tv.live.LocalLiveReceiver
 import cz.stremiooffline.tv.live.rememberLiveReceiver
 import cz.stremiooffline.tv.update.LocalUpdates
+import cz.stremiooffline.tv.update.NoUpdates
 import cz.stremiooffline.tv.update.UpdateState
 import cz.stremiooffline.tv.update.UpdateOfferPanel
 import cz.stremiooffline.tv.update.versionOrNull
@@ -339,7 +342,8 @@ fun Shell(
   var switcherOpen by remember { mutableStateOf(false) }
   var switcherGeneration by remember { mutableIntStateOf(0) }
   var avatarPickerOpen by remember { mutableStateOf(false) }
-  val updates = LocalUpdates.current
+  // Installing an app is a grown-up's call, as in Settings.
+  val updates = if (child) NoUpdates else LocalUpdates.current
   val updateState by updates.state.collectAsState()
   val updateCheck by updates.check.collectAsState()
   var updateOffer by remember { mutableStateOf<String?>(null) }
@@ -1078,7 +1082,9 @@ fun Shell(
         version = version,
         onInstall = {
           updateOffer = null
-          updates.installNow()
+          // Without the permission Android only refuses; the offer is back on the return from its settings.
+          val blocked = preferencesContext.installPermission() == "blocked"
+          if (!blocked || !openInstallPermissionSettings(preferencesContext)) updates.installNow()
         },
         onLater = {
           updates.deferOffer(version)
@@ -1316,7 +1322,7 @@ private fun Rail(
 
     Spacer(Modifier.weight(1f))
 
-    val update by LocalUpdates.current.state.collectAsState()
+    val update by (if (child) NoUpdates else LocalUpdates.current).state.collectAsState()
     val pending = update is UpdateState.NeedsConfirmation || (update as? UpdateState.Ready)?.silent == false
     val notice = if (pending) stringResource(R.string.tv_update_offer_title, update.versionOrNull().orEmpty()) else null
     RailItem(
