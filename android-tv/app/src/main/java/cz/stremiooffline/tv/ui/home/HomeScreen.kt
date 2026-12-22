@@ -130,6 +130,8 @@ fun HomeScreen(
   modifier: Modifier = Modifier,
   refreshToken: Int = 0,
   catalogue: Boolean = true,
+  /** Bumped when a detail or the player closes, so focus returns to the opened card. */
+  restoreToken: Int = 0,
 ) {
   val viewModel = viewModel<HomeViewModel>(factory = HomeViewModel.factory(api, catalogue))
   LaunchedEffect(Unit) { viewModel.start() }
@@ -165,6 +167,7 @@ fun HomeScreen(
         onReveal = viewModel::reveal,
         onRetry = viewModel::retry,
         onHeroMeta = viewModel::heroMeta,
+        restoreToken = restoreToken,
       )
     }
   }
@@ -232,6 +235,7 @@ private fun HomeBody(
   onReveal: (String) -> Unit,
   onRetry: (String) -> Unit,
   onHeroMeta: (String, String) -> Unit,
+  restoreToken: Int,
 ) {
   val slots = state.rows.filter(::drawnContent)
   val allEmpty = state.rows.isNotEmpty() &&
@@ -253,6 +257,7 @@ private fun HomeBody(
   var focusedCardKey by remember { mutableStateOf<String?>(null) }
   var settledCard by remember { mutableStateOf<HomeCard?>(null) }
   val cardMemory = remember { mutableStateMapOf<String, Int>() }
+  var openedCard by remember { mutableStateOf<Pair<String, String>?>(null) }
   // Keyed by the card's own key, not the index, so a reindexed row keeps the right targets.
   val requesters = remember { mutableMapOf<Pair<String, String>, FocusRequester>() }
   val rowHeights = remember { mutableStateMapOf<String, Int>() }
@@ -324,6 +329,16 @@ private fun HomeBody(
     revealNear(index)
   }
 
+  // A closing detail hands focus to the first card still in view, the one peeking left of the
+  // opened card, and that card would then be the remembered one.
+  LaunchedEffect(restoreToken) {
+    val (rowId, key) = openedCard?.takeIf { restoreToken > 0 } ?: return@LaunchedEffect
+    openedCard = null
+    val index = rowIds.indexOf(rowId).takeIf { it >= 0 } ?: return@LaunchedEffect
+    val items = (slots[index].content as? RowContent.Cards)?.items.orEmpty()
+    items.indexOfFirst { it.key == key }.takeIf { it >= 0 }?.let { focusCard(index, it) }
+  }
+
   val offset by animateFloatAsState(
     targetValue = rowIds.take(focusedIndex).sumOf { (rowHeights[it] ?: 0).toDouble() }.toFloat() + focusedIndex * gapPx,
     animationSpec = tween(280),
@@ -388,7 +403,10 @@ private fun HomeBody(
               revealNear(index)
             },
             // Only Continue watching follows the play-at-once choice; a starred remote title elsewhere opens.
-            onCardClick = { card -> onAction(actionFor(card, slot.id == "resume" && ResumeOpenSetting.lastKnown)) },
+            onCardClick = { card ->
+              openedCard = slot.id to card.key
+              onAction(actionFor(card, slot.id == "resume" && ResumeOpenSetting.lastKnown))
+            },
             onRetry = { onRetry(slot.id) },
             onSize = { rowHeights[slot.id] = it },
           )

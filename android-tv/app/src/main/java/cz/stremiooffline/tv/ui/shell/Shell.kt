@@ -804,6 +804,7 @@ fun Shell(
         Section.Home -> HomeScreen(
           api = api,
           refreshToken = homeRefreshToken + returnToken,
+          restoreToken = returnToken,
           onHint = ::showHint,
           onAction = ::onHomeAction,
           catalogue = !child || childCatalogue,

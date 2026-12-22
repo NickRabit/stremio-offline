@@ -4,9 +4,20 @@ package cz.stremiooffline.tv.ui.home
 
 import android.content.Context
 import android.graphics.drawable.ColorDrawable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
@@ -742,6 +753,37 @@ class HomeScreenTest {
     assertEquals(3, api.homeRequests.count { it == listOf("resume") })
     compose.onNodeWithTag(homeCardTag("b")).assertDoesNotExist()
     compose.onNodeWithTag(homeCardTag("c")).assertIsFocused()
+  }
+
+  @Test
+  fun `closing a detail over a scrolled row focuses the opened card, not the one peeking beside it`() {
+    val api = FakeTvApi()
+    val keys = listOf("a", "b", "c", "d", "e", "f", "g", "h")
+    serve(api, order("resume"), mapOf("resume" to row(*keys.map { resumeFile(it, it) }.toTypedArray())))
+    val token = mutableIntStateOf(0)
+    var detail by mutableStateOf(false)
+    compose.setContent {
+      Box {
+        HomeScreen(api = api, onAction = { detail = true }, onHint = {}, refreshToken = token.value, restoreToken = token.value)
+        if (detail) {
+          val focus = remember { FocusRequester() }
+          LaunchedEffect(Unit) { focus.requestFocus() }
+          Box(Modifier.fillMaxSize().focusRequester(focus).focusable())
+        }
+      }
+    }
+    compose.waitForIdle()
+    listOf("a", "b", "c").forEach { key ->
+      compose.onNodeWithTag(homeCardTag(key)).performKeyInput { pressKey(Key.DirectionRight) }
+      compose.waitForIdle()
+    }
+    compose.onNodeWithTag(homeCardTag("d")).assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+    compose.waitForIdle()
+
+    detail = false
+    token.value = 1
+    compose.waitForIdle()
+    compose.onNodeWithTag(homeCardTag("d")).assertIsFocused()
   }
 
   @Test
