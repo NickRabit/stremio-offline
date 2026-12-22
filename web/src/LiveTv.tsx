@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ChevronRight, Pause, Play, RotateCcw, RotateCw, SkipForward, Square, Tv, X } from "lucide-react";
-import { api, describeError } from "./api";
+import { api, ApiError, describeError } from "./api";
 import { useDialogFocus } from "./dialog-focus";
 import { useDialogViewport } from "./dialog-viewport";
 import { t, useI18n } from "./i18n";
@@ -131,7 +131,8 @@ function TvPicker({ request, onClose, onSent, onRemote }: {
       if (result === "busy") setReplacing(television);
       else setError(t(result === "refused" ? "live.refused" : "live.unreachable", { tv: television.name }));
     } catch (failure) {
-      if (alive.current) setError(describeError(failure));
+      const denied = failure instanceof ApiError && failure.code === "RESOURCE_NOT_FOUND";
+      if (alive.current) setError(denied ? t("live.refused", { tv: television.name }) : describeError(failure));
     }
     if (alive.current) setSending(null);
   };

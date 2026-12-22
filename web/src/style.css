@@ -3958,8 +3958,9 @@ main.view-catalog .catalog-view.catalog-compact .filterbar>:is(.catalog-trigger,
    lines collide; the row shows the icons alone. The caption stays the button's accessible name
    and its title says it on a long press. */
 @media(max-width:520px){
-  .library-title-detail .detail-secondary .detail-icon{font-size:0;gap:0;line-height:0}
-  .library-title-detail .detail-secondary .detail-icon>span{width:44px;height:44px}
+  .library-title-detail .detail-secondary{margin-inline:-12px}
+  .library-title-detail .detail-secondary .detail-icon{font-size:0;gap:0;line-height:0;grid-template-columns:100%}
+  .library-title-detail .detail-secondary .detail-icon>span{width:min(44px,100%);height:auto;aspect-ratio:1}
   .library-title-detail .detail-secondary .detail-icon>span svg{width:19px;height:19px}
 }
 /* The detail's backdrop: a band of its own height at the top that fades into the page, so the

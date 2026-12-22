@@ -140,6 +140,14 @@ describe("Play on TV", () => {
     expect(answers).toEqual([false]);
   });
 
+  it("names the television, not an expired source, when the account may not open the title", async () => {
+    await openPicker();
+    vi.mocked(fetch).mockResolvedValueOnce(json({ error: "Media resource expired or unavailable.", code: "RESOURCE_NOT_FOUND" }, 404));
+    await click(rows()[0]);
+    expect(document.body.textContent).toContain("Living room could not open this title.");
+    expect(document.body.textContent).not.toContain("expired");
+  });
+
   it("asks another account's televisions and drops the remote of the first after a switch", async () => {
     await openPicker();
     await click(rows()[0]);

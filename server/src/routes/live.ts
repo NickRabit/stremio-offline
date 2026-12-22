@@ -116,7 +116,7 @@ export function registerLiveRoutes(app: express.Application, deps: LiveRouteDeps
         const state = found.get(device.id);
         return {
           id: device.id,
-          name: device.name,
+          name: device.name ?? device.description,
           reachable: state?.reachable ?? false,
           playing: state?.state?.title ?? null,
         };

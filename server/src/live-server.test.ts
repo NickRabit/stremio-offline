@@ -22,17 +22,17 @@ const request = (cookie: string, pathname: string, body?: unknown, method = body
 const key = async (response: Response) => (await response.json() as { messageKey?: string }).messageKey;
 
 /** Signs one device in and makes it known to the device list, the way both clients start. */
-const device = async (username: string, name: string, agent: string) => {
+const device = async (username: string, name: string | null, agent: string) => {
   const signedIn = await fetch(`${server.base}/api/auth/login`, {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ username, password: PASSWORD }),
   });
   assert.equal(signedIn.status, 200, server.log());
   const cookie = cookieOf(signedIn);
-  const me = await fetch(`${server.base}/api/auth/me`, { headers: { cookie, "user-agent": agent, "x-device-name": name } });
+  const me = await fetch(`${server.base}/api/auth/me`, { headers: { cookie, "user-agent": agent, ...(name ? { "x-device-name": name } : {}) } });
   assert.equal(me.status, 200);
   return cookie;
 };
-const television = (username: string, name: string) => device(username, name, "okhttp/5.5.1");
+const television = (username: string, name: string | null) => device(username, name, "okhttp/5.5.1");
 const phone = (username: string) => device(username, "Kitchen phone", "Mozilla/5.0 (iPhone) Safari/604.1");
 
 const listen = async (cookie: string, query: string) => {
@@ -107,6 +107,11 @@ after(async () => {
 
 const targets = async (cookie: string) =>
   (await (await request(cookie, "/live/targets")).json() as { targets: Array<{ id: string; name: string; reachable: boolean; playing: string | null }> }).targets;
+
+test("a television nobody named is offered as the app it runs", async () => {
+  await television("other", null);
+  assert.deepEqual((await targets(await phone("other"))).map((target) => target.name), ["Android TV app"]);
+});
 
 test("a phone plays a file on the television of its account and follows it", async () => {
   const tv = await television("keeper", "Living room");
