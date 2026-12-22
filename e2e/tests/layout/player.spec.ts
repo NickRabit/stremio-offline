@@ -36,8 +36,9 @@ test("player keeps its picture stable and its overlay controls reachable", async
   const cues = overlay.locator(".player-subtitles");
   await expect(cues).toBeVisible();
   const bottom = await overlay.locator(".player-bottom").boundingBox();
+  // The cues slide up over 180 ms, so their place is read once they have arrived.
+  await expect.poll(async () => { const box = (await cues.boundingBox())!; return box.y + box.height; }).toBeLessThan(bottom!.y + 1);
   const raised = await cues.boundingBox();
-  expect(raised!.y + raised!.height).toBeLessThan(bottom!.y + 1);
   await expect(overlay).toHaveClass(/controls-hidden/, { timeout: 8000 });
   expect(await video.boundingBox()).toEqual(before);
   await expect.poll(async () => (await cues.boundingBox())!.y).toBeGreaterThan(raised!.y);
