@@ -11,6 +11,7 @@ import cz.stremiooffline.tv.data.PartyCommand
 import cz.stremiooffline.tv.data.PartyDeedDto
 import cz.stremiooffline.tv.data.PartyDto
 import cz.stremiooffline.tv.data.PartyEvent
+import cz.stremiooffline.tv.data.PartyMemberDto
 import cz.stremiooffline.tv.data.PartyStartedDto
 import cz.stremiooffline.tv.data.PartyTimelineDto
 import cz.stremiooffline.tv.data.PartyTitleDto
@@ -77,7 +78,8 @@ class PartyRoomTest {
     fun say(event: PartyEvent) { server.line.trySend(event); test.runCurrent() }
     fun view(title: LiveTitle = FILM, line: PartyTimelineDto = PartyTimelineDto(1, "playing", 100.0, test.currentTime + AHEAD), last: PartyDeedDto? = null) =
       say(PartyEvent.View(PartyDto(
-        id = "p1", own = PartyTitleDto(LiveTitleDto.of(title), "Heat"), source = "key", timeline = line, last = last, now = test.currentTime + AHEAD,
+        id = "p1", own = PartyTitleDto(LiveTitleDto.of(title), "Heat"), source = "key", timeline = line, last = last,
+        members = listOf(PartyMemberDto("m1", "Me", you = true), PartyMemberDto("m2", "Ann")), now = test.currentTime + AHEAD,
       )))
     fun join() { room.join("nonce"); test.runCurrent(); view() }
     fun play(follower: Follower = Follower()): Follower { room.attach(follower); opened.last().outcome(true); return follower }
@@ -198,6 +200,9 @@ class PartyRoomTest {
     room.send(PartyCommand.Resume)
     view(last = PartyDeedDto(3, "Me", "resume"))
     assertNull(room.notice)
+    // Somebody else, a moment later.
+    view(last = PartyDeedDto(4, "Ann", "seek"))
+    assertEquals(PartyNotice.Deed("Ann", "seek", 100.0, "Heat"), room.notice)
   }
 
   @Test

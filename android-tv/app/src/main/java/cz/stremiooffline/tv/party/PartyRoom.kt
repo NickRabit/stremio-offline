@@ -155,7 +155,8 @@ class PartyRoom(
     val before = view
     if (before == null) clock.assume(next.now)
     val last = next.last
-    if (before != null && last != null && last.seq != before.last?.seq && local() - actedAt > OWN_MS) {
+    val mine = last?.by == next.members.find { it.you }?.name && local() - actedAt < OWN_MS
+    if (before != null && last != null && last.seq != before.last?.seq && !mine) {
       say(PartyNotice.Deed(last.by, last.deed, next.timeline.position, next.own.label))
     }
     connected = true

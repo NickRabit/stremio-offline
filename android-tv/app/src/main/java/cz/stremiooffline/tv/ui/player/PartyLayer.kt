@@ -178,7 +178,8 @@ private fun PartyPanel(seat: PartySeat, party: PartyDto, room: PartyRoom, link: 
       val on = party.control == "host"
       PanelOption(
         text = stringResource(R.string.party_only_me),
-        supportingText = stringResource(if (on) R.string.tv_on else R.string.tv_off) + " · " + stringResource(R.string.party_only_me_note),
+        supportingText = if (on) stringResource(R.string.tv_on) + " · " + stringResource(R.string.party_only_me_note)
+        else stringResource(R.string.tv_off),
         selected = on,
         onClick = { room.hostOnly(!on) },
         modifier = Modifier.testTag(TagPartyOnlyMe),

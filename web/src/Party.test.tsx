@@ -146,6 +146,16 @@ afterEach(() => {
 });
 
 describe("Watching together", () => {
+  it("says what somebody else did right after one's own step, and never one's own", async () => {
+    await mount();
+    await start();
+    await act(async () => { void party.send({ action: "resume" }); });
+    await show({ last: { seq: 5, by: "Ann", deed: "resume" } });
+    expect(party.notice).toBe("");
+    await show({ last: { seq: 6, by: "Ben", deed: "seek" } });
+    expect(party.notice).toContain("Ben");
+  });
+
   it("starts a party and says so only once its time line is here", async () => {
     await mount();
     expect(await start()).toBe(true);

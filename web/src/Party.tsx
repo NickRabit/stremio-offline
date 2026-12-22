@@ -194,7 +194,8 @@ export function PartyProvider({ account, child, enabled, onOpen, onNotify, child
         const before = partyRef.current;
         if (!before) serverClock.assume(next.now);
         const said = deed(before, next);
-        if (said && performance.now() - actedAt.current > 1_500) setNotice(said);
+        const mine = next.last?.by === next.members.find((member) => member.you)?.name && performance.now() - actedAt.current < 1_500;
+        if (said && !mine) setNotice(said);
         setConnected(true);
         partyRef.current = next;
         setParty(next);
