@@ -2053,9 +2053,9 @@ internal fun episodeLine(video: VideoDto): String {
 
 internal fun formatSize(size: Double?): String? = when {
   size == null -> null
-  size >= 1e9 -> String.format(Locale.US, "%.1f GB", size / 1e9)
-  size >= 1e6 -> String.format(Locale.US, "%.0f MB", size / 1e6)
-  size > 0 -> String.format(Locale.US, "%.0f kB", size / 1e3)
+  size >= 1e9 -> String.format(Locale.getDefault(), "%.1f GB", size / 1e9)
+  size >= 1e6 -> String.format(Locale.getDefault(), "%.0f MB", size / 1e6)
+  size > 0 -> String.format(Locale.getDefault(), "%.0f kB", size / 1e3)
   else -> null
 }
 
