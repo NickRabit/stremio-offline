@@ -83,6 +83,7 @@ import cz.stremiooffline.tv.ui.components.PosterCard
 import cz.stremiooffline.tv.ui.components.ShimmerCards
 import cz.stremiooffline.tv.ui.components.TvSpinner
 import cz.stremiooffline.tv.ui.components.WideCard
+import cz.stremiooffline.tv.ui.components.gridFocusGroup
 import cz.stremiooffline.tv.ui.detail.PlayTarget
 import cz.stremiooffline.tv.ui.detail.ShuffleRun
 import cz.stremiooffline.tv.ui.theme.Tokens
@@ -597,7 +598,7 @@ private fun LibraryPicker(
           val columns = (((maxWidth.value + 18f) / 378f).toInt()).coerceAtLeast(1)
           LazyVerticalGrid(
             columns = GridCells.Fixed(columns),
-            modifier = Modifier.focusRequester(gridFocus).focusGroup(),
+            modifier = Modifier.focusRequester(gridFocus).gridFocusGroup(),
             contentPadding = PaddingValues(start = CardRowInset, top = 10.dp, end = CardRowInset, bottom = 40.dp),
             horizontalArrangement = Arrangement.spacedBy(18.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
@@ -822,7 +823,7 @@ private fun ItemGrid(
     val columns = (((maxWidth.value + 18f) / if (isEpisodes) 208f else 128f).toInt()).coerceAtLeast(1)
     LazyVerticalGrid(
       columns = GridCells.Fixed(columns),
-      modifier = Modifier.focusRequester(gridFocus).focusGroup(),
+      modifier = Modifier.focusRequester(gridFocus).gridFocusGroup(),
       contentPadding = PaddingValues(start = CardRowInset, top = 10.dp, end = CardRowInset, bottom = 40.dp),
       horizontalArrangement = Arrangement.spacedBy(18.dp),
       verticalArrangement = Arrangement.spacedBy(18.dp),

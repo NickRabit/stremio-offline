@@ -793,6 +793,22 @@ class LibraryScreenTest {
   }
 
   @Test
+  fun `Right on the last card of a row stays on it`() {
+    val api = FakeTvApi()
+    api.pages[null] = BrowseResult("", listOf(localLibrary("Films"), localLibrary("Shows")), 2, false)
+    mount(api)
+    compose.waitForIdle()
+    compose.mainClock.advanceTimeBy(200)
+    compose.waitForIdle()
+
+    focusOn("all_local:Films")
+    press(Key.DirectionRight)
+    compose.onNodeWithTag("all_local:Shows").assertIsFocused()
+    press(Key.DirectionRight)
+    compose.onNodeWithTag("all_local:Shows").assertIsFocused()
+  }
+
+  @Test
   fun `Menu on a remote All card opens Play random and starts the library root`() {
     val api = FakeTvApi()
     api.pages[null] = BrowseResult("", emptyList(), 0, false)

@@ -1,6 +1,5 @@
 package cz.stremiooffline.tv.ui.catalog
 
-import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
@@ -19,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import cz.stremiooffline.tv.data.MetaDto
 import cz.stremiooffline.tv.ui.components.CardRowInset
 import cz.stremiooffline.tv.ui.components.PosterCard
+import cz.stremiooffline.tv.ui.components.gridFocusGroup
 import kotlinx.coroutines.android.awaitFrame
 
 internal fun posterGridColumns(widthDp: Float): Int =
@@ -62,7 +62,7 @@ fun PosterGrid(
     LazyVerticalGrid(
       columns = GridCells.Fixed(columns),
       state = gridState,
-      modifier = Modifier.focusRequester(gridFocus).focusGroup(),
+      modifier = Modifier.focusRequester(gridFocus).gridFocusGroup(),
       // Room for the focused card's scale and glow so the first column is not clipped.
       contentPadding = PaddingValues(start = CardRowInset, top = 10.dp, end = CardRowInset, bottom = 40.dp),
       horizontalArrangement = Arrangement.spacedBy(18.dp),

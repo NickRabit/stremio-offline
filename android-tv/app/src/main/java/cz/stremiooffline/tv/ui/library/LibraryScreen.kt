@@ -31,7 +31,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -63,6 +62,7 @@ import cz.stremiooffline.tv.ui.components.PosterCard
 import cz.stremiooffline.tv.ui.components.ShimmerCards
 import cz.stremiooffline.tv.ui.catalog.FolderIcon
 import cz.stremiooffline.tv.ui.catalog.localShufflePlayTarget
+import cz.stremiooffline.tv.ui.components.gridFocusGroup
 import cz.stremiooffline.tv.ui.detail.DetailData
 import cz.stremiooffline.tv.ui.detail.PlayTarget
 import cz.stremiooffline.tv.ui.detail.ShuffleRun
@@ -401,7 +401,7 @@ fun LibraryRoute(
               LazyVerticalGrid(
                 columns = GridCells.Fixed(columns),
                 state = allGridState,
-                modifier = Modifier.focusRequester(allGridFocus).focusGroup().testTag(TagLibraryAllGrid),
+                modifier = Modifier.focusRequester(allGridFocus).gridFocusGroup().testTag(TagLibraryAllGrid),
                 contentPadding = PaddingValues(start = CardRowInset, top = 10.dp, end = CardRowInset, bottom = 40.dp),
                 horizontalArrangement = Arrangement.spacedBy(18.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp),
@@ -523,7 +523,7 @@ fun LibraryRoute(
               val columns = (((maxWidth.value + 18f) / if (wideRoots) 378f else 128f).toInt()).coerceAtLeast(1)
               LazyVerticalGrid(
                 columns = GridCells.Fixed(columns),
-                modifier = Modifier.focusRequester(gridFocus).focusGroup(),
+                modifier = Modifier.focusRequester(gridFocus).gridFocusGroup(),
                 // Room for the focused card's scale and ring so the first row is not clipped.
                 contentPadding = PaddingValues(start = CardRowInset, top = 10.dp, end = CardRowInset, bottom = 40.dp),
                 horizontalArrangement = Arrangement.spacedBy(18.dp),

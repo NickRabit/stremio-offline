@@ -2,7 +2,6 @@ package cz.stremiooffline.tv.ui.favorites
 
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -52,6 +51,7 @@ import cz.stremiooffline.tv.ui.components.FocusButton
 import cz.stremiooffline.tv.ui.components.FocusButtonKind
 import cz.stremiooffline.tv.ui.components.PosterCard
 import cz.stremiooffline.tv.ui.components.ShimmerCards
+import cz.stremiooffline.tv.ui.components.gridFocusGroup
 import cz.stremiooffline.tv.ui.components.leftToNeighbour
 import cz.stremiooffline.tv.ui.detail.DetailData
 import cz.stremiooffline.tv.ui.detail.seriesFiles
@@ -174,7 +174,7 @@ fun FavoritesRoute(
             }
             LazyVerticalGrid(
               columns = GridCells.Fixed(columns),
-              modifier = Modifier.focusRequester(gridFocus).focusGroup(),
+              modifier = Modifier.focusRequester(gridFocus).gridFocusGroup(),
               contentPadding = PaddingValues(start = CardRowInset, top = 10.dp, end = CardRowInset, bottom = 40.dp),
               horizontalArrangement = Arrangement.spacedBy(18.dp),
               verticalArrangement = Arrangement.spacedBy(18.dp),
