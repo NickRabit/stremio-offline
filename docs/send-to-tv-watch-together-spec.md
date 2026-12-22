@@ -1,7 +1,7 @@
 # Send to the television, watch together
 
 Status: approved by the owner on 2026-12-22 with every recommendation under [Decisions](#decisions).
-Slices 1 to 3 are built and waiting for release; what differs from the first design is described as built. Slices 4 to 6 have not started. Both features were approved as roadmap items on 2026-12-19.
+Slices 1 to 3 shipped in 0.7.296; what differs from the first design is described as built. Slice 4 has begun with its [measurement](#measured-on-the-web); no code of slices 4 to 6 exists yet. Both features were approved as roadmap items on 2026-12-19.
 Written against `main` at 0.7.295.
 
 ## Outcome
@@ -374,6 +374,22 @@ How exactly the reported position matches the picture has to be **measured befor
 tuned**, above all in converted streams, whose start is tied to key frames. The first step of that
 slice is a test film with a burned-in time code played directly and converted on the web and on
 the emulator.
+
+#### Measured on the web
+
+Measured on 2026-12-22 in Chrome against 0.7.296, with a 25 fps film whose every frame carries its
+number and whose keyframes are five seconds apart. The value is the reported film time minus the
+time of the frame on screen, after a start at 103.3 s and after a seek to 403.3 s.
+
+| Playback | From the stream's real start | From `offset`, as the web player counts today |
+| --- | --- | --- |
+| Original file | 0.02 to 0.04 s | the same, there is no offset |
+| Copied picture (remux) | 0.01 to 0.04 s | **3.3 s**, up to one keyframe interval |
+| Converted picture | no `streamStart`, not needed | 0.10 s |
+
+So the web player has to declare `startsInside` and count from `streamStart` during a party, as the
+television already does; subtitles stay timed against `offset`. The thresholds above can then stay.
+The television has not been measured yet.
 
 ### When somebody stalls
 
