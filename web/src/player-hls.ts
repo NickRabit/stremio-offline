@@ -15,6 +15,12 @@ export const HLS_PLAYER_CONFIG = {
   testBandwidth: false,
 };
 
+/** `startInside` is where in the stream to begin. Snapping to the segment would undo it: a copied
+ *  segment is as long as the source's keyframe gap. */
+export const hlsPlayerConfig = (startInside = 0) => startInside > 0
+  ? { ...HLS_PLAYER_CONFIG, startPosition: startInside, startOnSegmentBoundary: false }
+  : { ...HLS_PLAYER_CONFIG };
+
 /** Letting go of a stream means letting go of the element too. What hls.js leaves behind is a
  *  MediaSource in its ended state, and the next stream appends into that one and gets nowhere:
  *  "SourceBuffer error. MediaSource readyState: ended", over and over, with no picture. */

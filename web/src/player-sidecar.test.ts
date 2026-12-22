@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { SIDECAR_POLL_MS, SIDECAR_REFRESH_LEAD_S, SIDECAR_REQUEST_MS, SIDECAR_SETTLED_POLL_MS, watchSidecar } from "./player-sidecar";
+import { SIDECAR_POLL_MS, SIDECAR_REFRESH_LEAD_S, SIDECAR_REQUEST_MS, SIDECAR_SETTLED_POLL_MS, sidecarFrom, watchSidecar } from "./player-sidecar";
 
 const answer = (ok: boolean, headers: Record<string, string> = {}) => ({
   ok, status: ok ? 204 : 404, body: null, headers: new Headers(ok ? headers : {}),
@@ -169,5 +169,14 @@ describe("watchSidecar", () => {
       await watchSidecar("/sidecar.vtt", new AbortController().signal, () => 0, () => {}, fetcher);
       expect(vi.getTimerCount()).toBe(0);
     } finally { vi.useRealTimers(); }
+  });
+});
+
+describe("sidecarFrom", () => {
+  it("moves the cues to the first frame of a copied picture and leaves any other address alone", () => {
+    const sidecarUrl = "/api/playback/a/sidecar.vtt?revision=r&offset=607.000";
+    expect(sidecarFrom({ sidecarUrl, streamStart: 600 })).toBe("/api/playback/a/sidecar.vtt?revision=r&offset=600.000");
+    expect(sidecarFrom({ sidecarUrl })).toBe(sidecarUrl);
+    expect(sidecarFrom({ streamStart: 600 })).toBeUndefined();
   });
 });
