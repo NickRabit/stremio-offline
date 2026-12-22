@@ -48,7 +48,7 @@ class Film {
   }
   player = {
     position: () => this.at, busy: () => !this.opened, ready: () => this.loading <= 0, paused: () => !this.playing, ended: () => false,
-    direct: () => true, mustPlayFirst: () => this.first,
+    direct: () => true, covers: () => true, mustPlayFirst: () => this.first,
     play: async () => { this.plays += 1; if (this.refuse) throw Object.assign(new Error("no"), { name: "NotAllowedError" }); this.playing = true; },
     pause: () => { this.playing = false; },
     seek: (to: number) => { this.seeks.push(to); this.at = to; this.loading = this.loadMs; },
@@ -198,6 +198,21 @@ describe("PartyDriver", () => {
     expect([film.playing, reports.at(-1)]).toEqual([false, "apart"]);
     driver.setApart(false);
     await pass(2_000);
+    expect(film.playing).toBe(true);
+    expect(Math.abs(ahead())).toBeLessThan(0.1);
+  });
+
+  it("seeks the original once more when the first seek took longer than it had allowed for", async () => {
+    film.at = 100;
+    go({ state: "playing" });
+    await pass(6_000);
+    driver.setApart(true);
+    film.playing = false;
+    await pass(5_000);
+    film.loadMs = 1_400;
+    driver.setApart(false);
+    await pass(5_000);
+    expect(film.seeks).toHaveLength(2);
     expect(film.playing).toBe(true);
     expect(Math.abs(ahead())).toBeLessThan(0.1);
   });

@@ -4,6 +4,7 @@ import { normalizePairingCode, PAIRING_ALPHABET } from "../pairing.js";
 import type { LiveTitle } from "./messages.js";
 
 export const PARTY_CODE_MS = 10 * 60_000;
+export const PARTY_CODE_KEPT_MS = 2 * 60_000;
 export const PARTY_NONCE_MS = 5 * 60_000;
 export const PARTY_MAX_MEMBERS = 8;
 export const PARTY_MAX = 16;
@@ -178,6 +179,9 @@ export class PartyRegistry {
     const member = this.of(party, device);
     if (!member) throw gone();
     if (member.child) throw denied();
+    // Another member asking must not cancel the invitation somebody has just sent.
+    const left = (party.code?.until ?? 0) - this.now();
+    if (party.code && left >= PARTY_CODE_KEPT_MS) return { code: party.code.value, expiresIn: Math.floor(left / 1000) };
     let code: string;
     do code = [...randomBytes(8)].map((byte) => PAIRING_ALPHABET[byte % PAIRING_ALPHABET.length]).join("");
     while ([...this.parties.values()].some((other) => other.code?.value === code));

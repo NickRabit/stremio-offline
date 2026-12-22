@@ -75,6 +75,8 @@ export interface PartyPlayer {
   paused(): boolean;
   ended(): boolean;
   direct(): boolean;
+  /** A seek there restarts nothing: the original file, or a part already converted. */
+  covers(position: number): boolean;
   play(): Promise<void>;
   pause(): void;
   seek(position: number): void;
@@ -101,6 +103,8 @@ export class PartyDriver {
   private starting = false;
   /** Just opened or moved: a picture that came too early waits for the others instead of slowing down. */
   private aligning = true;
+  /** Seeks made while aligning. A quick one is worth repeating once its delay is known. */
+  private attempts = 0;
   private rate = 1;
   private placedFor = "";
   private movedAt = -Infinity;
@@ -212,7 +216,8 @@ export class PartyDriver {
         this.report("ready");
         return;
       }
-      if (ahead < -1 || ahead >= 60) { this.seekAhead(timeline, now); return; }
+      const quick = this.attempts < 2 && player.covers(partyPosition(timeline, now) + this.lead);
+      if (ahead < (quick ? -0.4 : -1) || ahead >= 60) { this.seekAhead(timeline, now); return; }
       this.start();
       this.report(this.touch ? "loading" : "ready");
       return;
@@ -220,6 +225,7 @@ export class PartyDriver {
     this.report("ready");
     if (this.aligning && ahead > 0.15 && ahead < 60) { this.setRate(1); player.pause(); return; }
     this.aligning = false;
+    this.attempts = 0;
     const answer = correctDrift({
       ahead, direct: player.direct(), sinceMoveMs: now - this.movedAt, sinceSeekMs: now - this.soughtAt, rate: this.rate,
     });
@@ -233,6 +239,7 @@ export class PartyDriver {
     this.seekingSince = now;
     this.movedAt = now;
     this.aligning = true;
+    this.attempts += 1;
     this.report("loading");
     this.deps.player.seek(partyPosition(timeline, now) + this.lead);
   }

@@ -311,6 +311,13 @@ describe("The player in a party", () => {
     await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })); });
     await later(700);
     expect(commands.at(-1)).toMatchObject({ action: "seek", revision: 2 });
+    const before = commands.length;
+    const from = video().currentTime;
+    for (let press = 0; press < 3; press += 1) await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })); });
+    await later(700);
+    expect(commands).toHaveLength(before + 1);
+    const { position } = commands.at(-1) as { position: number };
+    expect(position - from).toBeGreaterThan(28);
   });
 
   it("lets a guest without control pause only here, and come back", async () => {

@@ -102,8 +102,9 @@ interface Props { /** The title a television is asked for; a library file or a m
 }
 
 
+const PARTY_SEEK_MS = 350;
 const NO_PLAYER: PartyPlayer = {
-  position: () => 0, busy: () => true, ready: () => false, paused: () => true, ended: () => false, direct: () => true,
+  position: () => 0, busy: () => true, ready: () => false, paused: () => true, ended: () => false, direct: () => true, covers: () => false,
   play: async () => undefined, pause: () => undefined, seek: () => undefined, setRate: () => undefined, mustPlayFirst: () => false,
 };
 /** `series:tt…:1:2` as the pair a title is named by. */
@@ -1625,20 +1626,32 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       if (epoch === seekEpochRef.current) { pendingSeekRef.current = null; seekInFlightRef.current = false; seekingRef.current = false; setBuffering(false); }
     }
   };
+  const partyTargetRef = useRef<{ position: number; timer: number } | null>(null);
+  /** Where a step of ten seconds starts: pressed again, from where the last one was going. */
+  const steppedFrom = () => partyTargetRef.current?.position ?? timeRef.current;
+  useEffect(() => () => window.clearTimeout(partyTargetRef.current?.timer), []);
   /** Where the viewer wants to be. Together it is the time line that moves, and this player with it. */
   const goTo = async (target: number) => {
     // The keyboard and the media keys may hold on to a render older than the last time line.
-    const { party: now, seek } = seatRef.current;
+    const { party: now } = seatRef.current;
     if (!now) return seekTo(target);
     if (!now.canControl) { setPartyNotice(t("party.hostControls")); return; }
     const bounded = Math.max(0, duration ? Math.min(target, duration - 1) : target);
     setScrub(bounded);
-    await seek(bounded);
-    setScrub(null);
+    window.clearTimeout(partyTargetRef.current?.timer);
+    // Several quick steps are one move for the others.
+    const move = { position: bounded, timer: window.setTimeout(() => {
+      void seatRef.current.seek(bounded).then(() => {
+        if (partyTargetRef.current !== move) return;
+        partyTargetRef.current = null;
+        setScrub(null);
+      });
+    }, PARTY_SEEK_MS) };
+    partyTargetRef.current = move;
   };
   seekToRef.current = (target) => { void goTo(target); };
   const skipBack = (seconds: number) => {
-    const from = timeRef.current;
+    const from = steppedFrom();
     const to = Math.max(0, from - seconds);
     const previous = replayRef.current;
     void goTo(to);
@@ -2682,6 +2695,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
         return;
       }
       keyboardControlsRef.current = true;
+      if (event.key === "Escape" && partyOpen) { event.preventDefault(); setPartyOpen(false); return; }
       const closesPanel = event.key === "Escape" && (settingsOpen || sourcesOpen);
       if (!closesPanel && event.target instanceof HTMLSelectElement) return;
       if (!closesPanel && event.target instanceof HTMLInputElement && event.target.type !== "range") return;
@@ -2704,10 +2718,9 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
         setSourcesOpen(false);
         return;
       }
-      if (event.key === "Escape" && partyOpen) { event.preventDefault(); setPartyOpen(false); return; }
       if (event.key === " " || event.key === "k") { event.preventDefault(); toggle(); }
       else if (event.key === "ArrowLeft") { event.preventDefault(); skipBackRef.current(10); }
-      else if (event.key === "ArrowRight") { event.preventDefault(); void goTo(timeRef.current + 10); }
+      else if (event.key === "ArrowRight") { event.preventDefault(); void goTo(steppedFrom() + 10); }
       else if (event.key === "c" || event.key === "t") { event.preventDefault(); updateReplay(null); setSubtitlesHidden((value) => !value); }
       else if (event.key === "<") { event.preventDefault(); setSpeed(stepSpeed(speedRef.current, -1)); }
       else if (event.key === ">") { event.preventDefault(); setSpeed(stepSpeed(speedRef.current, 1)); }
@@ -2743,6 +2756,11 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     paused: () => videoRef.current?.paused !== false,
     ended: () => videoRef.current?.ended === true,
     direct: () => modeRef.current === "direct",
+    covers: (position) => {
+      const { seekable } = videoRef.current ?? {};
+      return modeRef.current === "direct"
+        || Boolean(seekable?.length && planSeek(position - offsetRef.current, seekable.end(seekable.length - 1)) === "native");
+    },
     play: async () => {
       partyActedRef.current = Date.now();
       setUserPaused(false); userPausedRef.current = false;
@@ -2819,7 +2837,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     }} onClick={(event) => {
       if ((event.target as HTMLElement).closest("button, input, select, a")) return;
       setSettingsOpen(false);
-      if (settingsOpen || controlsVisible) { clearControlsTimer(); setControlsVisible(false); }
+      setPartyOpen(false);
+      if (settingsOpen || partyOpen || controlsVisible) { clearControlsTimer(); setControlsVisible(false); }
       else revealControls();
     }}>
       <video ref={bindVideo} playsInline disableRemotePlayback x-webkit-airplay="deny"
@@ -2983,7 +3002,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
         <div className="transport-controls">
           <button className="seek-step" onClick={() => skipBack(10)}><RotateCcw /> 10</button>
           <button className="play-toggle" aria-label={shownPaused ? t("player.play") : t("player.pause")} onClick={toggle}>{shownPaused ? <Play /> : <Pause />}</button>
-          <button className="seek-step" onClick={() => void goTo(timeRef.current + 10)}>10 <RotateCw /></button>
+          <button className="seek-step" onClick={() => void goTo(steppedFrom() + 10)}>10 <RotateCw /></button>
         </div>
         {onNext && <button className="next-episode" disabled={nextBusy} aria-label={t("player.nextEpisode")} title={t("player.nextEpisodeTitle", { title: nextTitle ?? "" })} onClick={() => void onNext()}><SkipForward /></button>}
         <Volume2 />

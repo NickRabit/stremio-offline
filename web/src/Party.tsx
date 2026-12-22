@@ -409,7 +409,7 @@ function JoinDialog({ code: linked, id, instead, onClose, onJoined, onNotify }: 
               <strong>{preview.name}</strong>
               {preview.episode && <span>{preview.episode}</span>}
               <span>{id ? t("party.already") : t("party.startedBy", { name: preview.host })}</span>
-              <span>{t("party.with", { names: preview.members.join(", ") })}</span>
+              {preview.members.length > 1 && <span>{t("party.with", { names: preview.members.join(", ") })}</span>}
               {preview.position >= 1 && <span>{t(preview.state === "playing" ? "party.playingAt" : "party.pausedAt", { time: clock(preview.position) })}</span>}
             </div>
           </div>
@@ -515,7 +515,7 @@ export function PartyPanel({ otherCut, onClose, onLeave }: { otherCut: boolean; 
         <ul className="party-members">
           {party.members.map((member) => <li key={member.id}>
             <span className={`party-dot ${member.status}`} aria-hidden="true"/>
-            <span><strong>{member.name}{member.you ? ` (${t("party.you")})` : ""}</strong><small>{memberStatus(member)}</small></span>
+            <span><strong>{member.name}{member.you ? ` (${t("party.you")})` : ""}</strong>{(party.members.length > 1 || member.status !== "ready") && <small>{memberStatus(member)}</small>}</span>
             {member.host && <Crown role="img" aria-label={t("party.host")}/>}
           </li>)}
         </ul>

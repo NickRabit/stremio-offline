@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import type { LiveTitle } from "./messages.js";
 import {
-  LOST_DROPPED_MS, LOST_IGNORED_MS, PARTY_CODE_MS, PARTY_EMPTY_MS, PARTY_MAX_MEMBERS, partyPosition, PartyRegistry,
+  LOST_DROPPED_MS, LOST_IGNORED_MS, PARTY_CODE_KEPT_MS, PARTY_CODE_MS, PARTY_EMPTY_MS, PARTY_MAX_MEMBERS, partyPosition, PartyRegistry,
   STALL_GRACE_MS, STALL_WAIT_MS, START_LEAD_MS, START_WAIT_MS, type OwnTitle, type PartyDevice, type PartyView,
 } from "./party.js";
 
@@ -177,9 +177,12 @@ test("a child cannot start, invite or control, and only the host decides who may
   parties.command(id, ann, { action: "pause" });
 });
 
-test("a code admits for ten minutes, a new one cancels it, and a nonce works once for its account", (t) => {
+test("a code admits for ten minutes, a new one follows only near its end, and a nonce works once for its account", (t) => {
   const { parties, id, ann, pass } = setup(t);
   const first = parties.invite(id, ann).code;
+  pass(PARTY_CODE_MS - PARTY_CODE_KEPT_MS);
+  assert.deepEqual(parties.invite(id, ann), { code: first, expiresIn: PARTY_CODE_KEPT_MS / 1000 }, "somebody may be typing it");
+  pass(1);
   const { code } = parties.invite(id, ann);
   assert.throws(() => parties.find("usr-Bob", { code: first }), { status: 410 });
   assert.equal(parties.find("usr-Bob", { code: `${code.slice(0, 4)}-${code.slice(4).toLowerCase()}` }).id, id);
