@@ -267,7 +267,11 @@ private fun HomeBody(
   val focusedIndex = rowIds.indexOf(focusedRowId).takeIf { it >= 0 } ?: 0
   val focusedSlot = slots.getOrNull(focusedIndex)
   val focusedItems = (focusedSlot?.content as? RowContent.Cards)?.items.orEmpty()
-  val focusedCard = focusedItems.getOrNull(focusedCardIndex.coerceIn(0, maxOf(0, focusedItems.lastIndex)))
+  // A refresh can move the focused card along its row, and a card that keeps its focus reports
+  // nothing, so its key says where it stands now.
+  val standingIndex = focusedItems.indexOfFirst { it.key == focusedCardKey }.takeIf { it >= 0 }
+    ?: focusedCardIndex.coerceIn(0, maxOf(0, focusedItems.lastIndex))
+  val focusedCard = focusedItems.getOrNull(standingIndex)
 
   LaunchedEffect(focusedCard?.key) {
     val card = focusedCard ?: return@LaunchedEffect
@@ -325,6 +329,7 @@ private fun HomeBody(
     val items = (slots.getOrNull(index)?.content as? RowContent.Cards)?.items.orEmpty()
     // The card's key wins; a card that is gone leaves the neighbouring slot in the same row.
     val byKey = restoreCardKey?.let { key -> items.indexOfFirst { it.key == key } }?.takeIf { it >= 0 }
+    if (byKey != null) cardMemory[rowId] = byKey
     focusCard(index, byKey ?: restoreMemory.coerceIn(0, maxOf(0, items.lastIndex)))
     revealNear(index)
   }
@@ -391,7 +396,7 @@ private fun HomeBody(
           HomeRowView(
             slot = slot,
             isFocusedRow = index == focusedIndex,
-            focusedCardIndex = if (index == focusedIndex) focusedCardIndex else 0,
+            focusedCardIndex = if (index == focusedIndex) standingIndex else 0,
             dim = index < focusedIndex,
             imageUrl = imageUrl,
             requesters = requesters,

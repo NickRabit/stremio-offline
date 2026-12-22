@@ -756,6 +756,25 @@ class HomeScreenTest {
   }
 
   @Test
+  fun `a card that moved along its row while a detail was open is still the one described`() {
+    val api = FakeTvApi()
+    serve(api, order("favorites"), mapOf("favorites" to row(discovery("b", "tt2"), discovery("c", "tt3"))))
+    val token = mutableIntStateOf(0)
+    mount(api, refreshToken = token)
+    compose.waitForIdle()
+    compose.onNodeWithTag(homeCardTag("b")).assertIsFocused()
+
+    // Another device put a title in front of it.
+    serve(api, order("favorites"), mapOf("favorites" to row(discovery("a", "tt1"), discovery("b", "tt2"), discovery("c", "tt3"))))
+    token.value = 1
+    compose.waitForIdle()
+    step(1_000)
+
+    compose.onNodeWithTag(homeCardTag("b")).assertIsFocused()
+    compose.onNodeWithTag(TagBackdropTitle).assertTextEquals("b")
+  }
+
+  @Test
   fun `closing a detail over a scrolled row focuses the opened card, not the one peeking beside it`() {
     val api = FakeTvApi()
     val keys = listOf("a", "b", "c", "d", "e", "f", "g", "h")
