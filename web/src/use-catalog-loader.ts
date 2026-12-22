@@ -263,7 +263,11 @@ export function useCatalogLoader(options: CatalogLoaderOptions): CatalogLoader {
         }
       }
     } catch (error) {
-      if ((error as { name?: unknown } | null)?.name === "AbortError") return;
+      if ((error as { name?: unknown } | null)?.name === "AbortError") {
+        // Left before it answered: an empty grid must not read as an answer of nothing.
+        if (!stale() && reset && !itemsRef.current.length) setPageFailed(true);
+        return;
+      }
       if (!stale()) {
         if (reset) {
           updateItems([]);

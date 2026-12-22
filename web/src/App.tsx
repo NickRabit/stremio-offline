@@ -1984,8 +1984,11 @@ export function App() {
   useEffect(() => {
     let timer: number | undefined;
     let attempt = 0;
-    const start = () => { window.clearTimeout(timer); api.me()
+    // Overlapping presses of Try again share one answer; only the last of them acts on it.
+    let turn = 0;
+    const start = () => { const mine = ++turn; window.clearTimeout(timer); api.me()
       .then(async (status) => {
+        if (mine !== turn) return;
         setUnreachable(false);
         if (attempt) { buildInfoRequest.current = null; void readBuildInfo(); }
         if (status.language) setLocale(status.language);
@@ -2014,6 +2017,7 @@ export function App() {
         }
       })
       .catch(async (error: unknown) => {
+        if (mine !== turn) return;
         // No answer says nothing about the sign-in. A sign-in form here would read as having been
         // signed out, and would stay up after the server came back.
         if (error instanceof ApiError && (error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500)) {
@@ -2035,7 +2039,7 @@ export function App() {
       }); };
     startRef.current = start;
     start();
-    return () => window.clearTimeout(timer);
+    return () => { turn += 1; window.clearTimeout(timer); };
   }, []);
   // Loading data only makes sense after signing in; before that it would just throw 401s.
   // Every settings answer is merged into the state rather than assigned over it: an ordinary

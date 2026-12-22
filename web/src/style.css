@@ -4296,5 +4296,5 @@ body:has(.login-screen){padding-bottom:0}
 @media(max-height:500px) and (orientation:landscape){body:has(.detail-panel.mobile-open .source-footer) .toast{bottom:max(58px, env(safe-area-inset-bottom, 0px))}}
 /* Over a film the corner belongs to the player's own buttons, so a notice goes under the title. */
 body:has(.player-overlay) .toast{inset:calc(max(12px, env(safe-area-inset-top, 0px)) + 60px) 12px auto!important;width:fit-content;max-width:min(430px, 100% - 24px);margin-inline:auto}
-/* A dialog fills a small screen, with its own buttons at the bottom. */
-@media(max-width:700px),(max-height:500px) and (orientation:landscape){body:has(.identify-overlay) .toast{inset:calc(max(12px, env(safe-area-inset-top, 0px)) + 60px) 12px auto!important;width:fit-content;max-width:min(430px, 100% - 24px);margin-inline:auto}}
+/* A dialog keeps its own buttons at the bottom. */
+body:has(.identify-overlay) .toast{inset:calc(max(12px, env(safe-area-inset-top, 0px)) + 60px) 12px auto!important;width:fit-content;max-width:min(430px, 100% - 24px);margin-inline:auto}

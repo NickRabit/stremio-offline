@@ -114,6 +114,27 @@ describe("App sign-in gates", () => {
     expect(host.textContent).toContain("Set up two-factor sign-in");
   });
 
+  it("keeps one retry however often Try again is pressed", async () => {
+    meStatus = 502;
+    await act(async () => { root.render(<App/>); });
+    await until(() => host.textContent?.includes("Can't reach the server") ?? false);
+
+    const waiting = new Set<unknown>();
+    const { setTimeout: set, clearTimeout: clear } = window;
+    vi.spyOn(window, "setTimeout").mockImplementation(((run: () => void, delay?: number) => {
+      const id = set(run, delay);
+      if ((delay ?? 0) >= 2_000) waiting.add(id);
+      return id;
+    }) as typeof window.setTimeout);
+    vi.spyOn(window, "clearTimeout").mockImplementation((id) => { waiting.delete(id); clear(id as number); });
+    try {
+      const again = [...host.querySelectorAll("button")].find((button) => button.textContent === "Try again")!;
+      await act(async () => { again.click(); again.click(); again.click(); });
+      await flush();
+      expect(waiting.size).toBe(1);
+    } finally { vi.restoreAllMocks(); }
+  });
+
   it("asks to sign in when the server says nobody is", async () => {
     meStatus = 401;
     await act(async () => { root.render(<App/>); });

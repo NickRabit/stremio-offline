@@ -312,7 +312,10 @@ function LibraryEditDialog({ library, libraryCount, onClose, onSave, onScan, onR
 function RootPicker({ reroot, onClose, onDone, onError, onLibrariesChanged }:
   { reroot?: LibraryView; onClose: () => void; onDone: (message: string) => void; onError: (error: unknown) => void; onLibrariesChanged?: () => void }) {
   const dialog = useRef<HTMLDivElement>(null);
-  useDialogFocus(dialog, onClose);
+  // What the save answers has to be read here, so the dialog stays until it does.
+  const applying = useRef(false);
+  const close = () => { if (!applying.current) onClose(); };
+  useDialogFocus(dialog, close);
   useI18n();
   const [browse, setBrowse] = useState<GrantBrowse | null>(null);
   const [grants, setGrants] = useState<LibraryGrant[]>([]);
@@ -397,6 +400,7 @@ function RootPicker({ reroot, onClose, onDone, onError, onLibrariesChanged }:
 
   const apply = async () => {
     if (!selected) return;
+    applying.current = true;
     setBusy(true);
     setError("");
     try {
@@ -412,7 +416,7 @@ function RootPicker({ reroot, onClose, onDone, onError, onLibrariesChanged }:
         : await api.createLibrary({ name: name.trim(), type, root: selected, autoScanMetadata, ...(pendingCreate ? { create: true } : {}) });
       if (scanNow) await api.startLibraryScan({ libraryId: library.id });
       onDone(t(reroot ? "library.rerooted" : "library.created"));
-    } catch (value) { setError(describeError(value)); setBusy(false); }
+    } catch (value) { applying.current = false; setError(describeError(value)); setBusy(false); }
   };
 
   // The grant the browsed folder sits in, longest match: revoking it is the only way back
@@ -440,11 +444,11 @@ function RootPicker({ reroot, onClose, onDone, onError, onLibrariesChanged }:
   const crumbs = browse && browse.path ? browse.path.split("/") : [];
   const visibleEntries = browse?.entries.filter((entry) => entry.name.toLocaleLowerCase().includes(folderFilter.trim().toLocaleLowerCase())) ?? [];
   return <div ref={dialog} tabIndex={-1} className="identify-overlay" role="dialog" aria-modal="true" aria-label={t("library.chooseFolder")}
-    onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
     <div className="panel identify-card dialog-split library-picker-card">
       <div className="identify-head">
         <h2>{reroot ? t("library.reroot") : t("library.addLibrary")}</h2>
-        <button type="button" className="icon-button" aria-label={t("common.close")} onClick={onClose}><X/></button>
+        <button type="button" className="icon-button" aria-label={t("common.close")} onClick={close}><X/></button>
       </div>
       <div className="dialog-body">
       {!reroot && <section className="library-picker-section library-picker-details">

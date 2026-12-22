@@ -13,9 +13,9 @@ const films = (start: number, count: number): Meta[] =>
 let root: Root;
 let hook: CatalogLoader;
 let onError: () => void = () => undefined;
-const Probe = ({ view = "catalog" }: { view?: string }) => {
+const Probe = ({ view = "catalog", query = "" }: { view?: string; query?: string }) => {
   hook = useCatalogLoader({
-    view, query: "", scopeValue: "", scope: {}, typeFilter: "", effectiveTypeFilter: "", genre: "",
+    view, query, scopeValue: "", scope: {}, typeFilter: "", effectiveTypeFilter: "", genre: "",
     catalog, resetKey: 0, searchSessionEnabled: false,
     onFirstPageStart: () => undefined, onItems: () => undefined, onRecordSearch: () => undefined,
     onSearchReset: () => undefined, onError: () => onError(), onBusyChange: () => undefined,
@@ -75,4 +75,19 @@ it("asks again for a first page that failed once the viewer comes back", async (
   await act(async () => root.render(<Probe view="home"/>));
   await act(async () => root.render(<Probe/>));
   expect([hook.items.length, hook.pageFailed]).toEqual([3, false]);
+});
+
+it("searches again after the viewer left before the search answered", async () => {
+  let answers = false;
+  vi.spyOn(api, "search").mockImplementation((_query, options) => answers
+    ? Promise.resolve({ items: films(0, 2), sources: 1, cursor: "", hasMore: false } as Awaited<ReturnType<typeof api.search>>)
+    : new Promise((_resolve, reject) => {
+      options!.signal!.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+    }));
+  await act(async () => root.render(<Probe query="film"/>));
+  await act(async () => root.render(<Probe view="home" query="film"/>));
+
+  answers = true;
+  await act(async () => root.render(<Probe query="film"/>));
+  expect([hook.items.length, hook.pageFailed]).toEqual([2, false]);
 });

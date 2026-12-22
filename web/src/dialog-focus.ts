@@ -12,7 +12,7 @@ if (typeof document !== "undefined") {
   document.addEventListener("pointerdown", () => { trail = []; }, true);
 }
 const survivor = (path: Element[]) => {
-  const place = path.find((node) => node.isConnected);
+  const place = path.find((node) => node.isConnected && node.getClientRects().length > 0);
   // A menu hangs next to its own button; anything larger than that is no longer the same place.
   return path.indexOf(place!) > 4 ? undefined
     : place?.querySelector<HTMLElement>('button.browse-menu,[aria-haspopup],[aria-expanded]') ?? undefined;
@@ -47,8 +47,10 @@ export function useDialogFocus(ref: RefObject<HTMLElement | null>, onEscape?: ()
     document.addEventListener("keydown", onKey, true);
     return () => {
       document.removeEventListener("keydown", onKey, true);
-      if (previous?.isConnected && previous !== document.body && (dialog.contains(document.activeElement) || document.activeElement === document.body)) previous.focus({ preventScroll: true });
-      else if (document.activeElement === document.body || dialog.contains(document.activeElement)) survivor(opened)?.focus({ preventScroll: true });
+      const astray = () => document.activeElement === document.body || dialog.contains(document.activeElement);
+      if (previous?.isConnected && astray()) previous.focus({ preventScroll: true });
+      // An opener that is gone, or hidden with its menu, takes no focus.
+      if (astray()) survivor(opened)?.focus({ preventScroll: true });
     };
   }, [ref]);
 }
