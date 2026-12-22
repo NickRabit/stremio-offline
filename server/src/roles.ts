@@ -51,6 +51,12 @@ export const USER_ALLOWED: Rule[] = [
   { method: "PATCH", pattern: /^\/auth\/devices\/[^/]+$/ },
   { method: "DELETE", pattern: /^\/auth\/devices\/[^/]+$/ },
   { method: "POST", pattern: /^\/auth\/devices\/sign-out-others$/ },
+  // A television of their own account, played on and controlled from another of its devices.
+  { method: "GET", pattern: /^\/live$/ },
+  { method: "GET", pattern: /^\/live\/targets$/ },
+  { method: "POST", pattern: /^\/live\/targets\/[^/]+\/(play|command)$/ },
+  { method: "PUT", pattern: /^\/live\/receiver\/state$/ },
+  { method: "POST", pattern: /^\/live\/receiver\/reply$/ },
   // Their own picture, and the pictures of the profiles they may switch to (the handler decides).
   { method: "PATCH", pattern: /^\/auth\/avatar$/ },
   { method: "PUT", pattern: /^\/auth\/avatar\/image$/ },
@@ -360,6 +366,13 @@ export const CHILD_ALLOWED: Rule[] = rulesFor([
   ["POST", "/client-log/bundle"],
   ["DELETE", "/device-transfers"],
   ["DELETE", "/device-transfers/abc"],
+  // Its own account's television; what may be sent there is what the account may open.
+  ["GET", "/live"],
+  ["GET", "/live/targets"],
+  ["POST", "/live/targets/abc/play"],
+  ["POST", "/live/targets/abc/command"],
+  ["PUT", "/live/receiver/state"],
+  ["POST", "/live/receiver/reply"],
   // Read only: both clients read these on the way in, and the player takes its languages
   // from them. Changing either stays refused.
   ["GET", "/settings"],

@@ -436,6 +436,11 @@ export class DeviceRegistry {
       && this.validFor(row, user, this.now())) return row;
   }
 
+  /** The public id of the television this session belongs to; nothing for any other device. */
+  televisionId(info: SessionInfo, user: UserRecord): string | undefined {
+    return this.reportingRow(info, user)?.id;
+  }
+
   openReportChannel(info: SessionInfo, user: UserRecord): string | undefined {
     const row = this.reportingRow(info, user);
     if (!row) return;
