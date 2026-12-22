@@ -2268,6 +2268,8 @@ export const ru: Catalog = {
   "err.essentialAddon": "Cinemeta предоставляет метаданные библиотеки, и их нельзя удалить или отключить.",
   "err.adminAlwaysUsesAddons": "Администратор уже может использовать каждое дополнение.",
   "err.manifestExists": "Этот манифест уже добавлен.",
+  "err.addonHttp": "Аддон ответил ошибкой {status}. Проверьте его адрес.",
+  "err.addonUnreachable": "Не удалось подключиться к аддону. Проверьте его адрес и запущен ли он.",
   "err.addonNotJson": "Аддон не вернул JSON.",
   "err.tmdbKeyRejected": "TMDB отказалась предоставить ключ API.",
   "err.mdblistKeyRejected": "MDBList отказал в API-ключе.",

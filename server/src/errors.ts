@@ -145,6 +145,8 @@ const TABLE: Record<string, ErrorClassification> = {
 
   // Addons.
   "err.addonNotFound": { category: "addon", retry: "action" },
+  "err.addonHttp": { category: "addon", retry: "action" },
+  "err.addonUnreachable": { category: "addon", retry: "manual" },
   "err.addonNotJson": { category: "addon", retry: "action" },
   "err.privateAddon": { category: "addon", retry: "action" },
   "err.manifestIncomplete": { category: "addon", retry: "action" },

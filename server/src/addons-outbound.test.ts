@@ -274,9 +274,12 @@ test("non-search JSON keeps HTTP and JSON errors recognizable to callers", async
   });
 
   await assert.rejects(loadAddon("https://http.example/manifest.json", "both"), (error: unknown) =>
-    error instanceof Error && error.message === "The addon answered HTTP 503.");
+    error instanceof AppError && error.messageKey === "err.addonHttp" && error.vars?.status === 503);
   for (const host of ["text.example", "malformed.example"]) {
     await assert.rejects(loadAddon(`https://${host}/manifest.json`, "both"), (error: unknown) =>
       error instanceof AppError && error.messageKey === "err.addonNotJson");
   }
+  setFetchTransport(async () => { throw new TypeError("fetch failed"); });
+  await assert.rejects(loadAddon("https://gone.example/manifest.json", "both"), (error: unknown) =>
+    error instanceof AppError && error.messageKey === "err.addonUnreachable");
 });

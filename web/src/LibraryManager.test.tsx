@@ -662,3 +662,19 @@ it("a read-only library cannot be switched on as a download default, but a stale
   await show(library({ type: "mixed", readOnly: true, defaultMovie: true, defaultSeries: false }));
   expect(defaults().map((input) => input.disabled)).toEqual([false, true]);
 });
+
+it("Escape closes the folder picker alone, and only then the dialog under it", async () => {
+  await openPicker([], false);
+  const onClose = vi.fn();
+  await act(async () => { root.render(<LibraryManagerDialog onClose={onClose} onError={vi.fn()} onNotify={vi.fn()}/>); });
+  await act(async () => { await Promise.resolve(); });
+  await clickIn(host, "Add library");
+  const escape = () => act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+
+  await escape();
+  expect(picker()).toBeNull();
+  expect(onClose).not.toHaveBeenCalled();
+
+  await escape();
+  expect(onClose).toHaveBeenCalledTimes(1);
+});

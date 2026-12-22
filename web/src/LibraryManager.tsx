@@ -165,13 +165,8 @@ export function LibraryManager({ restricted = false, onChanged, onError, onNotif
 /** The same panel behind an overlay, for the library tools menu. */
 export function LibraryManagerDialog({ onClose, ...rest }: Parameters<typeof LibraryManager>[0] & { onClose: () => void }) {
   const dialog = useRef<HTMLDivElement>(null);
-  useDialogFocus(dialog);
+  useDialogFocus(dialog, onClose);
   useI18n();
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
   return <div ref={dialog} tabIndex={-1} className="identify-overlay" role="dialog" aria-modal="true" aria-label={t("library.libraries")}
     onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
     <div className="panel identify-card dialog-split library-manager-card">
@@ -317,7 +312,7 @@ function LibraryEditDialog({ library, libraryCount, onClose, onSave, onScan, onR
 function RootPicker({ reroot, onClose, onDone, onError, onLibrariesChanged }:
   { reroot?: LibraryView; onClose: () => void; onDone: (message: string) => void; onError: (error: unknown) => void; onLibrariesChanged?: () => void }) {
   const dialog = useRef<HTMLDivElement>(null);
-  useDialogFocus(dialog);
+  useDialogFocus(dialog, onClose);
   useI18n();
   const [browse, setBrowse] = useState<GrantBrowse | null>(null);
   const [grants, setGrants] = useState<LibraryGrant[]>([]);

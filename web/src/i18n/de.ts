@@ -2266,6 +2266,8 @@ export const de: Catalog = {
   "err.essentialAddon": "Cinemeta stellt die Metadaten der Bibliothek bereit und kann nicht entfernt oder ausgeschaltet werden.",
   "err.adminAlwaysUsesAddons": "Ein Administrator kann bereits jedes Addon nutzen.",
   "err.manifestExists": "Dieses Manifest wurde bereits hinzugefügt.",
+  "err.addonHttp": "Das Add-on hat mit dem Fehler {status} geantwortet. Prüfe seine Adresse.",
+  "err.addonUnreachable": "Das Add-on ist nicht erreichbar. Prüfe seine Adresse und ob es läuft.",
   "err.addonNotJson": "Das Add-on hat kein JSON zurückgegeben.",
   "err.tmdbKeyRejected": "TMDB hat den API-Schlüssel abgelehnt.",
   "err.mdblistKeyRejected": "MDBList hat den API-Schlüssel abgelehnt.",

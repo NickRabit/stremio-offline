@@ -2362,6 +2362,8 @@ export const en = {
   "err.essentialAddon": "Cinemeta provides the library metadata and cannot be removed or switched off.",
   "err.adminAlwaysUsesAddons": "An administrator can already use every addon.",
   "err.manifestExists": "This manifest is already added.",
+  "err.addonHttp": "The addon answered with error {status}. Check its address.",
+  "err.addonUnreachable": "The addon could not be reached. Check its address and that it is running.",
   "err.addonNotJson": "The addon did not return JSON.",
   "err.tmdbKeyRejected": "TMDB refused the API key.",
   "err.mdblistKeyRejected": "MDBList refused the API key.",

@@ -1240,7 +1240,7 @@ export function App() {
       presentGallery(images.map(localGalleryImage));
     } catch (error) { fail(error); }
   };
-  const notify = (text: string) => { setMessage(text); setTimeout(() => setMessage(""), 3200); };
+  const notify = (text: string) => { setMessage(text); clearTimeout(messageTimer.current); messageTimer.current = window.setTimeout(() => setMessage(""), 3200); };
   useEffect(() => {
     if (!session || session.mustChangePassword || session.twoFactorSetupRequired) return;
     let text = "";
@@ -1248,8 +1248,7 @@ export function App() {
     catch { return; }
     if (!text) return;
     sessionStorage.removeItem("two-factor-notice");
-    setMessage(text);
-    window.setTimeout(() => setMessage(""), 3200);
+    notify(text);
   }, [session]);
   const updateNoticeHandled = useRef(false);
   const [pairLink, setPairLink] = useState(() => pairLinkCode());
@@ -1284,11 +1283,16 @@ export function App() {
     if (updateResume.expected === __APP_VERSION__) notify(t("app.updated", { version: __APP_VERSION__ }));
     else report("WARN", "Update reload landed on the old build", { running: __APP_VERSION__, expected: updateResume.expected });
   }, [mainUiVisible]);
+  // One timer each: an earlier notice must not take a later one down with it.
+  const messageTimer = useRef<number>(undefined);
+  const errorTimer = useRef<number>(undefined);
   const fail = (value: unknown) => {
     if (value instanceof ChildRefusedError) return;
     if (value instanceof ApiError && value.status === 401) { loseSession(); return; }
     // A failure with a reference stays long enough to copy the reference down.
-    setError(describeError(value)); setTimeout(() => setError(""), value instanceof ApiError && value.reference ? 15000 : 6000);
+    setError(describeError(value));
+    clearTimeout(errorTimer.current);
+    errorTimer.current = window.setTimeout(() => setError(""), value instanceof ApiError && value.reference ? 15000 : 6000);
   };
   const favoritesList = usePagedList({
     filter: favoritesFilter,

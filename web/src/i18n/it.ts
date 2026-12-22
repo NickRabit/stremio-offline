@@ -2266,6 +2266,8 @@ export const it: Catalog = {
   "err.essentialAddon": "Cinemeta fornisce i metadati della libreria e non può essere rimosso o disattivato.",
   "err.adminAlwaysUsesAddons": "Un amministratore può già utilizzare ogni componente aggiuntivo.",
   "err.manifestExists": "Questo manifest è già stato aggiunto.",
+  "err.addonHttp": "Il componente aggiuntivo ha risposto con l'errore {status}. Controlla il suo indirizzo.",
+  "err.addonUnreachable": "Il componente aggiuntivo non è raggiungibile. Controlla il suo indirizzo e che sia in funzione.",
   "err.addonNotJson": "Il componente aggiuntivo non ha restituito JSON.",
   "err.tmdbKeyRejected": "TMDB ha rifiutato la chiave API.",
   "err.mdblistKeyRejected": "MDBList ha rifiutato la chiave API.",

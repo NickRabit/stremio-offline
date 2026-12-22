@@ -2266,6 +2266,8 @@ export const es: Catalog = {
   "err.essentialAddon": "Cinemeta proporciona los metadatos de la biblioteca y no se puede eliminar ni desactivar.",
   "err.adminAlwaysUsesAddons": "Un administrador ya puede utilizar todos los complementos.",
   "err.manifestExists": "Este manifiesto ya está agregado.",
+  "err.addonHttp": "El complemento respondió con el error {status}. Comprueba su dirección.",
+  "err.addonUnreachable": "No se puede acceder al complemento. Comprueba su dirección y que esté en marcha.",
   "err.addonNotJson": "El complemento no devolvió JSON.",
   "err.tmdbKeyRejected": "TMDB rechazó la clave API.",
   "err.mdblistKeyRejected": "MDBList rechazó la clave API.",

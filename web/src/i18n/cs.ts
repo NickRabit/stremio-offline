@@ -2360,6 +2360,8 @@ export const cs: Catalog = {
   "err.essentialAddon": "Cinemeta dodává metadata knihovny, nejde odebrat ani vypnout.",
   "err.adminAlwaysUsesAddons": "Administrátor už může používat všechny doplňky.",
   "err.manifestExists": "Tenhle manifest už je přidaný.",
+  "err.addonHttp": "Doplněk odpověděl chybou {status}. Zkontrolujte jeho adresu.",
+  "err.addonUnreachable": "K doplňku se nejde připojit. Zkontrolujte jeho adresu a jestli běží.",
   "err.addonNotJson": "Doplněk nevrátil JSON.",
   "err.tmdbKeyRejected": "TMDB odmítlo API klíč.",
   "err.mdblistKeyRejected": "MDBList odmítl API klíč.",
