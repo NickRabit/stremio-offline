@@ -92,6 +92,9 @@ fun FavoritesRoute(
   val gridFocus = remember { FocusRequester() }
   val filterFocus = remember { FavoriteFilter.entries.associateWith { FocusRequester() } }
   val cardFocus = remember { mutableMapOf<String, FocusRequester>() }
+  // Read while composing: a closing detail first hands focus to the first card, which would then
+  // be the remembered one.
+  val selectedKey = viewModel.selectedKey
 
   // The first card (or the remembered one) takes focus once the rows land; an empty filter leaves
   // the remote on its chip.
@@ -102,7 +105,7 @@ fun FavoritesRoute(
       runCatching { filterFocus.getValue(state.filter).requestFocus() }
       return@LaunchedEffect
     }
-    val wanted = viewModel.selectedKey.takeIf { it in keys } ?: keys.first()
+    val wanted = selectedKey.takeIf { it in keys } ?: keys.first()
     runCatching { (cardFocus[wanted] ?: gridFocus).requestFocus() }
   }
 
