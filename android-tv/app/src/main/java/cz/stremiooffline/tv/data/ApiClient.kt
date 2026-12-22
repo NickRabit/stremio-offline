@@ -447,7 +447,7 @@ class ApiClient(
     call(request).closing { response ->
       if (!response.isSuccessful) {
         AppLog.apiFailure(request.method, request.url.encodedPath, response.code, System.currentTimeMillis() - started)
-        throw ApiError(if (response.code == 401) ApiFailure.SessionExpired else ApiFailure.Generic)
+        throw ApiError(if (response.code == 401) ApiFailure.SessionExpired else ApiFailure.Generic, status = response.code)
       }
       val body = readBody(response)
       val parsed = body.decodeOrNull<MeResponse>() ?: throw ApiError(ApiFailure.Incompatible)

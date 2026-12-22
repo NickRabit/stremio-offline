@@ -541,7 +541,7 @@ class GlobalSearchViewModel(
       return
     }
     pollJob?.cancel()
-    state = state.copy(loading = false, error = R.string.tv_load_error)
+    state = state.copy(loading = false, error = R.string.detail_row_failed)
   }
 
   private fun restartExpired(currentGeneration: Int) {

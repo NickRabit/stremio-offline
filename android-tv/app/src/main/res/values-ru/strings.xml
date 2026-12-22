@@ -76,6 +76,7 @@
   <string name="tv_player_finding_source">Повторный поиск источника…</string>
   <string name="tv_player_source_not_found">Не удалось снова найти источник. Попробуйте ещё раз или вернитесь и выберите другой источник.</string>
   <string name="player_source_stopped_early">Источник перестал передавать фильм до его конца.</string>
+  <string name="player_sources_failed">Не удалось загрузить источники.</string>
   <string name="tv_load_error">Не удалось загрузить библиотеку.</string>
   <string name="tv_back">Назад</string>
   <string name="tv_detail_eyebrow_movie">Фильм · %1$s</string>

@@ -132,6 +132,43 @@ class SessionViewModelSwitchTest {
   }
 
   @Test
+  fun `a proxy answering for a restarting server keeps the sign-in and recovers by itself`() {
+    server.start()
+    val address = ServerAddress.parse(server.url("/").toString())!!
+    val store = MemoryStore(context)
+    store.serverUrl = address.display
+    store.saveSession(address.origin, "token")
+    server.enqueue(MockResponse().setResponseCode(502).setBody("<html>Bad gateway</html>"))
+    val session = session(store)
+
+    assertEquals(SessionState.Offline(address.display), settle(session))
+    assertEquals("token", store.loadSession(address.origin))
+
+    server.enqueue(MockResponse().setResponseCode(503))
+    runBlocking { session.recover() }
+    assertEquals(SessionState.Offline(address.display), session.state)
+
+    server.enqueue(MockResponse().setBody("""{"username":"ondra","language":"cs","canSwitch":true}"""))
+    server.enqueue(MockResponse().setBody("""{"startView":"catalog"}"""))
+    runBlocking { session.recover() }
+    assertEquals("ondra", signedIn(session).username)
+  }
+
+  @Test
+  fun `a page that is not this server's leaves the stored sign-in alone`() {
+    server.start()
+    val address = ServerAddress.parse(server.url("/").toString())!!
+    val store = MemoryStore(context)
+    store.serverUrl = address.display
+    store.saveSession(address.origin, "token")
+    server.enqueue(MockResponse().setBody("<html>Maintenance</html>"))
+    val session = session(store)
+
+    assertEquals(SessionState.SignedOut(address.display, ApiFailure.Incompatible), settle(session))
+    assertEquals("token", store.loadSession(address.origin))
+  }
+
+  @Test
   fun `setAvatar updates the signed-in session`() {
     server.start()
     val address = ServerAddress.parse(server.url("/").toString())!!

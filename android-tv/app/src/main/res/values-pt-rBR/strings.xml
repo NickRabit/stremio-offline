@@ -76,6 +76,7 @@
   <string name="tv_player_finding_source">Procurando a fonte novamente…</string>
   <string name="tv_player_source_not_found">Não foi possível encontrar a fonte novamente. Tente de novo ou volte e escolha outra fonte.</string>
   <string name="player_source_stopped_early">A fonte parou de enviar o filme antes do fim.</string>
+  <string name="player_sources_failed">Não foi possível carregar as fontes.</string>
   <string name="tv_load_error">Não foi possível carregar a biblioteca.</string>
   <string name="tv_back">Voltar</string>
   <string name="tv_detail_eyebrow_movie">Filme · %1$s</string>

@@ -289,7 +289,7 @@ fun CatalogScreen(
 private fun CatalogError(onRetry: () -> Unit) {
   Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
     Column(verticalArrangement = Arrangement.spacedBy(11.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-      Text(stringResource(R.string.tv_load_error), color = Tokens.Muted, fontSize = 12.sp)
+      Text(stringResource(R.string.detail_row_failed), color = Tokens.Muted, fontSize = 12.sp)
       FocusButton(
         text = stringResource(R.string.tv_try_again),
         onClick = onRetry,

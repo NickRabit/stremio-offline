@@ -1118,6 +1118,8 @@ fun CatalogDetailScreen(
       notice(null)
       pick.closeToPlay = true
       pick.sourcesOpen = true
+    } else if (pick.sourcesFailed) {
+      notice(texts.sourcesFailed, CatalogNotice.Failure)
     } else if (pick.localStreams.isEmpty()) {
       notice(if (offered.isEmpty()) texts.noSources else texts.torrent, CatalogNotice.Failure)
     }
@@ -1129,7 +1131,13 @@ fun CatalogDetailScreen(
       pendingPlay -> cancelPendingPlay()
       // A local copy needs no addon and no discovery, so a failed addon lookup must not block it.
       localActive && stream?.localPath != null -> play(stream)
-      pick.sourcesFailed -> notice(texts.loadError, CatalogNotice.Failure)
+      // The lookup failed, not the title: Play asks once more and starts when the sources are there.
+      pick.sourcesFailed -> {
+        pick.sourcesFailed = false
+        pick.sourcesLoaded = false
+        pick.sourcesRetry += 1
+        armPendingPlay()
+      }
       // Once a row is chosen, Play acts on that row alone: a playable pick plays, an unplayable
       // one says why, and the wait for another addon never overrides the pick.
       pick.pickedStream -> when {
@@ -1175,7 +1183,7 @@ fun CatalogDetailScreen(
           ),
         )
       }
-      pick.sourcesFailed -> notice(texts.loadError, CatalogNotice.Failure)
+      pick.sourcesFailed -> notice(texts.sourcesFailed, CatalogNotice.Failure)
       stream?.playable == true -> {
         pick.pickedStream = true
         pick.selectedStream = stream
@@ -1767,7 +1775,7 @@ fun CatalogDetailScreen(
         failed = (pick.sourcesFailed || remoteFailed) && rows.isEmpty(),
         notices = notices,
         emptyText = emptyText,
-        failureText = if (remoteFailed && rows.isEmpty()) remoteFailureText(remoteFailedLabels) else texts.loadError,
+        failureText = if (remoteFailed && rows.isEmpty()) remoteFailureText(remoteFailedLabels) else texts.sourcesFailed,
         onRetry = { pick.sourcesRetry++ },
         retryTag = TagCatalogRetry,
         filters = if (totalSources > 1) chips else emptyList(),
@@ -2208,6 +2216,7 @@ private data class DetailTexts(
   val torrent: String,
   val noSources: String,
   val loadError: String,
+  val sourcesFailed: String,
   val actionError: String,
   val toLibrary: String,
   val findingSources: String,
@@ -2223,6 +2232,7 @@ private fun detailTexts(): DetailTexts = DetailTexts(
   torrent = stringResource(R.string.err_torrent_not_playable),
   noSources = stringResource(R.string.sources_none),
   loadError = stringResource(R.string.tv_load_error),
+  sourcesFailed = stringResource(R.string.player_sources_failed),
   actionError = stringResource(R.string.tv_err_generic),
   toLibrary = stringResource(R.string.save_to_library),
   findingSources = stringResource(R.string.tv_finding_sources),

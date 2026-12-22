@@ -76,6 +76,7 @@
   <string name="tv_player_finding_source">Nouvelle recherche de la source…</string>
   <string name="tv_player_source_not_found">La source est introuvable. Réessayez, ou revenez en arrière et choisissez une autre source.</string>
   <string name="player_source_stopped_early">La source a cessé d\'envoyer le film avant sa fin.</string>
+  <string name="player_sources_failed">Impossible de charger les sources.</string>
   <string name="tv_load_error">La bibliothèque n\'a pas pu être chargée.</string>
   <string name="tv_back">Retour</string>
   <string name="tv_detail_eyebrow_movie">Film · %1$s</string>
