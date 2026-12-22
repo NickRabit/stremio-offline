@@ -15,6 +15,7 @@ import androidx.media3.test.utils.ExoPlayerTestRunner
 import androidx.media3.test.utils.FakeMediaSource
 import androidx.media3.test.utils.FakeTimeline
 import androidx.media3.test.utils.TestExoPlayerBuilder
+import cz.stremiooffline.tv.data.ClientCapabilitiesDto
 import cz.stremiooffline.tv.data.LiveAction
 import cz.stremiooffline.tv.data.LiveApi
 import cz.stremiooffline.tv.data.LiveEvent
@@ -23,11 +24,13 @@ import cz.stremiooffline.tv.data.LiveStateDto
 import cz.stremiooffline.tv.data.NextFileDto
 import cz.stremiooffline.tv.data.PlaybackDescriptorDto
 import cz.stremiooffline.tv.data.TrackChange
+import cz.stremiooffline.tv.playback.PlaybackController
 import cz.stremiooffline.tv.playback.Progress
 import cz.stremiooffline.tv.ui.FakeTvApi
 import cz.stremiooffline.tv.ui.detail.PlayTarget
 import cz.stremiooffline.tv.ui.player.PlayerScreen
 import java.time.Duration
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -95,7 +98,14 @@ class BindLivePlayerTest {
     put("channels", 2)
   }
 
+  private var seeking: CompletableDeferred<Unit>? = null
+
   private val api = object : FakeTvApi() {
+    override suspend fun seekPlayback(id: String, time: Double): PlaybackDescriptorDto {
+      seeking?.await()
+      return super.seekPlayback(id, time)
+    }
+
     override suspend fun libraryNext(sourceId: String): NextFileDto? =
       if (sourceId.endsWith("E1.mkv")) NextFileDto(path = "Show/E2.mkv", title = "Show · E2") else null
 
@@ -210,6 +220,38 @@ class BindLivePlayerTest {
     assertEquals(first, state()?.playId)
     assertEquals(LiveResult.Accepted, send(LiveAction.Resume))
     until { api.startedSources.lastOrNull() == "src:Show/E2.mkv" }
+  }
+
+  @Test
+  fun `a seek the server still prepares is shown as loading at its target`() {
+    api.startAnswer = api.startAnswer.copy(url = "/film.m3u8", playlist = true)
+    val gate = CompletableDeferred<Unit>()
+    seeking = gate
+    val controller = PlaybackController(api, scope, { 0L }, ClientCapabilitiesDto())
+    compose.runOnUiThread {
+      player = TestExoPlayerBuilder(compose.activity).build().apply {
+        setMediaSource(FakeMedia().createMediaSource(MediaItem.EMPTY))
+        prepare()
+        play()
+      }
+      controller.start("src1", "movie:tt1", "Heat", path = null, resume = false)
+    }
+    compose.setContent {
+      CompositionLocalProvider(LocalLiveReceiver provides receiver) {
+        BindLivePlayer(
+          controller, player, PlayTarget("movie:tt1", "Heat", resume = false), "Heat",
+          next = null, waiting = false, ended = false, onInput = {}, onNext = {}, onLeave = {},
+        )
+      }
+    }
+    scope.launch { receiver.run() }
+    until { state()?.phase == "playing" }
+    send(LiveAction.Seek(1000.0))
+    assertEquals("buffering", line.replies.last().second?.phase)
+    assertEquals(1000.0, line.replies.last().second!!.position, 0.5)
+    gate.complete(Unit)
+    until { state()?.phase == "playing" }
+    compose.runOnUiThread { controller.stop(); player.release() }
   }
 
   @Test

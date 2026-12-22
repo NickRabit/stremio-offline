@@ -91,6 +91,7 @@ private class PlayerPort(
         // The countdown or the question before the next episode: the play goes on after it.
         ended -> if (next == null) LivePhase.Ended else LivePhase.Paused
         !player.playWhenReady -> LivePhase.Paused
+        controller.movingOnServer -> LivePhase.Buffering
         player.playbackState == Player.STATE_READY -> LivePhase.Playing
         else -> LivePhase.Buffering
       },

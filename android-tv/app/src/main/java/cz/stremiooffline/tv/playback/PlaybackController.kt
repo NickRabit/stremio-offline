@@ -350,6 +350,9 @@ class PlaybackController(
    *  yet, otherwise [position]. Only the screen's timeline reads it. */
   val shownPosition: Double get() = shownSeekTarget ?: position
 
+  /** The server is preparing another place of the stream; the old one still plays meanwhile. */
+  val movingOnServer: Boolean get() = playlist && shownSeekTarget != null
+
   /** Where a restart goes: the place it began at, or the position the player is at now. */
   private val restartPosition: Double get() = restartAt ?: position
 

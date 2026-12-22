@@ -274,10 +274,26 @@ function TvRemote({ television, target, status, toggle, position, onSend, onClos
     const timer = setInterval(() => tick((value) => value + 1), 500);
     return () => clearInterval(timer);
   }, [state?.phase]);
+  const slider = useRef<HTMLInputElement | null>(null);
+  const wanted = useRef<number | null>(null);
+  const keyHeld = useRef(false);
   const seek = () => {
-    if (scrub === null) return;
-    void onSend({ action: "seek", position: scrub }).finally(() => setScrub(null));
+    const position = wanted.current;
+    if (position === null) return;
+    wanted.current = null;
+    void onSend({ action: "seek", position }).finally(() => setScrub((current) => current === position ? null : current));
   };
+  const seekRef = useRef(seek);
+  seekRef.current = seek;
+  // A tap on an iPhone moves the slider only after the finger is up. The browser's own `change`
+  // comes last everywhere; React's onChange is the `input` event.
+  useEffect(() => {
+    const input = slider.current;
+    if (!input || guided) return;
+    const settled = () => { if (!keyHeld.current) seekRef.current(); };
+    input.addEventListener("change", settled);
+    return () => input.removeEventListener("change", settled);
+  }, [guided]);
   const at = scrub ?? position();
 
   return createPortal(<div ref={overlay} tabIndex={-1} className="identify-overlay" role="dialog" aria-modal="true" aria-label={t("live.remote")}
@@ -292,9 +308,11 @@ function TvRemote({ television, target, status, toggle, position, onSend, onClos
         <strong className="live-tv-title">{state?.title}</strong>
         <p className={guided ? "live-tv-guide" : "identify-hint"} role="status">{status}</p>
         {!guided && <><div className="live-tv-timeline">
-          <input type="range" min={0} max={Math.max(1, Math.round(state?.duration ?? 0))} value={Math.round(at)} disabled={!live || !state?.duration}
+          <input ref={slider} type="range" min={0} max={Math.max(1, Math.round(state?.duration ?? 0))} value={Math.round(at)} disabled={!live || !state?.duration}
             aria-label={t("player.position")} aria-valuetext={clock(at)}
-            onChange={(event) => setScrub(Number(event.target.value))} onPointerUp={seek} onKeyUp={seek} onBlur={seek}/>
+            onChange={(event) => { wanted.current = Number(event.target.value); setScrub(wanted.current); }}
+            onKeyDown={() => { keyHeld.current = true; }} onKeyUp={() => { keyHeld.current = false; seek(); }}
+            onPointerUp={seek} onBlur={() => { keyHeld.current = false; seek(); }}/>
           <span>{state?.duration ? clock(at) : ""}</span><span>{state?.duration ? clock(state.duration) : ""}</span>
         </div>
         <div className="live-tv-controls">

@@ -224,6 +224,40 @@ describe("the remote", () => {
     await flush();
     expect(commands).toHaveLength(1);
     expect(commands[0]).toMatchObject({ action: "seek", position: 2000 });
+    await act(async () => { slider.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(commands).toHaveLength(1);
+  });
+
+  it("seeks on a tap, which an iPhone turns into a value only after the finger is up", async () => {
+    await start();
+    const slider = document.querySelector<HTMLInputElement>(".live-tv-timeline input")!;
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    await act(async () => {
+      slider.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+      slider.dispatchEvent(new Event("pointerup", { bubbles: true }));
+    });
+    await act(async () => { set.call(slider, "758"); slider.dispatchEvent(new Event("input", { bubbles: true })); });
+    await act(async () => { slider.dispatchEvent(new Event("change", { bubbles: true })); });
+    await flush();
+    expect(commands).toHaveLength(1);
+    expect(commands[0]).toMatchObject({ action: "seek", position: 758 });
+  });
+
+  it("seeks once when an arrow key is held down", async () => {
+    await start();
+    const slider = document.querySelector<HTMLInputElement>(".live-tv-timeline input")!;
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    for (const value of ["1000", "1001"]) await act(async () => {
+      slider.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+      set.call(slider, value);
+      slider.dispatchEvent(new Event("input", { bubbles: true }));
+      slider.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(commands).toEqual([]);
+    await act(async () => { slider.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowRight", bubbles: true })); });
+    await flush();
+    expect(commands).toHaveLength(1);
+    expect(commands[0]).toMatchObject({ action: "seek", position: 1001 });
   });
 
   it("leaves a bar behind when closed, which brings it back", async () => {
