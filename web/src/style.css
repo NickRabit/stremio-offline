@@ -701,7 +701,9 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 /* The dialogs are sized against the visual viewport (see dialog-viewport.ts), so an
    on-screen keyboard shrinks the sheet instead of pushing it off the screen. */
 html.dialog-locked,html.dialog-locked body{overflow:hidden;overscroll-behavior:none}
-.identify-overlay{overscroll-behavior:contain}
+/* A track of its own, so a long unbroken title wraps instead of making the dialog wider than the screen. */
+.identify-overlay{overscroll-behavior:contain;grid-template-columns:minmax(0,1fr)}
+.identify-head>:first-child{min-width:0;overflow-wrap:anywhere}
 .identify-overlay{position:fixed;z-index:250;inset:var(--dialog-viewport-top,0px) 0 auto;height:var(--dialog-viewport-height,calc(100dvh / var(--ui-scale, 1)));display:grid;place-items:center;padding:24px;background:#030507f2;overflow:hidden}
 .identify-card{width:min(520px,100%);max-height:min(100%,720px);overflow:auto;padding:22px;display:grid;gap:12px}
 .identify-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
@@ -794,7 +796,8 @@ html.dialog-locked,html.dialog-locked body{overflow:hidden;overscroll-behavior:n
 .bulk-strategy label:hover{border-color:#ff5b3877}
 .bulk-strategy label.selected{border-color:var(--accent);background:#ff5b3810;box-shadow:inset 0 0 0 1px #ff5b3822}
 .bulk-strategy input{width:auto;margin:2px 0 0;accent-color:var(--accent)}
-.bulk-strategy strong,.bulk-strategy small{display:block}
+.bulk-strategy strong,.bulk-strategy small{display:block;overflow-wrap:anywhere}
+.bulk-strategy label>span{min-width:0}
 .bulk-strategy strong{font-size:12px}
 .bulk-strategy small{margin-top:4px;color:var(--muted);font-size:10px;font-weight:400;line-height:1.4}
 .bulk-sources{display:grid;gap:6px;margin:0;padding:0;border:0}
@@ -2464,7 +2467,7 @@ button,.button{transition:background-color .15s ease,border-color .15s ease,filt
 .library-detail-actions .split-button>.split-button-toggle{min-width:44px}
 .library-detail-actions button svg{width:16px;height:16px}
 .library-detail-play{justify-content:flex-start}
-@media(max-width:700px),(max-height:500px) and (orientation:landscape){
+@media(max-width:700px){
   .library-detail-actions .library-detail-action-label{display:none}
   /* A phone drops the label of every action; the Play button says its name in text, so it drops
      its icon instead. A save button's icon *is* its label once the text is gone, so it keeps it --
@@ -3897,7 +3900,7 @@ main.view-catalog .catalog-view.catalog-compact .filterbar>:is(.catalog-trigger,
 /* A library menu that carries the trailer and link chips is wide enough to keep them on one row,
    even when the tile is narrower, on a phone too; in the leftmost column it opens rightwards. */
 .library-page .browse-grid .browse-actions:has(>.title-chips){min-width:min(max(100%,272px),calc(100vw / var(--ui-scale, 1) - 32px))}
-.library-page .browse-grid .browse-actions.browse-actions-start{right:auto;left:0}
+.browse-actions.browse-actions-start,.library-page .browse-grid .browse-actions.browse-actions-start{right:auto;left:0}
 /* Doubled class: label span rules elsewhere would otherwise restyle the wrapper and shrink the input text. */
 .password-field.password-field{position:relative;display:flex;align-items:center;flex:1 1 auto;min-width:0;width:100%;font:inherit;color:inherit;line-height:inherit;white-space:normal;letter-spacing:normal;text-transform:none}
 .password-field>input{width:100%;padding-right:42px}
@@ -3939,6 +3942,8 @@ main.view-catalog .catalog-view.catalog-compact .filterbar>:is(.catalog-trigger,
   .library-title-detail .library-detail-actions .split-button>.split-button-toggle{flex:0 0 44px;min-width:44px;padding:0}
   .library-title-detail .library-detail-actions .split-button>button:first-child{padding-inline:4px;font-size:13.5px;min-width:0}
   .library-title-detail .library-detail-actions .library-detail-play .split-button>button:first-child{padding-left:8px}
+  /* The narrowest phones have no room for both labels beside each other. */
+  @media(max-width:345px){.library-title-detail .library-detail-actions{grid-template-columns:1fr}}
   .library-title-detail .detail-icon{font-size:10px;gap:5px}
   .library-title-detail .detail-icon>span{width:40px;height:40px}
   .library-title-detail .detail-icon>span svg{width:18px;height:18px}

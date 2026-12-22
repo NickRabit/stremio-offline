@@ -26,6 +26,9 @@ export interface LibraryBrowse {
   location(): string;
 }
 
+/** The most rows one answer carries; the server cuts a larger request down to it. */
+const MAX_PAGE = 120;
+
 export function useLibraryBrowse(options: LibraryBrowseOptions): LibraryBrowse {
   const { ready, active, applied, path, query, sort, desc, unconfirmed, status, groupSeries, series, scanEpoch, fail } = options;
   const [browse, setBrowse] = useState<BrowseResult | null>(null);
@@ -62,12 +65,25 @@ export function useLibraryBrowse(options: LibraryBrowseOptions): LibraryBrowse {
     const request = browseRequest.current;
     const landed = browseApplied.current;
     try {
-      const options = { limit: Math.max(60, limit, loaded.current), sort, order: desc ? "desc" : "asc", seed: browseSeed.current };
-      const page = path === ":favorites"
-        ? await api.favorites(options)
-        : await api.browse({ ...options, path, query, unconfirmed, ...(status ? { status } : {}), ...(groupSeries ? { groupSeries } : {}), ...(series === undefined ? {} : { series }) });
+      const wanted = Math.max(60, limit, loaded.current);
+      const read = (skip: number) => {
+        const options = { ...(skip ? { skip } : {}), limit: Math.min(MAX_PAGE, wanted - skip), sort, order: desc ? "desc" : "asc", seed: browseSeed.current };
+        return path === ":favorites"
+          ? api.favorites(options)
+          : api.browse({ ...options, path, query, unconfirmed, ...(status ? { status } : {}), ...(groupSeries ? { groupSeries } : {}), ...(series === undefined ? {} : { series }) });
+      };
+      const page = await read(0);
+      let items = page.items;
+      let pending = page.pending;
+      while (items.length < Math.min(wanted, page.total)) {
+        if (location !== browseLocation.current || request !== browseRequest.current || landed !== browseApplied.current) return;
+        const next = await read(items.length);
+        if (!next.items.length) break;
+        items = [...items, ...next.items];
+        pending ||= next.pending;
+      }
       if (location === browseLocation.current && request === browseRequest.current
-        && landed === browseApplied.current) setBrowse(page);
+        && landed === browseApplied.current) setBrowse({ ...page, items, pending });
     } catch { /* Artwork refresh is optional. */ }
   }, [path, query, sort, desc, unconfirmed, status, groupSeries, series]);
 

@@ -24,6 +24,7 @@ import { LocalLibraryDetail, boundRef, type AlternativePlay } from "./LocalLibra
 import { EpisodePicker } from "./EpisodePicker";
 import { chosenEpisode as chosenLocalEpisode, episodeName, useLocalSeries } from "./LocalSeriesDetail";
 import { DetailDescription, DetailHero } from "./DetailHero";
+import { TileMenu } from "./tile-menu";
 import { folderTitle, LibraryItem, LibraryItemMenu, rowDescription } from "./library-item";
 import { LibraryTile } from "./library-tile";
 import { TitleChips } from "./TitleChips";
@@ -187,6 +188,7 @@ const legacyLibraryView = (): LibraryViewPrefs | null => {
 const forgetLegacy = () => { try { for (const key of LEGACY_KEYS) localStorage.removeItem(`library-${key}`); } catch { /* storage may be unavailable */ } };
 
 export type View = "home" | "catalog" | "library" | "search" | "resume" | "favorites" | "following" | "lists" | "downloads" | "stats" | "settings";
+const SETTLED_DOWNLOADS: ReadonlySet<DownloadJob["status"]> = new Set(["completed", "failed"]);
 const KNOWN_VIEWS: readonly View[] = ["home", "catalog", "library", "search", "resume", "favorites", "following", "lists", "downloads", "stats", "settings"];
 const legacyView = (value: string | undefined): string | undefined => value === "addons" ? "settings" : value;
 const isView = (value: string | undefined): value is View => KNOWN_VIEWS.includes(value as View);
@@ -1777,6 +1779,7 @@ export function App() {
     return nextCatalogs;
   };
   const downloadsSeen = useRef(false);
+  const jobsRef = useRef<DownloadJob[]>([]);
   const jobStatus = useRef(new Map<string, DownloadJob["status"]>());
   const lastDrainNotified = useRef<string | null>(null);
   const applyDownloads = (snapshot: { jobs?: DownloadJob[]; halt?: QueueHalt | null; window?: DownloadWindowState | null; speedLimitMbps?: number | null; deviceTransfers?: DeviceTransfer[]; drain?: DownloadDrainView | null } | DownloadJob[]) => {
@@ -1808,6 +1811,7 @@ export function App() {
     const queueWindowNext = Array.isArray(snapshot) ? null : snapshot.window ?? null;
     const speedLimit = Array.isArray(snapshot) ? null : snapshot.speedLimitMbps ?? null;
     const transfers = Array.isArray(snapshot) ? [] : snapshot.deviceTransfers ?? [];
+    jobsRef.current = jobs;
     setDownloads((previous) => sameJson(previous, jobs) ? previous : jobs);
     setQueueHalt((previous) => sameJson(previous, halt) ? previous : halt);
     setQueueWindow((previous) => sameJson(previous, queueWindowNext) ? previous : queueWindowNext);
@@ -2857,10 +2861,26 @@ export function App() {
     let delay = base;
     let timer: number | undefined;
     let stopped = false;
+    let quietReads = 0;
     const plan = (ms: number) => { if (!stopped) timer = window.setTimeout(tick, ms); };
+    // Elsewhere than on Downloads the finished history is only re-read when something runs, and
+    // once in a while for what another device removed.
+    const read = async () => {
+      const idle = downloadsSeen.current && view !== "downloads" && quietReads < 11
+        && ![...jobStatus.current.values()].some((status) => !SETTLED_DOWNLOADS.has(status));
+      if (idle) {
+        const running = await api.downloads(8000, true);
+        if (!running.jobs?.length) {
+          quietReads += 1;
+          return { ...running, jobs: jobsRef.current };
+        }
+      }
+      quietReads = 0;
+      return api.downloads(8000);
+    };
     const tick = async () => {
       if (document.hidden) return plan(base);
-      try { applyDownloads(await api.downloads(8000)); delay = base; }
+      try { applyDownloads(await read()); delay = base; }
       catch (error) { if (error instanceof ApiError && error.status === 401) loseSession(); delay = Math.min(delay * 2, 30_000); }
       plan(delay);
     };
@@ -4759,10 +4779,10 @@ export function App() {
                   </span>
                   <strong>{item.name}</strong>
                   <small title={metadata}>{metadata}</small>
-                  {menuFor === klic && <span className="browse-actions" onClick={(event) => event.stopPropagation()}>
+                  {menuFor === klic && <TileMenu>
                     <button onClick={() => { setMenuFor(null); void toggleWatchlist(item, panelAddonKey()); }}><Star/> {t(vSeznamu ? "watchlist.remove" : "watchlist.add")}</button>
                     {postup && <button onClick={() => void forgetCatalogWatched(postup)}><RotateCcw/> {t("library.markUnwatched")}</button>}
-                  </span>}
+                  </TileMenu>}
                 </button>;
               })}
               {hasMore && <div className="load-more">{loadingMore ? <span>{t("common.loadingMore")}</span> : <button onClick={() => void loadPage(false)}>{t(pageFailed ? "common.retry" : "common.loadMore")}</button>}</div>}

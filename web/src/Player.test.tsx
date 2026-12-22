@@ -1574,6 +1574,21 @@ describe("Player source switching", () => {
     expect(sourceRows()[0]!.textContent).toContain("1080p");
   });
 
+  it("closes the open Sources panel on Escape before it closes the player", async () => {
+    const playing = ownFile({ sourceId: "local-1" });
+    const onClose = vi.fn();
+    await render({ stream: playing, sources: sourcesOf(playing), onClose });
+    await click(sourceButton()!);
+    expect(host.querySelector("#player-sources")).not.toBeNull();
+
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    expect(host.querySelector("#player-sources")).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it("reads the list on open, marks the playing row and hands another one over with the time", async () => {
     const playing = addonRow({ sourceId: "addon-1", name: "4K", behaviorHints: { videoSize: 8_000_000_000 } });
     const other = addonRow({ sourceId: "addon-2", name: "1080p" });

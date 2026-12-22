@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "./api";
 import { useLibraryBrowse, type LibraryBrowse } from "./use-library-browse";
+import type { BrowseResult } from "./types";
 
 const emptyPage = { path: "Films", items: [], total: 0, pending: false };
 const noFail = () => undefined;
@@ -98,5 +99,19 @@ describe("useLibraryBrowse grouping", () => {
     await waitForCalls(5);
     expect(vi.mocked(api.browse).mock.calls[4]![0]).toMatchObject({ skip: 0 });
     expect(vi.mocked(api.browse).mock.calls[4]![0]).toMatchObject({ series: 42 });
+  });
+
+  it("refreshes every loaded row although one answer carries at most 120", async () => {
+    const rows = Array.from({ length: 200 }, (_, index) => ({ kind: "folder", name: `Row ${index}`, path: `Row ${index}` }) as unknown as BrowseResult["items"][number]);
+    vi.mocked(api.browse).mockImplementation(async ({ skip = 0, limit = 60 }) => ({ ...emptyPage, items: rows.slice(skip, skip + Math.min(limit, 120)), total: rows.length }));
+    await render();
+    await waitForCalls(1);
+    await act(async () => { await latest.load(undefined, 60); });
+    await act(async () => { await latest.load(undefined, 120); });
+    expect(latest.browse!.items).toHaveLength(180);
+
+    await act(async () => { await latest.refresh(180); });
+
+    expect(latest.browse!.items).toEqual(rows.slice(0, 180));
   });
 });

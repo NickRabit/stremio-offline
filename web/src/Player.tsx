@@ -2565,6 +2565,11 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
         else setSettingsOpen(false);
         return;
       }
+      if (event.key === "Escape" && sourcesOpen) {
+        event.preventDefault();
+        setSourcesOpen(false);
+        return;
+      }
       if (event.key === " " || event.key === "k") { event.preventDefault(); toggle(); }
       else if (event.key === "ArrowLeft") { event.preventDefault(); skipBackRef.current(10); }
       else if (event.key === "ArrowRight") { event.preventDefault(); void seekTo(timeRef.current + 10); }
@@ -2582,7 +2587,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, time, duration, browserFullscreen, settingsOpen, settingsView, stillAsk]);
+  }, [open, time, duration, browserFullscreen, settingsOpen, settingsView, sourcesOpen, stillAsk]);
 
   if (!open) return null;
   const toLibraryAction = <button className="player-action" disabled={downloadState === "busy"} onClick={() => void download()} title={t("save.toLibraryHint")} aria-label={t("save.toLibraryHint")}>
