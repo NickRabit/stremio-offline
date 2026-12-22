@@ -963,9 +963,13 @@ export function App() {
   const scanItem = async (itemPath: string) => {
     setMenuFor(null);
     try {
-      await api.startLibraryScan({ path: itemPath });
+      scanWanted.current = true;
+      const state = await api.startLibraryScan({ path: itemPath });
+      scanStatus.current = state.status;
       notify(t("library.scanItemStarted"));
-    } catch (error) { fail(error); }
+      // Followed to its end like a whole scan: the tile reads its new title only then.
+      applyScanState(state);
+    } catch (error) { scanWanted.current = false; fail(error); }
   };
   /** The mosaic on the home screen is scanned over prepared artwork, so a cover that is not
    *  for the living-room screen is kept out here, and everything below a folder with it. */
