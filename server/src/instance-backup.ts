@@ -20,9 +20,14 @@ const EVERY: Record<Exclude<BackupSchedule, "off">, number> = { daily: DAY_MS, w
 const DATABASE = "application.sqlite";
 const MANIFEST = "backup.json";
 const PARTIAL = ".partial-";
+const PARTIAL_NAME = /^\.partial-[0-9a-f]{12}$/;
+const FORMAT = "stremio-offline-instance";
+const STATE = "state.json";
 const NAME = /^\d{4}-\d{2}-\d{2}_\d{6}$/;
 /** Folders of `DATA_PATH` that cannot be rebuilt. Everything else there is a cache. */
-const FOLDERS = ["avatars", "library", "library-rename-intents", "media-server-secrets", "tracker-secrets"];
+/** Read together with the state file, which names the secrets and the libraries in them. */
+const STATE_FOLDERS = ["library-rename-intents", "media-server-secrets", "tracker-secrets"];
+const OTHER_FOLDERS = ["avatars", "library"];
 /** Every other file at the top is copied, so one added later is not forgotten here. */
 const skipped = (name: string) => name.startsWith(DATABASE) || name.startsWith("app.log") || name.startsWith(".")
   || name.endsWith(".tmp") || name.endsWith(".bak") || name.includes(".damaged-") || name === MANIFEST;
@@ -55,9 +60,39 @@ export interface InstanceBackupsOptions {
 
 const pad = (value: number) => String(value).padStart(2, "0");
 const nameOf = (at: Date) => `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}_${pad(at.getHours())}${pad(at.getMinutes())}${pad(at.getSeconds())}`;
+const reasonOf = (error: unknown) => error instanceof Error ? error.message : String(error);
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT";
 
-async function copyTree(from: string, to: string): Promise<number> {
+async function sizeOf(folder: string): Promise<number> {
+  let bytes = 0;
+  for (const entry of await readdir(folder, { withFileTypes: true }).catch(() => [])) {
+    const file = path.join(folder, entry.name);
+    if (entry.isDirectory()) bytes += await sizeOf(file);
+    else if (entry.isFile()) bytes += await stat(file).then((info) => info.size, () => 0);
+  }
+  return bytes;
+}
+
+/** The files of a folder in memory: reading them takes a moment even when writing the copy to
+ *  a slow disk does not, and the state file waits only for the reading. */
+async function readFiles(folder: string, keep: (name: string) => boolean): Promise<Array<{ name: string; data: Buffer }>> {
+  const entries = await readdir(folder, { withFileTypes: true }).catch((error: unknown) => {
+    if (missing(error)) return [];
+    throw error;
+  });
+  const files: Array<{ name: string; data: Buffer }> = [];
+  for (const entry of entries) {
+    if (!entry.isFile() || !keep(entry.name)) continue;
+    const data = await readFile(path.join(folder, entry.name)).catch((error: unknown) => {
+      if (missing(error) && entry.name !== STATE) return undefined;
+      throw error;
+    });
+    if (data) files.push({ name: entry.name, data });
+  }
+  return files;
+}
+
+async function copyTree(from: string, to: string, signal: AbortSignal): Promise<number> {
   const entries = await readdir(from, { withFileTypes: true }).catch((error: unknown) => {
     if (missing(error)) return undefined;
     throw error;
@@ -66,7 +101,8 @@ async function copyTree(from: string, to: string): Promise<number> {
   await mkdir(to, { recursive: true, mode: 0o700 });
   let bytes = 0;
   for (const entry of entries) {
-    if (entry.isDirectory()) bytes += await copyTree(path.join(from, entry.name), path.join(to, entry.name));
+    signal.throwIfAborted();
+    if (entry.isDirectory()) bytes += await copyTree(path.join(from, entry.name), path.join(to, entry.name), signal);
     else if (entry.isFile() && !entry.name.endsWith(".tmp")) bytes += await copyOne(path.join(from, entry.name), path.join(to, entry.name));
   }
   return bytes;
@@ -88,6 +124,7 @@ async function copyOne(from: string, to: string): Promise<number> {
 export class InstanceBackups {
   private current: Promise<InstanceBackup> | undefined;
   private failedAt: string | undefined;
+  private readonly stopping = new AbortController();
   private readonly now: () => number;
 
   constructor(private readonly options: InstanceBackupsOptions) { this.now = options.now ?? Date.now; }
@@ -99,8 +136,9 @@ export class InstanceBackups {
     });
     const found = await Promise.all(names.filter((name) => NAME.test(name)).map(async (name) => {
       try {
-        const { createdAt, bytes, version } = JSON.parse(await readFile(path.join(this.options.folder, name, MANIFEST), "utf8")) as Record<string, unknown>;
-        if (typeof createdAt !== "string" || Number.isNaN(Date.parse(createdAt))) return [];
+        const { format, createdAt, bytes, version } = JSON.parse(await readFile(path.join(this.options.folder, name, MANIFEST), "utf8")) as Record<string, unknown>;
+        // Somebody else's dated folder is neither offered nor pruned.
+        if (format !== FORMAT || typeof createdAt !== "string" || Number.isNaN(Date.parse(createdAt))) return [];
         return [{ name, createdAt, bytes: Number(bytes) || 0, version: String(version ?? "") }];
       } catch {
         return [];
@@ -109,13 +147,25 @@ export class InstanceBackups {
     return found.flat().sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt));
   }
 
+  /** Ends a backup in progress, so shutting down never waits for a slow disk. */
+  async stop(): Promise<void> {
+    this.stopping.abort(new Error("The server is shutting down."));
+    await this.current?.catch(() => undefined);
+  }
+
   async status(): Promise<InstanceBackupStatus> {
+    // The schedule has to stay changeable when the folder itself cannot be read.
+    const backups = await this.list().catch((error: unknown) => {
+      this.failedAt ??= new Date(this.now()).toISOString();
+      log("WARN", "The backup folder could not be read", { reason: reasonOf(error) });
+      return [];
+    });
     return {
       schedule: this.options.schedule(),
       kept: BACKUPS_KEPT,
       folder: this.options.folder,
       running: this.current !== undefined,
-      backups: await this.list(),
+      backups,
       ...(this.failedAt ? { failedAt: this.failedAt } : {}),
     };
   }
@@ -133,45 +183,70 @@ export class InstanceBackups {
 
   /** Takes a backup now. One already running is joined rather than doubled. */
   create(signal?: AbortSignal): Promise<InstanceBackup> {
-    this.current ??= this.take(signal).then((backup) => {
+    const either = AbortSignal.any([this.stopping.signal, ...(signal ? [signal] : [])]);
+    this.current ??= this.take(either).then((backup) => {
       this.failedAt = undefined;
       return backup;
     }, (error: unknown) => {
-      if (!signal?.aborted) this.failedAt = new Date(this.now()).toISOString();
+      if (!either.aborted) {
+        this.failedAt = new Date(this.now()).toISOString();
+        log("WARN", "The server's data could not be backed up", { reason: reasonOf(error) });
+      }
       throw error;
     }).finally(() => { this.current = undefined; });
     return this.current;
   }
 
-  private async take(signal?: AbortSignal): Promise<InstanceBackup> {
+  private async take(signal: AbortSignal): Promise<InstanceBackup> {
     const { dataDir, folder, database, version } = this.options;
     const startedAt = this.now();
+    signal.throwIfAborted();
+    for (const name of [...STATE_FOLDERS, ...OTHER_FOLDERS]) {
+      if (!path.relative(path.join(dataDir, name), folder).startsWith("..")) throw new Error(`The backup folder must not be inside ${name}.`);
+    }
     await mkdir(folder, { recursive: true, mode: 0o700 });
     await this.sweepPartial();
     await this.requireSpace();
     const partial = path.join(folder, `${PARTIAL}${randomBytes(6).toString("hex")}`);
     await mkdir(partial, { mode: 0o700 });
+    const giveUp = new AbortController();
+    let copying: Promise<void> | undefined;
     try {
       await this.options.flush();
-      let bytes = 0;
+      const files: Array<{ name: string; data: Buffer }> = [];
+      const target = path.join(partial, DATABASE);
+      // The database's moment is fixed and the state file read while neither can change.
       await this.options.betweenStateWrites(async () => {
-        for (const entry of await readdir(dataDir, { withFileTypes: true })) {
-          if (entry.isFile() && !skipped(entry.name)) bytes += await copyOne(path.join(dataDir, entry.name), path.join(partial, entry.name));
+        if (database) {
+          await new Promise<void>((resolve, reject) => {
+            copying = (this.options.copyDatabase ?? backupDatabase)(database.info, target, { signal: AbortSignal.any([signal, giveUp.signal]), onSnapshot: resolve });
+            copying.then(resolve, reject);
+          });
         }
-        for (const name of FOLDERS) bytes += await copyTree(path.join(dataDir, name), path.join(partial, name));
+        files.push(...await readFiles(dataDir, (name) => !skipped(name)));
+        for (const name of STATE_FOLDERS) {
+          for (const file of await readFiles(path.join(dataDir, name), (entry) => !entry.endsWith(".tmp"))) files.push({ name: path.join(name, file.name), data: file.data });
+        }
       });
-      signal?.throwIfAborted();
-      if (database) {
-        const target = path.join(partial, DATABASE);
-        await (this.options.copyDatabase ?? backupDatabase)(database.info, target, signal);
+      if (!files.some(({ name }) => name === STATE)) throw new Error(`${STATE} is missing.`);
+      let bytes = 0;
+      for (const { name, data } of files) {
+        signal.throwIfAborted();
+        await mkdir(path.dirname(path.join(partial, name)), { recursive: true, mode: 0o700 });
+        await writeFile(path.join(partial, name), data, { mode: 0o600 });
+        bytes += data.length;
+      }
+      for (const name of OTHER_FOLDERS) bytes += await copyTree(path.join(dataDir, name), path.join(partial, name), signal);
+      if (copying) {
+        await copying;
         await chmod(target, 0o600);
         bytes += (await stat(target)).size;
       }
-      signal?.throwIfAborted();
+      signal.throwIfAborted();
       const at = new Date(this.now());
       const backup: InstanceBackup = { name: nameOf(at), createdAt: at.toISOString(), bytes, version };
       await writeFile(path.join(partial, MANIFEST), JSON.stringify({
-        format: "stremio-offline-instance",
+        format: FORMAT,
         createdAt: backup.createdAt,
         version,
         ...(database ? { schemaVersion: database.info.schemaVersion } : {}),
@@ -183,17 +258,21 @@ export class InstanceBackups {
       await this.prune();
       return backup;
     } catch (error) {
+      giveUp.abort();
+      await copying?.catch(() => undefined);
       await rm(partial, { recursive: true, force: true }).catch(() => undefined);
-      if (!signal?.aborted) log("WARN", "The server's data could not be backed up", { reason: error instanceof Error ? error.message : String(error) });
       throw error;
     }
   }
 
   private async requireSpace(): Promise<void> {
-    const { folder, database } = this.options;
-    if (!database) return;
-    const wal = await stat(`${database.info.file}-wal`).then((file) => file.size, () => 0);
-    const needed = (await stat(database.info.file)).size + wal;
+    const { dataDir, folder, database } = this.options;
+    const sizes = [...STATE_FOLDERS, ...OTHER_FOLDERS].map((name) => sizeOf(path.join(dataDir, name)));
+    let needed = (await Promise.all(sizes)).reduce((sum, size) => sum + size, 0);
+    for (const entry of await readdir(dataDir, { withFileTypes: true })) {
+      if (entry.isFile() && !skipped(entry.name)) needed += await stat(path.join(dataDir, entry.name)).then((file) => file.size, () => 0);
+    }
+    if (database) needed += (await stat(database.info.file)).size + await stat(`${database.info.file}-wal`).then((file) => file.size, () => 0);
     const free = await (this.options.freeBytes ?? (async (at) => {
       const disk = await statfs(at);
       return disk.bavail * disk.bsize;
@@ -204,7 +283,7 @@ export class InstanceBackups {
 
   private async sweepPartial(): Promise<void> {
     for (const name of await readdir(this.options.folder)) {
-      if (name.startsWith(PARTIAL)) await rm(path.join(this.options.folder, name), { recursive: true, force: true });
+      if (PARTIAL_NAME.test(name)) await rm(path.join(this.options.folder, name), { recursive: true, force: true });
     }
   }
 

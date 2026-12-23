@@ -1,26 +1,87 @@
 # Backing up and restoring
 
-There are two different things called a backup, and they protect different data.
+The server backs itself up once a week, without stopping. What you still have to do
+is get those copies onto another disk, because a backup on the disk that just died
+is no use.
 
-| | Settings export | Instance backup |
+There is also a settings export, which is something else:
+
+| | Server backup | Settings export |
 | --- | --- | --- |
-| How | **Settings → Backup → Export settings** in the app | A copy of the `DATA_PATH` folder |
-| Holds | App settings, addons and their order, save rules, source selection rules, library names and roots, media servers without their sign-ins, the administrator's own preferences | Everything the server remembers |
-| Accounts, favourites, resume positions | No | Yes |
-| Match history, followed series, queue | No | Yes |
-| Media | No | No — back the library folders up separately |
-| Use it for | Moving the configuration to a new instance | Getting this instance back after a disk failure |
+| Where | **Settings → Backup → Server backup** | **Settings → Backup → Export settings** |
+| Holds | Accounts, settings, watch history, library matches, lists, followed series and the download queue | App settings, addons and their order, save rules, source selection rules, library names and folders, media servers without their sign-ins, the administrator's own preferences |
+| Accounts, favourites, resume positions | Yes | No |
+| Match history, followed series, queue | Yes | No |
+| Films and pictures | No, back your library folders up separately | No |
+| Good for | Getting this server back after a disk failure | Moving the settings to a new server, or showing them to somebody |
 
-Both contain secrets in the clear: personalized addon URLs, the Real-Debrid token,
-the TMDB key and the MDBList key, and the instance backup also holds the account
-password hashes. Store them like passwords. The settings export is described in
+A server backup has secrets in it: addon URLs with your keys, the Real-Debrid token,
+the TMDB and MDBList keys, password hashes, and usually the key to your media server
+sign-ins. Look after it like a password. The export can be locked with a password or
+made without secrets; see
 [Backing up the configuration](downloads.md#backing-up-the-configuration).
+
+## Server backups
+
+**Settings → Backup → Server backup** lets you choose **Every week** (the default),
+**Every day** or **Never**, shows the last backup, and has a **Back up now** button.
+If the last one failed, it says so there and the log has the reason.
+
+Each backup is a folder named after the date and time, such as
+`2026-12-23_030000`, in `DATA_PATH/backups`. The newest four are kept. One is about
+as big as your `application.sqlite` plus a few small files, usually tens of
+megabytes. If there isn't room for at least two such copies, the backup is refused
+rather than filling the disk.
+
+While the server runs, the database is copied with SQLite's own backup, so the copy
+is complete even if somebody is watching or downloading at that moment. Then it is
+checked. A backup that didn't finish never appears in the list.
+
+Not included: films, pictures the server can get or make again, the log, and
+`migration-backup/`. If you set `MEDIA_SERVER_KEY_FILE`, the key stays where you put
+it and you have to back it up yourself. The desktop apps keep theirs outside the
+data folder too, in a file named `media-server.key` right next to it. Without it the saved sign-ins to media
+servers and Trakt can't be read, and you would sign in again.
+
+### Getting them off the machine
+
+On a Synology, add `docker/stremio-offline/data/backups` to a Hyper Backup task.
+You don't have to stop anything. Elsewhere, point your backup tool or `rsync` at the
+same folder:
+
+```sh
+rsync -a --exclude '.partial-*' data/backups/ user@other-machine:/backup/stremio-offline/
+```
+
+A folder starting with `.partial-` is a backup that is just being made. If one ends up
+in your copy, ignore it.
+
+Or let the server write them straight to another disk:
+
+1. Create the folder, for example `/volume2/stremio-offline-backups`. The user from
+   `PUID`/`PGID` has to be able to write to it. Every server needs its own.
+2. In your Compose file uncomment the line with `/backups` under `volumes:`
+
+   ```yaml
+   - "${BACKUP_PATH:-/volume2/stremio-offline-backups}:/backups"
+   ```
+
+3. Add this to `.env`:
+
+   ```dotenv
+   BACKUP_DIR=/backups
+   BACKUP_PATH=/volume2/stremio-offline-backups
+   ```
+
+4. Run `docker compose up -d`, then press **Back up now** and look into the folder.
+   Without the volume line the backups would stay inside the container and disappear
+   with it.
 
 ## What lives in `DATA_PATH`
 
 | Path | Holds | Back it up? |
 | --- | --- | --- |
-| `application.sqlite` (with `-wal`/`-shm`) | The image link registry, hourly picture and provider-call counts, activity history, traffic events, library match history and episode metadata, library file facts, `file_fingerprints`, artwork recency, first-seen library file dates, external id links, film series membership, lists with their titles and shares, followed series and automatic-download decisions, the download queue and history, TMDB id mappings, and each account's favourites, resume positions, watchlist, watched-series markers and remote-media state | **Yes** — copy it with the rest of `DATA_PATH` while the server is stopped |
+| `application.sqlite` (with `-wal`/`-shm`) | The image link registry, hourly picture and provider-call counts, activity history, traffic events, library match history and episode metadata, library file facts, `file_fingerprints`, artwork recency, first-seen library file dates, external id links, film series membership, lists with their titles and shares, followed series and automatic-download decisions, the download queue and history, TMDB id mappings, and each account's favourites, resume positions, watchlist, watched-series markers and remote-media state | **Yes** — never by copying the live file; use a server backup or stop the server first |
 | `state.json` | Accounts, grants, libraries, settings, addons, and each account's preferences, addon order, browse and search history, and follow defaults. When `application.sqlite` exists, the hot personal collections live in the database instead | **Yes** — cannot be rebuilt |
 | `media-server.key` | Key that decrypts saved Jellyfin, Emby, Plex and Trakt sign-ins. Present only when the server created it; a deployment that sets `MEDIA_SERVER_KEY_FILE` keeps the key at that path instead | **Yes** — without it those logins cannot be read |
 | `media-server-secrets/`, `tracker-secrets/` | Encrypted sign-ins to media servers and to Trakt | **Yes** — together with the key and `state.json` |
@@ -35,6 +96,7 @@ password hashes. Store them like passwords. The settings export is described in
 | `migration-backup/` | The pre-migration `state-*.json`, `images/index.json`, `image-stats.json`, `provider-stats.json`, `stats.json`, `activity.json`, `follows.json`, `downloads.json`, `artwork/index.json`, `library-seen.json`, `external-ids.json` and library metadata files | Optional — safe to delete once the migration is satisfactory |
 | `remote-images/` | Cached Jellyfin and Emby posters | **No** — refetched on demand |
 | `app.log` | The log | No |
+| `backups/` | The server's own backups | **Yes** — this is the folder to copy elsewhere |
 | `*.damaged-*` | A state file that could not be read at start, kept aside | Keep until you have looked at it |
 | `state.json.v1.bak` and other `*.bak` | Copies taken before a migration | Keep while a rollback is possible |
 
@@ -43,11 +105,11 @@ The media folders behind your libraries and the download directory are not in
 media to the same paths, or point the libraries at their new folders afterwards
 ([Libraries → Re-root](libraries.md#re-root)).
 
-## Taking an instance backup
+## Copying the whole folder instead
 
-The files are written independently while the server runs, so a copy taken
-while it is busy can catch one file before a change and another after it.
-Take the copy with the server stopped:
+If you also want the pictures and caches, or your version is older than 0.8.8, copy
+all of `DATA_PATH` with the server stopped. Don't copy it while the server runs: one
+file could be from before a change and another from after it.
 
 ```sh
 docker compose stop
@@ -55,12 +117,33 @@ cp -a data /backup/stremio-offline-data-$(date +%Y%m%d)
 docker compose start
 ```
 
-On a Synology, stop the project in Container Manager, let Hyper Backup (or a
-scheduled task) copy the data folder, then start the project again. Give the
-server the few seconds it takes to stop: on the way out it writes the accounts,
-the library metadata and the library operations that are still waiting in
-memory. A graceful shutdown also flushes pending database-backed statistics;
-an abrupt termination can lose updates that had not yet been flushed.
+On a Synology the same thing can run by itself. In **Control Panel → Task
+Scheduler** create a scheduled task with a user-defined script, run it as `root`,
+and change the two paths:
+
+```sh
+#!/bin/sh
+DATA=/volume1/docker/stremio-offline/data
+TARGET=/volume2/backup/stremio-offline
+
+set -e
+[ -f "$DATA/state.json" ] || { echo "No server data in $DATA"; exit 1; }
+[ -d "$TARGET" ] || { echo "$TARGET does not exist"; exit 1; }
+NEW="$TARGET/$(date +%Y-%m-%d_%H%M%S)"
+
+trap 'docker start stremio-offline' EXIT
+docker stop --time 60 stremio-offline
+rsync -a --exclude backups/ "$DATA/" "$NEW.unfinished/"
+mv "$NEW.unfinished" "$NEW"
+```
+
+Create the target folder first. Every run makes a new dated copy and never touches the
+older ones, so delete those you no longer need. The server starts again even when the
+copy fails. Give it the few seconds it takes to stop, because that is when it writes
+down what it still has in memory. Put `TARGET` on another disk, or let Hyper Backup
+pick it up from there.
+
+### What is in the database
 
 The picture and provider-call statistics, traffic events, activity history,
 library file facts, TMDB id mappings, film series membership, artwork recency,
@@ -85,13 +168,42 @@ the whole data folder from a backup, including `application.sqlite` and its
 
 ## Restoring
 
+From a server backup:
+
 1. Stop the server.
-2. Put the media back at the paths the libraries had, if it was lost too.
-3. Replace `DATA_PATH` with the backup (keep the broken folder aside until the
-   restored instance works).
-4. Start the server. A move or copy that was in progress when the backup was
-   taken is finished from its record, an interrupted scan resumes, and queued
-   downloads continue from their `.part` files where those survived.
+2. Rename the current data folder, for example to `data-old`, and keep it until you
+   know the restored server works. Create an empty `data` folder in its place.
+3. Copy everything **from inside** the backup folder (`2026-12-23_030000/`) into
+   `data`. Don't copy it over the old folder: a leftover `application.sqlite-wal`
+   belongs to the old database and would damage the restored one.
+4. If you keep the key elsewhere, or you are restoring a desktop app, put
+   `media-server.key` back where it was.
+5. Put the media back at the same paths, if you lost it too.
+6. Start the server. Posters and thumbnails come back by themselves.
+
+The same in a terminal, in the folder with your Compose file. `BACKUP` is wherever the
+backup is now:
+
+```sh
+BACKUP=./data-old/backups/2026-12-23_030000
+
+docker compose stop &&
+mv data data-old &&
+mkdir data &&
+sudo cp -a "$BACKUP/." data/ &&
+test -f data/state.json &&
+docker compose start
+```
+
+If any step fails, the rest doesn't run and the server stays stopped. If there already
+is a `data-old`, move it away first.
+
+From a copy of the whole folder, put the copy in place of `data` while the server is
+stopped.
+
+A move or copy that was running when the backup was taken is finished from its
+record, an interrupted scan resumes, and queued downloads continue from their `.part`
+files if those survived.
 
 A backup restored onto a newer version is migrated on start. Restoring a backup
 onto an *older* version than the one that wrote it is not supported; see

@@ -2061,7 +2061,7 @@ export const ptBR: Catalog = {
   "settings.exportKind.encrypted": "Tudo, protegido por senha",
   "settings.exportKind.redacted": "Para compartilhar, sem segredos",
   "settings.exportEncryptedHint": "Sem a senha ninguém consegue abrir o arquivo, nem você. Guarde a senha em outro lugar.",
-  "settings.exportRedactedHint": "Tokens, chaves, endereços dos complementos além do nome do servidor e endereços dos servidores de mídia ficam de fora. Serve para uma pergunta em um fórum ou um relato de erro; não pode ser importado.",
+  "settings.exportRedactedHint": "Ficam de fora tokens, chaves, endereços dos servidores de mídia, nomes e pastas das bibliotecas e, dos endereços dos complementos, tudo menos o domínio. Serve para uma pergunta em um fórum ou um relato de erro. Não pode ser importado.",
   "settings.exportPassword": "Senha do arquivo",
   "settings.importPasswordTitle": "Backup protegido",
   "settings.importPasswordLabel": "Senha do backup",

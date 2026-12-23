@@ -1321,8 +1321,9 @@ app.use("/api/client-log/bundle", express.json({ limit: "1mb" }));
 // parser sits above the route's 8 MiB ceiling so an over-limit body still gets the key.
 const mediaImportBody = express.json({ limit: "9mb" });
 const listImportBody = express.json({ limit: "3mb" });
-// A settings backup carries the media servers too, and encrypting it adds a third.
-const settingsImportBody = express.json({ limit: "12mb" });
+// A settings backup carries the media servers too, and encrypting it adds a third. Whatever
+// this server exports has to fit back in.
+const settingsImportBody = express.json({ limit: "32mb" });
 const isMediaServerImportPath = (path: string): boolean => {
   const trimmed = path.length > 1 && path.endsWith("/") ? path.slice(0, -1) : path;
   return trimmed.toLowerCase() === "/api/media-servers/import";
@@ -2110,7 +2111,11 @@ const instanceBackups = new InstanceBackups({
   version: build.version,
   database,
   schedule: () => store.settings().instanceBackup ?? DEFAULT_BACKUP_SCHEDULE,
-  flush: () => Promise.allSettled([flushDatabaseStores(), libraryOps.flush(), store.flush()]),
+  flush: async () => {
+    await flushDatabaseStores();
+    // What cannot be rebuilt has to be on disk, or the copy would pass off old data as new.
+    await Promise.all([queue.flush(), followStore.flush(), metaStore.flush(), libraryOps.flush(), store.flush()]);
+  },
   betweenStateWrites: (work) => store.betweenWrites(work),
 });
 const maintenance = createMaintenance({
@@ -4363,7 +4368,7 @@ const shutdown = createShutdown({
       log("INFO", "Sources of running playback kept for the restart", { sessions: sids.size });
     }
   },
-  flushes: [() => filmSeriesBackfill.stop(), () => notificationSender.stop(), () => trackerShutdown(), flushDatabaseStores, () => libraryOps.flush(), () => libraryScan.flush(), () => mediaServerGuard.close(), () => closePlaybackReporting(playbackReports, mediaServers)],
+  flushes: [() => instanceBackups.stop(), () => filmSeriesBackfill.stop(), () => notificationSender.stop(), () => trackerShutdown(), flushDatabaseStores, () => libraryOps.flush(), () => libraryScan.flush(), () => mediaServerGuard.close(), () => closePlaybackReporting(playbackReports, mediaServers)],
   lateFlushes: [flushDatabaseStores],
   store,
   closeStorage: async () => {

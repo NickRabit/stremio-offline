@@ -11,6 +11,12 @@ const PAGES_PER_STEP = wal ? 0x7fffffff : 1000;
 const from = new DatabaseSync(source, { readOnly: true });
 try {
   from.exec("PRAGMA busy_timeout = 5000");
+  if (wal) {
+    // A read inside a transaction fixes the moment; the copy below keeps to it.
+    from.exec("BEGIN");
+    from.prepare("SELECT count(*) FROM sqlite_schema").get();
+  }
+  parentPort?.postMessage("snapshot");
   await backup(from, target, { rate: PAGES_PER_STEP });
 } finally {
   from.close();

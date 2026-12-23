@@ -10,7 +10,9 @@ import type { BackupSchedule, InstanceBackupStatus } from "./types";
 
 const RUNNING_POLL_MS = 2_000;
 const PASSWORD_MIN = 8;
+const PASSWORD_MAX = 1024;
 const ENCRYPTED_FORMAT = "stremio-offline-settings-encrypted";
+const REDACTED_FORMAT = "stremio-offline-settings-redacted";
 type ExportKind = "plain" | "encrypted" | "redacted";
 
 const when = (iso: string) => new Date(iso).toLocaleString(localeTag(), { dateStyle: "medium", timeStyle: "short" });
@@ -19,7 +21,7 @@ const isEncrypted = (value: unknown) => (value as { format?: unknown } | null)?.
 /** Copies of the whole server, taken by the server itself while it runs. */
 export function ServerBackupSettings({ onError }: { onError(error: unknown): void }) {
   const [status, setStatus] = useState<InstanceBackupStatus | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(true);
   const report = useRef(onError);
   report.current = onError;
   const act = useCallback(async (request: () => Promise<InstanceBackupStatus>) => {
@@ -36,6 +38,7 @@ export function ServerBackupSettings({ onError }: { onError(error: unknown): voi
     return () => window.clearTimeout(timer);
   }, [status]);
   const last = status?.backups[0];
+  const lost = !status && !busy;
   return <section className="panel settings-section backup-section server-backup-section">
     <SettingsSectionHead icon={<Database/>} title={t("serverBackup.title")} text={t("serverBackup.text")}/>
     <p>{t("serverBackup.body", { count: status?.kept ?? 4 })}</p>
@@ -53,7 +56,9 @@ export function ServerBackupSettings({ onError }: { onError(error: unknown): voi
     {status?.failedAt && !status.running && <p className="login-error" role="alert">{t("serverBackup.failed", { when: when(status.failedAt) })}</p>}
     {status && <p className="server-backup-folder">{t("serverBackup.folder", { folder: status.folder })}</p>}
     <p className="notice">{t("serverBackup.warning")}</p>
-    <div className="setting-actions"><button disabled={!status || busy || status.running} onClick={() => void act(api.createBackup)}><Database/> {t("serverBackup.now")}</button></div>
+    <div className="setting-actions">{lost
+      ? <button onClick={() => void act(api.backups)}>{t("common.retry")}</button>
+      : <button disabled={!status || busy || status.running} onClick={() => void act(api.createBackup)}><Database/> {t("serverBackup.now")}</button>}</div>
   </section>;
 }
 
@@ -104,6 +109,10 @@ export function SettingsBackupSection({ onImported, onNotify, onError }: {
       const backup = kind === "encrypted" ? await api.exportEncryptedSettings(password)
         : kind === "redacted" ? await api.exportRedactedSettings()
           : await api.exportSettings();
+      // A server that knows nothing of the kind chosen would answer with the readable export,
+      // and that must not be saved under a name that says it is safe to share.
+      const expected = kind === "encrypted" ? ENCRYPTED_FORMAT : kind === "redacted" ? REDACTED_FORMAT : undefined;
+      if (expected && (backup as { format?: unknown }).format !== expected) throw new Error(t("err.backupFormat"));
       const url = URL.createObjectURL(new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" }));
       const link = document.createElement("a");
       link.href = url;
@@ -168,7 +177,7 @@ export function SettingsBackupSection({ onImported, onNotify, onError }: {
       </select>
     </SettingControl>
     {kind === "encrypted" && <SettingControl title={t("settings.exportPassword")} text={t("err.backupPasswordShort", { count: PASSWORD_MIN })}>
-      <input type="password" autoComplete="new-password" aria-label={t("settings.exportPassword")} disabled={busy} value={password} onChange={(event) => setPassword(event.target.value)}/>
+      <input type="password" autoComplete="new-password" maxLength={PASSWORD_MAX} aria-label={t("settings.exportPassword")} disabled={busy} value={password} onChange={(event) => setPassword(event.target.value)}/>
     </SettingControl>}
     <p className="notice">{t(kind === "plain" ? "settings.backupWarning" : kind === "encrypted" ? "settings.exportEncryptedHint" : "settings.exportRedactedHint")}</p>
     <div className="setting-actions">

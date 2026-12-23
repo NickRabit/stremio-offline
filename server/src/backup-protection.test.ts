@@ -10,18 +10,28 @@ import type { AddonRecord } from "./types.js";
 const addon = (manifestUrl: string): AddonRecord => ({
   key: "a", manifestUrl, role: "both", enabled: true, globalSearch: true, addedAt: "2026-01-01T00:00:00.000Z",
   manifest: { id: "a", name: "A", version: "1.0.0", resources: [] },
-  downloadSettings: { movie: { subfolder: "", layout: "flat" }, series: { subfolder: "", layout: "flat" } },
+  homeCatalogs: ["catalog-secret"],
+  downloadSettings: { movie: { subfolder: "folder-secret", layout: "flat" }, series: { subfolder: "", layout: "flat" } },
 });
-const SECRETS = ["rd-secret", "tmdb-secret", "mdb-secret", "trakt-secret", "path-secret", "query-secret", "user-secret", "pass-secret", "203.0.113.0", "media.home.example", "server-secret", "account-secret", "Ada's Plex", "/Users/ada"];
+const SECRETS = ["rd-secret", "tmdb-secret", "mdb-secret", "trakt-secret", "path-secret", "query-secret", "user-secret", "pass-secret", "203.0.113.0", "media.home.example", "server-secret", "account-secret", "Ada's Plex", "/volume1/homes/ada",
+  "host-secret", "192.168.7.9", "family-nas", "Ada films", "catalog-secret", "folder-secret", "Date night", "remote-secret", "uuid-secret", "Living room", "My rules"];
 const backup = () => createSettingsBackup(
-  { ...defaultSettings(), realDebridToken: "rd-secret", tmdbApiKey: "tmdb-secret", mdblistApiKey: "mdb-secret", traktClientId: "trakt-secret", homeNetworks: ["203.0.113.0/24"] },
+  { ...defaultSettings(), realDebridToken: "rd-secret", tmdbApiKey: "tmdb-secret", mdblistApiKey: "mdb-secret", traktClientId: "trakt-secret", homeNetworks: ["203.0.113.0/24"],
+    homeLayout: { order: ["resume", "feed:catalog-secret"], hidden: [], feeds: ["catalog-secret"], spotlight: ["feed:catalog-secret"],
+      filters: [{ id: "abcdefgh1234", name: "Date night", type: "movie", libraries: ["lib1"], genres: [], watched: "any", sort: "random" } as never] } },
   [
     addon("https://addon.example:8443/path-secret/manifest.json?key=query-secret"),
     addon("https://user-secret:pass-secret@login.example/manifest.json"),
     addon("https://plain.example/manifest.json"),
+    addon("https://host-secret.addons.example/manifest.json"),
+    addon("http://192.168.7.9:7000/manifest.json"),
+    addon("http://family-nas.local/manifest.json"),
   ],
-  [{ id: "lib1", name: "Films", type: "movie", root: "/Users/ada/Films" } as never],
-  { version: 1, connections: [{ id: `mconn_${"1".repeat(32)}`, provider: "plex", name: "Ada's Plex", baseUrl: "https://media.home.example", allowLan: false, allowLoopback: false, serverId: "server-secret", accountId: "account-secret" }], libraries: [] },
+  [{ id: "lib1", name: "Ada films", type: "movie", root: "/volume1/homes/ada/Films" } as never],
+  { version: 1, connections: [{ id: `mconn_${"1".repeat(32)}`, provider: "plex", name: "Ada's Plex", baseUrl: "https://media.home.example", allowLan: false, allowLoopback: false, serverId: "server-secret", accountId: "account-secret" }],
+    libraries: [{ id: `rlib_${"2".repeat(32)}`, connectionId: `mconn_${"1".repeat(32)}`, remoteId: "remote-secret", remoteUuid: "uuid-secret", name: "Living room", type: "movie", order: 0,
+      showOnHome: true, showInContinueWatching: true, enabled: true, downloadSettings: { movie: { subfolder: "folder-secret", layout: "flat" }, series: { subfolder: "", layout: "flat" } } }] },
+  { profiles: [{ id: "custom", revision: 1, template: "rules", name: "My rules", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z" } as never], deletedIds: [] },
 );
 
 test("a redacted export keeps the setup and none of the secrets", () => {
@@ -31,11 +41,15 @@ test("a redacted export keeps the setup and none of the secrets", () => {
   const text = JSON.stringify(redacted);
   for (const secret of SECRETS) assert.equal(text.includes(secret), false, secret);
   assert.deepEqual((redacted.addons as Array<{ manifestUrl: string }>).map((item) => item.manifestUrl), [
-    "https://addon.example:8443/[hidden]/manifest.json",
+    "https://addon.example/[hidden]/manifest.json",
     "https://login.example/[hidden]/manifest.json",
-    "https://plain.example/manifest.json",
+    "https://plain.example/[hidden]/manifest.json",
+    "https://[hidden].addons.example/[hidden]/manifest.json",
+    "http://[hidden]/manifest.json",
+    "http://[hidden]/manifest.json",
   ]);
-  assert.equal((redacted.libraries as Array<{ root: string }>)[0]?.root, "/Users/[hidden]/Films");
+  const settings = redacted.settings as { homeLayout: { order: string[] } };
+  assert.deepEqual(settings.homeLayout.order, ["resume", "[hidden]"]);
 });
 
 test("a redacted export shows which keys are missing", () => {

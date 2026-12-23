@@ -142,7 +142,7 @@ test("a backup that fails leaves nothing under a backup's name, and the older on
 
 test("a copy cut off by a stopped server is swept by the next one", async (t) => {
   const { backups, folder } = await setup(t);
-  await mkdir(path.join(folder, ".partial-old"), { recursive: true });
+  await mkdir(path.join(folder, ".partial-0123456789ab"), { recursive: true });
   const { name } = await backups.create();
   assert.deepEqual(await readdir(folder), [name]);
 });
@@ -152,8 +152,81 @@ test("stopping the pass ends the copy without calling it a failure", async (t) =
   const controller = new AbortController();
   controller.abort();
   await assert.rejects(backups.create(controller.signal));
+  assert.equal(await present(folder), false);
+  assert.equal((await backups.status()).failedAt, undefined);
+});
+
+test("the database copy holds the moment the state file was read, not a later one", async (t) => {
+  let database: AppDatabase | undefined;
+  const { backups, folder, database: opened } = await setup(t, {
+    betweenStateWrites: async (work) => {
+      await work();
+      await database!.run("DELETE FROM items");
+    },
+  });
+  database = opened;
+  await database.run("INSERT INTO items (text) VALUES ('of an account removed right after')");
+  const { name } = await backups.create();
+  const copy = new DatabaseSync(path.join(folder, name, "application.sqlite"), { readOnly: true });
+  try { assert.equal(Number(copy.prepare("SELECT count(*) AS n FROM items").get()?.n), 1); } finally { copy.close(); }
+});
+
+test("the state file waits for the reading, not for a slow copy", async (t) => {
+  const order: string[] = [];
+  let finish = () => {};
+  const { backups } = await setup(t, {
+    betweenStateWrites: async (work) => { await work(); order.push("released"); finish(); },
+    copyDatabase: async (_info, target, options) => {
+      options?.onSnapshot?.();
+      await new Promise<void>((resolve) => { finish = resolve; });
+      await writeFile(target, "copy");
+      order.push("copied");
+    },
+  });
+  await backups.create();
+  assert.deepEqual(order, ["released", "copied"]);
+});
+
+test("a backup is refused when what it needs did not reach the disk", async (t) => {
+  const unwritten = await setup(t, { flush: async () => { throw new Error("queue not saved"); } });
+  await assert.rejects(unwritten.backups.create(), /queue not saved/);
+  const stateless = await setup(t);
+  await rm(path.join(stateless.dataDir, "state.json"));
+  await assert.rejects(stateless.backups.create(), /state\.json is missing/);
+  assert.deepEqual(await readdir(stateless.folder), []);
+  assert.ok((await stateless.backups.status()).failedAt);
+});
+
+test("a backup folder inside a copied one is refused", async (t) => {
+  const { dataDir, backups } = await setup(t);
+  const inside = new InstanceBackups({ ...(backups as unknown as { options: InstanceBackupsOptions }).options, folder: path.join(dataDir, "library", "backups") });
+  await assert.rejects(inside.create(), /must not be inside library/);
+});
+
+test("stopping the server ends a manual backup too", async (t) => {
+  const { backups, folder } = await setup(t, {
+    copyDatabase: (_info, _target, options) => new Promise((_resolve, reject) => {
+      options?.onSnapshot?.();
+      if (options?.signal?.aborted) reject(new Error("aborted"));
+      options?.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+    }),
+  });
+  const running = assert.rejects(backups.create());
+  while (!(await readdir(folder).catch(() => [])).length) await new Promise((resolve) => setImmediate(resolve));
+  await backups.stop();
+  await running;
   assert.deepEqual(await readdir(folder), []);
   assert.equal((await backups.status()).failedAt, undefined);
+});
+
+test("another program's folders are neither listed, pruned nor swept", async (t) => {
+  const { backups, folder, clock } = await setup(t);
+  const theirs = ["2020-01-01_000000", ".partial-archive"];
+  for (const name of theirs) await mkdir(path.join(folder, name), { recursive: true });
+  await writeFile(path.join(folder, theirs[0]!, "backup.json"), JSON.stringify({ createdAt: "2020-01-01T00:00:00Z" }));
+  for (let index = 0; index <= BACKUPS_KEPT; index += 1) { await backups.create(); clock.now += HOUR; }
+  for (const name of theirs) assert.equal(await present(path.join(folder, name)), true, name);
+  assert.equal((await backups.list()).length, BACKUPS_KEPT);
 });
 
 test("only the newest backups are kept, and nothing else in the folder is touched", async (t) => {

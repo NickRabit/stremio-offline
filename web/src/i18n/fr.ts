@@ -2061,7 +2061,7 @@ export const fr: Catalog = {
   "settings.exportKind.encrypted": "Tout, protégé par mot de passe",
   "settings.exportKind.redacted": "À partager, sans secrets",
   "settings.exportEncryptedHint": "Sans le mot de passe, personne ne peut ouvrir le fichier, vous non plus. Conservez-le ailleurs.",
-  "settings.exportRedactedHint": "Les jetons, les clés, les adresses des extensions hormis le nom du serveur et les adresses des serveurs multimédias sont retirés. Prévu pour une question sur un forum ou un rapport de bug ; il ne peut pas être importé.",
+  "settings.exportRedactedHint": "Sont retirés les jetons, les clés, les adresses des serveurs multimédias, les noms et dossiers des bibliothèques et, dans les adresses des extensions, tout sauf le domaine. Pratique pour une question sur un forum ou un rapport de bug. Il ne peut pas être importé.",
   "settings.exportPassword": "Mot de passe du fichier",
   "settings.importPasswordTitle": "Sauvegarde protégée",
   "settings.importPasswordLabel": "Mot de passe de la sauvegarde",

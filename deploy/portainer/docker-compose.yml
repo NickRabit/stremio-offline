@@ -43,6 +43,8 @@ services:
     volumes:
       - "${DATA_PATH:-./data}:/data"
       - "${DOWNLOAD_PATH:-./downloads}:/downloads"
+      # Backups on another disk. Uncomment and set BACKUP_DIR=/backups.
+      # - "/path/to/backups:/backups"
       # A library you already have, read-only. Uncomment and set
       # LIBRARY_ROOTS=/downloads,/libraries/media. To move finished downloads into a
       # library without copying, mount their common parent as DOWNLOAD_PATH instead.

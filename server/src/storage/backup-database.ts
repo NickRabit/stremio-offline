@@ -5,11 +5,12 @@ import { Worker } from "node:worker_threads";
 const workerUrl = new URL(`./sqlite-backup-worker${extname(fileURLToPath(import.meta.url))}`, import.meta.url);
 
 /** Writes a consistent copy of the open database to `target`, off the main thread and off the
- *  application's own database worker, so neither waits for the disk. */
+ *  application's own database worker, so neither waits for the disk. `onSnapshot` runs once the
+ *  moment the copy will hold is fixed; what is written later is not in it. */
 export function backupDatabase(
   info: { file: string; journalMode: "wal" | "delete" },
   target: string,
-  signal?: AbortSignal,
+  { signal, onSnapshot }: { signal?: AbortSignal; onSnapshot?(): void } = {},
 ): Promise<void> {
   signal?.throwIfAborted();
   return new Promise<void>((resolve, reject) => {
@@ -17,7 +18,10 @@ export function backupDatabase(
     let done = false;
     const abort = () => { void worker.terminate(); };
     signal?.addEventListener("abort", abort, { once: true });
-    worker.once("message", () => { done = true; });
+    worker.on("message", (message: unknown) => {
+      if (message === "snapshot") onSnapshot?.();
+      else done = true;
+    });
     worker.once("error", reject);
     worker.once("exit", (code) => {
       signal?.removeEventListener("abort", abort);

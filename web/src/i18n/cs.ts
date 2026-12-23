@@ -2137,7 +2137,7 @@ export const cs: Catalog = {
   "settings.exportKind.encrypted": "Všechno, zamčené heslem",
   "settings.exportKind.redacted": "Pro sdílení, bez tajných údajů",
   "settings.exportEncryptedHint": "Bez hesla soubor nikdo neotevře, ani vy. Heslo si uložte jinam.",
-  "settings.exportRedactedHint": "Vynechají se tokeny, klíče, adresy doplňků kromě názvu serveru a adresy mediálních serverů. Hodí se k dotazu na fóru nebo k hlášení chyby, importovat ho nejde.",
+  "settings.exportRedactedHint": "Vynechají se tokeny, klíče, adresy mediálních serverů, názvy a složky knihoven a z adres doplňků všechno kromě domény. Hodí se k dotazu na fóru nebo k hlášení chyby. Importovat ho nejde.",
   "settings.exportPassword": "Heslo k souboru",
   "settings.importPasswordTitle": "Zamčená záloha",
   "settings.importPasswordLabel": "Heslo k záloze",

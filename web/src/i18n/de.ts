@@ -2061,7 +2061,7 @@ export const de: Catalog = {
   "settings.exportKind.encrypted": "Alles, mit Passwort geschützt",
   "settings.exportKind.redacted": "Zum Teilen, ohne Geheimnisse",
   "settings.exportEncryptedHint": "Ohne das Passwort kann niemand die Datei öffnen, auch Sie nicht. Bewahren Sie es an einem anderen Ort auf.",
-  "settings.exportRedactedHint": "Token, Schlüssel, Add-on-Adressen bis auf den Servernamen und Adressen der Medienserver werden weggelassen. Gedacht für eine Frage im Forum oder einen Fehlerbericht; ein Import ist nicht möglich.",
+  "settings.exportRedactedHint": "Weggelassen werden Token, Schlüssel, Adressen der Medienserver, Namen und Ordner der Bibliotheken und von den Add-on-Adressen alles außer der Domain. Gut für eine Frage im Forum oder einen Fehlerbericht. Importieren lässt sich die Datei nicht.",
   "settings.exportPassword": "Passwort für die Datei",
   "settings.importPasswordTitle": "Geschützte Sicherung",
   "settings.importPasswordLabel": "Passwort der Sicherung",

@@ -2063,7 +2063,7 @@ export const sk: Catalog = {
   "settings.exportKind.encrypted": "Všetko, zamknuté heslom",
   "settings.exportKind.redacted": "Na zdieľanie, bez tajných údajov",
   "settings.exportEncryptedHint": "Bez hesla súbor nikto neotvorí, ani vy. Heslo si uložte inam.",
-  "settings.exportRedactedHint": "Vynechajú sa tokeny, kľúče, adresy doplnkov okrem názvu servera a adresy mediálnych serverov. Hodí sa k otázke na fóre alebo k hláseniu chyby, importovať ho nemožno.",
+  "settings.exportRedactedHint": "Vynechajú sa tokeny, kľúče, adresy mediálnych serverov, názvy a priečinky knižníc a z adries doplnkov všetko okrem domény. Hodí sa k otázke na fóre alebo k hláseniu chyby. Importovať ho nemožno.",
   "settings.exportPassword": "Heslo k súboru",
   "settings.importPasswordTitle": "Zamknutá záloha",
   "settings.importPasswordLabel": "Heslo k zálohe",

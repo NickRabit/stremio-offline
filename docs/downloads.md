@@ -556,13 +556,14 @@ move.
 
 | Kind | Secrets | Can be imported |
 | --- | --- | --- |
-| Everything, readable | In the clear: personalized addon URLs, the Real-Debrid token, the TMDB, MDBList and OpenSubtitles keys. Treat the file as a password. | Yes |
+| Everything, readable | In the clear: addon addresses with whatever keys are in them, the Real-Debrid token, the TMDB and MDBList keys, the Trakt client ID. Treat the file as a password. | Yes |
 | Everything, locked with a password | Encrypted with the password you type, at least eight characters. Nobody can recover a forgotten one. | Yes, it asks for the password |
-| For sharing, without secrets | Left out, along with addon addresses beyond the host name, the names and addresses of media servers and the home network list | No |
+| For sharing, without secrets | Left out | No |
 
-The last one is for a question on a forum or a bug report. Read it through before
-posting anyway: the names of your libraries, their folders and the names of your
-addons stay in it.
+The last one is for a question on a forum or a bug report. The names and folders of
+your libraries, names of lists and filters, and the names and addresses of media
+servers are left out as well. The domain of each addon stays, because that is usually
+what the question is about. Look through the file before you post it anyway.
 
 Import replaces the current configuration and re-checks every manifest before
 saving.

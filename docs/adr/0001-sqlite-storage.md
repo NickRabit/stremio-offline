@@ -223,7 +223,21 @@ Migration 10 moved artwork recency, first-seen library file dates and external i
 
 ### Backup
 
-Backups are offline in this phase: stop the server, then copy the entire data
-directory, including `application.sqlite`, `application.sqlite-wal` and
-`application.sqlite-shm` when present. Copying the live database file alone is
-not a valid backup of a WAL database. Online backup is deferred.
+Since 0.8.8 the server takes its own backups while it runs (`instance-backup.ts`). A
+worker with its own read-only connection copies the database through SQLite's online
+backup API, switches the copy to `journal_mode = DELETE` and runs `quick_check`.
+
+In WAL mode the worker opens a read transaction first, and `state.json` and the small
+JSON files are read into memory while no state write can run. So the database copy and
+the state file show the same moment for everything that goes through the store. The
+slow part, writing it all out, happens after the store is released. Other JSON files
+(`library/`, `avatars/`) are copied afterwards and can be a moment newer. In `DELETE`
+mode the copy goes in steps of 1,000 pages so writers are not blocked, SQLite restarts
+it when the database changes, and the copy can be newer than the state file.
+
+`VACUUM INTO` would work too, but it rebuilds every table and index instead of copying
+pages, more work for a NAS and little space saved.
+
+Copying the live database file alone is still not a valid backup of a WAL database.
+To copy the folder by hand, stop the server and take `application.sqlite` with its
+`-wal` and `-shm` files when present.

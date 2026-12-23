@@ -2061,7 +2061,7 @@ export const es: Catalog = {
   "settings.exportKind.encrypted": "Todo, protegido con contraseña",
   "settings.exportKind.redacted": "Para compartir, sin secretos",
   "settings.exportEncryptedHint": "Sin la contraseña nadie puede abrir el archivo, tampoco usted. Guárdela en otro sitio.",
-  "settings.exportRedactedHint": "Se omiten los tokens, las claves, las direcciones de los complementos salvo el nombre del servidor y las direcciones de los servidores multimedia. Pensado para una pregunta en un foro o un informe de error; no se puede importar.",
+  "settings.exportRedactedHint": "Se omiten los tokens, las claves, las direcciones de los servidores multimedia, los nombres y carpetas de las bibliotecas y, de las direcciones de los complementos, todo menos el dominio. Sirve para preguntar en un foro o informar de un error. No se puede importar.",
   "settings.exportPassword": "Contraseña del archivo",
   "settings.importPasswordTitle": "Copia protegida",
   "settings.importPasswordLabel": "Contraseña de la copia",

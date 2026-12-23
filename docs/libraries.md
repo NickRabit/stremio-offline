@@ -49,7 +49,8 @@ and the original deleted. On a Synology with Btrfs the same goes for two shared
 folders, so keep everything for variant B inside one of them.
 
 The user from `PUID`/`PGID` has to be able to read the library in A and to write to
-it in B.
+it in B. After changing `.env`, run `docker compose up -d`; a restart alone doesn't
+pick it up.
 
 ## Adding a library
 

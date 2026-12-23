@@ -58,6 +58,16 @@ describe("the server backup card", () => {
     expect(host.textContent).toContain(en["serverBackup.none"]);
   });
 
+  it("offers another try when the first answer never came", async () => {
+    let call = 0;
+    vi.stubGlobal("fetch", vi.fn(async () => { call += 1; if (call === 1) throw new TypeError("offline"); return json(status()); }));
+    const onError = vi.fn();
+    await act(async () => { root.render(<ServerBackupSettings onError={onError}/>); });
+    expect(onError).toHaveBeenCalledTimes(1);
+    await act(async () => { button(en["common.retry"]).click(); });
+    expect(button(en["serverBackup.now"]).disabled).toBe(false);
+  });
+
   it("says that the last backup failed and saves another schedule", async () => {
     const fetchMock = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) =>
       json(status({ failedAt: "2026-12-23T12:00:00Z", schedule: init?.method === "PATCH" ? "daily" : "weekly" })));
@@ -91,7 +101,9 @@ describe("the settings file", () => {
   const locked = { format: "stremio-offline-settings-encrypted", version: 1 };
 
   it("exports what was chosen and names the file after it", async () => {
-    const fetchMock = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => json({}));
+    const fetchMock = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => json({
+      format: `stremio-offline-settings${init?.method === "POST" ? "-encrypted" : String(url).includes("redacted") ? "-redacted" : ""}`,
+    }));
     vi.stubGlobal("fetch", fetchMock);
     vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:x", revokeObjectURL: () => undefined }));
     const names: string[] = [];
@@ -119,6 +131,17 @@ describe("the settings file", () => {
     expect(JSON.parse(String(fetchMock.mock.lastCall?.[1]?.body))).toEqual({ password: "correct horse" });
     expect(names.map((name) => name.replace(/-\d{4}.*/, ""))).toEqual(["stremio-offline-settings", "stremio-offline-settings-redacted", "stremio-offline-settings-encrypted"]);
     expect(password.value, "the password does not stay on the page").toBe("");
+  });
+
+  it("never saves a readable export under the name of a safe one", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => json({ format: "stremio-offline-settings", settings: { realDebridToken: "secret" } })));
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+    const { onError, onNotify } = await render();
+    await type(host.querySelector("select")!, "redacted");
+    await act(async () => { button(en["settings.export"]).click(); await new Promise((next) => setTimeout(next, 5)); });
+    expect(click).not.toHaveBeenCalled();
+    expect(onNotify).not.toHaveBeenCalled();
+    expect(onError).toHaveBeenCalledTimes(1);
   });
 
   it("asks for the password of a locked file again until it fits", async () => {
