@@ -1,8 +1,12 @@
 # Configuration reference
 
-Every setting is an environment variable, read from `.env` next to
-`compose.yml`. Start from [`.env.example`](../.env.example), which carries the
-same list with short comments.
+Every setting is an environment variable of the container. Start from
+[`.env.example`](../.env.example), copied to `.env` next to `compose.yml`: the
+supplied Compose files pass the common variables on from there.
+
+A variable that the Compose file does not name, such as `ADMIN_PASSWORD_RESET` or
+`TEST_INSTANCE`, has no effect in `.env` alone. Add it under `environment:` of the
+service and recreate the container with `docker compose up -d`.
 
 ## Paths and identity
 
@@ -45,7 +49,7 @@ local checks always use the real connection, never these headers.
 
 Private addresses always count as home: loopback, RFC 1918, link-local and IPv6 ULA
 addresses. An administrator can add more single addresses or CIDR ranges, one per line,
-under **Settings → Server → Away from home → Home network**. The server normalizes and
+under **Settings → Away from home → Home network**. The server normalizes and
 de-duplicates them, keeps at most 64, and refuses ranges that would include every address.
 
 - **NAS port publishing** that keeps the client's source address, such as iptables DNAT or
@@ -73,12 +77,13 @@ devices** the phone must show as away from home, while a computer at home shows 
 every device shows as home, the server sees one shared address; review the deployment cases
 above.
 
-Administrators can also set a **quality limit away from home** under
-**Settings → Server → Away from home**: No limit, 1080p, 720p or 480p. No limit is the
-server default. An adult account can choose its own value under **Settings → Playback**,
-higher than the server default too, or inherit it. A child account cannot: an administrator
-sets its value under **Settings → Users**, where the same choice exists for every account. The limit applies only to playback started away from home and only
-when the server has confirmed an encoder.
+Administrators can also set a **quality limit away from home** under **Settings → Away
+from home**: No limit, 1080p, 720p or 480p. No limit is the server default. An adult
+account can choose its own value under **Settings → Playback and subtitles**, higher
+than the server default too, or inherit it. A child account cannot: an administrator
+sets its value under **Settings → Users**, where the same choice exists for every
+account. The limit applies only to playback started away from home and only when the
+server has confirmed an encoder.
 
 It is a resolution limit with a best-effort bitrate target. VideoToolbox, NVENC, Media
 Foundation and libx264 honour the target bitrate; VAAPI without bitrate control falls back
@@ -104,7 +109,7 @@ opaque link, so no artwork address ever reaches the machine the browser runs on.
 A Content-Security-Policy enforces it: the page may load nothing but this
 instance.
 
-The switch lives in **Settings -> Privacy**, not in the environment: it is the
+The switch lives in **Settings → Security and privacy**, not in the environment: it is the
 kind of thing worth trying both ways without recreating the container. It is on
 for a new install and stays on across upgrades; turning it off makes the browser
 load artwork straight from the provider again.
@@ -352,7 +357,7 @@ Details in [Playback](playback.md) and
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `MEDIA_SERVER_KEY_FILE` | *(unset)* | Path to the key that encrypts remote Jellyfin / Emby tokens. Leave it unset and the server creates `DATA_PATH/media-server.key` on startup: 32 raw random bytes, owner-only (`0600`), owned by the process user. That happens only when the install has no saved remote login yet. An existing file is kept byte for byte, including a short, loose or symlinked one, and a missing key is never replaced once a login has been stored. Set the variable to opt out and point at a file you manage yourself; that file is not created or repaired. The key is read on every operation, so replacing it without signing in again makes the stored tokens undecryptable by design. Back it up with `DATA_PATH`; see [Remote media servers](media-server-management.md). |
+| `MEDIA_SERVER_KEY_FILE` | *(unset)* | Path to the key that encrypts saved Jellyfin, Emby, Plex and Trakt sign-ins. Leave it unset and the server creates `DATA_PATH/media-server.key` on startup: 32 raw random bytes, owner-only (`0600`), owned by the process user. That happens only when the install has no saved remote login yet. An existing file is kept byte for byte, including a short, loose or symlinked one, and a missing key is never replaced once a login has been stored. Set the variable to opt out and point at a file you manage yourself; that file is not created or repaired. The key is read on every operation, so replacing it without signing in again makes the stored tokens undecryptable by design. Back it up with `DATA_PATH`; see [Remote media servers](media-server-management.md). |
 
 With the variable unset there is nothing to generate by hand. The file appears in
 the data directory the first time the server starts, and the same file is reused
@@ -386,7 +391,7 @@ because the data directory is already mounted.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | *(unset)* | Seeds the first administrator on an install that has never had an account, so a container can come up ready to use. They are not a way to sign in afterwards: once the account exists, its own password is the only one accepted. Further accounts are made in **Settings → Users**; see [Accounts](users.md). |
-| `ADMIN_PASSWORD_RESET` | *(unset)* | Recovery for a forgotten password or a lost phone. With `ADMIN_USERNAME` naming the account, the next boot sets this as its password, turns its two-factor sign-in off, lifts a pending password change, signs its devices out and logs a warning naming it. A name that matches no account is logged as a warning; a value already applied is logged as such and does nothing. The value is recorded in the state, so the same one does nothing on later restarts and a variable left behind cannot silently reset the account on every container update. Clear it once you are back in: anyone who can read the configuration can read it. The password follows the same rules as one chosen in the app: at least 12 characters for an administrator, and not a common one. A value that breaks them changes nothing and is logged as an error naming the rule. |
+| `ADMIN_PASSWORD_RESET` | *(unset)* | Recovery for a forgotten password or a lost phone. With `ADMIN_USERNAME` naming the account, the next boot sets this as its password, turns its two-factor sign-in off, lifts a pending password change, signs its devices out and logs a warning naming it. The supplied Compose files do not pass either variable on; add both under `environment:`. A name that matches no account is logged as a warning; a value already applied is logged as such and does nothing. The value is recorded in the state, so the same one does nothing on later restarts and a variable left behind cannot silently reset the account on every container update. Clear it once you are back in: anyone who can read the configuration can read it. The password follows the same rules as one chosen in the app: at least 12 characters for an administrator, and not a common one. A value that breaks them changes nothing and is logged as an error naming the rule. |
 
 This unattended operator reset remains available on desktop installations that
 have no recovery key prepared. It is separate from the manual recovery form in

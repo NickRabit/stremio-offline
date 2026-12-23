@@ -2,7 +2,7 @@
 
 ## Adding an addon
 
-In **Addons**, paste a full `manifest.json` URL. A catalog manifest supplies
+In **Settings → Addons**, paste a full `manifest.json` URL. A catalog manifest supplies
 movies, series, and metadata. A source manifest supplies streams or subtitles.
 One manifest can do both.
 
@@ -15,11 +15,12 @@ removed; deliberately removed optional addons are not restored on restart.
 ### Search scopes and addon settings
 
 Search all addons, one addon or one searchable catalogue. Turning off
-**Include in search across all addons** excludes an addon from global search;
-you can still select it explicitly. Selecting a catalogue also selects it for
+**Include in the shared search** leaves an addon out of the search across all
+addons; you can still select it explicitly. Selecting a catalogue also selects it for
 browsing after the search is cleared.
-**Show on Home** keeps an addon's titles off the Home page: its half-watched
-titles and next episodes. The stored positions are kept.
+Turning off **Show on Home** keeps an addon's titles off the Home page, its
+half-watched titles and next episodes included. **Show in Continue watching** does
+the same for the Continue watching list. The stored positions are kept.
 
 The addon settings dialog holds its role, visibility and storage rules.
 Replacing its manifest URL preserves order, enabled state and save rules.
@@ -34,7 +35,7 @@ already returns HTTPS, the app plays and downloads it like any other HTTP
 stream. The sensitive part of the URL is hidden after you save it.
 
 A raw torrent (`infoHash` or magnet, no HTTP URL) needs an API token in
-**Settings → Real-Debrid**. The token is verified against a premium account
+**Settings → Services and notification channels → Real-Debrid**. The token is verified against a premium account
 before it is stored, hidden in the UI, and treated as a secret in the backup.
 The app never runs a torrent engine. Real-Debrid fetches the torrent on its
 servers; this app then pulls the unrestricted HTTPS file through the existing
@@ -136,7 +137,7 @@ are ignored. Reordering is administrator-only.
 
 | From | To | Trigger | Side effects |
 | --- | --- | --- | --- |
-| — | `queued` | **To library** on an HTTP source; a lazy job (season, show or follow) is admitted | The job is written to `downloads.json`; a direct job claims its file name now, a lazy one when it resolves. |
+| — | `queued` | **To library** on an HTTP source; a lazy job (season, show or follow) is admitted | The job is saved with the queue in `application.sqlite` (`downloads.json` without SQLite); a direct job claims its file name now, a lazy one when it resolves. |
 | — | `waiting` | **To library** on a raw torrent (magnet or `infoHash`), with a Real-Debrid token set | Caching starts on Real-Debrid; nothing is downloaded yet. |
 | — | `paused` (`library`) | The rule names a library that is off, read-only or away at admission | The job is stored paused instead of failing; it resumes by itself when the library is back. |
 | `queued` | `checking` | The queue reaches a lazy job that has no source yet | The addons are asked and the candidates are probed. |
@@ -284,8 +285,8 @@ a direct measurement of picture quality.
 rules serves everyone. All six skip cinema copies (CAM, TS) and use the addons
 each person may use, in that person's addon order.
 
-Administrators adjust, duplicate, add and delete rules in **Settings → Download
-rules**. One set of rules holds:
+Administrators adjust, duplicate, add and delete rules in **Settings → Source
+selection rules**. One set of rules holds:
 
 - **Sources** -- all allowed addons or only selected ones, each person's addon
   order or a fixed one, and whether torrents may go through Real-Debrid.
@@ -321,9 +322,19 @@ external subtitle from an addon is available. External SRT and WebVTT subtitles
 are saved as a language-tagged `.vtt` sidecar next to the video. The queue shows
 the resolved languages and whether a fallback was used.
 
+### The order of sources for playback
+
+Playback has its own order, in **Settings → Sources and downloads**. **Default
+source order** belongs to the account, and **On this device** overrides it in one
+browser. **Away from home** can put smaller files first when you are outside your
+[home network](configuration.md#home-network), and **Away from home on this
+device** does so for one browser. Android TV has the same choices under
+**Settings → Source selection**. Downloads keep to the download rules.
+
 ### Following series and films
 
-**Follow** on a series or film detail first asks how: only tell me about new
+**Follow** is on the detail of a catalogue series, and of a film once the search
+found no source that plays. It first asks how: only tell me about new
 releases (the default), or download them automatically. The answer, with the
 sources, languages and library chosen, is remembered for the next follow.
 A followed title is checked once a day, through your own addons and in your own
@@ -401,7 +412,7 @@ the web.
 ### Segmented downloads
 
 One file can also be pulled over several connections at once, each fetching its
-own byte range. **Settings → Segments per file** sets how many; the default is
+own byte range. **Settings → Downloads → Segments per file** sets how many; the default is
 2, and 1 turns the split off.
 
 A file is split only when the source answers a range request with `206` and the
@@ -466,7 +477,7 @@ download fails too rather than keeping a cut-off file.
 
 ## Where files are saved
 
-In **Addons → Storage rules**, each stream addon sets where its movies and its
+In **Settings → Addons**, under an addon's storage rules, each stream addon sets where its movies and its
 series are saved. Each kind picks a **library** and a subfolder inside it:
 
 - **Default** is the library whose row in **Settings → Libraries** is switched to
@@ -493,7 +504,7 @@ library are never moved by a change of rule; it applies to newly queued items.
 
 The change applies to newly queued items.
 
-**Settings → Downloaded title language** chooses the language used to name new
+**Settings → Sources and downloads → Downloaded title language** chooses the language used to name new
 movie and episode downloads. It defaults to the interface language and uses a
 matching configured metadata addon where available, otherwise keeping the
 catalogue title. Changing it does not rename files already saved.
@@ -502,8 +513,9 @@ catalogue title. Changing it does not rename files already saved.
 
 The arrow next to **To library** opens **Save to…** (`Uložit jinam…`). It starts
 on **Storage rule**, which shows where the rule would put the title and does the
-same as the button itself. **Somewhere else** (`Jinam`) picks, for this download
-only:
+same as the button itself. **Somewhere else** (`Jinam`) picks your own place. This
+browser remembers it for the next film or the next series, separately, until you
+choose **Storage rule** again. You choose:
 
 - a **library** — only those you can write to that take this kind of title;
 - a **folder** inside it, browsed from what is on disk. Its name is kept exactly
@@ -528,9 +540,10 @@ and only those they can write to appear in the folder browser.
 
 ## Backing up the configuration
 
-**Settings** can export the configuration to JSON and import it later. The backup
-holds app settings, installed addon order and state, and their save rules. It
-does **not** hold the accounts, the media library, or watch history; for those
+**Settings → Backup** can export the configuration to JSON and import it later. An administrator finds it there. The
+backup holds app settings, installed addons with their order, state and save
+rules, source selection rules, media servers without their sign-ins, and that
+administrator's own preferences. It does **not** hold the accounts, the media library, or watch history; for those
 see [Backing up and restoring](backup.md).
 
 It does carry the *names and roots* of the libraries, so a save rule that names

@@ -3,9 +3,10 @@
 The Android TV app is a remote-first client for a Stremio Offline server you
 already run, such as on a NAS. It browses the same Home, Catalog and Library
 and plays through the same server. It needs Android TV 7.0 (API 24) or newer,
-and it is not in Google Play: the APK is attached to each
-[release](https://github.com/NickRabit/stremio-offline/releases), named
-`stremio-offline-tv-<version>.apk`.
+and it is not in Google Play: the APK is attached to the
+[releases](https://github.com/NickRabit/stremio-offline/releases), named
+`stremio-offline-tv-<version>.apk`. If the latest release has none, take it from
+the newest one that does.
 
 ## Updates
 
@@ -17,8 +18,8 @@ not answer is asked again after two minutes, so a television that wakes before i
 catches up. A new server or sign-in starts a fresh check, and so does turning
 **Automatic updates** back on.
 
-Under **Settings → This television → Automatic updates**, a single row checks and installs. It
-reads **Check for updates** and says how the last check went: an unreachable
+An adult account turns **Automatic updates** on and off in **Settings → This
+television**. While it is on, the row **Check for updates** below it says how the last check went: an unreachable
 server, an invalid version, a missing release file, insufficient space, a failed
 download or an unverified APK. Once a version is downloaded, the same row
 becomes **Install version …**. A server that is only out of reach does not take
@@ -86,7 +87,8 @@ TV manually once first.
 5. Set the update check to roughly **every hour**.
 
 Then open the app and sign in with the server address, the username and the
-password of an account on that server.
+password of an account on that server. [Android TV app](android-tv.md) describes
+what it can do.
 
 ## With the Downloader app
 

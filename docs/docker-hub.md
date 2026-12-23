@@ -1,91 +1,84 @@
 # Stremio Offline
 
-**Your Stremio addons and media library, on your own server.**
+Stremio Offline is a server for your [Stremio](https://www.stremio.com/) addons that
+you run at home. Phones, computers and the TV connect to it, and it does the talking
+to the outside: it gets the catalogs, posters and streams, and downloads what you
+want to keep. FFmpeg is included in the image.
 
-Stremio Offline is a self-hosted web client for standard
-[Stremio](https://www.stremio.com/) addons. Browse catalogs, play streams,
-save media for later, and manage your local libraries from a browser on your
-computer, phone or tablet. Run it on a Synology NAS, a home server or a Linux
-machine; FFmpeg is included in the image.
+```text
+ phone, tablet,           Stremio Offline            your Stremio addons
+ computer, TV    ----->   on your NAS or PC  ----->  debrid service
+                          |                          posters and catalogs
+                          v
+                          your library on disk
+```
 
-This is an independent project, not affiliated with Stremio or Smart Code Ltd.
-No media content is included. Connect only sources and accounts you have the
-right to use.
+This is an unofficial project, not affiliated with Stremio or Smart Code Ltd.
+There is no content in it. Use only sources and accounts you have the right to use.
 
-## Video tours
+## Video
 
-[![Watch the Stremio Offline video tour](https://i.ytimg.com/vi/2WjzoIp16c4/hqdefault.jpg)](https://www.youtube.com/watch?v=2WjzoIp16c4)
+[![Stremio Offline 0.8 on YouTube](https://i.ytimg.com/vi/gwMla7-ardI/maxresdefault.jpg)](https://www.youtube.com/watch?v=gwMla7-ardI)
 
-[Watch the 77-second tour on YouTube](https://www.youtube.com/watch?v=2WjzoIp16c4): browse an addon catalog,
-save a film to the server, and play it from the local library. The tour also
-shows the responsive phone interface. It uses CC BY Blender Foundation open
-movies; no media or demo addon is included with the app.
+[A quick look at version 0.8](https://www.youtube.com/watch?v=gwMla7-ardI), and
+[a shorter vertical one](https://www.youtube.com/shorts/qTyA9C9ouuU) if you are on
+a phone. The films in them are Blender Foundation open movies (CC BY) and old
+public domain ones. No films or addons come with the app.
 
-[![One Film, Three Screens](https://i.ytimg.com/vi/3A4JtWVIZDg/hqdefault.jpg)](https://www.youtube.com/watch?v=3A4JtWVIZDg)
+## What it does
 
-[One Film, Three Screens (2:18)](https://www.youtube.com/watch?v=3A4JtWVIZDg)
-follows a search, a poster and a stream through the home server. See how a TV can
-play the original file, a phone can receive a hardware-encoded stream over VPN,
-and a laptop can queue a download into the NAS library.
+- Works with ordinary Stremio addons: catalogs, streams and subtitles. One search
+  covers them, your own files and your Jellyfin, Emby or Plex.
+- Plays files as they are when it can, and converts them only when it must. Intel
+  QuickSync and VAAPI work on Linux hosts that have them.
+- Downloads films, seasons and whole shows, continues after a restart, and can wait
+  for the night or keep under a speed limit.
+- Follows series, tells you about new episodes in the browser or through ntfy, and
+  downloads them if you want.
+- Sends a film from your phone to the Android TV app, and lets you watch together
+  with people elsewhere.
+- Turns your existing folders into libraries with posters and descriptions, read-only
+  if you like.
+- Syncs with Trakt and brings in lists from MDBList, IMDb and Letterboxd.
+- Gives everybody at home an account of their own, children included.
+- Speaks ten languages.
 
-## Features
-
-- Standard Stremio catalog, stream and subtitle addons.
-- A rich title detail: ratings, age rating, cast and crew with photos,
-  trailers, similar titles and exactly what will play; episodes and progress
-  for a series. Photos and similar titles need a TMDB key.
-- Direct playback, remuxing and FFmpeg transcoding, with Intel QuickSync and
-  VAAPI on compatible Linux hosts.
-- Audio tracks, embedded subtitles and subtitle addons.
-- Chapter navigation, badges for the playing video/audio, intro/recap/credits
-  skipping and a configurable Up next point on web, desktop and Android TV.
-- Persistent downloads with resume support, disk-space handling and save rules.
-- Prepare and download a season or a whole show from a title detail, including
-  Jellyfin, Emby or Plex series, on the web and Android TV. Download rules choose
-  resolution, size, audio and subtitle language when each episode's turn comes.
-- Following series and films, with a release calendar and optional automatic
-  downloads.
-- A personal Home page and one search across addons, libraries and media
-  servers.
-- Multiple local libraries, metadata, artwork, favorites and continue watching.
-- Jellyfin, Emby and Plex libraries with local favorites and watch history.
-- Administrator and user accounts with per-user library and addon access.
-- Ten interface languages, including English and Czech.
-- A browser interface for computers, phones and tablets, plus separate desktop
-  and Android TV clients that can connect to your server.
+There are also apps for Mac, Windows, Linux and Android TV that connect to your
+server. Some details, such as cast and similar titles, need a free TMDB key.
 
 ## Screenshots
 
 | Home | Catalog |
 | --- | --- |
-| ![Home with continue watching, tonight's picks and rows from an addon catalog](https://raw.githubusercontent.com/NickRabit/stremio-offline/main/docs/images/v0.6/home.jpg) | ![The catalog with a film's panel: its sources, the local copy first](https://raw.githubusercontent.com/NickRabit/stremio-offline/main/docs/images/v0.6/catalog.jpg) |
-
-### Title detail
+| ![Home with the Spotlight and continue watching](https://raw.githubusercontent.com/NickRabit/stremio-offline/main/docs/images/v0.8/home.jpg) | ![The catalog with a film's panel: its sources, the local copy first](https://raw.githubusercontent.com/NickRabit/stremio-offline/main/docs/images/v0.8/catalog.jpg) |
 
 | A film | A series |
 | --- | --- |
-| ![A film's detail with ratings, the source that will play, cast and crew, and its trailer](https://raw.githubusercontent.com/NickRabit/stremio-offline/main/docs/images/v0.6/detail.jpg) | ![A series' detail with the chosen episode, the progress, ratings and its cast](https://raw.githubusercontent.com/NickRabit/stremio-offline/main/docs/images/v0.6/detail-series.jpg) |
+| ![A film's detail with ratings, the source that will play and the cast](https://raw.githubusercontent.com/NickRabit/stremio-offline/main/docs/images/v0.8/detail.jpg) | ![A series' episodes, with the one to watch next marked](https://raw.githubusercontent.com/NickRabit/stremio-offline/main/docs/images/v0.8/detail-series.jpg) |
+
+| Player | Watching together |
+| --- | --- |
+| ![The player with picture, sound and subtitle settings](https://raw.githubusercontent.com/NickRabit/stremio-offline/main/docs/images/v0.8/player.jpg) | ![Two people watching a film in step](https://raw.githubusercontent.com/NickRabit/stremio-offline/main/docs/images/v0.8/together.jpg) |
 
 | Library | Download queue |
 | --- | --- |
-| ![Downloaded films and a series in the library, with posters and descriptions](https://raw.githubusercontent.com/NickRabit/stremio-offline/main/docs/images/v0.6/library.jpg) | ![One episode downloading, another waiting in the queue](https://raw.githubusercontent.com/NickRabit/stremio-offline/main/docs/images/v0.6/downloads.jpg) |
+| ![Downloaded films in the library, with posters and descriptions](https://raw.githubusercontent.com/NickRabit/stremio-offline/main/docs/images/v0.8/library.jpg) | ![Two films downloading, two waiting and one that needs attention](https://raw.githubusercontent.com/NickRabit/stremio-offline/main/docs/images/v0.8/downloads.jpg) |
 
-| Following with automatic downloads | Player |
+| Release calendar | A list |
 | --- | --- |
-| ![Following a series: keep a few episodes ready and pick download rules](https://raw.githubusercontent.com/NickRabit/stremio-offline/main/docs/images/v0.6/follow.jpg) | ![The player with subtitles](https://raw.githubusercontent.com/NickRabit/stremio-offline/main/docs/images/v0.6/player.jpg) |
+| ![The calendar of followed series](https://raw.githubusercontent.com/NickRabit/stremio-offline/main/docs/images/v0.8/follow.jpg) | ![A list of films made by one account](https://raw.githubusercontent.com/NickRabit/stremio-offline/main/docs/images/v0.8/lists.jpg) |
 
 | Android TV: Home | Android TV: title detail |
 | --- | --- |
-| ![The Android TV app's Home with the Tonight row](https://raw.githubusercontent.com/NickRabit/stremio-offline/main/docs/images/v0.6/tv-home.jpg) | ![A film's detail on Android TV with ratings, actions, what will play and the cast](https://raw.githubusercontent.com/NickRabit/stremio-offline/main/docs/images/v0.6/tv-detail.jpg) |
+| ![The Android TV app's Home](https://raw.githubusercontent.com/NickRabit/stremio-offline/main/docs/images/v0.8/tv-home.jpg) | ![A film's detail on Android TV with actions, what will play and the cast](https://raw.githubusercontent.com/NickRabit/stremio-offline/main/docs/images/v0.8/tv-detail.jpg) |
 
-| Phone: Home | Phone: Library | Phone: title detail |
+| Phone: Home | Phone: title detail | Phone: remote for the TV |
 | --- | --- | --- |
-| ![Home on a phone](https://raw.githubusercontent.com/NickRabit/stremio-offline/main/docs/images/v0.6/mobile-home.jpg) | ![The library on a phone](https://raw.githubusercontent.com/NickRabit/stremio-offline/main/docs/images/v0.6/mobile-library.jpg) | ![A film's detail on a phone](https://raw.githubusercontent.com/NickRabit/stremio-offline/main/docs/images/v0.6/mobile-detail.jpg) |
+| ![Home on a phone](https://raw.githubusercontent.com/NickRabit/stremio-offline/main/docs/images/v0.8/mobile-home.jpg) | ![A series' detail on a phone](https://raw.githubusercontent.com/NickRabit/stremio-offline/main/docs/images/v0.8/mobile-detail.jpg) | ![The phone as a remote for the television](https://raw.githubusercontent.com/NickRabit/stremio-offline/main/docs/images/v0.8/mobile-remote.jpg) |
 
-The films and the series shown are Blender Foundation open movies (CC BY),
-*Pioneer One* (CC BY-SA) and public-domain classics, served by a small local
-test addon from the Internet Archive. Ratings, cast photos and trailers come
-from TMDB. The app ships with no content.
+The films in the pictures are Blender Foundation open movies (CC BY) and old public
+domain ones. The series is made up from the same open movies. Posters come from
+Wikimedia Commons.
 
 ## Supported platforms and tags
 
@@ -167,7 +160,7 @@ services:
       - "8090:8080"
     environment:
       TZ: Europe/Prague
-      # Owner of the download folder: ls -n /downloads in the container terminal.
+      # Owner of the download folder: ls -nd /downloads in the container terminal.
       # 1030 is one Synology account, yours may differ; 100 is the Synology users group.
       PUID: "1030"
       PGID: "100"
@@ -197,7 +190,7 @@ numbers. After the first start, open the container's **Terminal** in Container
 Manager and run:
 
 ```bash
-ls -n /downloads
+ls -nd /downloads
 ls -n /dev/dri
 ```
 
@@ -205,7 +198,7 @@ The first command shows the owner of the download folder: put its two numbers
 into `PUID` and `PGID`. The second shows the group of `renderD128`: put it
 into `RENDER_GID`. Then use **Action → Build** on the
 project, which recreates the container with the new values. The log line
-`VAAPI is available` confirms QuickSync is in use; a warning in its place names
+`VAAPI is available` confirms the server can use the GPU; a warning in its place names
 what to fix.
 
 Without an Intel GPU, remove the `devices` block and both VAAPI lines, or the
@@ -258,6 +251,10 @@ pulling. Restarting an existing container alone does not download a new image.
 | [Libraries](https://github.com/NickRabit/stremio-offline/blob/main/docs/libraries.md) | Multiple media folders and access |
 | [Jellyfin, Emby and Plex](https://github.com/NickRabit/stremio-offline/blob/main/docs/media-server-management.md) | Connecting remote media servers |
 | [Accounts](https://github.com/NickRabit/stremio-offline/blob/main/docs/users.md) | Users, permissions and password recovery |
+| [Home, search and the title detail](https://github.com/NickRabit/stremio-offline/blob/main/docs/browsing.md) | Arranging Home, search, lists |
+| [Trakt](https://github.com/NickRabit/stremio-offline/blob/main/docs/trakt.md) | Connecting Trakt accounts |
+| [Notifications](https://github.com/NickRabit/stremio-offline/blob/main/docs/notifications.md) | Browser notifications and ntfy |
+| [Android TV app](https://github.com/NickRabit/stremio-offline/blob/main/docs/android-tv.md) | Using the app with the remote |
 | [Phones and tablets](https://github.com/NickRabit/stremio-offline/blob/main/docs/mobile.md) | Mobile browser and Home Screen setup |
 | [Backup and restore](https://github.com/NickRabit/stremio-offline/blob/main/docs/backup.md) | Preserving and restoring your installation |
 | [Troubleshooting](https://github.com/NickRabit/stremio-offline/blob/main/docs/troubleshooting.md) | Logs and playback diagnostics |
