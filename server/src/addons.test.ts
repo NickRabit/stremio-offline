@@ -342,6 +342,14 @@ test("metadata tells a clean empty answer from a failed addon", async () => {
     assert.equal(await metadata([metaAddon("down")], "movie", "tt4", "cs", undefined, false, false, undefined, outcome), null);
     assert.equal(outcome.failed, true);
   });
+  // Many addons answer 404 for a title they do not know. A caller that would ask forever says so.
+  await withStubbedAddons(() => new Response("no such title", { status: 404 }), async () => {
+    for (const notFoundIsAbsent of [false, true]) {
+      const outcome = { failed: false, notFoundIsAbsent };
+      assert.equal(await metadata([metaAddon("unknown")], "movie", "tt4", "cs", undefined, false, false, undefined, outcome), null);
+      assert.equal(outcome.failed, !notFoundIsAbsent);
+    }
+  });
   // So is a provider that throws, even when no addon is asked at all.
   const outcome = { failed: false };
   const provider = async () => { throw new Error("TMDB is offline"); };

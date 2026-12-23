@@ -347,7 +347,7 @@ const encodeCursor = (offsets: Record<string, number>) => Buffer.from(JSON.strin
 
 /** Stremio asks every addon at once; one slow or broken addon must not bring the rest down. */
 export async function searchAll(addons: AddonRecord[], query: string, type: string | undefined, cursor?: string, scope?: SearchScope, interactive = false,
-  options?: { signal?: AbortSignal; key?: string }): Promise<SearchResult> {
+  options?: { signal?: AbortSignal; key?: string; outcome?: { failed: boolean } }): Promise<SearchResult> {
   const targets = searchableCatalogs(addons, type, scope);
   const offsets = decodeCursor(cursor);
   const nextOffsets: Record<string, number> = {};
@@ -372,6 +372,7 @@ export async function searchAll(addons: AddonRecord[], query: string, type: stri
         : typeof reason === "object" && reason !== null && invalidCatalogUrls.has(reason) ? "invalid-url"
         : "error";
       if (!options?.signal?.aborted) log("WARN", "Addon request failed", { operation: "search", addon: addon.manifest.name, catalog: definition.id, reason: code });
+      if (options?.outcome) options.outcome.failed = true;
       nextOffsets[key] = -1;
       return;
     }
@@ -462,8 +463,9 @@ export async function metadata(
   requireArtwork = false,
   signal?: AbortSignal,
   /** Set when a provider or an addon failed rather than answered: a `null` then means
-   *  "unknown", not "this title has no metadata", and must not be remembered as one. */
-  outcome?: { failed: boolean },
+   *  "unknown", not "this title has no metadata", and must not be remembered as one. An addon's
+   *  404 may be either; `notFoundIsAbsent` is for a caller that would ask about it for ever. */
+  outcome?: { failed: boolean; notFoundIsAbsent?: boolean },
 ) {
   throwIfCancelled(signal);
   let best: MetaItem | null = null;
@@ -491,7 +493,8 @@ export async function metadata(
       if (best.description && (type !== "series" || (best.videos?.length ?? 0) > 0) && (!requireArtwork || Boolean(best.background))) return best;
     } catch (error) {
       if (signal?.aborted) throw error;
-      if (outcome) outcome.failed = true;
+      const notFound = error instanceof AppError && error.vars?.status === 404;
+      if (outcome && !(notFound && outcome.notFoundIsAbsent)) outcome.failed = true;
       /* try next metadata provider */
     }
   }

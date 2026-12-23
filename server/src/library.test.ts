@@ -1163,3 +1163,17 @@ test("describePath does not follow a symlink out of the library", async () => {
     await rm(base, { recursive: true, force: true });
   }
 });
+
+test("the walk names NFO files beside its videos, never among them", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "stremio-nfo-walk-"));
+  try {
+    await mkdir(path.join(root, "Film", "movie.nfo"), { recursive: true });
+    await mkdir(path.join(root, "Nested"));
+    for (const name of ["Film/a.mkv", "Film/a.NFO", "Film/.hidden.nfo", "loose.nfo", "Nested/b.nfo"]) await writeFile(path.join(root, name), "x");
+    const walk = await walkLibrary(root, new Set(["Nested"]));
+    assert.deepEqual(walk.files.map((file) => file.relative), ["Film/a.mkv"]);
+    assert.deepEqual(walk.nfo, ["Film/a.NFO", "loose.nfo"]);
+    assert.equal(libraryFingerprint(walk.files), libraryFingerprint(walk.files, undefined));
+    assert.notEqual(libraryFingerprint(walk.files, []), libraryFingerprint(walk.files, walk.nfo));
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

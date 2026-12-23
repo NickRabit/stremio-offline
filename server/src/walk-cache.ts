@@ -49,3 +49,14 @@ export class WalkCache<T> {
     return promise;
   }
 }
+
+/** A value worked out from a walk and kept with it, so it is never older than the walk is. */
+export function perWalk<T extends object, U>(walks: WalkCache<T>, derive: (walk: T) => U): (read?: { stale?: boolean }) => Promise<U> {
+  const held = new WeakMap<T, { value: U }>();
+  return async (read) => {
+    const walk = await walks.get(read);
+    let entry = held.get(walk);
+    if (!entry) held.set(walk, entry = { value: derive(walk) });
+    return entry.value;
+  };
+}

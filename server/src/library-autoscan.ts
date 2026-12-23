@@ -6,7 +6,14 @@ export type AutoScanReason = "startup" | "interval" | "watch";
 
 /** One library the check may walk. A root that is unreachable is left out of the
  *  list entirely, so its absence never reads as a mass deletion. */
-export interface AutoScanLibrary { id: string; files: () => Promise<FoundFile[]> }
+export interface AutoScanLibrary {
+  id: string;
+  files: () => Promise<FoundFile[]>;
+  /** The NFO files, for a library that reads them. */
+  nfo?: () => Promise<string[]>;
+}
+
+const stampOf = async (library: AutoScanLibrary) => libraryFingerprint(await library.files(), await library.nfo?.());
 
 export interface LibraryAutoScanOpts {
   enabled: () => boolean;
@@ -31,6 +38,8 @@ export class LibraryAutoScan {
   /** Kept for a library that is not in the list right now: an unplugged disk must not
    *  look like a tree that lost everything when it comes back. */
   private readonly fingerprints = new Map<string, string>();
+  /** Libraries with a title no provider answered for. They are due again though no file changed. */
+  private readonly due = new Set<string>();
   private timer: ReturnType<typeof setInterval> | undefined;
   private startupTimer: ReturnType<typeof setTimeout> | undefined;
   private watching: { active: boolean; close(): void } | undefined;
@@ -62,12 +71,17 @@ export class LibraryAutoScan {
     this.watching = undefined;
   }
 
-  /** A manual scan covers the same ground, so its result becomes our baseline too. */
-  async remember() {
+  /** A manual scan covers the same ground, so its result becomes our baseline too -- for the
+   *  library it covered, or for all of them. */
+  async remember(libraryId?: string) {
     for (const library of await this.opts.libraries()) {
-      this.fingerprints.set(library.id, libraryFingerprint(await library.files()));
+      if (libraryId && library.id !== libraryId) continue;
+      this.fingerprints.set(library.id, await stampOf(library));
     }
   }
+
+  /** Makes the next check scan this library even when its files stay as they are. */
+  retry(libraryId: string) { this.due.add(libraryId); }
 
   /** Forget what a library looked like, so the next eligible check runs even when its files
    *  never changed while its automatic lookup was off. */
@@ -90,14 +104,23 @@ export class LibraryAutoScan {
       const stamps = new Map<string, string>();
       const changed: string[] = [];
       for (const library of libraries) {
-        const stamp = libraryFingerprint(await library.files());
+        const stamp = await stampOf(library);
         stamps.set(library.id, stamp);
         // The first check after a restart has no baseline: files may have been copied
         // in while the server was down, and a scan with nothing new to do is free.
-        if (this.fingerprints.get(library.id) !== stamp) changed.push(library.id);
+        if (this.due.has(library.id) || this.fingerprints.get(library.id) !== stamp) changed.push(library.id);
       }
       if (!changed.length) return false;
-      const state = await this.opts.start(changed);
+      // Cleared first: the run may find the provider still away before the call returns.
+      const owed = changed.filter((id) => this.due.delete(id));
+      let state: ScanState & { joined?: boolean };
+      try { state = await this.opts.start(changed); }
+      catch (error) { for (const id of owed) this.due.add(id); throw error; }
+      // Somebody else's run got there first, and it need not cover any of this.
+      if (state.joined) {
+        for (const id of owed) this.due.add(id);
+        return false;
+      }
       // Recorded only once the scan is under way, so a start that failed on a
       // sleeping addon is tried again at the next check.
       for (const [id, stamp] of stamps) this.fingerprints.set(id, stamp);
