@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { LibraryMetaRecord } from "./library-match.js";
+import type { LibraryEpisodeRecord, LibraryMetaRecord } from "./library-match.js";
 import { SHUFFLE_ACCOUNT_LIMIT, SHUFFLE_POOL_LIMIT, SHUFFLE_SKIP_LIMIT, SHUFFLE_TTL_MS, ShuffleSessions, shuffleUnits, type ShuffleUnit } from "./shuffle.js";
 
 const owner = { userId: "usr_00000001", sid: "sid_one" };
@@ -43,7 +43,7 @@ test("versions of one bound title are one unit and known extras are left out", (
     "lib_ab12cd34/Films/Heat-trailer.mkv": { type: "movie", id: "tt1", name: "Heat" },
   };
 
-  const units = shuffleUnits("lib_ab12cd34", files, records);
+  const units = shuffleUnits("lib_ab12cd34", files, records, { "series:tt2:1:2": { name: "Lies" } as LibraryEpisodeRecord });
 
   assert.equal(units.length, 3, "the two Heat versions and two copies of E01 each count once");
   assert.deepEqual(units[0]?.files, [
@@ -51,8 +51,8 @@ test("versions of one bound title are one unit and known extras are left out", (
     "lib_ab12cd34/Films/Heat 10.mkv",
   ]);
   assert.deepEqual(units.slice(1).map(({ title, season, episode }) => ({ title, season, episode })), [
-    { title: "Dark", season: 1, episode: 1 },
-    { title: "Dark", season: 1, episode: 2 },
+    { title: "Dark · S1 · E1", season: 1, episode: 1 },
+    { title: "Dark · S1 · E2 · Lies", season: 1, episode: 2 },
   ]);
 });
 

@@ -98,7 +98,10 @@ export function shuffleUnits(
     const episodeName = record?.type === "series" && numbers
       ? episodes[episodeKey(record.type, record.id, numbers.season, numbers.episode)]?.name
       : undefined;
-    const title = episodeName || record?.name || parseMediaPath(posixBase(relative)).title || posixBase(relative);
+    const name = record?.name || parseMediaPath(posixBase(relative)).title || posixBase(relative);
+    const title = numbers && record?.type !== "movie"
+      ? [name, `S${numbers.season} · E${numbers.episode}`, episodeName].filter(Boolean).join(" · ")
+      : name;
     const existing = groups.get(identity);
     if (existing) {
       existing.files.push(key);
