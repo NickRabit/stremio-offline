@@ -81,7 +81,7 @@ and a laptop can queue a download into the NAS library.
   quality, Smaller files or My language only, which administrators can adjust
   or copy. The source is chosen when an episode's turn comes, by resolution,
   size, audio and subtitle language.
-- **Following series and films**: new episodes appear in the Library and on a
+- **Following series and films**: new episodes appear on Home and on a
   calendar you can subscribe to, and can download automatically — new
   releases only, from a chosen episode, or a few episodes ahead of where you
   are watching.

@@ -330,8 +330,8 @@ A followed title is checked once a day, through your own addons and in your own
 language; nothing has to be in a library for that.
 
 Episodes released since you followed a series, and not yet watched past, appear
-under **New episodes** in the Library. Everything you follow lives on the
-**Following** page:
+under **New episodes** on Home and on the **Following** page, where everything
+you follow lives:
 
 - **Overview** -- one card per title, with what needs resolving first.
 - **Calendar** -- a month, or a list grouped by day (the default on a phone),
