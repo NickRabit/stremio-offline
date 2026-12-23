@@ -2434,7 +2434,7 @@ export const de: Catalog = {
   "err.retryingAfterDrop": "Verbindung unterbrochen, {attempt}/{of} erneut versuchen…",
   "err.sourceFailedTryingNext": "Quelle fehlgeschlagen ({reason}), nächster Versuch ...",
   "err.sourceHttp": "Die Quelle hat mit dem Fehler HTTP {status} geantwortet.",
-  "err.sourceConnectionLost": "Die Verbindung zur Quelle ist wiederholt abgebrochen.",
+  "err.sourceConnectionLost": "Die Verbindung zur Quelle kommt nicht zustande oder bricht ab.",
   "err.sourceStalled": "Die Quelle sendet keine Daten mehr.",
   "err.downloadIncomplete": "Die heruntergeladene Datei ist nicht vollständig.",
   "desktop.welcomeTitle": "Wie möchten Sie Stremio Offline nutzen?",

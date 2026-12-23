@@ -2436,7 +2436,7 @@ export const ru: Catalog = {
   "err.retryingAfterDrop": "Соединение разорвано, повторите попытку {attempt}/{of}…",
   "err.sourceFailedTryingNext": "Ошибка источника ({reason}), пробуем следующий…",
   "err.sourceHttp": "Источник ответил ошибкой HTTP {status}.",
-  "err.sourceConnectionLost": "Соединение с источником несколько раз прерывалось.",
+  "err.sourceConnectionLost": "Не удаётся установить или удержать соединение с источником.",
   "err.sourceStalled": "Источник перестал передавать данные.",
   "err.downloadIncomplete": "Скачанный файл неполный.",
   "desktop.welcomeTitle": "Как вы хотите использовать Stremio Offline?",

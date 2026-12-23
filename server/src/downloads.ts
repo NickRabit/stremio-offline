@@ -1,3 +1,4 @@
+import { connectivity, isOfflineError, OfflineError } from "./connectivity.js";
 import { AppError, messageKeyOf } from "./errors.js";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -912,6 +913,9 @@ export class DownloadQueue {
   private stopped = false;
   private pauseRequested = new Set<string>();
   private pumpScheduled = false;
+  /** Whose turn a job waits for after its chosen source was put back: without this it would be
+   *  chosen again at once, over and over, for as long as that provider stays busy. */
+  private readonly awaitedProvider = new Map<string, string>();
   private saveTimer?: NodeJS.Timeout;
   private retryTimer?: NodeJS.Timeout;
   private saveRetryTimer?: NodeJS.Timeout;
@@ -3053,13 +3057,22 @@ export class DownloadQueue {
    *  picked yet shares "?": a series added in bulk thus queues up behind itself. */
   private provider(job: DownloadJob) {
     if (job.remoteDownload) return `remote:${job.remoteDownload.provider}:${job.remoteDownload.serverId}`;
-    const url = job.stream?.url; if (!url) return "?"; try { return new URL(url).hostname; } catch { return "?"; }
+    const url = job.stream?.url; if (!url) return this.awaitedProvider.get(job.id) ?? "?"; try { return new URL(url).hostname; } catch { return "?"; }
   }
 
   /** How many transfers one bucket admits at once. A remote original is always one at a time,
    *  whatever the account's own per-provider preference says. */
   private providerLimit(job: DownloadJob, perProvider: number) {
-    return job.remoteDownload ? 1 : (this.provider(job) === "?" ? 1 : perProvider);
+    const provider = this.provider(job);
+    return provider === "?" || provider.startsWith("remote:") ? 1 : perProvider;
+  }
+
+  /** Providers with a job waiting for its next try. The others of the same provider wait with it:
+   *  in an outage each of them would only spend its own tries, and fail with it. */
+  private resting(now: number): Set<string> {
+    return new Set(this.jobs
+      .filter((job) => job.status === "queued" && !this.active.has(job.id) && (job.notBefore ?? 0) > now)
+      .map((job) => this.provider(job)));
   }
 
   private busy(provider: string, except?: string) {
@@ -3229,16 +3242,19 @@ export class DownloadQueue {
       const perProvider = Math.max(1, Math.min(8, this.perProvider()));
       const taken = new Map<string, number>();
       const now = this.now();
+      const resting = this.resting(now);
+      for (const id of this.awaitedProvider.keys()) if (!this.jobs.some((job) => job.id === id)) this.awaitedProvider.delete(id);
       for (const job of this.jobs) if (this.active.has(job.id)) { const key = this.provider(job); taken.set(key, (taken.get(key) ?? 0) + 1); }
       while (this.active.size < limit) {
         const job = this.jobs.find((item) => {
           const provider = this.provider(item);
           const providerLimit = this.providerLimit(item, perProvider);
           return this.windowAllows(item, now)
-            && item.status === "queued" && !this.active.has(item.id) && !this.admitting.has(item.id) && (item.notBefore ?? 0) <= now && (taken.get(provider) ?? 0) < providerLimit;
+            && item.status === "queued" && !this.active.has(item.id) && !this.admitting.has(item.id) && !resting.has(provider) && (taken.get(provider) ?? 0) < providerLimit;
         });
         if (!job) break;
         const key = this.provider(job); taken.set(key, (taken.get(key) ?? 0) + 1);
+        this.awaitedProvider.delete(job.id);
         const run = this.download(job);
         this.running.add(run);
         this.runningById.set(job.id, run);
@@ -4559,10 +4575,15 @@ export class DownloadQueue {
       job.status = "downloading";
       // The provider is known only after a source is picked. If it is busy, the job goes back to
       // the queue; the next pump puts it in the right bucket and leaves it alone until that frees up.
-      if (this.busy(this.provider(job), job.id) >= this.providerLimit(job, Math.max(1, Math.min(8, this.perProvider())))) {
-        if (job.sourceAdmission) await this.discardProfileSelection(job, false);
+      const picked = this.provider(job);
+      if (this.resting(this.now()).has(picked)
+        || this.busy(picked, job.id) >= this.providerLimit(job, Math.max(1, Math.min(8, this.perProvider())))) {
+        if (job.sourceAdmission) {
+          await this.discardProfileSelection(job, false);
+          this.awaitedProvider.set(job.id, picked);
+        }
         job.status = "queued";
-        log("INFO", "The provider is busy, the job will wait", { id: job.id, title: job.title, provider: this.provider(job) });
+        log("INFO", "The provider is busy, the job will wait", { id: job.id, title: job.title, provider: picked });
         return;
       }
       const stream = job.stream!;
@@ -4812,6 +4833,14 @@ export class DownloadQueue {
       } else if (kind === "storage") {
         if (job.sourceAdmission && job.stream) await this.discardProfileSelection(job, false);
         await this.haltForStorage(storageMessage(error));
+      } else if (kind === "transient" && !(error instanceof HttpSourceError) && (isOfflineError(error) || connectivity.state === "offline")) {
+        // No source is to blame for the server's own connection, so nothing is spent on it.
+        if (job.sourceAdmission && job.stream) await this.discardProfileSelection(job, false);
+        const offline = new OfflineError();
+        job.status = "queued";
+        job.notBefore = this.now() + this.retryDelay(3);
+        this.setError(job, offline.message, offline.messageKey);
+        log("WARN", "The server is offline, the transfer will be retried", { id: job.id, reason: message });
       } else if (job.sourceAdmission && job.stream) {
         const cleanupError = await this.removeAbandonedPartials(job);
         if (cleanupError !== undefined) {
@@ -4908,7 +4937,7 @@ export class DownloadQueue {
       this.active.delete(job.id);
       await this.applyWindow();
       await this.save();
-      // Also while this one waits for its next try: the rest of the queue has no part in that.
+      // Also while this one waits for its next try: other providers have no part in that.
       this.pump();
     }
   }

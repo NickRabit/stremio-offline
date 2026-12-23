@@ -2530,7 +2530,7 @@ export const en = {
   "err.retryingAfterDrop": "Connection dropped, retry {attempt}/{of}…",
   "err.sourceFailedTryingNext": "Source failed ({reason}), trying the next one…",
   "err.sourceHttp": "The source answered with error HTTP {status}.",
-  "err.sourceConnectionLost": "The connection to the source kept dropping.",
+  "err.sourceConnectionLost": "The connection to the source keeps failing.",
   "err.sourceStalled": "The source stopped sending data.",
   "err.downloadIncomplete": "The downloaded file is not complete.",
   "desktop.welcomeTitle": "How do you want to use Stremio Offline?",

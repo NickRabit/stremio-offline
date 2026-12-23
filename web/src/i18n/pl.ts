@@ -2436,7 +2436,7 @@ export const pl: Catalog = {
   "err.retryingAfterDrop": "Połączenie zostało zerwane, spróbuj ponownie {attempt}/{of}…",
   "err.sourceFailedTryingNext": "Źródło nie powiodło się ({reason}), próbuję użyć następnego…",
   "err.sourceHttp": "Źródło odpowiedziało błędem HTTP {status}.",
-  "err.sourceConnectionLost": "Połączenie ze źródłem było wielokrotnie przerywane.",
+  "err.sourceConnectionLost": "Nie udaje się nawiązać lub utrzymać połączenia ze źródłem.",
   "err.sourceStalled": "Źródło przestało wysyłać dane.",
   "err.downloadIncomplete": "Pobrany plik nie jest kompletny.",
   "desktop.welcomeTitle": "Jak chcesz korzystać ze Stremio Offline?",

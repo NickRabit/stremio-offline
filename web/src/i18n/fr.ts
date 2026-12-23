@@ -2434,7 +2434,7 @@ export const fr: Catalog = {
   "err.retryingAfterDrop": "Connexion interrompue, réessayez {attempt}/{of}…",
   "err.sourceFailedTryingNext": "Échec de la source ({reason}), tentative de la suivante…",
   "err.sourceHttp": "La source a répondu avec l'erreur HTTP {status}.",
-  "err.sourceConnectionLost": "La connexion à la source a été interrompue plusieurs fois.",
+  "err.sourceConnectionLost": "La connexion à la source échoue à chaque tentative.",
   "err.sourceStalled": "La source a cessé d'envoyer des données.",
   "err.downloadIncomplete": "Le fichier téléchargé n'est pas complet.",
   "desktop.welcomeTitle": "Comment souhaitez-vous utiliser Stremio hors ligne ?",

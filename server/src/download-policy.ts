@@ -67,6 +67,16 @@ export function classifyFailure(error: unknown, extras: { stalled?: boolean } = 
   return "transient";
 }
 
+const CONNECTION_CODES = /^(?:UND_ERR_|ERR_TLS|ERR_SSL|CERT_|ERR_STREAM_PREMATURE_CLOSE$|E(?:CONN\w+|TIMEDOUT|PIPE|HOSTUNREACH|NETUNREACH|NETDOWN|NOTFOUND|AI_AGAIN)$)/;
+
+/** Whether the network gave up, as opposed to the disk or the program itself. */
+const connectionFailed = (error: unknown): boolean => {
+  if (!(error instanceof Error)) return false;
+  if (error.name === "AbortError" || error.name === "TimeoutError") return true;
+  if (error instanceof TypeError && (error.message === "fetch failed" || error.message === "terminated")) return true;
+  return CONNECTION_CODES.test(String((error as NodeJS.ErrnoException).code ?? "")) || connectionFailed(error.cause);
+};
+
 /** What a failed transfer tells the person: a sentence with a key the clients translate. `reason` is the
  *  short form another sentence quotes, the same in every language where it can be. */
 export function describeFailure(error: unknown, extras: { stalled?: boolean } = {}): {
@@ -80,7 +90,7 @@ export function describeFailure(error: unknown, extras: { stalled?: boolean } = 
     return { message, reason: `HTTP ${error.httpStatus}`, key: "err.sourceHttp", vars: { status: error.httpStatus } };
   }
   if (error instanceof IncompleteDownloadError) return { message, reason: message, key: "err.downloadIncomplete" };
-  if (classifyFailure(error) === "transient") return { message, reason: message, key: "err.sourceConnectionLost" };
+  if (connectionFailed(error)) return { message, reason: message, key: "err.sourceConnectionLost" };
   return { message, reason: message };
 }
 

@@ -2434,7 +2434,7 @@ export const ptBR: Catalog = {
   "err.retryingAfterDrop": "A conexão caiu, tente novamente {attempt}/{of}…",
   "err.sourceFailedTryingNext": "A fonte falhou ({reason}), tentando a próxima…",
   "err.sourceHttp": "A fonte respondeu com o erro HTTP {status}.",
-  "err.sourceConnectionLost": "A conexão com a fonte caiu várias vezes.",
+  "err.sourceConnectionLost": "A conexão com a fonte continua falhando.",
   "err.sourceStalled": "A fonte parou de enviar dados.",
   "err.downloadIncomplete": "O arquivo baixado não está completo.",
   "desktop.welcomeTitle": "Como você deseja usar o Stremio Offline?",

@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { Writable } from "node:stream";
 import test from "node:test";
+import { connectivity, resetConnectivityForTests } from "./connectivity.js";
 import { DownloadQueue, PROGRESS_SAVE_MS, type DownloadJob } from "./downloads.js";
 import { MB, deferred, downloadLibrary, filled, listen, queuedFile, send, tempQueue, waitFor } from "./downloads-test-support.js";
 
@@ -518,7 +519,7 @@ test("notBefore stops pump from retrying immediately", async () => {
   }
 });
 
-test("a job waiting for its next try does not hold up the rest of the queue", async () => {
+test("a job waiting for its next try holds up its own provider and nobody else", async () => {
   const { server, port } = await listen((req, res) => {
     if (req.url === "/busy.mp4") { res.writeHead(429, { "retry-after": "3600" }); res.end(); return; }
     res.writeHead(200, { "content-length": "4096" });
@@ -527,12 +528,58 @@ test("a job waiting for its next try does not hold up the rest of the queue", as
   const { directory, queue } = await tempQueue({ retryDelay: (_count, after) => after ?? 60_000 });
   try {
     await queue.add("Busy", { url: `http://127.0.0.1:${port}/busy.mp4` });
-    await queue.add("Film", { url: `http://127.0.0.1:${port}/film.mp4` });
+    await queue.add("Same provider", { url: `http://127.0.0.1:${port}/same.mp4` });
+    await queue.add("Elsewhere", { url: `http://localhost:${port}/elsewhere.mp4` });
     const job = (title: string) => queue.list().find((item) => item.title === title)!;
-    await waitFor(queue, () => job("Film").status === "completed");
-    assert.equal(job("Busy").status, "queued");
-    assert.equal(job("Busy").retryCount, 1);
+    await waitFor(queue, () => job("Elsewhere").status === "completed");
+    assert.deepEqual(["Busy", "Same provider"].map((title) => [job(title).status, job(title).retryCount ?? 0]), [["queued", 1], ["queued", 0]]);
   } finally {
+    await queue.stop();
+    server.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("a source that is down for a while costs at most the one job that was trying it", async () => {
+  let down = true;
+  let tries = 0;
+  const { server, port } = await listen((req, res) => {
+    if (down) { tries += 1; if (tries === 4) down = false; req.socket.destroy(); return; }
+    res.writeHead(200, { "content-length": "4096" });
+    res.end(Buffer.alloc(4096, 7));
+  });
+  const { directory, queue } = await tempQueue({ retryDelay: () => 20 });
+  try {
+    for (let index = 0; index < 5; index += 1) await queue.add(`E${index}`, { url: `http://127.0.0.1:${port}/e${index}.mp4` });
+    await waitFor(queue, () => queue.list().every((item) => item.status === "completed" || item.status === "failed"));
+    assert.deepEqual(queue.list().filter((item) => item.status === "failed").map((item) => item.title), ["E0"]);
+  } finally {
+    await queue.stop();
+    server.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("without an internet connection nothing is spent on a source", async () => {
+  let tries = 0;
+  const { server, port } = await listen((req, res) => {
+    tries += 1;
+    if (tries <= 6) { req.socket.destroy(); return; }
+    res.writeHead(200, { "content-length": "4096" });
+    res.end(Buffer.alloc(4096, 7));
+  });
+  const { directory, queue } = await tempQueue({ retryDelay: () => 10 });
+  connectivity.useResolver(async () => { throw Object.assign(new Error("no answer"), { code: "EAI_AGAIN" }); });
+  connectivity.recordLookupFailure("addon.example", "EAI_AGAIN");
+  try {
+    await queue.add("Film", { url: `http://127.0.0.1:${port}/film.mp4` });
+    await waitFor(queue, () => tries >= 2);
+    assert.equal(connectivity.state, "offline");
+    assert.equal(queue.list()[0].retryCount ?? 0, 0);
+    await waitFor(queue, () => ["completed", "failed"].includes(queue.list()[0].status));
+    assert.equal(queue.list()[0].status, "completed", queue.list()[0].error);
+  } finally {
+    resetConnectivityForTests();
     await queue.stop();
     server.close();
     await rm(directory, { recursive: true, force: true });

@@ -22,12 +22,12 @@ export function TwoFactorCodeField({ value, onChange, recovery, onRecoveryChange
     if (recovery) { sent.current = ""; return; }
     const digits = value.replace(/\D/g, "");
     // A refused code is taken out by the form: the next one goes here.
-    if (!digits && sent.current) field.current?.focus();
+    if (!bare && !digits && sent.current) field.current?.focus();
     if (digits.length < 6) { sent.current = ""; return; }
     if (digits.length !== 6 || sent.current === digits) return;
     sent.current = digits;
     complete.current?.();
-  }, [recovery, value]);
+  }, [bare, recovery, value]);
 
   const label = t(recovery ? "auth.recoveryCode" : "auth.code");
   const input = recovery

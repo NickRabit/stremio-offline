@@ -2436,7 +2436,7 @@ export const sk: Catalog = {
   "err.retryingAfterDrop": "Pripojenie sa prerušilo, skúste to znova {attempt}/{of}…",
   "err.sourceFailedTryingNext": "Zdroj zlyhal ({reason}), skúste ďalší…",
   "err.sourceHttp": "Zdroj odpovedal chybou HTTP {status}.",
-  "err.sourceConnectionLost": "Spojenie so zdrojom sa opakovane prerušilo.",
+  "err.sourceConnectionLost": "Spojenie so zdrojom sa nedarí nadviazať alebo udržať.",
   "err.sourceStalled": "Zdroj prestal posielať dáta.",
   "err.downloadIncomplete": "Stiahnutý súbor nie je celý.",
   "desktop.welcomeTitle": "Ako chcete používať Stremio Offline?",

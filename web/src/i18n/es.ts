@@ -2434,7 +2434,7 @@ export const es: Catalog = {
   "err.retryingAfterDrop": "Se interrumpió la conexión, vuelva a intentarlo {attempt}/{of}…",
   "err.sourceFailedTryingNext": "La fuente falló ({reason}), probando la siguiente...",
   "err.sourceHttp": "La fuente respondió con el error HTTP {status}.",
-  "err.sourceConnectionLost": "La conexión con la fuente se cortó repetidamente.",
+  "err.sourceConnectionLost": "La conexión con la fuente falla una y otra vez.",
   "err.sourceStalled": "La fuente dejó de enviar datos.",
   "err.downloadIncomplete": "El archivo descargado no está completo.",
   "desktop.welcomeTitle": "¿Cómo quieres utilizar Stremio Offline?",
