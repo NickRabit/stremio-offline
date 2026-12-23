@@ -5,13 +5,7 @@ you run at home. Phones, computers and the TV connect to it, and it does the tal
 to the outside: it gets the catalogs, posters and streams, and downloads what you
 want to keep. FFmpeg is included in the image.
 
-```text
- phone, tablet,           Stremio Offline            your Stremio addons
- computer, TV    ----->   on your NAS or PC  ----->  debrid service
-                          |                          posters and catalogs
-                          v
-                          your library on disk
-```
+![Phones, computers and the TV connect to Stremio Offline at home, which talks to your addons and debrid service and keeps your library on disk](https://raw.githubusercontent.com/NickRabit/stremio-offline/main/docs/images/overview.png)
 
 This is an unofficial project, not affiliated with Stremio or Smart Code Ltd.
 There is no content in it. Use only sources and accounts you have the right to use.
