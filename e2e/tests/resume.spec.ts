@@ -112,7 +112,8 @@ test("an addon kept out of Continue watching hides its titles and keeps their po
     await expect.poll(stored).toBe(on);
   };
   const openList = async () => {
-    await page.goto("/");
+    // A dialog that has just closed is still leaving its history entry, which can stop a new visit.
+    await expect(() => page.goto("/")).toPass();
     await goToView(page, "Pokračovat ve sledování");
   };
   try {
