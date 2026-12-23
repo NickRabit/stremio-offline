@@ -3,6 +3,7 @@ package cz.stremiooffline.tv.data
 import java.text.DecimalFormatSymbols
 import java.util.Locale
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
 
 /** The fields of one `GET /api/downloads` job the TV reads. */
 @Serializable
@@ -20,6 +21,9 @@ data class DownloadDto(
   val libraryId: String? = null,
   val debridProgress: Double? = null,
   val media: DownloadMediaDto? = null,
+  /** Why it failed: a web catalogue key and the values its text names. */
+  val errorKey: String? = null,
+  val errorVars: Map<String, JsonElement>? = null,
 )
 
 @Serializable

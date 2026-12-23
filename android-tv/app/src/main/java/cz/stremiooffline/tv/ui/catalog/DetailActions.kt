@@ -42,16 +42,20 @@ import cz.stremiooffline.tv.ui.theme.Tokens
 class ActionCaption {
   var text by mutableStateOf("")
 
-  internal class Place(val y: Float, val focus: FocusRequester)
+  internal class Place(val x: Float, val y: Float, val enabled: Boolean, val focus: FocusRequester)
 
   /** Where each icon stands, by its tag; Play and Sources always open the first line. */
   internal val places = linkedMapOf<String, Place>()
   internal var focusedTag = ""
 
-  /** Moves to the next line of a row that took more than one; false when there is none below. */
+  /**
+   * Moves to the left end of the next line of a row that took more than one; false when nothing
+   * below can take the focus. Icons register as their answers arrive, so their order says nothing.
+   */
   fun focusLineBelow(): Boolean {
     val y = places[focusedTag]?.y ?: 0f
-    val next = places.values.filter { it.y > y }.minByOrNull { it.y } ?: return false
+    val next = places.values.filter { it.enabled && it.y > y }
+      .minWithOrNull(compareBy<Place> { it.y }.thenBy { it.x }) ?: return false
     return runCatching { next.focus.requestFocus() }.isSuccess
   }
 }
@@ -135,7 +139,8 @@ private fun DetailActionButton(action: DetailAction, slotName: String, caption: 
     horizontalAlignment = Alignment.CenterHorizontally,
     verticalArrangement = Arrangement.spacedBy(5.dp),
     modifier = Modifier.widthIn(min = 64.dp).onGloballyPositioned {
-      caption.places[action.tag] = ActionCaption.Place(it.positionInParent().y, requester)
+      val at = it.positionInParent()
+      caption.places[action.tag] = ActionCaption.Place(at.x, at.y, action.enabled, requester)
     },
   ) {
     ActionIconButton(

@@ -17,15 +17,15 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
-import androidx.lifecycle.Lifecycle
 import cz.stremiooffline.tv.data.SettingsResponse
 import cz.stremiooffline.tv.ui.FakeTvApi
 import cz.stremiooffline.tv.update.FakeUpdateController
 import cz.stremiooffline.tv.update.LocalUpdates
-import cz.stremiooffline.tv.update.UpdateController
 import cz.stremiooffline.tv.update.UpdateCheck
+import cz.stremiooffline.tv.update.UpdateController
 import cz.stremiooffline.tv.update.UpdateFailure
 import cz.stremiooffline.tv.update.UpdateState
 import org.junit.After
@@ -139,7 +139,7 @@ class SettingsAutoUpdateTest {
       installPermission = { permission },
       openPermissionSettings = { true },
     )
-    compose.onNodeWithTag(TagSettingsRowInstallPermission).requestFocus().assertIsFocused()
+    compose.goToSetting(TagSettingsRowInstallPermission)
     press(Key.DirectionCenter)
 
     permission = "allowed"
@@ -159,7 +159,7 @@ class SettingsAutoUpdateTest {
       installPermission = { permission },
       openPermissionSettings = { true },
     )
-    compose.onNodeWithTag(TagSettingsRowUpdateAction).requestFocus().assertIsFocused()
+    compose.goToSetting(TagSettingsRowUpdateAction)
     press(Key.DirectionCenter)
     assertEquals(0, updates.installNowCalls)
 
@@ -178,7 +178,7 @@ class SettingsAutoUpdateTest {
 
     compose.onNodeWithTag(TagSettingsRowUpdateAction)
       .assertTextContains("0.7.272", substring = true)
-    compose.onNodeWithTag(TagSettingsRowAutoUpdate).requestFocus().assertIsFocused()
+    compose.goToSetting(TagSettingsRowAutoUpdate)
     press(Key.DirectionDown)
     compose.onNodeWithTag(TagSettingsRowUpdateAction).assertIsFocused()
     press(Key.DirectionCenter)
@@ -192,7 +192,7 @@ class SettingsAutoUpdateTest {
     updates.onInstallNow = { updates.state.value = UpdateState.Installing("0.7.272") }
     mount(updates)
 
-    compose.onNodeWithTag(TagSettingsRowAutoUpdate).requestFocus().assertIsFocused()
+    compose.goToSetting(TagSettingsRowAutoUpdate)
     press(Key.DirectionDown)
     compose.onNodeWithTag(TagSettingsRowUpdateAction).assertIsFocused()
     press(Key.DirectionCenter)
@@ -210,7 +210,7 @@ class SettingsAutoUpdateTest {
     val updates = FakeUpdateController(state = UpdateState.Current, enabled = true)
     mount(updates)
     val action = compose.onNodeWithTag(TagSettingsRowUpdateAction)
-    compose.onNodeWithTag(TagSettingsRowAutoUpdate).requestFocus().assertIsFocused()
+    compose.goToSetting(TagSettingsRowAutoUpdate)
     press(Key.DirectionDown)
     action.assertIsFocused().assertTextContains("Check for updates")
     press(Key.DirectionCenter)
@@ -303,6 +303,8 @@ class SettingsAutoUpdateTest {
       }
     }
     compose.waitForIdle()
+    // Everything about updates is read in the last section.
+    compose.openSettings(SettingsSection.Device)
   }
 
   private fun press(key: Key) {

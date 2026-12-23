@@ -185,6 +185,21 @@
   <string name="downloads_status_downloading">Sťahovanie</string>
   <string name="downloads_status_paused">Pozastavené</string>
   <string name="downloads_status_failed">Chyba</string>
+  <string name="err_no_matching_source">Nenašiel sa žiadny vyhovujúci zdroj.</string>
+  <string name="err_source_http">Zdroj odpovedal chybou HTTP %1$s.</string>
+  <string name="err_source_connection_lost">Spojenie so zdrojom sa nedarí nadviazať alebo udržať.</string>
+  <string name="err_source_stalled">Zdroj prestal posielať dáta.</string>
+  <string name="err_no_space">Na disku nezostalo žiadne miesto.</string>
+  <string name="err_quota_spent">Disková kvóta je vyčerpaná.</string>
+  <string name="err_download_incomplete">Stiahnutý súbor nie je celý.</string>
+  <string name="err_library_not_writable">Do knižnice nie je možné zapisovať.</string>
+  <string name="err_chosen_library_gone">Knižnica vybraná pre toto stiahnutie je preč.</string>
+  <string name="err_debrid_timeout">Real-Debrid nedokončil torrent včas.</string>
+  <string name="err_media_server_unavailable">Mediálny server nie je dostupný.</string>
+  <string name="err_storage_unresponsive">Úložisko nereaguje.</string>
+  <string name="err_download_cleanup_failed">Nepodarilo sa odstrániť dočasné súbory predchádzajúceho sťahovania. Skontrolujte prístup k úložisku a skúste to znova.</string>
+  <string name="err_debrid_token_missing">Chýba token Real-Debrid.</string>
+  <string name="err_debrid_wrong_episode">Real-Debrid vyriešil iný diel.</string>
   <string name="downloads_empty_active">Momentálne neprebieha žiadne sťahovanie.</string>
   <plurals name="tv_downloads_running">
     <item quantity="one">%1$s práve prebieha</item>
@@ -202,6 +217,7 @@
   </plurals>
   <string name="tv_downloads_manage_on_web">Správa frontu na webe</string>
   <string name="tv_downloads_load_error">Sťahovania sa nepodarilo načítať.</string>
+  <string name="tv_downloads_failed_other">Sťahovanie zlyhalo. Podrobnosti nájdete na webe.</string>
   <string name="catalog_type_movie">film</string>
   <string name="catalog_type_series">séria</string>
   <string name="favorites_title">Obľúbené</string>
@@ -227,7 +243,7 @@
   <string name="lists_add_to_title">Pridať „%1$s“ do zoznamu</string>
   <string name="title_status_action">Stav</string>
   <string name="title_status_menu">Stav titulu</string>
-  <string name="title_status_watching">Sledujem</string>
+  <string name="title_status_watching">Rozpozerané</string>
   <string name="title_status_planned">Plánujem</string>
   <string name="title_status_finished">Dokončené</string>
   <string name="title_status_dropped">Zahodené</string>
@@ -365,6 +381,10 @@
   <string name="settings_subtitle_preview_line1">Kde si bol včera večer?</string>
   <string name="settings_subtitle_preview_line2">Hovoril som ti, že doma.</string>
   <string name="tv_settings_title">Táto televízia</string>
+  <string name="settings_section_appearance">Vzhľad a prehliadanie</string>
+  <string name="tv_settings_section_languages">Zvuk a titulky</string>
+  <string name="tv_settings_section_playback">Prehrávanie</string>
+  <string name="tv_settings_section_sources">Výber zdroja</string>
   <string name="tv_account">Účet</string>
   <string name="tv_device">Zariadenie</string>
   <string name="tv_version">Verzia</string>
@@ -496,7 +516,7 @@
   <string name="tv_back_to_source">Späť na predchádzajúci zdroj</string>
   <string name="library_mosaic_alt">Plagátová mozaika z %1$s filmov</string>
   <string name="library_show_in_library">Zobraziť v knižnici</string>
-  <string name="tv_home_layout">Domovská obrazovka</string>
+  <string name="settings_section_home">Domovská obrazovka</string>
   <string name="tv_home_layout_unavailable">Rozloženie domovskej obrazovky na tomto serveri nie je dostupné.</string>
   <string name="tv_home_layout_note">Katalógy na domovskú obrazovku pridáte vo webovom rozhraní.</string>
   <string name="tv_home_show">Zobraziť</string>
@@ -734,7 +754,7 @@
   <string name="film_series_watched">Pozreté</string>
   <string name="film_series_unreleased">Ešte nevyšlo</string>
   <string name="film_series_unknown">Dostupnosť sa nepodarilo overiť</string>
-  <string name="film_series_missing">Nie je k dispozícii</string>
+  <string name="film_series_missing">Nie je v knižnici</string>
   <string name="detail_role_director">Réžia</string>
   <string name="detail_role_creator">Tvorca</string>
   <string name="detail_role_writer">Scenár</string>

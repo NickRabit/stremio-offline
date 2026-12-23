@@ -185,6 +185,21 @@
   <string name="downloads_status_downloading">Download in corso</string>
   <string name="downloads_status_paused">In pausa</string>
   <string name="downloads_status_failed">Errore</string>
+  <string name="err_no_matching_source">Non è stata trovata alcuna fonte corrispondente.</string>
+  <string name="err_source_http">La fonte ha risposto con l\'errore HTTP %1$s.</string>
+  <string name="err_source_connection_lost">La connessione alla fonte continua a non riuscire.</string>
+  <string name="err_source_stalled">La fonte ha smesso di inviare dati.</string>
+  <string name="err_no_space">Nessuno spazio rimasto sul disco.</string>
+  <string name="err_quota_spent">La quota del disco è esaurita.</string>
+  <string name="err_download_incomplete">Il file scaricato non è completo.</string>
+  <string name="err_library_not_writable">Non è possibile scrivere nella libreria.</string>
+  <string name="err_chosen_library_gone">La libreria scelta per questo download è scomparsa.</string>
+  <string name="err_debrid_timeout">Real-Debrid non ha terminato il torrent in tempo.</string>
+  <string name="err_media_server_unavailable">Il server multimediale non è disponibile.</string>
+  <string name="err_storage_unresponsive">Lo spazio di archiviazione non risponde.</string>
+  <string name="err_download_cleanup_failed">Impossibile rimuovere i file temporanei del download precedente. Controlla l’accesso allo spazio di archiviazione e riprova.</string>
+  <string name="err_debrid_token_missing">Manca il token Real-Debrid.</string>
+  <string name="err_debrid_wrong_episode">Real-Debrid ha risolto un episodio diverso.</string>
   <string name="downloads_empty_active">Nessun download in esecuzione al momento.</string>
   <plurals name="tv_downloads_running">
     <item quantity="one">%1$s in corso</item>
@@ -198,6 +213,7 @@
   </plurals>
   <string name="tv_downloads_manage_on_web">Gestisci la coda sul web</string>
   <string name="tv_downloads_load_error">Impossibile caricare i download.</string>
+  <string name="tv_downloads_failed_other">Il download non è riuscito. I dettagli sono nell’interfaccia web.</string>
   <string name="catalog_type_movie">film</string>
   <string name="catalog_type_series">serie</string>
   <string name="favorites_title">Preferiti</string>
@@ -359,6 +375,10 @@
   <string name="settings_subtitle_preview_line1">Dov’eri ieri sera?</string>
   <string name="settings_subtitle_preview_line2">Te l’ho detto, ero a casa.</string>
   <string name="tv_settings_title">Questa TV</string>
+  <string name="settings_section_appearance">Aspetto e navigazione</string>
+  <string name="tv_settings_section_languages">Audio e sottotitoli</string>
+  <string name="tv_settings_section_playback">Riproduzione</string>
+  <string name="tv_settings_section_sources">Scelta della sorgente</string>
   <string name="tv_account">Account</string>
   <string name="tv_device">Dispositivo</string>
   <string name="tv_version">Versione</string>
@@ -482,7 +502,7 @@
   <string name="tv_back_to_source">Torna alla sorgente precedente</string>
   <string name="library_mosaic_alt">Mosaico di poster di %1$s film</string>
   <string name="library_show_in_library">Mostra in biblioteca</string>
-  <string name="tv_home_layout">Home</string>
+  <string name="settings_section_home">Schermata Home</string>
   <string name="tv_home_layout_unavailable">La disposizione della Home non è disponibile su questo server.</string>
   <string name="tv_home_layout_note">Aggiungi i cataloghi alla Home dal web.</string>
   <string name="tv_home_show">Mostra</string>
@@ -700,7 +720,7 @@
   <string name="film_series_watched">Visto</string>
   <string name="film_series_unreleased">Non ancora uscito</string>
   <string name="film_series_unknown">Impossibile verificare la disponibilità</string>
-  <string name="film_series_missing">Non disponibile</string>
+  <string name="film_series_missing">Non in libreria</string>
   <string name="detail_role_director">Regia</string>
   <string name="detail_role_creator">Creato da</string>
   <string name="detail_role_writer">Sceneggiatura</string>

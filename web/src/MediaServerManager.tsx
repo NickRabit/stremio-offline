@@ -204,7 +204,7 @@ export function MediaServerManager({ onError, onChanged, localLibraries = [] }: 
           </span>
         </div>
         <div className="library-admin-controls">
-          <Checkbox checked={connection.enabled} disabled={busy} onChange={() => void toggleConnection(connection)}>{t("library.enabled")}</Checkbox>
+          <Checkbox checked={connection.enabled} disabled={busy} onChange={() => void toggleConnection(connection)}>{t("mediaServer.enabled")}</Checkbox>
         </div>
         <footer className="library-admin-footer">
           <button disabled={busy} onClick={(event) => { openDialog(event.currentTarget); setDiscovering(connection); }}><Library/> {t("mediaServer.libraries")}</button>
@@ -226,7 +226,7 @@ export function MediaServerManager({ onError, onChanged, localLibraries = [] }: 
             <span className="library-admin-flags">
               <i className="library-badge">{t(TYPE_KEY(library.type))}</i>
               {!library.enabled && <i className="library-badge off">{t("library.disabled")}</i>}
-              {!library.allowedUsers.length && <i className="library-badge warn">{t("users.administrator")}</i>}
+              {!library.allowedUsers.length && <i className="library-badge warn">{t("addons.accessAdminsOnly")}</i>}
             </span>
             {orderedLibraries.length > 1 && <span className="library-admin-order">
               <button type="button" className="icon-button" disabled={busy || index === 0}

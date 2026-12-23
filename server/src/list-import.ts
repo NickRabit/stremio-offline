@@ -1,3 +1,4 @@
+import { parseCsv } from "./csv.js";
 import type { FetchLike } from "./debrid.js";
 import type { NewListItem } from "./lists.js";
 import { IMDB_ID, tmdbExternalIdResult, tmdbSearch, type TmdbConfig } from "./tmdb.js";
@@ -13,6 +14,16 @@ const trimmed = (row: string[]): string[] => row.map((cell) => cell.trim());
 const firstFive = (row: string[], wanted: readonly string[]): boolean =>
   wanted.every((name, index) => row[index]?.trim() === name);
 
+/** Reads an export whichever way it was saved: a spreadsheet writes a semicolon or a tab where its
+ *  language keeps the comma for decimals. The separator that yields a known header is the one. */
+export function readListFile(text: string): DetectedListFile | undefined {
+  for (const separator of [",", ";", "\t"]) {
+    const detected = detectListFile(parseCsv(text, { separator }));
+    if (detected) return detected;
+  }
+  return undefined;
+}
+
 export function detectListFile(rows: string[][]): DetectedListFile | undefined {
   const imdb = rows.findIndex((row) => {
     const cells = trimmed(row);
@@ -27,7 +38,7 @@ export function detectListFile(rows: string[][]): DetectedListFile | undefined {
     if (listHeader >= 0) {
       const listRow = rows[listHeader + 1];
       const listName = listRow?.[1]?.trim() || undefined;
-      const blank = rows.findIndex((row, index) => index > listHeader + 1 && row.length === 1 && row[0] === "");
+      const blank = rows.findIndex((row, index) => index > listHeader + 1 && row.every((value) => !value.trim()));
       const itemHeader = rows.findIndex((row, index) =>
         index > blank && firstFive(row, ["Position", "Name", "Year", "URL", "Description"]));
       if (blank >= 0 && itemHeader >= 0) {

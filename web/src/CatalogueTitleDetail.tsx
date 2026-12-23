@@ -183,7 +183,11 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
   const titleExtras = useTitleExtras(type, id);
   const filmSeries = useFilmSeries(type, id);
   const incomingId = catalogueStreamId(target);
-  const [snapshot, setSnapshot] = useState<Meta | null>(target.initialMeta ?? null);
+  const metaKey = `${type}:${id}`;
+  const [heldMeta, setHeldMeta] = useState<{ key: string; meta: Meta | null }>({ key: metaKey, meta: target.initialMeta ?? null });
+  // Only this title's own metadata: the one render before the effect below clears the last title's
+  // would hand that title's backdrop over, and a cached picture loads fast enough to stay.
+  const snapshot = heldMeta.key === metaKey ? heldMeta.meta : target.initialMeta ?? null;
   const [metaError, setMetaError] = useState("");
   const [metaNonce, setMetaNonce] = useState(0);
   // The lines under the title come from two answers and appear together, never later than the wait.
@@ -203,11 +207,11 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
   // The catalogue's snapshot is already the answer; a title that only Home or a favourite knows
   // reads its metadata here, and a failure says so with a retry instead of an empty detail.
   useEffect(() => {
-    if (target.initialMeta) { setSnapshot(target.initialMeta); setMetaError(""); return; }
+    if (target.initialMeta) { setHeldMeta({ key: metaKey, meta: target.initialMeta }); setMetaError(""); return; }
     let live = true;
-    setSnapshot(null); setMetaError("");
+    setHeldMeta({ key: metaKey, meta: null }); setMetaError("");
     api.meta(type, id, locale)
-      .then((meta) => { if (live) setSnapshot(meta); })
+      .then((meta) => { if (live) setHeldMeta({ key: metaKey, meta }); })
       .catch((error) => { if (live) setMetaError(describeError(error)); });
     return () => { live = false; };
   }, [type, id, target.initialMeta, metaNonce, locale]);

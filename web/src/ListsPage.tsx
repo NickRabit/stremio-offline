@@ -18,6 +18,7 @@ import { Empty, ShapeToggle } from "./app-chrome";
 import { ListEditDialog, ListImportDialog, ListShareDialog, MdblistListDialog } from "./ListDialogs";
 import { relativeAge } from "./home-cards";
 import { OverviewCard } from "./OverviewCard";
+import { askConfirm } from "./confirm-dialog";
 import { localeTag, t, useI18n } from "./i18n";
 import { PosterMosaic, TileArt } from "./TileArt";
 import type { ListItemView, ListSort, ListSummary, TileShape } from "./types";
@@ -226,7 +227,7 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
   };
 
   const deleteList = async () => {
-    if (!current || !window.confirm(t("lists.deleteConfirm", { name: current.name }))) return;
+    if (!current || !await askConfirm(t("lists.deleteConfirm", { name: current.name }), t("common.delete"))) return;
     setError("");
     try {
       await api.deleteList(current.id);
@@ -273,7 +274,7 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
     const confirmation = current.source?.kind === "trakt"
       ? "lists.linkedTrakt.unlinkConfirm"
       : "lists.linked.unlinkConfirm";
-    if (!window.confirm(t(confirmation))) return;
+    if (!await askConfirm(t(confirmation), t("lists.linked.unlink"))) return;
     setError("");
     setOutsideNotice("");
     try {

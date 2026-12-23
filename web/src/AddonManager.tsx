@@ -8,6 +8,7 @@ import { pinnedCatalog } from "./catalog-picker-model";
 import { DownloadRuleEditor } from "./DownloadRuleEditor";
 import { Heading, hideBroken } from "./settings-ui";
 import { FilterTabs } from "./FilterTabs";
+import { askConfirm } from "./confirm-dialog";
 import { t, useI18n } from "./i18n";
 import type { Addon, AddonDownloadSettings, AddonOrdersView, LibraryView, UserAccount } from "./types";
 import { homeCatalogSelectionKey } from "../../server/src/home";
@@ -362,9 +363,9 @@ function AddonEditDialog({ addon, libraries, onClose, onChanged, onNotify, onErr
     if (changingAddress) addressInput.current?.focus();
   }, [changingAddress]);
 
-  const requestClose = () => {
+  const requestClose = async () => {
     if (busy) return;
-    if (dirty && !confirm(t("addons.discardChanges"))) return;
+    if (dirty && !await askConfirm(t("addons.discardChanges"), t("confirm.discard"))) return;
     onClose();
   };
   useDialogFocus(dialog, requestClose);
@@ -411,8 +412,8 @@ function AddonEditDialog({ addon, libraries, onClose, onChanged, onNotify, onErr
     link.click(); URL.revokeObjectURL(href);
     onNotify(t("addons.manifestSaved"));
   });
-  const remove = () => {
-    if (!confirm(t("addons.removeConfirm", { name: addon.manifest.name }))) return;
+  const remove = async () => {
+    if (!await askConfirm(t("addons.removeConfirm", { name: addon.manifest.name }), t("common.remove"))) return;
     void run(async () => { await api.deleteAddon(addon.key); await onChanged(); onNotify(t("addons.removed")); onRemoved(); });
   };
 

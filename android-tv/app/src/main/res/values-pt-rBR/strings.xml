@@ -185,6 +185,21 @@
   <string name="downloads_status_downloading">Baixando</string>
   <string name="downloads_status_paused">Pausado</string>
   <string name="downloads_status_failed">Erro</string>
+  <string name="err_no_matching_source">Nenhuma fonte compatível foi encontrada.</string>
+  <string name="err_source_http">A fonte respondeu com o erro HTTP %1$s.</string>
+  <string name="err_source_connection_lost">A conexão com a fonte continua falhando.</string>
+  <string name="err_source_stalled">A fonte parou de enviar dados.</string>
+  <string name="err_no_space">Não há mais espaço no disco.</string>
+  <string name="err_quota_spent">A cota de disco está esgotada.</string>
+  <string name="err_download_incomplete">O arquivo baixado não está completo.</string>
+  <string name="err_library_not_writable">A biblioteca não pode ser gravada.</string>
+  <string name="err_chosen_library_gone">A biblioteca escolhida para este download desapareceu.</string>
+  <string name="err_debrid_timeout">O Real-Debrid não terminou o torrent a tempo.</string>
+  <string name="err_media_server_unavailable">O servidor de mídia está indisponível.</string>
+  <string name="err_storage_unresponsive">O armazenamento não está respondendo.</string>
+  <string name="err_download_cleanup_failed">Não foi possível remover os arquivos temporários do download anterior. Verifique o acesso ao armazenamento e tente novamente.</string>
+  <string name="err_debrid_token_missing">O token Real-Debrid está faltando.</string>
+  <string name="err_debrid_wrong_episode">O Real-Debrid resolveu um episódio diferente.</string>
   <string name="downloads_empty_active">Nenhum download em execução no momento.</string>
   <plurals name="tv_downloads_running">
     <item quantity="one">%1$s em execução</item>
@@ -198,6 +213,7 @@
   </plurals>
   <string name="tv_downloads_manage_on_web">Gerenciar a fila na web</string>
   <string name="tv_downloads_load_error">Não foi possível carregar os downloads.</string>
+  <string name="tv_downloads_failed_other">O download falhou. Os detalhes estão na interface web.</string>
   <string name="catalog_type_movie">filme</string>
   <string name="catalog_type_series">série</string>
   <string name="favorites_title">Favoritos</string>
@@ -359,6 +375,10 @@
   <string name="settings_subtitle_preview_line1">Onde você estava ontem à noite?</string>
   <string name="settings_subtitle_preview_line2">Eu te disse, estava em casa.</string>
   <string name="tv_settings_title">Esta TV</string>
+  <string name="settings_section_appearance">Aparência e navegação</string>
+  <string name="tv_settings_section_languages">Áudio e legendas</string>
+  <string name="tv_settings_section_playback">Reprodução</string>
+  <string name="tv_settings_section_sources">Escolha da fonte</string>
   <string name="tv_account">Conta</string>
   <string name="tv_device">Dispositivo</string>
   <string name="tv_version">Versão</string>
@@ -482,7 +502,7 @@
   <string name="tv_back_to_source">Voltar à fonte anterior</string>
   <string name="library_mosaic_alt">Mosaico de pôsteres de %1$s filmes</string>
   <string name="library_show_in_library">Mostrar na biblioteca</string>
-  <string name="tv_home_layout">Início</string>
+  <string name="settings_section_home">Tela inicial</string>
   <string name="tv_home_layout_unavailable">O layout do Início não está disponível neste servidor.</string>
   <string name="tv_home_layout_note">Adicione catálogos ao Início pela web.</string>
   <string name="tv_home_show">Mostrar</string>
@@ -700,7 +720,7 @@
   <string name="film_series_watched">Assistido</string>
   <string name="film_series_unreleased">Ainda não lançado</string>
   <string name="film_series_unknown">Não foi possível verificar a disponibilidade</string>
-  <string name="film_series_missing">Indisponível</string>
+  <string name="film_series_missing">Fora da biblioteca</string>
   <string name="detail_role_director">Direção</string>
   <string name="detail_role_creator">Criado por</string>
   <string name="detail_role_writer">Roteiro</string>

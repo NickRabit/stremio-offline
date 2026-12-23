@@ -185,6 +185,21 @@
   <string name="downloads_status_downloading">Téléchargement</string>
   <string name="downloads_status_paused">En pause</string>
   <string name="downloads_status_failed">Erreur</string>
+  <string name="err_no_matching_source">Aucune source correspondante n\'a été trouvée.</string>
+  <string name="err_source_http">La source a répondu avec l\'erreur HTTP %1$s.</string>
+  <string name="err_source_connection_lost">La connexion à la source échoue à chaque tentative.</string>
+  <string name="err_source_stalled">La source a cessé d\'envoyer des données.</string>
+  <string name="err_no_space">Il ne reste plus d\'espace sur le disque.</string>
+  <string name="err_quota_spent">Le quota de disque est épuisé.</string>
+  <string name="err_download_incomplete">Le fichier téléchargé n\'est pas complet.</string>
+  <string name="err_library_not_writable">Il n\'est pas possible d\'écrire dans la bibliothèque.</string>
+  <string name="err_chosen_library_gone">La bibliothèque choisie pour ce téléchargement a disparu.</string>
+  <string name="err_debrid_timeout">Real-Debrid n\'a pas terminé le torrent à temps.</string>
+  <string name="err_media_server_unavailable">Le serveur multimédia est indisponible.</string>
+  <string name="err_storage_unresponsive">Le stockage ne répond pas.</string>
+  <string name="err_download_cleanup_failed">Impossible de supprimer les fichiers temporaires du téléchargement précédent. Vérifiez l’accès au stockage et réessayez.</string>
+  <string name="err_debrid_token_missing">Le jeton Real-Debrid est manquant.</string>
+  <string name="err_debrid_wrong_episode">Real-Debrid a résolu un autre épisode.</string>
   <string name="downloads_empty_active">Aucun téléchargement en cours pour le moment.</string>
   <plurals name="tv_downloads_running">
     <item quantity="one">%1$s en cours</item>
@@ -198,6 +213,7 @@
   </plurals>
   <string name="tv_downloads_manage_on_web">Gérer la file d\'attente sur le web</string>
   <string name="tv_downloads_load_error">Impossible de charger les téléchargements.</string>
+  <string name="tv_downloads_failed_other">Le téléchargement a échoué. Les détails sont dans l’interface web.</string>
   <string name="catalog_type_movie">film</string>
   <string name="catalog_type_series">série</string>
   <string name="favorites_title">Favoris</string>
@@ -359,6 +375,10 @@
   <string name="settings_subtitle_preview_line1">Où étais-tu hier soir ?</string>
   <string name="settings_subtitle_preview_line2">Je te l’ai dit, j’étais à la maison.</string>
   <string name="tv_settings_title">Cette télévision</string>
+  <string name="settings_section_appearance">Apparence et navigation</string>
+  <string name="tv_settings_section_languages">Audio et sous-titres</string>
+  <string name="tv_settings_section_playback">Lecture</string>
+  <string name="tv_settings_section_sources">Choix de la source</string>
   <string name="tv_account">Compte</string>
   <string name="tv_device">Appareil</string>
   <string name="tv_version">Version</string>
@@ -482,7 +502,7 @@
   <string name="tv_back_to_source">Revenir à la source précédente</string>
   <string name="library_mosaic_alt">Mosaïque d\'affiches de %1$s films</string>
   <string name="library_show_in_library">Afficher dans la bibliothèque</string>
-  <string name="tv_home_layout">Accueil</string>
+  <string name="settings_section_home">Écran d’accueil</string>
   <string name="tv_home_layout_unavailable">La disposition de l\'accueil n\'est pas disponible sur ce serveur.</string>
   <string name="tv_home_layout_note">Ajoutez des catalogues à l\'accueil depuis le web.</string>
   <string name="tv_home_show">Afficher</string>
@@ -700,7 +720,7 @@
   <string name="film_series_watched">Vu</string>
   <string name="film_series_unreleased">Pas encore sorti</string>
   <string name="film_series_unknown">Impossible de vérifier la disponibilité</string>
-  <string name="film_series_missing">Non disponible</string>
+  <string name="film_series_missing">Pas dans la bibliothèque</string>
   <string name="detail_role_director">Réalisation</string>
   <string name="detail_role_creator">Créé par</string>
   <string name="detail_role_writer">Scénario</string>

@@ -2,6 +2,7 @@
 
 package cz.stremiooffline.tv.ui.catalog
 
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.platform.testTag
@@ -160,6 +161,48 @@ class DetailActionRowTest {
       assertTrue(from, compose.onNode(isFocused()).fetchSemanticsNode().positionInRoot.y > first)
       assertFalse(from, compose.runOnIdle { caption.focusLineBelow() })
     }
+  }
+
+  @Test
+  @Config(qualifiers = "w500dp-h540dp-xhdpi")
+  fun `the line below is entered at its left end, past what cannot be pressed`() {
+    // Status and Follow are drawn once their answers arrive, after everything to their right.
+    val answered = mutableStateOf(false)
+    val follows = mutableStateOf(true)
+    compose.setContent {
+      fun late(tag: String, enabled: Boolean = true) =
+        if (answered.value) DetailAction(tag, null, {}, tag, enabled = enabled) else null
+      DetailActionRow(
+        primary = { FocusButton(primaryLabel, {}, Modifier.testTag(primaryTag), height = DetailActionHeight) },
+        startOver = action("row_start_over"),
+        sources = { FocusButton("Sources", {}, Modifier.testTag("row_sources"), height = DetailActionHeight) },
+        toLibrary = action("row_to_library"),
+        favourite = action("row_favourite"),
+        addToList = action("row_add_to_list"),
+        titleStatus = late("row_status", follows.value),
+        follow = late("row_follow", follows.value),
+        unwatched = action("row_unwatched"),
+        watched = action("row_watched"),
+        caption = caption,
+        extras = listOf(action("row_extra_a"), action("row_extra_b")),
+      )
+    }
+    compose.runOnIdle { answered.value = true }
+    fun at(tag: String) = compose.onNodeWithTag(tag).fetchSemanticsNode().positionInRoot
+    fun enter(): String {
+      compose.onNodeWithTag(primaryTag).performSemanticsAction(SemanticsActions.RequestFocus)
+      compose.waitForIdle()
+      assertTrue(compose.runOnIdle { caption.focusLineBelow() })
+      compose.waitForIdle()
+      return compose.onNode(isFocused()).fetchSemanticsNode().config[SemanticsProperties.TestTag]
+    }
+    val icons = everything - "row_sources" + "row_status" + "row_follow"
+    val below = icons.filter { at(it).y > at("row_start_over").y }.sortedWith(compareBy({ at(it).y }, { at(it).x }))
+    assertTrue(below.toString(), below.first() in listOf("row_status", "row_follow"))
+
+    assertEquals(below.first(), enter())
+    compose.runOnIdle { follows.value = false }
+    assertEquals(below.first { it != "row_status" && it != "row_follow" }, enter())
   }
 
   @Test

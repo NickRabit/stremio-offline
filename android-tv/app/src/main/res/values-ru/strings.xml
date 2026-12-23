@@ -185,6 +185,21 @@
   <string name="downloads_status_downloading">Загрузка</string>
   <string name="downloads_status_paused">Приостановлено</string>
   <string name="downloads_status_failed">Ошибка</string>
+  <string name="err_no_matching_source">Подходящий источник не найден.</string>
+  <string name="err_source_http">Источник ответил ошибкой HTTP %1$s.</string>
+  <string name="err_source_connection_lost">Не удаётся установить или удержать соединение с источником.</string>
+  <string name="err_source_stalled">Источник перестал передавать данные.</string>
+  <string name="err_no_space">На диске не осталось места.</string>
+  <string name="err_quota_spent">Дисковая квота исчерпана.</string>
+  <string name="err_download_incomplete">Скачанный файл неполный.</string>
+  <string name="err_library_not_writable">В библиотеку невозможно записать запись.</string>
+  <string name="err_chosen_library_gone">Библиотека, выбранная для этой загрузки, исчезла.</string>
+  <string name="err_debrid_timeout">Реал-Дебрид не успел закончить торрент.</string>
+  <string name="err_media_server_unavailable">Медиасервер недоступен.</string>
+  <string name="err_storage_unresponsive">Хранилище не отвечает.</string>
+  <string name="err_download_cleanup_failed">Не удалось удалить временные файлы предыдущей загрузки. Проверьте доступ к хранилищу и повторите попытку.</string>
+  <string name="err_debrid_token_missing">Токен Real-Debrid отсутствует.</string>
+  <string name="err_debrid_wrong_episode">Реал-Дебрид вернул другой эпизод.</string>
   <string name="downloads_empty_active">В данный момент загрузки не выполняются.</string>
   <plurals name="tv_downloads_running">
     <item quantity="one">%1$s загружается</item>
@@ -202,6 +217,7 @@
   </plurals>
   <string name="tv_downloads_manage_on_web">Управление очередью на сайте</string>
   <string name="tv_downloads_load_error">Не удалось загрузить данные о загрузках.</string>
+  <string name="tv_downloads_failed_other">Загрузка не удалась. Подробности — в веб-интерфейсе.</string>
   <string name="catalog_type_movie">фильм</string>
   <string name="catalog_type_series">серия</string>
   <string name="favorites_title">Избранное</string>
@@ -365,6 +381,10 @@
   <string name="settings_subtitle_preview_line1">Где ты был вчера вечером?</string>
   <string name="settings_subtitle_preview_line2">Я же говорил, что был дома.</string>
   <string name="tv_settings_title">Этот телевизор</string>
+  <string name="settings_section_appearance">Внешний вид и просмотр</string>
+  <string name="tv_settings_section_languages">Звук и субтитры</string>
+  <string name="tv_settings_section_playback">Воспроизведение</string>
+  <string name="tv_settings_section_sources">Выбор источника</string>
   <string name="tv_account">Аккаунт</string>
   <string name="tv_device">Устройство</string>
   <string name="tv_version">Версия</string>
@@ -496,7 +516,7 @@
   <string name="tv_back_to_source">Вернуться к предыдущему источнику</string>
   <string name="library_mosaic_alt">Постерная мозаика из %1$s фильмов</string>
   <string name="library_show_in_library">Показать в библиотеке</string>
-  <string name="tv_home_layout">Домашняя страница</string>
+  <string name="settings_section_home">Главный экран</string>
   <string name="tv_home_layout_unavailable">Макет домашней страницы недоступен на этом сервере.</string>
   <string name="tv_home_layout_note">Каталоги добавляются на домашнюю страницу в веб-интерфейсе.</string>
   <string name="tv_home_show">Показать</string>
@@ -734,7 +754,7 @@
   <string name="film_series_watched">Просмотрен</string>
   <string name="film_series_unreleased">Ещё не вышел</string>
   <string name="film_series_unknown">Не удалось проверить доступность</string>
-  <string name="film_series_missing">Недоступен</string>
+  <string name="film_series_missing">Нет в библиотеке</string>
   <string name="detail_role_director">Режиссёр</string>
   <string name="detail_role_creator">Создатель</string>
   <string name="detail_role_writer">Сценарий</string>

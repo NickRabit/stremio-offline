@@ -3,6 +3,7 @@ import { useDialogFocus } from "./dialog-focus";
 import { BellRing, Download, ListVideo, X } from "lucide-react";
 import { ApiError, api, describeError } from "./api";
 import { useChildMode } from "./child-mode";
+import { askConfirm } from "./confirm-dialog";
 import { languageName, localeTag, serverText, t, useI18n } from "./i18n";
 import { SeriesDownloadDialog } from "./SeriesDownloadDialog";
 import type { FollowEpisodeRow, FollowView, LibraryView, Video } from "./types";
@@ -93,12 +94,12 @@ export function FollowDialog({ follow, videos, libraries, canRetain = false, dow
     } finally { setChecking(false); }
   };
   const disableAuto = async () => {
-    if (!window.confirm(t("follow.autoDisableConfirm"))) return;
+    if (!await askConfirm(t("follow.autoDisableConfirm"), t("follow.autoDisable"), false)) return;
     try { apply(await api.updateFollow(current.id, { autoDownload: null })); }
     catch (error) { onNotify(describeError(error)); }
   };
   const unfollow = async () => {
-    if (!window.confirm(t("follow.unfollowConfirm"))) return;
+    if (!await askConfirm(t("follow.unfollowConfirm"), t("follow.unfollow"))) return;
     try { await api.unfollow(current.id); onChanged(null); onClose(); }
     catch (error) { onNotify(describeError(error)); }
   };

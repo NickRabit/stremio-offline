@@ -185,6 +185,21 @@
   <string name="downloads_status_downloading">Descargando</string>
   <string name="downloads_status_paused">En pausa</string>
   <string name="downloads_status_failed">error</string>
+  <string name="err_no_matching_source">No se encontró ninguna fuente compatible.</string>
+  <string name="err_source_http">La fuente respondió con el error HTTP %1$s.</string>
+  <string name="err_source_connection_lost">La conexión con la fuente falla una y otra vez.</string>
+  <string name="err_source_stalled">La fuente dejó de enviar datos.</string>
+  <string name="err_no_space">No queda espacio en el disco.</string>
+  <string name="err_quota_spent">La cuota de disco está agotada.</string>
+  <string name="err_download_incomplete">El archivo descargado no está completo.</string>
+  <string name="err_library_not_writable">No se puede escribir en la biblioteca.</string>
+  <string name="err_chosen_library_gone">La biblioteca elegida para esta descarga ya no existe.</string>
+  <string name="err_debrid_timeout">Real-Debrid no terminó el torrent a tiempo.</string>
+  <string name="err_media_server_unavailable">El servidor multimedia no está disponible.</string>
+  <string name="err_storage_unresponsive">El almacenamiento no responde.</string>
+  <string name="err_download_cleanup_failed">No se pudieron eliminar los archivos temporales de la descarga anterior. Comprueba el acceso al almacenamiento e inténtalo de nuevo.</string>
+  <string name="err_debrid_token_missing">Falta el token Real-Debrid.</string>
+  <string name="err_debrid_wrong_episode">Real-Debrid resolvió un episodio distinto.</string>
   <string name="downloads_empty_active">No hay descargas en ejecución en este momento.</string>
   <plurals name="tv_downloads_running">
     <item quantity="one">%1$s en curso</item>
@@ -198,6 +213,7 @@
   </plurals>
   <string name="tv_downloads_manage_on_web">Gestionar la cola en la web</string>
   <string name="tv_downloads_load_error">No se pudieron cargar las descargas.</string>
+  <string name="tv_downloads_failed_other">La descarga ha fallado. Los detalles están en la interfaz web.</string>
   <string name="catalog_type_movie">película</string>
   <string name="catalog_type_series">serie</string>
   <string name="favorites_title">Favoritos</string>
@@ -359,6 +375,10 @@
   <string name="settings_subtitle_preview_line1">¿Dónde estuviste anoche?</string>
   <string name="settings_subtitle_preview_line2">Te dije que estaba en casa.</string>
   <string name="tv_settings_title">Este televisor</string>
+  <string name="settings_section_appearance">Aspecto y navegación</string>
+  <string name="tv_settings_section_languages">Audio y subtítulos</string>
+  <string name="tv_settings_section_playback">Reproducción</string>
+  <string name="tv_settings_section_sources">Selección de fuente</string>
   <string name="tv_account">Cuenta</string>
   <string name="tv_device">Dispositivo</string>
   <string name="tv_version">Versión</string>
@@ -482,7 +502,7 @@
   <string name="tv_back_to_source">Volver a la fuente anterior</string>
   <string name="library_mosaic_alt">Mosaico de carteles de %1$s películas</string>
   <string name="library_show_in_library">Mostrar en la biblioteca</string>
-  <string name="tv_home_layout">Inicio</string>
+  <string name="settings_section_home">Pantalla de inicio</string>
   <string name="tv_home_layout_unavailable">La disposición de Inicio no está disponible en este servidor.</string>
   <string name="tv_home_layout_note">Añade catálogos a Inicio desde la web.</string>
   <string name="tv_home_show">Mostrar</string>
@@ -700,7 +720,7 @@
   <string name="film_series_watched">Vista</string>
   <string name="film_series_unreleased">Aún no estrenada</string>
   <string name="film_series_unknown">No se pudo comprobar la disponibilidad</string>
-  <string name="film_series_missing">No disponible</string>
+  <string name="film_series_missing">No está en la biblioteca</string>
   <string name="detail_role_director">Dirección</string>
   <string name="detail_role_creator">Creado por</string>
   <string name="detail_role_writer">Guion</string>
