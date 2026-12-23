@@ -9,7 +9,8 @@ import test from "node:test";
 import { connectivity, resetConnectivityForTests } from "./connectivity.js";
 import { DownloadQueue, PROGRESS_SAVE_MS, type DownloadJob } from "./downloads.js";
 import { defaultDownloadSettings } from "./naming.js";
-import { MB, deferred, downloadLibrary, filled, listen, queuedFile, send, tempQueue, waitFor } from "./downloads-test-support.js";
+import { setFetchTransport } from "./security.js";
+import { MB, deferred, downloadLibrary, filled, listen, queueAdmission, queuedFile, send, tempQueue, waitFor } from "./downloads-test-support.js";
 
 const GiB = 1024 ** 3;
 
@@ -614,8 +615,7 @@ test("in an outage one job of a provider keeps asking and the others wait with i
 
 test("a transfer cut off by the outage waits for the connection, one from the home network is the source's own fault", async () => {
   const { directory, queue } = await tempQueue({ retryDelay: () => 60_000 });
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = (async () => { throw new TypeError("terminated"); }) as typeof fetch;
+  setFetchTransport(async () => { throw new TypeError("terminated"); });
   const job = (title: string) => queue.list().find((item) => item.title === title)!;
   await goOffline();
   try {
@@ -626,7 +626,79 @@ test("a transfer cut off by the outage waits for the connection, one from the ho
     assert.deepEqual([job("Far").errorKey, job("Far").retryCount ?? 0], ["err.offline", 0]);
     assert.deepEqual([job("Home").errorKey, job("Home").retryCount], ["err.retryingAfterDrop", 1]);
   } finally {
-    globalThis.fetch = originalFetch;
+    setFetchTransport();
+    backOnline();
+    await queue.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("a home server under a public name is not excused by an internet outage", async () => {
+  const { directory, queue } = await tempQueue({ retryDelay: () => 60_000 });
+  const allowed = process.env.ALLOW_ADDON_HOSTS;
+  process.env.ALLOW_ADDON_HOSTS = "nas.example";
+  setFetchTransport(async () => { throw new TypeError("terminated"); });
+  await goOffline();
+  try {
+    await queue.add("Own domain", { url: "http://nas.example/film.mp4" });
+    await waitFor(queue, () => Boolean(queue.list()[0]?.errorKey));
+    assert.deepEqual([queue.list()[0]!.errorKey, queue.list()[0]!.retryCount], ["err.retryingAfterDrop", 1]);
+  } finally {
+    setFetchTransport();
+    if (allowed === undefined) delete process.env.ALLOW_ADDON_HOSTS;
+    else process.env.ALLOW_ADDON_HOSTS = allowed;
+    backOnline();
+    await queue.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("a rule-picked transfer cut off by the outage goes on from the bytes it already has", async () => {
+  const { directory, queue } = await tempQueue({ retryDelay: () => 20 });
+  const url = "http://203.0.114.7/film.mp4";
+  const total = 4 * MB;
+  const half = 2 * MB;
+  const admitted = deferred();
+  const ranges: string[] = [];
+  let cut = false;
+  setFetchTransport(async (_url, init) => {
+    await admitted.promise;
+    const range = new Headers(init?.headers).get("range") ?? "";
+    ranges.push(range);
+    const offset = Number(/^bytes=(\d+)-/.exec(range)?.[1] ?? 0);
+    if (cut && connectivity.state === "offline") throw new TypeError("terminated");
+    if (cut) {
+      return new Response(new Uint8Array(total - offset), {
+        status: offset ? 206 : 200,
+        headers: { "content-length": String(total - offset), ...(offset ? { "content-range": `bytes ${offset}-${total - 1}/${total}` } : {}) },
+      });
+    }
+    cut = true;
+    let sent = false;
+    return new Response(new ReadableStream({
+      async pull(controller) {
+        // The bytes have to reach the disk before the line goes dead.
+        if (sent) { await new Promise((resolve) => setTimeout(resolve, 200)); controller.error(new TypeError("terminated")); return; }
+        sent = true;
+        controller.enqueue(new Uint8Array(half));
+      },
+    }), { status: 200, headers: { "content-length": String(total) } });
+  });
+  await goOffline();
+  try {
+    const added = await queue.add("Rule picked", { url });
+    const stored = (queue as unknown as { jobs: DownloadJob[] }).jobs.find((item) => item.id === added.id)!;
+    stored.sourceAdmission = queueAdmission();
+    stored.source = { type: "movie", videoId: "tt0000001", tried: [] };
+    admitted.release();
+    await waitFor(queue, () => queue.get(added.id)?.errorKey === "err.offline");
+    assert.deepEqual([stored.stream?.url, stored.received > 0], [url, true]);
+    const before = ranges.length;
+    backOnline();
+    await waitFor(queue, () => queue.get(added.id)?.status === "completed");
+    assert.ok(ranges.slice(before).some((range) => /^bytes=[1-9]/.test(range)), ranges.join(", "));
+  } finally {
+    setFetchTransport();
     backOnline();
     await queue.stop();
     await rm(directory, { recursive: true, force: true });

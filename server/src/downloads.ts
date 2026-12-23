@@ -18,7 +18,7 @@ import { defaultDownloadSettings, fitTargetName, joinTarget, nameExtension, safe
 import { torrentKey } from "./download-selection.js";
 import { episodeTag } from "./library.js";
 import type { DownloadTargetSettings } from "./types.js";
-import { safeFetch } from "./security.js";
+import { homeNetworkName, safeFetch } from "./security.js";
 import { renameWithRetry } from "./fs-retry.js";
 import { log } from "./logger.js";
 import { ffmpegPath, mediaStopping, trackMedia } from "./media-tools.js";
@@ -907,15 +907,13 @@ const assertAnswerCounts = (outcome: string) => {
   if (connectivity.state === "offline" && (outcome === "noMatch" || outcome === "temporaryFailure")) throw new OfflineError();
 };
 
-const HOME_NAME = /^[^.]+$|\.(?:local|localdomain|lan|home|internal|arpa)$/i;
-
 /** Whether a job's bytes come over the internet, so that an outage of it explains a lost connection.
  *  A media server may be on either side; waiting for it costs nothing. */
 const beyondHome = (job: DownloadJob): boolean => {
   if (job.remoteDownload) return true;
   try {
     const host = new URL(job.stream?.url ?? "").hostname.replace(/^\[|\]$/g, "");
-    return isIP(host) ? addressRefusal(host, { allowLan: false, allowLoopback: false }) === undefined : !HOME_NAME.test(host);
+    return isIP(host) ? addressRefusal(host, { allowLan: false, allowLoopback: false }) === undefined : !homeNetworkName(host.toLowerCase());
   } catch { return false; }
 };
 
@@ -4866,8 +4864,9 @@ export class DownloadQueue {
         await this.haltForStorage(storageMessage(error));
       } else if (isOfflineError(error) || (connectivity.state === "offline" && kind === "transient"
         && !(error instanceof HttpSourceError) && connectionLost(error, { stalled }) && beyondHome(job))) {
-        // No source is to blame for the server's own connection, so nothing is spent on it.
-        if (job.sourceAdmission && job.stream) await this.discardProfileSelection(job, false);
+        // No source is to blame for the server's own connection, so nothing is spent on it, and
+        // what has already arrived is picked up from the same source.
+        if (job.sourceAdmission && job.stream && job.received === 0) await this.discardProfileSelection(job, false);
         const offline = new OfflineError();
         job.status = "queued";
         job.notBefore = this.now() + this.retryDelay(3);
