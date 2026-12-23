@@ -158,4 +158,14 @@ class SubtitleStyleTest {
     applySubtitleLook(view, hdrStyle.toLook())
     assertEquals(hdrStyle.toLook(), view.tag)
   }
+
+  @Test
+  fun `the lines of the file itself stay clear of the controls`() {
+    val rest = SubtitleView.DEFAULT_BOTTOM_PADDING_FRACTION
+    assertEquals(rest, subtitlePadding(null, lifted = false, screen = 1080, own = 1080, density = 2f), 0.0001f)
+    assertEquals(264f / 1080, subtitlePadding(null, lifted = true, screen = 1080, own = 1080, density = 2f), 0.0001f)
+    // A wide picture has a bar of 140 px under it.
+    assertEquals(124f / 800, subtitlePadding(null, lifted = true, screen = 1080, own = 800, density = 2f), 0.0001f)
+    assertEquals(rest, subtitlePadding(null, lifted = true, screen = 0, own = 0, density = 2f), 0.0001f)
+  }
 }

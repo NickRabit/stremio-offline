@@ -1522,6 +1522,7 @@ fun PlayerScreen(
   val sourcesShown = state.started && (offeredSources.isNotEmpty() || sourcesAsking)
   val qualityShown = state.started
 
+  var controlsUp by remember { mutableStateOf(false) }
   val subtitleLook = effectiveSubtitleLook(settings, hdr = state.playing?.hdr != null)
   PlayerOverlayShell(
     position = timelinePosition,
@@ -1596,6 +1597,7 @@ fun PlayerScreen(
     diagnosticsLabel = stringResource(R.string.diag_title),
     diagnosticsFocus = diagnosticsFocus,
     subtitleText = subtitleText,
+    onControls = { controlsUp = it },
     subtitleLook = subtitleLook ?: DEFAULT_SUBTITLE_LOOK,
     speed = speed.effective,
     modifier = Modifier.onPreviewKeyEvent { event ->
@@ -1869,7 +1871,7 @@ fun PlayerScreen(
       }
     },
   ) {
-    PlayerVideoSurface(exoPlayer, subtitleLook, pictureFill.on, pictureZoom.percent)
+    PlayerVideoSurface(exoPlayer, subtitleLook, controlsUp, pictureFill.on, pictureZoom.percent)
 
     if (state.error == null && (!state.started || advancing || state.switching)) LoadingOverlay(title = if (advancing) currentNext?.title ?: title else title)
   }
@@ -2215,7 +2217,7 @@ internal fun remoteSelectedSubtitles(target: PlayTarget, offered: List<StreamDto
 
 /** The picture: Media3's view, which also draws embedded text tracks in direct play in [subtitleLook]. */
 @Composable
-private fun PlayerVideoSurface(exoPlayer: ExoPlayer, subtitleLook: SubtitleLook?, fill: Boolean, zoom: Int) {
+private fun PlayerVideoSurface(exoPlayer: ExoPlayer, subtitleLook: SubtitleLook?, lifted: Boolean, fill: Boolean, zoom: Int) {
   AndroidView(
     factory = { ctx ->
       PlayerView(ctx).apply {
@@ -2243,6 +2245,11 @@ private fun PlayerVideoSurface(exoPlayer: ExoPlayer, subtitleLook: SubtitleLook?
       zoomPicture(view, zoom)
       placeSubtitles(view, fill || zoom > PictureZoomSteps.OFF)
       view.subtitleView?.let { applySubtitleLook(it, subtitleLook) }
+      view.subtitleView?.let {
+        it.setBottomPaddingFraction(
+          subtitlePadding(subtitleLook, lifted, view.height, it.height, view.resources.displayMetrics.density),
+        )
+      }
     },
     modifier = Modifier.fillMaxSize(),
   )
