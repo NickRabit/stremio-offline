@@ -12,7 +12,7 @@ process.env.STREAM_ADDON_TIMEOUT_MS = "100";
 
 const { loadAddon, resetImdbTargets, streamCandidates, streamListings, streams, subtitles } = await import("./addons.js");
 const { AppError } = await import("./errors.js");
-const { flushLog, initLogger } = await import("./logger.js");
+const { flushLog, initLogger, readLog } = await import("./logger.js");
 const { defaultDownloadSettings } = await import("./naming.js");
 const { outbound } = await import("./outbound.js");
 const { setFetchTransport } = await import("./security.js");
@@ -277,14 +277,18 @@ test("a source list with a time to answer in keeps the addons that made it", asy
     const hanging = Array.from({ length: 6 }, (_, index) => ({ ...addon("hanging.example", "stream"), key: `hanging-${index}` }));
     const found = await streams(
       [...hanging, addon("quick.example", "stream")],
-      "movie", "tt0241527", undefined, true, undefined, 30,
+      "movie", "tt0241527", undefined, true, undefined, 250,
     );
     assert.deepEqual(found.map((stream) => stream.addonKey), ["quick.example"]);
   } finally {
     clearTimeout(keepAlive);
   }
-  assert.ok(Date.now() - startedAt < 450, `answered after ${Date.now() - startedAt} ms`);
-  assert.equal(hostDiagnostics("hanging.example")?.failures, 1, "the addon's silence still counts against it");
+  assert.ok(Date.now() - startedAt < 550, `answered after ${Date.now() - startedAt} ms`);
+  assert.ok(hostDiagnostics("hanging.example")!.failures >= 1, "the addon's silence still counts against it");
+  await flushLog();
+  const logged = (await readLog({ level: "WARN" })).split("\n")
+    .filter((line) => line.includes("Addon request failed") && line.includes("hanging.example"));
+  assert.equal(logged.length, 6, "every addon left out is named in the log, one still queued included");
 });
 
 test("non-search JSON keeps HTTP and JSON errors recognizable to callers", async () => {

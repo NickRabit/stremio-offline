@@ -4,7 +4,7 @@ import type { Viewer } from "./libraries.js";
 import type { Store } from "./store.js";
 import type { AddonOrders, AddonRecord, AddonRole, CatalogDefinition, MetaItem, StremioManifest, StreamItem, SubtitleItem } from "./types.js";
 import { validateRemoteUrl } from "./security.js";
-import { GuardRejection, OutboundError, guardedJson } from "./outbound.js";
+import { GuardRejection, OutboundError, guardedJson, raceAbort } from "./outbound.js";
 import { defaultDownloadSettings } from "./naming.js";
 import { log } from "./logger.js";
 import { normalizeLanguage } from "./language.js";
@@ -562,11 +562,14 @@ async function streamListingCandidates(
   type: string,
   interactive: boolean,
   signal?: AbortSignal,
-  timeoutMs = STREAM_TIMEOUT_MS,
+  limit?: { timeoutMs: number; until: AbortSignal },
 ): Promise<StreamListing[]> {
   const results = await Promise.allSettled(candidates.map(async (addon) => {
-    const response = await jsonFetch<unknown>(resourceUrl(addon.addon, "stream", type, addon.id), timeoutMs, interactive, signal);
-    return mapStreams(response, addon.addon);
+    const asked = jsonFetch<unknown>(resourceUrl(addon.addon, "stream", type, addon.id), limit?.timeoutMs ?? STREAM_TIMEOUT_MS, interactive, limit?.until ?? signal);
+    if (!limit) return mapStreams(await asked, addon.addon);
+    // The request stops by itself; a name server that does not answer has to be left behind.
+    asked.catch(() => undefined);
+    return mapStreams(await raceAbort(asked, limit.until), addon.addon);
   }));
   if (!signal?.aborted) {
     results.forEach((result, index) => {
@@ -579,11 +582,9 @@ async function streamListingCandidates(
     : { addonKey: candidates[index]!.addon.key, status: "failure" });
 }
 
-/** Room for an addon's own deadline to end first, so its silence counts against its host. */
-const DEADLINE_MARGIN_MS = 20;
-
-/** `withinMs` bounds the whole lookup, a wait in a host's queue included: an addon that did not
- *  make it is left out and the others are kept. */
+/** `withinMs` bounds the lookup, a wait in a host's queue included: an addon that did not
+ *  make it is left out and the others are kept. Each addon's own deadline ends a tenth earlier:
+ *  only that one counts its silence against its host, and it starts later than ours. */
 export async function streams(
   addons: AddonRecord[],
   type: string,
@@ -600,13 +601,10 @@ export async function streams(
   const candidates = (await streamCandidates(addons, type, id, interactive, until((withinMs ?? 0) / 2)))
     .filter((candidate) => !addonKey || candidate.addon.key === addonKey);
   const leftMs = Math.max(1, endsAt - Date.now());
-  const listings = await streamListingCandidates(
-    candidates,
-    type,
-    interactive,
-    until(leftMs + DEADLINE_MARGIN_MS),
-    withinMs === undefined ? STREAM_TIMEOUT_MS : Math.min(STREAM_TIMEOUT_MS, leftMs),
-  );
+  const cutOff = until(leftMs);
+  const listings = await streamListingCandidates(candidates, type, interactive, signal, withinMs === undefined || !cutOff
+    ? undefined
+    : { timeoutMs: Math.min(STREAM_TIMEOUT_MS, Math.ceil(leftMs * 0.9)), until: cutOff });
   if (signal?.aborted) return [];
   return listings.flatMap((listing) => listing.status === "success" ? listing.items : []);
 }
