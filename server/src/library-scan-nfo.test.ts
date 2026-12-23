@@ -541,6 +541,49 @@ test("a proposal dismissed while its NFO file was being checked stays dismissed"
   }
 });
 
+test("a dismissal made during a forced scan is not one the scan was asked to reconsider", async () => {
+  const unit = film("Inception (2010)", "Inception (2010).mkv", "movie.nfo");
+  for (const enabled of [false, true]) {
+    let there = () => {};
+    const looked = new Promise<void>((resolve) => { there = resolve; });
+    let looking = false;
+    await using([unit], async ({ scan, state }) => {
+      state.enabled = enabled;
+      state.files[unit.nfoFiles![0]!] = NFO;
+      state.suggestions[unit.key] = { ...scanMiss("movie"), id: INCEPTION.id, name: "Inception", reopened: true };
+      await scan.start({ force: true });
+      await waitFor(() => looking);
+      const dismissed = scanMiss("movie", undefined, true);
+      state.suggestions[unit.key] = dismissed;
+      there();
+      await waitFor(() => scan.snapshot().status === "completed");
+      assert.equal(state.meta[unit.key], undefined);
+      assert.deepEqual(state.suggestions[unit.key], dismissed);
+    }, { pathExists: async () => { looking = true; await looked; return true; } });
+  }
+});
+
+test("a correction dismissed while the recheck was asking stays dismissed", async () => {
+  const unit = film("Inception (2010)", "Inception (2010).mkv");
+  let answer = () => {};
+  const asked = new Promise<void>((resolve) => { answer = resolve; });
+  let asking = false;
+  await using([unit], async ({ scan, state }) => {
+    state.meta[unit.key] = { type: "movie", id: HEAT.id, source: "scan", locked: false, name: "Heat" };
+    state.suggestions[unit.key] = { ...scanMiss("movie"), id: INCEPTION.id, name: "Inception", reason: "correction", replacesId: HEAT.id };
+    await scan.start({ libraryId: LIB, recheckScanBindings: true });
+    await waitFor(() => asking);
+    const dismissed = scanMiss("movie", undefined, true);
+    state.suggestions[unit.key] = dismissed;
+    answer();
+    await waitFor(() => scan.snapshot().status === "completed");
+    assert.deepEqual(state.suggestions[unit.key], dismissed);
+  }, { candidates: {
+    searchLibraryCandidates: async () => { asking = true; await asked; return [{ item: INCEPTION, provider: "cinemeta" }]; },
+    resolveSelected: async (candidate) => candidate.item, galleryOf: async () => [],
+  } });
+});
+
 test("a dismissed file proposal does not return because the name was searched meanwhile", async () => {
   const unit = film("Heat", "Heat.mkv", "movie.nfo");
   await using([unit], async ({ state, run }) => {

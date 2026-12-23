@@ -466,7 +466,8 @@ const withoutPart = (title: string) =>
 
 /** What the episodes write before their number. Where nothing says it is an episode number, only
  *  words that most of those files share are the show's; the rest are names of episodes. A number
- *  there may also belong to the show ("Station 19 - 01"), which one of its `titles` tells. */
+ *  there may also belong to the show ("Station 19 - 01"), which one of its `titles` tells when
+ *  the number of the episode still follows. */
 function showNames(videos: string[], titles: string[]): string[] {
   const numbered = titles.map((title) => ({ title, words: `${normalizeTitle(title)} ` })).filter(({ words }) => /\d/.test(words));
   const written = videos.flatMap((file) => {
@@ -475,7 +476,7 @@ function showNames(videos: string[], titles: string[]): string[] {
     const words = `${normalizeTitle(entry.name)} `;
     if (!entry.loose || !numbered.length) return [{ ...entry, words }];
     const whole = `${normalizeTitle(stemOf(file))} `;
-    const title = numbered.find((known) => known.words.startsWith(words) && whole.startsWith(known.words));
+    const title = numbered.find((known) => known.words.startsWith(words) && whole.startsWith(known.words) && /^\d/.test(whole.slice(known.words.length)));
     return [title ? { name: title.title, loose: true, words: title.words } : { ...entry, words }];
   });
   const loose = new Map<string, number>();

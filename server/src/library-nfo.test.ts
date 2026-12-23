@@ -486,6 +486,9 @@ test("a number in the name of a show is not the number of an episode", async () 
     const unit = show(`lib/${name}`, ...files.map((file) => `lib/${name}/${file}.mkv`));
     assert.equal(await judgeNames(unit, { ids: { imdb: item.id }, titles: [name] }, item, never), "agrees", files[0]);
   }
+  const nineteenth = record({ type: "series", name: "Station 19", originalTitle: "Station 19", releaseInfo: "2018" });
+  assert.equal(await judgeNames(show("lib/x7f3", "lib/x7f3/Station 18.mkv", "lib/x7f3/Station 19.mkv"), { ids: { imdb: nineteenth.id }, titles: ["Station 19"] }, nineteenth,
+    knows({ id: "tmdb:1", type: "series", name: "Station" })), "disagrees", "the nineteenth episode of another show");
   const station = record({ type: "series", name: "Station 19", originalTitle: "Station 19", releaseInfo: "2018" });
   const other = { id: "tmdb:1", type: "series", name: "Station" };
   assert.equal(await judgeNames(show("lib/x", "lib/x/Station 01.mkv", "lib/x/Station 02.mkv"), { ids: { imdb: station.id }, titles: [] }, station, knows(other)), "disagrees");
