@@ -2813,7 +2813,7 @@ export const sk: Catalog = {
   "mediaServer.namePlaceholder": "{kind} v obývačke",
   "mediaServer.baseUrl": "Adresa servera",
   "mediaServer.baseUrlPlaceholder": "https://jellyfin.example.com",
-  "mediaServer.baseUrlHint": "Adresa mediálneho servera vrátane https://.",
+  "mediaServer.baseUrlHint": "Adresa mediálneho servera vrátane http:// alebo https://.",
   "mediaServer.username": "Používateľské meno",
   "mediaServer.password": "Heslo",
   "mediaServer.plexStart": "Prihlásiť sa cez Plex",

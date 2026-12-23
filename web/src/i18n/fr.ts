@@ -2811,7 +2811,7 @@ export const fr: Catalog = {
   "mediaServer.namePlaceholder": "{kind} du salon",
   "mediaServer.baseUrl": "Adresse du serveur",
   "mediaServer.baseUrlPlaceholder": "https://jellyfin.example.com",
-  "mediaServer.baseUrlHint": "L'adresse du serveur multimédia, https:// inclus.",
+  "mediaServer.baseUrlHint": "L'adresse du serveur multimédia, http:// ou https:// inclus.",
   "mediaServer.username": "Nom d'utilisateur",
   "mediaServer.password": "Mot de passe",
   "mediaServer.plexStart": "Se connecter avec Plex",

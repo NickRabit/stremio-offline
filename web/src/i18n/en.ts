@@ -2907,7 +2907,7 @@ export const en = {
   "mediaServer.namePlaceholder": "Living room {kind}",
   "mediaServer.baseUrl": "Server address",
   "mediaServer.baseUrlPlaceholder": "https://jellyfin.example.com",
-  "mediaServer.baseUrlHint": "The address of the media server, including https://.",
+  "mediaServer.baseUrlHint": "The address of the media server, including http:// or https://.",
   "mediaServer.username": "Username",
   "mediaServer.password": "Password",
   "mediaServer.plexStart": "Sign in with Plex",

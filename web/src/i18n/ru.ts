@@ -2813,7 +2813,7 @@ export const ru: Catalog = {
   "mediaServer.namePlaceholder": "{kind} в гостиной",
   "mediaServer.baseUrl": "Адрес сервера",
   "mediaServer.baseUrlPlaceholder": "https://jellyfin.example.com",
-  "mediaServer.baseUrlHint": "Адрес медиасервера, включая https://.",
+  "mediaServer.baseUrlHint": "Адрес медиасервера, включая http:// или https://.",
   "mediaServer.username": "Имя пользователя",
   "mediaServer.password": "Пароль",
   "mediaServer.plexStart": "Войти через Plex",

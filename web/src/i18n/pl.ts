@@ -2813,7 +2813,7 @@ export const pl: Catalog = {
   "mediaServer.namePlaceholder": "{kind} w salonie",
   "mediaServer.baseUrl": "Adres serwera",
   "mediaServer.baseUrlPlaceholder": "https://jellyfin.example.com",
-  "mediaServer.baseUrlHint": "Adres serwera multimediów, wraz z https://.",
+  "mediaServer.baseUrlHint": "Adres serwera multimediów, wraz z http:// lub https://.",
   "mediaServer.username": "Nazwa użytkownika",
   "mediaServer.password": "Hasło",
   "mediaServer.plexStart": "Zaloguj się przez Plex",
