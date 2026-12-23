@@ -256,6 +256,7 @@
   <string name="player_subtitle_sync_shifted">Synchronisés automatiquement : %1$s</string>
   <string name="player_subtitle_sync_in_step">Déjà synchronisés</string>
   <string name="player_subtitle_sync_unsure">Synchronisation automatique impossible</string>
+  <string name="player_subtitle_load_failed">Ces sous-titres n’ont pas pu être chargés. Choisissez-en d’autres.</string>
   <string name="player_subtitle_sync_undo">Annuler</string>
   <string name="player_from_addon">Module complémentaire</string>
   <string name="player_chapters">Chapitres</string>

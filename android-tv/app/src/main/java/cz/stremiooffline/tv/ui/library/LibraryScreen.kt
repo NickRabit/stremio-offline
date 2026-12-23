@@ -40,6 +40,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
@@ -73,8 +76,10 @@ import cz.stremiooffline.tv.ui.detail.episodeLabel
 import cz.stremiooffline.tv.ui.search.LibrarySearchScope
 import cz.stremiooffline.tv.ui.theme.Tokens
 import kotlinx.coroutines.android.awaitFrame
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+internal const val UNREACHABLE_RECHECK_MS = 30_000L
 const val TagLibraryBreadcrumb = "library_breadcrumb"
 const val TagLibraryAllGrid = "library_all_grid"
 const val TagLibraryShufflePanel = "library_shuffle_panel"
@@ -154,6 +159,18 @@ fun LibraryRoute(
 
   val state = viewModel.state
   val items = state.current?.items.orEmpty()
+  // A disk that is away comes back by itself, so the level that says so keeps asking.
+  val somethingAway = state.current?.unreachable == true || items.any { it is BrowseItem.Library && it.unreachable }
+  val lifecycleOwner = LocalLifecycleOwner.current
+  LaunchedEffect(somethingAway, lifecycleOwner) {
+    if (!somethingAway) return@LaunchedEffect
+    lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+      while (true) {
+        delay(UNREACHABLE_RECHECK_MS)
+        viewModel.refresh()
+      }
+    }
+  }
   val scope = rememberCoroutineScope()
   val selectedPath = viewModel.selectedPath
   val requesters = remember { mutableMapOf<String, FocusRequester>() }

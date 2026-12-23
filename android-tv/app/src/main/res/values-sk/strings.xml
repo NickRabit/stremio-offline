@@ -262,6 +262,7 @@
   <string name="player_subtitle_sync_shifted">Načasované automaticky: %1$s</string>
   <string name="player_subtitle_sync_in_step">Titulky už sedia</string>
   <string name="player_subtitle_sync_unsure">Automaticky načasovať sa nepodarilo</string>
+  <string name="player_subtitle_load_failed">Tieto titulky sa nepodarilo načítať. Vyberte iné.</string>
   <string name="player_subtitle_sync_undo">Vrátiť</string>
   <string name="player_from_addon">Addon</string>
   <string name="player_chapters">Kapitoly</string>

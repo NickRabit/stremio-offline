@@ -256,6 +256,7 @@
   <string name="player_subtitle_sync_shifted">Sincronizadas automaticamente: %1$s</string>
   <string name="player_subtitle_sync_in_step">Já estão sincronizadas</string>
   <string name="player_subtitle_sync_unsure">Não foi possível sincronizar automaticamente</string>
+  <string name="player_subtitle_load_failed">Não foi possível carregar estas legendas. Escolha outras.</string>
   <string name="player_subtitle_sync_undo">Desfazer</string>
   <string name="player_from_addon">Complemento</string>
   <string name="player_chapters">Capítulos</string>

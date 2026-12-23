@@ -256,6 +256,7 @@
   <string name="player_subtitle_sync_shifted">Timed automatically: %1$s</string>
   <string name="player_subtitle_sync_in_step">Already in step</string>
   <string name="player_subtitle_sync_unsure">Could not be timed automatically</string>
+  <string name="player_subtitle_load_failed">These subtitles could not be loaded. Choose others.</string>
   <string name="player_subtitle_sync_undo">Undo</string>
   <string name="player_from_addon">Addon</string>
   <string name="player_chapters">Chapters</string>

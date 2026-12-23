@@ -262,6 +262,7 @@
   <string name="player_subtitle_sync_shifted">Zsynchronizowano automatycznie: %1$s</string>
   <string name="player_subtitle_sync_in_step">Napisy są już zsynchronizowane</string>
   <string name="player_subtitle_sync_unsure">Nie udało się zsynchronizować automatycznie</string>
+  <string name="player_subtitle_load_failed">Nie udało się wczytać tych napisów. Wybierz inne.</string>
   <string name="player_subtitle_sync_undo">Cofnij</string>
   <string name="player_from_addon">Dodatek</string>
   <string name="player_chapters">Rozdziały</string>

@@ -246,6 +246,7 @@ player.subtitleSyncMeasuring
 player.subtitleSyncShifted
 player.subtitleSyncInStep
 player.subtitleSyncUnsure
+player.subtitleLoadFailed
 player.subtitleSyncUndo
 player.fromAddon
 player.chapters

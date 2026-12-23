@@ -262,6 +262,7 @@
   <string name="player_subtitle_sync_shifted">Синхронизировано автоматически: %1$s</string>
   <string name="player_subtitle_sync_in_step">Уже синхронизированы</string>
   <string name="player_subtitle_sync_unsure">Не удалось синхронизировать автоматически</string>
+  <string name="player_subtitle_load_failed">Не удалось загрузить эти субтитры. Выберите другие.</string>
   <string name="player_subtitle_sync_undo">Отменить</string>
   <string name="player_from_addon">Аддон</string>
   <string name="player_chapters">Главы</string>

@@ -64,6 +64,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.shadows.ShadowLooper
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -186,6 +187,25 @@ class LibraryScreenTest {
     press(Key.DirectionCenter)
     compose.waitForIdle()
     compose.onNodeWithTag("two/Back").assertExists()
+  }
+
+  @Test
+  fun `a library that is back is shown without anyone asking`() {
+    val api = FakeTvApi()
+    fun root(away: Boolean) = BrowseResult("", listOf(
+      BrowseItem.Library(path = "one", libraryId = "one", name = "One", label = "One", fileCount = 3),
+      BrowseItem.Library(path = "two", libraryId = "two", name = "Two", label = "Two", fileCount = 5, unreachable = away),
+    ), 2, false)
+    api.pages[null] = root(away = true)
+    mount(api)
+    switchTo("Files")
+    compose.onNodeWithText("Not reachable right now").assertExists()
+
+    api.pages[null] = root(away = false)
+    compose.mainClock.advanceTimeBy(UNREACHABLE_RECHECK_MS + 1_000)
+    ShadowLooper.idleMainLooper(UNREACHABLE_RECHECK_MS + 1_000, java.util.concurrent.TimeUnit.MILLISECONDS)
+    compose.waitForIdle()
+    compose.onNodeWithText("Not reachable right now").assertDoesNotExist()
   }
 
   @Test

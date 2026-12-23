@@ -145,6 +145,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.android.awaitFrame
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -319,6 +320,7 @@ fun PlayerScreen(
   var delaySeconds by remember(target.key) { mutableDoubleStateOf(0.0) }
   val autoSyncState = remember(target.key) { SubtitleAutoSyncState() }
   var cues by remember { mutableStateOf<List<VttCue>>(emptyList()) }
+  var failedSubtitle by remember { mutableStateOf<String?>(null) }
   val sourceFilters = remember(target.key) { SourceFilterState() }
   BindSourceProfiles(api.takeIf { catalogue }, sourceFilters)
   LaunchedEffect(api, target.key) {
@@ -1326,13 +1328,19 @@ fun PlayerScreen(
     autoSyncStretch,
   ) {
     if (!resumed || addonChoice == null || resolvedAddonId == null) return@LaunchedEffect
+    failedSubtitle = null
     cues = emptyList()
     // The language it is listed under, else the one asked for: a file that is not Unicode is
     // read by the server in that language's code page.
     val lang = state.addonSubtitles.firstOrNull { it.subtitleId == addonChoice.subtitleId }?.lang ?: settings.subtitleLanguage
     val text = runCatching {
       api.subtitleText(resolvedAddonId, state.offset, delaySeconds, lang, autoSyncSync, autoSyncStretch)
-    }.getOrNull() ?: return@LaunchedEffect
+    }.getOrNull()
+    if (text == null) {
+      ensureActive()
+      failedSubtitle = addonChoice.subtitleId
+      return@LaunchedEffect
+    }
     cues = absoluteCues(parseVtt(text), state.offset)
   }
 
@@ -1608,6 +1616,7 @@ fun PlayerScreen(
           delayEnabled = delayEnabled,
           autoSyncLine = autoSync.line,
           onUndoAutoSync = autoSync.onUndo,
+          subtitleFailed = addonChoice != null && failedSubtitle == addonChoice.subtitleId,
           onAudio = { controller.selectAudio(it) },
           onSubtitle = { controller.selectSubtitle(it) },
           onDelay = { delaySeconds = SubtitleDelay.nudge(delaySeconds, it) },
