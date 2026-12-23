@@ -84,6 +84,7 @@ import cz.stremiooffline.tv.ui.components.PosterCard
 import cz.stremiooffline.tv.ui.components.ShimmerCards
 import cz.stremiooffline.tv.ui.components.TvSpinner
 import cz.stremiooffline.tv.ui.components.WideCard
+import cz.stremiooffline.tv.ui.components.LoadError
 import cz.stremiooffline.tv.ui.components.SettleOnReturn
 import cz.stremiooffline.tv.ui.components.gridFocusGroup
 import cz.stremiooffline.tv.ui.detail.PlayTarget
@@ -211,7 +212,6 @@ fun RemoteLibraryRoute(
   val searchField = remember { FocusRequester() }
   val gridFocus = remember { FocusRequester() }
   val loadMoreFocus = remember { FocusRequester() }
-  val errorFocus = remember { FocusRequester() }
   val requesters = remember(levelKey) { mutableMapOf<String, FocusRequester>() }
 
   var query by remember { mutableStateOf("") }
@@ -472,7 +472,7 @@ fun RemoteLibraryRoute(
       Box(Modifier.weight(1f).fillMaxWidth()) {
         if (level == null) {
           LibraryPicker(
-            state, viewModel, imageUrl, requesters, gridFocus, errorFocus,
+            state, viewModel, imageUrl, requesters, gridFocus,
             onShuffle = { library -> openShuffle(library.id, null, library.name) },
           )
         } else {
@@ -485,7 +485,6 @@ fun RemoteLibraryRoute(
             requesters = requesters,
             gridFocus = gridFocus,
             loadMoreFocus = loadMoreFocus,
-            errorFocus = errorFocus,
             firstRowUp = searchAction.takeIf { searchAvailable },
             onMenu = if (loadDestinations != null) { item -> openCardCopy(level.libraryId, item) } else null,
             onShuffle = { item -> openShuffle(level.libraryId, item.id, item.name) },
@@ -593,7 +592,6 @@ private fun LibraryPicker(
   imageUrl: (String?) -> String?,
   requesters: MutableMap<String, FocusRequester>,
   gridFocus: FocusRequester,
-  errorFocus: FocusRequester,
   onShuffle: (RemoteLibraryDto) -> Unit,
 ) {
   // The picker is the root of the servers half: the section's own heading already names the page, so
@@ -601,7 +599,7 @@ private fun LibraryPicker(
   Box(Modifier.fillMaxSize()) {
     when {
       state.librariesLoading -> ShimmerCards()
-      state.librariesError != null -> RemoteErrorPanel(state.librariesError, { viewModel.loadLibraries() }, errorFocus)
+      state.librariesError != null -> RemoteErrorPanel(state.librariesError, { viewModel.loadLibraries() })
       state.libraries.isEmpty() -> Text(stringResource(R.string.media_server_empty_shared), color = Tokens.Muted, fontSize = 12.sp)
       else -> BoxWithConstraints(Modifier.fillMaxSize()) {
           val columns = (((maxWidth.value + 18f) / 378f).toInt()).coerceAtLeast(1)
@@ -736,7 +734,6 @@ private fun ItemBrowser(
   requesters: MutableMap<String, FocusRequester>,
   gridFocus: FocusRequester,
   loadMoreFocus: FocusRequester,
-  errorFocus: FocusRequester,
   firstRowUp: FocusRequester? = null,
   onMenu: ((RemoteItemDto) -> Unit)? = null,
   onShuffle: ((RemoteItemDto) -> Unit)? = null,
@@ -778,7 +775,7 @@ private fun ItemBrowser(
         Box(Modifier.weight(1f).fillMaxWidth()) {
           when {
             search.loading -> ShimmerCards(modifier = Modifier.focusRequester(gridFocus).focusable().testTag("remote-loading"))
-            search.error != null -> RemoteErrorPanel(search.error, { viewModel.retry() }, errorFocus)
+            search.error != null -> RemoteErrorPanel(search.error, { viewModel.retry() })
             // Rows may be filtered out entirely while a cursor still holds more: keep the Load more.
             items.isEmpty() && !search.hasMore -> Text(
               if (committed.isNotEmpty()) stringResource(R.string.media_server_no_matches) else stringResource(R.string.media_server_empty_items),
@@ -995,22 +992,8 @@ private fun LoadMoreCard(loading: Boolean, onClick: () -> Unit, focus: FocusRequ
 }
 
 @Composable
-private fun RemoteErrorPanel(kind: RemoteErrorKind?, onRetry: () -> Unit, focus: FocusRequester) {
-  val message = when (kind) {
-    RemoteErrorKind.Offline -> stringResource(R.string.media_server_offline)
-    else -> stringResource(R.string.media_server_error)
-  }
-  Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-    Column(verticalArrangement = Arrangement.spacedBy(11.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-      Text(message, color = Tokens.Muted, fontSize = 12.sp)
-      FocusButton(
-        stringResource(R.string.tv_try_again),
-        onClick = onRetry,
-        kind = FocusButtonKind.Primary,
-        modifier = Modifier.focusRequester(focus),
-      )
-    }
-  }
+private fun RemoteErrorPanel(kind: RemoteErrorKind?, onRetry: () -> Unit) {
+  LoadError(onRetry, text = if (kind == RemoteErrorKind.Offline) R.string.media_server_offline else R.string.media_server_error)
 }
 
 @Composable

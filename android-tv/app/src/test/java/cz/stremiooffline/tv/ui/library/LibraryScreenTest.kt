@@ -153,7 +153,8 @@ class LibraryScreenTest {
     api.remoteLibrariesFailure = ApiFailure.Generic
     mount(api)
     compose.waitForIdle()
-    compose.onNodeWithTag(TagLoadErrorRetry).assertExists()
+    // The only thing to do on the page has the remote, rather than a rail icon beside it.
+    compose.onNodeWithTag(TagLoadErrorRetry).assertIsFocused()
 
     api.failBrowse = false
     api.remoteLibrariesFailure = null
