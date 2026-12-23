@@ -1075,6 +1075,7 @@ html.dialog-locked,html.dialog-locked body{overflow:hidden;overscroll-behavior-y
 .download-window-setting{display:grid;gap:8px}.download-window-times{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .settings-page .playback-settings{display:block}
 .settings-page .storage-path{margin-top:10px;flex-direction:row;align-items:center}
+.settings-page .storage-path code{min-width:0;overflow-wrap:anywhere}
 .settings-page .storage-section p,.settings-page .backup-section>p,.settings-page .setting-note{font-size:12px}
 .settings-page .credentials-status{font-size:12px;margin-bottom:14px}
 .credentials-row{display:flex;align-items:flex-end;gap:12px}
