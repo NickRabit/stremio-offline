@@ -1055,6 +1055,8 @@ html.dialog-locked,html.dialog-locked body{overflow:hidden;overscroll-behavior:n
 .settings-page .settings-section-head{margin-bottom:16px}
 .settings-page .settings-section-head small,.settings-page .setting-control small{font-size:12px;line-height:1.5}
 .settings-page .setting-control{grid-template-columns:minmax(0,1fr) minmax(180px,260px);padding:14px 0;gap:24px}
+.settings-page .settings-section>.setting-control:first-child{padding-top:0;border-top:0}
+.settings-section>.home-layout-list:first-child{margin-top:0}
 .settings-page .setting-control strong{font-size:13px}
 .settings-page .setting-control select,.settings-page .setting-control button{font-size:13px;min-height:42px}
 .settings-page .setting-control input{min-height:42px}
