@@ -330,6 +330,7 @@ main.view-catalog .catalog-layout{flex:1 1 auto;min-height:340px;height:auto}
 .stats-live-name b{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .stats-live-dot{width:8px;height:8px;border-radius:50%;flex:0 0 auto;background:var(--accent);animation:stats-live-pulse 1.6s ease-in-out infinite}
 .stats-live-dot.stalled{background:var(--muted);animation:none}
+@media(prefers-reduced-motion:reduce){.stats-live-dot{animation:none}}
 .stats-live-tags{display:flex;gap:6px;flex-wrap:wrap;grid-column:1;color:var(--muted);font-size:11px}
 .stats-live-tags span{border:1px solid var(--line);border-radius:999px;padding:1px 8px;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .stats-live-tags .stats-live-user{display:inline-flex;align-items:center;gap:4px;color:var(--text);font-weight:600}
@@ -2270,6 +2271,7 @@ button,.button{transition:background-color .15s ease,border-color .15s ease,filt
 .home-row .resume-strip .home-skeleton-line.title{margin-top:6px}
 .home-row .resume-strip.skeleton .browse-art{background:var(--panel2);border:0;animation:home-pulse 1.4s ease-in-out infinite}
 @keyframes home-pulse{0%,100%{opacity:1}50%{opacity:.55}}
+@media(prefers-reduced-motion:reduce){.home-row .resume-strip.skeleton .browse-art{animation:none}}
 .home-note{font-size:11px;color:var(--muted);margin:-4px 0 8px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-height:24px}
 .home-note.bad{color:var(--red)}
 /* A crashed view. The overlay sits above .player-overlay (z-index: 100). */
