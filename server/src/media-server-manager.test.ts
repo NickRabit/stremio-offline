@@ -99,6 +99,9 @@ class FakeServer {
   catalogue: ProviderItem[] = [];
   matchCalls: Array<{ ids: unknown; type: string; nameHint?: string }> = [];
   findOverride: ((ids: unknown, type: string, nameHint?: string) => ProviderItem[]) | undefined;
+  /** The people each catalogue item lists, and the person lookups asked, by library and name. */
+  peopleOf: Record<string, string[]> = {};
+  personCalls: Array<{ library: string; name: string }> = [];
   calls: string[] = [];
   /** The wall-clock time of each provider operation start, for the pacing assertions. */
   startTimes: number[] = [];
@@ -182,6 +185,11 @@ const stubProvider = (server: FakeServer): MediaServerProvider => ({
     server.matchCalls.push({ ids: clone(ids), type, ...(nameHint === undefined ? {} : { nameHint }) });
     if (server.findOverride) return clone(server.findOverride(ids, type, nameHint));
     return clone(server.catalogue.filter((item) => item.type === type && remoteIdsMatch(ids, item.providerIds)));
+  },
+  titlesWithPerson: async (_token, _account, target, name) => {
+    await server.run("person");
+    server.personCalls.push({ library: target.id, name });
+    return clone(server.catalogue.filter((item) => server.peopleOf[item.id]?.includes(name)));
   },
   detail: async (_token, _account, itemId) => {
     await server.run("detail");
@@ -2766,6 +2774,36 @@ test("matchingItems proves each candidate and drops one whose metadata moved", a
     // The snapshot still carries tt1, but the fresh detail now disagrees: nothing matches.
     harness.server.detailOf["m1"] = { id: "m1", name: "Alien", type: "movie", providerIds: { imdb: "tt9" } };
     assert.deepEqual((await harness.manager.matchingItems(harness.admin, library.id, "movie", "tt1")).map((item) => item.id), ["m3"], "only the copy whose metadata still agrees survives");
+  });
+});
+
+test("titlesWithPerson asks only a library the account may see, under its grant", async () => {
+  await withHarness(async (harness) => {
+    const { library } = await seedMatchLibrary(harness, [
+      { id: "m1", name: "Alien", type: "movie", providerIds: { imdb: "tt1" } },
+      { id: "m2", name: "Aliens", type: "movie", providerIds: { imdb: "tt2" } },
+    ]);
+    harness.server.peopleOf = { m1: ["Ada Example"] };
+    assert.deepEqual((await harness.manager.titlesWithPerson(harness.admin, library.id, "Ada Example")).map((item) => item.id), ["m1"]);
+    assert.deepEqual(harness.server.personCalls, [{ library: "lib-1", name: "Ada Example" }]);
+    await harness.manager.patchLibrary(harness.admin, library.id, { allowedUsers: [BOB] });
+    await assert.rejects(harness.manager.titlesWithPerson(harness.carol, library.id, "Ada Example"), { code: "not-found" });
+    await assert.rejects(harness.manager.titlesWithPerson(harness.bob, library.id, ""), { code: "invalid-input" });
+    assert.equal(harness.server.personCalls.length, 1, "a refused lookup never reaches the server");
+    assert.deepEqual((await harness.manager.titlesWithPerson(harness.bob, library.id, "Ada Example")).map((item) => item.id), ["m1"]);
+  });
+});
+
+test("titlesWithPerson answers a Plex library with nothing and asks it nothing", async () => {
+  await withHarness(async (harness) => {
+    const connection = await connect(harness, { provider: "plex" });
+    harness.server.libraries.push({ id: "lib-1", name: "Library lib-1", type: "movie", uuid: "11111111-1111-4111-8111-111111111111" });
+    const library = await harness.manager.attachLibrary(harness.admin, connection.id, { remoteId: "lib-1" });
+    harness.server.catalogue = [movie("m1")];
+    harness.server.peopleOf = { m1: ["Ada Example"] };
+    const before = harness.server.calls.length;
+    assert.deepEqual(await harness.manager.titlesWithPerson(harness.admin, library.id, "Ada Example"), []);
+    assert.equal(harness.server.calls.length, before, "no session check, no lookup");
   });
 });
 

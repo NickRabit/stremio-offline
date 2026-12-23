@@ -5,10 +5,18 @@ import cz.stremiooffline.tv.playback.VersionProgress
 import cz.stremiooffline.tv.diagnostics.AppLog
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.channels.trySendBlocking
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.EmptyCoroutineContext
@@ -40,7 +48,10 @@ enum class ApiFailure {
 
 /** A playback call waits for FFmpeg, not for a plain API answer. */
 internal const val PLAYBACK_READ_TIMEOUT_S = 60L
+internal const val SUBTITLE_SYNC_READ_TIMEOUT_S = 105L
 internal const val STATUS_TIMEOUT_S = 5L
+/** The live channel says something at least every twenty seconds. */
+internal const val LIVE_READ_TIMEOUT_S = 45L
 
 class ApiError(
   val failure: ApiFailure,
@@ -58,6 +69,8 @@ class ApiError(
 data class ServerStatus(val version: String, val searchEverywhere: Boolean = false)
 
 data class LoginResult(val username: String, val mustChangePassword: Boolean, val twoFactorSetupRequired: Boolean = false)
+
+internal enum class TvUpdateReportResult { Accepted, StaleChannel, Rejected, Failed }
 
 sealed interface MeResult {
   data object Setup : MeResult
@@ -126,10 +139,25 @@ class ApiClient(
   private val playbackClient = client.newBuilder()
     .readTimeout(PLAYBACK_READ_TIMEOUT_S, TimeUnit.SECONDS)
     .build()
+  private val subtitleSyncClient = client.newBuilder()
+    .readTimeout(SUBTITLE_SYNC_READ_TIMEOUT_S, TimeUnit.SECONDS)
+    .build()
   private val statusClient = client.newBuilder()
     .readTimeout(STATUS_TIMEOUT_S, TimeUnit.SECONDS)
     .callTimeout(STATUS_TIMEOUT_S, TimeUnit.SECONDS)
     .build()
+
+  /** The live channel stays open for hours, so it does not take one of the shared request slots. */
+  private val liveClient by lazy {
+    client.newBuilder()
+      .dispatcher(okhttp3.Dispatcher())
+      .readTimeout(LIVE_READ_TIMEOUT_S, TimeUnit.SECONDS)
+      .build()
+  }
+
+  /** Told about every answer that says nobody is signed in, so the session can check whether it still lives. */
+  @Volatile
+  var onUnauthorized: (() -> Unit)? = null
 
   /** The one HTTP client of the session: images and the player share it so they share the cookie. */
   override val http: OkHttpClient get() = client
@@ -210,6 +238,14 @@ class ApiClient(
 
   /** The version `/api/status` reports, read for the Settings screen's mismatch line. */
   override suspend fun serverVersion(): String = status().version
+
+  override suspend fun network(): Boolean {
+    val answer = request(Request.Builder().url(address.resolve("/api/network")).get().build())
+      .decode<NetworkResponseDto>() ?: throw ApiError(ApiFailure.Generic)
+    val away = answer.away ?: throw ApiError(ApiFailure.Generic)
+    NetworkPlace.note(away)
+    return away
+  }
 
   suspend fun login(username: String, password: String, deviceName: String? = null): LoginResult {
     val started = System.currentTimeMillis()
@@ -359,21 +395,79 @@ class ApiClient(
     }
   }
 
-  suspend fun me(): MeResult {
+  private val reportChannel = MutableStateFlow<String?>(null)
+  internal val updateChannel = reportChannel.asStateFlow()
+  private val pendingUpdateRequest = MutableStateFlow<TvUpdateRequestDto?>(null)
+  internal val updateRequest = pendingUpdateRequest.asStateFlow()
+  private var acceptedUpdateRequestId: String? = null
+  private val reportSequence = java.util.concurrent.atomic.AtomicLong()
+  private val identificationMutex = Mutex()
+  private val reportingClient by lazy { client.newBuilder().followRedirects(false).build() }
+
+  internal suspend fun reportTvUpdate(channel: String, snapshot: JsonObject): TvUpdateReportResult = identificationMutex.withLock {
+    if (channel != reportChannel.value) return@withLock TvUpdateReportResult.StaleChannel
+    val body = JsonObject(snapshot + ("sequence" to JsonPrimitive(reportSequence.incrementAndGet())))
+    val request = Request.Builder().url(address.resolve("/api/auth/devices/current/tv-update"))
+      .header("X-TV-Update", channel)
+      .put(body.toString().toRequestBody(mediaType)).build()
+    try {
+      call(request, reportingClient, logFailure = false).closing { response ->
+        when {
+          response.isSuccessful -> TvUpdateReportResult.Accepted
+          response.code == 409 -> TvUpdateReportResult.StaleChannel
+          response.code in 400..499 && response.code != 408 && response.code != 429 -> TvUpdateReportResult.Rejected
+          else -> TvUpdateReportResult.Failed
+        }
+      }
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      TvUpdateReportResult.Failed
+    }
+  }
+
+  internal fun consumeUpdateRequest(id: String) {
+    if (pendingUpdateRequest.value?.id == id) pendingUpdateRequest.value = null
+  }
+
+  suspend fun me(): MeResult = identificationMutex.withLock { identify() }
+
+  internal suspend fun refreshUpdateChannel(): MeResult = identificationMutex.withLock {
+    identify(claimCommands = false, channelOnly = true)
+  }
+
+  override suspend fun announceDeviceName() {
+    me()
+  }
+
+  private suspend fun identify(claimCommands: Boolean = true, channelOnly: Boolean = false): MeResult {
     val builder = Request.Builder().url(address.resolve("/api/auth/me")).get()
+      .header("X-TV-Update", "1")
+    if (claimCommands) builder.header("X-TV-Update-Command", "1")
+    if (channelOnly) builder.header("X-TV-Update-Channel", "1")
     deviceName?.let { builder.header("X-Device-Name", deviceNameHeader(it()) ?: "") }
     val request = builder.build()
     val started = System.currentTimeMillis()
     call(request).closing { response ->
       if (!response.isSuccessful) {
         AppLog.apiFailure(request.method, request.url.encodedPath, response.code, System.currentTimeMillis() - started)
-        throw ApiError(if (response.code == 401) ApiFailure.SessionExpired else ApiFailure.Generic)
+        throw ApiError(if (response.code == 401) ApiFailure.SessionExpired else ApiFailure.Generic, status = response.code)
       }
       val body = readBody(response)
       val parsed = body.decodeOrNull<MeResponse>() ?: throw ApiError(ApiFailure.Incompatible)
       if (parsed.setup) return MeResult.Setup
       if (parsed.twoFactorSetupRequired) throw ApiError(ApiFailure.TwoFactorSetup)
       val child = parsed.child
+      reportChannel.value = response.header("X-TV-Update")?.takeIf {
+        !child && it.matches(Regex("[A-Za-z0-9_-]{24}"))
+      }
+      val request = parsed.tvUpdateRequest?.takeIf {
+        !child && it.id.matches(Regex("[A-Za-z0-9_-]{24}"))
+      }
+      if (request != null && request.id != acceptedUpdateRequestId) {
+        acceptedUpdateRequestId = request.id
+        pendingUpdateRequest.value = request
+      }
       return MeResult.SignedIn(
         parsed.username ?: throw ApiError(ApiFailure.SessionExpired),
         parsed.language,
@@ -571,7 +665,7 @@ class ApiClient(
     }
     val page = request(Request.Builder().url(address.resolve("/api/library/browse$suffix")).get().build())
       .decode<BrowsePage>() ?: throw ApiError(ApiFailure.Generic)
-    return BrowseResult(page.path, browseItems(page), page.total, page.pending)
+    return BrowseResult(page.path, browseItems(page), page.total, page.pending, page.unreachable)
   }
 
   /** Mints a playable source for one library file. */
@@ -630,6 +724,27 @@ class ApiClient(
         .get()
         .build(),
     ).decode<ListsContainingResponse>()?.lists ?: throw ApiError(ApiFailure.Generic)
+
+  override suspend fun titleStatus(type: String, id: String): TitleStatusDto =
+    request(
+      Request.Builder()
+        .url(address.resolve("/api/title-status/" + encode(type) + "/" + encode(id)))
+        .get()
+        .build(),
+    ).decode<TitleStatusDto>() ?: throw ApiError(ApiFailure.Generic)
+
+  override suspend fun setTitleStatus(type: String, id: String, status: String?, name: String?): TitleStatusDto {
+    val payload = buildJsonObject {
+      put("status", status?.let(::JsonPrimitive) ?: JsonNull)
+      name?.takeIf { it.isNotBlank() }?.let { put("name", it) }
+    }
+    return request(
+      Request.Builder()
+        .url(address.resolve("/api/title-status/" + encode(type) + "/" + encode(id)))
+        .put(payload.toString().toRequestBody(mediaType))
+        .build(),
+    ).decode<TitleStatusDto>() ?: throw ApiError(ApiFailure.Generic)
+  }
 
   override suspend fun addToList(id: String, item: ListItemView): ListItemView {
     val payload = buildJsonObject {
@@ -831,11 +946,40 @@ class ApiClient(
     request(Request.Builder().url(address.resolve("/api/subtitles/" + encode(type) + "/" + encode(id))).get().build())
       .decode() ?: emptyList()
 
-  override suspend fun subtitleText(id: String, offset: Double, delay: Double, lang: String?): String? {
-    val path = SubtitleUrls.addon(id, offset, delay, lang)
+  override suspend fun subtitleText(
+    id: String,
+    offset: Double,
+    delay: Double,
+    lang: String?,
+    sync: Double,
+    stretch: Double,
+  ): String? {
+    val path = SubtitleUrls.addon(id, offset, delay, lang, sync, stretch)
     return call(Request.Builder().url(address.resolve(path)).get().build()).closing { response ->
       if (!response.isSuccessful) null else readBody(response, log = false)
     }
+  }
+
+  override suspend fun subtitleSync(
+    sessionId: String,
+    subtitleId: String,
+    lang: String?,
+    audioTrack: Int,
+    label: String?,
+  ): SubtitleSyncDto {
+    val payload = buildJsonObject {
+      put("subtitleId", subtitleId)
+      if (!lang.isNullOrBlank()) put("lang", lang)
+      put("audioTrack", audioTrack)
+      if (label != null) put("label", label)
+    }.toString()
+    return request(
+      Request.Builder()
+        .url(address.resolve("/api/playback/$sessionId/subtitle-sync"))
+        .post(payload.toRequestBody(mediaType))
+        .build(),
+      subtitleSyncClient,
+    ).decode() ?: throw ApiError(ApiFailure.Generic)
   }
 
   override suspend fun libraryNext(sourceId: String): NextFileDto? {
@@ -1400,6 +1544,59 @@ class ApiClient(
     request(Request.Builder().url(address.resolve("/api/progress")).post(payload.toRequestBody(mediaType)).build())
   }
 
+  override fun liveEvents(): Flow<LiveEvent> = callbackFlow {
+    val call = liveClient.newCall(
+      Request.Builder().url(address.resolve("/api/live?receiver=1")).header("Accept", "text/event-stream").get().build(),
+    )
+    call.enqueue(object : okhttp3.Callback {
+      override fun onFailure(call: okhttp3.Call, e: IOException) {
+        close(ApiError(ApiFailure.Unreachable))
+      }
+
+      override fun onResponse(call: okhttp3.Call, response: Response) {
+        val failure = response.use {
+          when {
+            !it.isSuccessful -> {
+              if (it.code == 401) onUnauthorized?.invoke()
+              ApiError(if (it.code == 401) ApiFailure.SessionExpired else ApiFailure.Generic, status = it.code)
+            }
+            // An older server, or a page in front of it, answers something else here.
+            it.header("Content-Type")?.startsWith("text/event-stream") != true -> ApiError(ApiFailure.NotFound, status = 404)
+            else -> readLive(it)
+          }
+        }
+        close(failure)
+      }
+
+      private fun readLive(response: Response): ApiError? = try {
+        val parser = LiveEventParser()
+        val source = response.body.source()
+        while (true) {
+          val line = source.readUtf8Line() ?: break
+          parser.line(line)?.let { event -> trySendBlocking(event) }
+        }
+        null
+      } catch (_: IOException) {
+        ApiError(ApiFailure.Unreachable)
+      }
+    })
+    awaitClose { call.cancel() }
+  }
+
+  override suspend fun liveReply(id: String, result: LiveResult, state: LiveStateDto?) {
+    val payload = trackJson.encodeToString(LiveReplyBody.serializer(), LiveReplyBody(id, result.wire, state))
+    requestCancellable(
+      Request.Builder().url(address.resolve("/api/live/receiver/reply")).post(payload.toRequestBody(mediaType)).build(),
+    )
+  }
+
+  override suspend fun liveReport(state: LiveStateDto?) {
+    val payload = trackJson.encodeToString(LiveReportBody.serializer(), LiveReportBody(state))
+    requestCancellable(
+      Request.Builder().url(address.resolve("/api/live/receiver/state")).put(payload.toRequestBody(mediaType)).build(),
+    )
+  }
+
   private suspend fun request(request: Request, http: OkHttpClient = client): String {
     val started = System.currentTimeMillis()
     return call(request, http).closing { response ->
@@ -1426,7 +1623,10 @@ class ApiClient(
     // the interface shows the message when it can explain a failure better than a generic line.
     val error = readBody(response, logFailure).decodeOrNull<ErrorBody>()
     return when (response.code) {
-      401 -> throw ApiError(ApiFailure.SessionExpired, serverMessage = error?.error, status = response.code, messageKey = error?.messageKey)
+      401 -> {
+        onUnauthorized?.invoke()
+        throw ApiError(ApiFailure.SessionExpired, serverMessage = error?.error, status = response.code, messageKey = error?.messageKey)
+      }
       403 -> throw ApiError(ApiFailure.Forbidden, serverMessage = error?.error, status = response.code, messageKey = error?.messageKey)
       404, 410 -> throw ApiError(ApiFailure.NotFound, serverMessage = error?.error, status = response.code, messageKey = error?.messageKey)
       else -> throw ApiError(ApiFailure.Generic, serverMessage = error?.error, status = response.code, messageKey = error?.messageKey)
@@ -1476,6 +1676,7 @@ class ApiClient(
       }
 
       override fun onResponse(call: okhttp3.Call, response: Response) {
+        if (response.isSuccessful) NetworkPlace.note(response.header("x-network"))
         continuation.resume(response) { _, response, _ -> closeOffMain(response) }
       }
     })
@@ -1541,6 +1742,9 @@ private data class PollRequest(val revision: Int)
 
 @Serializable
 private data class PageRevision(val revision: Int = 0)
+
+@Serializable
+private data class NetworkResponseDto(val away: Boolean? = null)
 
 /** The PATCH body's own shape: `null` clears the arrangement. */
 @Serializable

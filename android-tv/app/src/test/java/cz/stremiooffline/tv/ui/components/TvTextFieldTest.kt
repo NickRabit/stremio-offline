@@ -83,4 +83,27 @@ class TvTextFieldTest {
     compose.waitForIdle()
     assertEquals("ending the edit reports the field once", 1, lost)
   }
+
+  @Test
+  fun `an edit ends when focus leaves the input on its own`() {
+    val next = FocusRequester()
+    compose.setContent {
+      val first = remember { FocusRequester() }
+      var a by remember { mutableStateOf("") }
+      var b by remember { mutableStateOf("") }
+      Column {
+        TvTextField(label = "A", value = a, onValueChange = { a = it }, surfaceRequester = first, testTag = "a")
+        TvTextField(label = "B", value = b, onValueChange = { b = it }, surfaceRequester = next, testTag = "b")
+      }
+      LaunchedEffect(Unit) { first.requestFocus() }
+    }
+    compose.waitForIdle()
+    compose.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
+    compose.waitForIdle()
+
+    compose.runOnIdle { next.requestFocus() }
+    compose.waitForIdle()
+    compose.onNodeWithTag("b").assertIsFocused()
+    compose.onNodeWithTag("a").assert(active(false))
+  }
 }

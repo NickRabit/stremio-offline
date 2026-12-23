@@ -1,6 +1,20 @@
 package cz.stremiooffline.tv.update
 
-enum class UpdateFailure { NotPublished, Download, Verify, Install }
+enum class UpdateFailure { NotPublished, Download, Storage, Verify, Install }
+
+data class UpdateCheck(
+  val result: String,
+  val attemptedAt: Long?,
+  val checkedAt: Long?,
+) {
+  companion object {
+    const val UNKNOWN = "unknown"
+    const val CHECKING = "checking"
+    const val OK = "ok"
+    const val UNAVAILABLE = "unavailable"
+    const val INVALID = "invalid"
+  }
+}
 
 sealed interface UpdateState {
   data object Off : UpdateState

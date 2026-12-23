@@ -4,6 +4,7 @@ import { api, logDownloadUrl } from "./api";
 import { copyText } from "./clipboard";
 import { statusLabel } from "./download-format";
 import { groupLog, parseLog, type LogGroup, type LogLine } from "./log-groups";
+import { askConfirm } from "./confirm-dialog";
 import { localeTag, serverText, t, type Key } from "./i18n";
 import { bytes, SettingsSectionHead } from "./settings-ui";
 import type { BuildInfo, ClientLogBundle, ClientLogSummary, Diagnostics, Settings as AppSettings, Download as DownloadJob } from "./types";
@@ -97,7 +98,7 @@ export function DiagnosticsSection({ build, onNotify, onError }: { build: BuildI
     try { setOpenBundle(await api.clientLog(id)); } catch (error) { onError(error); }
   };
   const removeBundle = async (id: string) => {
-    if (!confirm(t("diag.clientLogsDeleteConfirm"))) return;
+    if (!await askConfirm(t("diag.clientLogsDeleteConfirm"), t("common.delete"))) return;
     try {
       await api.deleteClientLog(id);
       if (openBundle?.id === id) setOpenBundle(null);
@@ -126,7 +127,7 @@ export function DiagnosticsSection({ build, onNotify, onError }: { build: BuildI
   const refresh = async () => { await loadOverview(); if (showLog) await loadLog(); };
   const copyLog = async () => { try { await copyText(await api.logs()); onNotify(t("diag.logCopied")); } catch (error) { onError(error); } };
   const clearLog = async () => {
-    if (!confirm(t("diag.clearLogConfirm"))) return;
+    if (!await askConfirm(t("diag.clearLogConfirm"), t("common.delete"))) return;
     try { await api.clearLogs(); onNotify(t("diag.logCleared")); setLines([]); await loadOverview(); }
     catch (error) { onError(error); }
   };
@@ -169,7 +170,7 @@ export function DiagnosticsSection({ build, onNotify, onError }: { build: BuildI
       </li></ul>}
 
       {failed.length > 0 && <ul className="diagnostics-list">{failed.map((job) => <li key={job.id}>
-        <strong>{job.title}</strong><span>{job.error ? serverText(job.errorKey, job.error) : t("diag.errorWithoutDetail")}</span>
+        <strong>{job.title}</strong><span>{job.error ? serverText(job.errorKey, job.error, job.errorVars) : t("diag.errorWithoutDetail")}</span>
       </li>)}</ul>}
 
       {troubled.length > 0 && <ul className="diagnostics-list">{troubled.map((host) => <li key={host.host}>

@@ -22,7 +22,7 @@ test("local player previews a frame and plays the next naturally sorted file", a
     const previous = overlay.getByRole("button", { name: "Předchozí díl", exact: true });
     await expect(previous).toHaveCount(0);
     const next = overlay.getByRole("button", { name: "Další díl", exact: true });
-    await expect(next).toHaveAttribute("title", "Další díl: Episode 2.webm");
+    await expect(next).toHaveAttribute("title", "Další díl: Episode 2");
     expect(await overlay.locator(".player-controls").evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(false);
     // Reserve the optional subtitle toggle even for the subtitle-free fixture.
     await overlay.locator(".player-view-controls").evaluate((element) => {
@@ -48,9 +48,9 @@ test("local player previews a frame and plays the next naturally sorted file", a
     await fillScreen.click();
     await expect(overlay.locator("video")).toHaveCSS("object-fit", "cover");
     await next.click();
-    await expect(overlay.locator(".player-head strong")).toContainText("Episode 2.webm");
-    await expect(next).toHaveAttribute("title", "Další díl: Episode 10.webm");
-    await expect(previous).toHaveAttribute("title", "Předchozí díl: Episode 1.webm");
+    await expect(overlay.locator(".player-head strong")).toHaveText("Episode 2");
+    await expect(next).toHaveAttribute("title", "Další díl: Episode 10");
+    await expect(previous).toHaveAttribute("title", "Předchozí díl: Episode 1");
     await expect(overlay.locator("video")).toHaveCSS("object-fit", "cover");
     await expect(fillScreen).toHaveAttribute("aria-pressed", "true");
     expect(await overlay.locator(".player-controls").evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(false);
@@ -67,14 +67,14 @@ test("local player previews a frame and plays the next naturally sorted file", a
     }
     await page.screenshot({ path: `test-results/episode-controls-${test.info().project.name}.png` });
     await previous.click();
-    await expect(overlay.locator(".player-head strong")).toContainText("Episode 1.webm");
+    await expect(overlay.locator(".player-head strong")).toHaveText("Episode 1");
     await expect(previous).toHaveCount(0);
     await next.click();
-    await expect(overlay.locator(".player-head strong")).toContainText("Episode 2.webm");
+    await expect(overlay.locator(".player-head strong")).toHaveText("Episode 2");
     await next.click();
-    await expect(overlay.locator(".player-head strong")).toContainText("Episode 10.webm");
+    await expect(overlay.locator(".player-head strong")).toHaveText("Episode 10");
     await expect(next).toHaveCount(0);
-    await expect(previous).toHaveAttribute("title", "Předchozí díl: Episode 2.webm");
+    await expect(previous).toHaveAttribute("title", "Předchozí díl: Episode 2");
     await overlay.getByRole("button", { name: "Zavřít přehrávač", exact: true }).click();
   } finally {
     await page.close();

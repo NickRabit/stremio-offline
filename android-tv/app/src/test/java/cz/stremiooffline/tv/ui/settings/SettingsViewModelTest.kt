@@ -38,6 +38,18 @@ class SettingsViewModelTest {
   }
 
   @Test
+  fun `a device name announcement runs in the settings view model scope`() = runTest(dispatcher) {
+    val api = fake()
+    val viewModel = SettingsViewModel(api, onLocale = {})
+    advanceUntilIdle()
+
+    viewModel.announceDeviceName()
+    advanceUntilIdle()
+
+    assertEquals(1, api.announceDeviceNameCalls)
+  }
+
+  @Test
   fun `a failed write puts the old value back and reports the failure`() = runTest(dispatcher) {
     val api = fake()
     api.settingsFailure = ApiFailure.Forbidden
@@ -50,6 +62,22 @@ class SettingsViewModelTest {
 
     assertEquals(listOf("audioLanguage" to "de"), api.settingsPatches)
     assertEquals("the row keeps the value the server still has", "en", viewModel.state.audioLanguage)
+    assertEquals(ApiFailure.Forbidden, viewModel.state.error)
+  }
+
+  @Test
+  fun `a failed away source order write restores the old order`() = runTest(dispatcher) {
+    val api = fake()
+    api.settingsValue = api.settingsValue.copy(streamSortAway = "rule:balanced")
+    api.settingsFailure = ApiFailure.Forbidden
+    val viewModel = SettingsViewModel(api, onLocale = {})
+    advanceUntilIdle()
+
+    viewModel.setStreamSortAway("size-asc")
+    advanceUntilIdle()
+
+    assertEquals(listOf("streamSortAway" to "size-asc"), api.settingsPatches)
+    assertEquals("rule:balanced", viewModel.state.streamSortAway)
     assertEquals(ApiFailure.Forbidden, viewModel.state.error)
   }
 
@@ -172,6 +200,28 @@ class SettingsViewModelTest {
 
     assertEquals(listOf("skipBackSubtitles" to false), api.settingFlagPatches)
     assertTrue(viewModel.state.skipBackSubtitles)
+    assertEquals(ApiFailure.Forbidden, viewModel.state.error)
+  }
+
+  @Test
+  fun `automatic subtitle timing writes its flag and rolls back on failure`() = runTest(dispatcher) {
+    val api = fake()
+    val viewModel = SettingsViewModel(api, onLocale = {})
+    advanceUntilIdle()
+    assertFalse(viewModel.state.subtitleAutoSync)
+
+    viewModel.toggleSubtitleAutoSync()
+    advanceUntilIdle()
+
+    assertEquals(listOf("subtitleAutoSync" to true), api.settingFlagPatches)
+    assertTrue(viewModel.state.subtitleAutoSync)
+
+    api.settingsFailure = ApiFailure.Forbidden
+    viewModel.toggleSubtitleAutoSync()
+    advanceUntilIdle()
+
+    assertEquals(listOf("subtitleAutoSync" to true, "subtitleAutoSync" to false), api.settingFlagPatches)
+    assertTrue(viewModel.state.subtitleAutoSync)
     assertEquals(ApiFailure.Forbidden, viewModel.state.error)
   }
 

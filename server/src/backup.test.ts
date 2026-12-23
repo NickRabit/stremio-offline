@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createSettingsBackup, parseSettingsBackup, remapBackupLibraries } from "./backup.js";
+import { BACKUP_VERSION, createSettingsBackup, parseSettingsBackup, remapBackupLibraries } from "./backup.js";
 import { defaultDownloadSettings } from "./naming.js";
 import { RULE_PRESETS } from "./source-profiles.js";
 import { defaultSettings, type StoredSourceProfile } from "./store.js";
@@ -115,6 +115,75 @@ test("a download window survives backup and an invalid one is dropped", () => {
       addons: [],
     });
     assert.equal("downloadWindow" in parsed.settings, false);
+  }
+});
+
+test("home network ranges survive a backup round trip and an older backup restores none", () => {
+  const settings = {
+    ...defaultSettings(),
+    homeNetworks: ["100.101.0.0/16", "2001:db8::/32"],
+  };
+  const backup = JSON.parse(JSON.stringify(createSettingsBackup(settings, []))) as ReturnType<typeof createSettingsBackup>;
+
+  assert.deepEqual(backup.settings.homeNetworks, settings.homeNetworks);
+  assert.deepEqual(parseSettingsBackup(backup).settings.homeNetworks, settings.homeNetworks);
+
+  delete backup.settings.homeNetworks;
+  assert.equal("homeNetworks" in parseSettingsBackup(backup).settings, false);
+
+  const cleared = createSettingsBackup({ ...defaultSettings(), homeNetworks: [] }, []);
+  assert.equal("homeNetworks" in parseSettingsBackup(JSON.parse(JSON.stringify(cleared))).settings, false);
+});
+
+test("remote quality settings survive a backup and invalid values are dropped", () => {
+  const settings = {
+    ...defaultSettings(),
+    remoteQualityDefault: 720 as const,
+    remoteQuality: "none" as const,
+  };
+  const backup = JSON.parse(JSON.stringify(createSettingsBackup(settings, []))) as ReturnType<typeof createSettingsBackup>;
+  assert.equal(backup.settings.remoteQualityDefault, 720);
+  assert.equal(backup.settings.remoteQuality, "none");
+  const parsed = parseSettingsBackup(backup).settings;
+  assert.equal(parsed.remoteQualityDefault, 720);
+  assert.equal(parsed.remoteQuality, "none");
+
+  for (const remoteQualityDefault of ["none", "720", 360, 1080.5, true]) {
+    const invalid = parseSettingsBackup({
+      format: "stremio-offline-settings", version: 2,
+      settings: { remoteQualityDefault }, addons: [],
+    }).settings;
+    assert.equal("remoteQualityDefault" in invalid, false, JSON.stringify(remoteQualityDefault));
+  }
+  for (const remoteQuality of ["1080p", "720", 360, 0, true]) {
+    const invalid = parseSettingsBackup({
+      format: "stremio-offline-settings", version: 2,
+      settings: { remoteQuality }, addons: [],
+    }).settings;
+    assert.equal("remoteQuality" in invalid, false, JSON.stringify(remoteQuality));
+  }
+
+  delete backup.settings.remoteQuality;
+  delete backup.settings.remoteQualityDefault;
+  const older = parseSettingsBackup(backup).settings;
+  assert.equal("remoteQuality" in older, false);
+  assert.equal("remoteQualityDefault" in older, false);
+});
+
+test("an away source order survives a backup and invalid values are dropped", () => {
+  for (const streamSortAway of ["size-asc", "rule:existing-profile"]) {
+    const settings = { ...defaultSettings(), streamSortAway };
+    const backup = JSON.parse(JSON.stringify(createSettingsBackup(settings, []))) as ReturnType<typeof createSettingsBackup>;
+    assert.equal(backup.settings.streamSortAway, streamSortAway);
+    assert.equal(parseSettingsBackup(backup).settings.streamSortAway, streamSortAway);
+  }
+
+  for (const streamSortAway of ["recommended", "rule:", "", 42, true, null, {}]) {
+    const parsed = parseSettingsBackup({
+      format: "stremio-offline-settings", version: 2,
+      settings: { streamSortAway }, addons: [],
+    }).settings;
+    assert.equal("streamSortAway" in parsed, false, JSON.stringify(streamSortAway));
   }
 });
 
@@ -355,9 +424,12 @@ test("a version 4 backup refuses a revision that cannot be incremented safely", 
   }), /source profiles in the backup are not valid/);
 });
 
-test("an unknown backup version is still refused", () => {
-  assert.throws(
-    () => parseSettingsBackup({ format: "stremio-offline-settings", version: 5, settings: {}, addons: [] }),
-    /not a Stremio Offline settings backup/,
-  );
+test("an unknown backup version is still refused, and a newer one says so", () => {
+  const refused = (version: unknown) => {
+    try { parseSettingsBackup({ format: "stremio-offline-settings", version, settings: {}, addons: [] }); }
+    catch (error) { return (error as { messageKey?: string }).messageKey; }
+    return "accepted";
+  };
+  assert.equal(refused(0), "err.backupUnsupported");
+  assert.equal(refused(BACKUP_VERSION + 1), "err.backupNewer");
 });

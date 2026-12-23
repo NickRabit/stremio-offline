@@ -2,11 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MdblistSettings, SettingsPage } from "./SettingsPage";
+import { ApiError } from "./api";
 import { setLocale } from "./i18n";
 import { en } from "./i18n/en";
 import type { Addon, Session, Settings as AppSettings, SourceProfile } from "./types";
 import { DEFAULT_SUBTITLE_STYLE } from "./subtitle-style";
 import { SETTINGS_SECTION_EVENT, openSettingsSection } from "./settings-sections";
+import { noteNetwork, resetNetworkForTests } from "./network-place";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -56,6 +58,7 @@ let host: HTMLDivElement;
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   setLocale("en");
+  resetNetworkForTests();
   sessionStorage.clear();
   localStorage.clear();
   document.documentElement.removeAttribute("style");
@@ -78,6 +81,7 @@ afterEach(() => {
   host.remove();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  resetNetworkForTests();
 });
 
 const render = async (
@@ -87,19 +91,23 @@ const render = async (
   profiles: SourceProfile[] | null = sourceProfiles,
   deviceStreamSort: string | null = null,
   sessionOver: Partial<Session> = {},
+  deviceStreamSortAway: string | null = null,
+  onImported: (backup: unknown, skipMissing?: boolean) => Promise<string | undefined> = vi.fn(async () => undefined),
 ) => {
   const onSave = vi.fn(() => Promise.resolve());
   const onDeviceStreamSort = vi.fn();
+  const onDeviceStreamSortAway = vi.fn();
   const onAddonsChanged = vi.fn(() => Promise.resolve());
   await act(async () => {
     root.render(<SettingsPage build={null} restricted={restricted} settings={settings(over)} search={null}
       deviceStreamSort={deviceStreamSort} onDeviceStreamSort={onDeviceStreamSort}
+      deviceStreamSortAway={deviceStreamSortAway} onDeviceStreamSortAway={onDeviceStreamSortAway}
       onSearch={vi.fn()} languages={[{ code: "en", name: "English" }]} libraries={[]} addons={addonFixtures}
       session={{ username: "bob", role, ...sessionOver }} onSession={vi.fn()} onSave={onSave} sourceProfiles={profiles}
-      onImported={vi.fn(() => Promise.resolve())} onLibrariesChanged={vi.fn()} onAddonsChanged={onAddonsChanged}
+      onImported={onImported} onLibrariesChanged={vi.fn()} onAddonsChanged={onAddonsChanged}
       onNotify={vi.fn()} onError={vi.fn()}/>);
   });
-  return { onSave, onDeviceStreamSort, onAddonsChanged };
+  return { onSave, onDeviceStreamSort, onDeviceStreamSortAway, onAddonsChanged };
 };
 
 const settingsTabs = () => host.querySelectorAll<HTMLButtonElement>('[role="tablist"] [role="tab"]');
@@ -149,6 +157,7 @@ const adminSections = [
   "Addons",
   "Source selection rules",
   "Downloads",
+  "Away from home",
   "Users",
   "Security and privacy",
   "Services and notification channels",
@@ -158,7 +167,7 @@ const adminSections = [
 const userSections = adminSections.slice(0, 8);
 
 describe("SettingsPage tabs", () => {
-  it("shows an administrator all seventeen grouped sections with Addons after Libraries", async () => {
+  it("shows an administrator all eighteen grouped sections with Addons after Libraries", async () => {
     await render({}, false, "admin");
     expect([...settingsTabs()].map((candidate) =>
       candidate.querySelector("span > span")?.textContent?.trim()))
@@ -210,7 +219,7 @@ describe("SettingsPage tabs", () => {
     await render({}, true, "admin");
     const names = [...settingsTabs()].map((candidate) =>
       candidate.querySelector("span > span")?.textContent?.trim());
-    expect(names).toHaveLength(13);
+    expect(names).toHaveLength(14);
     expect(names).toContain("Addons");
     for (const hidden of ["Notifications", "Source selection rules", "Backup", "Diagnostics"]) {
       expect(names).not.toContain(hidden);
@@ -357,6 +366,129 @@ describe("SettingsPage tabs", () => {
       candidate.querySelector("span > span")?.textContent?.trim() === "Downloads")).toBe(false);
     expect(host.querySelector(`select[aria-label="${en["settings.downloadWindow"]}"]`)).toBeNull();
     expect(host.querySelector(`input[aria-label="${en["settings.downloadWindowFrom"]}"]`)).toBeNull();
+  });
+
+  it("shows the home network setting only to administrators", async () => {
+    await render({ homeNetworks: ["100.101.0.0/16"] }, false, "admin");
+    expect([...settingsTabs()].some((candidate) =>
+      candidate.querySelector("span > span")?.textContent?.trim() === en["settings.section.remote"])).toBe(true);
+    await selectTab(en["settings.section.remote"]);
+    const field = host.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${en["settings.homeNetworkTitle"]}"]`)!;
+    expect(field.value).toBe("100.101.0.0/16");
+    expect(field.placeholder).toBe("100.101.0.0/16");
+    expect(host.textContent).toContain(en["settings.homeNetworkHint"]);
+    expect(host.textContent).toContain(en["settings.homeNetworkCheck"]);
+
+    await render({}, false, "user");
+    expect([...settingsTabs()].some((candidate) =>
+      candidate.querySelector("span > span")?.textContent?.trim() === en["settings.section.remote"])).toBe(false);
+    expect(host.querySelector(`textarea[aria-label="${en["settings.homeNetworkTitle"]}"]`)).toBeNull();
+  });
+
+  it("shows and saves the administrator's remote quality default", async () => {
+    const { onSave } = await render({ remoteQualityDefault: 720, conversion: "hardware", bitrateControl: true }, false, "admin");
+    await selectTab(en["settings.section.remote"]);
+    const select = host.querySelector<HTMLSelectElement>(`select[aria-label="${en["settings.remoteQualityDefault"]}"]`)!;
+    expect(select.value).toBe("720");
+    expect([...select.options].map((option) => option.textContent)).toEqual([
+      en["settings.remoteQualityNone"], "1080p", "720p", "480p",
+    ]);
+    expect(host.textContent).toContain(en["settings.remoteQualityDefaultHint"]);
+
+    await act(async () => {
+      select.value = "";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(onSave).toHaveBeenCalledWith({ remoteQualityDefault: null });
+    await act(async () => {
+      select.value = "480";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(onSave).toHaveBeenCalledWith({ remoteQualityDefault: 480 });
+
+    await render({ remoteQualityDefault: 720 }, false, "user");
+    expect(host.querySelector(`select[aria-label="${en["settings.remoteQualityDefault"]}"]`)).toBeNull();
+  });
+
+  it("shows one converter warning for pending, software, unavailable and VAAPI bitrate control", async () => {
+    const cases = [
+      [{ conversion: "pending" as const }, en["settings.remoteConversionPending"]],
+      [{ conversion: "software" as const }, en["settings.remoteConversionSoftware"]],
+      [{ conversion: "none" as const }, en["settings.remoteConversionNone"]],
+      [{ conversion: "hardware" as const, bitrateControl: false }, en["settings.remoteNoBitrateControl"]],
+    ] as const;
+    for (const [over, expected] of cases) {
+      await render(over, false, "admin");
+      await selectTab(en["settings.section.remote"]);
+      const statuses = [...host.querySelectorAll<HTMLElement>(".remote-settings-section [role=\"status\"]")];
+      expect(statuses).toHaveLength(1);
+      expect(statuses[0]!.textContent).toBe(expected);
+    }
+    await render({ conversion: "hardware", bitrateControl: true }, false, "admin");
+    await selectTab(en["settings.section.remote"]);
+    expect(host.querySelector(".remote-settings-section [role=\"status\"]")).toBeNull();
+  });
+
+  it("saves the home network ranges trimmed, one per line", async () => {
+    stubSourceProfiles();
+    const { onSave } = await render({}, false, "admin");
+    await selectTab(en["settings.section.remote"]);
+    const field = host.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${en["settings.homeNetworkTitle"]}"]`)!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(
+        field,
+        "  100.101.0.0/16  \n\n 2001:db8::/32 ",
+      );
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const save = [...host.querySelectorAll<HTMLButtonElement>(".remote-settings-section button")]
+      .find((button) => button.textContent?.trim() === en["common.save"])!;
+    await act(async () => { save.click(); await Promise.resolve(); });
+
+    expect(onSave).toHaveBeenCalledWith({
+      homeNetworks: ["100.101.0.0/16", "2001:db8::/32"],
+    });
+  });
+
+  it("shows the stored range again after saving one the server writes the same way", async () => {
+    stubSourceProfiles();
+    await render({ homeNetworks: ["100.101.0.0/16"] }, false, "admin");
+    await selectTab(en["settings.section.remote"]);
+    const field = () => host.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${en["settings.homeNetworkTitle"]}"]`)!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field(), "100.101.42.9/16");
+      field().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const save = [...host.querySelectorAll<HTMLButtonElement>(".remote-settings-section button")]
+      .find((button) => button.textContent?.trim() === en["common.save"])!;
+    await act(async () => { save.click(); await Promise.resolve(); });
+    await act(async () => { await Promise.resolve(); });
+
+    expect(field().value).toBe("100.101.0.0/16");
+  });
+
+  it("shows a refused home network range under its field", async () => {
+    stubSourceProfiles();
+    const { onSave } = await render({}, false, "admin");
+    onSave.mockRejectedValueOnce(new ApiError(
+      "Not a usable address range: bad-range",
+      400,
+      undefined,
+      "err.homeNetworkInvalid",
+      { entry: "bad-range" },
+    ));
+    await selectTab(en["settings.section.remote"]);
+    const field = host.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${en["settings.homeNetworkTitle"]}"]`)!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "bad-range");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const save = [...host.querySelectorAll<HTMLButtonElement>(".remote-settings-section button")]
+      .find((button) => button.textContent?.trim() === en["common.save"])!;
+    await act(async () => { save.click(); await Promise.resolve(); });
+
+    expect(host.querySelector(".remote-settings-section [role=\"alert\"]")?.textContent)
+      .toBe(en["err.homeNetworkInvalid"].replace("{entry}", "bad-range"));
   });
 
   it("falls back to General for a stored Services tab on an ordinary account", async () => {
@@ -563,6 +695,39 @@ describe("SettingsPage search and external opens", () => {
     await selectTab("Account");
     expect(host.querySelector(".trakt-section")).toBeNull();
     expect(calls).not.toContain("/api/trackers");
+  });
+
+  it("offers a restore without the addons that do not answer, and stops when that is refused", async () => {
+    const refusal = new ApiError("no", 502, undefined, "err.backupAddonLoad", { addons: "addon.example" });
+    const pick = async () => {
+      const input = host.querySelector<HTMLInputElement>('.backup-section input[type="file"]')!;
+      Object.defineProperty(input, "files", { configurable: true, value: [new File(["{}"], "backup.json", { type: "application/json" })] });
+      await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); await new Promise((done) => setTimeout(done, 20)); });
+    };
+    const onImported = vi.fn(async (_backup: unknown, skipMissing?: boolean) => { if (!skipMissing) throw refusal; return undefined; });
+    const confirmMock = vi.fn(() => true);
+    vi.stubGlobal("confirm", confirmMock);
+    await render({}, false, "admin", sourceProfiles, null, {}, null, onImported);
+    await selectTab(en["settings.section.backup"]);
+    await pick();
+    expect(confirmMock).toHaveBeenLastCalledWith(expect.stringContaining("addon.example"));
+    expect(onImported.mock.calls.map((call) => call[1])).toEqual([undefined, true]);
+
+    onImported.mockClear();
+    confirmMock.mockImplementationOnce(() => true).mockImplementationOnce(() => false);
+    await pick();
+    expect(onImported.mock.calls.map((call) => call[1])).toEqual([undefined]);
+
+    // The answer comes after the page was left: nothing is asked over the next one.
+    onImported.mockClear();
+    confirmMock.mockClear();
+    let refuse!: (error: unknown) => void;
+    onImported.mockImplementationOnce(() => new Promise((_, reject) => { refuse = reject; }));
+    await pick();
+    await act(async () => { root.render(null); });
+    await act(async () => { refuse(refusal); await Promise.resolve(); });
+    expect(confirmMock).toHaveBeenCalledTimes(1);
+    expect(onImported).toHaveBeenCalledTimes(1);
   });
 
   it("saves and removes the Trakt client id in Services", async () => {
@@ -845,7 +1010,8 @@ describe("SettingsPage search and external opens", () => {
       }));
       if (url.startsWith("/api/diagnostics")) return Promise.resolve(json({
         version: "test", uptimeSeconds: 60, playback: { capabilities: "ready", sessions: [], ffmpeg: { version: "8" } },
-        downloads: { byStatus: {}, failed: [] }, outbound: [], storage: [], logLevel: "INFO",
+        downloads: { byStatus: { failed: 1 }, failed: [{ id: "a", title: "Gone film", error: "HTTP 404", errorKey: "err.sourceHttp", errorVars: { status: 404 } }] },
+        outbound: [], storage: [], logLevel: "INFO",
       }));
       if (url.startsWith("/api/logs")) return Promise.resolve(new Response("", { status: 200 }));
       if (url.includes("/api/home/layout")) {
@@ -858,6 +1024,11 @@ describe("SettingsPage search and external opens", () => {
     await selectTab("Diagnostics");
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>(".diagnostics-toggle")!.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(host.textContent).toContain("The source answered with error HTTP 404.");
     const counters = host.querySelector<HTMLElement>(".diagnostics-counters")!;
     expect(counters.textContent).toContain(en["diag.countersTitle"]);
     expect(counters.textContent).toContain(en["stats.images.title"]);
@@ -1120,6 +1291,60 @@ describe("SettingsPage sources section", () => {
     expect(new Set([...select.options].map((option) => option.value)).size).toBe(select.options.length);
   });
 
+  it("saves both away orders and follows the current network place", async () => {
+    stubSourceProfiles();
+    const { onSave, onDeviceStreamSortAway } = await render(
+      { streamSort: "rule:balanced", streamSortAway: "rule:best" },
+      false,
+      "user",
+      sourceProfiles,
+      null,
+      {},
+      "rule:balanced",
+    );
+    await selectTab("Sources and downloads");
+    const account = host.querySelector<HTMLSelectElement>(`select[aria-label="${en["settings.streamSortAway"]}"]`)!;
+    expect(account.value).toBe("rule:best");
+    expect([...account.options].slice(0, 2).map((option) => [option.value, option.textContent])).toEqual([
+      ["", en["settings.streamSortAwaySame"]],
+      ["rule:balanced", "Balanced"],
+    ]);
+    expect([...account.options].some((option) => option.textContent === en["sources.sortRecommended"])).toBe(false);
+
+    await act(async () => { account.value = "size-asc"; account.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(onSave).toHaveBeenLastCalledWith({ streamSortAway: "size-asc" });
+    await act(async () => { account.value = ""; account.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(onSave).toHaveBeenLastCalledWith({ streamSortAway: null });
+
+    const device = host.querySelector<HTMLSelectElement>(`select[aria-label="${en["settings.streamSortAwayDevice"]}"]`)!;
+    expect(device.value).toBe("rule:balanced");
+    expect([...device.options].slice(0, 2).map((option) => [option.value, option.textContent])).toEqual([
+      ["", en["settings.streamSortDeviceAccount"]],
+      ["rule:balanced", "Balanced"],
+    ]);
+    onSave.mockClear();
+    await act(async () => { device.value = "rule:best"; device.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(onDeviceStreamSortAway).toHaveBeenLastCalledWith("rule:best");
+    expect(onSave).not.toHaveBeenCalled();
+    await act(async () => { device.value = ""; device.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(onDeviceStreamSortAway).toHaveBeenLastCalledWith(null);
+
+    expect(host.querySelector(".source-order-section")?.textContent).toContain(en["settings.networkHome"]);
+    act(() => noteNetwork("away"));
+    expect(host.querySelector(".source-order-section")?.textContent).toContain(en["settings.networkAway"]);
+    expect(host.querySelector(".source-order-section")?.textContent).not.toContain(en["settings.networkHome"]);
+    act(() => noteNetwork("home"));
+    expect(host.querySelector(".source-order-section")?.textContent).toContain(en["settings.networkHome"]);
+  });
+
+  it("disables both away selects for a restricted account", async () => {
+    stubSourceProfiles();
+    await render({}, true);
+    await selectTab("Sources and downloads");
+    expect(host.querySelector<HTMLSelectElement>(`select[aria-label="${en["settings.streamSortAway"]}"]`)!.disabled).toBe(true);
+    expect(host.querySelector<HTMLSelectElement>(`select[aria-label="${en["settings.streamSortAwayDevice"]}"]`)!.disabled).toBe(true);
+  });
+
   it("shows defaults and source order without rules to a non-admin", async () => {
     stubSourceProfiles();
     await render();
@@ -1156,12 +1381,42 @@ describe("SettingsPage sources section", () => {
     await render({}, true);
     await selectTab("Sources and downloads");
     const selects = [...host.querySelectorAll<HTMLSelectElement>(".settings-grid select")];
-    expect(selects).toHaveLength(5);
+    expect(selects).toHaveLength(7);
     expect(selects.every((select) => select.disabled)).toBe(true);
   });
 });
 
 describe("SettingsPage playback options", () => {
+  it("shows and saves the account's own remote quality and hides it from a child", async () => {
+    const { onSave } = await render({ remoteQuality: "none" });
+    await selectTab("Playback and subtitles");
+    const select = host.querySelector<HTMLSelectElement>(`select[aria-label="${en["settings.remoteQuality"]}"]`)!;
+    expect(select.value).toBe("none");
+    expect([...select.options].map((option) => option.textContent)).toEqual([
+      en["settings.remoteQualityInherit"],
+      en["settings.remoteQualityNone"],
+      "1080p",
+      "720p",
+      "480p",
+    ]);
+    expect(host.textContent).toContain(en["settings.remoteQualityHint"]);
+
+    await act(async () => {
+      select.value = "inherit";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(onSave).toHaveBeenCalledWith({ remoteQuality: null });
+    await act(async () => {
+      select.value = "480";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(onSave).toHaveBeenCalledWith({ remoteQuality: 480 });
+
+    await render({}, false, "user", sourceProfiles, null, { child: true });
+    await selectTab("Playback and subtitles");
+    expect(host.querySelector(`select[aria-label="${en["settings.remoteQuality"]}"]`)).toBeNull();
+  });
+
   it("shows and saves the next-episode and skip controls", async () => {
     const { onSave } = await render({ upNextAt: "sec120", skipSegmentsAuto: true });
     await selectTab("Playback and subtitles");
@@ -1212,6 +1467,17 @@ describe("SettingsPage playback options", () => {
     expect(onSave).toHaveBeenCalledWith({ secondSubtitleLanguage: "none" });
     await act(async () => { filter.click(); });
     expect(onSave).toHaveBeenCalledWith({ subtitleMenuPreferredOnly: false });
+  });
+
+  it("turns automatic subtitle timing on", async () => {
+    const { onSave } = await render();
+    await selectTab("Playback and subtitles");
+    const toggle = host.querySelector<HTMLInputElement>(`input[aria-label="${en["settings.subtitleAutoSync"]}"]`)!;
+    expect(toggle.checked).toBe(false);
+    expect(host.textContent).toContain(en["settings.subtitleAutoSyncHint"]);
+
+    await act(async () => { toggle.click(); });
+    expect(onSave).toHaveBeenCalledWith({ subtitleAutoSync: true });
   });
 
   it("renders and saves the second audio language", async () => {

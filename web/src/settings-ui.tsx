@@ -1,11 +1,22 @@
 import { createContext, useContext, type ReactNode, type SyntheticEvent } from "react";
+import { localeTag } from "./i18n";
 
+const DECIMALS = new Map<string, Intl.NumberFormat>();
+/** A number as the interface language writes it: 6.0 in English, 6,0 in Czech. */
+export const decimal = (value: number, digits: number) => {
+  const key = `${localeTag()}:${digits}`;
+  let format = DECIMALS.get(key);
+  if (!format) DECIMALS.set(key, format = new Intl.NumberFormat(localeTag(), { minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: false }));
+  return format.format(value);
+};
+
+/** The unit is held to its number: alone on the next line it belongs to nothing. */
 export const bytes = (value?: number) => {
   if (!value) return "—";
-  if (value >= 1e12 || Number((value / 1e9).toFixed(1)) >= 1000) return `${(value / 1e12).toFixed(1)} TB`;
-  if (value >= 1e9 || Number((value / 1e6).toFixed(1)) >= 1000) return `${(value / 1e9).toFixed(1)} GB`;
-  if (value >= 1e6 || Math.round(value / 1e3) >= 1000) return `${(value / 1e6).toFixed(1)} MB`;
-  return `${Math.round(value / 1e3)} kB`;
+  if (value >= 1e12 || Number((value / 1e9).toFixed(1)) >= 1000) return `${decimal(value / 1e12, 1)}\u00a0TB`;
+  if (value >= 1e9 || Number((value / 1e6).toFixed(1)) >= 1000) return `${decimal(value / 1e9, 1)}\u00a0GB`;
+  if (value >= 1e6 || Math.round(value / 1e3) >= 1000) return `${decimal(value / 1e6, 1)}\u00a0MB`;
+  return `${Math.round(value / 1e3)}\u00a0kB`;
 };
 
 /** The title of the Settings section on screen. A card whose own head repeats it would print

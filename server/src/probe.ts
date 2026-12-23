@@ -34,6 +34,8 @@ export interface MediaInfo {
     dolbyVisionProfile?: number;
     dolbyVisionEnhancementLayer?: boolean;
   };
+  /** Non-cover video streams in the file; a player may choose any of them. */
+  videoStreams?: number;
   audio?: { codec: string; channels?: number };
   audioTracks: Track[];
   subtitleTracks: Track[];
@@ -215,6 +217,9 @@ async function inspect(input: string, limits: string[], timeout: number, stage: 
     const streams = data.streams ?? [];
     const variant = pickVariant(streams);
     const video = variant?.video ?? streams.find((item) => item.codec_type === "video" && !item.disposition?.attached_pic);
+    const videoStreams = variant
+      ? 1
+      : streams.filter((item) => item.codec_type === "video" && !item.disposition?.attached_pic).length;
     // One rendition's audio, not six copies of the same track in the picker.
     const audioTracks = variant ? (variant.audio ? [toTrack(variant.audio, 0)] : []) : streams.filter((item) => item.codec_type === "audio").map(toTrack);
     const subtitleTracks = streams.filter((item) => item.codec_type === "subtitle").map(toTrack)
@@ -240,6 +245,7 @@ async function inspect(input: string, limits: string[], timeout: number, stage: 
           dolbyVisionProfile: dolbyVisionProfile(video),
           dolbyVisionEnhancementLayer: hasDolbyVisionEnhancementLayer(video),
         } : undefined,
+        videoStreams,
         audio: audio?.codec_name ? { codec: audio.codec_name, channels: audio.channels } : undefined,
         audioTracks, subtitleTracks,
         chapters: chaptersFrom(data.chapters),

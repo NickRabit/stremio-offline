@@ -70,6 +70,7 @@ describe("IdentifyDialog", () => {
     expect(host.querySelector("input")?.value).toBe("Father Ted");
     expect(host.textContent).toContain("Series");
     expect(host.textContent).toContain("Father Ted");
+    expect(host.querySelector(".identify-results small")?.textContent, "the kind is a word of the interface, not the addon's type").toBe("1995 · Series · Cinemeta");
     const searchCall = fetchMock.mock.calls.find((call) => String(call[0]).includes("/api/library/search"));
     expect(String(searchCall?.[0])).toContain("type=series");
   });

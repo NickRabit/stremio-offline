@@ -6,8 +6,11 @@ import os from "node:os";
 import path from "node:path";
 import { Writable } from "node:stream";
 import test from "node:test";
-import { DownloadQueue, PROGRESS_SAVE_MS, type DownloadJob } from "./downloads.js";
-import { MB, deferred, downloadLibrary, filled, listen, queuedFile, send, tempQueue, waitFor } from "./downloads-test-support.js";
+import { connectivity, resetConnectivityForTests } from "./connectivity.js";
+import { DownloadQueue, PROGRESS_SAVE_MS, spaceOf, type DownloadJob } from "./downloads.js";
+import { defaultDownloadSettings } from "./naming.js";
+import { setFetchTransport } from "./security.js";
+import { MB, deferred, downloadLibrary, filled, listen, queueAdmission, queuedFile, send, tempQueue, waitFor } from "./downloads-test-support.js";
 
 const GiB = 1024 ** 3;
 
@@ -17,6 +20,11 @@ const DROP_AFTER = 51 * MB;
 
 test("download progress checkpoints use the bounded interval", () => {
   assert.equal(PROGRESS_SAVE_MS, 30_000);
+});
+
+test("free space is counted in fragments, not in the transfer size a shared folder prefers", () => {
+  assert.deepEqual(spaceOf({ bavail: 100, blocks: 1000, bsize: 1024 ** 2, frsize: 4096 }), { freeBytes: 409_600, totalBytes: 4_096_000 });
+  assert.deepEqual(spaceOf({ bavail: 100, blocks: 1000, bsize: 4096, frsize: 0 }), { freeBytes: 409_600, totalBytes: 4_096_000 });
 });
 
 const flakyServer = () => new Promise<{ server: Server; port: number; drops: () => number }>((resolve) => {
@@ -457,6 +465,87 @@ test("a 416 on a resumed transfer discards the part file and finishes from byte 
   }
 });
 
+test("a different file behind the same address is fetched whole, never joined onto the old part", async () => {
+  const before = 2 * MB;
+  const after = 3 * MB;
+  const replacement = Buffer.alloc(after, 7);
+  const firstCut = deferred();
+  let first = true;
+  const { server, port } = await listen(async (req, res) => {
+    if (first) {
+      first = false;
+      res.writeHead(200, { "content-length": String(before), "content-type": "video/mp4" });
+      await send(res, 512 * 1024);
+      req.socket.destroy();
+      firstCut.release();
+      return;
+    }
+    const from = Number(/bytes=(\d+)-/.exec(req.headers.range ?? "")?.[1] ?? 0);
+    res.writeHead(from ? 206 : 200, {
+      "content-length": String(after - from), "content-type": "video/mp4",
+      ...(from ? { "content-range": `bytes ${from}-${after - 1}/${after}` } : {}),
+    });
+    res.end(replacement.subarray(from));
+  });
+  const { directory, queue, downloads } = await tempQueue();
+  try {
+    await queue.add("Film", { url: `http://127.0.0.1:${port}/film.mp4` });
+    await firstCut.promise;
+    await waitFor(queue, () => queue.list()[0]?.status === "completed" || queue.list()[0]?.status === "failed");
+    const job = queue.list()[0];
+    assert.equal(job.status, "completed", job.error);
+    assert.equal((await readFile(queuedFile(downloads, job.target))).equals(replacement), true, "the old beginning must not survive");
+  } finally {
+    firstCut.release();
+    await queue.stop();
+    server.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("a different file is still noticed after a restart when the addon had named the same size", async () => {
+  const before = 2 * MB;
+  const after = 3 * MB;
+  const replacement = Buffer.alloc(after, 7);
+  let first = true;
+  const { server, port } = await listen(async (req, res) => {
+    if (first) {
+      first = false;
+      res.writeHead(200, { "content-length": String(before), "content-type": "video/mp4" });
+      await send(res, 512 * 1024);
+      req.socket.destroy();
+      return;
+    }
+    const from = Number(/bytes=(\d+)-/.exec(req.headers.range ?? "")?.[1] ?? 0);
+    res.writeHead(from ? 206 : 200, {
+      "content-length": String(after - from), "content-type": "video/mp4",
+      ...(from ? { "content-range": `bytes ${from}-${after - 1}/${after}` } : {}),
+    });
+    res.end(replacement.subarray(from));
+  });
+  const { directory, queue, downloads } = await tempQueue({ retryDelay: () => 1_000 });
+  const library = downloadLibrary(downloads);
+  const restored = new DownloadQueue(() => 1, () => 1, path.join(directory, "data"), downloads, {
+    retryDelay: () => 30, libraries: () => [library], defaultLibrary: () => library,
+  });
+  try {
+    await queue.add("Film", { url: `http://127.0.0.1:${port}/film.mp4`, behaviorHints: { videoSize: before } });
+    await waitFor(queue, () => queue.list()[0]?.retryCount === 1);
+    assert.ok(queue.list()[0].received > 0, "a part has to be on disk for this to prove anything");
+    await queue.stop();
+    await restored.load();
+    await waitFor(restored, () => restored.list()[0]?.status === "completed" || restored.list()[0]?.status === "failed");
+    const job = restored.list()[0];
+    assert.equal(job.status, "completed", job.error);
+    assert.equal((await readFile(queuedFile(downloads, job.target))).equals(replacement), true, "the old beginning must not survive");
+  } finally {
+    await queue.stop();
+    await restored.stop();
+    server.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("a source that ignores the resume range is rewritten from byte 0, not appended to", async () => {
   const total = 2 * MB;
   const drop = 512 * 1024;
@@ -511,6 +600,257 @@ test("notBefore stops pump from retrying immediately", async () => {
     await new Promise((resolve) => setTimeout(resolve, 120));
     assert.equal(hits, hitsAfterFirst, "Retry-After must be honoured");
     assert.equal(queue.list()[0].status, "queued");
+  } finally {
+    await queue.stop();
+    server.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("a job waiting for its next try holds up its own provider and nobody else", async () => {
+  const { server, port } = await listen((req, res) => {
+    if (req.url === "/busy.mp4") { res.writeHead(429, { "retry-after": "3600" }); res.end(); return; }
+    res.writeHead(200, { "content-length": "4096" });
+    res.end(Buffer.alloc(4096, 7));
+  });
+  const { directory, queue } = await tempQueue({ retryDelay: (_count, after) => after ?? 60_000 });
+  try {
+    await queue.add("Busy", { url: `http://127.0.0.1:${port}/busy.mp4` });
+    await queue.add("Same provider", { url: `http://127.0.0.1:${port}/same.mp4` });
+    await queue.add("Elsewhere", { url: `http://localhost:${port}/elsewhere.mp4` });
+    const job = (title: string) => queue.list().find((item) => item.title === title)!;
+    await waitFor(queue, () => job("Elsewhere").status === "completed");
+    assert.deepEqual(["Busy", "Same provider"].map((title) => [job(title).status, job(title).retryCount ?? 0]), [["queued", 1], ["queued", 0]]);
+  } finally {
+    await queue.stop();
+    server.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("a source that is down for a while costs at most the one job that was trying it", async () => {
+  let down = true;
+  let tries = 0;
+  const { server, port } = await listen((req, res) => {
+    if (down) { tries += 1; if (tries === 4) down = false; req.socket.destroy(); return; }
+    res.writeHead(200, { "content-length": "4096" });
+    res.end(Buffer.alloc(4096, 7));
+  });
+  const { directory, queue } = await tempQueue({ retryDelay: () => 20 });
+  try {
+    for (let index = 0; index < 5; index += 1) await queue.add(`E${index}`, { url: `http://127.0.0.1:${port}/e${index}.mp4` });
+    await waitFor(queue, () => queue.list().every((item) => item.status === "completed" || item.status === "failed"));
+    assert.deepEqual(queue.list().filter((item) => item.status === "failed").map((item) => item.title), ["E0"]);
+  } finally {
+    await queue.stop();
+    server.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+const goOffline = async () => {
+  connectivity.useResolver(async () => { throw Object.assign(new Error("no answer"), { code: "EAI_AGAIN" }); });
+  connectivity.recordLookupFailure("addon.example", "EAI_AGAIN");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(connectivity.state, "offline");
+};
+const backOnline = () => {
+  resetConnectivityForTests();
+  connectivity.useResolver(undefined);
+};
+
+test("without an internet connection a job waits and spends nothing, and a source on the home network goes on", async () => {
+  const { server, port } = await listen((req, res) => {
+    res.writeHead(200, { "content-length": "4096" });
+    if (req.url === "/cut.mp4") { res.write(Buffer.alloc(100, 7)); setTimeout(() => res.destroy(), 5); return; }
+    res.end(Buffer.alloc(4096, 7));
+  });
+  const { directory, queue } = await tempQueue({ retryDelay: () => 20 });
+  const job = (title: string) => queue.list().find((item) => item.title === title)!;
+  await goOffline();
+  try {
+    await queue.add("Far", { url: "http://films.example/far.mp4" });
+    await queue.add("Far too", { url: "http://films.example/far-too.mp4" });
+    await queue.add("Cut off at home", { url: `http://127.0.0.1:${port}/cut.mp4` });
+    await queue.add("Good at home", { url: `http://127.0.0.1:${port}/good.mp4` });
+    await waitFor(queue, () => job("Good at home").status === "completed" && job("Cut off at home").status === "failed");
+    await waitFor(queue, () => job("Far").errorKey === "err.offline");
+    assert.deepEqual(["Far", "Far too"].map((title) => [job(title).status, job(title).retryCount ?? 0]), [["queued", 0], ["queued", 0]]);
+  } finally {
+    backOnline();
+    await queue.stop();
+    server.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("in an outage one job of a provider keeps asking and the others wait with it", async () => {
+  const { directory, queue } = await tempQueue({ retryDelay: () => 60_000 });
+  await goOffline();
+  try {
+    for (let index = 0; index < 5; index += 1) await queue.add(`Far ${index}`, { url: `http://films.example/${index}.mp4` });
+    await waitFor(queue, () => queue.list().some((job) => job.errorKey === "err.offline"));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(queue.list().filter((job) => job.errorKey === "err.offline").length, 1);
+  } finally {
+    backOnline();
+    await queue.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("a transfer cut off by the outage waits for the connection, one from the home network is the source's own fault", async () => {
+  const { directory, queue } = await tempQueue({ retryDelay: () => 60_000 });
+  setFetchTransport(async () => { throw new TypeError("terminated"); });
+  const job = (title: string) => queue.list().find((item) => item.title === title)!;
+  await goOffline();
+  try {
+    // A public address needs no lookup, so nothing but the state of the connection explains the cut.
+    await queue.add("Far", { url: "http://203.0.114.7/film.mp4" });
+    await queue.add("Home", { url: "http://127.0.0.1:9/film.mp4" });
+    await waitFor(queue, () => Boolean(job("Far").errorKey && job("Home").errorKey));
+    assert.deepEqual([job("Far").errorKey, job("Far").retryCount ?? 0], ["err.offline", 0]);
+    assert.deepEqual([job("Home").errorKey, job("Home").retryCount], ["err.retryingAfterDrop", 1]);
+  } finally {
+    setFetchTransport();
+    backOnline();
+    await queue.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("a home server under a public name is not excused by an internet outage", async () => {
+  const { directory, queue } = await tempQueue({ retryDelay: () => 60_000 });
+  const allowed = process.env.ALLOW_ADDON_HOSTS;
+  process.env.ALLOW_ADDON_HOSTS = "nas.example";
+  setFetchTransport(async () => { throw new TypeError("terminated"); });
+  await goOffline();
+  try {
+    await queue.add("Own domain", { url: "http://nas.example/film.mp4" });
+    await waitFor(queue, () => Boolean(queue.list()[0]?.errorKey));
+    assert.deepEqual([queue.list()[0]!.errorKey, queue.list()[0]!.retryCount], ["err.retryingAfterDrop", 1]);
+  } finally {
+    setFetchTransport();
+    if (allowed === undefined) delete process.env.ALLOW_ADDON_HOSTS;
+    else process.env.ALLOW_ADDON_HOSTS = allowed;
+    backOnline();
+    await queue.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("a rule-picked transfer cut off by the outage goes on from the bytes it already has", async () => {
+  const { directory, queue } = await tempQueue({ retryDelay: () => 20 });
+  const url = "http://203.0.114.7/film.mp4";
+  const total = 4 * MB;
+  const half = 2 * MB;
+  const admitted = deferred();
+  const ranges: string[] = [];
+  let cut = false;
+  setFetchTransport(async (_url, init) => {
+    await admitted.promise;
+    const range = new Headers(init?.headers).get("range") ?? "";
+    ranges.push(range);
+    const offset = Number(/^bytes=(\d+)-/.exec(range)?.[1] ?? 0);
+    if (cut && connectivity.state === "offline") throw new TypeError("terminated");
+    if (cut) {
+      return new Response(new Uint8Array(total - offset), {
+        status: offset ? 206 : 200,
+        headers: { "content-length": String(total - offset), ...(offset ? { "content-range": `bytes ${offset}-${total - 1}/${total}` } : {}) },
+      });
+    }
+    cut = true;
+    let sent = false;
+    return new Response(new ReadableStream({
+      async pull(controller) {
+        // The bytes have to reach the disk before the line goes dead.
+        if (sent) { await new Promise((resolve) => setTimeout(resolve, 200)); controller.error(new TypeError("terminated")); return; }
+        sent = true;
+        controller.enqueue(new Uint8Array(half));
+      },
+    }), { status: 200, headers: { "content-length": String(total) } });
+  });
+  await goOffline();
+  try {
+    const added = await queue.add("Rule picked", { url });
+    const stored = (queue as unknown as { jobs: DownloadJob[] }).jobs.find((item) => item.id === added.id)!;
+    stored.sourceAdmission = queueAdmission();
+    stored.source = { type: "movie", videoId: "tt0000001", tried: [] };
+    admitted.release();
+    await waitFor(queue, () => queue.get(added.id)?.errorKey === "err.offline");
+    assert.deepEqual([stored.stream?.url, stored.received > 0], [url, true]);
+    const before = ranges.length;
+    backOnline();
+    await waitFor(queue, () => queue.get(added.id)?.status === "completed");
+    assert.ok(ranges.slice(before).some((range) => /^bytes=[1-9]/.test(range)), ranges.join(", "));
+  } finally {
+    setFetchTransport();
+    backOnline();
+    await queue.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("a source lookup that comes back empty offline is asked again once the connection is back", async () => {
+  const { server, port } = await listen((_req, res) => { res.writeHead(200, { "content-length": "4096" }); res.end(Buffer.alloc(4096, 7)); });
+  const { directory, queue } = await tempQueue({ retryDelay: () => 20 });
+  let asked = 0;
+  queue.setResolver(async () => {
+    asked += 1;
+    return connectivity.state === "offline" ? undefined : { stream: { url: `http://127.0.0.1:${port}/film.mp4` }, settings: defaultDownloadSettings() };
+  });
+  await goOffline();
+  try {
+    await queue.addPending("Film", { type: "movie", videoId: "tt0000001" }, { kind: "movie", title: "Film" });
+    await waitFor(queue, () => asked >= 3 && queue.list()[0].status === "queued" && queue.list()[0].errorKey === "err.offline");
+    backOnline();
+    await waitFor(queue, () => queue.list()[0].status === "completed");
+  } finally {
+    backOnline();
+    await queue.stop();
+    server.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("pausing the job that waits for its next try lets the rest of its provider go on", async () => {
+  const { server, port } = await listen((req, res) => {
+    if (req.url === "/busy.mp4") { res.writeHead(429); res.end(); return; }
+    res.writeHead(200, { "content-length": "4096" });
+    res.end(Buffer.alloc(4096, 7));
+  });
+  const { directory, queue } = await tempQueue({ retryDelay: () => 60_000 });
+  const job = (title: string) => queue.list().find((item) => item.title === title)!;
+  try {
+    const busy = await queue.add("Busy", { url: `http://127.0.0.1:${port}/busy.mp4` });
+    await queue.add("Next", { url: `http://127.0.0.1:${port}/next.mp4` });
+    await waitFor(queue, () => job("Busy").retryCount === 1);
+    await queue.pause(busy.id);
+    await waitFor(queue, () => job("Next").status === "completed");
+  } finally {
+    await queue.stop();
+    server.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("a source that fails for good says why in words the clients can translate", async () => {
+  const { server, port } = await listen((req, res) => {
+    if (req.url === "/gone.mp4") { res.writeHead(404); res.end(); return; }
+    res.writeHead(200, { "content-length": "4096" });
+    res.write(Buffer.alloc(1024, 7), () => res.destroy());
+  });
+  const { directory, queue } = await tempQueue({ retryDelay: () => 1 });
+  try {
+    await queue.add("Gone", { url: `http://127.0.0.1:${port}/gone.mp4` });
+    await queue.add("Cut", { url: `http://127.0.0.1:${port}/cut.mp4` });
+    await waitFor(queue, () => queue.list().every((item) => item.status === "failed"));
+    const said = (title: string) => {
+      const { errorKey, errorVars } = queue.list().find((item) => item.title === title)!;
+      return { errorKey, errorVars };
+    };
+    assert.deepEqual(said("Gone"), { errorKey: "err.sourceHttp", errorVars: { status: 404 } });
+    assert.deepEqual(said("Cut"), { errorKey: "err.sourceConnectionLost", errorVars: undefined });
   } finally {
     await queue.stop();
     server.close();

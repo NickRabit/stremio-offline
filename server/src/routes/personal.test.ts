@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import express from "express";
-import { messageKeyOf } from "../errors.js";
+import { AppError, messageKeyOf } from "../errors.js";
 import type { RemoteHomeCard } from "../home.js";
 import { parseLibraryPath, type LibraryRecord } from "../libraries.js";
 import type { LibraryMetaRecord, TitleUnit } from "../library-match.js";
@@ -18,6 +18,7 @@ import type { MetaItem, AddonRecord } from "../types.js";
 import { watchedItemKey, watchedItemsOf, type EpisodeWatchState } from "../watch-history.js";
 import type { ScrobbleReport } from "../trackers/scrobble.js";
 import type { OutboxEntry, TrackerProvider } from "../trackers/types.js";
+import type { StoredTitleStatus } from "../title-status.js";
 import { registerPersonalRoutes, type PersonalDeps } from "./personal.js";
 
 type WatchlistEntry = { type: string; id: string; name: string; poster?: string; addedAt: string };
@@ -62,6 +63,9 @@ interface Harness {
   forgottenTitles: string[][];
   /** How many writes reached `updateData`, so a single-operation forget can be counted. */
   updates: number;
+  /** How many update helpers actually changed the account. */
+  mutations: number;
+  beforeUpdateUnlessUnchanged?: (data: UserData) => void;
   /** How many playback reports reached the deferred helper. */
   deferredUpdates: number;
   watchHistoryEnabled: boolean;
@@ -94,6 +98,8 @@ const mount = async (libraries: LibraryRecord[] = [], backing?: Store): Promise<
   const clearedTitles: string[] = [];
   const forgottenTitles: string[][] = [];
   let updates = 0;
+  let mutations = 0;
+  let beforeUpdateUnlessUnchanged: Harness["beforeUpdateUnlessUnchanged"];
   let deferredUpdates = 0;
   let watchHistoryEnabled = true;
   const linkedProviders: TrackerProvider[] = [];
@@ -172,6 +178,7 @@ const mount = async (libraries: LibraryRecord[] = [], backing?: Store): Promise<
       const id = userOf(req);
       if (!id) throw new ResourceError(401, "AUTH_REQUIRED");
       updates += 1;
+      mutations += 1;
       if (backing) await backing.update(mutateBacking(id, mutate));
       else mutate(users.get(id)!);
     },
@@ -181,16 +188,22 @@ const mount = async (libraries: LibraryRecord[] = [], backing?: Store): Promise<
       updates += 1;
       if (backing) {
         await backing.update((state) => {
+          beforeUpdateUnlessUnchanged?.(state.userData?.[id] ?? emptyUserData());
           const preview = structuredClone(state.userData?.[id] ?? emptyUserData());
           mutate(preview);
           if (unchanged(state.userData?.[id] ?? emptyUserData(), preview)) return false;
+          mutations += 1;
           mutateBacking(id, mutate)(state);
         });
         return;
       }
+      beforeUpdateUnlessUnchanged?.(users.get(id)!);
       const preview = structuredClone(users.get(id)!);
       mutate(preview);
-      if (!unchanged(users.get(id)!, preview)) mutate(users.get(id)!);
+      if (!unchanged(users.get(id)!, preview)) {
+        mutations += 1;
+        mutate(users.get(id)!);
+      }
     },
     updateDataLater: async (req, mutate) => {
       const id = userOf(req);
@@ -200,6 +213,7 @@ const mount = async (libraries: LibraryRecord[] = [], backing?: Store): Promise<
       else mutate(users.get(id)!);
     },
     watchlistOf: (data) => data.watchlist as Record<string, WatchlistEntry>,
+    titleStatusOf: (data) => (data.titleStatus ?? {}) as Record<string, StoredTitleStatus>,
     remotePersonal: {
       clearTitleFavorites: (_data: unknown, typeId: string) => { clearedTitles.push(typeId); },
       forgetTitlePositions: async (_userId: string | undefined, keys: ReadonlySet<string>) => { forgottenTitles.push([...keys]); },
@@ -232,6 +246,7 @@ const mount = async (libraries: LibraryRecord[] = [], backing?: Store): Promise<
       error: error instanceof Error ? error.message : String(error),
       code: error instanceof ResourceError ? error.code : undefined,
       messageKey: messageKeyOf(error),
+      vars: error instanceof AppError ? error.vars : undefined,
     });
   });
   const server = app.listen(0, "127.0.0.1");
@@ -252,6 +267,9 @@ const mount = async (libraries: LibraryRecord[] = [], backing?: Store): Promise<
     clearedTitles,
     forgottenTitles,
     get updates() { return updates; },
+    get mutations() { return mutations; },
+    get beforeUpdateUnlessUnchanged() { return beforeUpdateUnlessUnchanged; },
+    set beforeUpdateUnlessUnchanged(value) { beforeUpdateUnlessUnchanged = value; },
     get deferredUpdates() { return deferredUpdates; },
     get watchHistoryEnabled() { return watchHistoryEnabled; },
     set watchHistoryEnabled(value: boolean) { watchHistoryEnabled = value; },
@@ -309,6 +327,65 @@ test("GET /api/watchlist answers each caller with their own rows", async (t) => 
 
   assert.deepEqual(aliceRows.map((row) => [row.key, row.name]), [["movie:tt1", "Alice's film"]]);
   assert.deepEqual(bobRows.map((row) => [row.key, row.name]), [["series:tt2", "Bob's show"]]);
+});
+
+test("watchlist entries bound their type, id and name while preserving poster handling", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+
+  for (const body of [
+    { type: "m".repeat(41), id: "tt1", favorite: true },
+    { type: "movie", id: `tt${"1".repeat(299)}`, favorite: true },
+  ]) {
+    const refused = await api(harness.base, "/api/watchlist", { method: "POST", user: ALICE, body });
+    assert.equal(refused.status, 400);
+    assert.equal((await refused.json() as { messageKey?: string }).messageKey, "err.invalidRequest");
+  }
+
+  const accepted = await api(harness.base, "/api/watchlist", {
+    method: "POST",
+    user: ALICE,
+    body: { type: "m".repeat(40), id: "x".repeat(300), name: "N".repeat(301), favorite: true, poster: "poster.jpg" },
+  });
+  assert.equal(accepted.status, 200);
+  const stored = Object.values(harness.data(ALICE).watchlist)[0] as WatchlistEntry;
+  assert.equal(stored.type.length, 40);
+  assert.equal(stored.id.length, 300);
+  assert.equal(stored.name, "N".repeat(300));
+  assert.equal(stored.poster, "poster.jpg");
+});
+
+test("watchlists refuse a new entry at the cap but still replace and remove saved entries", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const at = "2026-01-01T00:00:00.000Z";
+  harness.data(ALICE).watchlist = Object.fromEntries(Array.from({ length: 5_000 }, (_, index) => {
+    const id = `tt${index}`;
+    return [`movie:${id}`, { type: "movie", id, name: `Film ${index}`, addedAt: at }];
+  }));
+
+  const refused = await api(harness.base, "/api/watchlist", {
+    method: "POST", user: ALICE, body: { type: "movie", id: "new", favorite: true },
+  });
+  assert.equal(refused.status, 400);
+  assert.deepEqual(
+    await refused.json() as { messageKey?: string; vars?: unknown },
+    { error: "An account can hold at most 5000 saved titles.", messageKey: "err.watchlistLimit", vars: { n: 5_000 } },
+  );
+  assert.equal(Object.keys(harness.data(ALICE).watchlist).length, 5_000);
+
+  (harness.data(ALICE).watchlist as Record<string, WatchlistEntry>)["movie:extra"] =
+    { type: "movie", id: "extra", name: "Extra", addedAt: at };
+  const replaced = await api(harness.base, "/api/watchlist", {
+    method: "POST", user: ALICE, body: { type: "movie", id: "tt0", name: "Replacement", favorite: true },
+  });
+  assert.equal(replaced.status, 200);
+  assert.equal((harness.data(ALICE).watchlist as Record<string, WatchlistEntry>)["movie:tt0"]!.name, "Replacement");
+  const removed = await api(harness.base, "/api/watchlist", {
+    method: "POST", user: ALICE, body: { type: "movie", id: "extra", favorite: false },
+  });
+  assert.equal(removed.status, 200);
+  assert.equal("movie:extra" in harness.data(ALICE).watchlist, false);
 });
 
 test("POST /api/progress writes the position through the deferred helper", async (t) => {
@@ -672,6 +749,269 @@ test("GET /api/watched/title rejects an unknown type", async (t) => {
   const response = await api(harness.base, "/api/watched/title/person/tt1", { user: ALICE });
   assert.equal(response.status, 400);
   assert.equal((await response.json() as { messageKey?: string }).messageKey, "err.invalidRequest");
+});
+
+test("GET /api/title-status derives status from watched, progress, markers and stars", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const path = "/api/title-status/movie/tt1";
+  assert.deepEqual(await (await api(harness.base, path, { user: ALICE })).json(), { enabled: true, status: null, explicit: false });
+
+  harness.data(ALICE).watchlist["movie:tt1"] = {
+    type: "movie", id: "tt1", name: "One", addedAt: "2026-01-01T00:00:00.000Z",
+  };
+  assert.deepEqual(await (await api(harness.base, path, { user: ALICE })).json(), { enabled: true, status: "planned", explicit: false });
+
+  harness.data(ALICE).progress["movie:tt1"] = {
+    position: 10, duration: 100, title: "One", updatedAt: "2026-01-02T00:00:00.000Z",
+  };
+  assert.deepEqual(await (await api(harness.base, path, { user: ALICE })).json(), { enabled: true, status: "watching", explicit: false });
+
+  harness.data(ALICE).watched = {
+    [watchedItemKey("movie", "tt1", 0, 0)]: {
+      played: 1, plays: 1, origin: "play", updatedAt: "2026-01-03T00:00:00.000Z",
+    },
+  };
+  assert.deepEqual(await (await api(harness.base, path, { user: ALICE })).json(), { enabled: true, status: "finished", explicit: false });
+
+  harness.data(ALICE).watchedSeries.tt1 = {
+    name: "Show", season: 1, episode: 2, updatedAt: "2026-01-04T00:00:00.000Z",
+  };
+  assert.deepEqual(await (await api(harness.base, "/api/title-status/series/tt1", { user: ALICE })).json(),
+    { enabled: true, status: "watching", explicit: false });
+});
+
+test("PUT /api/title-status writes once, resolves aliases and lets newer activity win", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const path = "/api/title-status/movie/tmdb:603";
+  const name = `  ${"N".repeat(205)}  `;
+
+  const put = await api(harness.base, path, {
+    method: "PUT", user: ALICE, body: { status: "dropped", name },
+  });
+  assert.equal(put.status, 200);
+  assert.deepEqual(await put.json(), { enabled: true, status: "dropped", explicit: true });
+  assert.equal(harness.mutations, 1);
+  const stored = harness.data(ALICE).titleStatus!["movie:tt0133093"] as StoredTitleStatus;
+  assert.deepEqual(harness.data(ALICE).titleStatus, {
+    "movie:tt0133093": {
+      status: "dropped",
+      updatedAt: stored.updatedAt,
+      ids: ["tt0133093", "tmdb:603"],
+      name: "N".repeat(200),
+    },
+  });
+
+  await api(harness.base, path, { method: "PUT", user: ALICE, body: { status: "dropped", name } });
+  assert.equal(harness.mutations, 1, "repeating the same status does not write again");
+  assert.deepEqual(await (await api(harness.base, "/api/title-status/movie/tt0133093", { user: ALICE })).json(),
+    { enabled: true, status: "dropped", explicit: true });
+
+  harness.data(ALICE).progress["movie:tt0133093"] = {
+    position: 10, duration: 100, title: "The Matrix", updatedAt: "2999-01-01T00:00:00.000Z",
+  };
+  assert.deepEqual(await (await api(harness.base, path, { user: ALICE })).json(),
+    { enabled: true, status: "watching", explicit: false });
+
+  const cleared = await api(harness.base, path, { method: "PUT", user: ALICE, body: { status: null } });
+  assert.deepEqual(await cleared.json(), { enabled: true, status: "watching", explicit: false });
+  assert.equal("movie:tt0133093" in harness.data(ALICE).titleStatus!, false);
+});
+
+test("PUT /api/title-status restamps the same status once a later play overrode it", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const path = "/api/title-status/series/tt0903747";
+  await api(harness.base, path, { method: "PUT", user: ALICE, body: { status: "dropped" } });
+  const first = (harness.data(ALICE).titleStatus!["series:tt0903747"] as StoredTitleStatus).updatedAt;
+  // Played again a moment after the mark: the series is back to watching.
+  harness.data(ALICE).watchedSeries.tt0903747 = {
+    name: "Show", season: 1, episode: 3, updatedAt: new Date(Date.parse(first) + 1).toISOString(),
+  };
+  assert.deepEqual(await (await api(harness.base, path, { user: ALICE })).json(), { enabled: true, status: "watching", explicit: false });
+  await new Promise((resolve) => setTimeout(resolve, 5));
+
+  const again = await api(harness.base, path, { method: "PUT", user: ALICE, body: { status: "dropped" } });
+  assert.deepEqual(await again.json(), { enabled: true, status: "dropped", explicit: true });
+  assert.equal(harness.mutations, 2, "the repeated mark is written, with a new time");
+  const second = (harness.data(ALICE).titleStatus!["series:tt0903747"] as StoredTitleStatus).updatedAt;
+  assert.ok(Date.parse(second) > Date.parse(first));
+});
+
+test("PUT /api/title-status removes only stored entries of the requested type", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+
+  await api(harness.base, "/api/title-status/series/tmdb:603", {
+    method: "PUT", user: ALICE, body: { status: "planned" },
+  });
+  const movie = await api(harness.base, "/api/title-status/movie/tmdb:603", {
+    method: "PUT", user: ALICE, body: { status: "dropped" },
+  });
+  assert.deepEqual(await movie.json(), { enabled: true, status: "dropped", explicit: true });
+  assert.equal((harness.data(ALICE).titleStatus!["series:tt0133093"] as StoredTitleStatus).status, "planned");
+  assert.equal((harness.data(ALICE).titleStatus!["movie:tt0133093"] as StoredTitleStatus).status, "dropped");
+});
+
+test("title statuses refuse a new entry at the cap but still replace and remove stored entries", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const at = "2026-01-01T00:00:00.000Z";
+  harness.data(ALICE).titleStatus = Object.fromEntries(Array.from({ length: 10_000 }, (_, index) => {
+    const id = `tt${index}`;
+    return [`movie:${id}`, { status: "planned" as const, updatedAt: at, ids: [id] }];
+  }));
+
+  const refused = await api(harness.base, "/api/title-status/movie/new", {
+    method: "PUT", user: ALICE, body: { status: "dropped" },
+  });
+  assert.equal(refused.status, 400);
+  assert.deepEqual(
+    await refused.json() as { messageKey?: string; vars?: unknown },
+    { error: "An account can hold at most 10000 saved titles.", messageKey: "err.watchlistLimit", vars: { n: 10_000 } },
+  );
+  assert.equal(Object.keys(harness.data(ALICE).titleStatus!).length, 10_000);
+
+  (harness.data(ALICE).titleStatus as Record<string, StoredTitleStatus>)["movie:extra"] =
+    { status: "planned", updatedAt: at, ids: ["extra"] };
+  const replaced = await api(harness.base, "/api/title-status/movie/tt0", {
+    method: "PUT", user: ALICE, body: { status: "dropped" },
+  });
+  assert.equal(replaced.status, 200);
+  assert.equal((harness.data(ALICE).titleStatus as Record<string, StoredTitleStatus>)["movie:tt0"]!.status, "dropped");
+  const removed = await api(harness.base, "/api/title-status/movie/extra", {
+    method: "PUT", user: ALICE, body: { status: null },
+  });
+  assert.equal(removed.status, 200);
+  assert.equal("movie:extra" in harness.data(ALICE).titleStatus!, false);
+});
+
+test("a finished film overrides an older dropped mark even with watch history off", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.watchHistoryEnabled = false;
+  const path = "/api/title-status/movie/tt1";
+  await api(harness.base, path, { method: "PUT", user: ALICE, body: { status: "dropped" } });
+  (harness.data(ALICE).titleStatus!["movie:tt1"] as StoredTitleStatus).updatedAt = "2020-01-01T00:00:00.000Z";
+
+  const finished = await api(harness.base, "/api/progress", {
+    method: "POST", user: ALICE,
+    body: { key: "movie:tt1", position: 100, duration: 100, title: "One", final: true },
+  });
+  assert.equal(finished.status, 204);
+  assert.equal(typeof (harness.data(ALICE).watchedTitles["movie:tt1"] as { finishedAt?: unknown }).finishedAt, "string");
+  assert.deepEqual(await (await api(harness.base, path, { user: ALICE })).json(),
+    { enabled: true, status: "finished", explicit: false });
+});
+
+test("watched rows contribute their last play time to title status activity", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const moviePath = "/api/title-status/movie/tt1";
+  await api(harness.base, moviePath, { method: "PUT", user: ALICE, body: { status: "dropped" } });
+  (harness.data(ALICE).titleStatus!["movie:tt1"] as StoredTitleStatus).updatedAt = "2025-01-01T00:00:00.000Z";
+  const watched: Record<string, unknown> = {};
+  harness.data(ALICE).watched = watched;
+  watched[watchedItemKey("movie", "tt1", 0, 0)] = {
+    played: 1, plays: 1, lastPlayed: "2025-01-02T00:00:00.000Z", origin: "play", updatedAt: "2025-01-02T00:00:00.000Z",
+  };
+  assert.deepEqual(await (await api(harness.base, moviePath, { user: ALICE })).json(),
+    { enabled: true, status: "finished", explicit: false });
+
+  const seriesPath = "/api/title-status/series/tt2";
+  await api(harness.base, seriesPath, { method: "PUT", user: ALICE, body: { status: "dropped" } });
+  (harness.data(ALICE).titleStatus!["series:tt2"] as StoredTitleStatus).updatedAt = "2025-01-01T00:00:00.000Z";
+  harness.data(ALICE).watchlist["series:tt2"] = {
+    type: "series", id: "tt2", name: "Show", addedAt: "2024-01-01T00:00:00.000Z",
+  };
+  watched[watchedItemKey("episode", "tt2", 1, 1)] = {
+    played: 1, plays: 1, lastPlayed: "2025-01-02T00:00:00.000Z", origin: "play", updatedAt: "2025-01-02T00:00:00.000Z",
+  };
+  assert.deepEqual(await (await api(harness.base, seriesPath, { user: ALICE })).json(),
+    { enabled: true, status: "watching", explicit: false });
+});
+
+test("PUT /api/title-status decides and answers from its own transaction data", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const path = "/api/title-status/movie/tt1";
+  harness.data(ALICE).titleStatus = {
+    "movie:tt1": { status: "dropped", updatedAt: "2020-01-01T00:00:00.000Z", ids: ["tt1"] },
+  };
+  harness.beforeUpdateUnlessUnchanged = (data) => {
+    data.progress["movie:tt1"] = {
+      position: 20, duration: 100, title: "One", updatedAt: "2999-01-01T00:00:00.000Z",
+    };
+  };
+
+  const response = await api(harness.base, path, { method: "PUT", user: ALICE, body: { status: "dropped" } });
+  assert.deepEqual(await response.json(), { enabled: true, status: "watching", explicit: false });
+  assert.equal(harness.mutations, 1);
+  assert.notEqual((harness.data(ALICE).titleStatus!["movie:tt1"] as StoredTitleStatus).updatedAt, "2020-01-01T00:00:00.000Z");
+});
+
+test("title status rejects invalid input and leaves an unbound film without a status", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+
+  const badType = await api(harness.base, "/api/title-status/person/tt1", { user: ALICE });
+  assert.equal(badType.status, 400);
+  const badStatus = await api(harness.base, "/api/title-status/movie/tt1", {
+    method: "PUT", user: ALICE, body: { status: "later" },
+  });
+  assert.equal(badStatus.status, 400);
+  assert.equal((await badStatus.json() as { messageKey?: string }).messageKey, "err.invalidRequest");
+
+  const local = `/api/title-status/movie/${encodeURIComponent("local:Films/Unbound.mkv")}`;
+  assert.deepEqual(await (await api(harness.base, local, { user: ALICE })).json(), { enabled: false, status: null, explicit: false });
+  assert.equal((await api(harness.base, local, {
+    method: "PUT", user: ALICE, body: { status: "planned" },
+  })).status, 400);
+});
+
+test("an unbound show's status follows a later play of one of its files", async (t) => {
+  const harness = await mount([filmLibrary]);
+  t.after(harness.close);
+  const folder = "lib_00000001/Shows/Local";
+  const file = `${folder}/Season 01/Local - S01E02.mp4`;
+  harness.units.push({ key: folder, kind: "series", relative: "Shows/Local", sampleFiles: [file] });
+  const path = `/api/title-status/series/${encodeURIComponent(`local:${folder}`)}`;
+
+  const set = await api(harness.base, path, { method: "PUT", user: ALICE, body: { status: "dropped" } });
+  assert.deepEqual(await set.json(), { enabled: true, status: "dropped", explicit: true });
+  (harness.data(ALICE).titleStatus![`series:local:${folder}`] as StoredTitleStatus).updatedAt = "2020-01-01T00:00:00.000Z";
+
+  await api(harness.base, "/api/progress", {
+    method: "POST",
+    user: ALICE,
+    body: { key: `file:${file}`, path: file, title: "Local", position: 30, duration: 100 },
+  });
+
+  assert.deepEqual(await (await api(harness.base, path, { user: ALICE })).json(),
+    { enabled: true, status: "watching", explicit: false });
+});
+
+test("a watched mark retires an older explicit status, so unmarking does not bring it back", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const path = "/api/title-status/movie/tt1";
+  await api(harness.base, path, { method: "PUT", user: ALICE, body: { status: "dropped" } });
+  (harness.data(ALICE).titleStatus!["movie:tt1"] as StoredTitleStatus).updatedAt = "2020-01-01T00:00:00.000Z";
+  harness.data(ALICE).titleStatus!["series:tt1"] = { status: "planned", updatedAt: "2020-01-01T00:00:00.000Z", ids: ["tt1"] };
+
+  await api(harness.base, "/api/watched", { method: "POST", user: ALICE, body: { type: "movie", id: "tt1", scope: "title", watched: true } });
+  assert.deepEqual(await (await api(harness.base, path, { user: ALICE })).json(), { enabled: true, status: "finished", explicit: false });
+  await api(harness.base, "/api/watched", { method: "POST", user: ALICE, body: { type: "movie", id: "tt1", scope: "title", watched: false } });
+
+  assert.deepEqual(await (await api(harness.base, path, { user: ALICE })).json(), { enabled: true, status: null, explicit: false });
+  assert.deepEqual(Object.keys(harness.data(ALICE).titleStatus!), ["series:tt1"], "only the film's own status went");
+
+  // A status chosen after the mark stays: an unmark is not activity.
+  await api(harness.base, "/api/watched", { method: "POST", user: ALICE, body: { type: "movie", id: "tt1", scope: "title", watched: true } });
+  await api(harness.base, path, { method: "PUT", user: ALICE, body: { status: "dropped" } });
+  await api(harness.base, "/api/watched", { method: "POST", user: ALICE, body: { type: "movie", id: "tt1", scope: "title", watched: false } });
+  assert.deepEqual(await (await api(harness.base, path, { user: ALICE })).json(), { enabled: true, status: "dropped", explicit: true });
 });
 
 test("POST /api/watched marks a film both ways and answers like GET", async (t) => {

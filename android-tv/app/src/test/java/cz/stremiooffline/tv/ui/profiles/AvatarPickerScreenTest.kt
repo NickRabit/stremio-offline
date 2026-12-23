@@ -55,7 +55,6 @@ class AvatarPickerScreenTest {
         AvatarPickerScreen(
           api = api,
           name = "Jana",
-          seed = "usr_jana",
           avatar = avatar,
           onChanged = { changes += it },
           onClose = { closes += 1 },

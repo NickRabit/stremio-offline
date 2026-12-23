@@ -34,9 +34,16 @@ const ALLOWED: Array<[string, string]> = [
   ["GET", "/auth/desktop-recovery-key"],
   ["POST", "/auth/desktop-recovery-key"],
   ["GET", "/auth/devices"],
+  ["PUT", "/auth/devices/current/tv-update"],
+  ["POST", "/auth/devices/Ab3dE5fG7hJ9/update-request"],
   ["PATCH", "/auth/devices/Ab3dE5fG7hJ9"],
   ["DELETE", "/auth/devices/Ab3dE5fG7hJ9"],
   ["POST", "/auth/devices/sign-out-others"],
+  ["GET", "/live"],
+  ["GET", "/live/targets"],
+  ["POST", "/live/targets/Ab3dE5fG7hJ9/play"],
+  ["PUT", "/live/receiver/state"],
+  ["POST", "/live/receiver/reply"],
   ["PATCH", "/auth/avatar"],
   ["PUT", "/auth/avatar/image"],
   ["GET", "/avatar/presets"],
@@ -60,6 +67,8 @@ const ALLOWED: Array<[string, string]> = [
   ["DELETE", "/progress/movie:tt1254207"],
   ["GET", "/watched/title/movie/tt1254207"],
   ["POST", "/watched"],
+  ["GET", "/title-status/movie/tt1254207"],
+  ["PUT", "/title-status/movie/tt1254207"],
   ["GET", "/library/favorites"],
   ["GET", "/favorites"],
   ["GET", "/resume"],
@@ -200,6 +209,7 @@ const ALLOWED: Array<[string, string]> = [
   ["DELETE", "/tv-addon/installation"],
   ["POST", "/tv-addon/installation/reveal"],
   ["POST", "/inspect"],
+  ["GET", "/network"],
   ["POST", "/playback"],
   ["GET", "/playback/abc/status"],
   ["POST", "/playback/abc/ping"],
@@ -207,6 +217,7 @@ const ALLOWED: Array<[string, string]> = [
   ["POST", "/playback/abc/sidecar/seek"],
   ["POST", "/playback/abc/escalate"],
   ["POST", "/playback/abc/track"],
+  ["POST", "/playback/abc/subtitle-sync"],
   ["GET", "/playback/abc/preview"],
   ["GET", "/playback/abc/sidecar.vtt"],
   ["GET", "/playback/abc/1/master.m3u8"],
@@ -312,6 +323,8 @@ const CHILD_ALLOWED_PATHS: Array<[string, string]> = [
   ["DELETE", "/progress/movie:tt1254207"],
   ["GET", "/watched/title/movie/tt1254207"],
   ["POST", "/watched"],
+  ["GET", "/title-status/movie/tt1254207"],
+  ["PUT", "/title-status/movie/tt1254207"],
   ["GET", "/library/favorites"],
   ["GET", "/favorites"],
   ["GET", "/resume"],
@@ -363,10 +376,12 @@ const CHILD_ALLOWED_PATHS: Array<[string, string]> = [
   ["GET", "/home"],
   ["GET", "/home/layout"],
   ["POST", "/inspect"],
+  ["GET", "/network"],
   ["POST", "/playback"],
   ["GET", "/playback/abc/status"],
   ["POST", "/playback/abc/ping"],
   ["POST", "/playback/abc/sidecar/seek"],
+  ["POST", "/playback/abc/subtitle-sync"],
   ["GET", "/playback/abc/preview"],
   ["GET", "/playback/abc/sidecar.vtt"],
   ["GET", "/playback/abc/1/master.m3u8"],
@@ -385,6 +400,12 @@ const CHILD_ALLOWED_PATHS: Array<[string, string]> = [
   ["POST", "/client-log/bundle"],
   ["DELETE", "/device-transfers"],
   ["DELETE", "/device-transfers/abc"],
+  ["GET", "/live"],
+  ["GET", "/live/targets"],
+  ["POST", "/live/targets/abc/play"],
+  ["POST", "/live/targets/abc/command"],
+  ["PUT", "/live/receiver/state"],
+  ["POST", "/live/receiver/reply"],
   ["GET", "/settings"],
   ["GET", "/languages"],
 ];
@@ -506,6 +527,8 @@ const CHILD_REFUSED: Array<[string, string]> = [
   ["GET", "/auth/desktop-recovery-key"],
   ["POST", "/auth/desktop-recovery-key"],
   ["GET", "/auth/devices"],
+  ["PUT", "/auth/devices/current/tv-update"],
+  ["POST", "/auth/devices/Ab3dE5fG7hJ9/update-request"],
   ["PATCH", "/auth/devices/Ab3dE5fG7hJ9"],
   ["DELETE", "/auth/devices/Ab3dE5fG7hJ9"],
   ["POST", "/auth/devices/sign-out-others"],
@@ -550,6 +573,14 @@ test("USER_ALLOWED matches every allowed path and holds no orphan rule", () => {
       ALLOWED.some(([method, path]) => rule.method === method && rule.pattern.test(path)),
       `orphan USER_ALLOWED ${rule.method} ${rule.pattern}`,
     );
+  }
+});
+
+test("ordinary and child accounts may read and set a title status", () => {
+  for (const method of ["GET", "PUT"]) {
+    const path = "/title-status/movie/tt1254207";
+    assert.equal(isUserAllowed(method, path), true);
+    assert.equal(isChildAllowed(method, path, false), true);
   }
 });
 
@@ -792,7 +823,8 @@ const ADMIN_ONLY = new Set([
   "DELETE /admin/source-profiles/:id", "POST /admin/source-profiles/:id/duplicate",
   "GET /users", "POST /users", "PATCH /users/:id", "DELETE /users/:id", "PATCH /users/:id/password",
   "PATCH /users/:id/pin", "DELETE /users/:id/two-factor", "DELETE /users/:id/trackers/:provider",
-  "GET /users/:id/devices", "PATCH /users/:id/devices/:deviceId", "DELETE /users/:id/devices/:deviceId", "POST /users/:id/sign-out",
+  "GET /users/:id/devices", "POST /users/:id/devices/:deviceId/update-request", "PATCH /users/:id/devices/:deviceId",
+  "DELETE /users/:id/devices/:deviceId", "POST /users/:id/sign-out",
   "GET /users/two-factor-requirement", "PUT /users/two-factor-requirement",
   "PATCH /users/:id/avatar",
   "PUT /users/:id/avatar/image",

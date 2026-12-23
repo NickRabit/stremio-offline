@@ -17,12 +17,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -65,6 +67,7 @@ import cz.stremiooffline.tv.data.MediaDto
 import cz.stremiooffline.tv.data.UNKNOWN_MEDIA_SERVER_LABEL
 import cz.stremiooffline.tv.data.mediaServerJoinedLabel
 import cz.stremiooffline.tv.data.MetaDto
+import cz.stremiooffline.tv.data.NetworkPlace
 import cz.stremiooffline.tv.data.ProgressDto
 import cz.stremiooffline.tv.data.ProgressEntryDto
 import cz.stremiooffline.tv.data.RemoteItemContext
@@ -310,7 +313,7 @@ fun CatalogDetailScreen(
   val remote = remember { RemoteSourcesState() }
 
   val context = LocalContext.current
-  val deviceStreamSort = remember(context) { TvPreferences(context).deviceStreamSort }
+  val preferences = remember(context) { TvPreferences(context) }
   val texts = detailTexts()
 
   /** The one place the message line is set, so its kind -- which is what picks the colour --
@@ -332,6 +335,7 @@ fun CatalogDetailScreen(
     args.meta.id,
     access.addToList && args.backend.catalogue && args.type in setOf("movie", "series"),
   )
+  val titleStatus = rememberCatalogTitleStatus(api, args.type, args.meta.id, args.backend.catalogue && args.type in setOf("movie", "series"), marks.marked)
   // The libraries this account may save this kind of title to. A server too old to answer
   // /api/libraries leaves the list empty and the TV keeps the addon's own destination.
   val libraryCandidates = remember(save.libraries, streamType) {
@@ -639,12 +643,19 @@ fun CatalogDetailScreen(
   }
 
   val sourceProfileIds = sourceFilters.profiles.map { it.id }.filter { it.isNotBlank() }
-  val effectiveStreamSort = Streams.effectiveSort(
-    settings.streamSort,
-    deviceStreamSort,
-    sourceProfileIds,
+  val sortOrders = Streams.effectiveOrders(
+    account = settings.streamSort,
+    accountAway = settings.streamSortAway,
+    device = preferences.deviceStreamSort,
+    deviceAway = preferences.deviceStreamSortAway,
+    profileIds = sourceProfileIds,
+    away = NetworkPlace.away.collectAsState().value,
   )
-  val filters = sourceFilters.filters(effectiveStreamSort)
+  pick.trackOrders(
+    "${sortOrders.order}|${sortOrders.home}|${sortOrders.awayInForce}",
+    sourceFilters.isDefaultSort(),
+  )
+  val filters = sourceFilters.filters(sortOrders.order)
   val unknownProviderLabel = stringResource(R.string.media_server_provider_unknown)
   // Merged, sorted and filtered once per change of the raw list or the filters, never on a
   // focus-driven recomposition: parsing hundreds of sizes and languages on every move is what
@@ -704,6 +715,19 @@ fun CatalogDetailScreen(
       Streams.remoteFirst(rows, args.preferRemote),
       if (isSeries) entries.firstOrNull { it.key == progressKey }?.stableKey else movieProgress?.stableKey,
       Streams.ruleIdOf(filters.sort),
+      fallback = pick.homeFallback(
+        filters = filters,
+        preferRemote = args.preferRemote,
+        homeSort = sortOrders.home,
+        profileIds = sourceProfileIds,
+        addons = addons,
+        settings = settings,
+        metaLanguage = meta.language,
+        remoteGroups = remote.groups,
+        unknownProviderLabel = unknownProviderLabel,
+        awayInForce = sortOrders.awayInForce,
+        followingDefault = sourceFilters.isDefaultSort(),
+      ),
     )
   val chosenStream = pick.selectedStream?.takeIf { pick.pickedStream && rows.contains(it) }
   val activeStream = Streams.selectedPlayRow(
@@ -738,7 +762,15 @@ fun CatalogDetailScreen(
   val totalSources = offered.size + pick.localStreams.size + remoteStreams.size
 
   // A later addon may outrank the one already picked, but only while the viewer has not chosen.
-  LaunchedEffect(rows, anyAsking, preferredStream?.stableKey, remoteProgress.preferred) {
+  LaunchedEffect(
+    rows,
+    anyAsking,
+    preferredStream?.stableKey,
+    remoteProgress.preferred,
+    sortOrders.order,
+    sortOrders.home,
+    sortOrders.awayInForce,
+  ) {
     val storedRow = storedResumeRow(
       rows,
       if (isSeries) entries.firstOrNull { it.key == progressKey } else null,
@@ -756,6 +788,7 @@ fun CatalogDetailScreen(
       visible = rows,
       selected = pick.selectedStream,
       preferred = preferredStream,
+      orderChanged = pick.orderChanged,
       upgrade = preferredStream?.let(Streams::isLocalStream) == true && pick.selectedStream?.let(Streams::isLocalStream) != true,
       restore = (storedRow != null && preferredStream == storedRow) ||
         (origin != null && preferredStream == origin) ||
@@ -767,10 +800,20 @@ fun CatalogDetailScreen(
           ),
     )
     if (next.move) pick.selectedStream = next.to
+    pick.orderChanged = false
   }
 
   // The player applies its own filters to the complete list while the addons keep answering.
-  LaunchedEffect(playbackRows, anyAsking, remoteFailed, remote.discoveryFailed, filters, effectiveStreamSort) {
+  LaunchedEffect(
+    playbackRows,
+    anyAsking,
+    remoteFailed,
+    remote.discoveryFailed,
+    filters,
+    sortOrders.order,
+    sortOrders.home,
+    sortOrders.awayInForce,
+  ) {
     // A title of the viewer's own with a single file has nothing to switch to: no Sources button.
     if (!args.backend.catalogue && playbackRows.size < 2) {
       onSources(OfferedSources())
@@ -781,7 +824,7 @@ fun CatalogDetailScreen(
         playbackRows,
         anyAsking,
         if (remoteFailed) RemoteSourcesFailure(remoteFailedLabels, remote.discoveryFailed) else null,
-        sourceFilters.noteProfileId(effectiveStreamSort),
+        sourceFilters.noteProfileId(sortOrders.order),
       ),
     )
   }
@@ -957,6 +1000,7 @@ fun CatalogDetailScreen(
           path = path,
           sourceId = null,
           stableKey = stream.stableKey,
+          playedFor = streamVideoId,
           poster = args.meta.poster ?: meta.poster,
           catalogue = true,
         ),
@@ -974,6 +1018,7 @@ fun CatalogDetailScreen(
           resume = resuming || args.autoPlay,
           sourceId = stream.sourceId,
           stableKey = stream.stableKey,
+          playedFor = streamVideoId,
           poster = args.meta.poster ?: meta.poster,
           addonKey = args.addonKey ?: stream.addonKey?.takeIf { it.isNotBlank() },
           subtitleType = streamType.takeIf { args.backend.catalogue },
@@ -1066,13 +1111,15 @@ fun CatalogDetailScreen(
       pick.chosenInPanel = true
     }
     val stream = carried ?: preferredStream
-    if (stream?.playable != true) nextBridge?.fail()
+    if (stream?.playable != true) nextBridge?.fail(choice = rows.any { it.playable })
     if (stream?.playable == true) {
       play(stream)
     } else if (Streams.needsSourceChoice(rows, Streams.ruleIdOf(filters.sort), stream)) {
       notice(null)
       pick.closeToPlay = true
       pick.sourcesOpen = true
+    } else if (pick.sourcesFailed) {
+      notice(texts.sourcesFailed, CatalogNotice.Failure)
     } else if (pick.localStreams.isEmpty()) {
       notice(if (offered.isEmpty()) texts.noSources else texts.torrent, CatalogNotice.Failure)
     }
@@ -1084,7 +1131,13 @@ fun CatalogDetailScreen(
       pendingPlay -> cancelPendingPlay()
       // A local copy needs no addon and no discovery, so a failed addon lookup must not block it.
       localActive && stream?.localPath != null -> play(stream)
-      pick.sourcesFailed -> notice(texts.loadError, CatalogNotice.Failure)
+      // The lookup failed, not the title: Play asks once more and starts when the sources are there.
+      pick.sourcesFailed -> {
+        pick.sourcesFailed = false
+        pick.sourcesLoaded = false
+        pick.sourcesRetry += 1
+        armPendingPlay()
+      }
       // Once a row is chosen, Play acts on that row alone: a playable pick plays, an unplayable
       // one says why, and the wait for another addon never overrides the pick.
       pick.pickedStream -> when {
@@ -1124,12 +1177,13 @@ fun CatalogDetailScreen(
             path = path,
             sourceId = null,
             stableKey = stream.stableKey,
+            playedFor = streamVideoId,
             poster = args.meta.poster ?: meta.poster,
             catalogue = true,
           ),
         )
       }
-      pick.sourcesFailed -> notice(texts.loadError, CatalogNotice.Failure)
+      pick.sourcesFailed -> notice(texts.sourcesFailed, CatalogNotice.Failure)
       stream?.playable == true -> {
         pick.pickedStream = true
         pick.selectedStream = stream
@@ -1142,6 +1196,7 @@ fun CatalogDetailScreen(
             resume = false,
             sourceId = stream.sourceId,
             stableKey = stream.stableKey,
+            playedFor = streamVideoId,
             poster = args.meta.poster ?: meta.poster,
             addonKey = args.addonKey ?: stream.addonKey?.takeIf { it.isNotBlank() },
             subtitleType = streamType.takeIf { args.backend.catalogue },
@@ -1182,6 +1237,7 @@ fun CatalogDetailScreen(
         notice(error.serverMessage ?: texts.actionError, CatalogNotice.Failure)
       } finally {
         favouriteBusy = false
+        titleStatus.reload()
       }
     }
   }
@@ -1214,6 +1270,7 @@ fun CatalogDetailScreen(
           movieProgress = runCatching { api.progress(ProgressKey.of(streamType, meta.id)) }.getOrNull()
         }
         marks.reload()
+        titleStatus.reload()
         runCatching { focus.primary.requestFocus() }
       } catch (cancelled: CancellationException) {
         throw cancelled
@@ -1284,6 +1341,9 @@ fun CatalogDetailScreen(
     val playable =
       (nextBridge?.carriedRow(rows, titleLanguage, settings.audioLanguage) ?: preferredStream)?.playable == true
     if (anyAsking && !(playTimeoutReached && playable)) return@LaunchedEffect
+    // The episode can arrive in the very frame that drew "nothing to ask for". Its own sources then
+    // start this effect again, so the empty list is only believed once it has stood for a moment.
+    if (!playable) repeat(2) { withFrameNanos { } }
     resolvePendingPlay()
   }
 
@@ -1325,7 +1385,9 @@ fun CatalogDetailScreen(
         ) {
           // A series goes to its seasons first, the way a media-server series does; an episode
           // card off screen could not take the focus at all.
-          if (isSeries && meta.videos.orEmpty().isNotEmpty()) {
+          if (ui.caption.focusLineBelow()) {
+            true
+          } else if (isSeries && meta.videos.orEmpty().isNotEmpty()) {
             runCatching { focus.season.requestFocus() }.isSuccess || runCatching { focus.row.requestFocus() }.isSuccess
           } else {
             ui.extras.focusFirst()
@@ -1510,6 +1572,7 @@ fun CatalogDetailScreen(
           ) { toggleFavourite() }
         } else null,
         addToList = addToListAction(addToList, stringResource(R.string.lists_add_to)),
+        titleStatus = titleStatusAction(titleStatus),
         follow = followAction(
           follow,
           stringResource(R.string.follow_follow),
@@ -1577,6 +1640,7 @@ fun CatalogDetailScreen(
                   movieProgress = runCatching { api.progress(ProgressKey.of(streamType, meta.id)) }.getOrNull()
                 }
                 marks.reload()
+                titleStatus.reload()
               } catch (cancelled: CancellationException) {
                 throw cancelled
               } catch (error: ApiError) {
@@ -1713,7 +1777,7 @@ fun CatalogDetailScreen(
         failed = (pick.sourcesFailed || remoteFailed) && rows.isEmpty(),
         notices = notices,
         emptyText = emptyText,
-        failureText = if (remoteFailed && rows.isEmpty()) remoteFailureText(remoteFailedLabels) else texts.loadError,
+        failureText = if (remoteFailed && rows.isEmpty()) remoteFailureText(remoteFailedLabels) else texts.sourcesFailed,
         onRetry = { pick.sourcesRetry++ },
         retryTag = TagCatalogRetry,
         filters = if (totalSources > 1) chips else emptyList(),
@@ -1726,7 +1790,15 @@ fun CatalogDetailScreen(
           null
         },
         remoteNote = remoteNotice(remoteFailed, remoteFailedLabels),
-        ruleNoteProfileId = sourceFilters.noteProfileId(effectiveStreamSort),
+        ruleNoteProfileId = sourceFilters.noteProfileId(sortOrders.order),
+        awayOrder = if (totalSources > 1 && sortOrders.awayInForce && sourceFilters.isDefaultSort()) {
+          stringResource(
+            R.string.sources_away_order,
+            chips.firstOrNull { it.key == "sort" }?.value.orEmpty(),
+          )
+        } else {
+          null
+        },
         initialFocus = focus.sourcesPanel,
       )
     }
@@ -1968,6 +2040,7 @@ fun CatalogDetailScreen(
       poster = args.meta.poster ?: meta.poster,
       onNotice = { text, kind -> notice(text, kind) },
     )
+    TitleStatusPanelHost(titleStatus, baseTitle) { text, kind -> notice(text, kind) }
   }
 }
 
@@ -1990,9 +2063,9 @@ internal fun episodeLine(video: VideoDto): String {
 
 internal fun formatSize(size: Double?): String? = when {
   size == null -> null
-  size >= 1e9 -> String.format(Locale.US, "%.1f GB", size / 1e9)
-  size >= 1e6 -> String.format(Locale.US, "%.0f MB", size / 1e6)
-  size > 0 -> String.format(Locale.US, "%.0f kB", size / 1e3)
+  size >= 1e9 -> String.format(Locale.getDefault(), "%.1f GB", size / 1e9)
+  size >= 1e6 -> String.format(Locale.getDefault(), "%.0f MB", size / 1e6)
+  size > 0 -> String.format(Locale.getDefault(), "%.0f kB", size / 1e3)
   else -> null
 }
 
@@ -2145,6 +2218,7 @@ private data class DetailTexts(
   val torrent: String,
   val noSources: String,
   val loadError: String,
+  val sourcesFailed: String,
   val actionError: String,
   val toLibrary: String,
   val findingSources: String,
@@ -2160,6 +2234,7 @@ private fun detailTexts(): DetailTexts = DetailTexts(
   torrent = stringResource(R.string.err_torrent_not_playable),
   noSources = stringResource(R.string.sources_none),
   loadError = stringResource(R.string.tv_load_error),
+  sourcesFailed = stringResource(R.string.player_sources_failed),
   actionError = stringResource(R.string.tv_err_generic),
   toLibrary = stringResource(R.string.save_to_library),
   findingSources = stringResource(R.string.tv_finding_sources),
@@ -2261,6 +2336,48 @@ private class SourcePickState {
   var closeToPlay by mutableStateOf(false)
   /** The loading count the last repick saw: answers that land as the loading ends still count. */
   var pendingBefore = 0
+  private var lastOrderSignature: String? = null
+  var orderChanged = false
+
+  /** Notes a change of the order in force for the repick effect, which clears it once it has
+   *  acted. Composition only ever raises the flag: a recomposition that lands before the effect
+   *  runs must not lower it, or a late away answer would never move an automatic pick. */
+  fun trackOrders(signature: String, followingDefault: Boolean) {
+    if (lastOrderSignature != null && lastOrderSignature != signature && followingDefault) orderChanged = true
+    lastOrderSignature = signature
+  }
+
+  /** Play's pick under the home order when the away order leaves nothing to start: the same
+   *  visible rows (the viewer's addon and language filters kept), arranged by the home order. */
+  fun homeFallback(
+    filters: Streams.StreamFilters,
+    preferRemote: Boolean,
+    homeSort: String?,
+    profileIds: List<String>,
+    addons: List<AddonDto>,
+    settings: SettingsResponse,
+    metaLanguage: String?,
+    remoteGroups: List<RemoteMatch>,
+    unknownProviderLabel: String,
+    awayInForce: Boolean,
+    followingDefault: Boolean,
+  ): (() -> StreamDto?)? {
+    if (!awayInForce || !followingDefault) return null
+    return Streams.homeFallback(filters, homeSort, profileIds) { homeFilters ->
+      val rows = Streams.sourceLists(
+        streams = streams,
+        addons = addons,
+        filters = homeFilters,
+        preferredLanguage = settings.audioLanguage ?: "en",
+        showTorrents = settings.realDebridConfigured,
+        metaLanguage = metaLanguage,
+        local = localStreams,
+        remote = remoteGroups.map { it.group() },
+        unknownProviderLabel = unknownProviderLabel,
+      ).rows
+      Streams.remoteFirst(rows, preferRemote)
+    }
+  }
 }
 
 /** The save-to-library flow a pick feeds: the libraries, the panel that chooses one, the stream a

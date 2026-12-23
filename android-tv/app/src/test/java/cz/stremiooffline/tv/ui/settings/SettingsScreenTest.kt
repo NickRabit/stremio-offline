@@ -10,29 +10,29 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
-import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
-import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import cz.stremiooffline.tv.R
+import cz.stremiooffline.tv.data.ApiFailure
+import cz.stremiooffline.tv.data.NetworkPlace
 import cz.stremiooffline.tv.data.RecentSearchDto
 import cz.stremiooffline.tv.data.SearchStateDto
 import cz.stremiooffline.tv.data.SettingsResponse
 import cz.stremiooffline.tv.data.SourceProfileDto
-import cz.stremiooffline.tv.data.ApiFailure
 import cz.stremiooffline.tv.data.TvPreferences
 import cz.stremiooffline.tv.ui.FakeTvApi
 import org.junit.After
@@ -62,7 +62,9 @@ class SettingsScreenTest {
   @Before
   fun launchHost() {
     preferences().deviceStreamSort = null
+    preferences().deviceStreamSortAway = null
     preferences().deviceName = null
+    NetworkPlace.resetForTests()
     scenario = ActivityScenario.launch(
       Intent(ApplicationProvider.getApplicationContext(), ComponentActivity::class.java)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -71,6 +73,7 @@ class SettingsScreenTest {
 
   @After
   fun closeHost() {
+    NetworkPlace.resetForTests()
     scenario.close()
   }
 
@@ -105,96 +108,52 @@ class SettingsScreenTest {
     compose.onNodeWithTag(tag).assertIsFocused()
   }
 
-  @Test
-  fun `the rows take focus in order`() {
-    mount(fake())
-    focusRow(TagSettingsRowServer)
-    press(Key.DirectionDown); focusRow(TagSettingsRowAccount)
-    press(Key.DirectionDown); focusRow(TagSettingsRowAvatar)
-    press(Key.DirectionDown); focusRow(TagSettingsRowUiLanguage)
-    press(Key.DirectionDown); focusRow(TagSettingsRowAudio)
-    press(Key.DirectionDown); focusRow(TagSettingsRowSecondAudioLanguage)
-    press(Key.DirectionDown); focusRow(TagSettingsRowSubtitle)
-    press(Key.DirectionDown); focusRow(TagSettingsRowSecondSubtitleLanguage)
-    press(Key.DirectionDown); focusRow(TagSettingsRowSubtitleMenuPreferredOnly)
-    press(Key.DirectionDown); focusRow(TagSettingsRowSubtitleStyle)
-    press(Key.DirectionDown); focusRow(TagSettingsRowStreamSort)
-    press(Key.DirectionDown); focusRow(TagSettingsRowDeviceName)
-    press(Key.DirectionDown); focusRow(TagSettingsRowDeviceStreamSort)
-    press(Key.DirectionDown); focusRow(TagSettingsRowStartView)
-    press(Key.DirectionDown); focusRow(TagSettingsRowUpNext)
-    press(Key.DirectionDown); focusRow(TagSettingsRowStillWatching)
-    press(Key.DirectionDown); focusRow(TagSettingsRowSkipSegments)
-    press(Key.DirectionDown); focusRow(TagSettingsRowHideSpoilers)
-    press(Key.DirectionDown); focusRow(TagSettingsRowSkipBackSubtitles)
-    press(Key.DirectionDown); focusRow(TagSettingsRowResumeOpen)
-    press(Key.DirectionUp); focusRow(TagSettingsRowSkipBackSubtitles)
-    press(Key.DirectionUp); focusRow(TagSettingsRowHideSpoilers)
-    press(Key.DirectionUp); focusRow(TagSettingsRowSkipSegments)
-    press(Key.DirectionUp); focusRow(TagSettingsRowStillWatching)
-    press(Key.DirectionUp); focusRow(TagSettingsRowUpNext)
+  private fun back() {
+    scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+    compose.waitForIdle()
   }
 
-  @Test
-  fun `the device and version rows are skipped by the D-pad`() {
-    mount(fake())
-    val notFocusable = SemanticsMatcher.keyNotDefined(SemanticsProperties.Focused)
-    compose.onNodeWithTag(TagSettingsRowDevice).assertExists().assert(notFocusable)
-    compose.onNodeWithTag(TagSettingsRowVersion).assertExists().assert(notFocusable)
-
-    repeat(13) { press(Key.DirectionDown) }
-    focusRow(TagSettingsRowStartView)
-    // The playback rows, Home, then the switch, then Send diagnostics: the device facts
-    // between and under them are not focusable.
-    press(Key.DirectionDown)
-    focusRow(TagSettingsRowUpNext)
-    press(Key.DirectionDown)
-    focusRow(TagSettingsRowStillWatching)
-    press(Key.DirectionDown)
-    focusRow(TagSettingsRowSkipSegments)
-    press(Key.DirectionDown)
-    focusRow(TagSettingsRowHideSpoilers)
-    press(Key.DirectionDown)
-    focusRow(TagSettingsRowSkipBackSubtitles)
-    press(Key.DirectionDown)
-    focusRow(TagSettingsRowResumeOpen)
-    press(Key.DirectionDown)
-    focusRow(TagSettingsRowHomeLayout)
-    press(Key.DirectionDown)
-    focusRow(TagSettingsRowPreferConversion)
-    press(Key.DirectionDown)
-    focusRow(TagSettingsRowIdleScreen)
-    press(Key.DirectionDown)
-    focusRow(TagSettingsRowDiagnostics)
-    press(Key.DirectionDown)
-    focusRow(TagSettingsRowDiagnostics)
-  }
+  /** The rows of a section the D-pad has to stand on: all but the facts and what this account lacks. */
+  private fun expected(section: SettingsSection): List<String> = settingsRows.getValue(section) - setOf(
+    TagSettingsRowDevice, TagSettingsRowVersion, TagSettingsNetworkPlace,
+    TagSettingsRowTrakt, TagSettingsRowSwitchProfile, TagSettingsRowClearHistory,
+    TagSettingsRowAutoUpdate, TagSettingsRowInstallPermission, TagSettingsRowUpdateAction,
+  )
 
   @Test
-  fun `every row is reachable and the last one sits fully in the viewport`() {
+  fun `the settings open on the first section and moving in the list shows each one`() {
     mount(fake())
-    val root = compose.onRoot().fetchSemanticsNode()
-    val rows = listOf(
-      TagSettingsRowServer, TagSettingsRowAccount, TagSettingsRowAvatar, TagSettingsRowUiLanguage, TagSettingsRowAudio,
-      TagSettingsRowSecondAudioLanguage,
-      TagSettingsRowSubtitle, TagSettingsRowSecondSubtitleLanguage, TagSettingsRowSubtitleMenuPreferredOnly,
-      TagSettingsRowSubtitleStyle, TagSettingsRowStreamSort, TagSettingsRowDeviceName, TagSettingsRowDeviceStreamSort,
-      TagSettingsRowStartView, TagSettingsRowUpNext, TagSettingsRowStillWatching,
-      TagSettingsRowSkipSegments, TagSettingsRowHideSpoilers, TagSettingsRowSkipBackSubtitles, TagSettingsRowResumeOpen,
-      TagSettingsRowHomeLayout, TagSettingsRowPreferConversion,
-      TagSettingsRowIdleScreen, TagSettingsRowDiagnostics,
-    )
-    rows.forEachIndexed { index, tag ->
+    focusRow(settingsSectionTag(SettingsSection.Account))
+    SettingsSection.entries.forEachIndexed { index, section ->
       if (index > 0) press(Key.DirectionDown)
-      focusRow(tag)
+      focusRow(settingsSectionTag(section))
+      val first = settingsRows.getValue(section).first()
+      compose.onNodeWithTag(first).assertIsDisplayed()
+      SettingsSection.entries.filter { it != section }.forEach {
+        compose.onNodeWithTag(settingsRows.getValue(it).first()).assertDoesNotExist()
+      }
     }
+    press(Key.DirectionDown)
+    focusRow(settingsSectionTag(SettingsSection.Device))
+  }
 
-    compose.onNodeWithTag(TagSettingsRowDiagnostics).assertIsDisplayed()
-    val bounds = compose.onNodeWithTag(TagSettingsRowDiagnostics).fetchSemanticsNode().boundsInRoot
-    assertTrue(
-      "Send diagnostics is outside the viewport: $bounds of ${root.size.height}px",
-      bounds.top >= 0f && bounds.bottom <= root.size.height.toFloat(),
-    )
+  @Test
+  fun `every row is reachable in its section and sits fully in the viewport`() {
+    mount(fake())
+    val root = compose.onRoot().fetchSemanticsNode().size
+    SettingsSection.entries.forEach { section ->
+      compose.openSettings(section)
+      press(Key.DirectionRight)
+      val rows = expected(section)
+      rows.forEachIndexed { index, tag ->
+        if (index > 0) press(Key.DirectionDown)
+        focusRow(tag)
+        val bounds = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+        assertTrue("$tag is outside the viewport: $bounds of $root", bounds.top >= 0f && bounds.bottom <= root.height && bounds.right <= root.width)
+      }
+      press(Key.DirectionDown)
+      focusRow(rows.last())
+    }
     // The row's own note has to come with it; the row is focused whole, not just its label.
     compose.onNodeWithText(
       ApplicationProvider.getApplicationContext<Context>().getString(R.string.tv_send_diagnostics_note),
@@ -203,58 +162,54 @@ class SettingsScreenTest {
   }
 
   @Test
-  fun `the prefer conversion row sits between the start page and the device`() {
+  fun `Left and Back lead from every row to its own section, and OK steps in like Right`() {
     mount(fake())
-    repeat(13) { press(Key.DirectionDown) }
-    focusRow(TagSettingsRowStartView)
-    press(Key.DirectionDown)
-    focusRow(TagSettingsRowUpNext)
-    press(Key.DirectionDown)
-    focusRow(TagSettingsRowStillWatching)
-    press(Key.DirectionDown)
-    focusRow(TagSettingsRowSkipSegments)
-    press(Key.DirectionDown)
-    focusRow(TagSettingsRowHideSpoilers)
-    press(Key.DirectionDown)
-    focusRow(TagSettingsRowSkipBackSubtitles)
-    press(Key.DirectionDown)
-    focusRow(TagSettingsRowResumeOpen)
-    press(Key.DirectionDown)
-    focusRow(TagSettingsRowHomeLayout)
-    press(Key.DirectionDown)
-    focusRow(TagSettingsRowPreferConversion)
-    press(Key.DirectionDown)
-    focusRow(TagSettingsRowIdleScreen)
+    SettingsSection.entries.forEach { section ->
+      val rows = expected(section)
+      rows.forEach { row ->
+        compose.goToSetting(row)
+        press(Key.DirectionLeft)
+        focusRow(settingsSectionTag(section))
+        press(Key.DirectionCenter)
+        focusRow(rows.first())
+        repeat(rows.indexOf(row)) { press(Key.DirectionDown) }
+        focusRow(row)
+        back()
+        focusRow(settingsSectionTag(section))
+      }
+    }
+  }
 
+  @Test
+  fun `the device and version rows are skipped by the D-pad`() {
+    mount(fake())
+    compose.goToSetting(TagSettingsRowIdleScreen)
     val notFocusable = SemanticsMatcher.keyNotDefined(SemanticsProperties.Focused)
     compose.onNodeWithTag(TagSettingsRowDevice).assertExists().assert(notFocusable)
+    compose.onNodeWithTag(TagSettingsRowVersion).assertExists().assert(notFocusable)
+    press(Key.DirectionDown)
+    focusRow(TagSettingsRowDiagnostics)
+  }
 
-    press(Key.DirectionUp)
-    focusRow(TagSettingsRowPreferConversion)
-    press(Key.DirectionUp)
-    focusRow(TagSettingsRowHomeLayout)
-    press(Key.DirectionUp)
-    focusRow(TagSettingsRowResumeOpen)
-    press(Key.DirectionUp)
-    focusRow(TagSettingsRowSkipBackSubtitles)
-    press(Key.DirectionUp)
-    focusRow(TagSettingsRowHideSpoilers)
-    press(Key.DirectionUp)
-    focusRow(TagSettingsRowSkipSegments)
-    press(Key.DirectionUp)
-    focusRow(TagSettingsRowStillWatching)
-    press(Key.DirectionUp)
-    focusRow(TagSettingsRowUpNext)
-    press(Key.DirectionUp)
-    focusRow(TagSettingsRowStartView)
+  @Test
+  fun `OK on the server address asks before it signs out`() {
+    mount(fake())
+    compose.goToSetting(TagSettingsRowServer)
+    press(Key.DirectionCenter)
+    compose.onNodeWithTag(TagSettingsSignOutCancel).assertIsFocused()
+    assertEquals(0, signOuts)
+
+    back()
+    compose.onNodeWithTag(TagSettingsPanel).assertDoesNotExist()
+    focusRow(TagSettingsRowServer)
+    assertEquals(0, signOuts)
   }
 
   @Test
   fun `OK on the Continue watching row switches to play at once and back, and Home follows`() {
     val api = fake()
     mount(api)
-    repeat(19) { press(Key.DirectionDown) }
-    focusRow(TagSettingsRowResumeOpen)
+    compose.goToSetting(TagSettingsRowResumeOpen)
     compose.onNodeWithTag(TagSettingsRowResumeOpen).assertTextContains("Open the title detail", substring = true)
 
     press(Key.DirectionCenter)
@@ -275,6 +230,7 @@ class SettingsScreenTest {
   @Test
   fun `the Continue watching row shows the account's stored choice`() {
     mount(fake().apply { settingsValue = settingsValue.copy(resumeOpen = "play") })
+    compose.openSettingsOf(TagSettingsRowResumeOpen)
     compose.onNodeWithTag(TagSettingsRowResumeOpen).assertTextContains("Play from where you stopped", substring = true)
     assertTrue(cz.stremiooffline.tv.ui.home.ResumeOpenSetting.lastKnown)
     cz.stremiooffline.tv.ui.home.ResumeOpenSetting.lastKnown = false
@@ -284,8 +240,7 @@ class SettingsScreenTest {
   fun `OK on the prefer conversion row flips it and stores it on the device`() {
     preferences().preferConversion = false
     mount(fake())
-    repeat(21) { press(Key.DirectionDown) }
-    focusRow(TagSettingsRowPreferConversion)
+    compose.goToSetting(TagSettingsRowPreferConversion)
     compose.onNodeWithTag(TagSettingsRowPreferConversion).assertTextContains("Off", substring = true)
 
     press(Key.DirectionCenter)
@@ -298,8 +253,7 @@ class SettingsScreenTest {
   fun `toggling the prefer conversion row writes nothing to the server`() {
     val api = fake()
     mount(api)
-    repeat(21) { press(Key.DirectionDown) }
-    focusRow(TagSettingsRowPreferConversion)
+    compose.goToSetting(TagSettingsRowPreferConversion)
 
     press(Key.DirectionCenter)
 
@@ -310,7 +264,7 @@ class SettingsScreenTest {
   fun `the idle screen row shows ten minutes and cycles its stored choice`() {
     preferences().idleScreenMinutes = 10
     mount(fake())
-    compose.onNodeWithTag(TagSettingsRowIdleScreen).requestFocus()
+    compose.goToSetting(TagSettingsRowIdleScreen)
     val context = ApplicationProvider.getApplicationContext<Context>()
     compose.onNodeWithTag(TagSettingsRowIdleScreen)
       .assertTextContains(context.getString(R.string.tv_idle_screen_after, "10"), substring = true)
@@ -330,12 +284,26 @@ class SettingsScreenTest {
   }
 
   @Test
+  fun `OK on the play from the phone row turns it off on this device only`() {
+    val api = fake()
+    mount(api)
+    compose.goToSetting(TagSettingsRowPlayFromPhone)
+    compose.onNodeWithTag(TagSettingsRowPlayFromPhone).assertTextContains("On", substring = true)
+
+    press(Key.DirectionCenter)
+
+    compose.onNodeWithTag(TagSettingsRowPlayFromPhone).assertTextContains("Off", substring = true)
+    assertFalse(preferences().playFromPhone)
+    press(Key.DirectionCenter)
+    assertTrue(preferences().playFromPhone)
+    assertTrue(api.settingsPatches.isEmpty())
+  }
+
+  @Test
   fun `the interface language panel lists ten languages and the pick is patched`() {
     val api = fake()
     mount(api)
-    press(Key.DirectionDown)
-    press(Key.DirectionDown)
-    press(Key.DirectionDown)
+    compose.goToSetting(TagSettingsRowUiLanguage)
     press(Key.DirectionCenter)
 
     UI_LOCALE_NAMES.forEach { (code, _) -> compose.onNodeWithTag(settingsOptionTag("ui", code)).assertExists() }
@@ -354,9 +322,7 @@ class SettingsScreenTest {
   fun `Back closes an open panel without writing anything`() {
     val api = fake()
     mount(api)
-    press(Key.DirectionDown)
-    press(Key.DirectionDown)
-    press(Key.DirectionDown)
+    compose.goToSetting(TagSettingsRowUiLanguage)
     press(Key.DirectionCenter)
     compose.onNodeWithTag(TagSettingsPanel).assertExists()
 
@@ -372,10 +338,7 @@ class SettingsScreenTest {
   fun `choosing a preferred audio language writes only that field`() {
     val api = fake()
     mount(api)
-    press(Key.DirectionDown)
-    press(Key.DirectionDown)
-    press(Key.DirectionDown)
-    press(Key.DirectionDown)
+    compose.goToSetting(TagSettingsRowAudio)
     press(Key.DirectionCenter)
 
     // The panel opens on the current language (English, the fake's second row); one step down
@@ -390,7 +353,7 @@ class SettingsScreenTest {
   @Test
   fun `starting a sign-out opens a panel and only the confirm button signs out`() {
     mount(fake())
-    press(Key.DirectionDown)
+    compose.goToSetting(TagSettingsRowAccount)
     press(Key.DirectionCenter)
     compose.onNodeWithTag(TagSettingsSignOutCancel).assertExists()
     compose.onNodeWithTag(TagSettingsSignOutConfirm).assertExists()
@@ -413,9 +376,7 @@ class SettingsScreenTest {
   fun `the profile picture row opens the shared picker`() {
     val api = fake()
     mount(api)
-    press(Key.DirectionDown)
-    press(Key.DirectionDown)
-    focusRow(TagSettingsRowAvatar)
+    compose.goToSetting(TagSettingsRowAvatar)
 
     press(Key.DirectionCenter)
     compose.waitUntil(5_000) { api.avatarPresetCalls == 1 }
@@ -428,7 +389,7 @@ class SettingsScreenTest {
     val api = fake()
     api.searchStateValue = SearchStateDto(recent = listOf(RecentSearchDto("Heat", "now")))
     mount(api)
-    compose.onNodeWithTag(TagSettingsRowClearHistory).performSemanticsAction(SemanticsActions.RequestFocus)
+    compose.goToSetting(TagSettingsRowClearHistory)
     focusRow(TagSettingsRowClearHistory)
 
     press(Key.DirectionCenter)
@@ -452,6 +413,8 @@ class SettingsScreenTest {
   @Test
   fun `the clear history row is hidden when nothing is kept`() {
     mount(fake())
+    compose.openSettingsOf(TagSettingsRowClearHistory)
+    compose.onNodeWithTag(TagSettingsRowUiLanguage).assertExists()
     compose.onNodeWithTag(TagSettingsRowClearHistory).assertDoesNotExist()
   }
 
@@ -460,6 +423,8 @@ class SettingsScreenTest {
     val api = fake()
     api.searchStateValue = SearchStateDto(saveHistory = false, recent = listOf(RecentSearchDto("Heat", "now")))
     mount(api)
+    compose.openSettingsOf(TagSettingsRowClearHistory)
+    compose.onNodeWithTag(TagSettingsRowUiLanguage).assertExists()
     compose.onNodeWithTag(TagSettingsRowClearHistory).assertDoesNotExist()
   }
 
@@ -467,8 +432,7 @@ class SettingsScreenTest {
   fun `the start page panel writes the start view`() {
     val api = fake()
     mount(api)
-    repeat(13) { press(Key.DirectionDown) }
-    focusRow(TagSettingsRowStartView)
+    compose.goToSetting(TagSettingsRowStartView)
     press(Key.DirectionCenter)
 
     // Opens on the current page (Home); one step down is Catalog.
@@ -483,8 +447,7 @@ class SettingsScreenTest {
   fun `the start page panel opens on the fallback when the setting is unknown`() {
     val api = FakeTvApi().apply { settingsValue = SettingsResponse(startView = "following") }
     mount(api)
-    repeat(13) { press(Key.DirectionDown) }
-    focusRow(TagSettingsRowStartView)
+    compose.goToSetting(TagSettingsRowStartView)
     press(Key.DirectionCenter)
 
     // The server would answer Home for an unknown value, so that is where the panel opens.
@@ -497,6 +460,7 @@ class SettingsScreenTest {
   fun `the version row names the app and the server`() {
     val api = fake()
     mount(api)
+    compose.openSettingsOf(TagSettingsRowVersion)
     // The bare join read "0.5.36 · 0.5.36"; the row now says which number is which.
     compose.onNodeWithText("server ${api.serverVersionValue}", substring = true).assertExists()
   }
@@ -506,7 +470,7 @@ class SettingsScreenTest {
     val api = fake()
     api.settingsFailure = ApiFailure.Forbidden
     mount(api)
-    repeat(4) { press(Key.DirectionDown) }
+    compose.goToSetting(TagSettingsRowAudio)
     press(Key.DirectionCenter)
     press(Key.DirectionDown)
     press(Key.DirectionCenter)
@@ -522,8 +486,7 @@ class SettingsScreenTest {
     cz.stremiooffline.tv.diagnostics.AppLog.clear()
     cz.stremiooffline.tv.diagnostics.AppLog.record("WARN", "API GET /api/home", mapOf("status" to "403"))
     mount(api)
-    repeat(23) { press(Key.DirectionDown) }
-    focusRow(TagSettingsRowDiagnostics)
+    compose.goToSetting(TagSettingsRowDiagnostics)
 
     press(Key.DirectionCenter)
     compose.waitForIdle()
@@ -541,8 +504,7 @@ class SettingsScreenTest {
     api.bundleFailure = ApiFailure.Forbidden
     api.bundleFailureMessage = "Client logs are turned off on this server."
     mount(api)
-    repeat(23) { press(Key.DirectionDown) }
-    focusRow(TagSettingsRowDiagnostics)
+    compose.goToSetting(TagSettingsRowDiagnostics)
 
     press(Key.DirectionCenter)
     compose.waitForIdle()
@@ -556,8 +518,7 @@ class SettingsScreenTest {
     val api = fake()
     api.bundleFailure = ApiFailure.Unreachable
     mount(api)
-    repeat(23) { press(Key.DirectionDown) }
-    focusRow(TagSettingsRowDiagnostics)
+    compose.goToSetting(TagSettingsRowDiagnostics)
 
     press(Key.DirectionCenter)
     compose.waitForIdle()
@@ -572,12 +533,11 @@ class SettingsScreenTest {
     SourceProfileDto(id = "nightly", name = "Nightly"),
   )
 
-  /** The source-order row sits under the subtitle language; OK opens its picker. */
+  /** The source-order row leads its section; OK opens its picker. */
   private fun openStreamSort(api: FakeTvApi) {
     compose.waitUntil(5_000) { api.sourceProfilesCalls >= 1 }
     compose.waitForIdle()
-    repeat(10) { press(Key.DirectionDown) }
-    focusRow(TagSettingsRowStreamSort)
+    compose.goToSetting(TagSettingsRowStreamSort)
     press(Key.DirectionCenter)
     compose.onNodeWithTag(TagSettingsPanel).assertExists()
   }
@@ -595,6 +555,7 @@ class SettingsScreenTest {
     compose.waitForIdle()
 
     val context = ApplicationProvider.getApplicationContext<Context>()
+    compose.openSettingsOf(TagSettingsRowStreamSort)
     compose.onNodeWithTag(TagSettingsRowStreamSort).assertTextContains("Best quality", substring = true)
     compose.onNodeWithTag(TagSettingsRowStreamSort).assertTextContains(context.getString(R.string.settings_stream_sort), substring = true)
     compose.onNodeWithTag(TagSettingsRowStreamSort).assertTextContains(context.getString(R.string.settings_default_rules_hint), substring = true)
@@ -680,9 +641,8 @@ class SettingsScreenTest {
     compose.waitUntil(5_000) { api.sourceProfilesCalls >= 1 }
     compose.waitForIdle()
 
+    compose.goToSetting(TagSettingsRowStreamSort)
     compose.onNodeWithTag(TagSettingsRowStreamSort).assertTextContains("Nightly", substring = true)
-    repeat(10) { press(Key.DirectionDown) }
-    focusRow(TagSettingsRowStreamSort)
     press(Key.DirectionCenter)
 
     compose.onNodeWithTag(settingsOptionTag("sort", "rule:nightly")).assertIsFocused()
@@ -699,9 +659,7 @@ class SettingsScreenTest {
     compose.waitUntil(5_000) { api.sourceProfilesCalls >= 1 }
     compose.waitForIdle()
 
-    compose.onNodeWithTag(TagSettingsRowStreamSort).requestFocus()
-    press(Key.DirectionDown)
-    focusRow(TagSettingsRowDeviceName)
+    compose.goToSetting(TagSettingsRowStreamSort)
     press(Key.DirectionDown)
     focusRow(TagSettingsRowDeviceStreamSort)
     val accountLabel = ApplicationProvider.getApplicationContext<Context>()
@@ -732,13 +690,86 @@ class SettingsScreenTest {
   }
 
   @Test
+  fun `away source orders save through the account and device and the readout follows the network`() {
+    val api = fake()
+    api.settingsValue = api.settingsValue.copy(streamSortAway = "rule:balanced")
+    api.sourceProfilesValue = sortProfiles()
+    NetworkPlace.note(false)
+    mount(api)
+    compose.waitUntil(5_000) { api.sourceProfilesCalls >= 1 }
+    compose.waitForIdle()
+    val context = ApplicationProvider.getApplicationContext<Context>()
+
+    compose.openSettingsOf(TagSettingsRowStreamSortAway)
+    compose.onNodeWithTag(TagSettingsRowStreamSortAway).assertTextContains(
+      context.getString(R.string.settings_stream_sort_away),
+      substring = true,
+    )
+    compose.onNodeWithTag(TagSettingsRowStreamSortAway).assertTextContains("Balanced", substring = true)
+    compose.onNodeWithTag(TagSettingsRowStreamSortAway).assertTextContains(
+      context.getString(R.string.settings_stream_sort_away_hint),
+      substring = true,
+    )
+
+    compose.goToSetting(TagSettingsRowStreamSortAway)
+    press(Key.DirectionCenter)
+    compose.onNodeWithTag(settingsOptionTag("away-sort", "rule:balanced")).assertIsFocused()
+    compose.onNodeWithTag(settingsOptionTag("away-sort", "same"))
+      .assertTextContains(context.getString(R.string.settings_stream_sort_away_same), substring = true)
+    repeat(3) { press(Key.DirectionDown) }
+    compose.onNodeWithTag(settingsOptionTag("away-sort", "size-asc")).assertIsFocused()
+    press(Key.DirectionCenter)
+
+    assertEquals(listOf("streamSortAway" to "size-asc"), api.settingsPatches)
+    focusRow(TagSettingsRowStreamSortAway)
+    compose.onNodeWithTag(TagSettingsRowStreamSortAway).assertTextContains("Smallest first", substring = true)
+
+    press(Key.DirectionCenter)
+    repeat(4) { press(Key.DirectionUp) }
+    compose.onNodeWithTag(settingsOptionTag("away-sort", "same")).assertIsFocused()
+    press(Key.DirectionCenter)
+    assertEquals(listOf("streamSortAway" to "size-asc", "streamSortAway" to ""), api.settingsPatches)
+    focusRow(TagSettingsRowStreamSortAway)
+    compose.onNodeWithTag(TagSettingsRowStreamSortAway).assertTextContains(
+      context.getString(R.string.settings_stream_sort_away_same),
+      substring = true,
+    )
+
+    val accountLabel = context.getString(R.string.settings_stream_sort_device_account)
+    press(Key.DirectionDown)
+    focusRow(TagSettingsRowDeviceStreamSortAway)
+    compose.onNodeWithTag(TagSettingsRowDeviceStreamSortAway).assertTextContains(accountLabel, substring = true)
+    press(Key.DirectionCenter)
+    compose.onNodeWithTag(settingsOptionTag("device-away-sort", "account")).assertIsFocused()
+    repeat(4) { press(Key.DirectionDown) }
+    compose.onNodeWithTag(settingsOptionTag("device-away-sort", "size-asc")).assertIsFocused()
+    press(Key.DirectionCenter)
+    assertEquals("size-asc", preferences().deviceStreamSortAway)
+    assertEquals(listOf("streamSortAway" to "size-asc", "streamSortAway" to ""), api.settingsPatches)
+    focusRow(TagSettingsRowDeviceStreamSortAway)
+    compose.onNodeWithTag(TagSettingsRowDeviceStreamSortAway).assertTextContains("Smallest first", substring = true)
+
+    compose.onNodeWithTag(TagSettingsNetworkPlace).assertTextContains(
+      context.getString(R.string.settings_network_home),
+      substring = true,
+    )
+    NetworkPlace.note(true)
+    compose.waitForIdle()
+    compose.onNodeWithTag(TagSettingsNetworkPlace).assertTextContains(
+      context.getString(R.string.settings_network_away),
+      substring = true,
+    )
+    compose.onNodeWithText(context.getString(R.string.settings_network_home)).assertDoesNotExist()
+  }
+
+  @Test
   fun `the device name is edited saved and cleared from its row`() {
     val api = fake()
     mount(api)
     val context = ApplicationProvider.getApplicationContext<Context>()
     val placeholder = context.getString(R.string.settings_device_name_placeholder)
 
-    compose.onNodeWithTag(TagSettingsRowDeviceName).requestFocus()
+    compose.goToSetting(TagSettingsRowDeviceName)
     press(Key.DirectionCenter)
     compose.onNodeWithTag(TagSettingsDeviceNameInput).assertIsFocused()
     press(Key.DirectionCenter)
@@ -747,6 +778,7 @@ class SettingsScreenTest {
     press(Key.DirectionCenter)
 
     assertEquals("Living room TV", preferences().deviceName)
+    assertEquals(1, api.announceDeviceNameCalls)
     focusRow(TagSettingsRowDeviceName)
     compose.onNodeWithTag(TagSettingsRowDeviceName).assertTextContains("Living room TV", substring = true)
 
@@ -755,6 +787,7 @@ class SettingsScreenTest {
     press(Key.DirectionCenter)
 
     assertNull(preferences().deviceName)
+    assertEquals(2, api.announceDeviceNameCalls)
     focusRow(TagSettingsRowDeviceName)
     compose.onNodeWithTag(TagSettingsRowDeviceName).assertTextContains(placeholder, substring = true)
     assertTrue(api.settingsPatches.isEmpty())

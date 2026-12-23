@@ -5,12 +5,28 @@ package cz.stremiooffline.tv.ui.resume
 import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
@@ -22,6 +38,7 @@ import cz.stremiooffline.tv.data.ResumeFilter
 import cz.stremiooffline.tv.data.ResumePage
 import cz.stremiooffline.tv.ui.FakeTvApi
 import cz.stremiooffline.tv.ui.catalog.CatalogDetailArgs
+import cz.stremiooffline.tv.ui.components.TagLoadErrorRetry
 import cz.stremiooffline.tv.ui.detail.DetailData
 import cz.stremiooffline.tv.ui.detail.PlayTarget
 import org.junit.After
@@ -127,6 +144,20 @@ class ResumeScreenTest {
   }
 
   @Test
+  fun `a page that could not be read says so and OK on try again reads it`() {
+    val api = FakeTvApi()
+    api.failResume = true
+    mount(api)
+    compose.onNodeWithText("These titles could not be loaded.").assertExists()
+
+    api.failResume = false
+    api.resumeValue = ResumePage(items = listOf(fileCard()), total = 1, pending = false)
+    focusBy(TagLoadErrorRetry, Key.DirectionDown)
+    press(Key.DirectionCenter)
+    compose.onNodeWithTag(resumeCardTag("file:browse/A.mkv")).assertIsFocused()
+  }
+
+  @Test
   fun `the filter chips send the filter they name`() {
     val api = FakeTvApi()
     api.resumeValue = ResumePage(emptyList(), 0, false)
@@ -215,5 +246,42 @@ class ResumeScreenTest {
     compose.waitForIdle()
     assertTrue(api.resumeSkips.contains(2))
     compose.onNodeWithTag(resumeCardTag("file:browse/C.mkv")).assertExists()
+  }
+
+  @Test
+  fun `closing a detail focuses the card that was opened`() {
+    val api = FakeTvApi()
+    api.resumePages[0] = ResumePage(('A'..'I').map { fileCard(key = "file:browse/$it.mkv", title = "$it", path = "browse/$it.mkv") }, 9, false)
+    var token by mutableIntStateOf(0)
+    var detail by mutableStateOf(false)
+    scenario.onActivity { activity ->
+      activity.setContent {
+        Box {
+          ResumeRoute(api = api, onPlay = {}, onOpenCatalog = {}, onOpenDetail = { detail = true }, restoreToken = token)
+          if (detail) {
+            val focus = remember { FocusRequester() }
+            val manager = LocalFocusManager.current
+            LaunchedEffect(Unit) { focus.requestFocus() }
+            // A TV hands focus to the first card itself as the detail goes; here nothing would.
+            DisposableEffect(Unit) {
+              onDispose { repeat(ResumeFilter.entries.size + 1) { manager.moveFocus(FocusDirection.Next) } }
+            }
+            Box(Modifier.fillMaxSize().focusRequester(focus).focusable())
+          }
+        }
+      }
+    }
+    compose.waitForIdle()
+    press(Key.DirectionDown)
+    focusBy(resumeCardTag("file:browse/F.mkv"), Key.DirectionRight)
+    press(Key.DirectionCenter)
+    compose.runOnIdle { assertEquals(true, detail) }
+
+    compose.runOnIdle {
+      detail = false
+      token = 1
+    }
+    compose.waitForIdle()
+    compose.onNodeWithTag(resumeCardTag("file:browse/F.mkv")).assertIsFocused()
   }
 }

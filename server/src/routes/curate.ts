@@ -348,8 +348,9 @@ export function registerCurateRoutes(app: express.Application, deps: CurateDeps)
     const relative = source.url.slice(7);
     const target = await libraryTarget(relative, currentUser(req));
     const direction = req.path.startsWith("/api/library/previous/") ? -1 : 1;
+    const shown = (name: string) => name.replace(/\.[^.]+$/, "");
     const next = await nextVideoFile(target, direction);
-    if (next) return void res.json({ path: path.posix.join(posixDir(relative), next), title: next });
+    if (next) return void res.json({ path: path.posix.join(posixDir(relative), next), title: shown(next) });
     // A show kept one folder per season goes on in the next season's folder. The season folder
     // must lie inside the library: a library rooted at "Season 1" has no siblings of its own.
     const show = posixDir(posixDir(relative));
@@ -357,7 +358,7 @@ export function registerCurateRoutes(app: express.Application, deps: CurateDeps)
     const viewer = currentUser(req);
     const found = await adjacentSeasonVideo(target, direction, async (folder, name) =>
       Boolean(await libraryTarget(path.posix.join(show, folder, name), viewer).catch(() => undefined)));
-    res.json(found ? { path: path.posix.join(show, found.folder, found.name), title: found.name } : null);
+    res.json(found ? { path: path.posix.join(show, found.folder, found.name), title: shown(found.name) } : null);
   }));
 
   app.post("/api/library/source", asyncRoute(async (req, res) => {

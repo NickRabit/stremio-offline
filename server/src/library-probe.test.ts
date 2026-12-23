@@ -118,6 +118,38 @@ test("a directory that refuses the probe file reads as read-only", {
   assert.deepEqual(standing(await probe.probe(dir)), { unreachable: false, readOnly: true });
 });
 
+test("a folder that may not be listed is unreachable, not an empty library, and comes back", {
+  skip: process.platform === "win32" || process.getuid?.() === 0,
+}, async (t) => {
+  const dir = await temp(t);
+  const probe = createLibraryProbe({ ttlMs: 0 });
+  assert.equal((await probe.cached(dir)).unreachable, false);
+  await chmod(dir, 0o000);
+  try { assert.equal((await probe.cached(dir)).unreachable, true); } finally { await chmod(dir, 0o700); }
+  const back = await probe.cached(dir);
+  assert.equal(back.unreachable, false);
+  assert.equal(back.readOnly, false);
+});
+
+test("a mount that never answers is asked once at a time, and a new one at the same path is asked afresh", async (t) => {
+  const root = await temp(t);
+  let clock = 0;
+  let asked = 0;
+  let answers = false;
+  const probe = createLibraryProbe({
+    timeoutMs: 20, ttlMs: 30_000, now: () => clock,
+    list: () => { asked += 1; return answers ? Promise.resolve(true) : new Promise(() => undefined); },
+  });
+  const both = await Promise.all([probe.probe(root), probe.probe(root)]);
+  assert.deepEqual(both.map((health) => health.unreachable), [true, true]);
+  assert.equal((await probe.probe(root)).unreachable, true);
+  assert.equal(asked, 1, "nobody piles another hanging call on it");
+  answers = true;
+  clock = 30_000;
+  assert.equal((await probe.probe(root)).unreachable, false);
+  assert.equal(asked, 2);
+});
+
 test("the answer is cached until the TTL passes", async (t) => {
   const dir = await temp(t);
   let clock = 1_000;
@@ -280,4 +312,53 @@ test("a different directory swapped in at the same path does not inherit the vol
   clock += 31_000;
   await probe.cached(dir);
   assert.equal(writes(dir), 2);
+});
+
+test("an answer straight from the disk is what the cache gives next", async (t) => {
+  const parent = await temp(t);
+  const dir = path.join(parent, "root");
+  await mkdir(dir);
+  const probe = createLibraryProbe({ now: () => 1_000 });
+
+  assert.equal((await probe.cached(dir)).unreachable, false);
+  fs.renameSync(dir, path.join(parent, "away"));
+  assert.equal((await probe.probe(dir)).unreachable, true);
+  assert.equal((await probe.cached(dir, { stale: true })).unreachable, true);
+  fs.renameSync(path.join(parent, "away"), dir);
+  assert.equal((await probe.probe(dir)).unreachable, false);
+  assert.equal((await probe.cached(dir, { stale: true })).unreachable, false);
+});
+
+test("a listing the old directory still owes does not answer for a new one at the same path", async (t) => {
+  const parent = await temp(t);
+  const dir = path.join(parent, "root");
+  await mkdir(dir);
+  const listings: Array<(listed: boolean) => void> = [];
+  const probe = createLibraryProbe({ timeoutMs: 40, now: () => 1_000, list: () => new Promise((resolve) => listings.push(resolve)) });
+
+  assert.equal((await probe.probe(dir)).unreachable, true);
+  fs.renameSync(dir, path.join(parent, "old"));
+  await mkdir(dir);
+  const second = probe.probe(dir);
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  listings[0]!(true);
+  assert.equal((await second).unreachable, true, "nobody has listed the new directory yet");
+  assert.equal(listings.length, 2);
+});
+
+test("a slow answer does not replace the one a later question already got", async (t) => {
+  const parent = await temp(t);
+  const dir = path.join(parent, "root");
+  await mkdir(dir);
+  let answerFirst!: (listed: boolean) => void;
+  const probe = createLibraryProbe({ now: () => 1_000, list: () => new Promise((resolve) => { answerFirst = resolve; }) });
+
+  const slow = probe.probe(dir);
+  while (!answerFirst) await new Promise((resolve) => setTimeout(resolve, 2));
+  fs.renameSync(dir, path.join(parent, "away"));
+  assert.equal((await probe.probe(dir)).unreachable, true);
+  fs.renameSync(path.join(parent, "away"), dir);
+  answerFirst(true);
+  assert.equal((await slow).unreachable, false);
+  assert.equal((await probe.cached(dir)).unreachable, true, "the later answer stays");
 });

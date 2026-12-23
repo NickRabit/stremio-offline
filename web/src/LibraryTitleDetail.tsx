@@ -2,7 +2,7 @@ import { cloneElement, Fragment, useEffect, useLayoutEffect, useMemo, useRef, us
 import { createPortal } from "react-dom";
 import { useDialogFocus } from "./dialog-focus";
 import { useDialogViewport } from "./dialog-viewport";
-import { Check, ChevronDown, CirclePlay, Download, FolderOpen, HardDrive, Images, ListPlus, ListRestart, Play, RotateCcw, Star, X } from "lucide-react";
+import { Check, ChevronDown, CirclePlay, Download, FolderOpen, HardDrive, Images, ListPlus, ListRestart, Play, RotateCcw, Star, Tv, X } from "lucide-react";
 import { ClampedDescription, CrewLine, DetailFavoriteButton, DetailIcon, DetailTrailerButton } from "./detail-copy";
 import { DetailBackdrop, DetailHero, LIBRARY_HERO_EMPTY_GRADIENT, useBackdrop } from "./DetailHero";
 import type { GalleryImage } from "./gallery-images";
@@ -11,13 +11,16 @@ import { languageName, t, useI18n } from "./i18n";
 import { defaultSource, orderSources, playableSources, sourceIdentity, sourceRowKey } from "./library-detail-sources";
 import { librarySourceEntries, librarySourceRows, type LibrarySourceGroup, type LibrarySourcePanel } from "./library-sources";
 import { providerLabel, streamLabel } from "./source-rows";
-import { isLocalStream, isRemoteStream, pickDefaultStream, resolveStreamSort, sortRuleId, streamBadge, streamLanguages, streamSize } from "./streams";
+import { isLocalStream, isRemoteStream, pickDefaultStream, resolveStreamSort, sortRuleId, streamBadge, streamLanguages, streamSize, type StreamOrder } from "./streams";
 import { audioFactsText, audioFormat } from "./release-audio";
 import { bytes } from "./settings-ui";
 import { SourceChooser } from "./SourceChooser";
 import { useSourceInspection } from "./source-inspection";
 import { trailerAction } from "./trailers";
-import type { Inspection, SourceProfile, Stream, TitlePerson, Trailer, VideoFacts } from "./types";
+import { TitleStatusMenu } from "./TitleStatusMenu";
+import { useLiveTv } from "./LiveTv";
+import type { TvRequest } from "./live-tv";
+import type { Inspection, SourceProfile, Stream, TitlePerson, TitleStatus, TitleStatusAnswer, Trailer, VideoFacts } from "./types";
 
 export interface LibraryTitleDetailProps {
   /** Scopes the viewer's source choice to one title, so another title opens with a fresh default. */
@@ -57,15 +60,17 @@ export interface LibraryTitleDetailProps {
   age?: ReactNode;
   /** The favorite control, present wherever the owner of the title can toggle it. */
   favorite?: boolean;
-  onToggleFavorite?: (favorite: boolean) => void;
+  onToggleFavorite?: (favorite: boolean) => void | Promise<unknown>;
   onAddToList?: () => void;
+  titleStatus?: TitleStatusAnswer | null;
+  onTitleStatus?: (status: TitleStatus | null) => void;
   favoriteDisabled?: boolean;
   /** Replaces the favourite control's accessible name. The visible label stays Favourite. */
   favoriteAriaLabel?: string;
   favoriteTitle?: string;
   /** The watched control; absent when the owner has nothing to mark. */
   watched?: boolean;
-  onToggleWatched?: () => void;
+  onToggleWatched?: () => void | Promise<unknown>;
   watchedDisabled?: boolean;
   watchedLabel?: string;
   /** The owner's own "open folder" control, drawn last on the one action row. */
@@ -110,6 +115,7 @@ export interface LibraryTitleDetailProps {
   inspect?: (stream: Stream, signal: AbortSignal) => Promise<Inspection>;
   sourceProfiles?: SourceProfile[] | null;
   defaultSort?: string;
+  homeSort?: StreamOrder;
   sourceError?: string;
   onRetry?: () => void;
   /** What the caller wants in the source list's own place while it has nothing of its own to
@@ -151,6 +157,8 @@ export interface LibraryTitleDetailProps {
   /** Saves the selected version to the device at the keyboard. Absent for a remote original and
    *  wherever the account may not do it. */
   onDownloadToDevice?: (stream: Stream) => void;
+  /** What a television is asked to play for one row; absent, or null, offers nothing. */
+  tvRequest?: (stream: Stream) => TvRequest | null;
   /** Whether one row may be copied at all; absent offers the action for every row. */
   saveSupported?: (stream: Stream) => boolean;
   /** A source row's own tag; absent falls back to the library's name. */
@@ -194,8 +202,9 @@ function factPieces(facts: string): ReactNode {
   return parts.map((fact, index) => <Fragment key={index}>{index > 0 ? " " : null}<span className="meta-fact">{fact}{index < parts.length - 1 ? " ·" : null}</span></Fragment>);
 }
 
-export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, backdrops, gallery, onGallery, facts, factsExtra, originalLine, ratings, heroExtra, people, trailer, onTrailer, secureMode, extras, description, chips, age, favorite, onToggleFavorite, onAddToList, favoriteDisabled, favoriteAriaLabel, favoriteTitle, watched, onToggleWatched, watchedDisabled, watchedLabel, onOpenFolder, sources, initialSource, preferredSource, resumeStableKey, keepOrder, addonPriority, defaultSources, ownFallback = false, preferLocalCopy = false, sourceGroups, onOpenSources, nativeSourceLabel, preferredLanguage, inspect, sourceProfiles = null, defaultSort = "recommended", sourceError, onRetry, placeholder, descriptionLoading, copyPending = false, trailerPending = false, progressPending = false, episodes, episodeCard, added, progress, onSourceChange, onClearProgress, onPlay, onSaveToLibrary, onSaveElsewhere, onDownloadToDevice, saveSupported, sourceBadge }: LibraryTitleDetailProps) {
+export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, backdrops, gallery, onGallery, facts, factsExtra, originalLine, ratings, heroExtra, people, trailer, onTrailer, secureMode, extras, description, chips, age, favorite, onToggleFavorite, onAddToList, titleStatus, onTitleStatus, favoriteDisabled, favoriteAriaLabel, favoriteTitle, watched, onToggleWatched, watchedDisabled, watchedLabel, onOpenFolder, sources, initialSource, preferredSource, resumeStableKey, keepOrder, addonPriority, defaultSources, ownFallback = false, preferLocalCopy = false, sourceGroups, onOpenSources, nativeSourceLabel, preferredLanguage, inspect, sourceProfiles = null, defaultSort = "recommended", homeSort, sourceError, onRetry, placeholder, descriptionLoading, copyPending = false, trailerPending = false, progressPending = false, episodes, episodeCard, added, progress, onSourceChange, onClearProgress, onPlay, onSaveToLibrary, onSaveElsewhere, onDownloadToDevice, saveSupported, sourceBadge, tvRequest }: LibraryTitleDetailProps) {
   useI18n();
+  const tv = useLiveTv();
   const backdrop = useBackdrop(backdrops ?? [], backdropKey ?? identityKey);
   const [chosen, setChosen] = useState<{ identity: string; key: string } | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -227,8 +236,17 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
   }, [sources, initialSource, keepOrder]);
   const groups = sourceGroups?.groups ?? [];
   const resolvedSort = resolveStreamSort(defaultSort, sourceProfiles);
-  const pickable = useMemo(() => librarySourceRows(
-    librarySourceEntries(own, nativeSourceLabel ?? t("sources.localFilter"), groups, () => ""), "", "", resolvedSort, preferredLanguage ?? ""), [own, groups, nativeSourceLabel, preferredLanguage, resolvedSort]);
+  const sourceEntries = useMemo(
+    () => librarySourceEntries(own, nativeSourceLabel ?? t("sources.localFilter"), groups, () => ""),
+    [own, groups, nativeSourceLabel],
+  );
+  const pickable = useMemo(
+    () => librarySourceRows(sourceEntries, "", "", resolvedSort, preferredLanguage ?? ""),
+    [sourceEntries, preferredLanguage, resolvedSort],
+  );
+  const homePickable = homeSort
+    ? librarySourceRows(sourceEntries, "", "", homeSort, preferredLanguage ?? "")
+    : undefined;
   const activeRuleId = sortRuleId(resolvedSort);
   const ruleAware = Boolean(activeRuleId && pickable.some((stream) => stream.rules?.[activeRuleId]));
   const localCopy = preferLocalCopy ? pickable.find((stream) => stream.playable && isLocalStream(stream)) : undefined;
@@ -245,9 +263,30 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
       // A media server's own item stays on its own versions: the rule ranks those, and the groups
       // the chooser loads beside them never take the default away from what the viewer opened.
       ? ownFallback
-        ? pickDefaultStream(pickable.filter((row) => (defaultSources ?? own).some((mine) => sourceRowKey(mine) === sourceRowKey(row))), activeRuleId)
+        ? pickDefaultStream(
+            pickable.filter((row) => (defaultSources ?? own).some((mine) => sourceRowKey(mine) === sourceRowKey(row))),
+            activeRuleId,
+            undefined,
+            homePickable && homeSort
+              ? () => pickDefaultStream(
+                  homePickable.filter((row) => (defaultSources ?? own).some((mine) => sourceRowKey(mine) === sourceRowKey(row))),
+                  sortRuleId(homeSort),
+                )
+              : undefined,
+          )
           ?? defaultSource(defaultSources ?? own)
-        : pickDefaultStream(pickable, activeRuleId) ?? null
+        : pickDefaultStream(
+            pickable,
+            activeRuleId,
+            undefined,
+            homePickable && homeSort
+              // A caller that already chose its default (the catalogue detail, from rows it
+              // arranged itself) knows home's pick better than these rows, kept in its order.
+              ? () => (defaultSources?.length
+                ? pickable.find((row) => defaultSources.some((mine) => sourceRowKey(mine) === sourceRowKey(row)))
+                : undefined) ?? pickDefaultStream(homePickable, sortRuleId(homeSort))
+              : undefined,
+          ) ?? null
       : fixedOrderPick(defaultSources === undefined ? own : defaultSources);
   const picked = chosen?.identity === identityKey ? pickable.find((stream) => sourceRowKey(stream) === chosen.key) : undefined;
   // The row this detail was opened on is the selection until the viewer picks another one: later
@@ -263,6 +302,7 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
   const selected = picked ?? seeded ?? stored ?? preferred ?? defaultPick;
   const ruleRefusal = Boolean(ruleAware && !selected && pickable.some((stream) => stream.playable));
   const multiple = own.length > 1 || sourceGroups != null || ruleRefusal;
+  const onTv = selected ? tvRequest?.(selected) ?? null : null;
   const canSave = selected !== null && (saveSupported?.(selected) ?? true);
   // A device save is offered wherever the caller can hand the row to the server: a file of this
   // machine, an addon answer, and a media server's own original, whose projection carries the
@@ -422,7 +462,7 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
   // stay in the action row under Play as well, where they have always been.
   const favoriteName = favoriteAriaLabel ?? t(favorite ? "favorite.remove" : "favorite.add");
   const topTrailer = trailerAction(trailer, secureMode ?? false);
-  const titleActions = topTrailer || onToggleFavorite || onAddToList ? <>
+  const titleActions = topTrailer || onToggleFavorite || onAddToList || (onTitleStatus && titleStatus?.enabled) ? <>
     {topTrailer && (topTrailer.kind === "external"
       ? <a className="title-action trailer" href={topTrailer.href} target="_blank" rel="noopener noreferrer" title={t("trailers.openHint")} aria-label={t("trailers.openOnYouTube")}>
         <Play/><span className="title-action-label">{t("detail.action.trailer")}</span></a>
@@ -433,6 +473,7 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
       onClick={() => onToggleFavorite(!(favorite ?? false))}><Star/><span className="title-action-label">{t("detail.action.favorite")}</span></button>}
     {onAddToList && <button type="button" className="title-action" aria-label={t("lists.addTo")} title={t("lists.addTo")}
       onClick={onAddToList}><ListPlus/><span className="title-action-label">{t("detail.action.list")}</span></button>}
+    {onTitleStatus && titleStatus?.enabled && <TitleStatusMenu key={identityKey} answer={titleStatus} onTitleStatus={onTitleStatus}/>}
   </> : null;
   const chipRow = chips || age || titleActions ? <div className="library-detail-chips">{chips}{age ? <span className="title-age">{age}</span> : null}{titleActions}</div> : undefined;
   // The gallery is the same overlay the catalogue and a library row open; the corner only says how
@@ -631,6 +672,8 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
             onClick={() => selected && onDownloadToDevice(selected)}/>
           : <DetailIcon icon={<Download/>} label={t("detail.action.device")} disabled
             aria-label={deviceStandIn ? t("common.loading") : t("library.downloadToDevice")}/>)}
+        {tv.available && tvRequest && <DetailIcon icon={<Tv/>} label={t("live.action")} aria-label={t("live.playOnTv")} title={t("live.playOnTv")}
+          disabled={!onTv} onClick={() => { if (onTv) void tv.play(onTv); }}/>}
         {onToggleFavorite && <DetailFavoriteButton favorite={favorite} disabled={favoriteDisabled} onToggle={onToggleFavorite}
           {...(favoriteAriaLabel ? { ariaLabel: favoriteAriaLabel } : {})} {...(favoriteTitle ? { title: favoriteTitle } : {})}/>}
         {onAddToList && <DetailIcon icon={<ListPlus/>} label={t("detail.action.list")} aria-label={t("lists.addTo")} title={t("lists.addTo")} onClick={onAddToList}/>}
@@ -642,7 +685,7 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
     {extras}
     {pickerOpen && <SourcePicker own={own} groups={groups} panel={sourceGroups} selected={selected} badgeOf={badgeOf} {...(addonPriority ? { priority: addonPriority } : {})}
       nativeLabel={nativeSourceLabel ?? t("sources.localFilter")} preferredLanguage={preferredLanguage ?? ""}
-      sourceProfiles={sourceProfiles} defaultSort={defaultSort}
+      sourceProfiles={sourceProfiles} defaultSort={defaultSort} {...(homeSort ? { homeSort } : {})}
       onSelect={choose} onSortPick={(stream) => setChosen({ identity: identityKey, key: sourceRowKey(stream) })} onClose={() => setPickerOpen(false)}/>}
   </div>;
 }
@@ -650,7 +693,7 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
 /** The destination picker beside Play: the same dialog shell as Save to…, one row per playable
  *  source with the catalogue's own filters and rows. Clicking a row chooses it and closes; Escape
  *  returns to the arrow. */
-function SourcePicker({ own, groups, panel, selected, badgeOf, nativeLabel, preferredLanguage, priority, sourceProfiles, defaultSort, onSelect, onSortPick, onClose }: {
+function SourcePicker({ own, groups, panel, selected, badgeOf, nativeLabel, preferredLanguage, priority, sourceProfiles, defaultSort, homeSort, onSelect, onSortPick, onClose }: {
   priority?: Map<string, number>;
   own: Stream[];
   groups: LibrarySourceGroup[];
@@ -661,6 +704,7 @@ function SourcePicker({ own, groups, panel, selected, badgeOf, nativeLabel, pref
   preferredLanguage: string;
   sourceProfiles: SourceProfile[] | null;
   defaultSort: string;
+  homeSort?: StreamOrder;
   onSelect: (stream: Stream) => void;
   /** A change of sorting picks the row that order would play, and the dialog stays open. */
   onSortPick: (stream: Stream) => void;
@@ -691,7 +735,7 @@ function SourcePicker({ own, groups, panel, selected, badgeOf, nativeLabel, pref
         <p className="identify-hint">{t("mediaServer.versionsHint")}</p>
         <SourceChooser lead={own} leadLabel={nativeLabel} groups={groups} {...(panel ? { panel } : {})}
           selected={selected} onSelect={onSelect} preferredLanguage={preferredLanguage} badgeOf={badgeOf} {...(priority ? { priority } : {})}
-          sourceProfiles={sourceProfiles} defaultSort={defaultSort} onSortPick={onSortPick}
+          sourceProfiles={sourceProfiles} defaultSort={defaultSort} {...(homeSort ? { homeSort } : {})} onSortPick={onSortPick}
           listClassName="stream-list remote-streams library-source-list"/>
       </div>
       <footer className="dialog-foot">

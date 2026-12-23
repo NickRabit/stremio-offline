@@ -74,6 +74,7 @@ fun SavedPlaybackProgress(
       saved.text,
       color = Tokens.Muted,
       fontSize = 10.sp,
+      lineHeight = 14.sp,
       modifier = modifier.testTag(tag),
     )
   }

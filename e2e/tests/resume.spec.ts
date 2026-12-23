@@ -154,9 +154,9 @@ test("a card can be forgotten from the Continue watching section", async ({ page
     const card = page.locator(".section-grid .browse-item", { hasText: title });
     await expect(card).toBeVisible();
 
-    page.once("dialog", (dialog) => dialog.accept());
     await card.getByRole("button", { name: /Akce pro/ }).click();
     await page.getByRole("button", { name: "Zapomenout postup" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Zapomenout postup" }).click();
     await expect(card).toHaveCount(0);
     expect(await (await request.get(`/api/progress/${encodeURIComponent(key)}`)).json()).toBeNull();
   } finally {
@@ -192,9 +192,9 @@ test("a film watched from its library file and from the catalogue is one card", 
     await goToView(page, "Pokračovat ve sledování");
     await expect(card()).toHaveCount(1);
 
-    page.once("dialog", (dialog) => dialog.accept());
     await card().getByRole("button", { name: /Akce pro/ }).click();
     await page.getByRole("button", { name: "Zapomenout postup" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Zapomenout postup" }).click();
     await expect(card()).toHaveCount(0);
     expect(await (await request.get(`/api/progress/${encodeURIComponent(fileKey)}`)).json()).toBeNull();
     expect(await (await request.get(`/api/progress/${encodeURIComponent(catalogueKey)}`)).json()).toBeNull();

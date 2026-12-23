@@ -160,7 +160,7 @@ async function mount(t: TestContext, options: { deadlineMs?: number; now?: () =>
     stopUserSessions: async () => undefined,
     requireAccess: () => undefined,
     stopContentAccess: async () => undefined,
-    personal: {},
+    personal: { droppedTitles: () => new Map() },
     remotePersonal: {},
     authorityOf: () => ({ actor: { id: ALICE, secret: "unused" }, assertCurrent: () => undefined }),
     completedJobs: () => [],
@@ -325,6 +325,22 @@ test("shared pinning follows readability without writing the layout", async (t) 
   harness.users.get(ALICE)!.child = true;
   assert.equal((await home(harness, ALICE, rowId)).body.order.some((entry) => entry.id === rowId), false);
   assert.equal(JSON.stringify(harness.userData.get(ALICE)!.prefs.homeLayout), layout);
+});
+
+test("a shared list's row keeps the owner's library picture to the owner", async (t) => {
+  const harness = await mount(t);
+  const list = await createList(harness.lists, "lst_cccccccccccc", "Shared", BOB);
+  await harness.lists.addItem(list.id, {
+    type: "movie", titleId: "tt3", name: "Alien", poster: "/api/library/thumb?path=lib_private%2FAlien.mkv&v=1",
+    origins: { catalog: true, remote: [] },
+  }, "2026-01-01T00:00:00.000Z");
+  await harness.lists.setShares(list.id, [ALICE], "2026-01-02T00:00:00.000Z");
+  const rowId = homeListRowId(list.id);
+  for (const user of [ALICE, BOB]) await harness.lists.setPinned(list.id, user, true);
+  const [shared, own] = [await home(harness, ALICE, rowId), await home(harness, BOB, rowId)];
+  assert.equal(listCards(shared.body.rows[rowId])[0]?.id, "tt3");
+  assert.doesNotMatch(JSON.stringify(shared.body), /lib_private/);
+  assert.match(JSON.stringify(own.body), /lib_private/);
 });
 
 test("hidden list rows are not built and a named request returns only that row", async (t) => {

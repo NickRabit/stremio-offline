@@ -26,6 +26,7 @@ class MainActivity : AppCompatActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    AppUpdater.get(this).onForeground(true)
     WatchNextLaunch.pendingKey = watchNextKey(intent?.dataString)
     // The crash of a run that dies is written before the process goes, for the next start to send.
     AppLog.installCrashHandler(AppLog.crashFile(filesDir))
@@ -45,6 +46,7 @@ class MainActivity : AppCompatActivity() {
   }
 
   override fun onStart() {
+    AppUpdater.get(this).onForeground(true)
     super.onStart()
     AppLog.info("App start")
   }
@@ -71,7 +73,8 @@ class MainActivity : AppCompatActivity() {
   override fun onStop() {
     AppLog.info("App stop")
     AppUpdater.get(this).onStop(
-      PlayerLeave.requested,
+      // Back out of the app finishes it without a leave hint.
+      PlayerLeave.requested || isFinishing,
       getSystemService(PowerManager::class.java).isInteractive,
     )
     super.onStop()

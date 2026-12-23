@@ -25,6 +25,8 @@ data class ClientCapabilitiesDto(
   val audioPassthrough: List<String> = emptyList(),
   val subtitles: List<String> = emptyList(),
   val deepColor: List<String> = emptyList(),
+  /** The player seeks to the wanted place itself when a copied picture has to start before it. */
+  val startsInside: Boolean = false,
 )
 
 /** `POST /api/library/source` mints one playable source for a library file. */
@@ -106,6 +108,13 @@ data class SidecarFetch(
 )
 
 @Serializable
+data class SubtitleSyncDto(
+  val outcome: String,
+  val shift: Double = 0.0,
+  val stretch: Double = 1.0,
+)
+
+@Serializable
 data class CopyDto(val video: Boolean = true, val audio: Boolean = true)
 
 @Serializable
@@ -137,6 +146,8 @@ data class PlaybackDescriptorDto(
   val mode: String = "direct",
   val url: String,
   val offset: Double = 0.0,
+  /** Film time of the stream's first frame when a copied picture starts before [offset]. */
+  val streamStart: Double? = null,
   val duration: Double? = null,
   val playlist: Boolean = false,
   /** The server kept the stream it had when a seek was refused. */
@@ -154,6 +165,8 @@ data class PlaybackDescriptorDto(
   val copy: CopyDto? = null,
   /** The picture height that was chosen, or null for the server's own choice. */
   val quality: Int? = null,
+  /** The height the server caps this session at away from home; null when no limit applies. */
+  val limit: Int? = null,
   val chapters: List<PlaybackChapterDto> = emptyList(),
   val playing: PlaybackFactsDto? = null,
   /** `POST /api/playback` maps each offered addon subtitle id to the id this session must use. */

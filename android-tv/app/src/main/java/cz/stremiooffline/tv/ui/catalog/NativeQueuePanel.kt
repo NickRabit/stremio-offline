@@ -145,7 +145,7 @@ private enum class Step { Version, Destination }
 @Composable
 private fun PanelNotice(text: String?) {
   if (text == null) return
-  Text(text, color = Tokens.Red, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+  Text(text, color = Tokens.Red, fontSize = 11.5.sp, lineHeight = 15.sp, fontWeight = FontWeight.Medium)
   Spacer(Modifier.height(2.dp))
 }
 

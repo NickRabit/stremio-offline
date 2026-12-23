@@ -225,6 +225,58 @@ class StreamsTest {
   }
 
   @Test
+  fun `effectiveOrders keeps home when no away choice exists`() {
+    assertEquals(
+      Streams.SortOrders("rule:balanced", "rule:balanced", false),
+      Streams.effectiveOrders("rule:balanced", null, null, null, listOf("balanced"), away = true),
+    )
+  }
+
+  @Test
+  fun `effectiveOrders applies the account away order only away from home`() {
+    assertEquals(
+      Streams.SortOrders("size-asc", "rule:balanced", true),
+      Streams.effectiveOrders("rule:balanced", "size-asc", null, null, listOf("balanced"), away = true),
+    )
+    assertEquals(
+      Streams.SortOrders("rule:balanced", "rule:balanced", false),
+      Streams.effectiveOrders("rule:balanced", "size-asc", null, null, listOf("balanced"), away = false),
+    )
+  }
+
+  @Test
+  fun `effectiveOrders lets the device away order beat the account away order`() {
+    assertEquals(
+      Streams.SortOrders("size-desc", "rule:balanced", true),
+      Streams.effectiveOrders("rule:balanced", "size-asc", null, "size-desc", listOf("balanced"), away = true),
+    )
+  }
+
+  @Test
+  fun `effectiveOrders keeps a device home order while away without an away choice`() {
+    assertEquals(
+      Streams.SortOrders("size-asc", "size-asc", false),
+      Streams.effectiveOrders("rule:balanced", null, "size-asc", null, listOf("balanced"), away = true),
+    )
+  }
+
+  @Test
+  fun `effectiveOrders drops a stale device away rule in favour of account away`() {
+    assertEquals(
+      Streams.SortOrders("size-asc", "rule:balanced", true),
+      Streams.effectiveOrders("rule:balanced", "size-asc", null, "rule:missing", listOf("balanced"), away = true),
+    )
+  }
+
+  @Test
+  fun `effectiveOrders is not in force when away equals home`() {
+    assertEquals(
+      Streams.SortOrders("size-desc", "size-desc", false),
+      Streams.effectiveOrders("size-desc", "size-desc", null, null, emptyList(), away = true),
+    )
+  }
+
+  @Test
   fun `arrangeStreams puts the preferred language first then the largest`() {
     assertEquals(listOf("cz-big", "cz-small", "en-big", "unknown"), names(Streams.arrangeStreams(all, filters(), "cs")))
   }
@@ -923,6 +975,55 @@ class StreamsTest {
     val playable = stream(name = "playable", playable = true)
     assertEquals("playable", Streams.pickDefaultStream(listOf(unplayable, playable), ruleId = "p1")?.name)
     assertEquals("unplayable", Streams.pickDefaultStream(listOf(unplayable), ruleId = "p1")?.name)
+  }
+
+  @Test
+  fun `pickDefaultStream falls back when nothing meets and leaves unverified alone`() {
+    val breaking = stream(name = "breaking", rule = verdict("breaks", listOf(2.0)))
+    val unverified = stream(name = "unverified", rule = verdict("unverified", listOf(1.0)))
+    val fallback = stream(name = "fallback")
+    assertEquals("fallback", Streams.pickDefaultStream(listOf(breaking), ruleId = "p1", fallback = { fallback })?.name)
+    assertEquals("unverified", Streams.pickDefaultStream(listOf(breaking, unverified), ruleId = "p1", fallback = { fallback })?.name)
+  }
+
+  @Test
+  fun `pickDefaultStream remembers the played row ahead of the fallback`() {
+    val remembered = stream(name = "remembered", stableKey = "saved", rule = verdict("breaks", listOf(2.0)))
+    val fallback = stream(name = "fallback")
+    assertEquals(
+      "remembered",
+      Streams.pickDefaultStream(listOf(remembered), preferredStableKey = "saved", ruleId = "p1", fallback = { fallback })?.name,
+    )
+  }
+
+  @Test
+  fun `pickDefaultStream without a fallback still uses the library copy`() {
+    val local = stream(name = "local", kind = "library", localPath = "lib/film.mkv", rule = verdict("breaks", listOf(2.0)))
+    val breaking = stream(name = "breaking", rule = verdict("breaks", listOf(1.0)))
+    assertEquals("local", Streams.pickDefaultStream(listOf(breaking, local), ruleId = "p1")?.name)
+  }
+
+  @Test
+  fun `a home fallback rearranges away rows before picking the largest`() {
+    val small = stream(
+      sourceId = "small",
+      name = "small",
+      title = "1 GB",
+      rule = verdict("breaks", listOf(0.0), profileId = "away"),
+    )
+    val largest = stream(
+      sourceId = "largest",
+      name = "largest",
+      title = "10 GB",
+      rule = verdict("breaks", listOf(1.0), profileId = "away"),
+    )
+    val awayFilters = filters(sort = StreamSort.Rule("away"))
+    val awayRows = Streams.sourceLists(listOf(small, largest), emptyList(), awayFilters, "en", true, null).rows
+    assertEquals(listOf("small", "largest"), names(awayRows))
+    val fallback = Streams.homeFallback(awayFilters, "size-desc", emptyList()) { homeFilters ->
+      Streams.sourceLists(listOf(small, largest), emptyList(), homeFilters, "en", true, null).rows
+    }
+    assertEquals("largest", Streams.pickDefaultStream(awayRows, ruleId = "away", fallback = fallback)?.name)
   }
 
   @Test

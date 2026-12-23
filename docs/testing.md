@@ -298,10 +298,11 @@ where it stopped when the picture catches up -- and releases it outright before 
 A copied video cannot start between keyframes, so a seek lands on the one before the
 second asked for, and the cues keep that much of a head start against the picture --
 measured between 0.05 s and 0.37 s on one film, a whole keyframe interval on sparser
-encodes. Where that landing is cannot be read while the conversion runs: FFmpeg holds
-a side output of its own until it exits, whatever the format and whatever the flushing
-flags, and asking the source directly costs a second connection, which is what these
-hosts refuse. What is left of the offset is for the viewer to dial out: the player's subtitle timing
+encodes. Asking the source where that landing is costs a second connection, which is
+what these hosts refuse, but the conversion itself can say: `firstFrameArgs` adds an
+output of one copied frame, which ends and is written at once, and its timestamp is the
+landing. Only the TV app uses it so far (`startsInside`, see `first-frame.ts`); in the
+browser the head start remains. What is left of the offset is for the viewer to dial out: the player's subtitle timing
 steps by a quarter of a second, with the comma and full stop keys, and rides in the
 address of both the embedded cues and the addon ones, so the element simply reloads
 them. It resets with the film.

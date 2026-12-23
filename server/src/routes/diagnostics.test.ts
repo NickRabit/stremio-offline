@@ -28,11 +28,17 @@ interface Harness {
 
 /** The routes take everything they need from the context, so the app here is a real express
  *  instance over fake collaborators that record what they were asked to do. */
-const mount = async (jobs: unknown[] = [], options: { user?: UserRecord } = {}): Promise<Harness> => {
+const mount = async (jobs: unknown[] = [], options: {
+  user?: UserRecord;
+  users?: UserRecord[];
+  sessions?: unknown[];
+  addonPlaybacks?: unknown[];
+  playbackUserId?: (id: string) => string | undefined;
+} = {}): Promise<Harness> => {
   const hours: number[] = [];
   const dataDir = await mkdtemp(path.join(tmpdir(), "routes-client-logs-"));
   const deps: DiagnosticsDeps = {
-    store: { addons: () => [], libraries: () => [] } as unknown as Store,
+    store: { addons: () => [], libraries: () => [], users: () => options.users ?? [] } as unknown as Store,
     needsSetup: () => false,
     currentSession: () => undefined,
     currentUser: () => options.user,
@@ -43,7 +49,9 @@ const mount = async (jobs: unknown[] = [], options: { user?: UserRecord } = {}):
     requireAccess: () => undefined,
     stopContentAccess: async () => undefined,
     stats: { summary: (value: number) => { hours.push(value); return { hours: value }; } } as unknown as StatsLog,
-    playback: { active: () => [], diagnostics: () => ({ sessions: [] }) } as unknown as PlaybackManager,
+    playback: { active: () => options.sessions ?? [], diagnostics: () => ({ sessions: [] }) } as unknown as PlaybackManager,
+    ...(options.addonPlaybacks ? { addonPlaybacks: { active: () => options.addonPlaybacks } as unknown as DiagnosticsDeps["addonPlaybacks"] } : {}),
+    ...(options.playbackUserId ? { playbackUserId: options.playbackUserId } : {}),
     throughput: { read: () => ({ bytes: 0, rate: 0 }) } as unknown as Throughput,
     queue: { list: () => jobs, haltInfo: () => null } as unknown as DownloadQueue,
     libraryScan: { snapshot: () => ({ running: false }) } as unknown as LibraryScan,
@@ -92,6 +100,32 @@ test("GET /api/stats passes the hours query through", async (t) => {
   assert.deepEqual(harness.hours, [24]);
 });
 
+test("GET /api/stats/streams names who plays each stream, by the account's current name", async (t) => {
+  const account = (id: string, username: string) => ({ id, username } as UserRecord);
+  const session = (id: string) => ({
+    id, stream: { url: "https://source.example/film.mkv" }, mode: "direct", hardware: false, quality: null,
+    startedAt: "2026-12-20T19:00:00.000Z", idleSeconds: 0,
+  });
+  const harness = await mount([], {
+    users: [account("usr_00000001", "patrik_renamed"), account("usr_00000002", "sentice")],
+    sessions: [session("web-1"), session("internal-1")],
+    playbackUserId: (id) => id === "web-1" ? "usr_00000001" : undefined,
+    addonPlaybacks: [
+      { id: "tv-1", key: "k1", meta: { title: "TV film", source: "catalog", provider: "example", kind: "other" }, userId: "usr_00000002", username: "sentice_old", startedAt: "2026-12-20T19:00:00.000Z", idleSeconds: 0 },
+      { id: "tv-2", key: "k2", meta: { title: "Gone", source: "catalog", provider: "example", kind: "other" }, userId: "usr_00000009", username: "deleted_account", startedAt: "2026-12-20T19:00:00.000Z", idleSeconds: 0 },
+    ],
+  });
+  t.after(harness.close);
+  const streams = await (await api(harness.base, "/api/stats/streams")).json() as Array<{ id: string; userId?: string; username?: string }>;
+  // The id comes only with an account that still exists: the activity history filters by it.
+  assert.deepEqual(streams.map(({ id, userId, username }) => [id, userId, username]), [
+    ["web-1", "usr_00000001", "patrik_renamed"],
+    ["internal-1", undefined, undefined],
+    ["tv-1", "usr_00000002", "sentice"],
+    ["tv-2", undefined, "deleted_account"],
+  ]);
+});
+
 test("GET /api/stats defaults to 720 when hours is absent or unparseable", async (t) => {
   const harness = await mount();
   t.after(harness.close);
@@ -102,16 +136,17 @@ test("GET /api/stats defaults to 720 when hours is absent or unparseable", async
 
 test("GET /api/diagnostics groups the queue by status and caps the failed list at ten", async (t) => {
   const statuses = [...Array.from({ length: 12 }, () => "failed"), "completed", "queued", "completed"];
-  const jobs = statuses.map((status, index) => ({ id: `job-${index}`, status, title: `Job ${index}`, error: "boom", errorKey: "err.boom" }));
+  const jobs = statuses.map((status, index) => ({ id: `job-${index}`, status, title: `Job ${index}`, error: "boom", errorKey: "err.boom", errorVars: { status: 404 } }));
   const harness = await mount(jobs);
   t.after(harness.close);
   const response = await api(harness.base, "/api/diagnostics");
   assert.equal(response.status, 200);
-  const body = await response.json() as { downloads: { total: number; byStatus: Record<string, number>; halt: unknown; failed: Array<{ id: string }> } };
+  const body = await response.json() as { downloads: { total: number; byStatus: Record<string, number>; halt: unknown; failed: Array<{ id: string; errorVars?: unknown }> } };
   assert.equal(body.downloads.total, 15);
   assert.deepEqual(body.downloads.byStatus, { failed: 12, completed: 2, queued: 1 });
   assert.equal(body.downloads.halt, null);
   assert.equal(body.downloads.failed.length, 10);
+  assert.deepEqual(body.downloads.failed[0]!.errorVars, { status: 404 }, "a reason with a value needs the value");
   assert.deepEqual(body.downloads.failed.map((job) => job.id), Array.from({ length: 10 }, (_, index) => `job-${index}`));
 });
 

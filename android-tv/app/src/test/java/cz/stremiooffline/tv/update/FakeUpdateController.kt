@@ -8,6 +8,9 @@ class FakeUpdateController(
 ) : UpdateController {
   override val state = MutableStateFlow(state)
   override val enabled = MutableStateFlow(enabled)
+  override val check = MutableStateFlow(UpdateCheck(UpdateCheck.UNKNOWN, null, null))
+  var checkCalls = 0
+  override fun checkNow() { checkCalls++ }
   var offerDue: Boolean = false
   var installNowCalls = 0
   var offerShownCalls = 0
@@ -25,6 +28,8 @@ class FakeUpdateController(
   }
 
   override fun offerDue(): Boolean = offerDue
+
+  override fun deferOffer(version: String) { offerDue = false }
 
   override fun offerShown() {
     offerShownCalls++

@@ -19,6 +19,8 @@ import cz.stremiooffline.tv.data.BrowseItem
 import cz.stremiooffline.tv.data.BrowseResult
 import cz.stremiooffline.tv.ui.FakeTvApi
 import cz.stremiooffline.tv.ui.settings.TagSettingsRowServer
+import cz.stremiooffline.tv.ui.settings.TagSettingsRowUiLanguage
+import cz.stremiooffline.tv.ui.settings.goToSetting
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -57,17 +59,19 @@ class SettingsRestoreTest {
     compose.waitForIdle()
     press(Key.DirectionCenter)
 
-    // The account item of the rail opens Settings.
-    press(Key.DirectionLeft)
+    // Left leaves the page for the current rail item. Down stays inside the rail and reaches Account.
     var guard = 0
+    while (!isFocusedOn(railTag(Section.Library)) && guard++ < 4) press(Key.DirectionLeft)
+    guard = 0
     while (!isFocusedOn(railTag(Section.Account)) && guard++ < 8) press(Key.DirectionDown)
     compose.onNodeWithTag(railTag(Section.Account)).assertIsFocused()
     press(Key.DirectionCenter)
     compose.onNodeWithTag(TagSettingsRowServer).assertExists()
+    compose.goToSetting(TagSettingsRowUiLanguage)
 
     // A locale change recreates the activity; the shell has to come back to Settings, not Library.
     tester.emulateSavedInstanceStateRestore()
     compose.waitForIdle()
-    compose.onNodeWithTag(TagSettingsRowServer).assertExists()
+    compose.onNodeWithTag(TagSettingsRowUiLanguage).assertExists()
   }
 }

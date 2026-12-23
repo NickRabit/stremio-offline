@@ -197,6 +197,10 @@ export class LibrarySeenStore {
       this.markDirty();
       return;
     }
+    // A disk that is away often leaves its empty mount point behind, for as many walks as it stays
+    // away. Dropping everything on their word would make the whole library news on the day it
+    // returns; a later walk that finds files decides.
+    if (!files.length) return;
     const present = new Set(files.map((file) => file.relative));
     // The vanished entries are the move candidates, grouped by the fingerprint a new path has
     // to match. Several candidates for one fingerprint make the match ambiguous, so it is new.

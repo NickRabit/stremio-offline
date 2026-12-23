@@ -93,6 +93,7 @@ fun capabilitiesFrom(codecs: List<CodecInfo>, passthrough: Set<String>): ClientC
     audioPassthrough = AUDIO_ORDER.filter { it in passthrough },
     subtitles = SUBTITLES,
     deepColor = DEEP_ORDER.filter { it in deep },
+    startsInside = true,
   )
 }
 

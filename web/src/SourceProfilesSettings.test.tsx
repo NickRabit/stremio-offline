@@ -421,6 +421,24 @@ it("disables saving and shows an inline error when a size range is reversed", as
   expect(dialog().querySelector(".login-error")?.textContent).toBe("The “from” size must not be larger than the “to” size.");
 });
 
+it("says next to the buttons why the rules cannot be saved yet", async () => {
+  await mount([custom]);
+  await clickText("Edit", host.querySelector(`[data-profile-id="${CUSTOM}"]`)!);
+  const blocker = () => dialog().querySelector(".rules-blocker")?.textContent;
+  expect(blocker()).toBeUndefined();
+  await setInput("Name", " ");
+  expect(blocker()).toBe("Enter a name first.");
+  await setInput("Name", "Weekend");
+  expect(blocker()).toBeUndefined();
+  await setSelect("Resolution from", "2160");
+  await setSelect("Resolution to", "360");
+  expect(blocker()).toBe("The “from” resolution must not be higher than the “to” resolution.");
+  await setSelect("Resolution to", "2160");
+  await setInput("Episode to", "300");
+  expect(blocker()).toBe("Enter sizes from 0.1 to 200 GB, with one decimal place at most.");
+  expect(dialog().querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true);
+});
+
 it("clears and disables fallback for my-language-only audio", async () => {
   await mount([custom]);
   await clickText("Edit", host.querySelector(`[data-profile-id="${CUSTOM}"]`)!);

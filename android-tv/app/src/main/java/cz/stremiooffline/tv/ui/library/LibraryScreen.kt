@@ -31,7 +31,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -41,6 +40,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
@@ -57,12 +59,15 @@ import cz.stremiooffline.tv.data.TvApi
 import cz.stremiooffline.tv.ui.components.FilmIcon
 import cz.stremiooffline.tv.ui.components.CardRowInset
 import cz.stremiooffline.tv.ui.components.FocusButton
+import cz.stremiooffline.tv.ui.components.LoadError
 import cz.stremiooffline.tv.ui.components.FocusButtonKind
 import cz.stremiooffline.tv.ui.components.LibraryRootCard
 import cz.stremiooffline.tv.ui.components.PosterCard
 import cz.stremiooffline.tv.ui.components.ShimmerCards
 import cz.stremiooffline.tv.ui.catalog.FolderIcon
 import cz.stremiooffline.tv.ui.catalog.localShufflePlayTarget
+import cz.stremiooffline.tv.ui.components.SettleOnReturn
+import cz.stremiooffline.tv.ui.components.gridFocusGroup
 import cz.stremiooffline.tv.ui.detail.DetailData
 import cz.stremiooffline.tv.ui.detail.PlayTarget
 import cz.stremiooffline.tv.ui.detail.ShuffleRun
@@ -72,8 +77,10 @@ import cz.stremiooffline.tv.ui.detail.episodeLabel
 import cz.stremiooffline.tv.ui.search.LibrarySearchScope
 import cz.stremiooffline.tv.ui.theme.Tokens
 import kotlinx.coroutines.android.awaitFrame
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+internal const val UNREACHABLE_RECHECK_MS = 30_000L
 const val TagLibraryBreadcrumb = "library_breadcrumb"
 const val TagLibraryAllGrid = "library_all_grid"
 const val TagLibraryShufflePanel = "library_shuffle_panel"
@@ -153,6 +160,18 @@ fun LibraryRoute(
 
   val state = viewModel.state
   val items = state.current?.items.orEmpty()
+  // A disk that is away comes back by itself, so the level that says so keeps asking.
+  val somethingAway = state.current?.unreachable == true || items.any { it is BrowseItem.Library && it.unreachable }
+  val lifecycleOwner = LocalLifecycleOwner.current
+  LaunchedEffect(somethingAway, lifecycleOwner) {
+    if (!somethingAway) return@LaunchedEffect
+    lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+      while (true) {
+        delay(UNREACHABLE_RECHECK_MS)
+        viewModel.refresh()
+      }
+    }
+  }
   val scope = rememberCoroutineScope()
   val selectedPath = viewModel.selectedPath
   val requesters = remember { mutableMapOf<String, FocusRequester>() }
@@ -222,10 +241,11 @@ fun LibraryRoute(
   val allGridFocus = remember { FocusRequester() }
   val allGridState = rememberLazyGridState()
   val allRequesters = remember { mutableMapOf<String, FocusRequester>() }
-  var libraryIds by remember { mutableStateOf(emptyList<String>()) }
+  var libraries by remember { mutableStateOf(emptyList<LibraryDto>()) }
   LaunchedEffect(Unit) {
-    libraryIds = runCatching { api.libraries().map { it.id } }.getOrDefault(emptyList())
+    libraries = runCatching { api.libraries() }.getOrDefault(emptyList())
   }
+  val libraryIds = libraries.map { it.id }
   LaunchedEffect(searchEverywhereEnabled) {
     viewModel.setSearchEngine(searchEverywhereEnabled)
   }
@@ -270,6 +290,13 @@ fun LibraryRoute(
         backToken++
       }
     }
+  }
+  // The one library of a single-library setup opens on the Files root itself, so there is no page
+  // to pop: Back from it goes straight back to the All grid it was opened from.
+  BackHandler(
+    enabled = segment == LibrarySegment.Files && backEnabled && state.pages.size == 1 && enteredFromAll != null,
+  ) {
+    segment = LibrarySegment.All
   }
 
   // Returning to the All grid focuses the tile that was opened, then forgets it.
@@ -368,7 +395,7 @@ fun LibraryRoute(
       shuffleNotice?.let { Text(it, color = Tokens.Red, fontSize = 11.sp) }
 
       if (segment == LibrarySegment.All) {
-        val local = state.pages.firstOrNull()?.items.orEmpty().filterIsInstance<BrowseItem.Library>()
+        val local = allLocalTiles(state.pages.firstOrNull(), libraries)
         val remote = remoteViewModel.state.libraries
         // The All grid draws the same rows the two halves do, so it loads the root and the list itself.
         LaunchedEffect(Unit) { if (viewModel.state.pages.isEmpty()) viewModel.start() }
@@ -387,13 +414,15 @@ fun LibraryRoute(
           // simply contributes no tiles while it is empty, loading or failed.
           if (state.loading && local.isEmpty()) {
             ShimmerCards()
+          } else if (state.error && local.isEmpty() && remote.isEmpty()) {
+            LoadError(onRetry = { viewModel.retry(); remoteViewModel.loadLibraries() }, text = R.string.tv_load_error)
           } else {
             BoxWithConstraints(Modifier.fillMaxSize()) {
               val columns = (((maxWidth.value + 18f) / 378f).toInt()).coerceAtLeast(1)
               LazyVerticalGrid(
                 columns = GridCells.Fixed(columns),
                 state = allGridState,
-                modifier = Modifier.focusRequester(allGridFocus).focusGroup().testTag(TagLibraryAllGrid),
+                modifier = Modifier.focusRequester(allGridFocus).gridFocusGroup().testTag(TagLibraryAllGrid),
                 contentPadding = PaddingValues(start = CardRowInset, top = 10.dp, end = CardRowInset, bottom = 40.dp),
                 horizontalArrangement = Arrangement.spacedBy(18.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp),
@@ -410,7 +439,8 @@ fun LibraryRoute(
                     onClick = {
                       enteredFromAll = key
                       segment = LibrarySegment.Files
-                      viewModel.open(item.path, item.title)
+                      // The one library of a single-library setup is the root the Files half already holds.
+                      if (item.path.isNotEmpty()) viewModel.open(item.path, item.title)
                     },
                     modifier = Modifier
                       .focusRequester(requester)
@@ -496,7 +526,9 @@ fun LibraryRoute(
         Box(Modifier.weight(1f).fillMaxWidth()) {
           when {
             state.loading -> ShimmerCards()
-            state.error -> ErrorPanel { viewModel.retry() }
+            state.error -> LoadError(onRetry = { viewModel.retry() }, text = R.string.tv_load_error, takeFocus = !editorOpen)
+            items.isEmpty() && state.current?.unreachable == true ->
+              LoadError(onRetry = { viewModel.retry() }, text = R.string.library_unreachable_title, takeFocus = !editorOpen)
             items.isEmpty() -> Text(
               // A level that was narrowed and matched nothing says so rather than reading as empty.
               stringResource(
@@ -512,9 +544,12 @@ fun LibraryRoute(
             else -> BoxWithConstraints(Modifier.fillMaxSize()) {
               val wideRoots = items.any { it is BrowseItem.Library }
               val columns = (((maxWidth.value + 18f) / if (wideRoots) 378f else 128f).toInt()).coerceAtLeast(1)
+              val grid = rememberLazyGridState()
+              SettleOnReturn(grid, restoreToken, selectedPath)
               LazyVerticalGrid(
+                state = grid,
                 columns = GridCells.Fixed(columns),
-                modifier = Modifier.focusRequester(gridFocus).focusGroup(),
+                modifier = Modifier.focusRequester(gridFocus).gridFocusGroup(),
                 // Room for the focused card's scale and ring so the first row is not clipped.
                 contentPadding = PaddingValues(start = CardRowInset, top = 10.dp, end = CardRowInset, bottom = 40.dp),
                 horizontalArrangement = Arrangement.spacedBy(18.dp),
@@ -630,7 +665,7 @@ private fun LocalLibraryCard(
       poster = (item.poster ?: item.wide)?.let(api::url),
       composedMosaic = item.mosaicImage?.let(api::url)?.let(::posterMosaicUrl),
       posters = item.mosaic.map(api::url),
-      count = item.fileCount,
+      count = item.fileCount.takeUnless { item.unreachable },
       fallback = {
         Icon(FolderIcon, contentDescription = null, tint = Tokens.Muted, modifier = Modifier.size(46.dp))
       },
@@ -667,19 +702,11 @@ private fun Modifier.libraryShuffleMenu(onMenu: () -> Unit): Modifier =
   }
 
 @Composable
-private fun ErrorPanel(onRetry: () -> Unit) {
-  Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-    Column(verticalArrangement = Arrangement.spacedBy(11.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-      Text(stringResource(R.string.tv_load_error), color = Tokens.Muted, fontSize = 12.sp)
-      FocusButton(stringResource(R.string.tv_try_again), onClick = onRetry, kind = FocusButtonKind.Primary)
-    }
-  }
-}
-
-@Composable
 private fun caption(item: BrowseItem): String =
   when (item) {
-    is BrowseItem.Library -> stringResource(R.string.tv_library_files, item.fileCount.toString())
+    is BrowseItem.Library ->
+      if (item.unreachable) stringResource(R.string.library_unreachable)
+      else stringResource(R.string.tv_library_files, item.fileCount.toString())
     is BrowseItem.Folder -> listOfNotNull(
       item.year?.takeIf { it.isNotBlank() },
       stringResource(R.string.tv_library_files, item.fileCount.toString()),
@@ -693,6 +720,36 @@ private fun progressFraction(item: BrowseItem): Float? {
   val position = file.progress?.position ?: 0.0
   if (duration <= 0 || position <= 0) return null
   return (position / duration).toFloat()
+}
+
+/**
+ * The local tiles of the All grid. With more than one library configured the root lists the
+ * libraries themselves; with one, the server's root is that library's own titles, so the grid
+ * stands one tile for the whole library in their place rather than showing nothing.
+ */
+internal fun allLocalTiles(root: LibraryPage?, libraries: List<LibraryDto>): List<BrowseItem.Library> {
+  if (root == null) return emptyList()
+  val listed = root.items.filterIsInstance<BrowseItem.Library>()
+  if (listed.isNotEmpty()) return listed
+  val only = libraries.singleOrNull() ?: return emptyList()
+  val files = root.items.sumOf { item ->
+    when (item) {
+      is BrowseItem.Folder -> item.fileCount
+      is BrowseItem.File -> 1
+      else -> 0
+    }
+  }
+  return listOf(
+    BrowseItem.Library(
+      path = "",
+      libraryId = only.id,
+      name = only.name,
+      label = only.name,
+      fileCount = files,
+      unreachable = only.unreachable,
+      posters = root.items.mapNotNull { it.poster }.take(4).ifEmpty { null },
+    ),
+  )
 }
 
 internal fun localSearchScope(page: LibraryPage?, libraryIds: List<String>): GlobalSearchLibraryDto? {

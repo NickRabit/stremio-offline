@@ -17,7 +17,6 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import cz.stremiooffline.tv.data.ApiFailure
@@ -61,7 +60,7 @@ class SettingsPlaybackSettingsTest {
       settingsValue = SettingsResponse(upNextAt = "end")
     }
     mount(api)
-    compose.onNodeWithTag(TagSettingsRowUpNext).requestFocus()
+    compose.goToSetting(TagSettingsRowUpNext)
     press(Key.DirectionCenter)
     listOf("end", "pct97", "pct98", "pct99", "sec30", "sec60", "sec120", "sec180").forEach {
       compose.onNodeWithTag(settingsOptionTag("upNext", it)).assertExists()
@@ -80,7 +79,7 @@ class SettingsPlaybackSettingsTest {
   fun `still watching shows the default when the server has no value`() {
     mount(FakeTvApi())
 
-    compose.onNodeWithTag(TagSettingsRowStillWatching).performScrollTo()
+    compose.goToSetting(TagSettingsRowStillWatching)
     compose.onNodeWithTag(TagSettingsRowStillWatching).assertTextContains("Still watching?", substring = true)
     compose.onNodeWithTag(TagSettingsRowStillWatching).assertTextContains("After 3 episodes", substring = true)
   }
@@ -91,7 +90,7 @@ class SettingsPlaybackSettingsTest {
       settingsValue = SettingsResponse(stillWatching = "3")
     }
     mount(api)
-    compose.onNodeWithTag(TagSettingsRowStillWatching).requestFocus()
+    compose.goToSetting(TagSettingsRowStillWatching)
     press(Key.DirectionCenter)
     listOf("off", "2", "3", "4", "5").forEach {
       compose.onNodeWithTag(settingsOptionTag("stillWatching", it)).assertExists()
@@ -114,7 +113,7 @@ class SettingsPlaybackSettingsTest {
       settingsFailure = ApiFailure.Forbidden
     }
     mount(api)
-    compose.onNodeWithTag(TagSettingsRowStillWatching).requestFocus()
+    compose.goToSetting(TagSettingsRowStillWatching)
     press(Key.DirectionCenter)
     repeat(2) { press(Key.DirectionUp) }
     press(Key.DirectionCenter)
@@ -127,7 +126,7 @@ class SettingsPlaybackSettingsTest {
   fun `the automatic skip toggle writes a JSON boolean`() {
     val api = FakeTvApi()
     mount(api)
-    compose.onNodeWithTag(TagSettingsRowSkipSegments).requestFocus()
+    compose.goToSetting(TagSettingsRowSkipSegments)
 
     press(Key.DirectionCenter)
 
@@ -135,12 +134,25 @@ class SettingsPlaybackSettingsTest {
   }
 
   @Test
+  fun `automatic subtitle timing writes the flag`() {
+    val api = FakeTvApi()
+    mount(api)
+    compose.goToSetting(TagSettingsRowSubtitleAutoSync)
+    compose.onNodeWithTag(TagSettingsRowSubtitleAutoSync).assertTextContains("Automatic subtitle timing", substring = true)
+    compose.onNodeWithTag(TagSettingsRowSubtitleAutoSync).assertTextContains("Measures a subtitle", substring = true)
+    press(Key.DirectionCenter)
+
+    assertEquals(listOf("subtitleAutoSync" to true), api.settingFlagPatches)
+    compose.onNodeWithTag(TagSettingsRowSubtitleAutoSync).assertTextContains("On", substring = true)
+  }
+
+  @Test
   fun `a switch shows its value in the same column as a choice, beside its label`() {
     mount(FakeTvApi().apply { settingsValue = SettingsResponse(upNextAt = "end") })
-    compose.onNodeWithTag(TagSettingsRowUpNext).performScrollTo()
+    compose.goToSetting(TagSettingsRowUpNext)
     val choice = compose.onNode(hasText("When the episode ends") and hasAnyAncestor(hasTestTag(TagSettingsRowUpNext)), useUnmergedTree = true)
       .getBoundsInRoot()
-    compose.onNodeWithTag(TagSettingsRowSkipSegments).performScrollTo()
+    compose.goToSetting(TagSettingsRowSkipSegments)
     val switchValue = compose.onNode(hasText("Off") and hasAnyAncestor(hasTestTag(TagSettingsRowSkipSegments)), useUnmergedTree = true)
       .getBoundsInRoot()
     val switchLabel = compose.onNode(hasText("Skip intro and recap automatically") and hasAnyAncestor(hasTestTag(TagSettingsRowSkipSegments)), useUnmergedTree = true)
@@ -152,12 +164,10 @@ class SettingsPlaybackSettingsTest {
   }
 
   @Test
-  fun `the hide spoilers row follows skip and OK writes the flag`() {
+  fun `OK on the hide spoilers row writes the flag`() {
     val api = FakeTvApi()
     mount(api)
-    compose.onNodeWithTag(TagSettingsRowSkipSegments).requestFocus()
-    press(Key.DirectionDown)
-    compose.onNodeWithTag(TagSettingsRowHideSpoilers).assertIsFocused()
+    compose.goToSetting(TagSettingsRowHideSpoilers)
     compose.onNodeWithTag(TagSettingsRowHideSpoilers).assertTextContains("Blur unwatched episode images", substring = true)
     compose.onNodeWithTag(TagSettingsRowHideSpoilers).assertTextContains("Off", substring = true)
 
@@ -165,8 +175,6 @@ class SettingsPlaybackSettingsTest {
 
     assertEquals(listOf("hideSpoilers" to true), api.settingFlagPatches)
     compose.onNodeWithTag(TagSettingsRowHideSpoilers).assertTextContains("On", substring = true)
-    press(Key.DirectionUp)
-    compose.onNodeWithTag(TagSettingsRowSkipSegments).assertIsFocused()
   }
 
   @Test
@@ -174,7 +182,7 @@ class SettingsPlaybackSettingsTest {
     val api = FakeTvApi()
     api.settingsFailure = ApiFailure.Forbidden
     mount(api)
-    compose.onNodeWithTag(TagSettingsRowHideSpoilers).requestFocus()
+    compose.goToSetting(TagSettingsRowHideSpoilers)
     compose.onNodeWithTag(TagSettingsRowHideSpoilers).assertTextContains("Off", substring = true)
 
     press(Key.DirectionCenter)
@@ -187,9 +195,9 @@ class SettingsPlaybackSettingsTest {
   fun `skip back subtitles starts On and toggles Off`() {
     val api = FakeTvApi()
     mount(api)
-    compose.onNodeWithTag(TagSettingsRowSkipBackSubtitles).performScrollTo()
+    compose.goToSetting(TagSettingsRowSkipBackSubtitles)
     compose.onNodeWithTag(TagSettingsRowSkipBackSubtitles).assertTextContains("On", substring = true)
-    compose.onNodeWithTag(TagSettingsRowSkipBackSubtitles).requestFocus()
+    compose.goToSetting(TagSettingsRowSkipBackSubtitles)
 
     press(Key.DirectionCenter)
 
@@ -202,9 +210,9 @@ class SettingsPlaybackSettingsTest {
     val api = FakeTvApi()
     api.settingsFailure = ApiFailure.Forbidden
     mount(api)
-    compose.onNodeWithTag(TagSettingsRowSkipBackSubtitles).performScrollTo()
+    compose.goToSetting(TagSettingsRowSkipBackSubtitles)
     compose.onNodeWithTag(TagSettingsRowSkipBackSubtitles).assertTextContains("On", substring = true)
-    compose.onNodeWithTag(TagSettingsRowSkipBackSubtitles).requestFocus()
+    compose.goToSetting(TagSettingsRowSkipBackSubtitles)
 
     press(Key.DirectionCenter)
 
@@ -222,10 +230,10 @@ class SettingsPlaybackSettingsTest {
     }
     mount(api)
 
-    compose.onNodeWithTag(TagSettingsRowSecondSubtitleLanguage).performScrollTo()
+    compose.goToSetting(TagSettingsRowSecondSubtitleLanguage)
     compose.onNodeWithTag(TagSettingsRowSecondSubtitleLanguage).assertTextContains("Second subtitle language", substring = true)
     compose.onNodeWithTag(TagSettingsRowSecondSubtitleLanguage).assertTextContains("German", substring = true)
-    compose.onNodeWithTag(TagSettingsRowSubtitleMenuPreferredOnly).performScrollTo()
+    compose.goToSetting(TagSettingsRowSubtitleMenuPreferredOnly)
     compose.onNodeWithTag(TagSettingsRowSubtitleMenuPreferredOnly)
       .assertTextContains("Only my languages in the subtitle menu", substring = true)
     compose.onNodeWithTag(TagSettingsRowSubtitleMenuPreferredOnly).assertTextContains("On", substring = true)
@@ -241,8 +249,8 @@ class SettingsPlaybackSettingsTest {
       )
     }
     mount(api)
-    compose.onNodeWithTag(TagSettingsRowSecondSubtitleLanguage).performScrollTo()
-    compose.onNodeWithTag(TagSettingsRowSecondSubtitleLanguage).requestFocus()
+    compose.goToSetting(TagSettingsRowSecondSubtitleLanguage)
+    compose.goToSetting(TagSettingsRowSecondSubtitleLanguage)
     press(Key.DirectionCenter)
 
     compose.onNodeWithTag(settingsOptionTag("subtitle2", "none")).assertExists()
@@ -269,7 +277,7 @@ class SettingsPlaybackSettingsTest {
       )
     }
     mount(api)
-    compose.onNodeWithTag(TagSettingsRowAudio).performScrollTo().requestFocus()
+    compose.goToSetting(TagSettingsRowAudio)
     press(Key.DirectionDown)
     compose.onNodeWithTag(TagSettingsRowSecondAudioLanguage).assertIsFocused()
     press(Key.DirectionCenter)
@@ -292,8 +300,8 @@ class SettingsPlaybackSettingsTest {
   fun `preferred-only subtitle menu toggle saves a JSON boolean`() {
     val api = FakeTvApi()
     mount(api)
-    compose.onNodeWithTag(TagSettingsRowSubtitleMenuPreferredOnly).performScrollTo()
-    compose.onNodeWithTag(TagSettingsRowSubtitleMenuPreferredOnly).requestFocus()
+    compose.goToSetting(TagSettingsRowSubtitleMenuPreferredOnly)
+    compose.goToSetting(TagSettingsRowSubtitleMenuPreferredOnly)
 
     press(Key.DirectionCenter)
 

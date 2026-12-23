@@ -60,3 +60,10 @@ data class ListResponse(
 
 @Serializable
 data class ListsContainingResponse(val lists: List<String> = emptyList())
+
+@Serializable
+data class TitleStatusDto(
+  val enabled: Boolean = false,
+  val status: String? = null,
+  val explicit: Boolean = false,
+)

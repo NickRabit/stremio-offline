@@ -3,6 +3,7 @@ package cz.stremiooffline.tv.ui.player
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,6 +30,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -48,11 +50,13 @@ import cz.stremiooffline.tv.playback.normalizeLanguage
 import cz.stremiooffline.tv.playback.subtitleLanguageOrder
 import cz.stremiooffline.tv.ui.catalog.PanelOption
 import cz.stremiooffline.tv.ui.catalog.SidePanel
+import cz.stremiooffline.tv.ui.settings.contentLanguageLabel
 import cz.stremiooffline.tv.ui.theme.Tokens
 import kotlinx.coroutines.android.awaitFrame
 
 const val TagTracksPanel = "tracks_panel"
 const val TagDelayRow = "tracks_delay"
+const val TagAutoSyncRow = "tracks_auto_sync"
 fun audioRowTag(index: Int) = "tracks_audio_$index"
 fun embeddedRowTag(index: Int) = "tracks_sub_e$index"
 fun addonRowTag(index: Int) = "tracks_sub_a$index"
@@ -113,9 +117,12 @@ internal fun tracksRowIndex(entry: TracksEntry, audioCount: Int, embeddedCount: 
  * The addon rows' labels. Several releases of one film in one language arrive with the same
  * language and addon name, so only the shared ones are numbered -- that is what tells them apart.
  */
-internal fun addonSubtitleLabels(addonSubtitles: List<AddonSubtitleDto>): List<String> {
+internal fun addonSubtitleLabels(
+  addonSubtitles: List<AddonSubtitleDto>,
+  name: (String?) -> String = Languages::label,
+): List<String> {
   val bases = addonSubtitles.map { item ->
-    val parts = mutableListOf(Languages.label(item.lang))
+    val parts = mutableListOf(name(item.lang))
     item.addonName?.takeIf { it.isNotBlank() }?.let(parts::add)
     parts.joinToString(" · ")
   }
@@ -146,20 +153,33 @@ internal fun audioCapabilityLabel(track: DescriptorTrack, capabilities: ClientCa
   }
 }
 
-/** `label(language) · title · codec · channels · capability`, the panel's audio row. */
+/** A track's language by its name in the interface language; an unknown tag keeps the short mark. */
+internal fun trackLanguageName(language: String?, uiLanguage: String?): String {
+  val code = normalizeLanguage(language)?.takeIf { it.length == 2 } ?: return Languages.label(language)
+  return contentLanguageLabel(code, uiLanguage)
+}
+
+@Composable
+private fun interfaceLanguage(): String = LocalConfiguration.current.locales[0].toLanguageTag()
+
+/** `language · title · codec · channels · capability`, the panel's audio row; a language nobody
+ *  declared is left out. */
 @Composable
 internal fun audioRowLabel(track: DescriptorTrack, capabilities: ClientCapabilitiesDto): String {
-  val parts = mutableListOf(Languages.label(track.language))
+  val parts = mutableListOf<String>()
+  if (normalizeLanguage(track.language).let { it != null && it != "und" }) {
+    parts.add(trackLanguageName(track.language, interfaceLanguage()))
+  }
   track.title?.takeIf { it.isNotBlank() }?.let(parts::add)
   track.codec?.takeIf { it.isNotBlank() }?.let(parts::add)
   channelLabel(track.channels)?.let(parts::add)
   return parts.joinToString(" · ") + " · " + stringResource(audioCapabilityLabel(track, capabilities))
 }
 
-/** `label(language) · title · forced · source`, the panel's embedded subtitle row. */
+/** `language · title · forced · source`, the panel's embedded subtitle row. */
 @Composable
 internal fun embeddedRowLabel(track: DescriptorTrack): String {
-  val parts = mutableListOf(Languages.label(track.language))
+  val parts = mutableListOf(trackLanguageName(track.language, interfaceLanguage()))
   track.title?.takeIf { it.isNotBlank() }?.let(parts::add)
   if (track.forced) parts.add(stringResource(R.string.tv_subtitle_forced))
   parts.add(stringResource(R.string.tv_subtitle_embedded))
@@ -192,13 +212,21 @@ fun PlayerTracksPanel(
   preferredOnly: Boolean = false,
   preferred: String? = null,
   second: String? = null,
+  autoSyncLine: String? = null,
+  onUndoAutoSync: (() -> Unit)? = null,
+  /** The chosen addon subtitle could not be read. */
+  subtitleFailed: Boolean = false,
 ) {
   val entry = tracksEntry(audioTracks, audioTrackIndex, subtitleTracks, subtitle, addonSubtitles)
-  val addonLabels = addonSubtitleLabels(addonSubtitles)
+  val uiLanguage = interfaceLanguage()
+  val addonLabels = addonSubtitleLabels(addonSubtitles) { trackLanguageName(it, uiLanguage) }
   val listState = rememberLazyListState()
   var showAll by rememberSaveable { mutableStateOf(false) }
   var focusRevealed by remember { mutableStateOf(false) }
   val revealFocus = remember { FocusRequester() }
+  // Undo removes the focused automatic-timing row; focus moves to the delay row below it first,
+  // or it would fall out of the panel onto the seek bar behind.
+  val delayFocus = remember { FocusRequester() }
   val languages = subtitleLanguageOrder(preferred, second).toSet()
 
   fun preferredEmbedded(index: Int, track: DescriptorTrack): Boolean {
@@ -333,20 +361,31 @@ fun PlayerTracksPanel(
         )
       }
       items(addonRows, key = { (index, _) -> "subtitle-addon-$index" }) { (index, item) ->
-        PanelOption(
-          text = addonLabels[index],
-          selected = subtitle == SubtitleChoice.Addon(item.subtitleId),
-          onClick = { onSubtitle(SubtitleChoice.Addon(item.subtitleId)) },
-          modifier = Modifier
-            .testTag(addonRowTag(index))
-            .then(
-              when {
-                focusRevealed && index == firstRevealedAddon -> Modifier.focusRequester(revealFocus)
-                initialFocus != null && entry == TracksEntry.Addon(index) -> Modifier.focusRequester(initialFocus)
-                else -> Modifier
-              },
-            ),
-        )
+        Column {
+          PanelOption(
+            text = addonLabels[index],
+            selected = subtitle == SubtitleChoice.Addon(item.subtitleId),
+            onClick = { onSubtitle(SubtitleChoice.Addon(item.subtitleId)) },
+            modifier = Modifier
+              .testTag(addonRowTag(index))
+              .then(
+                when {
+                  focusRevealed && index == firstRevealedAddon -> Modifier.focusRequester(revealFocus)
+                  initialFocus != null && entry == TracksEntry.Addon(index) -> Modifier.focusRequester(initialFocus)
+                  else -> Modifier
+                },
+              ),
+          )
+          if (subtitleFailed && subtitle == SubtitleChoice.Addon(item.subtitleId)) {
+            Text(
+              stringResource(R.string.player_subtitle_load_failed),
+              color = Tokens.Red,
+              fontSize = 13.sp,
+              fontWeight = FontWeight.SemiBold,
+              modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp),
+            )
+          }
+        }
       }
 
       if (preferredOnly && !showAll && hidden) {
@@ -363,7 +402,70 @@ fun PlayerTracksPanel(
         }
       }
 
-      item(key = "delay") { DelayRow(delay = delay, enabled = delayEnabled, onDelay = onDelay) }
+      if (autoSyncLine != null) {
+        item(key = "autoSync") {
+          AutoSyncRow(
+            line = autoSyncLine,
+            onUndo = onUndoAutoSync?.let { undo ->
+              {
+                if (delayEnabled) runCatching { delayFocus.requestFocus() }
+                undo()
+              }
+            },
+          )
+        }
+      }
+      item(key = "delay") { DelayRow(delay = delay, enabled = delayEnabled, onDelay = onDelay, focusRequester = delayFocus) }
+    }
+  }
+}
+
+@Composable
+private fun AutoSyncRow(line: String, onUndo: (() -> Unit)?) {
+  var focused by remember { mutableStateOf(false) }
+  val focusable = onUndo != null
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .testTag(TagAutoSyncRow)
+      .then(
+        if (focusable) {
+          Modifier
+            .onFocusChanged { focused = it.isFocused }
+            .focusable()
+            .semantics { this[OsdFocused] = focused }
+            .onPreviewKeyEvent { event ->
+              if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+              when (event.key) {
+                Key.DirectionCenter, Key.Enter -> {
+                  onUndo?.invoke()
+                  true
+                }
+                else -> false
+              }
+            }
+            .then(if (focused) Modifier.background(Tokens.Panel2, RoundedCornerShape(8.dp)) else Modifier)
+        } else {
+          Modifier
+        },
+      )
+      .padding(horizontal = 12.dp, vertical = 10.dp),
+    horizontalArrangement = Arrangement.SpaceBetween,
+  ) {
+    Text(
+      line,
+      color = Tokens.Muted,
+      fontSize = 13.sp,
+      fontWeight = FontWeight.SemiBold,
+      modifier = Modifier.weight(1f),
+    )
+    if (onUndo != null) {
+      Text(
+        stringResource(R.string.player_subtitle_sync_undo),
+        color = Tokens.Accent,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Bold,
+      )
     }
   }
 }
@@ -371,7 +473,7 @@ fun PlayerTracksPanel(
 /** The delay row: LEFT/RIGHT change it by a quarter of a second, and it is disabled while only
  *  an embedded track the client draws itself is playing. */
 @Composable
-private fun DelayRow(delay: Double, enabled: Boolean, onDelay: (Double) -> Unit) {
+private fun DelayRow(delay: Double, enabled: Boolean, onDelay: (Double) -> Unit, focusRequester: FocusRequester) {
   var focused by remember { mutableStateOf(false) }
   val label = stringResource(R.string.player_subtitle_delay)
   val disabled = stringResource(R.string.tv_delay_embedded)
@@ -380,6 +482,7 @@ private fun DelayRow(delay: Double, enabled: Boolean, onDelay: (Double) -> Unit)
     modifier = Modifier
       .fillMaxWidth()
       .testTag(TagDelayRow)
+      .focusRequester(focusRequester)
       // Observes the row's own focus target, so it has to sit before `focusable()`.
       .onFocusChanged { focused = it.isFocused }
       .focusable(enabled)
@@ -396,20 +499,24 @@ private fun DelayRow(delay: Double, enabled: Boolean, onDelay: (Double) -> Unit)
       .padding(horizontal = 12.dp, vertical = 10.dp),
     horizontalArrangement = Arrangement.SpaceBetween,
   ) {
-    Text(
-      label,
-      color = if (enabled) Tokens.Text else Tokens.Muted,
-      fontSize = 13.sp,
-      fontWeight = FontWeight.SemiBold,
-      modifier = Modifier
-        .semantics { contentDescription = if (enabled) "$label $value" else disabled }
-        .weight(1f),
-    )
-    Text(
-      if (enabled) value else disabled,
-      color = if (enabled) Tokens.Accent else Tokens.Muted,
-      fontSize = 13.sp,
-      fontWeight = FontWeight.Bold,
-    )
+    if (enabled) {
+      Text(
+        label,
+        color = Tokens.Text,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier
+          .semantics { contentDescription = "$label $value" }
+          .weight(1f),
+      )
+      Text(value, color = Tokens.Accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+    } else {
+      // The hint is a sentence, not a value: beside the label it took the whole row and squeezed
+      // the label to one letter per line, so it goes underneath instead.
+      Column(modifier = Modifier.weight(1f).semantics(mergeDescendants = true) { contentDescription = disabled }) {
+        Text(label, color = Tokens.Muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Text(disabled, color = Tokens.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
+      }
+    }
   }
 }

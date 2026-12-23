@@ -55,6 +55,16 @@ test("an unchanged walk does not write, while a changed walk does", async () => 
   }
 });
 
+test("a library that reads as empty for a while is not news when its disk returns", async () => {
+  await withStore(async (store) => {
+    const walk = [file("Films/Heat.mkv", 10, "2025-12-01T00:00:00.000Z")];
+    store.observe("lib_a", walk, new Date("2026-01-01T00:00:00.000Z"));
+    store.observe("lib_a", [], new Date("2026-02-01T00:00:00.000Z"));
+    store.observe("lib_a", [...walk, file("Films/New.mkv", 20, "2026-02-02T00:00:00.000Z")], new Date("2026-03-01T00:00:00.000Z"));
+    assert.deepEqual(store.recent(["lib_a"], 60).map((entry) => entry.relative), ["Films/New.mkv"]);
+  });
+});
+
 test("a file that arrives on a later walk is stamped", async () => {
   await withStore(async (store) => {
     store.observe("lib_a", [], new Date("2026-01-01T00:00:00.000Z"));

@@ -3,7 +3,7 @@ import {
   HOME_FILTER_GENRES,
   homeFilterDraft,
   homeFilterGenreOptions,
-  homeFilterIsValid,
+  homeFilterProblem,
   homeFilterLibraries,
   homeFilterPayload,
   homeFilterWithType,
@@ -66,16 +66,16 @@ describe("home filters", () => {
 
   it("rejects a blank name, out-of-range numbers and a reversed year range", () => {
     const base = { ...homeFilterDraft(), name: "Short films" };
-    expect(homeFilterIsValid(base)).toBe(true);
-    expect(homeFilterIsValid({ ...base, name: "   " })).toBe(false);
-    expect(homeFilterIsValid({ ...base, maxMinutes: "0" })).toBe(false);
-    expect(homeFilterIsValid({ ...base, maxMinutes: "601" })).toBe(false);
-    expect(homeFilterIsValid({ ...base, maxMinutes: "1.5" })).toBe(false);
-    expect(homeFilterIsValid({ ...base, maxMinutes: "600" })).toBe(true);
-    expect(homeFilterIsValid({ ...base, yearFrom: "1869" })).toBe(false);
-    expect(homeFilterIsValid({ ...base, yearTo: "2101" })).toBe(false);
-    expect(homeFilterIsValid({ ...base, yearFrom: "2025", yearTo: "2024" })).toBe(false);
-    expect(homeFilterIsValid({ ...base, yearFrom: "2024", yearTo: "2025" })).toBe(true);
+    expect(homeFilterProblem(base)).toBe(null);
+    expect(homeFilterProblem({ ...base, name: "   " })).toBe("rules.needName");
+    expect(homeFilterProblem({ ...base, maxMinutes: "0" })).toBe("settings.homeFilterBadMinutes");
+    expect(homeFilterProblem({ ...base, maxMinutes: "601" })).toBe("settings.homeFilterBadMinutes");
+    expect(homeFilterProblem({ ...base, maxMinutes: "1.5" })).toBe("settings.homeFilterBadMinutes");
+    expect(homeFilterProblem({ ...base, maxMinutes: "600" })).toBe(null);
+    expect(homeFilterProblem({ ...base, yearFrom: "1869" })).toBe("settings.homeFilterBadYear");
+    expect(homeFilterProblem({ ...base, yearTo: "2101" })).toBe("settings.homeFilterBadYear");
+    expect(homeFilterProblem({ ...base, yearFrom: "2025", yearTo: "2024" })).toBe("settings.homeFilterYearsReversed");
+    expect(homeFilterProblem({ ...base, yearFrom: "2024", yearTo: "2025" })).toBe(null);
   });
 
   it("trims the payload and leaves empty numbers out", () => {

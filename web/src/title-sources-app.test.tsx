@@ -5,7 +5,8 @@ import { App } from "./App";
 import { setLocale } from "./i18n";
 import { en } from "./i18n/en";
 import { clearTitleExtras } from "./title-extras";
-import type { Meta, Settings, Stream } from "./types";
+import { networkAway, resetNetworkForTests } from "./network-place";
+import type { Meta, Settings, SourceProfile, SourceRuleVerdict, Stream } from "./types";
 import { emptyViews } from "./views";
 
 const settings: Settings = {
@@ -50,8 +51,8 @@ const seriesRow = (episode: number, addon: string): Stream => ({
   addonKey: addon, addonName: addon === "alpha" ? "Alpha" : "Beta",
 });
 
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
 const keyOf = (url: URL) => `${url.pathname}${url.search}`;
 const requestKey = (pathAndQuery: string) => {
   const url = new URL(pathAndQuery, "http://test");
@@ -72,6 +73,9 @@ let gates: Map<string, Promise<void>>;
 let gateReleases: Array<() => void>;
 let sourceProfiles: unknown[];
 let accountRole: "admin" | "user";
+let appSettings: Settings;
+let networkReply: () => Response | Promise<Response>;
+let inspectReply: () => Response | Promise<Response>;
 
 const hold = (pathAndQuery: string) => {
   const key = requestKey(pathAndQuery);
@@ -96,6 +100,7 @@ const waitAtGate = async (url: URL) => {
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   setLocale("en");
+  resetNetworkForTests();
   clearTitleExtras();
   sessionStorage.clear();
   localStorage.clear();
@@ -115,6 +120,9 @@ beforeEach(() => {
   gateReleases = [];
   sourceProfiles = [];
   accountRole = "admin";
+  appSettings = { ...settings };
+  networkReply = () => json({ away: false }, 200, { "x-network": "home" });
+  inspectReply = () => json({ audioTracks: [], subtitleTracks: [], container: "mkv" });
   vi.stubGlobal("matchMedia", () => ({
     matches: false, media: "", onchange: null,
     addEventListener: vi.fn(), removeEventListener: vi.fn(),
@@ -152,7 +160,8 @@ beforeEach(() => {
     if (path === "/api/libraries") return json([]);
     if (path === "/api/media-servers") return json({ connections: [], keyConfigured: false });
     if (path === "/api/views") return json(emptyViews());
-    if (path === "/api/settings") return json(settings);
+    if (path === "/api/settings") return json(appSettings);
+    if (path === "/api/network") return networkReply();
     if (path === "/api/downloads") return json({ jobs: [], halt: null, deviceTransfers: [] });
     if (path === "/api/playback" && method === "POST") {
       playbackStarts.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
@@ -163,7 +172,7 @@ beforeEach(() => {
       });
     }
     if (path === "/api/inspect" && method === "POST") {
-      return json({ audioTracks: [], subtitleTracks: [], container: "mkv" });
+      return inspectReply();
     }
     if (/^\/api\/playback\/[^/]+$/.test(path) && method === "DELETE") return new Response(null, { status: 204 });
     if (path === "/api/follows") return json({ follows: [] });
@@ -212,6 +221,7 @@ afterEach(async () => {
   await flush();
   act(() => root.unmount());
   host.remove();
+  resetNetworkForTests();
   vi.unstubAllGlobals();
 });
 
@@ -240,7 +250,22 @@ const clickCard = async (name: string) => {
 };
 const sourceRows = () => [...host.querySelectorAll<HTMLButtonElement>(".detail-panel .stream-list button")];
 const sourceText = () => sourceRows().map((row) => row.textContent ?? "").join("\n");
+const pickedSource = () => host.querySelector<HTMLButtonElement>(".detail-panel .stream-list button.selected")?.dataset.rowKey;
 const titlePlay = () => host.querySelector<HTMLButtonElement>(".detail-panel .actions button.primary");
+const ruleProfile = (id: string, nameKey: string): SourceProfile => ({
+  id, nameKey, template: "rules", revision: 1, operations: ["play"], policy: {} as SourceProfile["policy"],
+});
+const ruleVerdict = (profileId: string, status: SourceRuleVerdict["status"], rank: number): SourceRuleVerdict =>
+  ({ profileId, status, reasons: [], rank: [rank] });
+const ruledRow = (
+  id: string,
+  name: string,
+  size: number,
+  verdicts: Record<string, SourceRuleVerdict>,
+): Stream => ({
+  sourceId: id, kind: "remote", playable: true, name, addonKey: "alpha", addonName: "Alpha",
+  behaviorHints: { videoSize: size }, rules: verdicts,
+});
 const playEpisode = async (episode: number) => {
   await clickCard("The Show");
   await until(() => host.querySelectorAll(".detail-panel .episode-list button").length === 2, "show episodes");
@@ -254,6 +279,125 @@ const playEpisode = async (episode: number) => {
 };
 
 describe("selected title sources", () => {
+  const awayProfiles = [
+    ruleProfile("balanced", "rules.preset.balanced"),
+    ruleProfile("away", "rules.preset.smaller"),
+  ];
+  const awayPick = ruledRow("small", "Away pick", 1_000, {
+    away: ruleVerdict("away", "meets", 0),
+    balanced: ruleVerdict("balanced", "breaks", 1),
+  });
+  const homePick = ruledRow("large", "Home pick", 9_000, {
+    away: ruleVerdict("away", "breaks", 1),
+    balanced: ruleVerdict("balanced", "meets", 0),
+  });
+
+  it("picks the away rule's row in the catalogue panel", async () => {
+    sourceProfiles = awayProfiles;
+    appSettings = { ...appSettings, streamSortAway: "rule:away" };
+    networkReply = () => json({ away: true });
+    addonStreamReply = () => json([awayPick, homePick]);
+
+    await openCatalog();
+    await clickCard("Heat");
+    await until(() => pickedSource() === "small", "away rule pick");
+    await act(async () => { titlePlay()!.click(); });
+    await until(() => playbackStarts.length === 1, "away playback");
+    expect(playbackStarts[0]).toEqual(expect.objectContaining({ sourceId: "small" }));
+  });
+
+  it("starts the home pick when only rows that break the away rule arrived", async () => {
+    sourceProfiles = awayProfiles;
+    appSettings = { ...appSettings, streamSortAway: "rule:away" };
+    networkReply = () => json({ away: true });
+    const awayBreak = ruledRow("away-break", "Away break", 1_000, {
+      away: ruleVerdict("away", "breaks", 0),
+      balanced: ruleVerdict("balanced", "breaks", 1),
+    });
+    const fallback = ruledRow("home-fallback", "Home fallback", 2_000, {
+      away: ruleVerdict("away", "breaks", 1),
+      balanced: ruleVerdict("balanced", "meets", 0),
+    });
+    addonStreamReply = () => json([awayBreak, fallback]);
+
+    await openCatalog();
+    await clickCard("Heat");
+    await until(() => pickedSource() === "home-fallback", "home fallback pick");
+    expect(titlePlay()!.disabled).toBe(false);
+    await act(async () => { titlePlay()!.click(); });
+    await until(() => playbackStarts.length === 1, "fallback playback");
+    expect(playbackStarts[0]).toEqual(expect.objectContaining({ sourceId: "home-fallback" }));
+    expect(host.textContent).not.toContain(en["sources.none"]);
+  });
+
+  it("tells an addon that did not answer from one that has nothing, and asks again", async () => {
+    addonStreamReply = () => json({ error: "away" }, 502);
+    await openCatalog();
+    await clickCard("Heat");
+    await until(() => Boolean(host.textContent?.includes(en["player.sourcesFailed"])), "failed sources");
+    expect(host.textContent).not.toContain(en["sources.none"]);
+    addonStreamReply = () => json([]);
+    await act(async () => { host.querySelector<HTMLButtonElement>(".no-sources .link-button")!.click(); });
+    await until(() => Boolean(host.textContent?.includes(en["sources.none"])), "an honest empty answer");
+    expect(host.textContent).not.toContain(en["player.sourcesFailed"]);
+  });
+
+  it("keeps the home pick while away when no away order is chosen", async () => {
+    sourceProfiles = awayProfiles;
+    networkReply = () => json({ away: true });
+    addonStreamReply = () => json([awayPick, homePick]);
+
+    await openCatalog();
+    await clickCard("Heat");
+    await until(() => pickedSource() === "large", "unchanged home pick");
+    expect(requestCounts.get("/api/network")).toBeGreaterThan(0);
+  });
+
+  it("re-picks an automatic row when a late response reports away from home", async () => {
+    sourceProfiles = awayProfiles;
+    appSettings = { ...appSettings, streamSortAway: "rule:away" };
+    addonStreamReply = () => json([awayPick, homePick]);
+    let releaseInspect!: () => void;
+    const inspectGate = new Promise<void>((resolve) => { releaseInspect = resolve; });
+    inspectReply = async () => {
+      await inspectGate;
+      return json({ audioTracks: [], subtitleTracks: [], container: "mkv" }, 200, { "x-network": "away" });
+    };
+
+    await openCatalog();
+    await clickCard("Heat");
+    await until(() => pickedSource() === "large", "automatic home pick");
+    act(() => releaseInspect());
+    await until(() => networkAway(), "late away header");
+    await until(() => pickedSource() === "small", "automatic away re-pick");
+  });
+
+  it("does not replace a source the viewer picked when the network answer changes", async () => {
+    sourceProfiles = awayProfiles;
+    appSettings = { ...appSettings, streamSortAway: "rule:away" };
+    const manual = ruledRow("manual", "Manual pick", 3_000, {
+      away: ruleVerdict("away", "breaks", 2),
+      balanced: ruleVerdict("balanced", "breaks", 2),
+    });
+    addonStreamReply = () => json([awayPick, homePick, manual]);
+    let releaseInspect!: () => void;
+    const inspectGate = new Promise<void>((resolve) => { releaseInspect = resolve; });
+    inspectReply = async () => {
+      await inspectGate;
+      return json({ audioTracks: [], subtitleTracks: [], container: "mkv" }, 200, { "x-network": "away" });
+    };
+
+    await openCatalog();
+    await clickCard("Heat");
+    await until(() => pickedSource() === "large", "automatic pick before manual choice");
+    await act(async () => { sourceRows().find((row) => row.textContent?.includes("Manual pick"))!.click(); });
+    expect(pickedSource()).toBe("manual");
+    act(() => releaseInspect());
+    await until(() => networkAway(), "late away header");
+    await flush();
+    expect(pickedSource()).toBe("manual");
+  });
+
   it("sends an administrator from torrent-only results to Real-Debrid under Services", async () => {
     addonStreamReply = (url) => json([torrentRow(decodeURIComponent(url.pathname.split("/")[4] ?? "title"))]);
 

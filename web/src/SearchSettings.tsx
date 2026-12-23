@@ -1,6 +1,7 @@
 import { Search, Trash2 } from "lucide-react";
 import { useEffect } from "react";
 import { api } from "./api";
+import { askConfirm } from "./confirm-dialog";
 import { t } from "./i18n";
 import { SettingControl, SettingsSectionHead } from "./settings-ui";
 import type { SearchPreferences, SearchState } from "./types";
@@ -14,7 +15,7 @@ export function SearchSettings({ state, onState, onNotify, onError }: { state: S
     catch (error) { onError(error); await reload(); }
   };
   const clear = async () => {
-    if (!confirm(t("settings.searchHistoryConfirm"))) return;
+    if (!await askConfirm(t("settings.searchHistoryConfirm"), t("common.delete"))) return;
     try { onState(await api.clearSearchHistory()); onNotify(t("settings.searchHistoryCleared")); }
     catch (error) { onError(error); await reload(); }
   };

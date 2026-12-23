@@ -6,8 +6,20 @@ import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
@@ -140,4 +152,53 @@ class RemoteLibraryBackTest {
     compose.onNodeWithTag(remoteLibraryTag("rlibA")).assertIsFocused()
   }
 
+  @Test
+  fun `closing a detail returns to the card that opened it, not to the first one on screen`() {
+    val api = FakeTvApi()
+    api.remoteLibrariesValue = listOf(RemoteLibraryDto(id = "rlibA", name = "Server", provider = "jellyfin", type = "movie"))
+    val movies = (1..12).map { RemoteItemDto(id = "m$it", name = "Movie $it", type = "movie") }
+    api.remoteBrowsePages["rlibA||"] = RemoteItemsPageDto(items = movies, total = movies.size)
+    var detail by mutableStateOf(false)
+    var focusNearest: () -> Unit = {}
+    scenario.onActivity { activity ->
+      activity.setContent {
+        Box {
+          RemoteLibraryRoute(
+            api = api,
+            segment = LibrarySegment.Servers,
+            onOpenItem = { _, _, _, _ -> detail = true },
+            backEnabled = !detail,
+          )
+          if (detail) {
+            val focus = remember { FocusRequester() }
+            Box(Modifier.fillMaxSize().testTag("detail").focusRequester(focus).focusable())
+            LaunchedEffect(Unit) { focus.requestFocus() }
+            // On a device the window hands the focus of a removed detail to the nearest card.
+            DisposableEffect(Unit) { onDispose { focusNearest() } }
+          }
+        }
+      }
+    }
+    compose.waitUntil(5_000) { api.remoteLibrariesCalls > 0 }
+    compose.waitForIdle()
+    compose.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
+    compose.waitUntil(5_000) { api.remoteBrowseRequests.isNotEmpty() }
+    compose.waitForIdle()
+    compose.onNodeWithTag(remoteItemTag("m1")).assertIsFocused()
+    compose.onRoot().performKeyInput { pressKey(Key.DirectionRight) }
+    compose.waitForIdle()
+    compose.onRoot().performKeyInput { pressKey(Key.DirectionRight) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(remoteItemTag("m3")).assertIsFocused()
+
+    compose.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
+    compose.waitForIdle()
+    compose.onNodeWithTag("detail").assertIsFocused()
+
+    val nearest = compose.onNodeWithTag(remoteItemTag("m1")).fetchSemanticsNode().config[SemanticsActions.RequestFocus]
+    focusNearest = { nearest.action?.invoke() }
+    detail = false
+    compose.waitForIdle()
+    compose.onNodeWithTag(remoteItemTag("m3")).assertIsFocused()
+  }
 }

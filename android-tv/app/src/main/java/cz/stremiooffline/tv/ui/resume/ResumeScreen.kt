@@ -1,7 +1,6 @@
 package cz.stremiooffline.tv.ui.resume
 
 import androidx.annotation.StringRes
-import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -14,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -38,9 +38,12 @@ import cz.stremiooffline.tv.data.progressFraction
 import cz.stremiooffline.tv.ui.catalog.CatalogDetailArgs
 import cz.stremiooffline.tv.ui.components.CardRowInset
 import cz.stremiooffline.tv.ui.components.FocusButton
+import cz.stremiooffline.tv.ui.components.LoadError
 import cz.stremiooffline.tv.ui.components.FocusButtonKind
 import cz.stremiooffline.tv.ui.components.ShimmerCards
 import cz.stremiooffline.tv.ui.components.WideCard
+import cz.stremiooffline.tv.ui.components.SettleOnReturn
+import cz.stremiooffline.tv.ui.components.gridFocusGroup
 import cz.stremiooffline.tv.ui.components.leftToNeighbour
 import cz.stremiooffline.tv.ui.detail.DetailData
 import cz.stremiooffline.tv.ui.detail.RemoteDetailData
@@ -82,6 +85,9 @@ fun ResumeRoute(
   val gridFocus = remember { FocusRequester() }
   val filterFocus = remember { ResumeFilter.entries.associateWith { FocusRequester() } }
   val cardFocus = remember { mutableMapOf<String, FocusRequester>() }
+  // Read while composing: a closing detail first hands focus to the first card, which would then
+  // be the remembered one.
+  val selectedKey = viewModel.selectedKey
 
   // The remembered card takes focus once the rows land; an empty filter leaves the remote on its chip.
   LaunchedEffect(state.loading, state.filter, state.items.size, restoreToken, refreshToken) {
@@ -91,7 +97,7 @@ fun ResumeRoute(
       runCatching { filterFocus.getValue(state.filter).requestFocus() }
       return@LaunchedEffect
     }
-    val wanted = viewModel.selectedKey.takeIf { it in keys } ?: keys.first()
+    val wanted = selectedKey.takeIf { it in keys } ?: keys.first()
     runCatching { (cardFocus[wanted] ?: gridFocus).requestFocus() }
   }
 
@@ -130,16 +136,19 @@ fun ResumeRoute(
     Box(Modifier.weight(1f).fillMaxWidth()) {
       when {
         state.loading -> ShimmerCards()
-        state.error -> ResumeError(onRetry = { viewModel.retry() })
+        state.error -> LoadError(onRetry = { viewModel.retry() })
         state.items.isEmpty() -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
           Text(stringResource(filterEmptyTitle(state.filter)), color = Tokens.Text, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
           Text(stringResource(filterEmptyText(state.filter)), color = Tokens.Muted, fontSize = 12.sp)
         }
         else -> BoxWithConstraints(Modifier.fillMaxSize()) {
           val columns = (((maxWidth.value + 18f) / 208f).toInt()).coerceAtLeast(1)
+          val grid = rememberLazyGridState()
+          SettleOnReturn(grid, restoreToken, selectedKey)
           LazyVerticalGrid(
+            state = grid,
             columns = GridCells.Fixed(columns),
-            modifier = Modifier.focusRequester(gridFocus).focusGroup(),
+            modifier = Modifier.focusRequester(gridFocus).gridFocusGroup(),
             contentPadding = PaddingValues(start = CardRowInset, top = 10.dp, end = CardRowInset, bottom = 40.dp),
             horizontalArrangement = Arrangement.spacedBy(18.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
@@ -211,11 +220,4 @@ private fun filterEmptyText(filter: ResumeFilter): Int = when (filter) {
   ResumeFilter.All -> R.string.resume_empty_all_text
   ResumeFilter.Movies -> R.string.resume_empty_movies_text
   ResumeFilter.Series -> R.string.resume_empty_series_text
-}
-
-@Composable
-private fun ResumeError(onRetry: () -> Unit) {
-  Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-    FocusButton(stringResource(R.string.tv_try_again), onClick = onRetry, kind = FocusButtonKind.Primary)
-  }
 }

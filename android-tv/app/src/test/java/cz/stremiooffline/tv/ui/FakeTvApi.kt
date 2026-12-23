@@ -50,6 +50,7 @@ import cz.stremiooffline.tv.data.MarkWatchedDto
 import cz.stremiooffline.tv.data.MediaDto
 import cz.stremiooffline.tv.data.MetaDto
 import cz.stremiooffline.tv.data.NextFileDto
+import cz.stremiooffline.tv.data.NetworkPlace
 import cz.stremiooffline.tv.data.PersonFilmographyDto
 import cz.stremiooffline.tv.data.PersonSearchDto
 import cz.stremiooffline.tv.data.PersonTitleResolutionDto
@@ -78,6 +79,7 @@ import cz.stremiooffline.tv.data.SearchableCatalogDto
 import cz.stremiooffline.tv.data.SeasonRatingsDto
 import cz.stremiooffline.tv.data.SettingsResponse
 import cz.stremiooffline.tv.data.SubtitleStyleDto
+import cz.stremiooffline.tv.data.SubtitleSyncDto
 import cz.stremiooffline.tv.data.ShuffleNextDto
 import cz.stremiooffline.tv.data.ShuffleStartDto
 import cz.stremiooffline.tv.data.SidecarFetch
@@ -85,6 +87,7 @@ import cz.stremiooffline.tv.data.SidecarSeekDto
 import cz.stremiooffline.tv.data.SourceDto
 import cz.stremiooffline.tv.data.SourceProfileDto
 import cz.stremiooffline.tv.data.StreamDto
+import cz.stremiooffline.tv.data.TitleStatusDto
 import cz.stremiooffline.tv.data.ForgetOutcome
 import cz.stremiooffline.tv.data.SwitchOutcome
 import cz.stremiooffline.tv.data.StreamSourceDto
@@ -162,6 +165,14 @@ open class FakeTvApi : TvApi, ProfileApi {
   var addToListFailure: ApiError? = null
   var addToListGate: CompletableDeferred<Unit>? = null
   var removeFromListFailure: ApiError? = null
+  var titleStatusValue: TitleStatusDto = TitleStatusDto()
+  val titleStatusAnswers: ArrayDeque<TitleStatusDto> = ArrayDeque()
+  val titleStatusRequests: MutableList<Pair<String, String>> = mutableListOf()
+  val setTitleStatusRequests: MutableList<TitleStatusPut> = mutableListOf()
+  var titleStatusFailure: ApiError? = null
+  var titleStatusGate: CompletableDeferred<Unit>? = null
+  var setTitleStatusFailure: ApiError? = null
+  var setTitleStatusGate: CompletableDeferred<Unit>? = null
   var resumeValue: ResumePage = ResumePage(emptyList(), 0, false)
   /** Per-skip answers; a skip not listed falls back to [resumeValue], so a test can page. */
   var resumePages: MutableMap<Int, ResumePage> = mutableMapOf()
@@ -247,6 +258,7 @@ open class FakeTvApi : TvApi, ProfileApi {
   var addonsFailure: ApiFailure? = null
   var settingsValue: SettingsResponse = SettingsResponse()
   var settingsCalls = 0
+  var announceDeviceNameCalls = 0
   /** The account's own settings read (`GET /api/settings`); a patch failure is its own field. */
   var settingsReadFailure: ApiFailure? = null
   /** Held open until the test releases it, so a settings answer can land late. */
@@ -256,6 +268,10 @@ open class FakeTvApi : TvApi, ProfileApi {
   var settingFlagPatches: MutableList<Pair<String, Boolean>> = mutableListOf()
   /** When set, every `updateSettings()` throws it instead of answering. */
   var settingsFailure: ApiFailure? = null
+
+  override suspend fun announceDeviceName() {
+    announceDeviceNameCalls++
+  }
   /** Keyed by the 0-based `updateSettings()` call: that one call waits for its gate, then fails. */
   val settingsPatchGates: MutableMap<Int, CompletableDeferred<Unit>> = mutableMapOf()
   val settingsPatchFailuresAt: MutableMap<Int, ApiFailure> = mutableMapOf()
@@ -278,6 +294,9 @@ open class FakeTvApi : TvApi, ProfileApi {
     preset?.let { AvatarDto(kind = "preset", id = it) }
   }
   var serverVersionValue: String = "0.5.36"
+  var networkValue: Boolean = false
+  var networkFailure: ApiError? = null
+  var networkCalls = 0
   override var serverAddress: String = "http://server:8090"
   var progressEntries: List<ProgressEntryDto> = emptyList()
   var progressListCalls = 0
@@ -497,6 +516,28 @@ open class FakeTvApi : TvApi, ProfileApi {
     return listSummaries
       .filter { summary -> listItems[summary.id].orEmpty().any { it.type == type && it.id == id } }
       .map { it.id }
+  }
+
+  override suspend fun titleStatus(type: String, id: String): TitleStatusDto {
+    titleStatusRequests += type to id
+    val next = titleStatusAnswers.removeFirstOrNull() ?: titleStatusValue
+    titleStatusGate?.await()
+    titleStatusFailure?.let { throw it }
+    return next
+  }
+
+  override suspend fun setTitleStatus(
+    type: String,
+    id: String,
+    status: String?,
+    name: String?,
+  ): TitleStatusDto {
+    setTitleStatusRequests += TitleStatusPut(type, id, status, name)
+    setTitleStatusGate?.await()
+    setTitleStatusFailure?.let { throw it }
+    return titleStatusValue.copy(enabled = true, status = status, explicit = status != null).also {
+      titleStatusValue = it
+    }
   }
 
   override suspend fun addToList(id: String, item: ListItemView): ListItemView {
@@ -874,6 +915,13 @@ open class FakeTvApi : TvApi, ProfileApi {
 
   override suspend fun serverVersion(): String = serverVersionValue
 
+  override suspend fun network(): Boolean {
+    networkCalls += 1
+    networkFailure?.let { throw it }
+    NetworkPlace.note(networkValue)
+    return networkValue
+  }
+
   override suspend fun trackers(): TrackerOverviewDto = throw ApiError(ApiFailure.NotFound)
 
   override suspend fun updateSettings(field: String, value: String): SettingsResponse {
@@ -889,6 +937,7 @@ open class FakeTvApi : TvApi, ProfileApi {
       "subtitleLanguage" -> settingsValue.copy(subtitleLanguage = value)
       "secondSubtitleLanguage" -> settingsValue.copy(secondSubtitleLanguage = value)
       "streamSort" -> settingsValue.copy(streamSort = value)
+      "streamSortAway" -> settingsValue.copy(streamSortAway = value.ifBlank { null })
       "startView" -> settingsValue.copy(startView = value)
       "upNextAt" -> settingsValue.copy(upNextAt = value)
       "stillWatching" -> settingsValue.copy(stillWatching = value)
@@ -903,6 +952,7 @@ open class FakeTvApi : TvApi, ProfileApi {
     settingsFailure?.let { throw ApiError(it) }
     settingsValue = when (field) {
       "skipSegmentsAuto" -> settingsValue.copy(skipSegmentsAuto = value)
+      "subtitleAutoSync" -> settingsValue.copy(subtitleAutoSync = value)
       "hideSpoilers" -> settingsValue.copy(hideSpoilers = value)
       "skipBackSubtitles" -> settingsValue.copy(skipBackSubtitles = value)
       "subtitleMenuPreferredOnly" -> settingsValue.copy(subtitleMenuPreferredOnly = value)
@@ -1286,15 +1336,40 @@ open class FakeTvApi : TvApi, ProfileApi {
   var subtitlesValue: List<AddonSubtitleDto> = emptyList()
   val subtitlesRequests: MutableList<Pair<String, String>> = mutableListOf()
 
-  override suspend fun subtitleText(id: String, offset: Double, delay: Double, lang: String?): String? {
+  override suspend fun subtitleText(
+    id: String,
+    offset: Double,
+    delay: Double,
+    lang: String?,
+    sync: Double,
+    stretch: Double,
+  ): String? {
     subtitleTextRequests += Triple(id, offset, delay)
     subtitleTextLanguages += lang
+    subtitleTextCorrections += sync to stretch
     return subtitleTextValue
   }
 
   var subtitleTextValue: String? = null
   val subtitleTextRequests: MutableList<Triple<String, Double, Double>> = mutableListOf()
   val subtitleTextLanguages: MutableList<String?> = mutableListOf()
+  val subtitleTextCorrections: MutableList<Pair<Double, Double>> = mutableListOf()
+
+  var subtitleSyncValue = SubtitleSyncDto(outcome = "unsure")
+  var subtitleSyncFailure: ApiFailure? = null
+  val subtitleSyncRequests: MutableList<SubtitleSyncCall> = mutableListOf()
+
+  override suspend fun subtitleSync(
+    sessionId: String,
+    subtitleId: String,
+    lang: String?,
+    audioTrack: Int,
+    label: String?,
+  ): SubtitleSyncDto {
+    subtitleSyncRequests += SubtitleSyncCall(sessionId, subtitleId, lang, audioTrack, label)
+    subtitleSyncFailure?.let { throw ApiError(it) }
+    return subtitleSyncValue
+  }
 
   override suspend fun libraryNext(sourceId: String): NextFileDto? {
     libraryNextRequests += sourceId
@@ -1443,6 +1518,13 @@ data class FollowCreateRequest(
   val addonKey: String?,
 )
 
+data class TitleStatusPut(
+  val type: String,
+  val id: String,
+  val status: String?,
+  val name: String?,
+)
+
 data class CatalogRequest(val addonKey: String, val type: String, val id: String, val skip: Int, val genre: String?)
 
 data class CatalogPageRequest(
@@ -1459,6 +1541,14 @@ fun catalogPageKey(addonKey: String, type: String, id: String, extra: Map<String
 
 /** What one start asked the server for: a null language is one the account's settings decide. */
 data class StartLanguages(val audio: String?, val subtitle: String?, val subtitleOff: Boolean)
+
+data class SubtitleSyncCall(
+  val sessionId: String,
+  val subtitleId: String,
+  val lang: String?,
+  val audioTrack: Int,
+  val label: String?,
+)
 
 data class BrowseRequest(val path: String?, val limit: Int, val skip: Int, val query: String)
 

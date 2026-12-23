@@ -516,6 +516,7 @@ IMDb, Letterboxd and Trakt lists added to MDBList use the same path.
 
 The same menu imports the CSV exports from IMDb lists and watchlists and from
 Letterboxd lists and data exports. IMDb rows use their IMDb ids directly.
+A file a spreadsheet saved again, with semicolons or tabs, is read the same way.
 Letterboxd rows are matched through TMDB and require a TMDB key. An import
 creates an ordinary list or adds to one of the caller's unlinked lists, counts
 duplicates and titles that did not fit, and lists a sample of unmatched titles.

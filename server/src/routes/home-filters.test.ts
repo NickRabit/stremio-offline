@@ -110,6 +110,7 @@ async function mount(t: TestContext, options: { libraries?: LibraryRecord[]; now
     personal: {
       pathVisible: () => true,
       titleArtwork: async () => ({}),
+      droppedTitles: () => new Map(),
     },
     remotePersonal: { assertCardsCurrent: () => undefined },
     authorityOf: () => ({ actor: { id: ALICE, secret: "unused" }, assertCurrent: () => undefined }),

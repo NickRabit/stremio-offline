@@ -76,6 +76,7 @@ import cz.stremiooffline.tv.ui.components.CardRowInset
 import cz.stremiooffline.tv.ui.components.FocusButton
 import cz.stremiooffline.tv.ui.components.FocusButtonKind
 import cz.stremiooffline.tv.ui.components.PosterCard
+import cz.stremiooffline.tv.ui.components.gridFocusGroup
 import cz.stremiooffline.tv.ui.detail.RemoteDetailData
 import cz.stremiooffline.tv.ui.sessionImageLoader
 import cz.stremiooffline.tv.ui.theme.Tokens
@@ -399,7 +400,7 @@ private fun GlobalResultGrid(
     LazyVerticalGrid(
       columns = GridCells.Fixed(columns),
       state = gridState,
-      modifier = Modifier.focusRequester(gridFocus).focusGroup(),
+      modifier = Modifier.focusRequester(gridFocus).gridFocusGroup(),
       contentPadding = PaddingValues(start = CardRowInset, top = 10.dp, end = CardRowInset, bottom = 40.dp),
       horizontalArrangement = Arrangement.spacedBy(18.dp),
       verticalArrangement = Arrangement.spacedBy(14.dp),

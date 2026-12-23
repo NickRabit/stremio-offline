@@ -11,6 +11,8 @@ export interface PagedList<T, F> {
   busy: boolean;
   loadingMore: boolean;
   hasMore: boolean;
+  /** The last first-page read failed, so an empty list says nothing about what is stored. */
+  failed: boolean;
   /** Re-reads the first page of the current filter, keeping the cards until it lands. */
   refresh: () => Promise<void>;
   /** Asks for the next page of the current filter; ignored while one is outstanding. */
@@ -26,6 +28,7 @@ interface StoredList<T, F> {
   busy: boolean;
   loadingMore: boolean;
   active: boolean;
+  failed: boolean;
 }
 
 export function usePagedList<T, F>(options: {
@@ -42,6 +45,7 @@ export function usePagedList<T, F>(options: {
     busy: active,
     loadingMore: false,
     active,
+    failed: false,
   }));
   const storedRef = useRef(stored);
   storedRef.current = stored;
@@ -92,6 +96,7 @@ export function usePagedList<T, F>(options: {
       busy: true,
       loadingMore: false,
       active: true,
+      failed: false,
     }));
     return read().then(
       (page) => {
@@ -105,6 +110,7 @@ export function usePagedList<T, F>(options: {
             busy: false,
             loadingMore: false,
             active: true,
+            failed: false,
           };
         });
       },
@@ -113,7 +119,7 @@ export function usePagedList<T, F>(options: {
         onErrorRef.current(error);
         setStored((current) => {
           if (!mountedRef.current || generation !== generationRef.current) return current;
-          return { ...current, busy: false, loadingMore: false, active: true };
+          return { ...current, busy: false, loadingMore: false, active: true, failed: true };
         });
       },
     );
@@ -186,6 +192,7 @@ export function usePagedList<T, F>(options: {
     busy: active && (!current || stored.busy),
     loadingMore: active && current && stored.loadingMore,
     hasMore: items.length < total,
+    failed: active && current && stored.failed,
     refresh,
     loadMore,
   };

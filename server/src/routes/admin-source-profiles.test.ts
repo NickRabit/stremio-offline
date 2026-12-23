@@ -7,7 +7,7 @@ import path from "node:path";
 import { test } from "node:test";
 import express from "express";
 import { DeviceTransfers } from "../device-transfers.js";
-import { DownloadQueue, type DownloadSelection, type PendingAdmissionOutcome, type PendingAdmissionRequest } from "../downloads.js";
+import { DownloadQueue, type DownloadJob, type DownloadSelection, type PendingAdmissionOutcome, type PendingAdmissionRequest } from "../downloads.js";
 import { ForbiddenError, roleMiddleware } from "../roles.js";
 import { RestrictedError, restrictedMiddleware } from "../restricted.js";
 import type { DownloadStatus } from "../api-types.js";
@@ -224,7 +224,7 @@ const mount = async (options: {
       retry: async () => undefined,
       move: async () => undefined,
       remove: async () => undefined,
-      clearCompleted: async () => undefined,
+      clearCompleted: async (_include?: (job: Readonly<DownloadJob>) => boolean) => undefined,
       add: async () => ({ id: "job-1", target: "" }),
     };
     const downloadDeps: DownloadsDeps = {
@@ -771,6 +771,8 @@ test("deleting a variant clears preferences while follows and queued snapshots k
     state.userData![OTHER]!.prefs.downloadSourceProfile = VARIANT;
     state.userData![OTHER]!.prefs.followSourceProfile = VARIANT;
     state.userData![MEMBER]!.prefs.streamSort = `rule:${VARIANT}`;
+    state.userData![MEMBER]!.prefs.streamSortAway = `rule:${VARIANT}`;
+    state.userData![OTHER]!.prefs.streamSortAway = "size-asc";
     state.userData![MEMBER]!.prefs.defaultRulesProfileId = VARIANT;
     state.userData![OTHER]!.prefs.streamSort = "size-desc";
   });
@@ -845,6 +847,8 @@ test("deleting a variant clears preferences while follows and queued snapshots k
   );
   // A source order naming the deleted rules falls back to Balanced; any other order stays.
   assert.equal(harness.store.userData(MEMBER).prefs.streamSort, `rule:${SOURCE_PROFILE_IDS.balanced}`);
+  assert.equal(Object.hasOwn(harness.store.userData(MEMBER).prefs, "streamSortAway"), false);
+  assert.equal(harness.store.userData(OTHER).prefs.streamSortAway, "size-asc");
   assert.equal(Object.hasOwn(harness.store.userData(MEMBER).prefs, "defaultRulesProfileId"), false);
   assert.equal(harness.store.userData(OTHER).prefs.streamSort, "size-desc");
   assert.deepEqual(followStore.get(follow.id)?.autoDownload?.sourceProfile, {

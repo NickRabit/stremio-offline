@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
@@ -25,7 +26,11 @@ import cz.stremiooffline.tv.data.HomeRowDto
 import cz.stremiooffline.tv.ui.FakeTvApi
 import cz.stremiooffline.tv.ui.catalog.TagSearchField
 import cz.stremiooffline.tv.ui.home.homeCardTag
-import cz.stremiooffline.tv.ui.settings.TagSettingsRowServer
+import cz.stremiooffline.tv.ui.settings.SettingsSection
+import cz.stremiooffline.tv.ui.settings.openSettings
+import cz.stremiooffline.tv.ui.settings.goToSetting
+import cz.stremiooffline.tv.ui.settings.TagSettingsRowSubtitle
+import cz.stremiooffline.tv.ui.settings.settingsSectionTag
 import kotlinx.serialization.json.JsonObject
 import org.junit.After
 import org.junit.Before
@@ -98,6 +103,26 @@ class ShellContentFocusIntegrationTest {
   }
 
   @Test
+  fun `down from the only library row stays on that row`() {
+    val api = FakeTvApi().apply {
+      pages[null] = BrowseResult("", listOf(BrowseItem.Library(path = "Films", name = "Films")), 1, false)
+    }
+    mount(Section.Library, api)
+    compose.waitUntil(5_000) {
+      compose.onAllNodes(androidx.compose.ui.test.hasTestTag("all_local:Films")).fetchSemanticsNodes().isNotEmpty()
+    }
+    compose.onNodeWithTag(railTag(Section.Library)).performSemanticsAction(SemanticsActions.RequestFocus)
+    compose.waitForIdle()
+    compose.onNodeWithTag(railTag(Section.Library)).performKeyInput { pressKey(Key.DirectionRight) }
+    compose.waitForIdle()
+    compose.onNodeWithTag("all_local:Films").assertIsFocused()
+
+    compose.onNodeWithTag("all_local:Films").performKeyInput { pressKey(Key.DirectionDown) }
+    compose.waitForIdle()
+    compose.onNodeWithTag("all_local:Films").assertIsFocused()
+  }
+
+  @Test
   fun `Home rail enters the real first card and left returns`() {
     val api = FakeTvApi()
     val card = HomeCard.ResumeFile(key = "k1", title = "First", path = "Films/First.mkv")
@@ -121,12 +146,43 @@ class ShellContentFocusIntegrationTest {
   }
 
   @Test
-  fun `Account rail enters its own first row without a second boundary requester`() {
+  fun `Account rail enters the open section without a second boundary requester`() {
     val api = FakeTvApi()
     mount(Section.Account, api)
     compose.waitUntil(5_000) {
-      compose.onAllNodes(androidx.compose.ui.test.hasTestTag(TagSettingsRowServer)).fetchSemanticsNodes().isNotEmpty()
+      compose.onAllNodes(androidx.compose.ui.test.hasTestTag(settingsSectionTag(SettingsSection.Account))).fetchSemanticsNodes().isNotEmpty()
     }
-    rightIntoAndLeftBack(Section.Account, TagSettingsRowServer)
+    rightIntoAndLeftBack(Section.Account, settingsSectionTag(SettingsSection.Account))
+
+    // The list keeps the section it was left on.
+    compose.onNodeWithTag(railTag(Section.Account)).performKeyInput { pressKey(Key.DirectionRight) }
+    compose.waitForIdle()
+    compose.openSettings(SettingsSection.Playback)
+    rightIntoAndLeftBack(Section.Account, settingsSectionTag(SettingsSection.Playback))
+  }
+
+  @Test
+  fun `a held Left stops at the settings sections`() {
+    mount(Section.Account, FakeTvApi())
+    compose.goToSetting(TagSettingsRowSubtitle)
+    compose.onRoot().performKeyInput {
+      keyDown(Key.DirectionLeft)
+      advanceEventTime(1_000)
+      keyUp(Key.DirectionLeft)
+    }
+    compose.waitForIdle()
+    compose.onNodeWithTag(settingsSectionTag(SettingsSection.Languages)).assertIsFocused()
+  }
+
+  @Test
+  fun `Left from a settings row returns to its section and only then to the rail`() {
+    mount(Section.Account, FakeTvApi())
+    compose.goToSetting(TagSettingsRowSubtitle)
+    compose.onNodeWithTag(TagSettingsRowSubtitle).performKeyInput { pressKey(Key.DirectionLeft) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(settingsSectionTag(SettingsSection.Languages)).assertIsFocused()
+    compose.onNodeWithTag(settingsSectionTag(SettingsSection.Languages)).performKeyInput { pressKey(Key.DirectionLeft) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(railTag(Section.Account)).assertIsFocused()
   }
 }

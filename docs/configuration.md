@@ -41,6 +41,51 @@ reachable only through that proxy. A request whose client cannot be determined i
 by the proxy's address and logged as `unresolved`, and first-run setup and the desktop's
 local checks always use the real connection, never these headers.
 
+## Home network
+
+Private addresses always count as home: loopback, RFC 1918, link-local and IPv6 ULA
+addresses. An administrator can add more single addresses or CIDR ranges, one per line,
+under **Settings → Server → Away from home → Home network**. The server normalizes and
+de-duplicates them, keeps at most 64, and refuses ranges that would include every address.
+
+- **NAS port publishing** that keeps the client's source address, such as iptables DNAT or
+  Docker's default IPv4 publishing, needs no range: the server sees the client's own
+  private address.
+- **Docker Desktop on macOS or Windows, and Docker's userland proxy**, replace every
+  client's source address with the gateway's private address. Every client therefore
+  counts as home. Trusting that Docker gateway as a proxy is wrong: it is not a proxy and
+  sends no forwarded client address, so do not add it to `TRUST_PROXY`.
+- **A reverse proxy or tunnel on a private address without `TRUST_PROXY`** makes every
+  client count as home. Set `TRUST_PROXY` to that proxy so the server can use the real
+  client address instead.
+- **A reverse proxy on a public address without `TRUST_PROXY`** makes every client count as
+  away.
+- **VPN:** a VPN that gives clients RFC 1918 addresses counts as home without extra
+  configuration. A carrier-grade NAT VPN in `100.64.0.0/10` counts as away until its range
+  is added. Add the VPN's own subnet, not the whole `100.64.0.0/10`, when that subnet is
+  known.
+- **IPv6 at home:** devices reaching the server through global IPv6 addresses count as away
+  until the home prefix is added. A residential prefix can change; update the range when it
+  does.
+
+Check the result with a phone on mobile data. Under **Settings → Account → Signed-in
+devices** the phone must show as away from home, while a computer at home shows as home. If
+every device shows as home, the server sees one shared address; review the deployment cases
+above.
+
+Administrators can also set a **quality limit away from home** under
+**Settings → Server → Away from home**: No limit, 1080p, 720p or 480p. No limit is the
+server default. An adult account can choose its own value under **Settings → Playback**,
+higher than the server default too, or inherit it. A child account cannot: an administrator
+sets its value under **Settings → Users**, where the same choice exists for every account. The limit applies only to playback started away from home and only
+when the server has confirmed an encoder.
+
+It is a resolution limit with a best-effort bitrate target. VideoToolbox, NVENC, Media
+Foundation and libx264 honour the target bitrate; VAAPI without bitrate control falls back
+to constant quality, so the limit caps only the resolution there. The limit is a playback
+convenience, not an access control: downloads, AirPlay, the Samsung TV addon and external
+players given a media link receive the original bytes by design.
+
 ## Logging
 
 | Variable | Default | Meaning |
@@ -80,7 +125,7 @@ What secure mode covers, and what it deliberately leaves out:
 | --- | --- | --- |
 | `IMAGE_CACHE_MB` | `512` | Disk the cached artwork may take before the oldest images are dropped. |
 | `IMAGE_CACHE_TTL_DAYS` | `0` | Age at which a cached image is dropped even while the cache is under its limit. `0` keeps the limit as the only rule. |
-| `IMAGE_CACHE_INDEX_TTL_DAYS` | `90` | Days after which an unused link to a remote image, with no cached bytes, is forgotten. `0` keeps links forever. |
+| `IMAGE_CACHE_INDEX_TTL_DAYS` | `90` | Days after which an unused link to a remote image, with no cached bytes, is forgotten. `0` keeps links whatever their age; past 200,000 links without bytes the oldest go anyway. |
 | `IMAGE_MEMORY_MB` | `32` | Process memory in front of the cached catalogue images. A hit is served without touching the disk; `0` turns the layer off. |
 
 The byte limit and `IMAGE_CACHE_TTL_DAYS` govern the cached **image data**;

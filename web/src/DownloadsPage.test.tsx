@@ -62,6 +62,8 @@ afterEach(() => {
 });
 
 type RenderOptions = {
+  known?: boolean;
+  failed?: boolean;
   window?: DownloadWindowState | null;
   refresh?: () => Promise<void>;
   speedLimitMbps?: number | null;
@@ -76,6 +78,8 @@ const renderDownloads = async (jobs: Download[], options: RenderOptions = {}) =>
   await act(async () => {
     root.render(<Downloads
       jobs={jobs}
+      known={options.known}
+      failed={options.failed}
       deviceTransfers={[]}
       libraries={[]}
       halt={null}
@@ -105,6 +109,18 @@ const changeInput = async (input: HTMLInputElement, value: string) => {
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
 };
+
+describe("Downloads before the queue is known", () => {
+  it("offers another try once the read failed instead of loading for ever", async () => {
+    await renderDownloads([], { known: false });
+    expect(host.querySelector(".loading")).not.toBeNull();
+    const refresh = await renderDownloads([], { known: false, failed: true });
+    expect(host.querySelector(".loading")).toBeNull();
+    expect(host.querySelector(".empty h3")?.textContent).toBe("The downloads could not be loaded.");
+    await click(host.querySelector(".empty button"));
+    expect(refresh).toHaveBeenCalledOnce();
+  });
+});
 
 describe("Downloads origin", () => {
   it("labels an unknown remote origin as a media server", async () => {
@@ -347,7 +363,7 @@ describe("Downloads page", () => {
     expect(host.contains(dialog)).toBe(false);
     expect(dialog?.textContent).toContain("1 unfinished download");
     expect(dialog?.textContent).toContain("1 completed download");
-    expect(dialog?.textContent).toContain("Partial data to delete: 1 kB.");
+    expect(dialog?.textContent).toContain("Partial data to delete: 1\u00a0kB.");
     expect(dialog?.textContent).toContain("1 episode of a followed series");
 
     await renderDownloads([
@@ -421,6 +437,19 @@ describe("Downloads page", () => {
     expect(document.body.querySelector(".dl-remove-card")?.textContent).toContain("Remove 1 item?");
     await click(document.body.querySelector(".dl-remove-card .primary.danger"));
     await vi.waitFor(() => expect(bulk).toHaveBeenCalledWith("remove", ["alpha"], expect.any(String)));
+  });
+
+  it("asks before it clears the whole finished history", async () => {
+    const clear = vi.spyOn(api, "clearCompleted").mockResolvedValue(undefined);
+    await renderDownloads([
+      job({ id: "alpha", title: "Alpha", status: "completed", completedAt: "2026-01-02T00:00:00.000Z" }),
+      job({ id: "beta", title: "Beta", status: "completed", order: 1, completedAt: "2026-01-02T00:00:00.000Z" }),
+    ], { admin: true });
+    await click([...host.querySelectorAll<HTMLButtonElement>(".dl-sec-action")].find((button) => button.textContent === "Clear completed") ?? null);
+    expect(clear).not.toHaveBeenCalled();
+    expect(document.body.querySelector(".dl-remove-card")?.textContent).toContain("Remove 2 items?");
+    await click(document.body.querySelector(".dl-remove-card .primary.danger"));
+    await vi.waitFor(() => expect(clear).toHaveBeenCalledOnce());
   });
 
   it("closes a row menu once a refresh moves its row out of the page", async () => {

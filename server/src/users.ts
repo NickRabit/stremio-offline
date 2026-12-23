@@ -127,6 +127,7 @@ export interface UserData {
   progress: Record<string, unknown>;
   watchedSeries: Record<string, unknown>;
   watchedTitles: Record<string, unknown>;
+  titleStatus?: Record<string, unknown>;
   /** Watched state per film and episode. Key: watchedItemKey(kind, titleId, season, episode). */
   watched?: Record<string, unknown>;
   /** Per series, the episode up to which the account counted as having seen everything
@@ -342,7 +343,7 @@ export interface MigratableState {
 export const PERSONAL_SETTINGS = [
   "uiLanguage", "audioLanguage", "secondAudioLanguage", "subtitleLanguage", "secondSubtitleLanguage", "downloadTitleLanguage",
   "mergeByName", "streamSort", "trackProgress", "showResumeRow",
-  "upNextAt", "skipSegmentsAuto", "hideSpoilers", "skipBackSubtitles", "subtitleMenuPreferredOnly", "stillWatching",
+  "upNextAt", "skipSegmentsAuto", "subtitleAutoSync", "hideSpoilers", "skipBackSubtitles", "subtitleMenuPreferredOnly", "stillWatching",
   "subtitleStyle", "subtitleStyleHdr",
   "tileSize", "catalogTileSize", "libraryTileSize", "favoritesTileSize", "resumeTileSize", "followingTileSize", "catalogTileShape", "catalogOpen", "resumeOpen", "libraryTileShape", "favoritesTileShape", "resumeTileShape", "followingTileShape", "listsTileShape", "homeTileShape", "searchTileShape",
   "startView",
@@ -351,6 +352,8 @@ export const PERSONAL_SETTINGS = [
   "downloadSourceProfile",
   "followSourceProfile",
   "defaultRulesProfileId",
+  "remoteQuality",
+  "streamSortAway",
 ] as const;
 
 export interface UserMigration { migrated: boolean; userId?: string }
@@ -447,7 +450,7 @@ export const newUserPermissions = (): UserPermissions =>
   ({ downloadToLibrary: false, downloadToDevice: true });
 
 export const emptyUserData = (): UserData =>
-  ({ prefs: {}, favorites: [], watchlist: {}, progress: {}, watchedSeries: {}, watchedTitles: {} });
+  ({ prefs: {}, favorites: [], watchlist: {}, progress: {}, watchedSeries: {}, watchedTitles: {}, titleStatus: {} });
 
 /** Whether a stored feed token is the presented one. Equal-length bytes go through
  *  `timingSafeEqual`; a token of another length is answered by that length alone, which is

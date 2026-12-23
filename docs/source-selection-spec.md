@@ -510,6 +510,14 @@ the active rule. Each account also chooses default rules for manual downloads an
 (Settings → Sources). "To library" saves the selected source; its arrow opens the rules dialog
 for that film or episode, which also offers the selected source.
 
+Away from the home networks (`homeNetworks`, the same test as the remote bitrate cap) playback
+uses a second order, `streamSortAway`, for the account and per device; both default to "the same
+as at home". The order in force is the device's away order, then the account's, then the home
+order. The server tells a client where it is through `GET /api/network` and an `x-network` header
+on the source listings. When the away order leaves nothing that meets or may meet it, Play takes
+what the home order would have picked, arranged by that order. Downloads and follows never read
+it. Design: [source-rule-away-spec.md](source-rule-away-spec.md).
+
 The next episode of a catalogue play chooses the same way while the source playing now was chosen
 by the rule: under a rule sort it ranks that episode's library copies with its addon rows and
 takes the first that meets, then the first unverified, and a library copy plays as a local file.

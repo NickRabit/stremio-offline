@@ -1,34 +1,41 @@
 import { enterPlayerFullscreen, exitPlayerFullscreen, playerIsFullscreen, supportsPlayerFullscreen } from "./player-fullscreen";
 import { exitPictureInPicture, inPictureInPicture, nativeVideoPresentation, pictureInPictureFacts, pictureInPictureSupported, togglePictureInPicture } from "./player-presentation";
 import type Hls from "hls.js";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { AudioLines, Captions, CaptionsOff, Check, ChevronDown, Download, HardDrive, ListVideo, Star, Gauge, Maximize, Minimize, Pause, PictureInPicture2, Play, RectangleHorizontal, RotateCcw, RotateCw, Settings, SlidersHorizontal, SkipBack, SkipForward, Volume2, X } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { AudioLines, Captions, CaptionsOff, Check, ChevronDown, ChevronLeft, ChevronRight, Download, HardDrive, ListVideo, Star, Gauge, Maximize, Minimize, Pause, PictureInPicture2, Play, RectangleHorizontal, RotateCcw, RotateCw, Settings, SlidersHorizontal, SkipBack, SkipForward, Tv, Volume2, X, ZoomIn } from "lucide-react";
 import { ApiError, api, describeError, guardChildRequest, subtitleUrl } from "./api";
 import { useChildMode } from "./child-mode";
 import { hlsIfLoaded, loadHls } from "./hls-loader";
-import { watchSidecar } from "./player-sidecar";
+import { sidecarFrom, watchSidecar } from "./player-sidecar";
 import { label, languageCode, pickAddonSubtitle } from "./languages";
 import { hostOf, report } from "./diagnostics";
-import { releaseMediaElement, AHEAD_CATCHUP_MS, HLS_PLAYER_CONFIG, ignoreHlsErrorDuringRestart, planDecodeRecovery, planSeek, recordDecodeRecover, watchDirectStart, watchRemuxStart, waitForSeekable } from "./player-hls";
+import { releaseMediaElement, AHEAD_CATCHUP_MS, hlsPlayerConfig, ignoreHlsErrorDuringRestart, planDecodeRecovery, planSeek, recordDecodeRecover, watchDirectStart, watchRemuxStart, waitForSeekable } from "./player-hls";
 import { clampVolume, readVolume, writeVolume } from "./player-volume";
+import { formatZoom, parseZoom, readZoom, writeZoom, ZOOMS, type Zoom } from "./player-zoom";
 import { applySpeed, formatSpeed, parseSpeed, readSpeed, SPEEDS, stepSpeed, writeSpeed, type Speed } from "./player-speed";
 import { bindMediaSession, claimMediaSession, clearMediaSession, mediaPositionState, mediaSession, ownsMediaSession, releaseMediaSession, setMediaMetadata } from "./player-media-session";
 import { PlaybackWakeLock, screenWakeLock } from "./playback-wake-lock";
 import { initialPlaybackPosition, progressToSave } from "./player-progress";
 import { remoteVersionKey, versionSavedRow } from "./source-progress";
 import { SourceChooser } from "./SourceChooser";
+import type { StreamOrder } from "./streams";
 import type { LibrarySourceGroup, LibrarySourcePanel } from "./library-sources";
 import { detectCapabilities } from "./capabilities";
-import { t, useI18n, type Key } from "./i18n";
+import { languageName, t, useI18n, type Key } from "./i18n";
 import { CHANNELS, playingBadges } from "./player-badges";
 import { chapterAt, chapterLabel } from "./player-chapters";
 import { endsAt, formatTimeOfDay } from "./player-clock";
 import { activeSegment, fitSegments, introQueryOf, upNextPoint, type SegmentKind } from "./player-segments";
 import { shouldAskStillWatching, STILL_WATCHING_TIMEOUT_MS } from "./still-watching";
-import type { Capabilities, IntroSegments, PlaybackChapter, PlaybackMode, PlaybackSession, SourceProfile, StillWatching, Stream, Subtitle, Track, UpNextAt } from "./types";
+import { useLiveTv } from "./LiveTv";
+import { fmt, TimelineBar } from "./TimelineBar";
+import { tvRequest } from "./live-tv";
+import type { Capabilities, IntroSegments, LiveTitle, PlaybackChapter, PlaybackMode, PlaybackSession, SourceProfile, StillWatching, Stream, Subtitle, Track, UpNextAt } from "./types";
 import { toCssPx } from "./ui-scale";
 import { SubtitleText, effectiveSubtitleStyle, subtitleStyleVars, type SubtitleStyle } from "./subtitle-style";
 import { pickReplaySubtitle, replayAfterSkip, replayAtPosition, replayShowing, type SubtitleReplay } from "./subtitle-replay";
+import { readSound, soundEligible, writeSound, type SoundPrefs } from "./player-sound";
+import { elementCaptured, usePlayerSound } from "./use-player-sound";
 
 const SIDECAR_SEEK_DEBOUNCE_MS = 600;
 const SIDECAR_SEEK_RETRY_MS = [1_000, 2_000, 4_000, 8_000, 15_000];
@@ -44,6 +51,11 @@ interface PlaybackHandoff {
 }
 
 type SubtitleHandoff = Pick<PlaybackHandoff, "addonSubtitle" | "addonSubtitleIndex">;
+
+type AutoSync =
+  | { key: string; state: "measuring" }
+  | { key: string; state: "shifted"; sync: number; stretch: number; undone: boolean }
+  | { key: string; state: "inStep" | "unsure" };
 
 function carriedSubtitle(handoff: SubtitleHandoff | null, available: readonly Subtitle[]): Subtitle | null {
   if (!handoff?.addonSubtitle) return null;
@@ -67,10 +79,12 @@ export interface PlayerSources {
   onOpen: () => void;
   /** Starts another source at the position the one on screen reached. The position is 0 when the
    *  playing length says the new source cannot hold it. */
-  onSwitch: (stream: Stream, positionSeconds: number) => Promise<void> | void;
+  /** No position means the saved one: the source left never got as far as reading it. */
+  onSwitch: (stream: Stream, positionSeconds: number | undefined) => Promise<void> | void;
 }
 
-interface Props { previousTitle?: string; onPrevious?: () => Promise<boolean>; nextTitle?: string; nextBusy?: boolean; onNext?: () => Promise<boolean>; autoNext?: boolean; open: boolean; title: string; stream: Stream | null; subtitles: Subtitle[]; subtitleLanguage: string; secondSubtitleLanguage?: string; subtitleMenuPreferredOnly?: boolean; audioLanguage: string; onPreferences?: (preferences: { audioLanguage?: string; subtitleLanguage?: string | null }) => void; progressKey?: string; progressPoster?: string; progressAddonKey?: string; favorite?: boolean; fromBeginning?: boolean; onToggleFavorite?: () => void; onDownload: () => Promise<boolean>; onSaveElsewhere?: () => void; onDeviceDownload: () => Promise<boolean>; onProgressSaved?: (key: string) => void; onClose: () => void; upNextAt?: UpNextAt; skipSegmentsAuto?: boolean; skipBackSubtitles?: boolean; stillWatching?: StillWatching; shuffle?: boolean;
+interface Props { /** The title a television is asked for; a library file or a media-server version names itself. */
+  tvTitle?: LiveTitle | null; previousTitle?: string; onPrevious?: () => Promise<boolean>; nextTitle?: string; nextBusy?: boolean; onNext?: () => Promise<boolean>; autoNext?: boolean; open: boolean; title: string; stream: Stream | null; subtitles: Subtitle[]; subtitleLanguage: string; secondSubtitleLanguage?: string; subtitleMenuPreferredOnly?: boolean; subtitleAutoSync?: boolean; audioLanguage: string; onPreferences?: (preferences: { audioLanguage?: string; subtitleLanguage?: string | null }) => void; progressKey?: string; progressPoster?: string; progressAddonKey?: string; favorite?: boolean; fromBeginning?: boolean; onToggleFavorite?: () => void; onDownload: () => Promise<boolean>; onSaveElsewhere?: () => void; onDeviceDownload: () => Promise<boolean>; onProgressSaved?: (key: string) => void; onClose: () => void; upNextAt?: UpNextAt; skipSegmentsAuto?: boolean; skipBackSubtitles?: boolean; stillWatching?: StillWatching; shuffle?: boolean;
   /** The catalogue title on screen (`series:tt…:1:2`) when the progress key names a library file instead. */
   catalogueKey?: string;
   /** The playing title's sources; absent for a place that offers none at all. */
@@ -79,172 +93,22 @@ interface Props { previousTitle?: string; onPrevious?: () => Promise<boolean>; n
   startAtSeconds?: number;
   sourceProfiles?: SourceProfile[] | null;
   defaultSort?: string;
+  homeSort?: StreamOrder;
   subtitleStyle?: SubtitleStyle;
   subtitleStyleHdr?: SubtitleStyle;
 }
 
-const fmt = (seconds: number) => !Number.isFinite(seconds) ? "0:00" : `${Math.floor(seconds / 3600) ? `${Math.floor(seconds / 3600)}:` : ""}${String(Math.floor((seconds % 3600) / 60)).padStart(2, "0")}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
 
 const newRemotePlayId = (): string =>
   Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
-
-/** Native range thumbs are the only draggable part on iOS. A press anywhere on
- *  the track grabs the current position; the finger then nudges it by how far
- *  it moves, instead of jumping to the press point. A tap still seeks there. */
-const TAP_PX = 10;
-
-const timeAtClientX = (clientX: number, track: HTMLElement, max: number) => {
-  const rect = track.getBoundingClientRect();
-  if (rect.width <= 0 || max <= 0) return 0;
-  return Math.min(max, Math.max(0, ((clientX - rect.left) / rect.width) * max));
-};
-
-const timeFromDelta = (clientX: number, track: HTMLElement, startX: number, startValue: number, max: number) => {
-  const width = track.getBoundingClientRect().width;
-  if (width <= 0 || max <= 0) return startValue;
-  return Math.min(max, Math.max(0, startValue + ((clientX - startX) / width) * max));
-};
-
-function PreviewFrame({ sessionId, time }: { sessionId: string; time: number }) {
-  const [image, setImage] = useState<string>();
-  const bucket = useRef(0);
-  bucket.current = Math.floor(time / 5) * 5;
-  useEffect(() => {
-    guardChildRequest("GET", `/api/playback/${encodeURIComponent(sessionId)}/preview`);
-    const controller = new AbortController();
-    let objectUrl: string | undefined;
-    let previous: number | undefined;
-    let timer: ReturnType<typeof setTimeout>;
-    setImage(undefined);
-    const refresh = async () => {
-      let delay = 250;
-      try {
-        const at = bucket.current;
-        if (at !== previous) {
-          const response = await fetch(`/api/playback/${encodeURIComponent(sessionId)}/preview?time=${at}`, { signal: controller.signal });
-          if (response.status === 200) {
-            const blob = await response.blob();
-            if (controller.signal.aborted) return;
-            if (objectUrl) URL.revokeObjectURL(objectUrl);
-            objectUrl = URL.createObjectURL(blob);
-            setImage(objectUrl);
-            previous = at;
-          } else delay = 1000;
-        }
-      } catch { delay = 1000; }
-      if (!controller.signal.aborted) timer = setTimeout(() => void refresh(), delay);
-    };
-    timer = setTimeout(() => void refresh(), 250);
-    return () => { clearTimeout(timer); controller.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
-  }, [sessionId]);
-  return image ? <img src={image} alt="" /> : null;
-}
-
-function TimelineBar({ value, max, sessionId, chapters, segments, onScrub, onSeek, onReveal }: {
-  value: number; max: number; sessionId?: string; chapters?: PlaybackChapter[]; segments: IntroSegments | null; onScrub: (value: number | null) => void; onSeek: (value: number) => void; onReveal: () => void;
-}) {
-  const trackRef = useRef<HTMLDivElement>(null);
-  const dragRef = useRef<{ pointerId: number; startX: number; startValue: number; moved: boolean } | null>(null);
-  const [dragging, setDragging] = useState(false);
-  const [hover, setHover] = useState<number | null>(null);
-  const maxRef = useRef(max);
-  const valueRef = useRef(value);
-  const onScrubRef = useRef(onScrub);
-  const onSeekRef = useRef(onSeek);
-  const onRevealRef = useRef(onReveal);
-  maxRef.current = max;
-  valueRef.current = value;
-  onScrubRef.current = onScrub;
-  onSeekRef.current = onSeek;
-  onRevealRef.current = onReveal;
-
-  useEffect(() => {
-    const onMove = (event: PointerEvent) => {
-      const drag = dragRef.current;
-      if (!drag || drag.pointerId !== event.pointerId) return;
-      const track = trackRef.current;
-      if (!track) return;
-      event.preventDefault();
-      onRevealRef.current();
-      if (!drag.moved && Math.abs(event.clientX - drag.startX) < TAP_PX) return;
-      drag.moved = true;
-      onScrubRef.current(timeFromDelta(event.clientX, track, drag.startX, drag.startValue, maxRef.current));
-    };
-    const onUp = (event: PointerEvent) => {
-      const drag = dragRef.current;
-      if (!drag || drag.pointerId !== event.pointerId) return;
-      const track = trackRef.current;
-      dragRef.current = null;
-      setDragging(false);
-      if (!track) { onScrubRef.current(null); return; }
-      if (event.type === "pointercancel") { onScrubRef.current(null); return; }
-      if (drag.moved) onSeekRef.current(timeFromDelta(event.clientX, track, drag.startX, drag.startValue, maxRef.current));
-      else onSeekRef.current(timeAtClientX(event.clientX, track, maxRef.current));
-    };
-    window.addEventListener("pointermove", onMove, { passive: false });
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onUp);
-    return () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
-    };
-  }, []);
-
-  const percent = max > 0 ? Math.min(100, Math.max(0, (value / max) * 100)) : 0;
-  const previewTime = dragging ? value : hover ?? 0;
-  const previewChapter = chapterAt(chapters, previewTime);
-  const previewSegment = activeSegment(segments, previewTime);
-  return <div
-    ref={trackRef}
-    className={`timeline-bar${dragging ? " scrubbing" : ""}`}
-    role="slider"
-    tabIndex={0}
-    aria-label={t("player.position")}
-    aria-valuemin={0}
-    aria-valuemax={Math.round(max)}
-    aria-valuenow={Math.round(Math.min(value, max))}
-    aria-valuetext={fmt(value)}
-    onPointerMove={(event) => { if (!dragRef.current && event.pointerType === "mouse") setHover(timeAtClientX(event.clientX, event.currentTarget, max)); }}
-    onPointerLeave={() => setHover(null)}
-    onPointerDown={(event) => {
-      if (event.button !== 0) return;
-      setHover(null);
-      event.preventDefault();
-      try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* pointer already gone */ }
-      dragRef.current = { pointerId: event.pointerId, startX: event.clientX, startValue: valueRef.current, moved: false };
-      setDragging(true);
-      onReveal();
-      onScrub(valueRef.current);
-    }}>
-    <div className="timeline-rail" aria-hidden="true">
-      {chapters?.map((chapter) => chapter.start > 0 && chapter.start < max
-        ? <i key={chapter.start} className="timeline-chapter" style={{ left: `${chapter.start / max * 100}%` }} aria-hidden="true" />
-        : null)}
-      <i className="timeline-fill" style={{ width: `${percent}%` }} />
-      {max > 0 && SEGMENT_KINDS.map((kind) => {
-        const range = segments?.[kind];
-        if (!range || range.start >= max) return null;
-        const end = Math.min(range.end, max);
-        return <i key={kind} className="timeline-segment" data-kind={kind}
-          style={{ left: `${range.start / max * 100}%`, width: `${(end - range.start) / max * 100}%` }} />;
-      })}
-      <b className="timeline-thumb" style={{ left: `${percent}%` }} />
-    </div>
-    {(dragging || hover !== null) && <span className="timeline-preview" style={{ left: `clamp(80px, ${max > 0 ? (dragging ? value : hover ?? 0) / max * 100 : 0}%, calc(100% - 80px))` }}>
-      {sessionId && <PreviewFrame sessionId={sessionId} time={previewTime} />}
-      <span>{fmt(previewTime)}</span>
-      {previewChapter >= 0 && <small>{chapterLabel(chapters!, previewChapter)}</small>}
-      {previewSegment && <small>{t(SEGMENT_KEY[previewSegment.kind])}</small>}
-    </span>}
-  </div>;
-}
 
 const supports = (type: string) => {
   try { if (typeof MediaSource !== "undefined" && MediaSource.isTypeSupported) return MediaSource.isTypeSupported(type); } catch { /* MSE may be unavailable */ }
   try { return document.createElement("video").canPlayType(type) !== ""; } catch { return false; }
 };
-const capabilities = (): Capabilities => detectCapabilities(supports, navigator.userAgent, navigator.maxTouchPoints);
+const capabilities = (): Capabilities => ({
+  ...detectCapabilities(supports, navigator.userAgent, navigator.maxTouchPoints), startsInside: true,
+});
 
 const MODE_KEY: Record<PlaybackMode, Key> = {
   direct: "player.mode.direct",
@@ -257,6 +121,9 @@ const SHORTCUT_KEYS = new Set([" ", "k", "ArrowLeft", "ArrowRight", "c", "t", "f
 const SHORT_END_RESTARTS = 3;
 const SHORT_END_PROGRESS_S = 60;
 const PAUSED_REPORT_MS = 15_000;
+/** How long one wait may take before another source is offered beside it. The wait itself goes on:
+ *  a slow source still starts. */
+const SLOW_SOURCE_MS = 6_000;
 
 /** Target transcode qualities; the values must match QUALITY_BITRATE on the server. */
 const QUALITIES = [1080, 720, 480];
@@ -272,21 +139,48 @@ const SEEK_SETTLE_MS = 10_000;
 const SEEK_STALL_GRACE_MS = 4_000;
 /** Safari may play one frame at the new spot and wait again; that is still the seek loading. */
 const SEEK_RESUME_SETTLE_MS = 1_000;
-const lowerQuality = (current: number | null) => current === null || current === 1080 ? 720 : current === 720 ? 480 : null;
+const effectiveQuality = (quality: number | null, limit: number | null | undefined) =>
+  quality === null ? limit ?? null : limit == null ? quality : Math.min(quality, limit);
+const lowerQuality = (quality: number | null, limit?: number | null) => {
+  const current = effectiveQuality(quality, limit);
+  return current === null || current === 1080 ? 720 : current === 720 ? 480 : null;
+};
+
+/** The language by its name, as the rest of the app writes it; a tag no table knows stays as it is. */
+const trackLanguage = (tag?: string) => {
+  const code = languageCode(tag);
+  return /^[a-z]{2}$/.test(code) ? languageName(code) : label(tag);
+};
 
 /** Files routinely tag several tracks with the same language, so a track has to be
  *  recognisable by something else as well. */
 const trackLabel = (track: Track) => {
-  const parts = [label(track.language)];
-  if (track.title) parts.push(track.title);
+  const parts = [trackLanguage(track.language)];
+  if (track.title && !(track.forced && /^forced$/i.test(track.title.trim()))) parts.push(track.title);
   if (track.channels) parts.push(CHANNELS[track.channels] ?? `${track.channels}ch`);
-  if (track.forced) parts.push("forced");
+  if (track.forced) parts.push(t("tv.subtitleForced"));
   return `${parts.join(" · ")} (${track.codec})`;
 };
 
+/** React does not listen on a `track`, so whether its file arrived is asked of the element itself. */
+function SubtitleTrack({ src, srcLang, label: name, onSettled }: { src: string; srcLang?: string; label: string; onSettled: (loaded: boolean) => void }) {
+  const element = useRef<HTMLTrackElement>(null);
+  const settled = useRef(onSettled);
+  settled.current = onSettled;
+  useEffect(() => {
+    const track = element.current;
+    if (!track) return;
+    const loaded = () => settled.current(true);
+    const failed = () => settled.current(false);
+    track.addEventListener("load", loaded);
+    track.addEventListener("error", failed);
+    return () => { track.removeEventListener("load", loaded); track.removeEventListener("error", failed); };
+  }, []);
+  return <track ref={element} kind="subtitles" src={src} srcLang={srcLang} label={name} default />;
+}
+
 const SUBTITLE_DELAY_STEP_S = 0.25;
 const SUBTITLE_DELAY_LIMIT_S = 30;
-const SEGMENT_KINDS = ["intro", "recap", "outro"] as const;
 
 const isSessionGone = (value: unknown): boolean =>
   value instanceof ApiError && (value.code === "RESOURCE_NOT_FOUND" || value.messageKey === "err.playbackSessionGone");
@@ -296,19 +190,23 @@ const isSessionGone = (value: unknown): boolean =>
 const sourceIdGone = (value: unknown): boolean =>
   value instanceof ApiError && (value.code === "RESOURCE_EXPIRED" || value.code === "RESOURCE_NOT_FOUND");
 
-const SEGMENT_KEY: Record<SegmentKind, Key> = {
-  intro: "player.segmentIntro",
-  recap: "player.segmentRecap",
-  outro: "player.segmentOutro",
-};
-
 const SKIP_KEY: Record<SegmentKind, Key> = {
   intro: "player.skipIntro",
   recap: "player.skipRecap",
   outro: "player.skipOutro",
 };
 
-export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext, autoNext, open, title, stream, subtitles, subtitleLanguage, secondSubtitleLanguage = "en", subtitleMenuPreferredOnly = false, audioLanguage, onPreferences, progressKey, progressPoster, progressAddonKey, favorite, fromBeginning = false, onToggleFavorite, onDownload, onSaveElsewhere, onDeviceDownload, onProgressSaved, onClose, sources, startAtSeconds, sourceProfiles = null, defaultSort, upNextAt, skipSegmentsAuto = false, skipBackSubtitles = false, stillWatching, shuffle = false, catalogueKey, subtitleStyle, subtitleStyleHdr }: Props) {
+/** One addon often lists several subtitles in one language: only a number tells them apart. */
+const addonSubtitleLabels = (subtitles: Subtitle[]) => {
+  const names = subtitles.map(addonSubtitleLabel);
+  return names.map((name, index) => names.indexOf(name) === names.lastIndexOf(name)
+    ? name : `${name} (${names.slice(0, index + 1).filter((other) => other === name).length})`);
+};
+
+const addonSubtitleLabel = (subtitle: Subtitle) =>
+  `${t("player.fromAddon")} · ${trackLanguage(subtitle.lang)}${subtitle.addonName ? ` · ${subtitle.addonName}` : ""}`;
+
+export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, nextBusy, onNext, autoNext, open, title, stream, subtitles, subtitleLanguage, secondSubtitleLanguage = "en", subtitleMenuPreferredOnly = false, subtitleAutoSync = false, audioLanguage, onPreferences, progressKey, progressPoster, progressAddonKey, favorite, fromBeginning = false, onToggleFavorite, onDownload, onSaveElsewhere, onDeviceDownload, onProgressSaved, onClose, sources, startAtSeconds, sourceProfiles = null, defaultSort, homeSort, upNextAt, skipSegmentsAuto = false, skipBackSubtitles = false, stillWatching, shuffle = false, catalogueKey, subtitleStyle, subtitleStyleHdr }: Props) {
   const { child } = useChildMode();
   // Subscribes the whole overlay to the language, so a switch behind it redraws every label.
   useI18n();
@@ -318,6 +216,9 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const overlayRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  /** The panel's own pages: the settings, or the chapter list opened from them. */
+  const [settingsView, setSettingsView] = useState<"main" | "chapters">("main");
+  useEffect(() => { if (!settingsOpen) setSettingsView("main"); }, [settingsOpen]);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [sourceFailure, setSourceFailure] = useState("");
   const [sourceBusy, setSourceBusy] = useState<string | null>(null);
@@ -325,8 +226,15 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const [browserFullscreen, setBrowserFullscreen] = useState(false);
   const [volume, setVolume] = useState(readVolume);
   const [speed, setSpeedState] = useState<Speed>(() => readSpeed());
+  const [soundPrefs, setSoundPrefs] = useState<SoundPrefs>(() => readSound());
   const speedRef = useRef(speed);
   speedRef.current = speed;
+  // The picture's zoom on top of Fit or Fill screen, kept by this browser like the speed.
+  const [zoom, setZoomState] = useState<Zoom>(() => readZoom());
+  const setZoom = (next: Zoom) => {
+    setZoomState(next);
+    writeZoom(next);
+  };
   const setSpeed = (next: Speed) => {
     if (next <= 1) setSpeedHint(false);
     setSpeedState(next);
@@ -334,6 +242,11 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     writeSpeed(next);
   };
   const videoRef = useRef<HTMLVideoElement>(null);
+  const [soundVideo, setSoundVideo] = useState<HTMLVideoElement | null>(null);
+  const bindVideo = useCallback((video: HTMLVideoElement | null) => {
+    videoRef.current = video;
+    setSoundVideo(video);
+  }, []);
   const audioPreferenceRef = useRef(audioLanguage);
   const subtitlePreferenceRef = useRef<string | null>(subtitleLanguage);
   const autoSubtitleRef = useRef(true);
@@ -503,11 +416,18 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const remotePlayIdRef = useRef<string | null>(null);
   const lastRemoteReportAt = useRef(Date.now());
   const modeRef = useRef<PlaybackMode>("transcode");
+  /** Film time of the element's zero. */
   const offsetRef = useRef(0);
+  /** Where in the element's own time a copied picture is wanted from, until the element gets there. */
+  const startInsideRef = useRef(0);
   const probeDurationRef = useRef(0);
   const timeRef = useRef(0);
   const seekingRef = useRef(false);
   const seekInFlightRef = useRef(false);
+  /** Bumped by every stream attached, so an answer that a later one overtook can tell. */
+  const sourceEpochRef = useRef(0);
+  /** The URL of that stream, set in the same step: the rendered descriptor may lag behind it. */
+  const attachedUrlRef = useRef<string | null>(null);
   const pendingSeekRef = useRef<number | null>(null);
   const seekEpochRef = useRef(0);
   const catchupRef = useRef(0);
@@ -533,6 +453,8 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const directStartRef = useRef(0);
   const lostRecoveredRef = useRef(false);
   const lostWhilePausedRef = useRef(false);
+  /** Writes the title's position now. A media-server version without a title reports its own. */
+  const saveNowRef = useRef<() => Promise<void>>(async () => undefined);
   /** A new session is already being obtained for the lost one, possibly through a renewed source. */
   const recoveryInFlightRef = useRef(false);
   const sourceHandoffRef = useRef<{
@@ -564,10 +486,55 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const [subtitleDelay, setSubtitleDelay] = useState(0);
   const subtitleDelayRef = useRef(subtitleDelay);
   subtitleDelayRef.current = subtitleDelay;
+  const [autoSync, setAutoSync] = useState<AutoSync | null>(null);
+  const autoSyncKeyRef = useRef<string | null>(null);
+  const settledAutoSyncRef = useRef(new Map<string, AutoSync>());
   const [session, setSession] = useState<PlaybackSession | null>(null);
   /** The session on screen, for handlers created by an earlier render (hls.js, the ping loop). */
   const currentSessionRef = useRef(session);
   currentSessionRef.current = session;
+  // An answer on its way may be one sent without the cap: an element is first captured only once
+  // it is in, so an unfit stream it brings plays natively rather than through a graph it breaks.
+  // Read at render; the player renders on every time update, and once a transition settles.
+  const soundHold = seekInFlightRef.current || recoveryInFlightRef.current;
+  const sound = usePlayerSound(open ? soundVideo : null, session, soundPrefs, soundHold);
+  const soundPrefsRef = useRef(soundPrefs);
+  soundPrefsRef.current = soundPrefs;
+  const soundConnectedRef = useRef(sound.connected);
+  soundConnectedRef.current = sound.connected;
+  const soundLimitedSessionRef = useRef<string | null>(null);
+  const soundCapabilityNeeded = () =>
+    soundPrefsRef.current.dialogue || soundPrefsRef.current.level || soundConnectedRef.current
+    || elementCaptured(videoRef.current);
+  const playbackCapabilities = () => {
+    const limited = soundCapabilityNeeded();
+    return { capabilities: { ...capabilities(), ...(limited ? { maxAudioChannels: 6 } : {}) }, limited };
+  };
+  const rememberSoundCapability = (id: string, limited: boolean) => {
+    soundLimitedSessionRef.current = limited ? id : null;
+  };
+  const trackSoundCapability = (id: string): { maxAudioChannels?: 6 | null } => {
+    if (soundCapabilityNeeded()) {
+      soundLimitedSessionRef.current = id;
+      return { maxAudioChannels: 6 };
+    }
+    return soundLimitedSessionRef.current === id ? { maxAudioChannels: null } : {};
+  };
+  const settleTrackSoundCapability = (id: string, changes: { maxAudioChannels?: 6 | null }) => {
+    if (changes.maxAudioChannels === null && soundLimitedSessionRef.current === id) {
+      soundLimitedSessionRef.current = null;
+    }
+  };
+  const changeSound = (key: keyof SoundPrefs, value: boolean) => {
+    const next = { ...soundPrefsRef.current, [key]: value };
+    soundPrefsRef.current = next;
+    setSoundPrefs(next);
+    writeSound(next);
+    sound.activate();
+  };
+  useLayoutEffect(() => {
+    if (open && (soundPrefs.dialogue || soundPrefs.level)) sound.activate();
+  }, [open, sound.activate, stream?.sourceId]);
   const [addonSubtitle, setAddonSubtitle] = useState<Subtitle | null>(null);
   const addonSubtitleRef = useRef(addonSubtitle);
   addonSubtitleRef.current = addonSubtitle;
@@ -579,12 +546,14 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const userPausedRef = useRef(userPaused);
   userPausedRef.current = userPaused;
   const [playbackFailed, setPlaybackFailed] = useState(false);
+  const [startAttempt, setStartAttempt] = useState(0);
   const [time, setTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [now, setNow] = useState(() => Date.now());
   const segments = useMemo(() => fitSegments(rawSegments, duration), [rawSegments, duration]);
   const [scrub, setScrub] = useState<number | null>(null);
   const [buffering, setBuffering] = useState(false);
+  const [slowSource, setSlowSource] = useState(false);
   const [error, setError] = useState("");
   const stallsRef = useRef<number[]>([]);
   /** Moves whenever the stall count is reset (new title, quality change, hint dismissed), so a
@@ -725,6 +694,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     return !code || code === "und" || code === preferredSubtitleCode || (Boolean(secondSubtitleCode) && code === secondSubtitleCode)
       || subtitleValue === `addon:${index}`;
   };
+  const addonSubtitleNames = addonSubtitleLabels(addonSubtitles);
   const embeddedSubtitleOptions = (session?.subtitleTracks ?? [])
     .filter((track) => !filterSubtitleMenu || keepsEmbeddedSubtitle(track));
   const addonSubtitleOptions = addonSubtitles
@@ -738,6 +708,74 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     return "none";
   };
   const replayAddonSubtitle = replay !== null && replaySource() === "addon" ? replaySubtitle : null;
+  const shownAddonSubtitle = replayAddonSubtitle ?? addonSubtitle;
+  const [failedSubtitle, setFailedSubtitle] = useState<string | null>(null);
+  const autoSyncIdentity = session && shownAddonSubtitle && stream?.localPath
+    ? JSON.stringify([shownAddonSubtitle.subtitleId, stream.localPath, session.audioTrack])
+    : null;
+  const canAutoSync = subtitleAutoSync && Boolean(autoSyncIdentity) && subtitleValue !== "off" && !session?.sidecarUrl;
+  const autoSyncKey = canAutoSync ? autoSyncIdentity : null;
+  autoSyncKeyRef.current = autoSyncKey;
+  const resolvedAutoSyncSubtitleId = autoSyncKey && shownAddonSubtitle
+    ? subtitleIds[shownAddonSubtitle.subtitleId] ?? shownAddonSubtitle.subtitleId
+    : null;
+  const currentAutoSync = canAutoSync && autoSync?.key === autoSyncIdentity ? autoSync : null;
+  const subtitleCorrection = currentAutoSync?.state === "shifted" && !currentAutoSync.undone ? currentAutoSync : null;
+  const autoSyncMessage = currentAutoSync?.state === "measuring" ? t("player.subtitleSyncMeasuring")
+    : currentAutoSync?.state === "shifted"
+      ? currentAutoSync.undone ? null : t("player.subtitleSyncShifted", { value: `${currentAutoSync.sync > 0 ? "+" : ""}${currentAutoSync.sync.toFixed(2)} s` })
+      : currentAutoSync?.state === "inStep" ? t("player.subtitleSyncInStep")
+        : currentAutoSync?.state === "unsure" ? t("player.subtitleSyncUnsure")
+          : null;
+
+  // The request depends on the session's identity and audio track only: the session object is
+  // replaced when its sidecar arrives, and restarting the request then would abort the measurement.
+  const autoSyncSessionId = session?.id ?? null;
+  const autoSyncAudioTrack = session?.audioTrack ?? null;
+  useEffect(() => {
+    const session = currentSessionRef.current;
+    if (!open) {
+      settledAutoSyncRef.current.clear();
+      setAutoSync(null);
+      return;
+    }
+    if (!autoSyncKey || !autoSyncIdentity || !canAutoSync || !session || !shownAddonSubtitle || sessionRef.current !== session.id) {
+      setAutoSync(null);
+      return;
+    }
+    const settled = settledAutoSyncRef.current.get(autoSyncIdentity);
+    if (settled) {
+      setAutoSync(settled);
+      return;
+    }
+    const controller = new AbortController();
+    const fail = () => {
+      if (!controller.signal.aborted && autoSyncKeyRef.current === autoSyncIdentity) {
+        setAutoSync((current) => current?.key === autoSyncIdentity && current.state === "measuring" ? null : current);
+      }
+    };
+    setAutoSync({ key: autoSyncIdentity, state: "measuring" });
+    void api.subtitleSync(session.id, {
+      subtitleId: resolvedAutoSyncSubtitleId ?? shownAddonSubtitle.subtitleId,
+      ...(shownAddonSubtitle.lang ? { lang: shownAddonSubtitle.lang } : {}),
+      audioTrack: session.audioTrack,
+      // The raw listing text, not the menu label: the server looks for a "forced" marking in it,
+      // which a translated language name would drop.
+      label: [shownAddonSubtitle.lang, shownAddonSubtitle.addonName].filter(Boolean).join(" "),
+    }, controller.signal).then((answer) => {
+      if (controller.signal.aborted || autoSyncKeyRef.current !== autoSyncIdentity) return;
+      if (answer.outcome === "unsupported") {
+        fail();
+        return;
+      }
+      const next: AutoSync = answer.outcome === "shifted"
+        ? { key: autoSyncIdentity, state: "shifted", sync: answer.shift, stretch: answer.stretch, undone: false }
+        : { key: autoSyncIdentity, state: answer.outcome };
+      settledAutoSyncRef.current.set(autoSyncIdentity, next);
+      setAutoSync(next);
+    }, fail);
+    return () => controller.abort();
+  }, [open, autoSyncKey, autoSyncIdentity, canAutoSync, autoSyncSessionId, autoSyncAudioTrack, resolvedAutoSyncSubtitleId, shownAddonSubtitle?.lang, shownAddonSubtitle?.addonName]);
 
   useEffect(() => {
     const pending = pendingSubtitleRef.current;
@@ -912,7 +950,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     if (id) void api.stopPlayback(id).catch(() => undefined);
   };
 
-  const attach = (url: string, mode: PlaybackMode, autoplay = true, playlist = false) => {
+  const attach = (url: string, mode: PlaybackMode, autoplay = true, playlist = false, startInside?: number) => {
     const video = videoRef.current; if (!video) return;
     detach();
     const seq = attachSeqRef.current;
@@ -929,14 +967,23 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
         (waited) => refuseDirectRef.current("stalled", { waitedMs: waited, readyState: video.readyState, networkState: video.networkState }));
       return;
     }
+    const attachNative = () => {
+      // Safari starts a growing playlist near its end, and a move to exactly 0, where the element
+      // still says it is, does nothing about that.
+      if (startInside !== undefined) video.addEventListener("loadedmetadata", () => {
+        if (seq === attachSeqRef.current) video.currentTime = Math.max(startInsideRef.current, 0.01);
+      }, { once: true });
+      video.src = url;
+      if (autoplay) void video.play().catch(() => undefined);
+    };
     const Hls = hlsIfLoaded();
     if (!Hls) {
       void loadHls().then(
-        () => { if (seq === attachSeqRef.current && !abandonedRef.current) attach(url, mode, autoplay, playlist); },
+        () => { if (seq === attachSeqRef.current && !abandonedRef.current) attach(url, mode, autoplay, playlist, startInside); },
         (error: unknown) => {
           if (seq !== attachSeqRef.current || abandonedRef.current) return;
           report("ERROR", "hls.js could not be loaded", { ...context(), reason: error instanceof Error ? error.message : String(error) });
-          if (video.canPlayType("application/vnd.apple.mpegurl")) { video.src = url; if (autoplay) void video.play().catch(() => undefined); }
+          if (video.canPlayType("application/vnd.apple.mpegurl")) attachNative();
           else abandon(t("player.playbackFailed", { details: "hls.js", type: "load" }));
         },
       );
@@ -947,7 +994,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       // skip itself, immediately, instead of restarting FFmpeg on the server.
       // maxBufferHole bridges the small gaps at segment boundaries (a video copy only cuts
       // on key frames) instead of letting playback freeze on them.
-      const hls = new Hls({ ...HLS_PLAYER_CONFIG });
+      const hls = new Hls(hlsPlayerConfig(startInside));
       hlsRef.current = hls;
       hls.on(Hls.Events.MANIFEST_PARSED, () => { if (autoplay) void video.play().catch(() => undefined); });
       let recoveries = 0;
@@ -976,7 +1023,11 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
           if (!data.fatal) return;
           if (recoveries < 2) {
             recoveries += 1;
-            if (data.type === Hls.ErrorTypes.NETWORK_ERROR) { hls.startLoad(); return; }
+            if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+              // Before the start -1 would mean the live end, afterwards it means the place it is at.
+              hls.startLoad(startInside === undefined || (video.currentTime > 0 && !startInsideRef.current) ? -1 : startInsideRef.current);
+              return;
+            }
             if (data.type === Hls.ErrorTypes.MEDIA_ERROR) { hls.recoverMediaError(); return; }
           }
           if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
@@ -1004,7 +1055,10 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
         handleFailure();
       });
       hls.loadSource(url); hls.attachMedia(video);
-    } else if (video.canPlayType("application/vnd.apple.mpegurl")) { video.src = url; if (autoplay) void video.play().catch(() => undefined); }
+      // Named before the element holds anything, the place is where it starts rather than a seek
+      // through media it is just being given.
+      if (startInside) video.currentTime = startInside;
+    } else if (video.canPlayType("application/vnd.apple.mpegurl")) attachNative();
     else {
       report("ERROR", "The browser supports neither MSE nor native HLS", { ...context(), userAgent: navigator.userAgent });
       setError(t("player.noHls"));
@@ -1012,6 +1066,12 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     }
   };
 
+  /** Film time the element stands at. On its way to a place inside the stream it counts as there already. */
+  const filmTime = (video: HTMLVideoElement) => {
+    if (video.currentTime >= startInsideRef.current - 0.25) startInsideRef.current = 0;
+    return offsetRef.current + Math.max(video.currentTime, startInsideRef.current);
+  };
+  const moveInside = (video: HTMLVideoElement, relative: number) => { startInsideRef.current = 0; video.currentTime = relative; };
   const showTime = (value: number) => { timeRef.current = value; setTime(value); };
   const nudgeSubtitlesRef = useRef((_by: number) => {});
   // Read in the teardown below, which runs before the new render's props are visible.
@@ -1142,14 +1202,23 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   /** `directStart` is the position the server was asked to start at: in direct play the
    *  descriptor's offset is always 0, while the subtitle reader starts where playback does. */
   const applySession = (next: PlaybackSession, autoplay = true, directStart?: number) => {
+    sourceEpochRef.current += 1;
+    attachedUrlRef.current = next.url;
+    // A direct position still waiting belongs to the stream this one replaces; whoever attaches a
+    // direct stream sets its own right after.
+    directStartRef.current = 0;
     // A fresh conversion deserves a fresh verdict, even after an earlier one was given up on.
     abandonedRef.current = false;
     recoveryInFlightRef.current = false;
-    if (next.sidecarUrl !== session?.sidecarUrl) { setSidecarReady(false); setSidecarPass(0); }
+    // Judged by the descriptor last set, not the one this closure rendered: a subtitle adopted
+    // since then may already be the reader this stream keeps, and is ready.
+    if (next.sidecarUrl !== currentSessionRef.current?.sidecarUrl) { setSidecarReady(false); setSidecarPass(0); }
     if (next.sidecarUrl !== currentSessionRef.current?.sidecarUrl) {
       sidecarStartRef.current = next.mode === "direct" && directStart !== undefined ? Math.max(0, directStart) : next.offset;
     }
-    sessionRef.current = next.id; modeRef.current = next.mode; offsetRef.current = next.offset;
+    sessionRef.current = next.id; modeRef.current = next.mode;
+    const start = next.streamStart ?? next.offset;
+    offsetRef.current = start; startInsideRef.current = Math.max(0, next.offset - start);
     audioPreferenceRef.current = next.audioTracks[next.audioTrack]?.language ?? audioPreferenceRef.current;
     const chosenSubtitleLanguage = next.subtitleTrack !== null ? next.subtitleTracks[next.subtitleTrack]?.language : undefined;
     const chosenIsSecond = Boolean(secondSubtitleCode) && languageCode(chosenSubtitleLanguage) === secondSubtitleCode;
@@ -1158,10 +1227,10 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       subtitlePreferenceRef.current = chosenSubtitleLanguage;
     }
     onPreferences?.({ audioLanguage: audioPreferenceRef.current, subtitleLanguage: subtitlePreferenceRef.current });
-    setSession(next); setOffset(next.offset); showTime(next.offset);
+    setSession(next); setOffset(start); showTime(next.offset);
     if (next.duration) { probeDurationRef.current = next.duration; setDuration(next.duration); }
     if (next.subtitleIds) setSubtitleIds(next.subtitleIds);
-    attach(next.url, next.mode, autoplay, Boolean(next.playlist));
+    attach(next.url, next.mode, autoplay, Boolean(next.playlist), next.mode === "direct" ? undefined : startInsideRef.current);
   };
 
   const capturePlaybackHandoff = (): PlaybackHandoff | null => {
@@ -1189,11 +1258,13 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     const handoff = sourceHandoffRef.current?.sourceId === stream.sourceId ? sourceHandoffRef.current : null;
     const handoffSubtitle = carriedSubtitle(handoff, addonSubtitles);
     autoSubtitleRef.current = !handoff || (handoff.subtitleTrack === null && handoff.addonSubtitle === null);
+    soundLimitedSessionRef.current = null;
     pendingSubtitleRef.current = handoff?.addonSubtitle && !handoffSubtitle && stream.sourceId
       ? { sourceId: stream.sourceId, addonSubtitle: handoff.addonSubtitle, addonSubtitleIndex: handoff.addonSubtitleIndex }
       : null;
     setError(""); setUserPaused(false); setPlaybackFailed(false); setBuffering(true); setTime(0); setDuration(0); setOffset(0); setScrub(null); setSession(null); setAddonSubtitle(handoffSubtitle); updateReplay(null);
-    timeRef.current = 0; offsetRef.current = 0; probeDurationRef.current = 0; seekingRef.current = false; pendingSeekRef.current = null; seekBeganAtRef.current = null; seekResumedAtRef.current = null;
+    intendedStartRef.current = startAtSeconds;
+    timeRef.current = 0; offsetRef.current = 0; startInsideRef.current = 0; probeDurationRef.current = 0; seekingRef.current = false; pendingSeekRef.current = null; seekBeganAtRef.current = null; seekResumedAtRef.current = null;
     reportRef.current = { position: 0, duration: 0 }; setResumedFrom(0);
     stallsRef.current = []; stallAdviceEpochRef.current += 1; setQualityHint(null); setSpeedHint(false); setDownloadState("idle");
     decodeRecoversRef.current = []; shortEndsRef.current = 0; shortRestartFromRef.current = null; shortRestartRef.current = false; abandonedRef.current = false; lostRecoveredRef.current = handoff ? lostRecoveredRef.current : false; lostWhilePausedRef.current = false; escalateRef.current = false; escalateStalledRef.current = false; stalledCopyRef.current = false; directStartRef.current = 0; playedRef.current = false; directRefusedRef.current = false; setSidecarReady(false); setSidecarPass(0); sidecarHoldingRef.current = false; sidecarLastStateRef.current = null; sidecarCoverageRef.current = -Infinity; sidecarStartRef.current = -Infinity; cancelSidecarMove(); setSubtitleDelay(handoff?.subtitleDelay ?? 0);
@@ -1213,17 +1284,20 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       // from the store the title keeps.
       const from = startAtSeconds !== undefined ? Math.max(0, startAtSeconds) : initialPlaybackPosition(saved, null, fromBeginning);
       if (from) setResumedFrom(from);
+      intendedStartRef.current = from;
       startUnderstoodRef.current = audioPreferenceRef.current;
-      return { created: await api.startPlayback(stream, capabilities(), from, addonSubtitles.map((item) => item.subtitleId), {
+      const requested = playbackCapabilities();
+      return { created: await api.startPlayback(stream, requested.capabilities, from, addonSubtitles.map((item) => item.subtitleId), {
         audioLanguage: audioPreferenceRef.current, subtitleLanguage: subtitlePreferenceRef.current, addonSubtitleLanguages,
         ...(handoff ? {
           audioTrack: handoff.audioTrack, subtitleTrack: handoff.subtitleTrack, quality: handoff.quality,
         } : {}),
-      }), from };
+      }), from, limited: requested.limited };
     })().then((result) => {
       if (!result) return;
-      const { created, from } = result;
+      const { created, from, limited } = result;
       if (disposed) { void api.stopPlayback(created.id).catch(() => undefined); return; }
+      rememberSoundCapability(created.id, limited);
       if (sourceHandoffRef.current?.sourceId === stream.sourceId) sourceHandoffRef.current = null;
       applySession(created, true, from);
       report("DEBUG", `Playback session started in ${created.mode} mode`, {
@@ -1306,7 +1380,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
         void api.stopPlayback(id).catch(() => undefined);
       }
     };
-  }, [open, stream, progressKey, fromBeginning, startAtSeconds]);
+  }, [open, stream, progressKey, fromBeginning, startAtSeconds, startAttempt]);
 
   useEffect(() => {
     const url = session?.sidecarUrl;
@@ -1358,7 +1432,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     const end = video.seekable.length ? video.seekable.end(video.seekable.length - 1) : 0;
     const plan = forceRestart || seekInFlightRef.current ? "restart" : planSeek(relative, end);
     if (plan === "native") {
-      video.currentTime = relative;
+      moveInside(video, relative);
       void moveSidecar(bounded);
       return;
     }
@@ -1375,7 +1449,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       clearBuffering();
       if (token !== catchupRef.current || epoch !== seekEpochRef.current) return;
       if (covered) {
-        video.currentTime = relative;
+        moveInside(video, relative);
         void moveSidecar(bounded);
         return;
       }
@@ -1403,7 +1477,13 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
         let next: PlaybackSession;
         const escalating = escalateRef.current; escalateRef.current = false;
         const stalled = escalating && escalateStalledRef.current; escalateStalledRef.current = false;
-        try { next = escalating ? await api.escalatePlayback(id, requested, stalled) : await api.seekPlayback(id, requested); }
+        try {
+          const channels = trackSoundCapability(id);
+          next = escalating ? await api.escalatePlayback(id, requested, stalled, channels) : await api.seekPlayback(id, requested, channels);
+          // A seek that kept the playing generation kept the cap that generation was planned
+          // under too, so a cleared cap is still the server's until the next restart clears it.
+          if (!next.seekRestored) settleTrackSoundCapability(id, channels);
+        }
         catch (value) {
           if (epoch !== seekEpochRef.current) return;
           if (!isSessionGone(value)) throw value;
@@ -1412,8 +1492,11 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
           if (escalating) { abandon(t("player.browserRefused")); return; }
           // The server may have restarted in the meantime, or cleaned up an idle session.
           // A new HLS session starts at the target; a direct stream is moved by the browser.
+          let limited = false;
           try {
-            next = await api.startPlayback(stream!, capabilities(), requested, addonSubtitles.map((item) => item.subtitleId), {
+            const start = playbackCapabilities();
+            limited = start.limited;
+            next = await api.startPlayback(stream!, start.capabilities, requested, addonSubtitles.map((item) => item.subtitleId), {
               audioLanguage: audioPreferenceRef.current, subtitleLanguage: subtitlePreferenceRef.current, addonSubtitleLanguages,
               // The same file, so the same track numbers: what the viewer picked by hand comes along.
               ...(currentSessionRef.current ? {
@@ -1441,6 +1524,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
             return;
           }
           id = next.id; started = next.id;
+          rememberSoundCapability(next.id, limited);
           if (next.mode === "direct") recoveredDirectAt = requested;
         }
         if (epoch !== seekEpochRef.current) return;
@@ -1450,8 +1534,8 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
           recoveryInFlightRef.current = false;
           setSession(next);
           sidecarFinished = finishSidecarMove(sidecarEpoch, next.sidecarUrl, requested, id);
-          showTime(next.offset + video.currentTime);
-          hlsRef.current?.startLoad(video.currentTime);
+          showTime(filmTime(video));
+          hlsRef.current?.startLoad(Math.max(video.currentTime, startInsideRef.current));
           if (autoplay) void video.play().catch(() => undefined);
         } else {
           applySession(next, autoplay, requested);
@@ -1465,7 +1549,15 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
           setSeekKept(true);
         }
         if (recoveredDirectAt !== null) {
-          const moveDirect = () => { const current = videoRef.current; if (current) current.currentTime = recoveredDirectAt!; showTime(recoveredDirectAt!); };
+          // Held until the element can take it, so whatever reads the position meanwhile -- a
+          // recovery above all -- sees where the film is meant to be.
+          directStartRef.current = recoveredDirectAt;
+          const attached = sourceEpochRef.current;
+          const moveDirect = () => {
+            if (attached !== sourceEpochRef.current) return;
+            directStartRef.current = 0;
+            const current = videoRef.current; if (current) current.currentTime = recoveredDirectAt!; showTime(recoveredDirectAt!);
+          };
           if (videoRef.current && videoRef.current.readyState >= 1) moveDirect();
           else videoRef.current?.addEventListener("loadedmetadata", moveDirect, { once: true });
         }
@@ -1574,12 +1666,16 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     const id = sessionRef.current; if (!id) return;
     setError("");
     const epoch = beginSidecarMove();
+    const attached = sourceEpochRef.current;
     try {
       const next = await api.setTrack(id, { subtitle, time: timeRef.current });
       if (sessionRef.current !== next.id) return;
       if (next.subtitleTrack !== null) subtitlePreferenceRef.current = next.subtitleTracks[next.subtitleTrack]?.language ?? subtitlePreferenceRef.current;
       onPreferences?.({ audioLanguage: audioPreferenceRef.current, subtitleLanguage: subtitlePreferenceRef.current });
-      setSession(next);
+      // An answer that names another stream than the one attached since it left is older: that
+      // stream's descriptor stays, or the player would judge the audio it plays (the channel cap
+      // above all) by a retired one. An answer about the attached stream itself is adopted.
+      if (attached === sourceEpochRef.current || next.url === attachedUrlRef.current) setSession(next);
       if (epoch === sidecarMoveEpochRef.current) {
         finishSidecarMove(epoch, next.sidecarUrl, timeRef.current, next.id);
       } else {
@@ -1595,6 +1691,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       setError(`${t("player.subtitleSwitchFailed")} ${describeError(value)}`.trim());
     }
   };
+
 
   useEffect(() => {
     if (!open || !session || !autoSubtitleRef.current || subtitlePreferenceRef.current === null) return;
@@ -1634,6 +1731,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   /** Another track or quality means another FFmpeg mapping, so the conversion restarts at the current position. */
   const changeTrack = async (changes: { audio?: number; subtitle?: number | null; quality?: number | null }) => {
     const id = sessionRef.current; if (!id) return;
+    const overtaken = () => sessionRef.current !== id;
     const at = timeRef.current;
     const video = videoRef.current;
     const sidecarEpoch = beginSidecarMove();
@@ -1643,20 +1741,23 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     try {
       // If the connection fails on the way, the server still performs the switch and the two
       // states drift apart; a second attempt returns what the session really holds.
-      const next = await api.setTrack(id, { ...changes, time: at })
-        .catch((error) => { if (error instanceof ApiError) throw error; return api.setTrack(id, { ...changes, time: at }); });
+      let capability = trackSoundCapability(id);
+      const next = await api.setTrack(id, { ...changes, ...capability, time: at })
+        .catch((error) => {
+          if (error instanceof ApiError) throw error;
+          capability = trackSoundCapability(id);
+          return api.setTrack(id, { ...changes, ...capability, time: at });
+        });
+      settleTrackSoundCapability(id, capability);
+      if (overtaken()) return;
       applySession(next, true, at);
       finishSidecarMove(sidecarEpoch, next.sidecarUrl, at, next.id);
       // Going back to the original may end as direct playback from zero; we move the position ourselves.
-      if (next.mode === "direct" && at > 0) {
-        const moveDirect = () => { const current = videoRef.current; if (current) current.currentTime = at; showTime(at); };
-        if (videoRef.current && videoRef.current.readyState >= 1) moveDirect();
-        else videoRef.current?.addEventListener("loadedmetadata", moveDirect, { once: true });
-      }
+      if (next.mode === "direct" && at > 0) moveDirectTo(at);
     }
     catch (value) {
       // The film changed while the switch was in flight. The new one has its own lock.
-      if (sessionRef.current !== id) return;
+      if (overtaken()) return;
       if (sidecarEpoch === sidecarMoveEpochRef.current) {
         resumeSidecar();
       }
@@ -1667,6 +1768,43 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     }
     finally { seekInFlightRef.current = false; seekingRef.current = false; setBuffering(false); }
   };
+
+  /** A direct stream attached at a position: its descriptor starts at zero, so the element is
+   *  moved there once it can take it. Until then the position is held in `directStartRef`, so
+   *  whatever reads it meanwhile -- a recovery above all -- sees where the film is meant to be. */
+  const moveDirectTo = (at: number) => {
+    directStartRef.current = at;
+    const attached = sourceEpochRef.current;
+    const moveDirect = () => {
+      // Only the stream this attached; a later one has its own timeline.
+      if (attached !== sourceEpochRef.current) return;
+      directStartRef.current = 0;
+      const current = videoRef.current; if (current) current.currentTime = at; showTime(at);
+    };
+    if (videoRef.current && videoRef.current.readyState >= 1) moveDirect();
+    else videoRef.current?.addEventListener("loadedmetadata", moveDirect, { once: true });
+  };
+
+  /** A sound switch turned on, or an element captured, while the server was never told of the
+   *  six-channel cap: a later restart the server plans on its own would otherwise leave it out.
+   *  This is a note and nothing more -- the server takes the cap only when the stream playing
+   *  meets it, and never restarts for it -- so its answer has nothing to attach. A stream that
+   *  breaks the cap (a request answered after a switch went on) plays on through the plain
+   *  pass-through: the next restart carries the cap, and the sound panel offers to convert it. */
+  const syncSoundCapability = () => {
+    const id = sessionRef.current;
+    const current = currentSessionRef.current;
+    if (!id || current?.id !== id || seekInFlightRef.current || !sound.supported) return;
+    if (soundLimitedSessionRef.current === id || !soundCapabilityNeeded() || !soundEligible(current)) return;
+    soundLimitedSessionRef.current = id;
+    api.setTrack(id, { maxAudioChannels: 6, note: true, time: timeRef.current }).catch((value) => {
+      if (soundLimitedSessionRef.current === id) soundLimitedSessionRef.current = null;
+      report("WARN", `Channel limit not sent: ${value instanceof Error ? value.message : String(value)}`, { ...context(), phase: "track" });
+    });
+  };
+  useEffect(() => {
+    if (open) syncSoundCapability();
+  }, [open, session, soundPrefs.dialogue, soundPrefs.level, sound.connected, sound.supported]);
 
   const changeQuality = (value: number | null) => {
     stallsRef.current = []; stallAdviceEpochRef.current += 1; setQualityHint(null); setSpeedHint(false);
@@ -1706,7 +1844,8 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       }, SEEK_STALL_GRACE_MS);
       return;
     }
-    if (modeRef.current === "direct" ? video.currentTime < 1 : video.currentTime < CONVERSION_SETTLE_S) {
+    const began = Math.max(0, (currentSessionRef.current?.offset ?? 0) - offsetRef.current);
+    if (modeRef.current === "direct" ? video.currentTime < 1 : video.currentTime < began + CONVERSION_SETTLE_S) {
       if (modeRef.current === "direct" || earlyStallRef.current !== undefined) return;
       earlyStallRef.current = window.setTimeout(() => {
         earlyStallRef.current = undefined;
@@ -1745,7 +1884,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
         return;
       }
       setSpeedHint(false);
-      const target = lowerQuality(session?.quality ?? null);
+      const target = lowerQuality(session?.quality ?? null, session?.limit);
       if (target !== null) setQualityHint(target);
     };
     if (session?.acceleration) { offerLower(); return; }
@@ -1885,8 +2024,9 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     };
     const leaving = () => { const body = payload(); if (body) api.saveProgressOnUnload({ ...body, final: true }); };
     const timer = setInterval(send, 10_000);
+    saveNowRef.current = async () => { const body = payload(); if (body) await api.saveProgress({ ...body, final: true }); };
     window.addEventListener("pagehide", leaving);
-    return () => { clearInterval(timer); window.removeEventListener("pagehide", leaving); send(true); };
+    return () => { saveNowRef.current = async () => undefined; clearInterval(timer); window.removeEventListener("pagehide", leaving); send(true); };
   }, [open, stream, progressKey, remoteItem, title, progressPoster, progressAddonKey, shuffle]);
 
   // The same cadence for a media-server version the catalogue cannot name: the only one that keeps
@@ -1914,8 +2054,9 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     };
     const leaving = () => { const body = payload(); if (body) api.saveRemoteStateOnUnload(remoteItem.libraryId, remoteItem.itemId, { ...body, final: true }); };
     const timer = setInterval(send, 10_000);
+    saveNowRef.current = async () => { const body = payload(); if (body) await api.saveRemoteState(remoteItem.libraryId, remoteItem.itemId, { ...body, final: true }); };
     window.addEventListener("pagehide", leaving);
-    return () => { clearInterval(timer); window.removeEventListener("pagehide", leaving); send(true); };
+    return () => { saveNowRef.current = async () => undefined; clearInterval(timer); window.removeEventListener("pagehide", leaving); send(true); };
   }, [open, remoteItem, progressKey]);
 
   useEffect(() => {
@@ -1960,7 +2101,13 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const toggle = () => {
     const video = videoRef.current;
     if (!video) return;
+    // Nothing is attached after a failed start, so playing the element would do nothing at all.
+    if (playbackFailed && !sessionRef.current) {
+      setStartAttempt((attempt) => attempt + 1);
+      return;
+    }
     if (video.paused) {
+      if (soundPrefsRef.current.dialogue || soundPrefsRef.current.level) sound.activate();
       setUserPaused(false);
       userPausedRef.current = false;
       if (lostWhilePausedRef.current) {
@@ -2261,10 +2408,17 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     || (Boolean(row.localPath) && row.localPath === stream?.localPath);
   const openSources = () => {
     if (!sources) return;
+    setSlowSource(false);
     setSourceFailure("");
     sources.onOpen();
     setSourcesOpen(true);
   };
+  const canSwitchSource = Boolean(sources);
+  useEffect(() => {
+    if (!buffering || !canSwitchSource) return;
+    const timer = window.setTimeout(() => setSlowSource(true), SLOW_SOURCE_MS);
+    return () => { window.clearTimeout(timer); setSlowSource(false); };
+  }, [buffering, canSwitchSource, stream?.sourceId]);
   // The panel belongs to the play that opened it: another row on screen drops it, so the next
   // title never shows a list read for the one before it.
   useEffect(() => { setSourcesOpen(false); }, [stream]);
@@ -2274,7 +2428,8 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const chooseSource = async (next: Stream) => {
     // One switch at a time, and the row already on screen is not a switch at all.
     if (!sources || sourceBusy !== null || isPlayingRow(next)) return;
-    const at = duration > 0 && timeRef.current > duration ? 0 : timeRef.current;
+    // Before anything plays there is no position yet, only the one the start was asked for.
+    const at = sessionRef.current ? (duration > 0 && timeRef.current > duration ? 0 : timeRef.current) : intendedStartRef.current;
     setSourceBusy(next.sourceId);
     setSourceFailure("");
     switchedRef.current = { row: next, at, renewed: false };
@@ -2287,8 +2442,45 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   };
   /** The row the viewer last switched to, so a start refused for an expired id can look it up in a
    *  fresh list once instead of failing on a row the panel held too long. */
-  const switchedRef = useRef<{ row: Stream; at: number; renewed: boolean } | null>(null);
+  const switchedRef = useRef<{ row: Stream; at: number | undefined; renewed: boolean } | null>(null);
+  /** Where the current start was asked to begin; undefined until the saved position is known. */
+  const intendedStartRef = useRef<number | undefined>(undefined);
 
+
+  const tv = useLiveTv();
+  const onTv = tvRequest(stream, tvTitle);
+  /** Hands the title over. The session ends before the television opens the source, as after a
+   *  long pause, so a hand-over that fails leaves a paused player whose Play starts a new one. */
+  const playOnTv = async () => {
+    if (!onTv) return;
+    const video = videoRef.current;
+    if (!userPausedRef.current) { setUserPaused(true); userPausedRef.current = true; }
+    video?.pause();
+    if (video && inPictureInPicture(video)) void exitPictureInPicture(video).catch(() => undefined);
+    // The dialog is drawn beside the player, where a fullscreen element would cover it.
+    if (playerIsFullscreen(overlayRef.current)) void exitPlayerFullscreen();
+    const at = timeRef.current;
+    const taken = await tv.play({
+      ...onTv,
+      ...(at > 0 ? { position: Math.round(at * 10) / 10 } : {}),
+      ...(audioPreferenceRef.current ? { audio: audioPreferenceRef.current } : {}),
+      // Off only when the viewer turned them off. A source without the right subtitles shows none
+      // either, and says nothing about the ones the television finds.
+      ...(subtitlesHidden || subtitlePreferenceRef.current === null ? { subtitle: null }
+        : subtitleValue !== "off" ? { subtitle: subtitlePreferenceRef.current } : {}),
+      release: async () => {
+        const id = sessionRef.current;
+        if (!id) return;
+        lostWhilePausedRef.current = true;
+        lostRecoveredRef.current = false;
+        hlsRef.current?.stopLoad();
+        await saveNowRef.current().catch(() => undefined);
+        // The television cannot open a source that is still held here.
+        await api.stopPlayback(id).catch((failure) => { if (!isSessionGone(failure)) throw failure; });
+      },
+    });
+    if (taken) closePlayerRef.current();
+  };
 
   const downloadToDevice = async () => {
     if (deviceDownloadBusy) return;
@@ -2412,8 +2604,9 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
         return;
       }
       keyboardControlsRef.current = true;
-      if (event.target instanceof HTMLSelectElement) return;
-      if (event.target instanceof HTMLInputElement && event.target.type !== "range") return;
+      const closesPanel = event.key === "Escape" && (settingsOpen || sourcesOpen);
+      if (!closesPanel && event.target instanceof HTMLSelectElement) return;
+      if (!closesPanel && event.target instanceof HTMLInputElement && event.target.type !== "range") return;
       revealControls();
       // A mouse click leaves focus on the button. The browser draws no ring for it, but the
       // first shortcut switches it to keyboard modality and lights the ring on a control that
@@ -2422,7 +2615,17 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
         const active = document.activeElement;
         if (active instanceof HTMLElement && active !== document.body && overlayRef.current?.contains(active)) active.blur();
       }
-      if (event.key === "Escape" && settingsOpen) { event.preventDefault(); setSettingsOpen(false); return; }
+      if (event.key === "Escape" && settingsOpen) {
+        event.preventDefault();
+        if (settingsView === "chapters") setSettingsView("main");
+        else setSettingsOpen(false);
+        return;
+      }
+      if (event.key === "Escape" && sourcesOpen) {
+        event.preventDefault();
+        setSourcesOpen(false);
+        return;
+      }
       if (event.key === " " || event.key === "k") { event.preventDefault(); toggle(); }
       else if (event.key === "ArrowLeft") { event.preventDefault(); skipBackRef.current(10); }
       else if (event.key === "ArrowRight") { event.preventDefault(); void seekTo(timeRef.current + 10); }
@@ -2440,7 +2643,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, time, duration, browserFullscreen, settingsOpen, stillAsk]);
+  }, [open, time, duration, browserFullscreen, settingsOpen, settingsView, sourcesOpen, stillAsk]);
 
   if (!open) return null;
   const toLibraryAction = <button className="player-action" disabled={downloadState === "busy"} onClick={() => void download()} title={t("save.toLibraryHint")} aria-label={t("save.toLibraryHint")}>
@@ -2461,12 +2664,18 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const endAt = endsAt(clockNow, position, duration, speed);
   const segment = activeSegment(segments, position);
   const nextPoint = upNextPoint(upNextAt, duration, segments?.outro);
-  const shownAddonSubtitle = replayAddonSubtitle ?? addonSubtitle;
   const pipLabel = t(pip ? "player.exitPictureInPicture" : "player.pictureInPicture");
+  const soundUnavailable = !sound.supported
+    ? t("player.soundNoBrowser")
+    : session && !sound.eligible ? t("player.soundNoChannels") : null;
+  // A stream that breaks the cap while the switches need it -- one answered after a switch went
+  // on -- is converted only when the viewer asks: an ordinary track change carrying the cap.
+  const soundConvertible = !!session && sound.supported && !soundEligible(session) && !seekInFlightRef.current
+    && (soundPrefs.dialogue || soundPrefs.level || elementCaptured(videoRef.current));
 
-  return <div ref={overlayRef} className={`player-overlay${nativeSubtitles ? " native-subtitles" : ""}${mobileLandscape ? " mobile-landscape" : ""}${pictureFilled ? " picture-filled" : ""}${controlsVisible ? "" : " controls-hidden"}${cursorHidden ? " cursor-hidden" : ""}${Object.keys(subtitleVars).length ? " custom-subtitles" : ""}`} style={subtitleVars} role="dialog" aria-modal="true" onPointerMove={(event) => { if (event.pointerType !== "touch") revealControls(); }} onPointerDown={(event) => { keyboardControlsRef.current = false; if (!(event.target as HTMLElement).closest(".player-host")) revealControls(); }} onFocusCapture={revealControls} onBlurCapture={revealControls}>
+  return <div ref={overlayRef} className={`player-overlay${nativeSubtitles ? " native-subtitles" : ""}${mobileLandscape ? " mobile-landscape" : ""}${pictureFilled ? " picture-filled" : ""}${zoom === 100 ? "" : " picture-zoomed"}${controlsVisible ? "" : " controls-hidden"}${cursorHidden ? " cursor-hidden" : ""}${Object.keys(subtitleVars).length ? " custom-subtitles" : ""}`} style={zoom === 100 ? subtitleVars : { ...subtitleVars, "--picture-zoom": String(zoom / 100) } as CSSProperties} role="dialog" aria-modal="true" onPointerMove={(event) => { if (event.pointerType !== "touch") revealControls(); }} onPointerDown={(event) => { keyboardControlsRef.current = false; if (!(event.target as HTMLElement).closest(".player-host")) revealControls(); }} onFocusCapture={revealControls} onBlurCapture={revealControls}>
     <div className="player-head">
-      <div><small>{t(session ? MODE_KEY[session.mode] : "player.mode.preparing")}{session?.mode === "transcode" ? ` · ${t(session.hardware ? "player.hardware" : "player.software")}` : ""}</small><strong>{title}</strong>{badges.length > 0 && <span className="player-badges">{badges.map((badge) => <i key={badge}>{badge}</i>)}</span>}</div>
+      <div><small>{session ? t(MODE_KEY[session.mode]) : !playbackFailed && t("player.mode.preparing")}{session?.mode === "transcode" ? ` · ${t(session.hardware ? "player.hardware" : "player.software")}` : ""}</small><strong>{title}</strong>{badges.length > 0 && <span className="player-badges">{badges.map((badge) => <i key={badge}>{badge}</i>)}</span>}</div>
       {onToggleFavorite && <button className={`player-star ${favorite ? "on" : ""}`} aria-label={favorite ? t("favorite.remove") : t("favorite.add")} aria-pressed={Boolean(favorite)} title={favorite ? t("favorite.remove") : t("favorite.add")} onClick={onToggleFavorite}>
         <Star/> <span>{favorite ? t("favorite.on") : t("favorite.off")}</span>
       </button>}
@@ -2484,7 +2693,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       if (settingsOpen || controlsVisible) { clearControlsTimer(); setControlsVisible(false); }
       else revealControls();
     }}>
-      <video ref={videoRef} playsInline disableRemotePlayback x-webkit-airplay="deny"
+      <video ref={bindVideo} playsInline disableRemotePlayback x-webkit-airplay="deny"
         onPlay={() => {
           if (lostWhilePausedRef.current) {
             videoRef.current?.pause();
@@ -2503,7 +2712,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
         }} onPause={() => setPaused(true)} onSeeking={() => { seekBeganAtRef.current = Date.now(); seekResumedAtRef.current = null; cancelEarlyStall(); cancelNext(); }} onSeeked={reportSeek}
         onEnded={() => { void playbackEnded(); }}
         onTimeUpdate={(event) => {
-          const absolute = offsetRef.current + event.currentTarget.currentTime;
+          const absolute = filmTime(event.currentTarget);
           if (replayRef.current) updateReplay(replayAtPosition(replayRef.current, absolute));
           if (shortRestartFromRef.current !== null && absolute >= shortRestartFromRef.current + SHORT_END_PROGRESS_S) {
             shortEndsRef.current = 0;
@@ -2577,14 +2786,23 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
           });
         }}>
         {sidecarReady && session?.sidecarUrl
-          ? <track key={`${session.sidecarUrl}:${sidecarEpoch}:${sidecarPass}:${subtitleDelay}`} kind="subtitles" src={`${session.sidecarUrl}&pass=${sidecarPass}${subtitleDelay ? `&delay=${subtitleDelay.toFixed(2)}` : ""}`} srcLang={subtitleLanguage} label={t("player.subtitles")} default />
-          : shownAddonSubtitle && <track key={`${shownAddonSubtitle.subtitleId}:${offset}:${subtitleDelay}`} kind="subtitles" src={subtitleUrl(subtitleIds[shownAddonSubtitle.subtitleId] ?? shownAddonSubtitle.subtitleId, offset, subtitleDelay, shownAddonSubtitle.lang || subtitleLanguage)} srcLang={shownAddonSubtitle.lang || subtitleLanguage} label={label(shownAddonSubtitle.lang)} default />}
+          ? <track key={`${session.sidecarUrl}:${sidecarEpoch}:${sidecarPass}:${subtitleDelay}`} kind="subtitles" src={`${sidecarFrom(session)}&pass=${sidecarPass}${subtitleDelay ? `&delay=${subtitleDelay.toFixed(2)}` : ""}`} srcLang={subtitleLanguage} label={t("player.subtitles")} default />
+          : shownAddonSubtitle && <SubtitleTrack key={`${subtitleIds[shownAddonSubtitle.subtitleId] ?? shownAddonSubtitle.subtitleId}:${offset}:${subtitleDelay}${subtitleCorrection ? `:${subtitleCorrection.sync}:${subtitleCorrection.stretch}` : ""}`} src={subtitleUrl(subtitleIds[shownAddonSubtitle.subtitleId] ?? shownAddonSubtitle.subtitleId, offset, subtitleDelay, shownAddonSubtitle.lang || subtitleLanguage, subtitleCorrection?.sync, subtitleCorrection?.stretch)} srcLang={shownAddonSubtitle.lang || subtitleLanguage} label={label(shownAddonSubtitle.lang)}
+            onSettled={(loaded) => setFailedSubtitle(loaded ? null : shownAddonSubtitle.subtitleId)} />}
       </video>
       {subtitleText && <div className="player-subtitles" aria-live="off"><SubtitleText text={subtitleText} style={subtitleStyleForSession}/></div>}
       {resumedFrom > 0 && <div className="player-resumed">{t("player.resumedAt", { time: fmt(resumedFrom) })}<button onClick={() => { setResumedFrom(0); void seekTo(0); }}>{t("player.playFromStart")}</button></div>}
       {seekKept && !resumedFrom && !error && <div className="player-resumed" role="status">{t("player.seekRestored")}</div>}
       {buffering && !error && <div className="player-buffer">{t("common.loading")}</div>}
-      {error && <div className="player-error">{error}</div>}
+      {error && <div className="player-error"><div>
+        <p role="alert">{error}</p>
+        {playbackFailed && sources && !sourcesOpen && <button className="secondary" onClick={openSources}><ListVideo /> {t("player.chooseOtherSource")}</button>}
+      </div></div>}
+      {slowSource && !error && !sourcesOpen && !speedHint && qualityHint === null && <div className="player-hint" role="status">
+        <span>{t("player.slowSource")}</span>
+        <button onClick={openSources}>{t("player.chooseOtherSource")}</button>
+        <button className="icon-button" aria-label={t("player.hideHint")} onClick={() => setSlowSource(false)}><X /></button>
+      </div>}
       {speedHint && !error && <div className="player-hint">
         <span>{t("player.speedStalling")}</span>
         <button onClick={() => { setSpeed(1); stallsRef.current = []; stallAdviceEpochRef.current += 1; setQualityHint(null); setSpeedHint(false); }}>{t("player.speedBackToNormal")}</button>
@@ -2647,12 +2865,17 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
           <button className="player-fill-toggle" aria-label={t("player.fillScreen")} title={t("player.fillScreen")} aria-pressed={pictureFilled} onClick={() => setPictureFilled(!pictureFilled)}><RectangleHorizontal /></button>
           {sources && <button className="player-action player-sources-toggle" aria-label={t("sources.heading")} title={t("sources.heading")} aria-expanded={sourcesOpen} aria-controls="player-sources" onClick={() => sourcesOpen ? setSourcesOpen(false) : openSources()}><ListVideo /> <span>{t("sources.heading")}</span></button>}
           {pipAvailable && !phonePortrait && <button className="player-pip-toggle" aria-label={pipLabel} title={pipLabel} aria-pressed={pip} onClick={togglePip}><PictureInPicture2 /></button>}
+          {tv.available && onTv && session && <button className="player-tv-toggle" aria-label={t("live.playOnTv")} title={t("live.playOnTv")} onClick={() => void playOnTv()}><Tv /></button>}
           <button className="player-settings-toggle" aria-label={t("player.settings")} title={t("player.settings")} aria-expanded={settingsOpen} aria-controls="player-settings" onClick={() => setSettingsOpen(!settingsOpen)}><Settings /></button>
           {fullscreenSupported && <button className="player-action fullscreen-action" onClick={() => void toggleFullscreen()} title={t(browserFullscreen ? "player.exitFullscreen" : "player.fullscreen")} aria-label={t(browserFullscreen ? "player.exitFullscreen" : "player.fullscreen")}>{browserFullscreen ? <Minimize/> : <Maximize/>} <span>{t(browserFullscreen ? "player.exitFullscreen" : "player.fullscreen")}</span></button>}
         </div>
       </div>
     </div>
     {fullscreenUnavailable && <div className="fullscreen-notice" role="status">{t("player.fullscreenUnavailable")}</div>}
+    {sound.waiting && <div className="fullscreen-notice player-sound-notice" role="status">
+      <span>{t("player.soundWaiting")}</span>
+      <button type="button" onClick={sound.activate}>{t("player.soundWaitingAction")}</button>
+    </div>}
     {sourcesOpen && sources && <div id="player-sources" className="player-settings player-sources" role="region" aria-label={t("sources.heading")}>
       <div className="player-settings-head"><strong>{t("sources.heading")}</strong><button aria-label={t("common.close")} onClick={() => setSourcesOpen(false)}><X /></button></div>
       {sourceFailure && <p className="notice" role="alert">{sourceFailure}</p>}
@@ -2660,79 +2883,149 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
           same menus, the same badge, label, provider, size and languages. */}
       <SourceChooser lead={sources.lead} leadLabel={sources.leadLabel} groups={sources.groups} {...(sources.panel ? { panel: sources.panel } : {})}
         selected={stream} onSelect={(row) => void chooseSource(row)} preferredLanguage={audioLanguage}
-        sourceProfiles={sourceProfiles} {...(defaultSort ? { defaultSort } : {})}
+        sourceProfiles={sourceProfiles} {...(defaultSort ? { defaultSort } : {})} {...(homeSort ? { homeSort } : {})}
         listClassName="stream-list player-source-list"/>
     </div>}
-    {settingsOpen && <div id="player-settings" className="player-settings" role="region" aria-label={t("player.settings")}>
+    {settingsOpen && <div id="player-settings" className={`player-settings${settingsView === "chapters" ? " player-settings-chapters" : ""}`} role="region" aria-label={t("player.settings")}>
+      {settingsView === "chapters" && chapters ? <>
+        <div className="player-settings-head">
+          <button className="player-settings-back" aria-label={t("player.settingsBack")} title={t("player.settingsBack")} onClick={() => setSettingsView("main")}><ChevronLeft /></button>
+          <strong>{t("player.chapters")}</strong>
+          <button aria-label={t("player.closeSettings")} onClick={() => setSettingsOpen(false)}><X /></button>
+        </div>
+        <div className="player-chapters" role="group" aria-label={t("player.chapters")}>
+          {chapters.map((chapter, index) => <button key={chapter.start} aria-current={index === chapterIndex ? "true" : undefined}
+            ref={index === chapterIndex ? (node) => node?.scrollIntoView?.({ block: "nearest" }) : undefined}
+            onClick={() => { void seekTo(chapter.start); }}>
+            <span>{chapterLabel(chapters, index)}</span><small>{fmt(chapter.start)}</small>
+          </button>)}
+        </div>
+      </> : <>
       <div className="player-settings-head"><strong>{t("player.settings")}</strong><button aria-label={t("player.closeSettings")} onClick={() => setSettingsOpen(false)}><X /></button></div>
-      {pipAvailable && phonePortrait && <button className="player-pip-row" aria-label={pipLabel} title={pipLabel} aria-pressed={pip} onClick={togglePip}><PictureInPicture2 /> {t("player.pictureInPictureRow")}</button>}
-      <label className="track-picker" title={t("player.speedKey")}>
-        <Gauge />
-        <select aria-label={t("player.speed")} value={speed} onChange={(event) => setSpeed(parseSpeed(event.target.value))}>
-          {SPEEDS.map((value) => <option key={value} value={value}>{value === 1 ? t("player.speedNormal") : formatSpeed(value)}</option>)}
-        </select>
-      </label>
-      {session && <label className="track-picker" title={t("player.quality")}>
-        <SlidersHorizontal />
-        <select aria-label={t("player.quality")} value={session.quality ?? "original"}
-          onChange={(event) => changeQuality(event.target.value === "original" ? null : Number(event.target.value))}>
-          <option value="original">{t("player.qualityOriginal")}</option>
-          {QUALITIES.map((height) => <option key={height} value={height}>{height}p</option>)}
-        </select>
-      </label>}
-
-      {(session?.audioTracks.length ?? 0) > 1 && <label className="track-picker" title={t("player.audioTrack")}>
-        <AudioLines />
-        <select aria-label={t("player.audioTrack")} value={session?.audioTrack ?? 0} onChange={(event) => void changeTrack({ audio: Number(event.target.value) })}>
-          {session?.audioTracks.map((track) => <option key={track.index} value={track.index}>{trackLabel(track)}</option>)}
-        </select>
-      </label>}
-
-      {((session?.subtitleTracks.length ?? 0) > 0 || addonSubtitles.length > 0) && <div className="track-picker">
-        <button className={`picker-toggle${subtitlesHidden ? " off" : ""}`} disabled={subtitleValue === "off"}
-          onClick={() => { updateReplay(null); setSubtitlesHidden(!subtitlesHidden); }}
-          title={subtitleValue === "off" ? t("player.subtitles") : subtitlesHidden ? t("player.showSubtitlesKey") : t("player.hideSubtitlesKey")}
-          aria-pressed={!subtitlesHidden} aria-label={subtitlesHidden ? t("player.showSubtitles") : t("player.hideSubtitles")}>
-          {subtitlesHidden ? <CaptionsOff /> : <Captions />}
-        </button>
-        <select aria-label={t("player.subtitles")} value={subtitleValue} onChange={(event) => {
-          if (event.target.value === "more") setAllSubtitleLanguages(true);
-          else void chooseSubtitle(event.target.value);
-        }}>
-          <option value="off">{t("player.subtitlesOff")}</option>
-          {embeddedSubtitleOptions.map((track) => <option key={`e${track.index}`} value={`embedded:${track.index}`}>{t("player.embedded")} · {trackLabel(track)}</option>)}
-          {addonSubtitleOptions.map(({ item, index }) => <option key={`a${index}`} value={`addon:${index}`}>{t("player.fromAddon")} · {label(item.lang)}{item.addonName ? ` · ${item.addonName}` : ""}</option>)}
-          {hasHiddenSubtitleOptions && <option value="more">{t("player.subtitlesMoreLanguages")}</option>}
-        </select>
+      <div className="player-settings-body">
+        {pipAvailable && phonePortrait && <button className="player-pip-row" aria-label={pipLabel} title={pipLabel} aria-pressed={pip} onClick={togglePip}><PictureInPicture2 /> {t("player.pictureInPictureRow")}</button>}
+        {chapters && chapters.length >= 2 && <button className="player-settings-row" onClick={() => setSettingsView("chapters")}>
+          <ListVideo />
+          <span>{t("player.chapters")}</span>
+          <small>{chapterIndex >= 0 ? chapterLabel(chapters, chapterIndex) : chapters.length}</small>
+          <ChevronRight />
+        </button>}
+        <section className="player-settings-group" aria-labelledby="player-settings-picture">
+          <strong id="player-settings-picture">{t("player.picture")}</strong>
+          <label className="track-picker" title={t("player.speedKey")}>
+            <Gauge />
+            <select aria-label={t("player.speed")} value={speed} onChange={(event) => setSpeed(parseSpeed(event.target.value))}>
+              {SPEEDS.map((value) => <option key={value} value={value}>{value === 1 ? t("player.speedNormal") : formatSpeed(value)}</option>)}
+            </select>
+          </label>
+          {session && <label className="track-picker" title={t("player.quality")}>
+            <SlidersHorizontal />
+            <select aria-label={t("player.quality")} value={session.quality ?? "original"}
+              onChange={(event) => changeQuality(event.target.value === "original" ? null : Number(event.target.value))}>
+              <option value="original">
+                {session.limit === undefined
+                  ? t("player.qualityOriginal")
+                  : t("player.qualityAutoLimited", { height: session.limit })}
+              </option>
+              {QUALITIES.map((height) => {
+                const aboveLimit = session.limit !== undefined && height > session.limit;
+                return <option key={height} value={height} disabled={aboveLimit} title={aboveLimit ? t("player.qualityAboveLimit") : undefined}>{height}p</option>;
+              })}
+            </select>
+          </label>}
+          <label className="track-picker" title={t("player.zoomNote")}>
+            <ZoomIn />
+            <select aria-label={t("player.zoom")} value={zoom} onChange={(event) => setZoom(parseZoom(event.target.value))}>
+              {ZOOMS.map((value) => <option key={value} value={value}>{value === 100 ? `${t("player.zoom")}: ${t("player.zoomOff")}` : `${t("player.zoom")}: ${formatZoom(value)}`}</option>)}
+            </select>
+          </label>
+        </section>
+        <section className="player-settings-group player-sound" aria-labelledby="player-sound-heading">
+          <strong id="player-sound-heading">{t("player.sound")}</strong>
+          {(session?.audioTracks.length ?? 0) > 1 && <label className="track-picker" title={t("player.audioTrack")}>
+            <AudioLines />
+            <select aria-label={t("player.audioTrack")} value={session?.audioTrack ?? 0} onChange={(event) => void changeTrack({ audio: Number(event.target.value) })}>
+              {session?.audioTracks.map((track) => <option key={track.index} value={track.index}>{trackLabel(track)}</option>)}
+            </select>
+          </label>}
+          <label className="player-sound-option" title={soundUnavailable ?? undefined}>
+            <span className="switch">
+              <input type="checkbox" role="switch" aria-checked={soundPrefs.dialogue}
+                aria-label={t("player.dialogueBoost")} aria-describedby="player-sound-dialogue-note"
+                checked={soundPrefs.dialogue} disabled={Boolean(soundUnavailable)}
+                onChange={(event) => changeSound("dialogue", event.target.checked)}/><span/>
+            </span>
+            <span>
+              <strong>{t("player.dialogueBoost")}</strong>
+              <small id="player-sound-dialogue-note">{soundUnavailable ?? t("player.dialogueBoostNote")}</small>
+            </span>
+          </label>
+          <label className="player-sound-option" title={soundUnavailable ?? undefined}>
+            <span className="switch">
+              <input type="checkbox" role="switch" aria-checked={soundPrefs.level}
+                aria-label={t("player.loudnessLevel")} aria-describedby="player-sound-level-note"
+                checked={soundPrefs.level} disabled={Boolean(soundUnavailable)}
+                onChange={(event) => changeSound("level", event.target.checked)}/><span/>
+            </span>
+            <span>
+              <strong>{t("player.loudnessLevel")}</strong>
+              <small id="player-sound-level-note">{soundUnavailable ?? t("player.loudnessLevelNote")}</small>
+            </span>
+          </label>
+          {soundConvertible && <button type="button" className="player-sound-convert" onClick={() => void changeTrack({})}>{t("player.soundConvert")}</button>}
+        </section>
+        {((session?.subtitleTracks.length ?? 0) > 0 || addonSubtitles.length > 0 || subtitleValue !== "off" || Boolean(session?.sidecarUrl)) && <section className="player-settings-group" aria-labelledby="player-settings-subtitles">
+          <strong id="player-settings-subtitles">{t("player.subtitles")}</strong>
+          {((session?.subtitleTracks.length ?? 0) > 0 || addonSubtitles.length > 0) && <div className="track-picker">
+            <button className={`picker-toggle${subtitlesHidden ? " off" : ""}`} disabled={subtitleValue === "off"}
+              onClick={() => { updateReplay(null); setSubtitlesHidden(!subtitlesHidden); }}
+              title={subtitleValue === "off" ? t("player.subtitles") : subtitlesHidden ? t("player.showSubtitlesKey") : t("player.hideSubtitlesKey")}
+              aria-pressed={!subtitlesHidden} aria-label={subtitlesHidden ? t("player.showSubtitles") : t("player.hideSubtitles")}>
+              {subtitlesHidden ? <CaptionsOff /> : <Captions />}
+            </button>
+            <select aria-label={t("player.subtitles")} value={subtitleValue} onChange={(event) => {
+              if (event.target.value === "more") setAllSubtitleLanguages(true);
+              else void chooseSubtitle(event.target.value);
+            }}>
+              <option value="off">{t("player.subtitlesOff")}</option>
+              {embeddedSubtitleOptions.map((track) => <option key={`e${track.index}`} value={`embedded:${track.index}`}>{t("player.embedded")} · {trackLabel(track)}</option>)}
+              {addonSubtitleOptions.map(({ item, index }) => <option key={`a${index}`} value={`addon:${index}`}>{addonSubtitleNames[index]}</option>)}
+              {hasHiddenSubtitleOptions && <option value="more">{t("player.subtitlesMoreLanguages")}</option>}
+            </select>
+          </div>}
+          {subtitleValue !== "off" && !session?.sidecarUrl && failedSubtitle !== null && failedSubtitle === shownAddonSubtitle?.subtitleId
+            && <div className="subtitle-auto-sync" role="status"><span className="wrap">{t("player.subtitleLoadFailed")}</span></div>}
+          {autoSyncMessage && <div className="subtitle-auto-sync" role="status">
+            <span>{autoSyncMessage}</span>
+            {currentAutoSync?.state === "shifted" && !currentAutoSync.undone && <button type="button" onClick={() => {
+              const undone: AutoSync = { ...currentAutoSync, undone: true };
+              settledAutoSyncRef.current.set(undone.key, undone);
+              setAutoSync(undone);
+            }}>{t("player.subtitleSyncUndo")}</button>}
+          </div>}
+          {(subtitleValue !== "off" || session?.sidecarUrl) && <div className="track-picker subtitle-delay">
+            <span className="subtitle-delay-label">{t("player.subtitleDelay")}</span>
+            <button aria-label={t("player.subtitleEarlier")} title={t("player.subtitleEarlierKey")} onClick={() => nudgeSubtitles(-SUBTITLE_DELAY_STEP_S)}>−</button>
+            <output aria-live="off">{subtitleDelay ? `${subtitleDelay > 0 ? "+" : ""}${subtitleDelay.toFixed(2)} s` : t("player.subtitleInStep")}</output>
+            <button aria-label={t("player.subtitleLater")} title={t("player.subtitleLaterKey")} onClick={() => nudgeSubtitles(SUBTITLE_DELAY_STEP_S)}>+</button>
+            <button className="subtitle-delay-reset" disabled={!subtitleDelay} aria-label={t("player.subtitleDelayReset")} onClick={() => setSubtitleDelay(0)}><RotateCcw /></button>
+          </div>}
+        </section>}
+      </div>
+      {(session?.video || (!isLocal && canSaveToLibrary) || canSaveToDevice) && <div className="player-settings-foot">
+        {session?.video && <span className="codec-badge"><Gauge /> {session.video}{session.audio ? ` · ${session.audio}` : ""}</span>}
+        {!isLocal && canSaveToLibrary && (onSaveElsewhere ? <div className="split-button player-save-split">
+          {toLibraryAction}
+          <button type="button" className="player-action split-button-toggle" disabled={downloadState === "busy"} aria-haspopup="dialog" aria-label={t("save.toLibraryElsewhere")} title={t("save.toLibraryElsewhere")} onClick={async () => {
+            if (playerIsFullscreen(overlayRef.current)) await exitPlayerFullscreen();
+            onSaveElsewhere();
+          }}><ChevronDown /></button>
+        </div> : toLibraryAction)}
+        {canSaveToDevice && <button className="player-action" disabled={deviceDownloadBusy} onClick={() => void downloadToDevice()} title={t("save.toDeviceHint")} aria-label={t("save.toDeviceHint")}>
+          <Download /> <span>{deviceDownloadBusy ? t("save.preparing") : t("save.toDevice")}</span>
+        </button>}
       </div>}
-
-      {(subtitleValue !== "off" || session?.sidecarUrl) && <div className="track-picker subtitle-delay">
-        <Captions />
-        <span className="subtitle-delay-label">{t("player.subtitleDelay")}</span>
-        <button aria-label={t("player.subtitleEarlier")} title={t("player.subtitleEarlierKey")} onClick={() => nudgeSubtitles(-SUBTITLE_DELAY_STEP_S)}>−</button>
-        <output aria-live="off">{subtitleDelay ? `${subtitleDelay > 0 ? "+" : ""}${subtitleDelay.toFixed(2)} s` : t("player.subtitleInStep")}</output>
-        <button aria-label={t("player.subtitleLater")} title={t("player.subtitleLaterKey")} onClick={() => nudgeSubtitles(SUBTITLE_DELAY_STEP_S)}>+</button>
-        <button className="subtitle-delay-reset" disabled={!subtitleDelay} aria-label={t("player.subtitleDelayReset")} onClick={() => setSubtitleDelay(0)}><RotateCcw /></button>
-      </div>}
-
-      {chapters && chapters.length >= 2 && <div className="player-chapters" role="group" aria-label={t("player.chapters")}>
-        <strong>{t("player.chapters")}</strong>
-        {chapters.map((chapter, index) => <button key={chapter.start} aria-current={index === chapterIndex ? "true" : undefined}
-          onClick={() => { void seekTo(chapter.start); }}>
-          <span>{chapterLabel(chapters, index)}</span><small>{fmt(chapter.start)}</small>
-        </button>)}
-      </div>}
-      {session?.video && <span className="codec-badge"><Gauge /> {session.video}{session.audio ? ` · ${session.audio}` : ""}</span>}
-      {!isLocal && canSaveToLibrary && (onSaveElsewhere ? <div className="split-button player-save-split">
-        {toLibraryAction}
-        <button type="button" className="player-action split-button-toggle" disabled={downloadState === "busy"} aria-haspopup="dialog" aria-label={t("save.toLibraryElsewhere")} title={t("save.toLibraryElsewhere")} onClick={async () => {
-          if (playerIsFullscreen(overlayRef.current)) await exitPlayerFullscreen();
-          onSaveElsewhere();
-        }}><ChevronDown /></button>
-      </div> : toLibraryAction)}
-      {canSaveToDevice && <button className="player-action" disabled={deviceDownloadBusy} onClick={() => void downloadToDevice()} title={t("save.toDeviceHint")} aria-label={t("save.toDeviceHint")}>
-        <Download /> <span>{deviceDownloadBusy ? t("save.preparing") : t("save.toDevice")}</span>
-      </button>}
+      </>}
     </div>}
   </div>;
 }

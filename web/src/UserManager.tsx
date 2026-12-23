@@ -4,17 +4,19 @@ import { useDialogFocus } from "./dialog-focus";
 import { useDialogViewport } from "./dialog-viewport";
 import { UserDevicesDialog } from "./DeviceList";
 import { api } from "./api";
+import { askConfirm } from "./confirm-dialog";
 import { t, localeTag, useI18n } from "./i18n";
 import { mediaServerLabel } from "./media-server-kinds";
 import { useRovingTabs } from "./use-roving-tabs";
 import { libraryTypeLabel } from "./LibraryManager";
 import { Avatar } from "./Avatar";
 import { AvatarPicker } from "./AvatarPicker";
-import type { Addon, AdminRemoteLibrary, Avatar as AvatarValue, LibraryView, Session, UserAccount, UserPermissions, UserRole } from "./types";
+import type { Addon, AdminRemoteLibrary, Avatar as AvatarValue, LibraryView, RemoteQualitySetting, RemoteQualityTier, Session, UserAccount, UserPermissions, UserRole } from "./types";
 import { PasswordInput } from "./PasswordInput";
 import { TvAddonSettings } from "./TvAddonSettings";
 
 const SESSION_LIFETIME_DAYS = [1, 7, 30, 90, 365, 0] as const;
+const REMOTE_QUALITY_TIERS = [1080, 720, 480] as const satisfies readonly RemoteQualityTier[];
 const SESSION_LIFETIME_KEYS = {
   0: "users.sessionLifetime0",
   1: "users.sessionLifetime1",
@@ -117,7 +119,7 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
     }));
 
   const remove = async (account: UserAccount) => {
-    if (!confirm(t("users.deleteConfirm", { name: account.username }))) return;
+    if (!await askConfirm(t("users.deleteConfirm", { name: account.username }), t("common.delete"))) return;
     setBusy(true);
     try {
       await api.deleteUser(account.id);
@@ -131,7 +133,7 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
   };
 
   const unlock = async (account: UserAccount) => {
-    if (!confirm(t("users.unlockConfirm", { name: account.username }))) return;
+    if (!await askConfirm(t("users.unlockConfirm", { name: account.username }), t("users.unlockSignIn"), false)) return;
     setBusy(true);
     try {
       await api.unlockSignIn(account.id);
@@ -177,10 +179,13 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
         <small className="library-admin-counts">{account.role === "admin"
           ? t("users.seesEverything")
           : t("users.counts", { libraries: account.libraries + (account.remoteLibraries ?? 0), addons: account.addons })}</small>
-        <small className="user-admin-seen">{lastSeenText(account.lastSeenAt)}</small>
+        <small className="user-admin-seen">{lastSeenText(account.lastActiveAt ?? account.lastSeenAt)}</small>
         {!restricted && <footer className="library-admin-footer">
           {lockedUntil !== undefined && <button onClick={() => void unlock(account)} disabled={busy}>{t("users.unlockSignIn")}</button>}
-          {account.deviceCount !== undefined && account.id !== session.id && <button onClick={() => setDevicesOf(account)} disabled={busy}>
+          {account.deviceCount !== undefined && <button onClick={(event) => {
+            event.currentTarget.focus({ preventScroll: true });
+            setDevicesOf(account);
+          }} disabled={busy}>
             {t("devices.adminButton", { count: account.deviceCount })}</button>}
           {/* The lists are re-read as the dialog opens. They were loaded when Settings mounted,
               and what an addon's switch says is an administrator's to change from another page
@@ -191,7 +196,7 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
       </article>;
     })}
     {loaded && !accounts.length && <p className="identify-hint">{t("users.empty")}</p>}
-    {devicesOf && <UserDevicesDialog account={devicesOf} onClose={() => setDevicesOf(null)} onNotify={onNotify} onError={onError}
+    {devicesOf && <UserDevicesDialog account={devicesOf} session={session} onClose={() => setDevicesOf(null)} onNotify={onNotify} onError={onError}
       onChanged={() => void api.users().then(setAccounts).catch(onError)}/>}
     {(creating || editing) && <UserEditDialog account={editing} accounts={accounts} libraries={libraries} remoteLibraries={remoteLibraries} addons={addons} grantsReady={loaded} onRetryGrants={() => void load().catch(onError)}
       session={session} restricted={restricted} onSignInHere={onSignInHere} onClose={() => { setCreating(false); setEditingId(null); }}
@@ -303,15 +308,15 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
   const locked = Boolean(account && isLastAdmin(account, accounts));
   const self = Boolean(account && sameName(account.username, session.username));
   const trakt = account?.trackers?.find((tracker) => tracker.provider === "trakt");
-  const resetTwoFactor = () => {
-    if (!account || !confirm(t("users.twoFactorResetConfirm", { name: account.username }))) return;
+  const resetTwoFactor = async () => {
+    if (!account || !await askConfirm(t("users.twoFactorResetConfirm", { name: account.username }), t("users.twoFactorReset"))) return;
     void run(async () => {
       onUpdated(await api.disableUserTwoFactor(account.id));
       onNotify(t("users.twoFactorResetDone", { name: account.username }));
     });
   };
-  const disconnectTrakt = () => {
-    if (!account || !trakt || !confirm(t("users.traktDisconnectConfirm", { name: account.username }))) return;
+  const disconnectTrakt = async () => {
+    if (!account || !trakt || !await askConfirm(t("users.traktDisconnectConfirm", { name: account.username }), t("users.traktDisconnect"))) return;
     void run(async () => {
       await api.disconnectUserTracker(account.id, "trakt");
       onNotify(t("users.traktDisconnected", { name: account.username }));
@@ -319,7 +324,7 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
     });
   };
 
-  const patch = (body: { role?: UserRole; disabled?: boolean; permissions?: Partial<UserPermissions>; unlock?: "none" | "pin"; child?: boolean; catalogue?: boolean; homeList?: string | null; sessionDays?: number }) => {
+  const patch = (body: { role?: UserRole; disabled?: boolean; permissions?: Partial<UserPermissions>; unlock?: "none" | "pin"; child?: boolean; catalogue?: boolean; homeList?: string | null; sessionDays?: number; remoteQuality?: RemoteQualitySetting | null; subtitleAutoSync?: boolean }) => {
     if (!account) return Promise.resolve();
     return run(async () => { onUpdated(await api.updateUser(account.id, body)); });
   };
@@ -399,9 +404,9 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
           await attempt(async () => onAddonUpdated(await api.updateAddon(addon.key, { allowedUsers: [...new Set([...(addon.allowedUsers ?? []), created.id])] })));
         }
       }
-      if (failures.length) onError(failures[0]);
       await onCreated(created);
       onNotify(t("users.added"));
+      if (failures.length) onError(failures[0]);
       return;
     }
     if (!account) return;
@@ -446,17 +451,17 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
 
   /** An administrator sees every library and addon by role and downloads without a
    *  permission, so those three panes would each hold one sentence. They are left out, and a
-   *  strip of one tab is not drawn at all. */
+   *  strip of one tab is not drawn at all. A child never downloads, whatever its switches said. */
   const tabs = currentRole === "admin"
     ? [{ id: "account" as const, label: t("users.accountHeading"), count: undefined }]
     : [
       { id: "account" as const, label: t("users.accountHeading"), count: undefined },
       { id: "libraries" as const, label: t("users.librariesHeading"), count: libraries.length + remoteLibraries.length },
       { id: "addons" as const, label: t("users.addonsHeading"), count: addons.length },
-      { id: "downloads" as const, label: t("users.downloadsHeading"), count: undefined },
+      ...(account?.child ? [] : [{ id: "downloads" as const, label: t("users.downloadsHeading"), count: undefined }]),
     ];
   // Promoting somebody while their addons are on screen must not leave the dialog empty.
-  useEffect(() => { if (!tabs.some((entry) => entry.id === tab)) setTab("account"); }, [currentRole]);
+  useEffect(() => { if (!tabs.some((entry) => entry.id === tab)) setTab("account"); }, [currentRole, account?.child]);
   const tabProps = useRovingTabs<"account" | "libraries" | "addons" | "downloads">(
     tabs.map((entry) => entry.id), tab, setTab);
 
@@ -510,6 +515,26 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
                 <option value="user">{t("users.ordinary")}</option>
               </select>
             </label>
+            {account && <label className="user-edit-field">
+              <span>{t("settings.remoteQuality")}</span>
+              <select aria-label={t("settings.remoteQuality")} value={account.remoteQuality ?? "inherit"} disabled={busy || restricted}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  void patch({
+                    remoteQuality: value === "inherit" ? null : value === "none" ? "none" : Number(value) as RemoteQualityTier,
+                  });
+                }}>
+                <option value="inherit">{t("settings.remoteQualityInherit")}</option>
+                <option value="none">{t("settings.remoteQualityNone")}</option>
+                {REMOTE_QUALITY_TIERS.map((height) => <option key={height} value={height}>{height}p</option>)}
+              </select>
+              <small>{t("settings.remoteQualityHint")}</small>
+            </label>}
+            {account && <label className="user-edit-field">
+              <span>{t("settings.subtitleAutoSync")}</span>
+              <label className="switch"><input type="checkbox" role="switch" aria-label={t("settings.subtitleAutoSync")} checked={account.subtitleAutoSync === true} disabled={busy || restricted} onChange={(event) => void patch({ subtitleAutoSync: event.target.checked })}/><span/></label>
+              <small>{t("settings.subtitleAutoSyncHint")}</small>
+            </label>}
           </div>
           {account && <div className="avatar-setting-row">
             <Avatar name={account.username} avatar={account.avatar} size={64}/>

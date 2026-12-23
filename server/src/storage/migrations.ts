@@ -213,4 +213,24 @@ export const MIGRATIONS: readonly Migration[] = [
       "CREATE TABLE devices (id TEXT PRIMARY KEY, device_key TEXT NOT NULL UNIQUE, user_id TEXT NOT NULL, sid TEXT NOT NULL, secret_tag TEXT NOT NULL, description TEXT NOT NULL, reported_name TEXT, custom_name TEXT, address TEXT, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, expires_at INTEGER NOT NULL, max_expires_at INTEGER NOT NULL, push_endpoint TEXT) STRICT",
     ],
   },
+  {
+    version: 27,
+    statements: ["ALTER TABLE devices ADD COLUMN tv_update TEXT"],
+  },
+  {
+    version: 28,
+    statements: [
+      "CREATE TABLE addon_use (user_id TEXT PRIMARY KEY, sid TEXT NOT NULL, address TEXT, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL) STRICT, WITHOUT ROWID",
+    ],
+  },
+  {
+    version: 29,
+    statements: [
+      "CREATE TABLE subtitle_sync (user_id TEXT NOT NULL, algorithm INTEGER NOT NULL, subtitle_hash TEXT NOT NULL, source_key TEXT NOT NULL, audio_stream INTEGER NOT NULL, outcome TEXT NOT NULL, shift_ms INTEGER, stretch REAL, measured_at INTEGER NOT NULL, PRIMARY KEY (user_id, algorithm, subtitle_hash, source_key, audio_stream)) STRICT",
+    ],
+  },
+  {
+    version: 30,
+    statements: ["ALTER TABLE devices ADD COLUMN tv_update_request TEXT"],
+  },
 ];

@@ -53,13 +53,20 @@ const validSize = (value: number | null) => value === null
 const validRange = (range: DownloadRules["sizeGb"]["episode"]) =>
   validSize(range.min) && validSize(range.max)
   && (range.min === null || range.max === null || range.min <= range.max);
+const sizeProblem = ({ sizeGb }: DownloadRules): Key | null =>
+  [sizeGb.episode.min, sizeGb.episode.max, sizeGb.movie.min, sizeGb.movie.max].some((value) => !validSize(value)) ? "rules.sizeOutOfRange"
+    : !validRange(sizeGb.episode) || !validRange(sizeGb.movie) ? "rules.sizeMinAboveMax" : null;
+/** The first thing the form still needs, in the order it is laid out. */
+const saveBlocker = ({ name, rules }: Draft, builtIn: boolean): Key | null => {
+  if (!builtIn && !nameOk(name)) return "rules.needName";
+  if (rules.addons.scope !== "all" && !rules.addons.scope.selected.length) return "rules.needSource";
+  if (rules.resolution.min !== null && rules.resolution.max !== null && rules.resolution.min > rules.resolution.max) return "rules.resolutionMinAboveMax";
+  return sizeProblem(rules) ?? (rules.preference.length ? null : "rules.needPreference");
+};
 const canSave = (draft: Draft, builtIn: boolean) => {
   const { rules } = draft;
-  return (builtIn || nameOk(draft.name))
-    && (rules.addons.scope === "all" || rules.addons.scope.selected.length > 0)
-    && (rules.resolution.min === null || rules.resolution.max === null || rules.resolution.min <= rules.resolution.max)
+  return !saveBlocker(draft, builtIn)
     && (rules.audio.mode === "prefer" || rules.audio.fallback === null)
-    && validRange(rules.sizeGb.episode) && validRange(rules.sizeGb.movie)
     && rules.preference.length >= 1 && rules.preference.length <= 5
     && !(rules.preference.includes("resolutionHigher") && rules.preference.includes("resolutionLower"))
     && !(rules.preference.includes("smaller") && rules.preference.includes("larger"));
@@ -341,6 +348,9 @@ export function SourceProfilesSettings({ languages, titleKey = "rules.title", hi
     return false;
   };
 
+  const blocker = session && draft ? saveBlocker(draft, session.builtIn) : null;
+  const badSize = draft ? sizeProblem(draft.rules) : null;
+
   return <section className="panel settings-section source-profiles-section">
     <SettingsSectionHead icon={<ListFilter/>} title={t(titleKey)} text={t(hintKey)} keepLead/>
     {loading && <p className="identify-hint">{t("common.loading")}</p>}
@@ -363,12 +373,13 @@ export function SourceProfilesSettings({ languages, titleKey = "rules.title", hi
       title={t(session.kind === "create" ? "rules.newTitle" : "rules.editTitle")}
       busy={busy} onClose={closeEditor} onSubmit={() => void save()} footer={<>
         {dialogError && <p className="login-error" role="alert">{dialogError}</p>}
-        {session.kind === "edit" && <p className="identify-hint">{t("rules.effect")}</p>}
+        {blocker ? <p className="identify-hint rules-blocker" aria-live="polite">{t(blocker)}</p>
+          : session.kind === "edit" && <p className="identify-hint">{t("rules.effect")}</p>}
         {canReload && <button type="button" disabled={busy} onClick={() => void reloadEditor()}>{t("rules.reload")}</button>}
         <button type="button" disabled={busy} onClick={closeEditor}>{t("common.cancel")}</button>
         <button type="submit" className="primary" disabled={busy || !canSave(draft, session.builtIn)}>{busy ? t("common.saving") : t("common.save")}</button>
       </>}>
-      {!session.builtIn && <label className="manifest-field"><span>{t("rules.name")}</span>
+      {!session.builtIn && <label className="manifest-field rules-name"><span>{t("rules.name")}</span>
         <input value={draft.name} maxLength={60} autoComplete="off" aria-label={t("rules.name")} onChange={(event) => updateDraft({ ...draft, name: event.target.value })}/>
       </label>}
       <fieldset className="rules-fieldset"><legend>{t("rules.sources")}</legend>
@@ -402,7 +413,7 @@ export function SourceProfilesSettings({ languages, titleKey = "rules.title", hi
           <label><span>{t("rules.sizeMovieFrom")}</span><input type="number" min="0.1" max="200" step="0.1" aria-label={t("rules.sizeMovieFrom")} value={draft.rules.sizeGb.movie.min ?? ""} onChange={(event) => updateRules({ ...draft.rules, sizeGb: { ...draft.rules.sizeGb, movie: { ...draft.rules.sizeGb.movie, min: event.target.value ? Number(event.target.value) : null } } })}/></label>
           <label><span>{t("rules.sizeMovieTo")}</span><input type="number" min="0.1" max="200" step="0.1" aria-label={t("rules.sizeMovieTo")} value={draft.rules.sizeGb.movie.max ?? ""} onChange={(event) => updateRules({ ...draft.rules, sizeGb: { ...draft.rules.sizeGb, movie: { ...draft.rules.sizeGb.movie, max: event.target.value ? Number(event.target.value) : null } } })}/></label>
         </div>
-        {!validRange(draft.rules.sizeGb.episode) || !validRange(draft.rules.sizeGb.movie) ? <p className="login-error" role="alert">{t("rules.sizeMinAboveMax")}</p> : null}
+        {badSize && <p className="login-error" role="alert">{t(badSize)}</p>}
         <label className="rules-check"><input type="checkbox" aria-label={t("rules.skipCinema")} checked={draft.rules.skipCinema} onChange={(event) => updateRules({ ...draft.rules, skipCinema: event.target.checked })}/><span>{t("rules.skipCinema")}</span></label>
         <span className="rules-subheading">{t("rules.videoAvoid")}</span>
         <label className="rules-check"><input type="checkbox" aria-label={t("rules.avoidAv1")} checked={draft.rules.videoAvoid.includes("av1")} onChange={(event) => setVideoAvoid("av1", event.target.checked)}/><span>{t("rules.avoidAv1")}</span></label>

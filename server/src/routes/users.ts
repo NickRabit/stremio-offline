@@ -7,6 +7,7 @@ import { AppError } from "../errors.js";
 import { log } from "../logger.js";
 import { profileAttempts } from "../profile-attempts.js";
 import { assertStillAdmin } from "../roles.js";
+import { isRemoteQualitySetting, remoteQualityInvalid, type RemoteQualitySetting } from "../remote-quality.js";
 import { ResourceError } from "../media-resources.js";
 import type { SecurityChange, SecurityEvent } from "../notifications/security-events.js";
 import type { State } from "../store.js";
@@ -72,21 +73,40 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
    *  grant list is how an ordinary user gets something, so an administrator's counts are
    *  zero: the lists they are still named on are dormant and grant nothing, and the role
    *  grants everything without them. */
-  const view = (user: UserRecord, deviceCounts = deps.devices?.counts(store.users())) => ({
-    ...publicUser(user),
-    ...(user.homeList ? {
-      homeList: user.homeList,
-      ...(deps.listName(user.homeList) ? { homeListName: deps.listName(user.homeList) } : {}),
-    } : {}),
-    libraries: user.role === "admin" ? 0
-      : store.libraries().filter((library) => (library.visibleTo ?? []).includes(user.id)).length,
-    addons: user.role === "admin" ? 0
-      : store.addons().filter((addon) => (addon.allowedUsers ?? []).includes(user.id)).length,
-    remoteLibraries: user.role === "admin" ? 0
-      : store.remoteLibraries().filter((library) => library.allowedUsers.includes(user.id)).length,
-    trackers: deps.trackerSummary(user.id),
-    ...(deviceCounts ? { deviceCount: deviceCounts.get(user.id) ?? 0 } : {}),
-  });
+  const deviceUsage = (users: readonly UserRecord[]) =>
+    deps.devices ? { counts: deps.devices.counts(users), lastUse: deps.devices.lastUse(users) } : undefined;
+
+  /** The latest of the sign-in, any signed-in device and the Stremio addon link. */
+  const lastActive = (user: UserRecord, deviceLastUse: number | undefined): string | undefined => {
+    const times = [user.lastSeenAt ? Date.parse(user.lastSeenAt) : NaN, deviceLastUse ?? NaN, deps.addonUse?.lastSeen(user) ?? NaN]
+      .filter((time) => Number.isFinite(time));
+    return times.length ? new Date(Math.max(...times)).toISOString() : undefined;
+  };
+
+  const view = (user: UserRecord, usage = deviceUsage(store.users())) => {
+    const prefs = store.prefs(user.id);
+    const remoteQuality = prefs.remoteQuality;
+    const active = lastActive(user, usage?.lastUse.get(user.id));
+    const addonListed = deps.addonUse?.view(user) ? 1 : 0;
+    return {
+      ...publicUser(user),
+      ...(user.homeList ? {
+        homeList: user.homeList,
+        ...(deps.listName(user.homeList) ? { homeListName: deps.listName(user.homeList) } : {}),
+      } : {}),
+      libraries: user.role === "admin" ? 0
+        : store.libraries().filter((library) => (library.visibleTo ?? []).includes(user.id)).length,
+      addons: user.role === "admin" ? 0
+        : store.addons().filter((addon) => (addon.allowedUsers ?? []).includes(user.id)).length,
+      remoteLibraries: user.role === "admin" ? 0
+        : store.remoteLibraries().filter((library) => library.allowedUsers.includes(user.id)).length,
+      trackers: deps.trackerSummary(user.id),
+      ...(usage ? { deviceCount: (usage.counts.get(user.id) ?? 0) + addonListed } : {}),
+      ...(active ? { lastActiveAt: active } : {}),
+      ...(remoteQuality !== undefined ? { remoteQuality } : {}),
+      ...(prefs.subtitleAutoSync !== undefined ? { subtitleAutoSync: prefs.subtitleAutoSync } : {}),
+    };
+  };
 
   /** One action, one line naming who did it and to whom, both by name and id: a hash in the
    *  log would make the line impossible to read back later. */
@@ -122,8 +142,8 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
 
   app.get("/api/users", (req, res) => {
     const users = store.users();
-    const deviceCounts = deps.devices?.counts(users);
-    res.json(users.map((user) => view(user, deviceCounts)));
+    const usage = deviceUsage(users);
+    res.json(users.map((user) => view(user, usage)));
   });
 
   app.get("/api/users/two-factor-requirement", (_req, res) => {
@@ -227,6 +247,16 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
       throw new AppError("The unlock method is none or pin.", "err.invalidRequest", 400);
     }
     const unlock = unlockValue as "none" | "pin" | undefined;
+    const remoteQuality = req.body?.remoteQuality as RemoteQualitySetting | null | undefined;
+    if (remoteQuality !== undefined && remoteQuality !== null && !isRemoteQualitySetting(remoteQuality)) {
+      throw remoteQualityInvalid();
+    }
+    const subtitleAutoSync = req.body?.subtitleAutoSync;
+    if (subtitleAutoSync !== undefined && typeof subtitleAutoSync !== "boolean") {
+      throw new AppError("The automatic subtitle timing setting is either true or false.", "err.invalidRequest", 400);
+    }
+    const onlyPreferences = (remoteQuality !== undefined || subtitleAutoSync !== undefined)
+      && Object.keys(req.body ?? {}).every((key) => key === "remoteQuality" || key === "subtitleAutoSync");
     // The body's rights are refused here; a key it leaves out keeps the value the record has
     // when the write lands, so the fallback is taken from the record inside the mutator.
     if (req.body?.permissions !== undefined) permissionsOf(req.body.permissions, newUserPermissions());
@@ -238,6 +268,8 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
     let profileChanged = false;
     let cleanupDevices = false;
     let setChildLatch = false;
+    let remoteQualityChanged = false;
+    let subtitleAutoSyncChanged = false;
     const securityChange: SecurityChange | undefined =
       role === "admin" && targetBefore.role === "user"
         ? "adminPromoted"
@@ -251,6 +283,7 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
     await update(
       securityChange ? { change: securityChange, accountId: id } : undefined,
       () => store.update((state) => {
+      if (remoteQuality !== undefined || subtitleAutoSync !== undefined) assertStillAdmin(state.users ?? [], actor);
       const current = findUserById(state.users ?? [], id);
       if (!current) throw new AppError("That account does not exist.", "err.unknownUser", 404);
       before = current;
@@ -322,8 +355,29 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
           if (record.active?.userId === id) record.childLatch = true;
         }
       }
+      if (remoteQuality !== undefined) {
+        const data = state.userData?.[id] ?? emptyUserData();
+        if (data.prefs.remoteQuality !== (remoteQuality === null ? undefined : remoteQuality)) {
+          const prefs = { ...data.prefs };
+          if (remoteQuality === null) delete prefs.remoteQuality;
+          else prefs.remoteQuality = remoteQuality;
+          state.userData = { ...(state.userData ?? {}), [id]: { ...data, prefs } };
+          remoteQualityChanged = true;
+        }
+      }
+      if (subtitleAutoSync !== undefined) {
+        const data = state.userData?.[id] ?? emptyUserData();
+        if (data.prefs.subtitleAutoSync !== subtitleAutoSync) {
+          state.userData = {
+            ...(state.userData ?? {}),
+            [id]: { ...data, prefs: { ...data.prefs, subtitleAutoSync } },
+          };
+          subtitleAutoSyncChanged = true;
+        }
+      }
       if (cleanupDevices) removeAccountFromDevices(state, id, Date.now());
       after = findUserById(state.users ?? [], id)!;
+      if (onlyPreferences && !remoteQualityChanged && !subtitleAutoSyncChanged) return false;
     }));
     // The account that stops being an administrator is no longer reached by the alert itself.
     if (securityChange === "adminDemoted" || securityChange === "adminDisabled") {

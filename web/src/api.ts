@@ -3,10 +3,11 @@ import type { MediaServerKindCapabilities } from "./media-server-kinds";
 import { noteServerVersion } from "./app-update";
 import { childRefuses, childSession } from "./child-policy";
 import type { SaveTarget } from "./save-target";
-import type { StatsActivityPage, ActiveStream, ActivityItem, CalendarItem, UndatedCalendarItem, BulkDownloadOrigin, BulkPrepareResponse, ClientLogBundle, ClientLogSummary, Diagnostics, BuildInfo, AuthStatus, Avatar, StatsSummary, AdminRemoteLibrary, Addon, AddonDownloadSettings, AddonOrdersView, Capabilities, Catalog, CatalogSearchPollResult, CatalogSearchRequest, CatalogSearchSnapshot, DesktopRecoveryKey, DesktopRecoveryKeyStatus, DeviceList, Download, DownloadBulkAction, DownloadBulkResponse, DownloadRules, DownloadSelection, DownloadSnapshot, FavoriteFilter, FavoriteItem, FilmSeriesResponse, FollowDefaults, FollowEpisodeRow, FollowPreview, FollowStartMode, FollowView, Inspection, BrowseResult, IdentityPreview, IntroSegments, LibraryFolder, LibraryMatchResult, LibraryOp, LibraryOpsState, ListItemView, ListSort, ListSummary, MarkWatchedRequest, MediaServerConnection, MediaServerProvider, NewEpisode, PlexPin, PlexPinStatus, NotificationAdminView, NotificationKind, NotificationSettingsView, PairingApproved, PairingInspection, PairingStart, PersonFilmography, PersonHit, ProfileSelection, ProfilesAnswer, ProgressEntry, ProviderLibrary, PushSaveBody, RemoteBrowseMode, RemoteBrowseOrder, RemoteBrowseSort, RemoteHomeCard, RemoteItem, RemoteItemPage, RemoteItemState, RemoteItemType, RemoteLibrary, ResumeCard, ResumeFilter, UserViews, WatchlistEntry, WatchedTitleAnswer, GrantBrowse, LibraryEstimate, LibraryGrant, LibrarySummary, LibraryType, LibraryView, SplitPlan, Meta, PlaybackSession, PlaybackStatus, ScanState, SearchMemberPage, SearchPollResult, SearchPreferences, SearchResult, SearchSnapshot, SearchStartBody, SearchState, SearchableCatalog, SeasonRatings, SiteLink, SuggestionRow, Session, Settings, SettingsBackup, SettingsPatch, SettingsView, SourceProfile, AdminSourceProfile, Stream, Subtitle, TitleExtras, TrackerConnectStatus, TrackerOverview, Trailer, TwoFactorAppSetup, TwoFactorSetup, TwoFactorStatus, UserAccount, UserPermissions, UserRole, RenamePlanRow, SignInOutcome, SignInSummary, SignInPage, BanRule, AllowEntry, SignInRules, SignInLock, BanDuration, Unavailable } from "./types";
+import type { StatsActivityPage, ActiveStream, ActivityItem, CalendarItem, UndatedCalendarItem, BulkDownloadOrigin, BulkPrepareResponse, ClientLogBundle, ClientLogSummary, Diagnostics, BuildInfo, AuthStatus, Avatar, StatsSummary, AdminRemoteLibrary, Addon, AddonDownloadSettings, AddonOrdersView, Capabilities, Catalog, CatalogSearchPollResult, CatalogSearchRequest, CatalogSearchSnapshot, DesktopRecoveryKey, DesktopRecoveryKeyStatus, DeviceList, Download, DownloadBulkAction, DownloadBulkResponse, DownloadRules, DownloadSelection, DownloadSnapshot, FavoriteFilter, FavoriteItem, FilmSeriesResponse, FollowDefaults, FollowEpisodeRow, FollowPreview, FollowStartMode, FollowView, Inspection, BrowseResult, IdentityPreview, IntroSegments, LibraryFolder, LibraryMatchResult, LibraryOp, LibraryOpsState, ListItemView, ListSort, ListSummary, MarkWatchedRequest, MediaServerConnection, MediaServerProvider, NewEpisode, PlexPin, PlexPinStatus, NotificationAdminView, NotificationKind, NotificationSettingsView, PairingApproved, PairingInspection, PairingStart, PersonFilmography, PersonHit, ProfileSelection, ProfilesAnswer, ProgressEntry, ProviderLibrary, PushSaveBody, RemoteBrowseMode, RemoteBrowseOrder, RemoteBrowseSort, RemoteHomeCard, RemoteItem, RemoteItemPage, RemoteItemState, RemoteItemType, RemoteLibrary, ResumeCard, ResumeFilter, UserViews, WatchlistEntry, WatchedTitleAnswer, TitleStatus, TitleStatusAnswer, GrantBrowse, LibraryEstimate, LibraryGrant, LibrarySummary, LibraryType, LibraryView, LiveAction, LiveResult, LiveTelevision, LiveTitle, SplitPlan, Meta, PlaybackSession, PlaybackStatus, ScanState, SearchMemberPage, SearchPollResult, SearchPreferences, SearchResult, SearchSnapshot, SearchStartBody, SearchState, SearchableCatalog, SeasonRatings, SiteLink, SuggestionRow, Session, Settings, SettingsBackup, SettingsPatch, SettingsView, SourceProfile, AdminSourceProfile, Stream, Subtitle, TitleExtras, TrackerConnectStatus, TrackerOverview, Trailer, TvUpdateRequest, TwoFactorAppSetup, TwoFactorSetup, TwoFactorStatus, UserAccount, UserPermissions, UserRole, RenamePlanRow, SignInOutcome, SignInSummary, SignInPage, BanRule, AllowEntry, SignInRules, SignInLock, BanDuration, Unavailable, RemoteQualitySetting } from "./types";
 import type { HomeLayoutResponse, HomeResponse, HomeRowId } from "../../server/src/home";
 import { deviceName } from "./device-name";
 import { markSignedOut } from "./signed-out-notice";
+import { noteNetwork } from "./network-place";
 
 /** The status code has to reach the top, or a sign-out is indistinguishable from an ordinary error. */
 export class ApiError extends Error {
@@ -209,7 +210,10 @@ async function performRequest<T>(url: string, options?: RequestInit & { timeoutM
       if (error instanceof TypeError) throw new ApiError(t("api.unreachable"), 0, "NETWORK_ERROR");
       throw error;
     }
-    noteServerVersion(response.headers.get("x-app-version"));
+    const header = (name: string) =>
+      response.headers && typeof response.headers.get === "function" ? response.headers.get(name) : null;
+    noteNetwork(header("x-network"));
+    noteServerVersion(header("x-app-version"));
     if (!response.ok) {
       const parsed: unknown = await response.json().catch(() => ({}));
       const body = parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
@@ -248,6 +252,19 @@ const tvAddonInstallationPath = (childId?: string) => {
   const query = q({ childId });
   return `/api/tv-addon/installation${query ? `?${query}` : ""}`;
 };
+
+const postsUnderWay = new Map<string, Promise<unknown>>();
+
+/** A second click while the server is still answering the first joins it; the server would refuse
+ *  it as already done, and that error would cover the success. */
+function postOnce<T>(url: string, body?: string): Promise<T> {
+  const key = `${url}\n${body ?? ""}`;
+  const running = postsUnderWay.get(key);
+  if (running) return running as Promise<T>;
+  const sent = request<T>(url, { method: "POST", ...(body === undefined ? {} : { body }) }).finally(() => { postsUnderWay.delete(key); });
+  postsUnderWay.set(key, sent);
+  return sent;
+}
 
 export const api = {
   startPairing: (deviceLabel: string, signal?: AbortSignal) =>
@@ -442,8 +459,9 @@ export const api = {
   streams: (type: string, id: string, addon?: string, signal?: AbortSignal) => request<Stream[]>(`/api/streams/${encodeURIComponent(type)}/${encodeURIComponent(id)}${addon ? `?addon=${encodeURIComponent(addon)}` : ""}`, { signal }),
   localStreams: (type: string, id: string, signal?: AbortSignal) => request<Stream[]>(`/api/local-streams/${encodeURIComponent(type)}/${encodeURIComponent(id)}`, { signal }),
   subtitles: (type: string, id: string, signal?: AbortSignal) => request<Subtitle[]>(`/api/subtitles/${encodeURIComponent(type)}/${encodeURIComponent(id)}`, { signal }),
-  downloads: (timeoutMs?: number) => request<DownloadSnapshot>("/api/downloads", { timeoutMs }),
-  download: (title: string, stream: Stream, media?: Record<string, unknown>, target?: SaveTarget) => request<Download>("/api/downloads", { method: "POST", body: JSON.stringify({ title, sourceId: stream.sourceId, media, ...(target ? { target } : {}) }) }),
+  /** `active` answers with the running jobs alone, without building the finished history. */
+  downloads: (timeoutMs?: number, active = false) => request<DownloadSnapshot>(`/api/downloads${active ? "?active=1" : ""}`, { timeoutMs }),
+  download: (title: string, stream: Stream, media?: Record<string, unknown>, target?: SaveTarget) => postOnce<Download>("/api/downloads", JSON.stringify({ title, sourceId: stream.sourceId, media, ...(target ? { target } : {}) })),
   prepareDeviceDownload: (payload: { title?: string; stream?: Stream; media?: Record<string, unknown>; path?: string }) =>
     request<{ url: string; filename: string }>("/api/device-download", { method: "POST", body: JSON.stringify({ title: payload.title, sourceId: payload.stream?.sourceId, media: payload.media }) }),
   prepareBulk: (body: {
@@ -470,7 +488,7 @@ export const api = {
     method: "POST",
     body: JSON.stringify({ title, type, episodes, selection, media, ...(target ? { target } : {}), ...(origin ? { origin } : {}) }),
   }),
-  downloadAction: (id: string, action: "pause" | "resume" | "retry" | "now") => request<void>(`/api/downloads/${id}/${action}`, { method: "POST" }),
+  downloadAction: (id: string, action: "pause" | "resume" | "retry" | "now") => postOnce<void>(`/api/downloads/${id}/${action}`),
   downloadsBulkAction: (action: DownloadBulkAction, ids: string[], requestId?: string) =>
     request<DownloadBulkResponse>("/api/downloads/actions", { method: "POST", body: JSON.stringify({ action, ids, requestId }) }),
   reorderDownloads: (ids: string[], position: "top" | "bottom") =>
@@ -482,6 +500,7 @@ export const api = {
   clearDeviceTransfers: () => request<void>("/api/device-transfers", { method: "DELETE" }),
   settings: () => request<SettingsView>("/api/settings"),
   updateSettings: (patch: SettingsPatch) => request<SettingsView>("/api/settings", { method: "PATCH", body: JSON.stringify(patch) }),
+  network: () => request<{ away: boolean }>("/api/network"),
   trackers: () => request<TrackerOverview>("/api/trackers"),
   startTraktConnect: () => request<TrackerConnectStatus>("/api/trackers/trakt/connect", { method: "POST", body: "{}" }),
   traktConnectStatus: () => request<TrackerConnectStatus>("/api/trackers/trakt/connect"),
@@ -520,7 +539,8 @@ export const api = {
   views: () => request<UserViews>("/api/views"),
   updateViews: (patch: Partial<UserViews>) => request<UserViews>("/api/views", { method: "PATCH", body: JSON.stringify(patch) }),
   exportSettings: () => request<SettingsBackup>("/api/settings/export"),
-  importSettings: (backup: unknown) => request<{ settings: Settings; addons: Addon[]; remapped: number }>("/api/settings/import", { method: "POST", body: JSON.stringify(backup), timeoutMs: 120_000 }),
+  /** `skipMissing` restores without the addons that do not answer; otherwise they stop it. */
+  importSettings: (backup: unknown, skipMissing = false) => request<{ settings: Settings; addons: Addon[]; remapped: number }>(`/api/settings/import${skipMissing ? "?skipMissing=1" : ""}`, { method: "POST", body: JSON.stringify(backup), timeoutMs: 120_000 }),
   languages: () => request<Array<{ code: string; name: string }>>("/api/languages"),
   inspect: (stream: Stream, signal?: AbortSignal) => request<Inspection>("/api/inspect", {
     method: "POST",
@@ -544,15 +564,19 @@ export const api = {
   // first segments (up to 40 s). A shorter deadline does not cancel the session, it only
   // leaves it running with nobody watching.
   startPlayback: (stream: Stream, capabilities: Capabilities, time = 0, subtitleIds: string[] = [], preferences?: { audioLanguage?: string; subtitleLanguage?: string | null; addonSubtitleLanguages?: string[]; audioTrack?: number; subtitleTrack?: number | null; quality?: number | null }) => request<PlaybackSession>("/api/playback", { method: "POST", body: JSON.stringify({ sourceId: stream.sourceId, capabilities, time, subtitleIds, ...preferences }), timeoutMs: PLAYBACK_START_MS }),
-  setTrack: (id: string, changes: { audio?: number; subtitle?: number | null; quality?: number | null; time: number }) => request<PlaybackSession>(`/api/playback/${id}/track`, { method: "POST", body: JSON.stringify(changes), timeoutMs: PLAYBACK_RESTART_MS }),
-  seekPlayback: (id: string, time: number) => request<PlaybackSession>(`/api/playback/${id}/seek`, { method: "POST", body: JSON.stringify({ time }), timeoutMs: PLAYBACK_RESTART_MS }),
+  setTrack: (id: string, changes: { audio?: number; subtitle?: number | null; quality?: number | null; maxAudioChannels?: number | null; note?: true; time: number }) => request<PlaybackSession>(`/api/playback/${id}/track`, { method: "POST", body: JSON.stringify(changes), timeoutMs: PLAYBACK_RESTART_MS }),
+  subtitleSync: (id: string, body: { subtitleId: string; lang?: string; audioTrack: number; label?: string }, signal?: AbortSignal) =>
+    request<{ outcome: "shifted"; shift: number; stretch: number } | { outcome: "inStep" | "unsure" | "unsupported" }>(
+      `/api/playback/${id}/subtitle-sync`, { method: "POST", body: JSON.stringify(body), signal, timeoutMs: 105_000 },
+    ),
+  seekPlayback: (id: string, time: number, channels: { maxAudioChannels?: 6 | null } = {}) => request<PlaybackSession>(`/api/playback/${id}/seek`, { method: "POST", body: JSON.stringify({ time, ...channels }), timeoutMs: PLAYBACK_RESTART_MS }),
   seekSidecar: (id: string, position: number, seekId: number, signal?: AbortSignal) =>
     request<{ sidecarUrl?: string; seekId: number }>(`/api/playback/${id}/sidecar/seek`, {
       method: "POST", body: JSON.stringify({ position, seekId }), signal,
     }),
   playbackStatus: (id: string) => request<PlaybackStatus>(`/api/playback/${id}/status`, { timeoutMs: 5_000 }),
   /** The browser refused the stream: the server stops copying and really transcodes. */
-  escalatePlayback: (id: string, time: number, stalled = false) => request<PlaybackSession>(`/api/playback/${id}/escalate`, { method: "POST", body: JSON.stringify(stalled ? { time, stalled } : { time }), timeoutMs: PLAYBACK_RESTART_MS }),
+  escalatePlayback: (id: string, time: number, stalled = false, channels: { maxAudioChannels?: 6 | null } = {}) => request<PlaybackSession>(`/api/playback/${id}/escalate`, { method: "POST", body: JSON.stringify(stalled ? { time, stalled, ...channels } : { time, ...channels }), timeoutMs: PLAYBACK_RESTART_MS }),
   pingPlayback: (id: string, body?: { paused?: boolean; waitingFor?: number }) =>
     request<void>(`/api/playback/${id}/ping`, { method: "POST", ...(body === undefined ? {} : { body: JSON.stringify(body) }) }),
   stopPlayback: (id: string) => request<void>(`/api/playback/${id}`, { method: "DELETE" }),
@@ -654,6 +678,12 @@ export const api = {
   clearProgress: () => request<void>("/api/progress", { method: "DELETE" }),
   watchedTitle: (type: "movie" | "series", id: string) =>
     request<WatchedTitleAnswer>(`/api/watched/title/${type}/${encodeURIComponent(id)}`),
+  titleStatus: (type: "movie" | "series", id: string) =>
+    request<TitleStatusAnswer>(`/api/title-status/${type}/${encodeURIComponent(id)}`),
+  setTitleStatus: (type: "movie" | "series", id: string, status: TitleStatus | null, name?: string) =>
+    request<TitleStatusAnswer>(`/api/title-status/${type}/${encodeURIComponent(id)}`, {
+      method: "PUT", body: JSON.stringify({ status, ...(name === undefined ? {} : { name }) }),
+    }),
   markWatched: (body: MarkWatchedRequest) =>
     request<WatchedTitleAnswer>("/api/watched", { method: "POST", body: JSON.stringify(body) }),
   /** `seen` drops only the position, for a title just marked seen: the show's pointer stays. */
@@ -694,13 +724,14 @@ export const api = {
   browseGrants: (path = "") => request<GrantBrowse>(`/api/libraries/browse?${q({ path: path || undefined })}`),
   previewLibrary: (body: { root: string; type: LibraryType }) =>
     request<LibraryEstimate>("/api/libraries/preview", { method: "POST", body: JSON.stringify(body) }),
-  browse: (options: { path?: string; query?: string; skip?: number; limit?: number; sort?: string; order?: string; seed?: string; favorites?: boolean; unconfirmed?: boolean; prewarm?: boolean; groupSeries?: boolean; series?: number }) =>
+  browse: (options: { path?: string; query?: string; skip?: number; limit?: number; sort?: string; order?: string; seed?: string; favorites?: boolean; unconfirmed?: boolean; status?: TitleStatus; prewarm?: boolean; groupSeries?: boolean; series?: number }) =>
     request<BrowseResult>(`/api/library/browse?${q({
       path: options.path || undefined, query: options.query || undefined,
       skip: options.skip || undefined, limit: options.limit ?? 60,
       sort: options.sort || undefined, order: options.order || undefined, seed: options.seed || undefined,
       favorites: options.favorites ? 1 : undefined,
       unconfirmed: options.unconfirmed ? 1 : undefined,
+      status: options.status,
       prewarm: options.prewarm ? 1 : undefined,
       groupSeries: options.groupSeries ? 1 : undefined,
       series: options.series,
@@ -723,12 +754,27 @@ export const api = {
     });
   },
   devices: () => request<DeviceList>("/api/auth/devices"),
+  liveTelevisions: (signal?: AbortSignal) => request<{ targets: LiveTelevision[] }>("/api/live/targets", { signal }),
+  liveStreamUrl: (id: string) => `/api/live?watch=${encodeURIComponent(id)}`,
+  playOnTelevision: (id: string, body: { commandId: string; title: LiveTitle; source?: string; position?: number; audio?: string; subtitle?: string | null; replace?: true }) =>
+    request<{ result: LiveResult }>(`/api/live/targets/${encodeURIComponent(id)}/play`, { method: "POST", body: JSON.stringify(body) }),
+  controlTelevision: (id: string, body: { commandId: string; playId: string } & LiveAction) =>
+    request<{ result: LiveResult }>(`/api/live/targets/${encodeURIComponent(id)}/command`, { method: "POST", body: JSON.stringify(body) }),
+  requestDeviceUpdate: (id: string) =>
+    request<{ request: TvUpdateRequest }>(`/api/auth/devices/${encodeURIComponent(id)}/update-request`, {
+      method: "POST", body: "{}",
+    }),
   renameDevice: (id: string, name: string) =>
     request<void>(`/api/auth/devices/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ name }) }),
   signOutDevice: (id: string) => request<void>(`/api/auth/devices/${encodeURIComponent(id)}`, { method: "DELETE" }),
   signOutOtherDevices: (body: { currentPassword: string; code?: string; recoveryCode?: string; pushEndpoint?: string }) =>
     request<void>("/api/auth/devices/sign-out-others", { method: "POST", body: JSON.stringify(body) }),
   userDevices: (userId: string) => request<DeviceList>(`/api/users/${encodeURIComponent(userId)}/devices`),
+  requestUserDeviceUpdate: (userId: string, id: string) =>
+    request<{ request: TvUpdateRequest }>(
+      `/api/users/${encodeURIComponent(userId)}/devices/${encodeURIComponent(id)}/update-request`,
+      { method: "POST", body: "{}" },
+    ),
   renameUserDevice: (userId: string, id: string, name: string) =>
     request<void>(`/api/users/${encodeURIComponent(userId)}/devices/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ name }) }),
   signOutUserDevice: (userId: string, id: string) =>
@@ -785,7 +831,7 @@ export const api = {
   users: () => request<UserAccount[]>("/api/users"),
   createUser: (body: { username: string; password: string; role?: UserRole; permissions?: Partial<UserPermissions> }) =>
     request<UserAccount>("/api/users", { method: "POST", body: JSON.stringify(body) }),
-  updateUser: (id: string, patch: { role?: UserRole; disabled?: boolean; permissions?: Partial<UserPermissions>; unlock?: "none" | "pin"; child?: boolean; catalogue?: boolean; homeList?: string | null; sessionDays?: number }) =>
+  updateUser: (id: string, patch: { role?: UserRole; disabled?: boolean; permissions?: Partial<UserPermissions>; unlock?: "none" | "pin"; child?: boolean; catalogue?: boolean; homeList?: string | null; sessionDays?: number; remoteQuality?: RemoteQualitySetting | null; subtitleAutoSync?: boolean }) =>
     request<UserAccount>(`/api/users/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) }),
   setUserPassword: (id: string, password: string) =>
     request<UserAccount>(`/api/users/${encodeURIComponent(id)}/password`, { method: "PATCH", body: JSON.stringify({ password }) }),
@@ -922,7 +968,13 @@ export const logDownloadUrl = (options: { tail?: number; level?: string; hours?:
 
 /** `lang` is the language the track is shown under: the server reads a file that is not
  *  Unicode in that language's code page. */
-export const subtitleUrl = (subtitleId: string, offset = 0, delay = 0, lang = "") => {
-  const query = [offset ? `offset=${offset.toFixed(3)}` : "", delay ? `delay=${delay.toFixed(2)}` : "", lang ? `lang=${encodeURIComponent(lang)}` : ""].filter(Boolean).join("&");
+export const subtitleUrl = (subtitleId: string, offset = 0, delay = 0, lang = "", sync = 0, stretch = 1) => {
+  const query = [
+    offset ? `offset=${offset.toFixed(3)}` : "",
+    delay ? `delay=${delay.toFixed(2)}` : "",
+    lang ? `lang=${encodeURIComponent(lang)}` : "",
+    sync ? `sync=${sync.toFixed(2)}` : "",
+    stretch !== 1 ? `stretch=${stretch.toFixed(6)}` : "",
+  ].filter(Boolean).join("&");
   return `/api/subtitle/${encodeURIComponent(subtitleId)}${query ? `?${query}` : ""}`;
 };

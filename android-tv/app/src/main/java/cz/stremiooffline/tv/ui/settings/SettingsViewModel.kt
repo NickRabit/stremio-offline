@@ -36,10 +36,12 @@ data class SettingsState(
   val subtitleMenuPreferredOnly: Boolean = false,
   /** Wire value of the account's default source order: `rule:<id>`, a fixed order, or legacy `recommended`. */
   val streamSort: String? = null,
+  val streamSortAway: String? = null,
   val startView: String? = null,
   val upNextAt: String? = null,
   val stillWatching: String? = null,
   val skipSegmentsAuto: Boolean = false,
+  val subtitleAutoSync: Boolean = false,
   val hideSpoilers: Boolean = false,
   val skipBackSubtitles: Boolean = true,
   /** A Continue watching card plays at once instead of opening its detail. */
@@ -150,10 +152,12 @@ class SettingsViewModel(
         secondSubtitleLanguage = settings?.secondSubtitleLanguage,
         subtitleMenuPreferredOnly = settings?.subtitleMenuPreferredOnly ?: false,
         streamSort = settings?.streamSort,
+        streamSortAway = settings?.streamSortAway,
         startView = settings?.startView,
         upNextAt = settings?.upNextAt,
         stillWatching = settings?.stillWatching,
         skipSegmentsAuto = settings?.skipSegmentsAuto ?: false,
+        subtitleAutoSync = settings?.subtitleAutoSync ?: false,
         hideSpoilers = (settings?.hideSpoilers ?: false).also { if (settings != null) SpoilerSetting.lastKnown = it },
         skipBackSubtitles = settings?.skipBackSubtitles ?: true,
         resumePlays = resumeAfterRead(settings),
@@ -401,6 +405,19 @@ class SettingsViewModel(
     }
   }
 
+  fun setStreamSortAway(value: String) {
+    val before = state.streamSortAway
+    state = state.copy(streamSortAway = value, error = null)
+    viewModelScope.launch {
+      try {
+        val answer = api.updateSettings("streamSortAway", value)
+        state = state.copy(streamSortAway = answer.streamSortAway)
+      } catch (error: ApiError) {
+        state = state.copy(streamSortAway = before, error = error.failure)
+      }
+    }
+  }
+
   fun setStartView(view: String) {
     val before = state.startView
     state = state.copy(startView = view, error = null)
@@ -450,6 +467,20 @@ class SettingsViewModel(
         state = state.copy(skipSegmentsAuto = answer.skipSegmentsAuto)
       } catch (error: ApiError) {
         state = state.copy(skipSegmentsAuto = before, error = error.failure)
+      }
+    }
+  }
+
+  fun toggleSubtitleAutoSync() {
+    val before = state.subtitleAutoSync
+    val next = !before
+    state = state.copy(subtitleAutoSync = next, error = null)
+    viewModelScope.launch {
+      try {
+        val answer = api.updateSettingFlag("subtitleAutoSync", next)
+        state = state.copy(subtitleAutoSync = answer.subtitleAutoSync)
+      } catch (error: ApiError) {
+        state = state.copy(subtitleAutoSync = before, error = error.failure)
       }
     }
   }
@@ -600,6 +631,18 @@ class SettingsViewModel(
         throw cancelled
       } catch (error: ApiError) {
         DiagnosticsState.Failed(error.failure, error.serverMessage)
+      }
+    }
+  }
+
+  /** The name is already persisted locally; this tells the server without tying the call to the panel. */
+  fun announceDeviceName() {
+    viewModelScope.launch {
+      try {
+        api.announceDeviceName()
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
       }
     }
   }

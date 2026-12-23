@@ -79,8 +79,10 @@ import cz.stremiooffline.tv.data.DownloadTargetDto
 import cz.stremiooffline.tv.data.LibraryDto
 import cz.stremiooffline.tv.data.MediaDto
 import cz.stremiooffline.tv.data.MetaDto
+import cz.stremiooffline.tv.data.NetworkPlace
 import cz.stremiooffline.tv.data.RelatedTitleDto
 import cz.stremiooffline.tv.data.TvPreferences
+import cz.stremiooffline.tv.data.installPermission
 import cz.stremiooffline.tv.diagnostics.AppLog
 import cz.stremiooffline.tv.diagnostics.CrashReporter
 import cz.stremiooffline.tv.ui.components.BrandMark
@@ -128,9 +130,15 @@ import cz.stremiooffline.tv.ui.profiles.ProfileSwitcherViewModel
 import cz.stremiooffline.tv.ui.profiles.AvatarPickerScreen
 import cz.stremiooffline.tv.ui.profiles.ProfileFace
 import cz.stremiooffline.tv.ui.settings.SettingsRoute
+import cz.stremiooffline.tv.ui.settings.openInstallPermissionSettings
 import cz.stremiooffline.tv.ui.theme.Tokens
 import cz.stremiooffline.tv.ui.theme.appBackground
+import cz.stremiooffline.tv.live.LiveReceiverEffects
+import cz.stremiooffline.tv.live.LocalLiveReceiver
+import cz.stremiooffline.tv.live.rememberLiveReceiver
 import cz.stremiooffline.tv.update.LocalUpdates
+import cz.stremiooffline.tv.update.NoUpdates
+import cz.stremiooffline.tv.update.UpdateState
 import cz.stremiooffline.tv.update.UpdateOfferPanel
 import cz.stremiooffline.tv.update.versionOrNull
 import cz.stremiooffline.tv.watchnext.WatchNextEffects
@@ -271,6 +279,12 @@ fun Shell(
 ) {
   val lifecycle = LocalLifecycleOwner.current.lifecycle
   val lifecycleState by lifecycle.currentStateFlow.collectAsState()
+  val away by NetworkPlace.away.collectAsState()
+  LaunchedEffect(api, lifecycle) {
+    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+      runCatching { api.network() }
+    }
+  }
   val preferencesContext = LocalContext.current
   val idlePreferences = remember(preferencesContext) { TvPreferences(preferencesContext) }
   var idleScreenMinutes by remember(idlePreferences) { mutableStateOf(idlePreferences.idleScreenMinutes) }
@@ -328,14 +342,19 @@ fun Shell(
   var switcherOpen by remember { mutableStateOf(false) }
   var switcherGeneration by remember { mutableIntStateOf(0) }
   var avatarPickerOpen by remember { mutableStateOf(false) }
-  val updates = LocalUpdates.current
+  // Installing an app is a grown-up's call, as in Settings.
+  val updates = if (child) NoUpdates else LocalUpdates.current
   val updateState by updates.state.collectAsState()
+  val updateCheck by updates.check.collectAsState()
   var updateOffer by remember { mutableStateOf<String?>(null) }
+  // Back closes the offer until Home is left; the checks of an open app must not bring it back.
+  var closedOffer by remember { mutableStateOf<String?>(null) }
   var idleShowing by remember { mutableStateOf(false) }
   val homeClear = current == Section.Home && player == null && catalogDetail == null &&
     personScreen == null && rowScreen == null && !switcherOpen && !avatarPickerOpen &&
     !idleShowing && lifecycleState == Lifecycle.State.RESUMED
-  LaunchedEffect(homeClear, updateState) {
+  LaunchedEffect(homeClear, updateState, updateCheck) {
+    if (!homeClear) closedOffer = null
     // An open offer goes away once Home is covered (a Watch Next link opening the player, say)
     // or the update it names is no longer the one Install would start.
     if (updateOffer != null && (!homeClear || updateState.versionOrNull() != updateOffer)) {
@@ -344,6 +363,7 @@ fun Shell(
     }
     if (homeClear && updateOffer == null && updates.offerDue()) {
       val version = updateState.versionOrNull() ?: return@LaunchedEffect
+      if (version == closedOffer) return@LaunchedEffect
       updateOffer = version
       updates.offerShown()
     }
@@ -538,6 +558,7 @@ fun Shell(
     onAction = ::onHomeAction,
     onMissing = { shellState.pick(Section.Home) },
   )
+  val live = rememberLiveReceiver(api)
   fun openPersonSearch(name: String) {
     if (child) return
     catalogDetail = null
@@ -645,6 +666,9 @@ fun Shell(
       true
     },
     onBackToExit = onExitApp,
+    covered = {
+      catalogDetail != null || player != null || personScreen != null || rowScreen != null || switcherOpen || avatarPickerOpen
+    },
     railHidden = catalogDetail != null || personScreen != null || rowScreen != null || switcherOpen || avatarPickerOpen,
     canSwitch = canSwitch,
     child = child,
@@ -776,12 +800,14 @@ fun Shell(
                   shellState.pick(Section.Catalog)
                 }
               } else null,
+              restoreToken = returnToken,
             )
           }
         }
         Section.Home -> HomeScreen(
           api = api,
           refreshToken = homeRefreshToken + returnToken,
+          restoreToken = returnToken,
           onHint = ::showHint,
           onAction = ::onHomeAction,
           catalogue = !child || childCatalogue,
@@ -915,7 +941,7 @@ fun Shell(
             playerNext = it
           } else {
             playedSourceId = null
-            player = it
+            player = live.dress(it, openCatalogDetail.meta.id)
           }
         },
         onSources = { playerSources = it },
@@ -970,6 +996,8 @@ fun Shell(
         catalogue = !child || childCatalogue,
         unknownProviderLabel = unknownProviderLabel,
         deviceStreamSort = TvPreferences(preferencesContext).deviceStreamSort,
+        deviceStreamSortAway = TvPreferences(preferencesContext).deviceStreamSortAway,
+        away = away,
       )
         .load(openPlayer) { librarySources = it }
     }
@@ -983,29 +1011,31 @@ fun Shell(
     }
     val offer = nextBridge.offer.takeIf { openPlayer.catalogue && catalogDetail != null }
     val catalogueNext = remember(offer) { offer?.let { CatalogueNext(it.title, it.rating) { nextBridge.advance() } } }
-    PlayerScreen(
-      api = api,
-      target = openPlayer,
-      catalogue = !child || childCatalogue,
-      sources = sourcesNow.streams,
-      sourcesLoading = sourcesNow.loading,
-      sourcesRemoteFailure = sourcesNow.remoteFailure,
-      ruleNoteProfileId = sourcesNow.ruleNoteProfileId,
-      // The catalogue detail owns its own discovery; its Retry re-reads it through the token, and
-      // a library-bound play reloads the loader it is bound to.
-      onSourcesRetry = if (openPlayer.catalogue) ({ catalogueSourcesRetry++ }) else ({ librarySourcesRetry++ }),
-      catalogueNext = catalogueNext,
-      onSourceChosen = { if (openPlayer.catalogue) nextBridge.choseInPlayer(it) },
-      nextTarget = playerNext,
-      onNextTargetTaken = { playerNext = null },
-      onExit = { endedSourceId ->
-        nextBridge.cancel()
-        playerNext = null
-        playedSourceId = endedSourceId
-        player = null
-        if (catalogDetail != null) detailReturnToken++ else returnToken++
-      },
-    )
+    CompositionLocalProvider(LocalLiveReceiver provides live) {
+      PlayerScreen(
+        api = api,
+        target = openPlayer,
+        catalogue = !child || childCatalogue,
+        sources = sourcesNow.streams,
+        sourcesLoading = sourcesNow.loading,
+        sourcesRemoteFailure = sourcesNow.remoteFailure,
+        ruleNoteProfileId = sourcesNow.ruleNoteProfileId,
+        // The catalogue detail owns its own discovery; its Retry re-reads it through the token, and
+        // a library-bound play reloads the loader it is bound to.
+        onSourcesRetry = if (openPlayer.catalogue) ({ catalogueSourcesRetry++ }) else ({ librarySourcesRetry++ }),
+        catalogueNext = catalogueNext,
+        onSourceChosen = { if (openPlayer.catalogue) nextBridge.choseInPlayer(it) },
+        nextTarget = playerNext,
+        onNextTargetTaken = { playerNext = null },
+        onExit = { endedSourceId ->
+          nextBridge.cancel()
+          playerNext = null
+          playedSourceId = endedSourceId
+          player = null
+          if (catalogDetail != null) detailReturnToken++ else returnToken++
+        },
+      )
+    }
   }
 
   if (switcherOpen && profileApi != null) OverlayFocusTrap(fenced = true) {
@@ -1038,7 +1068,6 @@ fun Shell(
     AvatarPickerScreen(
       api = api,
       name = username,
-      seed = username,
       avatar = avatar,
       onChanged = onAvatarChanged,
       onClose = { avatarPickerOpen = false },
@@ -1061,9 +1090,18 @@ fun Shell(
         version = version,
         onInstall = {
           updateOffer = null
-          updates.installNow()
+          // Without the permission Android only refuses; the offer is back on the return from its settings.
+          val blocked = preferencesContext.installPermission() == "blocked"
+          if (!blocked || !openInstallPermissionSettings(preferencesContext)) updates.installNow()
         },
-        onLater = { updateOffer = null },
+        onLater = {
+          updates.deferOffer(version)
+          updateOffer = null
+        },
+        onDismiss = {
+          updateOffer = null
+          closedOffer = version
+        },
       )
     }
   }
@@ -1078,6 +1116,28 @@ fun Shell(
       player != null || updateOffer != null || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
     },
     onShowingChange = { idleShowing = it },
+  )
+
+  LiveReceiverEffects(
+    receiver = live,
+    api = api,
+    bridge = nextBridge,
+    detailOpen = catalogDetail != null,
+    playerOpen = player != null,
+    onClear = {
+      detailLookup.cancel()
+      clearCatalogHistory()
+      catalogDetail = null
+      switcherOpen = false
+      avatarPickerOpen = false
+      updateOffer = null
+    },
+    onDropPlayer = {
+      // The sent title's detail goes with its player, so the remote belongs to what is under both.
+      if (player != null || catalogDetail != null) returnToken++
+      player = null
+    },
+    onAction = ::onHomeAction,
   )
 }
 
@@ -1132,6 +1192,10 @@ fun ShellScaffold(
   childCatalogue: Boolean = false,
   avatar: AvatarDto? = null,
   onAccountLongPress: () -> Unit = {},
+  /** Whether a detail, the player or an account screen lies over the section, which stays composed.
+   *  Asked at the moment the focus moves, since the last cover is already gone when its focus is
+   *  handed back. */
+  covered: () -> Boolean = { false },
   content: @Composable (FocusRequester) -> Unit,
 ) {
   val railFocusRequesters = remember { Section.entries.associateWith { FocusRequester() } }
@@ -1160,10 +1224,18 @@ fun ShellScaffold(
         .fillMaxSize()
         .padding(start = CollapsedRail)
         .focusProperties {
+          // A player closing over a detail leaves the window to pick a focus; a hidden card it picked
+          // would scroll the section and become the card it returns to.
+          onEnter = { if (covered()) cancelFocusChange() }
           onExit = {
-            if (requestedFocusDirection == FocusDirection.Left) {
-              runCatching { railFocusRequesters.getValue(current).requestFocus() }
-              cancelFocusChange()
+            when (requestedFocusDirection) {
+              FocusDirection.Left -> {
+                runCatching { railFocusRequesters.getValue(current).requestFocus() }
+                cancelFocusChange()
+              }
+              // A short row has nothing past its last card; these would land on a rail icon beside it.
+              FocusDirection.Down, FocusDirection.Up, FocusDirection.Right -> cancelFocusChange()
+              else -> Unit
             }
           }
         }
@@ -1277,15 +1349,26 @@ private fun Rail(
 
     Spacer(Modifier.weight(1f))
 
+    val update by (if (child) NoUpdates else LocalUpdates.current).state.collectAsState()
+    val pending = update is UpdateState.NeedsConfirmation || (update as? UpdateState.Ready)?.silent == false
+    val notice = if (pending) stringResource(R.string.tv_update_offer_title, update.versionOrNull().orEmpty()) else null
     RailItem(
-      label = username,
+      label = if (notice == null) username else "$username, $notice",
       selected = current == Section.Account,
       modifier = Modifier
         .fillMaxWidth()
         .testTag(railTag(Section.Account))
         .focusRequester(requesters.getValue(Section.Account))
         .focusProperties { right = contentRequester() },
-      leading = { ProfileFace(name = username, seed = username, avatar = avatar, size = 22.dp) },
+      leading = {
+        Box {
+          ProfileFace(name = username, avatar = avatar, size = 22.dp)
+          if (pending) Box(
+            Modifier.align(Alignment.TopEnd).size(9.dp).background(Tokens.Accent2, CircleShape)
+              .border(1.dp, Tokens.Bg, CircleShape).testTag("update_pending"),
+          )
+        }
+      },
       onFocusChanged = { onFocusChanged(Section.Account, it) },
       onClick = { onSelect(Section.Account) },
       onLongPress = if (canSwitch || child) onAccountLongPress else null,
@@ -1419,7 +1502,8 @@ fun Hint(text: String, modifier: Modifier = Modifier) {
     horizontalArrangement = Arrangement.spacedBy(7.dp),
   ) {
     Box(Modifier.size(5.dp).clip(CircleShape).background(Tokens.Green))
-    Text(text, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+    // Drawn above the player too, where nothing around it sets a light text.
+    Text(text, color = Tokens.Text, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
   }
 }
 

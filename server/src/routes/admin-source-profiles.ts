@@ -269,6 +269,7 @@ export function registerAdminSourceProfilesRoutes(
         if (fallbackProfileId && data.prefs.streamSort === `rule:${profile.id}`) {
           data.prefs.streamSort = `rule:${fallbackProfileId}`;
         }
+        if (data.prefs.streamSortAway === `rule:${profile.id}`) delete data.prefs.streamSortAway;
         if (data.prefs.defaultRulesProfileId === profile.id) delete data.prefs.defaultRulesProfileId;
       }
     });

@@ -312,6 +312,8 @@ class RemoteLibraryViewModel(private val api: RemoteLibraryApi) : ViewModel() {
   fun onShown() {
     loadLibraries()
     val level = state.current ?: return
+    // Opened from the All grid a moment ago: its first page is already on the way.
+    if (level.state.loading && listJob?.isActive == true) return
     reload(level)
   }
 

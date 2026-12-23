@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -53,11 +54,18 @@ private const val BUBBLE_MS = 900L
 /** How long the seek timeline stays up after the seek is sent, with the controls hidden. */
 const val SEEK_STRIP_MS = 2_000L
 
+/** How long the server may prepare a stream before the picture shows that it is waiting. */
+private const val MOVING_SHOWN_MS = 500L
+
+/** A seek sent from a phone. */
+class SteeredSeek(val seconds: Long)
+
 /** How long the refused-seek message stays up, as the web shows it. */
 const val SEEK_KEPT_MS = 3_000L
 
 /** The seek bubble, centred over the video. */
 const val TAG_OVERLAY_BUBBLE = "overlay_bubble"
+const val TAG_OVERLAY_WAITING = "overlay_waiting"
 const val TAG_OVERLAY_ROOT = "overlay_root"
 const val TAG_OVERLAY_SEEK_KEPT = "overlay_seek_kept"
 const val TAG_OVERLAY_TRACK_KEPT = "overlay_track_kept"
@@ -94,6 +102,10 @@ fun PlayerOverlayShell(
   /** Bumped when the window comes back, including from the screensaver, so the remote has a
    *  target again even if the controls never left. */
   reclaimFocus: Int = 0,
+  /** A seek made from elsewhere, shown as one of the remote's own. */
+  steered: SteeredSeek? = null,
+  /** True until the picture can go on from the place, or with the track, that was asked for. */
+  moving: () -> Boolean = { false },
   /** Bumped when the server refused a seek or a track change; the message shows for [SEEK_KEPT_MS]. */
   seekKept: Int = 0,
   trackKept: Int = 0,
@@ -126,6 +138,8 @@ fun PlayerOverlayShell(
   diagnosticsFocus: FocusRequester? = null,
   /** The server-delivered cue over the picture, or null when nothing is on screen. */
   subtitleText: String? = null,
+  /** Tells the picture underneath whether the controls are up, for the subtitles it draws itself. */
+  onControls: (Boolean) -> Unit = {},
   /** The account's subtitle look for [subtitleText]. */
   subtitleLook: SubtitleLook = DEFAULT_SUBTITLE_LOOK,
   /** The speed the player really runs at, for the OSD's badge and Ends at. */
@@ -141,6 +155,8 @@ fun PlayerOverlayShell(
   // Bumped by every seek: the timeline stays while the presses come and a while after the last.
   var stripToken by remember { mutableIntStateOf(0) }
   var stripShown by remember { mutableStateOf(false) }
+  var waiting by remember { mutableStateOf(false) }
+  val stillMoving by rememberUpdatedState(moving)
   val rootFocus = remember { FocusRequester() }
   val scope = rememberCoroutineScope()
 
@@ -206,6 +222,26 @@ fun PlayerOverlayShell(
     if (stripToken == 0) return@LaunchedEffect
     stripShown = true
     delay(PlaybackController.SEEK_DEBOUNCE_MS + SEEK_STRIP_MS)
+    while (stillMoving()) delay(200)
+    stripShown = false
+  }
+  LaunchedEffect(Unit) {
+    while (true) {
+      delay(200)
+      if (stillMoving() && !waiting) delay(MOVING_SHOWN_MS)
+      waiting = stillMoving()
+    }
+  }
+  LaunchedEffect(steered) {
+    if (steered == null) return@LaunchedEffect
+    seekTimer?.cancel()
+    seekTimer = null
+    preview = Double.NaN
+    previewDirection = 0
+    bubble = seekBubble(steered.seconds)
+    stripShown = true
+    delay(PlaybackController.SEEK_DEBOUNCE_MS + SEEK_STRIP_MS)
+    while (stillMoving()) delay(200)
     stripShown = false
   }
   LaunchedEffect(showControls) {
@@ -236,6 +272,7 @@ fun PlayerOverlayShell(
   // The hidden state needs a focus target of its own: the video is not focusable, so without this
   // the remote went dead once the OSD was gone.
   LaunchedEffect(controls) {
+    onControls(controls)
     awaitFrame()
     if (controls) runCatching { playFocus.requestFocus() } else runCatching { rootFocus.requestFocus() }
   }
@@ -393,6 +430,7 @@ fun PlayerOverlayShell(
           .padding(horizontal = 22.dp, vertical = 12.dp),
       )
     }
+    if (waiting && bubbleText == null) Box(Modifier.fillMaxSize().testTag(TAG_OVERLAY_WAITING), contentAlignment = Alignment.Center) { Spinner() }
     if ((stripShown || previewing) && !controls && !modal) SeekStrip(position = shownPosition, duration = duration)
 
     keptNotice?.let { notice ->

@@ -3,6 +3,7 @@ import { useDialogFocus } from "./dialog-focus";
 import { ArrowDown, ArrowUp, Check, ChevronRight, CornerLeftUp, FolderOpen, FolderPlus, HardDrive, Plus, RefreshCw, Search, SlidersHorizontal, Sparkles, Split, Trash2, X } from "lucide-react";
 import { api, describeError } from "./api";
 import { desktopBridge } from "./desktop-bridge";
+import { askConfirm } from "./confirm-dialog";
 import { t, useI18n } from "./i18n";
 import { LibrarySplitDialog } from "./LibrarySplitDialog";
 import { canSplitLibrary, offerCandidates, readDismissedIds, writeDismissedIds } from "./library-split";
@@ -89,7 +90,7 @@ export function LibraryManager({ restricted = false, onChanged, onError, onNotif
     finally { setBusy(false); }
   };
   const remove = async (library: LibraryView, forget: boolean) => {
-    if (!confirm(t(forget ? "library.removeForgetConfirm" : "library.removeConfirm", { name: library.name }))) return false;
+    if (!await askConfirm(t(forget ? "library.removeForgetConfirm" : "library.removeConfirm", { name: library.name }), t("common.remove"))) return false;
     setBusy(true);
     try { await api.deleteLibrary(library.id, forget); await load(); onChanged?.(); onNotify(t("library.removed")); return true; }
     catch (error) { onError(error); return false; }
@@ -165,13 +166,8 @@ export function LibraryManager({ restricted = false, onChanged, onError, onNotif
 /** The same panel behind an overlay, for the library tools menu. */
 export function LibraryManagerDialog({ onClose, ...rest }: Parameters<typeof LibraryManager>[0] & { onClose: () => void }) {
   const dialog = useRef<HTMLDivElement>(null);
-  useDialogFocus(dialog);
+  useDialogFocus(dialog, onClose);
   useI18n();
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
   return <div ref={dialog} tabIndex={-1} className="identify-overlay" role="dialog" aria-modal="true" aria-label={t("library.libraries")}
     onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
     <div className="panel identify-card dialog-split library-manager-card">
@@ -317,7 +313,10 @@ function LibraryEditDialog({ library, libraryCount, onClose, onSave, onScan, onR
 function RootPicker({ reroot, onClose, onDone, onError, onLibrariesChanged }:
   { reroot?: LibraryView; onClose: () => void; onDone: (message: string) => void; onError: (error: unknown) => void; onLibrariesChanged?: () => void }) {
   const dialog = useRef<HTMLDivElement>(null);
-  useDialogFocus(dialog);
+  // What the save answers has to be read here, so the dialog stays until it does.
+  const applying = useRef(false);
+  const close = () => { if (!applying.current) onClose(); };
+  useDialogFocus(dialog, close);
   useI18n();
   const [browse, setBrowse] = useState<GrantBrowse | null>(null);
   const [grants, setGrants] = useState<LibraryGrant[]>([]);
@@ -402,6 +401,7 @@ function RootPicker({ reroot, onClose, onDone, onError, onLibrariesChanged }:
 
   const apply = async () => {
     if (!selected) return;
+    applying.current = true;
     setBusy(true);
     setError("");
     try {
@@ -417,7 +417,7 @@ function RootPicker({ reroot, onClose, onDone, onError, onLibrariesChanged }:
         : await api.createLibrary({ name: name.trim(), type, root: selected, autoScanMetadata, ...(pendingCreate ? { create: true } : {}) });
       if (scanNow) await api.startLibraryScan({ libraryId: library.id });
       onDone(t(reroot ? "library.rerooted" : "library.created"));
-    } catch (value) { setError(describeError(value)); setBusy(false); }
+    } catch (value) { applying.current = false; setError(describeError(value)); setBusy(false); }
   };
 
   // The grant the browsed folder sits in, longest match: revoking it is the only way back
@@ -427,7 +427,7 @@ function RootPicker({ reroot, onClose, onDone, onError, onLibrariesChanged }:
       .sort((a, b) => b.path.length - a.path.length)[0]
     : undefined;
   const revoke = async (grant: LibraryGrant) => {
-    if (!confirm(t("library.revokeGrantConfirm", { path: grant.path }))) return;
+    if (!await askConfirm(t("library.revokeGrantConfirm", { path: grant.path }), t("common.remove"))) return;
     setBusy(true);
     try { await api.revokeLibraryGrant(grant.path); select(""); await load(""); onLibrariesChanged?.(); }
     catch (value) { setError(describeError(value)); }
@@ -445,11 +445,11 @@ function RootPicker({ reroot, onClose, onDone, onError, onLibrariesChanged }:
   const crumbs = browse && browse.path ? browse.path.split("/") : [];
   const visibleEntries = browse?.entries.filter((entry) => entry.name.toLocaleLowerCase().includes(folderFilter.trim().toLocaleLowerCase())) ?? [];
   return <div ref={dialog} tabIndex={-1} className="identify-overlay" role="dialog" aria-modal="true" aria-label={t("library.chooseFolder")}
-    onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
     <div className="panel identify-card dialog-split library-picker-card">
       <div className="identify-head">
         <h2>{reroot ? t("library.reroot") : t("library.addLibrary")}</h2>
-        <button type="button" className="icon-button" aria-label={t("common.close")} onClick={onClose}><X/></button>
+        <button type="button" className="icon-button" aria-label={t("common.close")} onClick={close}><X/></button>
       </div>
       <div className="dialog-body">
       {!reroot && <section className="library-picker-section library-picker-details">

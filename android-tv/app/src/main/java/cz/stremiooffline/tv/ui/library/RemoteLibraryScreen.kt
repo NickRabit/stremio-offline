@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -83,6 +84,9 @@ import cz.stremiooffline.tv.ui.components.PosterCard
 import cz.stremiooffline.tv.ui.components.ShimmerCards
 import cz.stremiooffline.tv.ui.components.TvSpinner
 import cz.stremiooffline.tv.ui.components.WideCard
+import cz.stremiooffline.tv.ui.components.LoadError
+import cz.stremiooffline.tv.ui.components.SettleOnReturn
+import cz.stremiooffline.tv.ui.components.gridFocusGroup
 import cz.stremiooffline.tv.ui.detail.PlayTarget
 import cz.stremiooffline.tv.ui.detail.ShuffleRun
 import cz.stremiooffline.tv.ui.theme.Tokens
@@ -208,7 +212,6 @@ fun RemoteLibraryRoute(
   val searchField = remember { FocusRequester() }
   val gridFocus = remember { FocusRequester() }
   val loadMoreFocus = remember { FocusRequester() }
-  val errorFocus = remember { FocusRequester() }
   val requesters = remember(levelKey) { mutableMapOf<String, FocusRequester>() }
 
   var query by remember { mutableStateOf("") }
@@ -383,6 +386,9 @@ fun RemoteLibraryRoute(
   // A page change focuses the card last used on this level, else the first card; Back restores the
   // card that opened the level because the selection is kept per level rather than cleared.
   var consumedSearchReturn by rememberSaveable { mutableIntStateOf(0) }
+  // Read before the effect waits: closing a detail first hands the focus to the nearest card, which
+  // records itself as the selection.
+  val selected = viewModel.selectedFor(levelKey)
   LaunchedEffect(
     levelKey,
     items.map { it.id },
@@ -400,8 +406,10 @@ fun RemoteLibraryRoute(
       runCatching { searchAction.requestFocus() }
       return@LaunchedEffect
     }
+    val kept = selected?.let { requesters[it] }
+    if (kept != null && runCatching { kept.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
     awaitFrame()
-    val remembered = viewModel.selectedFor(levelKey)?.let { requesters[it] }
+    val remembered = selected?.let { requesters[it] }
     val requester = remembered ?: requesters.values.firstOrNull() ?: gridFocus
     runCatching { requester.requestFocus() }
   }
@@ -464,7 +472,7 @@ fun RemoteLibraryRoute(
       Box(Modifier.weight(1f).fillMaxWidth()) {
         if (level == null) {
           LibraryPicker(
-            state, viewModel, imageUrl, requesters, gridFocus, errorFocus,
+            state, viewModel, imageUrl, requesters, gridFocus,
             onShuffle = { library -> openShuffle(library.id, null, library.name) },
           )
         } else {
@@ -477,11 +485,13 @@ fun RemoteLibraryRoute(
             requesters = requesters,
             gridFocus = gridFocus,
             loadMoreFocus = loadMoreFocus,
-            errorFocus = errorFocus,
             firstRowUp = searchAction.takeIf { searchAvailable },
             onMenu = if (loadDestinations != null) { item -> openCardCopy(level.libraryId, item) } else null,
             onShuffle = { item -> openShuffle(level.libraryId, item.id, item.name) },
             onOpenItem = onOpenItem,
+            restoreToken = restoreToken,
+            selected = selected,
+            typing = editorOpen,
           )
         }
       }
@@ -583,7 +593,6 @@ private fun LibraryPicker(
   imageUrl: (String?) -> String?,
   requesters: MutableMap<String, FocusRequester>,
   gridFocus: FocusRequester,
-  errorFocus: FocusRequester,
   onShuffle: (RemoteLibraryDto) -> Unit,
 ) {
   // The picker is the root of the servers half: the section's own heading already names the page, so
@@ -591,13 +600,13 @@ private fun LibraryPicker(
   Box(Modifier.fillMaxSize()) {
     when {
       state.librariesLoading -> ShimmerCards()
-      state.librariesError != null -> RemoteErrorPanel(state.librariesError, { viewModel.loadLibraries() }, errorFocus)
+      state.librariesError != null -> RemoteErrorPanel(state.librariesError, { viewModel.loadLibraries() })
       state.libraries.isEmpty() -> Text(stringResource(R.string.media_server_empty_shared), color = Tokens.Muted, fontSize = 12.sp)
       else -> BoxWithConstraints(Modifier.fillMaxSize()) {
           val columns = (((maxWidth.value + 18f) / 378f).toInt()).coerceAtLeast(1)
           LazyVerticalGrid(
             columns = GridCells.Fixed(columns),
-            modifier = Modifier.focusRequester(gridFocus).focusGroup(),
+            modifier = Modifier.focusRequester(gridFocus).gridFocusGroup(),
             contentPadding = PaddingValues(start = CardRowInset, top = 10.dp, end = CardRowInset, bottom = 40.dp),
             horizontalArrangement = Arrangement.spacedBy(18.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
@@ -726,12 +735,14 @@ private fun ItemBrowser(
   requesters: MutableMap<String, FocusRequester>,
   gridFocus: FocusRequester,
   loadMoreFocus: FocusRequester,
-  errorFocus: FocusRequester,
   firstRowUp: FocusRequester? = null,
   onMenu: ((RemoteItemDto) -> Unit)? = null,
   onShuffle: ((RemoteItemDto) -> Unit)? = null,
   onDownFromLastRow: (() -> Boolean)? = null,
   onOpenItem: (libraryId: String, libraryName: String, provider: String, item: RemoteItemDto) -> Unit,
+  restoreToken: Int,
+  selected: String?,
+  typing: Boolean,
 ) {
   val search = level.state
   val appendRetryFocus = remember { FocusRequester() }
@@ -766,7 +777,7 @@ private fun ItemBrowser(
         Box(Modifier.weight(1f).fillMaxWidth()) {
           when {
             search.loading -> ShimmerCards(modifier = Modifier.focusRequester(gridFocus).focusable().testTag("remote-loading"))
-            search.error != null -> RemoteErrorPanel(search.error, { viewModel.retry() }, errorFocus)
+            search.error != null -> RemoteErrorPanel(search.error, { viewModel.retry() }, takeFocus = !typing)
             // Rows may be filtered out entirely while a cursor still holds more: keep the Load more.
             items.isEmpty() && !search.hasMore -> Text(
               if (committed.isNotEmpty()) stringResource(R.string.media_server_no_matches) else stringResource(R.string.media_server_empty_items),
@@ -785,6 +796,8 @@ private fun ItemBrowser(
               onMenu = onMenu,
               onShuffle = onShuffle,
               onDownFromLastRow = onDownFromLastRow,
+              restoreToken = restoreToken,
+              selected = selected,
               onOpen = { item ->
                 // A folder opens one directory level deeper; it is never playable, so it never
                 // reaches the shell's item detail.
@@ -813,6 +826,8 @@ private fun ItemGrid(
   onMenu: ((RemoteItemDto) -> Unit)? = null,
   onShuffle: ((RemoteItemDto) -> Unit)? = null,
   onDownFromLastRow: (() -> Boolean)? = null,
+  restoreToken: Int,
+  selected: String?,
   onOpen: (RemoteItemDto) -> Unit,
 ) {
   val isEpisodes = level is RemoteLevel.Episodes
@@ -820,9 +835,12 @@ private fun ItemGrid(
   val loadingMore = level.state.loadingMore
   BoxWithConstraints(Modifier.fillMaxSize()) {
     val columns = (((maxWidth.value + 18f) / if (isEpisodes) 208f else 128f).toInt()).coerceAtLeast(1)
+    val grid = rememberLazyGridState()
+    SettleOnReturn(grid, restoreToken, selected)
     LazyVerticalGrid(
+      state = grid,
       columns = GridCells.Fixed(columns),
-      modifier = Modifier.focusRequester(gridFocus).focusGroup(),
+      modifier = Modifier.focusRequester(gridFocus).gridFocusGroup(),
       contentPadding = PaddingValues(start = CardRowInset, top = 10.dp, end = CardRowInset, bottom = 40.dp),
       horizontalArrangement = Arrangement.spacedBy(18.dp),
       verticalArrangement = Arrangement.spacedBy(18.dp),
@@ -976,22 +994,9 @@ private fun LoadMoreCard(loading: Boolean, onClick: () -> Unit, focus: FocusRequ
 }
 
 @Composable
-private fun RemoteErrorPanel(kind: RemoteErrorKind?, onRetry: () -> Unit, focus: FocusRequester) {
-  val message = when (kind) {
-    RemoteErrorKind.Offline -> stringResource(R.string.media_server_offline)
-    else -> stringResource(R.string.media_server_error)
-  }
-  Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-    Column(verticalArrangement = Arrangement.spacedBy(11.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-      Text(message, color = Tokens.Muted, fontSize = 12.sp)
-      FocusButton(
-        stringResource(R.string.tv_try_again),
-        onClick = onRetry,
-        kind = FocusButtonKind.Primary,
-        modifier = Modifier.focusRequester(focus),
-      )
-    }
-  }
+private fun RemoteErrorPanel(kind: RemoteErrorKind?, onRetry: () -> Unit, takeFocus: Boolean = true) {
+  val text = if (kind == RemoteErrorKind.Offline) R.string.media_server_offline else R.string.media_server_error
+  LoadError(onRetry, text = text, takeFocus = takeFocus)
 }
 
 @Composable

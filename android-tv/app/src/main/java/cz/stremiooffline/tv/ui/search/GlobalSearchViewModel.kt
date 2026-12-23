@@ -200,9 +200,18 @@ class GlobalSearchViewModel(
     }
   }
 
-  fun setSources(sources: Set<SourceClass>) {
+  /** The filters below take the field's text as [query]: text typed but never sent is searched
+   *  together with the change, in one search. */
+  private fun searchFiltered(query: String) {
+    val wanted = query.trim().ifEmpty { state.committed }
+    if (wanted.isNotEmpty()) startSearch(wanted, freshLayout = true, record = wanted != state.committed)
+  }
+
+  private fun unsent(query: String) = query.isNotBlank() && query.trim() != state.committed
+
+  fun setSources(sources: Set<SourceClass>, query: String = "") {
     val nextSources = if (catalogue) sources else (sources - SourceClass.Catalog).ifEmpty { LibrarySources }
-    if (nextSources == state.sources) return
+    if (nextSources == state.sources && !unsent(query)) return
     val includesCatalog = catalogue && (nextSources.isEmpty() || SourceClass.Catalog in nextSources)
     state = state.copy(
       sources = nextSources,
@@ -210,7 +219,7 @@ class GlobalSearchViewModel(
       library = state.library?.takeIf { nextSources == LibrarySources },
     )
     if (includesCatalog) loadSearchable()
-    if (state.committed.isNotEmpty()) startSearch(state.committed, freshLayout = true)
+    searchFiltered(query)
   }
 
   fun loadSearchable() {
@@ -228,13 +237,13 @@ class GlobalSearchViewModel(
     }
   }
 
-  fun setScope(scope: SearchScope) {
+  fun setScope(scope: SearchScope, query: String = "") {
     if (!catalogue) return
     if (state.sources.isNotEmpty() && SourceClass.Catalog !in state.sources) return
-    if (state.scope == scope && state.library == null) return
+    if (state.scope == scope && state.library == null && !unsent(query)) return
     state = state.copy(scope = scope, library = null)
     loadSearchable()
-    if (state.committed.isNotEmpty()) startSearch(state.committed, freshLayout = true)
+    searchFiltered(query)
   }
 
   fun clearLibrary() {
@@ -243,10 +252,10 @@ class GlobalSearchViewModel(
     if (state.committed.isNotEmpty()) startSearch(state.committed, freshLayout = true)
   }
 
-  fun setKind(kind: KindFilter) {
-    if (kind == state.kind) return
+  fun setKind(kind: KindFilter, query: String = "") {
+    if (kind == state.kind && !unsent(query)) return
     state = state.copy(kind = kind)
-    if (state.committed.isNotEmpty()) startSearch(state.committed, freshLayout = true)
+    searchFiltered(query)
   }
 
   fun setActive(value: Boolean) {
@@ -532,7 +541,7 @@ class GlobalSearchViewModel(
       return
     }
     pollJob?.cancel()
-    state = state.copy(loading = false, error = R.string.tv_load_error)
+    state = state.copy(loading = false, error = R.string.detail_row_failed)
   }
 
   private fun restartExpired(currentGeneration: Int) {

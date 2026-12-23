@@ -30,15 +30,18 @@ import {
 } from "../source-profiles.js";
 import type { DownloadRules } from "../download-rules.js";
 import { memberSettings, publicSettings, STILL_WATCHING, UP_NEXT_AT, type InstanceSettings, type Settings, type State, type StoredSourceProfile, type StillWatching, type UpNextAt, type UserPrefs } from "../store.js";
-import { normalizeStreamSort } from "../stream-sort.js";
+import { normalizeStreamSort, normalizeStreamSortAway } from "../stream-sort.js";
 import { verifyTmdbKey } from "../tmdb.js";
 import { clearTrailerCache } from "../trailers.js";
 import type { AddonRecord } from "../types.js";
-import { PERSONAL_SETTINGS, type UserData, type UserRecord } from "../users.js";
+import { findUserById, PERSONAL_SETTINGS, type UserData, type UserRecord } from "../users.js";
 import { asyncRoute, type RouteContext } from "./context.js";
 import { DOWNLOAD_SPEED_LIMITS } from "../byte-rate.js";
 import { parseDownloadWindow, serverTimeZone } from "../download-window.js";
+import { parseHomeNetworks } from "../home-network.js";
 import { DEFAULT_SUBTITLE_STYLE, canonicalSubtitleStyle, isDefaultSubtitleStyle, isSubtitleStyle, type SubtitleStyle } from "../subtitle-style.js";
+import type { PlaybackManager } from "../playback.js";
+import { isRemoteQualitySetting, isRemoteQualityTier, remoteQualityInvalid, type RemoteQualitySetting, type RemoteQualityTier } from "../remote-quality.js";
 
 /** The instance settings, one person's own preferences and the backup that carries both. */
 export interface SettingsDeps extends RouteContext {
@@ -52,6 +55,7 @@ export interface SettingsDeps extends RouteContext {
   metaCache: { clear(): void };
   metaStore: LibraryMetaStore;
   mutateData(state: State, id: string, mutate: (data: UserData) => void): void;
+  playback: Pick<PlaybackManager, "conversionState" | "bitrateControl">;
   prefsOf(req?: express.Request): UserPrefs;
   queue: DownloadQueue;
   streamCache: { clear(): void };
@@ -186,8 +190,12 @@ const restoreSourceProfiles = (
   return { idMap, summary };
 };
 
+const addonHost = (manifestUrl: string): string => {
+  try { return new URL(manifestUrl).host || "?"; } catch { return "?"; }
+};
+
 export function registerSettingsRoutes(app: express.Application, deps: SettingsDeps): void {
-  const { store, STREAM_SORTS, accountIdOf, currentUser, invalidateLibraryMeta, mediaServers, metaCache, metaStore, mutateData, prefsOf, queue, requireAccess, stopContentAccess, streamCache, publicAddonView } = deps;
+  const { store, STREAM_SORTS, accountIdOf, currentUser, invalidateLibraryMeta, mediaServers, metaCache, metaStore, mutateData, playback, prefsOf, queue, requireAccess, stopContentAccess, streamCache, publicAddonView } = deps;
 
   /** The acting account as the media-server surface reads it: the captured id and secret with
    *  the route's own access gate re-run on every check. */
@@ -205,10 +213,15 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
   const settingsView = (req: express.Request) => {
     const instance = publicSettings(store.settings());
     const prefs = prefsOf(req);
+    const { streamSortAway: storedStreamSortAway, ...personal } = prefs;
+    const streamSortAway = normalizeStreamSortAway(storedStreamSortAway, store.sourceProfiles());
     return {
-      ...(currentUser(req)?.role === "admin" ? { ...instance, serverTimeZone: serverTimeZone() } : memberSettings(instance)),
-      ...prefs,
+      ...(currentUser(req)?.role === "admin"
+        ? { ...instance, serverTimeZone: serverTimeZone(), conversion: playback.conversionState(), bitrateControl: playback.bitrateControl() }
+        : memberSettings(instance)),
+      ...personal,
       streamSort: normalizeStreamSort(prefs.streamSort, store.sourceProfiles(), prefs.defaultRulesProfileId),
+      ...(streamSortAway === undefined ? {} : { streamSortAway }),
     };
   };
   const offeredDownloadProfiles = (state: State, actor: UserRecord | undefined) => actor
@@ -231,10 +244,10 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
     const {
       uiLanguage, audioLanguage, secondAudioLanguage, subtitleLanguage, secondSubtitleLanguage, downloadTitleLanguage,
       mergeByName, streamSort, trackProgress, showResumeRow,
-      upNextAt, skipSegmentsAuto, hideSpoilers, skipBackSubtitles, subtitleMenuPreferredOnly, stillWatching,
+      upNextAt, skipSegmentsAuto, subtitleAutoSync, hideSpoilers, skipBackSubtitles, subtitleMenuPreferredOnly, stillWatching,
       subtitleStyle, subtitleStyleHdr,
       tileSize, catalogTileShape, catalogOpen, resumeOpen, libraryTileShape, favoritesTileShape, resumeTileShape, followingTileShape, listsTileShape, homeTileShape, searchTileShape, startView, libraryShelf,
-      homeLayout, downloadSourceProfile, followSourceProfile, defaultRulesProfileId,
+      homeLayout, downloadSourceProfile, followSourceProfile, defaultRulesProfileId, remoteQuality, streamSortAway,
       ...instance
     } = flat;
     return {
@@ -243,6 +256,7 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
         uiLanguage, audioLanguage, secondAudioLanguage, subtitleLanguage, secondSubtitleLanguage, downloadTitleLanguage,
         mergeByName, streamSort, trackProgress, showResumeRow, tileSize,
         upNextAt, skipSegmentsAuto, hideSpoilers, skipBackSubtitles, subtitleMenuPreferredOnly, stillWatching,
+        ...(subtitleAutoSync === undefined ? {} : { subtitleAutoSync }),
         ...(subtitleStyle ? { subtitleStyle } : {}),
         ...(subtitleStyleHdr ? { subtitleStyleHdr } : {}),
         catalogTileShape, catalogOpen, resumeOpen, libraryTileShape, favoritesTileShape, resumeTileShape,
@@ -251,6 +265,8 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
         ...(downloadSourceProfile ? { downloadSourceProfile } : {}),
         ...(followSourceProfile ? { followSourceProfile } : {}),
         ...(defaultRulesProfileId ? { defaultRulesProfileId } : {}),
+        ...(remoteQuality !== undefined ? { remoteQuality } : {}),
+        ...(streamSortAway ? { streamSortAway } : {}),
       },
     };
   };
@@ -265,13 +281,16 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
     const mediaServersView = mediaServers.exportConfiguration(authority);
     res.setHeader("content-disposition", `attachment; filename=stremio-offline-settings-${new Date().toISOString().slice(0, 10)}.json`);
     const prefs = prefsOf(req);
+    const { streamSortAway: storedStreamSortAway, ...personal } = prefs;
+    const streamSortAway = normalizeStreamSortAway(storedStreamSortAway, store.sourceProfiles());
     res.json(createSettingsBackup(
       {
         ...store.settings(),
-        ...prefs,
+        ...personal,
         // Always present, so restoring a backup of the default look restores the default look.
         subtitleStyle: prefs.subtitleStyle ?? DEFAULT_SUBTITLE_STYLE,
         streamSort: normalizeStreamSort(prefs.streamSort, store.sourceProfiles(), prefs.defaultRulesProfileId),
+        ...(streamSortAway === undefined ? {} : { streamSortAway }),
       },
       store.addons(),
       store.libraries(),
@@ -300,28 +319,46 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
       throw new AppError("The media server configuration in the backup is too large.", "err.invalidRequest", 413);
     }
     // Manifests are loaded before a single write, so a broken backup changes no part of the configuration.
-    const loaded = await Promise.all(backup.addons.map(async (saved, index) => {
-      try {
-        const addon = await loadAddon(saved.manifestUrl, saved.role);
-        addon.enabled = saved.enabled;
-        addon.globalSearch = saved.globalSearch;
-        addon.showOnHome = saved.showOnHome !== false;
-        if (saved.homeCatalogs !== undefined) {
-          const known = new Set(addon.manifest.catalogs?.map((catalog) => `${encodeURIComponent(catalog.type)}:${encodeURIComponent(catalog.id)}`) ?? []);
-          addon.homeCatalogs = saved.homeCatalogs.filter((key) => known.has(key));
-        }
-        addon.addedAt = saved.addedAt;
-        addon.downloadSettings = saved.downloadSettings;
-        return addon;
-      } catch (error) {
-        const reason = error instanceof Error ? error.message : String(error);
-        throw new Error(`Addon ${index + 1} could not be loaded: ${reason}`);
+    const answers = await Promise.allSettled(backup.addons.map(async (saved) => {
+      const addon = await loadAddon(saved.manifestUrl, saved.role).catch((error: unknown) => {
+        // An addon this server already has needs no answer: what it last said about itself is held.
+        const held = store.addons().find((item) => item.manifestUrl === saved.manifestUrl);
+        if (!held) throw error;
+        log("INFO", "An addon in the backup did not answer, its installed copy is used", { host: addonHost(saved.manifestUrl), error: error instanceof Error ? error.message : String(error) });
+        return { ...structuredClone(held), role: saved.role };
+      });
+      addon.enabled = saved.enabled;
+      addon.globalSearch = saved.globalSearch;
+      addon.showOnHome = saved.showOnHome !== false;
+      if (saved.homeCatalogs !== undefined) {
+        const known = new Set(addon.manifest.catalogs?.map((catalog) => `${encodeURIComponent(catalog.type)}:${encodeURIComponent(catalog.id)}`) ?? []);
+        addon.homeCatalogs = saved.homeCatalogs.filter((key) => known.has(key));
       }
+      addon.addedAt = saved.addedAt;
+      addon.downloadSettings = saved.downloadSettings;
+      return addon;
     }));
+    const loaded = answers.flatMap((answer) => answer.status === "fulfilled" ? [answer.value] : []);
+    if (loaded.length < answers.length) {
+      // Only the host: an addon's address often carries the account's own keys.
+      const missing = answers.flatMap((answer, index) => {
+        if (answer.status === "fulfilled") return [];
+        const host = addonHost(backup.addons[index]!.manifestUrl);
+        log("WARN", "An addon in the backup could not be loaded", { host, error: answer.reason instanceof Error ? answer.reason.message : String(answer.reason) });
+        return [host];
+      });
+      const addons = [...new Set(missing)].join(", ");
+      // Left out only when the person restoring was told which ones and said so.
+      if (req.query.skipMissing !== "1") {
+        throw new AppError(`These addons from the backup could not be loaded: ${addons}. Nothing was changed.`, "err.backupAddonLoad", 502, { addons });
+      }
+    }
     const identities = new Set<string>();
     for (const addon of loaded) {
       const identity = `${addon.manifest.id}\n${addon.manifestUrl}`;
-      if (identities.has(identity)) throw new Error(`The backup holds the addon "${addon.manifest.name}" more than once.`);
+      if (identities.has(identity)) {
+        throw new AppError(`The backup holds the addon "${addon.manifest.name}" more than once.`, "err.backupAddonTwice", 400, { addon: addon.manifest.name });
+      }
       identities.add(identity);
     }
     // The list as it is on either side of the write, read from the state the write lands on:
@@ -402,9 +439,20 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
           split.prefs.defaultRulesProfileId,
         );
       }
+      if (split.prefs.streamSortAway !== undefined) {
+        const requested = split.prefs.streamSortAway;
+        const requestedRule = requested.startsWith("rule:") ? requested.slice("rule:".length) : "";
+        const mappedRule = requestedRule ? profileIdMap.get(requestedRule) : undefined;
+        if (mappedRule) split.prefs.streamSortAway = `rule:${mappedRule}`;
+        const normalized = normalizeStreamSortAway(split.prefs.streamSortAway, state.sourceProfiles ?? []);
+        if (normalized === undefined) delete split.prefs.streamSortAway;
+        else split.prefs.streamSortAway = normalized;
+      }
       const userId = accountIdOf(req);
       if (userId) mutateData(state, userId, (data) => {
         data.prefs = { ...data.prefs, ...split.prefs };
+        if (split.prefs.remoteQuality === undefined) delete data.prefs.remoteQuality;
+        if (split.prefs.streamSortAway === undefined) delete data.prefs.streamSortAway;
         // A backup that carries one style speaks for both: the other one was the default there.
         if (split.prefs.subtitleStyle !== undefined && split.prefs.subtitleStyleHdr === undefined) {
           delete data.prefs.subtitleStyleHdr;
@@ -464,12 +512,24 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
     // it would answer nobody for an account switched off or signed out while they ran.
     const actor = currentUser(req);
     if (actor?.role !== "admin" && touchesInstance) throw new ForbiddenError();
+    const postedRemoteQuality = req.body.remoteQuality;
+    if (postedRemoteQuality !== undefined) {
+      if (actor?.child) throw new ForbiddenError();
+      if (postedRemoteQuality !== null && !isRemoteQualitySetting(postedRemoteQuality)) throw remoteQualityInvalid();
+    }
+    const postedRemoteQualityDefault = req.body.remoteQualityDefault;
+    if (postedRemoteQualityDefault !== undefined && postedRemoteQualityDefault !== null && !isRemoteQualityTier(postedRemoteQualityDefault)) {
+      throw remoteQualityInvalid();
+    }
     const postedDownloadWindow = req.body.downloadWindow === undefined
       ? undefined
       : parseDownloadWindow(req.body.downloadWindow);
     if (postedDownloadWindow === "invalid") {
       throw new AppError("The download window is not valid.", "err.downloadWindowInvalid", 400);
     }
+    const postedHomeNetworks = req.body.homeNetworks === undefined
+      ? undefined
+      : parseHomeNetworks(req.body.homeNetworks);
     const postedSpeedLimit = req.body.downloadSpeedLimitMbps;
     let speedLimitTouched = false;
     let speedLimitUpdate = 0;
@@ -567,6 +627,12 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
       // Only when the body reaches the instance half: an ordinary account writing its own
       // preferences is not making an administrator's change and must not be asked to be one.
       if (touchesInstance) assertStillAdmin(state.users ?? [], actor);
+      // The limit a child is held to is the administrator's: an account made a child, switched off
+      // or deleted while this write waited in the queue must not lift or recreate a limit.
+      if (postedRemoteQuality !== undefined && actor) {
+        const record = findUserById(state.users ?? [], actor.id);
+        if (!record || record.child || record.disabled) throw new ForbiddenError();
+      }
       const touched = () => JSON.stringify([state.settings, userId ? state.userData?.[userId]?.prefs : undefined]);
       const unchanged = touched();
       // The body is one flat object; each key goes to the half that owns it. Only the keys the
@@ -591,6 +657,14 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
         if (postedDownloadWindow === undefined) delete state.settings.downloadWindow;
         else state.settings.downloadWindow = postedDownloadWindow;
       }
+      if (postedHomeNetworks !== undefined) {
+        if (postedHomeNetworks.length) state.settings.homeNetworks = postedHomeNetworks;
+        else delete state.settings.homeNetworks;
+      }
+      if (postedRemoteQualityDefault !== undefined) {
+        if (postedRemoteQualityDefault === null) delete state.settings.remoteQualityDefault;
+        else state.settings.remoteQualityDefault = postedRemoteQualityDefault as RemoteQualityTier;
+      }
       if (speedLimitTouched) {
         if (speedLimitUpdate === 0) delete state.settings.downloadSpeedLimitMbps;
         else state.settings.downloadSpeedLimitMbps = speedLimitUpdate;
@@ -606,6 +680,7 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
       if (req.body.showResumeRow !== undefined) prefs.showResumeRow = Boolean(req.body.showResumeRow);
       if (req.body.upNextAt !== undefined) prefs.upNextAt = req.body.upNextAt as UpNextAt;
       if (req.body.skipSegmentsAuto !== undefined) prefs.skipSegmentsAuto = Boolean(req.body.skipSegmentsAuto);
+      if (req.body.subtitleAutoSync !== undefined) prefs.subtitleAutoSync = Boolean(req.body.subtitleAutoSync);
       if (req.body.hideSpoilers !== undefined) prefs.hideSpoilers = Boolean(req.body.hideSpoilers);
       if (req.body.skipBackSubtitles !== undefined) prefs.skipBackSubtitles = Boolean(req.body.skipBackSubtitles);
       if (req.body.subtitleMenuPreferredOnly !== undefined) prefs.subtitleMenuPreferredOnly = Boolean(req.body.subtitleMenuPreferredOnly);
@@ -640,6 +715,18 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
           state.sourceProfiles ?? [],
           defaultRulesProfileId ?? undefined,
         );
+      }
+      if (req.body.streamSortAway !== undefined) {
+        const value: unknown = req.body.streamSortAway;
+        if (value === null || value === "") {
+          delete prefs.streamSortAway;
+        } else {
+          const normalized = normalizeStreamSortAway(value, state.sourceProfiles ?? []);
+          if (normalized === undefined || normalized !== value) {
+            throw new AppError("Unknown source order", "err.streamSortAwayInvalid", 400);
+          }
+          prefs.streamSortAway = normalized;
+        }
       }
       if (req.body.tileSize !== undefined) {
         const value = String(req.body.tileSize);
@@ -722,6 +809,10 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
       if (postedDefaultRulesProfile !== undefined) {
         if (postedDefaultRulesProfile) prefs.defaultRulesProfileId = postedDefaultRulesProfile;
         else delete prefs.defaultRulesProfileId;
+      }
+      if (postedRemoteQuality !== undefined) {
+        if (postedRemoteQuality === null) delete prefs.remoteQuality;
+        else prefs.remoteQuality = postedRemoteQuality as RemoteQualitySetting;
       }
       if (realDebridToken !== undefined) state.settings.realDebridToken = realDebridToken;
       if (tmdbApiKey !== undefined) state.settings.tmdbApiKey = tmdbApiKey;

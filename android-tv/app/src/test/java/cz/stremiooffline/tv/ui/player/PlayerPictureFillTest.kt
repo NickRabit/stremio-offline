@@ -82,6 +82,18 @@ class PlayerPictureFillTest {
     return requireNotNull(find(compose.activity.window.decorView))
   }
 
+  /** Lays the view out as a 1920 × 1080 screen, as the player sees it on a television. */
+  private fun layOut(view: PlayerView) {
+    view.measure(
+      View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY),
+      View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+    )
+    view.layout(0, 0, 1920, 1080)
+    // The player sizes the zoomed frame from a layout listener that posts to the main thread.
+    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+    compose.waitForIdle()
+  }
+
   private fun contentFrame(view: PlayerView): AspectRatioFrameLayout =
     view.findViewById(androidx.media3.ui.R.id.exo_content_frame)
 
@@ -104,12 +116,33 @@ class PlayerPictureFillTest {
   }
 
   @Test
+  fun `lines of a wide picture stay clear of the controls after they move to the whole screen`() {
+    val view = PlayerView(context)
+    val subtitles = requireNotNull(view.subtitleView)
+    val fraction = subtitles.javaClass.getDeclaredField("bottomPaddingFraction").apply { isAccessible = true }
+    contentFrame(view).setAspectRatio(2.4f)
+    keepSubtitlesPadded(view) { null to true }
+    layOut(view)
+    assertTrue(subtitles.height in 799..800)
+
+    placeSubtitles(view, fill = true)
+    padSubtitles(view, null, lifted = true)
+    layOut(view)
+
+    assertEquals(1080, subtitles.height)
+    val density = view.resources.displayMetrics.density
+    assertEquals(subtitlePadding(null, lifted = true, screen = 1080, own = 1080, density = density), fraction.getFloat(subtitles), 0.0001f)
+  }
+
+  @Test
   fun `quality opens on the choice in use and Up reaches Fill screen`() {
     mount(FakeTvApi())
 
     openQuality()
 
     compose.onNodeWithTag(qualityRowTag("original")).assertIsFocused()
+    press(Key.DirectionUp)
+    compose.onNodeWithTag(TagZoomRow).assertIsFocused().assertTextContains("Off", substring = true)
     press(Key.DirectionUp)
     compose.onNodeWithTag(TagFillRow).assertIsFocused().assertTextContains("Off", substring = true)
     press(Key.DirectionUp)
@@ -121,6 +154,7 @@ class PlayerPictureFillTest {
     val api = FakeTvApi()
     mount(api)
     openQuality()
+    press(Key.DirectionUp)
     press(Key.DirectionUp)
     val view = playerView()
     val player = view.player
@@ -153,6 +187,7 @@ class PlayerPictureFillTest {
     mount(FakeTvApi())
     openQuality()
     press(Key.DirectionUp)
+    press(Key.DirectionUp)
     press(Key.DirectionCenter)
 
     press(Key.DirectionCenter)
@@ -176,5 +211,79 @@ class PlayerPictureFillTest {
 
     assertEquals(AspectRatioFrameLayout.RESIZE_MODE_ZOOM, playerView().resizeMode)
     assertSame(playerView().overlayFrameLayout, playerView().subtitleView!!.parent)
+  }
+
+  @Test
+  fun `RIGHT on Zoom enlarges the picture past the screen and keeps the subtitles on it`() {
+    mount(FakeTvApi())
+    openQuality()
+    press(Key.DirectionUp)
+    compose.onNodeWithTag(TagZoomRow).assertIsFocused()
+
+    press(Key.DirectionRight)
+    press(Key.DirectionRight)
+    press(Key.DirectionRight)
+    press(Key.DirectionRight)
+
+    compose.onNodeWithTag(TagZoomRow).assertIsFocused().assertTextContains("120%", substring = true)
+    assertEquals(120, TvPreferences(context).pictureZoom)
+    val view = playerView()
+    layOut(view)
+    layOut(view)
+    val frame = contentFrame(view)
+    assertEquals(2304, frame.width)
+    assertEquals(1296, frame.height)
+    assertEquals(-192, frame.left)
+    assertEquals(-108, frame.top)
+    // Fit stays the mode; the frame is what grows. Subtitles leave it for the screen's own bounds.
+    assertEquals(AspectRatioFrameLayout.RESIZE_MODE_FIT, view.resizeMode)
+    assertSame(view.overlayFrameLayout, view.subtitleView!!.parent)
+  }
+
+  @Test
+  fun `LEFT stops at off, RIGHT stops at 150 % and OK goes round to off`() {
+    mount(FakeTvApi())
+    openQuality()
+    press(Key.DirectionUp)
+
+    press(Key.DirectionLeft)
+    compose.onNodeWithTag(TagZoomRow).assertTextContains("Off", substring = true)
+    repeat(12) { press(Key.DirectionRight) }
+    compose.onNodeWithTag(TagZoomRow).assertTextContains("150%", substring = true)
+    assertEquals(150, TvPreferences(context).pictureZoom)
+
+    press(Key.DirectionCenter)
+
+    compose.onNodeWithTag(TagZoomRow).assertIsFocused().assertTextContains("Off", substring = true)
+    assertEquals(100, TvPreferences(context).pictureZoom)
+    val view = playerView()
+    layOut(view)
+    assertEquals(1920, contentFrame(view).width)
+    assertSame(contentFrame(view), view.subtitleView!!.parent)
+  }
+
+  @Test
+  fun `a stored zoom enlarges the picture from the start`() {
+    TvPreferences(context).pictureZoom = 110
+
+    mount(FakeTvApi())
+    val view = playerView()
+    layOut(view)
+    layOut(view)
+
+    assertEquals(110, view.tag)
+    assertEquals(2112, contentFrame(view).width)
+    assertSame(view.overlayFrameLayout, view.subtitleView!!.parent)
+  }
+
+  @Test
+  fun `a stored zoom outside the steps is read back as the nearest one below`() {
+    val preferences = TvPreferences(context)
+    preferences.pictureZoom = 173
+    assertEquals(150, preferences.pictureZoom)
+    preferences.pictureZoom = 112
+    assertEquals(110, preferences.pictureZoom)
+    preferences.pictureZoom = 40
+    assertEquals(100, preferences.pictureZoom)
   }
 }

@@ -127,7 +127,7 @@ test("Search remembers a query and drops it under the field the way the Catalog 
     const form = page.locator("form.search-everywhere-form");
     const box = page.getByRole("combobox", { name: placeholder });
     const list = page.getByRole("listbox", { name: "Návrhy" });
-    await form.getByRole("button", { name: "Zrušit" }).click();
+    await form.getByRole("button", { name: "Vymazat" }).click();
     await expect(box).toHaveValue("");
     await expect(list).toHaveCount(0);
     await box.focus();
@@ -138,7 +138,7 @@ test("Search remembers a query and drops it under the field the way the Catalog 
     await expect(list).toHaveCount(0);
     await expect(page.locator("[data-search-card][title=\"Zkušební film\"]")).toBeVisible();
 
-    await form.getByRole("button", { name: "Zrušit" }).click();
+    await form.getByRole("button", { name: "Vymazat" }).click();
     await box.focus();
     await box.press("ArrowDown");
     await box.press("Shift+Delete");

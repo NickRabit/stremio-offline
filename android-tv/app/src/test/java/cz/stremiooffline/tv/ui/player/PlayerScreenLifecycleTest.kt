@@ -3,16 +3,25 @@
 package cz.stremiooffline.tv.ui.player
 
 import android.content.Intent
+import android.os.Looper
 import android.os.PowerManager
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
 import androidx.lifecycle.Lifecycle
+import androidx.media3.exoplayer.ExoPlayer
 import cz.stremiooffline.tv.data.ClientCapabilitiesDto
 import cz.stremiooffline.tv.data.PlaybackDescriptorDto
 import cz.stremiooffline.tv.ui.FakeTvApi
 import cz.stremiooffline.tv.ui.detail.PlayTarget
+import java.time.Duration
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -103,20 +112,65 @@ class PlayerScreenLifecycleTest {
     assertEquals(listOf("p1"), api.deleted)
   }
 
-  private fun mount(): RecordingApi {
-    val api = RecordingApi()
+  @Test
+  fun `a source that arrives behind the screensaver waits for the viewer`() {
+    val gate = CompletableDeferred<Unit>()
+    var player: ExoPlayer? = null
+    val api = mount(gate) { player = it }
+    PlayerDream.active = true
+    compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+    compose.waitForIdle()
+    gate.complete(Unit)
+    compose.waitForIdle()
+    compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+    compose.waitForIdle()
+    assertEquals(1, api.started.size)
+    compose.runOnIdle {
+      assertEquals(1, player!!.mediaItemCount)
+      assertFalse(player!!.playWhenReady)
+    }
+  }
+
+  @Test
+  fun `a seek keeps the pause and moves the picture`() {
+    var player: ExoPlayer? = null
+    mount { player = it }
+    compose.runOnIdle { assertTrue(player!!.playWhenReady) }
+    compose.runOnUiThread { player!!.pause() }
+    compose.waitForIdle()
+    seekForward()
+    compose.runOnIdle {
+      assertTrue(player!!.currentPosition > 0)
+      assertFalse(player!!.playWhenReady)
+    }
+
+    compose.runOnUiThread { player!!.play() }
+    seekForward()
+    compose.runOnIdle { assertTrue(player!!.playWhenReady) }
+  }
+
+  private fun seekForward() {
+    compose.onRoot().performKeyInput { pressKey(Key.MediaFastForward) }
+    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+    compose.mainClock.advanceTimeBy(1_000)
+    compose.waitForIdle()
+  }
+
+  private fun mount(gate: CompletableDeferred<Unit>? = null, onPlayer: (ExoPlayer) -> Unit = {}): RecordingApi {
+    val api = RecordingApi(gate)
     compose.setContent {
       PlayerScreen(
         api = api,
         target = PlayTarget(key = "movie:tt1", title = "It", resume = false, sourceId = "src1"),
         onExit = {},
+        createPlayer = { context, _, _ -> ExoPlayer.Builder(context).build().also(onPlayer) },
       )
     }
     compose.waitForIdle()
     return api
   }
 
-  private class RecordingApi : FakeTvApi() {
+  private class RecordingApi(private val gate: CompletableDeferred<Unit>?) : FakeTvApi() {
     val started = mutableListOf<Triple<String, ClientCapabilitiesDto, Double>>()
     val deleted = mutableListOf<String>()
 
@@ -132,7 +186,8 @@ class PlayerScreenLifecycleTest {
       addonSubtitleLanguages: List<String>,
     ): PlaybackDescriptorDto {
       started += Triple(sourceId, capabilities, time)
-      return PlaybackDescriptorDto(id = "p1", url = "/stream.mp4")
+      gate?.await()
+      return PlaybackDescriptorDto(id = "p1", url = "/stream.mp4", duration = 3_600.0)
     }
 
     override suspend fun deletePlayback(id: String) {

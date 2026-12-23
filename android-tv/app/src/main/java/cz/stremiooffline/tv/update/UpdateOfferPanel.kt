@@ -25,11 +25,11 @@ const val TagUpdateOfferInstall = "update_offer_install"
 const val TagUpdateOfferLater = "update_offer_later"
 
 @Composable
-fun UpdateOfferPanel(version: String, onInstall: () -> Unit, onLater: () -> Unit) {
+fun UpdateOfferPanel(version: String, onInstall: () -> Unit, onLater: () -> Unit, onDismiss: () -> Unit = onLater) {
   val initialFocus = remember { FocusRequester() }
   SidePanel(
     title = stringResource(R.string.tv_update_offer_title, version),
-    onClose = onLater,
+    onClose = onDismiss,
     modifier = Modifier.testTag(TagUpdateOffer),
     initialFocus = initialFocus,
   ) {

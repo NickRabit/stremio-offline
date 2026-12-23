@@ -89,13 +89,36 @@ describe("ListsPage", () => {
   it("shows empty and unavailable states", async () => {
     vi.spyOn(api, "lists").mockResolvedValueOnce({ available: true, mdblist: true, tmdb: true, lists: [] });
     await render();
-    expect(host.textContent).toContain("No lists yet.");
+    expect(host.textContent).toContain("No lists yet");
     act(() => root.unmount());
     root = createRoot(host);
     vi.mocked(api.lists).mockResolvedValueOnce({ available: false, mdblist: false, tmdb: false, lists: [] });
     await render();
     expect(host.textContent).toContain("Lists cannot be stored on this server right now.");
     expect([...host.querySelectorAll("button")].some((button) => button.textContent?.includes("New list"))).toBe(false);
+  });
+
+  it("offers another try when the lists could not be read, without blaming the storage", async () => {
+    vi.spyOn(api, "lists").mockRejectedValueOnce(new Error("The server is away"))
+      .mockResolvedValueOnce({ available: true, mdblist: true, tmdb: true, lists: [] });
+    await render();
+    expect(host.querySelector(".empty h3")!.textContent).toBe("The server is away");
+    expect(host.textContent).not.toContain("Lists cannot be stored on this server right now.");
+    await act(async () => { host.querySelector<HTMLButtonElement>(".empty button")!.click(); });
+    expect(host.textContent).toContain("No lists yet");
+  });
+
+  it("offers another try when one list could not be read", async () => {
+    vi.spyOn(api, "lists").mockResolvedValue({ available: true, mdblist: false, tmdb: true, lists: [list({ id: "a", name: "Mine", count: 1 })] });
+    vi.spyOn(api, "list").mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValue({ list: list({ id: "a", name: "Mine", count: 0 }), items: [], total: 0 });
+    await render();
+    await open("Mine");
+    const again = [...host.querySelectorAll<HTMLButtonElement>("[role=alert] button")].find((button) => button.textContent === "Try again")!;
+    await act(async () => { again.click(); });
+    await flush();
+    expect(host.querySelector(".list-detail-heading h2")?.textContent).toBe("Mine");
+    expect(host.querySelector("[role=alert]")).toBeNull();
   });
 
   it("keeps owner controls off a shared list", async () => {
@@ -222,6 +245,21 @@ describe("ListsPage", () => {
     }
     await flush();
     expect(host.textContent).toContain("Ronin");
+  });
+
+  it("closes the Add from outside menu on Escape, with the focus back on its button, and on a click beside it", async () => {
+    vi.spyOn(api, "lists").mockResolvedValue({ available: true, mdblist: true, tmdb: false, lists: [] });
+    await render();
+    const trigger = [...host.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.includes("Add from outside"))!;
+    await act(async () => { trigger.click(); });
+    const menu = host.querySelector<HTMLElement>('[role="menu"]')!;
+    await act(async () => { menu.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+    expect(host.querySelector('[role="menu"]')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    await act(async () => { trigger.click(); });
+    expect(host.querySelector('[role="menu"]')).not.toBeNull();
+    await act(async () => { document.body.click(); });
+    expect(host.querySelector('[role="menu"]')).toBeNull();
   });
 
   it("hides the MDBList entry point when no key is configured", async () => {

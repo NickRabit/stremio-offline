@@ -34,7 +34,11 @@ data class MeResponse(
   val avatar: AvatarDto? = null,
   val twoFactorSetupRequired: Boolean = false,
   val deviceCredential: Boolean = true,
+  val tvUpdateRequest: TvUpdateRequestDto? = null,
 )
+
+@Serializable
+data class TvUpdateRequestDto(val id: String = "", val expiresAt: Long = 0)
 
 @Serializable
 data class SettingsResponse(
@@ -46,12 +50,14 @@ data class SettingsResponse(
   val secondSubtitleLanguage: String? = null,
   val subtitleMenuPreferredOnly: Boolean = false,
   val streamSort: String? = null,
+  val streamSortAway: String? = null,
   val realDebridConfigured: Boolean = false,
   val downloadSourceProfile: String? = null,
   val followSourceProfile: String? = null,
   val upNextAt: String? = null,
   val stillWatching: String? = null,
   val skipSegmentsAuto: Boolean = false,
+  val subtitleAutoSync: Boolean = false,
   val hideSpoilers: Boolean = false,
   val skipBackSubtitles: Boolean = true,
   val resumeOpen: String? = null,

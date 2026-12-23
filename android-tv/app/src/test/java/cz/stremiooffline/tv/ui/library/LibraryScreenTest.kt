@@ -42,12 +42,14 @@ import cz.stremiooffline.tv.data.ShuffleStartDto
 import cz.stremiooffline.tv.data.ShuffleUpcomingDto
 import cz.stremiooffline.tv.R
 import cz.stremiooffline.tv.data.GlobalSearchLibraryDto
+import cz.stremiooffline.tv.data.LibraryDto
 import cz.stremiooffline.tv.data.RemoteItemDto
 import cz.stremiooffline.tv.data.RemoteItemContext
 import cz.stremiooffline.tv.data.RemoteItemsPageDto
 import cz.stremiooffline.tv.data.RemoteLibraryDto
 import cz.stremiooffline.tv.data.ShuffleRemoteDto
 import cz.stremiooffline.tv.data.StreamDto
+import cz.stremiooffline.tv.ui.components.TagLoadErrorRetry
 import cz.stremiooffline.tv.ui.components.TagPosterMosaic
 import cz.stremiooffline.tv.ui.components.libraryRootCountTag
 import cz.stremiooffline.tv.ui.BrowseRequest
@@ -62,6 +64,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.shadows.ShadowLooper
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -141,6 +144,69 @@ class LibraryScreenTest {
 
     assertEquals(1, call)
     compose.onNodeWithTag("Films").assertDoesNotExist()
+  }
+
+  @Test
+  fun `libraries that could not be read offer another try instead of an empty page`() {
+    val api = FakeTvApi()
+    api.failBrowse = true
+    api.remoteLibrariesFailure = ApiFailure.Generic
+    mount(api)
+    compose.waitForIdle()
+    // The only thing to do on the page has the remote, rather than a rail icon beside it.
+    compose.onNodeWithTag(TagLoadErrorRetry).assertIsFocused()
+
+    api.failBrowse = false
+    api.remoteLibrariesFailure = null
+    api.pages[null] = BrowseResult("", listOf(folder("Films", "Films"), folder("Shows", "Shows")), 2, false)
+    focusOn(TagLoadErrorRetry)
+    press(Key.DirectionCenter)
+    compose.waitForIdle()
+    compose.onNodeWithTag(TagLoadErrorRetry).assertDoesNotExist()
+    compose.onNodeWithTag(TagLibraryAllGrid).assertExists()
+  }
+
+  @Test
+  fun `a library on a disk that is away says so and comes back`() {
+    val api = FakeTvApi()
+    api.pages[null] = BrowseResult("", listOf(
+      BrowseItem.Library(path = "one", libraryId = "one", name = "One", label = "One", fileCount = 3),
+      BrowseItem.Library(path = "two", libraryId = "two", name = "Two", label = "Two", fileCount = 0, unreachable = true),
+    ), 2, false)
+    api.pages["two"] = BrowseResult("two", emptyList(), 0, false, unreachable = true)
+    mount(api)
+    switchTo("Files")
+    compose.onNodeWithText("Not reachable right now").assertExists()
+
+    focusOn("two")
+    press(Key.DirectionCenter)
+    compose.waitForIdle()
+    compose.onNodeWithText("The library is not reachable right now").assertExists()
+
+    api.pages["two"] = BrowseResult("two", listOf(folder("two/Back", "Back"), folder("two/Too", "Too")), 2, false)
+    focusOn(TagLoadErrorRetry)
+    press(Key.DirectionCenter)
+    compose.waitForIdle()
+    compose.onNodeWithTag("two/Back").assertExists()
+  }
+
+  @Test
+  fun `a library that is back is shown without anyone asking`() {
+    val api = FakeTvApi()
+    fun root(away: Boolean) = BrowseResult("", listOf(
+      BrowseItem.Library(path = "one", libraryId = "one", name = "One", label = "One", fileCount = 3),
+      BrowseItem.Library(path = "two", libraryId = "two", name = "Two", label = "Two", fileCount = 5, unreachable = away),
+    ), 2, false)
+    api.pages[null] = root(away = true)
+    mount(api)
+    switchTo("Files")
+    compose.onNodeWithText("Not reachable right now").assertExists()
+
+    api.pages[null] = root(away = false)
+    compose.mainClock.advanceTimeBy(UNREACHABLE_RECHECK_MS + 1_000)
+    ShadowLooper.idleMainLooper(UNREACHABLE_RECHECK_MS + 1_000, java.util.concurrent.TimeUnit.MILLISECONDS)
+    compose.waitForIdle()
+    compose.onNodeWithText("Not reachable right now").assertDoesNotExist()
   }
 
   @Test
@@ -792,6 +858,22 @@ class LibraryScreenTest {
   }
 
   @Test
+  fun `Right on the last card of a row stays on it`() {
+    val api = FakeTvApi()
+    api.pages[null] = BrowseResult("", listOf(localLibrary("Films"), localLibrary("Shows")), 2, false)
+    mount(api)
+    compose.waitForIdle()
+    compose.mainClock.advanceTimeBy(200)
+    compose.waitForIdle()
+
+    focusOn("all_local:Films")
+    press(Key.DirectionRight)
+    compose.onNodeWithTag("all_local:Shows").assertIsFocused()
+    press(Key.DirectionRight)
+    compose.onNodeWithTag("all_local:Shows").assertIsFocused()
+  }
+
+  @Test
   fun `Menu on a remote All card opens Play random and starts the library root`() {
     val api = FakeTvApi()
     api.pages[null] = BrowseResult("", emptyList(), 0, false)
@@ -984,6 +1066,31 @@ class LibraryScreenTest {
     compose.onNodeWithTag("Shows").assertIsFocused()
     press(Key.DirectionUp)
     compose.onNodeWithTag(TagLibrarySearchAction).assertIsFocused()
+  }
+
+  // With one library configured the server's root lists that library's titles, not a tile for
+  // it, and the All grid, which kept only library tiles, came up empty beside a full Files view.
+  @Test
+  fun `with one library the All grid shows a tile for it that opens its titles`() {
+    val api = FakeTvApi()
+    api.librariesValue = listOf(LibraryDto(id = "lib_one", name = "Series"))
+    api.pages[null] = BrowseResult("", listOf(folder("Shows", "Shows", fileCount = 3), folder("Films", "Films", fileCount = 2)), 2, false)
+    mount(api)
+    compose.waitForIdle()
+    compose.mainClock.advanceTimeBy(200)
+    compose.waitForIdle()
+
+    compose.onNodeWithTag("all_local:").assertExists()
+    compose.onNodeWithText("Series").assertExists()
+    compose.onNodeWithText("5 files", substring = true).assertExists()
+    compose.onNodeWithText("Series").performSemanticsAction(SemanticsActions.RequestFocus)
+    press(Key.DirectionCenter)
+    compose.onNodeWithTag("Shows").assertExists()
+    compose.onNodeWithTag("Films").assertExists()
+    // Back from the library's root returns to the All grid it was opened from.
+    scenario.onActivity { host!!.onBackPressedDispatcher.onBackPressed() }
+    compose.waitForIdle()
+    compose.onNodeWithTag(TagLibraryAllGrid).assertExists()
   }
 
   @Test

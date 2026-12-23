@@ -1,5 +1,12 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { deviceStreamSort, effectiveStreamSort, rememberDeviceStreamSort } from "./device-stream-sort";
+import {
+  deviceStreamSort,
+  deviceStreamSortAway,
+  effectiveStreamOrders,
+  effectiveStreamSort,
+  rememberDeviceStreamSort,
+  rememberDeviceStreamSortAway,
+} from "./device-stream-sort";
 import type { SourceProfile } from "./types";
 
 const profile = (id: string, template: SourceProfile["template"]): SourceProfile => ({
@@ -28,6 +35,17 @@ describe("device stream sort storage", () => {
     localStorage.setItem("device-stream-sort", value);
     expect(deviceStreamSort()).toBeNull();
   });
+
+  it("round trips the away order under its own key", () => {
+    rememberDeviceStreamSort("size-desc");
+    rememberDeviceStreamSortAway("rule:balanced");
+    expect(deviceStreamSort()).toBe("size-desc");
+    expect(deviceStreamSortAway()).toBe("rule:balanced");
+
+    rememberDeviceStreamSortAway(null);
+    expect(localStorage.getItem("device-stream-sort-away")).toBeNull();
+    expect(deviceStreamSort()).toBe("size-desc");
+  });
 });
 
 describe("effective stream sort", () => {
@@ -50,5 +68,54 @@ describe("effective stream sort", () => {
   it("keeps a device rule until the profile list is loaded", () => {
     expect(effectiveStreamSort("size-desc", "rule:missing", null)).toBe("rule:missing");
     expect(effectiveStreamSort("size-desc", "rule:missing", [])).toBe("rule:missing");
+  });
+});
+
+describe("effective stream orders", () => {
+  const orders = (over: Partial<Parameters<typeof effectiveStreamOrders>[0]> = {}) => effectiveStreamOrders({
+    account: "rule:balanced",
+    accountAway: undefined,
+    device: null,
+    deviceAway: null,
+    profiles,
+    away: true,
+    ...over,
+  });
+
+  it("keeps the home order away when neither away choice exists", () => {
+    expect(orders()).toEqual({ order: "rule:balanced", home: "rule:balanced", awayInForce: false });
+  });
+
+  it("applies the account away order only away from home", () => {
+    expect(orders({ accountAway: "size-asc" })).toEqual({ order: "size-asc", home: "rule:balanced", awayInForce: true });
+    expect(orders({ accountAway: "size-asc", away: false })).toEqual({ order: "rule:balanced", home: "rule:balanced", awayInForce: false });
+  });
+
+  it("lets the device away order beat the account away order", () => {
+    expect(orders({ accountAway: "size-asc", deviceAway: "size-desc" })).toEqual({
+      order: "size-desc",
+      home: "rule:balanced",
+      awayInForce: true,
+    });
+  });
+
+  it("keeps a device home order while away when no away choice exists", () => {
+    expect(orders({ device: "size-desc" })).toEqual({ order: "size-desc", home: "size-desc", awayInForce: false });
+  });
+
+  it("drops a stale device away rule in favour of the account away order", () => {
+    expect(orders({ accountAway: "size-asc", deviceAway: "rule:deleted" })).toEqual({
+      order: "size-asc",
+      home: "rule:balanced",
+      awayInForce: true,
+    });
+  });
+
+  it("does not claim an away override when the away order equals the home order", () => {
+    expect(orders({ accountAway: "size-desc", device: "size-desc" })).toEqual({
+      order: "size-desc",
+      home: "size-desc",
+      awayInForce: false,
+    });
   });
 });

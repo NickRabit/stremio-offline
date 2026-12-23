@@ -44,6 +44,9 @@ const personal = (label: string, remote = true): UserData => ({
   watchedTitles: {
     [`movie:${label}`]: { finishedAt: CREATED },
   },
+  titleStatus: {
+    [`movie:${label}`]: { status: "planned", updatedAt: CREATED, ids: [label] },
+  },
   ...(remote ? { remoteMedia: { [`remote-${label}`]: { position: 30, duration: 300 } } } : {}),
 });
 
@@ -169,10 +172,10 @@ test("hot personal data imports into rows and strips the cold state file", async
   const imported = await marker(fixtureState.database);
   assert.equal(imported?.source, "state.json");
   assert.equal(imported?.users, 2);
-  assert.equal(imported?.rows, 12);
+  assert.equal(imported?.rows, 14);
   assert.deepEqual(
     await fixtureState.database.get("SELECT COUNT(*) AS count FROM personal_rows"),
-    { count: 12 },
+    { count: 14 },
   );
   const backups = await readdir(path.join(fixtureState.dataDir, "migration-backup"));
   assert.equal(backups.length, 1);
@@ -181,7 +184,7 @@ test("hot personal data imports into rows and strips the cold state file", async
   const copy = JSON.parse(await readFile(path.join(fixtureState.dataDir, "migration-backup", backups[0]!), "utf8")) as State;
   const source = JSON.parse(original.toString("utf8")) as State;
   for (const id of [ADA, BOB]) {
-    for (const domain of ["favorites", "progress", "watchedSeries", "watchedTitles", "watchlist", "remoteMedia"] as const) {
+    for (const domain of ["favorites", "progress", "watchedSeries", "watchedTitles", "watchlist", "titleStatus", "remoteMedia"] as const) {
       assert.deepEqual(copy.userData?.[id]?.[domain], source.userData?.[id]?.[domain], `${id} ${domain}`);
     }
   }
@@ -191,7 +194,7 @@ test("hot personal data imports into rows and strips the cold state file", async
   assert.equal(saved.users?.length, 2);
   assert.deepEqual(saved.userData?.[ADA]?.prefs, personal("Ada").prefs);
   for (const id of [ADA, BOB]) {
-    for (const domain of ["favorites", "progress", "watchedSeries", "watchedTitles", "watchlist", "remoteMedia"]) {
+    for (const domain of ["favorites", "progress", "watchedSeries", "watchedTitles", "watchlist", "titleStatus", "remoteMedia"]) {
       assert.equal(Object.prototype.hasOwnProperty.call(saved.userData?.[id], domain), false);
     }
   }
@@ -291,9 +294,9 @@ test("deleting an account deletes all of its personal rows", async (t) => {
   });
 
   assert.equal(batches.length, 1);
-  assert.equal(batches[0]!.filter((statement) => statement.sql.startsWith("DELETE FROM personal_rows")).length, 6);
+  assert.equal(batches[0]!.filter((statement) => statement.sql.startsWith("DELETE FROM personal_rows")).length, 7);
   assert.equal(await fixtureState.database.get("SELECT user_id FROM personal_rows WHERE user_id = ?", [ADA]), undefined);
-  assert.equal(await fixtureState.database.get("SELECT COUNT(*) AS count FROM personal_rows WHERE user_id = ?", [BOB]).then((row) => row?.count), 6);
+  assert.equal(await fixtureState.database.get("SELECT COUNT(*) AS count FROM personal_rows WHERE user_id = ?", [BOB]).then((row) => row?.count), 7);
 });
 
 test("a change to both files whose row batch fails stands, and the rows follow on the next write", async (t) => {
@@ -412,6 +415,7 @@ test("rows win over stale hot fields and the next cold write strips them", async
     watchedSeries: { stale: {} },
     watchedTitles: { stale: {} },
     watchlist: { stale: {} },
+    titleStatus: { stale: {} },
     remoteMedia: { stale: {} },
   };
   await writeFile(fixtureState.file, JSON.stringify(saved, null, 2));
@@ -424,7 +428,7 @@ test("rows win over stale hot fields and the next cold write strips them", async
 
   await restarted.update((state) => { state.settings.addonRefreshHours = 8; });
   const stripped = JSON.parse(await readFile(fixtureState.file, "utf8")) as State;
-  for (const domain of ["favorites", "progress", "watchedSeries", "watchedTitles", "watchlist", "remoteMedia"]) {
+  for (const domain of ["favorites", "progress", "watchedSeries", "watchedTitles", "watchlist", "titleStatus", "remoteMedia"]) {
     assert.equal(Object.prototype.hasOwnProperty.call(stripped.userData?.[ADA], domain), false);
   }
 });

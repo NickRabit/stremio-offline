@@ -43,6 +43,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w960dp-h540dp-xhdpi")
@@ -62,8 +63,15 @@ class PlayerTracksPanelTest {
   private var subtitleCalls = mutableListOf<SubtitleChoice>()
   private var delayCalls = mutableListOf<Double>()
   private var closes = 0
+  private var undoAutoSyncCalls = 0
 
-  private fun mount(subtitle: SubtitleChoice = SubtitleChoice.Embedded(0), delayEnabled: Boolean = true) {
+  private fun mount(
+    subtitle: SubtitleChoice = SubtitleChoice.Embedded(0),
+    delayEnabled: Boolean = true,
+    autoSyncLine: String? = null,
+    onUndoAutoSync: (() -> Unit)? = null,
+    subtitleFailed: Boolean = false,
+  ) {
     compose.setContent {
       PlayerTracksPanel(
         audioTracks = audio,
@@ -74,6 +82,9 @@ class PlayerTracksPanelTest {
         capabilities = capabilities,
         delay = 0.0,
         delayEnabled = delayEnabled,
+        autoSyncLine = autoSyncLine,
+        onUndoAutoSync = onUndoAutoSync,
+        subtitleFailed = subtitleFailed,
         onAudio = { audioCalls += it },
         onSubtitle = { subtitleCalls += it },
         onDelay = { delayCalls += it },
@@ -93,7 +104,15 @@ class PlayerTracksPanelTest {
     compose.onNodeWithTag(embeddedRowTag(0)).assertIsSelected()
     compose.onNodeWithTag(addonRowTag(0)).assertExists()
     // The capability of each audio track is spelled out.
-    compose.onNodeWithText("CZ · eac3 · 5.1 · passthrough to the receiver").assertExists()
+    compose.onNodeWithText("Czech · eac3 · 5.1 · passthrough to the receiver").assertExists()
+  }
+
+  @Test
+  fun `a subtitle that could not be read says so in the panel`() {
+    mount(subtitle = SubtitleChoice.Addon("sid"), subtitleFailed = true)
+
+    compose.onNodeWithText("These subtitles could not be loaded. Choose others.").assertExists()
+    compose.onNodeWithText("Czech · OpenSubtitles").assertExists()
   }
 
   @Test
@@ -124,11 +143,97 @@ class PlayerTracksPanelTest {
   }
 
   @Test
+  fun `DOWN reaches the automatic timing row before the delay row`() {
+    mount(autoSyncLine = "Timed automatically: +1.24 s", onUndoAutoSync = { undoAutoSyncCalls += 1 })
+
+    compose.onNodeWithTag(addonRowTag(0)).requestFocus()
+    compose.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
+    compose.waitForIdle()
+
+    compose.onNodeWithTag(TagAutoSyncRow).assertIsFocused()
+    compose.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(TagDelayRow).assertIsFocused()
+  }
+
+  @Test
+  fun `ENTER on the automatic timing row undoes it`() {
+    mount(autoSyncLine = "Timed automatically: +1.24 s", onUndoAutoSync = { undoAutoSyncCalls += 1 })
+
+    compose.onNodeWithTag(TagAutoSyncRow).requestFocus()
+    compose.onRoot().performKeyInput { pressKey(Key.Enter) }
+    compose.waitForIdle()
+
+    assertEquals(1, undoAutoSyncCalls)
+    compose.onNodeWithText("Undo").assertExists()
+  }
+
+  @Test
+  fun `undoing the automatic timing hands focus to the delay row, not to the player behind`() {
+    var line by mutableStateOf<String?>("Timed automatically: +1.24 s")
+    compose.setContent {
+      PlayerTracksPanel(
+        audioTracks = audio,
+        audioTrackIndex = 1,
+        subtitleTracks = embedded,
+        subtitle = SubtitleChoice.Addon("sid"),
+        addonSubtitles = addons,
+        capabilities = capabilities,
+        delay = 0.0,
+        delayEnabled = true,
+        autoSyncLine = line,
+        onUndoAutoSync = { undoAutoSyncCalls += 1; line = null },
+        onAudio = {},
+        onSubtitle = {},
+        onDelay = { delayCalls += it },
+        onClose = {},
+      )
+    }
+
+    compose.onNodeWithTag(TagAutoSyncRow).requestFocus()
+    compose.onRoot().performKeyInput { pressKey(Key.Enter) }
+    compose.waitForIdle()
+
+    assertEquals(1, undoAutoSyncCalls)
+    compose.onNodeWithTag(TagAutoSyncRow).assertDoesNotExist()
+    compose.onNodeWithTag(TagDelayRow).assertIsFocused()
+    compose.onRoot().performKeyInput { pressKey(Key.DirectionRight) }
+    compose.waitForIdle()
+    assertEquals(listOf(0.25), delayCalls)
+  }
+
+  @Test
+  fun `an automatic timing line without undo is not focusable`() {
+    mount(autoSyncLine = "Timing the subtitle…")
+
+    compose.onNodeWithTag(TagAutoSyncRow).assertExists()
+    assertTrue(compose.onAllNodes(hasTestTag(TagAutoSyncRow) and isFocusable()).fetchSemanticsNodes().isEmpty())
+  }
+
+  @Test
   fun `the delay row is disabled while the client draws the embedded track itself`() {
     mount(delayEnabled = false)
 
     assertTrue(compose.onAllNodes(hasTestTag(TagDelayRow) and isFocusable()).fetchSemanticsNodes().isEmpty())
     compose.onNodeWithText("Delay works for server and addon subtitles.").assertExists()
+  }
+
+  // On a television the long hint took the whole row and squeezed the label beside it to one
+  // letter per line. The hint now sits under the label, which keeps its own line.
+  @Test
+  @GraphicsMode(GraphicsMode.Mode.NATIVE) // real text measuring, so the hint takes its true width
+  fun `the disabled delay row keeps its label on one line above the hint`() {
+    mount(delayEnabled = false)
+
+    val label = compose.onNodeWithText("Subtitle timing", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+    val hint = compose.onNodeWithText("Delay works for server and addon subtitles.", useUnmergedTree = true)
+      .fetchSemanticsNode().boundsInRoot
+    assertTrue("the hint sits under the label, not beside it: label=$label hint=$hint", hint.top >= label.bottom)
+    val oneLine = compose.onNodeWithText("Subtitle timing", useUnmergedTree = true).fetchSemanticsNode()
+      .let { node -> node.layoutInfo.height }
+    val hintLine = compose.onNodeWithText("Delay works for server and addon subtitles.", useUnmergedTree = true)
+      .fetchSemanticsNode().layoutInfo.height
+    assertTrue("the label is one line high: label=$oneLine hint=$hintLine", oneLine <= hintLine * 1.5)
   }
 
   // Same bug as the OSD buttons: the row wrote `onFocusChanged` after `focusable()`, so its
@@ -189,8 +294,8 @@ class PlayerTracksPanelTest {
 
     compose.onNodeWithTag(addonRowTag(0)).assertExists()
     compose.onNodeWithTag(addonRowTag(1)).assertExists()
-    compose.onNodeWithText("EN · OpenSubtitles v3 · 1").assertExists()
-    compose.onNodeWithText("EN · OpenSubtitles v3 · 2").assertExists()
+    compose.onNodeWithText("English · OpenSubtitles v3 · 1").assertExists()
+    compose.onNodeWithText("English · OpenSubtitles v3 · 2").assertExists()
   }
 
   @Test

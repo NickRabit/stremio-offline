@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import express from "express";
+import { configureClientAddresses, installedClientAddressConfig } from "../client-address.js";
 import { messageKeyOf } from "../errors.js";
 import { MediaResources, ResourceError } from "../media-resources.js";
 import { MediaServerManager } from "../media-server-manager.js";
@@ -739,6 +740,34 @@ test("GET /api/remote-libraries/:id/items/:itemId/sources attaches every rules v
   });
 });
 
+for (const [listing, path] of [
+  ["item sources", (libraryId: string) => `/api/remote-libraries/${libraryId}/items/m1/sources`],
+  ["catalogue streams", (libraryId: string) => `/api/remote-libraries/${libraryId}/streams/movie/tt1`],
+] as const) test(`the remote ${listing} listing reports x-network from the resolved client address`, async (t) => {
+  const previous = installedClientAddressConfig();
+  configureClientAddresses({ trusted: ["127.0.0.1/32"], header: "x-forwarded-for" });
+  t.after(() => configureClientAddresses(previous));
+
+  await withHarness(async (harness) => {
+    const pathname = path(harness.libraryId);
+    const home = await api(harness.base, pathname, {
+      user: BOB,
+      headers: { "x-forwarded-for": "192.168.1.20" },
+    });
+    assert.equal(home.status, 200);
+    assert.equal(home.headers.get("x-network"), "home");
+    await home.json();
+
+    const away = await api(harness.base, pathname, {
+      user: BOB,
+      headers: { "x-forwarded-for": "203.0.113.20" },
+    });
+    assert.equal(away.status, 200);
+    assert.equal(away.headers.get("x-network"), "away");
+    await away.json();
+  });
+});
+
 test("an item-sources rank has the matched route's layout for every rules profile", async () => {
   await withHarness(async (harness) => {
     harness.server.items["lib-1"] = [{ ...movie("m1", "Alien"), providerIds: { imdb: "tt1" } }];
@@ -1140,6 +1169,32 @@ test("every internal failure maps to a fixed status and key, and its internal te
       }
     }
     delete harness.server.errors.detail;
+  });
+});
+
+test("adding a server names a bad address, an address that is not allowed and a wrong password", async () => {
+  await withHarness(async (harness) => {
+    const input = { provider: "jellyfin", name: "Second", baseUrl: "http://media.example", allowLan: false, allowLoopback: false, username: "reader", password: "pw" };
+    const send = async (path: string, body: unknown) => {
+      const response = await api(harness.base, path, { method: "POST", body });
+      return [response.status, (await response.json() as { messageKey?: string }).messageKey];
+    };
+    assert.deepEqual(await send("/api/media-servers", { ...input, baseUrl: "media.example" }), [400, "err.mediaServerUrlInvalid"]);
+    assert.deepEqual(await send("/api/media-servers", { ...input, username: 5 }), [400, "err.invalidRequest"]);
+    harness.server.errors.login = new MediaServerError("unsafe-address", "detail");
+    assert.deepEqual(await send("/api/media-servers", input), [400, "err.mediaServerAddressNotAllowed"]);
+    for (const code of ["not-found", "invalid-response", "unavailable", "timeout"] as const) {
+      harness.server.errors.login = new MediaServerError(code, "detail");
+      assert.deepEqual(await send("/api/media-servers", input), [502, "err.mediaServerNotThere"], code);
+    }
+    harness.server.errors.login = new MediaServerError("unavailable", "detail", 503);
+    assert.notEqual((await send("/api/media-servers", input))[1], "err.mediaServerNotThere");
+    harness.server.errors.login = new MediaServerError("authentication-required", "detail", 401);
+    assert.deepEqual(await send("/api/media-servers", input), [400, "err.badCredentials"]);
+    assert.deepEqual(
+      await send(`/api/media-servers/${harness.connectionId}/reauthenticate`, { username: "reader", password: "no" }),
+      [400, "err.badCredentials"],
+    );
   });
 });
 

@@ -81,6 +81,7 @@ fun TvTextField(
 ) {
   var surfaceFocused by remember { mutableStateOf(false) }
   var editing by remember { mutableStateOf(false) }
+  var inputFocused by remember { mutableStateOf(false) }
   val ownSurface = remember { FocusRequester() }
   val surface = surfaceRequester ?: ownSurface
   val input = remember { FocusRequester() }
@@ -184,6 +185,12 @@ fun TvTextField(
           .fillMaxWidth()
           .focusRequester(input)
           .then(if (inputTestTag != null) Modifier.testTag(inputTestTag) else Modifier)
+          // A floating keyboard never counts as visible, so its Back leaves the edit open; the
+          // field must not stay lit once focus has moved on.
+          .onFocusChanged {
+            if (inputFocused && !it.isFocused) editing = false
+            inputFocused = it.isFocused
+          }
           .focusProperties { canFocus = editing }
           .onPreviewKeyEvent { event ->
             if (event.type != KeyEventType.KeyDown) {

@@ -409,7 +409,9 @@ export function SearchEverywhere({ search, shape, onToggleShape, searchable, rec
   nameSearchNotice?: boolean;
   /** Returns to the Library place Search was opened from. */
 }) {
-  const { child } = useChildMode();
+  const { child, catalogue } = useChildMode();
+  // A child without the catalogue has only the libraries to search, so there is nothing to pick.
+  const sourceChoice = !child || catalogue;
   const root = useRef<HTMLElement>(null);
   const composing = useRef(false);
   const [people, setPeople] = useState<PersonHit[]>([]);
@@ -422,7 +424,7 @@ export function SearchEverywhere({ search, shape, onToggleShape, searchable, rec
       ?? (search.sources.length || 3)
     : 0;
   // The strip earns its row only while sources still answer or one of them did not.
-  const stripShown = !!search.committed && (waiting > 0
+  const stripShown = !!search.committed && !(search.error && !search.snapshot) && (waiting > 0
     || (search.snapshot?.sources ?? []).some((source) => source.retryable || (source.state !== "ready" && source.state !== "exhausted")));
 
   useEffect(() => {
@@ -559,7 +561,7 @@ export function SearchEverywhere({ search, shape, onToggleShape, searchable, rec
           onCompositionEnd={(event) => { composing.current = false; search.compositionEnd(event.currentTarget.value); }}/>
       </div>
       <button className="primary" type="submit"><Search/> {t("searchAll.submit")}</button>
-      {search.committed && <button type="button" onClick={search.clear}><X/> {t("common.cancel")}</button>}
+      {search.committed && <button type="button" onClick={search.clear}><X/> {t("mediaServer.clearSearch")}</button>}
       {suggestions.length > 0 && <ul id="search-all-suggestions" role="listbox" aria-label={t("catalog.suggestions")} className="search-suggestions">{suggestions.map((suggestion, index) =>
         <li key={suggestion.text} id={`search-all-suggestion-${index}`} role="option" aria-selected={index === activeOption} className={index === activeOption ? "active" : undefined}
           onPointerDown={(event) => event.preventDefault()} onMouseDown={(event) => event.preventDefault()} onClick={() => chooseSuggestion(suggestion)}>
@@ -570,13 +572,13 @@ export function SearchEverywhere({ search, shape, onToggleShape, searchable, rec
             onClick={(event) => { event.stopPropagation(); onForget(suggestion.text); }}><X/></button></li>)}</ul>}
     </form>
     <div className="filterbar section-filter search-filters">
-      <div className="search-filter-group">
+      {sourceChoice && <div className="search-filter-group">
         <span aria-hidden="true">{t("searchAll.sourcesToggle")}</span>
         <FilterTabs label={t("searchAll.sourcesToggle")}
           value={SOURCE_OPTIONS.find((option) => sameSources(search.sources, option.sources))?.id ?? ""}
           onChange={(id) => search.setSources(SOURCE_OPTIONS.find((option) => option.id === id)!.sources)}
           tabs={SOURCE_OPTIONS.map((option) => ({ value: option.id, label: t(option.label) }))}/>
-      </div>
+      </div>}
       {search.library && <button type="button" className="search-library-chip" aria-label={t("searchAll.libraryClear")} onClick={() => search.clearLibrary()}>{t("searchAll.libraryChip", { title: search.library.title })}</button>}
       {catalogOnly && <label><span>{t("catalog.searchScope")}</span>
         <button type="button" className="scope-trigger" aria-haspopup="dialog" aria-label={`${t("catalog.searchScope")}: ${scopeLabel}`} onClick={() => setScopeOpen(true)}>

@@ -65,5 +65,6 @@ class PlayerPreferConversionTest {
     assertTrue(sent.audioPassthrough.isEmpty())
     assertTrue(sent.subtitles.isEmpty())
     assertTrue(sent.deepColor.isEmpty())
+    assertTrue("The server may start a copied picture on the keyframe before", sent.startsInside)
   }
 }

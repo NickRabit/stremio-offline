@@ -154,15 +154,20 @@ describe("HomeFilterDialog", () => {
 
   it("keeps Save disabled while the name or numbers are invalid", async () => {
     await render();
+    const reason = () => host.querySelector(".rules-blocker")?.textContent;
     expect(save().disabled).toBe(true);
+    expect(reason()).toBe("Enter a name first.");
     await setInput(host.querySelector<HTMLInputElement>('input[placeholder="Unwatched comedies"]')!, "Films");
     expect(save().disabled).toBe(false);
+    expect(reason()).toBeUndefined();
     await setInput(host.querySelector<HTMLInputElement>('input[type="number"][max="600"]')!, "601");
     expect(save().disabled).toBe(true);
+    expect(reason()).toBe("Enter a length from 1 to 600 minutes.");
     await setInput(host.querySelector<HTMLInputElement>('input[type="number"][max="600"]')!, "100");
     await setInput(host.querySelector<HTMLInputElement>('input[aria-label="From"]')!, "2025");
     await setInput(host.querySelector<HTMLInputElement>('input[aria-label="To"]')!, "2024");
     expect(save().disabled).toBe(true);
+    expect(reason()).toBe("The “from” year must not be later than the “to” year.");
     await setInput(host.querySelector<HTMLInputElement>('input[aria-label="To"]')!, "2025");
     expect(save().disabled).toBe(false);
   });

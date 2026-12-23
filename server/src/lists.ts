@@ -811,6 +811,11 @@ export function readableBy(
   return share ? { own: false, pinned: share.pinned } : undefined;
 }
 
+/** A picture of the owner's own library names the library and the file in its address, so
+ *  nobody the list is shared with is given it. */
+export const listPoster = (item: Pick<StoredListItem, "poster">, own: boolean): string | undefined =>
+  !own && item.poster?.startsWith("/api/") ? undefined : item.poster;
+
 export function sortItems(items: StoredListItem[], sort: ListSort): StoredListItem[] {
   const byName = (left: StoredListItem, right: StoredListItem) =>
     left.name.localeCompare(right.name, undefined, { sensitivity: "base" }) || left.position - right.position;

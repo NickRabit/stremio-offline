@@ -29,3 +29,17 @@ export function normalizeStreamSort(
   if (!fallback) return "size-desc";
   return `rule:${fallback}`;
 }
+
+/** The away order as stored: a fixed order or an existing rule; undefined for
+ *  anything else ("recommended", an unknown or deleted rule, ""), which means
+ *  "same as at home". Never falls back to another profile. */
+export function normalizeStreamSortAway(
+  value: unknown,
+  profiles: readonly StoredSourceProfile[],
+): string | undefined {
+  if (typeof value !== "string") return undefined;
+  if (STREAM_SORTS.has(value)) return value;
+  if (!value.startsWith("rule:")) return undefined;
+  const requested = value.slice("rule:".length);
+  return requested && ruleIds(profiles).has(requested) ? value : undefined;
+}

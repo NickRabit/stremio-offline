@@ -107,12 +107,12 @@ describe("one click rule in the shell", () => {
   });
 
   it("does not let the catalog panel's automatic source override resumed playback", () => {
-    expect(app).toMatch(/pickDefaultStream\(sourceRows, sortRuleId\(streamSort\) \?\? defaultRuleId, watchedSourceKey\)/);
+    expect(app).toMatch(/pickDefaultStream\(sourceRows, sortRuleId\(streamSort\) \?\? defaultRuleId, watchedSourceKey, fallback\)/);
     expect(app).toMatch(/selectedStream && pickedRef\.current \? \{ initialSource: selectedStream \}/);
   });
 
   it("forgets a merged media-server card on both sides of the merge", () => {
-    expect(app).toMatch(/const forgetResume = \(card: HomeCard\) => \{[\s\S]{0,400}?api\.saveRemoteState\(card\.libraryId, card\.itemId, \{ position: 0, duration: 0, final: true \}\)/);
+    expect(app).toMatch(/const forgetResume = async \(card: HomeCard\) => \{[\s\S]{0,400}?api\.saveRemoteState\(card\.libraryId, card\.itemId, \{ position: 0, duration: 0, final: true \}\)/);
     expect(app).toMatch(/card\.forgetKeys\?\.length \? api\.forgetManyProgress\(card\.forgetKeys\)/);
   });
 });
@@ -129,7 +129,7 @@ describe("a star and a follow name the add-on the title came from", () => {
     expect(app).toContain("void toggleWatchlist(item, panelAddonKey())");
     expect(app).toContain("detailPlaying.stream.addonKey);");
     expect(app).toContain("progressAddonKey={localStream ? undefined : detailPlaying ? detailPlaying.stream.addonKey : playerSubject?.panel ? panelAddonKey(selectedStream?.addonKey)");
-    expect(app).toMatch(/onToggleFavorite=\{\(\) => void toggleWatchlist\(\{ type: catalogueDetail\.type[\s\S]{0,280}?detailAddonKey\)\}/);
+    expect(app).toMatch(/onToggleFavorite=\{\(\) => toggleWatchlist\(\{ type: catalogueDetail\.type[\s\S]{0,280}?detailAddonKey\)\}/);
   });
 
   it("hands the add-on to the follow it creates", () => {

@@ -3,10 +3,26 @@ package cz.stremiooffline.tv.ui.catalog
 import cz.stremiooffline.tv.data.BehaviorHintsDto
 import cz.stremiooffline.tv.data.StreamDto
 import cz.stremiooffline.tv.data.VideoFactsDto
+import java.util.Locale
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Before
 import org.junit.Test
 
 class SourceMetaTest {
+  private val machine = Locale.getDefault()
+
+  @Before
+  fun english() = Locale.setDefault(Locale.US)
+
+  @After
+  fun restore() = Locale.setDefault(machine)
+
+  @Test
+  fun `a size is written the way the device's language does`() {
+    Locale.setDefault(Locale.forLanguageTag("cs"))
+    assertEquals("8,5 GB", formatSize(8_500_000_000.0))
+  }
 
   @Test
   fun `the meta line appends all video facts`() {

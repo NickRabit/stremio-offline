@@ -37,4 +37,17 @@ class OfflinePanelTest {
     assertEquals(1, changes)
     assertEquals(0, retries)
   }
+
+  @Test
+  fun `the lost server is asked again without a press`() {
+    var asked = 0
+    compose.mainClock.autoAdvance = false
+    compose.setContent {
+      OfflinePanel(server = "http://10.0.2.2:8090", onRetry = {}, onChangeServer = {}, onRecover = { asked++ })
+    }
+    compose.mainClock.advanceTimeBy(4_000)
+    assertEquals(0, asked)
+    compose.mainClock.advanceTimeBy(7_000)
+    assertEquals(2, asked)
+  }
 }

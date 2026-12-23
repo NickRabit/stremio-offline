@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -687,6 +688,8 @@ fun TitleExtrasRows(
     // Focus entering any row asks for the first addon row that has only a catalogue, so it is
     // usually there by the time the D-pad reaches it; opening the detail asks for nothing.
     modifier = Modifier
+      // A short cast would otherwise end the band, with a visible edge, in the middle of the screen.
+      .fillMaxWidth()
       .onFocusChanged { if (it.hasFocus) state.addonRows.onAboveFocused() }
       // A key press moves on: a row still loading no longer takes focus when it arrives. The
       // parent sees the key before the rows, so a Down into a loading row sets it again.
@@ -1096,7 +1099,9 @@ private fun TechRow(
       color = Tokens.Muted,
       fontSize = 10.sp,
       fontWeight = FontWeight.Bold,
-      modifier = Modifier.width(82.dp),
+      // A longer language pushes its value aside rather than breaking a word over three lines.
+      maxLines = 1,
+      modifier = Modifier.widthIn(min = 82.dp),
     )
     Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
       if (value.isNotEmpty()) Text(value, color = Tokens.Text.copy(alpha = 0.88f), fontSize = 10.5.sp)

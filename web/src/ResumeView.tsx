@@ -20,7 +20,7 @@ const EMPTY = {
 /** The one Continue watching section: the same merged cards Home's resume row draws, paged past
  *  that row's bound and filtered by the kind of title. A card opens or plays as the account chose,
  *  and the menu forgets the progress behind the card. */
-export function ResumeView({ filter, onFilter, items, busy, shape, onToggleShape, actions, resumePlays, hasMore, loadingMore, onLoadMore }: {
+export function ResumeView({ filter, onFilter, items, busy, shape, onToggleShape, actions, resumePlays, hasMore, loadingMore, onLoadMore, failed, onRetry }: {
   filter: ResumeFilter;
   onFilter: (filter: ResumeFilter) => void;
   items: ResumeCard[];
@@ -32,6 +32,8 @@ export function ResumeView({ filter, onFilter, items, busy, shape, onToggleShape
   hasMore: boolean;
   loadingMore: boolean;
   onLoadMore: () => void;
+  failed?: boolean;
+  onRetry?: () => void;
 }) {
   const empty = EMPTY[filter];
   return <div className="section-view">
@@ -43,6 +45,8 @@ export function ResumeView({ filter, onFilter, items, busy, shape, onToggleShape
     </div>
     {busy && !items.length
       ? <div className="loading">{t("common.loading")}</div>
+      : failed && !items.length
+        ? <Empty icon={<History/>} title={t("detail.row.failed")} onRetry={onRetry}/>
       : !items.length
         ? <Empty icon={<History/>} title={t(empty.title)} text={t(empty.text)}/>
         : <>

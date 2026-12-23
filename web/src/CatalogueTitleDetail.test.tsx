@@ -7,7 +7,7 @@ import { setLocale, t } from "./i18n";
 import { clearSeasonRatingsCache } from "./episode-ratings";
 import { clearTitleExtras } from "./title-extras";
 import { clearTitleEnrichment } from "./title-enrichment";
-import type { MarkWatchedRequest, Meta, RemoteLibrary, SeasonRatings, SourceRuleVerdict, Stream, Video } from "./types";
+import type { MarkWatchedRequest, Meta, RemoteLibrary, SeasonRatings, SourceProfile, SourceRuleVerdict, Stream, Video } from "./types";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -64,10 +64,12 @@ let inspectReply: Handler;
 let ratingsReply: Handler;
 let watchedReply: Handler;
 let watchedPostReply: Handler;
+let titleStatusReply: Handler;
 let inspectCalls: Array<{ url: URL; init?: RequestInit }>;
 const calls = {
   meta: [] as URL[], extras: [] as URL[], providers: [] as URL[], streams: [] as URL[],
   libraries: [] as URL[], remoteStreams: [] as URL[], gallery: [] as URL[], ratings: [] as URL[], watched: [] as URL[],
+  titleStatus: [] as URL[],
 };
 let watchedPosts: MarkWatchedRequest[];
 
@@ -83,6 +85,7 @@ beforeEach(() => {
   calls.gallery = [];
   calls.ratings = [];
   calls.watched = [];
+  calls.titleStatus = [];
   watchedPosts = [];
   inspectCalls = [];
   galleryReply = () => json({ images: [] });
@@ -90,6 +93,7 @@ beforeEach(() => {
   ratingsReply = () => json({ episodes: [], seasonAirDates: [], episodeNumbers: [] });
   watchedReply = () => json({ enabled: false });
   watchedPostReply = () => json({ enabled: false });
+  titleStatusReply = () => json({ enabled: false, status: null, explicit: false });
   calls.meta = []; calls.extras = []; calls.providers = []; calls.streams = []; calls.libraries = []; calls.remoteStreams = []; calls.ratings = [];
   metaReply = () => json(film());
   extrasReply = () => json({ people: [], related: [], source: "addon" });
@@ -106,6 +110,7 @@ beforeEach(() => {
       return Promise.resolve(watchedPostReply(url));
     }
     if (path.startsWith("/api/watched/title/")) { calls.watched.push(url); return Promise.resolve(watchedReply(url)); }
+    if (path.startsWith("/api/title-status/")) { calls.titleStatus.push(url); return Promise.resolve(titleStatusReply(url)); }
     if (/^\/api\/meta\/series\/[^/]+\/seasons\/\d+\/ratings$/.test(path)) {
       calls.ratings.push(url);
       return Promise.resolve(ratingsReply(url));
@@ -251,9 +256,92 @@ describe("CatalogueTitleDetail metadata", () => {
     expect(host.querySelector("h2")!.textContent).toBe("A show");
     expect(host.querySelector(".library-detail-synopsis")!.textContent).toBe("A long show.");
   });
+
+  it("never keeps the last title's backdrop, not even when the browser has it at hand", async () => {
+    // A cached picture is there before anything else happens.
+    vi.stubGlobal("Image", class {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_url: string) { this.onload?.(); }
+    });
+    const slow = deferred<Response>();
+    metaReply = (url) => url.pathname.includes("tt-film") ? json(film()) : slow.promise;
+    const backdrop = () => host.querySelector<HTMLElement>(".detail-backdrop>i:last-child")?.style.backgroundImage ?? "";
+    await render();
+    expect(backdrop()).toContain("/wide.jpg");
+    await rerender({ target: { type: "movie", id: "tt-next", name: "Another film", poster: "/next-poster.jpg" } });
+    expect(backdrop()).toContain("/next-poster.jpg");
+    await act(async () => { slow.resolve(json(film({ id: "tt-next", name: "Another film", background: "/next-wide.jpg" }))); });
+    await flush();
+    expect(backdrop()).toContain("/next-wide.jpg");
+  });
+});
+
+describe("CatalogueTitleDetail title status", () => {
+  it("reloads a derived status after the favourite changes", async () => {
+    let reads = 0;
+    titleStatusReply = () => json(reads++ === 0
+      ? { enabled: true, status: "planned", explicit: false }
+      : { enabled: true, status: null, explicit: false });
+    const onToggleFavorite = vi.fn(async () => undefined);
+    await render({ onToggleFavorite, favorite: false });
+    await until(() => host.querySelector('button[aria-label="Status of this title"]') !== null);
+    const status = () => host.querySelector<HTMLButtonElement>('button[aria-label="Status of this title"]');
+    expect(status()!.textContent).toContain("Planned");
+    expect(status()!.title).toBe("Planned · From watching");
+
+    await click(host.querySelector('button[title="Add to favorites"]'));
+    await until(() => calls.titleStatus.length === 2);
+    expect(onToggleFavorite).toHaveBeenCalledWith(true);
+    expect(status()!.textContent).toContain("Status");
+    expect(status()!.title).toBe("Status");
+  });
 });
 
 describe("CatalogueTitleDetail sources", () => {
+  it("shows the away-order note in the source picker only on the default order", async () => {
+    const profiles: SourceProfile[] = [
+      { id: "balanced", nameKey: "rules.preset.balanced", template: "rules", revision: 1, operations: ["play"], policy: {} as SourceProfile["policy"] },
+      { id: "away", nameKey: "rules.preset.smaller", template: "rules", revision: 1, operations: ["play"], policy: {} as SourceProfile["policy"] },
+    ];
+    streamReply = () => json([addon("a1", "One", 1_000), addon("a2", "Two", 2_000)]);
+    await render({
+      target: { type: "movie", id: "tt-film", name: "A film", initialMeta: film() },
+      sourceProfiles: profiles, defaultSort: "rule:away", homeSort: "size-desc",
+    });
+    await until(() => pickerArrow() !== null);
+    await click(pickerArrow());
+    const note = () => document.querySelector(".library-source-card .away-order-note");
+    expect(note()?.textContent).toBe(t("sources.awayOrder", { name: "Smaller files" }));
+
+    const sorts = [...document.querySelectorAll<HTMLSelectElement>(".library-source-card select")];
+    await act(async () => {
+      const select = sorts.at(-1)!;
+      select.value = "size-asc";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(note()).toBeNull();
+  });
+
+  it("plays the home order's pick when every row breaks the away rule and home keeps addon order", async () => {
+    const profiles: SourceProfile[] = [
+      { id: "away", nameKey: "rules.preset.smaller", template: "rules", revision: 1, operations: ["play"], policy: {} as SourceProfile["policy"] },
+    ];
+    const breaks = (rank: number) => ({ away: { profileId: "away", status: "breaks" as const, reasons: ["size"], rank: [rank] } });
+    // The addon lists "first" first, which home's addon order keeps; the away rule ranks "second" first.
+    streamReply = () => json([
+      { ...addon("first", "First", 2_000), rules: breaks(1) },
+      { ...addon("second", "Second", 1_000), rules: breaks(0) },
+    ]);
+    const { onPlay } = await render({
+      target: { type: "movie", id: "tt-film", name: "A film", initialMeta: film() },
+      sourceProfiles: profiles, defaultSort: "rule:away", homeSort: "addon",
+    });
+    await until(() => !playButton().disabled);
+    await click(playButton());
+    expect(onPlay).toHaveBeenCalledWith(expect.objectContaining({ sourceId: "first" }), expect.anything(), false);
+  });
+
   it("enables Play from a local copy while an addon never settles", async () => {
     const hung = new Promise<Response>(() => undefined);
     localReply = () => json([local("Films/Film.mkv", "Film.mkv")]);

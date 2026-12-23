@@ -40,6 +40,7 @@ import {
   type WatchedKind,
 } from "./watch-history.js";
 import { removeAccountFromDevices, type DeviceAccounts } from "./device-accounts.js";
+import type { RemoteQualitySetting, RemoteQualityTier } from "./remote-quality.js";
 
 /** `state.json` shape version. 2 is the libraries shape, 3 the accounts one; a state
  *  without a version predates both and is migrated on the way in. */
@@ -51,7 +52,7 @@ export type EnvResetOutcome =
   | { outcome: "already-applied"; user: UserRecord };
 
 const PERSONAL_MARKER = "domain.personal";
-const PERSONAL_MAP_DOMAINS = ["progress", "watchedSeries", "watchedTitles", "watchlist", "remoteMedia"] as const;
+const PERSONAL_MAP_DOMAINS = ["progress", "watchedSeries", "watchedTitles", "watchlist", "titleStatus", "remoteMedia"] as const;
 const PERSONAL_DOMAINS = [...PERSONAL_MAP_DOMAINS, "favorites"] as const;
 const WATCH_DOMAINS = ["watched", "watchedFloors", "trackerOutbox"] as const;
 type PersonalDomain = typeof PERSONAL_DOMAINS[number];
@@ -162,6 +163,10 @@ export interface InstanceSettings {
   downloadWindow?: DownloadWindow;
   /** Shared cap for every queued transfer, in Mbit/s. Absent means no limit. */
   downloadSpeedLimitMbps?: number;
+  /** Extra ranges that count as home. Absent means only private addresses do. */
+  homeNetworks?: string[];
+  /** Away-from-home resolution limit. Absent means no limit. */
+  remoteQualityDefault?: RemoteQualityTier;
   /** Where a download lands when the addon rule names no library. An empty id falls
    *  back to the first enabled library of the kind, then to the first `mixed` one. */
   defaultMovieLibrary: string; defaultSeriesLibrary: string;
@@ -198,6 +203,8 @@ export interface UserPrefs {
   upNextAt: UpNextAt;
   /** Skip intro and recap segments without asking. */
   skipSegmentsAuto: boolean;
+  /** Measure subtitles against library audio and apply a confident correction. */
+  subtitleAutoSync?: boolean;
   /** Blur stills of episodes this account has not watched. */
   hideSpoilers: boolean;
   /** Show subtitles after a short skip back while they are off or hidden. */
@@ -219,6 +226,10 @@ export interface UserPrefs {
   followSourceProfile?: string;
   /** Rules that rank and label playback sources; absent means the balanced preset. */
   defaultRulesProfileId?: string;
+  /** Away-from-home resolution limit; absent inherits the instance default. */
+  remoteQuality?: RemoteQualitySetting;
+  /** Away-from-home source order; absent means the same order as at home. */
+  streamSortAway?: string;
 }
 
 /** The flat shape of the settings file and of the settings backup: the instance's half and
@@ -895,6 +906,7 @@ export class Store {
       data.watchedSeries = map(domains, "watchedSeries");
       data.watchedTitles = map(domains, "watchedTitles");
       data.watchlist = map(domains, "watchlist");
+      data.titleStatus = map(domains, "titleStatus");
       const favorites = domains?.get("favorites");
       if (!favorites) {
         data.favorites = [];

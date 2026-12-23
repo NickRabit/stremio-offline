@@ -158,7 +158,7 @@ fun HomeLayoutPanel(
   }
 
   SidePanel(
-    title = stringResource(R.string.tv_home_layout),
+    title = stringResource(R.string.settings_section_home),
     // Back leaves the action list first; only a second Back closes the panel and flushes.
     onClose = { if (actionId != null) leaveAction() else { onFlush(); onClose() } },
     modifier = modifier,

@@ -12,6 +12,7 @@ import { gunzipSync } from "node:zlib";
 import express from "express";
 import type { AirPlayAccess } from "../airplay-access.js";
 import type { SessionInfo } from "../auth.js";
+import { configureClientAddresses, installedClientAddressConfig } from "../client-address.js";
 import { messageKeyOf } from "../errors.js";
 import { flushLog, initLogger, readLog, setLevel } from "../logger.js";
 import { answerMediaFailure } from "../media-failure.js";
@@ -28,9 +29,10 @@ import { RemoteReadAhead, type OpenRange } from "../remote-read-ahead.js";
 import { SharedRemoteReads } from "../shared-remote-read.js";
 import { isUserAllowed } from "../roles.js";
 import type { StatsLog } from "../stats.js";
-import { defaultPrefs, type Store } from "../store.js";
+import { defaultInstanceSettings, defaultPrefs, type Store } from "../store.js";
 import type { StreamItem } from "../types.js";
 import type { UserRecord } from "../users.js";
+import { SyncBusy, SyncSuperseded, type SubtitleSyncRunner, type SyncRequest } from "../subtitle-sync-runner.js";
 import { registerPlaybackRoutes, servedMediaType, type PlaybackDeps } from "./playback.js";
 
 const ID = "pb_000001";
@@ -39,9 +41,10 @@ const ADA: ResourceOwner = { userId: "usr_00000001", sid: "sid-ada", expiresAt: 
 const BOB: ResourceOwner = { userId: "usr_00000002", sid: "sid-bob", expiresAt: Date.now() + 3_600_000 };
 // The guard is fail-closed, so the fake session owns a real media resource in the registry.
 const RESOURCE = registry.mediaStream({ url: "https://example.test/video.mp4" } as StreamItem, ADA).resourceId;
-const sealedRemote = (): string => sealRemoteContent({
+const sealedRemote = (subtitleIndex?: number): string => sealRemoteContent({
   provider: "jellyfin", serverId: "server-1", accountId: "account-1", itemId: "item-1",
   connectionId: `mconn_${"a".repeat(32)}`, libraryId: `rlib_${"b".repeat(32)}`, generation: 2, mediaSourceId: "v1",
+  ...(subtitleIndex === undefined ? {} : { subtitleIndex }),
   owner: { userId: ADA.userId, sid: ADA.sid, expiresAt: ADA.expiresAt, secretStamp: "c".repeat(64) },
 });
 
@@ -112,10 +115,21 @@ const mount = async (remoteReadAhead = new RemoteReadAhead(), over: Partial<Play
     track: async () => ({ id: ID, url: "u" }),
     inspect: async () => undefined,
     start: async () => ({ id: "pb_started", url: "/api/playback/pb_started/0/master.m3u8" }),
+    syncSource: () => ({
+      url: "http://127.0.0.1:8080/api/media/sync",
+      library: true,
+      libraryKey: "lib_00000001/movies/film.mkv",
+      duration: 3600,
+      audioTracks: [{ index: 0, codec: "aac" }],
+    }),
   };
 
   const deps: PlaybackDeps = {
-    store: { addons: () => [], libraries: () => [] } as unknown as Store,
+    store: {
+      addons: () => [],
+      libraries: () => [],
+      settings: () => ({ ...defaultInstanceSettings() }),
+    } as unknown as Store,
     needsSetup: () => false,
     currentSession: (req) => ({
       sid: sessions[userOf(req)].sid,
@@ -158,6 +172,7 @@ const mount = async (remoteReadAhead = new RemoteReadAhead(), over: Partial<Play
     sourceIsQuiet: () => false,
     stats: { complete: () => undefined, activity: { record: () => undefined } } as unknown as StatsLog,
     subtitleDelay: () => 0,
+    subtitleSync: { run: async () => ({ outcome: "unsure" }) } as unknown as SubtitleSyncRunner,
     trackMedia: (_owner, res, resourceId) => {
       if (!resourceId) return;
       res.once("close", () => {
@@ -221,11 +236,12 @@ const mount = async (remoteReadAhead = new RemoteReadAhead(), over: Partial<Play
   };
 };
 
-const api = (base: string, pathname: string, init: { method?: string; body?: unknown; user?: "ada" | "bob" } = {}) =>
+const api = (base: string, pathname: string, init: { method?: string; body?: unknown; user?: "ada" | "bob"; headers?: Record<string, string> } = {}) =>
   fetch(`${base}${pathname}`, {
     method: init.method ?? "GET",
     headers: {
       ...(init.user ? { "x-user": init.user } : {}),
+      ...(init.headers ?? {}),
       ...(init.body === undefined ? {} : { "content-type": "application/json" }),
     },
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
@@ -260,6 +276,132 @@ const rawGetBody = (base: string, pathname: string, user: "ada" | "bob", acceptE
     request.on("error", reject);
     request.end();
   });
+
+test("subtitle sync passes the logical audio track, label, file name and request-bound readers to the runner", async (t) => {
+  let seen: SyncRequest | undefined;
+  const subtitleId = registry.add({ url: "file://lib_00000002/Film.en.forced.srt" }, ADA, "subtitle");
+  t.after(() => registry.remove(subtitleId));
+  const harness = await mount(undefined, {
+    prefsOf: () => ({ ...defaultPrefs(), subtitleAutoSync: true }),
+    subtitleSync: {
+      run: async (request: SyncRequest) => {
+        seen = request;
+        return { outcome: "shifted", shift: 1.25, stretch: 1 };
+      },
+    } as unknown as SubtitleSyncRunner,
+  });
+  t.after(harness.close);
+
+  const response = await api(harness.base, `/api/playback/${ID}/subtitle-sync`, {
+    method: "POST",
+    user: "ada",
+    body: { subtitleId, lang: "en", audioTrack: 0, label: "English" },
+  });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(await response.json(), { outcome: "shifted", shift: 1.25, stretch: 1 });
+  assert.equal(seen?.audioTrack, 0);
+  assert.equal(seen?.label, "English");
+  assert.equal(seen?.fileName, "Film.en.forced.srt");
+  assert.equal(await seen?.resolveLibraryFile(), "lib_00000001/movies/film.mkv");
+});
+
+test("subtitle sync refuses another account's session, an unknown subtitle and a bad audio track", async (t) => {
+  const subtitleId = registry.add({ url: "file://lib_00000002/Film.srt" }, ADA, "subtitle");
+  t.after(() => registry.remove(subtitleId));
+  const harness = await mount(undefined, { prefsOf: () => ({ ...defaultPrefs(), subtitleAutoSync: true }) });
+  t.after(harness.close);
+
+  const other = await api(harness.base, `/api/playback/${ID}/subtitle-sync`, {
+    method: "POST", user: "bob", body: { subtitleId, audioTrack: 0 },
+  });
+  assert.equal(other.status, 404);
+  const unknown = await api(harness.base, `/api/playback/${ID}/subtitle-sync`, {
+    method: "POST", user: "ada", body: { subtitleId: "sub_unknown", audioTrack: 0 },
+  });
+  assert.equal(unknown.status, 404);
+  for (const audioTrack of [1, -1, 1.5, "0"]) {
+    const bad = await api(harness.base, `/api/playback/${ID}/subtitle-sync`, {
+      method: "POST", user: "ada", body: { subtitleId, audioTrack },
+    });
+    assert.equal(bad.status, 400);
+  }
+});
+
+test("subtitle sync answers unsupported when the setting is off or the subtitle belongs to a media server", async (t) => {
+  let enabled = false;
+  const local = registry.add({ url: "file://lib_00000002/Film.srt" }, ADA, "subtitle");
+  const remote = registry.add({ url: sealedRemote(0) }, ADA, "subtitle");
+  t.after(() => { registry.remove(local); registry.remove(remote); });
+  let calls = 0;
+  const harness = await mount(undefined, {
+    prefsOf: () => ({ ...defaultPrefs(), subtitleAutoSync: enabled }),
+    subtitleSync: { run: async () => { calls += 1; return { outcome: "inStep" }; } } as unknown as SubtitleSyncRunner,
+  });
+  t.after(harness.close);
+
+  const off = await api(harness.base, `/api/playback/${ID}/subtitle-sync`, {
+    method: "POST", user: "ada", body: { subtitleId: local, audioTrack: 0 },
+  });
+  assert.deepEqual(await off.json(), { outcome: "unsupported" });
+  enabled = true;
+  const mediaServer = await api(harness.base, `/api/playback/${ID}/subtitle-sync`, {
+    method: "POST", user: "ada", body: { subtitleId: remote, audioTrack: 0 },
+  });
+  assert.deepEqual(await mediaServer.json(), { outcome: "unsupported" });
+  assert.equal(calls, 0);
+});
+
+for (const revoked of ["playing", "subtitle"] as const) {
+  test(`a revoked ${revoked} library grant during measurement refuses the sync`, async (t) => {
+    const playingId = registry.add({ url: "file://lib_00000001/movies/film.mkv" }, ADA, "media");
+    const subtitleId = registry.add({ url: "file://lib_00000002/Film.srt" }, ADA, "subtitle");
+    t.after(() => { registry.remove(playingId); registry.remove(subtitleId); });
+    const harness = await mount(undefined, {
+      prefsOf: () => ({ ...defaultPrefs(), subtitleAutoSync: true }),
+      requireAccess: (_req, need) => {
+        const revokedLibrary = revoked === "playing" ? "lib_00000001" : "lib_00000002";
+        if (need?.libraryId === revokedLibrary) throw Object.assign(new Error("revoked"), { status: 404 });
+      },
+      subtitleSync: {
+        run: async (request: SyncRequest) => {
+          request.recheck();
+          return { outcome: "inStep" };
+        },
+      } as unknown as SubtitleSyncRunner,
+    });
+    t.after(harness.close);
+    harness.playbackOwners.set(ID, { owner: ADA, resourceId: playingId });
+
+    const response = await api(harness.base, `/api/playback/${ID}/subtitle-sync`, {
+      method: "POST", user: "ada", body: { subtitleId, audioTrack: 0 },
+    });
+    assert.equal(response.status, 404);
+  });
+}
+
+test("subtitle sync maps busy and superseded runner errors to the translated 409 responses", async (t) => {
+  const subtitleId = registry.add({ url: "file://lib_00000002/Film.srt" }, ADA, "subtitle");
+  t.after(() => registry.remove(subtitleId));
+  let failure: Error = new SyncBusy();
+  const harness = await mount(undefined, {
+    prefsOf: () => ({ ...defaultPrefs(), subtitleAutoSync: true }),
+    subtitleSync: { run: async () => { throw failure; } } as unknown as SubtitleSyncRunner,
+  });
+  t.after(harness.close);
+
+  for (const [error, messageKey, code] of [
+    [new SyncBusy(), "err.subtitleSyncBusy", "SUBTITLE_SYNC_BUSY"],
+    [new SyncSuperseded(), "err.subtitleSyncSuperseded", "SUBTITLE_SYNC_SUPERSEDED"],
+  ] as const) {
+    failure = error;
+    const response = await api(harness.base, `/api/playback/${ID}/subtitle-sync`, {
+      method: "POST", user: "ada", body: { subtitleId, audioTrack: 0 },
+    });
+    assert.equal(response.status, 409);
+    assert.deepEqual(await response.json(), { error: error.message, messageKey, code });
+  }
+});
 
 test("POST /api/playback validates and normalizes the offered addon subtitle languages", async (t) => {
   const received: Array<Record<string, unknown>> = [];
@@ -311,6 +453,110 @@ test("POST /api/playback passes the account's second audio language", async (t) 
   });
   assert.equal(response.status, 201);
   assert.equal(received[0]!.secondAudioLanguage, "fr");
+});
+
+test("POST /api/playback passes the session's account to the conversion limiter", async (t) => {
+  let accountUserId: string | undefined;
+  const harness = await mount();
+  t.after(harness.close);
+  harness.playback.start = async (
+    _stream: StreamItem,
+    _caps: unknown,
+    _options: unknown,
+    _signal?: AbortSignal,
+    account?: string,
+  ) => {
+    accountUserId = account;
+    return { id: "pb_account", mode: "direct", url: "/api/playback/pb_account/0/master.m3u8", offset: 0 };
+  };
+
+  const response = await api(harness.base, "/api/playback", { method: "POST", user: "ada", body: {} });
+  assert.equal(response.status, 201);
+  assert.equal(accountUserId, "usr_00000001");
+});
+
+test("POST /api/playback applies the away limit and takes a fresh verdict on every start", async (t) => {
+  const previous = installedClientAddressConfig();
+  configureClientAddresses({ trusted: ["127.0.0.1/32"], header: "x-forwarded-for" });
+  t.after(() => configureClientAddresses(previous));
+  let prefs = defaultPrefs();
+  const settings = { ...defaultInstanceSettings(), remoteQualityDefault: 720 as const };
+  const received: Array<Record<string, unknown>> = [];
+  const harness = await mount(undefined, {
+    store: { addons: () => [], libraries: () => [], settings: () => settings } as unknown as Store,
+    prefsOf: () => prefs,
+  });
+  t.after(harness.close);
+  harness.playback.start = async (_stream: StreamItem, _caps: unknown, options: Record<string, unknown>) => {
+    received.push(options);
+    return { id: `pb_${received.length}`, url: "/api/playback/pb/0/master.m3u8" };
+  };
+  const start = (address?: string) => api(harness.base, "/api/playback", {
+    method: "POST",
+    user: "ada",
+    body: {},
+    headers: address === undefined ? {} : { "x-forwarded-for": address },
+  });
+
+  assert.equal((await start("203.0.113.20")).status, 201);
+  assert.deepEqual(
+    { away: received[0]!.away, limit: received[0]!.limit },
+    { away: true, limit: 720 },
+  );
+  assert.equal(JSON.stringify(received[0]).includes("203.0.113.20"), false, "the address never reaches playback options");
+
+  assert.equal((await start("192.168.1.20")).status, 201);
+  assert.deepEqual(
+    { away: received[1]!.away, limit: received[1]!.limit },
+    { away: false, limit: undefined },
+  );
+
+  prefs = { ...defaultPrefs(), remoteQuality: "none" };
+  assert.equal((await start("203.0.113.20")).status, 201);
+  assert.equal(received[2]!.limit, undefined);
+
+  prefs = { ...defaultPrefs(), remoteQuality: 480 };
+  assert.equal((await start("203.0.113.20")).status, 201);
+  assert.equal(received[3]!.limit, 480);
+
+  prefs = { ...defaultPrefs(), remoteQuality: 1080 };
+  assert.equal((await start("203.0.113.20")).status, 201);
+  assert.equal(received[4]!.limit, 1080, "an adult's choice may exceed the server default");
+
+  configureClientAddresses({ trusted: ["127.0.0.1/32"], header: "x-forwarded-for" });
+  settings.homeNetworks = ["203.0.113.0/24"];
+  prefs = defaultPrefs();
+  assert.equal((await start("203.0.113.20")).status, 201);
+  assert.equal(received[5]!.away, false, "an added home range follows the shared classifier");
+});
+
+test("POST /api/playback counts an unresolved client address as away", async (t) => {
+  const previous = installedClientAddressConfig();
+  configureClientAddresses({ trusted: ["127.0.0.1/32"], header: "x-forwarded-for" });
+  t.after(() => configureClientAddresses(previous));
+  const received: Array<Record<string, unknown>> = [];
+  const harness = await mount(undefined, {
+    store: {
+      addons: () => [],
+      libraries: () => [],
+      settings: () => ({ ...defaultInstanceSettings(), remoteQualityDefault: 720 as const }),
+    } as unknown as Store,
+  });
+  t.after(harness.close);
+  harness.playback.start = async (_stream: StreamItem, _caps: unknown, options: Record<string, unknown>) => {
+    received.push(options);
+    return { id: "pb_unresolved", url: "/api/playback/pb_unresolved/0/master.m3u8" };
+  };
+
+  const response = await api(harness.base, "/api/playback", {
+    method: "POST",
+    user: "ada",
+    body: {},
+    headers: { "x-forwarded-for": "not-an-address" },
+  });
+  assert.equal(response.status, 201);
+  assert.equal(received[0]!.away, true);
+  assert.equal(received[0]!.limit, 720);
 });
 
 test("both playback preparation routes map a bitrate refusal for both authorization checks", async (t) => {
@@ -389,6 +635,45 @@ test("the ping hands a finite waiting position to the playback manager", async (
   const response = await api(harness.base, `/api/playback/${ID}/ping`, { method: "POST", user: "ada", body: { waitingFor: 123.5 } });
   assert.equal(response.status, 204);
   assert.deepEqual(harness.waitingFor, [{ id: ID, absolute: 123.5 }]);
+});
+
+test("a track request passes a valid audio channel cap and clears it with null", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const received: Array<Record<string, unknown>> = [];
+  harness.playback.track = async (_id: string, changes: Record<string, unknown>) => {
+    received.push(changes);
+    return { id: ID, url: "u", audioTrack: 0, subtitleTrack: null, quality: null, audioTracks: [], subtitleTracks: [], mode: "remux", offset: 0, hardware: false, acceleration: false };
+  };
+
+  for (const maxAudioChannels of [6, null, 0, 9, 1.5, "6"]) {
+    const response = await api(harness.base, `/api/playback/${ID}/track`, {
+      method: "POST",
+      user: "ada",
+      body: { time: 30, maxAudioChannels },
+    });
+    assert.equal(response.status, 200);
+  }
+
+  assert.deepEqual(received.map((changes) => changes.maxAudioChannels), [6, null, undefined, undefined, undefined, undefined]);
+  assert.deepEqual(received.map((changes) => "maxAudioChannels" in changes), [true, true, false, false, false, false]);
+});
+
+test("POST /track passes a cap-only note on only when it says so", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const received: Array<Record<string, unknown>> = [];
+  harness.playback.track = async (_id: string, changes: Record<string, unknown>) => {
+    received.push(changes);
+    return { id: ID, url: "u", audioTrack: 0, subtitleTrack: null, quality: null, audioTracks: [], subtitleTracks: [], mode: "remux", offset: 0, hardware: false, acceleration: false };
+  };
+
+  for (const note of [true, "true", 1, undefined]) {
+    const response = await api(harness.base, `/api/playback/${ID}/track`, { method: "POST", user: "ada", body: { time: 30, maxAudioChannels: 6, note } });
+    assert.equal(response.status, 200);
+  }
+
+  assert.deepEqual(received.map((changes) => changes.note), [true, undefined, undefined, undefined]);
 });
 
 test("a sidecar seek is serialized through the playback manager and guarded like the session", async (t) => {
@@ -1250,8 +1535,18 @@ for (const [shape, headers] of [["a player's", { "user-agent": "okhttp/5.1.0" }]
     const started = Date.now();
     const response = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", ...headers, range: `bytes=${from}-` } });
     assert.equal(response.status, 206);
-    assert.deepEqual(Buffer.from(await response.arrayBuffer()), file.subarray(from), "every byte, the source picked it up");
-    assert.ok(Date.now() - started < 2 * 400, `within one header wait and a little: ${Date.now() - started} ms`);
+    // Timed to the first byte the pick-up brings, past the 300 000 the dropped read gave: the
+    // tens of megabytes after it take as long as the runner's disk and loopback do.
+    const chunks: Buffer[] = [];
+    let received = 0;
+    let pickedUpMs: number | undefined;
+    for await (const chunk of response.body!) {
+      chunks.push(Buffer.from(chunk));
+      received += chunk.byteLength;
+      if (pickedUpMs === undefined && received > 300_000) pickedUpMs = Date.now() - started;
+    }
+    assert.deepEqual(Buffer.concat(chunks), file.subarray(from), "every byte, the source picked it up");
+    assert.ok(pickedUpMs !== undefined && pickedUpMs < 2 * 400, `within one header wait and a little: ${pickedUpMs} ms`);
     assert.equal(long, 3, `the silent address once, then the source once: ${JSON.stringify(host.ranges)}`);
     assert.equal(resolved - before, 1, "the silent address was let go of and the source itself asked");
     assert.deepEqual(pauses.filter((ms) => ms !== 0), [], "asked at once, no wait for a busy host");

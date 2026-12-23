@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.media3.common.MediaItem
@@ -21,6 +22,8 @@ import androidx.media3.test.utils.ExoPlayerTestRunner
 import androidx.media3.test.utils.FakeMediaSource
 import androidx.media3.test.utils.FakeTimeline
 import androidx.media3.test.utils.TestExoPlayerBuilder
+import cz.stremiooffline.tv.data.ApiError
+import cz.stremiooffline.tv.data.ApiFailure
 import cz.stremiooffline.tv.data.CopyDto
 import cz.stremiooffline.tv.data.PlaybackDescriptorDto
 import cz.stremiooffline.tv.playback.PlaybackController
@@ -33,6 +36,8 @@ import kotlinx.coroutines.CompletableDeferred
 import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -59,6 +64,7 @@ class PlayerScreenSeekTargetTest {
   private class SeekApi : FakeTvApi() {
     val answer = CompletableDeferred<Unit>()
     val released = CountDownLatch(1)
+    var lost: String? = null
 
     // A playlist session hands the player an HLS source of its own, so the fake media factory is
     // bypassed and the player would fetch the playlist over the real network. When that lookup
@@ -74,6 +80,7 @@ class PlayerScreenSeekTargetTest {
 
     override suspend fun seekPlayback(id: String, time: Double): PlaybackDescriptorDto {
       val descriptor = super.seekPlayback(id, time)
+      if (id == lost) throw ApiError(ApiFailure.NotFound, status = 404)
       answer.await()
       return descriptor
     }
@@ -149,8 +156,43 @@ class PlayerScreenSeekTargetTest {
     assertEquals(listOf(110.0), api.seekTimes)
 
     compose.onNode(isFocused()).performKeyInput { pressKey(Key.DirectionRight) }
+    advance(PlaybackController.SEEK_DEBOUNCE_MS + 1_000)
+    waitForPosition("02:00")
+    // The server prepares one place at a time, so the second is sent once the first is answered.
+    assertEquals(1, api.seekTimes.size)
+    api.answer.complete(Unit)
     advanceUntil { api.seekTimes.size == 2 }
     assertEquals(120.0, api.seekTimes.last(), 0.001)
+  }
+
+  @Test
+  fun `a seek on a session the server dropped keeps the pause`() {
+    fun session(id: String) = PlaybackDescriptorDto(
+      id = id, mode = "remux", url = "/$id.m3u8", duration = 1_000.0, playlist = true, copy = CopyDto(video = true, audio = true),
+    )
+    api.startAnswer = session("p1")
+    api.lost = "p1"
+    lateinit var player: ExoPlayer
+    compose.setContent {
+      PlayerScreen(
+        api = api,
+        target = PlayTarget(key = "movie:tt1", title = "It", resume = false, sourceId = "src1"),
+        onExit = {},
+        createPlayer = { context: Context, _: OkHttpClient, _: cz.stremiooffline.tv.playback.NightAudioProcessor ->
+          TestExoPlayerBuilder(context).setMediaSourceFactory(FakeMedia()).build().also { player = it }
+        },
+      )
+    }
+    advanceUntil { api.startedSources.isNotEmpty() && player.mediaItemCount == 1 }
+    api.startAnswer = session("p2")
+    compose.runOnUiThread { player.pause() }
+    advance(100)
+
+    compose.onRoot().performKeyInput { pressKey(Key.MediaFastForward) }
+    advanceUntil { api.startedSources.size == 2 }
+    advance(500)
+    assertTrue(player.currentMediaItem?.localConfiguration?.uri.toString().endsWith("p2.m3u8"))
+    assertFalse(player.playWhenReady)
   }
 
   private companion object {

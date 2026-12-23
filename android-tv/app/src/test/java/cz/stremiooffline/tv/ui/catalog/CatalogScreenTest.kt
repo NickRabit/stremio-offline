@@ -6,19 +6,25 @@ import android.content.Intent
 import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -386,5 +392,47 @@ class CatalogScreenTest {
     compose.onNodeWithTag(TagCatalogGenreChip).assertIsFocused()
     press(Key.DirectionCenter)
     compose.onNodeWithTag(TagGenreAll).assertIsFocused()
+  }
+
+  @Test
+  fun `returning from a poster that scrolled away focuses that poster`() {
+    val api = FakeTvApi()
+    api.catalogsValue = listOf(feature("Open Movies"))
+    api.catalogPages["a"] = listOf((1..30).map { meta("tt$it", "Title $it") })
+    val opened = mutableListOf<String>()
+    val token = mutableIntStateOf(0)
+    scenario.onActivity { activity ->
+      activity.setContent {
+        CatalogScreen(
+          api = api,
+          onOpenDetail = { opened += it.meta.id },
+          onOpenSearch = {},
+          imageUrl = { null },
+          restoreToken = token.intValue,
+        )
+      }
+    }
+    compose.waitUntil(5_000) { focused(TagCatalogChip) }
+
+    press(Key.DirectionDown)
+    val first = posterTag(meta("tt1"))
+    compose.onNodeWithTag(first).assertIsFocused()
+    repeat(4) { press(Key.DirectionDown) }
+    val far = posterTag(meta("tt25"))
+    compose.onNodeWithTag(far).assertIsFocused()
+    press(Key.DirectionCenter)
+    assertEquals(listOf("tt25"), opened)
+
+    // Scrolling back to the top keeps the focused card in the tree until focus leaves it.
+    compose.onNode(hasScrollAction()).performScrollToNode(hasTestTag(first))
+    compose.waitForIdle()
+    compose.onNodeWithTag(first).performSemanticsAction(SemanticsActions.RequestFocus)
+    compose.waitForIdle()
+    compose.onNodeWithTag(first).assertIsFocused()
+    compose.onNodeWithTag(far).assertDoesNotExist()
+
+    token.intValue = 1
+    compose.waitUntil(5_000) { focused(far) }
+    compose.onNodeWithTag(far).assertIsFocused()
   }
 }

@@ -31,13 +31,28 @@ class UpdatePolicyTest {
     assertFalse(UpdatePolicy.checkDue(10, 10 + UpdatePolicy.CHECK_INTERVAL_MS - 1))
     assertTrue(UpdatePolicy.checkDue(10, 10 + UpdatePolicy.CHECK_INTERVAL_MS))
 
+    assertFalse(UpdatePolicy.checkDue(10, 10 + UpdatePolicy.UNANSWERED_INTERVAL_MS - 1, answered = false))
+    assertTrue(UpdatePolicy.checkDue(10, 10 + UpdatePolicy.UNANSWERED_INTERVAL_MS, answered = false))
+
     assertTrue(UpdatePolicy.retryDue(null, 10))
+    assertTrue(UpdatePolicy.retryDue(10, 9))
     assertFalse(UpdatePolicy.retryDue(10, 10 + UpdatePolicy.RETRY_INTERVAL_MS - 1))
     assertTrue(UpdatePolicy.retryDue(10, 10 + UpdatePolicy.RETRY_INTERVAL_MS))
+    assertFalse(UpdatePolicy.retryDue(10, 10 + UpdatePolicy.RETRY_INTERVAL_MS, attempts = 2))
+    assertTrue(UpdatePolicy.retryDue(10, 10 + UpdatePolicy.MAX_RETRY_INTERVAL_MS, attempts = 2))
 
     assertTrue(UpdatePolicy.offerDue(null, 10))
     assertFalse(UpdatePolicy.offerDue(10, 10 + UpdatePolicy.OFFER_INTERVAL_MS - 1))
     assertTrue(UpdatePolicy.offerDue(10, 10 + UpdatePolicy.OFFER_INTERVAL_MS))
+  }
+
+  @Test
+  fun `the idle backup waits for the screen to go off for a day`() {
+    assertEquals(IdleStep.Wait, UpdatePolicy.idleStep(current = true, ageMs = 0, interactive = true))
+    assertEquals(IdleStep.Install, UpdatePolicy.idleStep(current = true, ageMs = UpdatePolicy.IDLE_INSTALL_WINDOW_MS, interactive = false))
+    assertEquals(IdleStep.Drop, UpdatePolicy.idleStep(current = true, ageMs = UpdatePolicy.IDLE_INSTALL_WINDOW_MS + 1, interactive = true))
+    assertEquals(IdleStep.Drop, UpdatePolicy.idleStep(current = true, ageMs = -1, interactive = false))
+    assertEquals(IdleStep.Drop, UpdatePolicy.idleStep(current = false, ageMs = 0, interactive = false))
   }
 
   @Test
@@ -61,5 +76,12 @@ class UpdatePolicyTest {
       "https://x/releases/download/v0.7.272/stremio-offline-tv-0.7.272.apk",
       UpdatePolicy.downloadUrl("https://x/releases/download/", "0.7.272"),
     )
+  }
+
+  @Test
+  fun `version distinguishes malformed values from valid current versions`() {
+    assertEquals("0.7.272", UpdatePolicy.version("v0.7.272"))
+    assertNull(UpdatePolicy.version("0.7.272-beta"))
+    assertNull(UpdatePolicy.version("999999999999.0.0"))
   }
 }

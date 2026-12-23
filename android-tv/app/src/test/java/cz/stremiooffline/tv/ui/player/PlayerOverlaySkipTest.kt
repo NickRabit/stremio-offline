@@ -6,7 +6,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -81,6 +85,36 @@ class PlayerOverlaySkipTest {
     compose.waitForIdle()
 
     compose.onNodeWithTag(TAG_OSD_PLAY).assertExists()
+  }
+
+  @Test
+  fun `a seek from the phone replaces one the remote has only begun`() {
+    val seeks = mutableListOf<Double>()
+    var steered by mutableStateOf<SteeredSeek?>(null)
+    compose.setContent {
+      val playFocus = remember { FocusRequester() }
+      PlayerOverlayShell(
+        position = 10.0,
+        duration = 100.0,
+        playing = false,
+        onSeek = { seeks += it },
+        onTogglePause = {},
+        onExit = {},
+        title = "It",
+        eyebrow = "Direct play",
+        playFocus = playFocus,
+        initiallyShown = false,
+        steered = steered,
+      ) {
+        Box(Modifier.fillMaxSize().testTag("video").background(Color.Black))
+      }
+    }
+    compose.mainClock.autoAdvance = false
+    compose.onNodeWithTag(TAG_OVERLAY_ROOT).performKeyInput { pressKey(Key.DirectionRight) }
+    steered = SteeredSeek(50)
+    Snapshot.sendApplyNotifications()
+    compose.mainClock.advanceTimeBy(3_000)
+    assertEquals(emptyList<Double>(), seeks)
   }
 
   @Test

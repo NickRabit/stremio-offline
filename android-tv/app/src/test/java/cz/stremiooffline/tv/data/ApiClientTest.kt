@@ -20,6 +20,8 @@ import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
@@ -39,6 +41,7 @@ import okio.BufferedSource
 import okio.ForwardingSource
 import okio.buffer
 import org.junit.After
+import org.junit.Before
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -53,8 +56,14 @@ class ApiClientTest {
 
   private val DESCRIPTOR = """{"id":"p1","url":"stream.mp4"}"""
 
+  @Before
+  fun resetNetwork() {
+    NetworkPlace.resetForTests()
+  }
+
   @After
   fun shutdown() {
+    NetworkPlace.resetForTests()
     server.shutdown()
   }
 
@@ -62,6 +71,21 @@ class ApiClientTest {
   fun `status answers with the version`() = runTest {
     server.enqueue(MockResponse().setBody("""{"status":"ok","version":"0.5.36","restricted":false}"""))
     assertEquals("0.5.36", client(start()).status().version)
+  }
+
+  @Test
+  fun `a network header on any successful response updates the place`() = runTest {
+    server.enqueue(MockResponse().setBody("[]").addHeader("x-network", "away"))
+    client(start()).addons()
+    assertTrue(NetworkPlace.away.value)
+  }
+
+  @Test
+  fun `network reads and notes the answer`() = runTest {
+    server.enqueue(MockResponse().setBody("""{"away":true}"""))
+    assertTrue(client(start()).network())
+    assertEquals("/api/network", server.takeRequest().path)
+    assertTrue(NetworkPlace.away.value)
   }
 
   @Test
@@ -236,6 +260,145 @@ class ApiClientTest {
   fun `a server without an account asks for setup`() = runTest {
     server.enqueue(MockResponse().setBody("""{"setup":true}"""))
     assertEquals(MeResult.Setup, client(start()).me())
+  }
+
+  @Test
+  fun `an older server or another channel never receives an update report`() = runTest {
+    val api = client(start())
+    val channel = "a".repeat(24)
+    val payload = kotlinx.serialization.json.JsonObject(emptyMap())
+    server.enqueue(MockResponse().setBody("""{"username":"demo"}"""))
+    api.me()
+    assertNull(api.updateChannel.value)
+    assertEquals(TvUpdateReportResult.StaleChannel, api.reportTvUpdate(channel, payload))
+    assertEquals(1, server.requestCount)
+    assertEquals("1", server.takeRequest().getHeader("X-TV-Update"))
+    server.enqueue(MockResponse().setBody("""{"username":"demo"}""").setHeader("X-TV-Update", channel))
+    api.me()
+    server.takeRequest()
+    assertEquals(channel, api.updateChannel.value)
+    assertEquals(TvUpdateReportResult.StaleChannel, api.reportTvUpdate("wrong", payload))
+    assertEquals(2, server.requestCount)
+    server.enqueue(MockResponse().setResponseCode(204))
+    assertEquals(TvUpdateReportResult.Accepted, api.reportTvUpdate(channel, payload))
+    val sent = server.takeRequest()
+    assertEquals("PUT", sent.method)
+    assertEquals("/api/auth/devices/current/tv-update", sent.path)
+    assertEquals(channel, sent.getHeader("X-TV-Update"))
+    assertEquals("""{"sequence":1}""", sent.body.readUtf8())
+    server.enqueue(MockResponse().setResponseCode(400))
+    assertEquals(TvUpdateReportResult.Rejected, api.reportTvUpdate(channel, payload))
+    server.enqueue(MockResponse().setResponseCode(503))
+    assertEquals(TvUpdateReportResult.Failed, api.reportTvUpdate(channel, payload))
+  }
+
+  @Test
+  fun `a restarted server rejects the old channel and identification supplies a new one`() = runTest {
+    val oldChannel = "a".repeat(24)
+    val newChannel = "b".repeat(24)
+    val payload = kotlinx.serialization.json.JsonObject(emptyMap())
+    server.enqueue(MockResponse().setBody("""{"username":"demo"}""").setHeader("X-TV-Update", oldChannel))
+    val api = client(start())
+    api.me()
+    server.takeRequest()
+    server.enqueue(MockResponse().setResponseCode(409))
+
+    assertEquals(TvUpdateReportResult.StaleChannel, api.reportTvUpdate(oldChannel, payload))
+    assertEquals("PUT", server.takeRequest().method)
+
+    server.enqueue(MockResponse().setBody("""{"username":"demo"}""").setHeader("X-TV-Update", newChannel))
+    api.refreshUpdateChannel()
+    val recovery = server.takeRequest()
+    assertEquals("/api/auth/me", recovery.path)
+    assertEquals("1", recovery.getHeader("X-TV-Update-Channel"))
+    assertNull(recovery.getHeader("X-TV-Update-Command"))
+    assertEquals(newChannel, api.updateChannel.value)
+    server.enqueue(MockResponse().setResponseCode(204))
+    assertEquals(TvUpdateReportResult.Accepted, api.reportTvUpdate(newChannel, payload))
+  }
+
+  @Test
+  fun `overlapping identifications keep the latest reporting channel`() = runBlocking(Dispatchers.IO) {
+    val first = "a".repeat(24)
+    val second = "b".repeat(24)
+    server.enqueue(
+      MockResponse().setBody("""{"username":"demo"}""").setHeader("X-TV-Update", first)
+        .setHeadersDelay(200, TimeUnit.MILLISECONDS),
+    )
+    server.enqueue(MockResponse().setBody("""{"username":"demo"}""").setHeader("X-TV-Update", second))
+    val api = client(start())
+
+    val one = async { api.me() }
+    assertTrue(server.takeRequest(2, TimeUnit.SECONDS) != null)
+    val two = async { api.me() }
+    one.await()
+    two.await()
+
+    assertEquals(second, api.updateChannel.value)
+  }
+
+  @Test
+  fun `a report cannot overtake identification and use the replaced channel`() = runBlocking(Dispatchers.IO) {
+    val first = "a".repeat(24)
+    val second = "b".repeat(24)
+    val payload = kotlinx.serialization.json.JsonObject(emptyMap())
+    server.enqueue(MockResponse().setBody("""{"username":"demo"}""").setHeader("X-TV-Update", first))
+    server.enqueue(
+      MockResponse().setBody("""{"username":"demo"}""").setHeader("X-TV-Update", second)
+        .setHeadersDelay(200, TimeUnit.MILLISECONDS),
+    )
+    val api = client(start())
+
+    api.me()
+    server.takeRequest()
+    val identification = async { api.me() }
+    assertTrue(server.takeRequest(2, TimeUnit.SECONDS) != null)
+    val staleReport = async { api.reportTvUpdate(first, payload) }
+    identification.await()
+    staleReport.await()
+
+    assertEquals(2, server.requestCount)
+    assertEquals(second, api.updateChannel.value)
+  }
+
+  @Test
+  fun `a TV advertises update commands and consumes a delivered request once`() = runTest {
+    val id = "a".repeat(24)
+    server.enqueue(
+      MockResponse().setBody(
+        """{"username":"demo","tvUpdateRequest":{"id":"$id","expiresAt":1}}""",
+      ).setHeader("X-TV-Update", "b".repeat(24)),
+    )
+    val api = client(start())
+
+    api.me()
+
+    val request = server.takeRequest()
+    assertEquals("1", request.getHeader("X-TV-Update-Command"))
+    assertEquals(id, api.updateRequest.value?.id)
+    api.consumeUpdateRequest(id)
+    assertNull(api.updateRequest.value)
+  }
+
+  @Test
+  fun `a command repeated after a lost response is emitted again only by a restarted client`() = runTest {
+    val id = "c".repeat(24)
+    val body = """{"username":"demo","tvUpdateRequest":{"id":"$id","expiresAt":1}}"""
+    server.enqueue(MockResponse().setBody(body))
+    val address = start()
+    val api = client(address)
+    api.me()
+    assertEquals(id, api.updateRequest.value?.id)
+    api.consumeUpdateRequest(id)
+
+    server.enqueue(MockResponse().setBody(body))
+    api.me()
+    assertNull("the same in-memory request is not started twice", api.updateRequest.value)
+
+    server.enqueue(MockResponse().setBody(body))
+    val restarted = client(address)
+    restarted.me()
+    assertEquals(id, restarted.updateRequest.value?.id)
   }
 
   @Test
@@ -911,6 +1074,53 @@ class ApiClientTest {
 
     assertEquals("/api/subtitle/sid?offset=120.000&delay=0.25&lang=cs", server.takeRequest().path)
     assertTrue(text!!.startsWith("WEBVTT"))
+  }
+
+  @Test
+  fun `the addon subtitle text carries automatic sync and stretch`() = runTest {
+    server.enqueue(MockResponse().setBody("WEBVTT\n\n"))
+    client(start()).subtitleText("sid", 120.0, 0.25, "cs", sync = -1.236, stretch = 1.0123456)
+
+    assertEquals(
+      "/api/subtitle/sid?offset=120.000&delay=0.25&lang=cs&sync=-1.24&stretch=1.012346",
+      server.takeRequest().path,
+    )
+  }
+
+  @Test
+  fun `automatic subtitle sync posts the session's choices and reads a shifted answer`() = runTest {
+    server.enqueue(MockResponse().setBody("""{"outcome":"shifted","shift":1.24,"stretch":1.012346}"""))
+
+    val answer = client(start()).subtitleSync("p1", "sid", "cs", 1, "cs OpenSubtitles")
+    val request = server.takeRequest()
+
+    assertEquals("/api/playback/p1/subtitle-sync", request.path)
+    assertEquals("POST", request.method)
+    assertEquals(
+      """{"subtitleId":"sid","lang":"cs","audioTrack":1,"label":"cs OpenSubtitles"}""",
+      request.body.readUtf8(),
+    )
+    assertEquals("shifted", answer.outcome)
+    assertEquals(1.24, answer.shift, 0.0001)
+    assertEquals(1.012346, answer.stretch, 0.000001)
+  }
+
+  @Test
+  fun `automatic subtitle sync drops nullable fields and a 409 throws`() = runTest {
+    server.enqueue(MockResponse().setBody("""{"outcome":"unsure"}"""))
+    val answer = client(start()).subtitleSync("p1", "sid", null, 0, null)
+    assertEquals("""{"subtitleId":"sid","audioTrack":0}""", server.takeRequest().body.readUtf8())
+    assertEquals("unsure", answer.outcome)
+    assertEquals(0.0, answer.shift, 0.0)
+    assertEquals(1.0, answer.stretch, 0.0)
+
+    server.enqueue(MockResponse().setResponseCode(409).setBody("""{"error":"busy"}"""))
+    try {
+      client(start()).subtitleSync("p1", "sid", "cs", 0, "cs")
+      fail("expected 409")
+    } catch (error: ApiError) {
+      assertEquals(409, error.status)
+    }
   }
 
   @Test

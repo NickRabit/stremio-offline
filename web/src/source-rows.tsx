@@ -45,6 +45,23 @@ export interface SourceFiltersProps {
   language?: SourceFilterField;
   sort: { value: string; onChange: (value: StreamSort) => void };
   profiles?: SourceProfile[] | null;
+  awayOrder?: string;
+}
+
+export function sourceSortLabel(value: string, profiles: SourceProfile[] | null): string {
+  const resolved = resolveStreamSort(value, profiles);
+  if (resolved === "size-desc") return t("sources.sortLargest");
+  if (resolved === "size-asc") return t("sources.sortSmallest");
+  if (resolved === "addon") return t("sources.sortAddon");
+  const ruleId = sortRuleId(resolved);
+  if (!ruleId) return t("sources.sortRecommended");
+  const profile = (profiles ?? []).find((candidate) => candidate.template === "rules" && candidate.id === ruleId);
+  return profile ? sourceProfileName(profile.nameKey, profile.name) : ruleId;
+}
+
+export function AwayOrderNote({ name }: { name: string }) {
+  useI18n();
+  return <small className="away-order-note">{t("sources.awayOrder", { name })}</small>;
 }
 
 export function SourceSortOptions({ profiles, value }: { profiles: SourceProfile[] | null; value: string }) {
@@ -79,7 +96,7 @@ const offered = (field: SourceFilterField): SourceFilterChoice[] =>
 
 /** The source, language and order menus over one list of sources, drawn the same way in the
  *  catalogue and in a library detail. The caller owns the options and their counts. */
-export function SourceFilters({ visible, addon, language, sort, profiles = null }: SourceFiltersProps) {
+export function SourceFilters({ visible, addon, language, sort, profiles = null, awayOrder }: SourceFiltersProps) {
   useI18n();
   if (!visible) return null;
   const addonOptions = offered(addon);
@@ -95,7 +112,7 @@ export function SourceFilters({ visible, addon, language, sort, profiles = null 
     </select></label>}
     <label><span>{t("common.sorting")}</span><select value={resolveStreamSort(sort.value, profiles)} onChange={(event) => sort.onChange(event.target.value as StreamSort)}>
       <SourceSortOptions profiles={profiles} value={sort.value}/>
-    </select></label>
+    </select>{awayOrder && <AwayOrderNote name={awayOrder}/>}</label>
   </div>;
 }
 
@@ -183,7 +200,7 @@ export function SourceRows({ rows, selected, onSelect, onPicked, probe, badgeOf,
         <i className={local ? "local" : remote ? "remote" : stream.kind === "torrent" ? "rd" : stream.playable ? undefined : "ext"}>
           {local ? <><HardDrive/>{t("sources.localBadge")}</> : badge}
         </i>
-        <span><strong>{streamLabel(stream)}</strong>{line && <small>{line}</small>}{ruleBreak && <small>{ruleBreak}</small>}</span>
+        <span><strong>{streamLabel(stream)}</strong>{line && <small>{line}</small>}{ruleBreak && <small className="stream-rule-break">{ruleBreak}</small>}</span>
         <span className="stream-meta">{size ? <b>{bytes(size)}</b> : null}
           <small>{languages.map((code) => <em className="lang-badge" key={code} title={audioInFile ? t("sources.audioInFile") : t("sources.languageGuess")}>{label(code)}</em>)}</small>
           {videoFacts.length > 0 && <small title={t("sources.videoFactsHint")}>{videoFacts.join(" · ")}</small>}

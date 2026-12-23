@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { DOLBY_VISION_UNITS_FILTER, PlaybackManager, fitsQuality, SOURCE_UNREACHABLE, SerialOperations, clientCapabilities, describeFailure, hlsCanStart, hlsPlaylistFiles, isPlaylistSource, shortConversion, sourceReachable, nvencBusy } from "./playback.js";
+import { AppError } from "./errors.js";
 import { mediaResources as registry, type ResourceOwner } from "./media-resources.js";
 import { setFetchTransport } from "./security.js";
 import { mp4Patches, mp4SourceKey } from "./mp4-layout.js";
@@ -1788,6 +1789,10 @@ test("clientCapabilities keeps only the shapes it declares", () => {
   assert.deepEqual(clientCapabilities({ containers: ["MKV", "mkv", "a b", 7, "webm"], h264: "yes", airplay: true }), { containers: ["mkv", "webm"] });
   assert.deepEqual(clientCapabilities({ h264: "yes" }), {});
   assert.deepEqual(clientCapabilities({ h264: true, unknown: 1 }), { h264: true });
+  assert.deepEqual(clientCapabilities({ maxAudioChannels: 6 }), { maxAudioChannels: 6 });
+  for (const maxAudioChannels of [0, 9, 1.5, "6", null, true]) {
+    assert.deepEqual(clientCapabilities({ maxAudioChannels }), {});
+  }
   const many = Array.from({ length: 40 }, (_, index) => `c${index}`);
   assert.equal(clientCapabilities({ containers: many }).containers?.length, 32);
 });
@@ -2002,6 +2007,13 @@ test("a native direct session switches to another playable audio track without r
 const remuxSession = (manager: any, overrides: Record<string, unknown> = {}) => {
   manager.capabilitiesProbe = Promise.resolve();
   manager.capabilityState = "ready";
+  const requestedQuality = (overrides.requestedQuality !== undefined
+    ? overrides.requestedQuality
+    : overrides.quality ?? null) as number | null;
+  const limit = (overrides.limit ?? null) as number | null;
+  const quality = overrides.quality !== undefined
+    ? overrides.quality
+    : requestedQuality === null ? limit : limit === null ? requestedQuality : Math.min(requestedQuality, limit);
   const session: Record<string, any> = {
     id: "escalated", stream: { url: "https://cdn.example/movie.mkv" },
     capabilities: { h264: true, aac: true },
@@ -2011,13 +2023,193 @@ const remuxSession = (manager: any, overrides: Record<string, unknown> = {}) => 
       audioTracks: [{ index: 0, codec: "aac" }], subtitleTracks: [],
     },
     mode: "remux", generation: 1, offset: 0, hardware: false,
-    audioTrack: 0, subtitleTrack: null, quality: null,
+    audioTrack: 0, subtitleTrack: null, requestedQuality, limit, quality,
     lastAccess: Date.now(), operations: new SerialOperations(), stopped: false, claimed: true,
     ...overrides,
   };
   manager.sessions.set(session.id, session);
   return session;
 };
+
+test("the playback manager exposes only the library sync source and its logical audio tracks", () => {
+  const manager = new PlaybackManager(tmp("test-sync-source")) as any;
+  const tracks = [{ index: 2, codec: "aac" }];
+  const session = remuxSession(manager, {
+    id: "syncable",
+    stream: { url: "file://lib_00000001/movies/film.mkv" },
+    info: { duration: 7200, audioTracks: tracks, subtitleTracks: [] },
+  });
+  const source = manager.syncSource(session.id);
+  assert.equal(source.library, true);
+  assert.equal(source.libraryKey, "lib_00000001/movies/film.mkv");
+  assert.equal(source.duration, 7200);
+  assert.equal(source.audioTracks, tracks);
+  assert.match(source.url, new RegExp(`^http://127\\.0\\.0\\.1:.*\\/api\\/media\\/`));
+  assert.equal(manager.syncSource("missing"), undefined);
+});
+
+test("conversionStarting covers a conversion until it produces its initial output", async () => {
+  const manager = new PlaybackManager(tmp("test-sync-conversion")) as any;
+  const session = remuxSession(manager, { id: "starting" });
+  let release!: (url: string) => void;
+  manager.spawnAtNow = () => new Promise<string>((resolve) => { release = resolve; });
+  const starting = manager.spawnAt(session, 0);
+  assert.equal(manager.conversionStarting(), true);
+  release("/api/playback/starting/1/master.m3u8");
+  await starting;
+  assert.equal(manager.conversionStarting(), false);
+});
+
+const conversionStarter = (manager: any) => {
+  manager.inspect = async () => fourKInfo;
+  manager.spawnAt = async (session: any, time: number) => {
+    session.mode = manager.plan(session).copyVideo ? "remux" : "transcode";
+    session.generation += 1;
+    session.offset = time;
+    return `/api/playback/${session.id}/${session.generation}/master.m3u8`;
+  };
+  return (accountUserId?: string) =>
+    manager.start({ url: "https://cdn.example/movie.mkv" }, playCaps, { quality: 720 }, undefined, accountUserId);
+};
+
+const rejectsConversionLimit = (error: unknown) =>
+  error instanceof AppError && error.status === 429 && error.messageKey === "err.tooManyConversions";
+
+test("one account's ninth conversion is refused while direct play and another account still start", async () => {
+  const manager = new PlaybackManager(tmp("test-conversion-limit-account")) as any;
+  const start = conversionStarter(manager);
+  for (let index = 0; index < 8; index += 1) await start("alice");
+
+  await assert.rejects(start("alice"), rejectsConversionLimit);
+  assert.equal((await start("bob")).mode, "transcode");
+  assert.equal((await start()).mode, "transcode", "internal callers have no account cap");
+
+  manager.inspect = async () => nativeInfo();
+  manager.spawnAt = async () => { throw new Error("direct play must not spawn a conversion"); };
+  assert.equal((await manager.start({ url: "https://cdn.example/movie.mkv" }, nativeCaps, {}, undefined, "alice")).mode, "direct");
+});
+
+test("parallel conversion starts admit exactly eight sessions for one account", async () => {
+  const manager = new PlaybackManager(tmp("test-conversion-limit-parallel")) as any;
+  const start = conversionStarter(manager);
+  const results = await Promise.allSettled(Array.from({ length: 9 }, () => start("alice")));
+
+  assert.equal(results.filter((result) => result.status === "fulfilled").length, 8);
+  const refused = results.filter((result): result is PromiseRejectedResult => result.status === "rejected");
+  assert.equal(refused.length, 1);
+  assert.ok(rejectsConversionLimit(refused[0]!.reason));
+  assert.equal(manager.sessions.size, 8);
+});
+
+test("stopping a conversion releases its slot for the next session", async () => {
+  const manager = new PlaybackManager(tmp("test-conversion-limit-stop")) as any;
+  const start = conversionStarter(manager);
+  const started = [];
+  for (let index = 0; index < 8; index += 1) started.push(await start("alice"));
+  await assert.rejects(start("alice"), rejectsConversionLimit);
+
+  await manager.stop(started[0]!.id);
+
+  assert.equal((await start("alice")).mode, "transcode");
+});
+
+test("a session that went back to direct play gives its conversion slot up", async () => {
+  const manager = new PlaybackManager(tmp("test-conversion-limit-direct")) as any;
+  const start = conversionStarter(manager);
+  const started = [];
+  for (let index = 0; index < 8; index += 1) started.push(await start("alice"));
+  await assert.rejects(start("alice"), rejectsConversionLimit);
+
+  manager.directAllowed = () => ({ ok: true, reason: "test" });
+  manager.checkLayout = async () => undefined;
+  assert.equal((await manager.track(started[0]!.id, { quality: null })).mode, "direct");
+  manager.directAllowed = () => ({ ok: false, reason: "test" });
+
+  assert.equal((await start("alice")).mode, "transcode");
+});
+
+test("a stopped conversion keeps its slot until its process has ended", async () => {
+  const manager = new PlaybackManager(tmp("test-conversion-limit-ending")) as any;
+  const start = conversionStarter(manager);
+  const started: Array<{ id: string }> = [];
+  for (let index = 0; index < 8; index += 1) started.push(await start("alice"));
+  let end!: () => void;
+  const ended = new Promise<void>((resolve) => { end = resolve; });
+  const kill = manager.kill.bind(manager);
+  manager.kill = async (session: any) => {
+    if (session.id === started[0]!.id) await ended;
+    return kill(session);
+  };
+
+  const stopping = manager.stop(started[0]!.id);
+  await assert.rejects(start("alice"), rejectsConversionLimit);
+  end();
+  await stopping;
+  assert.equal((await start("alice")).mode, "transcode");
+});
+
+test("a failed conversion start releases its slot", async () => {
+  const manager = new PlaybackManager(tmp("test-conversion-limit-failure")) as any;
+  const start = conversionStarter(manager);
+  for (let index = 0; index < 7; index += 1) await start("alice");
+  const spawn = manager.spawnAt;
+  let fail = true;
+  manager.spawnAt = async (session: any, time: number) => {
+    if (fail) {
+      fail = false;
+      throw new Error("conversion failed to start");
+    }
+    return spawn(session, time);
+  };
+
+  await assert.rejects(start("alice"), /conversion failed to start/);
+  await start("alice");
+  await assert.rejects(start("alice"), rejectsConversionLimit);
+});
+
+test("a seek or quality switch reuses an existing conversion slot", async () => {
+  const manager = new PlaybackManager(tmp("test-conversion-limit-existing")) as any;
+  const start = conversionStarter(manager);
+  const started = [];
+  for (let index = 0; index < 8; index += 1) started.push(await start("alice"));
+
+  await manager.seek(started[0]!.id, 60);
+  await manager.track(started[0]!.id, { quality: 480, time: 90 });
+
+  assert.equal(manager.sessions.size, 8);
+  await manager.stop(started[1]!.id);
+  assert.equal((await start("alice")).mode, "transcode");
+});
+
+test("onStopped fires when a session stops and stays silent after the listener is removed", async () => {
+  const manager = new PlaybackManager(tmp("test-sync-stopped")) as any;
+  const session = remuxSession(manager, { id: "stopping", mode: "direct" });
+  let calls = 0;
+  const unsubscribe = manager.onStopped(session.id, () => { calls += 1; });
+  await manager.stop(session.id, "closed");
+  assert.equal(calls, 1);
+  await manager.stop(session.id, "closed");
+  assert.equal(calls, 1);
+
+  const another = remuxSession(manager, { id: "unsubscribe" });
+  manager.onStopped(another.id, () => { calls += 1; })();
+  await manager.stop(another.id);
+  assert.equal(calls, 1);
+  assert.equal(typeof unsubscribe, "function");
+});
+
+test("the idle and unclaimed sweep paths both notify sync through stop", async () => {
+  const manager = new PlaybackManager(tmp("test-sync-reap")) as any;
+  const stopped = new Set<string>();
+  const unclaimed = remuxSession(manager, { id: "unclaimed", mode: "transcode", claimed: false, lastAccess: Date.now() - 46_000 });
+  const idle = remuxSession(manager, { id: "idle", mode: "transcode", claimed: true, clientAt: Date.now(), lastAccess: Date.now() - 301_000 });
+  manager.onStopped(unclaimed.id, () => stopped.add("unclaimed"));
+  manager.onStopped(idle.id, () => stopped.add("idle"));
+  manager.reap();
+  const deadline = Date.now() + 2_000;
+  while (stopped.size < 2 && Date.now() < deadline) await pause(5);
+  assert.deepEqual([...stopped].sort(), ["idle", "unclaimed"]);
+});
 
 const FAKE_FFMPEG_SKIP = process.platform === "win32" ? "Windows cannot run a script as the FFmpeg binary" : false;
 
@@ -2874,6 +3066,295 @@ const stubSpawn = (manager: any, session: Record<string, any>, spawned: number[]
   return spawned;
 };
 
+test("a channel cap converts only audio tracks above it", () => {
+  const manager = new PlaybackManager(tmp("test-audio-channel-cap")) as any;
+  const info = (channels?: number) => ({
+    container: "matroska,webm", video: { codec: "h264" }, audio: { codec: "aac" },
+    audioTracks: [{ index: 0, codec: "aac", ...(channels === undefined ? {} : { channels }) }], subtitleTracks: [],
+  });
+  const session = remuxSession(manager, { capabilities: { h264: true, aac: true, maxAudioChannels: 6 } });
+
+  session.info = info(8);
+  assert.deepEqual(manager.plan(session), { copyVideo: true, copyAudio: false });
+  const args = manager.args(session, 0, tmp("audio-channel-cap-output"), false) as string[];
+  assert.equal(args[args.indexOf("-c:a") + 1], "aac");
+  assert.equal(args[args.indexOf("-ac") + 1], "2");
+
+  session.info = info(6);
+  assert.deepEqual(manager.plan(session), { copyVideo: true, copyAudio: true });
+
+  session.info = info();
+  assert.deepEqual(manager.plan(session), { copyVideo: true, copyAudio: false });
+
+  // Web Audio mixes only 1, 2, 4 and 6 channels as speakers; 3 and 5 would lose channels.
+  for (const channels of [3, 5]) {
+    session.info = info(channels);
+    assert.deepEqual(manager.plan(session), { copyVideo: true, copyAudio: false }, `${channels} channels`);
+  }
+  session.info = info(4);
+  assert.deepEqual(manager.plan(session), { copyVideo: true, copyAudio: true });
+
+  session.info = info(5);
+  delete session.capabilities.maxAudioChannels;
+  assert.deepEqual(manager.plan(session), { copyVideo: true, copyAudio: true });
+});
+
+test("a channel cap refuses direct play when any audio track is unknown or too wide", () => {
+  const manager = new PlaybackManager(tmp("test-audio-channel-direct")) as any;
+  const stream = { url: "https://cdn.example/movie.mp4" };
+  const info = (channels: Array<number | undefined>) => ({
+    container: "mov,mp4", video: { codec: "h264" }, audio: { codec: "aac" },
+    audioTracks: channels.map((count, index) => ({ index, codec: "aac", ...(count === undefined ? {} : { channels: count }) })),
+    subtitleTracks: [],
+  });
+  const session = remuxSession(manager, {
+    stream,
+    mode: "direct",
+    capabilities: { h264: true, aac: true, maxAudioChannels: 6 },
+  });
+
+  session.info = info([2, 8]);
+  assert.deepEqual(manager.directAllowed(session), {
+    ok: false,
+    reason: "an audio track has more channels than the client takes",
+  });
+  delete session.capabilities.maxAudioChannels;
+  assert.equal(manager.directAllowed(session).ok, true);
+
+  session.capabilities.maxAudioChannels = 6;
+  session.info = info([2, undefined]);
+  assert.equal(manager.directAllowed(session).ok, false);
+
+  session.info = info([2, 5]);
+  assert.equal(manager.directAllowed(session).ok, false);
+  session.info = info([2, 6]);
+  assert.equal(manager.directAllowed(session).ok, true);
+});
+
+test("tracking the channel cap re-plans a copied surround track into conversion", async () => {
+  const manager = new PlaybackManager(tmp("test-audio-channel-track")) as any;
+  const session = remuxSession(manager, {
+    capabilities: { h264: true, aac: true },
+    info: {
+      container: "matroska,webm", duration: 3600, video: { codec: "h264" }, audio: { codec: "aac" },
+      audioTracks: [{ index: 0, codec: "aac", channels: 8 }], subtitleTracks: [],
+    },
+  });
+  stubSpawn(manager, session);
+  assert.equal(manager.plan(session).copyAudio, true);
+
+  const switched = await manager.track(session.id, { maxAudioChannels: 6, time: 30 });
+
+  assert.equal(session.capabilities.maxAudioChannels, 6);
+  assert.equal(switched.copy.audio, false);
+  const args = manager.args(session, 30, tmp("audio-channel-track-output"), false) as string[];
+  assert.equal(args[args.indexOf("-c:a") + 1], "aac");
+});
+
+test("a channel cap the playing stream already meets is noted without a restart", async () => {
+  const manager = new PlaybackManager(tmp("test-audio-channel-noted")) as any;
+  const session = remuxSession(manager, {
+    info: {
+      container: "matroska,webm", duration: 3600, video: { codec: "h264" }, audio: { codec: "aac" },
+      audioTracks: [{ index: 0, codec: "aac", channels: 2 }], subtitleTracks: [],
+    },
+  });
+  let restarts = 0;
+  manager.restart = async () => { restarts += 1; throw new Error("no restart expected"); };
+
+  const noted = await manager.track(session.id, { maxAudioChannels: 6, time: 30 });
+  assert.equal(session.capabilities.maxAudioChannels, 6);
+  assert.equal(noted.url, `/api/playback/${session.id}/1/master.m3u8`);
+
+  delete session.capabilities.maxAudioChannels;
+  await manager.track(session.id, { subtitle: null, maxAudioChannels: 6, time: 30 });
+  assert.equal(session.capabilities.maxAudioChannels, 6, "a subtitle change keeps its own fast path");
+  assert.equal(restarts, 0);
+});
+
+test("a channel cap on a conversion that already re-encodes the audio is noted without a restart", async () => {
+  const manager = new PlaybackManager(tmp("test-audio-channel-converted")) as any;
+  const session = remuxSession(manager, {
+    capabilities: { h264: true },
+    info: {
+      container: "matroska,webm", duration: 3600, video: { codec: "h264" }, audio: { codec: "dts" },
+      audioTracks: [{ index: 0, codec: "dts", channels: 8 }], subtitleTracks: [],
+    },
+  });
+  assert.equal(manager.audioCopied(session, 0), false);
+  manager.restart = async () => { throw new Error("no restart expected"); };
+
+  await manager.track(session.id, { maxAudioChannels: 6, time: 30 });
+
+  assert.equal(session.capabilities.maxAudioChannels, 6);
+  assert.equal(manager.plan(session).copyAudio, false, "a later seek still converts the eight channels");
+});
+
+test("a seek carries the channel cap it was sent with, and a failed one rolls it back", async () => {
+  const manager = new PlaybackManager(tmp("test-audio-channel-seek")) as any;
+  const session = remuxSession(manager, {
+    info: {
+      container: "matroska,webm", duration: 3600, video: { codec: "h264" }, audio: { codec: "aac" },
+      audioTracks: [{ index: 0, codec: "aac", channels: 8 }], subtitleTracks: [],
+    },
+  });
+  const plans: boolean[] = [];
+  const caps: Array<number | undefined> = [];
+  manager.restart = async (target: any, _time: unknown, _message: unknown, _restoreSeek: unknown, restore?: () => void) => {
+    plans.push(manager.plan(target).copyAudio);
+    caps.push(target.capabilities.maxAudioChannels);
+    if (plans.length === 2) { restore?.(); throw new Error("restart failed"); }
+    return {};
+  };
+
+  await manager.seek(session.id, 0, 6);
+  assert.deepEqual(plans, [false], "the seek re-planned the eight channels under the cap");
+  assert.equal(session.capabilities.maxAudioChannels, 6);
+
+  delete session.capabilities.maxAudioChannels;
+  await assert.rejects(manager.escalate(session.id, 0, false, 6), /restart failed/);
+  assert.deepEqual(caps, [6, 6], "the escalation planned under the cap it carried");
+  assert.equal("maxAudioChannels" in session.capabilities, false, "and the failure rolled it back");
+});
+
+test("a seek that keeps the playing generation keeps the channel cap it was planned under", { timeout: 10_000 }, async () => {
+  const manager = new PlaybackManager(tmp("test-audio-channel-seek-restored")) as any;
+  const session = remuxSession(manager, {
+    capabilities: { h264: true, aac: true, maxAudioChannels: 6 },
+    info: {
+      container: "matroska,webm", duration: 3600, video: { codec: "h264" }, audio: { codec: "aac" },
+      audioTracks: [{ index: 0, codec: "aac", channels: 8 }], subtitleTracks: [],
+    },
+  });
+  manager.spawnAt = async () => { throw new Error("The source could not be opened"); };
+  manager.usableFallback = async () => true;
+
+  const result = await manager.seek(session.id, 1200, null);
+
+  assert.equal(result.seekRestored, true);
+  assert.equal(session.capabilities.maxAudioChannels, 6, "the kept generation was planned under the cap");
+  assert.equal(result.copy.audio, false, "it still writes stereo");
+});
+
+test("a direct film whose channel fix cannot start plays on as it was", { timeout: 10_000 }, async () => {
+  const manager = new PlaybackManager(tmp("test-audio-channel-direct-refused")) as any;
+  const session = remuxSession(manager, {
+    mode: "direct", generation: 0, offset: 0,
+    capabilities: { h264: true, aac: true },
+    info: {
+      container: "mov,mp4,m4a,3gp,3g2,mj2", duration: 3600, video: { codec: "h264" }, audio: { codec: "aac" },
+      audioTracks: [{ index: 0, codec: "aac", channels: 8 }], subtitleTracks: [],
+    },
+  });
+  manager.sidecars = { release: async () => undefined };
+  // The real spawn moves the session to the new generation before FFmpeg refuses the source.
+  manager.spawnAt = async (target: any, offset: number) => {
+    target.generationSequence = Math.max(target.generationSequence ?? 0, target.generation) + 1;
+    target.generation = target.generationSequence;
+    target.offset = offset;
+    target.directory = tmp(`failed-${target.generation}`);
+    target.mode = "remux";
+    throw new Error("The source could not be opened");
+  };
+
+  await assert.rejects(manager.track(session.id, { maxAudioChannels: 6, time: 600 }), /could not be opened/);
+
+  assert.equal(session.mode, "direct");
+  assert.equal(session.offset, 0);
+  assert.equal(session.directory, undefined);
+  assert.equal(session.generation, 0);
+  assert.ok(session.generationSequence >= 2, "a failed generation number is never reused");
+  assert.equal(manager.describe(session, manager.currentUrl(session)).mode, "direct");
+});
+
+test("a direct film whose channel fix cannot start keeps its subtitle reader where it plays", { timeout: 10_000 }, async () => {
+  const manager = new PlaybackManager(tmp("test-audio-channel-direct-refused-sidecar")) as any;
+  const session = remuxSession(manager, {
+    mode: "direct", generation: 0, offset: 0, subtitleTrack: 0,
+    capabilities: { h264: true, aac: true },
+    info: {
+      container: "mov,mp4,m4a,3gp,3g2,mj2", duration: 3600, video: { codec: "h264" }, audio: { codec: "aac" },
+      audioTracks: [{ index: 0, codec: "aac", channels: 8 }], subtitleTracks: [{ index: 0, codec: "subrip", language: "en" }],
+    },
+  });
+  const placed: number[] = [];
+  manager.sidecars = { release: async () => undefined, ensure: (_id: string, _dir: string, _index: number, position: number) => { placed.push(position); } };
+  manager.spawnAt = async (target: any, offset: number) => {
+    target.generationSequence = Math.max(target.generationSequence ?? 0, target.generation) + 1;
+    target.generation = target.generationSequence;
+    target.offset = offset;
+    target.mode = "remux";
+    throw new Error("The source could not be opened");
+  };
+
+  await assert.rejects(manager.track(session.id, { maxAudioChannels: 6, time: 600 }), /could not be opened/);
+
+  assert.equal(session.mode, "direct");
+  assert.deepEqual(placed, [600], "the reader that already runs from 600 is the one kept");
+});
+
+test("a channel note the playing stream breaks is not taken and restarts nothing", async () => {
+  const manager = new PlaybackManager(tmp("test-audio-channel-note")) as any;
+  const session = remuxSession(manager, {
+    info: {
+      container: "matroska,webm", duration: 3600, video: { codec: "h264" }, audio: { codec: "aac" },
+      audioTracks: [{ index: 0, codec: "aac", channels: 8 }], subtitleTracks: [],
+    },
+  });
+  manager.restart = async () => { throw new Error("no restart expected"); };
+
+  const answer = await manager.track(session.id, { maxAudioChannels: 6, note: true, time: 30 });
+
+  assert.equal("maxAudioChannels" in session.capabilities, false, "the cap comes with the next restart");
+  assert.equal(answer.copy.audio, true);
+  assert.equal(session.generation, 1);
+});
+
+test("a channel note the playing stream meets is taken", async () => {
+  const manager = new PlaybackManager(tmp("test-audio-channel-note-met")) as any;
+  const session = remuxSession(manager, {
+    info: {
+      container: "matroska,webm", duration: 3600, video: { codec: "h264" }, audio: { codec: "aac" },
+      audioTracks: [{ index: 0, codec: "aac", channels: 2 }], subtitleTracks: [],
+    },
+  });
+  manager.restart = async () => { throw new Error("no restart expected"); };
+
+  await manager.track(session.id, { maxAudioChannels: 6, note: true, time: 30 });
+
+  assert.equal(session.capabilities.maxAudioChannels, 6);
+});
+
+test("a looser channel cap keeps the conversion's own until its next restart", async () => {
+  const manager = new PlaybackManager(tmp("test-audio-channel-relax")) as any;
+  const session = remuxSession(manager, {
+    capabilities: { h264: true, aac: true, maxAudioChannels: 6 },
+    info: {
+      container: "matroska,webm", duration: 3600, video: { codec: "h264" }, audio: { codec: "aac" },
+      audioTracks: [{ index: 0, codec: "aac", channels: 8 }], subtitleTracks: [],
+    },
+  });
+  manager.restart = async () => { throw new Error("no restart expected"); };
+
+  const answer = await manager.track(session.id, { maxAudioChannels: null, time: 30 });
+
+  assert.equal(session.capabilities.maxAudioChannels, 6, "FFmpeg still writes the stereo it was started with");
+  assert.equal(answer.copy.audio, false);
+});
+
+test("a failed track change rolls the audio channel cap back", async () => {
+  const manager = new PlaybackManager(tmp("test-audio-channel-rollback")) as any;
+  const session = remuxSession(manager, { capabilities: { h264: true, aac: true } });
+  manager.restart = async (_target: unknown, _time: unknown, _message: unknown, _restore: unknown, restore?: () => void) => {
+    restore?.();
+    throw new Error("restart failed");
+  };
+
+  await assert.rejects(manager.track(session.id, { maxAudioChannels: 6, time: 30 }), /restart failed/);
+
+  assert.equal("maxAudioChannels" in session.capabilities, false);
+});
+
 test("a chosen quality the file already fits is copied, not transcoded", () => {
   const manager = new PlaybackManager(tmp("test-quality-fits")) as any;
   const info = (height: number, bitrate?: number) => ({
@@ -2902,6 +3383,347 @@ test("fitsQuality wants an average well under the cap, read in bits per second",
   assert.equal(fitsQuality(info(1080, 4_500_000), 1080), true, "three quarters of 6M");
   assert.equal(fitsQuality(info(1080, 5_900_000), 1080), false, "an average just under the cap leaves its peaks above it");
   assert.equal(fitsQuality(undefined, 1080), false);
+});
+
+const qualityInfo = (overrides: Record<string, unknown> = {}) => ({
+  container: "mov,mp4,m4a,3gp,3g2,mj2",
+  duration: 3600,
+  bitrate: 2_000_000,
+  video: { codec: "h264", width: 1280, height: 720, pixelFormat: "yuv420p" },
+  audio: { codec: "aac" },
+  audioTracks: [{ index: 0, codec: "aac" }],
+  subtitleTracks: [],
+  videoStreams: 1,
+  ...overrides,
+});
+
+const readyWithSoftwareEncoder = (manager: any) => {
+  manager.capabilitiesProbe = Promise.resolve();
+  manager.capabilityState = "ready";
+  manager.applyFfmpegVersion("ffmpeg version 7.1.1 Copyright (c) 2000-2025 the FFmpeg developers\n--enable-libx264\n");
+};
+
+const startWithPlan = async (manager: any, info: Record<string, unknown>, options: Record<string, unknown>) => {
+  manager.inspect = async () => info;
+  manager.sourceLayout = async () => "ordinary";
+  manager.spawnAt = async (session: any, time: number) => {
+    session.offset = time;
+    session.mode = manager.plan(session).copyVideo ? "remux" : "transcode";
+    return "/hls";
+  };
+  return manager.start({ url: "https://cdn.example/away.mp4" }, { h264: true, aac: true }, options);
+};
+
+test("an away 720p limit transcodes a 1080p file to 720p and logs the limit", async () => {
+  const manager = new PlaybackManager(tmp("test-away-1080-to-720")) as any;
+  readyWithSoftwareEncoder(manager);
+  const started = await startWithPlan(manager, qualityInfo({
+    bitrate: 10_000_000,
+    video: { codec: "h264", width: 1920, height: 1080, pixelFormat: "yuv420p" },
+  }), { limit: 720, away: true });
+  const session = manager.sessions.get(started.id);
+
+  assert.equal(started.mode, "transcode");
+  assert.equal(started.quality, null);
+  assert.equal(started.limit, 720);
+  assert.equal(started.playing.resolution, 720);
+  assert.equal(session.requestedQuality, null);
+  assert.equal(session.limit, 720);
+  assert.equal(session.quality, 720);
+  const args = manager.args(session, 0, tmp("test-away-1080-to-720-args"), false) as string[];
+  assert.match(args[args.indexOf("-vf") + 1]!, /min\(720\\?,ih\)/);
+  await flushLog();
+  const line = (await readLog({ search: `"id":"${started.id}"` }))
+    .split("\n").find((entry) => entry.includes("Conversion started"));
+  assert.ok(line);
+  const context = JSON.parse(line.slice(line.indexOf("{"))) as Record<string, unknown>;
+  assert.equal(context.away, true);
+  assert.equal(context.limit, 720);
+  assert.equal("address" in context, false);
+});
+
+test("a directly playable 720p file at 2 Mb/s stays direct under a 720p limit", async () => {
+  const manager = new PlaybackManager(tmp("test-away-direct-720")) as any;
+  readyWithSoftwareEncoder(manager);
+  const started = await startWithPlan(manager, qualityInfo(), { limit: 720, away: true });
+
+  assert.equal(started.mode, "direct");
+  assert.equal(started.quality, null);
+  assert.equal(started.limit, 720);
+  assert.equal(manager.sessions.get(started.id).quality, 720);
+  await flushLog();
+  const line = (await readLog({ search: `"id":"${started.id}"` }))
+    .split("\n").find((entry) => entry.includes("Direct play from source"));
+  assert.ok(line);
+  const context = JSON.parse(line.slice(line.indexOf("{"))) as Record<string, unknown>;
+  assert.equal(context.away, true);
+  assert.equal(context.limit, 720);
+});
+
+test("an away limit refuses direct play when the height or bitrate is unknown", async () => {
+  for (const [name, info] of [
+    ["height", qualityInfo({ video: { codec: "h264", width: 1280 } })],
+    ["bitrate", qualityInfo({ bitrate: undefined })],
+  ] as const) {
+    const manager = new PlaybackManager(tmp(`test-away-unknown-${name}`)) as any;
+    readyWithSoftwareEncoder(manager);
+    const started = await startWithPlan(manager, info, { limit: 720, away: true });
+    assert.equal(started.mode, "transcode", name);
+    assert.equal(started.limit, 720, name);
+  }
+});
+
+test("an away limit refuses direct play when a second playable video stream exists", async () => {
+  const manager = new PlaybackManager(tmp("test-away-two-videos")) as any;
+  readyWithSoftwareEncoder(manager);
+  const started = await startWithPlan(manager, qualityInfo({ videoStreams: 2 }), { limit: 720, away: true });
+  const session = manager.sessions.get(started.id);
+
+  assert.equal(started.mode, "remux");
+  assert.equal(started.limit, 720);
+  assert.deepEqual(manager.directAllowed(session), {
+    ok: false,
+    reason: "the source has more than one playable video stream",
+  });
+});
+
+test("a copyRejected session is never direct play under an away limit", () => {
+  const manager = new PlaybackManager(tmp("test-away-copy-rejected")) as any;
+  const session = remuxSession(manager, {
+    requestedQuality: null,
+    limit: 720,
+    quality: 720,
+    copyRejected: true,
+    info: qualityInfo(),
+  });
+
+  assert.deepEqual(manager.directAllowed(session), { ok: false, reason: "the client refused a copy" });
+});
+
+test("an away limit keeps an unpatchable split MP4 out of direct play and allows a patchable one", async (t) => {
+  const manager = new PlaybackManager(tmp("test-away-split")) as any;
+  readyWithSoftwareEncoder(manager);
+  const unpatchable = { url: "https://cdn.example/away-unpatchable.mp4" };
+  const patchable = { url: "https://cdn.example/away-patchable.mp4" };
+  t.after(() => {
+    mp4Patches.set(mp4SourceKey(unpatchable), undefined);
+    mp4Patches.set(mp4SourceKey(patchable), undefined);
+  });
+  manager.inspect = async () => qualityInfo();
+  manager.sourceLayout = async () => "split";
+  manager.spawnAt = async (session: any, time: number) => {
+    session.offset = time;
+    session.mode = manager.plan(session).copyVideo ? "remux" : "transcode";
+    return "/hls";
+  };
+
+  const blocked = await manager.start(unpatchable, { h264: true, aac: true }, { limit: 720, away: true });
+  assert.equal(blocked.mode, "remux");
+  assert.equal(blocked.limit, 720);
+
+  manager.sourceLayout = async () => {
+    mp4Patches.set(mp4SourceKey(patchable), {
+      offset: 4032, original: Buffer.from([0, 0, 0x13, 0x88]), bytes: Buffer.alloc(4), fileSize: 99_999,
+    });
+    return "split";
+  };
+  manager.spawnAt = async () => { throw new Error("a patchable split MP4 must stay direct"); };
+  const allowed = await manager.start(patchable, { h264: true, aac: true }, { limit: 720, away: true });
+  assert.equal(allowed.mode, "direct");
+  assert.equal(allowed.limit, 720);
+});
+
+test("at home an away limit is absent and the viewer's choice is unchanged", async () => {
+  const manager = new PlaybackManager(tmp("test-at-home-quality")) as any;
+  readyWithSoftwareEncoder(manager);
+  const started = await startWithPlan(manager, qualityInfo({
+    bitrate: 10_000_000,
+    video: { codec: "h264", width: 1920, height: 1080, pixelFormat: "yuv420p" },
+  }), { quality: 1080, away: false });
+  const session = manager.sessions.get(started.id);
+
+  assert.equal(started.mode, "transcode");
+  assert.equal(started.quality, 1080);
+  assert.equal("limit" in started, false);
+  assert.equal(session.requestedQuality, 1080);
+  assert.equal(session.limit, null);
+  assert.equal(session.quality, 1080);
+});
+
+test("an explicit 480p choice wins over a 720p limit", async () => {
+  const manager = new PlaybackManager(tmp("test-away-explicit-480")) as any;
+  readyWithSoftwareEncoder(manager);
+  const started = await startWithPlan(manager, qualityInfo({
+    bitrate: 10_000_000,
+    video: { codec: "h264", width: 1920, height: 1080, pixelFormat: "yuv420p" },
+  }), { quality: 480, limit: 720, away: true });
+  const session = manager.sessions.get(started.id);
+
+  assert.equal(started.quality, 480);
+  assert.equal(started.limit, 720);
+  assert.equal(session.requestedQuality, 480);
+  assert.equal(session.quality, 480);
+  const args = manager.args(session, 0, tmp("test-away-explicit-480-args"), false) as string[];
+  assert.equal(args[args.indexOf("-maxrate") + 1], "1500k");
+});
+
+test("an explicit 1080p choice under a 720p limit plays at 720p", async () => {
+  const manager = new PlaybackManager(tmp("test-away-explicit-1080")) as any;
+  readyWithSoftwareEncoder(manager);
+  const started = await startWithPlan(manager, qualityInfo({
+    bitrate: 20_000_000,
+    video: { codec: "h264", width: 3840, height: 2160, pixelFormat: "yuv420p" },
+  }), { quality: 1080, limit: 720, away: true });
+  const session = manager.sessions.get(started.id);
+
+  assert.equal(started.quality, 1080);
+  assert.equal(started.limit, 720);
+  assert.equal(started.playing.resolution, 720);
+  assert.equal(session.requestedQuality, 1080);
+  assert.equal(session.quality, 720);
+  const args = manager.args(session, 0, tmp("test-away-explicit-1080-args"), false) as string[];
+  assert.match(args[args.indexOf("-vf") + 1]!, /min\(720\\?,ih\)/);
+  assert.equal(args[args.indexOf("-maxrate") + 1], "3M");
+});
+
+test("a failed quality change rolls requested quality, limit and effective quality back", async () => {
+  const manager = new PlaybackManager(tmp("test-away-track-rollback")) as any;
+  const session = remuxSession(manager, {
+    requestedQuality: 1080,
+    limit: 720,
+    quality: 720,
+    info: qualityInfo(),
+  });
+  manager.killChild = async () => {};
+  manager.spawnAt = async () => { throw new Error("The source could not be opened"); };
+
+  await assert.rejects(manager.track(session.id, { quality: 480, time: 100 }), /could not be opened/);
+  assert.equal(session.requestedQuality, 1080);
+  assert.equal(session.limit, 720);
+  assert.equal(session.quality, 720);
+});
+
+test("both escalate branches keep the effective away quality", async () => {
+  const manager = new PlaybackManager(tmp("test-away-escalate")) as any;
+  manager.capabilitiesProbe = Promise.resolve();
+  manager.capabilityState = "ready";
+  const spawn = async (target: Record<string, any>, time: number) => {
+    target.mode = manager.plan(target).copyVideo ? "remux" : "transcode";
+    target.offset = time;
+    return "/hls";
+  };
+
+  const stalled = remuxSession(manager, {
+    id: "away-stalled", mode: "direct", requestedQuality: null, limit: 720, quality: 720, info: qualityInfo(),
+  });
+  manager.spawnAt = spawn;
+  const copied = await manager.escalate(stalled.id, 100, true);
+  assert.equal(copied.quality, null);
+  assert.equal(copied.limit, 720);
+  assert.equal(stalled.quality, 720);
+  assert.equal(stalled.limit, 720);
+
+  const refused = remuxSession(manager, {
+    id: "away-refused", mode: "direct", requestedQuality: null, limit: 720, quality: 720, info: qualityInfo(),
+  });
+  const transcoded = await manager.escalate(refused.id, 100, false);
+  assert.equal(transcoded.mode, "transcode");
+  assert.equal(transcoded.quality, null);
+  assert.equal(transcoded.limit, 720);
+  assert.equal(refused.quality, 720);
+  assert.equal(refused.limit, 720);
+});
+
+test("seek keeps the effective away quality", async () => {
+  const manager = new PlaybackManager(tmp("test-away-seek")) as any;
+  const session = remuxSession(manager, {
+    requestedQuality: null, limit: 720, quality: 720, info: qualityInfo(),
+  });
+  stubSpawn(manager, session);
+
+  const moved = await manager.seek(session.id, 600);
+  assert.equal(moved.quality, null);
+  assert.equal(moved.limit, 720);
+  assert.equal(session.quality, 720);
+  assert.equal(session.limit, 720);
+});
+
+test("a GPU confirmed while the version retry is pending applies the away limit", async (t) => {
+  const manager = new PlaybackManager(tmp("test-away-gpu-pending")) as any;
+  manager.capabilitiesProbe = Promise.resolve();
+  manager.capabilityState = "ready";
+  manager.nvenc = true;
+  const timer = setTimeout(() => undefined, 60_000);
+  timer.unref();
+  manager.versionRetry = timer;
+  t.after(() => clearTimeout(timer));
+
+  assert.equal(manager.conversionState(), "hardware");
+  const started = await startWithPlan(manager, qualityInfo(), { limit: 720, away: true });
+  assert.equal(started.limit, 720);
+});
+
+test("a pending encoder probe alone does not apply the away limit", async () => {
+  const manager = new PlaybackManager(tmp("test-away-encoder-pending")) as any;
+  manager.capabilitiesProbe = Promise.resolve();
+  manager.capabilityState = "pending";
+  manager.softwareEncoder = true;
+  manager.ffmpegVersion = undefined;
+
+  assert.equal(manager.conversionState(), "pending");
+  const started = await startWithPlan(manager, qualityInfo(), { limit: 720, away: true });
+  assert.equal("limit" in started, false);
+  assert.equal(manager.sessions.get(started.id).limit, null);
+  await flushLog();
+  const line = (await readLog({ search: `"id":"${started.id}"` }))
+    .split("\n").find((entry) => entry.includes("Away quality limit not applied"));
+  assert.ok(line);
+  assert.equal((JSON.parse(line.slice(line.indexOf("{"))) as { state?: string }).state, "pending");
+});
+
+test("a version retry ending in ENOENT leaves no confirmed encoder", async (t) => {
+  const previous = process.env.FFMPEG_PATH;
+  process.env.FFMPEG_PATH = path.join(tmp("test-away-enoent-missing"), "ffmpeg");
+  t.after(() => {
+    if (previous === undefined) delete process.env.FFMPEG_PATH;
+    else process.env.FFMPEG_PATH = previous;
+  });
+  const manager = new PlaybackManager(tmp("test-away-enoent")) as any;
+  manager.capabilityState = "ready";
+  manager.versionRetryMs = [1];
+  manager.retryFfmpegVersion(0);
+
+  assert.equal(manager.conversionState(), "pending");
+  await pause(1);
+  while (manager.versionRetry !== undefined || manager.versionRetrying) await pause(2);
+  assert.equal(manager.conversionState(), "none");
+});
+
+test("libx264 confirmed by a successful version probe applies the away limit", async () => {
+  const manager = new PlaybackManager(tmp("test-away-libx264")) as any;
+  readyWithSoftwareEncoder(manager);
+
+  assert.equal(manager.conversionState(), "software");
+  const started = await startWithPlan(manager, qualityInfo(), { limit: 720, away: true });
+  assert.equal(started.limit, 720);
+  assert.equal(manager.sessions.get(started.id).quality, 720);
+});
+
+test("encoder state distinguishes hardware, software and VAAPI bitrate control", () => {
+  const manager = new PlaybackManager(tmp("test-conversion-state")) as any;
+  manager.capabilityState = "ready";
+  manager.mediafoundation = true;
+  manager.mediafoundationHardware = false;
+  assert.equal(manager.conversionState(), "software");
+  assert.equal(manager.bitrateControl(), true);
+
+  manager.mediafoundation = false;
+  manager.vaapiDevice = "/dev/dri/renderD128";
+  manager.vaapiBitrate = false;
+  assert.equal(manager.conversionState(), "hardware");
+  assert.equal(manager.bitrateControl(), false);
+  manager.vaapiBitrate = true;
+  assert.equal(manager.bitrateControl(), true);
 });
 
 test("a copy the browser refused is transcoded instead, video and audio both", () => {
@@ -3016,8 +3838,35 @@ test("a source that answers 404 is not handed to FFmpeg a second time", async ()
   assert.equal(attempts, 1);
 });
 
+test("sources that cannot be opened never cost the server its hardware encoder", async () => {
+  const manager = new PlaybackManager(tmp("test-playback-source")) as any;
+  manager.vaapiDevice = "/dev/dri/renderD128";
+  const answers = [
+    "Error opening input: Server returned 5XX Server Error reply\nError opening input files: Server returned 5XX Server Error reply\n",
+    "Error opening input file x\nError opening input files: Input/output error\n",
+    "Error opening input file x\nError opening input files: Invalid data found when processing input\n",
+  ];
+  let attempts = 0;
+  for (const stderr of answers) {
+    const session = remuxSession(manager, { mode: "transcode", copyRejected: true });
+    manager.run = async () => { attempts += 1; session.error = describeFailure(stderr, 8); return undefined; };
+    await assert.rejects(manager.spawnAt(session, 0), (error: any) => error.messageKey === "err.sourceNotOpened");
+  }
+  assert.equal(attempts, answers.length);
+  assert.equal(manager.vaapiFailures, 0);
+  assert.equal(manager.vaapiDevice, "/dev/dri/renderD128");
+
+  const session = remuxSession(manager, { mode: "transcode", copyRejected: true });
+  manager.run = async () => { attempts += 1; session.error = "Unrecognized hwaccel: vaapi. Error opening input files: Invalid argument"; return undefined; };
+  await assert.rejects(manager.spawnAt(session, 0), (error: any) => error.messageKey === "err.conversionFailed");
+  assert.equal(attempts, answers.length + 2);
+});
+
 test("a conversion FFmpeg could not open is told apart from one the viewer walked away from", () => {
   assert.equal(describeFailure("[http @ 0x1] HTTP error 404 Not Found\nError opening input: Server returned 404 Not Found\n", 8), SOURCE_UNREACHABLE);
+  for (const status of [502, 503]) {
+    assert.equal(describeFailure(`[in#0 @ 0x1] Error opening input: Server returned 5XX Server Error reply\nError opening input file http://127.0.0.1/${status}.\nError opening input files: Server returned 5XX Server Error reply\n`, 8), SOURCE_UNREACHABLE);
+  }
   assert.match(describeFailure("[libx264 @ 0x1] height not divisible by 2\n", 1), /height not divisible by 2/);
 });
 

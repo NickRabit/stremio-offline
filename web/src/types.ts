@@ -618,7 +618,7 @@ export interface Diagnostics {
     mediafoundation?: { available: boolean; hardware: boolean; constantQuality: boolean; failures: number };
     sessions: DiagnosticsSession[];
   };
-  downloads: { total: number; byStatus: Record<string, number>; halt: QueueHalt | null; failed: Array<{ id: string; title: string; error?: string; errorKey?: string }> };
+  downloads: { total: number; byStatus: Record<string, number>; halt: QueueHalt | null; failed: Array<{ id: string; title: string; error?: string; errorKey?: string; errorVars?: Record<string, string | number> }> };
   addons: Array<{ name: string; role: string; enabled: boolean }>;
   outbound: Array<{ host: string; state: "closed" | "open" | "half-open"; active: number; queued: number; failures: number; rejected: number; opened: number; opensInSeconds?: number }>;
   storage: Array<{ path: string; freeBytes?: number; totalBytes?: number }>;
@@ -664,14 +664,18 @@ export interface StatsSummary {
 /** One playback running at this moment; the statistics page polls these. */
 export interface ActiveStream {
   id: string; title: string; source: "download" | "catalog" | "library";
+  /** Who plays it; absent for a session no account started. */
+  username?: string;
+  /** That account's id while it exists: the activity history filters by it. */
+  userId?: string;
   provider?: string; addonName?: string;
   mode: "direct" | "remux" | "transcode"; hardware: boolean; quality: number | null;
   duration?: number; startedAt: string; idleSeconds: number; bytes: number; rate: number;
 }
 export interface Settings {
   concurrentDownloads: number; parallelPerProvider: number; downloadSegments: number; uiLanguage: Locale; audioLanguage: string; secondAudioLanguage?: string; subtitleLanguage: string; secondSubtitleLanguage?: string; downloadTitleLanguage: "ui" | string;
-  mergeByName: boolean; streamSort: string; defaultRulesProfileId?: string; trackProgress: boolean; showResumeRow: boolean; libraryAutoScan: boolean; libraryScanPauseOnDownload: boolean;
-  upNextAt: UpNextAt; skipSegmentsAuto: boolean; hideSpoilers?: boolean; skipBackSubtitles?: boolean; subtitleMenuPreferredOnly?: boolean; stillWatching?: StillWatching;
+  mergeByName: boolean; streamSort: string; streamSortAway?: string; defaultRulesProfileId?: string; trackProgress: boolean; showResumeRow: boolean; libraryAutoScan: boolean; libraryScanPauseOnDownload: boolean;
+  upNextAt: UpNextAt; skipSegmentsAuto: boolean; subtitleAutoSync?: boolean; hideSpoilers?: boolean; skipBackSubtitles?: boolean; subtitleMenuPreferredOnly?: boolean; stillWatching?: StillWatching;
   /** This account's subtitle appearance; absent keeps the player's original look. */
   subtitleStyle?: SubtitleStyle;
   /** The HDR-specific subtitle appearance; absent follows `subtitleStyle`. */
@@ -684,6 +688,16 @@ export interface Settings {
   downloadWindow?: DownloadWindow | null;
   /** Shared cap for every queued transfer, in Mbit/s. Absent means no limit. */
   downloadSpeedLimitMbps?: number;
+  /** Extra ranges that count as home. Absent means only private addresses do. */
+  homeNetworks?: string[];
+  /** Away-from-home resolution limit; absent means no limit. */
+  remoteQualityDefault?: RemoteQualityTier;
+  /** This account's away-from-home limit; absent inherits the server default. */
+  remoteQuality?: RemoteQualitySetting;
+  /** Encoder state for administrators; returned only to them. */
+  conversion?: RemoteConversionState;
+  /** Whether a capped conversion receives a target bitrate; returned only to administrators. */
+  bitrateControl?: boolean;
   /** The server process's IANA time zone; returned to administrators only. */
   serverTimeZone?: string;
   tileSize: TileSize;
@@ -705,13 +719,14 @@ export interface Settings {
  *  only what the ordinary interface behaves on: `secureMode` and `realDebridConfigured`. */
 type AdminOnlySetting =
   | "concurrentDownloads" | "parallelPerProvider" | "downloadSegments"
-  | "downloadWindow" | "downloadSpeedLimitMbps" | "serverTimeZone"
+  | "downloadWindow" | "downloadSpeedLimitMbps" | "homeNetworks" | "remoteQualityDefault" | "serverTimeZone"
+  | "conversion" | "bitrateControl"
   | "libraryAutoScan" | "libraryScanPauseOnDownload" | "logLevel"
   | "addonRefreshHours" | "tmdbConfigured" | "mdblistConfigured" | "traktClientId";
 /** What GET and PATCH /api/settings answer. An administrator receives every key; everybody
  *  else is missing the ones above, and the interface keeps its own defaults for them. */
 export type SettingsView = Omit<Settings, AdminOnlySetting> & Partial<Pick<Settings, AdminOnlySetting>>;
-export type SettingsPatch = Partial<Omit<Settings, "realDebridConfigured" | "tmdbConfigured" | "mdblistConfigured" | "homeLayout" | "downloadWindow" | "serverTimeZone" | "downloadSourceProfile" | "followSourceProfile" | "subtitleStyle" | "subtitleStyleHdr">> & { homeLayout?: HomeLayout | null; downloadWindow?: DownloadWindow | null; downloadSourceProfile?: string | null; followSourceProfile?: string | null; subtitleStyle?: SubtitleStyle | null; subtitleStyleHdr?: SubtitleStyle | null; realDebridToken?: string; tmdbApiKey?: string; mdblistApiKey?: string; traktClientId?: string };
+export type SettingsPatch = Partial<Omit<Settings, "realDebridConfigured" | "tmdbConfigured" | "mdblistConfigured" | "homeLayout" | "downloadWindow" | "serverTimeZone" | "downloadSourceProfile" | "followSourceProfile" | "subtitleStyle" | "subtitleStyleHdr" | "remoteQualityDefault" | "remoteQuality" | "streamSortAway" | "conversion" | "bitrateControl">> & { subtitleAutoSync?: boolean; homeLayout?: HomeLayout | null; downloadWindow?: DownloadWindow | null; downloadSourceProfile?: string | null; followSourceProfile?: string | null; subtitleStyle?: SubtitleStyle | null; subtitleStyleHdr?: SubtitleStyle | null; remoteQualityDefault?: RemoteQualityTier | null; remoteQuality?: RemoteQualitySetting | null; streamSortAway?: string | null; realDebridToken?: string; tmdbApiKey?: string; mdblistApiKey?: string; traktClientId?: string };
 /** The media-server metadata a version 3 backup adds: the server's own metadata-only export,
  *  reused so a credential, generation or grant can never reach a settings file. */
 export type SettingsBackupMediaServers = MediaServerConfigurationExport;
@@ -729,9 +744,12 @@ export interface NotificationDestination { id: string; kind: string; detail: "ti
 export interface PushSaveBody { endpoint: string; keys: { p256dh: string; auth: string }; detail?: "titles" | "plain"; previousEndpoint?: string }
 export interface NotificationSettingsView { available: boolean; prefs: NotificationPrefs; destinations: NotificationDestination[]; channels: { ntfy: boolean; push: boolean }; vapidPublicKey: string | null; admin: boolean }
 export interface NotificationAdminView { available: boolean; ntfy: { enabled: boolean; server: string; allowLan: boolean; tokenSet: boolean }; push: { enabled: boolean } }
-export interface Capabilities { h264: boolean; hevc: boolean; hevc10: boolean; vp8: boolean; vp9: boolean; av1: boolean; aac: boolean; mp3: boolean; opus: boolean; vorbis: boolean; ac3: boolean; eac3: boolean; flac: boolean }
+export interface Capabilities { h264: boolean; hevc: boolean; hevc10: boolean; vp8: boolean; vp9: boolean; av1: boolean; aac: boolean; mp3: boolean; opus: boolean; vorbis: boolean; ac3: boolean; eac3: boolean; flac: boolean; maxAudioChannels?: number; startsInside?: boolean }
 export type UpNextAt = "end" | "pct97" | "pct98" | "pct99" | "sec30" | "sec60" | "sec120" | "sec180";
 export type StillWatching = "off" | "2" | "3" | "4" | "5";
+export type RemoteQualityTier = 1080 | 720 | 480;
+export type RemoteQualitySetting = "none" | RemoteQualityTier;
+export type RemoteConversionState = "hardware" | "software" | "none" | "pending";
 export interface PlaybackChapter { start: number; end: number; title?: string }
 export interface PlaybackFacts {
   resolution?: number;
@@ -746,8 +764,11 @@ export interface PlaybackSession {
   seekRestored?: boolean;
   id: string; mode: PlaybackMode; url: string; offset: number; duration?: number; video?: string; audio?: string; hardware: boolean; acceleration: boolean;
   audioTracks: Track[]; subtitleTracks: Track[]; audioTrack: number; subtitleTrack: number | null;
-  quality: number | null; sidecarUrl?: string; subtitleIds?: Record<string, string>;
+  quality: number | null; limit?: number; sidecarUrl?: string; subtitleIds?: Record<string, string>;
   chapters?: PlaybackChapter[]; playing?: PlaybackFacts;
+  copy?: { video: boolean; audio: boolean };
+  /** Film time of the stream's first frame, when a copied picture starts on the keyframe before `offset`. */
+  streamStart?: number;
   /** `url` addresses a playlist, so the element cannot simply be handed it. */
   playlist?: boolean;
 }
@@ -772,8 +793,37 @@ export interface UserPermissions {
   downloadToDevice: boolean;
 }
 /** One account as `GET /api/users` sends it: the public fields and the grant counts. */
-export type DeviceKind = "tv" | "phone" | "desktop" | "browser" | "unknown";
+export type DeviceKind = "tv" | "phone" | "desktop" | "browser" | "addon" | "unknown";
+export interface TvUpdateReport {
+  model: string;
+  sdk: number;
+  installed: string;
+  target: string | null;
+  installPermission: "unknown" | "allowed" | "blocked";
+  check: "unknown" | "checking" | "ok" | "unavailable" | "invalid";
+  phase: "off" | "idle" | "downloading" | "ready" | "installing" | "confirmation" | "failed";
+  failure: "unpublished" | "network" | "storage" | "verification" | "install" | null;
+  checkedAt: number | null;
+  attemptedAt: number | null;
+  reportedAt: number;
+}
+
+export type TvUpdateRequestOutcome = "disabled" | "no-update" | "staged" | "failed" | "unavailable" | "invalid";
+
+export interface TvUpdateRequest {
+  id: string;
+  state: "requested" | "delivered" | "acknowledged" | "completed" | "expired";
+  outcome: TvUpdateRequestOutcome | null;
+  requestedAt: number;
+  expiresAt: number;
+  deliveredAt: number | null;
+  acknowledgedAt: number | null;
+  finishedAt: number | null;
+}
+
 export interface SignedInDevice {
+  tvUpdate?: TvUpdateReport;
+  tvUpdateRequest?: TvUpdateRequest;
   id: string;
   name: string | null;
   customName: string | null;
@@ -790,18 +840,20 @@ export interface SignedInDevice {
   expiresAt: number;
   remembered?: boolean;
 }
-export interface DeviceList { devices: SignedInDevice[]; persistent: boolean }
+export interface DeviceList { devices: SignedInDevice[]; persistent: boolean; serverVersion?: string }
 
 export interface UserAccount {
   id: string; username: string; role: UserRole; disabled: boolean; mustChangePassword: boolean;
   child?: boolean; catalogue?: boolean;
   homeList?: string; homeListName?: string;
   avatar?: Avatar;
-  createdAt: string; lastSeenAt?: string; permissions: UserPermissions;
+  createdAt: string; lastSeenAt?: string; lastActiveAt?: string; permissions: UserPermissions;
   unlock: "none" | "pin" | "password"; hasPin: boolean;
   sessionDays: number;
   libraries: number; addons: number; remoteLibraries?: number;
   twoFactor?: boolean;
+  remoteQuality?: RemoteQualitySetting;
+  subtitleAutoSync?: boolean;
   trackers?: Array<{ provider: "trakt"; serviceUserName: string; state: "ok" | "needs-sign-in" | "limit" }>;
   deviceCount?: number;
 }
@@ -1048,7 +1100,7 @@ export interface LibraryFolder { path: string; name: string }
 
 /** `series` is set on the answer for one opened film series group (`series=<id>`), whose
  *  listing shares the folder's path. */
-export interface BrowseResult { path: string; items: BrowseItem[]; total: number; pending: boolean; series?: number }
+export interface BrowseResult { path: string; items: BrowseItem[]; total: number; pending: boolean; series?: number; unreachable?: boolean }
 export type LibrarySort = "name" | "added" | "size" | "random";
 export type LibraryOrder = "asc" | "desc";
 export type LibraryLayout = "grid" | "list";
@@ -1092,6 +1144,8 @@ export interface UserViews {
  *  not yet started. It carries no position and draws no progress bar. */
 export interface ProgressEntry { key: string; position: number; duration: number; title: string; path?: string; poster?: string; addonKey?: string; stableKey?: string; remote?: { libraryId: string; itemId: string; mediaSourceId: string }; series?: { id: string; name: string; season: number; episode: number }; pending?: true; updatedAt: string }
 export interface WatchedEpisodeState { season: number; episode: number; watched: boolean; plays: number; lastPlayed?: string; source: "row" | "remote" }
+export type TitleStatus = "watching" | "planned" | "finished" | "dropped";
+export interface TitleStatusAnswer { enabled: boolean; status: TitleStatus | null; explicit: boolean }
 export type WatchedTitleAnswer =
   | { enabled: false }
   | { enabled: true; type: "movie"; id: string; watched: boolean; plays: number; lastPlayed?: string; source?: "row" | "remote" }
@@ -1271,3 +1325,40 @@ export interface SignInLock {
   until: number;
 }
 export type Unavailable = { available: false };
+
+/** What a television is asked to play: a name, never an address or a source id. */
+export type LiveTitle =
+  | { kind: "title"; type: "movie" | "series"; id: string; season?: number; episode?: number }
+  | { kind: "file"; path: string }
+  | { kind: "remote"; libraryId: string; itemId: string };
+export interface LiveTrack { id: string; label: string }
+export interface LiveSource { id: string; label: string; detail?: string }
+export interface LiveState {
+  playId: string;
+  phase: "opening" | "choosing" | "playing" | "paused" | "buffering" | "ended" | "failed";
+  title: string;
+  poster?: string;
+  position: number;
+  duration: number;
+  /** A seek is on its way and `position` is its target. */
+  moving?: true;
+  speed: number;
+  next?: string;
+  audio: LiveTrack[];
+  audioTrack?: string;
+  subtitles: LiveTrack[];
+  subtitleTrack?: string | null;
+  sources?: LiveSource[];
+  source?: string;
+  lastCommand?: string;
+}
+export interface LiveTarget { reachable: boolean; state: LiveState | null; ageMs: number }
+export interface LiveTelevision { id: string; name: string; reachable: boolean; playing: string | null }
+export type LiveResult = "accepted" | "busy" | "refused" | "unreachable";
+export type LiveAction =
+  | { action: "pause" | "resume" | "next" | "stop" }
+  | { action: "seek"; position: number }
+  | { action: "skip"; seconds: number }
+  | { action: "audio"; track: string }
+  | { action: "subtitle"; track: string | null }
+  | { action: "source"; source: string };

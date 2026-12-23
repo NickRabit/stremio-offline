@@ -1,7 +1,7 @@
 import { PasswordInput } from "./PasswordInput";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { Captions, Check, ChevronLeft, ChevronRight, CirclePlay, Download, FileJson, HardDrive, Heart, KeyRound, Library, Link2, ListFilter, PackagePlus, Server, ShieldCheck, Trash2, Upload, Users } from "lucide-react";
-import { api } from "./api";
+import { Captions, Check, ChevronLeft, ChevronRight, CirclePlay, Download, FileJson, Globe, HardDrive, Heart, KeyRound, Library, Link2, ListFilter, PackagePlus, Server, ShieldCheck, Trash2, Upload, Users } from "lucide-react";
+import { ApiError, api, describeError } from "./api";
 import { AddonManager } from "./AddonManager";
 import { TraktAccountCard } from "./ConnectedServices";
 import { DiagnosticsSection } from "./DiagnosticsPanel";
@@ -12,9 +12,10 @@ import { SearchSettings } from "./SearchSettings";
 import { HomeLayoutSettings } from "./HomeLayoutSettings";
 import { NotificationChannelSettings, NotificationSettings } from "./NotificationSettings";
 import { Heading, normalizeSearchText, SettingControl, SettingsSectionHead, SettingsSectionTitle } from "./settings-ui";
+import { askConfirm } from "./confirm-dialog";
 import { LOCALES, LOCALE_NAMES, languageName, localeTag, t, useI18n, type Key, type Locale } from "./i18n";
 import { sourceProfileName } from "./source-profile-copy";
-import type { Addon, BuildInfo, LibraryView, SearchState, Session, Settings as AppSettings, SettingsPatch, SourceProfile, StillWatching, UpNextAt } from "./types";
+import type { Addon, BuildInfo, LibraryView, RemoteQualityTier, SearchState, Session, Settings as AppSettings, SettingsPatch, SourceProfile, StillWatching, UpNextAt } from "./types";
 import { resolveSourceProfile } from "./SeriesDownloadDialog";
 import { SourceProfilesSettings } from "./SourceProfilesSettings";
 import { SourceSortOptions } from "./source-rows";
@@ -26,6 +27,7 @@ import { TwoFactorRequirement } from "./TwoFactorRequirement";
 import { resolveStreamSort } from "./streams";
 import { applicableDeviceStreamSort } from "./device-stream-sort";
 import { deviceName, rememberDeviceName } from "./device-name";
+import { useNetworkAway } from "./network-place";
 import { DOWNLOAD_SPEED_LIMITS } from "../../server/src/byte-rate";
 import { UI_SCALES, useUiScale, writeUiScale, type UiScale } from "./ui-scale";
 import { useRovingTabs } from "./use-roving-tabs";
@@ -66,7 +68,7 @@ export function TmdbSettings({ configured, onSave, onError, restricted = false }
     finally { setBusy(false); }
   };
   const clear = async () => {
-    if (!confirm(t("tmdb.removeConfirm"))) return;
+    if (!await askConfirm(t("tmdb.removeConfirm"), t("common.remove"))) return;
     setBusy(true);
     try { await onSave({ tmdbApiKey: "" }); setApiKey(""); }
     catch (error) { onError(error); }
@@ -102,7 +104,7 @@ export function MdblistSettings({ configured, onSave, onError, restricted = fals
     finally { setBusy(false); }
   };
   const clear = async () => {
-    if (!confirm(t("mdblist.removeConfirm"))) return;
+    if (!await askConfirm(t("mdblist.removeConfirm"), t("common.remove"))) return;
     setBusy(true);
     try { await onSave({ mdblistApiKey: "" }); setApiKey(""); }
     catch (error) { onError(error); }
@@ -164,7 +166,7 @@ export function TraktSettings({ configured, onSave, onError, restricted = false,
   };
 
   const remove = async () => {
-    if (!confirm(t("traktAdmin.removeConfirm"))) return;
+    if (!await askConfirm(t("traktAdmin.removeConfirm"), t("common.remove"))) return;
     setBusy(true);
     try {
       await onSave({ traktClientId: "" });
@@ -228,7 +230,7 @@ export function RealDebridSettings({ configured, onSave, onError, restricted = f
     finally { setBusy(false); }
   };
   const clear = async () => {
-    if (!confirm(t("debrid.removeConfirm"))) return;
+    if (!await askConfirm(t("debrid.removeConfirm"), t("common.remove"))) return;
     setBusy(true);
     try { await onSave({ realDebridToken: "" }); setToken(""); }
     catch (error) { onError(error); }
@@ -381,6 +383,15 @@ const SETTINGS_PANEL_ID = "settings-panel";
 const SETTINGS_HEADING_ID = "settings-section-heading";
 
 const DOWNLOAD_WINDOW_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+const REMOTE_QUALITY_TIERS = [1080, 720, 480] as const satisfies readonly RemoteQualityTier[];
+
+const remoteConversionWarning = (settings: AppSettings): Key | null => {
+  if (settings.conversion === "pending") return "settings.remoteConversionPending";
+  if (settings.conversion === "software") return "settings.remoteConversionSoftware";
+  if (settings.conversion === "none") return "settings.remoteConversionNone";
+  if (settings.bitrateControl === false) return "settings.remoteNoBitrateControl";
+  return null;
+};
 
 function DownloadWindowSettings({ settings, restricted, onSave }: { settings: AppSettings; restricted: boolean; onSave: (patch: SettingsPatch) => Promise<void> }) {
   const { t } = useI18n();
@@ -438,12 +449,77 @@ function DownloadWindowSettings({ settings, restricted, onSave }: { settings: Ap
   </SettingControl>;
 }
 
+function HomeNetworkSettings({ settings, restricted, onSave }: { settings: AppSettings; restricted: boolean; onSave: (patch: SettingsPatch) => Promise<void> }) {
+  const { t } = useI18n();
+  const savedLines = (settings.homeNetworks ?? []).join("\n");
+  const conversionWarning = remoteConversionWarning(settings);
+  const [lines, setLines] = useState(savedLines);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  // Bumped by every successful save: the server writes a range in its own form, and one equal to
+  // what it already held leaves `savedLines` unchanged, so the draft must still be reset to it.
+  const [saves, setSaves] = useState(0);
+  useEffect(() => {
+    setLines(savedLines);
+  }, [savedLines, saves]);
+  useUnsavedDraft(lines !== savedLines, lines);
+  const submit = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await onSave({
+        homeNetworks: lines.split(/\r?\n/).map((line) => line.trim()).filter(Boolean),
+      });
+      setSaves((count) => count + 1);
+    } catch (caught) {
+      setError(describeError(caught));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <section className="panel settings-section remote-settings-section">
+    <SettingsSectionHead icon={<Globe/>} title={t("settings.homeNetworkTitle")} text={t("settings.homeNetworkHint")}/>
+    <form onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+      <textarea
+        aria-label={t("settings.homeNetworkTitle")}
+        placeholder="100.101.0.0/16"
+        rows={5}
+        spellCheck={false}
+        autoCapitalize="off"
+        disabled={restricted || busy}
+        value={lines}
+        onChange={(event) => setLines(event.target.value)}
+      />
+      {error && <small className="setting-note" role="alert">{error}</small>}
+      <div className="setting-actions">
+        <button type="submit" className="primary" disabled={restricted || busy}>{t("common.save")}</button>
+      </div>
+    </form>
+    <SettingControl title={t("settings.remoteQualityDefault")} text={t("settings.remoteQualityDefaultHint")}>
+      <select
+        aria-label={t("settings.remoteQualityDefault")}
+        disabled={restricted}
+        value={settings.remoteQualityDefault === undefined ? "" : String(settings.remoteQualityDefault)}
+        onChange={(event) => void onSave({
+          remoteQualityDefault: event.target.value === "" ? null : Number(event.target.value) as RemoteQualityTier,
+        })}
+      >
+        <option value="">{t("settings.remoteQualityNone")}</option>
+        {REMOTE_QUALITY_TIERS.map((height) => <option key={height} value={height}>{height}p</option>)}
+      </select>
+    </SettingControl>
+    {conversionWarning && <p className="setting-note" role="status">{t(conversionWarning)}</p>}
+    <p className="setting-note">{t("settings.homeNetworkCheck")}</p>
+  </section>;
+}
+
 /** Below this width Settings shows the index or one section, not both side by side: a tablet
  *  held upright keeps the app's sidebar, and the two columns left beside it are too narrow. */
 const SETTINGS_NARROW_QUERY = "(max-width: 900px)";
 
-export function SettingsPage({ build, restricted = false, settings, deviceStreamSort, onDeviceStreamSort, search, onSearch, languages, libraries = [], addons, session, onSession, onSave, onImported, onLibrariesChanged, onAddonsChanged, onSignInHere, onNotify, onError, sourceProfiles, onSourceProfilesChanged }: { onSourceProfilesChanged?: () => void; build: BuildInfo | null; restricted?: boolean; settings: AppSettings; deviceStreamSort?: string | null; onDeviceStreamSort?: (value: string | null) => void; search: SearchState | null; onSearch: (state: SearchState) => void; languages: Array<{ code: string; name: string }>; libraries?: LibraryView[]; addons: Addon[]; session: Session; onSession: (session: Session) => void; onSave: (patch: SettingsPatch) => Promise<void>; onImported: (backup: unknown) => Promise<void>; onLibrariesChanged: () => void; onAddonsChanged: () => Promise<void>; onSignInHere?: (username: string) => void; onNotify: (message: string) => void; onError: (error: unknown) => void; sourceProfiles: SourceProfile[] | null }) {
+export function SettingsPage({ build, restricted = false, settings, deviceStreamSort, onDeviceStreamSort, deviceStreamSortAway, onDeviceStreamSortAway, search, onSearch, languages, libraries = [], addons, session, onSession, onSave, onImported, onLibrariesChanged, onAddonsChanged, onSignInHere, onNotify, onError, sourceProfiles, onSourceProfilesChanged, onAccountSettingsChanged }: { onSourceProfilesChanged?: () => void; onAccountSettingsChanged?: () => void; build: BuildInfo | null; restricted?: boolean; settings: AppSettings; deviceStreamSort?: string | null; onDeviceStreamSort?: (value: string | null) => void; deviceStreamSortAway?: string | null; onDeviceStreamSortAway?: (value: string | null) => void; search: SearchState | null; onSearch: (state: SearchState) => void; languages: Array<{ code: string; name: string }>; libraries?: LibraryView[]; addons: Addon[]; session: Session; onSession: (session: Session) => void; onSave: (patch: SettingsPatch) => Promise<void>; onImported: (backup: unknown, skipMissing?: boolean) => Promise<string | undefined>; onLibrariesChanged: () => void; onAddonsChanged: () => Promise<void>; onSignInHere?: (username: string) => void; onNotify: (message: string) => void; onError: (error: unknown) => void; sourceProfiles: SourceProfile[] | null }) {
   const { t, locale, setLocale } = useI18n();
+  const away = useNetworkAway();
   const { chosen: chosenUiScale, effective: effectiveUiScaleValue } = useUiScale();
   const [savedDeviceName, setSavedDeviceName] = useState(() => deviceName() ?? "");
   /** The server learns a name from the start-up call, so a changed one is sent at once. */
@@ -487,6 +563,7 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
 
   useEffect(() => { consumePendingSettingsSection(); }, []);
 
+  const headerRef = useRef<HTMLElement>(null);
   const scrollWindow = (top: number) => {
     if (window.scrollY === top) return;
     try { window.scrollTo({ top }); } catch { /* scrolling is unavailable in jsdom */ }
@@ -501,7 +578,10 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
       focusDetailHeading.current = true;
       setDetail(true);
       scrollWindow(0);
+      return;
     }
+    // The index stays in view while the page is scrolled; the section it opens starts at its heading.
+    if (next !== section) headerRef.current?.scrollIntoView?.({ block: "nearest" });
   };
   // On a phone the arrows only move along the index; Enter, Space or a tap opens the section.
   const moveSelection = (next: SettingsSectionId) => {
@@ -616,17 +696,26 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
     } catch (error) { onError(error); }
     finally { setBackupBusy(false); }
   };
+  const here = useRef(true);
+  useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
   const importSettings = async (file?: File) => {
     if (!file) return;
     if (importInput.current) importInput.current.value = "";
-    if (!confirm(t("settings.importConfirm"))) return;
+    if (!await askConfirm(t("settings.importConfirm"), t("settings.import"))) return;
     setBackupBusy(true);
     try {
       let backup: unknown;
       try { backup = JSON.parse(await file.text()); }
       catch { throw new Error(t("settings.importNotJson")); }
-      await onImported(backup);
-      onNotify(t("settings.imported"));
+      const remapped = await onImported(backup).catch(async (error: unknown) => {
+        // One dead addon must not hold everything else back; without it is still the person's call.
+        if (!(error instanceof ApiError) || error.messageKey !== "err.backupAddonLoad") throw error;
+        // Somebody who has gone elsewhere is told, not asked over another page.
+        if (!here.current) throw error;
+        if (!await askConfirm(t("settings.importWithoutConfirm", { addons: String(error.vars?.addons ?? "") }), t("settings.import"), false)) throw error;
+        return onImported(backup, true);
+      });
+      onNotify([t("settings.imported"), remapped].filter(Boolean).join(" "));
     } catch (error) { onError(error); }
     finally { setBackupBusy(false); }
   };
@@ -662,7 +751,7 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
                     className={`settings-tab settings-tab-${candidate.group}${candidate.id === section ? " active" : ""}`}
                     onClick={() => selectSection(candidate.id)} {...tabProps(candidate.id)}>
                     <i><Icon aria-hidden="true"/></i>
-                    <span><span>{t(candidate.title)}</span><small id={`settings-tab-${candidate.id}-text`} aria-hidden="true">{t(candidate.text)}</small></span>
+                    <span><span>{t(candidate.title)}</span><small id={`settings-tab-${candidate.id}-text`} aria-hidden="true" title={t(candidate.text)}>{t(candidate.text)}</small></span>
                     {narrow && <ChevronRight className="settings-tab-chevron" aria-hidden="true"/>}
                   </button>;
                 })}
@@ -671,7 +760,7 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
       </nav>
       <div className="settings-content" hidden={narrow && !detail}>
         {narrow && <button type="button" className="settings-back" onClick={returnToIndex}><ChevronLeft aria-hidden="true"/>{t("settings.back")}</button>}
-        <header className="settings-section-header">
+        <header ref={headerRef} className="settings-section-header">
           <i>{(() => { const Icon = selectedSection.icon; return <Icon aria-hidden="true"/>; })()}</i>
           <div><h2 id={SETTINGS_HEADING_ID} tabIndex={-1}>{t(selectedSection.title)}</h2><p>{t(selectedSection.text)}</p></div>
           <span className={`scope-badge settings-scope-${selectedSection.group}`}>{t(`settings.scope.${selectedSection.group}` as Key)}</span>
@@ -746,8 +835,28 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
             <SettingControl title={t("settings.subtitleLanguage")} text={t("settings.subtitleLanguageHint")}><select aria-label={t("settings.subtitleLanguageLabel")} disabled={restricted} value={settings.subtitleLanguage} onChange={(event) => void onSave({ subtitleLanguage: event.target.value })}>{languageOptions}</select></SettingControl>
             <SettingControl title={t("settings.subtitleFallback")} text={t("settings.subtitleFallbackHint")}><select aria-label={t("settings.subtitleFallbackLabel")} disabled={restricted} value={settings.secondSubtitleLanguage ?? "en"} onChange={(event) => void onSave({ secondSubtitleLanguage: event.target.value })}><option value="none">{t("settings.subtitleFallbackNone")}</option>{languageOptions}</select></SettingControl>
           </div>
+          {!session.child && <SettingControl title={t("settings.remoteQuality")} text={t("settings.remoteQualityHint")}>
+            <select
+              aria-label={t("settings.remoteQuality")}
+              disabled={restricted}
+              value={settings.remoteQuality === undefined ? "inherit" : String(settings.remoteQuality)}
+              onChange={(event) => {
+                const value = event.target.value;
+                void onSave({
+                  remoteQuality: value === "inherit" ? null : value === "none" ? "none" : Number(value) as RemoteQualityTier,
+                });
+              }}
+            >
+              <option value="inherit">{t("settings.remoteQualityInherit")}</option>
+              <option value="none">{t("settings.remoteQualityNone")}</option>
+              {REMOTE_QUALITY_TIERS.map((height) => <option key={height} value={height}>{height}p</option>)}
+            </select>
+          </SettingControl>}
           <SettingControl title={t("settings.subtitleMenuPreferred")} text={t("settings.subtitleMenuPreferredHint")}>
             <label className="switch"><input type="checkbox" role="switch" aria-label={t("settings.subtitleMenuPreferred")} disabled={restricted} checked={settings.subtitleMenuPreferredOnly === true} onChange={(event) => void onSave({ subtitleMenuPreferredOnly: event.target.checked })}/><span/></label>
+          </SettingControl>
+          <SettingControl title={t("settings.subtitleAutoSync")} text={t("settings.subtitleAutoSyncHint")}>
+            <label className="switch"><input type="checkbox" role="switch" aria-label={t("settings.subtitleAutoSync")} disabled={restricted} checked={settings.subtitleAutoSync === true} onChange={(event) => void onSave({ subtitleAutoSync: event.target.checked })}/><span/></label>
           </SettingControl>
           <SettingControl title={t("settings.upNextAt")} text={t("settings.upNextAtHint")}>
             <select aria-label={t("settings.upNextAtLabel")} disabled={restricted} value={settings.upNextAt ?? "end"} onChange={(event) => void onSave({ upNextAt: event.target.value as UpNextAt })}>
@@ -786,7 +895,7 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
             </select>
           </SettingControl>{!restricted && <SettingControl title={t("settings.history")} text={t("settings.historyHint")}>
             <button className="danger" onClick={async () => {
-              if (!confirm(t("settings.historyConfirm"))) return;
+              if (!await askConfirm(t("settings.historyConfirm"), t("common.delete"))) return;
               try { await api.clearProgress(); onNotify(t("settings.historyCleared")); } catch (error) { onError(error); }
             }}><Trash2/> {t("settings.clearHistory")}</button></SettingControl>}
         </section>
@@ -823,6 +932,23 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
             <SourceSortOptions profiles={sourceProfiles} value={deviceStreamSort ?? settings.streamSort}/>
           </select>
         </SettingControl>
+        <SettingControl title={t("settings.streamSortAway")} text={t("settings.streamSortAwayHint")}>
+          <select aria-label={t("settings.streamSortAway")} disabled={restricted}
+            value={settings.streamSortAway ?? ""}
+            onChange={(event) => void onSave({ streamSortAway: event.target.value || null })}>
+            <option value="">{t("settings.streamSortAwaySame")}</option>
+            <SourceSortOptions profiles={sourceProfiles} value={settings.streamSortAway ?? settings.streamSort}/>
+          </select>
+        </SettingControl>
+        <SettingControl title={t("settings.streamSortAwayDevice")} text={t("settings.streamSortAwayDeviceHint")}>
+          <select aria-label={t("settings.streamSortAwayDevice")} disabled={restricted}
+            value={applicableDeviceStreamSort(deviceStreamSortAway ?? null, sourceProfiles) ?? ""}
+            onChange={(event) => onDeviceStreamSortAway?.(event.target.value || null)}>
+            <option value="">{t("settings.streamSortDeviceAccount")}</option>
+            <SourceSortOptions profiles={sourceProfiles} value={deviceStreamSortAway ?? settings.streamSortAway ?? settings.streamSort}/>
+          </select>
+        </SettingControl>
+        <p className="setting-note">{t(away ? "settings.networkAway" : "settings.networkHome")}</p>
         {/* One card for the account's own source and file-name choices: the download limits the
             old "Downloads" head promised live in the server's Downloads section now. */}
         <SettingControl title={t("settings.downloadTitleLanguage")} text={t("settings.downloadTitleLanguageHint")}>
@@ -907,14 +1033,15 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
           </select>
         </SettingControl>
       </section>}
-      {section === "users" && <section className="panel settings-section user-manager-section"><SettingsSectionHead icon={<Users/>} title={t("users.title")} text={t("users.hint")}/><UserManager session={session} restricted={restricted} onChanged={onLibrariesChanged} onAddonsChanged={() => void onAddonsChanged().catch(onError)} onAccountsChanged={() => { void api.me().then((next) => { if (!("setup" in next)) { const updated = { ...session, ...next }; if (!("avatar" in next)) delete updated.avatar; onSession(updated); } }).catch(() => undefined); }} onSignInHere={onSignInHere} onNotify={onNotify} onError={onError}/></section>}
+      {section === "remote" && <HomeNetworkSettings settings={settings} restricted={restricted} onSave={onSave}/>}
+      {section === "users" && <section className="panel settings-section user-manager-section"><SettingsSectionHead icon={<Users/>} title={t("users.title")} text={t("users.hint")}/><UserManager session={session} restricted={restricted} onChanged={onLibrariesChanged} onAddonsChanged={() => void onAddonsChanged().catch(onError)} onAccountsChanged={() => { onAccountSettingsChanged?.(); void api.me().then((next) => { if (!("setup" in next)) { const updated = { ...session, ...next }; if (!("avatar" in next)) delete updated.avatar; onSession(updated); } }).catch(() => undefined); }} onSignInHere={onSignInHere} onNotify={onNotify} onError={onError}/></section>}
       {section === "security" && <>
         <section className="panel settings-section sign-in-settings">
           <SettingsSectionHead icon={<ShieldCheck/>} title={t("settings.signInTitle")}/>
           <TwoFactorRequirement restricted={restricted} onError={onError}/>
         </section>
         {!restricted && <SignInAttemptsSettings onError={onError}/>}
-        {!restricted && <SignInRulesSettings onError={onError}/>}
+        {!restricted && <SignInRulesSettings onError={onError} onNotify={onNotify}/>}
         <section className="panel settings-section security-privacy-section"><SettingsSectionHead icon={<ShieldCheck/>} title={t("settings.privacyTitle")} text={t("settings.privacyText")}/>
           <SettingControl title={t("settings.secureMode")} text={t("settings.secureModeHint")}>
             <select aria-label={t("settings.secureModeLabel")} disabled={restricted} value={settings.secureMode ? "1" : "0"} onChange={(event) => void onSave({ secureMode: event.target.value === "1" })}>

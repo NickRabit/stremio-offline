@@ -3,6 +3,7 @@ import { describeError, ApiError, api, ChildRefusedError, logDownloadUrl, subtit
 import { setChildSession } from "./child-policy";
 import { resetUpdateStateForTests, updatePending } from "./app-update";
 import { rememberDeviceName } from "./device-name";
+import { networkAway, resetNetworkForTests } from "./network-place";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -11,6 +12,7 @@ let fetchMock: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   resetUpdateStateForTests();
+  resetNetworkForTests();
   setChildSession(null);
   localStorage.clear();
   fetchMock = vi.fn();
@@ -19,6 +21,7 @@ beforeEach(() => {
 
 afterEach(() => {
   resetUpdateStateForTests();
+  resetNetworkForTests();
   setChildSession(null);
   vi.unstubAllGlobals();
 });
@@ -42,6 +45,26 @@ describe("request", () => {
     }));
     await expect(api.addons()).rejects.toBeInstanceOf(ApiError);
     expect(updatePending()).toBe(true);
+  });
+
+  it("notes x-network before parsing the response body", async () => {
+    fetchMock.mockResolvedValue(new Response("{", {
+      status: 200,
+      headers: { "content-type": "application/json", "x-network": "away" },
+    }));
+    await expect(api.addons()).rejects.toBeInstanceOf(ApiError);
+    expect(networkAway()).toBe(true);
+  });
+
+  it("tolerates a response mock whose headers have no get method", async () => {
+    fetchMock.mockResolvedValue({ ok: true, status: 204, headers: {}, json: async () => ({}) } as Response);
+    await expect(api.addons()).resolves.toBeUndefined();
+  });
+
+  it("asks the network endpoint", async () => {
+    fetchMock.mockResolvedValue(json({ away: true }));
+    await expect(api.network()).resolves.toEqual({ away: true });
+    expect(String(fetchMock.mock.calls[0][0])).toBe("/api/network");
   });
 
   it("returns the parsed body", async () => {
@@ -91,6 +114,14 @@ describe("request", () => {
     const url = new URL(String(fetchMock.mock.calls[1][0]), "http://localhost");
     expect(url.searchParams.get("groupSeries")).toBe("1");
     expect(url.searchParams.get("series")).toBe("42");
+  });
+
+  it("sends a title status filter only when one is chosen", async () => {
+    fetchMock.mockImplementation(() => Promise.resolve(json({ path: "", items: [], total: 0, pending: false })));
+    await api.browse({ path: "Films", status: "dropped" });
+    expect(new URL(String(fetchMock.mock.calls[0][0]), "http://localhost").searchParams.get("status")).toBe("dropped");
+    await api.browse({ path: "Films" });
+    expect(String(fetchMock.mock.calls[1][0])).not.toContain("status=");
   });
 
   it("carries a resolved catalogue name as the remote streams name filter", async () => {
@@ -471,6 +502,40 @@ describe("query building", () => {
   });
 });
 
+describe("queueing a download", () => {
+  it("joins a click repeated while the first is being answered, and asks again afterwards", async () => {
+    const answers: Array<(value: Response) => void> = [];
+    fetchMock.mockImplementation(() => new Promise<Response>((resolve) => { answers.push(resolve); }));
+    const source = { sourceId: "a" } as Parameters<typeof api.download>[1];
+    const other = { sourceId: "b" } as Parameters<typeof api.download>[1];
+    const both = Promise.all([api.download("Film", source), api.download("Film", source)]);
+    const different = api.download("Film", other);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    answers[0](json({ id: "1" }));
+    answers[1](json({ id: "2" }));
+    expect((await both).map((job) => job.id)).toEqual(["1", "1"]);
+    expect((await different).id).toBe("2");
+
+    const failed = api.download("Film", source);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    answers[2](json({ error: "No." }, 400));
+    await expect(failed).rejects.toBeInstanceOf(ApiError);
+    const again = api.download("Film", source);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    answers[3](json({ id: "4" }));
+    expect((await again).id).toBe("4");
+  });
+
+  it("sends one queue action for a double click and keeps different actions apart", async () => {
+    const answers: Array<(value: Response) => void> = [];
+    fetchMock.mockImplementation(() => new Promise<Response>((resolve) => { answers.push(resolve); }));
+    const calls = [api.downloadAction("1", "retry"), api.downloadAction("1", "retry"), api.downloadAction("1", "pause"), api.downloadAction("2", "retry")];
+    expect(fetchMock.mock.calls.map((call) => call[0])).toEqual(["/api/downloads/1/retry", "/api/downloads/1/pause", "/api/downloads/2/retry"]);
+    for (const answer of answers) answer(new Response(null, { status: 204 }));
+    await Promise.all(calls);
+  });
+});
+
 describe("opaque media contracts", () => {
   it("sends only the source ID for inspection and downloads", async () => {
     fetchMock.mockImplementation(() => Promise.resolve(json({})));
@@ -601,5 +666,44 @@ describe("subtitleUrl", () => {
     expect(subtitleUrl("abc")).toBe("/api/subtitle/abc");
     expect(subtitleUrl("abc", 120, 0.25, "cs")).toBe("/api/subtitle/abc?offset=120.000&delay=0.25&lang=cs");
     expect(subtitleUrl("abc", 0, 0, "pt-BR")).toBe("/api/subtitle/abc?lang=pt-BR");
+  });
+
+  it("adds only a non-zero automatic shift and a non-default stretch", () => {
+    expect(subtitleUrl("abc", 120, 0.25, "cs", 0, 1)).toBe("/api/subtitle/abc?offset=120.000&delay=0.25&lang=cs");
+    expect(subtitleUrl("abc", 0, 0, "", 1.24, 1.001)).toBe("/api/subtitle/abc?sync=1.24&stretch=1.001000");
+    expect(subtitleUrl("abc", 0, 0, "", -1.245, 0.9995)).toBe("/api/subtitle/abc?sync=-1.25&stretch=0.999500");
+  });
+});
+
+describe("subtitleSync", () => {
+  it("posts the resolved subtitle request and outlasts the 90 second server deadline", async () => {
+    vi.useFakeTimers();
+    try {
+      fetchMock.mockImplementation((_url: string, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+      }));
+      const body = { subtitleId: "resolved-1", lang: "en", audioTrack: 1, label: "Addon · EN" };
+      let settled: unknown;
+      const pending = api.subtitleSync("sess1", body, new AbortController().signal).then(
+        () => undefined,
+        (error: unknown) => { settled = error; },
+      );
+
+      expect(String(fetchMock.mock.calls[0]![0])).toBe("/api/playback/sess1/subtitle-sync");
+      expect(optionsOf().method).toBe("POST");
+      expect(optionsOf().body).toBe(JSON.stringify(body));
+      expect(optionsOf().signal).toBeInstanceOf(AbortSignal);
+
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(settled).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(74_999);
+      expect(settled).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      await pending;
+      expect(settled).toBeInstanceOf(ApiError);
+      expect(settled).toMatchObject({ status: 408, code: "REQUEST_TIMEOUT" });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

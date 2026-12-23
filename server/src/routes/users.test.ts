@@ -10,7 +10,8 @@ import { configureClientAddresses } from "../client-address.js";
 import { issueAddonInstallation, rememberAddonInstallation, revealAddonInstallation, resolveAddonInstallation } from "../addon-installation.js";
 import { AirPlayAccess } from "../airplay-access.js";
 import { createSession, hashPassword, parseCookies, readSession, SESSION_COOKIE, sessionUserId, verifyPassword, type SessionInfo } from "../auth.js";
-import { secretTag as deviceSecretTag } from "../devices.js";
+import { AddonUseRegistry } from "../addon-use.js";
+import { DeviceRegistry, secretTag as deviceSecretTag } from "../devices.js";
 import { DownloadQueue, type DownloadJob } from "../downloads.js";
 import { messageKeyOf } from "../errors.js";
 import type { LibraryRecord } from "../libraries.js";
@@ -124,6 +125,8 @@ const mount = async (options: {
   files?: (dir: string) => Promise<void>;
   lists?: Record<string, { ownerId: string; name: string }>;
   trackers?: Record<string, Array<{ provider: "trakt"; serviceUserName: string; state: "ok" | "needs-sign-in" | "limit" }>>;
+  devices?: DeviceRegistry;
+  addonUse?: AddonUseRegistry;
 } = {}): Promise<Harness> => {
   const dir = await mkdtemp(path.join(tmpdir(), "routes-users-"));
   const users = options.users ?? [admin];
@@ -242,6 +245,8 @@ const mount = async (options: {
     },
     requireAccess: () => undefined,
     stopContentAccess: async () => undefined,
+    ...(options.devices ? { devices: options.devices } : {}),
+    ...(options.addonUse ? { addonUse: options.addonUse } : {}),
   };
   const deps: UsersDeps = {
     ...ctx,
@@ -370,6 +375,146 @@ test("GET /api/users lists every account with its grants and none of its secrets
   const created = await api(harness.base, "/api/users", { method: "POST", body: { username: "carol", password: "unique-test-password" } });
   const createdBody = await created.json() as Record<string, unknown>;
   assert.deepEqual(Object.keys(createdBody).sort(), ["addons", "catalogue", "child", "createdAt", "disabled", "hasPin", "id", "libraries", "mustChangePassword", "permissions", "remoteLibraries", "role", "sessionDays", "trackers", "twoFactor", "unlock", "username"]);
+});
+
+test("GET /api/users shows each account's remote quality override", async (t) => {
+  const harness = await mount({
+    users: [admin, bob],
+    userData: {
+      [ADA]: emptyUserData(),
+      [BOB]: { ...emptyUserData(), prefs: { remoteQuality: 720 } },
+    },
+  });
+  t.after(harness.close);
+
+  const response = await api(harness.base, "/api/users");
+  assert.equal(response.status, 200);
+  const rows = await response.json() as Array<Record<string, unknown>>;
+  assert.equal(rows.find((row) => row.id === BOB)?.remoteQuality, 720);
+  assert.equal("remoteQuality" in rows.find((row) => row.id === ADA)!, false);
+});
+
+test("an administrator sets, replaces and clears another account's remote quality", async (t) => {
+  const harness = await mount({ users: [admin, bob] });
+  t.after(harness.close);
+
+  for (const [value, expected] of [[720, 720], ["none", "none"], [480, 480]] as const) {
+    const response = await api(harness.base, `/api/users/${BOB}`, {
+      method: "PATCH",
+      body: { remoteQuality: value },
+    });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json() as { remoteQuality?: unknown }).remoteQuality, expected);
+    assert.equal(harness.store.prefs(BOB).remoteQuality, expected);
+  }
+
+  const listed = await (await api(harness.base, "/api/users")).json() as Array<{ id: string; remoteQuality?: unknown }>;
+  assert.equal(listed.find((row) => row.id === BOB)?.remoteQuality, 480);
+
+  const inherited = await api(harness.base, `/api/users/${BOB}`, {
+    method: "PATCH",
+    body: { remoteQuality: null },
+  });
+  assert.equal(inherited.status, 200);
+  assert.equal("remoteQuality" in (await inherited.json() as Record<string, unknown>), false);
+  assert.equal(harness.store.prefs(BOB).remoteQuality, undefined);
+});
+
+test("PATCH /api/users/:id refuses invalid remote quality values before writing", async (t) => {
+  const harness = await mount({ users: [admin, bob] });
+  t.after(harness.close);
+
+  for (const remoteQuality of ["720", "1080p", 360, 0, true]) {
+    const response = await api(harness.base, `/api/users/${BOB}`, {
+      method: "PATCH",
+      body: { remoteQuality },
+    });
+    assert.equal(response.status, 400, JSON.stringify(remoteQuality));
+    assert.equal((await response.json() as { messageKey?: string }).messageKey, "err.remoteQualityInvalid");
+  }
+  assert.equal(harness.store.prefs(BOB).remoteQuality, undefined);
+});
+
+test("an administrator sets a child account's remote quality", async (t) => {
+  const harness = await mount({ users: [admin, { ...bob, child: true }] });
+  t.after(harness.close);
+
+  const response = await api(harness.base, `/api/users/${BOB}`, {
+    method: "PATCH",
+    body: { remoteQuality: 480 },
+  });
+  assert.equal(response.status, 200);
+  assert.equal(harness.store.prefs(BOB).remoteQuality, 480);
+});
+
+test("an administrator writing remote quality is rechecked inside the store write", async (t) => {
+  const secondAdmin = account({
+    id: BOB, username: "bob", role: "admin",
+    permissions: { downloadToLibrary: true, downloadToDevice: true },
+  });
+  const harness = await mount({ users: [admin, secondAdmin] });
+  t.after(harness.close);
+  harness.holdWrites();
+
+  const demoting = api(harness.base, `/api/users/${ADA}`, {
+    method: "PATCH",
+    user: BOB,
+    body: { role: "user" },
+  });
+  while (harness.pendingWrites() < 1) await new Promise((resolve) => setImmediate(resolve));
+  const preference = api(harness.base, `/api/users/${BOB}`, {
+    method: "PATCH",
+    user: ADA,
+    body: { remoteQuality: 720 },
+  });
+  while (harness.pendingWrites() < 2) await new Promise((resolve) => setImmediate(resolve));
+  harness.releaseWrites();
+
+  assert.equal((await demoting).status, 200);
+  const refused = await preference;
+  assert.equal(refused.status, 403);
+  assert.equal((await refused.json() as { messageKey?: string }).messageKey, "err.notAllowed");
+  assert.equal(harness.store.prefs(BOB).remoteQuality, undefined);
+});
+
+test("the administrator account list shows each account's automatic subtitle timing", async (t) => {
+  const harness = await mount({
+    users: [admin, bob],
+    userData: {
+      [ADA]: emptyUserData(),
+      [BOB]: { ...emptyUserData(), prefs: { subtitleAutoSync: true } },
+    },
+  });
+  t.after(harness.close);
+
+  const rows = await (await api(harness.base, "/api/users")).json() as Array<Record<string, unknown>>;
+  assert.equal(rows.find((row) => row.id === BOB)?.subtitleAutoSync, true);
+  assert.equal("subtitleAutoSync" in rows.find((row) => row.id === ADA)!, false);
+});
+
+test("an administrator turns automatic subtitle timing on and off for a child", async (t) => {
+  const harness = await mount({ users: [admin, { ...bob, child: true }] });
+  t.after(harness.close);
+
+  const enabled = await api(harness.base, `/api/users/${BOB}`, { method: "PATCH", body: { subtitleAutoSync: true } });
+  assert.equal(enabled.status, 200);
+  assert.equal((await enabled.json() as { subtitleAutoSync?: unknown }).subtitleAutoSync, true);
+  assert.equal(harness.store.prefs(BOB).subtitleAutoSync, true);
+
+  const disabled = await api(harness.base, `/api/users/${BOB}`, { method: "PATCH", body: { subtitleAutoSync: false } });
+  assert.equal(disabled.status, 200);
+  assert.equal((await disabled.json() as { subtitleAutoSync?: unknown }).subtitleAutoSync, false);
+  assert.equal(harness.store.prefs(BOB).subtitleAutoSync, false);
+});
+
+test("automatic subtitle timing refuses non-boolean values before writing", async (t) => {
+  const harness = await mount({ users: [admin, bob] });
+  t.after(harness.close);
+
+  const response = await api(harness.base, `/api/users/${BOB}`, { method: "PATCH", body: { subtitleAutoSync: "yes" } });
+  assert.equal(response.status, 400);
+  assert.equal((await response.json() as { messageKey?: string }).messageKey, "err.invalidRequest");
+  assert.equal(harness.store.prefs(BOB).subtitleAutoSync, undefined);
 });
 
 test("POST /api/users creates an account with the defaults of a new user", async (t) => {
@@ -1545,4 +1690,35 @@ test("deleting an account removes its entries everywhere and prunes empty record
   assert.equal(shared.entries[BOB], undefined);
   assert.ok(shared.entries[CAROL], "another account on the device is untouched");
   assert.equal(harness.store.deviceAccounts().lonely, undefined);
+});
+
+test("an account is last active when it last signed in, used a device or used its TV addon link", async (t) => {
+  let now = Date.parse("2026-12-19T18:15:00.000Z");
+  const devices = new DeviceRegistry({ now: () => now });
+  const addonUse = new AddonUseRegistry({ now: () => now });
+  const signedIn = { ...bob, lastSeenAt: new Date(now).toISOString() };
+  const harness = await mount({ users: [admin, signedIn], devices, addonUse });
+  t.after(harness.close);
+  const listed = async () => {
+    const answer = await api(harness.base, "/api/users", { user: ADA });
+    return ((await answer.json()) as Array<{ id: string; lastActiveAt?: string; deviceCount?: number }>).find((entry) => entry.id === BOB)!;
+  };
+  assert.equal((await listed()).lastActiveAt, "2026-12-19T18:15:00.000Z", "the sign-in alone");
+
+  const info: SessionInfo = { userId: BOB, sid: "phone", expiresAt: now + 30 * 86_400_000, maxExpiresAt: now + 30 * 86_400_000, remember: true };
+  devices.observe({ info, user: findUserById(harness.store.users(), BOB)!, identify: true, userAgent: "Mozilla/5.0 (Linux; Android 14) Chrome/131.0 Mobile Safari/537.36", address: () => ({ resolved: true, address: "203.0.113.9" }) });
+  now = Date.parse("2026-12-19T18:32:00.000Z");
+  devices.observe({ info, user: findUserById(harness.store.users(), BOB)!, identify: false, address: () => ({ resolved: true, address: "203.0.113.9" }) });
+  assert.deepEqual(await listed().then(({ lastActiveAt, deviceCount }) => ({ lastActiveAt, deviceCount })),
+    { lastActiveAt: "2026-12-19T18:32:00.000Z", deviceCount: 1 }, "a request of a signed-in device, not only its sign-in");
+
+  await harness.store.update((state) => { issueAddonInstallation(findUserById(state.users ?? [], BOB)!); });
+  now = Date.parse("2026-12-20T12:50:00.000Z");
+  addonUse.note(findUserById(harness.store.users(), BOB)!, { resolved: true, address: "203.0.113.9" });
+  assert.deepEqual(await listed().then(({ lastActiveAt, deviceCount }) => ({ lastActiveAt, deviceCount })),
+    { lastActiveAt: "2026-12-20T12:50:00.000Z", deviceCount: 2 }, "a film played through the TV addon link");
+
+  await harness.store.update((state) => { issueAddonInstallation(findUserById(state.users ?? [], BOB)!); });
+  assert.deepEqual(await listed().then(({ lastActiveAt, deviceCount }) => ({ lastActiveAt, deviceCount })),
+    { lastActiveAt: "2026-12-19T18:32:00.000Z", deviceCount: 1 }, "a rotated link leaves its old use behind");
 });

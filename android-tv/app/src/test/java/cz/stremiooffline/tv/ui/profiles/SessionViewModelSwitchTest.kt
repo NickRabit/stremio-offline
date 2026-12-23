@@ -25,6 +25,7 @@ import kotlinx.coroutines.test.setMain
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
+import java.io.File
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -115,6 +116,57 @@ class SessionViewModelSwitchTest {
     assertTrue(signedIn.canSwitch)
     assertEquals(AvatarDto(kind = "preset", id = "fox"), signedIn.avatar)
     assertEquals("new-token", store.loadSession(address.origin))
+  }
+
+  @Test
+  fun `a switch that loses the server does not keep the previous account's session`() {
+    server.start()
+    val address = ServerAddress.parse(server.url("/").toString())!!
+    val store = MemoryStore(context)
+    val session = session(store)
+    store.serverUrl = address.display
+    store.saveSession(address.origin, "new-token")
+    server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
+    session.switchedProfile()
+
+    assertEquals(SessionState.Offline(address.display, signedOut = true), settle(session))
+  }
+
+  @Test
+  fun `a proxy answering for a restarting server keeps the sign-in and recovers by itself`() {
+    server.start()
+    val address = ServerAddress.parse(server.url("/").toString())!!
+    val store = MemoryStore(context)
+    store.serverUrl = address.display
+    store.saveSession(address.origin, "token")
+    server.enqueue(MockResponse().setResponseCode(502).setBody("<html>Bad gateway</html>"))
+    val session = session(store)
+
+    assertEquals(SessionState.Offline(address.display), settle(session))
+    assertEquals("token", store.loadSession(address.origin))
+
+    server.enqueue(MockResponse().setResponseCode(503))
+    runBlocking { session.recover() }
+    assertEquals(SessionState.Offline(address.display), session.state)
+
+    server.enqueue(MockResponse().setBody("""{"username":"ondra","language":"cs","canSwitch":true}"""))
+    server.enqueue(MockResponse().setBody("""{"startView":"catalog"}"""))
+    runBlocking { session.recover() }
+    assertEquals("ondra", signedIn(session).username)
+  }
+
+  @Test
+  fun `a page that is not this server's leaves the stored sign-in alone`() {
+    server.start()
+    val address = ServerAddress.parse(server.url("/").toString())!!
+    val store = MemoryStore(context)
+    store.serverUrl = address.display
+    store.saveSession(address.origin, "token")
+    server.enqueue(MockResponse().setBody("<html>Maintenance</html>"))
+    val session = session(store)
+
+    assertEquals(SessionState.SignedOut(address.display, ApiFailure.Incompatible), settle(session))
+    assertEquals("token", store.loadSession(address.origin))
   }
 
   @Test
@@ -310,6 +362,36 @@ class SessionViewModelSwitchTest {
     assertTrue("expected signed out, was $state", state is SessionState.SignedOut)
     assertEquals(ApiFailure.SessionExpired, (state as SessionState.SignedOut).error)
     assertNull(store.loadSession(address.origin))
+  }
+
+  @Test
+  fun `a TV signed out while in use leaves the page on the first refused request`() {
+    server.start()
+    val address = ServerAddress.parse(server.url("/").toString())!!
+    val store = MemoryStore(context)
+    store.serverUrl = address.display
+    store.saveSession(address.origin, "token")
+    server.enqueue(MockResponse().setBody("""{"username":"ondra","language":"cs"}"""))
+    server.enqueue(MockResponse().setBody("""{"startView":"library"}"""))
+    val session = session(store)
+    val api = signedIn(session).api
+    val card = File(context.filesDir, "watchnext/card.jpg").apply { parentFile!!.mkdirs(); writeText("x") }
+
+    // A refusal while the account is still signed in is somebody's wrong PIN, not the end of it.
+    server.enqueue(MockResponse().setResponseCode(401).setBody("""{"messageKey":"err.badPin"}"""))
+    server.enqueue(MockResponse().setBody("""{"username":"ondra","language":"cs"}"""))
+    runBlocking { runCatching { api.network() } }
+    assertSame(api, signedIn(session).api)
+    assertTrue(card.exists())
+
+    server.enqueue(MockResponse().setResponseCode(401).setBody("""{"messageKey":"err.notSignedIn"}"""))
+    server.enqueue(MockResponse().setResponseCode(401).setBody("""{"messageKey":"err.notSignedIn"}"""))
+    server.enqueue(MockResponse().setResponseCode(401).setBody("""{"messageKey":"err.notSignedIn"}"""))
+    runBlocking { runCatching { api.network() } }
+    val state = settle(session)
+    assertTrue(state is SessionState.SignedOut)
+    assertEquals(ApiFailure.SessionExpired, (state as SessionState.SignedOut).error)
+    assertFalse("what the account watched stays on the home screen", card.exists())
   }
 
   @Test
@@ -568,7 +650,7 @@ class SessionViewModelSwitchTest {
     session.signOut()
     val state = settle(session)
 
-    assertEquals(SessionState.Offline(address.display), state)
+    assertEquals(SessionState.Offline(address.display, signedOut = true), state)
     assertNull(store.loadSession(address.origin))
     assertEquals("nas.device", store.loadDevice(address.origin))
   }

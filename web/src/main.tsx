@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { startStartupGets } from "./api";
 import { App } from "./App";
+import { ConfirmHost } from "./confirm-dialog";
 import "./style.css";
 import { classifyClientError, report } from "./diagnostics";
 import { loadHls } from "./hls-loader";
@@ -21,7 +22,7 @@ window.addEventListener("unhandledrejection", (event) => {
 });
 
 startStartupGets();
-void i18nReady.then(() => createRoot(document.getElementById("root")!).render(<StrictMode><App /></StrictMode>));
+void i18nReady.then(() => createRoot(document.getElementById("root")!).render(<StrictMode><App /><ConfirmHost /></StrictMode>));
 
 // hls.js stays off the first load but is fetched as soon as the page is idle, so starting or
 // seeking a stream never has to wait for it.

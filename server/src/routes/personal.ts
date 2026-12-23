@@ -32,14 +32,27 @@ import type { RemoteProgressWriter, StoredProgress, UserPrefs, WatchedMarker, Wa
 import type { MetaItem } from "../types.js";
 import type { UserData } from "../users.js";
 import { applyPatch, parseViews } from "../views.js";
-import { WATCHED_FILM_ID } from "../watched-films.js";
+import { WATCHED_FILM_ID, watchedFilmIds } from "../watched-films.js";
 import {
-  contiguousWatchedEnd, filmWatchState, isEpisodeWatched, isFilmWatched, markItem, recordFinishedPlay, seriesWatchState, watchedItemsOf, type WatchedTarget,
+  contiguousWatchedEnd, filmWatchState, isEpisodeWatched, remoteWatchedTitles, isFilmWatched, markItem, parseWatchedItemKey, recordFinishedPlay, seriesWatchState, watchedItemsOf, type WatchedTarget,
 } from "../watch-history.js";
 import { asyncRoute, viewerOf, type RouteContext } from "./context.js";
 import { outboxOf, queueTrackerRemoval, queueTrackerSend } from "../trackers/outbox.js";
 import type { ScrobbleReport } from "../trackers/scrobble.js";
 import type { TrackerProvider } from "../trackers/types.js";
+import {
+  droppedIndex, effectiveTitleStatus, isTitleStatus, storedStatusOf, titleStatusKey,
+  type StoredTitleStatus, type TitleStatusAnswer,
+} from "../title-status.js";
+
+const WATCHLIST_LIMIT = 5_000;
+const TITLE_STATUS_LIMIT = 10_000;
+const WATCHLIST_TYPE_MAX = 40;
+const WATCHLIST_ID_MAX = 300;
+const WATCHLIST_NAME_MAX = 300;
+
+const savedTitlesLimit = (limit: number) =>
+  new AppError(`An account can hold at most ${limit} saved titles.`, "err.watchlistLimit", 400, { n: limit });
 
 /** The shape of the personal maps, pinned beside the endpoints that read and write them. */
 
@@ -71,6 +84,7 @@ export interface PersonalDeps extends RouteContext {
   updateDataLater(req: express.Request | undefined, mutate: (data: UserData) => void): Promise<void>;
   updateDataUnlessUnchanged(req: express.Request | undefined, mutate: (data: UserData) => void, unchanged: (before: UserData, after: UserData) => boolean): Promise<void>;
   watchlistOf(data: UserData): Record<string, WatchlistEntry>;
+  titleStatusOf(data: UserData): Record<string, StoredTitleStatus>;
   wirePath(key: string): string;
   /** The account's own verified media-server cards, read for the one merged Favourites list. */
   remotePersonal: MediaServerPersonal;
@@ -138,6 +152,8 @@ export type ResumePageItem = LibraryFile & BrowseMeta & {
   seriesKey?: string;
   seriesPath?: string;
   identity?: ResumeIdentity;
+  /** The `local:` series id an unbound file's title status is kept under. Home only. */
+  localTitle?: string;
   backfill?: boolean;
 };
 export interface ResumePage { items: ResumePageItem[]; total: number; pending: boolean }
@@ -188,6 +204,58 @@ export interface PersonalApi {
    *  so a caller that draws the title itself leaves the record out. */
   /** The watchlist keys Home's local favourites draw; the media-server cards leave only these out. */
   drawnStarKeys(req: express.Request): Promise<string[]>;
+  /** The effective status and its inputs for one catalogue or local-series title. */
+  titleStatusOfIds(req: express.Request, type: "movie" | "series", ids: readonly string[], memo?: TitleStatusMemo): TitleStatusAnswer;
+  /** Every title alias which currently suppresses its Continue watching card. */
+  droppedTitles(req: express.Request): Map<string, string>;
+}
+
+export interface TitleStatusMemo {
+  data?: UserData;
+  activity?: ActivityIndex;
+  films?: ReturnType<typeof watchedFilmIds>;
+  remote?: Set<string>;
+  /** The library's titles. Given, a library file's progress also counts for the unbound
+   *  `local:` series it belongs to; without them only titles' own keys count. */
+  units?: TitleUnit[];
+}
+
+/** Activity times of one account, indexed once: a film's progress by its key, a series'
+ *  progress and its episodes' plays by the series id. */
+interface ActivityIndex {
+  filmProgress: Map<string, string[]>;
+  seriesProgress: Map<string, string[]>;
+  episodePlays: Map<string, string[]>;
+}
+
+function pushTime(map: Map<string, string[]>, key: string, time: string): void {
+  const times = map.get(key);
+  if (times) times.push(time);
+  else map.set(key, [time]);
+}
+
+function activityIndexOf(
+  data: UserData,
+  progress: Record<string, StoredProgress>,
+  localSeriesOf?: (file: string) => string,
+): ActivityIndex {
+  const index: ActivityIndex = { filmProgress: new Map(), seriesProgress: new Map(), episodePlays: new Map() };
+  for (const row of groupSeriesProgress(Object.entries(progress).map(([key, value]) => ({ ...value, key })))) {
+    if (row.series !== undefined) pushTime(index.seriesProgress, row.series.id, row.updatedAt);
+    else pushTime(index.filmProgress, row.key, row.updatedAt);
+    // An unbound file keeps its position under its own key, and its status under the `local:`
+    // id of the show it sits in: playing it again is activity of that show.
+    if (localSeriesOf && row.series === undefined && row.key.startsWith("file:")) {
+      pushTime(index.seriesProgress, localSeriesOf(row.key.slice("file:".length)), row.updatedAt);
+    }
+  }
+  // The same rows seriesWatchState reads: an episode with a played state and a play time.
+  for (const [key, item] of Object.entries(watchedItemsOf(data))) {
+    if ((item.played !== 0 && item.played !== 1) || typeof item.lastPlayed !== "string") continue;
+    const target = parseWatchedItemKey(key);
+    if (target.kind === "episode") pushTime(index.episodePlays, target.titleId, item.lastPlayed);
+  }
+  return index;
 }
 
 const LOOKUP_TIMEOUT = Symbol("home-lookup-timeout");
@@ -296,7 +364,7 @@ const metadataArtwork = (meta: MetaItem | null): TitleArtwork => {
 };
 
 export function registerPersonalRoutes(app: express.Application, deps: PersonalDeps): PersonalApi {
-  const { store, currentUser, attachBrowseMeta, cachedMeta, nestedHidden, dataOf, describeLibraryPath, libraryKey, libraryOfKey, libraryUnits, locateFileArtwork, locateFolderArtworkPair, markersOf, metaStore, posterOf, prefsOf, progressOf, scheduleFileArtwork, scheduleFolderArtwork, setLibraryFavorite, titleArtworkUrls, thumbUrl, updateData, updateDataLater, updateDataUnlessUnchanged, watchlistOf, wirePath, remotePersonal, authorityOf, watchHistoryEnabled, titleIdentity, linkedTrackers, trackerQueued, trackerScrobble } = deps;
+  const { store, currentUser, attachBrowseMeta, cachedMeta, nestedHidden, dataOf, describeLibraryPath, libraryKey, libraryOfKey, libraryUnits, locateFileArtwork, locateFolderArtworkPair, markersOf, metaStore, posterOf, prefsOf, progressOf, scheduleFileArtwork, scheduleFolderArtwork, setLibraryFavorite, titleArtworkUrls, thumbUrl, updateData, updateDataLater, updateDataUnlessUnchanged, watchlistOf, titleStatusOf, wirePath, remotePersonal, authorityOf, watchHistoryEnabled, titleIdentity, linkedTrackers, trackerQueued, trackerScrobble } = deps;
   /** The ids a catalogue title's watched rows live under: the canonical id first, then its aliases. */
   const catalogueTitleIds = (type: "movie" | "series", requested: string): string[] => {
     const identity = titleIdentity(type, requested);
@@ -349,6 +417,91 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       episodes: watched.episodes,
     };
   };
+  const statusOfData = (
+    data: UserData,
+    type: "movie" | "series",
+    ids: readonly string[],
+    memo?: TitleStatusMemo,
+  ) => {
+    const requested = ids[0];
+    const allIds = requested
+      ? [...new Set([...ids, ...catalogueTitleIds(type, requested)])]
+      : [...new Set(ids)];
+    if (memo && memo.data !== data) {
+      memo.data = data;
+      delete memo.activity;
+      delete memo.films;
+      delete memo.remote;
+    }
+    const units = memo?.units;
+    const activity = memo?.activity ?? activityIndexOf(data, progressOf(data),
+      units ? (file) => localSeriesId(libraryKey(file), units) : undefined);
+    const films = memo?.films ?? watchedFilmIds(data);
+    const remote = memo?.remote ?? (memo ? remoteWatchedTitles(data) : undefined);
+    if (memo) {
+      memo.activity = activity;
+      memo.films = films;
+      memo.remote = remote;
+    }
+    const progressTimes = allIds.flatMap((id) => type === "series"
+      ? activity.seriesProgress.get(id) ?? []
+      : activity.filmProgress.get(titleStatusKey("movie", id)) ?? []);
+    const markerTimes = type === "series"
+      ? allIds.flatMap((id) => {
+        const marker = markersOf(data)[id];
+        return marker ? [marker.updatedAt] : [];
+      })
+      : [];
+    const watchState = type === "movie" ? filmWatchState(data, allIds, remote) : undefined;
+    const historyOn = watchHistoryEnabled();
+    const watchedTimes = type === "movie"
+      ? allIds.flatMap((id) => {
+        const finishedAt = watchedOf(data)[titleStatusKey("movie", id)]?.finishedAt;
+        return [
+          ...(typeof finishedAt === "string" ? [finishedAt] : []),
+          ...(historyOn && watchState?.lastPlayed ? [watchState.lastPlayed] : []),
+        ];
+      })
+      : allIds.flatMap((id) => activity.episodePlays.get(id) ?? []);
+    const lastActivity = [...progressTimes, ...markerTimes, ...watchedTimes].reduce<string | undefined>((newest, value) =>
+      newest === undefined || Date.parse(value) > Date.parse(newest) ? value : newest, undefined);
+    const filmWatched = type === "movie"
+      && (Boolean(watchState?.watched)
+        || (watchState?.source === undefined && allIds.some((id) => films.has(id))));
+    const watchlist = watchlistOf(data);
+    const starred = allIds.some((id) => Object.prototype.hasOwnProperty.call(watchlist, titleStatusKey(type, id)));
+    return effectiveTitleStatus({
+      stored: storedStatusOf(titleStatusOf(data), type, allIds),
+      ...(lastActivity === undefined ? {} : { lastActivity }),
+      filmWatched,
+      started: progressTimes.length > 0 || markerTimes.length > 0 || watchedTimes.length > 0,
+      starred,
+    });
+  };
+  /** An unbound library title's status follows the plays of its files, which needs the
+   *  library's titles; a catalogue title's does not. */
+  const localStatusMemo = async (ids: readonly string[]): Promise<TitleStatusMemo | undefined> =>
+    ids[0]?.startsWith("local:") ? { units: await libraryUnits() } : undefined;
+  /** Removes the explicit statuses of a title that are older than `at`: a manual watched mark
+   *  takes over from them, and an unmark after it must not bring an older choice back. */
+  const retireStatusesBefore = (data: UserData, type: "movie" | "series", ids: readonly string[], at: Date): void => {
+    const all = titleStatusOf(data);
+    let next: Record<string, StoredTitleStatus> | undefined;
+    for (const [key, entry] of Object.entries(all)) {
+      if (!key.startsWith(`${type}:`) || !(Date.parse(entry.updatedAt) < at.getTime())) continue;
+      const related = ids.some((id) => key === titleStatusKey(type, id)) || entry.ids.some((id) => ids.includes(id));
+      if (!related) continue;
+      next ??= { ...all };
+      delete next[key];
+    }
+    if (next) data.titleStatus = next;
+  };
+  const titleStatusOfIds = (
+    req: express.Request,
+    type: "movie" | "series",
+    ids: readonly string[],
+    memo?: TitleStatusMemo,
+  ): TitleStatusAnswer => ({ enabled: true, ...statusOfData(dataOf(req), type, ids, memo) });
   const titleArtworks = new WeakMap<express.Request, {
     titles: Set<string>;
     metadata: Map<string, Promise<TitleArtwork>>;
@@ -431,8 +584,12 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     const type = String(req.body.type ?? "movie");
     const id = String(req.body.id ?? "").trim();
     if (!id) throw new AppError("Missing title id.", "err.missingTitleId");
+    if (type.length > WATCHLIST_TYPE_MAX || id.length > WATCHLIST_ID_MAX) {
+      throw new AppError("The request was invalid.", "err.invalidRequest", 400);
+    }
     const key = `${type}:${id}`;
     const wanted = Boolean(req.body.favorite);
+    const name = String(req.body.name ?? id).slice(0, WATCHLIST_NAME_MAX);
     const addonKey = typeof req.body.addonKey === "string" ? req.body.addonKey.trim() : "";
     // One title wears one star: clearing the catalogue's own clears the library paths that stand
     // for it too, or the star would come straight back from the other side.
@@ -442,7 +599,9 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       .filter((path) => { const title = titleOfPath(path, records, units); return Boolean(title && `${title.type}:${title.id}` === key); }));
     await updateData(req, (data) => {
       const all = { ...watchlistOf(data) };
-      if (wanted) all[key] = { type, id, name: String(req.body.name ?? id), poster: posterOf(req.body.poster), addedAt: new Date().toISOString(), ...(addonKey ? { addonKey } : {}) };
+      const existing = Object.prototype.hasOwnProperty.call(all, key);
+      if (wanted && !existing && Object.keys(all).length >= WATCHLIST_LIMIT) throw savedTitlesLimit(WATCHLIST_LIMIT);
+      if (wanted) all[key] = { type, id, name, poster: posterOf(req.body.poster), addedAt: new Date().toISOString(), ...(addonKey ? { addonKey } : {}) };
       else delete all[key];
       data.watchlist = all;
       if (starredPaths.size) data.favorites = data.favorites.filter((path) => !starredPaths.has(path));
@@ -764,6 +923,59 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     if (!resolved) return void res.json({ enabled: false });
     res.json(watchedTitleAnswer(dataOf(req), type, requested, resolved.ids));
   }));
+  app.get("/api/title-status/:type/:id", asyncRoute(async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    const type = String(req.params.type);
+    if (type !== "movie" && type !== "series") {
+      throw new AppError("The request is invalid.", "err.invalidRequest", 400);
+    }
+    const resolved = await watchedTitleIds(type, String(req.params.id), req);
+    if (!resolved) return void res.json({ enabled: false, status: null, explicit: false });
+    res.json(titleStatusOfIds(req, type, resolved.ids, await localStatusMemo(resolved.ids)));
+  }));
+  app.put("/api/title-status/:type/:id", asyncRoute(async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    const invalid = (): never => {
+      throw new AppError("The request is invalid.", "err.invalidRequest", 400);
+    };
+    const type = String(req.params.type);
+    if (type !== "movie" && type !== "series") return invalid();
+    const body: unknown = req.body;
+    if (!body || typeof body !== "object" || Array.isArray(body)) return invalid();
+    const value = body as Record<string, unknown>;
+    const status = value.status;
+    if (status !== null && !isTitleStatus(status)) return invalid();
+    if (value.name !== undefined && typeof value.name !== "string") return invalid();
+    const resolved = await watchedTitleIds(type as "movie" | "series", String(req.params.id), req);
+    if (!resolved) return invalid();
+    const titleType = type as "movie" | "series";
+    const name = typeof value.name === "string" ? value.name.trim().slice(0, 200) : "";
+    const units = (await localStatusMemo(resolved.ids))?.units;
+    // The same mark again is no write while it still holds. Once a play has made it older than
+    // the title's activity it no longer does, and marking it again has to restamp it.
+    await updateDataUnlessUnchanged(req, (data) => {
+      const all = { ...titleStatusOf(data) };
+      const current = statusOfData(data, titleType, resolved.ids, units ? { units } : undefined);
+      if (status !== null && current.explicit && current.status === status) return;
+      const related = Object.entries(all)
+        .filter(([key, entry]) => key.startsWith(`${titleType}:`)
+          && (resolved.ids.some((id) => key === titleStatusKey(titleType, id))
+            || entry.ids.some((id) => resolved.ids.includes(id))))
+        .map(([key]) => key);
+      if (status !== null && related.length === 0 && Object.keys(all).length >= TITLE_STATUS_LIMIT) throw savedTitlesLimit(TITLE_STATUS_LIMIT);
+      for (const key of related) delete all[key];
+      if (status !== null) {
+        all[titleStatusKey(titleType, resolved.ids[0]!)] = {
+          status,
+          updatedAt: new Date().toISOString(),
+          ids: resolved.ids,
+          ...(name ? { name } : {}),
+        };
+      }
+      data.titleStatus = all;
+    }, (before, after) => isDeepStrictEqual(before.titleStatus ?? {}, after.titleStatus ?? {}));
+    res.json({ enabled: true, ...statusOfData(dataOf(req), titleType, resolved.ids, units ? { units } : undefined) });
+  }));
   app.post("/api/watched", asyncRoute(async (req, res) => {
     const invalid = (): never => {
       throw new AppError("The request is invalid.", "err.invalidRequest", 400);
@@ -811,6 +1023,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       await updateData(req, (data) => {
         const wasWatched = !markWatched && queueMark && isFilmWatched(data, ids);
         const changed = markItem(data, "movie", ids, 0, 0, markWatched, now);
+        if (changed && markWatched) retireStatusesBefore(data, "movie", ids, now);
         if (changed && markWatched && queueMark) {
           queued += queueTrackerSend(data, linkedTrackers(userId), {
             kind: "movie",
@@ -884,6 +1097,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       for (const item of targets) {
         const wasWatched = !markWatched && queueMark && isEpisodeWatched(data, ids, item.season, item.episode);
         const changed = markItem(data, "episode", ids, item.season, item.episode, markWatched, now);
+        if (changed && markWatched) retireStatusesBefore(data, "series", ids, now);
         if (changed && markWatched && queueMark) {
           queued += queueTrackerSend(data, providers, {
             kind: "episode",
@@ -1655,7 +1869,9 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
         progress: { position: entry.position, duration: entry.duration }, favorite: favorites.has(key),
         seriesKey: series?.key,
         ...(seriesPath ? { seriesPath } : {}),
-        ...(identity ? { identity } : {}),
+        // A film's file has no series status: only a file outside every film unit gets the show's id.
+        ...(identity ? { identity }
+          : unitFor(libraryKey(key), units)?.kind === "movie" ? {} : { localTitle: localSeriesId(libraryKey(key), units) }),
         ...(series?.name ? { series: { name: series.name } } : {}) }];
     }));
     // One tile per show before the filters, the sort and the slice, so `total` and the paging
@@ -1684,7 +1900,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
   };
   app.get("/api/library/resume", asyncRoute(async (req, res) => {
     const result = await libraryResumeItems(req);
-    res.json({ path: ":resume", items: result.items.map(({ backfill: _backfill, seriesKey: _seriesKey, seriesPath: _seriesPath, identity: _identity, ...item }) => item), total: result.total, pending: result.pending });
+    res.json({ path: ":resume", items: result.items.map(({ backfill: _backfill, seriesKey: _seriesKey, seriesPath: _seriesPath, identity: _identity, localTitle: _localTitle, ...item }) => item), total: result.total, pending: result.pending });
   }));
 
   app.get("/api/library/favorites", asyncRoute(async (req, res) => {
@@ -1720,7 +1936,26 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     res.json({ path: ":favorites", items: page.map(({ backfill: _backfill, ...item }) => item), total: ordered.length, pending: page.some((item) => !item.poster || !item.wide || item.backfill) });
   }));
 
-  return { progressRows, libraryResumeItems, titleArtwork, favoritesPage, pathVisible, drawnStarKeys: async (req) => {
+  const droppedTitles = (req: express.Request): Map<string, string> => {
+    const all = titleStatusOf(dataOf(req));
+    const index = droppedIndex(all);
+    for (const [key, entry] of Object.entries(all)) {
+      if (entry.status !== "dropped") continue;
+      const type = key.startsWith("movie:") ? "movie" : key.startsWith("series:") ? "series" : undefined;
+      if (!type) continue;
+      for (const id of entry.ids) {
+        const identity = titleIdentity(type, id);
+        for (const alias of [identity.canonical, ...identity.aliases]) {
+          const aliasKey = titleStatusKey(type, alias);
+          const current = index.get(aliasKey);
+          if (!current || Date.parse(entry.updatedAt) > Date.parse(current)) index.set(aliasKey, entry.updatedAt);
+        }
+      }
+    }
+    return index;
+  };
+
+  return { progressRows, libraryResumeItems, titleArtwork, favoritesPage, pathVisible, titleStatusOfIds, droppedTitles, drawnStarKeys: async (req) => {
     const drawn = new Set<string>();
     await favoritesEntries(req, { onHome: true, drawnStars: drawn });
     return [...drawn];

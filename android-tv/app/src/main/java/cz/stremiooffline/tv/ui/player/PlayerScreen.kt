@@ -9,7 +9,10 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
 import android.os.PowerManager
+import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -19,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -64,10 +68,12 @@ import java.util.UUID
 import cz.stremiooffline.tv.R
 import cz.stremiooffline.tv.catalog.ProgressKey
 import cz.stremiooffline.tv.catalog.Streams
+import cz.stremiooffline.tv.data.PictureZoomSteps
 import cz.stremiooffline.tv.data.RemoteItemContext
 import cz.stremiooffline.tv.data.AddonDto
 import cz.stremiooffline.tv.data.AddonSubtitleDto
 import cz.stremiooffline.tv.data.IntroSegmentsDto
+import cz.stremiooffline.tv.data.NetworkPlace
 import cz.stremiooffline.tv.data.SettingsResponse
 import cz.stremiooffline.tv.data.StreamDto
 import cz.stremiooffline.tv.data.TvApi
@@ -82,6 +88,7 @@ import cz.stremiooffline.tv.playback.PlaybackController
 import cz.stremiooffline.tv.playback.PlaybackDiagnostics
 import cz.stremiooffline.tv.playback.PlaybackError
 import cz.stremiooffline.tv.playback.PlaybackMode
+import cz.stremiooffline.tv.playback.PlaybackState
 import cz.stremiooffline.tv.playback.PlayerTrack
 import cz.stremiooffline.tv.playback.PlayerTrackGroup
 import cz.stremiooffline.tv.playback.Progress
@@ -94,6 +101,7 @@ import cz.stremiooffline.tv.playback.VersionProgress
 import cz.stremiooffline.tv.playback.VttCue
 import cz.stremiooffline.tv.playback.SegmentKind
 import cz.stremiooffline.tv.playback.StillWatchingContinue
+import cz.stremiooffline.tv.live.BindLivePlayer
 import cz.stremiooffline.tv.playback.StillWatchingGate
 import cz.stremiooffline.tv.playback.stillWatchingContinue
 import cz.stremiooffline.tv.playback.fitSegments
@@ -137,6 +145,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.android.awaitFrame
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -172,6 +181,8 @@ fun PlayerScreen(
 ) {
   val context = LocalContext.current
   val deviceStreamSort = remember(context) { TvPreferences(context).deviceStreamSort }
+  val deviceStreamSortAway = remember(context) { TvPreferences(context).deviceStreamSortAway }
+  val away by NetworkPlace.away.collectAsState()
   val lifecycle = LocalLifecycleOwner.current.lifecycle
   // The device's own decoders decide the routing and the labels; "Prefer server conversion" only
   // changes the lists the start sends, so the server treats the TV like a browser.
@@ -194,6 +205,7 @@ fun PlayerScreen(
 
   val nightAudio = rememberNightAudio()
   val pictureFill = rememberPictureFill()
+  val pictureZoom = rememberPictureZoom()
   val exoPlayer = remember(api, nightAudio.processor) { createPlayer(context, api.http, nightAudio.processor) }
   val mediaSession = remember(exoPlayer) {
     MediaSession.Builder(context, exoPlayer).setId("stremio-offline-tv-${UUID.randomUUID()}").build()
@@ -205,6 +217,7 @@ fun PlayerScreen(
   // next start restarts that episode instead of the title the player was opened on.
   var currentTarget by remember(target) { mutableStateOf(target) }
   var loadedUrl by remember(exoPlayer) { mutableStateOf<String?>(null) }
+  var loadedSession by remember(exoPlayer) { mutableStateOf<String?>(null) }
   var playerStartAt by remember { mutableStateOf<Double?>(null) }
   var playing by remember { mutableStateOf(false) }
   // The intent to play: true from the start, so the OSD offers Pause while the video is still buffering.
@@ -221,6 +234,7 @@ fun PlayerScreen(
   var startPaused by remember { mutableStateOf(false) }
   // The window lost its target while a screensaver or another activity covered it.
   var reclaimFocus by remember { mutableIntStateOf(0) }
+  var steered by remember { mutableStateOf<SteeredSeek?>(null) }
   var settings by remember { mutableStateOf(SettingsResponse()) }
   var rawSegments by remember(target.key) { mutableStateOf<IntroSegmentsDto?>(null) }
   val segments = remember(rawSegments, state.duration) { fitSegments(rawSegments, state.duration) }
@@ -305,7 +319,9 @@ fun PlayerScreen(
   var playedStream by remember { mutableStateOf<StreamDto?>(null) }
   // The correction lives with this playback, not beyond it.
   var delaySeconds by remember(target.key) { mutableDoubleStateOf(0.0) }
+  val autoSyncState = remember(target.key) { SubtitleAutoSyncState() }
   var cues by remember { mutableStateOf<List<VttCue>>(emptyList()) }
+  var failedSubtitle by remember { mutableStateOf<String?>(null) }
   val sourceFilters = remember(target.key) { SourceFilterState() }
   BindSourceProfiles(api.takeIf { catalogue }, sourceFilters)
   LaunchedEffect(api, target.key) {
@@ -332,7 +348,7 @@ fun PlayerScreen(
     replacementSources = OfferedSources(Streams.deduped(target.initialSources ?: target.remoteSources))
     replacementSourcesLoading = true
     scope.launch {
-      LibraryPlaySources(api, catalogue, unknownProviderLabel, deviceStreamSort).load(target) {
+      LibraryPlaySources(api, catalogue, unknownProviderLabel, deviceStreamSort, deviceStreamSortAway, away).load(target) {
         if (epoch != replacementSourcesEpoch) return@load
         replacementSources = it
         replacementSourcesLoading = it.loading
@@ -451,6 +467,7 @@ fun PlayerScreen(
     nextCard = false
     ended = false
     delaySeconds = 0.0
+    autoSyncState.clear()
     cues = emptyList()
     autoSkipped.clear()
     previousPosition = 0.0
@@ -695,7 +712,7 @@ fun PlayerScreen(
     val startedAt = clock()
     return scope.launch {
       var renewed = false
-      LibraryPlaySources(api, catalogue, unknownProviderLabel, deviceStreamSort).load(from, renew = true) { found ->
+      LibraryPlaySources(api, catalogue, unknownProviderLabel, deviceStreamSort, deviceStreamSortAway, away).load(from, renew = true) { found ->
         if (epoch != renewalEpoch) return@load
         found.streams.forEach { if (it.sourceId.isNotBlank()) listedAt[it.sourceId] = startedAt }
         renewedSources = found
@@ -724,8 +741,15 @@ fun PlayerScreen(
     ?: playedStream?.let { played -> offeredSources.firstOrNull { sameSource(played, it) } }
   SideEffect { if (playingSource != null) playedStream = playingSource }
   val sourceProfileIds = sourceFilters.profiles.map { it.id }.filter { it.isNotBlank() }
-  val effectiveStreamSort = Streams.effectiveSort(settings.streamSort, deviceStreamSort, sourceProfileIds)
-  val filters = sourceFilters.filters(effectiveStreamSort)
+  val sortOrders = Streams.effectiveOrders(
+    account = settings.streamSort,
+    accountAway = settings.streamSortAway,
+    device = deviceStreamSort,
+    deviceAway = deviceStreamSortAway,
+    profileIds = sourceProfileIds,
+    away = away,
+  )
+  val filters = sourceFilters.filters(sortOrders.order)
   val lists = remember(offeredSources, sourceAddons, filters, settings, currentTarget.remoteItem, unknownProviderLabel) {
     playerSourceLists(
       offered = offeredSources,
@@ -762,6 +786,7 @@ fun PlayerScreen(
     // fresh session would have taken: a switch keeps what is on screen, position and language alike,
     // and the server is told the same choices.
     val trackChoice = controller.trackPreferences()
+    val seeks = controller.seekCount
     title = target.title
     currentTarget = target
     scope.launch {
@@ -786,6 +811,7 @@ fun PlayerScreen(
         stableKey = target.stableKey,
         shuffle = target.shuffle != null && target.remoteItem == null,
         keepRunning = true,
+        seeksBefore = seeks,
       )
       pendingSwitch = controller.lastSwitch
     }
@@ -821,8 +847,9 @@ fun PlayerScreen(
 
   /** Choosing a row: the one already playing only closes the panel, any other starts a new session. */
   fun chooseSource(stream: StreamDto) {
+    // A phone chooses while the panel may be closed; the focus stays where it is then.
+    if (sourcesOpen) restoreFocus = sourcesFocus
     sourcesOpen = false
-    restoreFocus = sourcesFocus
     // The row that plays: a switch still on its way to another one is given up.
     if (playingSource === stream) {
       if (switchTarget != null) dropPendingSwitch(restore = true)
@@ -835,7 +862,7 @@ fun PlayerScreen(
     switchTarget = target
     switchStream = stream
     expiredRetried = false
-    switchAt = controller.position
+    switchAt = controller.shownPosition
     startSwitch(target, switchAt)
   }
 
@@ -1029,11 +1056,42 @@ fun PlayerScreen(
       remoteItem = episode.remoteItem,
       stableKey = episode.stableKey,
       shuffle = episode.shuffle != null && episode.remoteItem == null,
+      at = episode.startAt,
+      trackChoice = episode.trackChoice,
     )
   }
 
+  BindLivePlayer(
+    controller = controller,
+    player = exoPlayer,
+    target = currentTarget,
+    title = title,
+    next = nextEpisode?.title,
+    waiting = advancing,
+    ended = ended,
+    onInput = stillWatching::noteInput,
+    onSeek = {
+      steered = it
+      timelinePosition = controller.shownPosition
+      // Someone is watching, and wants to go on from there.
+      if (stillAsk) {
+        stillAsk = false
+        upNextTrigger.dismiss()
+        exoPlayer.play()
+      }
+    },
+    onNext = { startNext() },
+    onLeave = leave,
+    sources = panelSources,
+    playingSource = playingSource,
+    onSource = { chooseSource(it) },
+  )
+
   LaunchedEffect(exoPlayer, state.revision) {
     val url = state.url?.let(api::url) ?: return@LaunchedEffect
+    // A seek inside what is already loaded leaves the pause alone; anything newly opened plays.
+    val moved = loadedUrl != null && (loadedSession == state.sessionId || state.recovered)
+    loadedSession = state.sessionId
     if (url != loadedUrl) {
       loadedUrl = url
       if (state.playlist) {
@@ -1049,9 +1107,9 @@ fun PlayerScreen(
       exoPlayer.prepare()
     }
     val target = playerStartAt ?: state.target
-    exoPlayer.seekTo(((target - state.offset).coerceAtLeast(0.0) * 1000).toLong())
+    exoPlayer.seekTo(playerStartMs(target, state))
     playerStartAt = null
-    exoPlayer.playWhenReady = !startPaused
+    if (startPaused || !moved) exoPlayer.playWhenReady = !startPaused
     startPaused = false
     applyTracks()
   }
@@ -1071,6 +1129,8 @@ fun PlayerScreen(
   }
 
   DisposableEffect(exoPlayer) {
+    // What the player still says about a stream the controller has already replaced is not news.
+    fun outdated() = loadedUrl != controller.state.value.url?.let(api::url)
     val listener = object : Player.Listener {
       override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
         wantsPlay = playWhenReady
@@ -1084,6 +1144,7 @@ fun PlayerScreen(
       override fun onPlaybackStateChanged(playbackState: Int) {
         if (playbackState == Player.STATE_READY) controller.onPlayerReady()
         if (playbackState == Player.STATE_ENDED) {
+          if (outdated()) return
           controller.onEnded { ended = true }
         } else if (playbackState != Player.STATE_IDLE) {
           ended = false
@@ -1099,6 +1160,7 @@ fun PlayerScreen(
       }
 
       override fun onPlayerError(error: PlaybackException) {
+        if (outdated()) return
         val details = playerErrorDetails(error, controller.position.toLong())
         when {
           isDecoderError(error) -> controller.onDecoderError(details)
@@ -1208,6 +1270,26 @@ fun PlayerScreen(
   val addonChoice = state.subtitle as? SubtitleChoice.Addon
   val sidecarActive = sidecar != null && embeddedChoice != null
   val resolvedAddonId = addonChoice?.let { state.subtitleIds[it.subtitleId] ?: it.subtitleId }
+  // A library view or a Continue card offers no source rows, so the file the target names stands in.
+  // A source chosen in the player becomes the played row, and then no path is guessed; the server
+  // answers "unsupported" for anything but a library file anyway.
+  val localPlayedPath = playedStream?.let { played -> played.localPath?.takeIf { Streams.isLocalStream(played) } }
+    ?: currentTarget.path?.takeIf { playedStream == null }
+  val autoSyncKey = addonChoice?.subtitleId?.takeIf { localPlayedPath != null }?.let {
+    "$it|$localPlayedPath|${state.audioTrackIndex}"
+  }
+  val autoSync = bindSubtitleAutoSync(
+    api = api,
+    holder = autoSyncState,
+    enabled = settings.subtitleAutoSync,
+    key = autoSyncKey,
+    sessionId = state.sessionId,
+    subtitleId = resolvedAddonId,
+    listed = addonChoice?.let { choice -> state.addonSubtitles.firstOrNull { it.subtitleId == choice.subtitleId } },
+    audioTrack = state.audioTrackIndex,
+  )
+  val autoSyncSync = autoSync.sync
+  val autoSyncStretch = autoSync.stretch
 
   // The sidecar is polled the way the web watches it; a 404 only means "come back". It stops while
   // the app is in the background, where the session is gone, and resumes with the new one.
@@ -1245,26 +1327,57 @@ fun PlayerScreen(
     if (state.sidecarPending) cues = emptyList()
   }
 
-  // An addon subtitle is read once, and again whenever the delay moves it or a new session starts.
-  LaunchedEffect(resumed, addonChoice, resolvedAddonId, delaySeconds, state.offset) {
+  // An addon subtitle is read once, and again whenever its timing or source changes.
+  LaunchedEffect(
+    resumed,
+    addonChoice,
+    resolvedAddonId,
+    delaySeconds,
+    state.offset,
+    autoSyncSync,
+    autoSyncStretch,
+  ) {
     if (!resumed || addonChoice == null || resolvedAddonId == null) return@LaunchedEffect
+    failedSubtitle = null
     cues = emptyList()
     // The language it is listed under, else the one asked for: a file that is not Unicode is
     // read by the server in that language's code page.
     val lang = state.addonSubtitles.firstOrNull { it.subtitleId == addonChoice.subtitleId }?.lang ?: settings.subtitleLanguage
-    val text = runCatching { api.subtitleText(resolvedAddonId, state.offset, delaySeconds, lang) }.getOrNull() ?: return@LaunchedEffect
+    val text = runCatching {
+      api.subtitleText(resolvedAddonId, state.offset, delaySeconds, lang, autoSyncSync, autoSyncStretch)
+    }.getOrNull()
+    if (text == null) {
+      ensureActive()
+      failedSubtitle = addonChoice.subtitleId
+      return@LaunchedEffect
+    }
     cues = absoluteCues(parseVtt(text), state.offset)
   }
 
   // A replay's addon subtitle is read once per session, offset and delay, and kept for the next skip.
-  LaunchedEffect(resumed, subtitleReplay.source, state.subtitleIds, state.offset, delaySeconds) {
+  LaunchedEffect(
+    resumed,
+    subtitleReplay.source,
+    state.subtitleIds,
+    state.offset,
+    delaySeconds,
+    autoSyncSync,
+    autoSyncStretch,
+  ) {
     val subtitle = (subtitleReplay.source as? ReplaySource.Addon)?.subtitle
     if (!resumed || subtitle == null) return@LaunchedEffect
     val resolvedId = state.subtitleIds[subtitle.subtitleId] ?: subtitle.subtitleId
-    val key = "$resolvedId|${state.offset}|$delaySeconds"
+    val key = "$resolvedId|${state.offset}|$delaySeconds|$autoSyncSync|$autoSyncStretch"
     if (subtitleReplay.addonCuesKey() == key) return@LaunchedEffect
     val text = runCatching {
-      api.subtitleText(resolvedId, state.offset, delaySeconds, subtitle.lang ?: settings.subtitleLanguage)
+      api.subtitleText(
+        resolvedId,
+        state.offset,
+        delaySeconds,
+        subtitle.lang ?: settings.subtitleLanguage,
+        autoSyncSync,
+        autoSyncStretch,
+      )
     }.getOrNull() ?: return@LaunchedEffect
     subtitleReplay.onAddonCues(key, absoluteCues(parseVtt(text), state.offset))
   }
@@ -1304,6 +1417,8 @@ fun PlayerScreen(
           } else {
             AppLog.info("Screensaver stop")
             exoPlayer.pause()
+            // A source still on its way would start behind the screensaver.
+            if (loadedUrl == null) startPaused = true
           }
         }
         Lifecycle.Event.ON_START -> {
@@ -1398,7 +1513,7 @@ fun PlayerScreen(
     if (failure.discovery) stringResource(R.string.media_server_error)
     else stringResource(R.string.media_server_group_failed, failure.labels.joinToString(", "))
   }
-  val qualityText = qualityLabel(quality)
+  val qualityText = qualityLabel(quality, state.limit)
   val segment = activeSegment(segments, position)
   val skipLabel = when (segment?.kind) {
     SegmentKind.Intro -> stringResource(R.string.player_skip_intro)
@@ -1417,6 +1532,7 @@ fun PlayerScreen(
   val sourcesShown = state.started && (offeredSources.isNotEmpty() || sourcesAsking)
   val qualityShown = state.started
 
+  var controlsUp by remember { mutableStateOf(false) }
   val subtitleLook = effectiveSubtitleLook(settings, hdr = state.playing?.hdr != null)
   PlayerOverlayShell(
     position = timelinePosition,
@@ -1429,6 +1545,8 @@ fun PlayerScreen(
     eyebrow = if (state.started) stringResource(pathLabel(diagPath(state.mode, state.copyAudio))) else "",
     playFocus = playFocus,
     reclaimFocus = reclaimFocus,
+    steered = steered,
+    moving = { controller.movingOnServer },
     seekKept = state.seekKept,
     trackKept = state.trackKept,
     sourceKept = sourceKept,
@@ -1489,6 +1607,7 @@ fun PlayerScreen(
     diagnosticsLabel = stringResource(R.string.diag_title),
     diagnosticsFocus = diagnosticsFocus,
     subtitleText = subtitleText,
+    onControls = { controlsUp = it },
     subtitleLook = subtitleLook ?: DEFAULT_SUBTITLE_LOOK,
     speed = speed.effective,
     modifier = Modifier.onPreviewKeyEvent { event ->
@@ -1507,6 +1626,9 @@ fun PlayerScreen(
           capabilities = capabilities,
           delay = delaySeconds,
           delayEnabled = delayEnabled,
+          autoSyncLine = autoSync.line,
+          onUndoAutoSync = autoSync.onUndo,
+          subtitleFailed = addonChoice != null && failedSubtitle == addonChoice.subtitleId,
           onAudio = { controller.selectAudio(it) },
           onSubtitle = { controller.selectSubtitle(it) },
           onDelay = { delaySeconds = SubtitleDelay.nudge(delaySeconds, it) },
@@ -1518,7 +1640,7 @@ fun PlayerScreen(
           nightAudio = nightAudio.on,
           nightAudioHeld = soundPassesThrough(state.mode, state.copyAudio, state.audioTrack?.codec, capabilities),
           onNightAudio = {
-            val current = absolutePlayerPosition(exoPlayer.currentPosition, state.offset)
+            val current = absolutePlayerPosition(exoPlayer.currentPosition, state.streamStart)
             controller.onPlayerPosition(exoPlayer.currentPosition / 1000.0)
             playerStartAt = current
             startPaused = !wantsPlay
@@ -1566,7 +1688,27 @@ fun PlayerScreen(
             sourcesOpen = false
             restoreFocus = sourcesFocus
           },
-          default = Streams.pickDefaultStream(panelSources),
+          // At home the marked default stays the first playable row, as before; only while the
+          // away order is in force does it follow the rule and fall back to the home pick.
+          default = if (sortOrders.awayInForce && sourceFilters.isDefaultSort()) {
+            Streams.pickDefaultStream(
+              panelSources,
+              ruleId = Streams.ruleIdOf(filters.sort),
+              fallback = Streams.homeFallback(filters, sortOrders.home, sourceProfileIds) { homeFilters ->
+                playerSourceLists(
+                  offered = offeredSources,
+                  target = currentTarget,
+                  addons = sourceAddons,
+                  filters = homeFilters,
+                  preferredLanguage = settings.audioLanguage ?: "en",
+                  showTorrents = settings.realDebridConfigured,
+                  unknownProviderLabel = unknownProviderLabel,
+                ).rows
+              },
+            )
+          } else {
+            Streams.pickDefaultStream(panelSources)
+          },
           chosen = playingSource,
           playing = playingSource,
           asking = sourcesAsking,
@@ -1574,7 +1716,15 @@ fun PlayerScreen(
           emptyText = stringResource(R.string.sources_none),
           failureText = stringResource(R.string.tv_load_error),
           remoteNote = remoteFailureNote,
-          ruleNoteProfileId = sourceFilters.noteProfileId(effectiveStreamSort) ?: currentRuleNoteProfileId,
+          ruleNoteProfileId = sourceFilters.noteProfileId(sortOrders.order) ?: currentRuleNoteProfileId,
+          awayOrder = if (offeredSources.size > 1 && sortOrders.awayInForce && sourceFilters.isDefaultSort()) {
+            stringResource(
+              R.string.sources_away_order,
+              chips.firstOrNull { it.key == "sort" }?.value.orEmpty(),
+            )
+          } else {
+            null
+          },
           filters = if (offeredSources.size > 1) chips else emptyList(),
           onFilterSelect = sourceFilters::select,
           countText = if (offeredSources.size > 1) {
@@ -1591,6 +1741,7 @@ fun PlayerScreen(
       if (qualityOpen && state.error == null) {
         PlayerQualityPanel(
           choice = quality,
+          limit = state.limit,
           onOriginal = { chooseQuality(null) },
           onHeight = { chooseQuality(it) },
           onForce = {
@@ -1608,6 +1759,9 @@ fun PlayerScreen(
           onSpeedStep = speed::step,
           fill = pictureFill.on,
           onFill = pictureFill::toggle,
+          zoom = pictureZoom.percent,
+          onZoomStep = pictureZoom::step,
+          onZoomCycle = pictureZoom::cycle,
         )
       }
 
@@ -1727,7 +1881,7 @@ fun PlayerScreen(
       }
     },
   ) {
-    PlayerVideoSurface(exoPlayer, subtitleLook, pictureFill.on)
+    PlayerVideoSurface(exoPlayer, subtitleLook, controlsUp, pictureFill.on, pictureZoom.percent)
 
     if (state.error == null && (!state.started || advancing || state.switching)) LoadingOverlay(title = if (advancing) currentNext?.title ?: title else title)
   }
@@ -1783,6 +1937,15 @@ internal fun enabledNightAudio(processor: NightAudioProcessor?): NightAudioProce
 
 internal fun absolutePlayerPosition(currentMs: Long, offset: Double): Double =
   offset + currentMs.coerceAtLeast(0L) / 1000.0
+
+/**
+ * The player's own position for the film time [target]. A conversion's playlist is still growing,
+ * and there Media3 takes exactly 0 for "no position asked" and starts near the live end instead.
+ */
+internal fun playerStartMs(target: Double, state: PlaybackState): Long {
+  val ms = ((target - state.streamStart).coerceAtLeast(0.0) * 1000).toLong()
+  return if (state.playlist && state.mode != PlaybackMode.Direct) ms.coerceAtLeast(1L) else ms
+}
 
 /**
  * The media keys work whether or not the OSD is up; a null answer means the key is not ours. Back
@@ -2064,7 +2227,8 @@ internal fun remoteSelectedSubtitles(target: PlayTarget, offered: List<StreamDto
 
 /** The picture: Media3's view, which also draws embedded text tracks in direct play in [subtitleLook]. */
 @Composable
-private fun PlayerVideoSurface(exoPlayer: ExoPlayer, subtitleLook: SubtitleLook?, fill: Boolean) {
+private fun PlayerVideoSurface(exoPlayer: ExoPlayer, subtitleLook: SubtitleLook?, lifted: Boolean, fill: Boolean, zoom: Int) {
+  val subtitlePlace = rememberUpdatedState(subtitleLook to lifted)
   AndroidView(
     factory = { ctx ->
       PlayerView(ctx).apply {
@@ -2073,6 +2237,13 @@ private fun PlayerVideoSurface(exoPlayer: ExoPlayer, subtitleLook: SubtitleLook?
         isFocusable = false
         isFocusableInTouchMode = false
         descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        // The zoomed frame is sized from the view's own size, which is known only once it is laid out.
+        addOnLayoutChangeListener { changed, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+          if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
+            changed.post { zoomPicture(changed as PlayerView, (changed.tag as? Int) ?: PictureZoomSteps.OFF) }
+          }
+        }
+        keepSubtitlesPadded(this) { subtitlePlace.value }
       }
     },
     update = { view ->
@@ -2082,8 +2253,11 @@ private fun PlayerVideoSurface(exoPlayer: ExoPlayer, subtitleLook: SubtitleLook?
       } else {
         AspectRatioFrameLayout.RESIZE_MODE_FIT
       }
-      placeSubtitles(view, fill)
+      view.tag = zoom
+      zoomPicture(view, zoom)
+      placeSubtitles(view, fill || zoom > PictureZoomSteps.OFF)
       view.subtitleView?.let { applySubtitleLook(it, subtitleLook) }
+      padSubtitles(view, subtitleLook, lifted)
     },
     modifier = Modifier.fillMaxSize(),
   )
@@ -2095,6 +2269,40 @@ private fun PlayerVideoSurface(exoPlayer: ExoPlayer, subtitleLook: SubtitleLook?
  * the screen they move to the overlay, which keeps the view's own bounds, and they go back into
  * the frame, under the buffering spinner, when it does not.
  */
+/**
+ * Enlarges the picture by [percent] around its centre: the content frame is sized past the view and
+ * Media3 fits or fills the picture into that larger box, so the edges fall outside the screen. The
+ * frame is sized rather than scaled because a SurfaceView does not follow a view's scale on older
+ * televisions; this is the same overflow Media3's own ZOOM mode lays out for Fill screen.
+ */
+internal fun zoomPicture(view: PlayerView, percent: Int) {
+  val frame = view.findViewById<View>(androidx.media3.ui.R.id.exo_content_frame) ?: return
+  val params = frame.layoutParams as? FrameLayout.LayoutParams ?: return
+  val zoomed = percent > PictureZoomSteps.OFF && view.width > 0 && view.height > 0
+  val width = if (zoomed) view.width * percent / 100 else ViewGroup.LayoutParams.MATCH_PARENT
+  val height = if (zoomed) view.height * percent / 100 else ViewGroup.LayoutParams.MATCH_PARENT
+  if (params.width == width && params.height == height && params.gravity == Gravity.CENTER) return
+  params.width = width
+  params.height = height
+  params.gravity = Gravity.CENTER
+  frame.layoutParams = params
+}
+
+/** The padding is a fraction of the lines' own height, which changes when they move between the
+ *  picture and the whole screen and is known only once they are laid out there. */
+internal fun keepSubtitlesPadded(view: PlayerView, place: () -> Pair<SubtitleLook?, Boolean>) {
+  view.subtitleView?.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+    if (bottom - top != oldBottom - oldTop) place().let { (look, lifted) -> padSubtitles(view, look, lifted) }
+  }
+}
+
+internal fun padSubtitles(view: PlayerView, look: SubtitleLook?, lifted: Boolean) {
+  val subtitles = view.subtitleView ?: return
+  subtitles.setBottomPaddingFraction(
+    subtitlePadding(look, lifted, view.height, subtitles.height, view.resources.displayMetrics.density),
+  )
+}
+
 internal fun placeSubtitles(view: PlayerView, fill: Boolean) {
   val subtitles = view.subtitleView ?: return
   val frame = view.findViewById<ViewGroup>(androidx.media3.ui.R.id.exo_content_frame) ?: return

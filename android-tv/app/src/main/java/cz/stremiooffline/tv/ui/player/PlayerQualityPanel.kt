@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import cz.stremiooffline.tv.R
+import cz.stremiooffline.tv.data.PictureZoomSteps
 import cz.stremiooffline.tv.playback.QualityChoice
 import cz.stremiooffline.tv.ui.catalog.PanelOption
 import cz.stremiooffline.tv.ui.catalog.SidePanel
@@ -26,6 +27,7 @@ const val TagQualityPanel = "quality_panel"
 const val TagQualityForceNote = "quality_force_note"
 const val TagSpeedRow = "quality_speed"
 const val TagFillRow = "quality_fill"
+const val TagZoomRow = "quality_zoom"
 
 fun qualityRowTag(name: String): String = "quality_row_$name"
 
@@ -34,13 +36,19 @@ val QUALITY_HEIGHTS = listOf(1080, 720, 480)
 
 /** The current choice as the button and the panel row name it. `1080p` is a format, not a word. */
 @Composable
-internal fun qualityLabel(choice: QualityChoice): String = when (choice) {
-  QualityChoice.Original -> stringResource(R.string.player_quality_original)
+internal fun qualityLabel(choice: QualityChoice, limit: Int? = null): String = when (choice) {
+  QualityChoice.Original -> originalLabel(limit)
   QualityChoice.P1080 -> "1080p"
   QualityChoice.P720 -> "720p"
   QualityChoice.P480 -> "480p"
   QualityChoice.Force -> stringResource(R.string.tv_force_conversion)
 }
+
+/** Original, or the automatic choice the server caps away from home. */
+@Composable
+private fun originalLabel(limit: Int?): String =
+  if (limit == null) stringResource(R.string.player_quality_original)
+  else stringResource(R.string.player_quality_auto_limited, limit.toString())
 
 /**
  * The Quality panel: the playback speed, Fill screen, the server's own choice, three real
@@ -63,6 +71,13 @@ fun PlayerQualityPanel(
   onSpeedStep: (Int) -> Unit = {},
   fill: Boolean = false,
   onFill: () -> Unit = {},
+  /** The picture's zoom in percent, 100 for none; LEFT and RIGHT step it, OK goes round. */
+  zoom: Int = PictureZoomSteps.OFF,
+  onZoomStep: (Int) -> Unit = {},
+  onZoomCycle: () -> Unit = {},
+  /** The server's away-from-home cap. Rows above it stay selectable, so focus never skips a row,
+   *  but say that the server plays them at the cap. */
+  limit: Int? = null,
 ) {
   val chosenHeight = when (choice) {
     QualityChoice.P1080 -> 1080
@@ -113,8 +128,27 @@ fun PlayerQualityPanel(
       onClick = onFill,
       modifier = Modifier.testTag(TagFillRow),
     )
+    val zoomValue = if (zoom <= PictureZoomSteps.OFF) stringResource(R.string.player_zoom_off) else formatZoom(zoom, locale)
+    val zoomNote = stringResource(R.string.player_zoom_note)
     PanelOption(
-      text = stringResource(R.string.player_quality_original),
+      text = stringResource(R.string.player_zoom),
+      supportingText = "$zoomValue · $zoomNote",
+      selected = zoom > PictureZoomSteps.OFF,
+      onClick = onZoomCycle,
+      modifier = Modifier
+        .testTag(TagZoomRow)
+        .onPreviewKeyEvent { event ->
+          val step = when (event.key) {
+            Key.DirectionLeft -> -1
+            Key.DirectionRight -> 1
+            else -> return@onPreviewKeyEvent false
+          }
+          if (event.type == KeyEventType.KeyDown) onZoomStep(step)
+          true
+        },
+    )
+    PanelOption(
+      text = originalLabel(limit),
       onClick = onOriginal,
       selected = choice == QualityChoice.Original,
       modifier = row(0).testTag(qualityRowTag("original")),
@@ -122,6 +156,7 @@ fun PlayerQualityPanel(
     QUALITY_HEIGHTS.forEachIndexed { offset, height ->
       PanelOption(
         text = "${height}p",
+        supportingText = if (limit != null && height > limit) stringResource(R.string.player_quality_above_limit) else null,
         onClick = { onHeight(height) },
         selected = chosenHeight == height,
         modifier = row(offset + 1).testTag(qualityRowTag(height.toString())),
@@ -142,3 +177,7 @@ fun PlayerQualityPanel(
     )
   }
 }
+
+/** A zoom step as the viewer's language writes a percentage, "120 %" or "120%". */
+internal fun formatZoom(percent: Int, locale: java.util.Locale): String =
+  java.text.NumberFormat.getPercentInstance(locale).format(percent / 100.0)

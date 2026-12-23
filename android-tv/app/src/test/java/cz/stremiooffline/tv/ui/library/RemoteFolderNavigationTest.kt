@@ -14,10 +14,13 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
+import cz.stremiooffline.tv.data.ApiError
+import cz.stremiooffline.tv.data.ApiFailure
 import cz.stremiooffline.tv.data.RemoteItemDto
 import cz.stremiooffline.tv.data.RemoteItemsPageDto
 import cz.stremiooffline.tv.data.RemoteLibraryDto
 import cz.stremiooffline.tv.ui.FakeTvApi
+import cz.stremiooffline.tv.ui.components.TagLoadErrorRetry
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -145,6 +148,30 @@ class RemoteFolderNavigationTest {
     compose.waitForIdle()
     compose.onNodeWithTag(remoteItemTag("m1")).assertIsFocused()
     assertEquals(2, api.remoteBrowseRequests.size)
+  }
+
+  @Test
+  fun `a level that failed to load puts the remote on Try again`() {
+    val api = FakeTvApi()
+    api.remoteLibrariesValue = listOf(RemoteLibraryDto(id = "rlibA", name = "Server", provider = "emby", type = "mixed"))
+    api.remoteBrowsePages["rlibA||"] = RemoteItemsPageDto(items = listOf(movie("m1", "Movie")), total = 1)
+    api.remoteBrowseFailure = ApiError(ApiFailure.Generic)
+    scenario.onActivity { activity ->
+      activity.setContent {
+        RemoteLibraryRoute(api = api, segment = LibrarySegment.Servers, onOpenItem = { _, _, _, _ -> })
+      }
+    }
+    compose.waitUntil(5_000) { api.remoteLibrariesCalls > 0 }
+    compose.waitForIdle()
+    compose.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
+    compose.waitUntil(5_000) { api.remoteBrowseRequests.isNotEmpty() }
+    compose.waitForIdle()
+    compose.onNodeWithTag(TagLoadErrorRetry).assertIsFocused()
+
+    api.remoteBrowseFailure = null
+    compose.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(remoteItemTag("m1")).assertIsFocused()
   }
 
   @Test

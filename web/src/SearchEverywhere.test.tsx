@@ -110,9 +110,9 @@ const render = async (search: SearchEverywhereController, handlers: {
   onRecord?: (query: string) => void;
   onForget?: (query: string) => void;
   onRefreshRecent?: () => void;
-} = {}, child = false) => {
+} = {}, child = false, catalogue = child) => {
   await act(async () => {
-    root.render(<ChildModeProvider child={child} catalogue={child}><SearchEverywhere search={search} shape="poster" onToggleShape={vi.fn()}
+    root.render(<ChildModeProvider child={child} catalogue={catalogue}><SearchEverywhere search={search} shape="poster" onToggleShape={vi.fn()}
       searchable={handlers.searchable ?? []} recent={handlers.recent ?? []}
       onRecord={handlers.onRecord ?? vi.fn()} onForget={handlers.onForget ?? vi.fn()} onRefreshRecent={handlers.onRefreshRecent ?? vi.fn()}
       onOpenMember={handlers.onOpenMember ?? vi.fn()} onOpenCanonical={handlers.onOpenCanonical ?? vi.fn()}
@@ -136,6 +136,13 @@ describe("SearchEverywhere", () => {
   it("does not offer a child the shape preference that writes settings", async () => {
     await render(controller(), {}, true);
     expect(host.querySelector(".shape-toggle")).toBeNull();
+  });
+
+  it("offers the sources to a child only with the catalogue", async () => {
+    await render(controller(), {}, true, true);
+    expect(sourceButtons().map((button) => button.textContent)).toContain("Catalog");
+    await render(controller(), {}, true, false);
+    expect([...host.querySelectorAll(".search-filters button")].map((button) => button.textContent)).not.toContain("Catalog");
   });
 
   it("pins one search card's markup", async () => {

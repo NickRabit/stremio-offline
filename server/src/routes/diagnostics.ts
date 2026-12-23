@@ -16,6 +16,7 @@ import type { ProviderStats } from "../provider-stats.js";
 import type { StatsLog, TrafficMeta } from "../stats.js";
 import type { Throughput } from "../throughput.js";
 import type { StreamItem } from "../types.js";
+import { findUserById } from "../users.js";
 import { asyncRoute, type RouteContext } from "./context.js";
 
 export interface DiagnosticsDeps extends RouteContext {
@@ -27,6 +28,8 @@ export interface DiagnosticsDeps extends RouteContext {
   playback: PlaybackManager;
   /** TV addon viewings, listed beside the app's own playback sessions. */
   addonPlaybacks?: Pick<AddonPlaybacks, "active">;
+  /** The account a playback session was started for. */
+  playbackUserId?(sessionId: string): string | undefined;
   throughput: Throughput;
   queue: DownloadQueue;
   libraryScan: LibraryScan;
@@ -101,11 +104,19 @@ export function registerDiagnosticsRoutes(app: express.Application, deps: Diagno
   });
   /** Playback running at this moment. The statistics otherwise look backwards; this is the
    * one view of what the line is carrying right now. */
+  /** The account's name as it is now, so a renamed account shows its new name, and its id while
+   *  the account exists, which the activity history filters by. */
+  const playerOf = (userId: string | undefined, fallback?: string) => {
+    const account = userId ? findUserById(store.users(), userId) : undefined;
+    const username = account?.username ?? fallback;
+    return { ...(account ? { userId: account.id } : {}), ...(username ? { username } : {}) };
+  };
   app.get("/api/stats/streams", (_req, res) => res.json(playback.active().map((session) => {
     const meta = playbackMeta(session.stream);
     const { bytes, rate } = throughput.read(session.id);
     return {
       id: session.id,
+      ...playerOf(deps.playbackUserId?.(session.id)),
       title: safeSourceText(sourceTitle(session.stream), session.stream) || meta.title,
       source: meta.source,
       provider: meta.source === "library" ? undefined : meta.provider,
@@ -118,6 +129,7 @@ export function registerDiagnosticsRoutes(app: express.Application, deps: Diagno
     const { bytes, rate } = throughput.read(entry.key);
     return {
       id: entry.id,
+      ...playerOf(entry.userId, entry.username),
       title: entry.meta.title,
       source: entry.meta.source,
       provider: entry.meta.source === "library" ? undefined : entry.meta.provider,
@@ -245,7 +257,7 @@ export function registerDiagnosticsRoutes(app: express.Application, deps: Diagno
       downloads: {
         total: jobs.length, byStatus,
         halt: queue.haltInfo(),
-        failed: jobs.filter((job) => job.status === "failed").slice(0, 10).map((job) => ({ id: job.id, title: job.title, error: job.error, errorKey: job.errorKey })),
+        failed: jobs.filter((job) => job.status === "failed").slice(0, 10).map((job) => ({ id: job.id, title: job.title, error: job.error, errorKey: job.errorKey, errorVars: job.errorVars })),
       },
       addons: store.addons().map((addon) => ({ name: addon.manifest.name, role: addon.role, enabled: addon.enabled })),
       outbound: outbound.diagnostics(),

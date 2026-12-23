@@ -352,6 +352,7 @@ test("manual reason cleanup is bounded, and allow-list additions follow the same
   );
   const exception = await policy.addException({ range: "198.51.100.7/24", actor: actor() });
   assert.equal(exception.range, "198.51.100.0/24");
+  assert.deepEqual(await policy.addException({ range: "198.51.100.200/24", actor: actor() }), exception);
   assert.equal(await policy.removeException(exception.id, "admin"), true);
   assert.equal(await policy.removeException(exception.id, "admin"), false);
 });

@@ -45,6 +45,7 @@ import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
@@ -69,6 +70,8 @@ import cz.stremiooffline.tv.data.ServerAddress
 import cz.stremiooffline.tv.data.SessionStore
 import cz.stremiooffline.tv.data.TvApi
 import cz.stremiooffline.tv.data.TvPreferences
+import cz.stremiooffline.tv.data.TvUpdateReportResult
+import cz.stremiooffline.tv.data.TvUpdateRequestDto
 import cz.stremiooffline.tv.ui.components.FocusButton
 import cz.stremiooffline.tv.ui.components.FocusButtonKind
 import cz.stremiooffline.tv.ui.detail.SpoilerSetting
@@ -85,14 +88,26 @@ import cz.stremiooffline.tv.ui.signin.SignInMode
 import cz.stremiooffline.tv.ui.signin.SignInViewModel
 import cz.stremiooffline.tv.ui.theme.Tokens
 import cz.stremiooffline.tv.ui.theme.appBackground
+import cz.stremiooffline.tv.data.installPermission
+import cz.stremiooffline.tv.data.tvUpdateReport
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import cz.stremiooffline.tv.update.AppUpdater
 import cz.stremiooffline.tv.update.LocalUpdates
+import cz.stremiooffline.tv.update.UpdateCheck
+import cz.stremiooffline.tv.update.UpdatePolicy
 import cz.stremiooffline.tv.watchnext.WatchNextPublisher
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -111,7 +126,23 @@ sealed interface SessionState {
     val catalogue: Boolean = false,
     val avatar: AvatarDto? = null,
   ) : SessionState
-  data class Offline(val server: String) : SessionState
+  /** [signedOut]: the session is gone, and only who may sign in next could not be asked. */
+  data class Offline(val server: String, val signedOut: Boolean = false) : SessionState
+}
+
+/** The account an update belongs to. */
+internal sealed interface UpdateScope {
+  /** Neither an unreachable server nor adding an account ends the session an update belongs to. */
+  data object Unchanged : UpdateScope
+  data object None : UpdateScope
+  data class Account(val server: String, val username: String) : UpdateScope
+}
+
+internal fun updateScope(state: SessionState): UpdateScope = when (state) {
+  SessionState.Loading, is SessionState.AddAccount -> UpdateScope.Unchanged
+  is SessionState.Offline -> if (state.signedOut) UpdateScope.None else UpdateScope.Unchanged
+  is SessionState.SignedIn -> UpdateScope.Account(state.api.serverAddress, state.username)
+  is SessionState.SignedOut, is SessionState.Chooser -> UpdateScope.None
 }
 
 class SessionViewModel(
@@ -146,6 +177,14 @@ class SessionViewModel(
     }
   }
 
+  /** Asks a server that was out of reach once more, leaving the screen alone until it answers. */
+  suspend fun recover() {
+    val lost = state as? SessionState.Offline ?: return
+    val address = store.serverUrl?.let(ServerAddress::parse) ?: return
+    val next = sessionState(ApiClient(address, CookieStore(address.origin, store), deviceName = deviceName), address)
+    if (state === lost && next !is SessionState.Offline) state = next
+  }
+
   fun signedIn(
     username: String,
     language: String?,
@@ -159,7 +198,7 @@ class SessionViewModel(
       username = username,
       language = language,
       start = if (child) Section.Home else start,
-      api = api,
+      api = watched(api),
       child = child,
       catalogue = child && catalogue,
       avatar = avatar,
@@ -176,10 +215,30 @@ class SessionViewModel(
     if ((state as? SessionState.SignedIn)?.api !== api) return
     if (failure == ApiFailure.TwoFactorSetup) {
       api.logout()
-      store.clearSession()
+      endSession()
       state = SessionState.SignedOut(address, failure)
     } else {
       state = expiredState(ServerAddress.parse(address) ?: return)
+    }
+  }
+
+  private var confirming = false
+
+  /** A television in use is signed out as well, not only one that wakes: any refused request asks
+   *  who is signed in, because a wrong PIN is refused the same way and must not end the session. */
+  private fun watched(api: ApiClient): ApiClient = api.apply {
+    onUnauthorized = {
+      viewModelScope.launch {
+        if (confirming || (state as? SessionState.SignedIn)?.api !== api) return@launch
+        confirming = true
+        try {
+          api.me()
+        } catch (error: Exception) {
+          signOutRefused(error, api, api.serverAddress)
+        } finally {
+          confirming = false
+        }
+      }
     }
   }
 
@@ -236,7 +295,7 @@ class SessionViewModel(
         username = me.username,
         language = me.language,
         start = start,
-        api = api,
+        api = watched(api),
         canSwitch = me.canSwitch,
         child = me.child,
         catalogue = catalogue,
@@ -250,7 +309,8 @@ class SessionViewModel(
     viewModelScope.launch {
       val api = ApiClient(address, CookieStore(address.origin, store), deviceName = deviceName)
       appContext?.let { WatchNextPublisher.clear(it) }
-      state = sessionState(api, address)
+      // Whoever was signed in before is not any more, even when the server drops out right after.
+      state = sessionState(api, address).let { if (it is SessionState.Offline) it.copy(signedOut = true) else it }
     }
   }
 
@@ -351,7 +411,7 @@ class SessionViewModel(
       username = me.username,
       language = me.language,
       start = start,
-      api = api,
+      api = watched(api),
       canSwitch = me.canSwitch,
       child = me.child,
       catalogue = me.child && me.catalogue,
@@ -378,26 +438,37 @@ class SessionViewModel(
       }
     }
   } catch (error: ApiError) {
-    when (error.failure) {
-      ApiFailure.Unreachable -> SessionState.Offline(address.display)
-      ApiFailure.SessionExpired -> expiredState(address)
+    when {
+      // A proxy answers for a server that is restarting: that says nothing about the sign-in.
+      error.failure == ApiFailure.Unreachable || error.status.let { it == 408 || it == 429 || (it ?: 0) >= 500 } ->
+        SessionState.Offline(address.display)
+      error.failure == ApiFailure.SessionExpired -> expiredState(address)
+      // Not this server's answer at all, so the stored sign-in is kept for when it is back.
+      error.failure == ApiFailure.Incompatible -> SessionState.SignedOut(address.display, error.failure)
       else -> {
         if (error.failure == ApiFailure.TwoFactorSetup) api.logout()
-        store.clearSession()
+        endSession()
         SessionState.SignedOut(address.display, error.failure)
       }
     }
   }
 
-  private suspend fun expiredState(address: ServerAddress): SessionState {
+  /** A sign-in that ended without anybody pressing Sign out: what the account was watching must
+   *  not stay on the television's own home screen either. */
+  private suspend fun endSession() {
     store.clearSession()
+    appContext?.let { WatchNextPublisher.clear(it) }
+  }
+
+  private suspend fun expiredState(address: ServerAddress): SessionState {
+    endSession()
     val deviceApi = ApiClient(address, CookieStore(address.origin, store), deviceName = deviceName)
     val profiles = try {
       deviceApi.profiles()
     } catch (cancelled: CancellationException) {
       throw cancelled
     } catch (error: ApiError) {
-      if (error.failure == ApiFailure.Unreachable) return SessionState.Offline(address.display)
+      if (error.failure == ApiFailure.Unreachable) return SessionState.Offline(address.display, signedOut = true)
       null
     } catch (_: Exception) {
       null
@@ -425,6 +496,23 @@ fun AppRoot() {
   }
 }
 
+internal fun foregroundUpdateRequests(
+  requests: Flow<TvUpdateRequestDto?>,
+  resumed: Flow<Boolean>,
+): Flow<TvUpdateRequestDto> =
+  // Null goes through too: it says the request was consumed, so the next resume must not repeat it.
+  combine(requests, resumed) { request, visible -> request.takeIf { visible } }.filterNotNull()
+
+/** An open app keeps looking for a due check, so one that failed before the network came up is made
+ *  up for without leaving the app. [refresh] decides whether anything is due. */
+internal suspend fun refreshWhileResumed(resumed: Flow<Boolean>, refresh: () -> Unit) =
+  resumed.collectLatest { visible ->
+    while (visible) {
+      refresh()
+      delay(UpdatePolicy.CHECK_TICK_MS)
+    }
+  }
+
 @Composable
 @Suppress("DEPRECATION")
 @OptIn(ExperimentalCoilApi::class)
@@ -436,8 +524,18 @@ private fun AppContent() {
   }
   val store = remember { SessionStore(context.applicationContext) }
   val session = viewModel<SessionViewModel>(factory = SessionViewModel.factory(store, context.applicationContext))
+  val updater = LocalUpdates.current as? AppUpdater
+  val scope = updateScope(session.state)
+  DisposableEffect(updater, scope) {
+    when (scope) {
+      UpdateScope.Unchanged -> Unit
+      UpdateScope.None -> updater?.bindServer(null)
+      is UpdateScope.Account -> updater?.bindServer(scope.server, scope.username)
+    }
+    onDispose { }
+  }
   when (val state = session.state) {
-    SessionState.Loading -> Box(Modifier.fillMaxSize().appBackground())
+    SessionState.Loading -> LoadingPanel()
 
     is SessionState.SignedOut -> {
       val signInPreferences = remember { TvPreferences(context.applicationContext) }
@@ -501,17 +599,61 @@ private fun AppContent() {
 
     is SessionState.SignedIn -> {
       val lifecycleOwner = LocalLifecycleOwner.current
-      val updates = LocalUpdates.current
       val api = state.api
-      LaunchedEffect(api, updates) {
-        // A sign-in or another server: ask it now rather than trust what the last one said.
-        if (updates is AppUpdater) updates.refresh(force = true) { api.serverVersion() }
+      val reportVisible = remember(lifecycleOwner.lifecycle) {
+        lifecycleOwner.lifecycle.currentStateFlow
+          .map { it == Lifecycle.State.RESUMED }
+          .distinctUntilChanged()
       }
-      DisposableEffect(lifecycleOwner, api, updates) {
+      LaunchedEffect(api, updater) {
+        if (updater != null) refreshWhileResumed(reportVisible) { updater.refresh { api.serverVersion() } }
+      }
+      LaunchedEffect(api, updater, state.child) {
+        if (updater != null && !state.child) {
+          foregroundUpdateRequests(api.updateRequest, reportVisible).collect { request ->
+            updater.requestUpdate(request.id) { api.serverVersion() }
+            api.consumeUpdateRequest(request.id)
+          }
+        }
+      }
+      LaunchedEffect(api, updater, state.child) {
+        if (updater != null && !state.child) {
+          combine(api.updateChannel, updater.state, updater.check, updater.updateRequestId, reportVisible) {
+              channel, update, check, requestId, visible ->
+            // The result follows at once, and each accepted report is a write on the server's disk.
+            if (visible && check.result != UpdateCheck.CHECKING) channel?.let { it to tvUpdateReport(update, check, context.installPermission(), requestId) } else null
+          }.conflate().collect { report ->
+            if (report == null) return@collect
+            var retryMs = 2_000L
+            while (lifecycleOwner.lifecycle.currentState == Lifecycle.State.RESUMED
+              && api.updateChannel.value == report.first) {
+              when (api.reportTvUpdate(report.first, report.second)) {
+                TvUpdateReportResult.Accepted, TvUpdateReportResult.Rejected -> break
+                TvUpdateReportResult.StaleChannel -> {
+                  if (lifecycleOwner.lifecycle.currentState != Lifecycle.State.RESUMED
+                    || api.updateChannel.value != report.first) break
+                  try {
+                    api.refreshUpdateChannel()
+                    break
+                  } catch (cancelled: CancellationException) {
+                    throw cancelled
+                  } catch (error: ApiError) {
+                    if (error.failure != ApiFailure.Unreachable && error.failure != ApiFailure.Generic) break
+                  } catch (_: Exception) {
+                  }
+                }
+                TvUpdateReportResult.Failed -> Unit
+              }
+              delay(retryMs)
+              retryMs = minOf(retryMs * 2, 60_000L)
+            }
+          }
+        }
+      }
+      DisposableEffect(lifecycleOwner, api) {
         val observer = LifecycleEventObserver { _, event ->
           if (event == Lifecycle.Event.ON_RESUME) {
             session.refreshPolicy()
-            if (updates is AppUpdater) updates.refresh { api.serverVersion() }
           }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -574,6 +716,7 @@ private fun AppContent() {
       server = state.server,
       onRetry = session::restore,
       onChangeServer = session::changeServer,
+      onRecover = session::recover,
     )
   }
 }
@@ -655,8 +798,40 @@ private class SessionViewModelStoreOwner : ViewModelStoreOwner {
   override val viewModelStore = ViewModelStore()
 }
 
+/** Blank while the server answers at once; only a wait long enough to look broken says so. */
 @Composable
-internal fun OfflinePanel(server: String, onRetry: () -> Unit, onChangeServer: () -> Unit) {
+internal fun LoadingPanel() {
+  var slow by remember { mutableStateOf(false) }
+  LaunchedEffect(Unit) {
+    delay(LOADING_SAYS_SO_MS)
+    slow = true
+  }
+  Box(Modifier.fillMaxSize().appBackground(), contentAlignment = Alignment.Center) {
+    if (slow) Text(stringResource(R.string.common_loading), color = Tokens.Muted, fontSize = 14.sp)
+  }
+}
+
+private const val LOADING_SAYS_SO_MS = 1_000L
+
+/** How often a lost server is asked again: a television is on before a home server after a power cut. */
+private const val RECOVER_EVERY_MS = 5_000L
+
+@Composable
+internal fun OfflinePanel(
+  server: String,
+  onRetry: () -> Unit,
+  onChangeServer: () -> Unit,
+  onRecover: suspend () -> Unit = {},
+) {
+  val lifecycle = LocalLifecycleOwner.current.lifecycle
+  LaunchedEffect(lifecycle) {
+    lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+      while (true) {
+        delay(RECOVER_EVERY_MS)
+        onRecover()
+      }
+    }
+  }
   val shape = RoundedCornerShape(12.dp)
   // Nothing else on screen holds focus, so without this the first press of the remote only wakes it.
   val retryFocus = remember { FocusRequester() }

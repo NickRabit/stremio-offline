@@ -10,6 +10,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
 import express from "express";
+import { configureClientAddresses, installedClientAddressConfig } from "../client-address.js";
 import { messageKeyOf } from "../errors.js";
 import { ExternalIdStore } from "../external-ids.js";
 import { ImageProxy } from "../images.js";
@@ -2019,6 +2020,47 @@ test("GET /api/streams/:type/:id returns no source from an addon the caller may 
   });
 });
 
+test("stream listings report x-network from the resolved client address", async (t) => {
+  const previous = installedClientAddressConfig();
+  configureClientAddresses({ trusted: ["127.0.0.1/32"], header: "x-forwarded-for" });
+  t.after(() => configureClientAddresses(previous));
+  const records = [addon("network-source", [], { role: "source", resources: ["stream"] })];
+  const remote = await mount(records);
+  t.after(remote.close);
+  const local = await mount();
+  t.after(local.close);
+
+  await withStubbedAddons(() => json({ streams: [{ url: "https://cdn.example/movie.mp4", name: "Source" }] }), async () => {
+    const home = await api(remote.base, "/api/streams/movie/tt1", {
+      headers: { "x-forwarded-for": "192.168.1.20" },
+    });
+    assert.equal(home.status, 200);
+    assert.equal(home.headers.get("x-network"), "home");
+    await home.json();
+
+    const away = await api(remote.base, "/api/streams/movie/tt1", {
+      headers: { "x-forwarded-for": "203.0.113.20" },
+    });
+    assert.equal(away.status, 200);
+    assert.equal(away.headers.get("x-network"), "away");
+    await away.json();
+  });
+
+  const homeLocal = await api(local.base, "/api/local-streams/movie/tt0113277", {
+    headers: { "x-forwarded-for": "192.168.1.20" },
+  });
+  assert.equal(homeLocal.status, 200);
+  assert.equal(homeLocal.headers.get("x-network"), "home");
+  assert.deepEqual(await homeLocal.json(), []);
+
+  const awayLocal = await api(local.base, "/api/local-streams/movie/tt0113277", {
+    headers: { "x-forwarded-for": "203.0.113.20" },
+  });
+  assert.equal(awayLocal.status, 200);
+  assert.equal(awayLocal.headers.get("x-network"), "away");
+  assert.deepEqual(await awayLocal.json(), []);
+});
+
 test("stream source routes resolve an addon id to IMDb without replacing the direct addon", async (t) => {
   resetImdbTargets();
   const meta = addon("title-meta", [], { role: "both", resources: ["meta"] });
@@ -2921,6 +2963,37 @@ test("a subtitle beside a library file is shifted to the playing position like a
   assert.match(fromVtt, /00:00:20\.000 --> 00:00:22\.000/);
   const fromSrt = await (await api(harness.base, `/api/subtitle/${srtId}?offset=600`)).text();
   assert.match(fromSrt, /00:00:05\.000 --> 00:00:07\.000/);
+});
+
+test("a library subtitle applies sync and stretch while invalid values leave the bytes unchanged", async (t) => {
+  const folder = await mkdtemp(path.join(os.tmpdir(), "subtitle-sync-serving-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const file = path.join(folder, "Film.vtt");
+  const original = Buffer.from("WEBVTT\r\n\r\n00:10:00.000 --> 00:10:02.000\r\nfirst\r\n");
+  await writeFile(file, original);
+  const subtitleId = mediaResources.add({ url: `file://${file}` }, subtitleOwner, "subtitle");
+  t.after(() => mediaResources.remove(subtitleId));
+  const harness = await mount();
+  t.after(harness.close);
+
+  const plain = Buffer.from(await (await api(harness.base, `/api/subtitle/${subtitleId}`)).arrayBuffer());
+  assert.equal(plain.equals(original), true);
+  const invalid = Buffer.from(await (await api(harness.base, `/api/subtitle/${subtitleId}?sync=91&stretch=1.5`)).arrayBuffer());
+  assert.equal(invalid.equals(original), true);
+  const corrected = await (await api(harness.base, `/api/subtitle/${subtitleId}?sync=60&stretch=1.05`)).text();
+  assert.match(corrected, /00:11:30\.000 --> 00:11:32\.100/);
+});
+
+test("an addon subtitle applies sync and stretch", async (t) => {
+  const subtitleId = externalSubtitle(`https://subtitle-transform.example/movie.srt`);
+  t.after(() => mediaResources.remove(subtitleId));
+  const harness = await mount();
+  t.after(harness.close);
+
+  await withStubbedAddons(() => new Response("100\r\n00:01:40,000 --> 00:01:42,000\r\ntext\r\n"), async () => {
+    const text = await (await api(harness.base, `/api/subtitle/${subtitleId}?sync=-5&stretch=0.95`)).text();
+    assert.match(text, /00:01:30\.000 --> 00:01:31\.900/);
+  });
 });
 
 test("a subtitle that is not UTF-8 is read in the code page of the language it is shown under", async (t) => {

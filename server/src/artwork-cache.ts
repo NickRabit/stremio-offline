@@ -127,6 +127,8 @@ export class ArtworkCache {
   /** The directory one library's generated thumbnails live in. */
   dirOf(libraryId: string) { return path.join(this.dir, libraryId); }
 
+  get directory() { return this.dir; }
+
   /** Path as the index stores it, or undefined for a picture that is not ours. */
   private storedName(file: string) {
     const relative = path.relative(this.dir, file);

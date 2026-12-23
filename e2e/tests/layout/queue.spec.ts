@@ -34,7 +34,7 @@ test("running downloads lead the queue and status changes keep every job in its 
   await expect(page.locator("#dl-active .dl-row").first()).toContainText("From Pole to Pole");
   await expect(pending).toHaveCount(4);
   await expect(page.locator("#dl-completed .dl-row")).toHaveCount(0);
-  await expect(page.locator("#dl-active .dl-live")).toHaveText("12.5 MB/s");
+  await expect(page.locator("#dl-active .dl-live")).toHaveText("12,5 MB/s");
   await page.locator("#dl-queued .dl-menu-btn").first().click();
   await expect(page.getByRole("menuitem", { name: "Na začátek fronty", exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
@@ -212,9 +212,9 @@ test("download titles keep enough width at narrow breakpoints", async ({ page })
     await page.setViewportSize({ width, height: 800 });
     await page.goto("/");
     await page.getByRole("button", { name: "Stahování", exact: true }).click();
+    await expect(page.locator(".dl-name").first()).toBeVisible();
     const widths = await page.locator(".dl-name").evaluateAll((names) =>
       names.map((name) => name.getBoundingClientRect().width));
-    expect(widths.length).toBeGreaterThan(0);
     expect(widths.every((value) => value >= 120)).toBe(true);
   }
 });

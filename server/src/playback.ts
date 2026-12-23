@@ -10,6 +10,7 @@ import { PlayerSidecars } from "./player-sidecars.js";
 import { internalUrl } from "./internal-url.js";
 import { log } from "./logger.js";
 import { ConversionMonitor, sourcePace } from "./conversion-pace.js";
+import { FirstFrameReader, firstFrameArgs } from "./first-frame.js";
 import { pickByLanguage } from "./language.js";
 import { ffmpegPath, killMediaChild, mediaChildSuspended, mediaStopping, resumeMediaChild, runMedia, suspendMediaChild, trackMedia } from "./media-tools.js";
 import { playlistArgs, probe, type MediaInfo, type Track } from "./probe.js";
@@ -19,11 +20,13 @@ import { mp4Patch, mp4Patches, mp4Scan, mp4SourceKey, type Mp4Layout, type Mp4Sc
 import { isRemoteMediaStream } from "./media-server-reference.js";
 import type { StreamItem } from "./types.js";
 import { videoResolutionClass } from "./video-resolution.js";
+import type { RemoteQualityTier } from "./remote-quality.js";
 
 const REACHABILITY_TIMEOUT_MS = 8_000;
 /** The whole layout check, all its header reads together. */
 const LAYOUT_TIMEOUT_MS = 3_000;
 const LAYOUT_TTL_MS = 10 * 60_000;
+const MAX_CONVERSIONS_PER_ACCOUNT = 8;
 
 /** A one-byte range request is far cheaper than spawning ffprobe, so a source that is simply
  *  gone -- a dead torrent, an expired debrid link -- is ruled out before paying for that. Only
@@ -54,6 +57,8 @@ export type StopReason = "closed" | "orphaned" | "unclaimed" | "idle" | "failed"
 export interface ClientCapabilities {
   h264?: boolean; hevc?: boolean; hevc10?: boolean; vp8?: boolean; vp9?: boolean; av1?: boolean;
   aac?: boolean; mp3?: boolean; opus?: boolean; vorbis?: boolean; ac3?: boolean; eac3?: boolean; flac?: boolean;
+  /** The most decoded audio channels the player can take from one stream. */
+  maxAudioChannels?: number;
   /** Present only for a native client: the containers it plays as they are ("mp4", "webm", "mkv", "ts"). */
   containers?: string[];
   /** Audio codecs, by ffprobe name ("aac", "ac3", "eac3", "dts", "truehd", "flac", "opus", ...), the device decodes. */
@@ -64,9 +69,11 @@ export interface ClientCapabilities {
   subtitles?: string[];
   /** Video codecs ("h264", "hevc", "vp9", "av1") the native client also decodes at 10 bits. */
   deepColor?: string[];
+  /** The player goes to the wanted place by itself when a copied picture has to start before it. */
+  startsInside?: boolean;
 }
 
-const CAPABILITY_BOOLEANS = ["h264", "hevc", "hevc10", "vp8", "vp9", "av1", "aac", "mp3", "opus", "vorbis", "ac3", "eac3", "flac"] as const;
+const CAPABILITY_BOOLEANS = ["h264", "hevc", "hevc10", "vp8", "vp9", "av1", "aac", "mp3", "opus", "vorbis", "ac3", "eac3", "flac", "startsInside"] as const;
 const CAPABILITY_LISTS = ["containers", "audioDecode", "audioPassthrough", "subtitles", "deepColor"] as const;
 const CAPABILITY_ENTRY = /^[a-z0-9._-]{1,32}$/;
 const CAPABILITY_LIST_LIMIT = 32;
@@ -77,6 +84,11 @@ export function clientCapabilities(raw: unknown): ClientCapabilities {
   const caps: ClientCapabilities = {};
   if (typeof raw !== "object" || raw === null) return caps;
   const source = raw as Record<string, unknown>;
+  if (typeof source.maxAudioChannels === "number"
+    && Number.isInteger(source.maxAudioChannels)
+    && source.maxAudioChannels >= 1 && source.maxAudioChannels <= 8) {
+    caps.maxAudioChannels = source.maxAudioChannels;
+  }
   for (const key of CAPABILITY_BOOLEANS) {
     const value = source[key];
     if (typeof value === "boolean") caps[key] = value;
@@ -97,6 +109,19 @@ export function clientCapabilities(raw: unknown): ClientCapabilities {
   return caps;
 }
 
+export function maxAudioChannels(value: unknown): number | null | undefined {
+  if (value === null) return null;
+  if (typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 8) return value;
+  return undefined;
+}
+
+/** A player that names `maxAudioChannels` mixes speaker layouts itself (the web's sound graph
+ *  does, through Web Audio), and Web Audio defines speaker mixing only for 1, 2, 4 and 6
+ *  channels: any other count would lose channels there, so it is converted instead. */
+const SPEAKER_LAYOUTS = new Set([1, 2, 4, 6]);
+const layoutWithin = (channels: number | undefined, limit: number) =>
+  channels !== undefined && channels <= limit && SPEAKER_LAYOUTS.has(channels);
+
 /** A native client is one that declares containers; a browser declares only booleans. */
 const native = (caps: ClientCapabilities) => Array.isArray(caps.containers);
 
@@ -111,6 +136,10 @@ export interface PlaybackOptions {
   startTime?: number;
   /** Maximum picture height; null or undefined = the original, with the video untouched. */
   quality?: number | null;
+  /** Away-from-home resolution limit; applied only when an encoder is confirmed. */
+  limit?: RemoteQualityTier;
+  /** Whether the start request came from away; carried for the start log. */
+  away?: boolean;
 }
 
 export interface PlaybackChapter { start: number; end: number; title?: string }
@@ -127,12 +156,19 @@ export interface PlaybackDescriptor {
   /** A failed seek restored this generation; the client should resume it. */
   seekRestored?: boolean;
   id: string; mode: PlaybackMode; url: string; offset: number;
+  /** Film time of the stream's first frame, when a copied picture starts on the keyframe before
+   *  `offset` rather than at it. Only for a client that declared `startsInside`; subtitles are
+   *  still served against `offset`. */
+  streamStart?: number;
   duration?: number; video?: string; audio?: string; hardware: boolean;
   /** Whether the server can transcode with hardware acceleration; unused in remux mode. */
   acceleration: boolean;
   audioTracks: Track[]; subtitleTracks: Track[];
   audioTrack: number; subtitleTrack: number | null;
+  /** The viewer's choice; null means Original or Automatic. */
   quality: number | null;
+  /** The effective away-from-home limit, absent when none applies. */
+  limit?: number;
   /** What the conversion copies rather than re-encodes; absent for a direct stream. */
   copy?: { video: boolean; audio: boolean };
   chapters?: PlaybackChapter[];
@@ -204,6 +240,9 @@ export const fitsQuality = (info: MediaInfo | undefined, quality: number) =>
   Boolean(info?.video?.height && info.video.height <= quality
     && info.bitrate && info.bitrate <= bitsPerSecond(QUALITY_BITRATE[quality]) * AVERAGE_HEADROOM);
 
+const effectiveQuality = (requested: number | null, limit: number | null): number | null =>
+  requested === null ? limit : limit === null ? requested : Math.min(requested, limit);
+
 /** One session as the statistics see it. The stream comes along whole, so the caller can
  * name the source the same way it names the traffic it counts. */
 export interface ActiveSession {
@@ -252,12 +291,14 @@ interface ConversionLedger {
 interface Session {
   id: string; stream: StreamItem; capabilities: ClientCapabilities; info?: MediaInfo;
   mode: PlaybackMode; generation: number; offset: number; hardware: boolean;
+  streamStart?: number;
   /** The newest client-side seek acknowledged for the sidecar reader. */
   sidecarSeekId?: number;
   /** Failed attempts must not reuse output directories after a rollback. */
   generationSequence?: number;
   fallback?: { generation: number; directory: string };
-  audioTrack: number; subtitleTrack: number | null; quality: number | null;
+  audioTrack: number; subtitleTrack: number | null;
+  requestedQuality: number | null; limit: number | null; quality: number | null;
   process?: ChildProcess; directory?: string; error?: string; startedAt: number; lastAccess: number; pendingKill?: Promise<void>;
   operations: SerialOperations; stopped: boolean;
   restarting?: number;
@@ -277,6 +318,9 @@ interface Session {
   splitLayout?: boolean;
   ending?: { generation: number; short: boolean; failed?: boolean; reached?: number };
   ledger?: ConversionLedger;
+  conversionStarting?: boolean;
+  accountUserId?: string;
+  conversionSlot?: string;
 }
 
 /** Main and Main 10 are two different codecs to a browser. A ten-bit stream must not be copied
@@ -342,8 +386,10 @@ export const hlsCanStart = (playlist: string, segments = 1) => {
 /** A transcode's segments are exactly 2 s and hls.js reloads a live playlist only once per segment
  *  length, so a player handed a single segment runs dry just before it learns of the next one and
  *  stalls -- though FFmpeg is far ahead by then. Two segments cover that first reload. A remux cuts
- *  at the source's keyframes, usually longer, and starts on one. */
-export const handoverSegments = (mode: PlaybackMode) => mode === "transcode" ? 2 : 1;
+ *  at the source's keyframes, usually longer, and starts on one. A player that then goes on to the
+ *  wanted place inside that segment (`insideFirst`) may have next to nothing of it left, and it
+ *  reads the playlist again only after a whole segment's length. */
+export const handoverSegments = (mode: PlaybackMode, insideFirst = false) => mode === "transcode" || insideFirst ? 2 : 1;
 
 /** Init and segment files the playlist already names. All of them must exist before we hand the URL over. */
 export const hlsPlaylistFiles = (playlist: string) => {
@@ -357,15 +403,20 @@ export const hlsPlaylistFiles = (playlist: string) => {
   return files;
 };
 
+/** A copied picture this close before the wanted place counts as starting at it. */
+const FIRST_FRAME_SLACK_S = 0.5;
+/** A slow source is not waited on for the segment after the wanted place any longer than this. */
+const NEXT_SEGMENT_WAIT_MS = 10_000;
+
 /** How often a conversion's first segments are looked for. Reads of one small playlist, no writes. */
 const HLS_READY_POLL_MS = 25;
 
-export async function waitForHlsOutput(directory: string, finished: () => boolean, cancelled: () => boolean, timeoutMs = 40_000, segments = 1, pause: (ms: number) => Promise<unknown> = sleep): Promise<string | undefined> {
+export async function waitForHlsOutput(directory: string, finished: () => boolean, cancelled: () => boolean, timeoutMs = 40_000, segments: number | (() => number) = 1, pause: (ms: number) => Promise<unknown> = sleep): Promise<string | undefined> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline && !cancelled()) {
     try {
       const playlist = await readFile(path.join(directory, "index-0.m3u8"), "utf8");
-      if (hlsCanStart(playlist, segments)) {
+      if (hlsCanStart(playlist, typeof segments === "number" ? segments : segments())) {
         const files = await Promise.all(hlsPlaylistFiles(playlist).map((name) => stat(path.join(directory, name)).then((value) => value.size > 0, () => false)));
         if (files.every(Boolean)) return playlist;
       }
@@ -422,14 +473,20 @@ export const SOURCE_UNREACHABLE = "The source could not be opened: it did not an
 
 export const describeFailure = (stderr: string, code: number | null) => {
   const lines = redact(stderr).split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !NOISE.test(line));
-  // "Server returned 400 Bad Request" is our own proxy answering for a source that stays
+  // "Server returned 400 Bad Request" -- or "5XX Server Error reply", FFmpeg's wording for every
+  // 5xx -- is our own proxy answering for a source that stays
   // silent or refuses the connection. Without a word about the source it reads like a
   // conversion error, which is the wrong place to go looking.
-  if (lines.some((line) => /Error opening input/i.test(line)) && lines.some((line) => /Server returned \d{3}/i.test(line))) {
+  if (lines.some((line) => /Error opening input/i.test(line)) && lines.some((line) => /Server returned (?:\d{3}|\dXX)/i.test(line))) {
     return SOURCE_UNREACHABLE;
   }
   return lines.length ? lines.slice(-2).join(" ") : `FFmpeg exited with code ${code}.`;
 };
+
+/** Named one by one: FFmpeg also says "Error opening input" over a hardware option it does not
+ *  know, and there the software pass has to follow. */
+const sourceNotOpened = (reason: string | undefined) => reason === SOURCE_UNREACHABLE
+  || /Error opening input files?: (?:Invalid data found|Input\/output error|End of file|Connection |Operation timed out)/i.test(reason ?? "");
 
 export const DOLBY_VISION_UNITS_FILTER = "filter_units=remove_types=62|63";
 
@@ -460,6 +517,7 @@ function overlaps(a: string, b: string): boolean {
 export class PlaybackManager {
   private previews = new PlayerPreviews();
   private sessions = new Map<string, Session>();
+  private readonly stopListeners = new Map<string, Set<() => void>>();
   /** Conversions this manager SIGKILLed after they timed out. Their exit event can lag behind the
    *  retry, and a process already sent SIGKILL is not one the purge has to protect. */
   private readonly abandoned = new WeakSet<ChildProcess>();
@@ -500,12 +558,14 @@ export class PlaybackManager {
   private softwareEncoder = true;
   private ffmpegVersion?: string;
   private versionRetry?: NodeJS.Timeout;
+  private versionRetrying = false;
   /** Tests shorten these. */
   private versionTimeoutsMs = VERSION_TIMEOUTS_MS;
   private versionRetryMs = VERSION_RETRY_MS;
   private capabilitiesProbe?: Promise<void>;
   private capabilityState: "pending" | "ready" | "failed" = "pending";
   private readonly pausedReleaseMs: number;
+  private readonly conversionSlots = new Map<string, Set<Session>>();
 
   constructor(
     dataDir = process.env.DATA_DIR ?? "/data",
@@ -621,6 +681,7 @@ export class PlaybackManager {
     this.versionRetry = setTimeout(() => {
       this.versionRetry = undefined;
       if (mediaStopping()) return;
+      this.versionRetrying = true;
       runMedia(ffmpegPath(), ["-version"], { timeout: this.versionTimeoutsMs.at(-1) }).then(async ({ stdout }) => {
         if (mediaStopping()) return;
         this.applyFfmpegVersion(stdout);
@@ -634,13 +695,26 @@ export class PlaybackManager {
         // A missing binary does not appear later; only a slow or failing one is asked again.
         if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return;
         if (!mediaStopping()) this.retryFfmpegVersion(attempt + 1);
-      }).catch(() => undefined);
+      }).finally(() => { this.versionRetrying = false; }).catch(() => undefined);
     }, delay);
     this.versionRetry.unref();
   }
 
   private capabilitiesReady() {
     return this.probeCapabilities();
+  }
+
+  /** What the settings warning and a capped start can rely on from the encoder probe. */
+  conversionState(): "hardware" | "software" | "pending" | "none" {
+    if (this.hasHardwareEncoder()) return "hardware";
+    if (this.mediafoundation || (this.softwareEncoder && this.ffmpegVersion !== undefined)) return "software";
+    if (this.capabilityState === "pending" || this.versionRetry !== undefined || this.versionRetrying) return "pending";
+    return "none";
+  }
+
+  /** Whether a capped conversion would receive a target bitrate from the chosen encoder. */
+  bitrateControl(): boolean {
+    return this.accelerator() !== "vaapi" || this.vaapiBitrate;
   }
 
   /** Empties the root. The root itself is checked without following links, so nothing is ever
@@ -900,7 +974,13 @@ export class PlaybackManager {
 
   private hostOf(url?: string) { try { return url ? new URL(url).hostname : undefined; } catch { return undefined; } }
 
-  async start(stream: StreamItem, capabilities: ClientCapabilities = {}, options: PlaybackOptions = {}, signal?: AbortSignal): Promise<PlaybackDescriptor> {
+  async start(
+    stream: StreamItem,
+    capabilities: ClientCapabilities = {},
+    options: PlaybackOptions = {},
+    signal?: AbortSignal,
+    accountUserId?: string,
+  ): Promise<PlaybackDescriptor> {
     signal?.throwIfAborted();
     if (!stream.url) throw new AppError("This source has no direct address to play.", "err.noPlayableAddress");
     const id = crypto.randomUUID();
@@ -923,10 +1003,22 @@ export class PlaybackManager {
         addonLanguages: options.addonSubtitleLanguages,
       });
 
-    const quality = options.quality != null && QUALITY_BITRATE[options.quality] ? options.quality : null;
+    const requestedQuality = options.quality != null && QUALITY_BITRATE[options.quality] ? options.quality : null;
+    const requestedLimit = options.limit !== undefined && QUALITY_BITRATE[options.limit] ? options.limit : undefined;
+    let limit: number | null = null;
+    if (requestedLimit !== undefined) {
+      await this.capabilitiesReady();
+      signal?.throwIfAborted();
+      const conversion = this.conversionState();
+      if (conversion === "hardware" || conversion === "software") limit = requestedLimit;
+      else log("INFO", "Away quality limit not applied", { id, limit: requestedLimit, state: conversion });
+    }
+    const quality = effectiveQuality(requestedQuality, limit);
     const session: Session = {
       id, stream, capabilities, info, mode: "direct", generation: 0, offset: 0, hardware: false,
-      audioTrack, subtitleTrack, quality, startedAt: Date.now(), lastAccess: Date.now(), operations: new SerialOperations(), stopped: false, claimed: false, suspendedMs: 0,
+      audioTrack, subtitleTrack, requestedQuality, limit, quality,
+      startedAt: Date.now(), lastAccess: Date.now(), operations: new SerialOperations(), stopped: false, claimed: false, suspendedMs: 0,
+      accountUserId,
     };
     this.sessions.set(id, session);
     const summary = {
@@ -951,10 +1043,11 @@ export class PlaybackManager {
       if (direct.ok) {
         signal?.throwIfAborted();
         if (subtitleTrack !== null && !this.clientRendersSubtitle(session)) this.extractSidecar(session, options.startTime ?? 0);
-        log("INFO", "Direct play from source", { id, reason: direct.reason, ...summary });
+        log("INFO", "Direct play from source", { id, reason: direct.reason, away: options.away === true, limit: session.limit, ...summary });
         return this.describe(session, source);
       }
 
+      this.reserveConversion(session);
       const plan = this.plan(session);
       session.mode = plan.copyVideo ? "remux" : "transcode";
       const limit = info?.duration ? Math.max(0, info.duration - 2) : Number.POSITIVE_INFINITY;
@@ -965,7 +1058,8 @@ export class PlaybackManager {
       log("INFO", "Conversion started", {
         id, mode: session.mode, reason, hardware: session.hardware,
         copyVideo: plan.copyVideo, copyAudio: this.audioCopied(session, startTime),
-        audioTrack, subtitleTrack, quality, startTime: Math.round(startTime), ...summary,
+        audioTrack, subtitleTrack, quality: session.quality, away: options.away === true, limit: session.limit,
+        startTime: Math.round(startTime), ...summary,
       });
       return this.describe(session, url);
     } catch (error) {
@@ -979,10 +1073,27 @@ export class PlaybackManager {
   }
 
   /** A seek outside the part already produced: FFmpeg restarts from the new position and the client shifts its timeline. */
-  async seek(id: string, time: number) {
+  async seek(id: string, time: number, channelCap?: number | null) {
     const session = this.require(id);
     session.pausedSince = undefined;
-    return session.operations.run(() => this.restart(session, time, "Playback seek", true));
+    return session.operations.run(() => {
+      const restore = this.takeChannelCap(session, channelCap);
+      return this.restart(session, time, "Playback seek", true, restore);
+    });
+  }
+
+  /** A re-planning operation carries the client's channel cap as it stands when the request was
+   *  sent, so the plan never depends on an earlier request having arrived first. Returns the
+   *  rollback for a failed restart. */
+  private takeChannelCap(session: Session, channelCap: number | null | undefined): (() => void) | undefined {
+    if (channelCap === undefined) return undefined;
+    const before = session.capabilities.maxAudioChannels;
+    if (channelCap === null) delete session.capabilities.maxAudioChannels;
+    else session.capabilities.maxAudioChannels = channelCap;
+    return () => {
+      if (before === undefined) delete session.capabilities.maxAudioChannels;
+      else session.capabilities.maxAudioChannels = before;
+    };
   }
 
   status(id: string): PlaybackStatus {
@@ -1000,35 +1111,81 @@ export class PlaybackManager {
     return Boolean(this.vaapiDevice || this.nvenc || this.videotoolbox || this.mediafoundation);
   }
 
+  private hasHardwareEncoder(): boolean {
+    return Boolean(this.vaapiDevice || this.nvenc || this.videotoolbox || (this.mediafoundation && this.mediafoundationHardware));
+  }
+
 
   /** The browser refused what the server sent. Repeating it is pointless: the copy is dropped
    * and the session starts again as a real transcode. */
-  async escalate(id: string, time: number, stalled = false) {
+  async escalate(id: string, time: number, stalled = false, channelCap?: number | null) {
     const session = this.require(id);
     session.pausedSince = undefined;
     return session.operations.run(() => {
+      const restore = this.takeChannelCap(session, channelCap);
       // A direct start that never loaded says nothing against the codecs: the file is copied into
       // a stream the browser can take, and only a refusal of that copy costs a transcode.
       if (stalled && session.mode === "direct" && !session.copyRejected) {
-        return this.restart(session, time, "Direct play never started, converting instead");
+        return this.restart(session, time, "Direct play never started, converting instead", false, restore);
       }
       const first = !session.copyRejected;
       session.copyRejected = true;
-      return this.restart(session, time, first ? "Copy refused by the client, transcoding instead" : "Playback restarted after another decode error");
+      return this.restart(session, time, first ? "Copy refused by the client, transcoding instead" : "Playback restarted after another decode error", false, restore);
     });
   }
 
   /** Switching a track or the quality means new mappings or filters, so a restart from the current position. */
-  async track(id: string, changes: { audio?: number; subtitle?: number | null; quality?: number | null; time?: number }) {
+  async track(id: string, changes: { audio?: number; subtitle?: number | null; quality?: number | null; time?: number; maxAudioChannels?: number | null; note?: boolean }) {
     const session = this.require(id);
     session.pausedSince = undefined;
     return session.operations.run(async () => {
       this.assertActive(session);
-      const before = { audioTrack: session.audioTrack, subtitleTrack: session.subtitleTrack, quality: session.quality };
+      const before = {
+        audioTrack: session.audioTrack,
+        subtitleTrack: session.subtitleTrack,
+        requestedQuality: session.requestedQuality,
+        limit: session.limit,
+        quality: session.quality,
+        maxAudioChannels: session.capabilities.maxAudioChannels,
+      };
+      // A new channel cap needs a restart only when what plays now breaks it; a stereo conversion
+      // or a file within it keeps playing, so a sound switch turned on never interrupts it.
+      const requestedLimit = changes.maxAudioChannels;
+      const limitForcesRestart = requestedLimit !== undefined && requestedLimit !== null
+        && requestedLimit !== before.maxAudioChannels && !this.outputWithinChannels(session, requestedLimit);
+      // A note only tells of a cap the stream playing already meets. One it breaks is not taken:
+      // the note never restarts anything, so the server and the player keep the same stream, and
+      // the cap comes with the next request that restarts it anyway.
+      if (changes.note && changes.audio === undefined && changes.quality === undefined && changes.subtitle === undefined && limitForcesRestart) {
+        log("INFO", "Channel limit not taken, the stream playing breaks it", { id, maxAudioChannels: requestedLimit });
+        return this.describe(session, this.currentUrl(session));
+      }
+      // A looser cap cannot change a conversion that keeps running: its audio was planned under the
+      // old one, and the descriptor is derived from the session's capabilities. So the old cap stays
+      // until the next restart re-plans it, and the answer describes what really plays.
+      const relaxes = requestedLimit !== undefined && before.maxAudioChannels !== undefined
+        && (requestedLimit === null || requestedLimit > before.maxAudioChannels);
+      const holdCap = () => {
+        if (relaxes && session.mode !== "direct") session.capabilities.maxAudioChannels = before.maxAudioChannels;
+      };
+      const restore = () => {
+        session.audioTrack = before.audioTrack;
+        session.subtitleTrack = before.subtitleTrack;
+        session.requestedQuality = before.requestedQuality;
+        session.limit = before.limit;
+        session.quality = before.quality;
+        if (before.maxAudioChannels === undefined) delete session.capabilities.maxAudioChannels;
+        else session.capabilities.maxAudioChannels = before.maxAudioChannels;
+      };
       try {
         if (changes.audio !== undefined) session.audioTrack = Math.max(0, changes.audio);
         if (changes.subtitle !== undefined) session.subtitleTrack = changes.subtitle;
-        if (changes.quality !== undefined) session.quality = changes.quality != null && QUALITY_BITRATE[changes.quality] ? changes.quality : null;
+        if (changes.quality !== undefined) {
+          session.requestedQuality = changes.quality != null && QUALITY_BITRATE[changes.quality] ? changes.quality : null;
+          session.quality = effectiveQuality(session.requestedQuality, session.limit);
+        }
+        if (changes.maxAudioChannels === null) delete session.capabilities.maxAudioChannels;
+        else if (changes.maxAudioChannels !== undefined) session.capabilities.maxAudioChannels = changes.maxAudioChannels;
         // A native direct session plays the new track as it is: no restart while the container and
         // the new codec are still among those the client declared.
         if (session.mode === "direct" && native(session.capabilities) && changes.quality === undefined
@@ -1041,7 +1198,13 @@ export class PlaybackManager {
         // Subtitles never ride in the conversion, they are read beside it. Restarting FFmpeg
         // for them would interrupt the picture and ask the source for another connection --
         // which is the one thing these hosts tend to refuse.
-        if (changes.subtitle !== undefined && changes.audio === undefined && changes.quality === undefined) {
+        if (changes.audio === undefined && changes.quality === undefined && changes.subtitle === undefined && !limitForcesRestart) {
+          holdCap();
+          log("INFO", "Channel limit noted", { id, maxAudioChannels: session.capabilities.maxAudioChannels });
+          return this.describe(session, this.currentUrl(session));
+        }
+        if (changes.subtitle !== undefined && changes.audio === undefined && changes.quality === undefined && !limitForcesRestart) {
+          holdCap();
           if (session.subtitleTrack !== null && !this.clientRendersSubtitle(session)) {
             this.extractSidecar(session, session.mode === "direct" ? changes.time ?? 0 : session.offset);
           }
@@ -1053,14 +1216,15 @@ export class PlaybackManager {
         if (this.directAllowed(session).ok && !await this.checkLayout(session)) {
           session.pendingKill = this.kill(session);
           session.mode = "direct"; session.offset = 0;
+          this.releaseConversion(session);
           if (session.subtitleTrack !== null && !this.clientRendersSubtitle(session)) this.extractSidecar(session, changes.time ?? 0);
           else await this.sidecars.stop(id);
           log("INFO", "Back to direct play", { id });
           return this.describe(session, this.proxyPath(session.stream));
         }
-        return await this.restart(session, changes.time ?? session.offset, "Track or quality switched", false, () => Object.assign(session, before));
+        return await this.restart(session, changes.time ?? session.offset, "Track or quality switched", false, restore);
       } catch (error) {
-        if (!session.stopped) Object.assign(session, before);
+        if (!session.stopped) restore();
         throw error;
       }
     });
@@ -1070,10 +1234,13 @@ export class PlaybackManager {
     const previous = session.process;
     session.restarting = (session.restarting ?? 0) + 1;
     this.resume(session);
-    try { return await this.restartConversion(session, time, message, restoreSeek); }
+    try { return await this.restartConversion(session, time, message, restoreSeek, restoreOnFailure); }
     catch (error) {
       if (!session.stopped) restoreOnFailure?.();
-      if (!session.stopped && session.subtitleTrack !== null) this.extractSidecar(session);
+      // A direct film restored after a failed conversion carries offset 0 while the element plays
+      // on at the position asked for: its reader is placed there, so the one already running for
+      // that stretch is kept rather than replaced.
+      if (!session.stopped && session.subtitleTrack !== null) this.extractSidecar(session, session.mode === "direct" ? time : session.offset);
       throw error;
     } finally {
       session.fallback = undefined;
@@ -1083,7 +1250,7 @@ export class PlaybackManager {
     }
   }
 
-  private async restartConversion(session: Session, time: number, message: string, restoreSeek = false) {
+  private async restartConversion(session: Session, time: number, message: string, restoreSeek = false, restoreOnFailure?: () => void) {
     this.assertActive(session);
     const id = session.id;
     const requestedAt = Date.now();
@@ -1096,7 +1263,7 @@ export class PlaybackManager {
     // What is playing is worth more than the seek: the film keeps running while the new position
     // is opened, so a source that refuses the connection costs the viewer a jump, not the film.
     const playingMonitor = this.monitors.get(id);
-    const playing = { process: session.process, generation: session.generation, directory: session.directory, offset: session.offset, mode: session.mode, retired: session.retired, hardware: session.hardware, error: session.error };
+    const playing = { process: session.process, generation: session.generation, directory: session.directory, offset: session.offset, streamStart: session.streamStart, mode: session.mode, retired: session.retired, hardware: session.hardware, error: session.error };
     if (playing.directory) session.fallback = { generation: playing.generation, directory: playing.directory };
     if (session.mode === "direct") session.mode = this.plan(session).copyVideo ? "remux" : "transcode";
     session.offset = target;
@@ -1116,9 +1283,22 @@ export class PlaybackManager {
           this.evaluateLead(session);
           log("WARN", "The new position could not be opened, the film carries on where it was", { id, wanted: Math.round(target), playing: Math.round(playing.offset) });
           if (restoreSeek && !session.stopped) {
+            // The playing generation is back, so is what it was planned under (the seek's channel
+            // cap): the answer must describe the audio FFmpeg really writes.
+            restoreOnFailure?.();
             if (session.subtitleTrack !== null) this.extractSidecar(session);
             return { ...this.describe(session, this.currentUrl(session)), seekRestored: true };
           }
+        } else if (playing.mode === "direct" && !session.stopped) {
+          // Direct playback needs no process to fall back on: the file is still there. Its state
+          // comes back whole, so the descriptor still names the stream the player keeps; the
+          // generation sequence stays advanced, so the failed number is never reused.
+          Object.assign(session, playing);
+          this.releaseConversion(session);
+          if (session.ledger) session.ledger.mode = "direct";
+          if (playingMonitor) this.monitors.set(id, playingMonitor);
+          else this.monitors.delete(id);
+          log("WARN", "The conversion could not be started, the film carries on as it played", { id, wanted: Math.round(target) });
         }
         throw again;
       }
@@ -1155,6 +1335,39 @@ export class PlaybackManager {
     return this.previews.frame(id, this.localUrl(this.proxyPath(session.stream)), at, signal);
   }
 
+  syncSource(id: string): {
+    url: string;
+    library: boolean;
+    libraryKey?: string;
+    duration?: number;
+    audioTracks: Track[];
+  } | undefined {
+    const session = this.playing(id);
+    if (!session) return undefined;
+    const library = session.stream.url?.startsWith("file://") ?? false;
+    return {
+      url: this.localUrl(this.proxyPath(session.stream)),
+      library,
+      ...(library ? { libraryKey: session.stream.url!.slice(7) } : {}),
+      ...(session.info?.duration === undefined ? {} : { duration: session.info.duration }),
+      audioTracks: session.info?.audioTracks ?? [],
+    };
+  }
+
+  conversionStarting(): boolean {
+    return [...this.sessions.values()].some((session) => !session.stopped && session.conversionStarting === true);
+  }
+
+  onStopped(id: string, listener: () => void): () => void {
+    const listeners = this.stopListeners.get(id) ?? new Set<() => void>();
+    listeners.add(listener);
+    this.stopListeners.set(id, listeners);
+    return () => {
+      listeners.delete(listener);
+      if (listeners.size === 0) this.stopListeners.delete(id);
+    };
+  }
+
   touch(id: string) {
     const session = this.sessions.get(id);
     if (session) { session.lastAccess = Date.now(); session.claimed = true; }
@@ -1182,10 +1395,18 @@ export class PlaybackManager {
     session.stopped = true;
     this.resume(session);
     this.sessions.delete(id);
-    await Promise.all([this.sidecars.stop(id), this.kill(session)]);
-    this.onStop(id);
-    await session.operations.wait();
-    await this.kill(session);
+    const listeners = this.stopListeners.get(id);
+    this.stopListeners.delete(id);
+    for (const listener of listeners ?? []) {
+      try { listener(); } catch (error) { log("WARN", "A playback stop listener failed", { id, error }); }
+    }
+    // The account's conversion is over once its process is gone, not when it was told to end.
+    try {
+      await Promise.all([this.sidecars.stop(id), this.kill(session)]);
+      this.onStop(id);
+      await session.operations.wait();
+      await this.kill(session);
+    } finally { this.releaseConversion(session); }
     await this.settleLedger(session);
     if (session.ledger) {
       const generations = [...session.ledger.generations.values()];
@@ -1429,11 +1650,13 @@ export class PlaybackManager {
     });
     return {
       id: session.id, mode: session.mode, url, offset: session.offset,
+      ...(session.mode === "remux" && session.streamStart !== undefined ? { streamStart: session.streamStart } : {}),
       duration: session.info?.duration, video: session.info?.video?.codec, audio: session.info?.audio?.codec,
       hardware: session.hardware, acceleration: this.hasAcceleration(),
       audioTracks: (session.info?.audioTracks ?? []).map((track) => ({ ...track, title: safeSourceText(track.title, session.stream) })),
       subtitleTracks: (session.info?.subtitleTracks ?? []).map((track) => ({ ...track, title: safeSourceText(track.title, session.stream) })),
-      audioTrack: session.audioTrack, subtitleTrack: session.subtitleTrack, quality: session.quality,
+      audioTrack: session.audioTrack, subtitleTrack: session.subtitleTrack, quality: session.requestedQuality,
+      ...(session.limit !== null ? { limit: session.limit } : {}),
       sidecarUrl: session.subtitleTrack !== null && !this.clientRendersSubtitle(session) ? this.sidecarUrl(session) : undefined,
       copy: copy ? { video: copy.copyVideo, audio: audioCopied } : undefined,
       ...(chapters?.length ? { chapters } : {}),
@@ -1640,8 +1863,18 @@ export class PlaybackManager {
    *  tracks; a browser only ever gets the default one, and a chosen quality or a refused copy
    *  rules direct play out for either. */
   private directAllowed(session: Session): { ok: boolean; reason: string } {
-    if (session.quality !== null) return { ok: false, reason: "a quality was chosen" };
+    if (session.requestedQuality !== null) return { ok: false, reason: "a quality was chosen" };
+    if (session.limit !== null && !fitsQuality(session.info, session.limit)) {
+      return { ok: false, reason: "the source does not fit the away quality limit" };
+    }
+    if (session.limit !== null && (session.info?.videoStreams ?? 1) > 1) {
+      return { ok: false, reason: "the source has more than one playable video stream" };
+    }
     if (session.copyRejected) return { ok: false, reason: "the client refused a copy" };
+    const channelLimit = session.capabilities.maxAudioChannels;
+    if (channelLimit !== undefined && (session.info?.audioTracks ?? []).some((track) => !layoutWithin(track.channels, channelLimit))) {
+      return { ok: false, reason: "an audio track has more channels than the client takes" };
+    }
     if (session.splitLayout && !native(session.capabilities)) {
       return { ok: false, reason: "mp4 media is split into many boxes, which a browser does not open as it is" };
     }
@@ -1824,11 +2057,13 @@ export class PlaybackManager {
       ? (video === "h264" || video === "hevc") && nativeVideoPlayable(session.info?.video, caps)
       : (video === "h264" && caps.h264 !== false) || (video === "hevc" && hevcPlayable(session.info?.video, caps)));
     const audioCapability = COPYABLE_AUDIO[audio];
+    const selectedChannels = caps.maxAudioChannels === undefined ? undefined : this.selectedAudio(session).track?.channels;
     // A native client names the audio codecs it decodes or passes through; a browser only sends
     // booleans. Either way the codec has to be one the muxer can carry unchanged.
     const copyAudio = !session.copyRejected && (native(caps)
       ? Boolean(audioCapability) && ((caps.audioDecode?.includes(audio) ?? false) || (caps.audioPassthrough?.includes(audio) ?? false))
-      : Boolean(audioCapability && caps[audioCapability] === true));
+      : Boolean(audioCapability && caps[audioCapability] === true))
+      && (caps.maxAudioChannels === undefined || layoutWithin(selectedChannels, caps.maxAudioChannels));
     return { copyVideo, copyAudio };
   }
 
@@ -1836,6 +2071,17 @@ export class PlaybackManager {
     const audioCount = session.info?.audioTracks.length ?? 1;
     const index = Math.min(session.audioTrack, Math.max(0, audioCount - 1));
     return { index, track: session.info?.audioTracks[index] ?? session.info?.audio };
+  }
+
+  /** Whether what the session plays now stays within a channel cap: every track of a direct file,
+   *  or the copied track of a conversion. A converted track is stereo. */
+  private outputWithinChannels(session: Session, limit: number): boolean {
+    if (session.mode === "direct") {
+      const tracks = session.info?.audioTracks ?? [];
+      return tracks.every((track) => layoutWithin(track.channels, limit));
+    }
+    if (!this.audioCopied(session, session.offset)) return true;
+    return layoutWithin(this.selectedAudio(session).track?.channels, limit);
   }
 
   private audioCopied(session: Session, offset: number): boolean {
@@ -1905,6 +2151,37 @@ export class PlaybackManager {
   }
 
   private async spawnAt(session: Session, offset: number): Promise<string> {
+    this.reserveConversion(session);
+    session.conversionStarting = true;
+    try {
+      return await this.spawnAtNow(session, offset);
+    } finally {
+      session.conversionStarting = false;
+    }
+  }
+
+  private reserveConversion(session: Session): void {
+    const account = session.accountUserId;
+    if (!account || session.conversionSlot) return;
+    const active = this.conversionSlots.get(account);
+    if ((active?.size ?? 0) >= MAX_CONVERSIONS_PER_ACCOUNT) {
+      throw new AppError("Too many conversions are already running for this account.", "err.tooManyConversions", 429, { n: MAX_CONVERSIONS_PER_ACCOUNT });
+    }
+    session.conversionSlot = account;
+    if (active) active.add(session);
+    else this.conversionSlots.set(account, new Set([session]));
+  }
+
+  private releaseConversion(session: Session): void {
+    const account = session.conversionSlot;
+    if (!account) return;
+    session.conversionSlot = undefined;
+    const active = this.conversionSlots.get(account);
+    active?.delete(session);
+    if (active?.size === 0) this.conversionSlots.delete(account);
+  }
+
+  private async spawnAtNow(session: Session, offset: number): Promise<string> {
     await this.capabilitiesReady();
     this.assertActive(session);
     session.generationSequence = Math.max(session.generationSequence ?? 0, session.generation) + 1;
@@ -1948,8 +2225,8 @@ export class PlaybackManager {
       }
       // Closed while this attempt was opening: nothing failed, and the path it ran on is not to blame.
       if (session.stopped) break;
-      // Switching encoders cannot repair an input FFmpeg could not open.
-      if (session.error === SOURCE_UNREACHABLE || /Error opening input files?: Invalid data found when processing input/i.test(session.error ?? "")) break;
+      // Switching encoders cannot repair an input FFmpeg could not open, and the encoder is not to blame.
+      if (sourceNotOpened(session.error)) break;
       if (hardware) {
         if (accelerator === "videotoolbox") {
           log("WARN", "VideoToolbox failed, falling back to a software conversion", { id: session.id, reason: session.error });
@@ -1993,7 +2270,8 @@ export class PlaybackManager {
     if (generation) await this.settleGeneration(generation, directory);
     await this.purge(directory, "a conversion that failed");
     this.assertActive(session);
-    throw new AppError(session.error || "The video conversion could not be started.", "err.conversionFailed");
+    throw new AppError(session.error || "The video conversion could not be started.",
+      sourceNotOpened(session.error) ? "err.sourceNotOpened" : "err.conversionFailed");
   }
 
   private async run(session: Session, offset: number, directory: string, hardware: boolean) {
@@ -2012,7 +2290,8 @@ export class PlaybackManager {
     // last "/". A Windows path has none, so there init.mp4 landed in FFmpeg's working folder and
     // the start waited for it in vain. Working in the output folder puts it where it belongs.
     const child = trackMedia(spawn(ffmpegPath(), args, { cwd: directory, stdio: ["ignore", "pipe", "pipe"] }));
-    session.process = child; session.hardware = hardware; session.error = undefined;
+    session.process = child; session.hardware = hardware; session.error = undefined; session.streamStart = undefined;
+    const firstFrame = new FirstFrameReader();
     const generation = session.generation;
     const monitor = new ConversionMonitor({
       id: session.id, generation, offset, mode: session.mode, hardware, pid: child.pid,
@@ -2024,7 +2303,7 @@ export class PlaybackManager {
     this.monitors.set(session.id, monitor);
     monitor.start();
     child.stdout?.setEncoding("utf8");
-    child.stdout?.on("data", (chunk: string) => monitor.push(chunk));
+    child.stdout?.on("data", (chunk: string) => { monitor.push(chunk); firstFrame.push(chunk); });
     let stderr = ""; let finished = false; let exitCode: number | null = null; let handedToClient = false;
     child.stderr?.on("data", (chunk) => { stderr = `${stderr}${String(chunk)}`.slice(-16_000); });
     child.once("error", (error) => { finished = true; session.error = error.message; });
@@ -2077,7 +2356,9 @@ export class PlaybackManager {
       if (finished || session.stopped) return;
       log("WARN", "The new position is still not open", { id: session.id, generation, offset: Math.round(offset), ms: Date.now() - startedAt, stderr: redact(stderr).slice(-400) });
     }, 10_000);
-    const output = await waitForHlsOutput(directory, () => finished, () => session.stopped, undefined, handoverSegments(session.mode)).finally(() => clearTimeout(slow));
+    const wanted = () => handoverSegments(session.mode,
+      (firstFrame.seconds ?? 0) < -FIRST_FRAME_SLACK_S && Date.now() - startedAt < NEXT_SEGMENT_WAIT_MS);
+    const output = await waitForHlsOutput(directory, () => finished, () => session.stopped, undefined, wanted).finally(() => clearTimeout(slow));
     if (session.stopped) {
       killMediaChild(child, "SIGTERM");
       log("DEBUG", "Conversion abandoned, the session is gone", { id: session.id, generation: session.generation, ms: Date.now() - startedAt });
@@ -2085,6 +2366,7 @@ export class PlaybackManager {
     }
     if (output !== undefined) {
       handedToClient = true;
+      if (firstFrame.seconds !== undefined) session.streamStart = Math.max(0, offset + firstFrame.seconds);
       const segments = (output.match(/#EXTINF/g) ?? []).length;
       log("DEBUG", "FFmpeg is producing segments", { id: session.id, generation: session.generation, hardware, segments, ms: Date.now() - startedAt });
       return url;
@@ -2275,6 +2557,7 @@ export class PlaybackManager {
       "-master_pl_name", "master.m3u8",
       "-var_stream_map", hasAudio ? "v:0,a:0" : "v:0",
       "-hls_segment_filename", path.join(directory, "seg-%v-%06d.m4s"), path.join(directory, "index-%v.m3u8"));
+    if (session.capabilities.startsInside && offset > 0 && copyVideo && session.info?.video) args.push(...firstFrameArgs(`0:${variant ? variant.video : "v:0"}`));
     return args;
   }
 

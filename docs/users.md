@@ -43,7 +43,8 @@ An ordinary account still has a **Settings** page and a **queue**, but a smaller
 one: the personal half of the settings — interface language, preferred audio and
 subtitles, the second audio and subtitle languages, whether the subtitle menu shows only
 those languages, tile sizes and shapes, stream sorting, the title language for
-downloads — and its own downloads. The instance's half, from secure mode and the
+downloads, and an optional away-from-home quality limit — and its own downloads. The
+instance's half, from secure mode and the
 log level to the refresh interval, the default libraries and the API tokens, is
 refused.
 
@@ -58,6 +59,25 @@ mode**, which decides whether a trailer is framed or opens in a new tab, and
 whether a Real-Debrid token is configured, without which the interface would
 offer torrent sources it cannot save. Both say nothing about the host beyond
 what watching already shows.
+
+## Status per title
+
+An account can mark a film or series as **Watching**, **Planned**, **Finished**
+or **Dropped** from the title page on the web. With no mark, a watched film is
+shown as Finished, a title with progress or a next episode is Watching, and a
+starred title is Planned. A mark remains in charge until
+playback happens later, at which point the derived status takes over again. A
+watched mark replaces an older mark for good, so unmarking the title afterwards
+does not bring the old one back. A library show with no catalogue match keeps
+its status under its folder, and the library filter and Continue watching
+follow it there.
+
+Dropping a title removes it from Continue watching on every client until it is
+played again. The web library can be filtered by any of the four statuses. Title
+statuses are stored with the account and are not part of the settings backup.
+On Android TV the catalogue title detail has a **Status** action after List: the
+name under its icon is the current status, and OK opens the same five choices in
+a side panel.
 
 ## What an administrator grants
 
@@ -77,6 +97,11 @@ dialog:
   write to, into a folder it picks there ([downloads.md](downloads.md#choosing-the-place-for-one-download));
   *Save to this device* lets it save content to the device it is using.
   An administrator has both.
+- **Quality away from home.** The server default is set under **Settings → Server →
+  Away from home**. An administrator can set a per-account value under **Settings →
+  Users**: inherit the server default, No limit, 1080p, 720p or 480p. An adult can also
+  choose its own value under **Settings → Playback**. A child account cannot change it
+  and inherits the administrator's choice: the per-account value or the server default.
 - **The account itself.** The role, whether it is enabled, and a new password.
 
 The local and the remote libraries share one **Libraries** pane, one row each,
@@ -136,6 +161,37 @@ as two *Chrome · Windows*, also show when each was first seen, in the list and
 in the sign-out question. The list is read again when the page comes back to
 the foreground.
 
+On a reporting Android TV, expand the version line to see the model, Android
+API level, update setting and the last attempted and successful checks. The
+arrow points from the version that ran to the intended update. The timestamp
+shows when the server received the report. A TV can go to sleep or lose its
+connection before reporting a change. Reopen the app to confirm the installed
+version. See [TV updates](install-android-tv.md#updates) for actions on the TV.
+
+Reports belong to the current signed-in device. They do not extend a session
+or count as viewer activity. Older clients, remembered accounts, children and
+restricted installations do not send these reports. Administrators can see
+the same details under **Settings → Users → account → Devices**.
+
+On a supported Android TV, **Request update** queues an immediate check for the
+next time the television opens or returns to the foreground. The server repeats
+an unconfirmed request until the TV reports that it received it; it expires
+after 24 hours without that confirmation. A confirmed request whose check
+does not finish within one hour is shown as timed out. The browser shows each
+of those states. This does not wake the TV, install during playback or override
+the TV's automatic-update switch. TV clients older than 0.7.288 cannot collect the request. When a TV reports
+such a version the button is disabled. Compare the current server version
+with the last TV report. Reports older than 24 hours or showing an outdated
+target are marked stale. Android 11 and older require local confirmation.
+
+Changing **Device name** on the web, desktop or Android TV is sent to the
+server immediately. If the device is offline at that moment, the new name
+appears after its next successful contact.
+
+The home/away label reflects each device's latest observed address. Private
+addresses always count as home, and the label also honours the administrator's
+[Home network ranges](configuration.md#home-network).
+
 - **Rename** gives a device a name in the list. An empty name gives the
   device's own name back: the one set under **Settings → Device name** on the
   web or in the television's settings. A device sends that name each time it
@@ -153,7 +209,15 @@ the foreground.
   so it stops working and has to be installed again.
 
 A device appears in the list the first time it opens the app after signing in,
-and stays until its sign-in runs out or is ended. Restricted mode hides the
+and stays until its sign-in runs out or is ended. A request alone, such as a
+film a player reads, does not add a device: every client opens with the call
+that names it.
+
+The account's TV add-on link is listed below the devices once Stremio or Nuvio
+has used it, with when and from where it was last used and *Playing* while it
+plays. It signs no device in, so it has no **Sign out** or **Rename**: rotate
+or end the link where it is issued. A rotated or ended link drops out of the
+list. Restricted mode hides the
 list, and an installation without SQLite shows it only until a restart.
 Children do not see the list; their devices are managed by an administrator.
 
@@ -164,7 +228,12 @@ account, which uses **Sign out other devices**).
 
 The list costs little: a device row is written when it first appears, when
 its sign-in or name changes, and at most once a day as it keeps being used.
-Last-used times between those writes and *Playing* are kept in memory.
+Last-used times between those writes and *Playing* are kept in memory and
+written once more when the server shuts down, so a restart keeps them. The
+add-on link's last use is kept the same way.
+
+**Settings → Users** says when each account was last active: the latest of its
+last sign-in, its signed-in devices and its TV add-on link.
 
 An administrator can choose how long a remembered sign-in lasts for each
 account: 1, 7, 30, 90 or 365 days, or no limit. The default is 30 days. A

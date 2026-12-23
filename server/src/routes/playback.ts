@@ -26,8 +26,9 @@ import type { MediaServerSources } from "../media-server-sources.js";
 import { isMediaServerError } from "../media-server-types.js";
 import { contentOf } from "../revocation.js";
 import { readMediaText, rewritePlaylist } from "../media-playlist.js";
-import { clientCapabilities } from "../playback.js";
+import { clientCapabilities, maxAudioChannels } from "../playback.js";
 import type { PlaybackManager, PlaybackOptions } from "../playback.js";
+import { requestIsAway } from "../home-network.js";
 import type { RangeCache } from "../range-cache.js";
 import { RangeNotSatisfiable, ReadAheadFull, Superseded, UnexpectedAnswer, type OpenRange, type ReadAheadBlock, type RemoteReadAhead } from "../remote-read-ahead.js";
 import { redirectedHeaders, safeFetch, validateRemoteUrl } from "../security.js";
@@ -37,9 +38,11 @@ import { SourceLanding } from "../source-landing.js";
 import type { StatsLog, TrafficMeta } from "../stats.js";
 import type { UserPrefs } from "../store.js";
 import type { StreamItem } from "../types.js";
-import { asyncRoute, type RouteContext } from "./context.js";
+import { asyncRoute, routeDisconnectSignal, type RouteContext } from "./context.js";
 import { addonBaseUrl } from "./tv-addon.js";
 import type { AddonPlaybacks } from "../addon-playback.js";
+import { SyncBusy, SyncSuperseded, type SubtitleSyncRunner, type SyncAnswer } from "../subtitle-sync-runner.js";
+import { readSubtitleVtt, type SubtitleReadDeps } from "./catalog.js";
 import { toHttpError } from "./media-servers.js";
 
 /** Inspection, the playback sessions and the media reader. */
@@ -76,6 +79,7 @@ export interface PlaybackDeps extends RouteContext {
   sourceIsQuiet(key: string): boolean;
   stats: StatsLog;
   subtitleDelay(value: unknown): number;
+  subtitleSync: SubtitleSyncRunner;
   trackMedia(owner: ResourceOwner, res: express.Response, resourceId?: string): void;
   SOURCE_ATTEMPTS: number;
   SOURCE_RETRY_MS: number;
@@ -449,7 +453,7 @@ async function sendPatched(req: express.Request, res: express.Response, target: 
 
 export function registerPlaybackRoutes(app: express.Application, deps: PlaybackDeps): void {
   const seekIndexPatches = new SeekIndexPatches();
-  const { airplayAccess, airplayRequest, answerHeaders, countBytes, currentSession, currentUser, httpSourceOf, internalMediaRequest, libraryTarget, mediaSources, noteSourceQuiet, ownerOf, playback, playbackMeta, playbackOwners, playbackResponse, prefsOf, quietSources, rangeCache, remoteReadAhead, requireAccess, sharedReads, safeInspection, sleep, sourceIsQuiet, stats, subtitleDelay, trackMedia, SOURCE_ATTEMPTS, SOURCE_RETRY_MS, SOURCE_RESUMES, SOURCE_HEADER_MS, SOURCE_QUIET_HEADER_MS } = deps;
+  const { airplayAccess, airplayRequest, answerHeaders, countBytes, currentSession, currentUser, httpSourceOf, internalMediaRequest, libraryTarget, mediaSources, noteSourceQuiet, ownerOf, playback, playbackMeta, playbackOwners, playbackResponse, prefsOf, quietSources, rangeCache, remoteReadAhead, requireAccess, sharedReads, safeInspection, sleep, sourceIsQuiet, stats, store, subtitleDelay, subtitleSync, trackMedia, SOURCE_ATTEMPTS, SOURCE_RETRY_MS, SOURCE_RESUMES, SOURCE_HEADER_MS, SOURCE_QUIET_HEADER_MS } = deps;
   const refusingSources = new Map<string, number>();
 
   /** The synchronous local guard on a playback session's own resource: a remote original whose
@@ -505,12 +509,18 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
   }));
   app.post("/api/playback", asyncRoute(async (req, res) => {
     const settings = prefsOf(req);
+    const away = requestIsAway(req, store);
     const options: PlaybackOptions = {
       audioLanguage: settings.audioLanguage,
       secondAudioLanguage: settings.secondAudioLanguage,
       subtitleLanguage: settings.subtitleLanguage,
       secondSubtitleLanguage: settings.secondSubtitleLanguage,
+      away,
     };
+    if (away) {
+      const chosen = settings.remoteQuality ?? store.settings().remoteQualityDefault;
+      if (chosen !== undefined && chosen !== "none") options.limit = chosen;
+    }
     if (req.body.audioLanguage !== undefined) options.audioLanguage = normalizeLanguage(String(req.body.audioLanguage)) ?? settings.audioLanguage;
     if (req.body.subtitleLanguage !== undefined) {
       if (req.body.subtitleLanguage === null) options.subtitleTrack = null;
@@ -554,7 +564,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
         const subtitle = mediaResources.get(id, owner.sid, "subtitle");
         subtitleIds[id] = mediaResources.add(subtitle.stream, owner, "subtitle", prepared.resourceId);
       }
-      started = await playback.start(prepared.stream, clientCapabilities(req.body.capabilities), options, controller.signal);
+      started = await playback.start(prepared.stream, clientCapabilities(req.body.capabilities), options, controller.signal, owner.userId);
       controller.signal.throwIfAborted();
       // FFmpeg took its time starting: the account, its session and its rights are re-read
       // here, and the registration below follows in the same synchronous step.
@@ -637,7 +647,8 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
   }));
   app.post("/api/playback/:id/seek", asyncRoute(async (req, res) => {
     const id = String(req.params.id);
-    const value = await playback.seek(id, Number(req.body.time) || 0);
+    const channelLimit = req.body.maxAudioChannels === undefined ? undefined : maxAudioChannels(req.body.maxAudioChannels);
+    const value = await playback.seek(id, Number(req.body.time) || 0, channelLimit);
     guardOwned(id);
     res.json(playbackResponse(value));
   }));
@@ -652,21 +663,97 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
   app.post("/api/playback/:id/escalate", asyncRoute(async (req, res) => {
     const id = String(req.params.id);
     beforeConversion(id);
-    const value = await playback.escalate(id, Number(req.body.time) || 0, req.body.stalled === true);
+    const channelLimit = req.body.maxAudioChannels === undefined ? undefined : maxAudioChannels(req.body.maxAudioChannels);
+    const value = await playback.escalate(id, Number(req.body.time) || 0, req.body.stalled === true, channelLimit);
     guardOwned(id);
     res.json(playbackResponse(value));
   }));
   app.post("/api/playback/:id/track", asyncRoute(async (req, res) => {
     const id = String(req.params.id);
     beforeConversion(id);
+    const channelLimit = req.body.maxAudioChannels === undefined ? undefined : maxAudioChannels(req.body.maxAudioChannels);
     const value = await playback.track(id, {
       audio: req.body.audio === undefined ? undefined : Number(req.body.audio),
       subtitle: req.body.subtitle === undefined ? undefined : (req.body.subtitle === null ? null : Number(req.body.subtitle)),
       quality: req.body.quality === undefined ? undefined : (req.body.quality === null ? null : Number(req.body.quality)),
+      ...(channelLimit === undefined ? {} : { maxAudioChannels: channelLimit }),
+      ...(req.body.note === true ? { note: true } : {}),
       time: Number(req.body.time) || 0,
     });
     guardOwned(id);
     res.json(playbackResponse(value));
+  }));
+  app.post("/api/playback/:id/subtitle-sync", asyncRoute(async (req, res) => {
+    const id = String(req.params.id);
+    guardOwned(id);
+    const audioTrack = req.body?.audioTrack;
+    if (typeof audioTrack !== "number" || !Number.isInteger(audioTrack) || audioTrack < 0) {
+      throw new ResourceError(400, "INVALID_AUDIO_TRACK");
+    }
+    const subtitleId = req.body?.subtitleId;
+    if (typeof subtitleId !== "string" || !subtitleId) throw new ResourceError(404, "RESOURCE_NOT_FOUND");
+    const owned = playbackOwners.get(id)!;
+    const resource = mediaResources.get(subtitleId, owned.owner.sid, "subtitle");
+    if (isRemoteMediaStream(resource.stream)) return void res.json({ outcome: "unsupported" } satisfies SyncAnswer);
+    const source = playback.syncSource(id);
+    if (!source) throw new ResourceError(404, "RESOURCE_NOT_FOUND");
+    if (!source.audioTracks[audioTrack]) throw new ResourceError(400, "INVALID_AUDIO_TRACK");
+    if (prefsOf(req).subtitleAutoSync !== true) return void res.json({ outcome: "unsupported" } satisfies SyncAnswer);
+    const label = typeof req.body.label === "string" && req.body.label.length <= 200 ? req.body.label : undefined;
+    const fileName = resource.stream.url?.startsWith("file://")
+      ? resource.stream.url.slice(resource.stream.url.lastIndexOf("/") + 1)
+      : undefined;
+    const lang = typeof req.body.lang === "string" ? req.body.lang : undefined;
+    const readDeps: SubtitleReadDeps = { currentUser, libraryTarget, ownerOf, requireAccess };
+    const recheck = (): void => {
+      guardOwned(id);
+      const current = playback.syncSource(id);
+      if (!current || current.url !== source.url || current.libraryKey !== source.libraryKey) throw new SyncSuperseded();
+      const playing = mediaResources.get(owned.resourceId, owned.owner.sid, "media").stream;
+      requireAccess(req, contentOf(playing));
+      const subtitle = mediaResources.get(subtitleId, owned.owner.sid, "subtitle");
+      requireAccess(req, contentOf(subtitle.stream));
+      if (prefsOf(req).subtitleAutoSync !== true) throw new SyncSuperseded();
+    };
+    const disconnect = routeDisconnectSignal(req, res);
+    try {
+      const answer = await subtitleSync.run({
+        userId: owned.owner.userId,
+        sessionId: id,
+        subtitleKey: resource.id,
+        audioTrack,
+        ...(label === undefined ? {} : { label }),
+        ...(fileName === undefined ? {} : { fileName }),
+        readVtt: async (signal) => {
+          const text = await readSubtitleVtt(resource, req, lang, signal, readDeps);
+          guardOwned(id);
+          return text;
+        },
+        resolveLibraryFile: async () => {
+          if (!source.libraryKey) throw new SyncSuperseded();
+          const target = await libraryTarget(source.libraryKey, currentUser(req));
+          guardOwned(id);
+          return target;
+        },
+        recheck,
+      }, disconnect.signal);
+      if (disconnect.signal.aborted) return;
+      guardOwned(id);
+      res.json(answer);
+    } catch (error) {
+      if (disconnect.signal.aborted) return;
+      if (error instanceof SyncBusy) {
+        res.status(409).json({ error: error.message, messageKey: "err.subtitleSyncBusy", code: "SUBTITLE_SYNC_BUSY" });
+        return;
+      }
+      if (error instanceof SyncSuperseded) {
+        res.status(409).json({ error: error.message, messageKey: "err.subtitleSyncSuperseded", code: "SUBTITLE_SYNC_SUPERSEDED" });
+        return;
+      }
+      throw error;
+    } finally {
+      disconnect.dispose();
+    }
   }));
   app.post("/api/playback/:id/sidecar/seek", asyncRoute(async (req, res) => {
     const id = String(req.params.id);

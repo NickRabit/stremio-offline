@@ -56,6 +56,9 @@ sealed interface PairingState {
 
 enum class SignInMode { SignIn, AddAccount }
 
+/** The field a password sign-in was sent without. */
+enum class SignInField { Username, Password }
+
 data class SignInState(
   val server: String = "http://",
   val username: String = "",
@@ -70,6 +73,8 @@ data class SignInState(
   val challengeServer: String? = null,
   val code: String = "",
   val mode: SignInMode = SignInMode.SignIn,
+  /** Set when Sign in found nothing to send; the screen moves the focus there. */
+  val missing: SignInField? = null,
 )
 
 fun ApiFailure.messageRes(): Int = when (this) {
@@ -255,7 +260,7 @@ class SignInViewModel(
     val addAccount = state.mode == SignInMode.AddAccount
     val mine = generation
     viewModelScope.launch {
-      state = state.copy(busy = true, error = null, errorSeconds = null, check = ServerCheck.Checking)
+      state = state.copy(busy = true, error = null, errorSeconds = null, missing = null, check = ServerCheck.Checking)
       val api = stagedClient(address, includeSession = !addAccount)
       try {
         val version = api.status().version
@@ -281,6 +286,16 @@ class SignInViewModel(
             }
             null -> Unit
           }
+        }
+        // A kept session needs neither; without one an empty form would only count as a failed attempt.
+        val missing = when {
+          username.isBlank() -> SignInField.Username
+          password.isEmpty() -> SignInField.Password
+          else -> null
+        }
+        if (missing != null) {
+          state = state.copy(busy = false, missing = missing)
+          return@launch
         }
         afterLogin(api, api.login(username, password, deviceName()), address, mine)
       } catch (error: ApiError) {

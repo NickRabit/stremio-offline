@@ -9,6 +9,7 @@ import { matchSeasonRatings, matchSeasonTexts, useSeasonRatings, type RatingCand
 import { localeTag, t, useI18n } from "./i18n";
 import { runtimeLabel } from "./runtime-format";
 import { LibraryTitleDetail } from "./LibraryTitleDetail";
+import { targetTitle, tvRequest } from "./live-tv";
 import { galleryPayload, gridArt } from "./meta";
 import { synopsisOf, TitleExtraFacts, TitleExtrasRows, trailerFromExtras } from "./TitleExtras";
 import { useTitleExtras } from "./title-extras";
@@ -16,9 +17,10 @@ import { useFilmSeries } from "./film-series";
 import { useCatalogueStills } from "./title-enrichment";
 import { useLibrarySources } from "./library-sources";
 import { titleLanguage } from "./languages";
-import { arrangeStreams, catalogSourceRows, compareRuleRank, isLocalStream, pickDefaultStream, resolveStreamSort, sortRuleId } from "./streams";
+import { arrangeStreams, catalogSourceRows, compareRuleRank, homeFallback, isLocalStream, pickDefaultStream, resolveStreamSort, sortRuleId, type StreamOrder } from "./streams";
 import type { CatalogueBulkRequest, Meta, SiteLink, SourceProfile, Stream, Trailer, Video } from "./types";
 import { episodeWatched, filmWatched, useWatchedTitle } from "./watch-history";
+import { useTitleStatus } from "./title-status";
 
 /** One catalogue title's detail: the same body the libraries draw, hosted for a title that only
  *  the catalogue knows. Its own rows are the streams the catalogue panel loads for that title;
@@ -74,7 +76,7 @@ export interface CatalogueTitleDetailProps {
   secureMode?: boolean;
   /** The catalogue watchlist, drawn as the Favourite action. Its accessible name stays the watchlist's. */
   favorite?: boolean;
-  onToggleFavorite?: (favorite: boolean) => void;
+  onToggleFavorite?: (favorite: boolean) => void | Promise<unknown>;
   onAddToList?: () => void;
   favoriteDisabled?: boolean;
   favoriteAriaLabel?: string;
@@ -99,7 +101,7 @@ export interface CatalogueTitleDetailProps {
    *  the store keeps resume positions, so "seen" is that nothing is left to resume. */
   watched?: boolean;
   watchedLabel?: string;
-  onToggleWatched?: () => void;
+  onToggleWatched?: () => void | Promise<unknown>;
   /** Whether this account may use per-film and per-episode watched state. */
   watchHistory?: boolean;
   /** `startAt` (seconds) starts the stream there instead of at its own saved position. */
@@ -120,6 +122,7 @@ export interface CatalogueTitleDetailProps {
   showTorrents?: boolean;
   sourceProfiles?: SourceProfile[] | null;
   defaultSort?: string;
+  homeSort?: StreamOrder;
   /** The episode the player opened from this detail is playing now. When it changes -- the player
    *  moved on to the next episode -- the detail selects it, so closing the player lands on it. */
   playingEpisode?: { season?: number; episode?: number; videoId?: string };
@@ -148,12 +151,26 @@ const clockTime = (seconds: number): string => {
 };
 
 export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
-  const { offline = false, resumePosition, target, initialSources, libraryFirst = false, remoteFirst = false, onGallery, chips, siteLinks, trailer, onTrailer, secureMode, favorite, onToggleFavorite, onAddToList, favoriteDisabled, favoriteAriaLabel, favoriteTitle, preferredLanguage, onRead, progress, resumeStableKey, onSourceChange, onClearProgress, watched: appWatched, watchedLabel: appWatchedLabel, onToggleWatched: appOnToggleWatched, onPlay, onSaveToLibrary, onSaveElsewhere, onBulkDownload, saveSupported, onDownloadToDevice, addonPriority, showTorrents = true, sourceProfiles = null, defaultSort = "recommended", playingEpisode, hideSpoilers = false, startedEpisodeIds, continueEpisode, continueKnown = true, watchHistory } = props;
+  const { offline = false, resumePosition, target, initialSources, libraryFirst = false, remoteFirst = false, onGallery, chips, siteLinks, trailer, onTrailer, secureMode, favorite, onToggleFavorite, onAddToList, favoriteDisabled, favoriteAriaLabel, favoriteTitle, preferredLanguage, onRead, progress, resumeStableKey, onSourceChange, onClearProgress, watched: appWatched, watchedLabel: appWatchedLabel, onToggleWatched: appOnToggleWatched, onPlay, onSaveToLibrary, onSaveElsewhere, onBulkDownload, saveSupported, onDownloadToDevice, addonPriority, showTorrents = true, sourceProfiles = null, defaultSort = "recommended", homeSort, playingEpisode, hideSpoilers = false, startedEpisodeIds, continueEpisode, continueKnown = true, watchHistory } = props;
   const { locale } = useI18n();
   const { child } = useChildMode();
   const { type, id, name } = target;
   const watched = useWatchedTitle(type, id, watchHistory === true);
+  const titleStatus = useTitleStatus(type, id, true);
   const reloadWatched = watched.reload;
+  const reloadTitleStatus = titleStatus.reload;
+  const markWatched = async (request: Parameters<typeof watched.mark>[0]): Promise<boolean> => {
+    const marked = await watched.mark(request);
+    if (marked) reloadTitleStatus();
+    return marked;
+  };
+  const toggleFavorite = onToggleFavorite ? async (next: boolean) => {
+    try {
+      await onToggleFavorite(next);
+    } finally {
+      reloadTitleStatus();
+    }
+  } : undefined;
   // A play that finished, or a position forgotten elsewhere, changes the marks behind this detail.
   const progressStamp = `${progress?.position ?? ""}|${[...(startedEpisodeIds ?? [])].sort().join(",")}`;
   const firstStamp = useRef(progressStamp);
@@ -161,11 +178,16 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
     if (firstStamp.current === progressStamp) return;
     firstStamp.current = progressStamp;
     reloadWatched();
-  }, [progressStamp, reloadWatched]);
+    reloadTitleStatus();
+  }, [progressStamp, reloadWatched, reloadTitleStatus]);
   const titleExtras = useTitleExtras(type, id);
   const filmSeries = useFilmSeries(type, id);
   const incomingId = catalogueStreamId(target);
-  const [snapshot, setSnapshot] = useState<Meta | null>(target.initialMeta ?? null);
+  const metaKey = `${type}:${id}`;
+  const [heldMeta, setHeldMeta] = useState<{ key: string; meta: Meta | null }>({ key: metaKey, meta: target.initialMeta ?? null });
+  // Only this title's own metadata: the one render before the effect below clears the last title's
+  // would hand that title's backdrop over, and a cached picture loads fast enough to stay.
+  const snapshot = heldMeta.key === metaKey ? heldMeta.meta : target.initialMeta ?? null;
   const [metaError, setMetaError] = useState("");
   const [metaNonce, setMetaNonce] = useState(0);
   // The lines under the title come from two answers and appear together, never later than the wait.
@@ -185,11 +207,11 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
   // The catalogue's snapshot is already the answer; a title that only Home or a favourite knows
   // reads its metadata here, and a failure says so with a retry instead of an empty detail.
   useEffect(() => {
-    if (target.initialMeta) { setSnapshot(target.initialMeta); setMetaError(""); return; }
+    if (target.initialMeta) { setHeldMeta({ key: metaKey, meta: target.initialMeta }); setMetaError(""); return; }
     let live = true;
-    setSnapshot(null); setMetaError("");
+    setHeldMeta({ key: metaKey, meta: null }); setMetaError("");
     api.meta(type, id, locale)
-      .then((meta) => { if (live) setSnapshot(meta); })
+      .then((meta) => { if (live) setHeldMeta({ key: metaKey, meta }); })
       .catch((error) => { if (live) setMetaError(describeError(error)); });
     return () => { live = false; };
   }, [type, id, target.initialMeta, metaNonce, locale]);
@@ -350,17 +372,20 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
   const metaLanguage = titleLanguage(snapshot?.language);
   const offered = (stream: Stream) => showTorrents || stream.kind !== "torrent";
   const resolvedSort = resolveStreamSort(defaultSort, sourceProfiles);
-  const ordered = useMemo(() => {
+  /** The library copies and offered addon rows as `sort` arranges them, from the rows as listed:
+   *  the away order's fallback arranges them again by the home order the same way. */
+  const arrangeRows = (sort: StreamOrder): Stream[] | null => {
     const own = [...local, ...(rows ?? []).filter(isLocalStream)]
       .filter((stream, index, all) => all.findIndex((other) => (other.localPath ?? other.sourceId) === (stream.localPath ?? stream.sourceId)) === index);
     if (rows === null) {
       if (local.length === 0) return null;
-      return catalogSourceRows(own, [], "", resolvedSort);
+      return catalogSourceRows(own, [], "", sort);
     }
     const addon = arrangeStreams(rows.filter((stream) => !isLocalStream(stream) && offered(stream)),
-      { addon: "", language: "", sort: resolvedSort }, preferredLanguage ?? "", addonPriority, metaLanguage);
-    return catalogSourceRows(own, addon, "", resolvedSort);
-  }, [rows, local, preferredLanguage, addonPriority, metaLanguage, showTorrents, resolvedSort]);
+      { addon: "", language: "", sort }, preferredLanguage ?? "", addonPriority, metaLanguage);
+    return catalogSourceRows(own, addon, "", sort);
+  };
+  const ordered = useMemo(() => arrangeRows(resolvedSort), [rows, local, preferredLanguage, addonPriority, metaLanguage, showTorrents, resolvedSort]);
   // A resumed version that is not among the rows already in hand lives in another library.
   // Those groups load without opening the chooser. The key itself arrives from the caller,
   // who already read the title's catalogue record, so nothing here waits on a selected row.
@@ -389,22 +414,29 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
         return true;
       });
   }, [libraryFirst, remoteFirst, ordered, extra.groups]);
+  const mergeRows = (arranged: Stream[], sort: StreamOrder): Stream[] => {
+    const ruleId = sortRuleId(sort);
+    const merged = [...libraryRows, ...arranged];
+    // A title opened from a Jellyfin/Emby one keeps the rows exactly as before #674; only a search
+    // open ranks the library rows with every other source.
+    if (remoteFirst) return merged;
+    return ruleId && merged.some((stream) => stream.rules?.[ruleId])
+      ? merged.sort((left, right) => compareRuleRank(left, right, ruleId))
+      : merged;
+  };
   const detailSources = useMemo(
-    () => {
-      if (ordered === null) return null;
-      const ruleId = sortRuleId(resolvedSort);
-      const merged = [...libraryRows, ...ordered];
-      // A title opened from a Jellyfin/Emby one keeps the rows exactly as before #674; only a search
-      // open ranks the library rows with every other source.
-      if (remoteFirst) return merged;
-      return ruleId && merged.some((stream) => stream.rules?.[ruleId])
-        ? merged.sort((left, right) => compareRuleRank(left, right, ruleId))
-        : merged;
-    },
+    () => ordered === null ? null : mergeRows(ordered, resolvedSort),
     [libraryRows, ordered, resolvedSort, remoteFirst],
   );
   /** The first playable row the active rule accepts, then the first unverified row. */
-  const firstPlayable = pickDefaultStream(detailSources ?? [], sortRuleId(resolvedSort)) ?? null;
+  const firstPlayable = pickDefaultStream(
+    detailSources ?? [],
+    sortRuleId(resolvedSort),
+    undefined,
+    homeSort
+      ? homeFallback((sort) => mergeRows(arrangeRows(sort) ?? [], sort), homeSort)
+      : undefined,
+  ) ?? null;
   // What this detail holds is the caller's business too: its chips, its saved position and the
   // episode after the one it plays all belong to the title read here.
   const latest = useRef({ snapshot, rows, effective, pendingProviders });
@@ -587,14 +619,14 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
     } : {})}
     {...(watched.answer?.enabled && watched.answer.type === "series" ? {
       watchedMenu: {
-        onSeason: (season: number, nextWatched: boolean) => void watched.mark({ scope: "season", season, watched: nextWatched }),
+        onSeason: (season: number, nextWatched: boolean) => void markWatched({ scope: "season", season, watched: nextWatched }),
         onUpTo: (key: string) => {
           const row = pickerEpisodes.find((candidate) => candidate.key === key);
           if (typeof row?.season === "number" && typeof row.episode === "number") {
-            void watched.mark({ scope: "upTo", season: row.season, episode: row.episode, watched: true });
+            void markWatched({ scope: "upTo", season: row.season, episode: row.episode, watched: true });
           }
         },
-        onShow: (nextWatched: boolean) => void watched.mark({ scope: "title", watched: nextWatched }),
+        onShow: (nextWatched: boolean) => void markWatched({ scope: "title", watched: nextWatched }),
       },
     } : {})}
   />;
@@ -611,13 +643,21 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
   const toggleWatched = overrideWatched ? async () => {
     const nextWatched = !currentWatched;
     const marked = type === "movie"
-      ? await watched.mark({ scope: "title", watched: nextWatched })
+      ? await markWatched({ scope: "title", watched: nextWatched })
       : shownEpisode && typeof shownEpisode.season === "number" && typeof shownEpisode.episode === "number"
-        ? await watched.mark({ scope: "episode", season: shownEpisode.season, episode: shownEpisode.episode, watched: nextWatched })
+        ? await markWatched({ scope: "episode", season: shownEpisode.season, episode: shownEpisode.episode, watched: nextWatched })
         : false;
     // Seen means there is nothing left to resume; marking it unseen keeps the position.
     if (marked && nextWatched && progress && firstPlayable && onClearProgress) await onClearProgress(firstPlayable);
-  } : appOnToggleWatched;
+  } : appOnToggleWatched
+    ? async () => {
+      try {
+        await appOnToggleWatched();
+      } finally {
+        reloadTitleStatus();
+      }
+    }
+    : undefined;
 
   return <div className="catalogue-title-detail">
     {offlineResumeRow && <div className="offline-resume" role="status">
@@ -655,8 +695,10 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
       copyPending={copyPending}
       trailerPending={trailerPending}
       {...(chips ? { chips } : {})}
-      {...(onToggleFavorite ? { favorite: favorite ?? false, onToggleFavorite, favoriteDisabled, ...(favoriteAriaLabel ? { favoriteAriaLabel } : {}), ...(favoriteTitle ? { favoriteTitle } : {}) } : {})}
+      {...(toggleFavorite ? { favorite: favorite ?? false, onToggleFavorite: toggleFavorite, favoriteDisabled, ...(favoriteAriaLabel ? { favoriteAriaLabel } : {}), ...(favoriteTitle ? { favoriteTitle } : {}) } : {})}
       {...(onAddToList ? { onAddToList } : {})}
+      titleStatus={titleStatus.answer}
+      onTitleStatus={(status) => titleStatus.set(status, name)}
       sources={detailSources}
       keepOrder
       {...(addonPriority ? { addonPriority } : {})}
@@ -671,6 +713,7 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
       inspect={(stream, signal) => api.inspect(stream, signal)}
       sourceProfiles={sourceProfiles}
       defaultSort={defaultSort}
+      {...(homeSort ? { homeSort } : {})}
       {...(progress ? { progress } : {})}
       progressPending={props.progressPending ?? false}
       {...(onSourceChange ? { onSourceChange } : {})}
@@ -686,6 +729,7 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
         onSaveElsewhere: (stream: Stream) => onSaveElsewhere(stream, effective),
       } : {})}
       saveSupported={saveSupported}
+      tvRequest={(stream) => tvRequest(stream, targetTitle(effective))}
       {...(!child ? { onDownloadToDevice: (stream: Stream) => onDownloadToDevice(stream, effective) } : {})}
     />
   </div>;

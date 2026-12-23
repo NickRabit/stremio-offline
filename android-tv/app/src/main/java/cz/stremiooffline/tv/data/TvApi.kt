@@ -38,6 +38,14 @@ interface ListsApi {
     throw ApiError(ApiFailure.Generic)
 }
 
+interface TitleStatusApi {
+  suspend fun titleStatus(type: String, id: String): TitleStatusDto =
+    throw ApiError(ApiFailure.Generic)
+
+  suspend fun setTitleStatus(type: String, id: String, status: String?, name: String?): TitleStatusDto =
+    throw ApiError(ApiFailure.Generic)
+}
+
 interface TrackerApi {
   suspend fun trackers(): TrackerOverviewDto = throw ApiError(ApiFailure.Generic)
 
@@ -289,13 +297,16 @@ interface RemoteLibraryApi {
 }
 
 /** Everything a signed-in screen does: library, detail, catalogue, Home, images and playback. */
-interface TvApi : LibraryApi, FavoritesApi, ListsApi, TrackerApi, ResumeApi, DetailApi, PlaybackApi, CatalogApi, FollowApi, GlobalSearchApi, HomeApi, DownloadsApi, RemoteLibraryApi {
+interface TvApi : LibraryApi, FavoritesApi, ListsApi, TitleStatusApi, TrackerApi, ResumeApi, DetailApi, PlaybackApi, CatalogApi, FollowApi, GlobalSearchApi, HomeApi, DownloadsApi, RemoteLibraryApi, LiveApi {
+  suspend fun announceDeviceName(): Unit = throw ApiError(ApiFailure.Generic)
   val http: OkHttpClient
   /** The address as the user typed it, shown on the Settings screen. */
   val serverAddress: String
   fun url(path: String): String
   /** The server's own version from `/api/status`. */
   suspend fun serverVersion(): String
+  /** Whether this device is outside the home networks (`GET /api/network`). */
+  suspend fun network(): Boolean
   suspend fun librarySource(path: String): SourceDto
   suspend fun avatarPresets(): List<String>
   suspend fun setAvatar(preset: String?): AvatarDto?
@@ -308,8 +319,23 @@ interface TvApi : LibraryApi, FavoritesApi, ListsApi, TrackerApi, ResumeApi, Det
   /** The addon subtitles offered for one catalogue title or episode. */
   suspend fun subtitles(type: String, id: String): List<AddonSubtitleDto>
 
-  /** One subtitle as WebVTT, shifted by `offset` and `delay` the way the web asks for it. */
-  suspend fun subtitleText(id: String, offset: Double, delay: Double, lang: String? = null): String?
+  /** One subtitle as WebVTT, with the automatic and manual timing the web asks for. */
+  suspend fun subtitleText(
+    id: String,
+    offset: Double,
+    delay: Double,
+    lang: String? = null,
+    sync: Double = 0.0,
+    stretch: Double = 1.0,
+  ): String?
+
+  suspend fun subtitleSync(
+    sessionId: String,
+    subtitleId: String,
+    lang: String?,
+    audioTrack: Int,
+    label: String?,
+  ): SubtitleSyncDto = throw ApiError(ApiFailure.Generic)
 
   /** The next library file after this source, or null when there is none. */
   suspend fun libraryNext(sourceId: String): NextFileDto?

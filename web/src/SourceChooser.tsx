@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { t, useI18n } from "./i18n";
 import { librarySourceChoices, librarySourceEntries, librarySourceRows, type LibrarySourceGroup, type LibrarySourcePanel } from "./library-sources";
 import { sourceRowKey } from "./library-detail-sources";
-import { providerLabel, SourceFilters, SourceRows } from "./source-rows";
-import { addonNotices, isLocalStream, noticeText, pickDefaultStream, resolveStreamSort, sortRuleId, type StreamOrder, type StreamSort } from "./streams";
+import { providerLabel, sourceSortLabel, SourceFilters, SourceRows } from "./source-rows";
+import { addonNotices, homeFallback, isLocalStream, noticeText, pickDefaultStream, resolveStreamSort, sortRuleId, type StreamOrder, type StreamSort } from "./streams";
 import type { SourceProfile, Stream } from "./types";
 
 export interface SourceChooserProps {
@@ -24,6 +24,7 @@ export interface SourceChooserProps {
   priority?: Map<string, number>;
   sourceProfiles?: SourceProfile[] | null;
   defaultSort?: string;
+  homeSort?: StreamOrder;
   /** Told the row a newly chosen sorting would play, when the viewer changes it. The detail's
    *  dialog keeps that row as its pick and stays open; the player's panel passes nothing, as a
    *  pick there switches what is playing. */
@@ -49,13 +50,23 @@ const sameSource = (stream: Stream) => stream.remoteItem || stream.localPath ? s
 /** The one chooser body every place draws: the classes a title offers, the source, language and
  *  order menus over them, and the notices that go with them. The detail's dialog and the
  *  player's panel both render it, so one title reads the same wherever it is offered. */
-export function SourceChooser({ lead, leadLabel, groups: read, panel, selected, onSelect, preferredLanguage, badgeOf, listClassName, priority, sourceProfiles = null, defaultSort = "recommended", onSortPick }: SourceChooserProps) {
+export function SourceChooser({ lead, leadLabel, groups: read, panel, selected, onSelect, preferredLanguage, badgeOf, listClassName, priority, sourceProfiles = null, defaultSort = "recommended", homeSort, onSortPick }: SourceChooserProps) {
   useI18n();
   const [filter, setFilter] = useState("");
   const [language, setLanguage] = useState("");
   const [sort, setSort] = useState<StreamOrder>(() => resolveStreamSort(defaultSort, sourceProfiles));
   const resolvedSort = resolveStreamSort(sort, sourceProfiles);
-  const defaultRuleId = sortRuleId(resolveStreamSort(defaultSort, sourceProfiles));
+  const resolvedDefaultSort = resolveStreamSort(defaultSort, sourceProfiles);
+  const defaultRuleId = sortRuleId(resolvedDefaultSort);
+  const previousDefaultSort = useRef(resolvedDefaultSort);
+  /** A sort the viewer chose stays theirs, whatever the default turns into later. */
+  const viewerSorted = useRef(false);
+  useEffect(() => {
+    const previous = previousDefaultSort.current;
+    if (previous === resolvedDefaultSort) return;
+    if (!viewerSorted.current) setSort((current) => current === previous ? resolvedDefaultSort : current);
+    previousDefaultSort.current = resolvedDefaultSort;
+  }, [resolvedDefaultSort]);
   const listRef = useRef<HTMLDivElement | null>(null);
   // Opening the chooser is when a list read long ago is read again, before a dead row is picked.
   useEffect(() => { panel?.renew?.(); }, []);
@@ -98,6 +109,9 @@ export function SourceChooser({ lead, leadLabel, groups: read, panel, selected, 
   /** A discovery or a group still out: the list is not empty yet, it is still arriving. */
   const pending = groups.some((group) => group.status === "idle" || group.status === "loading");
   const notices = addonNotices(groups.filter((group) => group.kind === "addon" && group.status === "loaded").flatMap((group) => group.streams));
+  const awayOrder = homeSort && resolvedSort === resolvedDefaultSort
+    ? sourceSortLabel(defaultSort, sourceProfiles)
+    : undefined;
   // The place that opened the chooser hands the keyboard to the row it holds, or to the first one.
   useEffect(() => {
     const node = listRef.current?.querySelector<HTMLButtonElement>("button.selected") ?? listRef.current?.querySelector<HTMLButtonElement>("button");
@@ -106,14 +120,18 @@ export function SourceChooser({ lead, leadLabel, groups: read, panel, selected, 
   return <>
     <SourceFilters visible={groups.length > 0 || lead.length > 1} addon={{
       value: filter, onChange: setFilter, all: { label: t("sources.allSources"), count: choices.total }, options: choices.options,
-    }} profiles={sourceProfiles} {...(choices.languages.length ? { language: {
+    }} profiles={sourceProfiles} {...(awayOrder ? { awayOrder } : {})} {...(choices.languages.length ? { language: {
       value: language, onChange: setLanguage, all: { label: t("sources.anyLanguage"), count: choices.languageTotal }, options: choices.languages,
     } } : {})} sort={{ value: resolvedSort, onChange: (value: StreamSort) => {
+      viewerSorted.current = true;
       setSort(value);
       if (!onSortPick) return;
       const next = resolveStreamSort(value, sourceProfiles);
       const listed = librarySourceRows(entries, filter, language, next, preferredLanguage, undefined, priority);
-      const winner = pickDefaultStream(listed, sortRuleId(next));
+      const fallback = homeSort && next === resolvedDefaultSort
+        ? homeFallback((sort) => librarySourceRows(entries, filter, language, sort, preferredLanguage, undefined, priority), homeSort)
+        : undefined;
+      const winner = pickDefaultStream(listed, sortRuleId(next), undefined, fallback);
       if (winner) onSortPick(winner);
     } }}/>
     {notices.map((notice) => <p className="notice" key={notice.sourceId}><b>{notice.addonName}</b> {noticeText(notice)}</p>)}

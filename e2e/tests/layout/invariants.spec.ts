@@ -139,6 +139,19 @@ test.describe("layout invariants", () => {
   // A media server names its carousels after the server and the library, so a real Home
   // arrangement holds labels far longer than the fixture addon's. One row of each kind --
   // arranged and offered -- carries such a label.
+  test("a Settings section opens at its heading however far the last one was scrolled", async ({ page }) => {
+    await openView(page, "Nastavení");
+    const heading = page.locator(".settings-section-header");
+    for (const name of ["Uživatelé", "Přehrávání a titulky", "Doplňky"]) {
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      await openSettingsSection(page, name);
+      await expect.poll(async () => {
+        const [top, bar] = await Promise.all([heading.boundingBox(), page.locator(".topbar").boundingBox()]);
+        return Boolean(top && bar && top.y >= bar.y + bar.height - 1);
+      }, { message: `${name} opens under the top bar` }).toBe(true);
+    }
+  });
+
   test("the Home row settings fit the screen", async ({ page }) => {
     const label = "Jellyfin obývák · Nedávno přidané filmy a seriály ze sdílené knihovny";
     await page.route("**/api/home/layout", async (route) => {
@@ -521,4 +534,28 @@ test.describe("layout invariants", () => {
       for (const follow of await apiFollows(request).catch(() => [])) await request.delete(`/api/follows/${follow.id}`);
     }
   });
+});
+
+// A refused form is explained by a notice, which used to stay behind the dialog: on a phone the
+// button then looked dead.
+test("a notice about a refused form shows over the dialog and clear of its buttons", async ({ page }) => {
+  await openView(page, "Nastavení");
+  await openSettingsSection(page, "Uživatelé");
+  await page.getByRole("button", { name: "Přidat účet", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Přidat účet" });
+  await dialog.getByLabel("Uživatelské jméno").fill("e2e-admin");
+  await dialog.locator('input[type="password"]').fill("another-password");
+  await dialog.getByRole("button", { name: "Založit účet", exact: true }).click();
+  const notice = page.locator(".toast.error");
+  await expect(notice).toContainText("už existuje");
+  const box = (await notice.boundingBox())!;
+  const onTop = await page.evaluate(([x, y]) => Boolean(document.elementFromPoint(x, y)?.closest(".toast")),
+    [box.x + box.width / 2, box.y + box.height / 2] as const);
+  expect(onTop, "the notice is behind something").toBe(true);
+  for (const button of [dialog.getByRole("button", { name: "Založit účet", exact: true }), dialog.getByRole("button", { name: "Zavřít", exact: true })]) {
+    const other = (await button.boundingBox())!;
+    const apart = box.y >= other.y + other.height || box.y + box.height <= other.y
+      || box.x >= other.x + other.width || box.x + box.width <= other.x;
+    expect(apart, "the notice covers a button of the dialog").toBe(true);
+  }
 });

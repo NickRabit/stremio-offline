@@ -4,9 +4,11 @@ package cz.stremiooffline.tv.ui.catalog
 
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.key.Key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
@@ -441,5 +443,45 @@ class SearchScreenTest {
     val bounds = compose.onNodeWithTag(TagSearchScopeChip).getBoundsInRoot()
     val width = bounds.right - bounds.left
     assertTrue("the chip is $width wide", width <= 300.dp)
+  }
+
+  @Test
+  fun `returning focuses the result that was opened`() {
+    val api = FakeTvApi()
+    api.searchPages[""] = SearchResultDto(
+      items = (1..6).map { meta("tt$it", "Title $it") },
+      cursor = "",
+      hasMore = false,
+    )
+    val opened = mutableListOf<String>()
+    val token = mutableIntStateOf(0)
+    compose.setContent {
+      SearchScreen(
+        api = api,
+        scope = SearchScope(),
+        onScopeChange = {},
+        onOpenDetail = { opened += it.meta.id },
+        imageUrl = { null },
+        restoreToken = token.intValue,
+      )
+    }
+    compose.waitForIdle()
+
+    type("heat")
+    press(Key.DirectionDown)
+    press(Key.DirectionLeft)
+    compose.onNodeWithTag(posterTag(meta("tt1"))).assertIsFocused()
+    repeat(4) { press(Key.DirectionRight) }
+    val fifth = posterTag(meta("tt5"))
+    compose.onNodeWithTag(fifth).assertIsFocused()
+    press(Key.DirectionCenter)
+    assertEquals(listOf("tt5"), opened)
+
+    press(Key.DirectionUp)
+    compose.onNodeWithTag(fifth).assertIsNotFocused()
+
+    token.intValue = 1
+    compose.waitUntil(5_000) { focused(fifth) }
+    compose.onNodeWithTag(fifth).assertIsFocused()
   }
 }

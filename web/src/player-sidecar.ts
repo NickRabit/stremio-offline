@@ -70,3 +70,8 @@ export async function watchSidecar(
     await delay(needsCloseWatch ? SIDECAR_POLL_MS : SIDECAR_SETTLED_POLL_MS);
   }
 }
+
+/** The server times the cues against the wanted place; a copied picture that starts before it
+ *  needs them timed against its own first frame. */
+export const sidecarFrom = ({ sidecarUrl, streamStart }: { sidecarUrl?: string; streamStart?: number }) =>
+  streamStart === undefined ? sidecarUrl : sidecarUrl?.replace(/([?&]offset=)[^&]*/, `$1${streamStart.toFixed(3)}`);

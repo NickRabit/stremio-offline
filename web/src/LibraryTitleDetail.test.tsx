@@ -590,6 +590,22 @@ describe("LibraryTitleDetail favourite and action row", () => {
     expect(onToggleFavorite).toHaveBeenCalledWith(false);
   });
 
+  it("draws the title status only with its callback, after the list and outside the play actions", () => {
+    const onTitleStatus = vi.fn();
+    render({
+      chips: titleChips("One film"), onToggleFavorite: vi.fn(), onAddToList: vi.fn(), onTitleStatus,
+      titleStatus: { enabled: true, status: "watching", explicit: false },
+    });
+    const row = chipsRow()!;
+    const status = row.querySelector<HTMLButtonElement>('button[aria-label="Status of this title"]')!;
+    expect([...row.children].at(-1)).toBe(status);
+    expect(status.textContent).toContain("Watching");
+    expect(host.querySelector('.detail-secondary button[aria-label="Status of this title"]')).toBeNull();
+
+    rerender({ onToggleFavorite: vi.fn(), onAddToList: vi.fn() });
+    expect(host.querySelector('button[aria-label="Status of this title"]')).toBeNull();
+  });
+
   it("draws the same star off and disabled, and no row at all when there is nothing to put in it", () => {
     const onToggleFavorite = vi.fn();
     render({ favorite: false, onToggleFavorite });
@@ -754,7 +770,7 @@ describe("LibraryTitleDetail supplementary source groups", () => {
     // and an addon answer keeps its transport tag with its own name as the caption.
     expect(pickerRows().map((row) => row.querySelector("i")!.textContent)).toEqual(["Jellyfin", "HTTP"]);
     expect(pickerRows()[1]!.querySelector("small")!.textContent).toBe("Torrentio");
-    expect(pickerRows()[1]!.textContent).toContain("8.0 GB");
+    expect(pickerRows()[1]!.textContent).toContain("8.0\u00a0GB");
   });
 
   it("tags a copy from another library with its own provider, never the one the detail came from", () => {
@@ -1245,7 +1261,7 @@ describe("LibraryTitleDetail hero slots and the source that will play", () => {
     expect(follows(actions, host.querySelector(".title-extras")!)).toBe(true);
     expect(host.querySelector(".split-button-toggle")).toBeNull();
     expect(host.querySelector(".detail-tech")!.textContent).toContain("Jellyfin");
-    expect(host.querySelector(".detail-tech")!.textContent).toContain("2.0 GB");
+    expect(host.querySelector(".detail-tech")!.textContent).toContain("2.0\u00a0GB");
   });
 
   it("keeps the host facts and appends the extra at the end of the same line", () => {

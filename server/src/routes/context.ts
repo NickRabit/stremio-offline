@@ -6,6 +6,7 @@ import type { Viewer } from "../libraries.js";
 import { ResourceError } from "../media-resources.js";
 import type { AccessNeed, StopContentOptions } from "../revocation.js";
 import type { DeviceRegistry } from "../devices.js";
+import type { AddonUseRegistry } from "../addon-use.js";
 import type { Store } from "../store.js";
 import type { UserRecord } from "../users.js";
 import type { SecurityNotifier } from "../notifications/security-events.js";
@@ -43,6 +44,8 @@ export interface RouteContext {
   forgetPush?(userId: string, target: { all: true; keep?: string } | { endpoint: string }): Promise<void>;
   /** The signed-in devices of every account, read from memory. */
   devices?: DeviceRegistry;
+  /** When each account's Stremio addon link was last used. */
+  addonUse?: AddonUseRegistry;
   /** Refuses at the moment a resource is issued or a transfer started: the account, its
    *  session, the secret behind the token, the rights and the content as they stand now. */
   requireAccess(req: express.Request, need?: AccessNeed): void;

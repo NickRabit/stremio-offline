@@ -1,3 +1,4 @@
+import { readTvUpdate } from "../tv-update.js";
 import { createHash, randomBytes } from "node:crypto";
 import type express from "express";
 import {
@@ -14,6 +15,7 @@ import { log } from "../logger.js";
 import { RestrictedError, restrictedMode } from "../restricted.js";
 import { assertStillAdmin, ForbiddenError } from "../roles.js";
 import { cleanDeviceName } from "../sign-in-history.js";
+import { build } from "../build.js";
 import { matchFactor, spendFactor } from "../two-factor.js";
 import { findUserById, type UserRecord } from "../users.js";
 import { asyncRoute, sendRotatedSession, type RouteContext } from "./context.js";
@@ -23,7 +25,13 @@ export interface DeviceRouteDeps extends RouteContext {
   devices: DeviceRegistry;
   /** The session ids holding a playback or a media read right now. */
   playingSids(): ReadonlySet<string>;
+  /** Whether the account's Stremio addon link is playing something now. */
+  addonPlaying?(userId: string): boolean;
 }
+
+/** The Stremio addon link is listed beside the devices; it is not one and cannot be signed out. */
+export const ADDON_DEVICE_ID = "addon";
+export const ADDON_DESCRIPTION = "Stremio addon";
 
 const unknownDevice = () => new AppError("That device is not signed in.", "err.unknownDevice", 404);
 
@@ -102,6 +110,25 @@ export function registerSignedInDeviceRoutes(app: express.Application, deps: Dev
         current: false,
         expiresAt: entry.expiresAt,
         remembered: true,
+      });
+    }
+    const addon = deps.addonUse?.view(user);
+    if (addon) {
+      listed.push({
+        id: ADDON_DEVICE_ID,
+        name: null,
+        customName: null,
+        reportedName: null,
+        description: ADDON_DESCRIPTION,
+        kind: "addon",
+        address: addon.address,
+        home: addon.home,
+        firstSeenAt: addon.firstSeenAt,
+        lastSeenAt: addon.lastSeenAt,
+        active: addon.active,
+        playing: deps.addonPlaying?.(userId) ?? false,
+        current: false,
+        expiresAt: 0,
       });
     }
     return listed;
@@ -192,10 +219,31 @@ export function registerSignedInDeviceRoutes(app: express.Application, deps: Dev
     }
   };
 
+  app.put("/api/auth/devices/current/tv-update", (req, res) => {
+    const { user, info } = adult(req);
+    if (restrictedMode()) throw new RestrictedError();
+    if (req.body?.schema !== 1 || Buffer.byteLength(JSON.stringify(req.body)) > 2048) {
+      return res.status(400).end();
+    }
+    const report = readTvUpdate(req.body, Date.now());
+    if (!report) return res.status(400).end();
+    if (!devices.reportUpdate(info, user, req.get("x-tv-update") ?? "", req.body.sequence, report)) {
+      return res.status(409).end();
+    }
+    res.status(204).end();
+  });
+
+  app.post("/api/auth/devices/:id/update-request", asyncRoute(async (req, res) => {
+    const { user } = adult(req);
+    const answer = await devices.requestUpdate(user.id, String(req.params.id), store.users(), user.id);
+    if (!answer) throw unknownDevice();
+    res.status(answer.created ? 202 : 200).json({ request: answer.request });
+  }));
+
   app.get("/api/auth/devices", (req, res) => {
     const { user, info } = adult(req);
     res.setHeader("cache-control", "private, no-store");
-    res.json({ devices: listFor(user.id, deviceKeyOf(info)), persistent: devices.persistent });
+    res.json({ devices: listFor(user.id, deviceKeyOf(info)), persistent: devices.persistent, serverVersion: build.version });
   });
 
   app.patch("/api/auth/devices/:id", asyncRoute(async (req, res) => {
@@ -307,8 +355,17 @@ export function registerSignedInDeviceRoutes(app: express.Application, deps: Dev
     res.json({
       devices: listFor(user.id, user.id === actor.id && info ? deviceKeyOf(info) : undefined),
       persistent: devices.persistent,
+      serverVersion: build.version,
     });
   });
+
+  app.post("/api/users/:id/devices/:deviceId/update-request", asyncRoute(async (req, res) => {
+    const { actor, user } = target(req);
+    if (user.child) throw new ForbiddenError();
+    const answer = await devices.requestUpdate(user.id, String(req.params.deviceId), store.users(), actor.id);
+    if (!answer) throw unknownDevice();
+    res.status(answer.created ? 202 : 200).json({ request: answer.request });
+  }));
 
   // Children have no settings, so their devices are named here; an adult names their own.
   app.patch("/api/users/:id/devices/:deviceId", asyncRoute(async (req, res) => {

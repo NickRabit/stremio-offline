@@ -73,7 +73,7 @@ export function reloadForUpdate(resume?: { view: string; account: string }): boo
     return false;
   }
 
-  (reloadOverride ?? (() => window.location.reload()))();
+  reloadPage();
   return true;
 }
 
@@ -97,6 +97,10 @@ export function takeUpdateResume(): { view?: string; account?: string; expected?
     ...(typeof entry.account === "string" ? { account: entry.account } : {}),
     ...(typeof entry.expected === "string" ? { expected: entry.expected } : {}),
   };
+}
+
+export function reloadPage(): void {
+  (reloadOverride ?? (() => window.location.reload()))();
 }
 
 export function setReloadForTests(reload: (() => void) | null): void {

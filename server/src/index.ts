@@ -6,7 +6,7 @@ import { isInternalMediaPath, mediaResources, ResourceError, safeSourceText, typ
 import { AirPlayAccess } from "./airplay-access.js";
 import path from "node:path";
 import { constants } from "node:fs";
-import { access, mkdir, readdir, realpath, rm, stat, statfs, writeFile } from "node:fs/promises";
+import { access, mkdir, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { addonAllowed, allowedAddons, catalog, fetchCatalogPage, loadAddon, metadata, orderFor, orderedForUser, searchAll, searchableCatalogs, storeOrderSource, subtitles, type MetaProvider } from "./addons.js";
@@ -14,7 +14,7 @@ import { addonInstallationSid, readAddonInstallation } from "./addon-installatio
 import { CatalogPageCache } from "./catalog-page-cache.js";
 import { StreamListingCache } from "./stream-listing-cache.js";
 import { autoRefreshEnabled, refreshDue, refreshManifests, type RefreshOutcome } from "./addon-refresh.js";
-import { defaultDownloadLibrary, DownloadQueue, mayDownloadToLibrary, ownerMayDownload, type DownloadJob, type RemoteDownloadBackend } from "./downloads.js";
+import { defaultDownloadLibrary, DownloadQueue, mayDownloadToLibrary, ownerMayDownload, volumeSpace, type DownloadJob, type RemoteDownloadBackend } from "./downloads.js";
 import { serverTimeZone } from "./download-window.js";
 import { applyAddonManifestRefreshes } from "./addon-identity.js";
 import { createCachedMeta } from "./cached-meta.js";
@@ -54,6 +54,7 @@ import { advanceTorrent } from "./debrid.js";
 import { DebridReadyStore } from "./debrid-ready.js";
 import { tmdbCollectionName, tmdbExternalIdResult, tmdbGallery, tmdbMeta, tmdbMovieCollection, tmdbMovieReleases, tmdbSeasonAirDates, tmdbSeriesFacts, type TmdbConfig } from "./tmdb.js";
 import { tmdbIds } from "./tmdb-ids.js";
+import type { StoredTitleStatus } from "./title-status.js";
 import { FilmSeriesBackfill } from "./film-series-backfill.js";
 import { BecauseCache } from "./because.js";
 import { FilmSeriesMembers } from "./film-series-members.js";
@@ -61,7 +62,7 @@ import { FilmSeriesNames } from "./film-series-names.js";
 import { TitleFactsStore } from "./title-facts.js";
 import { ListStore, newListId } from "./lists.js";
 import { ListSync } from "./list-sync.js";
-import { ownedTitleKeys } from "./person-filmography.js";
+import { createRemoteOwnership, ownedTitleKeys } from "./person-filmography.js";
 import { attachTitleExtrasDisk } from "./title-extras.js";
 import { createLibraryCandidates } from "./library-candidates.js";
 import { ExternalIdStore } from "./external-ids.js";
@@ -98,14 +99,18 @@ import {
 import {
   hashDeviceSecret, matchCredential, parseDeviceCookie,
 } from "./device-accounts.js";
+import { MissingPictures } from "./missing-pictures.js";
 import { sessionRenewal } from "./session-renewal.js";
 import { deviceKeyOf, DeviceRegistry, readDeviceNameHeader } from "./devices.js";
+import { AddonUseRegistry } from "./addon-use.js";
+import { registerLiveRoutes } from "./routes/live.js";
+import { LiveHub } from "./live/hub.js";
 import { registerSignedInDeviceRoutes } from "./routes/signed-in-devices.js";
 import { RepeatFilter } from "./access-log.js";
 import { randomUUID } from "node:crypto";
 import type { MediaInfo } from "./naming.js";
 import { defaultDownloadSettings } from "./naming.js";
-import { AppError, classifyError, explainedError, messageKeyOf } from "./errors.js";
+import { AppError, classifyError, explainedError, failureText, messageKeyOf } from "./errors.js";
 import { applyEnvPasswordReset } from "./env-reset.js";
 import { accessLost, contentOf, Revocations, type AccessClaim, type AccessNeed, type ActiveTransfer, type StopContentOptions } from "./revocation.js";
 import { automaticMetadataEnabled, carveOuts, queuedArtworkKey, isInside, libraryFor, libraryPath, libraryVisible, withProbedAccess, parseLibraryPath, playingUnder, posixBase, posixDir, posixJoin, realAncestor, realTarget, relativeWithin, resolveLibraryPath, toFs, toPosix, visibleLibraries, type LibraryRecord, type LibraryType, type RootGrant, type Viewer } from "./libraries.js";
@@ -123,6 +128,7 @@ import {
 import { subtitleSidecars } from "./library-sidecars.js";
 import { createRenameEntry } from "./library-rename-entry.js";
 import { artworks } from "./artwork-cache.js";
+import { resolveArtworkFile } from "./artwork-file.js";
 import { FileSnapCache, preheatFileSnaps } from "./byte-cache.js";
 import { RemoteImageCache } from "./remote-image-cache.js";
 import type { AddonRecord, MetaItem, StreamItem } from "./types.js";
@@ -151,6 +157,7 @@ import { registerLibrariesRoutes } from "./routes/libraries.js";
 import { registerListRoutes } from "./routes/lists.js";
 import { registerMediaServerRoutes } from "./routes/media-servers.js";
 import { registerNotificationRoutes } from "./routes/notifications.js";
+import { registerNetworkRoutes } from "./routes/network.js";
 import { registerPersonalRoutes } from "./routes/personal.js";
 import { registerSecurityRoutes } from "./routes/security.js";
 import { registerHomeRoutes } from "./routes/home.js";
@@ -164,6 +171,8 @@ import { registerUsersRoutes } from "./routes/users.js";
 import { registerSearchEverywhereRoutes, searchEverywhereEnabled } from "./routes/search-everywhere.js";
 import { registerShuffleRoutes } from "./routes/shuffle.js";
 import { registerSourceProfilesRoutes } from "./routes/source-profiles.js";
+import { SubtitleSyncRunner } from "./subtitle-sync-runner.js";
+import { SUBTITLE_SYNC_CACHE_MS, SubtitleSyncStore } from "./subtitle-sync-store.js";
 import { IntroSegmentsCache } from "./intro-segments.js";
 import { materializeOwnerSourceAdmission, materializeOwnerSourceProfileAdmission } from "./routes/source-profile-selection.js";
 import { orderedEpisodeRefs } from "./next-episode.js";
@@ -276,7 +285,14 @@ let markServerReady!: () => void;
 const serverReady = new Promise<void>((resolve) => { markServerReady = resolve; });
 let database: AppDatabase | undefined;
 const signInHistory = new SignInHistory({ now: Date.now });
-const devices = new DeviceRegistry({ now: Date.now });
+const devices = new DeviceRegistry({
+  now: Date.now,
+  homeNetworks: () => store.settings().homeNetworks ?? [],
+});
+const addonUse = new AddonUseRegistry({
+  now: Date.now,
+  homeNetworks: () => store.settings().homeNetworks ?? [],
+});
 const signInPolicy = new SignInPolicy({
   now: Date.now,
   trusted: () => installedClientAddressConfig().trusted,
@@ -284,6 +300,7 @@ const signInPolicy = new SignInPolicy({
 const filmSeriesMembers = new FilmSeriesMembers();
 const titleFacts = new TitleFactsStore();
 const listStore = new ListStore();
+const subtitleSyncStore = new SubtitleSyncStore(Date.now);
 const listSync = new ListSync(listStore, () => store.settings().mdblistApiKey, guardedFetch);
 try {
   database = await chooseStorageMode(DATA_DIR, (dataDir) => openAppDatabase({ dataDir }));
@@ -305,6 +322,9 @@ try {
     signInHistory.attachDatabase(database);
     signInPolicy.attachDatabase(database);
     await devices.attachDatabase(database);
+    await addonUse.attachDatabase(database);
+    await subtitleSyncStore.attachDatabase(database);
+    await subtitleSyncStore.pruneOlderThan(SUBTITLE_SYNC_CACHE_MS);
   }
 } catch (error) {
   log("ERROR", "The application database could not be opened", {
@@ -756,6 +776,7 @@ const playback = new PlaybackManager(DATA_DIR, (id) => {
   throughput.forget(id);
   sourcePace.forget(id);
 }, process.env.PLAYBACK_DIR);
+const subtitleSync = new SubtitleSyncRunner({ playback, store: subtitleSyncStore });
 const stats = new StatsLog();
 const imageStats = new ImageStats(path.join(DATA_DIR, "image-stats.json"));
 if (database) imageStats.attachDatabase(database);
@@ -992,6 +1013,7 @@ const updateEveryData = async (mutate: (data: UserData) => void): Promise<void> 
 /** What the four personal maps hold. `UserData` keeps them opaque, so that the user model
  *  stays clear of the library and progress modules; the server is where they are pinned. */
 const watchlistOf = (data: UserData) => data.watchlist as Record<string, WatchlistEntry>;
+const titleStatusOf = (data: UserData) => (data.titleStatus ?? {}) as Record<string, StoredTitleStatus>;
 const progressOf = (data: UserData) => data.progress as Record<string, StoredProgress>;
 const markersOf = (data: UserData) => data.watchedSeries as Record<string, WatchedMarker>;
 
@@ -1122,10 +1144,13 @@ const revocations = new Revocations({
   queue,
   follows: followStore,
 });
+/** The live connections between an account's phone and television. In memory only. */
+const liveHub = new LiveHub();
 /** One session: what signing out one device drops. */
 const stopOwnedPlayback = (sid: string) => {
   searchSessions?.dropSession(sid);
   catalogSearchSessions?.dropSession(sid);
+  liveHub.dropSession(sid);
   return revocations.stopSession(sid);
 };
 /** Everything one account holds, across all its devices. */
@@ -1134,6 +1159,7 @@ const stopOwnedPlayback = (sid: string) => {
 const stopUserSessions = (userId: string) => {
   searchSessions?.dropUser(userId);
   catalogSearchSessions?.dropUser(userId);
+  liveHub.dropUser(userId);
   return revocations.stopUserSessions(userId);
 };
 const deleteNotificationAccount = (userId: string) => {
@@ -1161,11 +1187,13 @@ const deleteListAccount = async (userId: string) => {
 const deleteUserAccess = async (userId: string, avatar?: UserRecord["avatar"]) => {
   searchSessions?.dropUser(userId);
   catalogSearchSessions?.dropUser(userId);
+  liveHub.dropUser(userId);
   deleteNotificationAccount(userId);
   // Tracker work first: a watchlist list a running Trakt sync is still writing must exist
   // before the list sweep, or it would outlive the account.
   await trackerService.forgetAccount(userId, { listsGoToo: true });
   await deleteListAccount(userId);
+  await subtitleSyncStore.deleteUser(userId);
   // The account's uploaded picture goes with it; a failure here must not keep the account.
   if (avatar && "custom" in avatar) void avatarStore.remove(userId, avatar.custom).catch(() => undefined);
   return revocations.deleteUser(userId);
@@ -1175,6 +1203,8 @@ const deleteUserAccess = async (userId: string, avatar?: UserRecord["avatar"]) =
 const permissionsChanged = async (before: UserRecord, after: UserRecord) => {
   searchSessions?.invalidateContent();
   catalogSearchSessions?.invalidateContent();
+  // The devices come back at once, under what the account may do now.
+  liveHub.dropUser(after.id);
   if (!before.child && after.child) deleteNotificationAccount(after.id);
   if ((after.child && !before.child) || (after.disabled && !before.disabled)) {
     await trackerService.forgetAccount(after.id);
@@ -1422,7 +1452,31 @@ app.use("/api", restrictedMiddleware({
   isOpen: (req) => OPEN_PATHS.has(req.path),
   isInternal: (req) => internalMediaRequest(req) || Boolean(airplayRequest(req)),
 }));
-app.use("/api", sessionRenewal({
+const tvUpdateUnavailable = (user: UserRecord) =>
+  Boolean(user.child || user.mustChangePassword || twoFactorSetupRequired(user, store.settings()));
+app.use("/api", asyncRoute(async (req, res, next) => {
+  if (restrictedMode() || req.method !== "GET" || req.path !== "/auth/me"
+    || req.get("x-tv-update-command") !== "1") return next();
+  const info = currentSession(req);
+  const user = info ? findUserById(store.users(), info.userId) : undefined;
+  if (!info || !user || tvUpdateUnavailable(user)) return next();
+  const request = await devices.claimUpdateRequest(info, user);
+  if (request) res.locals.tvUpdateRequest = request;
+  next();
+}));
+app.use("/api", asyncRoute(async (req, res, next) => {
+  if (req.method !== "GET" || req.path !== "/auth/me" || req.get("x-tv-update") !== "1"
+    || req.get("x-tv-update-channel") !== "1") return next();
+  const info = currentSession(req);
+  const user = info ? findUserById(store.users(), info.userId) : undefined;
+  if (!info || !user || !devices.canReportUpdate(info, user)) return next();
+  res.locals.tvUpdateQuiet = true;
+  if (restrictedMode() || tvUpdateUnavailable(user)) return next();
+  const channel = devices.openReportChannel(info, user);
+  if (channel) res.locals.tvUpdateChannel = channel;
+  next();
+}));
+const renewSession = sessionRenewal({
   currentSession,
   currentDevice,
   users: () => store.users(),
@@ -1432,26 +1486,43 @@ app.use("/api", sessionRenewal({
     accessClaims.delete(req);
     devicePrincipals.delete(req);
   },
-}));
+});
+const reportRequest = (req: express.Request) =>
+  req.method === "PUT" && /^\/auth\/devices\/current\/tv-update\/?$/i.test(req.path);
+app.use("/api", (req, res, next) =>
+  reportRequest(req) || res.locals.tvUpdateRequest !== undefined || res.locals.tvUpdateQuiet === true
+    ? next() : renewSession(req, res, next));
 // Reads only memory; a row is written when something about the device changed, or once a day.
-app.use("/api", (req, _res, next) => {
+app.use("/api", (req, res, next) => {
+  if (reportRequest(req)) return next();
   if (installationRequests.has(req)) return next();
   const info = currentSession(req);
   const user = info ? findUserById(store.users(), info.userId) : undefined;
   if (info && user) {
     const identify = req.method === "GET" && req.path === "/auth/me";
-    devices.observe({
-      info,
-      user,
-      identify,
-      // No header leaves the name as it is (the desktop shell's own check, a staged TV client);
-      // an empty one clears it.
-      ...(identify ? {
+    if (res.locals.tvUpdateQuiet !== true && res.locals.tvUpdateRequest === undefined) {
+      devices.observe({
+        info,
+        user,
+        identify,
+        // No header leaves the name as it is (the desktop shell's own check, a staged TV client);
+        // an empty one clears it.
+        ...(identify ? {
+          userAgent: req.get("user-agent"),
+          ...(req.get("x-device-name") !== undefined ? { reportedName: readDeviceNameHeader(req.get("x-device-name")) } : {}),
+        } : {}),
+        address: () => clientAddress(req),
+      });
+    } else if (identify) {
+      devices.describeCurrent(info, user, {
         userAgent: req.get("user-agent"),
         ...(req.get("x-device-name") !== undefined ? { reportedName: readDeviceNameHeader(req.get("x-device-name")) } : {}),
-      } : {}),
-      address: () => clientAddress(req),
-    });
+      });
+    }
+    if (identify && req.get("x-tv-update") === "1" && !tvUpdateUnavailable(user) && !restrictedMode()) {
+      const channel = res.locals.tvUpdateChannel ?? devices.openReportChannel(info, user);
+      if (channel) res.set("X-TV-Update", channel);
+    }
   }
   next();
 });
@@ -1469,6 +1540,7 @@ setInterval(() => {
 const routeContext: RouteContext = {
   store, signInHistory, signInPolicy, needsSetup, currentSession, currentUser, currentDevice, isSecure, stopOwnedPlayback, stopUserSessions,
   devices,
+  addonUse,
   forgetMediaPlayback: (userId) => mediaServers.forgetPlaybackAdmissions(userId),
   forgetPush: async (userId, target) => {
     if ("all" in target) await notifications.removePushDestinations(userId, target.keep);
@@ -1487,7 +1559,15 @@ registerSignedInDeviceRoutes(app, {
     for (const active of activeMedia) if (!active.device) sids.add(active.owner.sid);
     return sids;
   },
+  addonPlaying: (userId) => addonPlaybacks.active().some((entry) => entry.userId === userId),
 }, verifyAccount);
+registerLiveRoutes(app, {
+  ...routeContext,
+  devices,
+  hub: liveHub,
+  libraryTarget: (value, viewer) => libraryTarget(value, viewer),
+  localCopies: (type, id, viewer) => localCopiesForViewer(type, id, viewer),
+});
 registerProfilesRoutes(app, routeContext);
 registerTrackerRoutes(app, {
   ...routeContext,
@@ -2005,6 +2085,7 @@ const maintenance = createMaintenance({
     { name: "notifications", run: () => notifications.prune() },
     { name: "sign-in-history", run: () => signInHistory.prune() },
     { name: "devices", run: () => devices.prune(store.users()) },
+    { name: "addon-use", run: () => addonUse.prune(store.users()) },
     { name: "sign-in-policy", run: () => signInPolicy.prune(() => store.pendingSignIns().map(({ id }) => id)) },
     // The pass signal is swapped in here: the sweep is built once so its empty-library
     // memory survives between passes, and the signal only exists while a pass is running.
@@ -2154,16 +2235,6 @@ const tvAddonTitleFiles = async (key: string, viewer: Viewer) => {
     }];
   });
 };
-/** Roots resolved for the TV's artwork guard, kept a minute: a grid asks for dozens at once. */
-const realRoots = new Map<string, { real: string | undefined; at: number }>();
-const realRoot = async (root: string): Promise<string | undefined> => {
-  const held = realRoots.get(root);
-  if (held && Date.now() - held.at < 60_000) return held.real;
-  const real = await realpath(root).catch(() => undefined);
-  if (realRoots.size > 1_000) realRoots.clear();
-  realRoots.set(root, { real, at: Date.now() });
-  return real;
-};
 const tvAddonTitleArtwork = async (key: string, role: "poster" | "background") => {
   const located = isVideo(posixBase(key))
     ? await locateFileArtwork(key, role === "poster" ? "poster" : "wide")
@@ -2171,14 +2242,10 @@ const tvAddonTitleArtwork = async (key: string, role: "poster" | "background") =
   const parsed = parseLibraryPath(key);
   const library = parsed ? libraryFor(store.libraries(), parsed.libraryId) : undefined;
   if (!located || !parsed || !library) return undefined;
-  const file = await realpath(located).catch(() => undefined);
-  if (!file) return undefined;
-  const libraryRoot = await realRoot(library.root);
-  if (libraryRoot && isInside(file, libraryRoot)) return file;
-  const generatedRoot = await realRoot(artworks.dirOf(parsed.libraryId));
-  return generatedRoot && isInside(file, generatedRoot) ? file : undefined;
+  return (await resolveArtworkFile(located, store.libraries(), artworks.directory))?.path;
 };
 const catalogPages = new CatalogPageCache();
+const remoteOwnership = createRemoteOwnership({ tmdbOf: (kind, imdb) => tmdbIds.tmdbOf(kind, imdb) });
 registerCatalogRoutes(app, {
   ...routeContext, tmdbProvider, cachedMeta, prefsOf, libraryTarget, ownerOf, trackMedia, libraryKey, nestedHidden, connectivity,
   catalogPages,
@@ -2195,6 +2262,14 @@ registerCatalogRoutes(app, {
       })
       .map(([, record]) => record);
     return ownedTitleKeys(records, (kind, imdb) => tmdbIds.tmdbOf(kind, imdb));
+  },
+  remoteOwnedTitles: (req, name, signal) => {
+    const authority = authorityOf(req);
+    return remoteOwnership({
+      id: authority.actor.id,
+      libraries: (abort) => mediaServers.visibleLibraries(authority, abort),
+      titlesWithPerson: (libraryId, person, abort) => mediaServers.titlesWithPerson(authority, libraryId, person, abort),
+    }, name, signal);
   },
   localCopyFacts,
   // The same two reads, and for the same reason: only the last walk of a library is needed to
@@ -2317,6 +2392,7 @@ if (searchEverywhereEnabled()) {
     addonOrder: (user) => orderFor(user, "search", storeOrderSource(store)),
     libraries: () => store.libraries(),
     localIndex: index,
+    localPoster: (entry) => currentTargetArtwork(entry.key),
     remote: {
       visibleLibraries: (authority) => mediaServers.visibleLibraries(authority),
       searchLibrary: (authority, libraryId, query, signal) =>
@@ -2574,12 +2650,17 @@ const grantRows = async () => Promise.all(libraryGrants().map(async (grant) => (
 
 /** Titles, files and bytes per library, taken from the walks the listing already caches. */
 const libraryStats = async (read?: WalkRead) => {
-  const [entries, files] = await Promise.all([libraryEntries(read), libraryFiles(read)]);
+  const [entries, files, units] = await Promise.all([libraryEntries(read), libraryFiles(read), libraryUnits(read)]);
   const stats = new Map<string, { titles: number; files: number; bytes: number }>();
   for (const library of store.libraries()) stats.set(library.id, { titles: 0, files: 0, bytes: 0 });
   for (const entry of entries) {
     const stat = stats.get(parseLibraryPath(entry.key)?.libraryId ?? "");
-    if (stat) { stat.titles += 1; stat.bytes += entry.size; }
+    if (stat) stat.bytes += entry.size;
+  }
+  // Counted by title, not by top-level entry: a "Films" folder is one entry and holds hundreds.
+  for (const unit of units) {
+    const stat = stats.get(parseLibraryPath(unit.key)?.libraryId ?? "");
+    if (stat) stat.titles += 1;
   }
   for (const file of files) {
     const stat = stats.get(parseLibraryPath(file.relative)?.libraryId ?? "");
@@ -2939,6 +3020,11 @@ const attachBrowseMeta = async <T extends { path: string; kind: string; name?: s
   return { item: { ...item, ...safeExtra, ...titled }, backfill };
 };
 
+const missingPictures = new MissingPictures(BACKFILL_RETRY_MS);
+const notePicture = (taken: PictureOutcome | undefined): void => {
+  if (taken && !taken.ok && taken.reason === "status") missingPictures.note(taken.url, Number(taken.detail));
+};
+
 /** An episode gets its own still. Falling back to the series poster would paint
  *  the same picture on every row, so it is left to the frame grabber instead. */
 async function catalogPosterIfBound(key: string, target: string) {
@@ -2948,16 +3034,19 @@ async function catalogPosterIfBound(key: string, target: string) {
   if (known.type === "series" && isVideo(posixBase(key))) {
     const numbers = episodeNumberOf(key, ownRecord(key, records), { loose: true });
     const row = numbers ? metaStore.episodes()[episodeKey(known.type, known.id, numbers.season, numbers.episode)] : undefined;
-    if (!row?.thumbnail) return false;
-    if (await savePosterReport(key, target, await takePicture(row.thumbnail), "The episode still")) {
+    if (!row?.thumbnail || missingPictures.has(row.thumbnail)) return false;
+    const still = await takePicture(row.thumbnail);
+    notePicture(still);
+    if (await savePosterReport(key, target, still, "The episode still")) {
       log("INFO", "Episode still filled in from metadata", { path: key });
       return true;
     }
     return false;
   }
   const meta = await cachedMeta(known.type, known.id);
-  if (!meta?.poster) return false;
+  if (!meta?.poster || missingPictures.has(meta.poster)) return false;
   const poster = await catalogArt("poster", meta.poster, meta.background);
+  notePicture(poster);
   if (poster && await savePosterReport(key, target, poster, "The metadata poster")) {
     log("INFO", "Poster filled in from metadata", { path: key });
     return true;
@@ -3163,7 +3252,7 @@ const titleIdentity = (type: "movie" | "series", id: string): { canonical: strin
   }
   return { canonical: id, aliases: [] };
 };
-const personal = registerPersonalRoutes(app, { ...routeContext, attachBrowseMeta, cachedMeta, nestedHidden, dataOf, describeLibraryPath, libraryKey, libraryOfKey, libraryUnits: () => libraryUnits({ stale: true }), locateFileArtwork, locateFolderArtworkPair, markersOf, metaStore, posterOf, prefsOf, progressOf, scheduleFileArtwork, scheduleFolderArtwork, setLibraryFavorite, titleArtworkUrls: (key) => titleArtworkUrls(key), thumbUrl, updateData, updateDataLater, updateDataUnlessUnchanged, watchlistOf, wirePath, remotePersonal: mediaServerPersonal, authorityOf, watchHistoryEnabled: () => store.watchHistoryActive, titleIdentity, linkedTrackers: (userId) => (trackerAccountActive(userId) ? trackerLinks.providers(userId) : []), trackerQueued: (userId) => { if (!testInstance()) trackerWorker.kick(userId); }, trackerScrobble: (userId, report) => { if (!testInstance()) trackerScrobbler.report(userId, report); } });
+const personal = registerPersonalRoutes(app, { ...routeContext, attachBrowseMeta, cachedMeta, nestedHidden, dataOf, describeLibraryPath, libraryKey, libraryOfKey, libraryUnits: () => libraryUnits({ stale: true }), locateFileArtwork, locateFolderArtworkPair, markersOf, metaStore, posterOf, prefsOf, progressOf, scheduleFileArtwork, scheduleFolderArtwork, setLibraryFavorite, titleArtworkUrls: (key) => titleArtworkUrls(key), thumbUrl, updateData, updateDataLater, updateDataUnlessUnchanged, watchlistOf, titleStatusOf, wirePath, remotePersonal: mediaServerPersonal, authorityOf, watchHistoryEnabled: () => store.watchHistoryActive, titleIdentity, linkedTrackers: (userId) => (trackerAccountActive(userId) ? trackerLinks.providers(userId) : []), trackerQueued: (userId) => { if (!testInstance()) trackerWorker.kick(userId); }, trackerScrobble: (userId, report) => { if (!testInstance()) trackerScrobbler.report(userId, report); } });
 
 /** The followed series: the daily check reads the owner's addons in the owner's language,
  *  past the cache, so a new episode is seen the day it appears. */
@@ -3423,7 +3512,7 @@ const renameEntry = createRenameEntry({
   invalidateLibrary,
 });
 
-registerContentRoutes(app, { ...routeContext, artStamp, artworkBusy, mosaics, attachBrowseMeta, carveOutsOf, nestedHidden, dataOf, deleteLibraryItem, fileExists, filmSeriesMembers, filmSeriesNames, fileSnaps, galleryArtwork, galleryOf, healthOf, heldTreeOf, invalidateLibrary, libraryEntries, libraryKey, libraryPathBusy, libraryPathsBusy, libraryRootBrowse, libraryUnits, locateArtwork, locateFileArtwork, locateFolderArtwork, locateFolderArtworkPair, markBrowsed, markersOf, metaStore, pathReservations, prefsOf, progressOf, relativeKeyIn, renameLibraryItem: (request) => renameRecovery.rename(request), scheduleFileArtwork, scheduleFolderArtwork, sweepArtwork, thumbUrl, tmdbIds, transferLibraryItem, wirePath, withFavorites });
+registerContentRoutes(app, { ...routeContext, artStamp, artworkBusy, mosaics, attachBrowseMeta, carveOutsOf, nestedHidden, dataOf, deleteLibraryItem, fileExists, filmSeriesMembers, filmSeriesNames, fileSnaps, galleryArtwork, galleryOf, healthOf, heldTreeOf, invalidateLibrary, libraryAway: async (library, now) => (await (now ? libraryProbe.probe(library.root) : libraryProbe.cached(library.root, { stale: true }))).unreachable, libraryEntries, libraryKey, libraryPathBusy, libraryPathsBusy, libraryRootBrowse, libraryUnits, locateArtwork, locateFileArtwork, locateFolderArtwork, locateFolderArtworkPair, markBrowsed, markersOf, metaStore, pathReservations, prefsOf, progressOf, relativeKeyIn, renameLibraryItem: (request) => renameRecovery.rename(request), scheduleFileArtwork, scheduleFolderArtwork, sweepArtwork, titleStatusOfIds: personal.titleStatusOfIds, thumbUrl, tmdbIds, transferLibraryItem, wirePath, withFavorites });
 /** The one search and resolution service behind both the scan and the manual identity
  *  search, so the row somebody picks by hand is the row the scanner would have picked. */
 const libraryCandidates = createLibraryCandidates({
@@ -3923,12 +4012,10 @@ const homeBuilder = registerHomeRoutes(app, { ...routeContext, homeCatalogs, lis
 
 registerDeviceRoutes(app, { ...routeContext, stats, countBytes, deviceDownloadTickets, deviceTransfers, DEVICE_TICKET_TTL, httpSourceOf, libraryTarget, mediaSource, mediaSources: mediaServerSources, ownerOf, pruneDeviceDownloadTickets, statMeta, trackMedia });
 registerDownloadRoutes(app, { ...routeContext, queue, mediaSources: mediaServerSources, deviceTransfers, jobView, sourceOf, ownerOf, mediaSource, posterOf, rememberTitle, titleKey, saveCatalogPoster, libraryKey, nestedHidden, cachedMeta, prefsOf, defaultDownloadLibrary: downloadDefaultLibrary });
-const freeSpace = async (target: string) => {
-  try { const info = await statfs(target); return { path: target, freeBytes: info.bavail * info.bsize, totalBytes: info.blocks * info.bsize }; }
-  catch { return { path: target }; }
-};
-registerDiagnosticsRoutes(app, { ...routeContext, stats, imageStats, providerStats, playback, addonPlaybacks, throughput, queue, libraryScan, playbackMeta, freeSpace, clientLogs, dataDir: DATA_DIR, eventLoop: new EventLoopDelay({ logStallsOverMs: 500 }) });
-registerSettingsRoutes(app, { ...routeContext, STREAM_SORTS, accountIdOf, invalidateLibrary, invalidateLibraryMeta, mediaServers, metaCache, metaStore, mutateData, prefsOf, queue, streamCache, publicAddonView });
+const freeSpace = async (target: string) => ({ path: target, ...await volumeSpace(target) });
+registerDiagnosticsRoutes(app, { ...routeContext, stats, imageStats, providerStats, playback, addonPlaybacks, playbackUserId: (id) => playbackOwners.get(id)?.owner.userId, throughput, queue, libraryScan, playbackMeta, freeSpace, clientLogs, dataDir: DATA_DIR, eventLoop: new EventLoopDelay({ logStallsOverMs: 500 }) });
+registerSettingsRoutes(app, { ...routeContext, STREAM_SORTS, accountIdOf, invalidateLibrary, invalidateLibraryMeta, mediaServers, metaCache, metaStore, mutateData, playback, prefsOf, queue, streamCache, publicAddonView });
+registerNetworkRoutes(app, routeContext);
 const introSegments = new IntroSegmentsCache();
 registerIntroSegmentRoutes(app, { ...routeContext, introSegments });
 registerMediaServerRoutes(app, {
@@ -3942,7 +4029,7 @@ registerMediaServerRoutes(app, {
   libraryCandidates,
   language: () => prefsOf().uiLanguage,
 });
-registerPlaybackRoutes(app, { ...routeContext, mediaSources: mediaServerSources, mediaServerGuard, airplayAccess, airplayRequest, answerHeaders, countBytes, httpSourceOf, internalMediaRequest, libraryTarget, noteSourceQuiet, ownerOf, playback, playbackMeta, playbackOwners, playbackResponse, prefsOf, quietSources, rangeCache, remoteReadAhead, sharedReads, safeInspection, sleep, sourceIsQuiet, stats, subtitleDelay, trackMedia, addonPlaybacks, SOURCE_ATTEMPTS, SOURCE_RETRY_MS, SOURCE_RESUMES, SOURCE_HEADER_MS, SOURCE_QUIET_HEADER_MS });
+registerPlaybackRoutes(app, { ...routeContext, mediaSources: mediaServerSources, mediaServerGuard, airplayAccess, airplayRequest, answerHeaders, countBytes, httpSourceOf, internalMediaRequest, libraryTarget, noteSourceQuiet, ownerOf, playback, playbackMeta, playbackOwners, playbackResponse, prefsOf, quietSources, rangeCache, remoteReadAhead, sharedReads, safeInspection, sleep, sourceIsQuiet, stats, subtitleDelay, subtitleSync, trackMedia, addonPlaybacks, SOURCE_ATTEMPTS, SOURCE_RETRY_MS, SOURCE_RESUMES, SOURCE_HEADER_MS, SOURCE_QUIET_HEADER_MS });
 registerTvAddonRoutes(app, {
   ...routeContext,
   verifyAccount,
@@ -4066,6 +4153,10 @@ app.use((error: unknown, req: express.Request, res: express.Response, _next: exp
   } else if (error instanceof SearchError && (error.status ?? 400) < 500) {
     // An expired or replaced search session is routine for a client that polls it.
     log("DEBUG", "A search request was refused", { req: req.id, path: req.path, status, key: error.messageKey });
+  } else if ((error as { code?: unknown }).code === "ECONNABORTED" && res.destroyed) {
+    // The browser moved on before the file was sent, so nobody is waiting for an answer.
+    log("DEBUG", "The client left before the answer was sent", { req: req.id, method: req.method, path: logPath });
+    return;
   } else {
     const cause = (error as { cause?: unknown }).cause;
     const fields = {
@@ -4078,6 +4169,8 @@ app.use((error: unknown, req: express.Request, res: express.Response, _next: exp
     else log("ERROR", "Request failed", fields);
   }
   if (mediaRead && answerMediaFailure(error, req, res)) return;
+  // Half an answer is already out: only cutting the connection tells the client it is not whole.
+  if (res.headersSent) { res.destroy(); return; }
   const mediaRoute = addonPath || /^(?:\/api)?\/(?:media|playback|inspect|streams|subtitle|subtitles|device-download|library\/source)(?:\/|$)/.test(req.path);
   // A breaker refusal is the server's own sentence about its own state, not a source's
   // answer, so the media routes have nothing to hide behind a generic 502 here.
@@ -4087,9 +4180,8 @@ app.use((error: unknown, req: express.Request, res: express.Response, _next: exp
   const retryAfter = (error as { retryAfterMs?: unknown }).retryAfterMs;
   if (typeof retryAfter === "number" && retryAfter > 0) res.setHeader("retry-after", String(Math.max(1, Math.round(retryAfter / 1000))));
   res.status(hideDetails ? 502 : status).json({
-    error: hideDetails ? "Media source request failed." : message,
+    ...failureText(error, message, hideDetails),
     code: error instanceof ResourceError ? error.code : undefined,
-    messageKey: hideDetails ? undefined : messageKeyOf(error),
     ...(vars ? { vars } : {}),
     category,
     retry,
@@ -4183,6 +4275,8 @@ const flushDatabaseStores = async () => {
     fingerprints.flush(),
     externalIds.flush(),
     trackerLinks.flush(),
+    devices.flush(),
+    addonUse.flush(),
   ]);
 };
 const trackerShutdown = async () => {
@@ -4214,6 +4308,7 @@ const shutdown = createShutdown({
   setTimer: (callback, ms) => setTimeout(callback, ms),
 });
 installSignalHandlers(async (signal) => {
+  liveHub.close();
   searchSessions?.close();
   catalogSearchSessions?.close();
   localSearchIndex?.close();

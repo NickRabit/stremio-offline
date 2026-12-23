@@ -4,11 +4,16 @@ import cz.stremiooffline.tv.R
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.runtime.remember
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
@@ -36,6 +41,23 @@ import cz.stremiooffline.tv.ui.theme.Tokens
  */
 class ActionCaption {
   var text by mutableStateOf("")
+
+  internal class Place(val x: Float, val y: Float, val enabled: Boolean, val focus: FocusRequester)
+
+  /** Where each icon stands, by its tag; Play and Sources always open the first line. */
+  internal val places = linkedMapOf<String, Place>()
+  internal var focusedTag = ""
+
+  /**
+   * Moves to the left end of the next line of a row that took more than one; false when nothing
+   * below can take the focus. Icons register as their answers arrive, so their order says nothing.
+   */
+  fun focusLineBelow(): Boolean {
+    val y = places[focusedTag]?.y ?: 0f
+    val next = places.values.filter { it.enabled && it.y > y }
+      .minWithOrNull(compareBy<Place> { it.y }.thenBy { it.x }) ?: return false
+    return runCatching { next.focus.requestFocus() }.isSuccess
+  }
 }
 
 /** The short name under the focused icon; the others carry the same line, dimmed. */
@@ -60,8 +82,8 @@ class DetailAction(
 
 /**
  * The one action row every title detail draws: Play, Sources, Start over, To library, Favourite,
- * Follow,
- * Mark as unwatched, Mark watched, then [extras] in the order given. A null action is not drawn.
+ * To list, Status, Follow, Mark as unwatched, Mark watched, then [extras] in the order given. A null
+ * action is not drawn.
  * As on the web, every icon carries its short name under it; Play and Sources say theirs in text.
  */
 @Composable
@@ -72,6 +94,7 @@ fun DetailActionRow(
   toLibrary: DetailAction?,
   favourite: DetailAction?,
   addToList: DetailAction? = null,
+  titleStatus: DetailAction? = null,
   follow: DetailAction? = null,
   unwatched: DetailAction?,
   watched: DetailAction?,
@@ -79,10 +102,12 @@ fun DetailActionRow(
   modifier: Modifier = Modifier,
   extras: List<DetailAction> = emptyList(),
 ) {
-  Row(
+  val icons = listOfNotNull(startOver, toLibrary, favourite, addToList, titleStatus, follow, unwatched, watched).size + extras.size
+  // A full row fits one line with less air between the names; a longer language takes a second one.
+  FlowRow(
     modifier = modifier,
-    horizontalArrangement = Arrangement.spacedBy(12.dp),
-    verticalAlignment = Alignment.Top,
+    horizontalArrangement = Arrangement.spacedBy(if (icons > 7) 6.dp else 12.dp),
+    verticalArrangement = Arrangement.spacedBy(6.dp),
   ) {
     primary()
     sources?.invoke()
@@ -90,6 +115,7 @@ fun DetailActionRow(
     toLibrary?.let { DetailActionButton(it, stringResource(R.string.save_to_library), caption) }
     favourite?.let { DetailActionButton(it, stringResource(R.string.detail_action_favorite), caption) }
     addToList?.let { DetailActionButton(it, stringResource(R.string.detail_action_list), caption) }
+    titleStatus?.let { DetailActionButton(it, stringResource(R.string.title_status_action), caption) }
     follow?.let { DetailActionButton(it, it.label, caption) }
     unwatched?.let { DetailActionButton(it, stringResource(R.string.detail_action_unwatched), caption) }
     watched?.let { DetailActionButton(it, stringResource(R.string.detail_action_watched), caption) }
@@ -107,17 +133,25 @@ private fun extraName(action: DetailAction): String = when (action.tag) {
 @Composable
 private fun DetailActionButton(action: DetailAction, slotName: String, caption: ActionCaption) {
   var focused by remember { mutableStateOf(false) }
+  val requester = remember { FocusRequester() }
+  DisposableEffect(action.tag) { onDispose { caption.places.remove(action.tag) } }
   Column(
     horizontalAlignment = Alignment.CenterHorizontally,
     verticalArrangement = Arrangement.spacedBy(5.dp),
-    modifier = Modifier.widthIn(min = 64.dp),
+    modifier = Modifier.widthIn(min = 64.dp).onGloballyPositioned {
+      val at = it.positionInParent()
+      caption.places[action.tag] = ActionCaption.Place(at.x, at.y, action.enabled, requester)
+    },
   ) {
     ActionIconButton(
       label = action.label,
       icon = action.icon,
       onClick = action.onClick,
       caption = caption,
-      modifier = action.modifier.testTag(action.tag).onFocusChanged { focused = it.isFocused },
+      modifier = action.modifier.focusRequester(requester).testTag(action.tag).onFocusChanged {
+        focused = it.isFocused
+        if (it.isFocused) caption.focusedTag = action.tag else if (caption.focusedTag == action.tag) caption.focusedTag = ""
+      },
       enabled = action.enabled,
       glyph = action.glyph,
     )

@@ -130,6 +130,8 @@ fun HomeScreen(
   modifier: Modifier = Modifier,
   refreshToken: Int = 0,
   catalogue: Boolean = true,
+  /** Bumped when a detail or the player closes, so focus returns to the opened card. */
+  restoreToken: Int = 0,
 ) {
   val viewModel = viewModel<HomeViewModel>(factory = HomeViewModel.factory(api, catalogue))
   LaunchedEffect(Unit) { viewModel.start() }
@@ -165,6 +167,7 @@ fun HomeScreen(
         onReveal = viewModel::reveal,
         onRetry = viewModel::retry,
         onHeroMeta = viewModel::heroMeta,
+        restoreToken = restoreToken,
       )
     }
   }
@@ -232,6 +235,7 @@ private fun HomeBody(
   onReveal: (String) -> Unit,
   onRetry: (String) -> Unit,
   onHeroMeta: (String, String) -> Unit,
+  restoreToken: Int,
 ) {
   val slots = state.rows.filter(::drawnContent)
   val allEmpty = state.rows.isNotEmpty() &&
@@ -253,6 +257,7 @@ private fun HomeBody(
   var focusedCardKey by remember { mutableStateOf<String?>(null) }
   var settledCard by remember { mutableStateOf<HomeCard?>(null) }
   val cardMemory = remember { mutableStateMapOf<String, Int>() }
+  var openedCard by remember { mutableStateOf<Pair<String, String>?>(null) }
   // Keyed by the card's own key, not the index, so a reindexed row keeps the right targets.
   val requesters = remember { mutableMapOf<Pair<String, String>, FocusRequester>() }
   val rowHeights = remember { mutableStateMapOf<String, Int>() }
@@ -262,7 +267,11 @@ private fun HomeBody(
   val focusedIndex = rowIds.indexOf(focusedRowId).takeIf { it >= 0 } ?: 0
   val focusedSlot = slots.getOrNull(focusedIndex)
   val focusedItems = (focusedSlot?.content as? RowContent.Cards)?.items.orEmpty()
-  val focusedCard = focusedItems.getOrNull(focusedCardIndex.coerceIn(0, maxOf(0, focusedItems.lastIndex)))
+  // A refresh can move the focused card along its row, and a card that keeps its focus reports
+  // nothing, so its key says where it stands now.
+  val standingIndex = focusedItems.indexOfFirst { it.key == focusedCardKey }.takeIf { it >= 0 }
+    ?: focusedCardIndex.coerceIn(0, maxOf(0, focusedItems.lastIndex))
+  val focusedCard = focusedItems.getOrNull(standingIndex)
 
   LaunchedEffect(focusedCard?.key) {
     val card = focusedCard ?: return@LaunchedEffect
@@ -320,8 +329,19 @@ private fun HomeBody(
     val items = (slots.getOrNull(index)?.content as? RowContent.Cards)?.items.orEmpty()
     // The card's key wins; a card that is gone leaves the neighbouring slot in the same row.
     val byKey = restoreCardKey?.let { key -> items.indexOfFirst { it.key == key } }?.takeIf { it >= 0 }
+    if (byKey != null) cardMemory[rowId] = byKey
     focusCard(index, byKey ?: restoreMemory.coerceIn(0, maxOf(0, items.lastIndex)))
     revealNear(index)
+  }
+
+  // A closing detail hands focus to the first card still in view, the one peeking left of the
+  // opened card, and that card would then be the remembered one.
+  LaunchedEffect(restoreToken) {
+    val (rowId, key) = openedCard?.takeIf { restoreToken > 0 } ?: return@LaunchedEffect
+    openedCard = null
+    val index = rowIds.indexOf(rowId).takeIf { it >= 0 } ?: return@LaunchedEffect
+    val items = (slots[index].content as? RowContent.Cards)?.items.orEmpty()
+    items.indexOfFirst { it.key == key }.takeIf { it >= 0 }?.let { focusCard(index, it) }
   }
 
   val offset by animateFloatAsState(
@@ -376,7 +396,7 @@ private fun HomeBody(
           HomeRowView(
             slot = slot,
             isFocusedRow = index == focusedIndex,
-            focusedCardIndex = if (index == focusedIndex) focusedCardIndex else 0,
+            focusedCardIndex = if (index == focusedIndex) standingIndex else 0,
             dim = index < focusedIndex,
             imageUrl = imageUrl,
             requesters = requesters,
@@ -388,7 +408,10 @@ private fun HomeBody(
               revealNear(index)
             },
             // Only Continue watching follows the play-at-once choice; a starred remote title elsewhere opens.
-            onCardClick = { card -> onAction(actionFor(card, slot.id == "resume" && ResumeOpenSetting.lastKnown)) },
+            onCardClick = { card ->
+              openedCard = slot.id to card.key
+              onAction(actionFor(card, slot.id == "resume" && ResumeOpenSetting.lastKnown))
+            },
             onRetry = { onRetry(slot.id) },
             onSize = { rowHeights[slot.id] = it },
           )

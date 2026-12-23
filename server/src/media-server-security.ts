@@ -30,6 +30,8 @@ export interface MediaServerOperationArgs {
   items: { userId: string; parentId: string; includeItemTypes: string; startIndex?: number; limit?: number; searchTerm?: string };
   directory: { userId: string; parentId: string; includeItemTypes: string; recursive: boolean; sortBy: string; sortOrder: string; startIndex?: number; limit?: number; searchTerm?: string; parentIndexNumber?: number; enableTotalRecordCount?: boolean };
   match: { userId: string; parentId: string; provider: MediaServerKind; providerName: "imdb" | "tmdb" | "tvdb"; providerId: string; includeItemTypes: "Movie" | "Series"; searchTerm?: string; limit?: number };
+  persons: { userId: string; searchTerm: string; limit?: number };
+  personItems: { userId: string; parentId: string; personIds: string[]; limit?: number };
   detail: { userId: string; itemId: string };
   ancestors: { itemId: string; userId: string };
   versions: { itemId: string; userId: string };
@@ -210,6 +212,8 @@ const DIRECTORY_SORT_ORDER = new Set(["Ascending", "Descending"]);
 
 const invalid = (message: string): MediaServerError => new MediaServerError("invalid-input", message);
 const lookupFailure = (): MediaServerError => new MediaServerError("unsafe-address", "The media-server name did not resolve.");
+/** The resolver has no such name: nothing was refused, there is just nobody there. */
+const unknownName = (): MediaServerError => new MediaServerError("unavailable", "The media-server name does not exist.");
 
 const CONTROL = /[\u0000-\u001f\u007f]/;
 const RAW_ILLEGAL = /[\s\u0000-\u001f\u007f\\]/;
@@ -437,6 +441,8 @@ const boundedIndex = (value: unknown, field: string, max: number): number | unde
 
 /** A page limit is always explicit: an omitted one becomes a bounded default, and an upstream
  *  `0` (which many servers treat as unlimited) is refused rather than forwarded. */
+const PERSON_IDS_MAX = 10;
+
 const pageLimit = (value: unknown): number => {
   if (value === undefined) return 100;
   if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 200) {
@@ -812,6 +818,8 @@ const ARGUMENT_KEYS: Record<MediaServerOperationName, readonly string[]> = {
   items: ["userId", "parentId", "includeItemTypes", "startIndex", "limit", "searchTerm"],
   directory: ["userId", "parentId", "includeItemTypes", "recursive", "sortBy", "sortOrder", "startIndex", "limit", "searchTerm", "parentIndexNumber", "enableTotalRecordCount"],
   match: ["userId", "parentId", "provider", "providerName", "providerId", "includeItemTypes", "searchTerm", "limit"],
+  persons: ["userId", "searchTerm", "limit"],
+  personItems: ["userId", "parentId", "personIds", "limit"],
   detail: ["userId", "itemId"],
   ancestors: ["itemId", "userId"],
   versions: ["itemId", "userId"],
@@ -830,6 +838,8 @@ const REQUIRED_KEYS: Record<MediaServerOperationName, readonly string[]> = {
   items: ["userId", "parentId", "includeItemTypes"],
   directory: ["userId", "parentId", "includeItemTypes", "recursive", "sortBy", "sortOrder"],
   match: ["userId", "parentId", "provider", "providerName", "providerId", "includeItemTypes"],
+  persons: ["userId", "searchTerm"],
+  personItems: ["userId", "parentId", "personIds"],
   detail: ["userId", "itemId"],
   ancestors: ["itemId", "userId"],
   versions: ["itemId", "userId"],
@@ -1010,6 +1020,40 @@ function buildRequest(baseUrl: string, operation: MediaServerOperationName, args
         const search = searchTerm(args.searchTerm);
         if (search !== undefined) query.set("SearchTerm", search);
       }
+      return { method: "GET", url: `${baseUrl}/Users/${userId}/Items?${query.toString()}` };
+    }
+    case "persons": {
+      const search = searchTerm(args.searchTerm);
+      if (search === undefined) throw invalid("The media-server person name is missing.");
+      const query = new URLSearchParams();
+      query.set("UserId", pathSegment(args.userId, "userId"));
+      query.set("SearchTerm", search);
+      query.set("Fields", "ProviderIds");
+      query.set("EnableImages", "false");
+      query.set("EnableUserData", "false");
+      query.set("Limit", String(pageLimit(args.limit)));
+      return { method: "GET", url: `${baseUrl}/Persons?${query.toString()}` };
+    }
+    case "personItems": {
+      // Only ids the person search answered: Emby drops an unknown `Person=<name>` filter and
+      // lists the whole library, while an unknown `PersonIds` value lists nothing on both.
+      const userId = encodeURIComponent(pathSegment(args.userId, "userId"));
+      if (!Array.isArray(args.personIds) || args.personIds.length === 0 || args.personIds.length > PERSON_IDS_MAX) {
+        throw invalid("The media-server person ids are missing or too many.");
+      }
+      const personIds = args.personIds.map((id) => pathSegment(id, "personId"));
+      if (personIds.some((id) => id.includes(","))) throw invalid("The media-server person id is not allowed.");
+      const query = new URLSearchParams();
+      query.set("Recursive", "true");
+      query.set("IncludeItemTypes", "Movie,Series");
+      query.set("Fields", "ProviderIds");
+      query.set("EnableImages", "false");
+      query.set("EnableUserData", "false");
+      query.set("EnableTotalRecordCount", "false");
+      query.set("ParentId", pathSegment(args.parentId, "parentId"));
+      query.set("PersonIds", personIds.join(","));
+      query.set("StartIndex", "0");
+      query.set("Limit", String(pageLimit(args.limit)));
       return { method: "GET", url: `${baseUrl}/Users/${userId}/Items?${query.toString()}` };
     }
     case "ancestors":
@@ -1274,7 +1318,7 @@ export function createMediaServerTransport<Ops = MediaServerOperationArgs>(
       answers = await guard(lookupAll(hostname, { all: true }), signal, timedOut);
     } catch (error) {
       if (error instanceof MediaServerError) throw error;
-      throw lookupFailure();
+      throw unknownName();
     }
     checkedAnswers(answers, policy);
   }
@@ -1325,7 +1369,7 @@ export function createMediaServerTransport<Ops = MediaServerOperationArgs>(
       answers = await guard(lookupImageAll(hostname, { all: true }), signal, timedOut);
     } catch (error) {
       if (error instanceof MediaServerError) throw error;
-      throw lookupFailure();
+      throw unknownName();
     }
     checkedAnswers(answers, policy);
   }
@@ -1417,7 +1461,10 @@ export function createMediaServerTransport<Ops = MediaServerOperationArgs>(
             || rawOperation === "items" || rawOperation === "directory" || rawOperation === "match" || rawOperation === "detail"
             || rawOperation === "ancestors" || rawOperation === "versions" || rawOperation === "playbackInfo" || rawOperation === "logout"
             ? rawOperation as ProviderCallKind
-            : "info";
+            // The two filmography lookups ask which titles a library holds, as a match does.
+            : rawOperation === "persons" || rawOperation === "personItems"
+              ? "match"
+              : "info";
         noteProviderCall(callKind);
         response = await guard(sendFetch(built.url, { ...init, signal: controller.signal }), controller.signal, isTimedOut);
       } catch (error) {

@@ -263,13 +263,18 @@ export function useCatalogLoader(options: CatalogLoaderOptions): CatalogLoader {
         }
       }
     } catch (error) {
-      if ((error as { name?: unknown } | null)?.name === "AbortError") return;
+      if ((error as { name?: unknown } | null)?.name === "AbortError") {
+        // Left before it answered: an empty grid must not read as an answer of nothing.
+        if (!stale() && reset && !itemsRef.current.length) setPageFailed(true);
+        return;
+      }
       if (!stale()) {
         if (reset) {
           updateItems([]);
           recordIntentRef.current = null;
           setHasMore(false);
-        } else setPageFailed(true);
+        }
+        setPageFailed(true);
         optionsRef.current.onError(error);
       }
     } finally {
@@ -295,7 +300,9 @@ export function useCatalogLoader(options: CatalogLoaderOptions): CatalogLoader {
 
   useEffect(() => {
     if (options.view !== "catalog") stopSearch();
-  }, [options.view, stopSearch]);
+    // Whatever stopped the first page may be over by the time the viewer comes back.
+    else if (pageFailedRef.current && !itemsRef.current.length) void loadPage(true);
+  }, [options.view, stopSearch, loadPage]);
   useEffect(() => () => stopSearch(), [stopSearch]);
 
   const reloadScope = options.query && options.scopeValue;

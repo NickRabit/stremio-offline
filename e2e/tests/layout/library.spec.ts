@@ -47,7 +47,8 @@ test("library cards and folder navigation", async ({ page }, testInfo) => {
     // The tools that fold away are the block that must stay small; what stays behind sits on the
     // breadcrumb line and costs the listing nothing.
     const toolbar = (await page.locator(".browse-fold").boundingBox())!;
-    expect(toolbar.height).toBeLessThanOrEqual(100);
+    // Two rows of controls and the gap above them; a third row would be fifty pixels more.
+    expect(toolbar.height).toBeLessThanOrEqual(110);
     const trail = (await page.locator(".crumbs").boundingBox())!;
     const kept = (await page.locator(".browse-keep").boundingBox())!;
     expect(kept.y).toBeLessThan(trail.y + trail.height);
@@ -269,4 +270,59 @@ test("the identify dialog stays inside the screen", async ({ page }) => {
   expect(scrolled).toBeGreaterThanOrEqual(0);
   const after = (await dialog.locator(".identify-card").boundingBox())!;
   expect(Math.abs(after.y - card.y)).toBeLessThan(1);
+});
+
+test("the filters keep their distance from the header once a folder opens", async ({ page }) => {
+  await page.route("**/api/library/browse?*", (route) => {
+    const path = new URL(route.request().url()).searchParams.get("path") || "";
+    return route.fulfill({ json: { path, items: path ? [episode] : [folder], total: 1, pending: false } });
+  });
+  await page.goto("/");
+  await goToView(page, "Knihovna");
+  await page.locator(".library-open").first().click();
+  const filter = page.getByRole("textbox", { name: "Filtrovat knihovnu" });
+  await expect(filter).toBeVisible();
+  const gap = async () => {
+    const field = (await page.locator(".browse-fold-inner .search-input").boundingBox())!;
+    const kept = (await page.getByRole("button", { name: "Nástroje knihovny", exact: true }).boundingBox())!;
+    // Side by side is fine; stacked they need air between them.
+    return field.y >= kept.y + kept.height - 1 ? field.y - kept.y - kept.height : 99;
+  };
+  await expect.poll(gap).toBeGreaterThanOrEqual(6);
+});
+
+test("a tile menu opens inside the screen in every column", async ({ page }) => {
+  await page.route("**/api/library/browse?*", (route) => route.fulfill({
+    json: { path: "", items: [folder, file, { ...file, path: "a.mkv" }, { ...file, path: "b.mkv" }], total: 4, pending: false },
+  }));
+  await page.goto("/");
+  await goToView(page, "Knihovna");
+  await expect(page.locator(".library-open").first()).toBeVisible();
+  const triggers = page.locator(".library-page .browse-menu");
+  const width = await page.evaluate(() => document.documentElement.clientWidth);
+  for (let index = 0; index < await triggers.count(); index += 1) {
+    await triggers.nth(index).click();
+    const menu = page.locator(".library-page .browse-actions");
+    await expect(menu).toBeVisible();
+    const box = (await menu.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+  }
+});
+
+test("no library tool is left alone on a row of its own", async ({ page }) => {
+  await page.route("**/api/library/browse?*", (route) => {
+    const path = new URL(route.request().url()).searchParams.get("path") || "";
+    return route.fulfill({ json: { path, items: path ? [episode] : [folder, file] } });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Knihovna", exact: true }).click();
+  await page.locator(".browse-grid .library-open").first().click();
+  await expect(page.locator(".browse-fold .status-filter")).toBeVisible();
+  const tools = await page.locator(".browse-fold-inner>*").evaluateAll((nodes) => nodes
+    .map((node) => Math.round(node.getBoundingClientRect().top)).filter((top) => top > 0));
+  expect(tools.length).toBeGreaterThan(5);
+  expect(tools.filter((top) => tools.filter((other) => Math.abs(other - top) < 12).length === 1)).toEqual([]);
 });

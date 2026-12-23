@@ -170,6 +170,19 @@ class SignInScreenTest {
   }
 
   @Test
+  fun `a sign-in without a password moves focus to the password`() {
+    val actions = FakeActions(Ready.copy(username = "admin"))
+    actions.onSignIn = { actions.state = actions.state.copy(missing = SignInField.Password) }
+    mount(actions)
+    for (tag in listOf(TagAddress, TagUsername, TagPassword)) {
+      compose.onNodeWithTag(tag).performKeyInput { pressKey(Key.DirectionDown) }
+    }
+    compose.onNodeWithTag(TagSignIn).performKeyInput { pressKey(Key.DirectionCenter) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(TagPassword).assertIsFocused()
+  }
+
+  @Test
   fun `a refused sign-in leaves focus on sign in while the server is checked again`() {
     val actions = FakeActions(Ready.copy(username = "admin", password = "secret"))
     // The view model checks the server again before it signs in, so the check is briefly not Found.

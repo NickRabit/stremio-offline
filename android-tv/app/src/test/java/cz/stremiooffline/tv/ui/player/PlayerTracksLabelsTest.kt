@@ -79,4 +79,12 @@ class PlayerTracksLabelsTest {
     assertEquals("", tracksButtonText(null))
     assertEquals("", tracksButtonText(""))
   }
+
+  @Test
+  fun `a track's language is named, whichever code it came with`() {
+    assertEquals("Čeština", trackLanguageName("cze", "cs"))
+    assertEquals("Slovenština", trackLanguageName("slo", "cs"))
+    assertEquals("German", trackLanguageName("ger", "en"))
+    assertEquals("?", trackLanguageName(null, "cs"))
+  }
 }

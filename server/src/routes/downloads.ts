@@ -271,7 +271,8 @@ export function registerDownloadRoutes(app: express.Application, deps: Downloads
         if ((action === "resume" || action === "retry") && status === "paused" && (after?.pauseReason === "permission" || after?.pauseReason === "library")) {
           const refused: DownloadBulkResult = after?.pauseReason === "library"
             ? { id, outcome: "failed", status, errorKey: "err.libraryNotWritable", error: "The library this download goes to is not available right now." }
-            : { id, outcome: "failed", status, errorKey: after?.errorKey ?? "err.cannotResume", error: after?.error ?? "This item cannot be resumed." };
+            : { id, outcome: "failed", status, errorKey: after?.errorKey ?? "err.cannotResume", error: after?.error ?? "This item cannot be resumed.",
+              ...(after?.errorVars === undefined ? {} : { errorVars: after.errorVars }) };
           results.push(refused);
           continue;
         }
@@ -395,10 +396,12 @@ export function registerDownloadRoutes(app: express.Application, deps: Downloads
 
   /** A job the caller does not own is answered exactly like one that is not there: 403 would
    *  tell the caller that the id exists. */
+  const ownsJob = (viewer: Viewer, job: Pick<DownloadJob, "ownerUserId">) =>
+    viewer.role === "admin" || job.ownerUserId === viewer.id;
   const requireOwnJob = (req: express.Request, id: string): string => {
     const viewer = viewerOf(currentUser(req));
     const job = queue.list().find((item) => item.id === id);
-    if (!job || (viewer.role !== "admin" && job.ownerUserId !== viewer.id)) {
+    if (!job || !ownsJob(viewer, job)) {
       throw new AppError("The item was not found.", "err.itemNotFound", 404);
     }
     return id;
@@ -935,5 +938,9 @@ export function registerDownloadRoutes(app: express.Application, deps: Downloads
   app.post("/api/downloads/:id/retry", asyncRoute(async (req, res) => { await queue.retry(requireOwnJob(req, String(req.params.id))); res.status(204).end(); }));
   app.post("/api/downloads/:id/move", asyncRoute(async (req, res) => { await queue.move(requireOwnJob(req, String(req.params.id)), Number(req.body.direction) < 0 ? -1 : 1); res.status(204).end(); }));
   app.delete("/api/downloads/:id", asyncRoute(async (req, res) => { await queue.remove(requireOwnJob(req, String(req.params.id))); res.status(204).end(); }));
-  app.delete("/api/downloads", asyncRoute(async (_req, res) => { await queue.clearCompleted(); res.status(204).end(); }));
+  app.delete("/api/downloads", asyncRoute(async (req, res) => {
+    const viewer = viewerOf(currentUser(req));
+    await queue.clearCompleted((job) => ownsJob(viewer, job));
+    res.status(204).end();
+  }));
 }

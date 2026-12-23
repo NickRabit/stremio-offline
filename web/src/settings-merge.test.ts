@@ -35,11 +35,75 @@ describe("loadedSettings", () => {
     expect(next.subtitleStyleHdr).toEqual(hdr);
   });
 
+  it("drops home networks and a default limit cleared elsewhere", () => {
+    const admin = { ...current, homeNetworks: ["192.168.0.0/16"], remoteQualityDefault: 720 } as unknown as Settings;
+    const next = loadedSettings(admin, { uiLanguage: "en" } as Settings);
+    expect("homeNetworks" in next).toBe(false);
+    expect("remoteQualityDefault" in next).toBe(false);
+  });
+
   it("clears the styles before an answer arrives or when none will", () => {
     const next = withoutAccountSettings(current);
     expect("subtitleStyle" in next).toBe(false);
     expect("subtitleStyleHdr" in next).toBe(false);
     expect(next.uiLanguage).toBe("en");
+  });
+
+  it("does not carry automatic subtitle timing into an account whose answer leaves it off", () => {
+    const before = { ...current, subtitleAutoSync: true } as unknown as Settings;
+    expect("subtitleAutoSync" in loadedSettings(before, { uiLanguage: "en" } as Settings)).toBe(false);
+    expect("subtitleAutoSync" in withoutAccountSettings(before)).toBe(false);
+  });
+});
+
+describe("SettingsSaves and the home network ranges", () => {
+  it("drops the ranges once a save that emptied them is answered without the key", () => {
+    const saves = new SettingsSaves();
+    const start = { uiLanguage: "en", homeNetworks: ["100.101.0.0/16"] } as unknown as Settings;
+    const seq = saves.next();
+    const patch = { homeNetworks: [] } as never;
+    const shown = saves.begin(seq, start, patch, {} as never);
+    const done = saves.saved(seq, shown, { uiLanguage: "en" } as unknown as Settings, patch);
+    expect("homeNetworks" in done).toBe(false);
+  });
+});
+
+describe("the picture limit away from home", () => {
+  it("does not keep the previous account's own limit when the new account inherits", () => {
+    const before = { uiLanguage: "en", remoteQuality: 480 } as unknown as Settings;
+    expect("remoteQuality" in loadedSettings(before, { uiLanguage: "en" } as Settings)).toBe(false);
+    expect("remoteQuality" in withoutAccountSettings(before)).toBe(false);
+  });
+
+  it("drops both limits once a save that cleared them is answered without the keys", () => {
+    const saves = new SettingsSaves();
+    const start = { uiLanguage: "en", remoteQuality: 720, remoteQualityDefault: 1080 } as unknown as Settings;
+    const seq = saves.next();
+    const patch = { remoteQuality: null, remoteQualityDefault: null } as never;
+    const shown = saves.begin(seq, start, patch, patch);
+    expect("remoteQuality" in shown).toBe(false);
+    const done = saves.saved(seq, shown, { uiLanguage: "en" } as unknown as Settings, patch);
+    expect("remoteQuality" in done).toBe(false);
+    expect("remoteQualityDefault" in done).toBe(false);
+  });
+});
+
+describe("the source order away from home", () => {
+  it("does not carry the previous account's away order into a new account", () => {
+    const before = { uiLanguage: "en", streamSortAway: "size-asc" } as unknown as Settings;
+    expect("streamSortAway" in loadedSettings(before, { uiLanguage: "en" } as Settings)).toBe(false);
+    expect("streamSortAway" in withoutAccountSettings(before)).toBe(false);
+  });
+
+  it("drops the away order once a clearing save is answered without the key", () => {
+    const saves = new SettingsSaves();
+    const start = { uiLanguage: "en", streamSortAway: "size-asc" } as unknown as Settings;
+    const seq = saves.next();
+    const patch = { streamSortAway: null };
+    const shown = saves.begin(seq, start, patch, patch as never);
+    expect("streamSortAway" in shown).toBe(false);
+    const done = saves.saved(seq, shown, { uiLanguage: "en" } as Settings, patch);
+    expect("streamSortAway" in done).toBe(false);
   });
 });
 

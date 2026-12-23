@@ -3,7 +3,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { UserManager } from "./UserManager";
 import type { Addon, AdminRemoteLibrary, LibraryView, Session, SignInLock, UserAccount } from "./types";
-import { setLocale } from "./i18n";
+import { localeTag, setLocale } from "./i18n";
+import { en } from "./i18n/en";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -135,6 +136,36 @@ it("shows the accounts to an administrator and nothing at all to an ordinary use
   expect(host.textContent, "an ordinary user is not told that accounts exist").toBe("");
 });
 
+it("offers the current administrator their own devices in the user list too", async () => {
+  await mount({
+    session: admin,
+    users: [account({ deviceCount: 2 })],
+  });
+  const row = host.querySelector<HTMLElement>(".user-admin-row")!;
+  const devices = [...row.querySelectorAll<HTMLButtonElement>("button")]
+    .find((candidate) => candidate.textContent?.trim() === "Devices (2)");
+  expect(devices, "the administrator's own card has a device button").toBeTruthy();
+  expect(document.activeElement).not.toBe(devices);
+
+  await act(async () => { devices!.click(); });
+  await flush();
+  expect(host.querySelector('[role="dialog"]')?.getAttribute("aria-label")).toBe("Signed-in devices");
+  await clickLabel("Close");
+  expect(document.activeElement).toBe(devices);
+});
+
+it("says when an account was last active, not only when it last signed in", async () => {
+  const signIn = "2026-12-19T18:15:00.000Z";
+  const played = "2026-12-20T12:50:00.000Z";
+  const text = (at: string) => `Last seen ${new Date(at).toLocaleString(localeTag(), { dateStyle: "medium", timeStyle: "short" })}`;
+  await mount({ session: admin, users: [
+    account({ lastSeenAt: signIn, lastActiveAt: played }),
+    account({ id: "usr_00000002", username: "bob", role: "user", lastSeenAt: signIn }),
+  ] });
+  const seen = [...host.querySelectorAll(".user-admin-seen")].map((element) => element.textContent);
+  expect(seen).toEqual([text(played), text(signIn)]);
+});
+
 it("badges a locked account, unlocks it after confirmation, and leaves an unlocked account bare", async () => {
   const bob = account({ id: "usr_00000002", username: "bob", role: "user" });
   const carol = account({ id: "usr_00000003", username: "carol", role: "user" });
@@ -199,6 +230,69 @@ it("an administrator's row says they see everything instead of counting librarie
   expect(rows[0].textContent).toContain("Sees every library and addon by role.");
   expect(rows[0].textContent, "a count of grants would read as though the role gave none").not.toContain("0 libraries");
   expect(rows[1].textContent).toContain("2 libraries · 3 addons");
+});
+
+it("shows and patches each account's remote quality", async () => {
+  const bob = account({ id: "usr_00000002", username: "bob", role: "user", remoteQuality: "none" });
+  const patched: Array<{ url: string; body: Record<string, unknown> }> = [];
+  await mount({
+    session: admin,
+    users: [account(), bob],
+    onWrite: (url, body) => {
+      patched.push({ url, body });
+      const next = { ...bob };
+      if (body.remoteQuality === null) delete next.remoteQuality;
+      else next.remoteQuality = body.remoteQuality as UserAccount["remoteQuality"];
+      return next;
+    },
+  });
+  await editAccount("bob");
+  const select = host.querySelector<HTMLSelectElement>(`select[aria-label="${en["settings.remoteQuality"]}"]`)!;
+  expect(select.value).toBe("none");
+  expect([...select.options].map((option) => option.textContent)).toEqual([
+    en["settings.remoteQualityInherit"],
+    en["settings.remoteQualityNone"],
+    "1080p", "720p", "480p",
+  ]);
+
+  await act(async () => {
+    select.value = "480";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    await Promise.resolve();
+  });
+  await flush();
+  expect(patched).toEqual([{ url: "/api/users/usr_00000002", body: { remoteQuality: 480 } }]);
+  expect(select.value).toBe("480");
+
+  await act(async () => {
+    select.value = "inherit";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    await Promise.resolve();
+  });
+  await flush();
+  expect(patched[1]).toEqual({ url: "/api/users/usr_00000002", body: { remoteQuality: null } });
+  expect(select.value).toBe("inherit");
+});
+
+it("shows and patches automatic subtitle timing for an account", async () => {
+  const bob = account({ id: "usr_00000002", username: "bob", role: "user" });
+  const patched: Array<{ url: string; body: Record<string, unknown> }> = [];
+  await mount({
+    session: admin,
+    users: [account(), bob],
+    onWrite: (url, body) => {
+      patched.push({ url, body });
+      return { ...bob, subtitleAutoSync: body.subtitleAutoSync };
+    },
+  });
+  await editAccount("bob");
+  const toggle = host.querySelector<HTMLInputElement>(`input[aria-label="${en["settings.subtitleAutoSync"]}"]`)!;
+  expect(toggle.checked).toBe(false);
+  expect(host.textContent).toContain(en["settings.subtitleAutoSyncHint"]);
+
+  await clickBox(en["settings.subtitleAutoSync"]);
+  expect(patched).toEqual([{ url: "/api/users/usr_00000002", body: { subtitleAutoSync: true } }]);
+  expect(toggle.checked).toBe(true);
 });
 
 it("a demoted account gets its grant panes back with the ticks it had", async () => {
@@ -831,13 +925,14 @@ it("creates an administrator without any grant writes", async () => {
 });
 
 it("a grant that fails after creation opens the account instead of creating it twice", async () => {
-  const onError = vi.fn();
+  const said: string[] = [];
+  const onError = vi.fn(() => { said.push("error"); });
   const posts: string[] = [];
   const users = [account()];
   const libraries = [library({ id: "lib_ab12cd34", name: "Films", visibleTo: [] })];
   const remoteLibraries = [remoteLibrary({ id: "rlib_a", name: "Remote clips", allowedUsers: [] })];
   await mount({
-    session: admin, users, libraries, remoteLibraries, onError,
+    session: admin, users, libraries, remoteLibraries, onError, onNotify: (message: string) => { said.push(message); },
     onWrite: (url, body) => {
       if (url === "/api/users") {
         posts.push(url);
@@ -860,6 +955,7 @@ it("a grant that fails after creation opens the account instead of creating it t
 
   expect(posts, "the account is made once, whatever the grants do").toEqual(["/api/users"]);
   expect(onError).toHaveBeenCalledTimes(1);
+  expect(said, "the last thing said wins, so the refusal comes last").toEqual(["Account created.", "error"]);
   expect([...host.querySelectorAll("button")].some((button) => button.textContent?.trim() === "Create account"),
     "the dialog edits the account that exists, so it cannot be created again").toBe(false);
   expect(host.querySelector(".identify-head h2")?.textContent).toBe("carol");
@@ -920,4 +1016,11 @@ it("an addon grant changed here tells the shared addon list to catch up", async 
   await clickBox("Alpha is available to this account");
   await flush();
   expect(onAddonsChanged).toHaveBeenCalledTimes(1);
+});
+
+it("offers no download permissions for a child, who never downloads", async () => {
+  await mount({ session: admin, users: [account({ id: "usr_00000009", username: "kid", role: "user", child: true })] });
+  await clickText("Edit");
+  const tabs = [...host.querySelectorAll('[role="dialog"] [role="tab"]')].map((tab) => tab.textContent?.replace(/\d+$/, "").trim());
+  expect(tabs).toEqual(["Account", "Libraries", "Addons"]);
 });

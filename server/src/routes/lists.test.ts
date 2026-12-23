@@ -183,7 +183,7 @@ const summary = (value: unknown) => value as {
 
 const detail = (value: unknown) => value as {
   list: ReturnType<typeof summary>;
-  items: Array<{ id: string; available: string[] }>;
+  items: Array<{ id: string; poster?: string; available: string[] }>;
   total: number;
 };
 
@@ -238,6 +238,23 @@ test("list access is denied like a missing list and recipients may only read and
     assert.equal(answer.status, 403, `${method} ${route}`);
     assert.equal((answer.body as { messageKey?: string }).messageKey, "err.notAllowed");
   }
+});
+
+test("only the owner is given a picture whose address names a file of their library", async (t) => {
+  const harness = await mount(t);
+  t.after(() => harness.close());
+  const list = await createList(harness.lists, "lst_eeeeeeeeeeee");
+  await harness.lists.setShares(list.id, [recipient.id], "2026-01-02T00:00:00.000Z");
+  const file = "/api/library/thumb?path=lib_private%2FAlien.mkv&v=1";
+  for (const [titleId, poster] of [["ttfile", file], ["ttweb", "https://pictures.test/a.jpg"]] as const) {
+    await harness.lists.addItem(list.id, { type: "movie", titleId, name: titleId, poster, origins: { catalog: true, remote: [] } }, "2026-01-02T00:00:00.000Z");
+  }
+  const own = detail((await call(harness, owner, "GET", `/api/lists/${list.id}`)).body);
+  assert.deepEqual(own.items.map((item) => item.poster), [`proxied:${file}`, "proxied:https://pictures.test/a.jpg"]);
+  const shared = await call(harness, recipient, "GET", `/api/lists/${list.id}`);
+  const all = await call(harness, recipient, "GET", "/api/lists");
+  assert.deepEqual(detail(shared.body).items.map((item) => item.poster), [undefined, "proxied:https://pictures.test/a.jpg"]);
+  assert.doesNotMatch(JSON.stringify([shared.body, all.body]), /lib_private/);
 });
 
 test("remote and local visibility control items, totals, counts, posters and availability", async (t) => {

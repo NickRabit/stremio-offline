@@ -78,8 +78,10 @@ before that point is downloaded, so a jump anywhere in a film takes about a
 second. Subtitles shift by the same amount. Direct play seeks natively in the
 browser.
 
-Because remux copies video, playback starts at the nearest keyframe before the
-requested time — usually a few seconds off. Emby and Jellyfin do the same.
+Because remux copies video, the stream starts at the nearest keyframe before the
+requested time. The browser plays from there, usually a few seconds early, as Emby
+and Jellyfin do. The TV app sends the `startsInside` capability, is told where the
+stream really starts (`streamStart`) and goes on to the requested time by itself.
 
 When restarting conversion at a new position fails twice, the session returns to
 the previous generation if its conversion is still running or exited cleanly and
@@ -194,6 +196,15 @@ Subtitles move above the bottom controls while they are visible.
 lasts for that playback. On Android TV it is a row in the **Quality** panel,
 below the speed, and the television keeps the choice for every later playback.
 
+**Zoom** enlarges the picture around its centre on top of either, from off
+(100 %) to 150 % in 5 % steps, and crops what falls outside the screen. It is
+for a film whose black bars are part of the picture itself, which Fill screen
+cannot see. Subtitles stay on the screen. On the web and the desktop app it is
+a choice in the **Picture** group of the player settings; on Android TV it is
+the row below **Fill screen**, where LEFT and RIGHT change it a step at a time
+and OK goes round the steps. Each browser and each television keeps its own
+zoom for every later playback; it is off until someone chooses one.
+
 The close button and favorite star stay at the top right in every orientation.
 Playback, seeking, subtitle visibility, settings and fullscreen are available
 from the bottom controls. Playback settings contain quality, audio and subtitle
@@ -254,8 +265,12 @@ platform: on the web and the desktop app in the interface language's clock,
 beside the close button.
 
 A file with two or more chapters gets marks on the timeline, the current
-chapter's name above it, its name in the timeline preview, and a chapter list in
-the player settings (on the TV, the **Chapters** button) that jumps to a chapter.
+chapter's name above it, its name in the timeline preview, and a chapter list
+that jumps to a chapter (on the TV, the **Chapters** button). On the web the
+player settings show a **Chapters** row naming the current chapter; it opens the
+list as a page of the panel, with a way back and Escape returning to the
+settings. The settings themselves are grouped into picture, sound and
+subtitles, with the codec and the saving actions kept at the foot.
 
 For a film or an episode with an IMDb id, the server asks
 [IntroDB](https://introdb.app), a community database, where the intro, the recap
@@ -306,12 +321,22 @@ cannot be stretched: the TV plays at normal speed, the badge shows that, and the
 row says why. Above 1.5× a converted stream can outrun the server's conversion
 and stall; the web offers to go back to normal speed, the TV does not yet.
 
+**Dialogue boost** and **Even out loudness** are the two switches in the web and
+desktop player's **Sound** settings group. Dialogue boost moves the balance
+towards the centre of a surround mix or the middle of stereo, while Even out
+loudness compresses loud and quiet parts towards the same level. They can be
+used separately or together. Processed sound is played in stereo, the switches
+are remembered per device, and a stream whose channels cannot be mixed by the
+browser is not offered the switches. The sound may be unavailable in iPhone or
+iPad Safari, which can play HLS natively without the processing path the web
+player uses.
+
 **Subtitle appearance** -- size, colour, text opacity, background (none, box or
 line) and its opacity, edge (shadow, outline or none) and height above the
 bottom -- is stored with the account, so the web, the desktop app and Android TV
 draw subtitles alike. An HDR title can use its own look, which starts as the
 normal one with the text at 75 %. On the web it is in **Settings → Subtitles**;
-on Android TV in **Settings → Subtitle appearance**, a panel with a full-size
+on Android TV in **Settings → Audio and subtitles → Subtitle appearance**, a panel with a full-size
 preview where **Left**/**Right** change a value and every change is saved at
 once. Untouched, the TV keeps its own system subtitle style, as before.
 
@@ -400,6 +425,44 @@ entry for the rest of the title. See [Languages](languages.md).
 
 In the source list, language is guessed from the title the addon sent. The
 selected source also shows the real languages found by probing the file.
+
+## Playing on a television
+
+A title can be sent from the web app, on a phone or a computer, to a television
+that runs the [Android TV app](install-android-tv.md) **signed in to the same
+account**. The television plays it through its own session; the phone becomes a
+remote.
+
+- **Play on TV** is in a title's details (**On TV**), in the menu of a library
+  file and among the player's controls. It appears once the account has a
+  television among its [signed-in devices](users.md#signed-in-devices). Sent
+  from the player, the title goes on at the same place, in the same languages;
+  the phone lets go of the source first, because some sources allow only one
+  connection.
+- The television has to have the app on the screen. One that is off, asleep or
+  in another app is listed but cannot be chosen, and nothing waits for it: a
+  film never starts by itself hours later.
+- When something already plays there, the phone asks before replacing it.
+- The source chosen on the phone is used when the television finds the same one.
+  Otherwise the account's [source rules](downloads.md) choose, and when they
+  choose none, the phone says **Choose a source on the TV**. A title without
+  any source says so.
+- The remote has the timeline, ten seconds back and forward, pause, next
+  episode, audio, subtitles, another source and stop. A seek or a change the
+  television is still preparing is shown on both screens. It stays while one episode follows
+  another, and says when the television did not do what was asked. Closed, it
+  leaves a bar at the bottom of the page until the play ends. Another phone on
+  the account reaches it through **Play on TV → Remote**. The television's own
+  remote keeps working.
+- **Settings → This television → Play from the phone** on the television turns it off there.
+- A child account can use it with a television open on its own account. It is not
+  available in [restricted mode](users.md#restricted-mode).
+
+The connection behind it is a long-lived `GET /api/live` (server-sent events).
+A reverse proxy must pass the response on as it comes; the server asks for that
+with `X-Accel-Buffering: no` and sends something every 20 seconds. If a
+television stays unavailable only behind a proxy, turn response buffering off
+for that path. Nothing about it is written to disk.
 
 ## Remote playback
 

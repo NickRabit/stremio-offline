@@ -33,7 +33,7 @@ The app mirrors the web navigation, so a person who knows one knows the other.
 | **Catalog** | Addon catalogs with the type and genre choice the web has, paged with `skip`; search across searchable catalogs; title detail. | `/api/catalogs`, `/api/catalog`, `/api/search`, `/api/searchable`, `/api/meta/:type/:id` |
 | **Library** | Granted libraries, their folders and titles, title detail with seasons and episodes, favourites. | `/api/libraries`, `/api/library/browse`, `/api/library/resume`, `/api/library/favorites`, `/api/library/favorite` |
 | **Lists** | The account's own and shared lists, one list's titles, pin to Home; **Add to list** in the catalogue title detail. Adults only; lists are made on the web. | `/api/lists`, `/api/lists/:id`, `/api/lists/:id/pin`, `/api/lists/containing`, `/api/lists/:id/items` |
-| Settings | Server address, account and sign-out, interface language, preferred audio and subtitle languages, start page. | `GET`/`PATCH /api/settings` (the personal part only), `/api/languages` |
+| Settings | Six sections beside a list: account and server, appearance and browsing, audio and subtitles, playback, source selection, and this television. | `GET`/`PATCH /api/settings` (the personal part only), `/api/languages` |
 
 The start page follows the account's **Start page** setting (`startView`:
 `catalog`, `home` or `library`), as on the web.
@@ -121,6 +121,12 @@ Favourite (icon), To library, Sources. A series adds its season and the episode
 row underneath, with the next episode focused, watched ones ticked and a new one
 badged.
 
+**Settings.** The sections stand in a list on the left; the focused one shows
+its rows beside it. Right or OK steps into the rows, Left or Back returns to
+their section, and Back from the list goes to the rail. A choice opens the side
+panel; a switch turns in place. **This television** holds what is kept on the
+device and not in the account.
+
 **Side panels instead of dialogs.** Sources, audio and subtitles, diagnostics,
 and every choice list (language, genre, sort) open as a panel from the right,
 720 px wide, styled like the web's `panel`. Back closes it and returns focus to
@@ -134,7 +140,8 @@ buttons: back 10, play/pause in the accent, forward 10, audio and subtitles
 (labelled with the current choice), next episode, diagnostics. With the
 controls hidden, OK pauses and shows them, and left or right seek with a bubble
 and a timeline at the bottom (target time, bar, length) inside the safe area;
-it follows a held key and stays two seconds after the seek is sent, with
+it follows a held key and stays two seconds after the seek is sent, or until a
+converted stream gets there, with
 nothing focusable, so the pad keeps seeking. The controls hide after 5 seconds
 of playback without input. Over video, whose colours the app does not control,
 focus is a white fill instead of the accent, and play/pause keeps the web's
@@ -310,9 +317,26 @@ leaves the last confirmed one in place.
 - HDR, Dolby Vision, passthrough and refresh-rate matching are detected and
   reported in diagnostics, not promised. No HDR-to-SDR conversion.
 
+### Playing from a phone
+
+A phone or a browser on the same account can play a title here and control it;
+the whole design is in
+[send-to-tv-watch-together-spec.md](send-to-tv-watch-together-spec.md).
+
+- `live/LiveReceiver` holds the channel while the app is on screen and
+  **Settings → This television → Play from the phone** is on (`TvPreferences`, on by default). A
+  server that has no channel, or refuses it, is left alone until the app comes
+  back to the screen.
+- `live/LiveReceiverEffects` opens a sent title the way a Continue watching card
+  opens: over whatever is on screen, dialogs included, and it closes the idle
+  screen. A short line names the phone.
+- `live/BindLivePlayer` is the one touch in `PlayerScreen`. A command counts as
+  viewer input for *Still watching?*.
+- Nothing is reported while no phone watches, except changes.
+
 ### Idle screen
 
-After a chosen time without a key or a touch outside the player (Settings →
+After a chosen time without a key or a touch outside the player (Settings → This television →
 Idle screen: off, 5, 10, 15 or 30 minutes, 10 by default, kept on the device
 in `TvPreferences`), the app covers the screen with a slow slideshow of the
 landscape artwork of the account's **Tonight** and **Recently added** rows.

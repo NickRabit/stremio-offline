@@ -23,9 +23,9 @@ test("Home shows the title that was left half watched and Forget progress remove
   // The shelf's heading already says Continue; the card does not repeat it.
   await expect(card).not.toContainText("Pokračovat");
 
-  page.once("dialog", (dialog) => dialog.accept());
   await card.getByRole("button", { name: /Akce pro/ }).click();
   await page.getByRole("button", { name: "Zapomenout postup" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Zapomenout postup" }).click();
   await expect(card).toHaveCount(0);
   expect(await (await request.get(`/api/progress/${encodeURIComponent("movie:tt-e2e-movie")}`)).json()).toBeNull();
 });

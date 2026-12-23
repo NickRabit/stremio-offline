@@ -38,7 +38,7 @@ async function jsonFetch<T>(rawUrl: string, timeoutMs = TIMEOUT_MS, interactive 
     if (error.code === "invalid-json") throw new AppError("The addon did not return JSON.", "err.addonNotJson");
     if (error.code === "too-large") throw new Error(`The addon answered with more than ${Math.round(ADDON_MAX_BYTES / (1024 * 1024))} MB.`);
     const status = /^http-(\d+)$/.exec(error.code)?.[1];
-    if (status) throw new Error(`The addon answered HTTP ${status}.`);
+    if (status) throw new AppError(`The addon answered HTTP ${status}.`, "err.addonHttp", undefined, { status: Number(status) });
     throw error;
   }
 }
@@ -48,7 +48,10 @@ export async function loadAddon(rawUrl: string, role: AddonRole): Promise<AddonR
   if (!url.pathname.endsWith("/manifest.json") && url.pathname !== "/manifest.json") {
     url.pathname = `${url.pathname.replace(/\/$/, "")}/manifest.json`;
   }
-  const manifest = await jsonFetch<StremioManifest>(url.toString());
+  const manifest = await jsonFetch<StremioManifest>(url.toString()).catch((error) => {
+    if (!(error instanceof OutboundError) || (error.code !== "network" && error.code !== "timeout")) throw error;
+    throw new AppError("The addon could not be reached.", "err.addonUnreachable");
+  });
   if (!manifest.id || !manifest.name || !manifest.version) throw new AppError("The manifest is missing id, name or version.", "err.manifestIncomplete");
   return {
     key: randomUUID(), manifestUrl: url.toString(), role, enabled: true, globalSearch: true, showInContinueWatching: true,

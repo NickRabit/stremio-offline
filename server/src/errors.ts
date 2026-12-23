@@ -16,6 +16,12 @@ export class AppError extends Error {
 export const messageKeyOf = (error: unknown): string | undefined =>
   typeof (error as { messageKey?: unknown })?.messageKey === "string" ? (error as { messageKey: string }).messageKey : undefined;
 
+/** What a client is told of a failure. A media route hides the text, which can quote an address,
+ *  but a catalogue key says nothing private and is the only part the interface can translate. */
+export const failureText = (error: unknown, message: string, hidden: boolean): { error: string; messageKey: string | undefined } => hidden
+  ? { error: "Media source request failed.", messageKey: messageKeyOf(error) ?? "err.sourceConnectionLost" }
+  : { error: message, messageKey: messageKeyOf(error) };
+
 /** Where a failure came from, for a client that wants to group or route it by area rather
  *  than by the catalogue key alone. */
 export type ErrorCategory =
@@ -110,6 +116,7 @@ const TABLE: Record<string, ErrorClassification> = {
   // Playback and conversion.
   "err.noPlayableAddress": { category: "source", retry: "action" },
   "err.playbackSessionGone": { category: "playback", retry: "permanent" },
+  "err.sourceNotOpened": { category: "source", retry: "action" },
   "err.conversionFailed": { category: "transcode", retry: "manual" },
 
   // Account, session and permission gates.
@@ -120,6 +127,7 @@ const TABLE: Record<string, ErrorClassification> = {
   "err.badCredentials": { category: "authentication", retry: "action" },
   "err.profileUnavailable": { category: "authentication", retry: "action" },
   "err.tooManyAccounts": { category: "authentication", retry: "action" },
+  "err.watchlistLimit": { category: "configuration", retry: "action" },
   "err.badPin": { category: "authentication", retry: "action" },
   "err.pinLocked": { category: "authentication", retry: "action" },
   "err.pinRequired": { category: "configuration", retry: "action" },
@@ -128,7 +136,9 @@ const TABLE: Record<string, ErrorClassification> = {
   "err.avatarTooLarge": { category: "configuration", retry: "action" },
   "err.avatarNotFound": { category: "configuration", retry: "permanent" },
   "err.notSignedIn": { category: "authentication", retry: "action" },
+  "err.tvUpdateUnsupported": { category: "configuration", retry: "action" },
   "err.tooManyAttempts": { category: "authentication", retry: "manual" },
+  "err.tooManyConversions": { category: "configuration", retry: "action" },
   "err.tooManyRequests": { category: "network", retry: "manual" },
   "err.pairBusy": { category: "authentication", retry: "manual" },
   "err.pairInvalid": { category: "authentication", retry: "permanent" },
@@ -142,6 +152,8 @@ const TABLE: Record<string, ErrorClassification> = {
 
   // Addons.
   "err.addonNotFound": { category: "addon", retry: "action" },
+  "err.addonHttp": { category: "addon", retry: "action" },
+  "err.addonUnreachable": { category: "addon", retry: "manual" },
   "err.addonNotJson": { category: "addon", retry: "action" },
   "err.privateAddon": { category: "addon", retry: "action" },
   "err.manifestIncomplete": { category: "addon", retry: "action" },
@@ -162,6 +174,9 @@ const TABLE: Record<string, ErrorClassification> = {
   "err.mediaServerStale": { category: "configuration", retry: "action" },
   "err.mediaServerIdentity": { category: "configuration", retry: "action" },
   "err.mediaServerRestricted": { category: "configuration", retry: "action" },
+  "err.mediaServerAddressNotAllowed": { category: "configuration", retry: "action" },
+  "err.mediaServerNotThere": { category: "network", retry: "action" },
+  "err.mediaServerUrlInvalid": { category: "configuration", retry: "action" },
   "err.mediaServerTooOld": { category: "configuration", retry: "action" },
   "err.mediaServerOpenAccess": { category: "configuration", retry: "action" },
   "err.plexSignInExpired": { category: "authentication", retry: "action" },

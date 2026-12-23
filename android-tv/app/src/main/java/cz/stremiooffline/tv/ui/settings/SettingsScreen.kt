@@ -3,7 +3,11 @@
 package cz.stremiooffline.tv.ui.settings
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -12,11 +16,14 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,10 +38,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -44,8 +53,10 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
@@ -58,26 +69,32 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.SelectableSurfaceDefaults
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import cz.stremiooffline.tv.R
 import cz.stremiooffline.tv.Versions
 import cz.stremiooffline.tv.catalog.Streams
-import cz.stremiooffline.tv.data.ClientCapabilitiesDto
 import cz.stremiooffline.tv.data.AvatarDto
+import cz.stremiooffline.tv.data.ClientCapabilitiesDto
 import cz.stremiooffline.tv.data.LanguageDto
+import cz.stremiooffline.tv.data.NetworkPlace
 import cz.stremiooffline.tv.data.SearchStateDto
 import cz.stremiooffline.tv.data.SourceProfileDto
 import cz.stremiooffline.tv.data.TvApi
 import cz.stremiooffline.tv.data.TvPreferences
+import cz.stremiooffline.tv.data.installPermission
 import cz.stremiooffline.tv.diagnostics.AppLog
-import cz.stremiooffline.tv.playback.decodedLabels
-import cz.stremiooffline.tv.playback.passthroughLabels
 import cz.stremiooffline.tv.playback.STILL_WATCHING_DEFAULT
 import cz.stremiooffline.tv.playback.STILL_WATCHING_VALUES
+import cz.stremiooffline.tv.playback.decodedLabels
+import cz.stremiooffline.tv.playback.passthroughLabels
 import cz.stremiooffline.tv.ui.catalog.PanelOption
 import cz.stremiooffline.tv.ui.catalog.SidePanel
 import cz.stremiooffline.tv.ui.catalog.ruleName
@@ -89,6 +106,7 @@ import cz.stremiooffline.tv.ui.signin.messageRes
 import cz.stremiooffline.tv.ui.theme.Tokens
 import cz.stremiooffline.tv.update.LocalUpdates
 import cz.stremiooffline.tv.update.NoUpdates
+import cz.stremiooffline.tv.update.UpdateCheck
 import cz.stremiooffline.tv.update.UpdateFailure
 import cz.stremiooffline.tv.update.UpdateState
 import cz.stremiooffline.tv.update.versionOrNull
@@ -116,10 +134,14 @@ const val TagSettingsRowSubtitleStyle = "settings_row_subtitle_style"
 const val TagSettingsRowStreamSort = "settings_row_stream_sort"
 const val TagSettingsRowDeviceName = "settings_row_device_name"
 const val TagSettingsRowDeviceStreamSort = "settings_row_device_stream_sort"
+const val TagSettingsRowStreamSortAway = "settings_row_stream_sort_away"
+const val TagSettingsRowDeviceStreamSortAway = "settings_row_device_stream_sort_away"
+const val TagSettingsNetworkPlace = "settings_network_place"
 const val TagSettingsRowStartView = "settings_row_start_view"
 const val TagSettingsRowUpNext = "settings_row_up_next"
 const val TagSettingsRowStillWatching = "settings_row_still_watching"
 const val TagSettingsRowSkipSegments = "settings_row_skip_segments"
+const val TagSettingsRowSubtitleAutoSync = "settings_row_subtitle_auto_sync"
 const val TagSettingsRowHideSpoilers = "settings_row_hide_spoilers"
 const val TagSettingsRowSkipBackSubtitles = "settings_row_skip_back_subtitles"
 const val TagSettingsRowSecondSubtitleLanguage = "settings_row_second_subtitle_language"
@@ -128,11 +150,13 @@ const val TagSettingsRowResumeOpen = "settings_row_resume_open"
 const val TagSettingsRowHomeLayout = "settings_row_home_layout"
 const val TagSettingsRowPreferConversion = "settings_row_prefer_conversion"
 const val TagSettingsRowIdleScreen = "settings_row_idle_screen"
+const val TagSettingsRowPlayFromPhone = "settings_row_play_from_phone"
 const val TagSettingsRowClearHistory = "settings_row_clear_history"
 const val TagSettingsRowDevice = "settings_row_device"
 const val TagSettingsRowVersion = "settings_row_version"
 const val TagSettingsRowAutoUpdate = "settings_row_auto_update"
-const val TagSettingsRowInstallUpdate = "settings_row_install_update"
+const val TagSettingsRowInstallPermission = "settings_row_install_permission"
+const val TagSettingsRowUpdateAction = "settings_row_update_action"
 const val TagSettingsRowDiagnostics = "settings_row_diagnostics"
 const val TagSettingsPanel = "settings_panel"
 const val TagSettingsSignOutCancel = "settings_sign_out_cancel"
@@ -147,11 +171,40 @@ const val TagSettingsError = "settings_error"
 
 fun settingsOptionTag(kind: String, code: String): String = "settings_${kind}_option_$code"
 
+internal fun openInstallPermissionSettings(context: Context): Boolean {
+  val packageUri = Uri.parse("package:${context.packageName}")
+  val intents = listOf(
+    Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, packageUri),
+    Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES),
+  )
+  return intents.any { intent ->
+    runCatching {
+      context.startActivity(intent)
+      true
+    }.getOrDefault(false)
+  }
+}
+
 /** The three Start page values the server accepts, with the catalog the fallback for anything
  *  else -- the same value drives the row's label, the panel's tint and the panel's focus. */
 private val START_VIEWS = listOf("home", "catalog", "library")
 
-private enum class SettingsPanel { SignOut, UiLanguage, AudioLanguage, SecondAudioLanguage, SubtitleLanguage, SecondSubtitleLanguage, SubtitleStyle, StreamSort, DeviceName, DeviceStreamSort, StartView, UpNext, StillWatching, HomeLayout, ClearHistory, Trakt }
+/** The parts the settings are read in. The last one holds what belongs to this television alone. */
+enum class SettingsSection(@StringRes val title: Int) {
+  Account(R.string.tv_account),
+  Browsing(R.string.settings_section_appearance),
+  Languages(R.string.tv_settings_section_languages),
+  Playback(R.string.tv_settings_section_playback),
+  Sources(R.string.tv_settings_section_sources),
+  Device(R.string.tv_settings_title),
+}
+
+/** How much of a row its label takes against one part for the value, so the values share a column. */
+private const val LabelShare = 1.25f
+
+fun settingsSectionTag(section: SettingsSection): String = "settings_section_${section.name}"
+
+private enum class SettingsPanel { SignOut, UiLanguage, AudioLanguage, SecondAudioLanguage, SubtitleLanguage, SecondSubtitleLanguage, SubtitleStyle, StreamSort, StreamSortAway, DeviceName, DeviceStreamSort, DeviceStreamSortAway, StartView, UpNext, StillWatching, HomeLayout, ClearHistory, Trakt }
 
 private val UP_NEXT_VALUES = listOf("end", "pct97", "pct98", "pct99", "sec30", "sec60", "sec120", "sec180")
 
@@ -172,17 +225,20 @@ fun SettingsRoute(
   avatar: AvatarDto? = null,
   onAvatarChanged: (AvatarDto?) -> Unit = {},
   child: Boolean = false,
+  installPermission: (Context) -> String = { it.installPermission() },
+  openPermissionSettings: (Context) -> Boolean = ::openInstallPermissionSettings,
 ) {
   val viewModel = viewModel<SettingsViewModel>(factory = SettingsViewModel.factory(api, onLocale))
   val updates = LocalUpdates.current
+  val check by updates.check.collectAsState()
   val updateState by updates.state.collectAsState()
   val updateEnabled by updates.enabled.collectAsState()
+  val away by NetworkPlace.away.collectAsState()
   var avatarPickerOpen by remember { mutableStateOf(false) }
   if (avatarPickerOpen) {
     AvatarPickerScreen(
       api = api,
       name = username,
-      seed = username,
       avatar = avatar,
       onChanged = onAvatarChanged,
       onClose = { avatarPickerOpen = false },
@@ -191,6 +247,38 @@ fun SettingsRoute(
   }
   val context = LocalContext.current
   val resources = LocalResources.current
+  val lifecycleOwner = LocalLifecycleOwner.current
+  var permission by remember(context) { mutableStateOf(installPermission(context)) }
+  var resumeCount by remember { mutableStateOf(0) }
+  var awaitingPermissionReturn by remember { mutableStateOf(false) }
+  val updateFocus = remember { FocusRequester() }
+  val readInstallPermission by rememberUpdatedState(installPermission)
+  DisposableEffect(lifecycleOwner, context) {
+    val observer = LifecycleEventObserver { _, event ->
+      if (event == Lifecycle.Event.ON_RESUME) {
+        permission = readInstallPermission(context)
+        resumeCount++
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+  }
+  LaunchedEffect(resumeCount) {
+    if (!awaitingPermissionReturn || resumeCount == 0) return@LaunchedEffect
+    awaitingPermissionReturn = false
+    if (permission != "blocked") {
+      awaitFrame()
+      runCatching { updateFocus.requestFocus() }
+    }
+  }
+  val installBlocked = permission == "blocked"
+  fun openInstallAccess(restoreFocus: Boolean) {
+    awaitingPermissionReturn = restoreFocus
+    if (!openPermissionSettings(context)) {
+      awaitingPermissionReturn = false
+      onHint(resources.getString(R.string.tv_update_permission_settings_failed))
+    }
+  }
   val traktViewModel = viewModel<TraktViewModel>(
     key = "trakt-${if (child) "child" else "adult"}",
     factory = TraktViewModel.factory(api, child),
@@ -215,7 +303,9 @@ fun SettingsRoute(
   val preferences = remember(context) { TvPreferences(context) }
   var preferConversion by remember(preferences) { mutableStateOf(preferences.preferConversion) }
   var idleScreenMinutes by remember(preferences) { mutableStateOf(preferences.idleScreenMinutes) }
+  var playFromPhone by remember(preferences) { mutableStateOf(preferences.playFromPhone) }
   var deviceStreamSort by remember(preferences) { mutableStateOf(preferences.deviceStreamSort) }
+  var deviceStreamSortAway by remember(preferences) { mutableStateOf(preferences.deviceStreamSortAway) }
   var deviceName by remember(preferences) { mutableStateOf(preferences.deviceName) }
   val appVersion = remember(context) { appVersionOf(context) }
   val device = remember {
@@ -243,7 +333,14 @@ fun SettingsRoute(
     autoUpdate = if (child || updates === NoUpdates) null else updateEnabled,
     updateState = updateState,
     onToggleAutoUpdate = { updates.setEnabled(!updateEnabled) },
-    onInstallUpdate = updates::installNow,
+    check = check,
+    onCheck = updates::checkNow,
+    installBlocked = installBlocked,
+    onInstallUpdate = {
+      if (installBlocked) openInstallAccess(restoreFocus = false) else updates.installNow()
+    },
+    onAllowInstall = { openInstallAccess(restoreFocus = true) },
+    updateFocusRequester = updateFocus,
     deviceModel = Build.MODEL.orEmpty(),
     deviceRelease = Build.VERSION.RELEASE.orEmpty(),
     capabilities = capabilities,
@@ -255,20 +352,29 @@ fun SettingsRoute(
     onToggleSubtitleMenuPreferredOnly = viewModel::toggleSubtitleMenuPreferredOnly,
     onSubtitleStyles = viewModel::saveSubtitleStyles,
     onStreamSort = viewModel::setStreamSort,
+    onStreamSortAway = viewModel::setStreamSortAway,
     deviceName = deviceName,
     onDeviceName = {
       deviceName = it
       preferences.deviceName = it
+      viewModel.announceDeviceName()
     },
     deviceStreamSort = deviceStreamSort,
     onDeviceStreamSort = {
       deviceStreamSort = it
       preferences.deviceStreamSort = it
     },
+    deviceStreamSortAway = deviceStreamSortAway,
+    onDeviceStreamSortAway = {
+      deviceStreamSortAway = it
+      preferences.deviceStreamSortAway = it
+    },
+    away = away,
     onStartView = viewModel::setStartView,
     onUpNextAt = viewModel::setUpNextAt,
     onStillWatching = viewModel::setStillWatching,
     onToggleSkipSegmentsAuto = viewModel::toggleSkipSegmentsAuto,
+    onToggleSubtitleAutoSync = viewModel::toggleSubtitleAutoSync,
     onToggleHideSpoilers = viewModel::toggleHideSpoilers,
     onToggleSkipBackSubtitles = viewModel::toggleSkipBackSubtitles,
     onToggleResumePlays = viewModel::toggleResumePlays,
@@ -289,6 +395,11 @@ fun SettingsRoute(
       idleScreenMinutes = nextIdleScreenMinutes(idleScreenMinutes)
       preferences.idleScreenMinutes = idleScreenMinutes
       onIdleScreenMinutes(idleScreenMinutes)
+    },
+    playFromPhone = playFromPhone,
+    onPlayFromPhone = {
+      playFromPhone = !playFromPhone
+      preferences.playFromPhone = playFromPhone
     },
     diagnosticsValue = diagnosticsValue,
     onSendDiagnostics = { viewModel.sendDiagnostics(appVersion, device, AppLog.readCrash(crashFile)) },
@@ -329,6 +440,11 @@ fun SettingsScreen(
   updateState: UpdateState = UpdateState.Off,
   onToggleAutoUpdate: () -> Unit = {},
   onInstallUpdate: () -> Unit = {},
+  check: UpdateCheck? = null,
+  onCheck: () -> Unit = {},
+  installBlocked: Boolean = false,
+  onAllowInstall: () -> Unit = {},
+  updateFocusRequester: FocusRequester? = null,
   deviceModel: String,
   deviceRelease: String,
   capabilities: ClientCapabilitiesDto,
@@ -340,14 +456,19 @@ fun SettingsScreen(
   onToggleSubtitleMenuPreferredOnly: () -> Unit = {},
   onSubtitleStyles: (SubtitleStyles) -> Unit = {},
   onStreamSort: (String) -> Unit,
+  onStreamSortAway: (String) -> Unit = {},
   deviceName: String? = null,
   onDeviceName: (String?) -> Unit = {},
   deviceStreamSort: String? = null,
   onDeviceStreamSort: (String?) -> Unit = {},
+  deviceStreamSortAway: String? = null,
+  onDeviceStreamSortAway: (String?) -> Unit = {},
+  away: Boolean = false,
   onStartView: (String) -> Unit,
   onUpNextAt: (String) -> Unit,
   onStillWatching: (String) -> Unit,
   onToggleSkipSegmentsAuto: () -> Unit,
+  onToggleSubtitleAutoSync: () -> Unit = {},
   onToggleHideSpoilers: () -> Unit,
   onToggleSkipBackSubtitles: () -> Unit,
   onToggleResumePlays: () -> Unit = {},
@@ -363,6 +484,8 @@ fun SettingsScreen(
   onPreferConversion: () -> Unit,
   idleScreenMinutes: Int = 10,
   onIdleScreenMinutes: () -> Unit = {},
+  playFromPhone: Boolean = true,
+  onPlayFromPhone: () -> Unit = {},
   diagnosticsValue: String? = null,
   onSendDiagnostics: () -> Unit = {},
   searchState: SearchStateDto? = null,
@@ -387,6 +510,12 @@ fun SettingsScreen(
   var panel by remember { mutableStateOf<SettingsPanel?>(null) }
   var returnFocus by remember { mutableStateOf<FocusRequester?>(null) }
 
+  var section by rememberSaveable { mutableStateOf(SettingsSection.Account) }
+  val sectionFocus = remember { SettingsSection.entries.associateWith { FocusRequester() } }
+  val rowsFocus = remember { FocusRequester() }
+  var rowsFocused by remember { mutableStateOf(false) }
+
+  val serverFocus = remember { FocusRequester() }
   val accountFocus = remember { FocusRequester() }
   val traktFocus = remember { FocusRequester() }
   val uiFocus = remember { FocusRequester() }
@@ -397,12 +526,15 @@ fun SettingsScreen(
   val subtitleMenuPreferredOnlyFocus = remember { FocusRequester() }
   val subtitleStyleFocus = remember { FocusRequester() }
   val streamSortFocus = remember { FocusRequester() }
+  val streamSortAwayFocus = remember { FocusRequester() }
   val deviceNameFocus = remember { FocusRequester() }
   val deviceStreamSortFocus = remember { FocusRequester() }
+  val deviceStreamSortAwayFocus = remember { FocusRequester() }
   val startFocus = remember { FocusRequester() }
   val upNextFocus = remember { FocusRequester() }
   val stillWatchingFocus = remember { FocusRequester() }
   val skipSegmentsFocus = remember { FocusRequester() }
+  val subtitleAutoSyncFocus = remember { FocusRequester() }
   val hideSpoilersFocus = remember { FocusRequester() }
   val skipBackSubtitlesFocus = remember { FocusRequester() }
   val resumeOpenFocus = remember { FocusRequester() }
@@ -465,6 +597,14 @@ fun SettingsScreen(
   val startView = state.startView?.takeIf { it in START_VIEWS } ?: "home"
   val profileIds = sourceProfiles.map { it.id }.filter { it.isNotBlank() }
   val validDeviceStreamSort = Streams.effectiveSort(null, deviceStreamSort, profileIds)
+  val validDeviceStreamSortAway = Streams.effectiveOrders(
+    account = null,
+    accountAway = null,
+    device = null,
+    deviceAway = deviceStreamSortAway,
+    profileIds = profileIds,
+    away = true,
+  ).order
   val startName = when (startView) {
     "home" -> stringResource(R.string.nav_home)
     "library" -> stringResource(R.string.nav_library)
@@ -485,296 +625,352 @@ fun SettingsScreen(
   val passthroughLine = passthroughLabels(capabilities).let {
     if (it.isEmpty()) "" else stringResource(R.string.tv_passthrough) + " " + it.joinToString(" · ")
   }
-  val autoUpdateNote = if (autoUpdate != true) {
-    stringResource(R.string.tv_auto_update_note)
-  } else {
-    when (updateState) {
-      UpdateState.Off, UpdateState.Current -> stringResource(R.string.tv_auto_update_note)
-      is UpdateState.Downloading -> stringResource(R.string.tv_update_downloading, updateState.version)
-      is UpdateState.Ready -> stringResource(
-        if (updateState.silent) R.string.tv_update_ready_silent else R.string.tv_update_ready_confirm,
-        updateState.version,
-      )
-      is UpdateState.NeedsConfirmation -> stringResource(R.string.tv_update_ready_confirm, updateState.version)
-      is UpdateState.Installing -> stringResource(R.string.tv_update_installing, updateState.version)
-      is UpdateState.Failed -> stringResource(
-        if (updateState.failure == UpdateFailure.Install) R.string.tv_update_failed_install
-        else R.string.tv_update_failed_download,
-        updateState.version,
-      )
-    }
+  // Back walks out one level at a time: a row, its section, then the rail.
+  BackHandler(enabled = panel == null && rowsFocused) {
+    runCatching { sectionFocus.getValue(section).requestFocus() }
   }
-
-  Column(
-    // The list grew past one screen; it scrolls so the bottom rows still take focus.
-    modifier = Modifier.fillMaxSize().padding(start = Tokens.SafeX, top = Tokens.SafeY).verticalScroll(rememberScrollState()),
-    verticalArrangement = Arrangement.spacedBy(6.dp),
-  ) {
-    Text(
-      stringResource(R.string.nav_settings).uppercase(),
-      color = Tokens.Accent,
-      fontSize = 8.sp,
-      fontWeight = FontWeight.Bold,
-      letterSpacing = 1.5.sp,
-    )
-    Text(
-      stringResource(R.string.tv_settings_title),
-      color = Tokens.Text,
-      fontSize = 26.sp,
-      fontWeight = FontWeight.ExtraBold,
-      letterSpacing = (-0.8).sp,
-    )
-    Spacer(Modifier.height(8.dp))
-    Column(
-      modifier = Modifier.width(720.dp).focusGroup(),
-      verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-      SettingsRow(
-        label = stringResource(R.string.tv_server_address),
-        value = address,
-        onClick = onSignOut,
-        modifier = Modifier.testTag(TagSettingsRowServer).focusRequester(focusRequester),
-      )
-      SettingsRow(
-        label = stringResource(R.string.tv_account),
-        value = stringResource(R.string.auth_signed_in_as, username),
-        onClick = { openPanel(SettingsPanel.SignOut, accountFocus) },
-        modifier = Modifier.testTag(TagSettingsRowAccount).focusRequester(accountFocus),
-      )
-      SettingsRow(
-        label = stringResource(R.string.avatar_title),
-        value = "",
-        onClick = onOpenAvatarPicker,
-        modifier = Modifier.testTag(TagSettingsRowAvatar),
-      )
-      if (traktState !is TraktState.Hidden) {
-        SettingsRow(
-          label = stringResource(R.string.trakt_title),
-          value = traktRowValue(traktState),
-          onClick = {
-            onOpenTrakt()
-            openPanel(SettingsPanel.Trakt, traktFocus)
-          },
-          modifier = Modifier.testTag(TagSettingsRowTrakt).focusRequester(traktFocus),
-        )
-      }
-      if (canSwitch) {
-        SettingsRow(
-          label = stringResource(R.string.profiles_switch),
-          value = "",
-          onClick = onSwitchProfile,
-          modifier = Modifier.testTag(TagSettingsRowSwitchProfile),
-        )
-      }
-      SettingsRow(
-        label = stringResource(R.string.settings_ui_language),
-        value = interfaceName,
-        onClick = { openPanel(SettingsPanel.UiLanguage, uiFocus) },
-        modifier = Modifier.testTag(TagSettingsRowUiLanguage).focusRequester(uiFocus),
-      )
-      SettingsRow(
-        label = stringResource(R.string.settings_audio_language),
-        value = audioName,
-        onClick = { openPanel(SettingsPanel.AudioLanguage, audioFocus) },
-        modifier = Modifier.testTag(TagSettingsRowAudio).focusRequester(audioFocus),
-      )
-      SettingsRow(
-        label = stringResource(R.string.settings_audio_fallback),
-        value = secondAudioName,
-        onClick = { openPanel(SettingsPanel.SecondAudioLanguage, secondAudioFocus) },
-        modifier = Modifier.testTag(TagSettingsRowSecondAudioLanguage).focusRequester(secondAudioFocus),
-      )
-      SettingsRow(
-        label = stringResource(R.string.settings_subtitle_language),
-        value = subtitleName,
-        onClick = { openPanel(SettingsPanel.SubtitleLanguage, subtitleFocus) },
-        modifier = Modifier.testTag(TagSettingsRowSubtitle).focusRequester(subtitleFocus),
-      )
-      SettingsRow(
-        label = stringResource(R.string.settings_subtitle_fallback),
-        value = secondSubtitleName,
-        onClick = { openPanel(SettingsPanel.SecondSubtitleLanguage, secondSubtitleFocus) },
-        modifier = Modifier.testTag(TagSettingsRowSecondSubtitleLanguage).focusRequester(secondSubtitleFocus),
-      )
-      ToggleRow(
-        label = stringResource(R.string.settings_subtitle_menu_preferred),
-        note = "",
-        value = stringResource(if (state.subtitleMenuPreferredOnly) R.string.tv_on else R.string.tv_off),
-        onToggle = onToggleSubtitleMenuPreferredOnly,
-        modifier = Modifier.testTag(TagSettingsRowSubtitleMenuPreferredOnly).focusRequester(subtitleMenuPreferredOnlyFocus),
-      )
-      SettingsRow(
-        label = stringResource(R.string.settings_subtitle_style_title),
-        value = subtitleStyleSummary(state.subtitleStyles),
-        onClick = { openPanel(SettingsPanel.SubtitleStyle, subtitleStyleFocus) },
-        modifier = Modifier.testTag(TagSettingsRowSubtitleStyle).focusRequester(subtitleStyleFocus),
-      )
-      SettingsRow(
-        label = stringResource(R.string.settings_stream_sort),
-        value = streamSortValue(state.streamSort, sourceProfiles),
-        note = stringResource(R.string.settings_default_rules_hint),
-        onClick = { openPanel(SettingsPanel.StreamSort, streamSortFocus) },
-        modifier = Modifier.testTag(TagSettingsRowStreamSort).focusRequester(streamSortFocus),
-      )
-      SettingsRow(
-        label = stringResource(R.string.settings_device_name),
-        value = deviceName?.takeIf { it.isNotBlank() } ?: stringResource(R.string.settings_device_name_placeholder),
-        onClick = { openPanel(SettingsPanel.DeviceName, deviceNameFocus) },
-        modifier = Modifier.testTag(TagSettingsRowDeviceName).focusRequester(deviceNameFocus),
-      )
-      SettingsRow(
-        label = stringResource(R.string.settings_stream_sort_device),
-        value = validDeviceStreamSort?.let { streamSortValue(it, sourceProfiles) }
-          ?: stringResource(R.string.settings_stream_sort_device_account),
-        note = stringResource(R.string.settings_stream_sort_device_hint),
-        onClick = { openPanel(SettingsPanel.DeviceStreamSort, deviceStreamSortFocus) },
-        modifier = Modifier.testTag(TagSettingsRowDeviceStreamSort).focusRequester(deviceStreamSortFocus),
-      )
-      SettingsRow(
-        label = stringResource(R.string.settings_start_view),
-        value = startName,
-        onClick = { openPanel(SettingsPanel.StartView, startFocus) },
-        modifier = Modifier.testTag(TagSettingsRowStartView).focusRequester(startFocus),
-      )
-      SettingsRow(
-        label = stringResource(R.string.settings_up_next_at),
-        value = upNextName,
-        onClick = { openPanel(SettingsPanel.UpNext, upNextFocus) },
-        modifier = Modifier.testTag(TagSettingsRowUpNext).focusRequester(upNextFocus),
-      )
-      SettingsRow(
-        label = stringResource(R.string.settings_still_watching),
-        value = stillWatchingLabel(stillWatching),
-        onClick = { openPanel(SettingsPanel.StillWatching, stillWatchingFocus) },
-        modifier = Modifier.testTag(TagSettingsRowStillWatching).focusRequester(stillWatchingFocus),
-      )
-      ToggleRow(
-        label = stringResource(R.string.tv_skip_segments_auto),
-        note = "",
-        value = stringResource(if (state.skipSegmentsAuto) R.string.tv_on else R.string.tv_off),
-        onToggle = onToggleSkipSegmentsAuto,
-        modifier = Modifier.testTag(TagSettingsRowSkipSegments).focusRequester(skipSegmentsFocus),
-      )
-      ToggleRow(
-        label = stringResource(R.string.tv_hide_spoilers),
-        note = "",
-        value = stringResource(if (state.hideSpoilers) R.string.tv_on else R.string.tv_off),
-        onToggle = onToggleHideSpoilers,
-        modifier = Modifier.testTag(TagSettingsRowHideSpoilers).focusRequester(hideSpoilersFocus),
-      )
-      ToggleRow(
-        label = stringResource(R.string.tv_skip_back_subtitles),
-        note = "",
-        value = stringResource(if (state.skipBackSubtitles) R.string.tv_on else R.string.tv_off),
-        onToggle = onToggleSkipBackSubtitles,
-        modifier = Modifier.testTag(TagSettingsRowSkipBackSubtitles).focusRequester(skipBackSubtitlesFocus),
-      )
-      ToggleRow(
-        label = stringResource(R.string.settings_resume_open),
-        note = "",
-        value = stringResource(if (state.resumePlays) R.string.settings_resume_open_play else R.string.settings_resume_open_detail),
-        onToggle = onToggleResumePlays,
-        modifier = Modifier.testTag(TagSettingsRowResumeOpen).focusRequester(resumeOpenFocus),
-      )
-      SettingsRow(
-        label = stringResource(R.string.tv_home_layout),
-        value = homeLayoutValue,
-        onClick = {
-          if (homeLayout is HomeLayoutState.Ready) {
-            onOpenHomeLayout()
-            openPanel(SettingsPanel.HomeLayout, homeFocus)
-          }
-        },
-        modifier = Modifier.testTag(TagSettingsRowHomeLayout).focusRequester(homeFocus),
-      )
-      // Only worth offering while the account actually keeps a history.
-      if (searchState?.saveHistory != false && searchState?.recent?.isNotEmpty() == true) {
-        SettingsRow(
-          label = stringResource(R.string.settings_clear_search_history),
-          value = stringResource(R.string.settings_clear_search_history_hint),
-          onClick = { openPanel(SettingsPanel.ClearHistory, clearHistoryFocus) },
-          modifier = Modifier.testTag(TagSettingsRowClearHistory).focusRequester(clearHistoryFocus),
-        )
-      }
-      ToggleRow(
-        label = stringResource(R.string.tv_prefer_conversion),
-        note = stringResource(R.string.tv_prefer_conversion_note),
-        value = stringResource(if (preferConversion) R.string.tv_on else R.string.tv_off),
-        onToggle = onPreferConversion,
-        modifier = Modifier.testTag(TagSettingsRowPreferConversion),
-      )
-      ToggleRow(
-        label = stringResource(R.string.tv_idle_screen),
-        note = stringResource(R.string.tv_idle_screen_note),
-        value = if (idleScreenMinutes == 0) {
-          stringResource(R.string.tv_off)
-        } else {
-          stringResource(R.string.tv_idle_screen_after, idleScreenMinutes.toString())
-        },
-        onToggle = onIdleScreenMinutes,
-        modifier = Modifier.testTag(TagSettingsRowIdleScreen),
-      )
-      InfoRow(
-        label = stringResource(R.string.tv_device),
-        value = listOfNotNull(deviceModel.takeIf { it.isNotBlank() }, stringResource(R.string.android_version, deviceRelease)).joinToString(" · "),
-        note = listOf(decodeLine, passthroughLine).filter { it.isNotBlank() }.joinToString(" · "),
-        modifier = Modifier.testTag(TagSettingsRowDevice),
-      )
-      InfoRow(
-        label = stringResource(R.string.tv_version),
-        value = if (serverVersion == null) appVersion else stringResource(R.string.tv_version_row, appVersion, serverVersion),
-        note = if (Versions.differsInMinor(appVersion, serverVersion)) {
-          stringResource(R.string.tv_version_mismatch, serverVersion.orEmpty(), appVersion)
-        } else {
-          ""
-        },
-        noteColor = Tokens.Gold,
-        modifier = Modifier.testTag(TagSettingsRowVersion),
-      )
-      if (autoUpdate != null) {
-        ToggleRow(
-          label = stringResource(R.string.tv_auto_update),
-          note = autoUpdateNote,
-          value = stringResource(if (autoUpdate) R.string.tv_on else R.string.tv_off),
-          onToggle = onToggleAutoUpdate,
-          modifier = Modifier.testTag(TagSettingsRowAutoUpdate),
-        )
-      }
-      if (autoUpdate == true && (
-          updateState is UpdateState.Ready ||
-            updateState is UpdateState.NeedsConfirmation ||
-            // Kept while installing so the focused row does not vanish under the D-pad.
-            updateState is UpdateState.Installing ||
-            updateState is UpdateState.Failed && updateState.failure == UpdateFailure.Install
-          )
-      ) {
-        val version = updateState.versionOrNull().orEmpty()
-        DiagnosticsRow(
-          label = stringResource(R.string.tv_update_install, version),
-          note = stringResource(
-            if (updateState is UpdateState.Ready && updateState.silent) R.string.tv_update_install_silent_note
-            else R.string.tv_update_install_confirm_note,
-          ),
-          value = null,
-          onClick = onInstallUpdate,
-          modifier = Modifier.testTag(TagSettingsRowInstallUpdate),
-        )
-      }
-      DiagnosticsRow(
-        label = stringResource(R.string.tv_send_diagnostics),
-        note = stringResource(R.string.tv_send_diagnostics_note),
-        value = diagnosticsValue,
-        onClick = onSendDiagnostics,
-        modifier = Modifier.testTag(TagSettingsRowDiagnostics),
-      )
-    }
-    state.error?.let { failure ->
+  Column(Modifier.fillMaxSize().padding(start = Tokens.SafeX, top = Tokens.SafeY)) {
+    Row(Modifier.fillMaxWidth().padding(end = Tokens.SafeX), verticalAlignment = Alignment.CenterVertically) {
       Text(
-        stringResource(failure.messageRes()),
-        color = Tokens.Red,
-        fontSize = 11.sp,
-        modifier = Modifier.testTag(TagSettingsError),
+        stringResource(R.string.nav_settings),
+        color = Tokens.Text,
+        fontSize = 26.sp,
+        fontWeight = FontWeight.ExtraBold,
+        letterSpacing = (-0.8).sp,
       )
+      Spacer(Modifier.width(24.dp).weight(1f))
+      state.error?.let { failure ->
+        Text(
+          stringResource(failure.messageRes()),
+          color = Tokens.Red,
+          fontSize = 11.sp,
+          lineHeight = 15.sp,
+          modifier = Modifier.testTag(TagSettingsError),
+        )
+      }
+    }
+    Spacer(Modifier.height(14.dp))
+    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+      Column(
+        modifier = Modifier
+          .width(216.dp)
+          .focusProperties {
+            // The rail enters the list at the open section, not at the one its own item lies beside.
+            onEnter = { runCatching { sectionFocus.getValue(section).requestFocus() } }
+          }
+          .onKeyEvent {
+            // A Left held in the rows ends here; only a new press goes on to the rail.
+            (it.key == Key.DirectionLeft && it.nativeKeyEvent.repeatCount > 0) ||
+              it.moves(Key.DirectionRight) { rowsFocus.requestFocus() }
+          }
+          .focusGroup(),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        SettingsSection.entries.forEach { item ->
+          SectionItem(
+            text = stringResource(item.title),
+            selected = item == section,
+            onFocused = { section = item },
+            onClick = { runCatching { rowsFocus.requestFocus() } },
+            modifier = Modifier
+              .testTag(settingsSectionTag(item))
+              .focusRequester(sectionFocus.getValue(item))
+              .then(if (item == section) Modifier.focusRequester(focusRequester) else Modifier),
+          )
+        }
+      }
+      Box(
+        Modifier
+          .weight(1f)
+          .fillMaxHeight()
+          .padding(end = Tokens.SafeX)
+          .onFocusChanged { rowsFocused = it.hasFocus }
+          .onKeyEvent { it.moves(Key.DirectionLeft) { sectionFocus.getValue(section).requestFocus() } }
+          .focusGroup(),
+      ) {
+        when (section) {
+          SettingsSection.Account -> SectionRows(rowsFocus) {
+            SettingsRow(
+              label = stringResource(R.string.tv_server_address),
+              value = address,
+              onClick = { openPanel(SettingsPanel.SignOut, serverFocus) },
+              modifier = Modifier.testTag(TagSettingsRowServer).focusRequester(serverFocus),
+            )
+            SettingsRow(
+              label = stringResource(R.string.tv_account),
+              value = stringResource(R.string.auth_signed_in_as, username),
+              onClick = { openPanel(SettingsPanel.SignOut, accountFocus) },
+              modifier = Modifier.testTag(TagSettingsRowAccount).focusRequester(accountFocus),
+            )
+            SettingsRow(
+              label = stringResource(R.string.avatar_title),
+              value = "",
+              onClick = onOpenAvatarPicker,
+              modifier = Modifier.testTag(TagSettingsRowAvatar),
+            )
+            if (traktState !is TraktState.Hidden) {
+              SettingsRow(
+                label = stringResource(R.string.trakt_title),
+                value = traktRowValue(traktState),
+                onClick = {
+                  onOpenTrakt()
+                  openPanel(SettingsPanel.Trakt, traktFocus)
+                },
+                modifier = Modifier.testTag(TagSettingsRowTrakt).focusRequester(traktFocus),
+              )
+            }
+            if (canSwitch) {
+              SettingsRow(
+                label = stringResource(R.string.profiles_switch),
+                value = "",
+                onClick = onSwitchProfile,
+                modifier = Modifier.testTag(TagSettingsRowSwitchProfile),
+              )
+            }
+          }
+          SettingsSection.Browsing -> SectionRows(rowsFocus) {
+            SettingsRow(
+              label = stringResource(R.string.settings_ui_language),
+              value = interfaceName,
+              onClick = { openPanel(SettingsPanel.UiLanguage, uiFocus) },
+              modifier = Modifier.testTag(TagSettingsRowUiLanguage).focusRequester(uiFocus),
+            )
+            SettingsRow(
+              label = stringResource(R.string.settings_start_view),
+              value = startName,
+              onClick = { openPanel(SettingsPanel.StartView, startFocus) },
+              modifier = Modifier.testTag(TagSettingsRowStartView).focusRequester(startFocus),
+            )
+            SettingsRow(
+              label = stringResource(R.string.settings_section_home),
+              value = homeLayoutValue,
+              onClick = {
+                if (homeLayout is HomeLayoutState.Ready) {
+                  onOpenHomeLayout()
+                  openPanel(SettingsPanel.HomeLayout, homeFocus)
+                }
+              },
+              modifier = Modifier.testTag(TagSettingsRowHomeLayout).focusRequester(homeFocus),
+            )
+            ToggleRow(
+              label = stringResource(R.string.settings_resume_open),
+              note = "",
+              value = stringResource(if (state.resumePlays) R.string.settings_resume_open_play else R.string.settings_resume_open_detail),
+              onToggle = onToggleResumePlays,
+              modifier = Modifier.testTag(TagSettingsRowResumeOpen).focusRequester(resumeOpenFocus),
+            )
+            ToggleRow(
+              label = stringResource(R.string.tv_hide_spoilers),
+              note = "",
+              value = stringResource(if (state.hideSpoilers) R.string.tv_on else R.string.tv_off),
+              onToggle = onToggleHideSpoilers,
+              modifier = Modifier.testTag(TagSettingsRowHideSpoilers).focusRequester(hideSpoilersFocus),
+            )
+            // Only worth offering while the account actually keeps a history.
+            if (searchState?.saveHistory != false && searchState?.recent?.isNotEmpty() == true) {
+              SettingsRow(
+                label = stringResource(R.string.settings_clear_search_history),
+                value = stringResource(R.string.settings_clear_search_history_hint),
+                onClick = { openPanel(SettingsPanel.ClearHistory, clearHistoryFocus) },
+                modifier = Modifier.testTag(TagSettingsRowClearHistory).focusRequester(clearHistoryFocus),
+              )
+            }
+          }
+          SettingsSection.Languages -> SectionRows(rowsFocus) {
+            SettingsRow(
+              label = stringResource(R.string.settings_audio_language),
+              value = audioName,
+              onClick = { openPanel(SettingsPanel.AudioLanguage, audioFocus) },
+              modifier = Modifier.testTag(TagSettingsRowAudio).focusRequester(audioFocus),
+            )
+            SettingsRow(
+              label = stringResource(R.string.settings_audio_fallback),
+              value = secondAudioName,
+              onClick = { openPanel(SettingsPanel.SecondAudioLanguage, secondAudioFocus) },
+              modifier = Modifier.testTag(TagSettingsRowSecondAudioLanguage).focusRequester(secondAudioFocus),
+            )
+            SettingsRow(
+              label = stringResource(R.string.settings_subtitle_language),
+              value = subtitleName,
+              onClick = { openPanel(SettingsPanel.SubtitleLanguage, subtitleFocus) },
+              modifier = Modifier.testTag(TagSettingsRowSubtitle).focusRequester(subtitleFocus),
+            )
+            SettingsRow(
+              label = stringResource(R.string.settings_subtitle_fallback),
+              value = secondSubtitleName,
+              onClick = { openPanel(SettingsPanel.SecondSubtitleLanguage, secondSubtitleFocus) },
+              modifier = Modifier.testTag(TagSettingsRowSecondSubtitleLanguage).focusRequester(secondSubtitleFocus),
+            )
+            ToggleRow(
+              label = stringResource(R.string.settings_subtitle_menu_preferred),
+              note = "",
+              value = stringResource(if (state.subtitleMenuPreferredOnly) R.string.tv_on else R.string.tv_off),
+              onToggle = onToggleSubtitleMenuPreferredOnly,
+              modifier = Modifier.testTag(TagSettingsRowSubtitleMenuPreferredOnly).focusRequester(subtitleMenuPreferredOnlyFocus),
+            )
+            SettingsRow(
+              label = stringResource(R.string.settings_subtitle_style_title),
+              value = subtitleStyleSummary(state.subtitleStyles),
+              onClick = { openPanel(SettingsPanel.SubtitleStyle, subtitleStyleFocus) },
+              modifier = Modifier.testTag(TagSettingsRowSubtitleStyle).focusRequester(subtitleStyleFocus),
+            )
+            ToggleRow(
+              label = stringResource(R.string.settings_subtitle_auto_sync),
+              note = stringResource(R.string.settings_subtitle_auto_sync_hint),
+              value = stringResource(if (state.subtitleAutoSync) R.string.tv_on else R.string.tv_off),
+              onToggle = onToggleSubtitleAutoSync,
+              modifier = Modifier.testTag(TagSettingsRowSubtitleAutoSync).focusRequester(subtitleAutoSyncFocus),
+            )
+            ToggleRow(
+              label = stringResource(R.string.tv_skip_back_subtitles),
+              note = "",
+              value = stringResource(if (state.skipBackSubtitles) R.string.tv_on else R.string.tv_off),
+              onToggle = onToggleSkipBackSubtitles,
+              modifier = Modifier.testTag(TagSettingsRowSkipBackSubtitles).focusRequester(skipBackSubtitlesFocus),
+            )
+          }
+          SettingsSection.Playback -> SectionRows(rowsFocus) {
+            SettingsRow(
+              label = stringResource(R.string.settings_up_next_at),
+              value = upNextName,
+              onClick = { openPanel(SettingsPanel.UpNext, upNextFocus) },
+              modifier = Modifier.testTag(TagSettingsRowUpNext).focusRequester(upNextFocus),
+            )
+            SettingsRow(
+              label = stringResource(R.string.settings_still_watching),
+              value = stillWatchingLabel(stillWatching),
+              onClick = { openPanel(SettingsPanel.StillWatching, stillWatchingFocus) },
+              modifier = Modifier.testTag(TagSettingsRowStillWatching).focusRequester(stillWatchingFocus),
+            )
+            ToggleRow(
+              label = stringResource(R.string.tv_skip_segments_auto),
+              note = "",
+              value = stringResource(if (state.skipSegmentsAuto) R.string.tv_on else R.string.tv_off),
+              onToggle = onToggleSkipSegmentsAuto,
+              modifier = Modifier.testTag(TagSettingsRowSkipSegments).focusRequester(skipSegmentsFocus),
+            )
+            ToggleRow(
+              label = stringResource(R.string.tv_prefer_conversion),
+              note = stringResource(R.string.tv_prefer_conversion_note),
+              value = stringResource(if (preferConversion) R.string.tv_on else R.string.tv_off),
+              onToggle = onPreferConversion,
+              modifier = Modifier.testTag(TagSettingsRowPreferConversion),
+            )
+          }
+          SettingsSection.Sources -> SectionRows(rowsFocus) {
+            SettingsRow(
+              label = stringResource(R.string.settings_stream_sort),
+              value = streamSortValue(state.streamSort, sourceProfiles),
+              note = stringResource(R.string.settings_default_rules_hint),
+              onClick = { openPanel(SettingsPanel.StreamSort, streamSortFocus) },
+              modifier = Modifier.testTag(TagSettingsRowStreamSort).focusRequester(streamSortFocus),
+            )
+            SettingsRow(
+              label = stringResource(R.string.settings_stream_sort_device),
+              value = validDeviceStreamSort?.let { streamSortValue(it, sourceProfiles) }
+                ?: stringResource(R.string.settings_stream_sort_device_account),
+              note = stringResource(R.string.settings_stream_sort_device_hint),
+              onClick = { openPanel(SettingsPanel.DeviceStreamSort, deviceStreamSortFocus) },
+              modifier = Modifier.testTag(TagSettingsRowDeviceStreamSort).focusRequester(deviceStreamSortFocus),
+            )
+            SettingsRow(
+              label = stringResource(R.string.settings_stream_sort_away),
+              value = state.streamSortAway?.takeIf { it.isNotBlank() }?.let { streamSortValue(it, sourceProfiles) }
+                ?: stringResource(R.string.settings_stream_sort_away_same),
+              note = stringResource(R.string.settings_stream_sort_away_hint),
+              onClick = { openPanel(SettingsPanel.StreamSortAway, streamSortAwayFocus) },
+              modifier = Modifier.testTag(TagSettingsRowStreamSortAway).focusRequester(streamSortAwayFocus),
+            )
+            SettingsRow(
+              label = stringResource(R.string.settings_stream_sort_away_device),
+              value = validDeviceStreamSortAway?.let { streamSortValue(it, sourceProfiles) }
+                ?: stringResource(R.string.settings_stream_sort_device_account),
+              note = stringResource(R.string.settings_stream_sort_away_device_hint),
+              onClick = { openPanel(SettingsPanel.DeviceStreamSortAway, deviceStreamSortAwayFocus) },
+              modifier = Modifier.testTag(TagSettingsRowDeviceStreamSortAway).focusRequester(deviceStreamSortAwayFocus),
+            )
+            Text(
+              stringResource(if (away) R.string.settings_network_away else R.string.settings_network_home),
+              color = Tokens.Muted,
+              fontSize = 11.sp,
+              modifier = Modifier.padding(horizontal = 16.dp).testTag(TagSettingsNetworkPlace),
+            )
+          }
+          SettingsSection.Device -> SectionRows(rowsFocus) {
+            SettingsRow(
+              label = stringResource(R.string.settings_device_name),
+              value = deviceName?.takeIf { it.isNotBlank() } ?: stringResource(R.string.settings_device_name_placeholder),
+              onClick = { openPanel(SettingsPanel.DeviceName, deviceNameFocus) },
+              modifier = Modifier.testTag(TagSettingsRowDeviceName).focusRequester(deviceNameFocus),
+            )
+            ToggleRow(
+              label = stringResource(R.string.tv_play_from_phone),
+              note = stringResource(R.string.tv_play_from_phone_hint),
+              value = stringResource(if (playFromPhone) R.string.tv_on else R.string.tv_off),
+              onToggle = onPlayFromPhone,
+              modifier = Modifier.testTag(TagSettingsRowPlayFromPhone),
+            )
+            ToggleRow(
+              label = stringResource(R.string.tv_idle_screen),
+              note = stringResource(R.string.tv_idle_screen_note),
+              value = if (idleScreenMinutes == 0) {
+                stringResource(R.string.tv_off)
+              } else {
+                stringResource(R.string.tv_idle_screen_after, idleScreenMinutes.toString())
+              },
+              onToggle = onIdleScreenMinutes,
+              modifier = Modifier.testTag(TagSettingsRowIdleScreen),
+            )
+            InfoRow(
+              label = stringResource(R.string.tv_version),
+              value = if (serverVersion == null) appVersion else stringResource(R.string.tv_version_row, appVersion, serverVersion),
+              note = if (Versions.differsInMinor(appVersion, serverVersion)) {
+                stringResource(R.string.tv_version_mismatch, serverVersion.orEmpty(), appVersion)
+              } else {
+                ""
+              },
+              noteColor = Tokens.Gold,
+              modifier = Modifier.testTag(TagSettingsRowVersion),
+            )
+            if (autoUpdate != null) {
+              ToggleRow(
+                label = stringResource(R.string.tv_auto_update),
+                note = stringResource(R.string.tv_auto_update_note),
+                value = stringResource(if (autoUpdate) R.string.tv_on else R.string.tv_off),
+                onToggle = onToggleAutoUpdate,
+                modifier = Modifier.testTag(TagSettingsRowAutoUpdate).then(
+                  updateFocusRequester?.let { Modifier.focusRequester(it) } ?: Modifier,
+                ),
+              )
+            }
+            if (autoUpdate != null && installBlocked) {
+              DiagnosticsRow(
+                label = stringResource(R.string.tv_update_permission),
+                note = stringResource(R.string.tv_update_permission_hint),
+                value = null,
+                onClick = onAllowInstall,
+                modifier = Modifier.testTag(TagSettingsRowInstallPermission),
+              )
+            }
+            if (autoUpdate == true) {
+              UpdateActionRow(updateState, check, installBlocked, onCheck = onCheck, onInstall = onInstallUpdate)
+            }
+            InfoRow(
+              label = stringResource(R.string.tv_device),
+              value = listOfNotNull(deviceModel.takeIf { it.isNotBlank() }, stringResource(R.string.android_version, deviceRelease)).joinToString(" · "),
+              note = listOf(decodeLine, passthroughLine).filter { it.isNotBlank() }.joinToString(" · "),
+              modifier = Modifier.testTag(TagSettingsRowDevice),
+            )
+            DiagnosticsRow(
+              label = stringResource(R.string.tv_send_diagnostics),
+              note = stringResource(R.string.tv_send_diagnostics_note),
+              value = diagnosticsValue,
+              onClick = onSendDiagnostics,
+              modifier = Modifier.testTag(TagSettingsRowDiagnostics),
+            )
+          }
+        }
+      }
     }
   }
 
@@ -879,6 +1075,13 @@ fun SettingsScreen(
       onClose = { closePanel() },
       onPick = { closePanel(); onStreamSort(it) },
     )
+    SettingsPanel.StreamSortAway -> StreamSortAwayPanel(
+      profiles = sourceProfiles,
+      current = state.streamSortAway,
+      panelFocus = panelFocus,
+      onClose = { closePanel() },
+      onPick = { closePanel(); onStreamSortAway(it) },
+    )
     SettingsPanel.DeviceName -> DeviceNamePanel(
       current = deviceName,
       panelFocus = panelFocus,
@@ -891,6 +1094,13 @@ fun SettingsScreen(
       panelFocus = panelFocus,
       onClose = { closePanel() },
       onPick = { closePanel(); onDeviceStreamSort(it) },
+    )
+    SettingsPanel.DeviceStreamSortAway -> DeviceStreamSortAwayPanel(
+      profiles = sourceProfiles,
+      current = validDeviceStreamSortAway,
+      panelFocus = panelFocus,
+      onClose = { closePanel() },
+      onPick = { closePanel(); onDeviceStreamSortAway(it) },
     )
     SettingsPanel.StartView -> SidePanel(
       title = stringResource(R.string.settings_start_view),
@@ -994,6 +1204,54 @@ fun SettingsScreen(
       modifier = Modifier.testTag(TagSettingsPanel),
     )
   }
+}
+
+/**
+ * The one update action: it checks, says how that went, and becomes the install once there is
+ * something to install. A single row, so focus stays put while the state moves under the D-pad, and
+ * a function of its own, because SettingsScreen is near ART's size limit.
+ */
+@Composable
+private fun UpdateActionRow(
+  state: UpdateState,
+  check: UpdateCheck?,
+  installBlocked: Boolean,
+  onCheck: () -> Unit,
+  onInstall: () -> Unit,
+) {
+  val installable = check?.result != UpdateCheck.INVALID && (
+    state is UpdateState.Ready || state is UpdateState.NeedsConfirmation || state is UpdateState.Installing ||
+      state is UpdateState.Failed && state.failure == UpdateFailure.Install
+    )
+  val version = state.versionOrNull().orEmpty()
+  DiagnosticsRow(
+    label = if (installable) stringResource(R.string.tv_update_install, version) else stringResource(R.string.tv_update_check_now),
+    note = when {
+      check?.result == UpdateCheck.INVALID -> stringResource(R.string.tv_update_invalid_version)
+      state is UpdateState.Installing -> stringResource(R.string.tv_update_installing, version)
+      installable && installBlocked -> stringResource(R.string.tv_update_permission)
+      state is UpdateState.Ready && state.silent ->
+        stringResource(R.string.tv_update_install_silent_note) + " " + stringResource(R.string.tv_update_ready_silent)
+      state is UpdateState.Ready || state is UpdateState.NeedsConfirmation ->
+        stringResource(R.string.tv_update_install_confirm_note)
+      check?.result == UpdateCheck.CHECKING -> stringResource(R.string.tv_update_checking)
+      state is UpdateState.Downloading -> stringResource(R.string.tv_update_downloading, version)
+      // A failure stands until a later check answers; an unreachable server is the newer news.
+      check?.result == UpdateCheck.UNAVAILABLE && !installable -> stringResource(R.string.tv_update_unreachable)
+      state is UpdateState.Failed -> when (state.failure) {
+        UpdateFailure.Install -> stringResource(R.string.tv_update_failed_install, version)
+        UpdateFailure.Download -> stringResource(R.string.tv_update_network)
+        UpdateFailure.Storage -> stringResource(R.string.tv_update_storage)
+        UpdateFailure.Verify -> stringResource(R.string.tv_update_verify)
+        UpdateFailure.NotPublished -> stringResource(R.string.tv_update_unpublished)
+      }
+      check?.result == UpdateCheck.OK -> stringResource(R.string.tv_update_no_update)
+      else -> ""
+    },
+    value = null,
+    onClick = if (installable) onInstall else onCheck,
+    modifier = Modifier.testTag(TagSettingsRowUpdateAction),
+  )
 }
 
 @Composable
@@ -1170,6 +1428,50 @@ private fun StreamSortPanel(
 }
 
 @Composable
+private fun StreamSortAwayPanel(
+  profiles: List<SourceProfileDto>,
+  current: String?,
+  panelFocus: FocusRequester,
+  onClose: () -> Unit,
+  onPick: (String) -> Unit,
+) {
+  val options = streamSortOptions(profiles)
+  val normalized = current?.takeIf { it.isNotBlank() }
+  val currentIndex = options.indexOfFirst { it.wire == normalized }
+  val selectedIndex = when {
+    normalized == null -> 0
+    currentIndex >= 0 -> currentIndex + 1
+    options.isNotEmpty() -> 1
+    else -> 0
+  }
+  SidePanel(
+    title = stringResource(R.string.settings_stream_sort_away),
+    onClose = onClose,
+    modifier = Modifier.testTag(TagSettingsPanel),
+    initialFocus = panelFocus,
+  ) {
+    PanelOption(
+      text = stringResource(R.string.settings_stream_sort_away_same),
+      selected = normalized == null,
+      onClick = { onPick("") },
+      modifier = Modifier
+        .testTag(settingsOptionTag("away-sort", "same"))
+        .then(if (selectedIndex == 0) Modifier.focusRequester(panelFocus) else Modifier),
+    )
+    options.forEachIndexed { index, option ->
+      PanelOption(
+        text = option.label,
+        selected = option.wire == normalized,
+        onClick = { onPick(option.wire) },
+        modifier = Modifier
+          .testTag(settingsOptionTag("away-sort", option.wire))
+          .then(if (index + 1 == selectedIndex) Modifier.focusRequester(panelFocus) else Modifier),
+      )
+    }
+  }
+}
+
+@Composable
 private fun DeviceStreamSortPanel(
   profiles: List<SourceProfileDto>,
   current: String?,
@@ -1212,6 +1514,49 @@ private fun DeviceStreamSortPanel(
   }
 }
 
+@Composable
+private fun DeviceStreamSortAwayPanel(
+  profiles: List<SourceProfileDto>,
+  current: String?,
+  panelFocus: FocusRequester,
+  onClose: () -> Unit,
+  onPick: (String?) -> Unit,
+) {
+  val options = streamSortOptions(profiles)
+  val currentIndex = options.indexOfFirst { it.wire == current }
+  val selectedIndex = when {
+    current == null -> 0
+    currentIndex >= 0 -> currentIndex + 1
+    options.isNotEmpty() -> 1
+    else -> 0
+  }
+  SidePanel(
+    title = stringResource(R.string.settings_stream_sort_away_device),
+    onClose = onClose,
+    modifier = Modifier.testTag(TagSettingsPanel),
+    initialFocus = panelFocus,
+  ) {
+    PanelOption(
+      text = stringResource(R.string.settings_stream_sort_device_account),
+      selected = current == null,
+      onClick = { onPick(null) },
+      modifier = Modifier
+        .testTag(settingsOptionTag("device-away-sort", "account"))
+        .then(if (selectedIndex == 0) Modifier.focusRequester(panelFocus) else Modifier),
+    )
+    options.forEachIndexed { index, option ->
+      PanelOption(
+        text = option.label,
+        selected = option.wire == current,
+        onClick = { onPick(option.wire) },
+        modifier = Modifier
+          .testTag(settingsOptionTag("device-away-sort", option.wire))
+          .then(if (index + 1 == selectedIndex) Modifier.focusRequester(panelFocus) else Modifier),
+      )
+    }
+  }
+}
+
 /** Localizes a content language from its code, the way the web's `languageName` does. */
 fun contentLanguageLabel(code: String, uiLanguage: String?): String {
   val display = Locale.forLanguageTag(uiLanguage ?: "en")
@@ -1224,6 +1569,65 @@ fun contentLanguageLabel(code: String, uiLanguage: String?): String {
 fun inlineContentLanguageLabel(code: String, uiLanguage: String?): String {
   val label = Locale.forLanguageTag(code).getDisplayLanguage(Locale.forLanguageTag(uiLanguage ?: "en"))
   return label.ifBlank { code.uppercase(Locale.ROOT) }
+}
+
+/** Moves the focus on [key] and keeps the press. A focus change cancelled in `onExit` leaves the press
+ *  unanswered, and the frame around the settings would take the same Left on to the rail. */
+private fun KeyEvent.moves(key: Key, focus: () -> Unit): Boolean {
+  if (this.key != key || type != KeyEventType.KeyDown) return false
+  runCatching(focus)
+  return true
+}
+
+/** The rows of the open section. Each section starts at its top, so the scroll is its own. */
+@Composable
+private fun SectionRows(focusRequester: FocusRequester, content: @Composable ColumnScope.() -> Unit) {
+  Column(
+    modifier = Modifier
+      .fillMaxSize()
+      .verticalScroll(rememberScrollState())
+      .focusRequester(focusRequester)
+      .focusGroup()
+      .padding(bottom = Tokens.SafeY),
+    verticalArrangement = Arrangement.spacedBy(6.dp),
+    content = content,
+  )
+}
+
+/** One section in the list. Focus alone opens it beside the list; OK and Right step into its rows. */
+@Composable
+private fun SectionItem(text: String, selected: Boolean, onFocused: () -> Unit, onClick: () -> Unit, modifier: Modifier = Modifier) {
+  val shape = RoundedCornerShape(8.dp)
+  Surface(
+    selected = selected,
+    onClick = onClick,
+    modifier = modifier.fillMaxWidth().onFocusChanged { if (it.isFocused) onFocused() },
+    shape = SelectableSurfaceDefaults.shape(shape = shape),
+    colors = SelectableSurfaceDefaults.colors(
+      containerColor = Color.Transparent,
+      contentColor = Tokens.Muted,
+      focusedContainerColor = Tokens.Panel2,
+      focusedContentColor = Tokens.Text,
+      pressedContainerColor = Tokens.Panel2,
+      pressedContentColor = Tokens.Text,
+      selectedContainerColor = Tokens.Panel,
+      selectedContentColor = Tokens.Text,
+      focusedSelectedContainerColor = Tokens.Panel2,
+      focusedSelectedContentColor = Tokens.Text,
+      pressedSelectedContainerColor = Tokens.Panel2,
+      pressedSelectedContentColor = Tokens.Text,
+    ),
+    scale = SelectableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = 1f, focusedSelectedScale = 1f, pressedSelectedScale = 1f),
+    border = SelectableSurfaceDefaults.border(
+      border = Border.None,
+      focusedBorder = Border(BorderStroke(1.5.dp, Tokens.Accent2), shape = shape),
+      focusedSelectedBorder = Border(BorderStroke(1.5.dp, Tokens.Accent2), shape = shape),
+    ),
+  ) {
+    Box(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 14.dp, vertical = 4.dp), contentAlignment = Alignment.CenterStart) {
+      Text(text, fontSize = 14.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+  }
 }
 
 @Composable
@@ -1258,16 +1662,16 @@ private fun SettingsRow(
         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Text(label, modifier = Modifier.weight(1f), color = Tokens.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(value, modifier = Modifier.weight(1f, fill = false), color = Tokens.Muted, fontSize = 13.sp, textAlign = TextAlign.End, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, modifier = Modifier.weight(LabelShare), color = Tokens.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(value, modifier = Modifier.weight(1f, fill = false), color = Tokens.Muted, fontSize = 13.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.width(10.dp))
         Chevron()
       }
     } else {
       Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-          Text(label, modifier = Modifier.weight(1f), color = Tokens.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-          Text(value, modifier = Modifier.weight(1f, fill = false), color = Tokens.Muted, fontSize = 13.sp, textAlign = TextAlign.End, maxLines = 1, overflow = TextOverflow.Ellipsis)
+          Text(label, modifier = Modifier.weight(LabelShare), color = Tokens.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+          Text(value, modifier = Modifier.weight(1f, fill = false), color = Tokens.Muted, fontSize = 13.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
           Spacer(Modifier.width(10.dp))
           Chevron()
         }
@@ -1288,10 +1692,10 @@ private fun ToggleRow(
 ) {
   var focused by remember { mutableStateOf(false) }
   val shape = RoundedCornerShape(8.dp)
-  Row(
+  Column(
     modifier = modifier
       .fillMaxWidth()
-      .height(56.dp)
+      .heightIn(min = 56.dp)
       // Observes the row's own focus target, so it has to sit before `focusable()`.
       .onFocusChanged { focused = it.isFocused }
       .focusable()
@@ -1304,17 +1708,17 @@ private fun ToggleRow(
         }
       }
       .then(if (focused) Modifier.background(Tokens.Panel2, shape).border(1.5.dp, Tokens.Accent2, shape) else Modifier)
-      .padding(horizontal = 16.dp),
-    verticalAlignment = Alignment.CenterVertically,
+      .padding(horizontal = 16.dp, vertical = 8.dp),
+    verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
   ) {
-    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-      Text(label, color = Tokens.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-      if (note.isNotBlank()) {
-        Text(note, color = Tokens.Muted, fontSize = 11.sp, lineHeight = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-      }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+      Text(label, modifier = Modifier.weight(LabelShare), color = Tokens.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+      Text(value, modifier = Modifier.weight(1f, fill = false), color = Tokens.Muted, fontSize = 13.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+      ChevronSpace()
     }
-    Text(value, modifier = Modifier.weight(1f, fill = false), color = Tokens.Muted, fontSize = 13.sp, textAlign = TextAlign.End, maxLines = 1)
-    ChevronSpace()
+    if (note.isNotBlank()) {
+      Text(note, color = Tokens.Muted, fontSize = 11.sp, lineHeight = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
   }
 }
 
@@ -1330,7 +1734,7 @@ private fun DiagnosticsRow(
   val shape = RoundedCornerShape(8.dp)
   Surface(
     onClick = onClick,
-    modifier = modifier.fillMaxWidth().height(56.dp),
+    modifier = modifier.fillMaxWidth(),
     shape = ClickableSurfaceDefaults.shape(shape = shape),
     colors = ClickableSurfaceDefaults.colors(
       containerColor = Color.Transparent,
@@ -1347,11 +1751,11 @@ private fun DiagnosticsRow(
     ),
   ) {
     Row(
-      modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+      modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 4.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
       Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(label, color = Tokens.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, color = Tokens.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text(note, color = Tokens.Muted, fontSize = 11.sp, lineHeight = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
       }
       if (value != null) {
@@ -1372,8 +1776,8 @@ private fun InfoRow(
 ) {
   Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-      Text(label, modifier = Modifier.weight(1f), color = Tokens.Muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-      Text(value, modifier = Modifier.weight(1f, fill = false), color = Tokens.Muted, fontSize = 13.sp, textAlign = TextAlign.End, maxLines = 1, overflow = TextOverflow.Ellipsis)
+      Text(label, modifier = Modifier.weight(LabelShare), color = Tokens.Muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+      Text(value, modifier = Modifier.weight(1f, fill = false), color = Tokens.Muted, fontSize = 13.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
       ChevronSpace()
     }
     if (note.isNotBlank()) {
