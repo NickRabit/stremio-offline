@@ -525,6 +525,15 @@ describe("queueing a download", () => {
     answers[3](json({ id: "4" }));
     expect((await again).id).toBe("4");
   });
+
+  it("sends one queue action for a double click and keeps different actions apart", async () => {
+    const answers: Array<(value: Response) => void> = [];
+    fetchMock.mockImplementation(() => new Promise<Response>((resolve) => { answers.push(resolve); }));
+    const calls = [api.downloadAction("1", "retry"), api.downloadAction("1", "retry"), api.downloadAction("1", "pause"), api.downloadAction("2", "retry")];
+    expect(fetchMock.mock.calls.map((call) => call[0])).toEqual(["/api/downloads/1/retry", "/api/downloads/1/pause", "/api/downloads/2/retry"]);
+    for (const answer of answers) answer(new Response(null, { status: 204 }));
+    await Promise.all(calls);
+  });
 });
 
 describe("opaque media contracts", () => {
