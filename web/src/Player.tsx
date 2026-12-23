@@ -103,6 +103,9 @@ interface Props { /** The title a television is asked for; a library file or a m
 
 
 const PARTY_SEEK_MS = 350;
+/** The lengths are compared once both have settled after a change of source or title. */
+const CUT_SETTLE_MS = 1_500;
+const CUT_SHOWN_MS = 12_000;
 const NO_PLAYER: PartyPlayer = {
   position: () => 0, busy: () => true, failed: () => false, ready: () => false, paused: () => true, ended: () => false, direct: () => true, covers: () => false,
   play: async () => undefined, pause: () => undefined, seek: () => undefined, setRate: () => undefined, mustPlayFirst: () => false,
@@ -296,6 +299,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   const thresholdDismissedRef = useRef(false);
   const advancingRef = useRef(false);
   const autoAdvancesRef = useRef(0);
+  /** The party's next episode comes from this countdown, not from a viewer. */
+  const ranOutRef = useRef(false);
   const noteInput = () => { autoAdvancesRef.current = 0; };
   const onNextRef = useRef(onNext);
   onNextRef.current = onNext;
@@ -325,11 +330,15 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     setUpNext(false);
     // A hand-off that fails leaves the viewer where they are: closing the player behind their
     // back would take the error message with it, and the transport still has the button.
+    ranOutRef.current = automatic;
     try {
-      if (await advance()) {
+      const advanced = await advance();
+      if (advanced) {
         if (automatic) autoAdvancesRef.current += 1;
         return;
       }
+      ranOutRef.current = false;
+      if (advanced === undefined) return;
       report("WARN", "The next episode could not be started", { title, stream: stream?.kind });
       setError(t("player.noOtherSource"));
     } catch (failure) {
@@ -1641,7 +1650,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     window.clearTimeout(partyTargetRef.current?.timer);
     // Several quick steps are one move for the others.
     const move = { position: bounded, timer: window.setTimeout(() => {
-      void seatRef.current.seek(bounded).then(() => {
+      void seatRef.current.seek(bounded, now).then(() => {
         if (partyTargetRef.current !== move) return;
         partyTargetRef.current = null;
         setScrub(null);
@@ -2780,6 +2789,19 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     mustPlayFirst: () => startsAfterTouch(navigator.userAgent),
   };
   useEffect(() => { setPartyLength(duration); }, [duration]);
+  const [cutShown, setCutShown] = useState(false);
+  const cutSaidRef = useRef("");
+  const cutHasRoom = !partyOpen && !sourcesOpen && !error && !slowSource && !speedHint && qualityHint === null;
+  useEffect(() => {
+    if (duration && !seat.otherCut) cutSaidRef.current = "";
+    if (!seat.otherCut || !cutHasRoom || cutSaidRef.current === seat.otherCut) return;
+    let timer = window.setTimeout(() => {
+      setCutShown(true);
+      timer = window.setTimeout(hideCut, CUT_SHOWN_MS);
+    }, CUT_SETTLE_MS);
+    return () => { window.clearTimeout(timer); setCutShown(false); };
+  }, [seat.otherCut, cutHasRoom, duration > 0]);
+  const hideCut = () => { cutSaidRef.current = seat.otherCut; setCutShown(false); };
   useEffect(() => { if (!party) setPartyOpen(false); }, [Boolean(party)]);
   // Started from a title's page, with nobody else here yet: the invitation is what comes next.
   const invites = open && party?.host === true && party.members.length < 2 && partyAccount.code !== null;
@@ -2787,7 +2809,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   // Anybody acting answers Still watching? for all.
   useEffect(() => {
     if (!party?.last || !["resume", "seek", "title"].includes(party.last.deed)) return;
-    noteInput();
+    if (party.last.deed !== "title" || !ranOutRef.current) noteInput();
+    ranOutRef.current = false;
     setStillAsk(false);
   }, [party?.last?.seq]);
   const shownPaused = party && !seat.apart ? seat.paused : paused;
@@ -2957,6 +2980,11 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
         <button onClick={openSources}>{t("player.chooseOtherSource")}</button>
         <button className="icon-button" aria-label={t("player.hideHint")} onClick={() => setSlowSource(false)}><X /></button>
       </div>}
+      {cutShown && <div className="player-hint" role="status">
+        <span>{t("party.otherCut")}</span>
+        {sources && <button onClick={() => { hideCut(); openSources(); }}>{t("player.chooseOtherSource")}</button>}
+        <button className="icon-button" aria-label={t("player.hideHint")} onClick={hideCut}><X /></button>
+      </div>}
       {speedHint && !error && <div className="player-hint">
         <span>{t("player.speedStalling")}</span>
         <button onClick={() => { setSpeed(1); stallsRef.current = []; stallAdviceEpochRef.current += 1; setQualityHint(null); setSpeedHint(false); }}>{t("player.speedBackToNormal")}</button>
@@ -3031,7 +3059,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     {partySays && !error && <div className="player-party-says" role="status"><Users/> {partySays}</div>}
     {party && seat.apart && <div className="player-party-says"><span>{t("party.alone")}</span><button type="button" onClick={seat.toggle}>{t("party.rejoin")}</button></div>}
     {party && seat.touchNeeded && <button type="button" className="player-party-touch primary" onClick={seat.touched}><Play/> {t("party.touch")}</button>}
-    {partyOpen && party && <PartyPanel otherCut={seat.otherCut} onClose={() => setPartyOpen(false)} onLeave={() => leaveParty(false)}/>}
+    {partyOpen && party && <PartyPanel otherCut={Boolean(seat.otherCut)} onClose={() => setPartyOpen(false)} onLeave={() => leaveParty(false)}/>}
     {fullscreenUnavailable && <div className="fullscreen-notice" role="status">{t("player.fullscreenUnavailable")}</div>}
     {sound.waiting && <div className="fullscreen-notice player-sound-notice" role="status">
       <span>{t("player.soundWaiting")}</span>

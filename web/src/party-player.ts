@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { reportForParty } from "./api";
 import { useParty } from "./Party";
-import { PartyDriver, partyPosition, type PartyPlayer } from "./party-sync";
+import { PartyDriver, partyPosition, sameTitle, type PartyPlayer } from "./party-sync";
 import type { LiveTitle, PartyStatus, PartyView } from "./types";
 
 const TICK_MS = 250;
 const REPORT_AGAIN_MS = 2_000;
 /** A late joiner opens the film this far ahead and waits there for the others. */
 const LATE_S = 4;
-const CUT = 0.01;
+/** Seconds. Two files of the same cut hardly differ in length. */
+const CUT_S = 5;
 
 /** Safari and every browser on an iPhone. */
 export const startsAfterTouch = (userAgent: string): boolean => /AppleWebKit/.test(userAgent) && !/Chrome|Chromium|Android/.test(userAgent);
@@ -21,16 +22,26 @@ export interface PartySeat {
   touched(): void;
   /** Paused or left behind on purpose, while the others go on. */
   apart: boolean;
-  /** This version of the film is not as long as the host's. */
-  otherCut: boolean;
+  /** Names the two lengths when this version of the film is not as long as the host's. */
+  otherCut: string;
   /** What Play and Pause should show: what the party is doing, not a picture that waits. */
   paused: boolean;
   startAt(): number | undefined;
   toggle(): void;
-  seek(position: number): Promise<void>;
-  next: (() => Promise<boolean>) | undefined;
+  /** `from` is the party as it was when the viewer asked; somebody else's newer move wins. */
+  seek(position: number, from: PartyView): Promise<void>;
+  /** Nothing comes back when the party did not move on; the viewer has been told why. */
+  next: (() => Promise<true | undefined>) | undefined;
   opened(): void;
 }
+
+/** Whether somebody else moved the film since `from`. A step made meanwhile by this viewer, or a wait
+ *  for a slow device, does not stand in the way of the next step. */
+const overtaken = (from: PartyView, now: PartyView): boolean => {
+  if (from.id !== now.id || !sameTitle(from.own.title, now.own.title)) return true;
+  if (from.timeline.revision === now.timeline.revision || from.last?.seq === now.last?.seq) return false;
+  return now.last?.by !== now.members.find((member) => member.you)?.name;
+};
 
 /** Ties one player to the party: the time line drives it, and its viewer drives the time line. */
 export function usePartySeat(player: RefObject<PartyPlayer>, { open, source, titles, duration }: {
@@ -52,7 +63,9 @@ export function usePartySeat(player: RefObject<PartyPlayer>, { open, source, tit
     const { value: { report }, party: view, duration: length } = latest.current;
     if (!view) return;
     const key = `${view.timeline.revision} ${next} ${Math.round(length)}`;
-    if (sent.current.key === key) return;
+    // Reports may overtake each other on the way, so what the server shows is what counts.
+    const known = view.members.find((member) => member.you)?.status === next;
+    if (sent.current.key === key && (known || performance.now() - sent.current.at < REPORT_AGAIN_MS)) return;
     const now = performance.now();
     // The same thing again only after a while, when the last attempt got lost.
     if (sent.current.key === `? ${key}` && now - sent.current.at < REPORT_AGAIN_MS) return;
@@ -81,12 +94,20 @@ export function usePartySeat(player: RefObject<PartyPlayer>, { open, source, tit
       clearInterval(timer);
       driver.stop();
       driverRef.current = null;
+      // The party is over for this device while the picture only waited to be in step.
+      const { value: { party: left }, player: { current: here } } = latest.current;
+      if (!left && openRef.current && running.current && here.paused() && !here.ended() && !here.failed()) void here.play().catch(() => undefined);
       setApart(false);
       setTouchNeeded(false);
       detach();
     };
   }, [mine]);
   const line = party?.timeline;
+  const openRef = useRef(open);
+  openRef.current = open;
+  /** Whether the film was meant to run here, as long as the party was. */
+  const running = useRef(false);
+  if (line) running.current = line.state !== "paused" && !apart;
   useEffect(() => { if (line) driverRef.current?.follow(line); }, [mine, line?.revision, line?.state, line?.position, line?.at]);
 
   // Not in the cleanup: the last report of the film leaves in one, and still belongs to the party.
@@ -104,7 +125,8 @@ export function usePartySeat(player: RefObject<PartyPlayer>, { open, source, tit
   return {
     party, touchNeeded, apart,
     touched: () => driverRef.current?.touched(),
-    otherCut: Boolean(party?.duration && duration && Math.abs(party.duration - duration) / party.duration > CUT),
+    otherCut: party?.duration && duration && !party.host && Math.abs(party.duration - duration) > CUT_S
+      ? `${Math.round(party.duration)} ${Math.round(duration)}` : "",
     paused: line?.state === "paused",
     startAt: () => {
       const now = latest.current;
@@ -119,13 +141,12 @@ export function usePartySeat(player: RefObject<PartyPlayer>, { open, source, tit
       if (!canControl) { leaveAlone(true); player.current.pause(); return; }
       void value.send({ action: party.timeline.state === "paused" ? "resume" : "pause" }).catch(() => undefined);
     },
-    seek: async (position) => {
-      if (party && canControl) await value.send({ action: "seek", revision: party.timeline.revision, position }).catch(() => undefined);
+    seek: async (position, from) => {
+      if (party && canControl && !overtaken(from, party)) await value.send({ action: "seek", revision: party.timeline.revision, position }).catch(() => undefined);
     },
-    next: party?.next && canControl ? async () => {
-      await value.send({ action: "next", revision: party.timeline.revision }).catch(() => undefined);
-      return true;
-    } : undefined,
+    next: party?.next && canControl
+      ? () => value.send({ action: "next", revision: party.timeline.revision }).then(() => true as const, () => undefined)
+      : undefined,
     opened: () => driverRef.current?.opened(),
   };
 }

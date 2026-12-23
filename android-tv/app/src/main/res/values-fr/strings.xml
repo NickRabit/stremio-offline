@@ -919,6 +919,7 @@
   <string name="party_did_control">%1$s a changé qui contrôle la lecture</string>
   <string name="party_alone">En pause seulement chez vous. Les autres continuent.</string>
   <string name="party_other_cut">Votre version n’a pas la même durée que celle de l’hôte ; les images peuvent être décalées.</string>
+  <string name="player_choose_other_source">Choisir une autre source</string>
   <string name="party_ended">La séance commune est terminée.</string>
   <string name="party_no_access">Votre compte ne peut pas lire ce titre ; vous ne regardez plus avec les autres.</string>
   <string name="err_party_title">Votre compte ne peut pas ouvrir ce que les autres regardent.</string>

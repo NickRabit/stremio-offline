@@ -919,6 +919,7 @@
   <string name="party_did_control">%1$s mudou quem controla a reprodução</string>
   <string name="party_alone">Pausado só para você. Os outros continuam.</string>
   <string name="party_other_cut">Sua versão tem duração diferente da do anfitrião; a imagem pode não coincidir.</string>
+  <string name="player_choose_other_source">Escolher outra fonte</string>
   <string name="party_ended">A sessão conjunta terminou.</string>
   <string name="party_no_access">Sua conta não pode reproduzir este título, então você saiu.</string>
   <string name="err_party_title">Sua conta não pode abrir o que os outros estão assistindo.</string>

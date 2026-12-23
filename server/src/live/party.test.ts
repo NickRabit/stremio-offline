@@ -295,11 +295,40 @@ test("a report that comes late does not give a new title the length of the last 
 });
 
 test("whoever presses Next, everybody gets the episode that was offered", (t) => {
-  const { parties, id, view } = setup(t);
+  const { parties, id, ann, enter, view } = setup(t);
+  const bob = enter(device("Bob"));
   const second: LiveTitle = { ...FILM, episode: 2 };
-  parties.setNext(id, FILM, { title: second, name: "S1 · E2" });
+  parties.setNext(id, FILM, { title: second, names: new Map([[ann.userId, "S1 · E2"]]) });
   assert.equal(view().next, "S1 · E2");
+  assert.equal(view(bob).next, undefined, "an account that may not open it does not learn of it");
   assert.deepEqual(parties.nextOf(id), second);
+});
+
+test("a new title comes together with its place, also when somebody has to leave for it", (t) => {
+  const { parties, id, ann, enter, view, ended } = setup(t);
+  const bob = enter(device("Bob"));
+  const second: LiveTitle = { ...FILM, episode: 2 };
+  const own = new Map([[ann.userId, { title: second, name: "Long Lane" }]]);
+  const seen: Array<[number | undefined, number]> = [];
+  t.mock.method(parties as unknown as { publish(party: { timeline: { revision: number }; title: LiveTitle }): void }, "publish",
+    (party: { timeline: { revision: number }; title: LiveTitle }) => { seen.push([(party.title as { episode?: number }).episode, party.timeline.revision]); });
+  parties.changeTitle(id, ann, view().timeline.revision, second, own);
+  assert.equal(ended.get(bob), "access");
+  assert.deepEqual(seen, [[2, 2]]);
+});
+
+test("a device without a player neither takes the last report nor records in place of one that is loading", (t) => {
+  const { parties, id, ann, enter, ready } = setup(t);
+  const tv = device("tv", { userId: ann.userId });
+  enter(tv);
+  ready(ann, tv);
+  parties.report(id, ann, { revision: 1, status: "apart" });
+  assert.deepEqual(parties.recorder(id, tv), { record: true, final: true });
+  parties.report(id, tv, { revision: 1, status: "loading" });
+  assert.equal(parties.recorder(id, tv).record, true);
+  assert.equal(parties.recorder(id, ann).record, false);
+  parties.report(id, tv, { revision: 1, status: "apart" });
+  assert.equal(parties.recorder(id, tv).record, true, "both stand apart, and the one that reports has the player");
 });
 
 test("a device that closed the player leaves the recording to the one that goes on", (t) => {

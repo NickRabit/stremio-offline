@@ -919,6 +919,7 @@
   <string name="party_did_control">%1$s hat geändert, wer steuert</string>
   <string name="party_alone">Nur bei dir pausiert. Die anderen schauen weiter.</string>
   <string name="party_other_cut">Deine Fassung ist anders lang als die des Gastgebers; die Bilder passen vielleicht nicht zusammen.</string>
+  <string name="player_choose_other_source">Andere Quelle wählen</string>
   <string name="party_ended">Das gemeinsame Ansehen ist beendet.</string>
   <string name="party_no_access">Dein Konto kann diesen Titel nicht abspielen, deshalb bist du nicht mehr dabei.</string>
   <string name="err_party_title">Dein Konto kann nicht öffnen, was die anderen ansehen.</string>

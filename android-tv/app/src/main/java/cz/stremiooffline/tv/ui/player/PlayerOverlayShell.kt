@@ -108,6 +108,8 @@ fun PlayerOverlayShell(
   moving: () -> Boolean = { false },
   /** Bumped when the server refused a seek or a track change; the message shows for [SEEK_KEPT_MS]. */
   seekKept: Int = 0,
+  /** Counts the moves somebody else made for all; a step still being chosen here is dropped. */
+  overtaken: Int = 0,
   trackKept: Int = 0,
   sourceKept: Int = 0,
   /** A panel or the next-episode card is up: it owns the D-pad, Back and the auto-hide timer. */
@@ -247,6 +249,13 @@ fun PlayerOverlayShell(
   }
   LaunchedEffect(showControls) {
     if (showControls > 0) controls = true
+  }
+  LaunchedEffect(overtaken) {
+    if (overtaken == 0) return@LaunchedEffect
+    seekTimer?.cancel()
+    seekTimer = null
+    preview = Double.NaN
+    previewDirection = 0
   }
   LaunchedEffect(seekKept) {
     if (seekKept > 0) {

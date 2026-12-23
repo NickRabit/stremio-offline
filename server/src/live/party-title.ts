@@ -18,6 +18,7 @@ export interface PartyTitleDeps {
   remote(libraryId: string, itemId: string, viewer: PartyViewer): Promise<{ name: string; episode?: string; poster?: string }>;
 }
 
+const ASK_ROUNDS = 6;
 const SERIES_LAST = Number.MAX_SAFE_INTEGER;
 interface Episode { season: number; episode: number; name?: string }
 
@@ -63,10 +64,10 @@ export async function ownTitle(deps: PartyTitleDeps, viewer: PartyViewer, title:
 }
 
 /** What follows, as the account that asks sees it. */
-export async function nextTitle(deps: PartyTitleDeps, viewer: PartyViewer, title: LiveTitle): Promise<{ title: LiveTitle; name: string } | undefined> {
+export async function nextTitle(deps: PartyTitleDeps, viewer: PartyViewer, title: LiveTitle): Promise<LiveTitle | undefined> {
   if (title.kind === "file") {
     const next = await deps.nextFile(title.path, viewer).catch(() => undefined);
-    return next === undefined ? undefined : { title: { kind: "file", path: next }, name: stem(next) };
+    return next === undefined ? undefined : { kind: "file", path: next };
   }
   if (title.kind !== "title" || title.season === undefined || !viewer.catalogue) return undefined;
   const meta = await deps.meta(title.type, title.id, viewer).catch(() => null);
@@ -74,7 +75,7 @@ export async function nextTitle(deps: PartyTitleDeps, viewer: PartyViewer, title
   const at = listed.findIndex((entry) => entry.season === title.season && entry.episode === title.episode);
   const next = at < 0 ? undefined : listed[at + 1];
   if (!next || (next.season === 0) !== (title.season === 0)) return undefined;
-  return { title: { ...title, season: next.season, episode: next.episode }, name: episodeLabel(next) };
+  return { ...title, season: next.season, episode: next.episode };
 }
 
 const same = (a: LiveTitle | undefined, b: LiveTitle) => a?.kind === "file" && b.kind === "file" && a.path === b.path;
@@ -84,20 +85,26 @@ const same = (a: LiveTitle | undefined, b: LiveTitle) => a?.kind === "file" && b
 export async function besides(deps: PartyTitleDeps, viewer: PartyViewer, current: LiveTitle, wanted: LiveTitle): Promise<boolean> {
   if (current.kind === "title" && wanted.kind === "title") return current.type === "series" && wanted.type === "series" && current.id === wanted.id;
   if (current.kind !== "file" || wanted.kind !== "file") return false;
-  return same(wanted, current) || same((await nextTitle(deps, viewer, current))?.title, wanted) || same((await nextTitle(deps, viewer, wanted))?.title, current);
+  return same(wanted, current) || same(await nextTitle(deps, viewer, current), wanted) || same(await nextTitle(deps, viewer, wanted), current);
 }
 
-/** How each account opens a title, those included that joined while the others were asked. */
-export async function ownForAll(people: () => string[], open: (userId: string) => Promise<OwnTitle | undefined>): Promise<Map<string, OwnTitle>> {
-  const asked = new Set<string>();
+/** How each account opens a title, those included that joined while the others were asked. An answer
+ *  counts only under the rights its account has once all of them are in. */
+export async function ownForAll(
+  people: () => string[], version: (userId: string) => number | undefined, open: (userId: string) => Promise<OwnTitle | undefined>,
+): Promise<Map<string, OwnTitle>> {
+  const asked = new Map<string, number | undefined>();
   const own = new Map<string, OwnTitle>();
-  for (let missing = people(); missing.length; missing = people().filter((userId) => !asked.has(userId))) {
-    await Promise.all(missing.map(async (userId) => {
-      asked.add(userId);
+  const missing = () => people().filter((userId) => !asked.has(userId) || asked.get(userId) !== version(userId));
+  for (let round = 0; round < ASK_ROUNDS && missing().length; round += 1) {
+    await Promise.all(missing().map(async (userId) => {
+      asked.set(userId, version(userId));
+      own.delete(userId);
       const theirs = await open(userId).catch(() => undefined);
       if (theirs) own.set(userId, theirs);
     }));
   }
+  for (const userId of missing()) own.delete(userId);
   return own;
 }
 

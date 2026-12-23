@@ -41,8 +41,8 @@ test("a file and a media-server item open only for an account that may see them"
 });
 
 test("the next episode goes on in the next season and never into the specials", async () => {
-  assert.deepEqual(await nextTitle(deps(), adult, episode(1, 2)), { title: episode(2, 1), name: "S2 · E1" });
-  assert.deepEqual((await nextTitle(deps(), adult, episode(1, 1)))?.name, "S1 · E2 · Two");
+  assert.deepEqual(await nextTitle(deps(), adult, episode(1, 2)), episode(2, 1));
+  assert.deepEqual(await nextTitle(deps(), adult, episode(1, 1)), episode(1, 2));
   assert.equal(await nextTitle(deps(), adult, episode(2, 1)), undefined);
   assert.equal(await nextTitle(deps(), adult, { kind: "title", type: "movie", id: "tt1" }), undefined);
 });
@@ -62,7 +62,7 @@ test("who does not lead the party may go only to the part before or after", asyn
 test("somebody who comes while a new title is checked is checked as well", async () => {
   let people = ["ann"];
   const asked: string[] = [];
-  const own = await ownForAll(() => people, async (userId) => {
+  const own = await ownForAll(() => people, () => 1, async (userId) => {
     asked.push(userId);
     people = ["ann", "bob"];
     return userId === "bob" ? undefined : { title: episode(1, 2), name: userId };
@@ -77,4 +77,13 @@ test("an answer found under rights that have changed since does not count", asyn
   assert.equal(await underOneSetOfRights(() => version, async () => { if (answers.length === 2) version = 2; return answers.shift(); }), "new");
   assert.equal(await underOneSetOfRights(() => version, async () => { version += 1; return "never settled"; }), undefined);
   assert.equal(await underOneSetOfRights(() => undefined, async () => "signed out"), undefined);
+});
+
+test("a right withdrawn while the others are asked takes the answer back", async () => {
+  const rights = { ann: 1, bob: 1 };
+  const own = await ownForAll(() => ["ann", "bob"], (userId) => rights[userId as "ann" | "bob"], async (userId) => {
+    if (userId === "bob") { await new Promise((resolve) => setTimeout(resolve, 5)); rights.ann = 2; }
+    return userId === "ann" && rights.ann === 2 ? undefined : { title: episode(1, 2), name: userId };
+  });
+  assert.deepEqual([...own.keys()], ["bob"]);
 });

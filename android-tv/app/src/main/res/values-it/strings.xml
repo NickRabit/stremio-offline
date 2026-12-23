@@ -919,6 +919,7 @@
   <string name="party_did_control">%1$s ha cambiato chi controlla la riproduzione</string>
   <string name="party_alone">In pausa solo per te. Gli altri continuano.</string>
   <string name="party_other_cut">La tua versione ha una durata diversa da quella dell’host; le immagini potrebbero non coincidere.</string>
+  <string name="player_choose_other_source">Scegli un\'altra sorgente</string>
   <string name="party_ended">La visione insieme è terminata.</string>
   <string name="party_no_access">Il tuo account non può riprodurre questo titolo, quindi non sei più con gli altri.</string>
   <string name="err_party_title">Il tuo account non può aprire ciò che gli altri stanno guardando.</string>

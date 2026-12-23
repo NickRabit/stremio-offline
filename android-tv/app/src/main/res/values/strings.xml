@@ -919,6 +919,7 @@
   <string name="party_did_control">%1$s changed who controls playback</string>
   <string name="party_alone">Paused only for you. The others go on.</string>
   <string name="party_other_cut">Your version is not as long as the host’s, so the pictures may not match.</string>
+  <string name="player_choose_other_source">Choose another source</string>
   <string name="party_ended">Watching together has ended.</string>
   <string name="party_no_access">Your account cannot play this title, so you left the others.</string>
   <string name="err_party_title">Your account cannot open what this party is playing.</string>

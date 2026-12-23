@@ -36,10 +36,18 @@ import androidx.media3.test.utils.TestExoPlayerBuilder
 import cz.stremiooffline.tv.data.IntroSegmentsDto
 import cz.stremiooffline.tv.data.LibraryTitleDto
 import cz.stremiooffline.tv.data.LiveTitle
+import cz.stremiooffline.tv.data.LiveAction
+import cz.stremiooffline.tv.data.LiveApi
+import cz.stremiooffline.tv.data.LiveEvent
+import cz.stremiooffline.tv.data.LiveResult
+import cz.stremiooffline.tv.data.LiveStateDto
+import cz.stremiooffline.tv.data.SettingsResponse
+import cz.stremiooffline.tv.ui.player.TagStillWatching
 import cz.stremiooffline.tv.data.LiveTitleDto
 import cz.stremiooffline.tv.data.NextFileDto
 import cz.stremiooffline.tv.data.PartyCodeDto
 import cz.stremiooffline.tv.data.PartyCommand
+import cz.stremiooffline.tv.data.PartyDeedDto
 import cz.stremiooffline.tv.data.PartyDto
 import cz.stremiooffline.tv.data.PartyEvent
 import cz.stremiooffline.tv.data.PartyMemberDto
@@ -56,6 +64,7 @@ import cz.stremiooffline.tv.live.LocalLiveReceiver
 import cz.stremiooffline.tv.playback.CatalogueNext
 import cz.stremiooffline.tv.playback.Progress
 import cz.stremiooffline.tv.ui.FakeTvApi
+import cz.stremiooffline.tv.ui.catalog.TagSourcesPanel
 import cz.stremiooffline.tv.ui.detail.PlayTarget
 import cz.stremiooffline.tv.ui.player.PlayerScreen
 import cz.stremiooffline.tv.ui.player.TAG_OSD_NEXT
@@ -171,12 +180,24 @@ class PartyPlayerTest {
       if (sourceId.endsWith("E1.mkv")) NextFileDto(path = "Show/E2.mkv", title = "Show · E2") else null
   }
 
+  private class Phone : LiveApi {
+    val events = Channel<LiveEvent>(Channel.UNLIMITED)
+    val replies = mutableListOf<LiveResult>()
+    override fun liveEvents(): Flow<LiveEvent> = flow {
+      emit(LiveEvent.Hello)
+      for (event in events) emit(event)
+    }
+    override suspend fun liveReply(id: String, result: LiveResult, state: LiveStateDto?) { replies += result }
+    override suspend fun liveReport(state: LiveStateDto?) = Unit
+  }
+
   private val scope = CoroutineScope(Job() + Dispatchers.Main.immediate)
   private val api = Server().apply {
     startAnswer = PlaybackDescriptorDto(id = "p1", url = "/film.mp4", duration = 3600.0)
   }
   private val room = PartyRoom(api, scope, mayStart = true)
-  private val receiver = LiveReceiver(api, scope, room)
+  private val phone = Phone()
+  private val receiver = LiveReceiver(phone, scope, room)
   private var shown by mutableStateOf(true)
   private lateinit var player: ExoPlayer
 
@@ -387,6 +408,31 @@ class PartyPlayerTest {
   }
 
   @Test
+  fun `a version of another length is said over the picture and OK opens the sources`() {
+    together(versions) { it.copy(host = false, canControl = true, duration = 3560.0) }
+    compose.runOnUiThread { api.change(state = "playing", position = 700.0) }
+    until("runs") { player.isPlaying && player.currentPosition > 700_000 }
+    until("said") { there(TAG_PLAYER_SKIP) }
+    compose.onNodeWithText("not as long as the host", substring = true).assertExists()
+    compose.onNodeWithTag(TAG_PLAYER_SKIP).assertTextContains("Choose another source")
+    until("the controls are gone") { !there(TAG_OSD_PLAY) }
+    compose.runOnUiThread { api.commands.clear() }
+    key(Key.DirectionCenter)
+    assertTrue(there(TagSourcesPanel))
+    assertEquals(emptyList<PartyCommand>(), api.commands)
+  }
+
+  @Test
+  fun `a few seconds and the host's own version are not worth a word`() {
+    together(versions) { it.copy(host = false, duration = 3597.0) }
+    pass(4_000)
+    assertFalse(there(TAG_PLAYER_SKIP))
+    compose.runOnUiThread { api.change(api.party.copy(host = true, duration = 3000.0)) }
+    pass(4_000)
+    assertFalse(there(TAG_PLAYER_SKIP))
+  }
+
+  @Test
   fun `another version stays paused where the viewer paused only for themselves`() {
     api.startAnswers["other"] = PlaybackDescriptorDto(id = "p2", url = "/other.mp4", duration = 3600.0)
     together(versions) { it.copy(host = false, canControl = false, control = "host") }
@@ -421,6 +467,86 @@ class PartyPlayerTest {
     assertEquals(api.now(), place(), 0.5)
     assertTrue(shown)
     assertEquals(0, api.left)
+  }
+
+  private val ann = "Ann"
+  private fun seek(revision: Int, position: Double, by: String) {
+    val seq = (api.party.last?.seq ?: 0) + 1
+    api.change(api.party.copy(last = PartyDeedDto(seq, by, "seek")), position = position, revision = revision)
+  }
+
+  @Test
+  fun `a newer move of somebody else is not undone by a step made just before it`() {
+    together()
+    compose.runOnUiThread { api.commands.clear() }
+    key(Key.MediaFastForward)
+    compose.runOnUiThread { seek(api.party.timeline.revision + 1, 1_500.0, ann) }
+    pass(1_500)
+    assertEquals(emptyList<PartyCommand>(), api.commands)
+    until("is there") { abs(player.currentPosition / 1000.0 - 1_500) < 0.3 }
+    key(Key.MediaFastForward)
+    pass(1_500)
+    assertEquals(1, api.commands.count { it is PartyCommand.Seek })
+  }
+
+  @Test
+  fun `a report that got lost or was overtaken is sent again`() {
+    together()
+    until("ready is reported") { api.statuses.lastOrNull() == PartyStatus.Ready }
+    pass(2_500)
+    compose.runOnUiThread {
+      api.statuses.clear()
+      api.party = api.party.copy(members = api.party.members.map { it.copy(status = "loading") })
+      api.line.trySend(PartyEvent.View(api.party))
+    }
+    until("said again") { PartyStatus.Ready in api.statuses }
+  }
+
+  @Test
+  fun `leaving while the picture only waits for the others plays on`() {
+    together()
+    compose.runOnUiThread { api.change(state = "waiting") }
+    pass(500)
+    assertFalse(plays())
+    compose.runOnUiThread { room.leave() }
+    until("plays on") { player.isPlaying }
+  }
+
+  @Test
+  fun `leaving a paused party leaves the picture paused`() {
+    together()
+    compose.runOnUiThread { room.leave() }
+    pass(2_000)
+    assertFalse(plays())
+  }
+
+  @Test
+  fun `a seek from the phone answers Still watching for everybody`() {
+    api.settingsValue = SettingsResponse(stillWatching = "2")
+    together { it.copy(next = "Show · E2") }
+    scope.launch { receiver.run() }
+    compose.runOnUiThread { api.change(state = "playing", position = 3_598.0) }
+    until("the next one follows by itself") { api.startedSources.lastOrNull() == "src:Show/E2.mkv" && player.isPlaying && !room.advancing }
+    compose.runOnUiThread { api.change(api.party.copy(next = "Show · E3"), state = "playing", position = 3_598.0) }
+    until("asked") { there(TagStillWatching) }
+    until("paused for all") { api.party.timeline.paused }
+    phone.events.trySend(LiveEvent.Command("cmd-00001", receiver.state()!!.playId, LiveAction.Seek(1_000.0)))
+    until("accepted") { phone.replies == listOf(LiveResult.Accepted) }
+    until("goes on there") { player.isPlaying && abs(player.currentPosition / 1000.0 - api.now()) < 0.5 && api.now() < 1_100 }
+    assertFalse(there(TagStillWatching))
+  }
+
+  @Test
+  fun `an offer the host takes away gives the remote back`() {
+    together { it.copy(host = false, next = "Show 2") }
+    compose.runOnUiThread { api.change(state = "playing", position = 3_598.0) }
+    until("offered") { there(TagNextCard) }
+    compose.runOnUiThread { api.change(api.party.copy(canControl = false, control = "host"), state = "paused", position = 3_000.0) }
+    until("gone") { !there(TagNextCard) }
+    pass(500)
+    key(Key.DirectionDown)
+    pass(300)
+    compose.onNodeWithTag(TAG_OSD_PLAY).assertIsFocused()
   }
 
   @Test

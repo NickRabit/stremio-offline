@@ -8,6 +8,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -51,7 +52,8 @@ private const val MOVED_MS = 1_500L
 /** The player says within this time that it will not change its speed. */
 private const val RATE_REFUSED_MS = 1_000L
 private const val PAUSED_AWAKE_MS = 20 * 60_000L
-private const val CUT = 0.01
+/** Seconds. Two files of the same cut hardly differ in length. */
+private const val CUT_S = 5.0
 
 /** The titles the server can be asked to name for the others, the best one first. */
 internal fun partyTitles(target: PlayTarget): List<LiveTitle> = listOfNotNull(
@@ -93,6 +95,12 @@ class PartySeat internal constructor(
   /** Where the viewer is moving to; the server has not said so yet. */
   private var moving by mutableStateOf<Double?>(null)
   private var steps: Job? = null
+  /** Counts the moves of the others. A step made here just before one is not taken any more. */
+  var overtaken by mutableIntStateOf(0)
+    private set
+  private var seen: PartyDto? = null
+  /** Whether the film was meant to run here, as long as the party was. */
+  private var running = false
   internal var awake by mutableStateOf(false)
 
   private val driver = PartyDriver(this, scope, { room?.now() ?: 0L }, ::report)
@@ -115,9 +123,14 @@ class PartySeat internal constructor(
 
   fun paused(own: Boolean): Boolean = party?.takeIf { !apart }?.timeline?.paused ?: own
 
-  /** This version is not as long as the host's, so the pictures cannot match. */
-  fun otherCut(duration: Double): Boolean =
-    party?.duration?.let { it > 0 && duration > 0 && abs(it - duration) / it > CUT } == true
+  /** The two lengths when this version is not as long as the host's, so the pictures cannot match. */
+  fun otherCut(duration: Double): Pair<Long, Long>? = party?.takeIf { !it.host }?.duration
+    ?.takeIf { it > 0 && duration > 0 && abs(it - duration) > CUT_S }
+    ?.let { it.toLong() to duration.toLong() }
+
+  /** Another source is being offered because of it. */
+  var cutOffered by mutableStateOf(false)
+    internal set
 
   fun nextOf(own: NextEpisode?): NextEpisode? {
     val now = party ?: return own
@@ -202,9 +215,24 @@ class PartySeat internal constructor(
   }
 
   internal fun followed() {
-    val line = party?.timeline ?: return
+    val now = party ?: return
+    val line = now.timeline
+    val before = seen
+    seen = now
+    if (before != null && before.id == now.id && moved(before, now)) {
+      steps?.cancel()
+      overtaken++
+    }
+    running = !line.paused && !apart
     moving = null
     driver.follow(line)
+  }
+
+  private fun moved(before: PartyDto, now: PartyDto): Boolean {
+    if (before.own.title != now.own.title) return true
+    val last = now.last ?: return false
+    return before.timeline.revision != now.timeline.revision && last.seq != before.last?.seq &&
+      last.deed in setOf("seek", "title") && last.by != now.members.find { it.you }?.name
   }
 
   internal fun opened() {
@@ -227,6 +255,9 @@ class PartySeat internal constructor(
 
   internal fun over() {
     driver.stop()
+    // The party is over for this device while the picture only waited to be in step.
+    if (running && room?.view == null && !player.playWhenReady && !ended() && !failed()) run()
+    running = false
     apart = false
     driver.apart(false)
     panelOpen = false
@@ -236,6 +267,7 @@ class PartySeat internal constructor(
 
   private fun goApart(on: Boolean) {
     apart = on
+    running = !on && party?.timeline?.paused == false
     if (on) player.pause()
     driver.apart(on)
   }
@@ -262,11 +294,14 @@ class PartySeat internal constructor(
     val line = party?.timeline ?: return
     val duration = controller.state.value.duration
     val what = Triple(line.revision, status, duration.toLong())
-    if (reported == what) return
     val now = SystemClock.elapsedRealtime()
+    // Reports may overtake each other on the way, so what the server shows is what counts.
+    val known = party?.members?.find { it.you }?.status == status.wire
+    if (reported == what && (known || now - reportedAt < REPORT_AGAIN_MS)) return
     // The same thing again only after a while, when the last attempt got lost.
     if (reporting == what && now - reportedAt < REPORT_AGAIN_MS) return
     reporting = what
+    if (reported != what) reported = null
     reportedAt = now
     scope.launch {
       if (room.report(status, line.revision, duration.takeIf { it > 0 }) && reporting == what) reported = what

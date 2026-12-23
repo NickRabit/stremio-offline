@@ -40,6 +40,7 @@ let notes: string[];
 let session: Record<string, unknown>;
 let party: ReturnType<typeof useParty>;
 let playing: boolean;
+let failing: boolean;
 let rate: number;
 
 const flush = async () => { for (let pass = 0; pass < 8; pass += 1) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); }); };
@@ -83,6 +84,7 @@ beforeEach(() => {
   listed = []; started = []; refused = []; commands = []; reports = []; changes = []; plays = []; progress = []; requests = []; opened = []; notes = [];
   session = {};
   playing = false;
+  failing = false;
   rate = 1;
   stream = undefined;
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -119,7 +121,7 @@ beforeEach(() => {
     }
     if (path === "/api/parties/join") return json({ id: "p1" });
     if (path === "/api/parties/p1/code") return json({ code: "WXYZ2345", expiresIn: 600 });
-    if (path === "/api/parties/p1/command") { commands.push(body); return json({ timeline: view().timeline }); }
+    if (path === "/api/parties/p1/command") { commands.push(body); return failing ? json({ error: "no" }, 500) : json({ timeline: view().timeline }); }
     if (path === "/api/parties/p1/member" && method === "PUT") { reports.push(body); return json({ timeline: view().timeline }); }
     if (path === "/api/parties/p1/member") return new Response(null, { status: 204 });
     if (path === "/api/parties/p1") { changes.push(body); return new Response(null, { status: 204 }); }
@@ -246,7 +248,8 @@ describe("Watching together", () => {
     localStorage.setItem("party", JSON.stringify({ account: "ann", id: "p1" }));
     listed = [{ id: "p1", own: { title: film, name: "Night Harbour" }, here: true, members: ["Ann", "Ben"] }];
     await mount();
-    await show();
+    await later(500);
+    await show({ members: view().members.map((member) => ({ ...member, status: "loading" })) });
     expect(bar()?.textContent).toContain("Watching: Ben");
     // Its account may be watching on another device, which records then.
     expect(reports.at(-1)).toMatchObject({ status: "apart" });
@@ -258,7 +261,47 @@ describe("Watching together", () => {
     act(() => root.unmount());
     root = createRoot(host);
     await mount();
+    await later(500);
     expect(requests).toEqual([]);
+  });
+
+  it("leaves the party to the tab that is in it, and gives it up to one that takes it", async () => {
+    const other = new BroadcastChannel("party");
+    const busy = ({ data }: MessageEvent) => { if (data.asked === "p1") other.postMessage({ taken: "p1" }); };
+    try {
+      other.addEventListener("message", busy);
+      localStorage.setItem("party", JSON.stringify({ account: "ann", id: "p1" }));
+      listed = [{ id: "p1", own: { title: film, name: "Night Harbour" }, here: true, members: ["Ann", "Ben"] }];
+      await mount();
+      await later(500);
+      expect(requests).not.toContain("GET /api/live");
+      other.removeEventListener("message", busy);
+      await start();
+      expect(party.party?.id).toBe("p1");
+      other.postMessage({ taken: "p1" });
+      await later(50);
+      expect(party.party).toBeNull();
+      expect(requests).not.toContain("DELETE /api/parties/p1/member");
+      expect(localStorage.getItem("party")).toContain("p1");
+    } finally { other.close(); }
+  });
+
+  it("answers whoever asked to start when the choice is closed", async () => {
+    listed = [{ id: "p1", own: { title: film, name: "Night Harbour" }, here: false, members: ["Ann"] }];
+    await mount();
+    let answer: boolean | undefined;
+    await act(async () => { void party.start({ title: film, position: 0 }).then((value) => { answer = value; }); });
+    await flush();
+    await click(button("Close"));
+    expect(answer).toBe(false);
+  });
+
+  it("still follows when the first message comes late", async () => {
+    await mount();
+    await act(async () => { void party.start({ title: film, position: 60 }); });
+    await later(3_300);
+    await show();
+    expect(party.owns([film])).toBe(true);
   });
 
   it("is not offered to a child, who may still join", async () => {
@@ -346,6 +389,96 @@ describe("The player in a party", () => {
       await click(button("Copy the link"));
       expect(document.querySelector("#player-party [role=alert]")?.textContent).toContain("http://nas.example:8080/?party=ABCD2345");
     } finally { page.reconfigure({ url: before }); }
+  });
+
+  it("says over the picture that the version is of another length than the host's, once, and offers another", async () => {
+    let asked = 0;
+    const sources = { lead: [row()], leadLabel: "This one", groups: [], onOpen: () => { asked += 1; }, onSwitch: () => undefined };
+    const guest = { host: false, duration: 3580 };
+    const hint = () => document.querySelector(".player-hint")?.textContent ?? "";
+    await together(guest, { sources });
+    await later(1_600);
+    expect(hint()).toContain("not as long as the host");
+    await click(button("Choose another source"));
+    expect(asked).toBe(1);
+    expect(document.querySelector("#player-sources")).toBeTruthy();
+    await click(document.querySelector("#player-sources .player-settings-head button"));
+    await later(1_800);
+    expect(hint()).toBe("");
+    await show({ ...guest, duration: 3640 });
+    await later(1_600);
+    expect(hint()).toContain("not as long as the host");
+  });
+
+  it("keeps quiet about a few seconds and about the host's own version", async () => {
+    await together({ host: false, duration: 3597 });
+    await later(1_700);
+    expect(document.querySelector(".player-hint")).toBeNull();
+    await show({ host: true, duration: 3000 });
+    await later(1_700);
+    expect(document.querySelector(".player-hint")).toBeNull();
+  });
+
+  it("gives way to a newer move of somebody else, not to its own", async () => {
+    const seq = (last: PartyView["last"], revision: number, position: number) => ({ last, timeline: { revision, state: "paused" as const, position, at: Date.now() } });
+    await together();
+    await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })); });
+    await show(seq({ seq: 7, by: "Ben", deed: "seek" }, 2, 900));
+    await later(450);
+    expect(commands).toEqual([]);
+    await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })); });
+    await show(seq({ seq: 8, by: "Ann", deed: "seek" }, 3, 910));
+    await later(450);
+    expect(commands).toEqual([expect.objectContaining({ action: "seek", revision: 3 })]);
+    commands = [];
+    await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })); });
+    await show({ ...seq({ seq: 9, by: "Ann", deed: "title" }, 4, 0), own: { title: other, name: "Other" } });
+    await later(450);
+    expect(commands).toEqual([]);
+  });
+
+  it("asks again after a report that got lost or was overtaken", async () => {
+    await together();
+    const before = reports.length;
+    await show({ members: view().members.map((member) => ({ ...member, status: "loading" })) });
+    await later(2_600);
+    expect(reports.length).toBeGreaterThan(before);
+    expect(reports.at(-1)).toMatchObject({ status: "ready" });
+  });
+
+  it("plays on when one leaves while the picture only waits for the others", async () => {
+    await together();
+    await show({ timeline: { revision: 2, state: "waiting", position: 60, at: Date.now() }, waitingFor: ["Ben"] });
+    expect(playing).toBe(false);
+    await act(async () => { void party.leave(); });
+    await flush();
+    expect(playing).toBe(true);
+  });
+
+  it("asks Still watching? after episodes that followed by themselves, and does not count one that failed", async () => {
+    const line = { state: "playing" as const, position: 3600, at: Date.now() };
+    const offered = () => document.querySelector(".player-up-next");
+    const ended = async () => { await act(async () => { video().dispatchEvent(new Event("ended")); }); await flush(); };
+    await together({ next: "S1 · E2", timeline: { revision: 1, ...line } }, { autoNext: true, upNextAt: "end", stillWatching: "2" });
+    failing = true;
+    await ended();
+    expect(offered()).not.toBeNull();
+    await later(5_300);
+    expect(commands.at(-1)).toMatchObject({ action: "next" });
+    failing = false;
+    await ended();
+    expect(offered()).not.toBeNull();
+    await later(5_300);
+    await show({ next: "S1 · E3", timeline: { revision: 2, ...line }, last: { seq: 5, by: "Ann", deed: "title" } });
+    await ended();
+    expect(document.querySelector(".player-still-watching")).not.toBeNull();
+  }, 30_000);
+
+  it("stays paused when one leaves a paused party", async () => {
+    await together();
+    await act(async () => { void party.leave(); });
+    await flush();
+    expect(playing).toBe(false);
   });
 
   it("goes where the time line stands and reports itself ready", async () => {

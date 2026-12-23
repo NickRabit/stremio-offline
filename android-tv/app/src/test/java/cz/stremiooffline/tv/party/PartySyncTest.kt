@@ -124,7 +124,8 @@ class PartySyncTest {
   private class Rig(val test: TestScope) {
     val film = Film()
     val reports = mutableListOf<PartyStatus>()
-    val driver = PartyDriver(film, test.backgroundScope, { test.currentTime + START }) { if (reports.lastOrNull() != it) reports += it }
+    var said = 0
+    val driver = PartyDriver(film, test.backgroundScope, { test.currentTime + START }) { said++; if (reports.lastOrNull() != it) reports += it }
     var line = PartyTimelineDto(1, "paused", 100.0, START)
     val now get() = test.currentTime + START
     val ahead get() = film.at - partyPosition(line, now)
@@ -265,9 +266,11 @@ class PartySyncTest {
     pass(500)
     driver.apart(true)
     film.playing = false
+    val before = said
     pass(10_000)
     assertFalse(film.playing)
     assertEquals(PartyStatus.Apart, reports.last())
+    assertTrue("said again, in case the first one got lost", said > before + 5)
     driver.apart(false)
     pass(2_000)
     assertTrue(film.playing)

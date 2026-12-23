@@ -61,6 +61,10 @@ const NOTICE_MS = 5_000;
 const OPENING_MS = 25_000;
 const FIRST_MS = 8_000;
 const CLOCK_MS = 60_000;
+/** Long enough for another tab to say that it is in the party. */
+const TABS_MS = 400;
+/** The other tabs of this browser. */
+const tabs = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(KEPT);
 
 const kept = (account: string): string | null => {
   try {
@@ -143,11 +147,14 @@ export function PartyProvider({ account, child, enabled, onOpen, onNotify, child
   const openedAt = useRef(-Infinity);
   const actedAt = useRef(-Infinity);
   const firstView = useRef<((here: boolean) => void) | null>(null);
+  /** Whoever asked to start a party while the choice of joining another one is open. */
+  const undecided = useRef<((started: boolean) => void) | null>(null);
+  const leaving = useRef<Promise<unknown>>(Promise.resolve());
   const serverClock = useMemo(() => new ServerClock(api.liveClock), []);
 
   useEffect(() => { clearPartyLink(); }, []);
-  const forget = useCallback(() => {
-    keep(account, null);
+  const forget = useCallback((elsewhere = false) => {
+    if (!elsewhere) keep(account, null);
     firstView.current?.(false);
     firstView.current = null;
     opened.current = null;
@@ -156,11 +163,25 @@ export function PartyProvider({ account, child, enabled, onOpen, onNotify, child
 
   const enter = useCallback((next: string, follow: boolean) => {
     keep(account, next);
+    tabs?.postMessage({ taken: next });
     setParty(null); setCode(null); setNotice(""); setAliases([]);
     setFollowing(follow);
     followingRef.current = follow;
+    if (follow) openedAt.current = performance.now();
     setId(next);
   }, [account]);
+
+  // The tabs of one browser are one device to the server: only one of them can be in the party.
+  useEffect(() => {
+    if (!tabs) return;
+    const hear = ({ data }: MessageEvent<{ taken?: string; asked?: string }>) => {
+      if (!idRef.current) return;
+      if (data.asked === idRef.current) tabs.postMessage({ taken: idRef.current });
+      else if (data.taken) forget(true);
+    };
+    tabs.addEventListener("message", hear);
+    return () => { tabs.removeEventListener("message", hear); };
+  }, [forget]);
 
   // A reload or a closed app does not leave the party; the server lets go of it after two minutes.
   useEffect(() => {
@@ -168,11 +189,16 @@ export function PartyProvider({ account, child, enabled, onOpen, onNotify, child
     const last = enabled ? kept(account) : null;
     if (!last) return;
     let left = false;
-    void api.parties().then(({ parties }) => {
-      if (left || idRef.current) return;
+    let taken = false;
+    const hear = ({ data }: MessageEvent<{ taken?: string }>) => { taken ||= data.taken === last; };
+    tabs?.addEventListener("message", hear);
+    tabs?.postMessage({ asked: last });
+    const answered = new Promise((resolve) => setTimeout(resolve, tabs ? TABS_MS : 0));
+    void Promise.all([api.parties(), answered]).then(([{ parties }]) => {
+      if (left || taken || idRef.current) return;
       if (parties.some((entry) => entry.id === last && entry.here)) enter(last, false); else keep(account, null);
     }, () => undefined);
-    return () => { left = true; };
+    return () => { left = true; tabs?.removeEventListener("message", hear); };
   }, [account, enabled]);
 
   useEffect(() => {
@@ -252,6 +278,7 @@ export function PartyProvider({ account, child, enabled, onOpen, onNotify, child
             return api.changeParty(now.id, { revision: now.timeline.revision, title: request.fallback, position: request.position });
           });
         opened.current = request.title;
+        openedAt.current = performance.now();
         setFollowing(true);
         return true;
       } catch (failure) { notifyRef.current(describeError(failure)); return false; }
@@ -259,17 +286,29 @@ export function PartyProvider({ account, child, enabled, onOpen, onNotify, child
     // Another device of this account may already be in one; joining it is what is usually meant.
     const elsewhere = (await api.parties().catch(() => ({ parties: [] }))).parties.find((entry) => !entry.here);
     if (!elsewhere) return create(request);
-    return new Promise<boolean>((resolve) => setJoining({ id: elsewhere.id, instead: () => { setJoining(null); void create(request).then(resolve); } }));
+    return new Promise<boolean>((resolve) => {
+      undecided.current?.(false);
+      undecided.current = resolve;
+      setJoining({ id: elsewhere.id, instead: () => { undecided.current = null; setJoining(null); void create(request).then(resolve); } });
+    });
+  };
+  const decided = () => {
+    setJoining(null);
+    undecided.current?.(false);
+    undecided.current = null;
   };
 
   const leave = async () => {
     const left = idRef.current;
     if (!left) return;
     forget();
-    // The last report still counts for the party: the server has to have it before this device goes.
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    await partyReportsSent();
-    await api.leaveParty(left).catch(() => undefined);
+    leaving.current = (async () => {
+      // The last report still counts for the party: the server has to have it before this device goes.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await partyReportsSent();
+      await api.leaveParty(left).catch(() => undefined);
+    })();
+    await leaving.current;
   };
 
   const value: PartyValue = {
@@ -307,9 +346,10 @@ export function PartyProvider({ account, child, enabled, onOpen, onNotify, child
   };
 
   // The others do not wait for a device without the player, nor does it record for its account.
+  const mine = party?.members.find((member) => member.you)?.status;
   useEffect(() => {
-    if (party && !following) void value.report("apart").catch(() => undefined);
-  }, [party?.id, following]);
+    if (party && !following && mine !== "apart") void value.report("apart").catch(() => undefined);
+  }, [party?.id, following, connected, mine, party?.timeline.revision]);
 
   // Following without a player happens while one is being opened. Longer than that, it failed or
   // was closed some other way, and the bar offers the way back.
@@ -324,8 +364,8 @@ export function PartyProvider({ account, child, enabled, onOpen, onNotify, child
     {children}
     {party && !following && <PartyBar party={party} connected={connected} notice={notice}
       onReturn={() => { setFollowing(true); followingRef.current = true; open(party); }} onLeave={() => void leave()}/>}
-    {joining && enabled && <JoinDialog {...joining} onClose={() => setJoining(null)} onNotify={onNotify}
-      onJoined={(next) => { setJoining(null); opened.current = null; enter(next, true); openedAt.current = performance.now(); }}/>}
+    {joining && enabled && <JoinDialog {...joining} left={() => leaving.current} onClose={decided} onNotify={onNotify}
+      onJoined={(next) => { decided(); opened.current = null; enter(next, true); }}/>}
   </PartyContext.Provider>;
 }
 
@@ -350,11 +390,13 @@ function PartyBar({ party, connected, notice, onReturn, onLeave }: {
   </div>, document.body);
 }
 
-function JoinDialog({ code: linked, id, instead, onClose, onJoined, onNotify }: {
+function JoinDialog({ code: linked, id, instead, left, onClose, onJoined, onNotify }: {
   code?: string;
   /** A party this account already watches on another device. */
   id?: string;
   instead?: () => void;
+  /** Settled once the server knows that this device left its last party. */
+  left: () => Promise<unknown>;
   onClose: () => void;
   onJoined: (id: string) => void;
   onNotify: (message: string) => void;
@@ -390,7 +432,7 @@ function JoinDialog({ code: linked, id, instead, onClose, onJoined, onNotify }: 
   });
   useEffect(() => { if (id) void inspect({ id }); else if (linked) void inspect({ code: linked }); }, []);
 
-  const joinHere = () => act(async () => { onJoined((await api.joinParty(preview!.nonce)).id); });
+  const joinHere = () => act(async () => { await left(); onJoined((await api.joinParty(preview!.nonce)).id); });
   const joinOn = (television: LiveTelevision, replace: boolean) => act(async () => {
     setReplacing(null);
     const { result } = await api.inviteTelevision(television.id, { commandId: commandId(), nonce: preview!.nonce, ...(replace ? { replace: true as const } : {}) });

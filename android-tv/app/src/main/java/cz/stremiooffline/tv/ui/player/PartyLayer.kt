@@ -53,6 +53,10 @@ import kotlinx.coroutines.android.awaitFrame
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+/** The lengths are compared once both have settled after a change of source or title. */
+private const val CUT_SETTLE_MS = 1_500L
+private const val CUT_SHOWN_MS = 12_000L
+
 const val TagPartyPanel = "party_panel"
 const val TagPartyCode = "party_code"
 const val TagPartyQr = "party_qr"
@@ -95,16 +99,37 @@ internal fun PartyLayer(seat: PartySeat, link: (String) -> String, duration: Dou
     party.timeline.waiting && party.waitingFor.isNotEmpty() -> stringResource(R.string.party_waiting_for, party.waitingFor.joinToString(", "))
     else -> null
   }
-  if (says != null && !seat.noticed) {
+  val cut = seat.otherCut(duration)
+  OfferOtherCut(seat, cut, free = says == null && !seat.noticed && !seat.panelOpen, known = duration > 0)
+  val shown = says ?: if (seat.cutOffered) stringResource(R.string.party_other_cut) else null
+  if (shown != null && !seat.noticed) {
     Box(Modifier.fillMaxSize().padding(top = 32.dp), contentAlignment = Alignment.TopCenter) {
-      Hint(says, Modifier.testTag(TagPartySays).semantics { liveRegion = LiveRegionMode.Polite })
+      Hint(shown, Modifier.testTag(TagPartySays).semantics { liveRegion = LiveRegionMode.Polite })
     }
   }
   val room = seat.room
   if (!seat.panelOpen || room == null) return
   val closed by rememberUpdatedState(onPanelClosed)
   DisposableEffect(Unit) { onDispose { closed() } }
-  PartyPanel(seat, party, room, link, seat.otherCut(duration))
+  PartyPanel(seat, party, room, link, cut != null)
+}
+
+/** Says it once for each pair of lengths, when nothing else is being said. */
+@Composable
+private fun OfferOtherCut(seat: PartySeat, cut: Pair<Long, Long>?, free: Boolean, known: Boolean) {
+  var said by remember { mutableStateOf<Pair<Long, Long>?>(null) }
+  LaunchedEffect(cut, free, known) {
+    if (known && cut == null) said = null
+    if (cut == null || !free || said == cut) return@LaunchedEffect
+    delay(CUT_SETTLE_MS)
+    seat.cutOffered = true
+    try {
+      delay(CUT_SHOWN_MS)
+      said = cut
+    } finally {
+      seat.cutOffered = false
+    }
+  }
 }
 
 @Composable

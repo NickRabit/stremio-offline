@@ -1258,6 +1258,11 @@ fun PlayerScreen(
   // The end offers the next episode; a film or the last episode hands the screen back to the
   // detail instead of leaving the viewer on its last frame.
   LaunchedEffect(ended, offeredNext, nextPending, advancing, state.error, seat.waitsForHost) {
+    // The host has just kept the control for themselves, and the offer went with it.
+    if (nextCard && offeredNext == null && seat.party != null) {
+      nextCard = false
+      reclaimFocus++
+    }
     if (!ended || advancing || state.error != null || seat.waitsForHost) return@LaunchedEffect
     when (endAction(offeredNext != null, nextPending)) {
       EndAction.OfferNext -> offerNext()
@@ -1548,14 +1553,14 @@ fun PlayerScreen(
     SegmentKind.Intro -> stringResource(R.string.player_skip_intro)
     SegmentKind.Recap -> stringResource(R.string.player_skip_recap)
     SegmentKind.Outro -> stringResource(R.string.player_skip_outro)
-    null -> null
+    null -> if (seat.cutOffered && offeredSources.size > 1) stringResource(R.string.player_choose_other_source) else null
   }
   val skip = segment?.let { active ->
     {
       if (active.kind == SegmentKind.Outro && offeredNext != null) askNext()
       else if (!seat.seekAll(active.range.end)) controller.seekTo(active.range.end)
     }
-  }
+  } ?: if (skipLabel != null) ({ openSources() }) else null
   // Both panels act on the running session, so their buttons wait for it: a choice made before
   // the first descriptor lands would be dropped.
   val sourcesShown = state.started && (offeredSources.isNotEmpty() || sourcesAsking)
@@ -1577,9 +1582,10 @@ fun PlayerScreen(
     steered = steered,
     moving = { controller.movingOnServer },
     seekKept = state.seekKept,
+    overtaken = seat.overtaken,
     trackKept = state.trackKept,
     sourceKept = sourceKept,
-    modal = tracksOpen || diagnosticsOpen || sourcesOpen || qualityOpen || chaptersOpen || nextCard || stillAsk || seat.panelOpen || state.error != null,
+    modal = tracksOpen || diagnosticsOpen || sourcesOpen || qualityOpen || chaptersOpen || (nextCard && offeredNext != null) || stillAsk || seat.panelOpen || state.error != null,
     // The timeline takes the target at once: a press inside the next poll would otherwise be
     // counted from the old place.
     onSeek = seek@{

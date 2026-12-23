@@ -870,6 +870,7 @@ party.did.host
 party.did.control
 party.alone
 party.otherCut
+player.chooseOtherSource
 party.ended
 party.noAccess
 err.partyTitle

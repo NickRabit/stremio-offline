@@ -959,6 +959,7 @@
   <string name="party_did_control">%1$s mění, kdo ovládá přehrávání</string>
   <string name="party_alone">Pozastaveno jen u vás. Ostatní pokračují.</string>
   <string name="party_other_cut">Vaše verze je jinak dlouhá než u hostitele, takže obraz nemusí sedět.</string>
+  <string name="player_choose_other_source">Vybrat jiný zdroj</string>
   <string name="party_ended">Společné sledování skončilo.</string>
   <string name="party_no_access">Váš účet tento titul přehrát nemůže, proto už nesledujete s ostatními.</string>
   <string name="err_party_title">Váš účet nemůže otevřít to, co ostatní sledují.</string>

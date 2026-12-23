@@ -478,8 +478,9 @@ account on this server: browsers, phones and televisions with the
   can watch there or on a television of their account. Somebody without access
   to the title is refused and does not learn what it was.
 - Every device plays its **own source**, chosen for its own account. Two devices
-  mean two streams, possibly two conversions. When the lengths differ, the
-  player says that it may be a different cut; the scenes then do not match.
+  mean two streams, possibly two conversions. When yours is more than five
+  seconds longer or shorter than the host's, the player says so over the
+  picture and offers another source; the scenes may then not match.
 - The panel lists who is watching. Where your own account is there on more than
   one device, it names the device too; **Invite** brings the code back.
 - Pause, seek, **Skip intro** and the next episode apply to everyone, and the

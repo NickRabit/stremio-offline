@@ -41,6 +41,10 @@ export interface OwnTitle {
 
 export interface PartyDevice { key: string; userId: string; sid: string; name: string; child: boolean; label?: string }
 
+/** One for everybody, as accounts may see different lists of episodes. `names` has only the accounts
+ *  that may open it. */
+export interface PartyNext { title: LiveTitle; names: ReadonlyMap<string, string> }
+
 export const MEMBER_STATUSES = ["loading", "ready", "stalled", "apart"] as const;
 export type MemberStatus = (typeof MEMBER_STATUSES)[number];
 export interface MemberReport { revision: number; status: MemberStatus; duration?: number }
@@ -82,8 +86,7 @@ interface Party {
   emptySince?: number;
   code?: { value: string; until: number };
   last?: { seq: number; by: string; deed: PartyDeed };
-  /** One for everybody: accounts may see different lists of episodes. */
-  next?: { title: LiveTitle; name: string };
+  next?: PartyNext;
 }
 
 export interface PartyView {
@@ -239,7 +242,7 @@ export class PartyRegistry {
     if (!before && party.members.size >= PARTY_MAX_MEMBERS) throw full();
     this.leaveAll(device, party.id);
     if (before) {
-      Object.assign(before, { sid: device.sid, own, status: "loading", revision: 0, alone: party.timeline.state === "playing" });
+      Object.assign(before, { sid: device.sid, child: device.child, own, status: "loading", revision: 0, alone: party.timeline.state === "playing" });
       this.publish(party);
       return before.id;
     }
@@ -302,11 +305,14 @@ export class PartyRegistry {
     party.title = title;
     delete party.next;
     if (input.source) party.source = input.source; else delete party.source;
-    for (const entry of [...party.members.values()]) {
+    const refused: Member[] = [];
+    for (const entry of party.members.values()) {
       delete entry.duration;
       const theirs = own.get(entry.userId);
-      if (theirs) entry.own = theirs; else this.remove(party, entry, "access");
+      if (theirs) entry.own = theirs; else refused.push(entry);
     }
+    // Nobody is told before the new place stands: the new title at the old one would be opened there.
+    for (const entry of refused) this.remove(party, entry, "access", true);
     if (!this.parties.has(party.id)) throw gone();
     this.move(party, input.position ?? 0, true);
     this.note(party, member.name, "title");
@@ -323,9 +329,21 @@ export class PartyRegistry {
     return [...new Set([...this.need(partyId).members.values()].map((entry) => entry.userId))];
   }
 
-  setNext(partyId: string, title: LiveTitle, next: { title: LiveTitle; name: string } | undefined): void {
+  /** What plays now, with the title that follows once it is known. */
+  playing(partyId: string): { title: LiveTitle; next?: LiveTitle } {
+    const { title, next } = this.need(partyId);
+    return { title, ...(next ? { next: next.title } : {}) };
+  }
+
+  ids(): string[] {
+    return [...this.parties.keys()];
+  }
+
+  setNext(partyId: string, title: LiveTitle, next: PartyNext | undefined): void {
     const party = this.parties.get(partyId);
-    if (party?.title !== title || party.next?.name === next?.name) return;
+    if (party?.title !== title) return;
+    const said = (entry: PartyNext | undefined) => entry && JSON.stringify([entry.title, [...entry.names].sort()]);
+    if (said(party.next) === said(next)) return;
     if (next) party.next = next; else delete party.next;
     this.publish(party);
   }
@@ -403,8 +421,9 @@ export class PartyRegistry {
     const member = party && this.of(party, device);
     if (!party || !member) return { record: true, final: true };
     const own = [...party.members.values()].filter((entry) => entry.userId === member.userId && entry.connected).sort((a, b) => a.order - b.order);
-    const chosen = own.find((entry) => entry.status === "ready" && !entry.alone) ?? own[0] ?? member;
-    return { record: chosen.id === member.id, final: own.every((entry) => entry.id === member.id) };
+    // One that is apart may have no player at all, so it neither records for the others nor ends for them.
+    const chosen = own.find((entry) => entry.status === "ready" && !entry.alone) ?? own.find((entry) => entry.status !== "apart") ?? member;
+    return { record: chosen.id === member.id, final: own.every((entry) => entry.id === member.id || entry.status === "apart") };
   }
 
   size(): { parties: number; members: number } {
@@ -526,14 +545,14 @@ export class PartyRegistry {
     party.waitFor = member.id;
   }
 
-  private remove(party: Party, member: Member, reason: PartyEnd): void {
+  private remove(party: Party, member: Member, reason: PartyEnd, quiet = false): void {
     if (!party.members.delete(member.id)) return;
     this.runtime.tell(member.id, "party-end", { reason });
     this.runtime.release?.(member.id);
     if (!party.members.size) { this.end(party); return; }
     this.note(party, member.name, reason === "access" ? "refused" : "left");
     if (member.id === party.hostId) this.handOver(party);
-    if (!this.parties.has(party.id)) return;
+    if (quiet || !this.parties.has(party.id)) return;
     this.settle(party);
     this.publish(party);
   }
@@ -586,12 +605,13 @@ export class PartyRegistry {
     const stalled = missing.filter((member) => member.id === party.waitFor);
     const waiting = stalled.length ? stalled : missing;
     const duration = party.members.get(party.hostId)?.duration;
+    const next = party.next?.names.get(viewer.userId);
     const device = (member: Member) => member.userId === viewer.userId && members.some((other) => other !== member && other.userId === member.userId) ? member.label : undefined;
     return {
       id: party.id, you: viewer.id, host: viewer.id === party.hostId, canControl: this.controls(party, viewer),
       canInvite: !viewer.child, control: party.control, own: viewer.own,
       ...(party.source ? { source: party.source } : {}),
-      ...(party.next ? { next: party.next.name } : {}),
+      ...(next ? { next } : {}),
       timeline: line,
       ...(duration ? { duration } : {}),
       waitingFor: waiting.map((member) => [member.name, device(member)].filter(Boolean).join(" · ")),

@@ -94,7 +94,7 @@ metadata store, or scheduler for each platform.
 | Implemented | Second subtitle language | A second subtitle language per account (English by default, or none) used when the first is missing anywhere: the first language from the file or an addon wins over the second, the second over nothing. An optional subtitle menu that lists only the two languages, with Off, the current track, untagged tracks and a **More languages** row always there, on the web, desktop and Android TV (0.7.270). See [Audio tracks and subtitles](playback.md#audio-tracks-and-subtitles). |
 | Implemented | Zoom and crop in the player | **Fill screen** crops a 21:9 or 4:3 picture to fill a 16:9 screen: on the web and desktop since #291, on Android TV in the Quality panel since 0.7.277, kept per television. A custom **Zoom** from off to 150 % in 5 % steps on top of it, kept per browser and per television and off by default, as the owner approved on 2026-12-19 (0.7.293). See [Player controls](playback.md#player-controls). |
 | Implemented | Smaller player and library extras | The owner declined the long press that turns subtitles on or off on the television and premieres of unfollowed library series in the calendar on 2026-12-19. The clock in the web player shipped in 0.7.278, the status per title on the web in 0.7.279 and on Android TV in 0.7.280. See [Rechecked on 2026-12-17](#rechecked-on-2026-12-17). |
-| In progress | Send to the television; watch together | Pick a title on the phone and play it on the TV app with the phone as a remote; two devices playing in step. Approved by the owner on 2026-12-19; larger work, after the items above. The design was approved on 2026-12-22 and sending to the television shipped in 0.7.296; watching together is built, not released yet: [Specification](send-to-tv-watch-together-spec.md). |
+| Implemented | Send to the television; watch together | **Play on TV** opens a title on the Android TV app and turns the phone into its remote (0.7.296). **Watch together** keeps up to eight devices on one title in step, each on its own account and source, on the web, desktop and Android TV (0.8.0). See [Play on the television](playback.md#playing-on-a-television) and [Watching together](playback.md#watching-together); [specification](send-to-tv-watch-together-spec.md). |
 | Implemented | Several authenticator apps | Up to five named authenticator apps per account for two-factor sign-in: add one with a code from another app or a recovery code, remove one without touching the rest. See [Accounts](users.md#two-factor-sign-in) and [two-factor-apps-spec.md](two-factor-apps-spec.md). |
 | Implemented | Two-factor sign-in | Authenticator-app codes with recovery codes, optional for adults and mandatory for administrators when chosen; recovery through `ADMIN_PASSWORD_RESET` and the desktop's **Recover an account…**, which since 0.7.176 needs the account's own one-time desktop recovery key. The Android TV app asks for the code itself after the password (0.7.174). See [Accounts](users.md#two-factor-sign-in). |
 | Implemented | Reload after a server update | An open tab, the iPhone home-screen app and the desktop's remote window notice a new server version and reload once at the next safe change of screen, never during playback, with a dialog open or with unsaved text (0.7.172). |
@@ -128,6 +128,14 @@ proposed changes.
 
 Shipped in `main`; implementation details live in the linked guides.
 
+- **Watching together** (0.8.0): up to eight devices play one title in step,
+  each signed in to its own account and with its own source; invited by a code
+  or a QR link, with one recorder of progress per account and an optional
+  *Only I control playback*. Web, desktop and Android TV.
+  [Watching together](playback.md#watching-together).
+- **Play on TV** (0.7.296): a title chosen on the phone opens on the Android TV
+  app and the phone becomes its remote, with audio, subtitles and source.
+  [Playback](playback.md#playing-on-a-television).
 - **A status per title** (0.7.279): watching, planned, finished or dropped
   from a menu in every title detail, derived from playback, favourites and
   watched marks until one is chosen; the library filters by it, and a
@@ -1083,10 +1091,9 @@ power settings allow.
 ### Watch together, as the others do it
 
 NuvioTV 1.1 joins a watch party by scanning a QR code, previews it before
-joining and lets a late viewer catch up. When
-[watch together](#direction-and-delivery-order) is taken up, reuse the TV
-sign-in pairing pattern (short code, QR link, explicit confirmation) rather
-than inventing another invitation flow.
+joining and lets a late viewer catch up. [Watching together](playback.md#watching-together),
+shipped in 0.8.0, does the same with the pattern of the TV sign-in: a short code, a QR
+link and an explicit confirmation.
 
 ### Rechecked on 2026-11-29
 

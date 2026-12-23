@@ -261,15 +261,17 @@ class PartyRoom(
     scope.launch {
       try {
         // One after another, so that the last one asked for is the last one the server hears of.
-        val id = joining.withLock { api.joinParty(nonce) }
-        AppLog.info("Joined a party")
-        val here = view?.takeIf { it.id == id && connected }
-        if (here == null) {
-          enter(id)
-        } else if (!seated && !opening) {
-          here.own.title.title()?.let { title ->
-            opened = title
-            open(title, here.source)
+        joining.withLock {
+          val id = api.joinParty(nonce)
+          AppLog.info("Joined a party")
+          val here = view?.takeIf { it.id == id && connected }
+          if (here == null) {
+            enter(id)
+          } else if (!seated && !opening) {
+            here.own.title.title()?.let { title ->
+              opened = title
+              open(title, here.source)
+            }
           }
         }
       } catch (error: ApiError) {
@@ -370,10 +372,14 @@ class PartyRoom(
       yield()
       withTimeoutOrNull(REPORTS_MS) { api.partyReportsSent() }
       if (current.value == null) api.reportForParty(null)
-      try {
-        api.leaveParty(id)
-      } catch (_: ApiError) {
-        // The server lets go of a device that is away by itself.
+      joining.withLock {
+        // Taken back into the same party meanwhile, the server would now throw this device out again.
+        if (current.value == id) return@launch
+        try {
+          api.leaveParty(id)
+        } catch (_: ApiError) {
+          // The server lets go of a device that is away by itself.
+        }
       }
     }
   }

@@ -959,6 +959,7 @@
   <string name="party_did_control">%1$s zmienia, kto steruje odtwarzaniem</string>
   <string name="party_alone">Wstrzymane tylko u ciebie. Inni oglądają dalej.</string>
   <string name="party_other_cut">Twoja wersja ma inną długość niż u gospodarza, więc obraz może się nie zgadzać.</string>
+  <string name="player_choose_other_source">Wybierz inne źródło</string>
   <string name="party_ended">Wspólne oglądanie się zakończyło.</string>
   <string name="party_no_access">Twoje konto nie może odtworzyć tego tytułu, więc nie oglądasz już z innymi.</string>
   <string name="err_party_title">Twoje konto nie może otworzyć tego, co oglądają inni.</string>

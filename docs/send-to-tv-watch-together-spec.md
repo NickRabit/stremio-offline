@@ -1,7 +1,7 @@
 # Send to the television, watch together
 
 Status: approved by the owner on 2026-12-22 with every recommendation under [Decisions](#decisions).
-Slices 1 to 3 shipped in 0.7.296; what differs from the first design is described as built. Slices 4 to 6 are built, not released yet; [As built](#as-built) lists what differs. Both features were approved as roadmap items on 2026-12-19.
+Slices 1 to 3 shipped in 0.7.296; what differs from the first design is described as built. Slices 4 to 6 ship in 0.8.0; [As built](#as-built) lists what differs. Both features were approved as roadmap items on 2026-12-19.
 Written against `main` at 0.7.295.
 
 ## Outcome
@@ -323,9 +323,9 @@ continue" and counts as not ready.
 
 The members' accounts can have different libraries and addons, so each resolves the title itself.
 The host's `stableKey`, an opaque hash, travels as a hint; a member whose own list contains the same
-source starts with it. Otherwise its rules choose. If the durations differ by more than 1 %, the
-member is told that its version may be a different cut: the positions then do not match and no
-correction can fix that.
+source starts with it. Otherwise its rules choose. If the durations differ by more than five
+seconds, the member is told so once over the picture and is offered its sources: it may be a
+different cut, the positions then do not match and no correction can fix that.
 
 Two devices mean two streams from the NAS and possibly two conversions. Nothing here changes that.
 
@@ -518,6 +518,12 @@ name shown is the file's own, and only members who can see that library are in t
   not wait for it at each start and seek.
 - An account on several devices sees their names in the list and among those waited for; the other
   members do not.
+- The name of the next episode is told only to the accounts that may open it.
+- A seek somebody else makes while one's own steps are still being gathered wins; the steps are
+  dropped. A stalled device does not cancel them.
+- The tabs of one browser are one device. A second tab leaves the party to the tab that is in it,
+  and a tab that joins takes it over.
+- Whoever leaves while the picture only waits for the others plays on.
 - An `http://` address has no clipboard API; the link is copied the old way, and shown to be copied
   by hand when the browser refuses that too.
 - With sound that cannot change its speed the television stands still when it is ahead, up to ten
@@ -530,8 +536,8 @@ name shown is the file's own, and only members who can see that library are in t
 | `GET /api/live`, `GET /api/live/clock` | yes | yes | refused |
 | `GET /api/live/targets`, `POST …/:id/play`, `POST …/:id/command`, `POST …/:id/join` | yes | yes | refused |
 | `PUT /api/live/receiver/state`, `POST /api/live/receiver/reply` | yes | yes | refused |
-| `POST /api/parties`, `POST /api/parties/:id/code`, `PATCH /api/parties/:id` | yes | **no** | refused |
-| `GET /api/parties` (own account's), `POST /api/parties/inspect`, `POST /api/parties/join`, `POST /api/parties/:id/command`, `PUT /api/parties/:id/member`, `DELETE /api/parties/:id/member` | yes | yes | refused |
+| `POST /api/parties`, `POST /api/parties/:id/code`, `POST /api/parties/:id/command`, `PATCH /api/parties/:id` | yes | **no** | refused |
+| `GET /api/parties` (own account's), `POST /api/parties/inspect`, `POST /api/parties/join`, `PUT /api/parties/:id/member`, `DELETE /api/parties/:id/member` | yes | yes | refused |
 
 Each goes into `USER_ALLOWED` and, where marked, `CHILD_ALLOWED`, with tests in `roles.test.ts`;
 the GETs also go into `DENIED_GETS` for restricted mode. The handler, not only the path rule,

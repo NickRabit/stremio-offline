@@ -166,7 +166,8 @@ export class PartyDriver {
   tick() {
     const { player } = this.deps;
     const timeline = this.timeline;
-    if (!timeline || this.apart) return;
+    if (!timeline) return;
+    if (this.apart) { this.report("apart"); return; }
     const now = this.deps.now();
     if (player.ended() && partyPosition(timeline, now) > player.position() - 2) { this.report("ready"); return; }
     // The others would wait in vain at every start and seek.

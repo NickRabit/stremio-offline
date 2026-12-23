@@ -198,10 +198,14 @@ private class PlayerPort(
   }
 
   private fun seek(position: Double, duration: Double) {
-    val from = controller.shownPosition
+    val from = seat?.shown(controller.shownPosition) ?: controller.shownPosition
     val target = if (duration > 0) position.coerceIn(0.0, duration) else position.coerceAtLeast(0.0)
-    if (seat?.seekAll(target) == true) return
-    controller.seekTo(target)
+    val together = seat?.party
+    if (seat?.seekAll(target) == true) {
+      if (together?.canControl != true) return
+    } else {
+      controller.seekTo(target)
+    }
     onSeek(SteeredSeek((target - from).roundToLong()))
   }
 

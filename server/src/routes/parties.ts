@@ -26,16 +26,18 @@ export function registerPartyRoutes(app: express.Application, deps: PartyRouteDe
   const viewerFor = (user: UserRecord): PartyViewer => ({
     id: user.id, role: user.role, catalogue: !user.child || user.catalogue === true, language: store.prefs(user.id).uiLanguage,
   });
-  const openedBy = (userId: string, title: LiveTitle): Promise<OwnTitle | undefined> => {
-    const active = () => {
-      const user = findUserById(store.users(), userId);
-      return user && !user.disabled ? user : undefined;
-    };
-    return underOneSetOfRights(() => active()?.permissionsVersion, async () => {
-      const user = active();
+  const active = (userId: string) => {
+    const user = findUserById(store.users(), userId);
+    return user && !user.disabled ? user : undefined;
+  };
+  const rightsOf = (userId: string) => active(userId)?.permissionsVersion;
+  const openedBy = (userId: string, title: LiveTitle): Promise<OwnTitle | undefined> =>
+    underOneSetOfRights(() => rightsOf(userId), async () => {
+      const user = active(userId);
       return user && ownTitle(titles, viewerFor(user), title);
     });
-  };
+  const openedByAll = (partyId: string, title: LiveTitle) =>
+    ownForAll(() => parties.people(partyId), rightsOf, (userId) => openedBy(userId, title));
   const signedIn = (req: express.Request): { user: UserRecord; device: PartyDevice } => {
     const user = deps.currentUser(req);
     const info = deps.currentSession(req);
@@ -46,11 +48,16 @@ export function registerPartyRoutes(app: express.Application, deps: PartyRouteDe
   const answered = (res: express.Response) => res.setHeader("cache-control", "private, no-store");
   const codeLimit = authRequestLimiter({ userId: (req) => deps.currentUser(req)?.id });
 
-  /** Reads what follows without holding anybody up; the party learns it when it is known. */
-  const lookAhead = (partyId: string, title: LiveTitle, user: UserRecord) => {
-    void nextTitle(titles, viewerFor(user), title)
-      .then((next) => parties.setNext(partyId, title, next), () => undefined);
+  /** Reads what follows without holding anybody up; each member learns it in the words its own
+   *  account may see. `user` says whose list of episodes counts, where nothing is offered yet. */
+  const lookAhead = async (partyId: string, user?: UserRecord) => {
+    const { title, next: offered } = parties.playing(partyId);
+    const next = offered ?? (user && await nextTitle(titles, viewerFor(user), title));
+    if (!next) return;
+    const own = await openedByAll(partyId, next);
+    parties.setNext(partyId, title, { title: next, names: new Map([...own].map(([userId, theirs]) => [userId, theirs.episode ?? theirs.name])) });
   };
+  const lookAheadLater = (partyId: string, user?: UserRecord) => void lookAhead(partyId, user).catch(() => undefined);
 
   app.get("/api/parties", (req, res) => {
     const { user, device } = signedIn(req);
@@ -59,14 +66,16 @@ export function registerPartyRoutes(app: express.Application, deps: PartyRouteDe
   });
 
   app.post("/api/parties", asyncRoute(async (req, res) => {
-    const { user, device } = signedIn(req);
+    const { user } = signedIn(req);
     const start = readPartyStart(req.body);
     const own = await openedBy(user.id, start.title);
     if (!own) throw notYours();
     deps.requireAccess(req);
+    // The account may have become a child meanwhile.
+    const { device } = signedIn(req);
     const id = parties.create(device, start.title, own, start);
     const invite = parties.invite(id, device);
-    lookAhead(id, start.title, user);
+    lookAheadLater(id, user);
     log("INFO", "Party started", { party: id, kind: start.title.kind });
     answered(res);
     res.status(201).json({ id, ...invite });
@@ -83,12 +92,14 @@ export function registerPartyRoutes(app: express.Application, deps: PartyRouteDe
   }));
 
   app.post("/api/parties/join", codeLimit, asyncRoute(async (req, res) => {
-    const { user, device } = signedIn(req);
+    const { user } = signedIn(req);
     const { id, title } = parties.redeem(user.id, req.body?.nonce);
     const own = await openedBy(user.id, title);
     deps.requireAccess(req);
     if (!own) throw notYours();
+    const { device } = signedIn(req);
     parties.join(id, device, title, own);
+    lookAheadLater(id);
     log("INFO", "Party joined", { party: id, device: devices.nameOf(device.key) });
     answered(res);
     res.json({ id });
@@ -104,11 +115,11 @@ export function registerPartyRoutes(app: express.Application, deps: PartyRouteDe
     const { user, device } = signedIn(req);
     const current = parties.mayChangeTitle(id, device, revision, true);
     if (!offered && !await besides(titles, viewerFor(user), current, start.title)) parties.mayChangeTitle(id, device, revision, false);
-    const own = await ownForAll(() => parties.people(id), (userId) => openedBy(userId, start.title));
+    const own = await openedByAll(id, start.title);
     deps.requireAccess(req);
     if (!own.has(user.id)) throw notYours();
     const timeline = parties.changeTitle(id, device, revision, start.title, own, start);
-    lookAhead(id, start.title, user);
+    lookAheadLater(id, user);
     return timeline;
   };
 
@@ -119,7 +130,7 @@ export function registerPartyRoutes(app: express.Application, deps: PartyRouteDe
     answered(res);
     if (command.action !== "next") return void res.json({ timeline: parties.command(id, device, command) });
     const title = parties.mayChangeTitle(id, device, command.revision, true);
-    const next = parties.nextOf(id) ?? (await nextTitle(titles, viewerFor(user), title))?.title;
+    const next = parties.nextOf(id) ?? await nextTitle(titles, viewerFor(user), title);
     if (!next) throw new AppError("There is no next episode.", "err.partyNoNext", 404);
     res.json({ timeline: await change(req, id, command.revision, { title: next }, true) });
   }));
@@ -151,7 +162,7 @@ export function registerPartyRoutes(app: express.Application, deps: PartyRouteDe
         const own = await openedBy(userId, title);
         const user = findUserById(store.users(), userId);
         return own && user ? { own, child: user.child === true } : undefined;
-      });
+      }).then(() => { for (const id of parties.ids()) lookAheadLater(id); });
     },
   };
 }

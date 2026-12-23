@@ -171,7 +171,7 @@ class PartyDriver(
 
   fun tick() {
     val line = timeline ?: return
-    if (apart) return
+    if (apart) return report(PartyStatus.Apart)
     val now = now()
     if (player.ended() && partyPosition(line, now) > player.position() - 2) return report(PartyStatus.Ready)
     // The others would wait in vain at every start and seek.

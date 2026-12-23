@@ -65,7 +65,8 @@ class PartyRoomTest {
     override suspend fun commandParty(id: String, command: PartyCommand) { sent += command; answer?.let { throw it } }
     override suspend fun leaveParty(id: String) { log += "leave $id" }
     override fun reportForParty(id: String?) { log += "for $id" }
-    override suspend fun partyReportsSent() { log += "sent" }
+    var reports: CompletableDeferred<Unit>? = null
+    override suspend fun partyReportsSent() { reports?.await(); log += "sent" }
   }
 
   private class Opened(val title: LiveTitle, val source: String?, val at: () -> Double, val outcome: (Boolean) -> Unit)
@@ -137,6 +138,21 @@ class PartyRoomTest {
     after(0)
     assertNull(room.view)
     assertEquals(listOf("for p1", "sent", "for null", "leave p1"), server.log)
+  }
+
+  @Test
+  fun `a place taken back while the last report is on its way is kept`() = rig {
+    join()
+    play()
+    val reports = CompletableDeferred<Unit>().also { server.reports = it }
+    room.leave()
+    after(0)
+    join()
+    reports.complete(Unit)
+    after(0)
+    assertTrue("sent" in server.log)
+    assertFalse("leave p1" in server.log)
+    assertEquals("p1", room.view?.id)
   }
 
   @Test
