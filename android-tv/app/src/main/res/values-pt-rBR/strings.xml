@@ -134,7 +134,7 @@
   <string name="save_to_library">Salvar na biblioteca</string>
   <string name="save_target_automatic">Automático</string>
   <string name="save_queued">Na fila</string>
-  <string name="player_play">Jogar</string>
+  <string name="player_play">Reproduzir</string>
   <string name="player_seek_restored">Não foi possível mudar de posição. A posição anterior foi mantida.</string>
   <string name="player_track_kept">Não foi possível trocar a faixa. A atual foi mantida.</string>
   <string name="player_source_kept">Não foi possível iniciar a fonte. A original continua.</string>
@@ -271,7 +271,7 @@
   <string name="player_still_watching_continue">Continuar</string>
   <string name="player_still_watching_stop">Parar</string>
   <string name="player_ends_at">Termina às %1$s</string>
-  <string name="player_play_now">Jogue agora</string>
+  <string name="player_play_now">Reproduzir agora</string>
   <string name="player_next_episode">Próximo episódio</string>
   <string name="diag_title">Diagnóstico</string>
   <string name="diag_just_now">agora mesmo</string>
