@@ -2476,6 +2476,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     setSlowSource(false);
     setSourceFailure("");
     sources.onOpen();
+    setPartyOpen(false);
     setSourcesOpen(true);
   };
   const canSwitchSource = Boolean(sources);

@@ -4401,6 +4401,7 @@ body:has(>.live-tv-bar:not(.party-bar)) .party-bar{bottom:92px}
 .player-party-says{position:absolute;z-index:11;top:calc(76px + env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 32px);display:flex;align-items:center;gap:9px;padding:9px 14px;border-radius:20px;background:#141922ed;font-size:14px;line-height:1.35;pointer-events:none}
 .player-party-says svg{width:17px;flex:0 0 auto;color:var(--accent2)}
 .player-party-says button{pointer-events:auto;min-height:36px;white-space:nowrap}
+body:has(.player-party-says) .toast{top:calc(132px + env(safe-area-inset-top,0px))!important}
 .player-party-says+.player-party-says{top:calc(128px + env(safe-area-inset-top,0px))}
 .player-party-touch{position:absolute;z-index:14;left:50%;top:50%;transform:translate(-50%,-50%);display:inline-flex;align-items:center;gap:10px;min-height:56px;padding:0 24px;border-radius:28px;font-size:16px}
 @media(max-width:700px){

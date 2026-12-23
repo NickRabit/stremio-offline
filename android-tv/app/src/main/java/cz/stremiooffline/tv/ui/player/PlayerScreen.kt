@@ -1103,7 +1103,7 @@ fun PlayerScreen(
       if (stillAsk) {
         stillAsk = false
         upNextTrigger.dismiss()
-        exoPlayer.play()
+        if (!seat.resume()) exoPlayer.play()
       }
     },
     onNext = { askNext() },
