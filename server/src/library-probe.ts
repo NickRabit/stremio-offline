@@ -126,15 +126,13 @@ export function createLibraryProbe(opts: {
     return work;
   };
 
-  const probe = async (root: string): Promise<LibraryHealth> => {
-    const absolute = path.resolve(root);
-    const generationAtStart = generationOf(absolute);
+  const askDisk = async (absolute: string, generationAtStart: string): Promise<LibraryHealth> => {
     // As bigints: Windows file ids pass 2^53, and a rounded id could match another directory.
     const info = await within(shared(`stat ${absolute}`, () => stat(absolute, { bigint: true })), timeoutMs);
     // A folder this process may not list still answers `stat`; taken as reachable it would read as
     // a library that lost everything it held. It is opened because Windows answers `access` for any
     // folder that exists.
-    const listed = info?.isDirectory() && await within(shared(`list ${absolute}`, () => list(absolute)), timeoutMs);
+    const listed = info?.isDirectory() && await within(shared(`list ${absolute} ${info.dev}:${info.ino}`, () => list(absolute)), timeoutMs);
     if (!info || !listed) {
       if (generationAtStart === generationOf(absolute)) previouslyUnreachable.add(absolute);
       // Nothing is known but the spelling: `realpath` would hang on the same mount that made
@@ -173,6 +171,15 @@ export function createLibraryProbe(opts: {
     };
   };
 
+  // Whatever the disk said last is what `cached` answers next, whoever asked.
+  const probe = async (root: string): Promise<LibraryHealth> => {
+    const absolute = path.resolve(root);
+    const generationAtStart = generationOf(absolute);
+    const value = await askDisk(absolute, generationAtStart);
+    if (generationAtStart === generationOf(absolute)) cache.set(absolute, { at: now(), value });
+    return value;
+  };
+
   const cached = async (root: string, read: { stale?: boolean } = {}): Promise<LibraryHealth> => {
     const absolute = path.resolve(root);
     const hit = cache.get(absolute);
@@ -182,10 +189,6 @@ export function createLibraryProbe(opts: {
     if (running?.generation !== generationAtStart) running = undefined;
     if (!running) {
       const promise = probe(absolute)
-        .then((value) => {
-          if (generationAtStart === generationOf(absolute)) cache.set(absolute, { at: now(), value });
-          return value;
-        })
         .finally(() => {
           if (inflight.get(absolute)?.promise === promise) inflight.delete(absolute);
         });
@@ -221,8 +224,9 @@ export function createLibraryProbe(opts: {
       realRoots.delete(absolute);
       previouslyUnreachable.delete(absolute);
       inflight.delete(absolute);
-      asked.delete(`stat ${absolute}`);
-      asked.delete(`list ${absolute}`);
+      for (const question of asked.keys()) {
+        if (question === `stat ${absolute}` || question.startsWith(`list ${absolute} `)) asked.delete(question);
+      }
     },
   };
 }

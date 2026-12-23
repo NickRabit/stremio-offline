@@ -313,3 +313,35 @@ test("a different directory swapped in at the same path does not inherit the vol
   await probe.cached(dir);
   assert.equal(writes(dir), 2);
 });
+
+test("an answer straight from the disk is what the cache gives next", async (t) => {
+  const parent = await temp(t);
+  const dir = path.join(parent, "root");
+  await mkdir(dir);
+  const probe = createLibraryProbe({ now: () => 1_000 });
+
+  assert.equal((await probe.cached(dir)).unreachable, false);
+  fs.renameSync(dir, path.join(parent, "away"));
+  assert.equal((await probe.probe(dir)).unreachable, true);
+  assert.equal((await probe.cached(dir, { stale: true })).unreachable, true);
+  fs.renameSync(path.join(parent, "away"), dir);
+  assert.equal((await probe.probe(dir)).unreachable, false);
+  assert.equal((await probe.cached(dir, { stale: true })).unreachable, false);
+});
+
+test("a listing the old directory still owes does not answer for a new one at the same path", async (t) => {
+  const parent = await temp(t);
+  const dir = path.join(parent, "root");
+  await mkdir(dir);
+  const listings: Array<(listed: boolean) => void> = [];
+  const probe = createLibraryProbe({ timeoutMs: 40, now: () => 1_000, list: () => new Promise((resolve) => listings.push(resolve)) });
+
+  assert.equal((await probe.probe(dir)).unreachable, true);
+  fs.renameSync(dir, path.join(parent, "old"));
+  await mkdir(dir);
+  const second = probe.probe(dir);
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  listings[0]!(true);
+  assert.equal((await second).unreachable, true, "nobody has listed the new directory yet");
+  assert.equal(listings.length, 2);
+});
