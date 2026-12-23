@@ -12,7 +12,8 @@ Messages travel two ways, and an account can use both:
 - **Through [ntfy](https://ntfy.sh)**, a free notification app for Android,
   iPhone and computers. It works with the public ntfy.sh server or your own.
 
-Only adult accounts receive notifications. They need the server's SQLite
+Only adult accounts receive notifications, and a server in
+[restricted mode](configuration.md) sends none. They need the server's SQLite
 storage, which every current installation uses.
 
 ## Turning them on in a browser
@@ -36,10 +37,11 @@ out turns it off.
 **The administrator** opens **Settings → Services and notification channels →
 Notification channels**:
 
-1. Enter the server address, `https://ntfy.sh` or your own.
+1. Enter the server address, `https://ntfy.sh` or your own, and select **Save**.
 2. For a server at home, turn on **This server is on my home network**. It
    allows that one private address and nothing else.
-3. Enter an access token only if your ntfy server requires sign-in.
+3. If your ntfy server requires sign-in, enter its access token and select
+   **Save** beside it.
 4. Turn **ntfy notifications** on.
 
 **Each account** then opens **Settings → Notifications**:
@@ -73,12 +75,14 @@ Administrators also have:
 | Security changes on administrator accounts | always on |
 | Include downloads of other accounts | off |
 
-An account hears only about its own downloads and follows, and only about titles
-it may still see. Several events of one kind within two minutes arrive as one
-message, so a downloaded season is a single notification.
+An account hears about its own downloads and follows, and only about titles it may
+still see. An administrator can also include other accounts' downloads; the
+messages do not name the account. Events of one kind within two minutes arrive as
+one message, so a season that downloads slowly sends several.
 
-**Quiet hours** hold messages back until they end. Two kinds do not wait: a
-stopped download queue and a security change on an administrator account.
+**Quiet hours** hold messages back until they end, in the server's time zone. Two
+kinds do not wait: the download queue stopping or running again, and a security
+change on an administrator account.
 
 **With titles** or **Without titles** decides what the message says. Choose
 **Without titles** on a device other people look at, or when you do not want the

@@ -8,16 +8,18 @@ same server has their own Home, lists, progress and settings.
 
 ## Home
 
-Home is made of rows. The built-in ones are:
+Home is made of rows, and adults arrange them. A child account has a fixed Home
+with Continue watching, Favourites, Recently added and a list assigned to it, if
+any. The built-in rows are:
 
 | Row | What it shows |
 | --- | --- |
 | **Continue watching** | Films and episodes you have started, and the next episode of a series |
 | **Favourites** | What you starred |
-| **Tonight** | Up to twelve titles from your libraries that you have not started, a different set each day |
+| **Tonight** | Up to twelve titles from your libraries, picked anew each day. Those you have not started come first; unfinished favourites fill the spare places |
 | **Because you watched** | Recommendations drawn from something you watched in the last two weeks. Adult accounts only, needs a TMDB key |
 | **New episodes** | Released episodes of the series you follow |
-| **Ready to play** | What was downloaded lately |
+| **Ready to play** | Your recently completed downloads |
 | **Recently added** | New titles in your libraries |
 | **To confirm** | Uncertain library matches waiting for an administrator |
 
@@ -37,18 +39,20 @@ arrows, hide it with its switch, and add more:
   row. Genres and length need a TMDB key. An account can have ten of them.
 - **Pin to Home**, on a list's page, adds that list.
 
-**Reset to default** puts the rows back in their original order and keeps your
-filtered rows. The same settings are on Android TV, where **Settings → Home
-screen** arranges the rows for the same account.
+**Reset to default** restores the original rows and their order, shows hidden rows
+again and clears the catalogues you added and the Spotlight. Your filtered rows
+stay. On Android TV, **Settings → Appearance and browsing → Home screen** moves
+and hides the rows of the same account.
 
 ![Arranging the rows of Home](images/v0.8/settings-home.jpg)
 
 ### Spotlight
 
-The **Spotlight** is a large picture at the top of Home that changes every
-eight seconds. Choose up to three of the rows you show, and it takes its titles
-from them. It has buttons to go back, on, and to pause. It is off until you
-choose a row, and a child account has none.
+The **Spotlight** shows large pictures at the top of Home and changes them every
+eight seconds. Choose up to three of the rows you show, and it takes from them
+the titles that have a wide picture. **Previous** and **Next** change the picture,
+and the slideshow can be paused; it starts paused on a device that asks for
+reduced motion. It is off until you choose a row, and a child account has none.
 
 ## Catalogues
 
@@ -70,8 +74,9 @@ Narrow it to catalogues or libraries, and to films or series. Which addons take
 part is set for each addon; see
 [Search scopes](downloads.md#search-scopes-and-addon-settings).
 
-With a TMDB key, a search for a name also shows a **People** row with actors,
-directors and writers. Selecting one opens their **filmography**. What you
+With a TMDB key, an adult who searches for a name also sees a **People** row with
+actors, directors and writers, as long as the search includes catalogues.
+Selecting one opens their **filmography**. What you
 already have in a library comes first and is marked. Selecting a name under
 **Cast and crew** in a title's detail opens the same page.
 
@@ -90,14 +95,16 @@ a media server.
   arrow beside **Play**, offers the other sources, your own copy among them.
 - **Ratings** from IMDb and TMDB, and from Rotten Tomatoes, Metacritic and
   Letterboxd when an administrator added an
-  [MDBList key](library-metadata.md#ratings-from-mdblist). Each opens the title
-  on that site.
-- **Watched.** Mark a film, an episode, a season, or everything up to an
-  episode, or take the mark back.
+  [MDBList key](library-metadata.md#ratings-from-mdblist). For adults, a rating opens the title on that site when there is a link
+  to it.
+- **Watched.** Mark a film or an episode, or take the mark back. **Watched marks**
+  above the episodes does it for a season, the whole series, or everything up to
+  an episode.
 - **Status.** Watching, Planned, Finished or Dropped; see
   [Status per title](users.md#status-per-title).
 - **More to watch.** Other parts of the same film series, similar titles, and
-  rows an addon supplies, such as more from the same studio.
+  rows an addon supplies, such as more from the same studio. **Show all** beside a
+  row opens the rest of it.
 - **To library** and **To device** save the title; see
   [Addons and downloads](downloads.md).
 - **On TV** and **Together** play it
@@ -110,9 +117,10 @@ series** download many episodes at once.
 
 ![Episodes of a series](images/v0.8/detail-series.jpg)
 
-The age rating, cast photos, similar titles, the film series and episode
-ratings come from TMDB and need a key in **Settings → Services and notification
-channels**. The key is free. Without one the detail shows what the addon knows.
+The age rating, cast photos, the film series and episode ratings come from TMDB,
+and so do similar titles unless an addon supplies its own. That needs a key,
+which is free, in **Settings → Services and notification channels**. Without one
+the detail shows what the addon knows.
 
 ## Lists
 
@@ -136,8 +144,9 @@ Emby libraries.
 - On Android TV it is in the menu of a folder or library card: press **Menu**,
   or hold **OK**.
 
-A random play saves where you stopped but does not move the series' next
-episode, and it is not sent to Trakt.
+While **Remember where you stopped** is on, a random play saves your position like
+any other. It does not move the series' next episode, and it is not sent to
+Trakt.
 
 ## Appearance
 
@@ -146,7 +155,7 @@ episode, and it is not sent to Trakt.
 | **Interface size** | General | Enlarges text and controls up to 150 %, for this device only |
 | **Start page** | General | The page the app opens on |
 | **Tile size**, **Tile shape on each page** | Appearance and browsing | Five sizes; posters or wide pictures for each page |
-| **Selecting a Continue watching card** | Appearance and browsing | Opens the detail, or plays from where you stopped |
+| **Selecting a Continue watching card** | Playback and subtitles (on Android TV in Appearance and browsing) | Opens the detail, or plays from where you stopped |
 | **Device name** | General | What this device is called in the list of signed-in devices |
 
 After a server update an open page loads the new version by itself the next time

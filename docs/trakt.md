@@ -1,8 +1,8 @@
 # Trakt
 
-Connect an account to [Trakt](https://trakt.tv) and both sides keep the same
-history: what you finish here is written to Trakt, and what you watched
-elsewhere is marked watched here. It works in the browser, in the desktop apps
+Connect an account to [Trakt](https://trakt.tv): what you finish here is written
+to your Trakt history, and what you watched elsewhere is marked watched here. The
+two can still differ, for example after you clear your history here. It works in the browser, in the desktop apps
 and on Android TV.
 
 Uses Trakt but is not endorsed or certified by Trakt.
@@ -21,7 +21,9 @@ done accounts see **No Trakt app is set up on this server yet**.
 4. In Stremio Offline open **Settings → Services and notification channels →
    Trakt app**, paste the Client ID and save it.
 
-Trakt needs the server's SQLite storage, which every current installation uses.
+Trakt needs the server's SQLite storage, which every current installation uses,
+and the server's secret key. If the settings say the key is unavailable, see
+[Remote media servers](configuration.md#remote-media-servers).
 
 ## Connecting an account
 
@@ -43,33 +45,38 @@ Users** which accounts are connected and can disconnect them.
   mark back removes it from Trakt too.
 - **What you are watching now**, while it plays.
 
-Something that could not be sent waits and is sent later; the settings show how
-many are waiting.
+When Trakt cannot be reached, the server tries again later. The settings show how
+many changes are waiting and how many could not be sent, for example because Trakt
+does not know the title.
 
 Not sent:
 
-- anything while **Settings → Search and history → Remember where you stopped**
-  is off,
+- plays and watched marks while **Settings → Search and history → Remember where
+  you stopped** is off; changes to your Trakt watchlist still go through,
 - [random plays](browsing.md#play-random),
 - files the library could not identify,
 - plays from Jellyfin, Emby and Plex. Use those servers' own Trakt plugins, or
   the play would be counted twice.
 
-## What is taken over
+## What comes from Trakt
 
 After connecting, and then every three hours, the server reads your Trakt
 history and marks those films and episodes watched here. **Sync now** does it at
 once. Reading only ever adds marks; it never removes one you made here. Titles
 without an IMDb or TMDB id are left out and counted.
 
-Your **Trakt watchlist** becomes a list of the same name, pinned to Home. Adding
-or removing a title here changes it on Trakt as well. If you delete the list or
+Your **Trakt watchlist** becomes a list of the same name, pinned to Home, with up
+to 1,000 titles, unless the account already has 200 lists. Adding or removing a
+title here changes it on Trakt as well; a title without an IMDb or TMDB id cannot
+be added. If you delete the list or
 **Unlink** it, it is not created again.
 
 ## Disconnecting
 
-**Disconnect** in the same place withdraws the server's permission at Trakt.
-What was already sent stays on Trakt, and what was taken over stays here.
+**Disconnect** in the same place removes the connection, drops the changes still
+waiting and stops updating the watchlist, and the server asks Trakt to withdraw
+its permission. What was already sent stays on Trakt. Watched marks and list
+entries that came from there stay here.
 
 If Trakt no longer accepts the connection, the settings ask you to connect
 again; nothing that was waiting is lost.

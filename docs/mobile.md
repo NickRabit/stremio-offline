@@ -49,8 +49,14 @@ its remote: see [Playing on a television](playback.md#playing-on-a-television).
 
 ## Notifications
 
-The app can tell the phone about new episodes and finished downloads: see
-[Notifications](notifications.md).
+The app can tell the phone about new episodes and finished downloads. Browser
+notifications need the server opened over https; at a plain `http://` address like
+the one above, use ntfy instead. See [Notifications](notifications.md).
+
+## Going back
+
+The phone's Back button, a swipe from the edge and the browser's Back arrow close
+an open menu or dialog first and then return through the pages of the app.
 
 ## Server access and downloads
 

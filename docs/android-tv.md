@@ -10,27 +10,28 @@ it onto the television and its updates; this page covers using it.
 ## Signing in
 
 Enter the server's address, then either a username and password, or **Sign in
-with phone**: scan the code with a phone that can open the server and approve
-it there. See [Signing a TV in with a code](users.md#signing-a-tv-in-with-a-code).
+with phone**: scan the code with a phone that can open the server and approve it
+there. An account with two-factor sign-in has to use the phone. See [Signing a TV in with a code](users.md#signing-a-tv-in-with-a-code).
 
 Several people can share one television. The picture at the bottom of the menu
-opens the settings, and **Account** there switches between their [profiles](users.md#switching-profiles), with a PIN
-where one is set.
+switches between their [profiles](users.md#switching-profiles), with a PIN where
+one is set. **Settings** is in the same place.
 
 ## Getting around
 
 The menu on the left has Search, Home, Catalog, Library, Continue watching,
-Favourites, Lists, Downloads and the account. **OK** opens, **Back** goes one step
+Favourites, Lists, Downloads and the account. A child sees only Search, Home,
+Library and, if allowed, Catalog. **OK** opens, **Back** goes one step
 back, and holding **OK** on a card, or pressing **Menu**, opens its actions:
 mark it watched, play a folder in random order, take it out of Continue
 watching.
 
-**Home** has the rows you arranged on the web, and **Settings → Home screen**
-moves and hides them here. Rows are added and filters edited on the web. See
+**Home** has the rows you arranged on the web, and **Settings →
+Appearance and browsing → Home screen** moves and hides them here. Rows are added and filters edited on the web. See
 [Home](browsing.md#home).
 
-**Search** looks through catalogues, libraries and media servers at once. It
-also finds people and opens their filmography.
+**Search** looks through catalogues, libraries and media servers at once. With a
+TMDB key on the server, adults also find people and open their filmography.
 
 ![A film's detail on Android TV](images/v0.8/tv-detail.jpg)
 
@@ -46,7 +47,7 @@ the queue.
 | Button | What it does |
 | --- | --- |
 | **OK** | Shows the controls; with **Skip intro** on the screen it skips |
-| **Left**, **Right** | Ten seconds back or forward |
+| **Left**, **Right** | Ten seconds back or forward, more when held. With the controls shown they move between them |
 | **Back** | Hides the controls, then leaves the player |
 
 The bottom row has audio and subtitles, **Sources**, quality with speed, **Fill
@@ -55,8 +56,8 @@ stream.
 
 The television plays a file as it is whenever it can. When the picture or sound
 plays badly, **Convert on the server** in the quality panel has the server
-re-encode it. **Settings → Playback → Prefer server conversion** starts every playback
-that way.
+re-encode it. **Settings → Playback → Prefer server conversion** makes the server
+treat the television like a browser and convert everything a browser cannot play.
 
 Audio and subtitle settings, **Night audio** and speed are described in
 [Playback](playback.md#speed-subtitle-appearance-and-night-audio).
@@ -64,7 +65,8 @@ Audio and subtitle settings, **Night audio** and speed are described in
 ## Playing from the phone
 
 A phone or computer signed in to the same account can start a title on the
-television and control it. The app has to be open on the television. See
+television and control it. The app has to be open on the television, with **Settings → This
+television → Play from the phone** left on. See
 [Playing on a television](playback.md#playing-on-a-television).
 
 <img src="images/v0.8/mobile-remote.jpg" alt="The phone as a remote for the television" width="280">

@@ -34,7 +34,7 @@ and a laptop can queue a download into the NAS library.
 
 - Standard Stremio catalog, stream and subtitle addons.
 - A Home page each account arranges for itself, and one search across addons,
-  libraries, media servers and people.
+  libraries and media servers, and people with a free TMDB key.
 - A rich title detail: ratings, cast and crew, trailers, film series, similar
   titles and exactly what will play. Some of it needs a free TMDB key.
 - Direct playback, remuxing and FFmpeg transcoding, with Intel QuickSync and
@@ -171,7 +171,7 @@ services:
       - "8090:8080"
     environment:
       TZ: Europe/Prague
-      # Owner of the download folder: ls -n /downloads in the container terminal.
+      # Owner of the download folder: ls -nd /downloads in the container terminal.
       # 1030 is one Synology account, yours may differ; 100 is the Synology users group.
       PUID: "1030"
       PGID: "100"
@@ -201,7 +201,7 @@ numbers. After the first start, open the container's **Terminal** in Container
 Manager and run:
 
 ```bash
-ls -n /downloads
+ls -nd /downloads
 ls -n /dev/dri
 ```
 
@@ -209,7 +209,7 @@ The first command shows the owner of the download folder: put its two numbers
 into `PUID` and `PGID`. The second shows the group of `renderD128`: put it
 into `RENDER_GID`. Then use **Action → Build** on the
 project, which recreates the container with the new values. The log line
-`VAAPI is available` confirms QuickSync is in use; a warning in its place names
+`VAAPI is available` confirms the server can use the GPU; a warning in its place names
 what to fix.
 
 Without an Intel GPU, remove the `devices` block and both VAAPI lines, or the

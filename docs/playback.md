@@ -7,9 +7,9 @@ decides.
 | Source | Mode | NAS load |
 | --- | --- | --- |
 | MP4/WebM the browser can play | direct play, FFmpeg never starts | none |
-| MKV with H.264 or HEVC | remux to fMP4, video and audio copied | negligible |
+| MKV with H.264 or HEVC the player supports | remux to fMP4, video copied | negligible |
 | HLS playlist, whatever the addon names it | remux of the tallest rendition, copied | negligible |
-| AC3, DTS, or TrueHD audio | remux, audio only converted to AAC | low |
+| AC3, DTS, or TrueHD audio the player cannot take | remux, only the audio converted to AAC | low |
 | MPEG-4 ASP, VC-1, and similar | real transcode to H.264 | high |
 
 A playlist is never handed to the browser as it is: some hosts cut segments that
@@ -34,8 +34,8 @@ of the quality's cap (1080p 6 Mb/s, 720p 3 Mb/s, 480p 1.5 Mb/s) so its peaks abo
 the average stay under it, and a picture codec the player can take as it is.
 When the probe found no height or bitrate, or the player refused a copy, the
 picture is transcoded; the sound is converted whenever the player cannot take it
-as it is. On a NAS without QuickSync, stay on original quality — the mode label
-then reads *Direct Stream* and the CPU stays idle. See
+as it is. On a NAS without QuickSync, stay on original quality: with a codec the
+player supports, the mode label then reads *Direct Stream* and the CPU stays idle. See
 [Hardware acceleration](hardware-acceleration.md).
 
 A direct stream the browser refuses before its first frame is converted once,
@@ -67,8 +67,9 @@ stalling worse.
 
 ## Seeking
 
-Converted segments currently stay in `DATA_DIR/playback` for the lifetime of
-their generation. The proposed [bounded playback buffer](playback-buffer-spec.md)
+Converted segments currently stay in `DATA_DIR/playback`, or under
+[`PLAYBACK_DIR`](configuration.md) when it is set, for the lifetime of their
+generation. The proposed [bounded playback buffer](playback-buffer-spec.md)
 describes RAM storage, safe eviction, and the verification required before
 changing this behavior; it is not implemented yet.
 
@@ -413,12 +414,12 @@ later; **Back in step** resets it. The adjustment lasts for this playback sessio
 
 **Automatic subtitle timing** does it for you. Turn it on in **Settings →
 Playback and subtitles** (on Android TV in **Settings → Audio and subtitles**);
-it is off at first and belongs to the account. When you choose an addon subtitle, or a
-subtitle file beside a film in a local library, the server compares it once with
-when somebody speaks in the film and shifts it. The player says so and lets you
-undo it. When the measurement is not certain, nothing changes. It takes the
-server up to a minute for a subtitle and does not work for sources outside your
-own library.
+it is off at first and belongs to the account. When you play a video from a local library and choose an
+addon subtitle or a subtitle file beside it, the server compares the times of the
+lines with the speech in the audio. If it finds a reliable match, it moves the
+subtitles earlier or later; the player says so and lets you undo it. Otherwise
+nothing changes. A measurement can take a minute or more. Embedded and forced
+subtitles and sources outside your own library are left alone.
 
 **Settings** pick preferred audio and subtitle languages. The first-run
 interface language seeds both preferences. Audio selection prefers that
@@ -481,8 +482,8 @@ for that path. Nothing about it is written to disk.
 
 ## Watching together
 
-Up to eight devices can play the same title in step, each signed in to its own
-account on this server: browsers, phones and televisions with the
+Up to eight devices signed in to this server can play the same title in step, on
+one account or several: browsers, phones and televisions with the
 [Android TV app](install-android-tv.md).
 
 - **Watch together** is in a title's details, in the menu of a library file and

@@ -248,7 +248,7 @@ done with it on the right:
 
 - **Left:** the kind (film or series), the trailer and the age rating.
 - **Right:** the favourite star, Add to list and following (a catalogue
-  series).
+  series, or a film nothing plays yet).
 
 These concern the whole title, so a series no longer hides them under its
 episode list. The trailer, the favourite and the list stay in the action row

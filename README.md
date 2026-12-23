@@ -62,8 +62,8 @@ and a laptop can queue a download into the NAS library.
   pictures on top. Each account arranges its own.
 - **Catalogs and metadata** from any standard addon manifest, Cinemeta included.
 - **Search everywhere**: one search across addon catalogs, local libraries and
-  Jellyfin, Emby or Plex servers, in the browser and on the TV. It finds people
-  too and opens their filmography, with what you own marked.
+  Jellyfin, Emby or Plex servers, in the browser and on the TV. With a TMDB
+  key it finds people too and opens their filmography, with what you own marked.
 - **A rich title detail** for catalogue, library and media-server titles alike:
   ratings from IMDb and TMDB, and from Rotten Tomatoes, Metacritic and
   Letterboxd with an MDBList key; cast and crew, trailers, the other films of a
@@ -77,9 +77,9 @@ and a laptop can queue a download into the NAS library.
 
 ### Playing it
 
-- **Playback that costs what it has to.** Direct play when the browser can
-  handle the file, remux when only the container is wrong, a real transcode only
-  as a last resort — in hardware when there is some: Intel QuickSync on a NAS,
+- **Playback that spares the server.** A file the browser can play is sent as it
+  is, a wrong container is only repackaged, and the video is converted only as a
+  last resort — in hardware when there is some: Intel QuickSync on a NAS,
   VAAPI on Intel/AMD Linux hosts, NVENC on NVIDIA Linux/Windows hosts,
   VideoToolbox on a Mac, and Media Foundation on other Windows PCs.
 - **Audio tracks and subtitles**, both embedded in the file and from subtitle
@@ -90,8 +90,7 @@ and a laptop can queue a download into the NAS library.
   loudness.
 - **Play on TV.** Send a title from the phone to the Android TV app and steer it
   from there. See [Playing on a television](docs/playback.md#playing-on-a-television).
-- **Watch together**, up to eight devices in step, each person on their own
-  account. See [Watching together](docs/playback.md#watching-together).
+- **Watch together**, up to eight devices in step, on one account or several. See [Watching together](docs/playback.md#watching-together).
 - **Trakt**: what you finish is written to your Trakt history, and what you
   watched elsewhere is marked here. See [Trakt](docs/trakt.md).
 
@@ -102,8 +101,8 @@ and a laptop can queue a download into the NAS library.
   hours or under a speed limit, and each addon has a rule for where its files
   go.
 - **Download rules** for seasons, whole shows and follows: Balanced, Best
-  quality, Smaller files or My language only, which administrators can adjust
-  or copy. The source is chosen when an episode's turn comes, by resolution,
+  quality, Smaller files, My language only, 4K or 4K Maximum, which administrators
+  can adjust or add to. The source is chosen when an episode's turn comes, by resolution,
   size, audio and subtitle language.
 - **Following series and films**: new episodes appear on Home and on a
   calendar you can subscribe to, and can download automatically — new
@@ -137,8 +136,8 @@ and a laptop can queue a download into the NAS library.
 - **Your library inside Stremio and Nuvio.** A private addon link per account
   puts the app's Home rows, libraries, media-server libraries and addon
   catalogues into Stremio or Nuvio, on a Samsung TV or any other client.
-  Everything plays through the server; the TV never sees an addon, a debrid
-  service or a token. See [Your library in Stremio and Nuvio](docs/tv-addon.md).
+  Everything plays through the server; the TV never sees the addresses and
+  sign-ins of your addons, debrid service or media servers. See [Your library in Stremio and Nuvio](docs/tv-addon.md).
 - **Ten interface languages**: English, Czech, Slovak, German, Spanish, French,
   Italian, Polish, Brazilian Portuguese and Russian. See
   [Languages](docs/languages.md).
@@ -215,8 +214,8 @@ docker compose -f compose.pull.yml up -d
 The same image is published as
 [`nickrabit/stremio-offline`](https://hub.docker.com/r/nickrabit/stremio-offline)
 on Docker Hub, whose page has a self-contained Compose file for a fresh
-directory. Both registries carry `latest`, every release version and every
-commit.
+directory. Both registries carry `latest`, every release version and the
+commit each published image was built from.
 
 For a GUI-managed Docker host, use the
 **[Portainer template](docs/install-portainer-unraid.md#portainer)** or the
@@ -303,9 +302,10 @@ the external client's add-on installer yourself. Open an IMDb-backed film or
 episode there and select a Stremio Offline source.
 
 Use an address the television can reach. If the browser reaches the NAS through
-a reverse proxy, set `PUBLIC_URL` to its external HTTPS base address. The link
-is private. Anyone who receives it, including another device through Stremio or
-Nuvio account sync, can play matching local copies available to that profile.
+a reverse proxy, set `PUBLIC_URL` to its external HTTPS base address. Treat
+the link like a password. Anyone who receives it, including another device
+through Stremio or Nuvio account sync, can browse and play the libraries, media
+servers and addon sources available to that profile.
 Rotating the link requires replacing the URL in the client. Revoking it ends
 access. The TV plays the original file with its own supported codecs.
 
@@ -350,13 +350,14 @@ cheapest route that works:
 | Source | Mode | Server load |
 | --- | --- | --- |
 | MP4/WebM the browser can play | direct play, FFmpeg never starts | none |
-| MKV with H.264 or HEVC | remux to fMP4, video and audio copied | negligible |
-| AC3, DTS, or TrueHD audio | remux, audio only converted to AAC | low |
+| MKV with H.264 or HEVC the player supports | remux to fMP4, video copied | negligible |
+| AC3, DTS, or TrueHD audio the player cannot take | remux, only the audio converted to AAC | low |
 | MPEG-4 ASP, VC-1, and similar | real transcode to H.264 | high |
 
-Choosing a quality other than **Original** forces a real transcode, because
-shrinking the picture cannot be done by copying. On a NAS without QuickSync,
-stay on original quality. [More on playback](docs/playback.md).
+The table holds when the player can take the picture as it is; a codec it cannot
+play is transcoded whatever the container. A quality other than **Original**
+transcodes a file that is larger than that quality allows. On a NAS without
+QuickSync, stay on original quality. [More on playback](docs/playback.md).
 
 ## Security
 
@@ -387,8 +388,9 @@ marks the cookie `Secure` itself. Use a trusted network for plain HTTP: it also 
   so a long lock would keep the household out as effectively as an attacker.
 - On SQLite storage, longer protection comes on top (behind a reverse proxy it
   needs `TRUST_PROXY` to see the real address):
-  20 failures from one address in an hour ban it for a day, 30 failures for one
-  account from several addresses lock it for 15 minutes, and administrators see
+  20 failures from one public address in an hour ban it for a day, a repeated ban
+  lasts a week, 30 failures for one account from at least three addresses lock it
+  for 15 minutes, and administrators see
   every attempt, block addresses or ranges and lift locks in **Settings →
   Security and privacy** and **Settings → Users**, with [alerts](docs/notifications.md). See
   [Accounts → Sign-in security](docs/users.md#sign-in-security).
@@ -411,8 +413,10 @@ app in **Settings → Account**, and administrators can be required to; see
 [Accounts](docs/users.md#two-factor-sign-in). Worth turning on for an instance
 reachable from outside the home.
 
-**Forgotten password or lost phone.** Set `ADMIN_USERNAME` to the account and
-`ADMIN_PASSWORD_RESET` to the new password, then restart. The server resets
+**Forgotten password or lost phone.** Add `ADMIN_USERNAME` with the account and
+`ADMIN_PASSWORD_RESET` with the new password under `environment:` in the Compose
+file (`.env` alone does not pass them on), then recreate the container with
+`docker compose up -d`. The server resets
 that account's password and turns its two-factor sign-in off on the next boot,
 signs its devices out and writes a warning line naming it. The desktop app has
 **Recover an account…** in its menu instead. Changing the value is what makes it fire again, so a
