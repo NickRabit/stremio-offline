@@ -130,7 +130,9 @@ const setupError = (error: unknown, input: unknown): unknown => {
     return new AppError("That address is on the local network or this computer. Allow it in the form and try again.", "err.mediaServerAddressNotAllowed", 400);
   }
   const url = (input as { baseUrl?: unknown } | null)?.baseUrl;
-  if (typeof url === "string" && ["not-found", "invalid-response", "unavailable", "timeout"].includes(error.code)) {
+  // A server that answers with an error of its own is there, only not well.
+  const answered = error.code === "unavailable" && error.status !== undefined;
+  if (typeof url === "string" && !answered && ["not-found", "invalid-response", "unavailable", "timeout"].includes(error.code)) {
     return new AppError("No media server answers at that address. Check the address and the port.", "err.mediaServerNotThere", 502);
   }
   if (error.code !== "invalid-input" || typeof url !== "string") return error;
