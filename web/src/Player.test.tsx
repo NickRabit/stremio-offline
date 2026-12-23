@@ -1027,6 +1027,17 @@ describe("Player automatic subtitle timing", () => {
       .toContain(en["player.subtitleSyncShifted"].replace("{value}", "+1.24 s"));
   });
 
+  it("does not blame subtitles whose fetch a restarted session only replaced", async () => {
+    sessionShape = { subtitleIds: { "sub-1": "sess1-sub-1" } };
+    await renderTiming();
+    await chooseSubtitle("addon:0");
+    const before = host.querySelector("video track")!;
+    await restartSession();
+    expect(trackUrl()).toContain("/api/subtitle/sess2-sub-1?");
+    act(() => { before.dispatchEvent(new Event("error")); });
+    expect(host.textContent).not.toContain(en["player.subtitleLoadFailed"]);
+  });
+
   it("removes the correction on Undo and never asks again for that key, including after a restart", async () => {
     sessionShape = { subtitleIds: { "sub-1": "sess1-sub-1" } };
     await renderTiming();

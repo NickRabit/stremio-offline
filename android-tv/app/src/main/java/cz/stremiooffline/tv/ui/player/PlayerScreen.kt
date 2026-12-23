@@ -2218,6 +2218,7 @@ internal fun remoteSelectedSubtitles(target: PlayTarget, offered: List<StreamDto
 /** The picture: Media3's view, which also draws embedded text tracks in direct play in [subtitleLook]. */
 @Composable
 private fun PlayerVideoSurface(exoPlayer: ExoPlayer, subtitleLook: SubtitleLook?, lifted: Boolean, fill: Boolean, zoom: Int) {
+  val subtitlePlace = rememberUpdatedState(subtitleLook to lifted)
   AndroidView(
     factory = { ctx ->
       PlayerView(ctx).apply {
@@ -2232,6 +2233,7 @@ private fun PlayerVideoSurface(exoPlayer: ExoPlayer, subtitleLook: SubtitleLook?
             changed.post { zoomPicture(changed as PlayerView, (changed.tag as? Int) ?: PictureZoomSteps.OFF) }
           }
         }
+        keepSubtitlesPadded(this) { subtitlePlace.value }
       }
     },
     update = { view ->
@@ -2245,11 +2247,7 @@ private fun PlayerVideoSurface(exoPlayer: ExoPlayer, subtitleLook: SubtitleLook?
       zoomPicture(view, zoom)
       placeSubtitles(view, fill || zoom > PictureZoomSteps.OFF)
       view.subtitleView?.let { applySubtitleLook(it, subtitleLook) }
-      view.subtitleView?.let {
-        it.setBottomPaddingFraction(
-          subtitlePadding(subtitleLook, lifted, view.height, it.height, view.resources.displayMetrics.density),
-        )
-      }
+      padSubtitles(view, subtitleLook, lifted)
     },
     modifier = Modifier.fillMaxSize(),
   )
@@ -2278,6 +2276,21 @@ internal fun zoomPicture(view: PlayerView, percent: Int) {
   params.height = height
   params.gravity = Gravity.CENTER
   frame.layoutParams = params
+}
+
+/** The padding is a fraction of the lines' own height, which changes when they move between the
+ *  picture and the whole screen and is known only once they are laid out there. */
+internal fun keepSubtitlesPadded(view: PlayerView, place: () -> Pair<SubtitleLook?, Boolean>) {
+  view.subtitleView?.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+    if (bottom - top != oldBottom - oldTop) place().let { (look, lifted) -> padSubtitles(view, look, lifted) }
+  }
+}
+
+internal fun padSubtitles(view: PlayerView, look: SubtitleLook?, lifted: Boolean) {
+  val subtitles = view.subtitleView ?: return
+  subtitles.setBottomPaddingFraction(
+    subtitlePadding(look, lifted, view.height, subtitles.height, view.resources.displayMetrics.density),
+  )
 }
 
 internal fun placeSubtitles(view: PlayerView, fill: Boolean) {
