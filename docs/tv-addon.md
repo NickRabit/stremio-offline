@@ -91,14 +91,16 @@ sequenceDiagram
 ```
 
 The server asks everyone at once and answers when the last one has. An addon
-that says nothing for 45 seconds is left out and the rest of the list goes to
+that says nothing for about 45 seconds is left out and the rest of the list goes to
 the TV: the Nuvio apps wait 60 seconds and then show nothing at all.
 
 Each source shows the addon's name with its own quality line below it, and the
 description the addon wrote. A source also tells the client which one to take
 for the next episode, so Stremio and Nuvio can go on without asking. A library
-that has one file per episode always goes on; when it has several, the client
-picks the one with the same quality in its file name. An addon's sources go on
+with one file per episode goes on through the whole season. When episodes have
+several, the smallest file is followed by the next episode's smallest or only
+one, and a better file by one of the same quality; where that is missing, the
+client asks. For files on the NAS the quality is the one in the file name. An addon's sources go on
 when the addon itself marks them as belonging together.
 
 ## What the TV shows
@@ -236,7 +238,7 @@ refuse a plain-HTTP addon address that is not on the local network.
   playing stops, and a source list the TV still shows no longer plays. Go back
   to the film and open its sources again.
 - **A minute has a limit.** One link may ask for 300 rows, searches and details
-  a minute, and separately open 120 titles. No person with a remote gets there;
+  a minute, and separately 120 times for sources and media-server subtitles. No person with a remote gets there;
   a client that has gone wrong does.
 
 ## When something does not work

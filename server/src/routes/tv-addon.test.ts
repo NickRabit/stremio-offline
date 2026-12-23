@@ -3234,7 +3234,7 @@ test("an addon source continues with the next episode under an opaque group of i
   assert.equal(JSON.stringify(first).includes("private-host"), false);
 });
 
-test("a library episode continues with the next one, and several copies continue by quality", async (t) => {
+test("a library episode continues with the next one, whatever the number of its copies", async (t) => {
   const harness = await mount();
   t.after(harness.close);
   const put = async (episode: number, names: string[]) => {
@@ -3257,11 +3257,34 @@ test("a library episode continues with the next one, and several copies continue
   assert.equal((await groups(2)).get("1080p"), one.get(undefined), "one copy each is one group");
   const three = await groups(3);
   const four = await groups(4);
+  assert.equal(three.get("1080p"), one.get(undefined), "a season goes on where a second copy appears");
   assert.notEqual(three.get("1080p"), three.get("2160p"));
   assert.equal(four.get("1080p"), three.get("1080p"));
   assert.equal(four.get("2160p"), three.get("2160p"));
   const film = (await streamsOf(harness, manifestUrl, "movie", "tt1")).streams[0]!;
   assert.equal(film.behaviorHints?.bingeGroup, undefined, "a film has no next episode");
+});
+
+test("two crops of one quality on a media server continue as one", async (t) => {
+  const heights: Record<string, number[]> = { "tt9:1:1": [1080, 1072, 2160], "tt9:1:2": [2076, 1040] };
+  const harness = await mount({
+    mediaServerMatched: async (_authority, _owner, libraryId, _type, id) => heights[id]!.map((heightPixels) =>
+      publicRemoteStream(libraryId, `${id}-${heightPixels}`, {
+        sourceId: `source-${id}-${heightPixels}`,
+        videoFacts: { heightPixels },
+      } as Partial<PublicStream>)),
+  });
+  t.after(harness.close);
+  harness.mediaConnections.push(mediaConnection(CONNECTION));
+  harness.remoteLibraries.push(remoteLibrary(REMOTE, CONNECTION, { type: "series" }));
+  const manifestUrl = await issue(harness, ADULT);
+  const groups = async (id: string) => (await streamsOf(harness, manifestUrl, "series", id)).streams
+    .map((stream) => stream.behaviorHints?.bingeGroup);
+  const [full, cropped, better] = await groups("tt9:1:1");
+  assert.ok(full);
+  assert.equal(full, cropped);
+  assert.notEqual(full, better);
+  assert.deepEqual(await groups("tt9:1:2"), [better, full]);
 });
 
 test("addon details read the protocol's current field names", async (t) => {

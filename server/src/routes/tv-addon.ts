@@ -96,8 +96,8 @@ const REMOTE_EPISODES_DEADLINE_MS = 20_000;
  *  of them, and they must not spend the budget the rows and sources need. */
 const REMOTE_ART_LIMIT = 1_200;
 /** The Nuvio apps give an addon 60 seconds and then drop its whole answer, the library copies
- *  included. The list goes out before that with what has been found. */
-const TV_SOURCE_LIST_DEADLINE_MS = 45_000;
+ *  included. Addons and media servers are waited for no longer than this. */
+const TV_SOURCE_LIST_DEADLINE_MS = 50_000;
 /** How long a TV's source list waits for the descriptions of its library files. */
 const TV_SOURCE_FACTS_DEADLINE_MS = 1_000;
 const TV_SUBTITLE_LIMIT = 10;
@@ -233,10 +233,10 @@ function ticketStream(item: StreamItem): StreamItem | undefined {
 const continuationGroup = (...parts: string[]): string =>
   `so-${createHash("sha256").update(JSON.stringify(parts)).digest("base64url").slice(0, 22)}`;
 
-const countBy = <T>(items: readonly T[], keyOf: (item: T) => string): Map<string, number> => {
-  const counts = new Map<string, number>();
-  for (const item of items) counts.set(keyOf(item), (counts.get(keyOf(item)) ?? 0) + 1);
-  return counts;
+const smallestBy = <T>(items: readonly T[], keyOf: (item: T) => string, sizeOf: (item: T) => number): Map<string, number> => {
+  const smallest = new Map<string, number>();
+  for (const item of items) smallest.set(keyOf(item), Math.min(smallest.get(keyOf(item)) ?? Infinity, sizeOf(item)));
+  return smallest;
 };
 
 /** `title` is the older name of `description`; an addon may send either. */
@@ -2644,7 +2644,8 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       : Promise.resolve([]);
     const mediaServerLookup = mediaServerTv
       ? remoteItem
-        ? mediaServerItemEntries(active, authorityOf(req), owner, type, remoteItem, disconnect.signal)
+        ? mediaServerItemEntries(active, authorityOf(req), owner, type, remoteItem,
+          AbortSignal.any([disconnect.signal, AbortSignal.timeout(TV_SOURCE_LIST_DEADLINE_MS)]))
         : (type === "movie" && ADDON_MOVIE_ID.test(id)) || (type === "series" && ADDON_SERIES_ID.test(id))
           ? mediaServerMatchEntries(active, authorityOf(req), owner, type, id, disconnect.signal)
           : Promise.resolve([])
@@ -2681,10 +2682,15 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     const listed = [];
     // Links already in this response must not be evicted to make room for the next one.
     const handedOut = new Set<string>();
-    // One copy per episode is one group, whatever its file says; several are told apart by quality.
-    const libraryGroup = (libraryId: string, copies: number, quality: string | undefined) =>
-      type === "series" ? { bingeGroup: continuationGroup("library", libraryId, copies > 1 ? quality ?? "" : "") } : {};
-    const copiesIn = countBy(candidates, ({ copy }) => copy.libraryId);
+    // The only copy of an episode and the smallest of several share one group, so a season goes on
+    // where the number of copies changes. The better ones go on with their own quality.
+    // By the label and not by pixels: two crops of one quality are one quality.
+    const quality = (height: number | undefined) => Number.parseInt(heightLabel(height) ?? "0", 10);
+    const libraryGroup = (libraryId: string, height: number | undefined, smallest: Map<string, number>) => type === "series"
+      ? { bingeGroup: continuationGroup("library", libraryId, quality(height) > smallest.get(libraryId)! ? heightLabel(height)! : "") }
+      : {};
+    const heightInName = (key: string) => heightFromListing({ behaviorHints: { filename: posixBase(key) } });
+    const smallestCopy = smallestBy(candidates, ({ copy }) => copy.libraryId, ({ copy }) => quality(heightInName(copy.key)));
     for (const { copy, size } of candidates) {
       if (!readableCopy(deps, owner, copy.key, copy.libraryId)) continue;
       const issued = tickets.issue({ kind: "local", owner, libraryId: copy.libraryId, key: copy.key, scope: type }, handedOut);
@@ -2749,17 +2755,14 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
           filename,
           videoSize: size,
           // The file name only: what the file itself says may not have been read yet.
-          ...libraryGroup(copy.libraryId, copiesIn.get(copy.libraryId)!, heightLabel(heightFromListing({ behaviorHints: { filename } }))),
+          ...libraryGroup(copy.libraryId, heightInName(copy.key), smallestCopy),
           ...(notWebReady ? { notWebReady: true } : {}),
         },
         ...(subtitles.length ? { subtitles } : {}),
       });
     }
     const seenMediaSources = new Set<string>();
-    const versionsIn = countBy(
-      [...new Map(mediaEntries.map((entry) => [entry.stream.sourceId, entry])).values()],
-      (entry) => entry.libraryId,
-    );
+    const smallestVersion = smallestBy(mediaEntries, (entry) => entry.libraryId, (entry) => quality(entry.stream.videoFacts?.heightPixels));
     for (const entry of mediaEntries) {
       if (seenMediaSources.has(entry.stream.sourceId) || !remoteAccessCurrent(deps, entry.snapshot)) continue;
       seenMediaSources.add(entry.stream.sourceId);
@@ -2821,7 +2824,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
             },
           }) ?? text.filename,
           videoSize: entry.stream.behaviorHints.videoSize,
-          ...libraryGroup(entry.libraryId, versionsIn.get(entry.libraryId)!, heightLabel(entry.stream.videoFacts?.heightPixels)),
+          ...libraryGroup(entry.libraryId, entry.stream.videoFacts?.heightPixels, smallestVersion),
           notWebReady: true,
         },
         ...(subtitles.length ? { subtitles } : {}),
