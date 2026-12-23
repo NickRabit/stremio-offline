@@ -108,7 +108,8 @@ export function ProfileSwitcher({ onClose, confirmStop, onSignOut, preselectId, 
   // A disabled field loses the focus and cannot take it, so it goes back only once the answer is in.
   useEffect(() => {
     if (busy || !error || document.activeElement !== document.body) return;
-    overlay.current?.querySelector<HTMLInputElement>(".dialog-body input:not([type=checkbox])")?.focus({ preventScroll: true });
+    const wrong = needsCode && secret ? ".two-factor-code input" : ".dialog-body input:not([type=checkbox])";
+    overlay.current?.querySelector<HTMLInputElement>(wrong)?.focus({ preventScroll: true });
   }, [busy, error]);
 
   const clearField = () => setSecret("");
