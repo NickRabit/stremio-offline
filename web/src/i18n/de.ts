@@ -2201,6 +2201,8 @@ export const de: Catalog = {
   "err.mediaServerIdentity": "Die Identität des Medienservers hat sich geändert. Erstelle die Verbindung neu.",
   "err.mediaServerFormatUnknown": "Der Medienserver hat kein unterstütztes Format der Originaldatei angegeben.",
   "err.mediaServerRestricted": "Dieses Medienserver-Konto hat nicht unterstützte Einschränkungen.",
+  "err.mediaServerAddressNotAllowed": "Diese Adresse liegt im lokalen Netzwerk oder auf diesem Computer. Erlauben Sie sie im Formular und versuchen Sie es erneut.",
+  "err.mediaServerUrlInvalid": "Geben Sie die vollständige Serveradresse mit http:// oder https:// ein.",
   "err.mediaServerTooOld": "Der Medienserver ist zu alt. Aktualisieren Sie ihn und versuchen Sie es erneut.",
   "err.mediaServerOpenAccess": "Der Medienserver lässt diese Adresse ohne Anmeldung zu. Entfernen Sie sie aus der Liste der ohne Autorisierung zugelassenen Netzwerke.",
   "err.plexSignInExpired": "Der Anmeldecode ist abgelaufen. Beginnen Sie erneut.",
@@ -2783,6 +2785,7 @@ export const de: Catalog = {
   // Jellyfin/Emby media servers: the administrator panel and the read-only browser.
   "mediaServer.title": "Medienserver",
   "mediaServer.hint": "Verbinde ein Medienserver-Konto und wähle, welche Bibliotheken Mitglieder durchsuchen dürfen. Remote-Inhalte sind schreibgeschützt: Hier wird nichts am Remote-Server geändert.",
+  "mediaServer.fillAll": "Geben Sie Name, Adresse, Benutzername und Passwort ein.",
   "mediaServer.add": "Server verbinden",
   "mediaServer.keyMissing": "Es ist kein Schlüssel für Medienserver konfiguriert, daher kann keine Anmeldung gespeichert werden. Setze zuerst MEDIA_SERVER_KEY_FILE auf dem Server.",
   "mediaServer.empty": "Es ist noch kein Server verbunden.",

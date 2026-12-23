@@ -2287,6 +2287,8 @@ export const en = {
   "err.mediaServerIdentity": "The media-server identity changed. Recreate the connection.",
   "err.mediaServerFormatUnknown": "The media server did not provide a supported original file format.",
   "err.mediaServerRestricted": "This media-server account has unsupported restrictions.",
+  "err.mediaServerAddressNotAllowed": "That address is on the local network or this computer. Allow it in the form and try again.",
+  "err.mediaServerUrlInvalid": "Enter the whole server address, including http:// or https://.",
   "err.mediaServerTooOld": "The media server is too old. Update it and try again.",
   "err.mediaServerOpenAccess": "The media server lets this address in without sign-in. Remove it from the server's list of networks allowed without authorisation.",
   "err.plexSignInExpired": "The sign-in code expired. Start again.",
@@ -2879,6 +2881,7 @@ export const en = {
   // Media servers: the administrator panel and the read-only browser.
   "mediaServer.title": "Media servers",
   "mediaServer.hint": "Connect a media server account and choose which of its libraries members may browse. Remote content is read only: nothing here changes the remote server.",
+  "mediaServer.fillAll": "Fill in the name, address, username and password.",
   "mediaServer.add": "Connect server",
   "mediaServer.keyMissing": "No media-server key is configured, so a credential cannot be stored. Set MEDIA_SERVER_KEY_FILE on the server first.",
   "mediaServer.empty": "No server is connected yet.",

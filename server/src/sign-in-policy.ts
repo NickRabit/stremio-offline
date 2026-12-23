@@ -335,6 +335,11 @@ export class SignInPolicy {
     return this.exclusive(async () => {
       const database = this.requireDatabase();
       const range = this.validatedRange(input.range);
+      const known = await database.get<AllowRow>(
+        "SELECT id, family, network, prefix, created_at, actor FROM sign_in_allow WHERE family = ? AND network = ? AND prefix = ?",
+        [range.family, range.network, range.prefix],
+      );
+      if (known) return allowOf(known);
       const count = await database.get<CountRow>("SELECT COUNT(*) AS count FROM sign_in_allow");
       if ((count?.count ?? 0) >= ALLOW_LIMIT) {
         throw ruleError("err.signInRuleLimit", "The allow-list limit has been reached.", 409);

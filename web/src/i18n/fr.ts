@@ -2201,6 +2201,8 @@ export const fr: Catalog = {
   "err.mediaServerIdentity": "L'identité du serveur multimédia a changé. Recréez la connexion.",
   "err.mediaServerFormatUnknown": "Le serveur multimédia n’a pas fourni de format pris en charge pour le fichier original.",
   "err.mediaServerRestricted": "Ce compte du serveur multimédia présente des restrictions non prises en charge.",
+  "err.mediaServerAddressNotAllowed": "Cette adresse se trouve sur le réseau local ou sur cet ordinateur. Autorisez-la dans le formulaire et réessayez.",
+  "err.mediaServerUrlInvalid": "Saisissez l'adresse complète du serveur, avec http:// ou https://.",
   "err.mediaServerTooOld": "Le serveur multimédia est trop ancien. Mettez-le à jour et réessayez.",
   "err.mediaServerOpenAccess": "Le serveur multimédia autorise cette adresse sans connexion. Retirez-la de la liste des réseaux autorisés sans authentification.",
   "err.plexSignInExpired": "Le code de connexion a expiré. Recommencez.",
@@ -2783,6 +2785,7 @@ export const fr: Catalog = {
   // Jellyfin/Emby media servers: the administrator panel and the read-only browser.
   "mediaServer.title": "Serveurs multimédias",
   "mediaServer.hint": "Connectez un compte de serveur multimédia et choisissez les bibliothèques que les membres peuvent parcourir. Le contenu distant est en lecture seule : rien ici ne modifie le serveur distant.",
+  "mediaServer.fillAll": "Renseignez le nom, l'adresse, l'identifiant et le mot de passe.",
   "mediaServer.add": "Connecter un serveur",
   "mediaServer.keyMissing": "Aucune clé de serveur multimédia n'est configurée, une identification ne peut donc pas être enregistrée. Définissez d'abord MEDIA_SERVER_KEY_FILE sur le serveur.",
   "mediaServer.empty": "Aucun serveur n'est encore connecté.",

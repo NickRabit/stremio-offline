@@ -2285,6 +2285,8 @@ export const cs: Catalog = {
   "err.mediaServerIdentity": "Identita mediálního serveru se změnila. Vytvoř připojení znovu.",
   "err.mediaServerFormatUnknown": "Server neposkytl podporovaný formát původního souboru.",
   "err.mediaServerRestricted": "Tento účet mediálního serveru má nepodporovaná omezení.",
+  "err.mediaServerAddressNotAllowed": "Tahle adresa je v místní síti nebo na tomto počítači. Povolte ji ve formuláři a zkuste to znovu.",
+  "err.mediaServerUrlInvalid": "Zadejte celou adresu serveru včetně http:// nebo https://.",
   "err.mediaServerTooOld": "Mediální server je příliš starý. Aktualizujte ho a zkuste to znovu.",
   "err.mediaServerOpenAccess": "Mediální server tuto adresu pouští bez přihlášení. Odeberte ji ze seznamu sítí, které server pouští bez ověření.",
   "err.plexSignInExpired": "Přihlašovací kód vypršel. Začněte znovu.",
@@ -2877,6 +2879,7 @@ export const cs: Catalog = {
   // Jellyfin/Emby media servers: the administrator panel and the read-only browser.
   "mediaServer.title": "Mediální servery",
   "mediaServer.hint": "Připojte účet mediálního serveru a zvolte, které jeho knihovny mohou uživatelé procházet. Vzdálený obsah je jen pro čtení: nic zde nemění vzdálený server.",
+  "mediaServer.fillAll": "Vyplňte název, adresu, uživatelské jméno a heslo.",
   "mediaServer.add": "Připojit server",
   "mediaServer.keyMissing": "Není nastaven klíč mediálního serveru, takže přihlašovací údaj nelze uložit. Nejprve na serveru nastavte MEDIA_SERVER_KEY_FILE.",
   "mediaServer.empty": "Zatím není připojen žádný server.",

@@ -2201,6 +2201,8 @@ export const it: Catalog = {
   "err.mediaServerIdentity": "L'identità del server multimediale è cambiata. Ricrea la connessione.",
   "err.mediaServerFormatUnknown": "Il server multimediale non ha fornito un formato supportato per il file originale.",
   "err.mediaServerRestricted": "Questo account del server multimediale ha restrizioni non supportate.",
+  "err.mediaServerAddressNotAllowed": "Questo indirizzo è nella rete locale o su questo computer. Consentilo nel modulo e riprova.",
+  "err.mediaServerUrlInvalid": "Inserisci l'indirizzo completo del server, con http:// o https://.",
   "err.mediaServerTooOld": "Il server multimediale è troppo vecchio. Aggiornalo e riprova.",
   "err.mediaServerOpenAccess": "Il server multimediale consente l'accesso da questo indirizzo senza accesso. Rimuovilo dall'elenco delle reti autorizzate senza autenticazione.",
   "err.plexSignInExpired": "Il codice di accesso è scaduto. Ricomincia.",
@@ -2783,6 +2785,7 @@ export const it: Catalog = {
   // Jellyfin/Emby media servers: the administrator panel and the read-only browser.
   "mediaServer.title": "Server multimediali",
   "mediaServer.hint": "Collega un account di un server multimediale e scegli quali delle sue librerie gli utenti possono sfogliare. I contenuti remoti sono di sola lettura: qui non si modifica nulla sul server remoto.",
+  "mediaServer.fillAll": "Compila nome, indirizzo, nome utente e password.",
   "mediaServer.add": "Collega server",
   "mediaServer.keyMissing": "Nessuna chiave del server multimediale è configurata, quindi una credenziale non può essere salvata. Imposta prima MEDIA_SERVER_KEY_FILE sul server.",
   "mediaServer.empty": "Nessun server è ancora collegato.",

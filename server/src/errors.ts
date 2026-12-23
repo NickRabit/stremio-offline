@@ -168,6 +168,8 @@ const TABLE: Record<string, ErrorClassification> = {
   "err.mediaServerStale": { category: "configuration", retry: "action" },
   "err.mediaServerIdentity": { category: "configuration", retry: "action" },
   "err.mediaServerRestricted": { category: "configuration", retry: "action" },
+  "err.mediaServerAddressNotAllowed": { category: "configuration", retry: "action" },
+  "err.mediaServerUrlInvalid": { category: "configuration", retry: "action" },
   "err.mediaServerTooOld": { category: "configuration", retry: "action" },
   "err.mediaServerOpenAccess": { category: "configuration", retry: "action" },
   "err.plexSignInExpired": { category: "authentication", retry: "action" },

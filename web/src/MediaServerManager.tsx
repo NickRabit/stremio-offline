@@ -519,6 +519,7 @@ function ConnectionDialog({ kinds, onClose, onDone }: { kinds: readonly MediaSer
   return <Dialog title={t("mediaServer.add")} cardClass="media-server-card" busy={busy} onClose={onClose}
     footer={<>
       {error && <p className="login-error" role="alert">{error}</p>}
+      {!plex && !ready && <p className="identify-hint">{t("mediaServer.fillAll")}</p>}
       <button type="button" disabled={busy} onClick={onClose}>{t("common.cancel")}</button>
       <button type="submit" form="media-server-connect" className="primary" disabled={busy || !ready}>{busy ? t("mediaServer.connecting") : t("mediaServer.connect")}</button>
     </>}>

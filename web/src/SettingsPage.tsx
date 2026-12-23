@@ -1031,7 +1031,7 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
           <TwoFactorRequirement restricted={restricted} onError={onError}/>
         </section>
         {!restricted && <SignInAttemptsSettings onError={onError}/>}
-        {!restricted && <SignInRulesSettings onError={onError}/>}
+        {!restricted && <SignInRulesSettings onError={onError} onNotify={onNotify}/>}
         <section className="panel settings-section security-privacy-section"><SettingsSectionHead icon={<ShieldCheck/>} title={t("settings.privacyTitle")} text={t("settings.privacyText")}/>
           <SettingControl title={t("settings.secureMode")} text={t("settings.secureModeHint")}>
             <select aria-label={t("settings.secureModeLabel")} disabled={restricted} value={settings.secureMode ? "1" : "0"} onChange={(event) => void onSave({ secureMode: event.target.value === "1" })}>
