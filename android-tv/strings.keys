@@ -365,6 +365,10 @@ settings.subtitleStyleReset
 settings.subtitlePreviewLine1
 settings.subtitlePreviewLine2
 tv.settingsTitle
+settings.section.appearance
+tv.settings.sectionLanguages
+tv.settings.sectionPlayback
+tv.settings.sectionSources
 tv.account
 tv.device
 tv.version

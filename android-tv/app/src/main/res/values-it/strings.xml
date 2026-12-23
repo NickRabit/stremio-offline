@@ -375,6 +375,10 @@
   <string name="settings_subtitle_preview_line1">Dov’eri ieri sera?</string>
   <string name="settings_subtitle_preview_line2">Te l’ho detto, ero a casa.</string>
   <string name="tv_settings_title">Questa TV</string>
+  <string name="settings_section_appearance">Aspetto e navigazione</string>
+  <string name="tv_settings_section_languages">Audio e sottotitoli</string>
+  <string name="tv_settings_section_playback">Riproduzione</string>
+  <string name="tv_settings_section_sources">Scelta della sorgente</string>
   <string name="tv_account">Account</string>
   <string name="tv_device">Dispositivo</string>
   <string name="tv_version">Versione</string>

@@ -381,6 +381,10 @@
   <string name="settings_subtitle_preview_line1">Gdzie byłeś zeszłej nocy?</string>
   <string name="settings_subtitle_preview_line2">Mówiłem ci, że byłem w domu.</string>
   <string name="tv_settings_title">Ten telewizor</string>
+  <string name="settings_section_appearance">Wygląd i przeglądanie</string>
+  <string name="tv_settings_section_languages">Dźwięk i napisy</string>
+  <string name="tv_settings_section_playback">Odtwarzanie</string>
+  <string name="tv_settings_section_sources">Wybór źródła</string>
   <string name="tv_account">Konto</string>
   <string name="tv_device">Urządzenie</string>
   <string name="tv_version">Wersja</string>

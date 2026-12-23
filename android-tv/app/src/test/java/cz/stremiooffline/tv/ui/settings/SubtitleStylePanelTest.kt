@@ -72,8 +72,7 @@ class SubtitleStylePanelTest {
 
   /** From the first row down to Subtitle appearance, then OK. */
   private fun openPanel() {
-    press(Key.DirectionDown, 9)
-    focused(TagSettingsRowSubtitleStyle)
+    compose.goToSetting(TagSettingsRowSubtitleStyle)
     press(Key.DirectionCenter)
     focused(subtitleFieldTag(SubtitleField.Size))
   }
@@ -81,8 +80,7 @@ class SubtitleStylePanelTest {
   @Test
   fun `the row follows the subtitle preference rows and says default with nothing saved`() {
     mount(fake())
-    press(Key.DirectionDown, 6)
-    focused(TagSettingsRowSubtitle)
+    compose.goToSetting(TagSettingsRowSubtitle)
     press(Key.DirectionDown)
     focused(TagSettingsRowSecondSubtitleLanguage)
     press(Key.DirectionDown)

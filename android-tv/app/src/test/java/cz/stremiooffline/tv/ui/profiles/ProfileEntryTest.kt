@@ -6,6 +6,8 @@ import android.content.Intent
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.remember
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.semantics.SemanticsActions
@@ -23,14 +25,12 @@ import cz.stremiooffline.tv.data.ProfileDto
 import cz.stremiooffline.tv.data.SettingsResponse
 import cz.stremiooffline.tv.ui.FakeTvApi
 import cz.stremiooffline.tv.ui.settings.SettingsRoute
-import cz.stremiooffline.tv.ui.settings.TagSettingsRowAccount
 import cz.stremiooffline.tv.ui.settings.TagSettingsRowServer
 import cz.stremiooffline.tv.ui.settings.TagSettingsRowSwitchProfile
+import cz.stremiooffline.tv.ui.settings.goToSetting
 import cz.stremiooffline.tv.ui.shell.Section
 import cz.stremiooffline.tv.ui.shell.Shell
 import cz.stremiooffline.tv.ui.shell.railTag
-import androidx.compose.runtime.remember
-import androidx.compose.ui.focus.FocusRequester
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -106,12 +106,7 @@ class ProfileEntryTest {
       }
     }
     compose.waitForIdle()
-    compose.onNodeWithTag(TagSettingsRowServer).assertIsFocused()
-    press(Key.DirectionDown)
-    compose.onNodeWithTag(TagSettingsRowAccount).assertIsFocused()
-    press(Key.DirectionDown)
-    press(Key.DirectionDown)
-    compose.onNodeWithTag(TagSettingsRowSwitchProfile).assertIsFocused()
+    compose.goToSetting(TagSettingsRowSwitchProfile)
     press(Key.DirectionCenter)
     compose.waitForIdle()
     compose.onNodeWithTag(TagProfileSwitcher).assertExists()

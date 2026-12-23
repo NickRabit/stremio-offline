@@ -25,7 +25,9 @@ import cz.stremiooffline.tv.data.HomeRowDto
 import cz.stremiooffline.tv.ui.FakeTvApi
 import cz.stremiooffline.tv.ui.catalog.TagSearchField
 import cz.stremiooffline.tv.ui.home.homeCardTag
-import cz.stremiooffline.tv.ui.settings.TagSettingsRowServer
+import cz.stremiooffline.tv.ui.settings.SettingsSection
+import cz.stremiooffline.tv.ui.settings.openSettings
+import cz.stremiooffline.tv.ui.settings.settingsSectionTag
 import kotlinx.serialization.json.JsonObject
 import org.junit.After
 import org.junit.Before
@@ -141,12 +143,18 @@ class ShellContentFocusIntegrationTest {
   }
 
   @Test
-  fun `Account rail enters its own first row without a second boundary requester`() {
+  fun `Account rail enters the open section without a second boundary requester`() {
     val api = FakeTvApi()
     mount(Section.Account, api)
     compose.waitUntil(5_000) {
-      compose.onAllNodes(androidx.compose.ui.test.hasTestTag(TagSettingsRowServer)).fetchSemanticsNodes().isNotEmpty()
+      compose.onAllNodes(androidx.compose.ui.test.hasTestTag(settingsSectionTag(SettingsSection.Account))).fetchSemanticsNodes().isNotEmpty()
     }
-    rightIntoAndLeftBack(Section.Account, TagSettingsRowServer)
+    rightIntoAndLeftBack(Section.Account, settingsSectionTag(SettingsSection.Account))
+
+    // The list keeps the section it was left on.
+    compose.onNodeWithTag(railTag(Section.Account)).performKeyInput { pressKey(Key.DirectionRight) }
+    compose.waitForIdle()
+    compose.openSettings(SettingsSection.Playback)
+    rightIntoAndLeftBack(Section.Account, settingsSectionTag(SettingsSection.Playback))
   }
 }

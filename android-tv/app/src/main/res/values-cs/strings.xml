@@ -381,6 +381,10 @@
   <string name="settings_subtitle_preview_line1">Kde jsi byl včera večer?</string>
   <string name="settings_subtitle_preview_line2">Říkal jsem ti, že doma.</string>
   <string name="tv_settings_title">Tato televize</string>
+  <string name="settings_section_appearance">Vzhled a procházení</string>
+  <string name="tv_settings_section_languages">Zvuk a titulky</string>
+  <string name="tv_settings_section_playback">Přehrávání</string>
+  <string name="tv_settings_section_sources">Výběr zdroje</string>
   <string name="tv_account">Účet</string>
   <string name="tv_device">Zařízení</string>
   <string name="tv_version">Verze</string>

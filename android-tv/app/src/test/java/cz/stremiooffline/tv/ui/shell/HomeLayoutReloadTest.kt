@@ -25,9 +25,10 @@ import cz.stremiooffline.tv.data.HomeOrderEntry
 import cz.stremiooffline.tv.data.HomeResponseDto
 import cz.stremiooffline.tv.data.HomeRowDto
 import cz.stremiooffline.tv.ui.FakeTvApi
+import cz.stremiooffline.tv.ui.settings.TagHomeActionToggle
 import cz.stremiooffline.tv.ui.settings.TagSettingsRowHomeLayout
 import cz.stremiooffline.tv.ui.settings.TagSettingsRowServer
-import cz.stremiooffline.tv.ui.settings.TagHomeActionToggle
+import cz.stremiooffline.tv.ui.settings.goToSetting
 import cz.stremiooffline.tv.ui.settings.homeLayoutRowTag
 import kotlinx.serialization.json.JsonObject
 import org.junit.After
@@ -106,8 +107,7 @@ class HomeLayoutReloadTest {
 
     railTo(Section.Account, Key.DirectionDown)
     compose.onNodeWithTag(TagSettingsRowServer).assertExists()
-    repeat(23) { press(Key.DirectionDown) }
-    compose.onNodeWithTag(TagSettingsRowHomeLayout).assertIsFocused()
+    compose.goToSetting(TagSettingsRowHomeLayout)
     press(Key.DirectionCenter)
     compose.onNodeWithTag(homeLayoutRowTag("resume")).assertIsFocused()
     press(Key.DirectionCenter)
