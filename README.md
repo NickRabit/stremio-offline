@@ -7,32 +7,45 @@
 [![Portainer template](https://img.shields.io/badge/portainer-template-13bef9)](docs/install-portainer-unraid.md#portainer)
 [![Unraid template](https://img.shields.io/badge/unraid-template-f15a2c)](docs/install-portainer-unraid.md#unraid)
 
-Self-hosted web client for standard [Stremio](https://www.stremio.com/) addons.
-It reads catalog and stream manifests, aggregates streams and subtitles, plays
-HTTP sources through a compatible HLS layer, and saves direct streams into a
-persistent download queue and a local library.
+Stremio Offline is a server for your [Stremio](https://www.stremio.com/) addons that
+you run at home. Phones, computers and the TV connect to it, and it does the talking
+to the outside: it gets the catalogs, posters and streams, and downloads what you
+want to keep. Whatever is on the other end sees one address, your server's.
 
-The server runs in four ways:
+```text
+ phone, tablet,           Stremio Offline            your Stremio addons
+ computer, TV    ----->   on your NAS or PC  ----->  debrid service
+                          |                          posters and catalogs
+                          v
+                          your library on disk
+```
 
-- **Docker**, the primary target — a host that is always on, a Synology NAS in
-  particular — used from a browser on any device on the home network. The image
-  is on [Docker Hub](https://hub.docker.com/r/nickrabit/stremio-offline) and
+People often ask how it differs from Jellyfin or Radarr. It doesn't search indexers
+or build a collection for you like Radarr does. It has a library, but the main thing
+is your addons, and if you already run Jellyfin or Plex, keep it: this can read
+their libraries, or just use the same files. Trailers are the one exception to
+everything going through the server, those open on YouTube.
+
+You can run it
+
+- **in Docker**, on a Synology NAS for example, which is what it was first made for.
+  The image is on [Docker Hub](https://hub.docker.com/r/nickrabit/stremio-offline) and
   [GHCR](https://github.com/NickRabit/stremio-offline/pkgs/container/stremio-offline)
-  for amd64 and arm64.
-- **A macOS app** for Apple Silicon, which runs the server on the Mac or opens
-  one elsewhere, such as the NAS.
-- **A Windows app** for Windows 10 and 11 (x64), which does the same.
-- **A Linux app** for x64 PCs with glibc 2.35 or newer, distributed as a
-  `.deb` and an AppImage, with the same local and remote server modes.
+  for amd64 and arm64,
+- **as a Mac app** (Apple Silicon),
+- **as a Windows app** (Windows 10 and 11, x64),
+- **as a Linux app** (x64, glibc 2.35 or newer), a `.deb` or an AppImage.
 
-On a television, **an Android TV app** connects to any of them and is driven
-with the remote. Phones and tablets use the browser, which can add the app to
-the Home Screen.
+The desktop apps can run the server themselves or open one that runs elsewhere,
+such as the NAS.
+
+For the TV there is **an Android TV app**. On a phone or tablet, open it in the
+browser and add it to the Home Screen.
 
 > Unofficial. Not affiliated with Stremio or Smart Code Ltd.
-> The app provides, hosts and searches no content: everything it shows comes
-> from addons and libraries the user connects. Use only sources and accounts
-> you have the right to access; what you add and download is your responsibility.
+> There is no content in the app. Everything you see in it comes from the addons
+> and libraries you connect, so use only sources you have the right to use. What
+> you add and download is up to you.
 
 ## Video
 
@@ -47,94 +60,63 @@ public domain ones. No films or addons come with the app.
 
 ### Finding something to watch
 
-- **A Home page of your own**: continue watching, new episodes of what you
-  follow, tonight's picks from your libraries, rows from addon catalogs, lists
-  and rows filtered by genre, length or year. A **Spotlight** can show large
-  pictures on top. Each account arranges its own.
-- **Catalogs and metadata** from any standard addon manifest, Cinemeta included.
-- **Search everywhere**: one search across addon catalogs, local libraries and
-  Jellyfin, Emby or Plex servers, in the browser and on the TV. With a TMDB
-  key it finds people too and opens their filmography, with what you own marked.
-- **A rich title detail** for catalogue, library and media-server titles alike:
-  ratings from IMDb and TMDB, and from Rotten Tomatoes, Metacritic and
-  Letterboxd with an MDBList key; cast and crew, trailers, the other films of a
-  series, similar titles, and exactly which source, video, audio and file will
-  play. Some of it needs a free TMDB key.
-- **Lists** you make, share with others on the server and pin to Home, or bring
-  in from MDBList, IMDb, Letterboxd and Trakt.
-- **Play random** for a folder or a whole library.
+- Home is yours to arrange: what you have started, new episodes, something from
+  your own library for tonight, rows from addons, your lists. Everyone on the server
+  has their own.
+- One search goes through addons, your files and your Jellyfin, Emby or Plex.
+- The page of a film or series shows ratings, cast, the trailer, the other films in
+  the series and similar titles. It also tells you which file will play, with what
+  picture and sound, before you press Play. Some of this needs a free TMDB key.
+- Lists can be your own, shared with the others at home, or brought in from MDBList,
+  IMDb, Letterboxd and Trakt.
+- When you can't decide, play a folder at random.
 
 [More about browsing](docs/browsing.md)
 
-### Playing it
+### Watching
 
-- **Playback that spares the server.** A file the browser can play is sent as it
-  is, a wrong container is only repackaged, and the video is converted only as a
-  last resort — in hardware when there is some: Intel QuickSync on a NAS,
-  VAAPI on Intel/AMD Linux hosts, NVENC on NVIDIA Linux/Windows hosts,
-  VideoToolbox on a Mac, and Media Foundation on other Windows PCs.
-- **Audio tracks and subtitles**, both embedded in the file and from subtitle
-  addons, with preferred languages, your own subtitle look, and automatic
-  timing for subtitles that run early or late.
-- **A complete player**: skip intro, recap and credits, chapters, the next
-  episode, speed, picture in picture, zoom, dialogue boost and evened-out
-  loudness.
-- **Play on TV.** Send a title from the phone to the Android TV app and steer it
-  from there. See [Playing on a television](docs/playback.md#playing-on-a-television).
-- **Watch together**, up to eight devices in step, on one account or several. See [Watching together](docs/playback.md#watching-together).
-- **Trakt**: what you finish is written to your Trakt history, and what you
-  watched elsewhere is marked here. See [Trakt](docs/trakt.md).
+- If your browser or TV can play the file, it gets the file as it is. The server
+  converts video only when there is no other way, and uses the graphics chip for it
+  where it can (Intel QuickSync, VAAPI, NVENC, VideoToolbox, Media Foundation).
+- The player remembers your audio and subtitle languages, can skip intros and
+  credits, fixes subtitles that run early or late, and can make quiet dialogue louder.
+- Pick a film on your phone and [send it to the TV](docs/playback.md#playing-on-a-television).
+  The phone then works as the remote.
+- [Watch together](docs/playback.md#watching-together) with people elsewhere, up to
+  eight devices.
+- With [Trakt](docs/trakt.md) connected, what you finish goes to your history, and
+  what you watched elsewhere is marked here.
 
 ### Keeping it
 
-- **A download queue that survives a restart**, resumes partial files with HTTP
-  Range, and pauses itself when the disk fills up. It can run only at certain
-  hours or under a speed limit, and each addon has a rule for where its files
-  go.
-- **Download rules** for seasons, whole shows and follows: Balanced, Best
-  quality, Smaller files, My language only, 4K or 4K Maximum, which administrators
-  can adjust or add to. The source is chosen when an episode's turn comes, by resolution,
-  size, audio and subtitle language.
-- **Following series and films**: new episodes appear on Home and on a
-  calendar you can subscribe to, and can download automatically — new
-  releases only, from a chosen episode, or a few episodes ahead of where you
-  are watching.
-- **Notifications** in the browser or through ntfy: a new episode, a finished or
-  failed download, a full disk. See [Notifications](docs/notifications.md).
-- **Several libraries** — another disk, films and series kept apart, a friend's
-  folder mounted read-only — and a metadata scan that turns a folder of files
-  into titles with posters and descriptions.
-- **Jellyfin, Emby and Plex libraries**, shared with selected local users. Browse, search
-  and play original media through this server, with favorites and watch history
-  kept locally. Remote files and history stay read-only. Plex signs in with a
-  code on plex.tv, so no Plex password is typed here. See
-  [Remote media servers](docs/media-server-management.md).
-- **Saving to a device**: a file goes straight to the phone or laptop you are
-  using, through the server, and **Downloads** shows the transfer while it runs.
+- Downloads survive a restart and continue where they stopped. They can wait for the
+  night, keep under a speed limit, and they pause when the disk is full.
+- Follow a series and new episodes show up on Home and in a calendar. They can also
+  download by themselves, picked by rules you set: resolution, size, languages.
+- Get a [notification](docs/notifications.md) in the browser or through ntfy when an
+  episode is out or a download fails.
+- Your existing folders can be libraries too, read-only if you like. The app finds out
+  what the files are and adds posters and descriptions.
+- [Jellyfin, Emby and Plex](docs/media-server-management.md) libraries work as well.
+  The app only reads them. You sign in to Plex on plex.tv, not here.
+- Any file can be saved to the phone or laptop you are holding.
 
-### For the whole household
+### For everybody at home
 
-- **Accounts, created on first run.** No default password, no anonymous access.
-  An administrator adds one per person and decides which libraries and addons
-  each of them sees.
-- **Profiles** on a shared device, switched with a tap and protected with a PIN
-  if you like, and **child accounts** that see only what you allow.
-- **Safety you can see**: two-factor sign-in, a list of signed-in devices you
-  can sign out one by one, and bans for whoever keeps guessing passwords.
-- **An Android TV app**: Home, Catalog, Library, search, playback, following
-  and season downloads, all with the remote, and pictures from your libraries
-  when the TV is left alone. See [Android TV app](docs/android-tv.md).
-- **Your library inside Stremio and Nuvio.** A private addon link per account
-  puts the app's Home rows, libraries, media-server libraries and addon
-  catalogues into Stremio or Nuvio, on a Samsung TV or any other client.
-  Everything plays through the server; the TV never sees the addresses and
-  sign-ins of your addons, debrid service or media servers. See [Your library in Stremio and Nuvio](docs/tv-addon.md).
-- **Ten interface languages**: English, Czech, Slovak, German, Spanish, French,
-  Italian, Polish, Brazilian Portuguese and Russian. See
-  [Languages](docs/languages.md).
-- **Statistics and diagnostics** for administrators — traffic per day, what is
-  playing now, recent activity per user, grouped errors, a filterable log, and
-  what playback actually failed on.
+- Everyone gets an account, and you decide which libraries and addons they see. There
+  is no default password.
+- A shared device can switch between people, with a PIN if you want one. Children get
+  an account that shows only what you allow.
+- Two-factor sign-in, a list of signed-in devices, and a ban for anybody guessing
+  passwords.
+- The [Android TV app](docs/android-tv.md) does all the usual things with the remote.
+- No Android TV? A private link puts your library and addons
+  [into Stremio or Nuvio](docs/tv-addon.md), on a Samsung TV for example. The TV
+  doesn't see the addresses or sign-ins behind it.
+- The app speaks [ten languages](docs/languages.md): English, Czech, Slovak, German,
+  Spanish, French, Italian, Polish, Brazilian Portuguese and Russian.
+- If something doesn't work, administrators have statistics, a log and the reason why
+  a film would not play.
 
 Personalized addon URLs that already resolve through a debrid service work.
 A raw torrent needs a Real-Debrid API token in Settings; the app never runs a
@@ -173,16 +155,15 @@ torrent engine. See [Addons and downloads](docs/downloads.md#real-debrid-and-oth
   <img src="docs/images/v0.8/mobile-remote.jpg" alt="The phone as a remote for the television" width="220">
 </p>
 
-The films shown are Blender Foundation open movies (CC BY) and public-domain
-classics, served by a small local test addon; the series is made up of the same
-open movies. The posters come from Wikimedia Commons and the other pictures from
-the films themselves. The app ships with no content.
+The films in the pictures are Blender Foundation open movies (CC BY) and old public
+domain ones. The series is made up from the same open movies. Posters come from
+Wikimedia Commons.
 
 ## Quick start
 
 ### With Docker
 
-Requires Docker. Everything else — FFmpeg included — is in the image.
+You need Docker. FFmpeg and everything else is in the image.
 
 ```bash
 git clone https://github.com/NickRabit/stremio-offline.git
@@ -216,9 +197,8 @@ installation UI.
 
 ### On a Synology NAS
 
-The usual target, and the one case with real setup work — folder ownership,
-QuickSync, and Container Manager's single-compose-file limit. It works with or
-without SSH: **[Install on a Synology NAS](docs/install-synology.md)**.
+This takes a bit more setting up: folder ownership, QuickSync, and Container Manager
+allows only one Compose file. You can do it with or without SSH: **[Install on a Synology NAS](docs/install-synology.md)**.
 A single `docker-compose.yml` with QuickSync, a second disk and no `.env` is in
 [One file, no `.env`](docs/install-synology.md#one-file-no-env).
 
@@ -258,11 +238,9 @@ and external-player limitations.
 
 ### On Android TV
 
-Every release that has the signing key carries an Android TV app,
-`stremio-offline-tv-<version>.apk`, a remote-first client for the same server
-(a release without the key carries no APK at all, so no television is offered a
-build it cannot install over the old one). It installs over an older version
-and updates itself to the server's version.
+Download `stremio-offline-tv-<version>.apk` from the
+[latest release](https://github.com/NickRabit/stremio-offline/releases/latest). It
+installs over an older version and then keeps itself at the version of your server.
 **[Installing the Android TV app](docs/install-android-tv.md)** covers automatic
 updates, the Obtainium alternative, the Downloader app and `adb install -r`;
 **[Android TV app](docs/android-tv.md)** describes how to use it.

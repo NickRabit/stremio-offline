@@ -1,10 +1,9 @@
 # Notifications
 
-The server can send a message to a phone or a computer when something happens,
-even with the app closed: a new episode is out, a download has finished, a disk
-is full, or somebody keeps trying to sign in.
+The server can tell you when a new episode is out, a download has finished, the disk
+is full or somebody keeps trying to sign in, even when the app is closed.
 
-Messages travel two ways, and an account can use both:
+There are two ways to get the messages, and you can use both:
 
 - **In the browser**, on a computer, an Android phone, or an iPhone or iPad with
   the app on the Home Screen. Nothing to install and nothing to set up on the
@@ -28,9 +27,9 @@ Screen](mobile.md#iphone-and-ipad) and open it from there. It needs iOS or
 iPadOS 16.4 or newer. The desktop apps do not offer browser notifications; use
 ntfy there.
 
-The browser's push service learns only that something happened. The text is
-fetched from your own server. Each device is turned on separately, and signing
-out turns it off.
+The browser maker's push service only learns that something happened, the text comes
+from your own server. You turn it on for each device separately, and signing out
+turns it off.
 
 ## Setting up ntfy
 

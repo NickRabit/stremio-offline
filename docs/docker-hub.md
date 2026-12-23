@@ -1,16 +1,20 @@
 # Stremio Offline
 
-**Your Stremio addons and media library, on your own server.**
+Stremio Offline is a server for your [Stremio](https://www.stremio.com/) addons that
+you run at home. Phones, computers and the TV connect to it, and it does the talking
+to the outside: it gets the catalogs, posters and streams, and downloads what you
+want to keep. FFmpeg is included in the image.
 
-Stremio Offline is a self-hosted web client for standard
-[Stremio](https://www.stremio.com/) addons. Browse catalogs, play streams,
-save media for later, and manage your local libraries from a browser on your
-computer, phone or tablet. Run it on a Synology NAS, a home server or a Linux
-machine; FFmpeg is included in the image.
+```text
+ phone, tablet,           Stremio Offline            your Stremio addons
+ computer, TV    ----->   on your NAS or PC  ----->  debrid service
+                          |                          posters and catalogs
+                          v
+                          your library on disk
+```
 
-This is an independent project, not affiliated with Stremio or Smart Code Ltd.
-No media content is included. Connect only sources and accounts you have the
-right to use.
+This is an unofficial project, not affiliated with Stremio or Smart Code Ltd.
+There is no content in it. Use only sources and accounts you have the right to use.
 
 ## Video
 
@@ -21,31 +25,26 @@ right to use.
 a phone. The films in them are Blender Foundation open movies (CC BY) and old
 public domain ones. No films or addons come with the app.
 
-## Features
+## What it does
 
-- Standard Stremio catalog, stream and subtitle addons.
-- A Home page each account arranges for itself, and one search across addons,
-  libraries and media servers, and people with a free TMDB key.
-- A rich title detail: ratings, cast and crew, trailers, film series, similar
-  titles and exactly what will play. Some of it needs a free TMDB key.
-- Direct playback, remuxing and FFmpeg transcoding, with Intel QuickSync and
-  VAAPI on compatible Linux hosts.
-- Audio tracks, embedded and addon subtitles with automatic timing, chapters,
-  intro, recap and credits skipping, speed, zoom and dialogue boost.
-- Play on TV from a phone, and watching together with people elsewhere.
-- Persistent downloads with resume support, disk-space handling, a time window,
-  a speed limit and save rules; whole seasons and shows by download rules.
-- Following series and films, with a release calendar and optional automatic
-  downloads. Notifications in the browser or through ntfy.
-- Lists, also from MDBList, IMDb, Letterboxd and Trakt, and Trakt history in
-  both directions.
-- Multiple local libraries, metadata, artwork, favorites and continue watching.
-- Jellyfin, Emby and Plex libraries with local favorites and watch history.
-- Accounts with per-user library and addon access, profiles with a PIN, child
-  accounts and two-factor sign-in.
-- Ten interface languages, including English and Czech.
-- A browser interface for computers, phones and tablets, plus separate desktop
-  and Android TV clients that can connect to your server.
+- Works with ordinary Stremio addons: catalogs, streams and subtitles. One search
+  covers them, your own files and your Jellyfin, Emby or Plex.
+- Plays files as they are when it can, and converts them only when it must. Intel
+  QuickSync and VAAPI work on Linux hosts that have them.
+- Downloads films, seasons and whole shows, continues after a restart, and can wait
+  for the night or keep under a speed limit.
+- Follows series, tells you about new episodes in the browser or through ntfy, and
+  downloads them if you want.
+- Sends a film from your phone to the Android TV app, and lets you watch together
+  with people elsewhere.
+- Turns your existing folders into libraries with posters and descriptions, read-only
+  if you like.
+- Syncs with Trakt and brings in lists from MDBList, IMDb and Letterboxd.
+- Gives everybody at home an account of their own, children included.
+- Speaks ten languages.
+
+There are also apps for Mac, Windows, Linux and Android TV that connect to your
+server. Some details, such as cast and similar titles, need a free TMDB key.
 
 ## Screenshots
 
@@ -77,10 +76,9 @@ public domain ones. No films or addons come with the app.
 | --- | --- | --- |
 | ![Home on a phone](https://raw.githubusercontent.com/NickRabit/stremio-offline/main/docs/images/v0.8/mobile-home.jpg) | ![A series' detail on a phone](https://raw.githubusercontent.com/NickRabit/stremio-offline/main/docs/images/v0.8/mobile-detail.jpg) | ![The phone as a remote for the television](https://raw.githubusercontent.com/NickRabit/stremio-offline/main/docs/images/v0.8/mobile-remote.jpg) |
 
-The films shown are Blender Foundation open movies (CC BY) and public-domain
-classics, served by a small local test addon; the series is made up of the same
-open movies. The posters come from Wikimedia Commons and the other pictures from
-the films themselves. The app ships with no content.
+The films in the pictures are Blender Foundation open movies (CC BY) and old public
+domain ones. The series is made up from the same open movies. Posters come from
+Wikimedia Commons.
 
 ## Supported platforms and tags
 

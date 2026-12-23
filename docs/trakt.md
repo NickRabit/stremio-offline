@@ -1,16 +1,18 @@
 # Trakt
 
-Connect an account to [Trakt](https://trakt.tv): what you finish here is written
-to your Trakt history, and what you watched elsewhere is marked watched here. The
-two can still differ, for example after you clear your history here. It works in the browser, in the desktop apps
-and on Android TV.
+If you use [Trakt](https://trakt.tv), you can connect it. What you finish here goes to
+your Trakt history, and what you watched elsewhere gets marked here. It works in the
+browser, in the desktop apps and on Android TV.
+
+The two won't always match exactly. If you clear your history here, for example, it
+stays on Trakt.
 
 Uses Trakt but is not endorsed or certified by Trakt.
 
 ## What the administrator does once
 
-The server needs a Trakt app of its own. Nothing is preset, so until this is
-done accounts see **No Trakt app is set up on this server yet**.
+Trakt wants every server to have its own app registered there. It takes a few
+minutes and you do it once. Until then accounts see **No Trakt app is set up on this server yet**.
 
 1. Sign in at [developer.trakt.tv/apps](https://developer.trakt.tv/apps) and
    create an app.
