@@ -222,7 +222,7 @@ is never evidence for an automatic binding.
 
 ## Ratings from MDBList
 
-An administrator can save an MDBList API key in **Settings → Services**, next to
+An administrator can save an MDBList API key in **Settings → Services and notification channels**, next to
 the TMDB key. Without a key the server makes no MDBList request and title details
 stay unchanged. With a key, web, desktop and Android TV title details can show
 Rotten Tomatoes critics, Metacritic critics and Letterboxd beside IMDb and TMDB
@@ -248,7 +248,7 @@ done with it on the right:
 
 - **Left:** the kind (film or series), the trailer and the age rating.
 - **Right:** the favourite star, Add to list and following (a catalogue
-  series).
+  series, or a film nothing plays yet).
 
 These concern the whole title, so a series no longer hides them under its
 episode list. The trailer, the favourite and the list stay in the action row
