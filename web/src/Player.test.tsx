@@ -2580,6 +2580,16 @@ describe("Player sound adjustments", () => {
     };
   });
 
+  it("closes the settings on Escape from a switch that was just turned", async () => {
+    await render();
+    await openSettings();
+    const boost = soundSwitch("Boost dialogue")!;
+    await click(boost);
+    boost.focus();
+    await act(async () => { boost.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+    expect(host.querySelector("#player-settings")).toBeNull();
+  });
+
   it("shows its own group with notes even for one audio track", async () => {
     await render();
     await openSettings();

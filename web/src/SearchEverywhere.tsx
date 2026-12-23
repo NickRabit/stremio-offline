@@ -561,7 +561,7 @@ export function SearchEverywhere({ search, shape, onToggleShape, searchable, rec
           onCompositionEnd={(event) => { composing.current = false; search.compositionEnd(event.currentTarget.value); }}/>
       </div>
       <button className="primary" type="submit"><Search/> {t("searchAll.submit")}</button>
-      {search.committed && <button type="button" onClick={search.clear}><X/> {t("common.cancel")}</button>}
+      {search.committed && <button type="button" onClick={search.clear}><X/> {t("mediaServer.clearSearch")}</button>}
       {suggestions.length > 0 && <ul id="search-all-suggestions" role="listbox" aria-label={t("catalog.suggestions")} className="search-suggestions">{suggestions.map((suggestion, index) =>
         <li key={suggestion.text} id={`search-all-suggestion-${index}`} role="option" aria-selected={index === activeOption} className={index === activeOption ? "active" : undefined}
           onPointerDown={(event) => event.preventDefault()} onMouseDown={(event) => event.preventDefault()} onClick={() => chooseSuggestion(suggestion)}>
