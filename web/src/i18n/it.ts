@@ -3117,6 +3117,7 @@ export const it: Catalog = {
   "profiles.needsPassword": "Si apre con la password",
   "profiles.pinFor": "PIN di {name}",
   "profiles.passwordFor": "Password di {name}",
+  "profiles.wrongPassword": "Password errata.",
   "profiles.usePassword": "Usa la password",
   "profiles.pinLocked": "Il PIN è bloccato dopo troppi tentativi errati. Inserisci la password.",
   "profiles.submit": "Cambia",

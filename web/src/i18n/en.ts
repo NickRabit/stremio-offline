@@ -3184,6 +3184,7 @@ export const en = {
   "profiles.needsPassword": "Opens with the password",
   "profiles.pinFor": "PIN for {name}",
   "profiles.passwordFor": "Password for {name}",
+  "profiles.wrongPassword": "Wrong password.",
   "profiles.usePassword": "Use password instead",
   "profiles.pinLocked": "The PIN is locked after too many wrong attempts. Enter the password.",
   "profiles.submit": "Switch",

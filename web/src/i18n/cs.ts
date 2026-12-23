@@ -3193,6 +3193,7 @@ export const cs: Catalog = {
   "profiles.needsPassword": "Otevírá se heslem",
   "profiles.pinFor": "PIN pro {name}",
   "profiles.passwordFor": "Heslo pro {name}",
+  "profiles.wrongPassword": "Nesprávné heslo.",
   "profiles.usePassword": "Použít heslo",
   "profiles.pinLocked": "PIN je po příliš mnoha chybných pokusech zamčený. Zadejte heslo.",
   "profiles.submit": "Přepnout",

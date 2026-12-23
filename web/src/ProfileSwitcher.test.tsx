@@ -217,6 +217,21 @@ describe("ProfileSwitcher", () => {
     expect(viewerHooks.order).toEqual(["changeViewer", "switchProfile", "meIdentity"]);
   });
 
+  it("gives a wrong password its field back after the browser dropped the focus of the disabled one", async () => {
+    profilesMock.mockResolvedValue({ profiles: [{ id: "usr_b", username: "Bob", unlock: "password", current: false }], canAdd: false, canSignOut: true, canRemove: true });
+    await mount();
+    await choose("Bob");
+    const input = document.body.querySelector<HTMLInputElement>(".profile-password")!;
+    switchMock.mockImplementation(async () => {
+      input.blur();
+      throw new ApiError("Wrong username or password.", 401, undefined, "err.badCredentials");
+    });
+    await fill("nope", ".profile-password");
+    await act(async () => { button("Switch")!.click(); await flush(); });
+    expect(document.body.querySelector(".dialog-foot .login-error")?.textContent).toBe("Wrong password.");
+    expect(document.activeElement).toBe(input);
+  });
+
   it("counts a 429 down before enabling the primary button", async () => {
     switchMock.mockRejectedValue(new ApiError("Too many", 429, undefined, "err.tooManyAttempts", { seconds: 2 }));
     await mount();

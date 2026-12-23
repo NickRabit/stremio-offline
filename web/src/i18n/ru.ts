@@ -3134,6 +3134,7 @@ export const ru: Catalog = {
   "profiles.needsPassword": "Открывается паролем",
   "profiles.pinFor": "PIN-код для {name}",
   "profiles.passwordFor": "Пароль для {name}",
+  "profiles.wrongPassword": "Неверный пароль.",
   "profiles.usePassword": "Ввести пароль",
   "profiles.pinLocked": "PIN-код заблокирован после слишком многих неверных попыток. Введите пароль.",
   "profiles.submit": "Сменить",

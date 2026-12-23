@@ -3117,6 +3117,7 @@ export const ptBR: Catalog = {
   "profiles.needsPassword": "Abre com a senha",
   "profiles.pinFor": "PIN de {name}",
   "profiles.passwordFor": "Senha de {name}",
+  "profiles.wrongPassword": "Senha incorreta.",
   "profiles.usePassword": "Usar a senha",
   "profiles.pinLocked": "O PIN foi bloqueado após muitas tentativas erradas. Digite a senha.",
   "profiles.submit": "Trocar",

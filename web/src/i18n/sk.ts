@@ -3131,6 +3131,7 @@ export const sk: Catalog = {
   "profiles.needsPassword": "Otvára sa heslom",
   "profiles.pinFor": "PIN pre {name}",
   "profiles.passwordFor": "Heslo pre {name}",
+  "profiles.wrongPassword": "Nesprávne heslo.",
   "profiles.usePassword": "Použiť heslo",
   "profiles.pinLocked": "PIN je po príliš mnohých chybných pokusoch zamknutý. Zadajte heslo.",
   "profiles.submit": "Prepnúť",

@@ -2909,6 +2909,7 @@ a.detail-rate:hover,a.detail-rate:focus-visible{border-color:#ff5b3880;backgroun
   .avatar-grid{grid-template-columns:repeat(auto-fill,minmax(56px,1fr))}
 }
 .profile-switcher .profile-card{width:min(440px,100%)}
+.profile-switcher:focus{outline:none}
 .profile-switcher.profile-switcher-full .profile-card{width:min(600px,100%)}
 .profile-switcher .profile-list{display:grid;gap:8px}
 .profile-switcher.profile-switcher-full .profile-list{grid-template-columns:minmax(0,1fr);justify-self:center;width:100%;max-width:520px}
