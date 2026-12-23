@@ -207,7 +207,12 @@ test("closing a group from a later page loads pages until its tile can take focu
   const tile = page.locator(`[data-path="series:${seriesId}"] .library-open`);
   await expect(page.locator(".browse-item", { hasText: "Filler 000" })).toBeVisible();
   await expect(tile).toHaveCount(0);
-  await page.getByRole("button", { name: /Load more/ }).click();
+  // Scrolling to the button already loads the next page, which may take it away before the click.
+  await page.getByRole("button", { name: /Load more/ }).scrollIntoViewIfNeeded();
+  await expect(async () => {
+    if (!await tile.count()) await page.getByRole("button", { name: /Load more/ }).click({ timeout: 1_000 });
+    await expect(tile).toHaveCount(1, { timeout: 1_000 });
+  }).toPass();
 
   await tile.focus();
   await page.keyboard.press("Enter");

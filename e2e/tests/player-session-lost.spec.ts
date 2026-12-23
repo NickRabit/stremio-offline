@@ -105,7 +105,7 @@ for (const scenario of ["segments", "ping"] as const) test(`the player starts a 
 
   await expect.poll(() => starts.length).toBe(2);
   expect(Math.abs(starts[1]! - pausedAt)).toBeLessThanOrEqual(2);
-  expect(playlists).toContain("/session-lost/2/index.m3u8");
+  await expect.poll(() => playlists).toContain("/session-lost/2/index.m3u8");
   await expect.poll(() => video.evaluate((v: HTMLVideoElement) => {
     const before = v.currentTime;
     return new Promise<boolean>((resolve) => {
