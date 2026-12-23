@@ -3729,7 +3729,84 @@ describe("Player lost playback session", () => {
     } finally { globalThis.fetch = answer; }
   });
 
+  describe("while the server restarts", () => {
+    const failThrice = async () => {
+      const hls = hlsMock.instances.at(-1)!;
+      for (let i = 0; i < 3; i += 1) await act(async () => { hls.emit("error", { fatal: true, type: "networkError", details: "levelLoadError" }); await vi.advanceTimersByTimeAsync(0); });
+      return hls;
+    };
+    const pass = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+    let answer: typeof fetch;
+    let away: boolean;
+    beforeEach(async () => {
+      answer = globalThis.fetch;
+      away = false;
+      globalThis.fetch = (input, init) => away ? Promise.reject(new TypeError("Failed to fetch")) : answer(input, init);
+      await render();
+      await at(42);
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      away = true;
+    });
+    afterEach(() => { vi.useRealTimers(); globalThis.fetch = answer; });
+
+    it("waits for it, says so, and goes on where the film stopped", async () => {
+      await failThrice();
+      await pass(10_000);
+      expect(host.querySelector(".player-error")?.textContent).toContain("The server cannot be reached.");
+      expect(playbackPosts).toHaveLength(1);
+      away = false;
+      await pass(2_000);
+      expect(playbackPosts).toHaveLength(2);
+      expect(playbackPosts[1]!.time).toBeCloseTo(42, 1);
+      expect(host.querySelector(".player-error")).toBeNull();
+    });
+
+    it("only loads on when the server still has the session", async () => {
+      pingStatus = 204;
+      const hls = await failThrice();
+      const before = hls.startLoadCalls;
+      away = false;
+      await pass(2_000);
+      expect(hls.startLoadPositions.slice(before)).toEqual([42]);
+      expect(playbackPosts).toHaveLength(1);
+      expect(host.querySelector(".player-error")).toBeNull();
+    });
+
+    it("stops asking once the player is closed or the server stays away", async () => {
+      await failThrice();
+      await pass(190_000);
+      expect(host.querySelector(".player-error")?.textContent).toContain("The server cannot be reached.");
+      away = false;
+      await pass(10_000);
+      expect(playbackPosts).toHaveLength(1);
+    });
+  });
+
+  it("opens a library file again when the restarted server no longer knows its id", async () => {
+    const answer = globalThis.fetch;
+    const opened: unknown[] = [];
+    globalThis.fetch = async (input, init) => {
+      const url = String(input);
+      if (url === "/api/library/source") { opened.push(JSON.parse(String(init!.body))); return new Response(JSON.stringify({ kind: "library", sourceId: "new-id" })); }
+      if (url === "/api/playback" && opened.length === 0 && playbackPosts.length === 1) {
+        playbackPosts.push(JSON.parse(String(init!.body)));
+        return new Response(JSON.stringify({ error: "Media resource expired.", code: "RESOURCE_NOT_FOUND" }), { status: 404 });
+      }
+      return answer(input, init);
+    };
+    try {
+      await render({ stream: { ...addonRow({ sourceId: "old-id" }), localPath: "Film (2020)/Film.mkv" } });
+      await at(42);
+      await fatalHlsError();
+      expect(opened).toEqual([{ path: "Film (2020)/Film.mkv" }]);
+      expect(playbackPosts.map((post) => post.sourceId)).toEqual(["old-id", "old-id", "new-id"]);
+      expect(playbackPosts.at(-1)!.time).toBeCloseTo(42, 1);
+      expect(host.querySelector(".player-error")).toBeNull();
+    } finally { globalThis.fetch = answer; }
+  });
+
   it("still handles an ordinary fatal network error", async () => {
+    pingStatus = 204;
     await render();
     await at(42);
     const hls = hlsMock.instances.at(-1)!;

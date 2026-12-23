@@ -206,6 +206,22 @@ const isSessionGone = (value: unknown): boolean =>
 const sourceIdGone = (value: unknown): boolean =>
   value instanceof ApiError && (value.code === "RESOURCE_EXPIRED" || value.code === "RESOURCE_NOT_FOUND");
 
+const serverUnreachable = (value: unknown): boolean => value instanceof ApiError && value.code === "NETWORK_ERROR";
+
+/** A file of the library outlives its id: a server that restarted gives it a new one. */
+const startSource = async (stream: Stream, ...rest: Tail<Parameters<typeof api.startPlayback>>) => {
+  try {
+    return await api.startPlayback(stream, ...rest);
+  } catch (value) {
+    if (!stream.localPath || !sourceIdGone(value)) throw value;
+    return api.startPlayback(await api.librarySource(stream.localPath), ...rest);
+  }
+};
+type Tail<T extends unknown[]> = T extends [unknown, ...infer Rest] ? Rest : never;
+
+const SERVER_RETRY_MS = 2_000;
+const SERVER_AWAY_LIMIT_MS = 180_000;
+
 const SKIP_KEY: Record<SegmentKind, Key> = {
   intro: "player.skipIntro",
   recap: "player.skipRecap",
@@ -477,6 +493,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   const catchupRef = useRef(0);
   const decodeRecoversRef = useRef<number[]>([]);
   const shortEndsRef = useRef(0);
+  const serverAwayRef = useRef(false);
+  const holdForServerRef = useRef(async (_failed: string, _resume: () => void) => {});
   const lastTickRef = useRef({ position: 0, at: 0 });
   /** Where a direct stream stopped having any film, once it jumped from there to its end. */
   const cutShortAtRef = useRef<number | null>(null);
@@ -1081,7 +1099,11 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
             recoverFromDecodeRef.current(data.details);
             return;
           }
-          abandon(failed);
+          if (data.type !== Hls.ErrorTypes.NETWORK_ERROR) { abandon(failed); return; }
+          void holdForServerRef.current(failed, () => {
+            recoveries = 0;
+            hls.startLoad(video.currentTime);
+          });
         };
         const code = data.response?.code;
         // hls.js keeps retrying a missing segment for half a minute before it calls it fatal; a
@@ -1336,7 +1358,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       intendedStartRef.current = from;
       startUnderstoodRef.current = audioPreferenceRef.current;
       const requested = playbackCapabilities();
-      return { created: await api.startPlayback(stream, requested.capabilities, from, addonSubtitles.map((item) => item.subtitleId), {
+      return { created: await startSource(stream, requested.capabilities, from, addonSubtitles.map((item) => item.subtitleId), {
         audioLanguage: audioPreferenceRef.current, subtitleLanguage: subtitlePreferenceRef.current, addonSubtitleLanguages,
         ...(handoff ? {
           audioTrack: handoff.audioTrack, subtitleTrack: handoff.subtitleTrack, quality: handoff.quality,
@@ -1553,7 +1575,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
           try {
             const start = playbackCapabilities();
             limited = start.limited;
-            next = await api.startPlayback(stream!, start.capabilities, requested, addonSubtitles.map((item) => item.subtitleId), {
+            next = await startSource(stream!, start.capabilities, requested, addonSubtitles.map((item) => item.subtitleId), {
               audioLanguage: audioPreferenceRef.current, subtitleLanguage: subtitlePreferenceRef.current, addonSubtitleLanguages,
               // The same file, so the same track numbers: what the viewer picked by hand comes along.
               ...(currentSessionRef.current ? {
@@ -1687,6 +1709,41 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       return isSessionGone(value);
     }
   };
+
+  /** A server being restarted or updated is back within a minute or two, and the film goes on from
+   *  where it stopped. Only a server that does not answer is waited for; any other failure ends. */
+  const holdForServer = async (failed: string, resume: () => void) => {
+    const id = sessionRef.current;
+    if (!id || serverAwayRef.current) return;
+    const attached = attachSeqRef.current;
+    const current = () => openRef.current && sessionRef.current === id && attachSeqRef.current === attached && !abandonedRef.current;
+    const moving = () => seekInFlightRef.current || recoveryInFlightRef.current;
+    const answer = () => api.pingPlayback(id, { paused: userPausedRef.current })
+      .then(() => "there" as const, (value: unknown) => isSessionGone(value) ? "gone" as const : serverUnreachable(value) ? "away" as const : "there" as const);
+    serverAwayRef.current = true;
+    try {
+      const until = Date.now() + SERVER_AWAY_LIMIT_MS;
+      let state = await answer();
+      if (!current() || moving()) return;
+      if (state === "there") { abandon(failed); return; }
+      if (state === "away") {
+        report("WARN", "The server stopped answering, waiting for it", context());
+        clearBuffering();
+        while (state === "away" || moving()) {
+          setError(t("api.unreachable"));
+          if (Date.now() >= until) { abandon(t("api.unreachable")); return; }
+          await new Promise((resolve) => setTimeout(resolve, SERVER_RETRY_MS));
+          if (!current()) return;
+          state = await answer();
+          if (!current()) return;
+        }
+        setError(""); setPlaybackFailed(false);
+      }
+      if (state === "there") { resume(); return; }
+    } finally { serverAwayRef.current = false; }
+    recoverLostSession("the server came back", failed);
+  };
+  holdForServerRef.current = holdForServer;
 
   const lostSessionFailed = () => t("player.playbackFailed", { details: t("err.playbackSessionGone"), type: "networkError" });
 
@@ -2978,12 +3035,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
             abandon(failed);
             return;
           }
-          const checked = sessionRef.current;
-          void sessionGone().then((gone) => {
-            if (checked !== sessionRef.current || abandonedRef.current || seekInFlightRef.current || recoveryInFlightRef.current) return;
-            if (gone) recoverLostSession("element", failed);
-            else abandon(failed);
-          });
+          void holdForServer(failed, () => { void restartHere(!userPausedRef.current); });
         }}>
         {sidecarReady && session?.sidecarUrl
           ? <track key={`${session.sidecarUrl}:${sidecarEpoch}:${sidecarPass}:${subtitleDelay}`} kind="subtitles" src={`${sidecarFrom(session)}&pass=${sidecarPass}${subtitleDelay ? `&delay=${subtitleDelay.toFixed(2)}` : ""}`} srcLang={subtitleLanguage} label={t("player.subtitles")} default />
