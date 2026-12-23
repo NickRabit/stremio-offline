@@ -9,7 +9,7 @@ needs VAAPI. See [Hardware acceleration](hardware-acceleration.md) for the setup
 
 ## Direction and delivery order
 
-Rechecked against `origin/main` at `4d6952ff` (0.7.275) on 2026-12-18.
+Rechecked against `origin/main` at `b69999e9` (0.8.0) on 2026-12-23.
 The order the owner set on 2026-11-29 and 2026-12-04 is complete: notifications,
 following a series from the television, and collections, lists and smarter Home
 rows have all shipped, and the private addon for Stremio and Nuvio on a Samsung
@@ -31,7 +31,13 @@ accounts per device then shipped in 0.7.271, followed by the full title
 detail's poster column and episode cards in 0.7.272 and their loading and
 still-delivery fixes in 0.7.273. Android TV self-updates from the server's
 version shipped in 0.7.274, and the coverage-report cache repair shipped in
-0.7.275. What comes next is the owner's choice among the **Proposed** rows.
+0.7.275. Since then the second audio language (0.7.276), a status per title
+(0.7.279 and 0.7.280), dialogue boost with the remote bitrate cap (0.7.282),
+smaller sources away from home (0.7.283), automatic subtitle timing (0.7.287),
+a custom zoom (0.7.293), playing on the television from a phone (0.7.296) and
+watching together (0.8.0) have shipped. On 2026-12-23 the owner asked for the
+designs of the two approved features that remain, NFO files and styled ASS/SSA
+subtitles; neither is implemented. The other **Proposed** rows have no order.
 The rows marked **Proposed** come from a comparison with Plex, Jellyfin, Emby,
 Stremio and Nuvio on 2026-11-05, extended on 2026-11-18, 2026-11-29 and 2026-12-03 (see
 [Ideas from comparable apps](#ideas-from-comparable-apps)); they have no order
@@ -61,7 +67,7 @@ metadata store, or scheduler for each platform.
 | Implemented | Player extras on the web | Playback speed, picture in picture and subtitle styling (size, colour, background, edge and position, with a separate HDR style) on the web and desktop (0.7.170). Since 0.7.171, picture in picture follows Safari's own answer, so an iPhone home-screen app hides the button it cannot use. Speed and subtitle styling followed on Android TV in 0.7.213, with night audio. Dialogue boost, loudness levelling and the bitrate cap outside the home network followed in 0.7.282. See [Player extras](#player-extras). |
 | Implemented | Queue controls: download window, speed limit, queue-finished notice | Runs only inside an administrator's window, shares one speed cap and reports one in-memory in-app notice per account when a run finishes. |
 | Implemented | Family home and kids mode | A child account: a flag on an ordinary account, enforced by a second server allow-list, with a small app on the web, the desktop apps and Android TV, Home fixed to three rows, no downloads or settings, addons only with *Catalogue browsing*, and the way out through another profile's PIN or password (0.7.108). No age filter and no locking of the device into the profile. [Child accounts](users.md#child-accounts), [specification](kids-mode-spec.md). |
-| Implemented | Search by cast and crew | A person in the title detail opens what that person made: the TMDB filmography in two sections, local copies first, on the web, desktop and Android TV (0.7.105). Without a TMDB id the name search stays and says so. Since 0.7.107 the person is shown as the Search page, Back returns to the title, and a search shows matching people in a People row. Still open: owned marks for Jellyfin and Emby. [Specification](person-filmography-spec.md). |
+| Implemented | Search by cast and crew | A person in the title detail opens what that person made: the TMDB filmography in two sections, local copies first, on the web, desktop and Android TV (0.7.105). Without a TMDB id the name search stays and says so. Since 0.7.107 the person is shown as the Search page, Back returns to the title, and a search shows matching people in a People row. Jellyfin and Emby titles are marked as owned since 0.7.295. Still open: the same for Plex. [Specification](person-filmography-spec.md). |
 | Implemented | Guided library split | **Settings → Libraries → Split…** turns a mixed library into a film library and a series library: it reuses nested libraries, leaves unidentified and busy titles alone unless chosen, can make the new libraries the download defaults, and moves through the operations queue. [Libraries](libraries.md#guided-split). |
 | Implemented | Library bulk rename | **Select items → Rename by pattern…**: a film pattern and an episode pattern from `{title}`, `{year}`, `{season}`, `{episode}`, a preview with the reason for every row left alone, never an overwrite, and each item through the journaled single rename. Swaps and chains are refused for now. [Libraries](libraries.md#renaming-by-pattern). |
 | Implemented | Sign-in by code on Android TV and the web | The TV, and since 0.7.175 a signed-out browser, shows a short code and a QR link to it; an account already signed in on a phone or computer inspects and confirms it. No password typed with the remote. Server discovery remains deferred. |
@@ -69,10 +75,10 @@ metadata store, or scheduler for each platform.
 | Implemented | Dialogue boost and remote bitrate cap | Dialogue boost and loudness levelling in the web player, per device, through Web Audio in the browser, so the server transcodes nothing for them (a stream above six channels is converted only when the viewer asks); a bitrate limit for viewers outside the administrator's home networks, an instance default with a per-account override, shown on the TV's Quality button (0.7.282). Still open: splitting the TV's night audio into the same two switches. See [Player extras](#player-extras) and [the design](dialogue-boost-remote-cap-spec.md). |
 | Implemented | Player and interface polish | The finish time in the player on the web, desktop and Android TV; seeking on the TV that grows while a direction is held (taps stay 10 s); an account setting on the TV that blurs the stills of unwatched episodes; and a per-device interface size of 100 to 150 % on the web and desktop. See [Player and interface polish](#player-and-interface-polish). |
 | Implemented | Smaller sources outside the home network | Away from home, playback ranks and picks addon sources by a second order, "away from home", set for the account and overridable per device, with "the same as at home" as the default for both, so nothing changes until someone chooses one. When that order leaves nothing to start, Play takes what the home order would have picked, and the bitrate cap's conversion stays the fallback. Downloads and follows keep the account's rules. Web and Android TV; the server tells a client where it is. Shipped in 0.7.283. See [Player extras](#player-extras) and the [design](source-rule-away-spec.md). |
-| Proposed | Library metadata in NFO files | Read and write `.nfo` files beside the media, so a library survives a reinstall and agrees with Jellyfin or Emby on the same NAS. Approved by the owner on 2026-12-19, off by default. See [NFO files](#nfo-files). |
+| Proposed | Library metadata in NFO files | Read and write `.nfo` files beside the media, so a library survives a reinstall and agrees with Jellyfin or Emby on the same NAS. Approved by the owner on 2026-12-19, off by default. Reading is designed first: [specification](nfo-files-spec.md). See [NFO files](#nfo-files). |
 | Implemented | More ratings | Rotten Tomatoes, Metacritic and Letterboxd beside IMDb and TMDB, through MDBList (0.7.215). The key lives in Settings → Services, and the ratings show on web, desktop and Android TV detail. |
 | Implemented | Automatic subtitle timing | A per-account setting, off by default, that times a chosen subtitle to the speech of a library file: the server measures 4 × 5 minutes of the audio once per subtitle, file and audio track, keeps the answer, and serves the subtitle shifted and, for a frame-rate mismatch, stretched. The manual timing stays on top, with Undo for the automatic one. Web and Android TV, 0.7.287. Not yet: addon and media-server sources. See [Subtitles](#subtitles) and [the design](subtitle-sync-spec.md). |
-| Proposed | Styled ASS/SSA subtitles | Styled ASS/SSA subtitles with their own fonts, colours and positions. Approved by the owner on 2026-12-19. Styling of plain subtitles shipped on the web in 0.7.170 and on Android TV in 0.7.213. See [Subtitles](#subtitles). |
+| Proposed | Styled ASS/SSA subtitles | Styled ASS/SSA subtitles with their own fonts, colours and positions. Approved by the owner on 2026-12-19; designed in three steps, the first of which makes ASS files from addons and beside library videos readable at all: [specification](styled-subtitles-spec.md). Styling of plain subtitles shipped on the web in 0.7.170 and on Android TV in 0.7.213. See [Subtitles](#subtitles). |
 | Implemented | Night audio on the television | Compression, a dialogue lift and a lower bass channel inside the Android TV player, so a quiet evening needs no server transcode (0.7.213). Not on a track passed through to an amplifier; the row says so. See [Night audio on the television](#night-audio-on-the-television). |
 | Implemented | Home spotlight | A slow slideshow of large pictures at the top of Home from up to three rows the account picks in Settings → Home, a click opening the title, like Stremio's Board Spotlight; web and desktop, never for a child (0.7.229). See [Spotlight](home-spec.md#spotlight). |
 | Implemented | Media keys and lock-screen controls | Play, pause, seek and next/previous episode from the keyboard's media keys, the macOS and Windows media overlays, headphones and the phone's lock screen, with the title and poster shown, through the browser's Media Session API in the web and desktop player (0.7.210). See [Media keys and system controls](playback.md#media-keys-and-system-controls). |
@@ -512,7 +518,8 @@ Implemented in 0.7.105 as [person-filmography-spec.md](person-filmography-spec.m
 describes, with its execution order in
 [person-filmography-agent-task.md](person-filmography-agent-task.md). It
 supersedes the proposal below where they differ: IMDb ids are resolved one
-title at a time, owned titles are marked for local libraries only, and the way
+title at a time, owned titles are marked for local libraries and, since
+0.7.295, for Jellyfin and Emby, and the way
 back to the cast row is deferred. The analysis below is kept as the record of
 how the name search behaves today.
 
@@ -1006,6 +1013,8 @@ the whole feature off by default. Writing is off by default and respects
 read-only libraries and the owner's wish to avoid needless writes on the NAS:
 write only when the file is missing or its content would change.
 
+Reading comes first and writes nothing; see [nfo-files-spec.md](nfo-files-spec.md).
+
 ### Rechecked on 2026-11-18
 
 Compared again with NuvioTV 1.1, Nuvio Mobile 1.4, Stremio 5 (updates from
@@ -1034,7 +1043,8 @@ subtitles on 2026-12-19.
   with its own Settings panel.
 - **Styled ASS/SSA subtitles** (Stremio's Smart TV app, November 2026): show
   anime and fansub subtitles with their original fonts, colours and positions
-  instead of flattening them to plain text.
+  instead of flattening them to plain text. Design:
+  [styled-subtitles-spec.md](styled-subtitles-spec.md).
 
 ### Night audio on the television
 
