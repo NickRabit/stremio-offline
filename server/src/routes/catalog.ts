@@ -30,7 +30,8 @@ import { tmdbExternalIdResult, tmdbGallery } from "../tmdb.js";
 import { tmdbIds } from "../tmdb-ids.js";
 import type { MetaItem, StreamItem } from "../types.js";
 import { readSubtitleFile, SUBTITLE_MAX_BYTES } from "../subtitle-file.js";
-import { subtitleVtt } from "../subtitle-text.js";
+import { RecentBytes } from "../recent-bytes.js";
+import { ASS_TYPE, decodeSubtitle, isAss, subtitleVtt, toWebVtt } from "../subtitle-text.js";
 import { shiftVtt, transformVtt } from "../vtt.js";
 import { listedLocalCopyEvidence } from "../local-copy-admission.js";
 import { listedAddonSourceEvidence } from "../source-addon-evidence.js";
@@ -92,9 +93,15 @@ export interface SubtitleReadDeps {
   ownerOf: CatalogDeps["ownerOf"];
   requireAccess: CatalogDeps["requireAccess"];
   readSubtitleFile?: typeof readSubtitleFile;
+  /** Where the two forms of one subtitle share its download. */
+  recent?: RecentBytes;
 }
 
-export async function readSubtitleVtt(
+export const readSubtitleVtt = async (...args: Parameters<typeof readSubtitleText>): Promise<string> =>
+  toWebVtt(await readSubtitleText(...args));
+
+/** A subtitle as its author wrote it. */
+export async function readSubtitleText(
   resource: { id: string; stream: StreamItem },
   req: express.Request,
   lang: string | undefined,
@@ -109,7 +116,7 @@ export async function readSubtitleVtt(
     const target = await deps.libraryTarget(key, deps.currentUser(req));
     const bytes = await (deps.readSubtitleFile ?? readSubtitleFile)(target);
     if (!bytes) throw new Error("Subtitle source unavailable.");
-    const text = subtitleVtt(bytes, lang);
+    const text = decodeSubtitle(bytes, lang);
     signal.throwIfAborted();
     const need = contentOf(resource.stream);
     if (parsed) need.libraryId = parsed.libraryId;
@@ -118,8 +125,19 @@ export async function readSubtitleVtt(
     return text;
   }
 
+  // A shared download outlives the request that began it: the other one may be waiting for it.
+  const downloaded = deps.recent
+    ? await deps.recent.get(resource.id, () => downloadSubtitle(raw))
+    : await downloadSubtitle(raw, signal);
+  signal.throwIfAborted();
+  const text = decodeSubtitle(downloaded, lang);
+  requireSubtitleAccess(resource, req, deps);
+  return text;
+}
+
+async function downloadSubtitle(url: string, signal?: AbortSignal): Promise<Buffer> {
   const downloaded = await guardedBody<Buffer | null>(
-    raw,
+    url,
     {},
     async (response, downloadSignal) => {
       if (!response.ok) {
@@ -131,9 +149,7 @@ export async function readSubtitleVtt(
     { signal, deadlineMs: SUBTITLE_DEADLINE_MS },
   );
   if (downloaded === null) throw new Error("Subtitle source unavailable.");
-  const text = subtitleVtt(downloaded, lang);
-  requireSubtitleAccess(resource, req, deps);
-  return text;
+  return downloaded;
 }
 
 function requireSubtitleAccess(
@@ -162,6 +178,7 @@ export function registerCatalogRoutes(app: express.Application, deps: CatalogDep
   const imageProxy = deps.imageProxy ?? images;
   const catalogPages = deps.catalogPages ?? new CatalogPageCache();
   const orderSource = storeOrderSource(store);
+  const recentSubtitles = new RecentBytes();
   const subtitleReadDeps: SubtitleReadDeps = { currentUser, libraryTarget, ownerOf, requireAccess, readSubtitleFile: deps.readSubtitleFile };
   const serveSubtitle = (text: string, req: express.Request): string => {
     const offset = Number(req.query.offset) || 0;
@@ -751,6 +768,10 @@ export function registerCatalogRoutes(app: express.Application, deps: CatalogDep
     if ("url" in req.query || "headers" in req.query) throw new ResourceError(400, "UNSAFE_SOURCE_INPUT");
     const owner = ownerOf(req);
     const resource = mediaResources.get(String(req.params.subtitleId), owner.sid, "subtitle");
+    // A player that draws ASS asks for the text itself; a subtitle that is no ASS has only the
+    // plain form.
+    const original = req.query.format === "ass";
+    const styled = prefsOf(req).styledSubtitles === true;
     // A media-server subtitle is a sealed reference, never a URL: it is read through the
     // scoped transport, converted locally and guarded again before it is sent. A malformed
     // media-server attempt refuses here rather than reaching the generic URL fetch below.
@@ -758,6 +779,7 @@ export function registerCatalogRoutes(app: express.Application, deps: CatalogDep
       const need = contentOf(resource.stream);
       requireAccess(req, need);
       mediaResources.get(resource.id, owner.sid, "subtitle");
+      if (original) return void res.status(406).end();
       trackMedia(owner, res, resource.parent ?? resource.id);
       const controller = new AbortController();
       res.once("close", () => { if (!res.writableEnded) controller.abort(); });
@@ -774,16 +796,19 @@ export function registerCatalogRoutes(app: express.Application, deps: CatalogDep
         .setHeader("x-content-type-options", "nosniff")
         .send(text);
     }
+    if (original && !styled) return void res.status(406).end();
     trackMedia(owner, res, resource.parent ?? resource.id);
     const disconnect = routeDisconnectSignal(req, res);
     try {
       if (disconnect.signal.aborted) return;
-      const text = serveSubtitle(
-        await readSubtitleVtt(resource, req, subtitleLanguage(req.query.lang), disconnect.signal, subtitleReadDeps),
-        req,
-      );
+      const read = await readSubtitleText(resource, req, subtitleLanguage(req.query.lang), disconnect.signal, {
+        ...subtitleReadDeps,
+        ...(styled ? { recent: recentSubtitles } : {}),
+      });
       if (disconnect.signal.aborted || res.destroyed || res.writableEnded) return;
-      res.type("text/vtt; charset=utf-8")
+      if (original && !isAss(read)) return void res.status(406).end();
+      const text = original ? read : serveSubtitle(toWebVtt(read), req);
+      res.type(original ? ASS_TYPE : "text/vtt; charset=utf-8")
         .setHeader("cache-control", "private, no-store")
         .setHeader("x-content-type-options", "nosniff")
         .send(text);

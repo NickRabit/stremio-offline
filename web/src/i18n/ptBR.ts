@@ -1975,6 +1975,8 @@ export const ptBR: Catalog = {
   "settings.subtitleStyleText": "Como as legendas aparecem no player desta conta.",
   "settings.subtitleAutoSync": "Sincronização automática de legendas",
   "settings.subtitleAutoSyncHint": "Compara uma vez as legendas com o áudio de um filme da sua biblioteca e as desloca quando tem certeza. O servidor leva até um minuto por legenda.",
+  "settings.styledSubtitles": "Legendas estilizadas",
+  "settings.styledSubtitlesHint": "Mostra legendas ASS e SSA com as fontes, cores e posições definidas pelo autor. O seu próprio estilo de legendas não se aplica a elas.",
   "settings.subtitleSize": "Tamanho",
   "settings.subtitleColor": "Cor",
   "settings.subtitleColorWhite": "Branco",

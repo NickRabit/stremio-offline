@@ -32,6 +32,7 @@ import { DOWNLOAD_SPEED_LIMITS } from "../../server/src/byte-rate";
 import { UI_SCALES, useUiScale, writeUiScale, type UiScale } from "./ui-scale";
 import { useRovingTabs } from "./use-roving-tabs";
 import { useUnsavedDraft } from "./unsaved-drafts";
+import { styledSubtitlesSupported } from "./ass-canvas";
 import {
   SETTINGS_SECTION_EVENT,
   SETTINGS_SECTION_KEY,
@@ -858,6 +859,9 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
           <SettingControl title={t("settings.subtitleAutoSync")} text={t("settings.subtitleAutoSyncHint")}>
             <label className="switch"><input type="checkbox" role="switch" aria-label={t("settings.subtitleAutoSync")} disabled={restricted} checked={settings.subtitleAutoSync === true} onChange={(event) => void onSave({ subtitleAutoSync: event.target.checked })}/><span/></label>
           </SettingControl>
+          {styledSubtitlesSupported() && <SettingControl title={t("settings.styledSubtitles")} text={t("settings.styledSubtitlesHint")}>
+            <label className="switch"><input type="checkbox" role="switch" aria-label={t("settings.styledSubtitles")} disabled={restricted} checked={settings.styledSubtitles === true} onChange={(event) => void onSave({ styledSubtitles: event.target.checked })}/><span/></label>
+          </SettingControl>}
           <SettingControl title={t("settings.upNextAt")} text={t("settings.upNextAtHint")}>
             <select aria-label={t("settings.upNextAtLabel")} disabled={restricted} value={settings.upNextAt ?? "end"} onChange={(event) => void onSave({ upNextAt: event.target.value as UpNextAt })}>
               {(["end", "pct97", "pct98", "pct99", "sec30", "sec60", "sec120", "sec180"] as const).map((value) => <option key={value} value={value}>{upNextLabel(value)}</option>)}

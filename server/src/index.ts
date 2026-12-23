@@ -43,7 +43,7 @@ import { isDeviceAllowed, OPEN_PATHS, passwordChangeMiddleware, roleMiddleware, 
 import { GuardRejection, guardedFetch, outbound } from "./outbound.js";
 import { deadArtwork } from "./dead-artwork.js";
 import { images } from "./images.js";
-import { configureSecureMode, secureMode, securityHeaders } from "./secure.js";
+import { configureSecureMode, contentSecurityPolicy, secureMode, securityHeaders, subtitleRendererPolicy } from "./secure.js";
 import { Store, type State, type UserPrefs, type WatchlistEntry, type StoredProgress, type WatchedMarker } from "./store.js";
 import { openAppDatabase, StorageError, type AppDatabase } from "./storage/app-database.js";
 import { chooseStorageMode } from "./storage/storage-mode.js";
@@ -4158,10 +4158,13 @@ app.get("/calendar/:token.ics", calendarFeedHandler({
 const pageLimit = pageRequestLimiter();
 const sendPage = (_req: express.Request, res: express.Response) => {
   res.setHeader("Cache-Control", "no-store");
+  // It also answers for a missing script, whose own policy the page must not get.
+  res.setHeader("content-security-policy", contentSecurityPolicy());
   res.sendFile("index.html", { root: webRoot });
 };
 app.get("/", pageLimit, sendPage);
 app.get("/index.html", pageLimit, sendPage);
+app.use(subtitleRendererPolicy());
 app.use(precompressedAssets(webRoot));
 app.use(express.static(webRoot, {
   setHeaders: (res, file) => {

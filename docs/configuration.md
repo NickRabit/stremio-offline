@@ -104,6 +104,11 @@ opaque link, so no artwork address ever reaches the machine the browser runs on.
 A Content-Security-Policy enforces it: the page may load nothing but this
 instance.
 
+One script is served with a policy of its own: the worker that draws styled
+subtitles (`/assets/ass-renderer-*.js`) may compile WebAssembly
+(`'wasm-unsafe-eval'`). A worker follows the policy of its own response, so the
+page and every other script stay without that permission.
+
 The switch lives in **Settings -> Privacy**, not in the environment: it is the
 kind of thing worth trying both ways without recreating the container. It is on
 for a new install and stays on across upgrades; turning it off makes the browser

@@ -2051,6 +2051,8 @@ export const cs: Catalog = {
   "settings.subtitleStyleText": "Jak vypadají titulky v přehrávači na tomto účtu.",
   "settings.subtitleAutoSync": "Automatické načasování titulků",
   "settings.subtitleAutoSyncHint": "Jednou porovná titulky se zvukem filmu z vaší knihovny a posune je, když si je jisté. Serveru to zabere až minutu na jedny titulky.",
+  "settings.styledSubtitles": "Stylované titulky",
+  "settings.styledSubtitlesHint": "Zobrazí titulky ASS a SSA s písmy, barvami a umístěním, jaké jim dal autor. Vlastní vzhled titulků se na ně nepoužije.",
   "settings.subtitleSize": "Velikost",
   "settings.subtitleColor": "Barva",
   "settings.subtitleColorWhite": "Bílá",

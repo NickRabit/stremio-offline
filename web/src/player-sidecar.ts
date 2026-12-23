@@ -71,6 +71,9 @@ export async function watchSidecar(
   }
 }
 
+/** The same read before it was turned into plain text, on the source's own clock. */
+export const styledSidecarOf = (sidecarUrl: string) => sidecarUrl.replace("/sidecar.vtt", "/sidecar.ass");
+
 /** The server times the cues against the wanted place; a copied picture that starts before it
  *  needs them timed against its own first frame. */
 export const sidecarFrom = ({ sidecarUrl, streamStart }: { sidecarUrl?: string; streamStart?: number }) =>

@@ -1,5 +1,6 @@
 import type express from "express";
 import { once } from "node:events";
+import { createReadStream } from "node:fs";
 import { open, readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import path from "node:path";
@@ -9,6 +10,7 @@ import { promisify } from "node:util";
 import { gzip } from "node:zlib";
 import { internalUrl } from "../internal-url.js";
 import { acceptedEncodings } from "../static-assets.js";
+import { ASS_TYPE } from "../subtitle-text.js";
 import type { AirPlayAccess } from "../airplay-access.js";
 import { INTERNAL_TOKEN } from "../auth.js";
 import { AppError } from "../errors.js";
@@ -564,7 +566,10 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
         const subtitle = mediaResources.get(id, owner.sid, "subtitle");
         subtitleIds[id] = mediaResources.add(subtitle.stream, owner, "subtitle", prepared.resourceId);
       }
-      started = await playback.start(prepared.stream, clientCapabilities(req.body.capabilities), options, controller.signal, owner.userId);
+      const capabilities = clientCapabilities(req.body.capabilities);
+      // A page opened before the account turned it off still asks.
+      if (settings.styledSubtitles !== true) delete capabilities.styledSubtitles;
+      started = await playback.start(prepared.stream, capabilities, options, controller.signal, owner.userId);
       controller.signal.throwIfAborted();
       // FFmpeg took its time starting: the account, its session and its rights are re-read
       // here, and the registration below follows in the same synchronous step.
@@ -772,7 +777,10 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     await playback.stop(String(req.params.id));
     res.status(204).end();
   }));
-  app.get("/api/playback/:id/sidecar.vtt", asyncRoute(async (req, res) => {
+  // The original is drawn against the clock of the source, so it takes no offset and no delay of
+  // its own; the offset only says where the player is.
+  app.get(["/api/playback/:id/sidecar.vtt", "/api/playback/:id/sidecar.ass"], asyncRoute(async (req, res) => {
+    const original = req.path.endsWith(".ass");
     const offset = Math.max(0, Number(req.query.offset) || 0);
     const requestedPosition = Number(req.query.position);
     const position = Number.isFinite(requestedPosition) ? Math.max(offset, requestedPosition) : null;
@@ -794,7 +802,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
         .setHeader("x-sidecar-coverage", Number.isFinite(ready.coverage) ? String(Math.round(ready.coverage)) : "")
         .end();
     }
-    const cues = await playback.sidecar(String(req.params.id), revision, offset, delay, position);
+    const cues = await playback.sidecar(String(req.params.id), revision, offset, delay, position, original);
     guardOwned(String(req.params.id));
     if (!cues) return res.status(404).end();
     if ("retired" in cues) {
@@ -804,10 +812,22 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     }
     // Until the reader has the whole track the player keeps asking, so it is told which it has.
     // How far the cues reach: the player re-reads before the picture catches up with them.
-    res.type("text/vtt; charset=utf-8").setHeader("cache-control", "private, no-store")
+    res.type(original ? ASS_TYPE : "text/vtt; charset=utf-8").setHeader("cache-control", "private, no-store")
       .setHeader("x-sidecar-complete", cues.complete ? "1" : "0")
       .setHeader("x-sidecar-coverage", Number.isFinite(cues.coverage) ? String(Math.round(cues.coverage)) : "")
       .send(cues.text);
+  }));
+  // Ahead of the route below, which would take "font" for a generation.
+  app.get("/api/playback/:id/font/:index", asyncRoute(async (req, res) => {
+    const id = String(req.params.id);
+    const index = String(req.params.index);
+    const font = /^\d{1,2}$/.test(index) ? await playback.subtitleFont(id, Number(index)) : undefined;
+    guardOwned(id);
+    if (!font) return void res.status(404).end();
+    res.type("font/sfnt").setHeader("content-length", font.size);
+    res.setHeader("cache-control", "private, no-store");
+    res.setHeader("x-content-type-options", "nosniff");
+    await pipeline(createReadStream(font.file), res).catch(() => undefined);
   }));
   app.get("/api/playback/:id/:generation/:file", asyncRoute(async (req, res) => {
     const sessionId = String(req.params.id);

@@ -1,6 +1,6 @@
 # Styled ASS/SSA subtitles
 
-Status: step 1 implemented. Reviewed and revised on 2026-12-23 (see [What the review
+Status: steps 1 and 2 implemented. Reviewed and revised on 2026-12-23 (see [What the review
 changed](#what-the-review-changed)). Approved by the owner on 2026-12-19. Roadmap row: *Styled ASS/SSA subtitles*.
 
 ## Outcome
@@ -79,7 +79,8 @@ No switch. It is worth shipping by itself.
 ### Renderer
 
 **JASSUB** (libass compiled to WebAssembly), at the version current when this is
-implemented; 2.5.38 on 2026-12-23. It is the library behind the
+implemented: 2.5.38. (2.5.39 came out on the day of the implementation and
+changes the compiled libraries; it was not measured.) It is the library behind the
 desktop players people compare with, and Android TV gets the same engine.
 
 ASS.js was considered: MIT, 34 kB, draws with HTML elements. Its own guide says
@@ -94,8 +95,9 @@ Costs, to be accepted knowingly:
   renderer's worker script gets `'wasm-unsafe-eval'` in its `script-src`. A
   worker follows the policy of its own response, so WebAssembly may be compiled
   inside that one worker and nowhere else. It never permits `eval` of text.
-  JASSUB also compiles a test module in the page; the player answers that test
-  itself (`WebAssembly.validate`, which the policy does not block).
+  Only JASSUB's worker is used, behind a small worker script and a canvas of our
+  own. The part of the package that runs in the page compiles a test module
+  there, resizes the canvas by its own rules and brings a GPL-3.0 dependency.
 - libass and its parts are LGPL, ISC, MIT and FreeType licensed. They ship as a
   separate, replaceable `.wasm` file, and [licensing.md](licensing.md) has to list
   them with their source.
@@ -196,6 +198,11 @@ bytes are shared by the two requests for one minute, so the addon is asked once.
 The key is the resource id, which belongs to one sign-in, and access is checked
 again after the read. Media server subtitles are SRT and answer `406` at once.
 
+An embedded track is kept up to 16 MB, one line up to 1 MB. A larger one is read
+again as plain text for the rest of the session. The server reads the original only
+for an account whose switch is on when playback starts, whatever a page that is
+still open asks for.
+
 ### Fonts
 
 Matroska files carry fonts as attachments. FFmpeg writes them before the first
@@ -236,6 +243,8 @@ Arabic, Thai…) keeps plain text, which the browser can draw from the system.
   its fonts, its worker reports an error, or a frame it was asked for does not
   come within five seconds. One line is logged. A lost drawing context is
   restored by the renderer itself.
+- Plain text also comes back while a longer read of the same track cannot be had,
+  or takes over two seconds, and gives way again once that read is drawn.
 - The account's own size, colour and position **do not apply** to a styled
   track. The settings text says so.
 - Subtitles off, hidden, and *subtitles after a skip back* work as for plain

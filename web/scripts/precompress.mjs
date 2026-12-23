@@ -5,7 +5,7 @@ import path from "node:path";
 
 const ROOT = path.resolve("dist");
 const MIN_BYTES = 1024;
-const EXTENSIONS = new Set([".js", ".css", ".svg", ".json", ".webmanifest"]);
+const EXTENSIONS = new Set([".js", ".css", ".svg", ".json", ".webmanifest", ".wasm"]);
 
 const compress = (method, input, options) => new Promise((resolve, reject) => {
   method(input, options, (error, output) => error ? reject(error) : resolve(output));

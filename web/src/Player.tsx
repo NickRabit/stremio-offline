@@ -3,10 +3,12 @@ import { exitPictureInPicture, inPictureInPicture, nativeVideoPresentation, pict
 import type Hls from "hls.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { AudioLines, Captions, CaptionsOff, Check, ChevronDown, ChevronLeft, ChevronRight, Download, HardDrive, ListVideo, Star, Gauge, Maximize, Minimize, Pause, PictureInPicture2, Play, RectangleHorizontal, RotateCcw, RotateCw, Settings, SlidersHorizontal, SkipBack, SkipForward, Tv, Users, Volume2, X, ZoomIn } from "lucide-react";
-import { ApiError, api, describeError, guardChildRequest, subtitleUrl } from "./api";
+import { ApiError, api, describeError, guardChildRequest, styledSubtitleUrl, subtitleUrl } from "./api";
 import { useChildMode } from "./child-mode";
 import { hlsIfLoaded, loadHls } from "./hls-loader";
-import { sidecarFrom, watchSidecar } from "./player-sidecar";
+import { sidecarFrom, styledSidecarOf, watchSidecar } from "./player-sidecar";
+import { styledSubtitlesSupported } from "./ass-canvas";
+import { StyledSubtitles } from "./StyledSubtitles";
 import { label, languageCode, pickAddonSubtitle } from "./languages";
 import { hostOf, report } from "./diagnostics";
 import { releaseMediaElement, AHEAD_CATCHUP_MS, hlsPlayerConfig, ignoreHlsErrorDuringRestart, planDecodeRecovery, planSeek, recordDecodeRecover, watchDirectStart, watchRemuxStart, waitForSeekable } from "./player-hls";
@@ -89,7 +91,7 @@ export interface PlayerSources {
 }
 
 interface Props { /** The title a television is asked for; a library file or a media-server version names itself. */
-  tvTitle?: LiveTitle | null; previousTitle?: string; onPrevious?: () => Promise<boolean>; nextTitle?: string; nextBusy?: boolean; onNext?: () => Promise<boolean>; autoNext?: boolean; open: boolean; title: string; stream: Stream | null; subtitles: Subtitle[]; subtitleLanguage: string; secondSubtitleLanguage?: string; subtitleMenuPreferredOnly?: boolean; subtitleAutoSync?: boolean; audioLanguage: string; onPreferences?: (preferences: { audioLanguage?: string; subtitleLanguage?: string | null }) => void; progressKey?: string; progressPoster?: string; progressAddonKey?: string; favorite?: boolean; fromBeginning?: boolean; onToggleFavorite?: () => void; onDownload: () => Promise<boolean>; onSaveElsewhere?: () => void; onDeviceDownload: () => Promise<boolean>; onProgressSaved?: (key: string) => void; onClose: () => void; upNextAt?: UpNextAt; skipSegmentsAuto?: boolean; skipBackSubtitles?: boolean; stillWatching?: StillWatching; shuffle?: boolean;
+  tvTitle?: LiveTitle | null; previousTitle?: string; onPrevious?: () => Promise<boolean>; nextTitle?: string; nextBusy?: boolean; onNext?: () => Promise<boolean>; autoNext?: boolean; open: boolean; title: string; stream: Stream | null; subtitles: Subtitle[]; subtitleLanguage: string; secondSubtitleLanguage?: string; subtitleMenuPreferredOnly?: boolean; subtitleAutoSync?: boolean; styledSubtitles?: boolean; audioLanguage: string; onPreferences?: (preferences: { audioLanguage?: string; subtitleLanguage?: string | null }) => void; progressKey?: string; progressPoster?: string; progressAddonKey?: string; favorite?: boolean; fromBeginning?: boolean; onToggleFavorite?: () => void; onDownload: () => Promise<boolean>; onSaveElsewhere?: () => void; onDeviceDownload: () => Promise<boolean>; onProgressSaved?: (key: string) => void; onClose: () => void; upNextAt?: UpNextAt; skipSegmentsAuto?: boolean; skipBackSubtitles?: boolean; stillWatching?: StillWatching; shuffle?: boolean;
   /** The catalogue title on screen (`series:tt…:1:2`) when the progress key names a library file instead. */
   catalogueKey?: string;
   /** The playing title's sources; absent for a place that offers none at all. */
@@ -225,7 +227,7 @@ const addonSubtitleLabels = (subtitles: Subtitle[]) => {
 const addonSubtitleLabel = (subtitle: Subtitle) =>
   `${t("player.fromAddon")} · ${trackLanguage(subtitle.lang)}${subtitle.addonName ? ` · ${subtitle.addonName}` : ""}`;
 
-export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious, nextTitle: ownNextTitle, nextBusy, onNext: ownNext, autoNext: ownAutoNext, open, title, stream, subtitles, subtitleLanguage, secondSubtitleLanguage = "en", subtitleMenuPreferredOnly = false, subtitleAutoSync = false, audioLanguage, onPreferences, progressKey, progressPoster, progressAddonKey, favorite, fromBeginning = false, onToggleFavorite, onDownload, onSaveElsewhere, onDeviceDownload, onProgressSaved, onClose, sources, startAtSeconds, sourceProfiles = null, defaultSort, homeSort, upNextAt, skipSegmentsAuto: ownSkipSegments = false, skipBackSubtitles = false, stillWatching, shuffle = false, catalogueKey, subtitleStyle, subtitleStyleHdr }: Props) {
+export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious, nextTitle: ownNextTitle, nextBusy, onNext: ownNext, autoNext: ownAutoNext, open, title, stream, subtitles, subtitleLanguage, secondSubtitleLanguage = "en", subtitleMenuPreferredOnly = false, subtitleAutoSync = false, styledSubtitles = false, audioLanguage, onPreferences, progressKey, progressPoster, progressAddonKey, favorite, fromBeginning = false, onToggleFavorite, onDownload, onSaveElsewhere, onDeviceDownload, onProgressSaved, onClose, sources, startAtSeconds, sourceProfiles = null, defaultSort, homeSort, upNextAt, skipSegmentsAuto: ownSkipSegments = false, skipBackSubtitles = false, stillWatching, shuffle = false, catalogueKey, subtitleStyle, subtitleStyleHdr }: Props) {
   const { child } = useChildMode();
   // Subscribes the whole overlay to the language, so a switch behind it redraws every label.
   useI18n();
@@ -553,9 +555,10 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   const soundCapabilityNeeded = () =>
     soundPrefsRef.current.dialogue || soundPrefsRef.current.level || soundConnectedRef.current
     || elementCaptured(videoRef.current);
+  const wantsStyled = styledSubtitles && styledSubtitlesSupported();
   const playbackCapabilities = () => {
     const limited = soundCapabilityNeeded();
-    return { capabilities: { ...capabilities(), ...(limited ? { maxAudioChannels: 6 } : {}) }, limited };
+    return { capabilities: { ...capabilities(), ...(limited ? { maxAudioChannels: 6 } : {}), ...(wantsStyled ? { styledSubtitles: true } : {}) }, limited };
   };
   const rememberSoundCapability = (id: string, limited: boolean) => {
     soundLimitedSessionRef.current = limited ? id : null;
@@ -775,6 +778,21 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       : currentAutoSync?.state === "inStep" ? t("player.subtitleSyncInStep")
         : currentAutoSync?.state === "unsure" ? t("player.subtitleSyncUnsure")
           : null;
+
+  const styledTrack = !wantsStyled || !session ? null
+    : session.sidecarUrl
+      ? session.styled && {
+        key: `${session.id}:${session.subtitleTrack}`,
+        url: sidecarReady ? styledSidecarOf(session.sidecarUrl) : undefined,
+        revision: `${sidecarEpoch}:${sidecarPass}`,
+        fonts: Array.from({ length: session.styled.fonts }, (_, index) => `/api/playback/${session.id}/font/${index}`),
+      }
+      : shownAddonSubtitle && {
+        key: `addon:${shownAddonSubtitle.subtitleId}`,
+        url: styledSubtitleUrl(subtitleIds[shownAddonSubtitle.subtitleId] ?? shownAddonSubtitle.subtitleId, shownAddonSubtitle.lang || subtitleLanguage),
+        revision: "", fonts: [],
+      };
+  const [styledDrawn, setStyledDrawn] = useState<string | null>(null);
 
   // The request depends on the session's identity and audio track only: the session object is
   // replaced when its sidecar arrives, and restarting the request then would abort the measurement.
@@ -2970,7 +2988,12 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
           : shownAddonSubtitle && <SubtitleTrack key={`${subtitleIds[shownAddonSubtitle.subtitleId] ?? shownAddonSubtitle.subtitleId}:${offset}:${subtitleDelay}${subtitleCorrection ? `:${subtitleCorrection.sync}:${subtitleCorrection.stretch}` : ""}`} src={subtitleUrl(subtitleIds[shownAddonSubtitle.subtitleId] ?? shownAddonSubtitle.subtitleId, offset, subtitleDelay, shownAddonSubtitle.lang || subtitleLanguage, subtitleCorrection?.sync, subtitleCorrection?.stretch)} srcLang={shownAddonSubtitle.lang || subtitleLanguage} label={label(shownAddonSubtitle.lang)}
             onSettled={(loaded) => setFailedSubtitle(loaded ? null : shownAddonSubtitle.subtitleId)} />}
       </video>
-      {subtitleText && <div className="player-subtitles" aria-live="off"><SubtitleText text={subtitleText} style={subtitleStyleForSession}/></div>}
+      {styledTrack && <StyledSubtitles key={styledTrack.key} video={videoRef} url={styledTrack.url} revision={styledTrack.revision} fonts={styledTrack.fonts}
+        start={offset} delay={subtitleDelay} sync={subtitleCorrection?.sync ?? 0} stretch={subtitleCorrection?.stretch ?? 1}
+        hidden={effectiveHidden || nativeSubtitles} layout={`${pictureFilled}:${zoom}`}
+        onDrawn={(drawn) => setStyledDrawn(drawn ? styledTrack.key : null)}
+        onGivenUp={(reason) => report("WARN", "Styled subtitles gave way to plain text", { ...context(), reason })} />}
+      {subtitleText && styledDrawn !== styledTrack?.key && <div className="player-subtitles" aria-live="off"><SubtitleText text={subtitleText} style={subtitleStyleForSession}/></div>}
       {resumedFrom > 0 && <div className="player-resumed">{t("player.resumedAt", { time: fmt(resumedFrom) })}<button onClick={() => { setResumedFrom(0); void goTo(0); }}>{t("player.playFromStart")}</button></div>}
       {seekKept && !resumedFrom && !error && <div className="player-resumed" role="status">{t("player.seekRestored")}</div>}
       {buffering && !error && <div className="player-buffer">{t("common.loading")}</div>}

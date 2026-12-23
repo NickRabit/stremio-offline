@@ -435,6 +435,23 @@ test("POST /api/playback validates and normalizes the offered addon subtitle lan
   assert.equal(received.length, 1);
 });
 
+test("POST /api/playback reads the original track only for an account that wants it styled", async (t) => {
+  const received: Array<Record<string, unknown>> = [];
+  let prefs = defaultPrefs();
+  const harness = await mount(undefined, { prefsOf: () => prefs });
+  t.after(harness.close);
+  harness.playback.start = async (_stream: StreamItem, capabilities: Record<string, unknown>) => {
+    received.push(capabilities);
+    return { id: "pb_styled", mode: "direct", url: "/api/playback/pb_styled/0/master.m3u8", offset: 0 };
+  };
+  const start = () => api(harness.base, "/api/playback", { method: "POST", user: "ada", body: { capabilities: { h264: true, styledSubtitles: true } } });
+
+  assert.equal((await start()).status, 201);
+  prefs = { ...prefs, styledSubtitles: true };
+  assert.equal((await start()).status, 201);
+  assert.deepEqual(received, [{ h264: true }, { h264: true, styledSubtitles: true }]);
+});
+
 test("POST /api/playback passes the account's second audio language", async (t) => {
   const received: Array<Record<string, unknown>> = [];
   const harness = await mount(undefined, {
@@ -716,6 +733,45 @@ test("a retired sidecar revision answers 410 with the current URL", async (t) =>
   assert.deepEqual(await response.json(), {
     sidecarUrl: `/api/playback/${ID}/sidecar.vtt?revision=current&offset=0.000`,
   });
+});
+
+test("the original of a track is served under the rules of the plain one", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const asked: unknown[][] = [];
+  harness.playback.sidecar = async (...args: unknown[]) => { asked.push(args); return { state: "ready", text: "[Script Info]\n", complete: false, coverage: 42.4 }; };
+
+  const response = await api(harness.base, `/api/playback/${ID}/sidecar.ass?revision=r1&offset=10&position=20`, { user: "ada" });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("content-type"), "text/x-ssa; charset=utf-8");
+  assert.equal(response.headers.get("cache-control"), "private, no-store");
+  assert.equal(response.headers.get("x-sidecar-coverage"), "42");
+  assert.equal(await response.text(), "[Script Info]\n");
+  await api(harness.base, `/api/playback/${ID}/sidecar.vtt?revision=r1&offset=10&position=20`, { user: "ada" });
+  assert.deepEqual(asked, [[ID, "r1", 10, 0, 20, true], [ID, "r1", 10, 0, 20, false]]);
+  assert.equal((await api(harness.base, `/api/playback/${ID}/sidecar.ass`, { user: "bob" })).status, 404);
+});
+
+test("a session's font goes to its owner only, and never by a name", async (t) => {
+  const folder = await mkdtemp(path.join(tmpdir(), "playback-font-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const file = path.join(folder, "0.font");
+  await writeFile(file, "OTTO font");
+  const harness = await mount();
+  t.after(harness.close);
+  const asked: unknown[] = [];
+  harness.playback.subtitleFont = async (_id: string, index: number) => { asked.push(index); return index === 0 ? { file, size: 9 } : undefined; };
+
+  const response = await api(harness.base, `/api/playback/${ID}/font/0`, { user: "ada" });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("content-type"), "font/sfnt");
+  assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(response.headers.get("cache-control"), "private, no-store");
+  assert.equal(await response.text(), "OTTO font");
+  assert.equal((await api(harness.base, `/api/playback/${ID}/font/7`, { user: "ada" })).status, 404);
+  assert.equal((await api(harness.base, `/api/playback/${ID}/font/..%2f0`, { user: "ada" })).status, 404);
+  assert.equal((await api(harness.base, `/api/playback/${ID}/font/0`, { user: "bob" })).status, 404);
+  assert.deepEqual(asked, [0, 7]);
 });
 
 test("the ping keeps everything the playing session listed alive, not only the source it plays", async (t) => {

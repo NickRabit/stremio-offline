@@ -1977,6 +1977,8 @@ export const sk: Catalog = {
   "settings.subtitleStyleText": "Ako vyzerajú titulky v prehrávači na tomto účte.",
   "settings.subtitleAutoSync": "Automatické načasovanie titulkov",
   "settings.subtitleAutoSyncHint": "Raz porovná titulky so zvukom filmu z vašej knižnice a posunie ich, keď si je isté. Serveru to zaberie až minútu na jedny titulky.",
+  "settings.styledSubtitles": "Štylizované titulky",
+  "settings.styledSubtitlesHint": "Zobrazí titulky ASS a SSA s písmami, farbami a umiestnením, aké im dal autor. Vlastný vzhľad titulkov sa na ne nepoužije.",
   "settings.subtitleSize": "Veľkosť",
   "settings.subtitleColor": "Farba",
   "settings.subtitleColorWhite": "Biela",

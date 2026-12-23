@@ -865,7 +865,7 @@ export const api = {
   users: () => request<UserAccount[]>("/api/users"),
   createUser: (body: { username: string; password: string; role?: UserRole; permissions?: Partial<UserPermissions> }) =>
     request<UserAccount>("/api/users", { method: "POST", body: JSON.stringify(body) }),
-  updateUser: (id: string, patch: { role?: UserRole; disabled?: boolean; permissions?: Partial<UserPermissions>; unlock?: "none" | "pin"; child?: boolean; catalogue?: boolean; homeList?: string | null; sessionDays?: number; remoteQuality?: RemoteQualitySetting | null; subtitleAutoSync?: boolean }) =>
+  updateUser: (id: string, patch: { role?: UserRole; disabled?: boolean; permissions?: Partial<UserPermissions>; unlock?: "none" | "pin"; child?: boolean; catalogue?: boolean; homeList?: string | null; sessionDays?: number; remoteQuality?: RemoteQualitySetting | null; subtitleAutoSync?: boolean; styledSubtitles?: boolean }) =>
     request<UserAccount>(`/api/users/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) }),
   setUserPassword: (id: string, password: string) =>
     request<UserAccount>(`/api/users/${encodeURIComponent(id)}/password`, { method: "PATCH", body: JSON.stringify({ password }) }),
@@ -999,6 +999,10 @@ export const logDownloadUrl = (options: { tail?: number; level?: string; hours?:
   ].filter(Boolean).join("&");
   return `/api/logs${query ? `?${query}` : ""}`;
 };
+
+/** The original of an ASS subtitle; `lang` as below. */
+export const styledSubtitleUrl = (subtitleId: string, lang = "") =>
+  `/api/subtitle/${encodeURIComponent(subtitleId)}?format=ass${lang ? `&lang=${encodeURIComponent(lang)}` : ""}`;
 
 /** `lang` is the language the track is shown under: the server reads a file that is not
  *  Unicode in that language's code page. */
