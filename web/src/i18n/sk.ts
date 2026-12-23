@@ -1741,7 +1741,7 @@ export const sk: Catalog = {
   "settings.section.services": "Služby a kanály oznámení",
   "settings.section.servicesText": "Napojenie na TMDB a Real-Debrid a doručovanie oznámení.",
   "settings.section.backup": "Záloha",
-  "settings.section.backupText": "Nastavenia servera a vaše predvoľby do súboru a späť.",
+  "settings.section.backupText": "Kópie celého servera a jeho nastavenia v súbore.",
   "settings.section.diagnostics": "Diagnostika",
   "settings.section.diagnosticsText": "Stav servera, úložisko, vyrovnávacia pamäť a záznamy.",
   "settings.section.remote": "Mimo domova",

@@ -1739,7 +1739,7 @@ export const it: Catalog = {
   "settings.section.services": "Servizi e canali di notifica",
   "settings.section.servicesText": "TMDB, Real-Debrid e la consegna delle notifiche.",
   "settings.section.backup": "Backup",
-  "settings.section.backupText": "Le impostazioni del server e le sue preferenze in un file e ritorno.",
+  "settings.section.backupText": "Copie dell’intero server e le sue impostazioni in un file.",
   "settings.section.diagnostics": "Diagnostica",
   "settings.section.diagnosticsText": "Stato del server, archiviazione, cache e log.",
   "settings.section.remote": "Fuori casa",

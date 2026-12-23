@@ -1816,7 +1816,7 @@ export const en = {
   "settings.section.services": "Services and notification channels",
   "settings.section.servicesText": "TMDB, Real-Debrid and how notifications are delivered.",
   "settings.section.backup": "Backup",
-  "settings.section.backupText": "Server settings and your preferences to a file and back.",
+  "settings.section.backupText": "Copies of the whole server, and its settings as a file.",
   "settings.section.diagnostics": "Diagnostics",
   "settings.section.diagnosticsText": "Server status, storage, cache and logs.",
   "settings.section.remote": "Away from home",

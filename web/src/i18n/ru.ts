@@ -1741,7 +1741,7 @@ export const ru: Catalog = {
   "settings.section.services": "Сервисы и каналы уведомлений",
   "settings.section.servicesText": "TMDB, Real-Debrid и доставка уведомлений.",
   "settings.section.backup": "Резервная копия",
-  "settings.section.backupText": "Настройки сервера и ваши предпочтения в файл и обратно.",
+  "settings.section.backupText": "Копии всего сервера и его настройки в файле.",
   "settings.section.diagnostics": "Диагностика",
   "settings.section.diagnosticsText": "Состояние сервера, хранилище, кэш и журналы.",
   "settings.section.remote": "Вне дома",

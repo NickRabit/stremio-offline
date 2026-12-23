@@ -1739,7 +1739,7 @@ export const ptBR: Catalog = {
   "settings.section.services": "Serviços e canais de notificação",
   "settings.section.servicesText": "TMDB, Real-Debrid e a entrega das notificações.",
   "settings.section.backup": "Backup",
-  "settings.section.backupText": "As configurações do servidor e suas preferências para um arquivo e de volta.",
+  "settings.section.backupText": "Cópias do servidor inteiro e suas configurações em um arquivo.",
   "settings.section.diagnostics": "Diagnóstico",
   "settings.section.diagnosticsText": "Status do servidor, armazenamento, cache e logs.",
   "settings.section.remote": "Fora de casa",
