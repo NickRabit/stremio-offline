@@ -25,6 +25,7 @@ import kotlinx.coroutines.test.setMain
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
+import java.io.File
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -374,12 +375,14 @@ class SessionViewModelSwitchTest {
     server.enqueue(MockResponse().setBody("""{"startView":"library"}"""))
     val session = session(store)
     val api = signedIn(session).api
+    val card = File(context.filesDir, "watchnext/card.jpg").apply { parentFile!!.mkdirs(); writeText("x") }
 
     // A refusal while the account is still signed in is somebody's wrong PIN, not the end of it.
     server.enqueue(MockResponse().setResponseCode(401).setBody("""{"messageKey":"err.badPin"}"""))
     server.enqueue(MockResponse().setBody("""{"username":"ondra","language":"cs"}"""))
     runBlocking { runCatching { api.network() } }
     assertSame(api, signedIn(session).api)
+    assertTrue(card.exists())
 
     server.enqueue(MockResponse().setResponseCode(401).setBody("""{"messageKey":"err.notSignedIn"}"""))
     server.enqueue(MockResponse().setResponseCode(401).setBody("""{"messageKey":"err.notSignedIn"}"""))
@@ -388,6 +391,7 @@ class SessionViewModelSwitchTest {
     val state = settle(session)
     assertTrue(state is SessionState.SignedOut)
     assertEquals(ApiFailure.SessionExpired, (state as SessionState.SignedOut).error)
+    assertFalse("what the account watched stays on the home screen", card.exists())
   }
 
   @Test

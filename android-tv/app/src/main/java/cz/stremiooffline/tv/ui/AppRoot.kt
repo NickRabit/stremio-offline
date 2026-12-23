@@ -215,7 +215,7 @@ class SessionViewModel(
     if ((state as? SessionState.SignedIn)?.api !== api) return
     if (failure == ApiFailure.TwoFactorSetup) {
       api.logout()
-      store.clearSession()
+      endSession()
       state = SessionState.SignedOut(address, failure)
     } else {
       state = expiredState(ServerAddress.parse(address) ?: return)
@@ -447,14 +447,21 @@ class SessionViewModel(
       error.failure == ApiFailure.Incompatible -> SessionState.SignedOut(address.display, error.failure)
       else -> {
         if (error.failure == ApiFailure.TwoFactorSetup) api.logout()
-        store.clearSession()
+        endSession()
         SessionState.SignedOut(address.display, error.failure)
       }
     }
   }
 
-  private suspend fun expiredState(address: ServerAddress): SessionState {
+  /** A sign-in that ended without anybody pressing Sign out: what the account was watching must
+   *  not stay on the television's own home screen either. */
+  private suspend fun endSession() {
     store.clearSession()
+    appContext?.let { WatchNextPublisher.clear(it) }
+  }
+
+  private suspend fun expiredState(address: ServerAddress): SessionState {
+    endSession()
     val deviceApi = ApiClient(address, CookieStore(address.origin, store), deviceName = deviceName)
     val profiles = try {
       deviceApi.profiles()
