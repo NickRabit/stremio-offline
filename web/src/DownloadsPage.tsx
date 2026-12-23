@@ -451,10 +451,10 @@ export function Downloads({ jobs, known = true, deviceTransfers, libraries, halt
   const mobileText = (job: DownloadJob) => {
     if (job.status === "waiting") return t("downloads.row.debrid", { percent: Math.round(job.debridProgress ?? 0) });
     if (job.status === "queued") {
-      const prefix = positions.has(job.id) ? `#${positions.get(job.id)} · ` : "";
-      if (job.pending) return `${prefix}${t("downloads.sourcePickedLater")}`;
-      if (queueWindow && !queueWindow.open && !job.windowExempt) return `${prefix}${t("downloads.row.startsAt", { time: queueWindow.start })}`;
-      return job.total != null ? `${prefix}${bytes(job.total)}` : prefix;
+      const detail = job.pending ? t("downloads.sourcePickedLater")
+        : queueWindow && !queueWindow.open && !job.windowExempt ? t("downloads.row.startsAt", { time: queueWindow.start })
+        : job.total != null ? bytes(job.total) : "";
+      return [positions.has(job.id) ? `#${positions.get(job.id)}` : "", detail].filter(Boolean).join(" · ");
     }
     if (job.status === "checking") return audioText(job);
     if (job.status === "completed") return t("downloads.row.completedAt", { date: formatDate(job.completedAt) });
