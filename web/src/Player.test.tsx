@@ -872,6 +872,17 @@ describe("Player subtitle languages", () => {
     expect(host.textContent).not.toContain("These subtitles could not be loaded.");
   });
 
+  it("says once that an embedded track is forced", async () => {
+    sessionShape = { subtitleTrack: null, subtitleTracks: [
+      { index: 0, codec: "subrip", language: "cs", title: "Forced", forced: true }, { index: 1, codec: "subrip", language: "cs", title: "Signs", forced: true },
+    ] };
+    await render({ subtitleLanguage: "cs" });
+    await waitUntil(() => playbackPosts.length === 1);
+    await openSettings();
+    expect([...subtitleSelect()!.options].slice(1).map((option) => option.text))
+      .toEqual(["Embedded · Czech · forced (subrip)", "Embedded · Czech · Signs · forced (subrip)"]);
+  });
+
   it("does not report an automatically chosen second language as the subtitle preference", async () => {
     sessionShape = {
       subtitleTrack: 1,

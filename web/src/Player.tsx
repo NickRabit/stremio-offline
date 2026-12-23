@@ -153,9 +153,9 @@ const trackLanguage = (tag?: string) => {
  *  recognisable by something else as well. */
 const trackLabel = (track: Track) => {
   const parts = [trackLanguage(track.language)];
-  if (track.title) parts.push(track.title);
+  if (track.title && !(track.forced && /^forced$/i.test(track.title.trim()))) parts.push(track.title);
   if (track.channels) parts.push(CHANNELS[track.channels] ?? `${track.channels}ch`);
-  if (track.forced) parts.push("forced");
+  if (track.forced) parts.push(t("tv.subtitleForced"));
   return `${parts.join(" · ")} (${track.codec})`;
 };
 
@@ -2888,6 +2888,12 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
       <div className="player-settings-head"><strong>{t("player.settings")}</strong><button aria-label={t("player.closeSettings")} onClick={() => setSettingsOpen(false)}><X /></button></div>
       <div className="player-settings-body">
         {pipAvailable && phonePortrait && <button className="player-pip-row" aria-label={pipLabel} title={pipLabel} aria-pressed={pip} onClick={togglePip}><PictureInPicture2 /> {t("player.pictureInPictureRow")}</button>}
+        {chapters && chapters.length >= 2 && <button className="player-settings-row" onClick={() => setSettingsView("chapters")}>
+          <ListVideo />
+          <span>{t("player.chapters")}</span>
+          <small>{chapterIndex >= 0 ? chapterLabel(chapters, chapterIndex) : chapters.length}</small>
+          <ChevronRight />
+        </button>}
         <section className="player-settings-group" aria-labelledby="player-settings-picture">
           <strong id="player-settings-picture">{t("player.picture")}</strong>
           <label className="track-picker" title={t("player.speedKey")}>
@@ -2989,12 +2995,6 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
             <button className="subtitle-delay-reset" disabled={!subtitleDelay} aria-label={t("player.subtitleDelayReset")} onClick={() => setSubtitleDelay(0)}><RotateCcw /></button>
           </div>}
         </section>}
-        {chapters && chapters.length >= 2 && <button className="player-settings-row" onClick={() => setSettingsView("chapters")}>
-          <ListVideo />
-          <span>{t("player.chapters")}</span>
-          <small>{chapterIndex >= 0 ? chapterLabel(chapters, chapterIndex) : chapters.length}</small>
-          <ChevronRight />
-        </button>}
       </div>
       {(session?.video || (!isLocal && canSaveToLibrary) || canSaveToDevice) && <div className="player-settings-foot">
         {session?.video && <span className="codec-badge"><Gauge /> {session.video}{session.audio ? ` · ${session.audio}` : ""}</span>}
