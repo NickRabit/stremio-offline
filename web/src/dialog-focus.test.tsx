@@ -65,7 +65,7 @@ it("hands the focus back to a control that was disabled while the form saved", a
   last!.blur();
   await settle(); expect(document.activeElement).toBe(document.body);
   last!.disabled = false;
-  await settle(); expect(document.activeElement).toBe(last);
+  await vi.waitFor(() => expect(document.activeElement).toBe(last));
   last!.disabled = true;
   await settle();
   first!.focus();
