@@ -3225,6 +3225,27 @@ test("a library episode continues with the next one, and several copies continue
   assert.equal(film.behaviorHints?.bingeGroup, undefined, "a film has no next episode");
 });
 
+test("addon details read the protocol's current field names", async (t) => {
+  const harness = await mount({
+    titleMeta: async (type, id) => ({
+      id, type, name: "Show",
+      behaviorHints: { defaultVideoId: "example:1:1:1", other: "dropped" },
+      videos: [
+        { id: "example:1:1:1", name: "Named", season: 1, number: 1, description: "Told" },
+        { id: "example:1:1:2", title: "Titled", name: "ignored", season: 1, episode: 2, overview: "Seen", description: "ignored" },
+      ],
+    }),
+  });
+  t.after(harness.close);
+  harness.addons.push(catalogueAddon("example", "Example", [ADULT]));
+  const { meta } = await metaOf(harness, await issue(harness, ADULT), "movie", "example:1") as unknown as { meta: Record<string, unknown> };
+  assert.deepEqual(meta.videos, [
+    { id: "example:1:1:1", title: "Named", season: 1, episode: 1, overview: "Told" },
+    { id: "example:1:1:2", title: "Titled", season: 1, episode: 2, overview: "Seen" },
+  ]);
+  assert.deepEqual(meta.behaviorHints, { defaultVideoId: "example:1:1:1" });
+});
+
 test("addon catalogue, meta and stream requests share one installation lookup budget", async (t) => {
   const harness = await mount({ lookups: new AddonLookupLimiter(Date.now, 3) });
   t.after(harness.close);

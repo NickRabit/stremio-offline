@@ -1150,14 +1150,19 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
         if (!entry || typeof entry !== "object") return [];
         const video = entry as Record<string, unknown>;
         const reduced: Record<string, unknown> = {};
-        for (const key of ["id", "title", "season", "episode", "released", "overview"]) {
-          if (key in video && video[key] !== undefined) reduced[key] = video[key];
+        for (const [key, alias] of [
+          ["id"], ["title", "name"], ["season"], ["episode", "number"], ["released"], ["overview", "description"],
+        ] as const) {
+          const value = video[key] ?? (alias === undefined ? undefined : video[alias]);
+          if (value !== undefined) reduced[key] = value;
         }
         const thumbnail = artwork(video.thumbnail);
         if (thumbnail) reduced.thumbnail = thumbnail;
         return [reduced];
       });
     }
+    const defaultVideoId = (source.behaviorHints as { defaultVideoId?: unknown } | undefined)?.defaultVideoId;
+    if (typeof defaultVideoId === "string") result.behaviorHints = { defaultVideoId };
     return result as MetaItem;
   };
 
