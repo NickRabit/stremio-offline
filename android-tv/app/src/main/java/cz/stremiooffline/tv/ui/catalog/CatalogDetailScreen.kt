@@ -1381,7 +1381,7 @@ fun CatalogDetailScreen(
         // DOWN drops into the title's rows from the action row only; inside an open panel it must
         // reach the next source instead.
         if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown &&
-          !pick.sourcesOpen && !ui.series.open && !ui.titleDownload && focus.actionRowFocused
+          !pick.sourcesOpen && !ui.series.open && !ui.titleDownload && focus.actionRowFocused && !ui.caption.lineBelow
         ) {
           // A series goes to its seasons first, the way a media-server series does; an episode
           // card off screen could not take the focus at all.

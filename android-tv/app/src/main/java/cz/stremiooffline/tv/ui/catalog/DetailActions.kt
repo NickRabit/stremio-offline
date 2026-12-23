@@ -4,6 +4,9 @@ import cz.stremiooffline.tv.R
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.runtime.remember
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
@@ -36,6 +39,12 @@ import cz.stremiooffline.tv.ui.theme.Tokens
  */
 class ActionCaption {
   var text by mutableStateOf("")
+
+  /** Where each icon stands, by its label; Play and Sources always open the first line. */
+  internal val lines = mutableMapOf<String, Float>()
+
+  /** The focused button has another line of the row under it, so Down stays in the row. */
+  val lineBelow: Boolean get() = (lines[text] ?: 0f) < (lines.values.maxOrNull() ?: 0f)
 }
 
 /** The short name under the focused icon; the others carry the same line, dimmed. */
@@ -81,7 +90,7 @@ fun DetailActionRow(
   extras: List<DetailAction> = emptyList(),
 ) {
   val icons = listOfNotNull(startOver, toLibrary, favourite, addToList, titleStatus, follow, unwatched, watched).size + extras.size
-  // A full row fits one line with less air between the names; a longer language wraps to a second.
+  // A full row fits one line with less air between the names; a longer language takes a second one.
   FlowRow(
     modifier = modifier,
     horizontalArrangement = Arrangement.spacedBy(if (icons > 7) 6.dp else 12.dp),
@@ -111,10 +120,11 @@ private fun extraName(action: DetailAction): String = when (action.tag) {
 @Composable
 private fun DetailActionButton(action: DetailAction, slotName: String, caption: ActionCaption) {
   var focused by remember { mutableStateOf(false) }
+  DisposableEffect(action.label) { onDispose { caption.lines.remove(action.label) } }
   Column(
     horizontalAlignment = Alignment.CenterHorizontally,
     verticalArrangement = Arrangement.spacedBy(5.dp),
-    modifier = Modifier.widthIn(min = 64.dp),
+    modifier = Modifier.widthIn(min = 64.dp).onGloballyPositioned { caption.lines[action.label] = it.positionInParent().y },
   ) {
     ActionIconButton(
       label = action.label,

@@ -3,8 +3,12 @@
 package cz.stremiooffline.tv.ui.catalog
 
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
-import androidx.compose.runtime.remember
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -16,6 +20,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import cz.stremiooffline.tv.ui.components.FocusButton
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -31,6 +37,7 @@ class DetailActionRowTest {
 
   private val primaryTag = "row_primary"
   private val primaryLabel = "Play"
+  private val caption = ActionCaption()
 
   private fun action(tag: String, label: String = tag) =
     DetailAction(label = label, icon = null, onClick = {}, tag = tag)
@@ -75,7 +82,7 @@ class DetailActionRowTest {
         follow = follow,
         unwatched = unwatched,
         watched = watched,
-        caption = remember { ActionCaption() },
+        caption = caption,
         extras = extras,
       )
     }
@@ -133,6 +140,35 @@ class DetailActionRowTest {
     val widths = (everything - "row_sources" + "row_status" + "row_follow")
       .associateWith { compose.onNodeWithTag(it).fetchSemanticsNode().size.width }
     assertEquals(widths.toString(), 1, widths.values.distinct().size)
+  }
+
+  @Test
+  @Config(qualifiers = "w640dp-h540dp-xhdpi")
+  fun `Down visits the second line of a row wider than the screen before it leaves the row`() {
+    mount(
+      titleStatus = action("row_status"),
+      follow = action("row_follow"),
+      extras = listOf(action("row_extra_a"), action("row_extra_b")),
+    )
+
+    compose.onNodeWithTag(primaryTag).performSemanticsAction(SemanticsActions.RequestFocus)
+    compose.waitForIdle()
+    assertTrue(caption.lineBelow)
+    compose.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
+    compose.waitForIdle()
+    val second = compose.onNodeWithTag("row_extra_b").fetchSemanticsNode().positionInRoot.y
+    assertTrue(second > compose.onNodeWithTag(primaryTag).fetchSemanticsNode().positionInRoot.y)
+    assertEquals(second, compose.onNode(isFocused()).fetchSemanticsNode().positionInRoot.y)
+    assertFalse(caption.lineBelow)
+  }
+
+  @Test
+  fun `a row on one line lets Down out of it`() {
+    mount()
+
+    compose.onNodeWithTag("row_sources").performSemanticsAction(SemanticsActions.RequestFocus)
+    compose.waitForIdle()
+    assertFalse(caption.lineBelow)
   }
 
   @Test
