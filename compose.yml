@@ -15,6 +15,8 @@ services:
       FIX_PERMISSIONS: "${FIX_PERMISSIONS:-0}"
       DATA_DIR: /data
       DOWNLOAD_DIR: /downloads
+      # Where the server keeps its own backups. Empty keeps DATA_DIR/backups.
+      BACKUP_DIR: "${BACKUP_DIR:-}"
       # Parent folder for temporary conversion output. Empty keeps DATA_DIR/playback.
       PLAYBACK_DIR: "${PLAYBACK_DIR:-}"
       # How much to log: DEBUG adds requests and playback progress.
@@ -119,8 +121,22 @@ services:
       # Optional separate disk for converted films. Uncomment this mount and set
       # PLAYBACK_DIR=/playback to use it. The server writes only in the owned child.
       # - "${PLAYBACK_PATH:-/volume2/playback}:/playback"
-      # A second library on another disk. Point EXTRA_LIBRARY_PATH at it (a NAS
-      # share, an external drive) and list the container path in LIBRARY_ROOTS --
-      # a mount alone grants nothing. The default keeps an empty folder next to
-      # the download directory, so the mount is always valid.
-      - "${EXTRA_LIBRARY_PATH:-./datacenter}:/libraries/datacenter"
+      # Backups on another disk. Uncomment this mount and set BACKUP_DIR=/backups.
+      # - "${BACKUP_PATH:-/volume2/stremio-offline-backups}:/backups"
+      #
+      # A library you already have. Two ways to connect it, see docs/libraries.md:
+      #
+      # A) Look, don't touch. Your Plex or Jellyfin folder is mounted read-only and
+      #    downloads go to a folder of their own:
+      #      DOWNLOAD_PATH=/volume1/downloads
+      #      EXTRA_LIBRARY_PATH=/volume1/video
+      #      EXTRA_LIBRARY_MODE=ro
+      #      LIBRARY_ROOTS=/downloads,/libraries/datacenter
+      #
+      # B) One shared folder. Everything is under a single mount, so moving a finished
+      #    download into the library is instant and copies nothing:
+      #      DOWNLOAD_PATH=/volume1/media
+      #
+      # The default is an empty folder next to the downloads, so the mount is
+      # always valid. A mount alone grants nothing; LIBRARY_ROOTS does.
+      - "${EXTRA_LIBRARY_PATH:-./datacenter}:/libraries/datacenter:${EXTRA_LIBRARY_MODE:-rw}"

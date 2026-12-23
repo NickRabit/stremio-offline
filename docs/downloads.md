@@ -541,7 +541,7 @@ and only those they can write to appear in the folder browser.
 ## Backing up the configuration
 
 **Settings → Backup** can export the configuration to JSON and import it later. An administrator finds it there. The
-backup holds app settings, installed addons with their order, state and save
+file holds app settings, installed addons with their order, state and save
 rules, source selection rules, media servers without their sign-ins, and that
 administrator's own preferences. It does **not** hold the accounts, the media library, or watch history; for those
 see [Backing up and restoring](backup.md).
@@ -552,9 +552,20 @@ at one with the same name and type, and falls back to the default for anything
 it cannot place. The count it reports afterwards is how many references had to
 move.
 
-Personalized addon URLs and the Real-Debrid API token are stored in the file in
-the clear — treat it as a password. Import replaces the current configuration
-and re-checks every manifest before saving.
+**What the file holds** offers three kinds:
+
+| Kind | Secrets | Can be imported |
+| --- | --- | --- |
+| Everything, readable | In the clear: personalized addon URLs, the Real-Debrid token, the TMDB, MDBList and OpenSubtitles keys. Treat the file as a password. | Yes |
+| Everything, locked with a password | Encrypted with the password you type, at least eight characters. Nobody can recover a forgotten one. | Yes, it asks for the password |
+| For sharing, without secrets | Left out, along with addon addresses beyond the host name, the names and addresses of media servers and the home network list | No |
+
+The last one is for a question on a forum or a bug report. Read it through before
+posting anyway: the names of your libraries, their folders and the names of your
+addons stay in it.
+
+Import replaces the current configuration and re-checks every manifest before
+saving.
 
 ## Queue browsing
 
