@@ -39,6 +39,14 @@ function ConfirmDialog({ question, onAnswer }: { question: Question; onAnswer: (
   const refuse = () => onAnswer(false);
   useDialogFocus(dialog, refuse);
   useDialogViewport(dialog);
+  // The player and the page listen on the window: Space would play or pause under the question
+  // instead of pressing its button.
+  useEffect(() => {
+    const node = dialog.current!;
+    const keep = (event: KeyboardEvent) => event.stopPropagation();
+    node.addEventListener("keydown", keep);
+    return () => node.removeEventListener("keydown", keep);
+  }, []);
   // The question leads; what follows it is the consequence.
   const [, title, detail] = /^(.*?\?)\s+(\S[\s\S]*)$/.exec(question.text) ?? [undefined, question.text, ""];
   return createPortal(<div

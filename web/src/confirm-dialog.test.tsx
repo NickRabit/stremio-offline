@@ -51,6 +51,20 @@ describe("askConfirm", () => {
     }
   });
 
+  it("keeps every other key from the player and the page below", async () => {
+    act(() => root.render(<ConfirmHost/>));
+    const below = vi.fn();
+    window.addEventListener("keydown", below);
+    const { answer } = await asked("Discard?", "Discard");
+    act(() => {
+      for (const init of [{ key: " " }, { key: "k", ctrlKey: true }]) button("Cancel").dispatchEvent(new KeyboardEvent("keydown", { ...init, bubbles: true }));
+    });
+    window.removeEventListener("keydown", below);
+    expect(below).not.toHaveBeenCalled();
+    act(() => button("Cancel").click());
+    expect(await answer).toBe(false);
+  });
+
   it("keeps Escape from the dialog that asked", async () => {
     act(() => root.render(<ConfirmHost/>));
     const below = vi.fn();

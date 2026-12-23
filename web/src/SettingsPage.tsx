@@ -696,6 +696,8 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
     } catch (error) { onError(error); }
     finally { setBackupBusy(false); }
   };
+  const here = useRef(true);
+  useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
   const importSettings = async (file?: File) => {
     if (!file) return;
     if (importInput.current) importInput.current.value = "";
@@ -708,6 +710,8 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
       const remapped = await onImported(backup).catch(async (error: unknown) => {
         // One dead addon must not hold everything else back; without it is still the person's call.
         if (!(error instanceof ApiError) || error.messageKey !== "err.backupAddonLoad") throw error;
+        // Somebody who has gone elsewhere is told, not asked over another page.
+        if (!here.current) throw error;
         if (!await askConfirm(t("settings.importWithoutConfirm", { addons: String(error.vars?.addons ?? "") }), t("settings.import"), false)) throw error;
         return onImported(backup, true);
       });

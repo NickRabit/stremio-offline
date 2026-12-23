@@ -717,6 +717,17 @@ describe("SettingsPage search and external opens", () => {
     confirmMock.mockImplementationOnce(() => true).mockImplementationOnce(() => false);
     await pick();
     expect(onImported.mock.calls.map((call) => call[1])).toEqual([undefined]);
+
+    // The answer comes after the page was left: nothing is asked over the next one.
+    onImported.mockClear();
+    confirmMock.mockClear();
+    let refuse!: (error: unknown) => void;
+    onImported.mockImplementationOnce(() => new Promise((_, reject) => { refuse = reject; }));
+    await pick();
+    await act(async () => { root.render(null); });
+    await act(async () => { refuse(refusal); await Promise.resolve(); });
+    expect(confirmMock).toHaveBeenCalledTimes(1);
+    expect(onImported).toHaveBeenCalledTimes(1);
   });
 
   it("saves and removes the Trakt client id in Services", async () => {
