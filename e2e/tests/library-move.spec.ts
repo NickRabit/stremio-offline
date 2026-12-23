@@ -216,7 +216,7 @@ test("a file crosses into another library, and a typed library refuses the wrong
   // failed job rather than from the request that used to wait for the copy. The dialog that
   // used to hold the reason is gone by then, so the reason is reported on its own.
   await expect(dialog).toHaveCount(0);
-  await expect(page.locator(".toast.error")).toContainText("Tato knihovna nebere tento druh titulku.");
+  await expect(page.locator(".toast.error")).toContainText("Tato knihovna nebere tento druh titulu.");
   expect(await stat(path.join(otherRoot, crossClip)).catch(() => undefined), "nothing crossed").toBeUndefined();
   expect((await stat(path.join(downloads, crossName, crossClip))).isFile(), "and nothing left").toBe(true);
 
