@@ -370,7 +370,7 @@ export function NotificationSettings({ restricted = false, onNotify, onError }: 
   </section>;
 }
 
-export function NotificationChannelSettings({ restricted = false, onError }: AccountProps) {
+export function NotificationChannelSettings({ restricted = false, onNotify, onError }: AccountProps) {
   const [view, setView] = useState<NotificationAdminView | null>(null);
   const [busy, setBusy] = useState(false);
   // null while nothing is typed: the field then shows the address the server confirmed.
@@ -469,7 +469,11 @@ export function NotificationChannelSettings({ restricted = false, onError }: Acc
             />
           </label>
           <div className="setting-actions">
-            <button className="primary" disabled={busy || server.trim() === view.ntfy.server} onClick={() => void save({ ntfy: { server: server.trim() } }).then((saved) => { if (saved) setServerDraft(null); })}>
+            <button className="primary" disabled={busy || server.trim() === view.ntfy.server} onClick={() => void save({ ntfy: { server: server.trim() } }).then((saved) => {
+              if (!saved) return;
+              setServerDraft(null);
+              onNotify(t("settings.saved"));
+            })}>
               {t("common.save")}
             </button>
           </div>

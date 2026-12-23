@@ -702,6 +702,7 @@ describe("NotificationChannelSettings", () => {
       { ntfy: { server: "https://typed.example" } },
     ]);
     expect(server().value).toBe("https://typed.example");
+    expect(onNotify).toHaveBeenCalledWith(en["settings.saved"]);
   });
   it("saves enabled, server, and LAN changes", async () => {
     await renderAdmin();
