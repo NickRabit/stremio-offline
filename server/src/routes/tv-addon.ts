@@ -77,7 +77,11 @@ const ADDON_TICKET_TTL_MS = 12 * 60 * 60_000;
 const ADDON_TICKET_LIMIT = 10_000;
 const ADDON_TICKET_INSTALLATION_LIMIT = 1_000;
 const ADDON_LOOKUP_WINDOW_MS = 60_000;
-const ADDON_LOOKUP_LIMIT = 120;
+/** Opening titles: their sources and the subtitles that are read from a media server. */
+const ADDON_SOURCE_LOOKUP_LIMIT = 120;
+/** Rows, searches and details. A client may ask for every row again each time its board opens,
+ *  and one search asks every searchable row at once. */
+const ADDON_LOOKUP_LIMIT = 300;
 /** At most this many pages of one series' episodes (100 each) are read for one detail. */
 const REMOTE_EPISODE_PAGE_LIMIT = 50;
 /** Remote titles remembered by IMDb id for the source lookup that follows a row. */
@@ -537,6 +541,8 @@ export interface TvAddonDeps extends RouteContext {
   mediaResources: Pick<MediaResources, "mediaStream" | "get">;
   airplayAccess: Pick<AirPlayAccess, "create" | "keep" | "url">;
   lookups?: AddonLookupLimiter;
+  /** Opening a title has its own budget: a search across many rows must not close the film. */
+  sourceLookups?: AddonLookupLimiter;
   /** The remote poster budget, separate from `lookups` (tests pass their own). */
   remoteArtLookups?: AddonLookupLimiter;
   /** Titles a remote row showed under an IMDb id, so the source lookup for that id can ask
@@ -1060,6 +1066,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
   } = deps;
   const orderSource = storeOrderSource(store);
   const lookups = deps.lookups ?? new AddonLookupLimiter();
+  const sourceLookups = deps.sourceLookups ?? new AddonLookupLimiter(Date.now, ADDON_SOURCE_LOOKUP_LIMIT);
   const remoteArtLookups = deps.remoteArtLookups ?? new AddonLookupLimiter(Date.now, REMOTE_ART_LIMIT);
   const remotePageCursors = deps.remotePageCursors ?? new RemotePageCursors();
   const remoteTitleHints = deps.remoteTitleHints
@@ -2545,7 +2552,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     }
     const installationSid = addonInstallationSid(install);
     if (!installationSid) return notFound(res);
-    if (!lookups.allow(installationSid)) {
+    if (!sourceLookups.allow(installationSid)) {
       res.setHeader("retry-after", String(Math.ceil(ADDON_LOOKUP_WINDOW_MS / 1000)));
       return res.status(429).json({ streams: [] });
     }
@@ -3012,7 +3019,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
 
     if (ticket.kind === "media-server-subtitle") {
       if (!mediaServerTv) return notFound(res);
-      if (!lookups.allow(ticket.owner.sid)) {
+      if (!sourceLookups.allow(ticket.owner.sid)) {
         res.setHeader("retry-after", String(Math.ceil(ADDON_LOOKUP_WINDOW_MS / 1000)));
         return res.status(429).end();
       }

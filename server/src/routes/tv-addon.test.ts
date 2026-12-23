@@ -347,6 +347,7 @@ const mount = async (options: {
   onDestroyed?: (sid: string) => void;
   transferCheckMs?: number;
   lookups?: AddonLookupLimiter;
+  sourceLookups?: AddonLookupLimiter;
   remoteArtLookups?: AddonLookupLimiter;
   remoteEpisodesDeadlineMs?: number;
   remoteStreams?: TvAddonDeps["remoteStreams"];
@@ -886,6 +887,7 @@ const mount = async (options: {
     tickets,
     ...(options.transferCheckMs ? { transferCheckMs: options.transferCheckMs } : {}),
     ...(options.lookups ? { lookups: options.lookups } : {}),
+    ...(options.sourceLookups ? { sourceLookups: options.sourceLookups } : {}),
     ...(options.remoteArtLookups ? { remoteArtLookups: options.remoteArtLookups } : {}),
     ...(options.remoteEpisodesDeadlineMs === undefined ? {} : { remoteEpisodesDeadlineMs: options.remoteEpisodesDeadlineMs }),
   });
@@ -3246,17 +3248,32 @@ test("addon details read the protocol's current field names", async (t) => {
   assert.deepEqual(meta.behaviorHints, { defaultVideoId: "example:1:1:1" });
 });
 
-test("addon catalogue, meta and stream requests share one installation lookup budget", async (t) => {
-  const harness = await mount({ lookups: new AddonLookupLimiter(Date.now, 3) });
+test("addon catalogue and meta requests share one installation budget, and a title still opens when it is spent", async (t) => {
+  const harness = await mount({ lookups: new AddonLookupLimiter(Date.now, 2) });
   t.after(harness.close);
-  harness.addons.push(catalogueAddon("sosac", "Sosáč", [ADULT]));
+  harness.addons.push(catalogueAddon("example", "Example", [ADULT]));
   const manifestUrl = await issue(harness, ADULT);
   const bearer = bearerOf(manifestUrl);
-  const row = addonCatalogueId("sosac", "popular");
+  const row = addonCatalogueId("example", "popular");
   assert.equal((await fetch(`${harness.base}/tv-addon/${bearer}/catalog/movie/${row}.json`)).status, 200);
-  assert.equal((await fetch(`${harness.base}/tv-addon/${bearer}/meta/movie/sosac:1.json`)).status, 200);
-  assert.equal((await fetch(`${harness.base}/tv-addon/${bearer}/stream/movie/sosac:1.json`)).status, 200);
+  assert.equal((await fetch(`${harness.base}/tv-addon/${bearer}/meta/movie/example:1.json`)).status, 200);
   assert.equal((await fetch(`${harness.base}/tv-addon/${bearer}/catalog/movie/${row}.json`)).status, 429);
+  assert.equal((await fetch(`${harness.base}/tv-addon/${bearer}/stream/movie/example:1.json`)).status, 200);
+});
+
+test("a Home full of rows can be opened several times a minute", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const bearer = bearerOf(await issue(harness, ADULT));
+  const statuses = new Set<number>();
+  for (let visit = 0; visit < 6; visit += 1) {
+    for (const response of await Promise.all(Array.from({ length: 40 }, () =>
+      fetch(`${harness.base}/tv-addon/${bearer}/catalog/movie/lib.${LIBRARY}.movie.json`)))) {
+      statuses.add(response.status);
+      await response.body?.cancel();
+    }
+  }
+  assert.deepEqual([...statuses], [200]);
 });
 
 test("catalogue search folds case and diacritics, requires every word and keeps an encoded ampersand", async (t) => {
@@ -4150,7 +4167,7 @@ test("a playing transfer stops once a folder is hidden or two-factor setup becom
 });
 
 test("stream lookups are limited per installation and another installation is unaffected", async (t) => {
-  const harness = await mount({ lookups: new AddonLookupLimiter(Date.now, 2) });
+  const harness = await mount({ sourceLookups: new AddonLookupLimiter(Date.now, 2) });
   t.after(harness.close);
   const adult = await issue(harness, ADULT);
   const other = await issue(harness, OTHER);
