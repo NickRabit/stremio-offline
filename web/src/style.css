@@ -941,7 +941,9 @@ html.dialog-locked,html.dialog-locked body{overflow:hidden;overscroll-behavior:n
 .player-settings:not(.player-sources){overflow:hidden;gap:0;padding:0}
 .player-settings:not(.player-sources)>.player-settings-head{padding:10px 10px 6px 14px}
 .player-settings-head>strong{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.player-settings-body{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:16px;padding:6px 14px 14px}
+.player-settings-body{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:16px;padding:6px 14px 0}
+/* A cut that lands between two rows would read as the end: the fade says the panel goes on. */
+.player-settings-body::after{content:"";position:sticky;z-index:1;bottom:0;flex:0 0 26px;margin:-16px -14px 0;background:linear-gradient(transparent,#141922);pointer-events:none}
 .player-settings-group{display:grid;gap:8px}
 .player-settings-group>strong{font-size:10px;font-weight:800;letter-spacing:1px;text-transform:uppercase;color:var(--muted)}
 .player-settings .player-settings-row{justify-content:flex-start;gap:10px;width:100%;text-align:left}
@@ -956,6 +958,15 @@ html.dialog-locked,html.dialog-locked body{overflow:hidden;overscroll-behavior:n
 @media(max-height:560px){
   .player-settings:not(.player-sources){overflow-y:auto}
   .player-settings-body,.player-settings-chapters .player-chapters{flex:none;overflow:visible}
+  .player-settings-body{padding-bottom:14px}
+  .player-settings-body::after{content:none}
+  .player-settings:not(.player-sources)::after{content:"";position:sticky;z-index:1;bottom:0;flex:0 0 26px;margin-top:-14px;background:linear-gradient(transparent,#141922);pointer-events:none}
+}
+/* On its side a phone has the width instead: two columns show the sound and the subtitles at once. */
+@media(max-height:560px) and (min-width:600px){
+  .player-settings:not(.player-sources):not(.player-settings-chapters){width:min(620px,calc(100% - 32px))}
+  .player-settings-body{display:block;columns:2;column-gap:20px}
+  .player-settings-body>*{break-inside:avoid;margin-bottom:12px}
 }
 .player-settings .track-picker{display:flex;min-width:0;gap:10px}
 .player-settings .track-picker select{flex:1;min-width:0;max-width:none;min-height:44px;font-size:12px}
@@ -1332,6 +1343,7 @@ img.broken{visibility:hidden}
 .player-settings .subtitle-delay .subtitle-delay-reset svg{width:16px;height:16px}
 .player-settings .subtitle-auto-sync{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;font-size:11px;color:var(--muted)}
 .player-settings .subtitle-auto-sync span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.player-settings .subtitle-auto-sync span.wrap{white-space:normal;color:var(--red)}
 .player-settings .subtitle-auto-sync button{border:0;background:transparent;padding:0;min-width:0;min-height:0;color:var(--accent2);font-size:11px;font-weight:700}
 
 .library-manager{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(440px,100%),1fr));align-items:stretch}

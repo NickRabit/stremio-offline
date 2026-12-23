@@ -474,6 +474,7 @@ export const en = {
   "player.noHls": "This browser cannot play HLS.",
   "player.browserRefused": "The browser could not play this stream.",
   "player.subtitleSwitchFailed": "The subtitles could not be switched.",
+  "player.subtitleLoadFailed": "These subtitles could not be loaded. Choose others.",
 
   // Favorites and saving, shared by the player, the catalog and the library.
   "favorite.add": "Add to favorites",

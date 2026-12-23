@@ -423,6 +423,7 @@ export const de: Catalog = {
   "player.noHls": "Dieser Browser kann HLS nicht abspielen.",
   "player.browserRefused": "Der Browser konnte diesen Stream nicht abspielen.",
   "player.subtitleSwitchFailed": "Die Untertitel konnten nicht umgeschaltet werden.",
+  "player.subtitleLoadFailed": "Diese Untertitel konnten nicht geladen werden. Wählen Sie andere.",
   "favorite.add": "Zu Favoriten hinzufügen",
   "favorite.remove": "Aus Favoriten entfernen",
   "favorite.on": "In Favoriten",

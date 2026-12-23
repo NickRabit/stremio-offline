@@ -423,6 +423,7 @@ export const sk: Catalog = {
   "player.noHls": "Tento prehliadač nedokáže prehrávať HLS.",
   "player.browserRefused": "Prehliadač nemohol prehrať tento stream.",
   "player.subtitleSwitchFailed": "Titulky sa nepodarilo prepnúť.",
+  "player.subtitleLoadFailed": "Tieto titulky sa nepodarilo načítať. Vyberte iné.",
   "favorite.add": "Pridať k obľúbeným",
   "favorite.remove": "Odstrániť z obľúbených",
   "favorite.on": "V obľúbených",

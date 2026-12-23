@@ -423,6 +423,7 @@ export const it: Catalog = {
   "player.noHls": "Questo browser non può riprodurre HLS.",
   "player.browserRefused": "Il browser non è riuscito a riprodurre questo flusso.",
   "player.subtitleSwitchFailed": "Non è stato possibile cambiare i sottotitoli.",
+  "player.subtitleLoadFailed": "Impossibile caricare questi sottotitoli. Sceglietene altri.",
   "favorite.add": "Aggiungi ai preferiti",
   "favorite.remove": "Rimuovi dai preferiti",
   "favorite.on": "Nei preferiti",

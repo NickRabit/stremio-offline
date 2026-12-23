@@ -423,6 +423,7 @@ export const ptBR: Catalog = {
   "player.noHls": "Este navegador não pode reproduzir HLS.",
   "player.browserRefused": "O navegador não conseguiu reproduzir esta transmissão.",
   "player.subtitleSwitchFailed": "As legendas não puderam ser trocadas.",
+  "player.subtitleLoadFailed": "Não foi possível carregar estas legendas. Escolha outras.",
   "favorite.add": "Adicionar aos favoritos",
   "favorite.remove": "Remover dos favoritos",
   "favorite.on": "Nos favoritos",

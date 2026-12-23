@@ -423,6 +423,7 @@ export const pl: Catalog = {
   "player.noHls": "Ta przeglądarka nie może odtwarzać plików HLS.",
   "player.browserRefused": "Przeglądarka nie mogła odtworzyć tego strumienia.",
   "player.subtitleSwitchFailed": "Nie można było przełączyć napisów.",
+  "player.subtitleLoadFailed": "Nie udało się wczytać tych napisów. Wybierz inne.",
   "favorite.add": "Dodaj do ulubionych",
   "favorite.remove": "Usuń z ulubionych",
   "favorite.on": "W ulubionych",

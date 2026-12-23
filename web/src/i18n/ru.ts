@@ -423,6 +423,7 @@ export const ru: Catalog = {
   "player.noHls": "Этот браузер не может воспроизводить HLS.",
   "player.browserRefused": "Браузеру не удалось воспроизвести этот поток.",
   "player.subtitleSwitchFailed": "Субтитры не удалось переключить.",
+  "player.subtitleLoadFailed": "Не удалось загрузить эти субтитры. Выберите другие.",
   "favorite.add": "Добавить в избранное",
   "favorite.remove": "Удалить из избранного",
   "favorite.on": "В избранном",

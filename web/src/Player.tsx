@@ -21,7 +21,7 @@ import { SourceChooser } from "./SourceChooser";
 import type { StreamOrder } from "./streams";
 import type { LibrarySourceGroup, LibrarySourcePanel } from "./library-sources";
 import { detectCapabilities } from "./capabilities";
-import { t, useI18n, type Key } from "./i18n";
+import { languageName, t, useI18n, type Key } from "./i18n";
 import { CHANNELS, playingBadges } from "./player-badges";
 import { chapterAt, chapterLabel } from "./player-chapters";
 import { endsAt, formatTimeOfDay } from "./player-clock";
@@ -143,15 +143,38 @@ const lowerQuality = (quality: number | null, limit?: number | null) => {
   return current === null || current === 1080 ? 720 : current === 720 ? 480 : null;
 };
 
+/** The language by its name, as the rest of the app writes it; a tag no table knows stays as it is. */
+const trackLanguage = (tag?: string) => {
+  const code = languageCode(tag);
+  return /^[a-z]{2}$/.test(code) ? languageName(code) : label(tag);
+};
+
 /** Files routinely tag several tracks with the same language, so a track has to be
  *  recognisable by something else as well. */
 const trackLabel = (track: Track) => {
-  const parts = [label(track.language)];
+  const parts = [trackLanguage(track.language)];
   if (track.title) parts.push(track.title);
   if (track.channels) parts.push(CHANNELS[track.channels] ?? `${track.channels}ch`);
   if (track.forced) parts.push("forced");
   return `${parts.join(" · ")} (${track.codec})`;
 };
+
+/** React does not listen on a `track`, so whether its file arrived is asked of the element itself. */
+function SubtitleTrack({ src, srcLang, label: name, onSettled }: { src: string; srcLang?: string; label: string; onSettled: (loaded: boolean) => void }) {
+  const element = useRef<HTMLTrackElement>(null);
+  const settled = useRef(onSettled);
+  settled.current = onSettled;
+  useEffect(() => {
+    const track = element.current;
+    if (!track) return;
+    const loaded = () => settled.current(true);
+    const failed = () => settled.current(false);
+    track.addEventListener("load", loaded);
+    track.addEventListener("error", failed);
+    return () => { track.removeEventListener("load", loaded); track.removeEventListener("error", failed); };
+  }, []);
+  return <track ref={element} kind="subtitles" src={src} srcLang={srcLang} label={name} default />;
+}
 
 const SUBTITLE_DELAY_STEP_S = 0.25;
 const SUBTITLE_DELAY_LIMIT_S = 30;
@@ -170,8 +193,15 @@ const SKIP_KEY: Record<SegmentKind, Key> = {
   outro: "player.skipOutro",
 };
 
+/** One addon often lists several subtitles in one language: only a number tells them apart. */
+const addonSubtitleLabels = (subtitles: Subtitle[]) => {
+  const names = subtitles.map(addonSubtitleLabel);
+  return names.map((name, index) => names.indexOf(name) === names.lastIndexOf(name)
+    ? name : `${name} (${names.slice(0, index + 1).filter((other) => other === name).length})`);
+};
+
 const addonSubtitleLabel = (subtitle: Subtitle) =>
-  `${t("player.fromAddon")} · ${label(subtitle.lang)}${subtitle.addonName ? ` · ${subtitle.addonName}` : ""}`;
+  `${t("player.fromAddon")} · ${trackLanguage(subtitle.lang)}${subtitle.addonName ? ` · ${subtitle.addonName}` : ""}`;
 
 export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, nextBusy, onNext, autoNext, open, title, stream, subtitles, subtitleLanguage, secondSubtitleLanguage = "en", subtitleMenuPreferredOnly = false, subtitleAutoSync = false, audioLanguage, onPreferences, progressKey, progressPoster, progressAddonKey, favorite, fromBeginning = false, onToggleFavorite, onDownload, onSaveElsewhere, onDeviceDownload, onProgressSaved, onClose, sources, startAtSeconds, sourceProfiles = null, defaultSort, homeSort, upNextAt, skipSegmentsAuto = false, skipBackSubtitles = false, stillWatching, shuffle = false, catalogueKey, subtitleStyle, subtitleStyleHdr }: Props) {
   const { child } = useChildMode();
@@ -660,6 +690,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
     return !code || code === "und" || code === preferredSubtitleCode || (Boolean(secondSubtitleCode) && code === secondSubtitleCode)
       || subtitleValue === `addon:${index}`;
   };
+  const addonSubtitleNames = addonSubtitleLabels(addonSubtitles);
   const embeddedSubtitleOptions = (session?.subtitleTracks ?? [])
     .filter((track) => !filterSubtitleMenu || keepsEmbeddedSubtitle(track));
   const addonSubtitleOptions = addonSubtitles
@@ -674,6 +705,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
   };
   const replayAddonSubtitle = replay !== null && replaySource() === "addon" ? replaySubtitle : null;
   const shownAddonSubtitle = replayAddonSubtitle ?? addonSubtitle;
+  const [failedSubtitle, setFailedSubtitle] = useState<string | null>(null);
   const autoSyncIdentity = session && shownAddonSubtitle && stream?.localPath
     ? JSON.stringify([shownAddonSubtitle.subtitleId, stream.localPath, session.audioTrack])
     : null;
@@ -2744,7 +2776,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
         }}>
         {sidecarReady && session?.sidecarUrl
           ? <track key={`${session.sidecarUrl}:${sidecarEpoch}:${sidecarPass}:${subtitleDelay}`} kind="subtitles" src={`${sidecarFrom(session)}&pass=${sidecarPass}${subtitleDelay ? `&delay=${subtitleDelay.toFixed(2)}` : ""}`} srcLang={subtitleLanguage} label={t("player.subtitles")} default />
-          : shownAddonSubtitle && <track key={`${shownAddonSubtitle.subtitleId}:${offset}:${subtitleDelay}${subtitleCorrection ? `:${subtitleCorrection.sync}:${subtitleCorrection.stretch}` : ""}`} kind="subtitles" src={subtitleUrl(subtitleIds[shownAddonSubtitle.subtitleId] ?? shownAddonSubtitle.subtitleId, offset, subtitleDelay, shownAddonSubtitle.lang || subtitleLanguage, subtitleCorrection?.sync, subtitleCorrection?.stretch)} srcLang={shownAddonSubtitle.lang || subtitleLanguage} label={label(shownAddonSubtitle.lang)} default />}
+          : shownAddonSubtitle && <SubtitleTrack key={`${shownAddonSubtitle.subtitleId}:${offset}:${subtitleDelay}${subtitleCorrection ? `:${subtitleCorrection.sync}:${subtitleCorrection.stretch}` : ""}`} src={subtitleUrl(subtitleIds[shownAddonSubtitle.subtitleId] ?? shownAddonSubtitle.subtitleId, offset, subtitleDelay, shownAddonSubtitle.lang || subtitleLanguage, subtitleCorrection?.sync, subtitleCorrection?.stretch)} srcLang={shownAddonSubtitle.lang || subtitleLanguage} label={label(shownAddonSubtitle.lang)}
+            onSettled={(loaded) => setFailedSubtitle(loaded ? null : shownAddonSubtitle.subtitleId)} />}
       </video>
       {subtitleText && <div className="player-subtitles" aria-live="off"><SubtitleText text={subtitleText} style={subtitleStyleForSession}/></div>}
       {resumedFrom > 0 && <div className="player-resumed">{t("player.resumedAt", { time: fmt(resumedFrom) })}<button onClick={() => { setResumedFrom(0); void seekTo(0); }}>{t("player.playFromStart")}</button></div>}
@@ -2934,10 +2967,12 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
             }}>
               <option value="off">{t("player.subtitlesOff")}</option>
               {embeddedSubtitleOptions.map((track) => <option key={`e${track.index}`} value={`embedded:${track.index}`}>{t("player.embedded")} · {trackLabel(track)}</option>)}
-              {addonSubtitleOptions.map(({ item, index }) => <option key={`a${index}`} value={`addon:${index}`}>{addonSubtitleLabel(item)}</option>)}
+              {addonSubtitleOptions.map(({ item, index }) => <option key={`a${index}`} value={`addon:${index}`}>{addonSubtitleNames[index]}</option>)}
               {hasHiddenSubtitleOptions && <option value="more">{t("player.subtitlesMoreLanguages")}</option>}
             </select>
           </div>}
+          {subtitleValue !== "off" && !session?.sidecarUrl && failedSubtitle !== null && failedSubtitle === shownAddonSubtitle?.subtitleId
+            && <div className="subtitle-auto-sync" role="status"><span className="wrap">{t("player.subtitleLoadFailed")}</span></div>}
           {autoSyncMessage && <div className="subtitle-auto-sync" role="status">
             <span>{autoSyncMessage}</span>
             {currentAutoSync?.state === "shifted" && !currentAutoSync.undone && <button type="button" onClick={() => {

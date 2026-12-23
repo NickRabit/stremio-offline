@@ -855,6 +855,23 @@ describe("Player subtitle languages", () => {
     expect(subtitleSelect()!.value).toBe("embedded:0");
   });
 
+  it("names the language of addon subtitles, numbers alike ones and says when a file did not load", async () => {
+    sessionShape = { subtitleTrack: null, audioTracks: [{ index: 0, codec: "aac", language: "fr" }], audioTrack: 0 };
+    await render({ subtitleLanguage: "cs", audioLanguage: "cs", subtitles: [
+      { subtitleId: "one", lang: "cze", addonName: "Subs" }, { subtitleId: "two", lang: "cs", addonName: "Subs" }, { subtitleId: "three", lang: "eng", addonName: "Subs" },
+    ] });
+    await waitUntil(() => playbackPosts.length === 1);
+    await openSettings();
+    expect(subtitleSelect()!.value).toBe("addon:0");
+    expect([...subtitleSelect()!.options].slice(-3).map((option) => option.text))
+      .toEqual(["Addon · Czech · Subs (1)", "Addon · Czech · Subs (2)", "Addon · English · Subs"]);
+
+    act(() => { host.querySelector("video track")!.dispatchEvent(new Event("error")); });
+    expect(host.textContent).toContain("These subtitles could not be loaded. Choose others.");
+    act(() => { host.querySelector("video track")!.dispatchEvent(new Event("load")); });
+    expect(host.textContent).not.toContain("These subtitles could not be loaded.");
+  });
+
   it("does not report an automatically chosen second language as the subtitle preference", async () => {
     sessionShape = {
       subtitleTrack: 1,

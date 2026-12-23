@@ -469,6 +469,7 @@ export const cs: Catalog = {
   "player.noHls": "Tento prohlížeč neumí přehrát HLS.",
   "player.browserRefused": "Prohlížeč tenhle stream nepřehrál.",
   "player.subtitleSwitchFailed": "Titulky se nepodařilo přepnout.",
+  "player.subtitleLoadFailed": "Tyto titulky se nepodařilo načíst. Vyberte jiné.",
 
   // Oblíbené a ukládání; sdílí přehrávač, katalog i knihovna.
   "favorite.add": "Přidat do oblíbených",
