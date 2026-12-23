@@ -924,7 +924,7 @@ describe("title detail from the catalogue", () => {
     }
     const optionLabels = [...host.querySelectorAll<HTMLOptionElement>("#player-settings select option")]
       .map((option) => option.textContent ?? "");
-    expect(optionLabels.some((label) => label.endsWith("EN"))).toBe(true);
+    expect(optionLabels.some((label) => label.includes("English"))).toBe(true);
     const actions = [...host.querySelectorAll<HTMLButtonElement>(".player-action")];
     await act(async () => { actions.find((button) => button.textContent?.includes("To device"))!.click(); });
     await until(() => devicePosts.length === 1);
