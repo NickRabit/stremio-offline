@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -41,6 +42,7 @@ import cz.stremiooffline.tv.ui.components.LoadError
 import cz.stremiooffline.tv.ui.components.FocusButtonKind
 import cz.stremiooffline.tv.ui.components.ShimmerCards
 import cz.stremiooffline.tv.ui.components.WideCard
+import cz.stremiooffline.tv.ui.components.SettleOnReturn
 import cz.stremiooffline.tv.ui.components.gridFocusGroup
 import cz.stremiooffline.tv.ui.components.leftToNeighbour
 import cz.stremiooffline.tv.ui.detail.DetailData
@@ -141,7 +143,10 @@ fun ResumeRoute(
         }
         else -> BoxWithConstraints(Modifier.fillMaxSize()) {
           val columns = (((maxWidth.value + 18f) / 208f).toInt()).coerceAtLeast(1)
+          val grid = rememberLazyGridState()
+          SettleOnReturn(grid, restoreToken, selectedKey)
           LazyVerticalGrid(
+            state = grid,
             columns = GridCells.Fixed(columns),
             modifier = Modifier.focusRequester(gridFocus).gridFocusGroup(),
             contentPadding = PaddingValues(start = CardRowInset, top = 10.dp, end = CardRowInset, bottom = 40.dp),
