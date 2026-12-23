@@ -518,6 +518,51 @@ test("notBefore stops pump from retrying immediately", async () => {
   }
 });
 
+test("a job waiting for its next try does not hold up the rest of the queue", async () => {
+  const { server, port } = await listen((req, res) => {
+    if (req.url === "/busy.mp4") { res.writeHead(429, { "retry-after": "3600" }); res.end(); return; }
+    res.writeHead(200, { "content-length": "4096" });
+    res.end(Buffer.alloc(4096, 7));
+  });
+  const { directory, queue } = await tempQueue({ retryDelay: (_count, after) => after ?? 60_000 });
+  try {
+    await queue.add("Busy", { url: `http://127.0.0.1:${port}/busy.mp4` });
+    await queue.add("Film", { url: `http://127.0.0.1:${port}/film.mp4` });
+    const job = (title: string) => queue.list().find((item) => item.title === title)!;
+    await waitFor(queue, () => job("Film").status === "completed");
+    assert.equal(job("Busy").status, "queued");
+    assert.equal(job("Busy").retryCount, 1);
+  } finally {
+    await queue.stop();
+    server.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("a source that fails for good says why in words the clients can translate", async () => {
+  const { server, port } = await listen((req, res) => {
+    if (req.url === "/gone.mp4") { res.writeHead(404); res.end(); return; }
+    res.writeHead(200, { "content-length": "4096" });
+    res.write(Buffer.alloc(1024, 7), () => res.destroy());
+  });
+  const { directory, queue } = await tempQueue({ retryDelay: () => 1 });
+  try {
+    await queue.add("Gone", { url: `http://127.0.0.1:${port}/gone.mp4` });
+    await queue.add("Cut", { url: `http://127.0.0.1:${port}/cut.mp4` });
+    await waitFor(queue, () => queue.list().every((item) => item.status === "failed"));
+    const said = (title: string) => {
+      const { errorKey, errorVars } = queue.list().find((item) => item.title === title)!;
+      return { errorKey, errorVars };
+    };
+    assert.deepEqual(said("Gone"), { errorKey: "err.sourceHttp", errorVars: { status: 404 } });
+    assert.deepEqual(said("Cut"), { errorKey: "err.sourceConnectionLost", errorVars: undefined });
+  } finally {
+    await queue.stop();
+    server.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("a downloading job is requeued from the .part file after load", async () => {
   const size = 8192;
   const directory = await mkdtemp(path.join(os.tmpdir(), "stremio-dl-"));

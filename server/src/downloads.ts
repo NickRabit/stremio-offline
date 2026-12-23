@@ -23,7 +23,7 @@ import { internalUrl, redactMediaText } from "./internal-url.js";
 import { mediaResources } from "./media-resources.js";
 import { retryAfterMs } from "./outbound.js";
 import {
-  classifyFailure, expectedSize, HttpSourceError, IncompleteDownloadError, parseContentRange,
+  classifyFailure, describeFailure, expectedSize, HttpSourceError, IncompleteDownloadError, parseContentRange,
   retryDelayMs, SourceError, StorageError, storageHeadroom, storageMessage, storageResumeNeed,
 } from "./download-policy.js";
 import { isRetryableDebridFailure, type DebridAdvance } from "./debrid.js";
@@ -4480,7 +4480,6 @@ export class DownloadQueue {
 
   private async download(job: DownloadJob) {
     const controller = new AbortController(); this.active.set(job.id, controller); job.status = job.stream ? "downloading" : "checking"; job.startedAt ??= new Date(this.now()).toISOString(); this.setError(job); job.pauseReason = undefined; job.updatedAt = new Date().toISOString(); log("INFO", "Download started", { id: job.id, title: job.title, target: job.target || "(to be chosen)", previousBytes: job.received }); await this.save();
-    let retryScheduled = false;
     let inactivity: NodeJS.Timeout | undefined;
     let stalled = false;
     let remoteStopped = false;
@@ -4804,7 +4803,8 @@ export class DownloadQueue {
         this.pauseForPermission(job);
         return;
       }
-      const message = stalled ? "The transfer carried no data." : (error instanceof Error ? error.message : String(error));
+      const failure = describeFailure(error, { stalled });
+      const { message } = failure;
       const kind = this.pauseRequested.has(job.id) ? "pause" as const : classifyFailure(error, { stalled });
       if (kind === "pause") {
         job.status = "paused";
@@ -4840,13 +4840,10 @@ export class DownloadQueue {
           job.status = "queued";
           const wait = this.retryDelay(1);
           job.notBefore = this.now() + wait;
-          this.setError(job, `Source failed (${message}), trying the next one\u2026`, "err.sourceFailedTryingNext", { reason: message });
-          retryScheduled = true;
+          this.setError(job, `Source failed (${message}), trying the next one\u2026`, "err.sourceFailedTryingNext", { reason: failure.reason });
           log("WARN", "The profile source failed, trying the next one", {
             id: job.id, title: job.title, reason: message, tried: job.source?.tried.length,
           });
-          if (this.retryTimer) clearTimeout(this.retryTimer);
-          this.retryTimer = setTimeout(() => { this.retryTimer = undefined; this.pump(); }, wait);
         }
       } else if (kind === "transient" && error instanceof HttpSourceError && error.httpStatus === 200 && job.segments) {
         // The source promised ranges and then answered one with the whole file. The plan cannot
@@ -4859,11 +4856,8 @@ export class DownloadQueue {
         const abandoned = await this.jobPath(job);
         if (abandoned) await unlink(`${abandoned}.part`).catch(() => undefined);
         job.received = 0; job.total = undefined; job.segments = undefined;
-        job.status = "queued"; job.notBefore = undefined;
-        retryScheduled = true;
+        job.status = "queued"; job.notBefore = this.now() + 2000;
         log("INFO", "The source ignored byte ranges, the segment plan was abandoned", { id: job.id });
-        if (this.retryTimer) clearTimeout(this.retryTimer);
-        this.retryTimer = setTimeout(() => { this.retryTimer = undefined; this.pump(); }, 2000);
       } else if (kind === "transient" && (job.retryCount ?? 0) < 3) {
         if (error instanceof HttpSourceError && error.httpStatus === 416 && job.target) {
           const stale = await this.jobPath(job);
@@ -4875,10 +4869,7 @@ export class DownloadQueue {
         job.notBefore = this.now() + wait;
         job.status = "queued";
         this.setError(job, `Connection dropped, retry ${job.retryCount}/3\u2026`, "err.retryingAfterDrop", { attempt: job.retryCount, of: 3 });
-        retryScheduled = true;
         log("WARN", "The transfer broke off, it will be retried", { id: job.id, reason: message, retry: job.retryCount, waitMs: wait });
-        if (this.retryTimer) clearTimeout(this.retryTimer);
-        this.retryTimer = setTimeout(() => { this.retryTimer = undefined; this.pump(); }, wait);
       } else if (job.source && job.stream?.url) {
         const cleanupError = await this.removeAbandonedPartials(job);
         if (cleanupError !== undefined) {
@@ -4903,12 +4894,11 @@ export class DownloadQueue {
         // would be chosen again on the next resolve.
         if (job.stream.infoHash) job.source.tried.push(torrentKey(job.stream));
         job.stream = undefined; job.subtitle = undefined; job.resolution = undefined; delete job.sourceStreamAddonIdentity; delete job.sourceSubtitleAddonIdentity; job.target = ""; job.received = 0; job.total = undefined; job.segments = undefined; job.rangesIgnored = undefined; job.retryCount = 0; job.notBefore = undefined;
-        job.status = "queued"; this.setError(job, `Source failed (${message}), trying the next one\u2026`, "err.sourceFailedTryingNext", { reason: message });
-        retryScheduled = true; log("WARN", "The source failed, trying the next one", { id: job.id, title: job.title, reason: message, tried: job.source.tried.length });
-        if (this.retryTimer) clearTimeout(this.retryTimer);
-        this.retryTimer = setTimeout(() => { this.retryTimer = undefined; this.pump(); }, 2000);
+        job.status = "queued"; this.setError(job, `Source failed (${message}), trying the next one\u2026`, "err.sourceFailedTryingNext", { reason: failure.reason });
+        job.notBefore = this.now() + 2000;
+        log("WARN", "The source failed, trying the next one", { id: job.id, title: job.title, reason: message, tried: job.source.tried.length });
       } else {
-        job.status = "failed"; this.setError(job, message, messageKeyOf(error));
+        job.status = "failed"; this.setError(job, message, failure.key, failure.vars);
         log("ERROR", "Download failed", { id: job.id, reason: message, received: job.received, total: job.total });
       }
     } finally {
@@ -4918,7 +4908,8 @@ export class DownloadQueue {
       this.active.delete(job.id);
       await this.applyWindow();
       await this.save();
-      if (!retryScheduled) this.pump();
+      // Also while this one waits for its next try: the rest of the queue has no part in that.
+      this.pump();
     }
   }
 }

@@ -1,3 +1,5 @@
+import { messageKeyOf } from "./errors.js";
+
 export type FailureClass = "transient" | "source" | "storage" | "pause";
 
 export type { QueueHalt } from "./api-types.js";
@@ -63,6 +65,23 @@ export function classifyFailure(error: unknown, extras: { stalled?: boolean } = 
   if (/ENOSPC|EDQUOT|no space left|quota exceeded/i.test(message)) return "storage";
   if (/EIO|ESTALE|read-only/i.test(message)) return "storage";
   return "transient";
+}
+
+/** What a failed transfer tells the person: a sentence with a key the clients translate. `reason` is the
+ *  short form another sentence quotes, the same in every language where it can be. */
+export function describeFailure(error: unknown, extras: { stalled?: boolean } = {}): {
+  message: string; reason: string; key?: string; vars?: Record<string, string | number>;
+} {
+  if (extras.stalled) return { message: "The transfer carried no data.", reason: "The transfer carried no data.", key: "err.sourceStalled" };
+  const message = error instanceof Error ? error.message : String(error);
+  const known = messageKeyOf(error);
+  if (known) return { message, reason: message, key: known };
+  if (error instanceof HttpSourceError) {
+    return { message, reason: `HTTP ${error.httpStatus}`, key: "err.sourceHttp", vars: { status: error.httpStatus } };
+  }
+  if (error instanceof IncompleteDownloadError) return { message, reason: message, key: "err.downloadIncomplete" };
+  if (classifyFailure(error) === "transient") return { message, reason: message, key: "err.sourceConnectionLost" };
+  return { message, reason: message };
 }
 
 export function parseContentRange(header: string | null | undefined): { start: number; end: number; total?: number } | undefined {
