@@ -621,7 +621,6 @@ export class LibraryScan {
       // loose film inside a collection is searched as the film, not as the collection.
       const parsed = parseUnit(unit);
       if (this.opts.busy()) { delete this.state.current; return; }
-      this.refreshing.delete(key);
       this.rechecking.delete(key);
 
       if (refresh && bound?.id) { addonCall = true; await this.refreshBinding(key, bound); return; }
@@ -632,6 +631,10 @@ export class LibraryScan {
       // A dismissed proposal is only reopened by an NFO file it had not seen, and only as
       // another proposal.
       const standing = turnedDown(previous) ? previous : undefined;
+      // Somebody may turn the proposal down while the providers answer. That is newer than
+      // anything found here.
+      const wasDismissed = previous?.dismissed === true;
+      const turnedDownMeanwhile = (now?: LibrarySuggestion) => now?.dismissed === true && !wasDismissed;
       const cautious = nfo && Boolean(standing);
       const dismissed = cautious && previous?.dismissed === true && scannedRecently(previous) && !this.state.force && !this.state.scope;
       if (dismissed && previous.nfo === nfoSignature(unit)) {
@@ -661,7 +664,7 @@ export class LibraryScan {
         if (identified.accept.fromSearch && !meta) {
           if (nfo && outcome.failed) { await unanswered(); return; }
           log("DEBUG", "The chosen candidate resolved to no metadata record", { key, id: item.id });
-          await this.rememberSuggestion(key, unit, identified.suggestion, undefined, standing);
+          await this.rememberSuggestion(key, unit, identified.suggestion, turnedDownMeanwhile, undefined, standing);
           return;
         }
         const record = meta ?? item;
@@ -671,6 +674,7 @@ export class LibraryScan {
         await this.opts.updateMeta((metaMap, suggestions, episodes) => {
           const known = metaMap[key];
           if (lookupSkipped(key, metaMap) || scanSkipReason(metaMap[key]) || knownTitleForUnit(key, metaMap)?.id) return;
+          if (turnedDownMeanwhile(suggestions[key])) return;
           metaMap[key] = {
             ...known,
             type: item.type, id: item.id, source: "scan", locked: false,
@@ -710,7 +714,7 @@ export class LibraryScan {
 
       // Either way the unit is remembered as searched, so a later scan can walk
       // past it instead of asking the catalogues the same question again.
-      await this.rememberSuggestion(key, unit, identified.suggestion, identified.diagnostic, standing);
+      await this.rememberSuggestion(key, unit, identified.suggestion, turnedDownMeanwhile, identified.diagnostic, standing);
     } catch (error) {
       this.state.error = error instanceof Error ? error.message : String(error);
       log("WARN", "Library scan unit failed", { key, reason: this.state.error });
@@ -744,6 +748,8 @@ export class LibraryScan {
     if (this.state.remaining[0] === key) this.state.remaining.shift();
     else this.state.remaining = this.state.remaining.filter((item) => item !== key);
     delete this.state.current;
+    // Only now: a restart in the middle has to find the title still marked as a refresh.
+    if (key) this.refreshing.delete(key);
     return this.saveProgress();
   }
 
@@ -784,17 +790,23 @@ export class LibraryScan {
 
   /** Remembers what a unit's search came to, so a later scan walks past it. `standing` is what
    *  is left of a dismissal: it holds until a new proposal takes its place, also while its NFO
-   *  file is out of reach. */
-  private async rememberSuggestion(key: string, unit: TitleUnit, suggestion: LibrarySuggestion | undefined, diagnostic?: Partial<ScanDiagnostic>, standing?: LibrarySuggestion) {
-    const seen = (this.readsNfo(unit) ? nfoSignature(unit) : undefined) ?? (suggestion ? undefined : standing?.nfo);
+   *  file is out of reach. The proposal that takes its place keeps the mark of the file, so
+   *  that the file alone does not bring the dismissed one back. */
+  private async rememberSuggestion(key: string, unit: TitleUnit, suggestion: LibrarySuggestion | undefined, turnedDownMeanwhile: (now?: LibrarySuggestion) => boolean, diagnostic?: Partial<ScanDiagnostic>, standing?: LibrarySuggestion) {
+    const seen = (this.readsNfo(unit) ? nfoSignature(unit) : undefined) ?? standing?.nfo;
     const dismissed = !suggestion && Boolean(standing?.dismissed && seen);
     const outcome = {
       ...(suggestion ? { ...suggestion, scannedAt: nowIso() } : scanMiss(unit.kind, undefined, dismissed)),
       ...(standing && !dismissed ? { reopened: true } : {}),
       ...(seen ? { nfo: seen } : {}),
     };
-    await this.opts.updateMeta((_metaMap, suggestions) => { suggestions[key] = outcome; });
-    if (suggestion) this.note("proposed", key, { kind: unit.kind, ...diagnostic, reason: suggestion.reason });
+    let kept = false;
+    await this.opts.updateMeta((_metaMap, suggestions) => {
+      kept = turnedDownMeanwhile(suggestions[key]);
+      if (!kept) suggestions[key] = outcome;
+    });
+    if (kept) this.note("excluded", key, { kind: unit.kind });
+    else if (suggestion) this.note("proposed", key, { kind: unit.kind, ...diagnostic, reason: suggestion.reason });
     else this.note("missed", key, { kind: unit.kind, ...diagnostic });
     await this.finishUnit("skipped");
   }
@@ -826,7 +838,8 @@ export class LibraryScan {
     // doubt a match, so only a proven one speaks up; the rest is the recheck as it always was.
     const nfo = this.readsNfo(unit) ? nfoSignature(unit) : undefined;
     const standing = this.opts.librarySuggestions()[key];
-    if (nfo && standing?.dismissed && standing.nfo === nfo) {
+    // Neither does one whose file is gone or no longer read: nothing new speaks for it.
+    if (standing?.dismissed && standing.nfo && (!nfo || standing.nfo === nfo)) {
       log("DEBUG", "A correction somebody dismissed is not proposed again", { key, id: bound.id });
       await this.finishUnit("skipped");
       return;

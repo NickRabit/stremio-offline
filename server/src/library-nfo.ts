@@ -435,7 +435,11 @@ export async function judgeFacts(facts: NfoFacts, record: MetaItem, kind: TitleK
   if (pair === "other") return "disagrees";
   // An id nobody could check needs the title to speak for the other one.
   if (!facts.titles.length) return pair === "unverified" ? "disagrees" : "agrees";
-  if (new Set(facts.titles.map((title) => partSignature(title, true)).filter(Boolean)).size > 1) return "disagrees";
+  // Numbers are compared before any likeness: they say the same in every language.
+  const parts = (titles: string[]) => new Set(titles.map((title) => partSignature(title, true)).filter(Boolean));
+  const stated = parts(facts.titles);
+  const known = parts(candidateTitles(record));
+  if (stated.size > 1 || (known.size && [...stated].some((part) => !known.has(part)))) return "disagrees";
   const close = facts.titles.map((title) => ({ title, hit: scoreHit(asParsed(title, facts.year), record, kind) }))
     .filter(({ hit }) => hit.titleSimilarity >= TITLE_AGREES);
   // Another number is another film. A name that leaves the number out may just be the original
@@ -461,19 +465,30 @@ const withoutPart = (title: string) =>
   normalizeTitle(title).replace(/(?<=.)(?: (?:part|vol|volume|chapter|teil|partie|parte|cast|dil|diel))? (?:\d{1,2}|[ivx]+)$/, "");
 
 /** What the episodes write before their number. Where nothing says it is an episode number, only
- *  words that most of those files share are the show's; the rest are names of episodes. */
-function showNames(videos: string[]): string[] {
-  const written = videos.flatMap((file) => beforeEpisode(file) ?? []);
-  const loose = written.filter((entry) => entry.loose).map((entry) => normalizeTitle(entry.name));
-  const shared = (name: string) => loose.filter((other) => other === normalizeTitle(name)).length * 2 > loose.length;
-  return [...new Set(written.filter((entry) => !entry.loose || shared(entry.name)).map((entry) => entry.name))];
+ *  words that most of those files share are the show's; the rest are names of episodes. A number
+ *  there may also belong to the show ("Station 19 - 01"), which one of its `titles` tells. */
+function showNames(videos: string[], titles: string[]): string[] {
+  const numbered = titles.map((title) => ({ title, words: `${normalizeTitle(title)} ` })).filter(({ words }) => /\d/.test(words));
+  const written = videos.flatMap((file) => {
+    const entry = beforeEpisode(file);
+    if (!entry) return [];
+    const words = `${normalizeTitle(entry.name)} `;
+    if (!entry.loose || !numbered.length) return [{ ...entry, words }];
+    const whole = `${normalizeTitle(stemOf(file))} `;
+    const title = numbered.find((known) => known.words.startsWith(words) && whole.startsWith(known.words));
+    return [title ? { name: title.title, loose: true, words: title.words } : { ...entry, words }];
+  });
+  const loose = new Map<string, number>();
+  let total = 0;
+  for (const entry of written) if (entry.loose) { loose.set(entry.words, (loose.get(entry.words) ?? 0) + 1); total += 1; }
+  return [...new Set(written.filter((entry) => !entry.loose || loose.get(entry.words)! * 2 > total).map((entry) => entry.name))];
 }
 
 /** What the folder and its videos call the title, each name on its own. */
-function namesOf(unit: TitleUnit): { folder?: ParsedMedia; videos: ParsedMedia[] } {
+function namesOf(unit: TitleUnit, titles: string[]): { folder?: ParsedMedia; videos: ParsedMedia[] } {
   const videos = unit.sampleFiles.filter((file) => !isExtraName(posixBase(file)));
   const own = unit.kind === "series"
-    ? showNames(videos).map((name) => parseMediaName(name))
+    ? showNames(videos, titles).map((name) => parseMediaName(name))
     : videos.map((file) => parseMediaName(stemOf(file)));
   const seen = new Set<string>();
   const videoNames = own.filter((name) => {
@@ -491,7 +506,7 @@ function namesOf(unit: TitleUnit): { folder?: ParsedMedia; videos: ParsedMedia[]
 export async function judgeNames(unit: TitleUnit, facts: NfoFacts, record: MetaItem, search: NfoSearch): Promise<NfoVerdict> {
   const year = yearFromMeta(record) ?? facts.year;
   const titles = candidateTitles(record);
-  const { folder, videos } = namesOf(unit);
+  const { folder, videos } = namesOf(unit, titles);
   const names = [...(folder ? [folder] : []), ...videos];
   for (const { providerHints } of names) {
     for (const provider of ["imdb", "tmdb", "tvdb"] as const) {

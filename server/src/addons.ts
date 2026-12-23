@@ -347,7 +347,7 @@ const encodeCursor = (offsets: Record<string, number>) => Buffer.from(JSON.strin
 
 /** Stremio asks every addon at once; one slow or broken addon must not bring the rest down. */
 export async function searchAll(addons: AddonRecord[], query: string, type: string | undefined, cursor?: string, scope?: SearchScope, interactive = false,
-  options?: { signal?: AbortSignal; key?: string; outcome?: { failed: boolean } }): Promise<SearchResult> {
+  options?: { signal?: AbortSignal; key?: string; outcome?: { failed: boolean; notFoundIsAbsent?: boolean } }): Promise<SearchResult> {
   const targets = searchableCatalogs(addons, type, scope);
   const offsets = decodeCursor(cursor);
   const nextOffsets: Record<string, number> = {};
@@ -372,7 +372,8 @@ export async function searchAll(addons: AddonRecord[], query: string, type: stri
         : typeof reason === "object" && reason !== null && invalidCatalogUrls.has(reason) ? "invalid-url"
         : "error";
       if (!options?.signal?.aborted) log("WARN", "Addon request failed", { operation: "search", addon: addon.manifest.name, catalog: definition.id, reason: code });
-      if (options?.outcome) options.outcome.failed = true;
+      // Some catalogues answer 404 when a search finds nothing; see `metadata`.
+      if (options?.outcome && !(code === "http-404" && options.outcome.notFoundIsAbsent)) options.outcome.failed = true;
       nextOffsets[key] = -1;
       return;
     }
