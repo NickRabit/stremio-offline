@@ -277,9 +277,10 @@ export function ListImportDialog({ lists, tmdb = true, onClose, onCreated }: {
   const chooseFile = async (file: File | undefined) => {
     if (!file) return;
     setFileName(file.name);
-    setText(await file.text());
+    const content = await file.text();
+    setText(content.trim() ? content : "");
     setResult(null);
-    setError("");
+    setError(content.trim() ? "" : t("err.listImportFormat"));
   };
 
   const run = async () => {

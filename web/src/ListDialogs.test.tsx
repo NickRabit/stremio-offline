@@ -112,6 +112,18 @@ describe("list import dialog", () => {
     expect(host.textContent).toContain("Missing (1999)");
   });
 
+  it("says why an empty file cannot be imported", async () => {
+    await act(async () => {
+      root.render(<ListImportDialog lists={[]} onClose={() => undefined} onCreated={() => undefined}/>);
+    });
+    const file = new File([""], "empty.csv", { type: "text/csv" });
+    Object.defineProperty(file, "text", { value: async () => "" });
+    const input = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+    Object.defineProperty(input, "files", { configurable: true, value: [file] });
+    await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); await Promise.resolve(); });
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("not an IMDb or Letterboxd export");
+  });
+
   it("sends the name the user typed and warns when Letterboxd cannot be matched", async () => {
     vi.spyOn(api, "importList").mockResolvedValue({
       list: list({ id: "lst_watch", name: "My watchlist" }),
