@@ -2112,9 +2112,8 @@ const instanceBackups = new InstanceBackups({
   database,
   schedule: () => store.settings().instanceBackup ?? DEFAULT_BACKUP_SCHEDULE,
   flush: async () => {
-    await flushDatabaseStores();
-    // What cannot be rebuilt has to be on disk, or the copy would pass off old data as new.
-    await Promise.all([queue.flush(), followStore.flush(), metaStore.flush(), libraryOps.flush(), store.flush()]);
+    // All of it has to be on disk, or the copy would pass off old data as new.
+    await Promise.all([...databaseFlushes(), libraryOps.flush(), store.flush()]);
   },
   betweenStateWrites: (work) => store.betweenWrites(work),
 });
@@ -4331,27 +4330,26 @@ try {
   // A short grace period, so the failure message reaches the desktop before this process goes.
   setTimeout(() => process.exit(1), 50);
 }
-const flushDatabaseStores = async () => {
-  await Promise.allSettled([
-    queue.flush(),
-    ...(database ? [followStore.flush()] : []),
-    metaStore.flush(),
-    stats.flush(),
-    stats.activity.flush(),
-    images.flush(),
-    imageStats.flush(),
-    providerStats.flush(),
-    libraryFileFacts.flush(),
-    tmdbIds.flush(),
-    artworks.flush(),
-    seen.flush(),
-    fingerprints.flush(),
-    externalIds.flush(),
-    trackerLinks.flush(),
-    devices.flush(),
-    addonUse.flush(),
-  ]);
-};
+const databaseFlushes = () => [
+  queue.flush(),
+  ...(database ? [followStore.flush()] : []),
+  metaStore.flush(),
+  stats.flush(),
+  stats.activity.flush(),
+  images.flush(),
+  imageStats.flush(),
+  providerStats.flush(),
+  libraryFileFacts.flush(),
+  tmdbIds.flush(),
+  artworks.flush(),
+  seen.flush(),
+  fingerprints.flush(),
+  externalIds.flush(),
+  trackerLinks.flush(),
+  devices.flush(),
+  addonUse.flush(),
+];
+const flushDatabaseStores = async () => { await Promise.allSettled(databaseFlushes()); };
 const trackerShutdown = async () => {
   trackerScrobbler.stop();
   trackerConnect.stop();

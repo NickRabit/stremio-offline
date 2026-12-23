@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { chmod, copyFile, mkdir, readFile, readdir, rename, rm, stat, statfs, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, readFile, readdir, realpath, rename, rm, stat, statfs, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { AppError } from "./errors.js";
 import { syncDirectory } from "./fs-retry.js";
@@ -17,6 +17,7 @@ const DAY_MS = 24 * 60 * 60_000;
 const SLACK_MS = 3 * 60 * 60_000;
 const EVERY: Record<Exclude<BackupSchedule, "off">, number> = { daily: DAY_MS, weekly: 7 * DAY_MS };
 
+const STOP_WAIT_MS = 3_000;
 const DATABASE = "application.sqlite";
 const MANIFEST = "backup.json";
 const PARTIAL = ".partial-";
@@ -62,6 +63,12 @@ const pad = (value: number) => String(value).padStart(2, "0");
 const nameOf = (at: Date) => `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}_${pad(at.getHours())}${pad(at.getMinutes())}${pad(at.getSeconds())}`;
 const reasonOf = (error: unknown) => error instanceof Error ? error.message : String(error);
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT";
+
+/** On Windows the way to another drive is an absolute path, not one that starts with dots. */
+const contains = (parent: string, child: string) => {
+  const way = path.relative(parent, child);
+  return way !== ".." && !way.startsWith(`..${path.sep}`) && !path.isAbsolute(way);
+};
 
 async function sizeOf(folder: string): Promise<number> {
   let bytes = 0;
@@ -150,7 +157,11 @@ export class InstanceBackups {
   /** Ends a backup in progress, so shutting down never waits for a slow disk. */
   async stop(): Promise<void> {
     this.stopping.abort(new Error("The server is shutting down."));
-    await this.current?.catch(() => undefined);
+    // A write to a disk that stopped answering cannot be called back; the next start sweeps it.
+    await Promise.race([
+      this.current?.catch(() => undefined),
+      new Promise((resolve) => { setTimeout(resolve, STOP_WAIT_MS).unref(); }),
+    ]);
   }
 
   async status(): Promise<InstanceBackupStatus> {
@@ -174,10 +185,9 @@ export class InstanceBackups {
   async runIfDue(signal?: AbortSignal): Promise<void> {
     const schedule = this.options.schedule();
     if (schedule === "off") return;
-    const [newest] = await this.list();
-    const age = newest ? this.now() - Date.parse(newest.createdAt) : Infinity;
-    // A clock set back makes the newest backup look like one from the future.
-    if (age >= 0 && age < EVERY[schedule] - SLACK_MS) return;
+    // A clock set back leaves backups from the future; they say nothing about the last one.
+    const newest = (await this.list()).find((backup) => !this.fromFuture(backup));
+    if (newest && this.now() - Date.parse(newest.createdAt) < EVERY[schedule] - SLACK_MS) return;
     await this.create(signal);
   }
 
@@ -201,10 +211,12 @@ export class InstanceBackups {
     const { dataDir, folder, database, version } = this.options;
     const startedAt = this.now();
     signal.throwIfAborted();
-    for (const name of [...STATE_FOLDERS, ...OTHER_FOLDERS]) {
-      if (!path.relative(path.join(dataDir, name), folder).startsWith("..")) throw new Error(`The backup folder must not be inside ${name}.`);
-    }
     await mkdir(folder, { recursive: true, mode: 0o700 });
+    const real = await realpath(folder);
+    for (const name of [...STATE_FOLDERS, ...OTHER_FOLDERS]) {
+      const source = await realpath(path.join(dataDir, name)).catch(() => undefined);
+      if (source && contains(source, real)) throw new Error(`The backup folder must not be inside ${name}.`);
+    }
     await this.sweepPartial();
     await this.requireSpace();
     const partial = path.join(folder, `${PARTIAL}${randomBytes(6).toString("hex")}`);
@@ -252,6 +264,7 @@ export class InstanceBackups {
         ...(database ? { schemaVersion: database.info.schemaVersion } : {}),
         bytes,
       }, null, 2), { mode: 0o600 });
+      signal.throwIfAborted();
       await rename(partial, path.join(folder, backup.name));
       await syncDirectory(folder);
       log("INFO", "The server's data was backed up", { name: backup.name, bytes, ms: this.now() - startedAt });
@@ -287,8 +300,12 @@ export class InstanceBackups {
     }
   }
 
+  private fromFuture(backup: InstanceBackup): boolean { return Date.parse(backup.createdAt) > this.now(); }
+
   private async prune(): Promise<void> {
-    for (const { name } of (await this.list()).slice(BACKUPS_KEPT)) {
+    const all = await this.list();
+    const inOrder = [...all.filter((backup) => !this.fromFuture(backup)), ...all.filter((backup) => this.fromFuture(backup))];
+    for (const { name } of inOrder.slice(BACKUPS_KEPT)) {
       await rm(path.join(this.options.folder, name), { recursive: true, force: true }).catch((error: unknown) => {
         log("WARN", "An old backup could not be removed", { name, reason: error instanceof Error ? error.message : String(error) });
       });

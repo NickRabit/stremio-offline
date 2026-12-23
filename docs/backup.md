@@ -191,12 +191,13 @@ docker compose stop &&
 mv data data-old &&
 mkdir data &&
 sudo cp -a "$BACKUP/." data/ &&
-test -f data/state.json &&
+sudo test -f data/state.json &&
 docker compose start
 ```
 
 If any step fails, the rest doesn't run and the server stays stopped. If there already
-is a `data-old`, move it away first.
+is a `data-old`, move it away first. The container gives the files back to
+`PUID`/`PGID` when it starts.
 
 From a copy of the whole folder, put the copy in place of `data` while the server is
 stopped.

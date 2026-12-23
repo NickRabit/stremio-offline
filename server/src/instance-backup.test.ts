@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { access, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -201,6 +201,11 @@ test("a backup folder inside a copied one is refused", async (t) => {
   const { dataDir, backups } = await setup(t);
   const inside = new InstanceBackups({ ...(backups as unknown as { options: InstanceBackupsOptions }).options, folder: path.join(dataDir, "library", "backups") });
   await assert.rejects(inside.create(), /must not be inside library/);
+  if (process.platform === "win32") return;
+  const link = path.join(dataDir, "elsewhere");
+  await symlink(path.join(dataDir, "library", "backups"), link);
+  const linked = new InstanceBackups({ ...(backups as unknown as { options: InstanceBackupsOptions }).options, folder: link });
+  await assert.rejects(linked.create(), /must not be inside library/);
 });
 
 test("stopping the server ends a manual backup too", async (t) => {
@@ -263,6 +268,19 @@ test("the schedule decides when a pass takes a backup", async (t) => {
   clock.now += 15 * HOUR;
   await backups.runIfDue();
   assert.equal(await count(), 3, "a pass a little early still counts, or the time would slip every day");
+});
+
+test("a clock set back neither loses the new backup nor asks for one on every pass", async (t) => {
+  const { backups, clock } = await setup(t);
+  for (let index = 0; index < BACKUPS_KEPT; index += 1) { await backups.create(); clock.now += HOUR; }
+  clock.now -= 30 * 24 * HOUR;
+  await backups.runIfDue();
+  const taken = (await backups.list()).at(-1)!;
+  assert.equal(Date.parse(taken.createdAt), clock.now);
+  clock.now += HOUR;
+  await backups.runIfDue();
+  assert.deepEqual((await backups.list()).at(-1), taken);
+  assert.equal((await backups.list()).length, BACKUPS_KEPT);
 });
 
 test("a second request joins the backup already running", async (t) => {
