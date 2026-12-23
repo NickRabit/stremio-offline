@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { open, rm, stat, writeFile } from "node:fs/promises";
+import { open, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -192,3 +192,32 @@ test("a full disk during a segmented download pauses for storage even while the 
 
 test("a zero-byte segment write pauses for storage even while the source goes quiet", () =>
   assertSegmentStoragePause("zero bytes"));
+
+test("segments of a file that was replaced at the source are thrown away with their plan", async () => {
+  const { directory, queue, downloads } = await tempQueue({ segments: () => 2 });
+  const replaced = SEGMENTED_TOTAL + 8 * MB;
+  let swapped = false;
+  const { server, port } = await listen(async (req, res) => {
+    const total = swapped ? replaced : SEGMENTED_TOTAL;
+    const match = /bytes=(\d+)-(\d*)/.exec(req.headers.range ?? "");
+    const from = Number(match?.[1] ?? 0);
+    const to = match?.[2] ? Number(match[2]) : total - 1;
+    const old = !swapped;
+    res.writeHead(match ? 206 : 200, { "content-length": String(to - from + 1), ...(match ? { "content-range": `bytes ${from}-${to}/${total}` } : {}) });
+    if (!old || to - from < 2) { res.end(Buffer.alloc(to - from + 1, 7)); return; }
+    res.write(Buffer.alloc(MB, 1));
+    await new Promise((done) => setTimeout(done, 50));
+    swapped = true;
+    req.socket.destroy();
+  });
+  try {
+    const job = await queue.add("Replaced", { url: `http://127.0.0.1:${port}/film.mkv` });
+    await waitFor(queue, () => queue.list()[0].status === "completed" || queue.list()[0].status === "failed", 60_000);
+    assert.equal(queue.list()[0].status, "completed", queue.list()[0].error ?? "");
+    const body = await readFile(queuedFile(downloads, job.target));
+    assert.equal(body.equals(Buffer.alloc(replaced, 7)), true, "nothing of the first file may be left in it");
+  } finally {
+    await queue.stop(); server.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});

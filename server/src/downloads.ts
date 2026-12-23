@@ -930,6 +930,8 @@ export class DownloadQueue {
   private runningById = new Map<string, Promise<void>>();
   private stopped = false;
   private pauseRequested = new Set<string>();
+  /** Transfers whose size came from the source itself, not from what the addon had claimed. */
+  private measured = new WeakSet<DownloadJob>();
   private pumpScheduled = false;
   /** Whose turn a job waits for after its chosen source was put back: without this it would be
    *  chosen again at once, over and over, for as long as that provider stays busy. */
@@ -4171,7 +4173,7 @@ export class DownloadQueue {
     throw new RuleSizeError();
   }
 
-  private async transferSegment(stream: StreamItem, handle: FileHandle, segment: Segment, controller: AbortController, note: (bytes: number) => void) {
+  private async transferSegment(stream: StreamItem, handle: FileHandle, segment: Segment, total: number, controller: AbortController, note: (bytes: number) => void) {
     const size = segmentSize(segment);
     if (segment.received >= size) return;
     const from = segment.start + segment.received;
@@ -4185,6 +4187,10 @@ export class DownloadQueue {
       throw new HttpSourceError(response.status, `The source answered HTTP ${response.status} to a range request.`, wait);
     }
     const range = parseContentRange(response.headers.get("content-range"));
+    if (range?.total && range.total !== total) {
+      await response.body.cancel().catch(() => undefined);
+      throw replacedAtSource();
+    }
     if (range && range.start !== from) throw new IncompleteDownloadError(segment.received, size);
     const body = Readable.fromWeb(response.body as never);
     // Only bytes on disk count as received: the segment resumes from there after a stop.
@@ -4722,7 +4728,7 @@ export class DownloadQueue {
           let failure: unknown;
           watchStall(() => Math.min(...touched));
           await Promise.all(plan.map((segment, index) => this
-            .transferSegment(stream, handle, segment, controller, (bytes) => { touched[index] = this.now(); note(bytes); })
+            .transferSegment(stream, handle, segment, job.total!, controller, (bytes) => { touched[index] = this.now(); note(bytes); })
             .then(() => { touched[index] = Number.POSITIVE_INFINITY; })
             .catch((error: unknown) => { touched[index] = Number.POSITIVE_INFINITY; failure ??= error; controller.abort(); })));
           if (failure) throw failure;
@@ -4752,7 +4758,13 @@ export class DownloadQueue {
         const range = parseContentRange(response.headers.get("content-range"));
         let resumed = false;
         if (offset > 0 && response.status === 206) {
-          if (range?.start === offset) resumed = true;
+          if (range?.start === offset) {
+            if (range.total && job.total && range.total !== job.total && (job.total !== hinted || this.measured.has(job))) {
+              await response.body.cancel().catch(() => undefined);
+              throw replacedAtSource();
+            }
+            resumed = true;
+          }
           else if (range?.start === 0 || !range) offset = 0;
           else throw new IncompleteDownloadError(offset, range.total);
         } else if (offset > 0) {
@@ -4764,6 +4776,7 @@ export class DownloadQueue {
           this.requireRuleSize(job, sourceSize);
         }
         job.total = expectedSize(sourceSize, hinted);
+        if (sourceSize) this.measured.add(job); else this.measured.delete(job);
         start(offset);
         if (job.total) await this.admitStorage(job.total - offset, path.dirname(target));
         lastProgressAt = this.now();
@@ -4973,6 +4986,10 @@ export class DownloadQueue {
     }
   }
 }
+
+/** The address now serves a file of another size, so what is on disk is the beginning of a
+ *  different one. That is what a 416 says, and it is handled the same: the part is dropped. */
+const replacedAtSource = () => new HttpSourceError(416, "The file at the source was replaced by another one.");
 
 /** A source that lists segments rather than being the video itself. */
 export function isPlaylist(url: string): boolean {

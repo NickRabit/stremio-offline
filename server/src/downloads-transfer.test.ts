@@ -460,6 +460,44 @@ test("a 416 on a resumed transfer discards the part file and finishes from byte 
   }
 });
 
+test("a different file behind the same address is fetched whole, never joined onto the old part", async () => {
+  const before = 2 * MB;
+  const after = 3 * MB;
+  const replacement = Buffer.alloc(after, 7);
+  const firstCut = deferred();
+  let first = true;
+  const { server, port } = await listen(async (req, res) => {
+    if (first) {
+      first = false;
+      res.writeHead(200, { "content-length": String(before), "content-type": "video/mp4" });
+      await send(res, 512 * 1024);
+      req.socket.destroy();
+      firstCut.release();
+      return;
+    }
+    const from = Number(/bytes=(\d+)-/.exec(req.headers.range ?? "")?.[1] ?? 0);
+    res.writeHead(from ? 206 : 200, {
+      "content-length": String(after - from), "content-type": "video/mp4",
+      ...(from ? { "content-range": `bytes ${from}-${after - 1}/${after}` } : {}),
+    });
+    res.end(replacement.subarray(from));
+  });
+  const { directory, queue, downloads } = await tempQueue();
+  try {
+    await queue.add("Film", { url: `http://127.0.0.1:${port}/film.mp4` });
+    await firstCut.promise;
+    await waitFor(queue, () => queue.list()[0]?.status === "completed" || queue.list()[0]?.status === "failed");
+    const job = queue.list()[0];
+    assert.equal(job.status, "completed", job.error);
+    assert.equal((await readFile(queuedFile(downloads, job.target))).equals(replacement), true, "the old beginning must not survive");
+  } finally {
+    firstCut.release();
+    await queue.stop();
+    server.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("a source that ignores the resume range is rewritten from byte 0, not appended to", async () => {
   const total = 2 * MB;
   const drop = 512 * 1024;
