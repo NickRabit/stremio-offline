@@ -88,7 +88,9 @@ export function createLibraryProbe(opts: {
   const ttlMs = opts.ttlMs ?? 30_000;
   const volumeTtlMs = opts.volumeTtlMs ?? 60 * 60_000;
   const now = opts.now ?? Date.now;
-  const cache = new Map<string, { at: number; value: LibraryHealth }>();
+  /** `turn` is the order the questions were put in: a slow answer never replaces a later one. */
+  const cache = new Map<string, { at: number; turn: number; value: LibraryHealth }>();
+  let turns = 0;
   // Keyed by the resolved path and checked against the directory's device and inode: a
   // different directory or mount swapped in at the same path is a different volume, and
   // must not inherit the facts of the one it replaced.
@@ -175,8 +177,9 @@ export function createLibraryProbe(opts: {
   const probe = async (root: string): Promise<LibraryHealth> => {
     const absolute = path.resolve(root);
     const generationAtStart = generationOf(absolute);
+    const turn = ++turns;
     const value = await askDisk(absolute, generationAtStart);
-    if (generationAtStart === generationOf(absolute)) cache.set(absolute, { at: now(), value });
+    if (generationAtStart === generationOf(absolute) && (cache.get(absolute)?.turn ?? 0) < turn) cache.set(absolute, { at: now(), turn, value });
     return value;
   };
 

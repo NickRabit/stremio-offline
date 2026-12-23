@@ -345,3 +345,20 @@ test("a listing the old directory still owes does not answer for a new one at th
   assert.equal((await second).unreachable, true, "nobody has listed the new directory yet");
   assert.equal(listings.length, 2);
 });
+
+test("a slow answer does not replace the one a later question already got", async (t) => {
+  const parent = await temp(t);
+  const dir = path.join(parent, "root");
+  await mkdir(dir);
+  let answerFirst!: (listed: boolean) => void;
+  const probe = createLibraryProbe({ now: () => 1_000, list: () => new Promise((resolve) => { answerFirst = resolve; }) });
+
+  const slow = probe.probe(dir);
+  while (!answerFirst) await new Promise((resolve) => setTimeout(resolve, 2));
+  fs.renameSync(dir, path.join(parent, "away"));
+  assert.equal((await probe.probe(dir)).unreachable, true);
+  fs.renameSync(path.join(parent, "away"), dir);
+  answerFirst(true);
+  assert.equal((await slow).unreachable, false);
+  assert.equal((await probe.cached(dir)).unreachable, true, "the later answer stays");
+});
