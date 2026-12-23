@@ -108,6 +108,19 @@ describe("ListsPage", () => {
     expect(host.textContent).toContain("No lists yet");
   });
 
+  it("offers another try when one list could not be read", async () => {
+    vi.spyOn(api, "lists").mockResolvedValue({ available: true, mdblist: false, tmdb: true, lists: [list({ id: "a", name: "Mine", count: 1 })] });
+    vi.spyOn(api, "list").mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValue({ list: list({ id: "a", name: "Mine", count: 0 }), items: [], total: 0 });
+    await render();
+    await open("Mine");
+    const again = [...host.querySelectorAll<HTMLButtonElement>("[role=alert] button")].find((button) => button.textContent === "Try again")!;
+    await act(async () => { again.click(); });
+    await flush();
+    expect(host.querySelector(".list-detail-heading h2")?.textContent).toBe("Mine");
+    expect(host.querySelector("[role=alert]")).toBeNull();
+  });
+
   it("keeps owner controls off a shared list", async () => {
     const onPinned = vi.fn();
     const shared = list({ id: "shared", name: "Friends", own: false, owner: { id: "other", name: "Bob" }, shares: undefined });

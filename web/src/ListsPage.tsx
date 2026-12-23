@@ -69,6 +69,8 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
   const [importOpen, setImportOpen] = useState(false);
   const [outsideNotice, setOutsideNotice] = useState("");
   const [overviewFailure, setOverviewFailure] = useState("");
+  const [openFailure, setOpenFailure] = useState("");
+  const [openTry, setOpenTry] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const loadMoreRef = useRef<HTMLDivElement>(null);
   const epoch = useRef(0);
@@ -90,6 +92,7 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
   useEffect(() => {
     setMenuFor(null);
     setError("");
+    setOpenFailure("");
     if (!selectedId) {
       setCurrent(null);
       setItems([]);
@@ -106,10 +109,10 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
         setItems(answer.items);
         setTotal(answer.total);
       })
-      .catch((failure) => { if (live) setError(describeError(failure)); })
+      .catch((failure) => { if (live) setOpenFailure(describeError(failure)); })
       .finally(() => { if (live) setBusy(false); });
     return () => { live = false; };
-  }, [selectedId]);
+  }, [selectedId, openTry]);
 
   const loadMore = useCallback(async () => {
     if (!selectedId || !current || loadMoreBusy.current || items.length >= total) return;
@@ -394,6 +397,7 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
     {outsideNotice && <p className="notice" role="status">{outsideNotice}</p>}
     {error && <div className="remote-error" role="alert"><span>{error}</span></div>}
     {busy && !current ? <div className="loading" role="status">{t("common.loading")}</div>
+      : openFailure ? <div role="alert"><Empty icon={<ListVideo/>} title={openFailure} onRetry={() => setOpenTry((value) => value + 1)}/></div>
       : current && <>
         <div className="heading list-detail-heading">
           <small>{caption(current)}</small>
