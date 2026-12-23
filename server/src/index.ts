@@ -73,7 +73,7 @@ import { reportProgress, resolveListenTarget, startServer, utilityParentPort } f
 import { loopbackHostCheck } from "./host-check.js";
 import { InFlight } from "./in-flight.js";
 import { apiRequestLimiter, authRequestLimiter, isMediaTransferRequest, pageRequestLimiter } from "./request-limits.js";
-import { WalkCache } from "./walk-cache.js";
+import { perWalk, WalkCache } from "./walk-cache.js";
 import { FreshValueCache } from "./value-cache.js";
 import { killRunningMedia } from "./media-tools.js";
 import { browseDirectory, describePath, entryDirectory, heldTree, isPathWithin, isVideo, listVideos, listVideosChecked, walkLibrary, pageFiles, summarize, buildLibrary, withinLibraryRoot, type FoundFile, type HeldTree, type LibraryEntry } from "./library.js";
@@ -1992,14 +1992,13 @@ const filesOf = (files: FoundFile[], library: LibraryRecord) =>
   files.filter((file) => relativeKeyIn(library.id, file.relative) !== undefined);
 /** Title units of every library, the type of each one applied. Cached with the walk
  *  it derives from, because a catalogue-sized tree is expensive to index. */
-const unitCache = new WalkCache<TitleUnit[]>(async () => {
-  const files = await videoCache.get();
+const libraryUnits = perWalk(videoCache, (files): TitleUnit[] => {
   const nfo = walkNfo.get(files);
   return walkableLibraries().flatMap((library) =>
     withNfoFiles(titleUnits(filesOf(files, library), library.type), nfo?.get(library.id) ?? []));
-}, 30_000);
+});
 const libraryCache = new WalkCache<LibraryEntry[]>(async () => {
-  const [files, units] = await Promise.all([videoCache.get(), unitCache.get()]);
+  const [files, units] = await Promise.all([videoCache.get(), libraryUnits()]);
   const known = metaStore.qualifiedMeta();
   const entries: LibraryEntry[] = [];
   for (const library of walkableLibraries()) {
@@ -2039,7 +2038,6 @@ let libraryEpoch = 0;
 const invalidateLibrary = () => {
   libraryEpoch += 1;
   videoCache.invalidate();
-  unitCache.invalidate();
   libraryCache.invalidate();
   targetArtworkCache.clear();
   localSearchIndex?.markDirty();
@@ -2390,7 +2388,6 @@ registerListRoutes(app, {
 const libraryFiles = (read?: WalkRead) => videoCache.get(read);
 const libraryFilesIn = async (library: LibraryRecord) => filesOf(await libraryFiles(), library);
 const libraryNfoIn = async (library: LibraryRecord) => walkNfo.get(await libraryFiles())?.get(library.id) ?? [];
-const libraryUnits = (read?: WalkRead) => unitCache.get(read);
 const libraryEntries = (read?: WalkRead) => libraryCache.get(read);
 /** The held walk of one library as a browse index, rebuilt only when the walk is. */
 const heldTrees = new WeakMap<FoundFile[], Map<string, HeldTree>>();
@@ -2964,7 +2961,10 @@ const besideMediaTarget = (key: string, shape: ArtShape) =>
 const wideBesideMedia = async (key: string) => {
   if (!await placesArtworkBesideMedia(key)) return false;
   if (!isFileKey(key)) return true;
-  const unit = unitFor(key, await libraryUnits());
+  // The backdrop of a file is the folder's, and the folder may hold another title's NFO file.
+  const units = await libraryUnits();
+  if (readsNfo(libraryOfKey(key).library) && besideNfo(posixDir(key), units)) return false;
+  const unit = unitFor(key, units);
   const cover = knownEntryForUnit(unit, metaStore.qualifiedMeta(), key);
   return fileMayUseFolderArtwork(key, cover?.record.type, cover?.key);
 };
@@ -3585,13 +3585,16 @@ const nfoReader = new NfoReader({
     };
   },
 });
+/** An addon that answers 404 does not know the title. As a failure it would have the scan ask it
+ *  about the same title for ever. */
+const answering = (outcome: { failed: boolean } = { failed: false }) => Object.assign(outcome, { notFoundIsAbsent: true });
 /** A title with what an NFO file is checked against: the year and the original name. */
 const nfoMetadata = (kind: TitleKind, id: string, outcome: { failed: boolean }) => {
   const language = prefsOf().uiLanguage;
   const config = tmdbConfigOf(language);
   const provider: MetaProvider | undefined = config && ((type, wanted, signal) =>
     tmdbMeta(type, wanted, { ...config, artwork: true, identity: true }, undefined, signal, outcome));
-  return metadata(store.addons(), kind, id, language, provider, false, false, undefined, outcome);
+  return metadata(store.addons(), kind, id, language, provider, false, false, undefined, answering(outcome));
 };
 const libraryScan = new LibraryScan({
   dataDir: DATA_DIR,
@@ -3618,7 +3621,7 @@ const libraryScan = new LibraryScan({
   candidates: libraryCandidates,
   // The scan's own lookups ask for the artwork as well: it is the pass that binds a title,
   // and the pictures it saves are the ones a tile shows from then on.
-  metadata: (addons, type, id, outcome) => metadata(addons, type, id, prefsOf().uiLanguage, tmdbArtworkProvider(prefsOf().uiLanguage, outcome), false, false, undefined, outcome),
+  metadata: (addons, type, id, outcome) => metadata(addons, type, id, prefsOf().uiLanguage, tmdbArtworkProvider(prefsOf().uiLanguage, outcome), false, false, undefined, answering(outcome)),
   nfo: {
     enabled: (libraryId) => readsNfo(libraryFor(store.libraries(), libraryId)),
     read: (unit) => nfoReader.read(unit),

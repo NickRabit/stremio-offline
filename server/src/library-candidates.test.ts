@@ -32,6 +32,7 @@ const service = (options: {
   tmdbItems?: (query: string, year?: number) => MetaItem[];
   cinemetaItems?: (query: string, kind: string) => MetaItem[];
   externalId?: string | null | ((kind: string, id: number) => string | null);
+  externalIdFails?: boolean;
   gallery?: Array<{ url: string; kind: "poster" | "background" | "logo" }>;
   throwTmdb?: boolean;
   throwCinemeta?: boolean;
@@ -53,7 +54,9 @@ const service = (options: {
     },
     externalId: async (_kind, id) => {
       calls.external.push(id);
-      return typeof options.externalId === "function" ? options.externalId("movie", id) : options.externalId ?? null;
+      if (options.externalIdFails) return { status: "failed" };
+      const imdb = typeof options.externalId === "function" ? options.externalId("movie", id) : options.externalId;
+      return imdb ? { status: "found", imdb } : { status: "none" };
     },
     gallery: async (_kind, id) => { calls.gallery.push(id); return options.gallery ?? []; },
     log: (level, message, fields) => { calls.logs.push({ level, message, fields: fields ?? {} }); },
@@ -135,6 +138,16 @@ test("the chosen candidate becomes an IMDb id when TMDB has one, and keeps its T
   assert.equal((await absent.candidates.resolveSelected(candidate, "movie", "en")).id, "tmdb:1");
   assert.equal((await absent.candidates.resolveSelected({ ...candidate, provider: "cinemeta" }, "movie", "en")).id, "tmdb:1");
   assert.deepEqual(absent.calls.external, [1], "the resolution is asked only for a TMDB candidate");
+});
+
+test("an identity that did not come is told from one that does not exist", async () => {
+  const candidate: LibraryCandidate = { item: meta({ id: "tmdb:1", name: "Flashdance" }), provider: "tmdb" };
+  for (const externalIdFails of [false, true]) {
+    const outcome = { failed: false };
+    const chosen = await service({ tmdb: config, externalId: null, externalIdFails }).candidates.resolveSelected(candidate, "movie", "en", outcome);
+    assert.equal(chosen.id, "tmdb:1");
+    assert.equal(outcome.failed, externalIdFails);
+  }
 });
 
 test("alternate artwork is asked for the chosen candidate only, and never without TMDB", async () => {

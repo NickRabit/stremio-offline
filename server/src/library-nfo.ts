@@ -10,7 +10,7 @@ import {
   type TitleKind, type TitleUnit,
 } from "./library-match.js";
 import { parseMediaName, parseMediaPath, partSignature, type ParsedMedia } from "./library-parse.js";
-import { beforeEpisodeTag, isPathWithin, isVideo } from "./library.js";
+import { beforeEpisode, isPathWithin, isVideo } from "./library.js";
 import type { TmdbExternalIdResult, TmdbFindResult } from "./tmdb.js";
 import type { MetaItem } from "./types.js";
 
@@ -29,7 +29,7 @@ const TITLE_AGREES = 0.8;
 
 export type NfoProvider = "imdb" | "tmdb" | "tvdb";
 export type NfoIds = Partial<Record<NfoProvider, string>>;
-/** `otherYears` are the ones that contradict `year`; no record can fit them all. */
+/** `otherYears` are the years the file states besides `year`. */
 export interface NfoFacts { ids: NfoIds; titles: string[]; year?: number; otherYears?: number[] }
 
 /** `unusable` is a file that was read and says nothing; `unread` is one the disk did not hand
@@ -65,7 +65,7 @@ export function withNfoFiles(units: TitleUnit[], paths: Iterable<string>): Title
 
 function nfoFilesOf(unit: TitleUnit, find: (folder: string, name: string) => string[]): string[] {
   const byFolder = !isVideo(posixBase(unit.key));
-  if (unit.kind === "series") return byFolder ? find(unit.key, "tvshow.nfo") : [];
+  if (unit.kind === "series") return byFolder ? find(unit.key, "tvshow.nfo").slice(0, MAX_FILES) : [];
   const videos = unit.sampleFiles.filter((file) => !isExtraName(posixBase(file)));
   const found = new Set<string>();
   const add = (files: string[]) => { for (const file of files) found.add(file); };
@@ -87,12 +87,10 @@ export function nfoSignature(unit: TitleUnit): string | undefined {
   return createHash("sha1").update(names.join("\n")).digest("hex").slice(0, 16);
 }
 
-/** Whether a picture for this key would land beside a title that has an NFO file. A folder that
- *  is no title of its own still holds one when the file of a title below it lies right there. */
+/** Whether a picture for this key would land beside a title that has an NFO file. A folder holds
+ *  one also when the file belongs to another title that lies right there. */
 export function besideNfo(key: string, units: TitleUnit[]): boolean {
-  const unit = unitFor(key, units);
-  if (unit) return Boolean(unit.nfoFiles?.length);
-  return units.some((other) => other.nfoFiles?.some((file) => posixDir(file) === key));
+  return Boolean(unitFor(key, units)?.nfoFiles?.length) || units.some((other) => other.nfoFiles?.some((file) => posixDir(file) === key));
 }
 
 // ---- Reading and parsing one file
@@ -208,7 +206,7 @@ function combine(all: NfoFacts[]): NfoFacts | undefined {
 
 const yearsOf = (facts: NfoFacts) => [...(facts.year ? [facts.year] : []), ...facts.otherYears ?? []];
 const statedYears = ([year, ...rest]: number[]): Pick<NfoFacts, "year" | "otherYears"> => {
-  const others = [...new Set(rest)].filter((other) => Math.abs(other - year!) > 1);
+  const others = [...new Set(rest)].filter((other) => other !== year);
   return { ...(year ? { year } : {}), ...(others.length ? { otherYears: others } : {}) };
 };
 
@@ -321,9 +319,9 @@ export function parseNfo(data: Buffer, kind: TitleKind): NfoFacts | undefined {
 /** The TVDB ids an episode guide names: as a property, or in an address of that site. */
 function guideTvdbIds(guide: string): Set<string> {
   const found = new Set<string>();
-  for (const [, id] of guide.matchAll(/\btvdb(?:id)?["']?\s*[:=]\s*["']?(\d+)/gi)) found.add(id!);
-  for (const [address] of guide.matchAll(/thetvdb\.com\S*/gi)) {
-    for (const [, id] of address.matchAll(/(?:\/series\/|[?&](?:series)?id=|"id"\s*:\s*"?)(\d+)/gi)) found.add(id!);
+  for (const [, id] of guide.matchAll(/\btvdb(?:id)?["']?\s*[:=]\s*["']?(\d+)(?![\w-])/gi)) found.add(id!);
+  for (const [address] of guide.matchAll(/thetvdb\.com[^\s{]*(?:\{[^}]*\})?/gi)) {
+    for (const [, id] of address.matchAll(/(?:\/series\/|[?&](?:series)?id=|"id"\s*:\s*"?)(\d+)(?![\w-])/gi)) found.add(id!);
   }
   return found;
 }
@@ -412,7 +410,8 @@ export async function resolveNfoIds(kind: TitleKind, ids: NfoIds, catalogue: Nfo
     if (!tmdb) return "unverified";
     const other = await tmdb.imdbOf(kind, Number(both.tmdb));
     if (other.status === "found") return other.imdb === both.imdb ? "same" : "other";
-    if (other.status === "failed" && await read(`tmdb:${both.tmdb}`) === "failed") return "failed";
+    // Only a title that is not there at all explains why its other id did not come.
+    if (other.status === "failed" && await read(`tmdb:${both.tmdb}`) !== "absent") return "failed";
     return "unverified";
   }
 }
@@ -431,10 +430,12 @@ const yearsApart = (left: number | undefined, right: number | undefined) => left
 /** Whether everything the file states fits the record its id leads to. A file copied from
  *  another title and half edited does not. */
 export async function judgeFacts(facts: NfoFacts, record: MetaItem, kind: TitleKind, search: NfoSearch, pair?: NfoPair): Promise<NfoVerdict> {
-  if (facts.otherYears?.length || yearsApart(facts.year, yearFromMeta(record))) return "disagrees";
+  const years = yearsOf(facts);
+  if (years.some((year) => yearsApart(year, yearFromMeta(record)) || years.some((other) => yearsApart(year, other)))) return "disagrees";
   if (pair === "other") return "disagrees";
   // An id nobody could check needs the title to speak for the other one.
   if (!facts.titles.length) return pair === "unverified" ? "disagrees" : "agrees";
+  if (new Set(facts.titles.map((title) => partSignature(title, true)).filter(Boolean)).size > 1) return "disagrees";
   const close = facts.titles.map((title) => ({ title, hit: scoreHit(asParsed(title, facts.year), record, kind) }))
     .filter(({ hit }) => hit.titleSimilarity >= TITLE_AGREES);
   // Another number is another film. A name that leaves the number out may just be the original
@@ -459,11 +460,20 @@ const GENERIC_NAME = /^(?:movie|film|video|title|disc|dvd|bluray|feature|main mo
 const withoutPart = (title: string) =>
   normalizeTitle(title).replace(/(?<=.)(?: (?:part|vol|volume|chapter|teil|partie|parte|cast|dil|diel))? (?:\d{1,2}|[ivx]+)$/, "");
 
+/** What the episodes write before their number. Where nothing says it is an episode number, only
+ *  words that most of those files share are the show's; the rest are names of episodes. */
+function showNames(videos: string[]): string[] {
+  const written = videos.flatMap((file) => beforeEpisode(file) ?? []);
+  const loose = written.filter((entry) => entry.loose).map((entry) => normalizeTitle(entry.name));
+  const shared = (name: string) => loose.filter((other) => other === normalizeTitle(name)).length * 2 > loose.length;
+  return [...new Set(written.filter((entry) => !entry.loose || shared(entry.name)).map((entry) => entry.name))];
+}
+
 /** What the folder and its videos call the title, each name on its own. */
 function namesOf(unit: TitleUnit): { folder?: ParsedMedia; videos: ParsedMedia[] } {
   const videos = unit.sampleFiles.filter((file) => !isExtraName(posixBase(file)));
   const own = unit.kind === "series"
-    ? [...new Set(videos.map((file) => beforeEpisodeTag(posixBase(file))))].filter(Boolean).map((name) => parseMediaName(name))
+    ? showNames(videos).map((name) => parseMediaName(name))
     : videos.map((file) => parseMediaName(stemOf(file)));
   const seen = new Set<string>();
   const videoNames = own.filter((name) => {
@@ -518,7 +528,8 @@ export async function judgeNames(unit: TitleUnit, facts: NfoFacts, record: MetaI
   let failed = false;
   for (const name of asked) {
     const answer = await search(name);
-    failed ||= answer.failed;
+    // Half an answer may lack the very title that would fit.
+    if (answer.failed) { failed = true; continue; }
     const named = answer.found
       .map((candidate) => scoreHit(name, candidate.item, unit.kind))
       .filter((hit) => hit.autoEligible && !hit.sideMatch && hit.score >= AUTO_ACCEPT_MIN_SCORE && hit.titleSimilarity >= 0.9);

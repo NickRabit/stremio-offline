@@ -211,12 +211,81 @@ test("half an answer is neither bound nor remembered", async () => {
   });
 });
 
+test("a title found by its name in the file waits until its identity came", async () => {
+  const titled = film("Shelf", "x7f3.mkv", "movie.nfo");
+  let down = true;
+  const candidates: LibraryCandidateSource = {
+    searchLibraryCandidates: async () => [{ item: { ...INCEPTION, id: "tmdb:27205" }, provider: "tmdb" }],
+    resolveSelected: async (candidate, _kind, _language, outcome) => {
+      if (down && outcome) outcome.failed = true;
+      return down ? candidate.item : INCEPTION;
+    },
+    galleryOf: async () => [],
+  };
+  await using([titled], async ({ state, run }) => {
+    state.titles.push({ ...INCEPTION, id: "tmdb:27205" });
+    state.files[titled.nfoFiles![0]!] = "<movie><title>Inception</title><year>2010</year></movie>";
+    await run();
+    assert.deepEqual([state.meta, state.suggestions], [{}, {}]);
+    assert.deepEqual(state.unanswered, [LIB]);
+    down = false;
+    await run();
+    assert.equal(state.meta[titled.key]?.id, "tt1375666");
+  }, { candidates });
+});
+
+test("namesakes nobody could tell apart because a detail did not come are asked about again", async () => {
+  const dune = film("Dune", "Dune.mkv", "movie.nfo");
+  await using([dune], async ({ state, run }) => {
+    state.titles = [
+      { id: "tt0087182", type: "movie", name: "Dune", releaseInfo: "1984", runtime: "137 min" },
+      { id: "tt1160419", type: "movie", name: "Dune", releaseInfo: "2021", runtime: "155 min" },
+    ];
+    state.files[dune.nfoFiles![0]!] = "<movie><imdbid>tt0000009</imdbid></movie>";
+    state.down.add("details");
+    await run();
+    assert.deepEqual([state.meta, state.suggestions], [{}, {}]);
+    assert.deepEqual(state.unanswered, [LIB]);
+    state.down.clear();
+    await run();
+    assert.equal(state.meta[dune.key]?.id, "tt1160419");
+  }, { durationOf: async () => 155 * 60 });
+});
+
 test("a start that finds a run under way says so", async () => {
   await using([OPAQUE], async ({ scan, state }) => {
     state.busy = "playback";
     assert.equal((await scan.start()).joined, undefined);
     assert.equal((await scan.start()).joined, true);
   });
+});
+
+test("of two starts at one moment the second joins the first", async () => {
+  let release!: () => void;
+  const walked = new Promise<void>((resolve) => { release = resolve; });
+  await using([OPAQUE], async ({ scan, state }) => {
+    state.files[OPAQUE_NFO] = NFO;
+    const both = [scan.start({ path: OPAQUE.key }), scan.start({ automatic: true, libraryIds: [LIB] })];
+    release();
+    assert.deepEqual((await Promise.all(both)).map((answer) => Boolean(answer.joined)), [false, true]);
+    await waitFor(() => scan.snapshot().status === "completed");
+    assert.equal(scan.snapshot().automatic, undefined);
+  }, { units: async () => { await walked; return [OPAQUE]; } });
+});
+
+test("a run started while the last one is being closed gets its turn", async () => {
+  let release!: () => void;
+  const closing = new Promise<void>((resolve) => { release = resolve; });
+  await using([OPAQUE], async ({ scan, state }) => {
+    state.files[OPAQUE_NFO] = NFO;
+    await scan.start();
+    await waitFor(() => scan.snapshot().status === "completed");
+    delete state.meta[OPAQUE.key];
+    await scan.start({ force: true });
+    release();
+    await waitFor(() => scan.snapshot().status === "completed");
+    assert.equal(state.meta[OPAQUE.key]?.id, "tt1375666");
+  }, { onCompleted: () => closing });
 });
 
 test("a disk that fails leaves the title too, although its name would have matched", async () => {
@@ -295,6 +364,65 @@ test("what was dismissed once is never bound by a file, however late or by whom 
   }
 });
 
+test("a dismissal outlives a scan that could not read the file", async () => {
+  for (const away of ["switch", "file"] as const) {
+    await using([OPAQUE], async ({ state, run }) => {
+      state.files[OPAQUE_NFO] = NFO;
+      state.suggestions[OPAQUE.key] = { ...scanMiss("movie", undefined, true), nfo: nfoSignature(OPAQUE) };
+      if (away === "switch") state.enabled = false;
+      else state.units = [film("x7f3 batch", "x7f3.mkv")];
+      await run({ force: true });
+      state.enabled = true;
+      state.units = [OPAQUE];
+      await run();
+      assert.equal(state.meta[OPAQUE.key], undefined, away);
+      assert.equal(state.suggestions[OPAQUE.key]?.dismissed, true, `${away}: the file is the one that was turned down`);
+    });
+  }
+});
+
+test("a full scan nobody answered is made up for, although the title was dismissed", async () => {
+  await using([OPAQUE], async ({ state, run }) => {
+    state.files[OPAQUE_NFO] = NFO;
+    state.suggestions[OPAQUE.key] = { ...scanMiss("movie", undefined, true), nfo: nfoSignature(OPAQUE) };
+    state.down.add("title");
+    await run({ force: true });
+    assert.deepEqual(state.unanswered, [LIB]);
+    state.down.clear();
+    assert.equal((await run({ automatic: true, libraryIds: [LIB] })).total, 1);
+    assert.equal(state.suggestions[OPAQUE.key]?.id, "tt1375666");
+    assert.equal(state.meta[OPAQUE.key], undefined);
+  });
+});
+
+test("a dismissed correction is not brought back by the name of the video", async () => {
+  const unit = film("Inception (2010)", "Inception (2010).mkv", "movie.nfo");
+  await using([unit], async ({ state, run }) => {
+    state.titles = [INCEPTION, HEAT];
+    state.files[unit.nfoFiles![0]!] = NFO;
+    state.meta[unit.key] = { type: "movie", id: "tt0113277", source: "scan", locked: false, name: "Heat" };
+    const dismissed = { ...scanMiss("movie", undefined, true), nfo: nfoSignature(unit) };
+    state.suggestions[unit.key] = dismissed;
+    await run({ libraryId: LIB, recheckScanBindings: true });
+    assert.deepEqual(state.suggestions[unit.key], dismissed);
+  });
+});
+
+test("a refresh leaves a dismissed correction as it is", async () => {
+  const unit: TitleUnit = {
+    key: `${LIB}/x7f3`, kind: "series", relative: "x7f3", sampleFiles: [`${LIB}/x7f3/S01E01.mkv`], nfoFiles: [`${LIB}/x7f3/tvshow.nfo`],
+  };
+  await using([unit], async ({ state, run }) => {
+    state.titles.push({ id: "tt0903747", type: "series", name: "Breaking Bad" });
+    state.meta[unit.key] = { type: "series", id: "tt0903747", source: "scan", locked: false, refreshedAt: "2020-01-01T00:00:00.000Z", backfilledAt: "2020-01-01T00:00:00.000Z" };
+    const dismissed = { ...scanMiss("series", undefined, true), nfo: nfoSignature(unit) };
+    state.suggestions[unit.key] = dismissed;
+    await run();
+    assert.notEqual(state.meta[unit.key]?.refreshedAt, "2020-01-01T00:00:00.000Z", "the refresh took place");
+    assert.deepEqual(state.suggestions[unit.key], dismissed);
+  }, { browsed: () => new Set([LIB]), metaTtlMs: 1_000 });
+});
+
 test("a dismissed correction does not come back until there is another file", async () => {
   await using([OPAQUE], async ({ state, run }) => {
     state.files[OPAQUE_NFO] = NFO;
@@ -332,6 +460,30 @@ test("a match removed while its refresh was waiting is not made again", async ()
     await waitFor(() => scan.snapshot().status === "completed");
     assert.equal(state.meta[unit.key], undefined);
     assert.deepEqual(state.opened, []);
+  }, { browsed: () => new Set([LIB]), metaTtlMs: 1_000 });
+});
+
+test("a refresh is still a refresh after a restart", async () => {
+  const unit: TitleUnit = {
+    key: `${LIB}/x7f3`, kind: "series", relative: "x7f3", sampleFiles: [`${LIB}/x7f3/S01E01.mkv`], nfoFiles: [`${LIB}/x7f3/tvshow.nfo`],
+  };
+  await using([unit], async ({ dataDir, scan, state }) => {
+    state.meta[unit.key] = { type: "series", id: "tt0903747", source: "scan", locked: false, refreshedAt: "2020-01-01T00:00:00.000Z", backfilledAt: "2020-01-01T00:00:00.000Z" };
+    state.busy = "playback";
+    await scan.start();
+    await waitFor(() => scan.snapshot().status === "paused");
+    assert.equal(scan.snapshot().remaining.length, 1);
+    await scan.flush();
+    const saved = await readFile(path.join(dataDir, "library-scan.json"), "utf8");
+    await using([unit], async (next) => {
+      await writeFile(path.join(next.dataDir, "library-scan.json"), saved);
+      next.state.titles.push({ id: "tt0903747", type: "series", name: "Breaking Bad" });
+      next.state.files[unit.nfoFiles![0]!] = "<tvshow><title>Breaking Bad</title><imdbid>tt0903747</imdbid></tvshow>";
+      await next.scan.load();
+      await waitFor(() => next.scan.snapshot().status === "completed");
+      assert.equal(next.state.meta[unit.key], undefined, "what somebody removed is not matched anew");
+      assert.deepEqual(next.state.opened, []);
+    });
   }, { browsed: () => new Set([LIB]), metaTtlMs: 1_000 });
 });
 

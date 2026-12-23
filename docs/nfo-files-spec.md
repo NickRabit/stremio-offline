@@ -166,7 +166,8 @@ with the record:
   existing scoring, at 0.8 or more, with no disagreement about the part. A title
   in a language the record does not carry gets a second chance: the trusted search
   for it has to put this very record first. When one of the file's two names fits,
-  the other may leave the part number out, but not state another one;
+  the other may leave the part number out, but not state another one, in any
+  language;
 - a second id: when the file has both an IMDb and a TMDB id, TMDB has to pair
   them, whichever of them led to the record. Without a TMDB key nobody can check
   the pair; then the file's title has to match, and a file without one can only
@@ -194,7 +195,9 @@ nothing, and is exactly the case an NFO file helps with.
   folder that fits therefore does not vouch for a video named after another film.
 - A series is judged by its folder name and by what its episode files write in
   front of the episode number, in any spelling the library reads. A season
-  written there (`Season 2 Episode 1`) is not part of the name.
+  written there (`Season 2 Episode 1`, `Season II Episode 1`) is not part of the
+  name. Words before a plain number (`Show 101`) count only when most of such files
+  share them; otherwise they are the names of episodes.
 - More than four names to search for disagree without a search: that folder holds
   more than one title.
 
@@ -207,13 +210,13 @@ The same check applies to a match found by searching for the file's title.
 | Both agree | Bound at once: `source: "scan"`, unlocked, evidence `nfo` in the log |
 | Either disagrees | A proposal with the reason `nfo`, for a person to confirm |
 | No record for the id | On to the next id, then the title search |
-| The provider failed, or the disk did | The title stays unmatched and is **not** remembered as searched, and its library is due for another automatic check |
+| The provider failed, or the disk did | The title stays unmatched and is **not** remembered as searched, and its library is due for another automatic check. An addon that answers HTTP 404 has not failed: it does not know the title |
 
 **Artwork.** With the switch on, a title with an NFO file keeps its posters,
 backdrops and extracted frames in the application's own store, whoever asks for
 them: the scan, its early pass for wide pictures, or a page opened later. The same
-goes for a folder that is no title of its own but holds such a file, as a film
-beside a folder of extras does.
+goes for a folder that holds such a file of another title, as a film beside a
+folder of extras does, and for the backdrop of any film in it.
 **Save artwork beside the media** keeps applying to the library's other titles.
 
 ## Existing libraries
@@ -228,8 +231,10 @@ Turning the switch on changes no binding.
 - **A dismissed proposal** keeps the signature, so the same file does not bring it
   back. A new file is read, but it can only propose, and the title search is not
   repeated. Once the memory of the search has expired, or somebody asks for a full
-  scan, the title is searched again, and its NFO file still only proposes. A
-  dismissed correction of a recheck is remembered the same way.
+  scan, the title is searched again, and its NFO file still only proposes. The
+  dismissal also outlives a scan made while the switch was off or the file was
+  away. A dismissed correction of a recheck is remembered the same way: neither
+  the file nor the name of the video brings it back, and a refresh leaves it.
 - **Titles the scan matched** are only revisited by **Library tools → Recheck
   automatic matches**. The recheck asks the NFO file first. A different title the
   file proves becomes a correction to confirm, never a silent change. A file that

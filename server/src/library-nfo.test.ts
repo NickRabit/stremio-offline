@@ -63,6 +63,9 @@ test("a bare series id is the TVDB one only when the episode guide says the same
   assert.deepEqual(guided("{\"tmdb\":\"81189\"}"), {});
   assert.deepEqual(guided("{\"tvdb\":\"1396\",\"tmdb\":\"81189\"}"), {}, "the number is there, but as another provider's");
   assert.deepEqual(guided("<url post=\"yes\">https://api.thetvdb.com/login?{&quot;apikey&quot;:&quot;K&quot;,&quot;id&quot;:81189}|Content-Type=application/json</url>"), { tvdb: "81189" });
+  assert.deepEqual(guided("<url>https://api.thetvdb.com/login?{&quot;apikey&quot;: &quot;K&quot;, &quot;id&quot;: 81189}|Content-Type=application/json</url>"), { tvdb: "81189" });
+  assert.deepEqual(guided("{\"tvdb\":\"81189junk\"}"), {}, "a number that goes on is another word");
+  assert.deepEqual(guided("<url>http://www.thetvdb.com/series/81189-days</url>"), {});
   assert.deepEqual(guided(""), {});
 });
 
@@ -78,6 +81,7 @@ test("a file that names title after title is given up on, and years that differ 
   assert.deepEqual(parse("<movie><title>Film</title><title>Film</title></movie>")?.titles, ["Film"]);
   assert.deepEqual(parse("<movie><premiered>2009-12-30</premiered><year>2010</year></movie>"), { ids: {}, titles: [], year: 2010 });
   assert.deepEqual(parse("<movie><premiered>2007-01-01</premiered><year>2010</year></movie>"), { ids: {}, titles: [], year: 2010 }, "a film may premiere years before its release");
+  assert.deepEqual(parse("<movie><year>2010</year><year>2011</year><year>2010</year></movie>"), { ids: {}, titles: [], year: 2010, otherYears: [2011] });
   assert.deepEqual(parse("<movie><year>2010</year><year>1995</year></movie>"), { ids: {}, titles: [], year: 2010, otherYears: [1995] });
 });
 
@@ -145,6 +149,8 @@ test("a picture stays away from an NFO file also in a folder that is no title of
   assert.equal(besideNfo("lib/Dune/Dune.mkv", units), true);
   assert.equal(besideNfo("lib/Heat", units), false);
   assert.equal(besideNfo("lib", units), false);
+  const shared = withNfoFiles([film("lib/Heat", "lib/Heat/Heat.mkv"), film("lib/Heat/Dune.mkv", "lib/Heat/Dune.mkv")], ["lib/Heat/Dune.nfo"]);
+  assert.equal(besideNfo("lib/Heat", shared), true, "the folder of one film holds the file of another");
 });
 
 test("a film in its own folder has the files of its videos and then movie.nfo", () => {
@@ -165,6 +171,11 @@ test("a show has the tvshow.nfo of its own folder and no other", () => {
   assert.deepEqual(filesOf(unit, "lib/Show/tvshow.nfo", "lib/Show/Season 01/season.nfo", "lib/Show/Season 01/Show S01E01.nfo"), ["lib/Show/tvshow.nfo"]);
   assert.equal(filesOf(unit, "lib/Show/Season 01/tvshow.nfo", "lib/tvshow.nfo"), undefined);
   assert.equal(filesOf(show("lib/Show.S01E01.mkv", "lib/Show.S01E01.mkv"), "lib/tvshow.nfo", "lib/Show.S01E01.nfo"), undefined);
+});
+
+test("a show with file after file is not read without end", () => {
+  const spellings = Array.from({ length: 24 }, (_, index) => [..."tvshow"].map((letter, at) => (index >> at & 1 ? letter.toUpperCase() : letter)).join(""));
+  assert.equal(filesOf(show("lib/Show", "lib/Show/S01E01.mkv"), ...spellings.map((name) => `lib/Show/${name}.nfo`))?.length, 20);
 });
 
 test("a title without a file is the unit it was", () => {
@@ -325,6 +336,10 @@ test("two ids are checked against each other, whichever of them led to the title
   const unpaired = { ...catalogue().tmdb!, tmdbOf: async () => null };
   assert.equal(await pair({ imdb: "tt1375666", tmdb: "27205" }, { tmdb: unpaired }), "same");
   assert.equal(await pair({ imdb: "tt1375666", tmdb: "603" }, { tmdb: unpaired, down: ["tmdb:603"] }), "failed");
+  assert.equal(await pair({ imdb: "tt1375666", tmdb: "404404" }, { tmdb: unpaired }), "unverified", "TMDB has no such title");
+  RECORDS["tmdb:603"] = { id: "tmdb:603", type: "movie", name: "The Matrix" };
+  try { assert.equal(await pair({ imdb: "tt1375666", tmdb: "603" }, { tmdb: unpaired }), "failed", "the title is there, only its pair did not come"); }
+  finally { delete RECORDS["tmdb:603"]; }
 });
 
 test("a title deleted at TMDB is absent although its id lookup fails", async () => {
@@ -358,6 +373,10 @@ test("everything a file states has to fit the record of its id", async () => {
   assert.equal(await judge({ titles: ["Počátek"] }), "agrees");
   assert.equal(await judge({ year: 2014 }), "disagrees");
   assert.equal(await judge({ year: 2010, otherYears: [1995] }), "disagrees");
+  for (const [year, ...otherYears] of [[2011, 2012], [2012, 2011], [2010, 2009, 2011], [2009, 2011, 2010]]) {
+    assert.equal(await judge({ year, otherYears }), "disagrees", `${year} and ${otherYears}`);
+  }
+  assert.equal(await judge({ year: 2010, otherYears: [2011] }), "agrees");
   assert.equal(await judge({ titles: ["Inception"] }, record(), never, "other"), "disagrees");
   assert.equal(await judge({ year: 2010 }, record(), never, "unverified"), "disagrees", "nothing says which of the two ids is right");
   assert.equal(await judge({ titles: ["Inception"] }, record(), never, "unverified"), "agrees");
@@ -369,6 +388,10 @@ test("everything a file states has to fit the record of its id", async () => {
   assert.equal(await judge({ titles: ["El origen"] }, record(), knows({ id: "tmdb:27205", type: "movie", name: "Inception" })), "agrees");
   assert.equal(await judge({ titles: ["El origen"] }, record(), broken), "unanswered");
   assert.equal(await judge({ titles: ["Inception 2"] }), "disagrees");
+  const story = record({ name: "Toy Story 2", originalTitle: undefined, releaseInfo: "1999" });
+  assert.equal(await judge({ titles: ["Toy Story 2", "Příběh hraček 3"] }, story), "disagrees", "two numbers are two films in any language");
+  assert.equal(await judge({ titles: ["Toy Story 2", "Příběh hraček 2"] }, story), "agrees");
+  assert.equal(await judge({ titles: ["Toy Story 2", "Příběh hraček"] }, story), "agrees");
 });
 
 test("a name that says nothing never speaks against the file", async () => {
@@ -404,6 +427,7 @@ test("a folder that fits does not vouch for a video named after another film", a
   const facts = { ids: { imdb: "tt1375666" }, titles: ["Inception"], year: 2010 };
   assert.equal(await judgeNames(unit, facts, record(), knows(island)), "disagrees");
   assert.equal(await judgeNames(unit, facts, record(), broken), "unanswered", "a search that failed is not an unknown name");
+  assert.equal(await judgeNames(unit, facts, record(), async (parsed) => ({ ...await knows(island)(parsed), failed: true })), "unanswered", "nor is half an answer");
 });
 
 test("a video that fits settles a folder named after a shelf", async () => {
@@ -434,6 +458,16 @@ test("a show is judged by what its episodes write before their number", async ()
     const seasons = [1, 2, 3, 4, 5, 6].map((season) => `lib/Lost/Season ${season}/${name} ${season} ${title} 1.mkv`);
     assert.equal(await judgeNames(show("lib/Lost", ...seasons), facts, lost, never), "agrees", `${name} is a season, not a title`);
   }
+  for (const spelled of [(roman: string) => `Lost Season ${roman} Episode 1`, (roman: string) => `Lost ${roman}. série díl 1`]) {
+    const seasons = ["I", "II", "III", "IV", "V", "VI"].map((roman) => `lib/Lost/${spelled(roman)}.mkv`);
+    assert.equal(await judgeNames(show("lib/Lost", ...seasons), facts, lost, never), "agrees", spelled("I"));
+  }
+  for (const names of [["Breaking.Bad.101", "Breaking.Bad.102"], ["Breaking Bad 01"], ["Breaking Bad 0101"], ["Breaking Bad 3"]]) {
+    assert.equal(await judgeNames(show("lib/Lost", ...names.map((name) => `lib/Lost/${name}.mkv`)), facts, lost, knows(other)), "disagrees", names[0]);
+  }
+  assert.equal(await judgeNames(show("lib/Lost", "lib/Lost/Lost.101.mkv", "lib/Lost/Lost.102.mkv"), facts, lost, never), "agrees");
+  const named = ["Pilot", "Tabula Rasa", "Walkabout", "White Rabbit", "Solitary", "Raised"].map((name, index) => `lib/Lost/${name} 0${index + 1}.mkv`);
+  assert.equal(await judgeNames(show("lib/Lost", ...named), facts, lost, never), "agrees", "the names of episodes are not names of shows");
   const later = [1, 2, 3, 4, 5].map((episode) => `lib/Lost/S01E0${episode}.mkv`);
   assert.equal(await judgeNames(show("lib/Lost", ...later, "lib/Lost/Breaking Bad S01E06.mkv"), facts, lost, knows(other)), "disagrees");
   let asked = 0;

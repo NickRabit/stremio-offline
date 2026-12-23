@@ -463,8 +463,9 @@ export async function metadata(
   requireArtwork = false,
   signal?: AbortSignal,
   /** Set when a provider or an addon failed rather than answered: a `null` then means
-   *  "unknown", not "this title has no metadata", and must not be remembered as one. */
-  outcome?: { failed: boolean },
+   *  "unknown", not "this title has no metadata", and must not be remembered as one. An addon's
+   *  404 may be either; `notFoundIsAbsent` is for a caller that would ask about it for ever. */
+  outcome?: { failed: boolean; notFoundIsAbsent?: boolean },
 ) {
   throwIfCancelled(signal);
   let best: MetaItem | null = null;
@@ -492,7 +493,8 @@ export async function metadata(
       if (best.description && (type !== "series" || (best.videos?.length ?? 0) > 0) && (!requireArtwork || Boolean(best.background))) return best;
     } catch (error) {
       if (signal?.aborted) throw error;
-      if (outcome) outcome.failed = true;
+      const notFound = error instanceof AppError && error.vars?.status === 404;
+      if (outcome && !(notFound && outcome.notFoundIsAbsent)) outcome.failed = true;
       /* try next metadata provider */
     }
   }

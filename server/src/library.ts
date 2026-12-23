@@ -132,12 +132,20 @@ export function episodeTag(name: string): { season?: number; episode: number } |
   return worded ? { episode: Number(worded[1]) } : undefined;
 }
 
-const TRAILING_SEASON = new RegExp(`(?<![\\p{L}\\p{N}])(?:(?:${SEASON_PREFIX})[\\s._-]*\\d{1,3}|\\d{1,3}[\\s._-]*(?:${SEASON_SUFFIX}))[\\s._-]*$`, "iu");
-/** What a name writes in front of its episode number, which is where a release puts the show. */
-export function beforeEpisodeTag(name: string): string {
-  const stem = isVideo(name) ? name.replace(/\.[^.]+$/, "") : name;
+const TRAILING_SEASON = new RegExp(`(?<![\\p{L}\\p{N}])(?:${[
+  `(?:${SEASON_PREFIX})[\\s._-]*\\d{1,3}`, `\\d{1,3}[\\s._-]*(?:${SEASON_SUFFIX})`,
+  `(?:${SEASON_WORD_PREFIX})[\\s._-]*(?:${ROMAN_SEASON})`, `(?:${ROMAN_SEASON})[\\s._-]*(?:${SEASON_SUFFIX})`,
+].join("|")})[\\s._-]*$`, "iu");
+/** What the video of a show writes in front of its episode number, which is where a release puts
+ *  the show. A number with no episode word is `loose`: the words before it may as well be the
+ *  name of the episode. */
+export function beforeEpisode(relative: string): { name: string; loose: boolean } | undefined {
+  const stem = posixBase(relative).replace(/\.[^.]+$/, "");
   const tag = TAGGED_EPISODE.exec(stem) ?? CROSS_EPISODE.exec(stem) ?? WORDED_EPISODE.exec(stem);
-  return tag ? stem.slice(0, tag.index).replace(TRAILING_SEASON, "").replace(/[\s._-]+$/, "") : "";
+  const end = tag?.index ?? looseEpisodeNumbers(stem, seasonFolderOf(relative))?.at;
+  if (!end) return undefined;
+  const name = stem.slice(0, end).replace(TRAILING_SEASON, "").replace(/[\s._-]+$/, "");
+  return name ? { name, loose: !tag } : undefined;
 }
 
 /** A folder named for the one episode it holds: "1x01 - Strange Love", "Show.S02E03", "Ep 5". */
@@ -158,22 +166,22 @@ function seasonFolderOf(relative: string): number | null {
 /** The season and episode a whole-show file name writes without a season folder or an
  *  episode word: "Moonlight - 101" (compact SEE), "Okupace-01-Duben-2015" (a padded number
  *  behind the title), "true.blood.0302" and "01-Velký plán" (leading numbers). Years are
- *  never episode numbers. */
-function looseEpisodeNumbers(name: string, seasonFolder: number | null): { season?: number; episode: number } | undefined {
+ *  never episode numbers. `at` is where the number begins. */
+function looseEpisodeNumbers(name: string, seasonFolder: number | null): { season?: number; episode: number; at: number } | undefined {
   const compact = COMPACT_EPISODE.exec(name);
   if (compact) {
     const value = Number(compact[1]);
-    if (value >= 101 && value <= 999 && value % 100 >= 1) return { season: Math.floor(value / 100), episode: value % 100 };
+    if (value >= 101 && value <= 999 && value % 100 >= 1) return { season: Math.floor(value / 100), episode: value % 100, at: compact.index };
   }
   const compactFour = COMPACT_FOUR_EPISODE.exec(name);
   if (compactFour) {
     const episode = Number(compactFour[2]);
-    if (episode >= 1) return { season: Number(compactFour[1]), episode };
+    if (episode >= 1) return { season: Number(compactFour[1]), episode, at: compactFour.index };
   }
   // Only inside the season folder it repeats: a bare "6-15" elsewhere is not a number.
   if (seasonFolder != null) {
     const pair = PAIRED_EPISODE.exec(name);
-    if (pair && Number(pair[1]) === seasonFolder && Number(pair[2]) >= 1) return { season: seasonFolder, episode: Number(pair[2]) };
+    if (pair && Number(pair[1]) === seasonFolder && Number(pair[2]) >= 1) return { season: seasonFolder, episode: Number(pair[2]), at: pair.index };
   }
   const pattern = new RegExp(LOOSE_EPISODE.source, "g");
   for (let match = pattern.exec(name); match; match = pattern.exec(name)) {
@@ -183,14 +191,14 @@ function looseEpisodeNumbers(name: string, seasonFolder: number | null): { seaso
     // The token has to follow a title, or "01 - Name" would read as its own title. In a show
     // that keeps no season folder a leading number counts instead ("01-Velký plán").
     if (/[\p{L}\p{N}]/u.test(name.slice(0, start)) || (start === 0 && seasonFolder == null)) {
-      return { episode: Number(digits) };
+      return { episode: Number(digits), at: match.index };
     }
   }
   // "Malá Velká Británie v USA 3": the episode number at the end need not be padded.
   const trailing = TRAILING_EPISODE.exec(name);
   const trailingStart = trailing ? trailing.index + trailing[0].length - trailing[1]!.length : 0;
   if (trailing && /[\p{L}\p{N}]/u.test(name.slice(0, trailingStart)) && !YEAR_NUMBER.test(trailing[1]!)) {
-    return { episode: Number(trailing[1]) };
+    return { episode: Number(trailing[1]), at: trailing.index };
   }
   return undefined;
 }

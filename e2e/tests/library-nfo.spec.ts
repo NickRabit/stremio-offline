@@ -93,8 +93,8 @@ test("reading an NFO file writes nothing beside it, where other titles get their
     await scanLibrary(page);
     await expect(tile.locator(".library-desc")).toContainText("Film, který zná jen soubor NFO.");
     await expect.poll(async () => {
-      const { items } = await (await page.request.get(`/api/library/browse?path=${id}`)).json() as { items: Array<{ poster?: string; wide?: string; moving?: boolean }> };
-      return items.length === 3 && items.every((item) => item.poster && item.wide && !item.moving);
+      const { items, pending } = await (await page.request.get(`/api/library/browse?path=${id}`)).json() as { items: Array<{ poster?: string; wide?: string }>; pending: boolean };
+      return !pending && items.length === 3 && items.every((item) => item.poster && item.wide);
     }, { message: "every title has both pictures and none is being written", timeout: 30_000 }).toBe(true);
     expect((await readdir(plain)).length, "a title without an NFO file has them beside it").toBeGreaterThan(1);
     expect([await inventory(named), await inventory(nested)]).toEqual(before);

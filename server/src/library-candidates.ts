@@ -3,7 +3,7 @@ import { parseMediaName, titleVariants, type ParsedMedia } from "./library-parse
 import { AUTO_ACCEPT_MIN_SCORE, normalizeTitle, scoreHit, SUGGESTION_MIN_SCORE, type TitleKind } from "./library-match.js";
 import { log as serverLog } from "./logger.js";
 import type { MediaInfo } from "./naming.js";
-import { tmdbExternalId, tmdbGallery, tmdbSearch, type TmdbConfig } from "./tmdb.js";
+import { tmdbExternalIdResult, tmdbGallery, tmdbSearch, type TmdbConfig, type TmdbExternalIdResult } from "./tmdb.js";
 import type { AddonRecord, MetaItem } from "./types.js";
 
 /** One candidate a trusted provider offered for a library title. */
@@ -25,7 +25,8 @@ export interface LibraryCandidateSource {
   searchLibraryCandidates(
     query: string, kind: TitleKind, year: number | undefined, language: string, extraQueries?: string[], options?: CandidateSearchOptions,
   ): Promise<LibraryCandidate[]>;
-  resolveSelected(candidate: LibraryCandidate, kind: TitleKind, language: string): Promise<MetaItem>;
+  /** `outcome` is told when the identity did not come, and the answer is only the provider's own id. */
+  resolveSelected(candidate: LibraryCandidate, kind: TitleKind, language: string, outcome?: { failed: boolean }): Promise<MetaItem>;
   galleryOf(candidate: LibraryCandidate, kind: TitleKind, language: string): Promise<NonNullable<MediaInfo["gallery"]>>;
 }
 
@@ -41,7 +42,7 @@ export interface LibraryCandidatesDeps {
   addons: () => AddonRecord[];
   searchTmdb?: (kind: TitleKind, query: string, config: TmdbConfig, year?: number, outcome?: { failed: boolean }) => Promise<MetaItem[]>;
   searchCinemeta?: (addons: AddonRecord[], query: string, kind: TitleKind, outcome?: { failed: boolean }) => Promise<MetaItem[]>;
-  externalId?: (kind: TitleKind, tmdbId: number, config: TmdbConfig) => Promise<string | null>;
+  externalId?: (kind: TitleKind, tmdbId: number, config: TmdbConfig) => Promise<TmdbExternalIdResult>;
   gallery?: (kind: TitleKind, id: string, config: TmdbConfig) => Promise<NonNullable<MediaInfo["gallery"]>>;
   log?: Logger;
 }
@@ -176,19 +177,20 @@ export class LibraryCandidates implements LibraryCandidateSource {
 
   /** The identity to bind for the chosen candidate: an IMDb id when TMDB has one, the
    *  TMDB id itself otherwise. A Cinemeta candidate is already bindable. */
-  async resolveSelected(candidate: LibraryCandidate, kind: TitleKind, language: string): Promise<MetaItem> {
+  async resolveSelected(candidate: LibraryCandidate, kind: TitleKind, language: string, outcome?: { failed: boolean }): Promise<MetaItem> {
     if (candidate.provider !== "tmdb") return candidate.item;
     const tmdbId = tmdbIdOf(candidate.item.id);
     const config = this.tmdbConfig(language);
     if (tmdbId == null || !config) return candidate.item;
-    const external = this.deps.externalId ?? ((type, id, cfg) => tmdbExternalId(type, id, cfg));
-    let imdb: string | null = null;
-    try { imdb = await external(kind, tmdbId, config); }
+    const external = this.deps.externalId ?? ((type, id, cfg) => tmdbExternalIdResult(type, id, cfg));
+    let answer: TmdbExternalIdResult = { status: "failed" };
+    try { answer = await external(kind, tmdbId, config); }
     catch (error) {
       this.log("WARN", "The TMDB identity lookup failed", { provider: "tmdb", kind, reason: error instanceof Error ? error.message : String(error) });
     }
-    if (!imdb) return candidate.item;
-    return { ...candidate.item, id: imdb, tmdbId: candidate.item.id };
+    if (answer.status === "failed" && outcome) outcome.failed = true;
+    if (answer.status !== "found") return candidate.item;
+    return { ...candidate.item, id: answer.imdb, tmdbId: candidate.item.id };
   }
 
   /** Alternate artwork of a chosen title, through the same provider that named it. */
