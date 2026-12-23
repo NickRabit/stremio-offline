@@ -1017,3 +1017,10 @@ it("an addon grant changed here tells the shared addon list to catch up", async 
   await flush();
   expect(onAddonsChanged).toHaveBeenCalledTimes(1);
 });
+
+it("offers no download permissions for a child, who never downloads", async () => {
+  await mount({ session: admin, users: [account({ id: "usr_00000009", username: "kid", role: "user", child: true })] });
+  await clickText("Edit");
+  const tabs = [...host.querySelectorAll('[role="dialog"] [role="tab"]')].map((tab) => tab.textContent?.replace(/\d+$/, "").trim());
+  expect(tabs).toEqual(["Account", "Libraries", "Addons"]);
+});
