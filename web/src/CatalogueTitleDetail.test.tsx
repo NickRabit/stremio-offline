@@ -256,6 +256,25 @@ describe("CatalogueTitleDetail metadata", () => {
     expect(host.querySelector("h2")!.textContent).toBe("A show");
     expect(host.querySelector(".library-detail-synopsis")!.textContent).toBe("A long show.");
   });
+
+  it("never keeps the last title's backdrop, not even when the browser has it at hand", async () => {
+    // A cached picture is there before anything else happens.
+    vi.stubGlobal("Image", class {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_url: string) { this.onload?.(); }
+    });
+    const slow = deferred<Response>();
+    metaReply = (url) => url.pathname.includes("tt-film") ? json(film()) : slow.promise;
+    const backdrop = () => host.querySelector<HTMLElement>(".detail-backdrop>i:last-child")?.style.backgroundImage ?? "";
+    await render();
+    expect(backdrop()).toContain("/wide.jpg");
+    await rerender({ target: { type: "movie", id: "tt-next", name: "Another film", poster: "/next-poster.jpg" } });
+    expect(backdrop()).toContain("/next-poster.jpg");
+    await act(async () => { slow.resolve(json(film({ id: "tt-next", name: "Another film", background: "/next-wide.jpg" }))); });
+    await flush();
+    expect(backdrop()).toContain("/next-wide.jpg");
+  });
 });
 
 describe("CatalogueTitleDetail title status", () => {
