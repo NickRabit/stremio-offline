@@ -44,7 +44,7 @@ ready from GHCR.
    and see who owns the download folder:
 
    ```bash
-   ls -n /downloads
+   ls -nd /downloads
    ```
 
    The first two numbers are uid and gid. Write them into `.env` as `PUID` and
@@ -81,7 +81,7 @@ services:
       - "8090:8080"
     environment:
       TZ: Europe/Prague
-      # Owner of the download folder: ls -n /downloads in the container terminal.
+      # Owner of the download folder: ls -nd /downloads in the container terminal.
       # 1030 is one Synology account, yours may differ; 100 is the Synology users group.
       PUID: "1030"
       PGID: "100"
@@ -107,7 +107,7 @@ services:
 ```
 
 Create the data and download folders in File Station first. After the first
-start, run `ls -n /downloads` and `ls -n /dev/dri` in the container's
+start, run `ls -nd /downloads` and `ls -n /dev/dri` in the container's
 **Terminal**: the download folder's two numbers go into `PUID` and `PGID`, the
 group of `renderD128` into `RENDER_GID`. Then **Action → Build** recreates the
 container with them. Without an Intel GPU, remove the `devices` block and both

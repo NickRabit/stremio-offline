@@ -2,21 +2,22 @@
 
 A **TRAILER** pill appears beside the IMDb, TMDB and ČSFD links: under a title's
 description in the catalogue, and in the three-dot menu of a matched library
-folder or file. It appears only once a trailer has actually been found, so an
-empty button never sits there looking broken.
+folder or file. It appears only once a trailer has actually been found. The
+full detail always has a **Trailer** button, which stays grey until there is one.
 
 ## Where the trailer comes from
 
-1. **Cinemeta**, always asked first.
+1. **Cinemeta**, asked first when the account may use it.
 2. **TMDB**, only when Cinemeta has no usable trailer *and* a TMDB API key is
-   saved in **Settings → Services → TMDB metadata**.
+   saved in **Settings → Services and notification channels → TMDB metadata**.
 
 TMDB is the same optional key that supplies titles, descriptions and posters in
 the language of the interface. Without it the catalogue addons answer alone and
 trailers still work for anything Cinemeta knows.
 
-Only a real **Trailer** is used — not a teaser, a clip or a featurette — and only
-for films and series. A provider that answers with something else, or does not
+A video the provider marks as a teaser, a clip or a featurette is not used, and
+only films and series have trailers. Cinemeta sometimes gives a video without
+saying what it is; that one is used. A provider that answers with something else, or does not
 answer at all, leaves the pill away; it never blocks the title, its metadata or
 its sources.
 

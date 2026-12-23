@@ -8,6 +8,12 @@ The single set of rules for any coding agent working in this repository.
 - Write a minimum of comments. Only comment what is not obvious from the code
   itself; do not restate what a line already says.
 - All comments, documentation and specifications must be written in English.
+- Texts for people (README, the guides in `docs/`, Docker Hub, release notes, video
+  descriptions) read as if a person wrote them. Short sentences, plain words, say what
+  it does and stop. No slogans, no long lists of everything it can do, no figures
+  nobody asked for ("a 78-second tour"), no stiff phrases such as "a rich title
+  detail". Read it aloud; if you would not say it to a friend, rewrite it. Reference
+  tables and step-by-step instructions stay exact.
   Older files still contain Czech comments — translate them only when you are
   already editing that code.
 - Dialogs and form controls follow [docs/ui-conventions.md](docs/ui-conventions.md). Read it
