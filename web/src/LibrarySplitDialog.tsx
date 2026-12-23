@@ -174,6 +174,7 @@ export function LibrarySplitDialog({ library, onClose, onApplied }: {
           // as they are when it writes, so one removed meanwhile is not given back.
           ...(copyAccess ? { grantsFrom: library.id } : {}),
           autoScanMetadata: library.autoScanMetadata, writeArtwork: library.writeArtwork,
+          ...(library.readNfo ? { readNfo: true } : {}),
         });
         markApplied();
         if (closed.current) return;

@@ -137,12 +137,13 @@ export function createLibraryProbe(opts: {
     const listed = info?.isDirectory() && await within(shared(`list ${absolute} ${info.dev}:${info.ino}`, () => list(absolute)), timeoutMs);
     if (!info || !listed) {
       if (generationAtStart === generationOf(absolute)) previouslyUnreachable.add(absolute);
-      // Nothing is known but the spelling: `realpath` would hang on the same mount that made
-      // this stat fail, and there is no volume to ask about the fold.
+      // `realpath` would hang on the mount that made a stat fail, so only a folder that answered
+      // one is asked where it really is: another library may hold it and has to keep out of it.
+      const real = info && await within(shared(`realpath ${absolute}`, () => realpath(absolute)), timeoutMs);
       // Unreachable is unanswered too, and an unanswered fold folds -- the same rule the
       // write probe below uses. The platform constant is a fact about the process, not about
       // a disk nobody could reach.
-      return { unreachable: true, readOnly: false, realRoot: absolute, caseInsensitive: true };
+      return { unreachable: true, readOnly: false, realRoot: real || absolute, caseInsensitive: true };
     }
     // Bounded like every other call: a half-dead mount hangs on a resolve as readily as on a stat.
     const real = await within(realpath(absolute), timeoutMs) ?? absolute;

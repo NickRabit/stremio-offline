@@ -32,6 +32,7 @@ const service = (options: {
   tmdbItems?: (query: string, year?: number) => MetaItem[];
   cinemetaItems?: (query: string, kind: string) => MetaItem[];
   externalId?: string | null | ((kind: string, id: number) => string | null);
+  externalIdFails?: boolean;
   gallery?: Array<{ url: string; kind: "poster" | "background" | "logo" }>;
   throwTmdb?: boolean;
   throwCinemeta?: boolean;
@@ -43,17 +44,19 @@ const service = (options: {
     searchTmdb: async (_kind, query, _config: TmdbConfig, year?: number) => {
       calls.tmdb.push(query);
       calls.tmdbYears.push(year);
-      if (options.throwTmdb) throw new Error("TMDB is down");
+      if (options.throwTmdb) throw new Error(`TMDB is down for ${query}`);
       return options.tmdbItems?.(query, year) ?? [];
     },
     searchCinemeta: async (_addons, query, kind) => {
       calls.cinemeta.push(query);
-      if (options.throwCinemeta) throw new Error("Cinemeta is down");
+      if (options.throwCinemeta) throw new Error(`Cinemeta is down for ${query}`);
       return options.cinemetaItems?.(query, kind) ?? [];
     },
     externalId: async (_kind, id) => {
       calls.external.push(id);
-      return typeof options.externalId === "function" ? options.externalId("movie", id) : options.externalId ?? null;
+      if (options.externalIdFails) return { status: "failed" };
+      const imdb = typeof options.externalId === "function" ? options.externalId("movie", id) : options.externalId;
+      return imdb ? { status: "found", imdb } : { status: "none" };
     },
     gallery: async (_kind, id) => { calls.gallery.push(id); return options.gallery ?? []; },
     log: (level, message, fields) => { calls.logs.push({ level, message, fields: fields ?? {} }); },
@@ -135,6 +138,16 @@ test("the chosen candidate becomes an IMDb id when TMDB has one, and keeps its T
   assert.equal((await absent.candidates.resolveSelected(candidate, "movie", "en")).id, "tmdb:1");
   assert.equal((await absent.candidates.resolveSelected({ ...candidate, provider: "cinemeta" }, "movie", "en")).id, "tmdb:1");
   assert.deepEqual(absent.calls.external, [1], "the resolution is asked only for a TMDB candidate");
+});
+
+test("an identity that did not come is told from one that does not exist", async () => {
+  const candidate: LibraryCandidate = { item: meta({ id: "tmdb:1", name: "Flashdance" }), provider: "tmdb" };
+  for (const externalIdFails of [false, true]) {
+    const outcome = { failed: false };
+    const chosen = await service({ tmdb: config, externalId: null, externalIdFails }).candidates.resolveSelected(candidate, "movie", "en", outcome);
+    assert.equal(chosen.id, "tmdb:1");
+    assert.equal(outcome.failed, externalIdFails);
+  }
 });
 
 test("alternate artwork is asked for the chosen candidate only, and never without TMDB", async () => {
@@ -249,4 +262,19 @@ test("the candidates come back best-scored first, ties in the provider's order",
   });
   const same = await tied.candidates.searchLibraryCandidates("Flashdance", "movie", 1983, "en");
   assert.deepEqual(same.map((entry) => entry.item.id), ["tmdb:a", "tmdb:b"], "a tie keeps the order the provider gave");
+});
+
+test("a caller that asks is told which searches failed, and can keep its query out of the log", async () => {
+  const run = async (options: Parameters<typeof service>[0], quiet = false) => {
+    const { candidates, calls } = service(options);
+    const outcome = { failed: false };
+    const found = await candidates.searchLibraryCandidates("Private words", "movie", undefined, "en", [], { outcome, quiet });
+    return { failed: outcome.failed, found: found.length, logs: JSON.stringify(calls.logs) };
+  };
+  assert.equal((await run({ tmdb: config })).failed, false, "an empty answer is an answer");
+  assert.equal((await run({ tmdb: config, throwTmdb: true })).failed, true, "although Cinemeta did answer");
+  assert.equal((await run({ throwCinemeta: true })).failed, true);
+  for (const options of [{ tmdb: config }, { tmdb: config, throwTmdb: true, throwCinemeta: true }, { addons: [] }]) {
+    assert.doesNotMatch((await run(options, true)).logs, /Private/);
+  }
 });

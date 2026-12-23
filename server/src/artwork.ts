@@ -380,7 +380,8 @@ export const framePosition = (duration?: number) => {
 
 /** One run at a time. On a Celeron, making thumbnails is the most expensive thing the server does. */
 export class ArtworkQueue {
-  private pending = new Set<string>();
+  /** How many jobs of a key wait or run. */
+  private pending = new Map<string, number>();
   private chain: Promise<void> = Promise.resolve();
 
   /** `gone` answers for a key whose library was removed while its job waited: a scan of a big
@@ -391,11 +392,14 @@ export class ArtworkQueue {
   has(key: string) { return this.pending.has(key); }
 
   run(key: string, task: () => Promise<void>) {
-    this.pending.add(key);
+    this.pending.set(key, (this.pending.get(key) ?? 0) + 1);
     this.chain = this.chain
       .then(() => this.gone(key) ? undefined : task())
       .catch((error) => log("WARN", "The artwork job failed", { key, reason: String(error).slice(0, 120) }))
-      .finally(() => { this.pending.delete(key); });
+      .finally(() => {
+        const left = this.pending.get(key)! - 1;
+        if (left) this.pending.set(key, left); else this.pending.delete(key);
+      });
     return this.chain;
   }
   get size() { return this.pending.size; }

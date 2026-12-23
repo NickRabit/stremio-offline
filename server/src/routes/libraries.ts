@@ -6,7 +6,7 @@ import { artworks } from "../artwork-cache.js";
 import { mayDownloadToLibrary } from "../downloads.js";
 import { AppError } from "../errors.js";
 import { existingFolder, folderEntries } from "../folder-access.js";
-import { activeDeparted, automaticMetadataEnabled, carveOuts, DEPARTED_MAX, departedIdIn, isInside, rootForms, libraryPath, newLibraryId, parseLibraryPath, posixBase, sameFile, toPosix, visibleLibraries, type LibraryRecord, type RootGrant } from "../libraries.js";
+import { activeDeparted, automaticMetadataEnabled, carveOuts, DEPARTED_MAX, departedIdIn, isInside, rootForms, libraryPath, newLibraryId, parseLibraryPath, posixBase, readsNfo, sameFile, toPosix, visibleLibraries, type LibraryRecord, type RootGrant } from "../libraries.js";
 import { asLibraryType, checkLibraryRemoval, checkLibraryRoot, checkRerootItems, checkRerootPaths, libraryFlag, libraryRootTaken, withLibraryRootLock } from "../library-admin.js";
 import { grantingRoot, insideGrant } from "../library-grants.js";
 import { listVideos, type WalkBudget } from "../library.js";
@@ -97,6 +97,9 @@ export function registerLibrariesRoutes(app: express.Application, deps: Librarie
     if (req.body?.autoScanMetadata !== undefined && typeof req.body.autoScanMetadata !== "boolean") {
       throw new AppError("The automatic metadata switch has to be true or false.", "err.invalidRequest", 400);
     }
+    if (req.body?.readNfo !== undefined && typeof req.body.readNfo !== "boolean") {
+      throw new AppError("The NFO switch has to be true or false.", "err.invalidRequest", 400);
+    }
     // The accounts of another library, copied in the same write that creates this one: read
     // from the state the write lands on, so a grant removed from the source meanwhile is not
     // handed back, and the source's dormant entries travel with it like any other.
@@ -140,6 +143,7 @@ export function registerLibrariesRoutes(app: express.Application, deps: Librarie
       writeArtwork: req.body?.writeArtwork === true && !health.readOnly,
       // On unless the request says otherwise, which is also what an absent field means.
       autoScanMetadata: req.body?.autoScanMetadata !== false,
+      ...(req.body?.readNfo === true ? { readNfo: true } : {}),
     };
     // Probing the folder takes long enough for the gate's answer to go stale.
     // The folder is checked afresh under the root lock, right before the write: every create,
@@ -349,6 +353,10 @@ export function registerLibrariesRoutes(app: express.Application, deps: Librarie
       }
       patch.autoScanMetadata = req.body.autoScanMetadata;
     }
+    if (req.body?.readNfo !== undefined) {
+      if (typeof req.body.readNfo !== "boolean") throw new AppError("The NFO switch has to be true or false.", "err.invalidRequest", 400);
+      patch.readNfo = req.body.readNfo;
+    }
     if (req.body?.mosaic !== undefined) patch.mosaic = req.body.mosaic !== false;
     if (req.body?.showInContinueWatching !== undefined) patch.showInContinueWatching = req.body.showInContinueWatching !== false;
     if (req.body?.showOnHome !== undefined) patch.showOnHome = req.body.showOnHome !== false;
@@ -468,11 +476,13 @@ export function registerLibrariesRoutes(app: express.Application, deps: Librarie
     // The walk depends on where a library is, what it holds and whether it is walked at all;
     // a grant, a name or a display switch is read off the record at use. Dropping the walk for
     // those made every other page wait for a fresh pass over the whole NAS.
-    const walkChanged = before.root !== after.root || before.type !== after.type || before.enabled !== after.enabled;
+    // Which files name a title is worked out with the walk, so the NFO switch counts too.
+    const nfoChanged = readsNfo(before) !== readsNfo(after);
+    const walkChanged = before.root !== after.root || before.type !== after.type || before.enabled !== after.enabled || nfoChanged;
     if (walkChanged) invalidateLibrary();
     // Only a real change to either switch drops the fingerprint: re-enabling a library whose
     // files never moved must still be walked, and a rename must not buy a run of its own.
-    if (automaticMetadataEnabled(before) !== automaticMetadataEnabled(after) || before.enabled !== after.enabled) {
+    if (automaticMetadataEnabled(before) !== automaticMetadataEnabled(after) || before.enabled !== after.enabled || nfoChanged) {
       invalidateAutoScan(after.id);
     }
     await refreshLibraryHealth();

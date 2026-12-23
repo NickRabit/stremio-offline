@@ -132,6 +132,22 @@ export function episodeTag(name: string): { season?: number; episode: number } |
   return worded ? { episode: Number(worded[1]) } : undefined;
 }
 
+const TRAILING_SEASON = new RegExp(`(?<![\\p{L}\\p{N}])(?:${[
+  `(?:${SEASON_PREFIX})[\\s._-]*\\d{1,3}`, `\\d{1,3}[\\s._-]*(?:${SEASON_SUFFIX})`,
+  `(?:${SEASON_WORD_PREFIX})[\\s._-]*(?:${ROMAN_SEASON})`, `(?:${ROMAN_SEASON})[\\s._-]*(?:${SEASON_SUFFIX})`,
+].join("|")})[\\s._-]*$`, "iu");
+/** What the video of a show writes in front of its episode number, which is where a release puts
+ *  the show. A number with no episode word is `loose`: the words before it may as well be the
+ *  name of the episode. */
+export function beforeEpisode(relative: string): { name: string; loose: boolean } | undefined {
+  const stem = posixBase(relative).replace(/\.[^.]+$/, "");
+  const tag = TAGGED_EPISODE.exec(stem) ?? CROSS_EPISODE.exec(stem) ?? WORDED_EPISODE.exec(stem);
+  const end = tag?.index ?? looseEpisodeNumbers(stem, seasonFolderOf(relative))?.at;
+  if (!end) return undefined;
+  const name = stem.slice(0, end).replace(TRAILING_SEASON, "").replace(/[\s._-]+$/, "");
+  return name ? { name, loose: !tag } : undefined;
+}
+
 /** A folder named for the one episode it holds: "1x01 - Strange Love", "Show.S02E03", "Ep 5". */
 function isEpisodeFolderName(name: string): boolean {
   return episodeTag(name) !== undefined;
@@ -150,22 +166,22 @@ function seasonFolderOf(relative: string): number | null {
 /** The season and episode a whole-show file name writes without a season folder or an
  *  episode word: "Moonlight - 101" (compact SEE), "Okupace-01-Duben-2015" (a padded number
  *  behind the title), "true.blood.0302" and "01-Velký plán" (leading numbers). Years are
- *  never episode numbers. */
-function looseEpisodeNumbers(name: string, seasonFolder: number | null): { season?: number; episode: number } | undefined {
+ *  never episode numbers. `at` is where the number begins. */
+function looseEpisodeNumbers(name: string, seasonFolder: number | null): { season?: number; episode: number; at: number } | undefined {
   const compact = COMPACT_EPISODE.exec(name);
   if (compact) {
     const value = Number(compact[1]);
-    if (value >= 101 && value <= 999 && value % 100 >= 1) return { season: Math.floor(value / 100), episode: value % 100 };
+    if (value >= 101 && value <= 999 && value % 100 >= 1) return { season: Math.floor(value / 100), episode: value % 100, at: compact.index };
   }
   const compactFour = COMPACT_FOUR_EPISODE.exec(name);
   if (compactFour) {
     const episode = Number(compactFour[2]);
-    if (episode >= 1) return { season: Number(compactFour[1]), episode };
+    if (episode >= 1) return { season: Number(compactFour[1]), episode, at: compactFour.index };
   }
   // Only inside the season folder it repeats: a bare "6-15" elsewhere is not a number.
   if (seasonFolder != null) {
     const pair = PAIRED_EPISODE.exec(name);
-    if (pair && Number(pair[1]) === seasonFolder && Number(pair[2]) >= 1) return { season: seasonFolder, episode: Number(pair[2]) };
+    if (pair && Number(pair[1]) === seasonFolder && Number(pair[2]) >= 1) return { season: seasonFolder, episode: Number(pair[2]), at: pair.index };
   }
   const pattern = new RegExp(LOOSE_EPISODE.source, "g");
   for (let match = pattern.exec(name); match; match = pattern.exec(name)) {
@@ -175,14 +191,14 @@ function looseEpisodeNumbers(name: string, seasonFolder: number | null): { seaso
     // The token has to follow a title, or "01 - Name" would read as its own title. In a show
     // that keeps no season folder a leading number counts instead ("01-Velký plán").
     if (/[\p{L}\p{N}]/u.test(name.slice(0, start)) || (start === 0 && seasonFolder == null)) {
-      return { episode: Number(digits) };
+      return { episode: Number(digits), at: match.index };
     }
   }
   // "Malá Velká Británie v USA 3": the episode number at the end need not be padded.
   const trailing = TRAILING_EPISODE.exec(name);
   const trailingStart = trailing ? trailing.index + trailing[0].length - trailing[1]!.length : 0;
   if (trailing && /[\p{L}\p{N}]/u.test(name.slice(0, trailingStart)) && !YEAR_NUMBER.test(trailing[1]!)) {
-    return { episode: Number(trailing[1]) };
+    return { episode: Number(trailing[1]), at: trailing.index };
   }
   return undefined;
 }
@@ -207,6 +223,7 @@ export function numberedEpisode(relative: string, options: { loose?: boolean } =
 }
 
 export const isVideo = (filename: string) => VIDEO.has(path.extname(filename).toLowerCase());
+export const isNfo = (filename: string) => path.extname(filename).toLowerCase() === ".nfo";
 
 /** The path must not lead outside the download directory, not even through a symlink.
  *  `relative` is a POSIX key; the separator is converted only here, at the syscall. */
@@ -426,18 +443,20 @@ export async function listVideosChecked(root: string, exclude?: ReadonlySet<stri
   return { files, complete: report.complete };
 }
 
-export interface LibraryWalk { files: FoundFile[]; cut: string[] }
+/** `nfo` lists the `.nfo` files passed on the way. They are kept apart from the videos: nothing
+ *  that lists, counts or groups titles may see them. */
+export interface LibraryWalk { files: FoundFile[]; cut: string[]; nfo: string[] }
 
 /** The same walk as `listVideos`, naming the folders the depth cap left unread, so an index
  *  built from it can tell a complete folder from one with a branch cut off. */
 export async function walkLibrary(root: string, exclude?: ReadonlySet<string>): Promise<LibraryWalk> {
-  const report = { complete: true, cut: [] as string[] };
+  const report = { complete: true, cut: [] as string[], nfo: [] as string[] };
   const files = await walkVideos(root, "", 0, exclude, limiter(WALK_CONCURRENCY), report);
-  return { files, cut: report.cut };
+  return { files, cut: report.cut, nfo: report.nfo.sort() };
 }
 
 /** The unbounded walk, several calls in flight, answering in the order a sequential one would. */
-async function walkVideos(root: string, relative: string, depth: number, exclude: ReadonlySet<string> | undefined, slot: ReturnType<typeof limiter>, report?: { complete: boolean; cut?: string[] }): Promise<FoundFile[]> {
+async function walkVideos(root: string, relative: string, depth: number, exclude: ReadonlySet<string> | undefined, slot: ReturnType<typeof limiter>, report?: { complete: boolean; cut?: string[]; nfo?: string[] }): Promise<FoundFile[]> {
   if (depth > 8) { report?.cut?.push(relative); return []; }
   let entries;
   try { entries = await slot(() => readdir(path.join(root, toFs(relative)), { withFileTypes: true })); }
@@ -446,6 +465,7 @@ async function walkVideos(root: string, relative: string, depth: number, exclude
     if (entry.name.startsWith(".")) return [];
     const next = posixJoin(relative, entry.name);
     if (entry.isDirectory()) return exclude?.has(next) ? [] : walkVideos(root, next, depth + 1, exclude, slot, report);
+    if (report?.nfo && isNfo(entry.name) && (entry.isFile() || entry.isSymbolicLink())) report.nfo.push(next);
     if (!entry.isFile() || !isVideo(entry.name)) return [];
     try {
       const info = await slot(() => stat(path.join(root, toFs(next))));
@@ -459,15 +479,17 @@ async function walkVideos(root: string, relative: string, depth: number, exclude
 }
 
 /** A cheap stamp of the whole tree. The automatic scan compares it before doing anything,
- *  so an unchanged library asks the catalogues nothing. */
-export function libraryFingerprint(files: FoundFile[]): string {
+ *  so an unchanged library asks the catalogues nothing. `nfo` is given for a library that reads
+ *  NFO files: a new one is news even when no video changed. */
+export function libraryFingerprint(files: FoundFile[], nfo?: string[]): string {
   let size = 0;
   let newest = "";
   for (const file of files) {
     size += file.size;
     if (file.modified > newest) newest = file.modified;
   }
-  return `${files.length}:${size}:${newest}`;
+  const videos = `${files.length}:${size}:${newest}`;
+  return nfo ? `${videos}:${createHash("sha1").update(nfo.join("\n")).digest("hex")}` : videos;
 }
 
 /** One folder is one title. Several files in it are versions or episodes of the same thing, not separate items. */

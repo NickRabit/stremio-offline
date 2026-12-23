@@ -71,6 +71,17 @@ test("the answer carries the folder the root really is", async (t) => {
   assert.equal((await probe.probe(missing)).realRoot, path.resolve(missing), "a root that cannot be reached is answered as it is spelled");
 });
 
+test("a root that may not be listed is still answered as the folder it really is", async (t) => {
+  const dir = await temp(t);
+  const target = path.join(dir, "Media");
+  const link = path.join(dir, "alias");
+  await mkdir(target);
+  await symlink(target, link, "junction");
+  const health = await createLibraryProbe({ list: async () => { throw new Error("EACCES"); } }).probe(link);
+  assert.equal(health.unreachable, true);
+  assert.equal(health.realRoot, await realpath(target), "another library keeps out of it by that path");
+});
+
 test("the fold is read off the volume, not off the platform", async (t) => {
   const dir = await temp(t);
   const probe = createLibraryProbe();
