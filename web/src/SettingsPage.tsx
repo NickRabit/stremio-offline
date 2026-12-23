@@ -516,7 +516,7 @@ function HomeNetworkSettings({ settings, restricted, onSave }: { settings: AppSe
  *  held upright keeps the app's sidebar, and the two columns left beside it are too narrow. */
 const SETTINGS_NARROW_QUERY = "(max-width: 900px)";
 
-export function SettingsPage({ build, restricted = false, settings, deviceStreamSort, onDeviceStreamSort, deviceStreamSortAway, onDeviceStreamSortAway, search, onSearch, languages, libraries = [], addons, session, onSession, onSave, onImported, onLibrariesChanged, onAddonsChanged, onSignInHere, onNotify, onError, sourceProfiles, onSourceProfilesChanged, onAccountSettingsChanged }: { onSourceProfilesChanged?: () => void; onAccountSettingsChanged?: () => void; build: BuildInfo | null; restricted?: boolean; settings: AppSettings; deviceStreamSort?: string | null; onDeviceStreamSort?: (value: string | null) => void; deviceStreamSortAway?: string | null; onDeviceStreamSortAway?: (value: string | null) => void; search: SearchState | null; onSearch: (state: SearchState) => void; languages: Array<{ code: string; name: string }>; libraries?: LibraryView[]; addons: Addon[]; session: Session; onSession: (session: Session) => void; onSave: (patch: SettingsPatch) => Promise<void>; onImported: (backup: unknown) => Promise<void>; onLibrariesChanged: () => void; onAddonsChanged: () => Promise<void>; onSignInHere?: (username: string) => void; onNotify: (message: string) => void; onError: (error: unknown) => void; sourceProfiles: SourceProfile[] | null }) {
+export function SettingsPage({ build, restricted = false, settings, deviceStreamSort, onDeviceStreamSort, deviceStreamSortAway, onDeviceStreamSortAway, search, onSearch, languages, libraries = [], addons, session, onSession, onSave, onImported, onLibrariesChanged, onAddonsChanged, onSignInHere, onNotify, onError, sourceProfiles, onSourceProfilesChanged, onAccountSettingsChanged }: { onSourceProfilesChanged?: () => void; onAccountSettingsChanged?: () => void; build: BuildInfo | null; restricted?: boolean; settings: AppSettings; deviceStreamSort?: string | null; onDeviceStreamSort?: (value: string | null) => void; deviceStreamSortAway?: string | null; onDeviceStreamSortAway?: (value: string | null) => void; search: SearchState | null; onSearch: (state: SearchState) => void; languages: Array<{ code: string; name: string }>; libraries?: LibraryView[]; addons: Addon[]; session: Session; onSession: (session: Session) => void; onSave: (patch: SettingsPatch) => Promise<void>; onImported: (backup: unknown) => Promise<string | undefined>; onLibrariesChanged: () => void; onAddonsChanged: () => Promise<void>; onSignInHere?: (username: string) => void; onNotify: (message: string) => void; onError: (error: unknown) => void; sourceProfiles: SourceProfile[] | null }) {
   const { t, locale, setLocale } = useI18n();
   const away = useNetworkAway();
   const { chosen: chosenUiScale, effective: effectiveUiScaleValue } = useUiScale();
@@ -700,8 +700,8 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
       let backup: unknown;
       try { backup = JSON.parse(await file.text()); }
       catch { throw new Error(t("settings.importNotJson")); }
-      await onImported(backup);
-      onNotify(t("settings.imported"));
+      const remapped = await onImported(backup);
+      onNotify([t("settings.imported"), remapped].filter(Boolean).join(" "));
     } catch (error) { onError(error); }
     finally { setBackupBusy(false); }
   };

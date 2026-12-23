@@ -103,7 +103,7 @@ const render = async (
       deviceStreamSortAway={deviceStreamSortAway} onDeviceStreamSortAway={onDeviceStreamSortAway}
       onSearch={vi.fn()} languages={[{ code: "en", name: "English" }]} libraries={[]} addons={addonFixtures}
       session={{ username: "bob", role, ...sessionOver }} onSession={vi.fn()} onSave={onSave} sourceProfiles={profiles}
-      onImported={vi.fn(() => Promise.resolve())} onLibrariesChanged={vi.fn()} onAddonsChanged={onAddonsChanged}
+      onImported={vi.fn(async () => undefined)} onLibrariesChanged={vi.fn()} onAddonsChanged={onAddonsChanged}
       onNotify={vi.fn()} onError={vi.fn()}/>);
   });
   return { onSave, onDeviceStreamSort, onDeviceStreamSortAway, onAddonsChanged };

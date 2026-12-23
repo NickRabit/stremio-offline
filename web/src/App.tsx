@@ -5310,8 +5310,8 @@ export function App() {
         setSelectedCatalog("");
         // Rules that named a library of the machine the backup came from are pointed at this
         // instance's own, or at the default; say how many had to move.
-        if (restored.remapped) notify(t("settings.importRemapped", { count: restored.remapped }));
         await refresh(true);
+        return restored.remapped ? t("settings.importRemapped", { count: restored.remapped }) : undefined;
       }} onNotify={notify} onError={fail}/></Suspense></LazyScreenBoundary>}
       </>}</ViewBoundary>
     </main>
