@@ -60,6 +60,7 @@ import cz.stremiooffline.tv.ui.sessionImageLoader
 import cz.stremiooffline.tv.ui.theme.Tokens
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.serialization.json.jsonPrimitive
 
 private const val DownloadsRefreshMs = 3_000L
 
@@ -105,7 +106,8 @@ fun DownloadsScreen(api: TvApi, active: Boolean = true) {
     }
   }
 
-  val jobs = activeJobs(allJobs)
+  val running = activeJobs(allJobs)
+  val jobs = listedJobs(allJobs)
   val currentJobs by rememberUpdatedState(jobs)
   val jobIds = jobs.map { it.id }
   LaunchedEffect(jobIds) {
@@ -122,7 +124,7 @@ fun DownloadsScreen(api: TvApi, active: Boolean = true) {
       .testTag(TagDownloadsScreen)
       .padding(horizontal = Tokens.SafeX, vertical = Tokens.SafeY),
   ) {
-    DownloadsHeader(jobs.size, speed)
+    DownloadsHeader(running.size, speed)
     Box(Modifier.weight(1f).fillMaxWidth()) {
       when {
         loadFailed -> Text(
@@ -265,15 +267,15 @@ private fun DownloadRow(
           StatusChip(job)
         }
         Text(
-          activeDetail(job, libraryName),
+          detailOf(job, libraryName),
           color = Tokens.Muted,
           fontSize = 12.5.sp,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
-        ProgressBar(job)
+        if (job.status != "failed") ProgressBar(job)
       }
-      DownloadNumbers(job)
+      if (job.status != "failed") DownloadNumbers(job)
     }
   }
 }
@@ -303,6 +305,7 @@ private fun StatusChip(job: DownloadDto) {
   val color = when (job.status) {
     "downloading" -> Tokens.Green
     "waiting" -> Tokens.Gold
+    "failed" -> Tokens.Red
     else -> Tokens.Muted
   }
   Box(
@@ -367,7 +370,12 @@ private fun DownloadNumbers(job: DownloadDto) {
 }
 
 @Composable
-private fun activeDetail(job: DownloadDto, libraryName: String?): String {
+private fun detailOf(job: DownloadDto, libraryName: String?): String {
+  if (job.status == "failed") {
+    val reason = failureRes(job) ?: return libraryName.orEmpty()
+    // The one value these texts name; the others take none and ignore it.
+    return stringResource(reason, job.errorVars?.get("status")?.jsonPrimitive?.content.orEmpty())
+  }
   if (job.status == "waiting") return stringResource(R.string.downloads_waiting_debrid)
   if (job.status == "checking" && job.total == null) return ""
   val received = formatSize(job.received) ?: "0 kB"

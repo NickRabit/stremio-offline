@@ -185,6 +185,18 @@
   <string name="downloads_status_downloading">Stahuji</string>
   <string name="downloads_status_paused">Pozastaveno</string>
   <string name="downloads_status_failed">Chyba</string>
+  <string name="err_no_matching_source">Nenašel se žádný vyhovující zdroj.</string>
+  <string name="err_source_http">Zdroj odpověděl chybou HTTP %1$s.</string>
+  <string name="err_source_connection_lost">Spojení se zdrojem se nedaří navázat nebo udržet.</string>
+  <string name="err_source_stalled">Zdroj přestal posílat data.</string>
+  <string name="err_no_space">Na disku není místo.</string>
+  <string name="err_quota_spent">Vyčerpaná disková kvóta.</string>
+  <string name="err_download_incomplete">Stažený soubor není celý.</string>
+  <string name="err_library_not_writable">Do knihovny nejde zapisovat.</string>
+  <string name="err_chosen_library_gone">Knihovna zvolená pro toto stahování už neexistuje.</string>
+  <string name="err_debrid_timeout">Real-Debrid torrent nedokončil včas.</string>
+  <string name="err_media_server_unavailable">Mediální server není dostupný.</string>
+  <string name="err_storage_unresponsive">Úložiště neodpovídá.</string>
   <string name="downloads_empty_active">Právě neprobíhá žádné stahování.</string>
   <plurals name="tv_downloads_running">
     <item quantity="one">%1$s právě běží</item>
@@ -227,7 +239,7 @@
   <string name="lists_add_to_title">Přidat „%1$s“ do seznamu</string>
   <string name="title_status_action">Stav</string>
   <string name="title_status_menu">Stav titulu</string>
-  <string name="title_status_watching">Sleduji</string>
+  <string name="title_status_watching">Rozkoukáno</string>
   <string name="title_status_planned">Plánuji</string>
   <string name="title_status_finished">Dokončeno</string>
   <string name="title_status_dropped">Zahozeno</string>

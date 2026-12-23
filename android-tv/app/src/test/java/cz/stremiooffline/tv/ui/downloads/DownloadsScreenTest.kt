@@ -19,6 +19,7 @@ import cz.stremiooffline.tv.R
 import cz.stremiooffline.tv.data.DownloadDto
 import cz.stremiooffline.tv.data.DownloadsResponseDto
 import cz.stremiooffline.tv.ui.FakeTvApi
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -67,14 +68,33 @@ class DownloadsScreenTest {
     compose.onNodeWithTag(TagDownloadRow + "waiting").assertExists()
     compose.onNodeWithTag(TagDownloadRow + "queued").assertDoesNotExist()
     compose.onNodeWithTag(TagDownloadRow + "paused").assertDoesNotExist()
-    compose.onNodeWithTag(TagDownloadRow + "failed").assertDoesNotExist()
+    compose.onNodeWithTag(TagDownloadRow + "failed").assertExists()
     compose.onNodeWithTag(TagDownloadRow + "completed").assertDoesNotExist()
 
     compose.onNodeWithTag(TagDownloadsFooter).assertExists()
     compose.onNodeWithText(context.getString(R.string.downloads_status_queued)).assertExists()
     compose.onNodeWithText(context.getString(R.string.downloads_status_paused)).assertExists()
-    compose.onNodeWithText(context.getString(R.string.downloads_status_failed)).assertExists()
+    compose.onAllNodesWithText(context.getString(R.string.downloads_status_failed)).assertCountEquals(2)
     compose.onAllNodesWithText("1").assertCountEquals(3)
+  }
+
+  @Test
+  fun `a failed job names its reason, and an unknown one stays without English`() {
+    val api = FakeTvApi()
+    api.downloadsValue = DownloadsResponseDto(
+      listOf(
+        job("odd", status = "failed", order = 0).copy(errorKey = "err.somethingNew"),
+        job("gone", status = "failed", order = 1)
+          .copy(errorKey = "err.sourceHttp", errorVars = mapOf("status" to JsonPrimitive(404))),
+        job("running", order = 2),
+      ),
+    )
+    mount(api)
+
+    fun top(id: String) = compose.onNodeWithTag(TagDownloadRow + id).fetchSemanticsNode().positionInRoot.y
+    org.junit.Assert.assertTrue(top("running") < top("odd") && top("odd") < top("gone"))
+    compose.onNodeWithText(context.getString(R.string.err_source_http, "404")).assertExists()
+    compose.onNodeWithText("err.somethingNew").assertDoesNotExist()
   }
 
   @Test
