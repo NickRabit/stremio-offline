@@ -8,7 +8,23 @@ const ANSWER_MS = 500;
 
 const visible = (node: Element) => node.checkVisibility ? node.checkVisibility() : node.getClientRects().length > 0;
 const topmost = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)].filter(visible).at(-1);
-const inside = () => Boolean((history.state as { inside?: boolean } | null)?.inside);
+/** How many levels above the root the current history entry stands. */
+const level = () => Number((history.state as { inside?: number | boolean } | null)?.inside ?? 0);
+
+/** A page kept under another one still has its steps to take, though none of them can be seen. */
+const counted = (control: HTMLElement) => {
+  if (visible(control)) return true;
+  const covered = control.closest("[data-covered]");
+  if (!covered) return false;
+  for (let node: HTMLElement | null = control; node && node !== covered; node = node.parentElement) {
+    if (getComputedStyle(node).display === "none") return false;
+  }
+  return true;
+};
+/** `data-back` may say how many steps its control still has ahead; without a number it is one. */
+const controlLevels = () => [...document.querySelectorAll<HTMLElement>("[data-back]")]
+  .reduce((sum, control) => counted(control) ? sum + (Number(control.dataset.back) || 1) : sum, 0);
+const layers = () => [...document.querySelectorAll<HTMLElement>(`${MODALS},${MENUS}`)].filter(visible).length;
 
 const escape = (layer: HTMLElement) => {
   const focused = document.activeElement;
@@ -19,10 +35,13 @@ const escape = (layer: HTMLElement) => {
 /** The device's own Back -- Android's button, the browser's arrow, a swipe from the edge -- takes the
  *  step the page's back button or Escape would, and only leaves the application from its root.
  *
- *  Anywhere but at the root the page stands on one history entry of its own. Back leaves that entry,
- *  the page takes its step and goes forward to the same entry again, so it never has to know how many
- *  steps there are. The entry is only ever added after a tap: browsers skip entries a page adds by
- *  itself, but not a way forward to one that is already there.
+ *  Every level has a history entry of its own, so that the picture Safari shows during a swipe is
+ *  the page Back leads to. With one entry for all of them it was the page the first one was opened
+ *  from, held for three seconds whenever that page was much larger than the one returned to.
+ *
+ *  Entries are only ever added after a tap: browsers skip entries a page adds by itself. The levels
+ *  are counted from what is on the page, and a count that turns out wrong is put right by moving to
+ *  the entry that matches: Back still takes one step, only its picture may be of another page.
  *
  *  `enabled` is undefined until it is known whether anybody is signed in. */
 export function useSystemBack({ view, root, enabled, goRoot }: {
@@ -38,33 +57,45 @@ export function useSystemBack({ view, root, enabled, goRoot }: {
 
   useEffect(() => {
     // The sign-in page has nowhere deeper to come back from.
-    if (enabled === false && inside()) history.back();
+    if (enabled === false && level()) history.go(-level());
     if (!enabled) return;
     let tapped = false;
     /** Moves of this hook's own whose popstate has yet to come. */
     let ours = 0;
+    /** The highest entry known to exist, so that one ahead can be returned to without adding it. */
+    let highest = level();
+    /** The entry stood on before the popstate being answered. */
+    let at = level();
+    let stepping = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let unanswered: ReturnType<typeof setTimeout> | undefined;
-    const move = (by: 1 | -1, again = true) => {
+    const move = (by: number, again = true) => {
       ours += 1;
       history.go(by);
       clearTimeout(unanswered);
       unanswered = setTimeout(() => {
         if (!ours) return;
         ours = 0;
-        if (by === 1 && again && !inside() && deeper()) move(1, false);
+        if (again && target() !== level()) move(target() - level(), false);
         else later();
       }, ANSWER_MS);
     };
-    const deeper = () => latest.current.view !== latest.current.root || Boolean(topmost(`${MODALS},${MENUS},[data-back]`));
-    // Before the change is painted: Safari shows the picture it takes now during a swipe back.
+    const depth = () => (latest.current.view !== latest.current.root ? 1 : 0) + controlLevels() + layers();
+    /** The entry to stand on: the page's own level, or the nearest one there is. */
+    const target = () => Math.min(depth(), highest);
+    // Before the change is painted: Safari takes the picture of the page being left now.
     const enter = () => {
-      if (tapped && !ours && !inside() && deeper()) history.pushState({ inside: true }, "");
+      if (!tapped || ours) return;
+      for (let next = level() + 1, last = depth(); next <= last; next++) {
+        history.pushState({ inside: next }, "");
+        highest = at = next;
+      }
     };
+    const match = () => { if (!ours && target() !== level()) move(target() - level()); };
     const settle = () => {
       timer = undefined;
       enter();
-      if (!ours && inside() && !deeper()) move(-1);
+      match();
     };
     // Not put off by further changes: a page that keeps redrawing would never settle.
     const later = () => {
@@ -73,6 +104,8 @@ export function useSystemBack({ view, root, enabled, goRoot }: {
     };
     check.current = later;
     const onTap = () => {
+      // The page's own back button is pressed for the viewer, who touched nothing.
+      if (stepping) return;
       tapped = true;
       timer ??= setTimeout(settle, SETTLE_MS);
     };
@@ -89,12 +122,17 @@ export function useSystemBack({ view, root, enabled, goRoot }: {
     // Brought back from the browser's own cache: whatever was on its way then is gone.
     const onShow = (event: PageTransitionEvent) => { if (event.persisted) { ours = 0; later(); } };
     const onPop = () => {
+      const from = at;
+      at = level();
       if (ours) ours -= 1;
-      else if (!inside() && deeper()) {
-        // At once, so that a second Back pressed right after the first finds the entry again.
-        move(1);
-        step();
+      else if (at < from && depth() > at) {
         tapped = false;
+        stepping = true;
+        step();
+        stepping = false;
+        // When there is more to close than was counted, or a window stayed open, the entry is needed
+        // at once: a second Back pressed right after the first must not leave the application.
+        queueMicrotask(() => { if (target() > level()) match(); });
       }
       later();
     };

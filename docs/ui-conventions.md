@@ -54,9 +54,16 @@ So a new back control needs the `data-back` attribute, a new dialog needs
 `aria-modal="true"`, a new menu `role="menu"`, and the last two have to close on Escape
 wherever the focus is inside them.
 
-Anywhere but at the root the page stands on one history entry of its own, added by a
-tap, and returns to it after each step. Never add an entry without a tap: browsers skip
-those, and Playwright's `goBack` does not, so it cannot show that mistake.
+Every level has a history entry of its own: the section, each folder, title, row and
+person opened over it, a dialog, a menu. Safari shows a picture of the entry a swipe leads
+to and holds it until the page is at least half as large as the one in the picture, or for
+three seconds; with one entry for all levels that picture was Home. The levels are counted
+from the page, so a back control that has several steps ahead says how many
+(`data-back={stack.length}`), and a page kept mounted under another one carries
+`data-covered`. A wrong count is put right by itself, but costs the right picture.
+
+Entries are added by a tap only. Browsers skip those a page adds by itself, and
+Playwright's `goBack` does not, so it cannot show that mistake.
 
 ## Safe areas
 
