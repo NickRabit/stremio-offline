@@ -1,7 +1,21 @@
+/** A spreadsheet writes the list separator of its own language, a semicolon where the comma is the
+ *  decimal point. The first line names the columns, so whichever it uses more is the separator. */
+function separatorOf(source: string): string {
+  const counts = new Map([[",", 0], [";", 0], ["\t", 0]]);
+  let quoted = false;
+  for (const character of source) {
+    if (character === '"') quoted = !quoted;
+    else if (!quoted && (character === "\n" || character === "\r")) break;
+    else if (!quoted && counts.has(character)) counts.set(character, counts.get(character)! + 1);
+  }
+  return [...counts].reduce((best, next) => next[1] > best[1] ? next : best)[0];
+}
+
 export function parseCsv(text: string, opts: { maxRows?: number } = {}): string[][] {
   const maxRows = opts.maxRows === undefined ? Number.POSITIVE_INFINITY : Math.max(0, Math.floor(opts.maxRows));
   if (!maxRows) return [];
   const source = text.startsWith("\uFEFF") ? text.slice(1) : text;
+  const separator = separatorOf(source);
   const rows: string[][] = [];
   let row: string[] = [];
   let field = "";
@@ -42,7 +56,7 @@ export function parseCsv(text: string, opts: { maxRows?: number } = {}): string[
       index += 1;
       continue;
     }
-    if (character === ",") {
+    if (character === separator) {
       row.push(field);
       field = "";
       rowTouched = true;
