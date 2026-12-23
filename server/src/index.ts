@@ -2650,12 +2650,17 @@ const grantRows = async () => Promise.all(libraryGrants().map(async (grant) => (
 
 /** Titles, files and bytes per library, taken from the walks the listing already caches. */
 const libraryStats = async (read?: WalkRead) => {
-  const [entries, files] = await Promise.all([libraryEntries(read), libraryFiles(read)]);
+  const [entries, files, units] = await Promise.all([libraryEntries(read), libraryFiles(read), libraryUnits(read)]);
   const stats = new Map<string, { titles: number; files: number; bytes: number }>();
   for (const library of store.libraries()) stats.set(library.id, { titles: 0, files: 0, bytes: 0 });
   for (const entry of entries) {
     const stat = stats.get(parseLibraryPath(entry.key)?.libraryId ?? "");
-    if (stat) { stat.titles += 1; stat.bytes += entry.size; }
+    if (stat) stat.bytes += entry.size;
+  }
+  // Counted by title, not by top-level entry: a "Films" folder is one entry and holds hundreds.
+  for (const unit of units) {
+    const stat = stats.get(parseLibraryPath(unit.key)?.libraryId ?? "");
+    if (stat) stat.titles += 1;
   }
   for (const file of files) {
     const stat = stats.get(parseLibraryPath(file.relative)?.libraryId ?? "");
