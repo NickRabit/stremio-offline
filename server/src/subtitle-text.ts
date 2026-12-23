@@ -67,7 +67,7 @@ const assText = (raw: string): string => {
 
 /** Only what WebVTT would misread: TV apps installed earlier show entities as they are. */
 const vttText = (text: string): string =>
-  text.replace(/&(?=#?\w+;)/g, "&amp;").replace(/</g, "&lt;").replace(/-->/g, "--&gt;");
+  text.replace(/&(?=#?\w+;)/g, "&amp;").replace(/</g, "&lt;").replaceAll("-->", "--&gt;");
 
 /** The `[Events]` of an ASS or SSA file as WebVTT, in the order they are shown. Signs are often
  *  drawn as several identical layers, which read as one line. */
