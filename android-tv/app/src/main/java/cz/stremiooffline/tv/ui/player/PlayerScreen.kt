@@ -217,6 +217,7 @@ fun PlayerScreen(
   // next start restarts that episode instead of the title the player was opened on.
   var currentTarget by remember(target) { mutableStateOf(target) }
   var loadedUrl by remember(exoPlayer) { mutableStateOf<String?>(null) }
+  var loadedSession by remember(exoPlayer) { mutableStateOf<String?>(null) }
   var playerStartAt by remember { mutableStateOf<Double?>(null) }
   var playing by remember { mutableStateOf(false) }
   // The intent to play: true from the start, so the OSD offers Pause while the video is still buffering.
@@ -1082,6 +1083,9 @@ fun PlayerScreen(
 
   LaunchedEffect(exoPlayer, state.revision) {
     val url = state.url?.let(api::url) ?: return@LaunchedEffect
+    // A seek inside what is already loaded leaves the pause alone; anything newly opened plays.
+    val moved = loadedUrl != null && loadedSession == state.sessionId
+    loadedSession = state.sessionId
     if (url != loadedUrl) {
       loadedUrl = url
       if (state.playlist) {
@@ -1099,7 +1103,7 @@ fun PlayerScreen(
     val target = playerStartAt ?: state.target
     exoPlayer.seekTo(playerStartMs(target, state))
     playerStartAt = null
-    exoPlayer.playWhenReady = !startPaused
+    if (startPaused || !moved) exoPlayer.playWhenReady = !startPaused
     startPaused = false
     applyTracks()
   }
