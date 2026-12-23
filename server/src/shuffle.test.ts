@@ -56,6 +56,13 @@ test("versions of one bound title are one unit and known extras are left out", (
   ]);
 });
 
+test("a film of a movie library is never numbered like an episode", () => {
+  const [unit] = shuffleUnits("lib_ab12cd34", ["Film S01E02.mkv"], {}, {}, "movie");
+  assert.doesNotMatch(unit!.title, /S1 · E2/);
+  const [mixed] = shuffleUnits("lib_ab12cd34", ["Show S01E02.mkv"], {}, {}, "mixed");
+  assert.equal(mixed!.title, "Show · S1 · E2");
+});
+
 test("previous and next walk the played titles", async () => {
   const sessions = new ShuffleSessions({ randomInt: () => 0 });
   const units: ShuffleUnit[] = ["One", "Two", "Three"].map((title) => ({ title, files: [`${title}.mkv`] }));

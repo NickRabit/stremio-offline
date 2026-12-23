@@ -171,8 +171,12 @@ export async function reloadOnceListed(
   position: () => number,
   cancelled: () => boolean,
   read: (url: string) => Promise<string> = async (url) => {
-    const response = await fetch(url, { cache: "no-store" });
-    return response.ok ? response.text() : "";
+    const late = new AbortController();
+    const timer = setTimeout(() => late.abort(), 4_000);
+    try {
+      const response = await fetch(url, { cache: "no-store", signal: late.signal });
+      return response.ok ? await response.text() : "";
+    } finally { clearTimeout(timer); }
   },
   delay: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 ): Promise<void> {

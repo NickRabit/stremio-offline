@@ -3404,6 +3404,7 @@ describe("Player keyboard focus", () => {
       await render();
       const player = host.querySelector<HTMLElement>(".player-overlay")!;
       expect(document.activeElement).toBe(player);
+      expect(player.getAttribute("aria-label")).toBeTruthy();
       await act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })); });
       expect(player.contains(document.activeElement)).toBe(true);
       expect(document.activeElement).not.toBe(player);
