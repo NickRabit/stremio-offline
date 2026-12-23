@@ -734,7 +734,7 @@
   <string name="film_series_watched">Pozreté</string>
   <string name="film_series_unreleased">Ešte nevyšlo</string>
   <string name="film_series_unknown">Dostupnosť sa nepodarilo overiť</string>
-  <string name="film_series_missing">Nie je k dispozícii</string>
+  <string name="film_series_missing">Nie je v knižnici</string>
   <string name="detail_role_director">Réžia</string>
   <string name="detail_role_creator">Tvorca</string>
   <string name="detail_role_writer">Scenár</string>

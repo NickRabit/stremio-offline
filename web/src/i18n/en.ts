@@ -577,7 +577,7 @@ export const en = {
   "filmSeries.watched": "Watched",
   "filmSeries.unreleased": "Not released yet",
   "filmSeries.unknown": "Availability could not be checked",
-  "filmSeries.missing": "Not available",
+  "filmSeries.missing": "Not in library",
   "filmSeries.group": "Group film series",
   "filmSeries.films": { one: "1 film", other: "{count} films" },
   "filmSeries.full": "Whole series",

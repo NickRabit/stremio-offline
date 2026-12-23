@@ -522,7 +522,7 @@ export const ptBR: Catalog = {
   "filmSeries.watched": "Assistido",
   "filmSeries.unreleased": "Ainda não lançado",
   "filmSeries.unknown": "Não foi possível verificar a disponibilidade",
-  "filmSeries.missing": "Indisponível",
+  "filmSeries.missing": "Fora da biblioteca",
   "filmSeries.group": "Agrupar sagas",
   "filmSeries.films": { one: "{count} filme", other: "{count} filmes" },
   "filmSeries.full": "Saga completa",

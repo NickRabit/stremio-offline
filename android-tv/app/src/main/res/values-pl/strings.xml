@@ -734,7 +734,7 @@
   <string name="film_series_watched">Obejrzany</string>
   <string name="film_series_unreleased">Jeszcze nie wydany</string>
   <string name="film_series_unknown">Nie udało się sprawdzić dostępności</string>
-  <string name="film_series_missing">Niedostępny</string>
+  <string name="film_series_missing">Brak w bibliotece</string>
   <string name="detail_role_director">Reżyseria</string>
   <string name="detail_role_creator">Twórca</string>
   <string name="detail_role_writer">Scenariusz</string>

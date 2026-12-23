@@ -700,7 +700,7 @@
   <string name="film_series_watched">Vista</string>
   <string name="film_series_unreleased">Aún no estrenada</string>
   <string name="film_series_unknown">No se pudo comprobar la disponibilidad</string>
-  <string name="film_series_missing">No disponible</string>
+  <string name="film_series_missing">No está en la biblioteca</string>
   <string name="detail_role_director">Dirección</string>
   <string name="detail_role_creator">Creado por</string>
   <string name="detail_role_writer">Guion</string>

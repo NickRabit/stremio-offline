@@ -522,7 +522,7 @@ export const ru: Catalog = {
   "filmSeries.watched": "Просмотрен",
   "filmSeries.unreleased": "Ещё не вышел",
   "filmSeries.unknown": "Не удалось проверить доступность",
-  "filmSeries.missing": "Недоступен",
+  "filmSeries.missing": "Нет в библиотеке",
   "filmSeries.group": "Группировать серии фильмов",
   "filmSeries.films": { one: "{count} фильм", few: "{count} фильма", many: "{count} фильмов", other: "{count} фильма" },
   "filmSeries.full": "Вся серия",

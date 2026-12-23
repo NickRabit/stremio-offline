@@ -572,7 +572,7 @@ export const cs: Catalog = {
   "filmSeries.watched": "Zhlédnuto",
   "filmSeries.unreleased": "Ještě nevyšlo",
   "filmSeries.unknown": "Dostupnost se nepodařilo ověřit",
-  "filmSeries.missing": "Není k dispozici",
+  "filmSeries.missing": "Není v knihovně",
   "filmSeries.group": "Seskupit filmové série",
   "filmSeries.films": { one: "1 film", few: "{count} filmy", other: "{count} filmů" },
   "filmSeries.full": "Celá série",

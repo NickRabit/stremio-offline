@@ -522,7 +522,7 @@ export const de: Catalog = {
   "filmSeries.watched": "Gesehen",
   "filmSeries.unreleased": "Noch nicht erschienen",
   "filmSeries.unknown": "Verfügbarkeit konnte nicht geprüft werden",
-  "filmSeries.missing": "Nicht verfügbar",
+  "filmSeries.missing": "Nicht in der Mediathek",
   "filmSeries.group": "Filmreihen gruppieren",
   "filmSeries.films": { one: "1 Film", other: "{count} Filme" },
   "filmSeries.full": "Ganze Reihe",

@@ -522,7 +522,7 @@ export const sk: Catalog = {
   "filmSeries.watched": "Pozreté",
   "filmSeries.unreleased": "Ešte nevyšlo",
   "filmSeries.unknown": "Dostupnosť sa nepodarilo overiť",
-  "filmSeries.missing": "Nie je k dispozícii",
+  "filmSeries.missing": "Nie je v knižnici",
   "filmSeries.group": "Zoskupiť filmové série",
   "filmSeries.films": { one: "1 film", few: "{count} filmy", other: "{count} filmov" },
   "filmSeries.full": "Celá séria",

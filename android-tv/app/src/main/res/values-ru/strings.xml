@@ -734,7 +734,7 @@
   <string name="film_series_watched">Просмотрен</string>
   <string name="film_series_unreleased">Ещё не вышел</string>
   <string name="film_series_unknown">Не удалось проверить доступность</string>
-  <string name="film_series_missing">Недоступен</string>
+  <string name="film_series_missing">Нет в библиотеке</string>
   <string name="detail_role_director">Режиссёр</string>
   <string name="detail_role_creator">Создатель</string>
   <string name="detail_role_writer">Сценарий</string>

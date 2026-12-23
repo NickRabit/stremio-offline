@@ -700,7 +700,7 @@
   <string name="film_series_watched">Gesehen</string>
   <string name="film_series_unreleased">Noch nicht erschienen</string>
   <string name="film_series_unknown">Verfügbarkeit konnte nicht geprüft werden</string>
-  <string name="film_series_missing">Nicht verfügbar</string>
+  <string name="film_series_missing">Nicht in der Mediathek</string>
   <string name="detail_role_director">Regie</string>
   <string name="detail_role_creator">Idee</string>
   <string name="detail_role_writer">Drehbuch</string>

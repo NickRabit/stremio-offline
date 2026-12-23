@@ -522,7 +522,7 @@ export const fr: Catalog = {
   "filmSeries.watched": "Vu",
   "filmSeries.unreleased": "Pas encore sorti",
   "filmSeries.unknown": "Impossible de vérifier la disponibilité",
-  "filmSeries.missing": "Non disponible",
+  "filmSeries.missing": "Pas dans la bibliothèque",
   "filmSeries.group": "Regrouper les sagas",
   "filmSeries.films": { one: "{count} film", other: "{count} films" },
   "filmSeries.full": "Toute la saga",
