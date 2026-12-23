@@ -666,6 +666,7 @@ fun Shell(
       true
     },
     onBackToExit = onExitApp,
+    covered = { catalogDetail != null || player != null || personScreen != null || rowScreen != null },
     railHidden = catalogDetail != null || personScreen != null || rowScreen != null || switcherOpen || avatarPickerOpen,
     canSwitch = canSwitch,
     child = child,
@@ -1185,6 +1186,9 @@ fun ShellScaffold(
   childCatalogue: Boolean = false,
   avatar: AvatarDto? = null,
   onAccountLongPress: () -> Unit = {},
+  /** Whether a detail or the player lies over the section, which stays composed. Asked at the moment
+   *  the focus moves, since the last cover is already gone when its focus is handed back. */
+  covered: () -> Boolean = { false },
   content: @Composable (FocusRequester) -> Unit,
 ) {
   val railFocusRequesters = remember { Section.entries.associateWith { FocusRequester() } }
@@ -1213,6 +1217,9 @@ fun ShellScaffold(
         .fillMaxSize()
         .padding(start = CollapsedRail)
         .focusProperties {
+          // A player closing over a detail leaves the window to pick a focus; a hidden card it picked
+          // would scroll the section and become the card it returns to.
+          onEnter = { if (covered()) cancelFocusChange() }
           onExit = {
             when (requestedFocusDirection) {
               FocusDirection.Left -> {

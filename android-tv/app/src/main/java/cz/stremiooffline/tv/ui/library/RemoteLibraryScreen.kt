@@ -384,6 +384,9 @@ fun RemoteLibraryRoute(
   // A page change focuses the card last used on this level, else the first card; Back restores the
   // card that opened the level because the selection is kept per level rather than cleared.
   var consumedSearchReturn by rememberSaveable { mutableIntStateOf(0) }
+  // Read before the effect waits: closing a detail first hands the focus to the nearest card, which
+  // records itself as the selection.
+  val selected = viewModel.selectedFor(levelKey)
   LaunchedEffect(
     levelKey,
     items.map { it.id },
@@ -401,8 +404,10 @@ fun RemoteLibraryRoute(
       runCatching { searchAction.requestFocus() }
       return@LaunchedEffect
     }
+    val kept = selected?.let { requesters[it] }
+    if (kept != null && runCatching { kept.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
     awaitFrame()
-    val remembered = viewModel.selectedFor(levelKey)?.let { requesters[it] }
+    val remembered = selected?.let { requesters[it] }
     val requester = remembered ?: requesters.values.firstOrNull() ?: gridFocus
     runCatching { requester.requestFocus() }
   }

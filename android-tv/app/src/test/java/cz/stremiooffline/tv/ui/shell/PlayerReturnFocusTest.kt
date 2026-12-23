@@ -7,6 +7,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
@@ -110,6 +113,33 @@ class PlayerReturnFocusTest {
     compose.waitForIdle()
 
     compose.onNodeWithTag(TagCatalogPrimary).assertIsFocused()
+  }
+
+  @Test
+  fun `a card under the player and its detail cannot take the remote`() {
+    val title = MetaDto(id = "tt1", type = "movie", name = "It")
+    val api = FakeTvApi().apply {
+      settingsValue = SettingsResponse(uiLanguage = "en", audioLanguage = "en", streamSort = "recommended")
+      catalogsValue = listOf(CatalogDto(addonKey = "a", addonName = "Cinemeta", type = "movie", id = "top", name = "Popular"))
+      catalogPages["a"] = listOf(listOf(title))
+      streamSourcesValues["movie:tt1"] = listOf(StreamSourceDto("s", "Source"))
+      addonStreams["movie:tt1|s"] = listOf(StreamDto(sourceId = "src1", kind = "remote", playable = true, title = "1080p", addonName = "Source"))
+    }
+    scenario.onActivity { activity ->
+      activity.setContent { Shell(start = Section.Catalog, api = api, username = "demo", onSignOut = {}) }
+    }
+    compose.waitForIdle()
+    press(Key.DirectionDown)
+    press(Key.DirectionCenter)
+    compose.waitUntil(5_000) { runCatching { compose.onNodeWithTag(TagCatalogPrimary).assertIsFocused() }.isSuccess }
+
+    press(Key.DirectionCenter)
+    compose.waitUntil(5_000) { compose.onAllNodes(androidx.compose.ui.test.hasTestTag(TAG_OVERLAY_ROOT)).fetchSemanticsNodes().isNotEmpty() }
+
+    // On a device a closing player leaves the window to pick a focus, hidden cards included.
+    compose.onNodeWithTag(posterTag(title)).performSemanticsAction(SemanticsActions.RequestFocus)
+    compose.waitForIdle()
+    compose.onNodeWithTag(posterTag(title)).assertIsNotFocused()
   }
 
   @Test
