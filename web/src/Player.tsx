@@ -512,6 +512,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
   const userPausedRef = useRef(userPaused);
   userPausedRef.current = userPaused;
   const [playbackFailed, setPlaybackFailed] = useState(false);
+  const [startAttempt, setStartAttempt] = useState(0);
   const [time, setTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [now, setNow] = useState(() => Date.now());
@@ -1340,7 +1341,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
         void api.stopPlayback(id).catch(() => undefined);
       }
     };
-  }, [open, stream, progressKey, fromBeginning, startAtSeconds]);
+  }, [open, stream, progressKey, fromBeginning, startAtSeconds, startAttempt]);
 
   useEffect(() => {
     const url = session?.sidecarUrl;
@@ -2061,6 +2062,11 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
   const toggle = () => {
     const video = videoRef.current;
     if (!video) return;
+    // Nothing is attached after a failed start, so playing the element would do nothing at all.
+    if (playbackFailed && !sessionRef.current) {
+      setStartAttempt((attempt) => attempt + 1);
+      return;
+    }
     if (video.paused) {
       if (soundPrefsRef.current.dialogue || soundPrefsRef.current.level) sound.activate();
       setUserPaused(false);

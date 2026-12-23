@@ -1589,6 +1589,23 @@ describe("Player source switching", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it("tries the same source again when play is pressed after a start that failed", async () => {
+    const serve = globalThis.fetch;
+    let starts = 0;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), "http://localhost").pathname;
+      if (path === "/api/playback" && init?.method === "POST" && (starts += 1) === 1) return Promise.resolve(json({ error: "x", messageKey: "err.sourceNotOpened" }, 400));
+      return serve(input, init);
+    }));
+    await render({ stream: addonRow({ sourceId: "addon-1", name: "4K" }) });
+    await settle();
+    expect(host.querySelector(".player-error")).not.toBeNull();
+    await click(host.querySelector<HTMLButtonElement>('button[aria-label="Play"]')!);
+    await settle();
+    expect(starts).toBe(2);
+    expect(host.querySelector(".player-error")).toBeNull();
+  });
+
   it("names a source that would not open and leads straight to the others", async () => {
     const playing = addonRow({ sourceId: "addon-1", name: "4K" });
     const other = addonRow({ sourceId: "addon-2", name: "1080p" });
