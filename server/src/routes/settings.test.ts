@@ -1622,6 +1622,36 @@ test("a backup with an addon that does not answer names its host, not its addres
   assert.equal(JSON.stringify(harness.state), before);
 });
 
+test("an unreachable addon is left out of a restore only when asked, and an installed one keeps what it said", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const installed = sourceAddon("http://127.0.0.1:1/installed-secret/manifest.json");
+  harness.state.addons.push(installed);
+  const backup = (name: string) => ({
+    format: "stremio-offline-settings",
+    version: 2,
+    settings: { streamSort: "addon" },
+    addons: [
+      { manifestUrl: installed.manifestUrl, role: "source", enabled: false },
+      ...(name ? [{ manifestUrl: `http://127.0.0.1:1/${name}/manifest.json`, role: "source", enabled: true }] : []),
+    ],
+    libraries: [],
+  });
+  const restore = (path: string, body: unknown) => api(harness.base, path, { method: "POST", user: "ada", body });
+
+  // The one that is installed never stands in the way.
+  const known = await restore("/api/settings/import", backup(""));
+  assert.equal(known.status, 200, await known.clone().text());
+  assert.deepEqual(harness.state.addons.map(({ key, enabled, manifest }) => ({ key, enabled, name: manifest.name })),
+    [{ key: installed.key, enabled: false, name: installed.manifest.name }]);
+
+  // A new one does, until the person restoring says to go on without it.
+  assert.equal((await restore("/api/settings/import", backup("gone"))).status, 502);
+  const without = await restore("/api/settings/import?skipMissing=1", backup("gone"));
+  assert.equal(without.status, 200, await without.clone().text());
+  assert.deepEqual(harness.state.addons.map((addon) => addon.manifestUrl), [installed.manifestUrl]);
+});
+
 test("an exported away rule follows its profile's new id on import", async (t) => {
   const source = await mount();
   t.after(source.close);

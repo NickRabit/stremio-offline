@@ -8,6 +8,7 @@ import { Heading } from "./settings-ui";
 import { TileArt } from "./TileArt";
 import { ArtworkProximity, NearImage } from "./artwork-proximity";
 import { FilterTabs } from "./FilterTabs";
+import { askConfirm } from "./confirm-dialog";
 import { languageName, localeTag, serverText, t, useI18n } from "./i18n";
 import { useRovingTabs } from "./use-roving-tabs";
 import { Carousel } from "./carousel";
@@ -219,7 +220,7 @@ function FeedRow({ onNotify }: { onNotify: (text: string) => void }) {
     catch (error) { onNotify(describeError(error)); }
   };
   const revoke = async () => {
-    if (!window.confirm(t("following.feedRevokeConfirm"))) return;
+    if (!await askConfirm(t("following.feedRevokeConfirm"), t("following.feedRevoke"))) return;
     try { await api.revokeFollowCalendarFeed(); setToken(null); }
     catch (error) { onNotify(describeError(error)); }
   };

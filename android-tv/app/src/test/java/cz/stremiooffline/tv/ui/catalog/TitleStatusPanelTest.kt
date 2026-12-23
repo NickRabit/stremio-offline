@@ -143,9 +143,9 @@ class TitleStatusPanelTest {
     waitForAction()
 
     compose.onNodeWithTag(TagCatalogTitleStatus)
-      .assertContentDescriptionEquals("Sleduji · Podle sledování")
+      .assertContentDescriptionEquals("Rozkoukáno · Podle sledování")
     // The name under the icon is the status itself: a television has no hover to reveal it.
-    compose.onNodeWithText("Sleduji").assertExists()
+    compose.onNodeWithText("Rozkoukáno").assertExists()
     compose.onNodeWithText("Stav").assertDoesNotExist()
   }
 
@@ -282,7 +282,7 @@ class TitleStatusPanelTest {
 
     choose("dropped")
 
-    waitForLabel("Sleduji · Podle sledování")
+    waitForLabel("Rozkoukáno · Podle sledování")
     assertEquals(2, fake.titleStatusRequests.size)
   }
 

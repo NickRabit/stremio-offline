@@ -97,8 +97,7 @@ class HomeLayoutPanelTest {
 
   /** From the Server row the Home row follows the two subtitle preference rows; OK opens its panel. */
   private fun openPanel() {
-    repeat(23) { press(Key.DirectionDown) }
-    compose.onNodeWithTag(TagSettingsRowHomeLayout).assertIsFocused()
+    compose.goToSetting(TagSettingsRowHomeLayout)
     press(Key.DirectionCenter)
     compose.onNodeWithTag(TagSettingsPanel).assertExists()
   }
@@ -254,11 +253,11 @@ class HomeLayoutPanelTest {
     api.homeLayoutFailure = ApiFailure.NotFound
     mount(api)
 
+    compose.openSettingsOf(TagSettingsRowHomeLayout)
     compose.onNodeWithTag(TagSettingsRowHomeLayout)
       .assertTextContains(context.getString(R.string.tv_home_layout_unavailable), substring = true)
 
-    repeat(23) { press(Key.DirectionDown) }
-    compose.onNodeWithTag(TagSettingsRowHomeLayout).assertIsFocused()
+    compose.goToSetting(TagSettingsRowHomeLayout)
     press(Key.DirectionCenter)
     compose.onNodeWithTag(TagSettingsPanel).assertDoesNotExist()
   }
@@ -389,12 +388,12 @@ class HomeLayoutPanelTest {
     api.homeLayoutFailureMessage = "Home layouts are turned off."
     mount(api)
 
+    compose.openSettingsOf(TagSettingsRowHomeLayout)
     compose.onNodeWithTag(TagSettingsRowHomeLayout)
       .assertTextContains("Home layouts are turned off.", substring = true)
 
     api.homeLayoutFailure = null
-    repeat(23) { press(Key.DirectionDown) }
-    compose.onNodeWithTag(TagSettingsRowHomeLayout).assertIsFocused()
+    compose.goToSetting(TagSettingsRowHomeLayout)
     press(Key.DirectionCenter)
     compose.onNodeWithTag(homeLayoutRowTag("resume")).assertIsFocused()
   }

@@ -336,7 +336,7 @@ line) and its opacity, edge (shadow, outline or none) and height above the
 bottom -- is stored with the account, so the web, the desktop app and Android TV
 draw subtitles alike. An HDR title can use its own look, which starts as the
 normal one with the text at 75 %. On the web it is in **Settings → Subtitles**;
-on Android TV in **Settings → Subtitle appearance**, a panel with a full-size
+on Android TV in **Settings → Audio and subtitles → Subtitle appearance**, a panel with a full-size
 preview where **Left**/**Right** change a value and every change is saved at
 once. Untouched, the TV keeps its own system subtitle style, as before.
 
@@ -454,7 +454,7 @@ remote.
   leaves a bar at the bottom of the page until the play ends. Another phone on
   the account reaches it through **Play on TV → Remote**. The television's own
   remote keeps working.
-- **Settings → Play from the phone** on the television turns it off there.
+- **Settings → This television → Play from the phone** on the television turns it off there.
 - A child account can use it with a television open on its own account. It is not
   available in [restricted mode](users.md#restricted-mode).
 

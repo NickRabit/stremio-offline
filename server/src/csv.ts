@@ -1,7 +1,8 @@
-export function parseCsv(text: string, opts: { maxRows?: number } = {}): string[][] {
+export function parseCsv(text: string, opts: { maxRows?: number; separator?: string } = {}): string[][] {
   const maxRows = opts.maxRows === undefined ? Number.POSITIVE_INFINITY : Math.max(0, Math.floor(opts.maxRows));
   if (!maxRows) return [];
   const source = text.startsWith("\uFEFF") ? text.slice(1) : text;
+  const separator = opts.separator ?? ",";
   const rows: string[][] = [];
   let row: string[] = [];
   let field = "";
@@ -42,7 +43,7 @@ export function parseCsv(text: string, opts: { maxRows?: number } = {}): string[
       index += 1;
       continue;
     }
-    if (character === ",") {
+    if (character === separator) {
       row.push(field);
       field = "";
       rowTouched = true;

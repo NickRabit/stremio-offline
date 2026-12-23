@@ -102,14 +102,16 @@ test.describe("addons", () => {
     await expect(save).toBeEnabled();
 
     // Leaving with a change asks first; dismissing keeps the dialog, accepting drops the draft.
-    page.once("dialog", (question) => void question.dismiss());
+    const question = page.getByRole("dialog", { name: "Zahodit neuložené změny?" });
     await dialog.getByRole("button", { name: "Zrušit", exact: true }).click();
+    // The keyboard starts on the harmless answer, and Escape closes the question alone.
+    await expect(question.getByRole("button", { name: "Zrušit", exact: true })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(question).toBeHidden();
     await expect(dialog).toBeVisible();
-    let asked = "";
-    page.once("dialog", (question) => { asked = question.message(); void question.accept(); });
     await dialog.getByRole("button", { name: "Zrušit", exact: true }).click();
+    await question.getByRole("button", { name: "Zahodit", exact: true }).click();
     await expect(dialog).toBeHidden();
-    expect(asked).toBe("Zahodit neuložené změny?");
     dialog = await openEditor(page);
     await expect(dialog.getByRole("textbox", { name: "Filmy – podsložka" })).toHaveValue("");
 

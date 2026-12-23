@@ -185,6 +185,21 @@
   <string name="downloads_status_downloading">Stahuji</string>
   <string name="downloads_status_paused">Pozastaveno</string>
   <string name="downloads_status_failed">Chyba</string>
+  <string name="err_no_matching_source">Nenašel se žádný vyhovující zdroj.</string>
+  <string name="err_source_http">Zdroj odpověděl chybou HTTP %1$s.</string>
+  <string name="err_source_connection_lost">Spojení se zdrojem se nedaří navázat nebo udržet.</string>
+  <string name="err_source_stalled">Zdroj přestal posílat data.</string>
+  <string name="err_no_space">Na disku není místo.</string>
+  <string name="err_quota_spent">Vyčerpaná disková kvóta.</string>
+  <string name="err_download_incomplete">Stažený soubor není celý.</string>
+  <string name="err_library_not_writable">Do knihovny nejde zapisovat.</string>
+  <string name="err_chosen_library_gone">Knihovna zvolená pro toto stahování už neexistuje.</string>
+  <string name="err_debrid_timeout">Real-Debrid torrent nedokončil včas.</string>
+  <string name="err_media_server_unavailable">Mediální server není dostupný.</string>
+  <string name="err_storage_unresponsive">Úložiště neodpovídá.</string>
+  <string name="err_download_cleanup_failed">Nepodařilo se odstranit dočasné soubory předchozího stahování. Zkontrolujte přístup k úložišti a zkuste to znovu.</string>
+  <string name="err_debrid_token_missing">Chybí token Real-Debrid.</string>
+  <string name="err_debrid_wrong_episode">Real-Debrid vyřešil jiný díl.</string>
   <string name="downloads_empty_active">Právě neprobíhá žádné stahování.</string>
   <plurals name="tv_downloads_running">
     <item quantity="one">%1$s právě běží</item>
@@ -202,6 +217,7 @@
   </plurals>
   <string name="tv_downloads_manage_on_web">Správa fronty je na webu</string>
   <string name="tv_downloads_load_error">Stahování se nepodařilo načíst.</string>
+  <string name="tv_downloads_failed_other">Stahování selhalo. Podrobnosti najdete na webu.</string>
   <string name="catalog_type_movie">film</string>
   <string name="catalog_type_series">seriál</string>
   <string name="favorites_title">Oblíbené</string>
@@ -227,7 +243,7 @@
   <string name="lists_add_to_title">Přidat „%1$s“ do seznamu</string>
   <string name="title_status_action">Stav</string>
   <string name="title_status_menu">Stav titulu</string>
-  <string name="title_status_watching">Sleduji</string>
+  <string name="title_status_watching">Rozkoukáno</string>
   <string name="title_status_planned">Plánuji</string>
   <string name="title_status_finished">Dokončeno</string>
   <string name="title_status_dropped">Zahozeno</string>
@@ -365,6 +381,10 @@
   <string name="settings_subtitle_preview_line1">Kde jsi byl včera večer?</string>
   <string name="settings_subtitle_preview_line2">Říkal jsem ti, že doma.</string>
   <string name="tv_settings_title">Tato televize</string>
+  <string name="settings_section_appearance">Vzhled a procházení</string>
+  <string name="tv_settings_section_languages">Zvuk a titulky</string>
+  <string name="tv_settings_section_playback">Přehrávání</string>
+  <string name="tv_settings_section_sources">Výběr zdroje</string>
   <string name="tv_account">Účet</string>
   <string name="tv_device">Zařízení</string>
   <string name="tv_version">Verze</string>
@@ -496,7 +516,7 @@
   <string name="tv_back_to_source">Zpět na předchozí zdroj</string>
   <string name="library_mosaic_alt">Mozaika plakátů %1$s filmů</string>
   <string name="library_show_in_library">Zobrazit v knihovně</string>
-  <string name="tv_home_layout">Domovská obrazovka</string>
+  <string name="settings_section_home">Domovská obrazovka</string>
   <string name="tv_home_layout_unavailable">Uspořádání domovské obrazovky na tomto serveru není dostupné.</string>
   <string name="tv_home_layout_note">Katalogy na domovskou obrazovku přidáte ve webovém rozhraní.</string>
   <string name="tv_home_show">Zobrazit</string>
@@ -734,7 +754,7 @@
   <string name="film_series_watched">Zhlédnuto</string>
   <string name="film_series_unreleased">Ještě nevyšlo</string>
   <string name="film_series_unknown">Dostupnost se nepodařilo ověřit</string>
-  <string name="film_series_missing">Není k dispozici</string>
+  <string name="film_series_missing">Není v knihovně</string>
   <string name="detail_role_director">Režie</string>
   <string name="detail_role_creator">Tvůrce</string>
   <string name="detail_role_writer">Scénář</string>

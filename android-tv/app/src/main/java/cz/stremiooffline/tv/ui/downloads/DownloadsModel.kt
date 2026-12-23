@@ -13,6 +13,30 @@ fun isActive(job: DownloadDto): Boolean = job.status in ActiveStatuses
 fun activeJobs(jobs: List<DownloadDto>): List<DownloadDto> =
   jobs.filter(::isActive).sortedWith(compareBy<DownloadDto> { it.order }.thenBy { it.id })
 
+/** What the screen lists: the active jobs, then the failed ones, which wait for somebody to act. */
+fun listedJobs(jobs: List<DownloadDto>): List<DownloadDto> =
+  activeJobs(jobs) + jobs.filter { it.status == "failed" }.sortedWith(compareBy<DownloadDto> { it.order }.thenBy { it.id })
+
+/** The text of a failure this client has a translation for; the rest point to the web, never raw English. */
+@StringRes fun failureRes(job: DownloadDto): Int = when (job.errorKey) {
+  "err.noMatchingSource" -> R.string.err_no_matching_source
+  "err.sourceHttp" -> R.string.err_source_http
+  "err.sourceConnectionLost" -> R.string.err_source_connection_lost
+  "err.sourceStalled" -> R.string.err_source_stalled
+  "err.noSpace" -> R.string.err_no_space
+  "err.quotaSpent" -> R.string.err_quota_spent
+  "err.downloadIncomplete" -> R.string.err_download_incomplete
+  "err.libraryNotWritable" -> R.string.err_library_not_writable
+  "err.chosenLibraryGone" -> R.string.err_chosen_library_gone
+  "err.debridTimeout" -> R.string.err_debrid_timeout
+  "err.mediaServerUnavailable" -> R.string.err_media_server_unavailable
+  "err.storageUnresponsive" -> R.string.err_storage_unresponsive
+  "err.downloadCleanupFailed" -> R.string.err_download_cleanup_failed
+  "err.debridTokenMissing" -> R.string.err_debrid_token_missing
+  "err.debridWrongEpisode" -> R.string.err_debrid_wrong_episode
+  else -> R.string.tv_downloads_failed_other
+}
+
 fun hasActiveDownloads(jobs: List<DownloadDto>): Boolean = activeJobs(jobs).isNotEmpty()
 
 private val ActiveStatuses = setOf("downloading", "checking", "waiting")

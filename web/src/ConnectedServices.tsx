@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type JSX } from "react";
 import { Link2 } from "lucide-react";
 import { renderSVG } from "uqr";
 import { api, ApiError } from "./api";
+import { askConfirm } from "./confirm-dialog";
 import { localeTag, useI18n } from "./i18n";
 import { SettingsSectionHead } from "./settings-ui";
 import type { TrackerConnectStatus, TrackerOverview } from "./types";
@@ -193,7 +194,7 @@ export function TraktAccountCard(props: {
   };
 
   const disconnect = async () => {
-    if (!confirm(t("trakt.disconnectConfirm"))) return;
+    if (!await askConfirm(t("trakt.disconnectConfirm"), t("trakt.disconnect"))) return;
     setBusy(true);
     try {
       await api.disconnectTrakt();

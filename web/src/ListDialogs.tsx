@@ -264,7 +264,6 @@ export function ListImportDialog({ lists, tmdb = true, onClose, onCreated }: {
   useI18n();
   const overlay = useRef<HTMLDivElement>(null);
   useDialogViewport(overlay);
-  const [fileName, setFileName] = useState("");
   const [text, setText] = useState("");
   const [name, setName] = useState("");
   const [target, setTarget] = useState("new");
@@ -276,7 +275,6 @@ export function ListImportDialog({ lists, tmdb = true, onClose, onCreated }: {
 
   const chooseFile = async (file: File | undefined) => {
     if (!file) return;
-    setFileName(file.name);
     const content = await file.text();
     setText(content.trim() ? content : "");
     setResult(null);
@@ -322,7 +320,6 @@ export function ListImportDialog({ lists, tmdb = true, onClose, onCreated }: {
         <label className="user-edit-field"><span>{t("lists.import.file")}</span>
           <input type="file" accept=".csv,text/csv" aria-label={t("lists.import.file")} disabled={busy}
             onChange={(event) => void chooseFile(event.target.files?.[0])}/>
-          {fileName && <small>{fileName}</small>}
         </label>
         <label className="user-edit-field"><span>{t("lists.import.into")}</span>
           <select value={target} disabled={busy} onChange={(event) => setTarget(event.target.value)}>

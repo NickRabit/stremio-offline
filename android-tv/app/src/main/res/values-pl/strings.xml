@@ -185,6 +185,21 @@
   <string name="downloads_status_downloading">Pobieranie</string>
   <string name="downloads_status_paused">Wstrzymano</string>
   <string name="downloads_status_failed">Błąd</string>
+  <string name="err_no_matching_source">Nie znaleziono pasującego źródła.</string>
+  <string name="err_source_http">Źródło odpowiedziało błędem HTTP %1$s.</string>
+  <string name="err_source_connection_lost">Nie udaje się nawiązać lub utrzymać połączenia ze źródłem.</string>
+  <string name="err_source_stalled">Źródło przestało wysyłać dane.</string>
+  <string name="err_no_space">Brak wolnego miejsca na dysku.</string>
+  <string name="err_quota_spent">Limit dysku został wyczerpany.</string>
+  <string name="err_download_incomplete">Pobrany plik nie jest kompletny.</string>
+  <string name="err_library_not_writable">Do biblioteki nie można zapisywać.</string>
+  <string name="err_chosen_library_gone">Biblioteka wybrana do tego pobrania zniknęła.</string>
+  <string name="err_debrid_timeout">Real-Debrid nie ukończył torrenta na czas.</string>
+  <string name="err_media_server_unavailable">Serwer multimediów jest niedostępny.</string>
+  <string name="err_storage_unresponsive">Magazyn nie odpowiada.</string>
+  <string name="err_download_cleanup_failed">Nie udało się usunąć plików tymczasowych poprzedniego pobierania. Sprawdź dostęp do pamięci i spróbuj ponownie.</string>
+  <string name="err_debrid_token_missing">Brak tokena Real-Debrid.</string>
+  <string name="err_debrid_wrong_episode">Real-Debrid rozwiązał inny odcinek.</string>
   <string name="downloads_empty_active">W tej chwili nie są pobierane żadne pliki do pobrania.</string>
   <plurals name="tv_downloads_running">
     <item quantity="one">%1$s pobieranie w toku</item>
@@ -202,6 +217,7 @@
   </plurals>
   <string name="tv_downloads_manage_on_web">Zarządzaj kolejką w przeglądarce</string>
   <string name="tv_downloads_load_error">Nie udało się wczytać pobrań.</string>
+  <string name="tv_downloads_failed_other">Pobieranie nie powiodło się. Szczegóły są w interfejsie webowym.</string>
   <string name="catalog_type_movie">film</string>
   <string name="catalog_type_series">seria</string>
   <string name="favorites_title">Ulubione</string>
@@ -365,6 +381,10 @@
   <string name="settings_subtitle_preview_line1">Gdzie byłeś zeszłej nocy?</string>
   <string name="settings_subtitle_preview_line2">Mówiłem ci, że byłem w domu.</string>
   <string name="tv_settings_title">Ten telewizor</string>
+  <string name="settings_section_appearance">Wygląd i przeglądanie</string>
+  <string name="tv_settings_section_languages">Dźwięk i napisy</string>
+  <string name="tv_settings_section_playback">Odtwarzanie</string>
+  <string name="tv_settings_section_sources">Wybór źródła</string>
   <string name="tv_account">Konto</string>
   <string name="tv_device">Urządzenie</string>
   <string name="tv_version">Wersja</string>
@@ -496,7 +516,7 @@
   <string name="tv_back_to_source">Wróć do poprzedniego źródła</string>
   <string name="library_mosaic_alt">Mozaika plakatowa z %1$s filmów</string>
   <string name="library_show_in_library">Pokaż w bibliotece</string>
-  <string name="tv_home_layout">Strona główna</string>
+  <string name="settings_section_home">Ekran główny</string>
   <string name="tv_home_layout_unavailable">Układ strony głównej nie jest dostępny na tym serwerze.</string>
   <string name="tv_home_layout_note">Katalogi dodasz do strony głównej w przeglądarce.</string>
   <string name="tv_home_show">Pokaż</string>
@@ -734,7 +754,7 @@
   <string name="film_series_watched">Obejrzany</string>
   <string name="film_series_unreleased">Jeszcze nie wydany</string>
   <string name="film_series_unknown">Nie udało się sprawdzić dostępności</string>
-  <string name="film_series_missing">Niedostępny</string>
+  <string name="film_series_missing">Brak w bibliotece</string>
   <string name="detail_role_director">Reżyseria</string>
   <string name="detail_role_creator">Twórca</string>
   <string name="detail_role_writer">Scenariusz</string>

@@ -131,8 +131,7 @@ class TraktPanelTest {
     mount(TrackerTvApi(tracker))
 
     compose.onNodeWithTag(TagSettingsRowTrakt).assertTextContains("Not connected.", substring = true)
-    press(Key.DirectionDown)
-    compose.onNodeWithTag(TagSettingsRowAccount).assertIsFocused()
+    compose.goToSetting(TagSettingsRowAccount)
     press(Key.DirectionDown)
     compose.onNodeWithTag(TagSettingsRowAvatar).assertIsFocused()
     press(Key.DirectionDown)
@@ -171,7 +170,7 @@ class TraktPanelTest {
     val context = ApplicationProvider.getApplicationContext<Context>()
 
     compose.onNodeWithTag(TagSettingsRowTrakt).assertTextContains("Connected as Ada.", substring = true)
-    compose.onNodeWithTag(TagSettingsRowTrakt).requestFocus()
+    compose.goToSetting(TagSettingsRowTrakt)
     press(Key.DirectionCenter)
 
     compose.onNodeWithTag(TagTraktSyncNow).assertExists().assertIsFocused()

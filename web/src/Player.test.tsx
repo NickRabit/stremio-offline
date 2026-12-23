@@ -1662,6 +1662,38 @@ describe("Player source switching", () => {
     expect(onSwitch).toHaveBeenCalledWith(other, 2400);
   });
 
+  it("offers another source beside a wait that drags on, and drops the offer once it plays", async () => {
+    const playing = addonRow();
+    const other = addonRow({ sourceId: "other", name: "Other" });
+    const onOpen = vi.fn();
+    await render({ stream: playing, sources: sourcesOf(playing, [addonGroup("cinema", "Cinema", [other])], { onOpen }) });
+    await flush();
+    const video = host.querySelector<HTMLVideoElement>(".player-overlay video")!;
+    const offer = () => [...host.querySelectorAll<HTMLElement>(".player-hint")].find((hint) => hint.textContent?.includes(en["player.slowSource"]));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await act(async () => { video.dispatchEvent(new Event("waiting")); });
+      await act(async () => { vi.advanceTimersByTime(4_000); });
+      expect(host.querySelector(".player-buffer")).not.toBeNull();
+      expect(offer()).toBeUndefined();
+      await act(async () => { vi.advanceTimersByTime(7_000); });
+      expect(offer()).toBeDefined();
+      // The wait goes on: a slow source may still start.
+      expect(host.querySelector(".player-error")).toBeNull();
+      await act(async () => { video.dispatchEvent(new Event("playing")); });
+      expect(offer()).toBeUndefined();
+
+      await act(async () => { video.dispatchEvent(new Event("waiting")); });
+      await act(async () => { vi.advanceTimersByTime(1_000); });
+      await act(async () => { vi.advanceTimersByTime(7_000); });
+      await act(async () => { offer()!.querySelector("button")!.click(); });
+      expect(onOpen).toHaveBeenCalledTimes(1);
+      expect(offer()).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("names a source that would not open and leads straight to the others", async () => {
     const playing = addonRow({ sourceId: "addon-1", name: "4K" });
     const other = addonRow({ sourceId: "addon-2", name: "1080p" });

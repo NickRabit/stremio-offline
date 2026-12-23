@@ -185,6 +185,21 @@
   <string name="downloads_status_downloading">Downloading</string>
   <string name="downloads_status_paused">Paused</string>
   <string name="downloads_status_failed">Error</string>
+  <string name="err_no_matching_source">No matching source was found.</string>
+  <string name="err_source_http">The source answered with error HTTP %1$s.</string>
+  <string name="err_source_connection_lost">The connection to the source keeps failing.</string>
+  <string name="err_source_stalled">The source stopped sending data.</string>
+  <string name="err_no_space">No space left on the disk.</string>
+  <string name="err_quota_spent">The disk quota is used up.</string>
+  <string name="err_download_incomplete">The downloaded file is not complete.</string>
+  <string name="err_library_not_writable">The library cannot be written to.</string>
+  <string name="err_chosen_library_gone">The library chosen for this download is gone.</string>
+  <string name="err_debrid_timeout">Real-Debrid did not finish the torrent in time.</string>
+  <string name="err_media_server_unavailable">The media server is unavailable.</string>
+  <string name="err_storage_unresponsive">The storage is not responding.</string>
+  <string name="err_download_cleanup_failed">Could not remove the previous download\'s temporary files. Check storage access and retry.</string>
+  <string name="err_debrid_token_missing">The Real-Debrid token is missing.</string>
+  <string name="err_debrid_wrong_episode">Real-Debrid resolved a different episode.</string>
   <string name="downloads_empty_active">No downloads running right now.</string>
   <plurals name="tv_downloads_running">
     <item quantity="one">%1$s running</item>
@@ -198,6 +213,7 @@
   </plurals>
   <string name="tv_downloads_manage_on_web">Manage the queue on the web</string>
   <string name="tv_downloads_load_error">The downloads could not be loaded.</string>
+  <string name="tv_downloads_failed_other">The download failed. The web interface has the details.</string>
   <string name="catalog_type_movie">movie</string>
   <string name="catalog_type_series">series</string>
   <string name="favorites_title">Favourites</string>
@@ -359,6 +375,10 @@
   <string name="settings_subtitle_preview_line1">Where were you last night?</string>
   <string name="settings_subtitle_preview_line2">I told you, I was at home.</string>
   <string name="tv_settings_title">This television</string>
+  <string name="settings_section_appearance">Appearance and browsing</string>
+  <string name="tv_settings_section_languages">Audio and subtitles</string>
+  <string name="tv_settings_section_playback">Playback</string>
+  <string name="tv_settings_section_sources">Source selection</string>
   <string name="tv_account">Account</string>
   <string name="tv_device">Device</string>
   <string name="tv_version">Version</string>
@@ -482,7 +502,7 @@
   <string name="tv_back_to_source">Back to the previous source</string>
   <string name="library_mosaic_alt">Poster mosaic of %1$s films</string>
   <string name="library_show_in_library">Show in library</string>
-  <string name="tv_home_layout">Home</string>
+  <string name="settings_section_home">Home screen</string>
   <string name="tv_home_layout_unavailable">The Home arrangement is not available on this server.</string>
   <string name="tv_home_layout_note">Add catalogues to Home on the web.</string>
   <string name="tv_home_show">Show</string>
@@ -700,7 +720,7 @@
   <string name="film_series_watched">Watched</string>
   <string name="film_series_unreleased">Not released yet</string>
   <string name="film_series_unknown">Availability could not be checked</string>
-  <string name="film_series_missing">Not available</string>
+  <string name="film_series_missing">Not in library</string>
   <string name="detail_role_director">Director</string>
   <string name="detail_role_creator">Created by</string>
   <string name="detail_role_writer">Writer</string>

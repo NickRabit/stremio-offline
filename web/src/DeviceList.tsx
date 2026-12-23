@@ -3,6 +3,7 @@ import { CircleHelp, Globe, LogOut, Monitor, MonitorSmartphone, Pencil, Puzzle, 
 import { api, describeError } from "./api";
 import { useDialogFocus } from "./dialog-focus";
 import { useDialogViewport } from "./dialog-viewport";
+import { askConfirm } from "./confirm-dialog";
 import { localeTag, t } from "./i18n";
 import { PasswordInput } from "./PasswordInput";
 import { currentSubscription, pushSupport } from "./push-subscription";
@@ -378,7 +379,7 @@ function DeviceRows({ source, list, failed, now, reload, onNotify, onError }: {
   const signOut = async (device: SignedInDevice) => {
     const title = deviceTitle(device);
     const name = twins.has(title) ? `${title} (${t("devices.firstSeen", { when: firstSeenText(device.firstSeenAt) })})` : title;
-    if (!confirm(t("devices.signOutConfirm", { name }))) return;
+    if (!await askConfirm(t("devices.signOutConfirm", { name }), t("devices.signOut"))) return;
     setBusy(true);
     try {
       await source.signOut(device.id);
@@ -505,7 +506,7 @@ function UserDevicesDialogBody({ account, session, own, onClose, onNotify, onErr
   useDialogFocus(overlay, () => { if (!busy) onClose(); });
   useDialogViewport(overlay);
   const signOutEverywhere = async () => {
-    if (!confirm(t("devices.signOutAccountConfirm", { name: account.username }))) return;
+    if (!await askConfirm(t("devices.signOutAccountConfirm", { name: account.username }), t("devices.signOutAccount"))) return;
     setBusy(true);
     try {
       await api.signOutUser(account.id);

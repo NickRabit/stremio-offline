@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Bell } from "lucide-react";
 import { api, ApiError } from "./api";
 import { copyText } from "./clipboard";
+import { askConfirm } from "./confirm-dialog";
 import { t } from "./i18n";
 import {
   currentSubscription,
@@ -163,12 +164,12 @@ export function NotificationSettings({ restricted = false, onNotify, onError }: 
     } catch (error) { onError(error); }
     finally { setBusy(false); }
   };
-  const regenerate = (destination: NotificationDestination) => {
-    if (!confirm(t("notifySettings.regenerateConfirm"))) return;
+  const regenerate = async (destination: NotificationDestination) => {
+    if (!await askConfirm(t("notifySettings.regenerateConfirm"), t("notifySettings.regenerate"))) return;
     void replaceView(api.setUpNtfy);
   };
-  const remove = (destination: NotificationDestination) => {
-    if (!confirm(t("notifySettings.removeConfirm"))) return;
+  const remove = async (destination: NotificationDestination) => {
+    if (!await askConfirm(t("notifySettings.removeConfirm"), t("common.remove"))) return;
     void replaceView(() => api.removeNotificationDestination(destination.id));
   };
   const enableBrowser = async () => {
@@ -423,7 +424,7 @@ export function NotificationChannelSettings({ restricted = false, onNotify, onEr
     if (await save({ ntfy: { token: value, expectedOrigin: tokenDraft.origin } })) setTokenDraft(null);
   };
   const removeToken = async () => {
-    if (!confirm(t("notifyAdmin.tokenRemoveConfirm"))) return;
+    if (!await askConfirm(t("notifyAdmin.tokenRemoveConfirm"), t("common.remove"))) return;
     if (await save({ ntfy: { token: "", expectedOrigin: originOf(view.ntfy.server) } })) setTokenDraft(null);
   };
 

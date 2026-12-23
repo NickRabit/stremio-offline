@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { FetchLike } from "./debrid.js";
 import { parseCsv } from "./csv.js";
-import { detectListFile, matchListFile } from "./list-import.js";
+import { detectListFile, matchListFile, readListFile } from "./list-import.js";
 import type { TmdbConfig } from "./tmdb.js";
 
 const tmdb: TmdbConfig = { apiKey: "secret", language: "en" };
@@ -136,4 +136,22 @@ test("unknown files are refused and imports read at most 1000 rows", async () =>
   const result = await matchListFile(file, { signal: new AbortController().signal });
   assert.equal(result.items.length, 1000);
   assert.equal(result.skipped, 2);
+});
+
+test("an export saved again by a spreadsheet is read with its semicolons or tabs", () => {
+  const imdb = "Const;Title;Year;Title Type;IMDb Rating\ntt0000001;One, two;2020;Movie;8,3\n";
+  assert.deepEqual(readListFile(imdb)?.data, [["tt0000001", "One, two", "2020", "Movie", "8,3"]]);
+  assert.equal(readListFile(imdb.replaceAll(";", "\t"))?.format, "imdb");
+  // The first line of a list export names no column, and the blank line comes back padded.
+  const list = readListFile([
+    "Letterboxd list export v7;;;;",
+    "Date;Name;Tags;URL;Description",
+    "2024-01-01;Mine;;https://example.com;",
+    ";;;;",
+    "Position;Name;Year;URL;Description",
+    "1;Heat;1995;https://example.com/heat;",
+  ].join("\r\n"));
+  assert.equal(list?.name, "Mine");
+  assert.deepEqual(list?.data[0]?.slice(0, 3), ["1", "Heat", "1995"]);
+  assert.equal(readListFile("a;b\n1;2\n"), undefined);
 });

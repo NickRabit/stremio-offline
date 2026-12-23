@@ -121,6 +121,9 @@ const SHORTCUT_KEYS = new Set([" ", "k", "ArrowLeft", "ArrowRight", "c", "t", "f
 const SHORT_END_RESTARTS = 3;
 const SHORT_END_PROGRESS_S = 60;
 const PAUSED_REPORT_MS = 15_000;
+/** How long one wait may take before another source is offered beside it. The wait itself goes on:
+ *  a slow source still starts. */
+const SLOW_SOURCE_MS = 6_000;
 
 /** Target transcode qualities; the values must match QUALITY_BITRATE on the server. */
 const QUALITIES = [1080, 720, 480];
@@ -550,6 +553,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
   const segments = useMemo(() => fitSegments(rawSegments, duration), [rawSegments, duration]);
   const [scrub, setScrub] = useState<number | null>(null);
   const [buffering, setBuffering] = useState(false);
+  const [slowSource, setSlowSource] = useState(false);
   const [error, setError] = useState("");
   const stallsRef = useRef<number[]>([]);
   /** Moves whenever the stall count is reset (new title, quality change, hint dismissed), so a
@@ -2404,10 +2408,17 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
     || (Boolean(row.localPath) && row.localPath === stream?.localPath);
   const openSources = () => {
     if (!sources) return;
+    setSlowSource(false);
     setSourceFailure("");
     sources.onOpen();
     setSourcesOpen(true);
   };
+  const canSwitchSource = Boolean(sources);
+  useEffect(() => {
+    if (!buffering || !canSwitchSource) return;
+    const timer = window.setTimeout(() => setSlowSource(true), SLOW_SOURCE_MS);
+    return () => { window.clearTimeout(timer); setSlowSource(false); };
+  }, [buffering, canSwitchSource, stream?.sourceId]);
   // The panel belongs to the play that opened it: another row on screen drops it, so the next
   // title never shows a list read for the one before it.
   useEffect(() => { setSourcesOpen(false); }, [stream]);
@@ -2787,6 +2798,11 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
         <p role="alert">{error}</p>
         {playbackFailed && sources && !sourcesOpen && <button className="secondary" onClick={openSources}><ListVideo /> {t("player.chooseOtherSource")}</button>}
       </div></div>}
+      {slowSource && !error && !sourcesOpen && !speedHint && qualityHint === null && <div className="player-hint" role="status">
+        <span>{t("player.slowSource")}</span>
+        <button onClick={openSources}>{t("player.chooseOtherSource")}</button>
+        <button className="icon-button" aria-label={t("player.hideHint")} onClick={() => setSlowSource(false)}><X /></button>
+      </div>}
       {speedHint && !error && <div className="player-hint">
         <span>{t("player.speedStalling")}</span>
         <button onClick={() => { setSpeed(1); stallsRef.current = []; stallAdviceEpochRef.current += 1; setQualityHint(null); setSpeedHint(false); }}>{t("player.speedBackToNormal")}</button>

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
+import { askConfirm } from "./confirm-dialog";
 import { localeTag, t, useI18n, type Key } from "./i18n";
 import { SIGN_IN_RULES_EVENT, announceSignInRulesChanged, type SignInRulesNotice } from "./SignInRules";
 import type { BanRule, SignInItem, SignInOutcome, SignInPage, SignInRules as SignInRulesValue, SignInSummary, Unavailable } from "./types";
@@ -164,7 +165,7 @@ export function SignInSecurity({ hours, onError, onBlock }: {
     if (rules?.available !== true) return;
     const range = hostRange(source);
     const bans = rules.bans.filter((ban) => activeBan(ban) && ban.range === range);
-    if (!bans.length || !confirm(t("stats.rules.removeBanConfirm", { range }))) return;
+    if (!bans.length || !await askConfirm(t("stats.rules.removeBanConfirm", { range }), t("common.remove"))) return;
     setSourceBusy(source);
     try {
       // Every removal is awaited, failed or not: one that landed must still reload the list.

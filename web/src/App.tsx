@@ -44,6 +44,7 @@ import { AddToListDialog, type AddToListTitle } from "./AddToListDialog";
 import { ResumeView } from "./ResumeView";
 import { report } from "./diagnostics";
 import { label, titleLanguage } from "./languages";
+import { askConfirm } from "./confirm-dialog";
 import { locale, localeTag, setLocale, t, useI18n, type Key } from "./i18n";
 import { changeViewer, reconcileViewer } from "./push-viewer";
 import { linkPushAfterSignIn } from "./DeviceList";
@@ -714,9 +715,9 @@ export function App() {
     const kinds = new Set(selectedItems.map((item) => item.titleType).filter(Boolean));
     setMovePath({ path: paths[0]!, paths, copy, label: t("library.bulkItems", { count: paths.length }), type: kinds.size === 1 ? [...kinds][0] : undefined });
   };
-  const deleteBulk = () => {
+  const deleteBulk = async () => {
     const items = [...selectedPaths];
-    if (items.length && confirm(t("library.bulkDeleteConfirm", { count: items.length }))) void startBulk({ op: "delete", items });
+    if (items.length && await askConfirm(t("library.bulkDeleteConfirm", { count: items.length }), t("common.delete"))) void startBulk({ op: "delete", items });
   };
   const createFolder = async (name: string) => {
     await api.createLibraryFolder(browsePath, name);
@@ -726,7 +727,7 @@ export function App() {
 
   const removeItem = async (itemPath: string, label: string, folder: boolean) => {
     setMenuFor(null);
-    if (!confirm(t(folder ? "library.deleteFolderConfirm" : "library.deleteFileConfirm", { name: label }))) return;
+    if (!await askConfirm(t(folder ? "library.deleteFolderConfirm" : "library.deleteFileConfirm", { name: label }), t("common.delete"))) return;
     void startBulk({ op: "delete", items: [itemPath] });
   };
   const toggleFavorite = async (itemPath: string, favorite: boolean) => {
@@ -4424,9 +4425,9 @@ export function App() {
   };
   /** The Continue watching view's menu action: forgetting every key a card stands for, then
    *  re-reading both lists, so a card that stays cannot look removed and come back on a poll. */
-  const forgetResume = (card: HomeCard) => {
+  const forgetResume = async (card: HomeCard) => {
     if (card.kind === "remote") {
-      if (!window.confirm(t("home.forgetConfirm", { title: card.title }))) return;
+      if (!await askConfirm(t("home.forgetConfirm", { title: card.title }), t("home.forget"))) return;
       // Only the position is cleared; the remote favourite and watched flags are kept. A card that
       // won a merged group forgets the library files and catalogue rows behind it with it.
       void api.saveRemoteState(card.libraryId, card.itemId, { position: 0, duration: 0, final: true })
@@ -4435,7 +4436,7 @@ export function App() {
       return;
     }
     if (card.kind !== "resume-file" && card.kind !== "resume-catalogue") return;
-    if (!window.confirm(t("home.forgetConfirm", { title: card.title }))) return;
+    if (!await askConfirm(t("home.forgetConfirm", { title: card.title }), t("home.forget"))) return;
     void api.forgetManyProgress(card.forgetKeys)
       .then(() => { void resumeList.refresh(); home.refresh(["resume"]); }, fail);
   };
@@ -5336,8 +5337,8 @@ export function App() {
       {view === "downloads" && <Downloads jobs={downloads} known={downloadsKnown} failed={downloadsFailed} deviceTransfers={deviceTransfers} libraries={libraries} halt={queueHalt} queueWindow={queueWindow} speedLimitMbps={speedLimitMbps} admin={session!.role === "admin"} refresh={loadDownloads} onError={fail} onReveal={revealInLibrary} prefs={views.downloads} onPrefs={persistDownloadPrefs} onOpenSettings={() => { openSettingsSection("downloads"); requestView("settings"); }}/>}
       {view === "stats" && <LazyScreenBoundary><Suspense fallback={null}><StatsPanel.Screen key={statsReset} onError={fail}/></Suspense></LazyScreenBoundary>}
       {view === "following" && <FollowingPage read={followsRead} onRetry={() => { setFollowsRead("pending"); void loadFollows(); }} canRetain={session!.role === "admin"} follows={follows} newEpisodes={newEpisodes} libraries={libraries} shape={settings.followingTileShape} onToggleShape={() => void toggleShape("followingTileShape")} downloadSourceProfileId={settings.downloadSourceProfile} followSourceProfileId={settings.followSourceProfile} onRememberDownloadSourceProfile={rememberSourceProfile} onRememberFollowSourceProfile={rememberFollowSourceProfile} onChanged={applyFollowChange} onOpenSeries={(item) => void openFromCatalog(item)} onNotify={notify}/>}
-      {view === "settings" && <LazyScreenBoundary><Suspense fallback={null}><SettingsPage.Screen build={buildInfo} restricted={restricted} settings={settings} deviceStreamSort={deviceSort} onDeviceStreamSort={changeDeviceSort} deviceStreamSortAway={deviceSortAway} onDeviceStreamSortAway={changeDeviceSortAway} search={searchState} onSearch={(next) => { if (!next.saveHistory || !next.recent.length) clearPendingRecord(); setSearchState(next); }} languages={languages} libraries={libraries} addons={addons} onAddonsChanged={async () => { await refresh(); }} onSignInHere={(username) => setAddAccount({ username })} session={session!} onSession={setSession} sourceProfiles={sourceProfiles} onSourceProfilesChanged={reloadSourceRules} onAccountSettingsChanged={reloadSettings} onSave={saveSettings} onLibrariesChanged={refreshLibraries} onImported={async (backup) => {
-        const restored = await api.importSettings(backup);
+      {view === "settings" && <LazyScreenBoundary><Suspense fallback={null}><SettingsPage.Screen build={buildInfo} restricted={restricted} settings={settings} deviceStreamSort={deviceSort} onDeviceStreamSort={changeDeviceSort} deviceStreamSortAway={deviceSortAway} onDeviceStreamSortAway={changeDeviceSortAway} search={searchState} onSearch={(next) => { if (!next.saveHistory || !next.recent.length) clearPendingRecord(); setSearchState(next); }} languages={languages} libraries={libraries} addons={addons} onAddonsChanged={async () => { await refresh(); }} onSignInHere={(username) => setAddAccount({ username })} session={session!} onSession={setSession} sourceProfiles={sourceProfiles} onSourceProfilesChanged={reloadSourceRules} onAccountSettingsChanged={reloadSettings} onSave={saveSettings} onLibrariesChanged={refreshLibraries} onImported={async (backup, skipMissing) => {
+        const restored = await api.importSettings(backup, skipMissing);
         setSettings(restored.settings);
         rememberChosenStartView(restored.settings.startView);
         setSelectedCatalog("");
