@@ -65,6 +65,11 @@ from the page, so a back control that has several steps ahead says how many
 Entries are added by a tap only. Browsers skip those a page adds by itself, and
 Playwright's `goBack` does not, so it cannot show that mistake.
 
+A trackpad's sideways swipe is Back as well, but Chrome and Safari take it so only when no
+scroller under the pointer keeps it. A panel that scrolls down therefore uses
+`overscroll-behavior-y`, never the shorthand; only a strip that itself scrolls sideways
+may keep the sideways direction.
+
 ## Safe areas
 
 The app can be added to the home screen. It then draws under the status bar
