@@ -62,6 +62,8 @@ afterEach(() => {
 });
 
 type RenderOptions = {
+  known?: boolean;
+  failed?: boolean;
   window?: DownloadWindowState | null;
   refresh?: () => Promise<void>;
   speedLimitMbps?: number | null;
@@ -76,6 +78,8 @@ const renderDownloads = async (jobs: Download[], options: RenderOptions = {}) =>
   await act(async () => {
     root.render(<Downloads
       jobs={jobs}
+      known={options.known}
+      failed={options.failed}
       deviceTransfers={[]}
       libraries={[]}
       halt={null}
@@ -105,6 +109,18 @@ const changeInput = async (input: HTMLInputElement, value: string) => {
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
 };
+
+describe("Downloads before the queue is known", () => {
+  it("offers another try once the read failed instead of loading for ever", async () => {
+    await renderDownloads([], { known: false });
+    expect(host.querySelector(".loading")).not.toBeNull();
+    const refresh = await renderDownloads([], { known: false, failed: true });
+    expect(host.querySelector(".loading")).toBeNull();
+    expect(host.querySelector(".empty h3")?.textContent).toBe("The downloads could not be loaded.");
+    await click(host.querySelector(".empty button"));
+    expect(refresh).toHaveBeenCalledOnce();
+  });
+});
 
 describe("Downloads origin", () => {
   it("labels an unknown remote origin as a media server", async () => {

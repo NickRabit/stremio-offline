@@ -1804,6 +1804,7 @@ export function App() {
   };
   const downloadsSeen = useRef(false);
   const [downloadsKnown, setDownloadsKnown] = useState(false);
+  const [downloadsFailed, setDownloadsFailed] = useState(false);
   const jobsRef = useRef<DownloadJob[]>([]);
   const jobStatus = useRef(new Map<string, DownloadJob["status"]>());
   const lastDrainNotified = useRef<string | null>(null);
@@ -2948,8 +2949,8 @@ export function App() {
     };
     const tick = async () => {
       if (document.hidden) return plan(base);
-      try { applyDownloads(await read()); delay = base; }
-      catch (error) { if (error instanceof ApiError && error.status === 401) loseSession(); delay = Math.min(delay * 2, 30_000); }
+      try { applyDownloads(await read()); setDownloadsFailed(false); delay = base; }
+      catch (error) { if (error instanceof ApiError && error.status === 401) loseSession(); setDownloadsFailed(true); delay = Math.min(delay * 2, 30_000); }
       plan(delay);
     };
     const wake = () => { if (!document.hidden) { clearTimeout(timer); delay = base; void tick(); } };
@@ -5332,7 +5333,7 @@ export function App() {
         hasMore={favoritesList.hasMore} loadingMore={favoritesList.loadingMore}
         onLoadMore={() => void favoritesList.loadMore()} failed={favoritesList.failed} onRetry={() => void favoritesList.refresh()}/>}
       {view === "lists" && <ListsPage shape={settings.listsTileShape} onToggleShape={() => void toggleShape("listsTileShape")} onOpenTitle={(item) => openCatalogueDetail(item)} onPinned={(id) => home.refresh([homeListRowId(id)])}/>}
-      {view === "downloads" && <Downloads jobs={downloads} known={downloadsKnown} deviceTransfers={deviceTransfers} libraries={libraries} halt={queueHalt} queueWindow={queueWindow} speedLimitMbps={speedLimitMbps} admin={session!.role === "admin"} refresh={loadDownloads} onError={fail} onReveal={revealInLibrary} prefs={views.downloads} onPrefs={persistDownloadPrefs} onOpenSettings={() => { openSettingsSection("downloads"); requestView("settings"); }}/>}
+      {view === "downloads" && <Downloads jobs={downloads} known={downloadsKnown} failed={downloadsFailed} deviceTransfers={deviceTransfers} libraries={libraries} halt={queueHalt} queueWindow={queueWindow} speedLimitMbps={speedLimitMbps} admin={session!.role === "admin"} refresh={loadDownloads} onError={fail} onReveal={revealInLibrary} prefs={views.downloads} onPrefs={persistDownloadPrefs} onOpenSettings={() => { openSettingsSection("downloads"); requestView("settings"); }}/>}
       {view === "stats" && <LazyScreenBoundary><Suspense fallback={null}><StatsPanel.Screen key={statsReset} onError={fail}/></Suspense></LazyScreenBoundary>}
       {view === "following" && <FollowingPage read={followsRead} onRetry={() => { setFollowsRead("pending"); void loadFollows(); }} canRetain={session!.role === "admin"} follows={follows} newEpisodes={newEpisodes} libraries={libraries} shape={settings.followingTileShape} onToggleShape={() => void toggleShape("followingTileShape")} downloadSourceProfileId={settings.downloadSourceProfile} followSourceProfileId={settings.followSourceProfile} onRememberDownloadSourceProfile={rememberSourceProfile} onRememberFollowSourceProfile={rememberFollowSourceProfile} onChanged={applyFollowChange} onOpenSeries={(item) => void openFromCatalog(item)} onNotify={notify}/>}
       {view === "settings" && <LazyScreenBoundary><Suspense fallback={null}><SettingsPage.Screen build={buildInfo} restricted={restricted} settings={settings} deviceStreamSort={deviceSort} onDeviceStreamSort={changeDeviceSort} deviceStreamSortAway={deviceSortAway} onDeviceStreamSortAway={changeDeviceSortAway} search={searchState} onSearch={(next) => { if (!next.saveHistory || !next.recent.length) clearPendingRecord(); setSearchState(next); }} languages={languages} libraries={libraries} addons={addons} onAddonsChanged={async () => { await refresh(); }} onSignInHere={(username) => setAddAccount({ username })} session={session!} onSession={setSession} sourceProfiles={sourceProfiles} onSourceProfilesChanged={reloadSourceRules} onAccountSettingsChanged={reloadSettings} onSave={saveSettings} onLibrariesChanged={refreshLibraries} onImported={async (backup) => {
