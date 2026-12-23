@@ -139,6 +139,19 @@ test.describe("layout invariants", () => {
   // A media server names its carousels after the server and the library, so a real Home
   // arrangement holds labels far longer than the fixture addon's. One row of each kind --
   // arranged and offered -- carries such a label.
+  test("a Settings section opens at its heading however far the last one was scrolled", async ({ page }) => {
+    await openView(page, "Nastavení");
+    const heading = page.locator(".settings-section-header");
+    for (const name of ["Uživatelé", "Přehrávání a titulky", "Doplňky"]) {
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      await openSettingsSection(page, name);
+      await expect.poll(async () => {
+        const [top, bar] = await Promise.all([heading.boundingBox(), page.locator(".topbar").boundingBox()]);
+        return Boolean(top && bar && top.y >= bar.y + bar.height - 1);
+      }, { message: `${name} opens under the top bar` }).toBe(true);
+    }
+  });
+
   test("the Home row settings fit the screen", async ({ page }) => {
     const label = "Jellyfin obývák · Nedávno přidané filmy a seriály ze sdílené knihovny";
     await page.route("**/api/home/layout", async (route) => {

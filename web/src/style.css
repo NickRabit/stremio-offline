@@ -1086,7 +1086,7 @@ html.dialog-locked,html.dialog-locked body{overflow:hidden;overscroll-behavior:n
 /* A half-width card in the two-column grid is narrow even on a wide screen, so each card is its
    own container: the 560px rule below stacks a control under its text inside a narrow card. */
 .settings-page .settings-section{container-type:inline-size}
-.settings-section-header{display:flex;align-items:center;gap:13px;margin-bottom:18px}
+.settings-section-header{display:flex;align-items:center;gap:13px;margin-bottom:18px;scroll-margin-top:94px}
 .settings-section-header>i{width:42px;height:42px;display:grid;place-items:center;flex:none;border:1px solid var(--line);border-radius:12px;background:var(--panel2);color:var(--accent2)}
 .settings-section-header>i svg{width:20px;height:20px}
 .settings-section-header>div{min-width:0}
@@ -3647,7 +3647,7 @@ button.dl-chip.dl-limit:hover{border-color:var(--accent)}
 /* A landscape phone has no room for a pinned preview and the controls under it. */
 @media(max-height:560px){.subtitle-preview-sticky{position:static}}
 .login-card label span>svg{width:14px;height:14px;vertical-align:-3px}
-.login-card label>small{font-size:11px;color:var(--muted)}
+.login-card label>small,.login-field-rule{font-size:11px;color:var(--muted)}.login-field-rule{margin-top:-8px}
 @media (max-height:500px) and (orientation:landscape){.empty{min-height:0;padding:8px 0 16px}}
 .two-factor-card{width:min(480px,100%)}
 :where(.two-factor-card,.two-factor-inline) label:not(.login-remember){display:grid;gap:6px}

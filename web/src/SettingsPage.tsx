@@ -562,6 +562,7 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
 
   useEffect(() => { consumePendingSettingsSection(); }, []);
 
+  const headerRef = useRef<HTMLElement>(null);
   const scrollWindow = (top: number) => {
     if (window.scrollY === top) return;
     try { window.scrollTo({ top }); } catch { /* scrolling is unavailable in jsdom */ }
@@ -576,7 +577,10 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
       focusDetailHeading.current = true;
       setDetail(true);
       scrollWindow(0);
+      return;
     }
+    // The index stays in view while the page is scrolled; the section it opens starts at its heading.
+    if (next !== section) headerRef.current?.scrollIntoView?.({ block: "nearest" });
   };
   // On a phone the arrows only move along the index; Enter, Space or a tap opens the section.
   const moveSelection = (next: SettingsSectionId) => {
@@ -746,7 +750,7 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
       </nav>
       <div className="settings-content" hidden={narrow && !detail}>
         {narrow && <button type="button" className="settings-back" onClick={returnToIndex}><ChevronLeft aria-hidden="true"/>{t("settings.back")}</button>}
-        <header className="settings-section-header">
+        <header ref={headerRef} className="settings-section-header">
           <i>{(() => { const Icon = selectedSection.icon; return <Icon aria-hidden="true"/>; })()}</i>
           <div><h2 id={SETTINGS_HEADING_ID} tabIndex={-1}>{t(selectedSection.title)}</h2><p>{t(selectedSection.text)}</p></div>
           <span className={`scope-badge settings-scope-${selectedSection.group}`}>{t(`settings.scope.${selectedSection.group}` as Key)}</span>
