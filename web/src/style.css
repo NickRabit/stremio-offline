@@ -734,7 +734,8 @@ html.dialog-locked,html.dialog-locked body{overflow:hidden;overscroll-behavior:n
 .phone-sign-in{display:grid;gap:12px;min-width:0}.phone-sign-in-qr{justify-self:center;width:200px;height:200px}.phone-sign-in .pair-facts{justify-self:center}
 .identify-row{display:grid;grid-template-columns:90px minmax(0,1fr);gap:10px;align-items:end}
 .identify-type{border:0;padding:0;margin:0;display:flex;gap:6px;min-width:0}
-.identify-type legend{font-size:10px;color:var(--muted);padding:0;margin-bottom:6px}
+.identify-type legend,.identify-field>span{font-size:10px;color:var(--muted);padding:0;margin-bottom:6px}
+.identify-field>span{display:block}
 .identify-type button{flex:1;padding:8px 10px;font-size:12px}
 .identify-results{display:grid;gap:6px}
 .identify-results button{display:grid;grid-template-columns:48px minmax(0,1fr);gap:10px;text-align:left;padding:8px}

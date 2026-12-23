@@ -12,6 +12,8 @@ const numbered = (videos: Video[]) => videos.filter((video) => typeof video.seas
 
 /** Which provider offered a row. The trusted ones are what the scan would have used; the
  *  catalogue fan-out is the explicit "more from addons" answer, never a default. */
+const kindLabel = (type: string) => type === "movie" ? t("library.typeMovie") : type === "series" ? t("library.typeSeries") : type;
+
 type RowSource = "tmdb" | "cinemeta" | "addons";
 interface Row { id: string; type: string; name: string; releaseInfo?: string; poster?: string; source: RowSource }
 
@@ -171,9 +173,9 @@ export function IdentifyDialog({ path, paths, onClose, onApplied }: { path: stri
         <button type="button" className={scope === "unit" ? "primary" : ""} onClick={() => setScope("unit")}>{t("library.identifyScopeUnit", { name: unitName })}</button>
         <button type="button" className={scope === "file" ? "primary" : ""} onClick={() => setScope("file")}>{t("library.identifyScopeFile", { name: identity?.label ?? "" })}</button>
       </fieldset>}
-      <label><span>{t("library.identifyTitle")}</span><input value={title} onChange={(event) => setTitle(event.target.value)} autoFocus/></label>
+      <label className="identify-field"><span>{t("library.identifyTitle")}</span><input value={title} onChange={(event) => setTitle(event.target.value)} autoFocus/></label>
       <div className="identify-row">
-        <label><span>{t("library.identifyYear")}</span><input value={year} onChange={(event) => setYear(event.target.value)} inputMode="numeric"/></label>
+        <label className="identify-field"><span>{t("library.identifyYear")}</span><input value={year} onChange={(event) => setYear(event.target.value)} inputMode="numeric"/></label>
         <fieldset className="identify-type">
           <legend>{t("library.identifyType")}</legend>
           <button type="button" className={kind === "movie" ? "primary" : ""} onClick={() => setKind("movie")}>{t("library.typeMovie")}</button>
@@ -190,7 +192,7 @@ export function IdentifyDialog({ path, paths, onClose, onApplied }: { path: stri
       {items.length > 0 && <div className="identify-results">
         {items.map((item) => <button type="button" key={`${item.type}:${item.id}`} className={picked?.id === item.id ? "selected" : ""} onClick={() => setPicked(item)}>
           <span className="identify-poster">{item.poster ? <img src={item.poster} alt="" onError={hideBroken}/> : <span/>}</span>
-          <span><strong>{item.name}</strong><small>{[item.releaseInfo, item.type, sourceLabel(item.source)].filter(Boolean).join(" · ")}</small></span>
+          <span><strong>{item.name}</strong><small>{[item.releaseInfo, kindLabel(item.type), sourceLabel(item.source)].filter(Boolean).join(" · ")}</small></span>
         </button>)}
       </div>}
       {wantsEpisode && picked && <div className="identify-episode">

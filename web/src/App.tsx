@@ -4853,7 +4853,7 @@ export function App() {
                 const postup = catalogProgress(item);
                 const vSeznamu = inWatchlist(item.type, item.id);
                 const mixedType = !submittedQuery && currentCatalog?.[browseMembers] ? catalogTypeTag(item.type) : null;
-                const metadata = [item.releaseInfo || item.year, mixedType, submittedQuery ? (item.sources ?? [item.addonName]).filter(Boolean).join(", ") : null].filter(Boolean).join(" · ") || item.type;
+                const metadata = [item.releaseInfo || item.year, mixedType, submittedQuery ? (item.sources ?? [item.addonName]).filter(Boolean).join(", ") : null].filter(Boolean).join(" · ") || catalogTypeTag(item.type);
                 return <button key={klic} data-catalog-key={klic} className={`poster-card ${selected?.id === item.id ? "selected" : ""} ${menuFor === klic ? "menu-open" : ""}`} aria-haspopup="menu" aria-expanded={menuFor === klic} onClick={() => { if (submittedQuery) actOnSearch(submittedQuery); openCatalogItem(item); }}
                   // The tile is the button, so its menu cannot be one; the keyboard opens it the way a desktop opens any context menu.
                   onKeyDown={(event) => { if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) { event.preventDefault(); setMenuFor(menuFor === klic ? null : klic); } }}>
