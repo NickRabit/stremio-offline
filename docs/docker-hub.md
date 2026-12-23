@@ -6,11 +6,18 @@ to the outside: it gets the catalogs, posters and streams, and downloads what yo
 want to keep. FFmpeg is included in the image.
 
 ```text
- phone, tablet,           Stremio Offline            your Stremio addons
- computer, TV    ----->   on your NAS or PC  ----->  debrid service
-                          |                          posters and catalogs
-                          v
-                          your library on disk
++----------------+       +-------------------+       +----------------------+
+| Phone, tablet, |       | Stremio Offline   |       | Your Stremio addons  |
+| computer, TV   | <---> | on your NAS or PC | <---> | Debrid service       |
+|                |       |                   |       | Posters and catalogs |
++----------------+       +-------------------+       +----------------------+
+                                   ^
+                                   |
+                                   v
+                           +--------------+
+                           | Your library |
+                           | on disk      |
+                           +--------------+
 ```
 
 This is an unofficial project, not affiliated with Stremio or Smart Code Ltd.

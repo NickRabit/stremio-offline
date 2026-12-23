@@ -12,12 +12,15 @@ you run at home. Phones, computers and the TV connect to it, and it does the tal
 to the outside: it gets the catalogs, posters and streams, and downloads what you
 want to keep. Your addons and debrid service see one address, your server's.
 
-```text
- phone, tablet,           Stremio Offline            your Stremio addons
- computer, TV    ----->   on your NAS or PC  ----->  debrid service
-                          |                          posters and catalogs
-                          v
-                          your library on disk
+```mermaid
+flowchart LR
+    devices["Phone, tablet,<br/>computer, TV"]
+    server["<b>Stremio Offline</b><br/>on your NAS or PC"]
+    outside["Your Stremio addons,<br/>debrid service,<br/>posters and catalogs"]
+    library[("Your library<br/>on disk")]
+    devices <--> server
+    server <--> outside
+    server <--> library
 ```
 
 People often ask how it differs from Jellyfin or Radarr. It doesn't search indexers
