@@ -87,6 +87,7 @@ import { captureScroll, restoreScroll, snapshotScrollTop, type ScrollSnapshot } 
 import { useSearchEverywhere } from "./useSearchEverywhere";
 import { usePagedList } from "./use-paged-list";
 import { useSystemBack } from "./use-system-back";
+import { placesOutdated, usePagePlace } from "./page-places";
 import { useCatalogLoader } from "./use-catalog-loader";
 import { useLibraryBrowse } from "./use-library-browse";
 import { firstVisibleAnchor, useScrollMemory, type PlaybackAnchor } from "./use-scroll-memory";
@@ -654,6 +655,7 @@ export function App() {
   const finishLibraryOp = async (job: LibraryOpsState) => {
     if (finishingOps.current.has(job.id)) return;
     finishingOps.current.add(job.id);
+    placesOutdated();
     clearTitleExtrasCache();
     clearSeasonRatingsCache();
     clearFilmSeriesCache();
@@ -869,6 +871,7 @@ export function App() {
   };
   const renameItem = async (itemPath: string, name: string) => {
     await api.renameLibraryItem(itemPath, name);
+    placesOutdated();
     notify(t("library.renamed"));
     await loadBrowse(browsePath);
   };
@@ -1721,7 +1724,7 @@ export function App() {
   };
   const rootView: View = restricted ? "catalog" : "home";
   useSystemBack({
-    view, root: rootView, enabled: session === undefined ? undefined : Boolean(session),
+    view, root: rootView, enabled: session === undefined ? undefined : Boolean(session), account: session?.username,
     goRoot: () => openView(rootView),
   });
   const requestView = (target: View) => {
@@ -3862,6 +3865,11 @@ export function App() {
       return true;
     } catch { return false; }
   };
+  /** Where the section on the page stands, noted before something covers it or takes its place. */
+  const sectionPlace = () => ({
+    view, windowY: window.scrollY, pane: view === "catalog" ? "catalog" as const : null, paneY: gridRef.current?.scrollTop ?? 0,
+    anchor: view === "catalog" && gridRef.current ? firstVisibleAnchor("catalog", gridRef.current) : null,
+  });
   const openCatalogueDetail = (
     target: Omit<CatalogueDetailTarget, "type"> & { type: string },
     initialSources?: Stream[],
@@ -3871,8 +3879,7 @@ export function App() {
     if (child && !childCatalogue) return;
     navigated.current = true;
     if (!catalogueDetail) {
-      detailReturn.current = { view, windowY: window.scrollY, pane: view === "catalog" ? "catalog" : null, paneY: gridRef.current?.scrollTop ?? 0,
-        anchor: view === "catalog" && gridRef.current ? firstVisibleAnchor("catalog", gridRef.current) : null };
+      detailReturn.current = sectionPlace();
       detailStack.current = [];
     } else if (!options?.keepStack) detailStack.current = [];
     pendingCatalogueScroll.current = 0;
@@ -4107,10 +4114,84 @@ export function App() {
     actOnSearch(text);
     setSubmittedQuery(text);
   };
+  /** Forward puts a section and what lies over it back together, so the section keeps its layers. */
+  const keepLayers = useRef(false);
   useEffect(() => {
+    if (keepLayers.current) { keepLayers.current = false; return; }
     dropPersonLayer();
     dropRowLayer();
   }, [view]);
+  const layerScroll = (selector: string) => {
+    const layer = document.querySelector<HTMLElement>(selector);
+    return layer ? snapshotScrollTop(captureScroll(layer)) : 0;
+  };
+  const panelEpisode = Boolean(selected?.videos?.length && selectedVideo && !episodesOpen);
+  /** The place the device's Forward returns to: the section, the folder or title open in it, and
+   *  every detail, person or row drawn over it. */
+  usePagePlace("app", JSON.stringify([
+    view, view === "library" ? [browsePath, localDetail?.item.path, openSeries?.id, localFolderView] : null,
+    view === "catalog" ? [selected?.id, panelEpisode] : null,
+    catalogueDetail && [catalogueDetail.type, catalogueDetail.id], detailStack.current.length,
+    personLayer?.id, rowLayer && [rowLayer.source.id, rowLayer.row.kind, rowLayer.row.name],
+  ]), () => ({
+    view, section: catalogueDetail ? detailReturn.current : sectionPlace(), searchReturn, browsePath, fromFavorites, localDetail, openSeries, localSeries, localSeriesSeason, localFolderView,
+    listTop: localDetail ? localDetailScroll.current : browseScrollRef.current?.scrollTop ?? 0,
+    panel: selected && (selectedSummary ?? selected), panelEpisode,
+    detail: detailOnScreen(), detailTop: readDetailScroll(), stack: [...detailStack.current],
+    person: personLayer, personTop: personLayer ? layerScroll("main > .person-view") : 0,
+    row: rowLayer, rowTop: rowLayer ? layerScroll("main > .addon-row-view") : 0,
+  }), (place) => {
+    if (child && (!childViewAllowed(place.view, childCatalogue) || (place.detail && !childCatalogue))) return;
+    navigated.current = true;
+    openViewTicket.current += 1;
+    setMenuFor(null);
+    if (place.view !== view) {
+      keepLayers.current = true;
+      setView(place.view);
+    }
+    setSearchReturn(place.searchReturn);
+    if (place.view === "library") {
+      pendingLocalFocus.current = null;
+      pendingSeriesFocus.current = null;
+      setBrowseQuery("");
+      setFromFavorites(place.fromFavorites);
+      if (place.browsePath !== browsePath) {
+        folderScroll.arrive(place.browsePath, place.listTop);
+        setBrowsePath(place.browsePath);
+      }
+      setLocalSeries(place.localSeries);
+      setLocalSeriesSeason(place.localSeriesSeason);
+      setLocalFolderView(place.localFolderView);
+      setOpenSeries(place.openSeries);
+      if (place.localDetail && !localDetail) {
+        openLocalDetail(place.localDetail.item);
+        // The listing under it was not on the page, so it could not say where it stands.
+        if (place.view !== view || place.browsePath !== browsePath) localDetailScroll.current = place.listTop;
+      }
+      else setLocalDetail(place.localDetail);
+    }
+    if (place.view === "catalog" && place.panel) {
+      if (selected?.id !== place.panel.id) void openMeta(place.panel);
+      else if (place.panelEpisode && selectedVideo) setEpisodesOpen(false);
+    }
+    if (place.detail) {
+      if (!catalogueDetail) detailReturn.current = place.view === view ? sectionPlace() : place.section;
+      if (catalogueDetail?.type !== place.detail.type || catalogueDetail.id !== place.detail.id) {
+        showCatalogueFromStack({ target: place.detail, scrollTop: place.detailTop });
+      }
+    } else {
+      if (catalogueDetail) closeCatalogueDetail();
+      if (place.view !== view) detailReturn.current = place.section;
+    }
+    if (place.person && !personLayer) personPageSnapshot.current = captureScroll();
+    pendingPersonPageRestore.current = false;
+    personRestoreScroll.current = place.person ? place.personTop : undefined;
+    setPersonLayer(place.person);
+    pendingRowReturn.current = null;
+    rowRestoreScroll.current = place.row ? place.rowTop : undefined;
+    setRowLayer(place.row);
+    detailStack.current = [...place.stack];
+  });
   useEffect(() => {
     if (personLayer) return;
     if (!pendingPersonPageRestore.current) return;

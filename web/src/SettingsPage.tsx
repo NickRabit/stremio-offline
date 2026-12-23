@@ -1,5 +1,6 @@
 import { PasswordInput } from "./PasswordInput";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { usePagePlace } from "./page-places";
 import { Captions, Check, ChevronLeft, ChevronRight, CirclePlay, Download, FileJson, Globe, HardDrive, Heart, KeyRound, Library, Link2, ListFilter, PackagePlus, Server, ShieldCheck, Trash2, Upload, Users } from "lucide-react";
 import { ApiError, api, describeError } from "./api";
 import { AddonManager } from "./AddonManager";
@@ -544,6 +545,11 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
   // A role or restricted-mode change while the page is open can take the chosen section away.
   const section = sections.some((candidate) => candidate.id === requestedSection) ? requestedSection : sections[0]!.id;
   const [detail, setDetail] = useState(() => Boolean(narrow && pendingSection));
+  usePagePlace("settings", narrow && detail ? section : "", () => ({ section: narrow && detail ? section : null, top: window.scrollY }), (place) => {
+    if (!place.section) return;
+    selectSection(place.section);
+    requestAnimationFrame(() => scrollWindow(place.top));
+  });
   const [query, setQuery] = useState("");
   const [reveal, setReveal] = useState<{ section: SettingsSectionId; term: Key; nonce: number } | null>(null);
   const indexScrollTop = useRef(0);

@@ -154,7 +154,7 @@ main.view-library>.library-page{display:flex;flex-direction:column;flex:1 1 auto
 .library-page[hidden]{display:none!important}
 main.view-library .browse-panel{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;overflow:hidden}
 main.view-library .browse-head{flex:0 0 auto}
-main.view-library .browse-scroll{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+main.view-library .browse-scroll{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior-y:contain}
 .browse-head{margin:0;padding:12px 16px;border-bottom:1px solid var(--line);background:#0f131a80}.browse-head>.browse-bar{margin:0}.browse-scroll{padding:16px}.resume-bar{position:absolute;left:0;right:0;bottom:0;height:4px;background:#0b0e1399}.resume-bar i{display:block;height:100%;background:var(--accent)}.player-buffer,.player-error{position:absolute;z-index:5;inset:0;display:grid;place-items:center;background:#0009;font-weight:700}.player-error{color:var(--red);padding:30px;text-align:center}.player-error p{margin:0}.player-error button{margin-top:16px}.player-hint{position:absolute;z-index:6;left:50%;bottom:16px;transform:translateX(-50%);display:flex;align-items:center;gap:10px;max-width:calc(100% - 24px);padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:#0f131af0;font-size:12px;box-shadow:0 10px 30px #0007}.player-hint button{padding:6px 10px;font-size:11px}.player-hint .icon-button{padding:5px;color:var(--muted)}.player-hint svg{width:14px;height:14px}.timeline{display:grid;grid-template-columns:58px 1fr 58px;gap:10px;align-items:center;padding:11px 5px 4px;font-size:11px;color:var(--muted)}.timeline span:last-child{text-align:right}.volume{padding:0;border:0;accent-color:var(--accent);box-shadow:none}.player-controls{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:9px;padding-top:7px}.player-star.on{color:#f0d089;border-color:#f0d08955}.player-star.on svg{fill:#f0d089}.player-controls button{padding:8px 11px}.player-controls .play-toggle{border-radius:50%;padding:12px;background:var(--accent)}.player-controls>.volume{width:100px}.player-controls>svg{width:18px;color:var(--muted)}.lang-badge{font-style:normal;font-size:9px;font-weight:800;color:var(--accent2);border:1px solid #ff5b3848;background:#ff5b3818;border-radius:4px;padding:1px 4px;margin-left:3px}.track-picker{display:inline-flex;align-items:center;gap:6px;color:var(--muted)}.track-picker svg{width:17px}.track-picker select{width:auto;flex:0 0 auto;max-width:200px;padding:7px 9px;font-size:11px}.source-info b{color:var(--text);font-weight:700}.codec-badge{display:inline-flex;align-items:center;gap:6px;font-size:10px;font-weight:700;text-transform:uppercase;color:var(--muted);border:1px solid var(--line);border-radius:99px;padding:5px 10px}.codec-badge svg{width:14px;color:var(--green)}.topbar-right{display:flex;align-items:center;gap:14px}.login-screen{min-height:calc(100dvh / var(--ui-scale, 1));display:grid;place-items:center;padding:24px}.login-card{width:min(420px,100%);padding:30px;display:grid;gap:14px}.login-brand{display:flex;align-items:center;gap:12px;margin-bottom:4px}.login-brand h1{font-size:20px;margin:2px 0 0}.login-brand h1 span{color:var(--accent)}.login-lead{color:var(--muted);font-size:12px;margin:0}.login-warning{display:flex;gap:9px;align-items:flex-start;font-size:11px;line-height:1.5;color:#e7b867;background:#2a2113;border-radius:8px;padding:11px;margin:0}.login-warning svg{width:17px;flex-shrink:0;margin-top:1px}.login-card label{display:grid;gap:6px}.login-card label span{font-size:10px;color:var(--muted)}.login-remember{display:flex!important;align-items:center;gap:9px}.login-remember input{width:auto;flex-shrink:0}.login-remember span{font-size:11px;color:var(--text)}.login-error{font-size:11px;color:var(--red);background:#29191d;border-radius:8px;padding:10px;margin:0}.toast{position:fixed;z-index:310;right:22px;bottom:22px;display:flex;align-items:center;gap:12px;max-width:430px;padding:13px 15px;border:1px solid var(--green);border-radius:10px;background:#18251f;box-shadow:0 15px 50px #0009;font-size:12px}.toast.error{border-color:var(--red);background:#29191d}.toast button{position:relative;margin-left:auto;border:0;background:transparent;padding:0}.toast button::after{content:"";position:absolute;inset:-14px}.toast svg{width:16px}
 .link-button{border:0;background:transparent;padding:0;color:var(--accent2);text-decoration:underline;font-weight:700}.no-sources{padding:22px;border:1px dashed var(--line);border-radius:9px;text-align:center;color:var(--muted);font-size:11px}.source-info+ .action-slot{margin-top:4px}@media(max-width:980px){.searchbar{grid-template-columns:minmax(0,1fr) auto}.search-input{grid-column:1/-1}.catalog-view{--catalog-cols:1fr}.catalog-layout{height:auto}.result-panel{height:520px}.detail-panel{min-height:480px}.addon-form{grid-template-columns:1fr 180px}.addon-form button{grid-column:1/-1}}
 @media(max-width:700px){body{padding-bottom:calc(72px + env(safe-area-inset-bottom, 0px))}.topbar{height:66px;padding:0 max(15px, env(safe-area-inset-right, 0px)) 0 max(15px, env(safe-area-inset-left, 0px))}.brand small,.online,.restricted-chip{display:none}.online.offline{display:flex}.sidebar{position:fixed;top:auto;bottom:0;right:0;width:auto;height:calc(68px + env(safe-area-inset-bottom, 0px));padding:6px 8px calc(6px + env(safe-area-inset-bottom, 0px));border-right:0;border-top:1px solid var(--line);z-index:50;background:#0f131a}.sidebar nav{display:flex;justify-content:space-around}.sidebar nav button{min-width:68px;flex-direction:column;gap:2px;padding:5px;font-size:9px}.sidebar nav button.active{box-shadow:inset 0 -3px var(--accent)}.sidebar nav button svg{width:20px}.sidebar nav b{position:absolute;margin:0 0 24px 35px}.addon-status{display:none}main{padding:88px 12px 25px}.heading h2{font-size:25px}.searchbar{grid-template-columns:1fr}.catalog-layout{display:block}.result-panel{height:430px;margin-bottom:12px}.detail-panel{min-height:400px}.addon-form{grid-template-columns:1fr}.addon-grid{grid-template-columns:1fr}.summary{display:grid;grid-template-columns:repeat(3,1fr)}.summary div{min-width:0;padding:10px}.summary b{font-size:16px}.player-overlay{padding:max(8px,env(safe-area-inset-top)) 8px max(8px,env(safe-area-inset-bottom))}.player-controls{flex-wrap:wrap}.player-host{border-radius:5px}.timeline{padding-top:6px}.toast{left:12px;right:12px;bottom:calc(82px + env(safe-area-inset-bottom, 0px))}.actions button,.actions .button{flex:1}}
@@ -393,7 +393,7 @@ main.view-catalog .catalog-layout{flex:1 1 auto;min-height:340px;height:auto}
 
 .mobile-detail-head{display:none}
 .detail-primary,.detail-workflow{display:contents}
-.result-panel .poster-grid{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;-webkit-overflow-scrolling:touch}
+.result-panel .poster-grid{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior-y:contain;touch-action:pan-y;-webkit-overflow-scrolling:touch}
 @media(max-width:700px){
   .topbar .brand-mark{width:38px;height:38px;border-radius:10px}
   .topbar .brand h1{font-size:17px}
@@ -415,7 +415,7 @@ main.view-catalog .catalog-layout{flex:1 1 auto;min-height:340px;height:auto}
      was the thing that made the header feel like it was fighting the scroll. */
   .catalog-view .searchbar{margin-bottom:0}
   .catalog-layout .detail-panel{display:none}
-  .catalog-layout .detail-panel.mobile-open{position:fixed;z-index:45;inset:66px 0 calc(68px + env(safe-area-inset-bottom, 0px));display:flex;flex-direction:column;min-height:0;margin:0;padding:0 12px 12px;overflow-y:auto;overflow-anchor:none;overscroll-behavior:contain;border:0;border-radius:0;background:var(--bg);box-shadow:none}
+  .catalog-layout .detail-panel.mobile-open{position:fixed;z-index:45;inset:66px 0 calc(68px + env(safe-area-inset-bottom, 0px));display:flex;flex-direction:column;min-height:0;margin:0;padding:0 12px 12px;overflow-y:auto;overflow-anchor:none;overscroll-behavior-y:contain;border:0;border-radius:0;background:var(--bg);box-shadow:none}
   .mobile-detail-head{position:sticky;z-index:8;top:0;display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:10px;margin:0 -12px 10px;padding:9px 12px;border-bottom:1px solid var(--line);background:#0b0e13f2;backdrop-filter:blur(14px)}
   .mobile-detail-head:after{content:"";width:72px}
   .mobile-detail-head button{padding:8px 10px;background:transparent;color:var(--accent2);font-size:12px}
@@ -461,8 +461,8 @@ main.view-catalog .catalog-layout{flex:1 1 auto;min-height:340px;height:auto}
 
 @media(max-width:700px) and (orientation:portrait){
   body:has(main.view-catalog),body:has(main.view-library){padding-bottom:0;min-height:calc(100dvh / var(--ui-scale, 1))}
-  main.view-catalog{display:flex;height:calc(calc(100dvh / var(--ui-scale, 1)) - 68px - env(safe-area-inset-bottom, 0px));padding-bottom:10px;overflow:hidden;overscroll-behavior:none}
-  main.view-catalog>.catalog-view{display:flex;flex:1 1 auto;min-height:0;flex-direction:column;overflow:hidden;overscroll-behavior:none}
+  main.view-catalog{display:flex;height:calc(calc(100dvh / var(--ui-scale, 1)) - 68px - env(safe-area-inset-bottom, 0px));padding-bottom:10px;overflow:hidden;overscroll-behavior-y:none}
+  main.view-catalog>.catalog-view{display:flex;flex:1 1 auto;min-height:0;flex-direction:column;overflow:hidden;overscroll-behavior-y:none}
   main.view-catalog .heading{flex:0 0 auto;margin-bottom:8px}
   main.view-catalog .heading small{display:none}
   main.view-catalog .heading h2{margin:0;font-size:22px}
@@ -473,22 +473,22 @@ main.view-catalog .catalog-layout{flex:1 1 auto;min-height:340px;height:auto}
   main.view-catalog .searchbar>button:not(.primary){grid-column:1/-1;min-height:38px}
   main.view-catalog .filterbar{flex:0 0 auto;margin-bottom:9px}
   main.view-catalog .catalog-layout{display:flex;flex-direction:column;flex:1 1 auto;min-height:0;height:0;overflow:hidden}
-  main.view-catalog .result-panel{flex:1 1 auto;height:auto;min-height:0;margin:0;padding:13px;overflow:hidden;overscroll-behavior:none}
+  main.view-catalog .result-panel{flex:1 1 auto;height:auto;min-height:0;margin:0;padding:13px;overflow:hidden;overscroll-behavior-y:none}
   main.view-catalog .panel-head{margin-bottom:9px}
-  main.view-catalog .poster-grid{gap:10px;touch-action:pan-y;overscroll-behavior:none}
+  main.view-catalog .poster-grid{gap:10px;touch-action:pan-y;overscroll-behavior-y:none}
   main.view-catalog .poster-card strong{margin-top:5px;font-size:11px}
   main.view-catalog .poster-card small{font-size:9px}
   /* The library keeps the same shell in portrait: the listing is the only scroller. */
-  main.view-library{display:flex;height:calc(calc(100dvh / var(--ui-scale, 1)) - 68px - env(safe-area-inset-bottom, 0px));padding-bottom:10px;overflow:hidden;overscroll-behavior:none}
-  .catalog-layout .detail-panel.mobile-open{padding:0 12px 8px;overflow:hidden;overscroll-behavior:none}
+  main.view-library{display:flex;height:calc(calc(100dvh / var(--ui-scale, 1)) - 68px - env(safe-area-inset-bottom, 0px));padding-bottom:10px;overflow:hidden;overscroll-behavior-y:none}
+  .catalog-layout .detail-panel.mobile-open{padding:0 12px 8px;overflow:hidden;overscroll-behavior-y:none}
   .mobile-detail-head{position:relative;margin-bottom:8px;padding:8px 12px;flex:0 0 auto}
   .detail-panel .hero{flex:0 0 auto;min-height:0;max-height:none;margin:0 0 8px;padding:10px 12px}
   .detail-panel .detail-copy h2{display:none}
   .detail-panel .episodes{flex:1 1 auto;min-height:0;overflow:hidden;display:flex;flex-direction:column}
-  .detail-panel .episode-list{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:none}
+  .detail-panel .episode-list{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior-y:none}
   .detail-panel .episode-list button{min-height:40px}
   .detail-panel .sources{margin-top:8px;overflow:hidden}
-  .detail-panel .stream-list{min-height:80px;overflow-y:auto;overscroll-behavior:none;gap:6px}
+  .detail-panel .stream-list{min-height:80px;overflow-y:auto;overscroll-behavior-y:none;gap:6px}
   .detail-panel .stream-list button{min-height:44px;padding:8px 10px}
   .detail-panel .stream-filters{gap:6px;margin-bottom:6px}
   .detail-panel .stream-filters select{min-height:36px;padding:6px 8px;font-size:11px}
@@ -538,7 +538,7 @@ main.view-catalog .catalog-layout{flex:1 1 auto;min-height:340px;height:auto}
   /* The library keeps the same shell in landscape: the listing is the only scroller. */
   main.view-library{display:flex;height:calc(100dvh / var(--ui-scale, 1));flex-direction:column;padding-bottom:max(8px, env(safe-area-inset-bottom, 0px));overflow:hidden}
   main.view-catalog .detail-panel{display:none}
-  main.view-catalog .detail-panel.mobile-open{position:fixed;z-index:45;inset:54px 0 0 calc(56px + env(safe-area-inset-left, 0px));display:grid;grid-template-columns:minmax(210px,.72fr) minmax(0,1.5fr);grid-template-rows:36px minmax(0,1fr);gap:6px 8px;min-height:0;margin:0;padding:0 max(10px, env(safe-area-inset-right, 0px)) max(8px, env(safe-area-inset-bottom, 0px)) 8px;overflow:hidden;overflow-x:clip;overscroll-behavior:none;overscroll-behavior-x:none;touch-action:pan-y;border:0;border-radius:0;background:var(--bg);box-shadow:none}
+  main.view-catalog .detail-panel.mobile-open{position:fixed;z-index:45;inset:54px 0 0 calc(56px + env(safe-area-inset-left, 0px));display:grid;grid-template-columns:minmax(210px,.72fr) minmax(0,1.5fr);grid-template-rows:36px minmax(0,1fr);gap:6px 8px;min-height:0;margin:0;padding:0 max(10px, env(safe-area-inset-right, 0px)) max(8px, env(safe-area-inset-bottom, 0px)) 8px;overflow:hidden;overflow-x:clip;overscroll-behavior-y:none;touch-action:pan-y;border:0;border-radius:0;background:var(--bg);box-shadow:none}
   main.view-catalog .detail-panel.series-sources-layout.mobile-open{grid-template-columns:84px minmax(0,1fr)}
   .mobile-detail-head{grid-column:1/-1;position:static;display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:8px;margin:0 -8px;padding:3px 8px;border-bottom:1px solid var(--line);background:#0b0e13f2}
   .mobile-detail-head:after{content:"";width:68px}
@@ -557,16 +557,16 @@ main.view-catalog .catalog-layout{flex:1 1 auto;min-height:340px;height:auto}
   .detail-primary .gallery-open span{display:none}
   .series-sources-layout .gallery-open{position:static;width:100%;padding:0;border:0;background:transparent;box-shadow:none}
   .series-sources-layout .gallery-open img{width:100%;height:auto;aspect-ratio:2/3}
-  .detail-workflow{display:flex;grid-column:2;grid-row:2;min-width:0;min-height:0;flex-direction:column;overflow:hidden;overscroll-behavior:none}
+  .detail-workflow{display:flex;grid-column:2;grid-row:2;min-width:0;min-height:0;flex-direction:column;overflow:hidden;overscroll-behavior-y:none}
   .detail-workflow .episodes{display:flex;min-height:0;flex:1 1 auto;flex-direction:column;margin:0;overflow:hidden}
-  .detail-workflow .episode-list{flex:1 1 auto;max-height:none;overflow-x:hidden;overflow-y:auto;overscroll-behavior:none;touch-action:pan-y}
-  .detail-workflow .sources{display:flex;min-width:0;min-height:0;flex:1 1 auto;flex-direction:column;margin:0;overflow:hidden;overscroll-behavior:none}
+  .detail-workflow .episode-list{flex:1 1 auto;max-height:none;overflow-x:hidden;overflow-y:auto;overscroll-behavior-y:none;touch-action:pan-y}
+  .detail-workflow .sources{display:flex;min-width:0;min-height:0;flex:1 1 auto;flex-direction:column;margin:0;overflow:hidden;overscroll-behavior-y:none}
   .detail-workflow .sources>.subhead{margin-bottom:4px}
   .detail-workflow .stream-filters{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:4px}
   .detail-workflow .stream-filters label{display:grid;gap:0}
   .detail-workflow .stream-filters label>span{display:none}
   .detail-workflow .stream-filters select{width:100%;max-width:none;min-height:30px;padding:4px 6px}
-  .detail-workflow .stream-list{flex:1 1 auto;min-width:0;min-height:60px;max-height:none;gap:4px;overflow-x:clip;overflow-y:auto;overscroll-behavior:none;overscroll-behavior-x:none;touch-action:pan-y}
+  .detail-workflow .stream-list{flex:1 1 auto;min-width:0;min-height:60px;max-height:none;gap:4px;overflow-x:clip;overflow-y:auto;overscroll-behavior-y:none;touch-action:pan-y}
   .detail-workflow .stream-list button{min-width:0;min-height:38px;padding:6px 8px}
   .detail-workflow .source-footer{position:static;flex:0 0 auto;margin:6px 0 0;padding:6px 0 0;border-radius:0;background:transparent;backdrop-filter:none}
   .detail-workflow .source-footer .source-info{display:none}
@@ -714,9 +714,9 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 @media(max-width:700px){.library-op-status{grid-template-columns:1fr}.library-op-status>button{grid-column:1;grid-row:auto}.library-op-status>div{align-items:flex-start;flex-direction:column;gap:3px}}
 /* The dialogs are sized against the visual viewport (see dialog-viewport.ts), so an
    on-screen keyboard shrinks the sheet instead of pushing it off the screen. */
-html.dialog-locked,html.dialog-locked body{overflow:hidden;overscroll-behavior:none}
+html.dialog-locked,html.dialog-locked body{overflow:hidden;overscroll-behavior-y:none}
 /* A track of its own, so a long unbroken title wraps instead of making the dialog wider than the screen. */
-.identify-overlay{overscroll-behavior:contain;grid-template-columns:minmax(0,1fr)}
+.identify-overlay{overscroll-behavior-y:contain;grid-template-columns:minmax(0,1fr)}
 .identify-head>:first-child{min-width:0;overflow-wrap:anywhere}
 .identify-overlay{position:fixed;z-index:250;inset:var(--dialog-viewport-top,0px) 0 auto;height:var(--dialog-viewport-height,calc(100dvh / var(--ui-scale, 1)));display:grid;place-items:center;padding:24px;background:#030507f2;overflow:hidden}
 .identify-card{width:min(520px,100%);max-height:min(100%,720px);overflow:auto;padding:22px;display:grid;gap:12px}
@@ -724,7 +724,7 @@ html.dialog-locked,html.dialog-locked body{overflow:hidden;overscroll-behavior:n
 .identify-head h2{margin:0;font-size:18px}
 .dialog-split{padding:0;display:flex;flex-direction:column;overflow:hidden}
 .dialog-split>.identify-head{flex:0 0 auto;padding:22px 22px 12px}
-.dialog-body{flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;display:grid;grid-auto-rows:max-content;align-content:start;gap:12px;padding:0 22px 16px}
+.dialog-body{flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior-y:contain;display:grid;grid-auto-rows:max-content;align-content:start;gap:12px;padding:0 22px 16px}
 .dialog-foot{flex:0 0 auto;display:grid;gap:10px;padding:14px 22px 22px;border-top:1px solid var(--line);background:#121721f5}
 .identify-hint{margin:0;font-size:12px;color:var(--muted);line-height:1.45}
 .pair-device-card{width:min(560px,100%)}
@@ -756,7 +756,7 @@ html.dialog-locked,html.dialog-locked body{overflow:hidden;overscroll-behavior:n
    libraries themselves: past four of them the rest were off the right edge with nothing to say
    so. Wrapping shows them; the cap is what keeps the old problem from coming back, and a row
    cut in half at the cap is the hint that there is more. */
-.move-libraries{display:flex;flex-wrap:wrap;gap:6px;min-width:0;max-height:4.6rem;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.move-libraries{display:flex;flex-wrap:wrap;gap:6px;min-width:0;max-height:4.6rem;overflow-y:auto;overscroll-behavior-y:contain;scrollbar-width:thin}
 .move-libraries::-webkit-scrollbar{width:6px}
 .move-libraries::-webkit-scrollbar-thumb{border-radius:99px;background:#ffffff1f}
 .move-libraries button{flex:0 0 auto;max-width:15rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:5px 10px;font-size:12px;border:1px solid var(--line);border-radius:999px;background:#10151d;color:var(--muted)}
@@ -938,14 +938,14 @@ html.dialog-locked,html.dialog-locked body{overflow:hidden;overscroll-behavior:n
 .player-overlay.controls-hidden .player-subtitles{bottom:calc(max(24px,env(safe-area-inset-bottom)) + var(--sub-lift, 0px))}
 .player-overlay.controls-hidden .player-head,.player-overlay.controls-hidden .player-bottom{opacity:0;visibility:hidden;pointer-events:none}
 .player-overlay.controls-hidden .timeline,.player-overlay.controls-hidden .player-controls{height:auto;min-height:initial;overflow:visible;visibility:inherit;opacity:1}
-.player-settings{position:absolute;z-index:12;right:max(16px,env(safe-area-inset-right));bottom:calc(var(--player-bottom-height,120px) + 8px);width:min(380px,calc(100% - 32px));max-height:calc(100% - var(--player-bottom-height,120px) - 90px);overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:12px;padding:12px;background:#141922fa;border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 32px #0008}
+.player-settings{position:absolute;z-index:12;right:max(16px,env(safe-area-inset-right));bottom:calc(var(--player-bottom-height,120px) + 8px);width:min(380px,calc(100% - 32px));max-height:calc(100% - var(--player-bottom-height,120px) - 90px);overflow-y:auto;overscroll-behavior-y:contain;display:flex;flex-direction:column;gap:12px;padding:12px;background:#141922fa;border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 32px #0008}
 .player-settings-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
 /* The settings panel is three parts: its head, a body that scrolls, and the codec and saving
    actions kept at the foot. The chapter list is a page of its own with a way back. */
 .player-settings:not(.player-sources){overflow:hidden;gap:0;padding:0}
 .player-settings:not(.player-sources)>.player-settings-head{padding:10px 10px 6px 14px}
 .player-settings-head>strong{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.player-settings-body{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:16px;padding:6px 14px 0}
+.player-settings-body{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior-y:contain;display:flex;flex-direction:column;gap:16px;padding:6px 14px 0}
 /* A cut that lands between two rows would read as the end: the fade says the panel goes on. */
 .player-settings-body::after{content:"";position:sticky;z-index:1;bottom:0;flex:0 0 26px;margin:-16px -14px 0;background:linear-gradient(transparent,#141922);pointer-events:none}
 .player-settings-group{display:grid;gap:8px}
@@ -996,7 +996,7 @@ html.dialog-locked,html.dialog-locked body{overflow:hidden;overscroll-behavior:n
 /* The menus are the detail's own grid (two equal columns on a phone, the order across the whole
    width); the panel only drops their margin. */
 .player-sources .stream-filters{margin:0}
-.player-source-list{max-height:min(calc(52vh / var(--ui-scale, 1)),380px);overflow-y:auto;overscroll-behavior:contain}
+.player-source-list{max-height:min(calc(52vh / var(--ui-scale, 1)),380px);overflow-y:auto;overscroll-behavior-y:contain}
 .player-sources .stream-list button{display:grid;justify-content:initial;min-height:44px;padding:9px 11px;background:var(--panel)}
 /* A phone gets the sheet the detail's chooser is there: the whole screen, the menus side by side
    and the list scrolling under them, instead of a box floating over the controls. */
@@ -1310,7 +1310,7 @@ img.broken{visibility:hidden}
 
 .catalog-description{font-size:12px;line-height:1.5}
 .catalog-description summary{cursor:pointer;color:var(--accent2);padding:5px 0;min-height:28px}
-.catalog-description p{max-height:160px;overflow:auto;overscroll-behavior:contain;margin:4px 0 0}
+.catalog-description p{max-height:160px;overflow:auto;overscroll-behavior-y:contain;margin:4px 0 0}
 .catalog-description .description-preview{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;min-height:3em;max-height:3em}
 .skeleton-line{display:block;width:100%;height:10px;margin-bottom:4px;border-radius:4px;background:var(--line);animation:skeleton-pulse 1.4s infinite}
 .skeleton-line:last-child{width:60%}
@@ -1736,7 +1736,7 @@ img.broken{visibility:hidden}
 .tv-addon-child{border-top:1px solid var(--line)}
 .tv-addon-child>h3{margin:0;font-size:13px}
 .tv-addon-child>p{margin:0;color:var(--muted);font-size:11px;line-height:1.45}
-.user-grant-list{display:grid;gap:4px;max-height:min(calc(38dvh / var(--ui-scale, 1)),300px);overflow:auto;overscroll-behavior:contain;padding:8px;border:1px solid var(--line);border-radius:9px;background:#10151d}
+.user-grant-list{display:grid;gap:4px;max-height:min(calc(38dvh / var(--ui-scale, 1)),300px);overflow:auto;overscroll-behavior-y:contain;padding:8px;border:1px solid var(--line);border-radius:9px;background:#10151d}
 .user-grant-row{display:flex;align-items:center;gap:10px;min-width:0;padding:7px 8px;border-radius:7px;font-size:12px}
 .user-grant-row:hover{background:#1b222d}
 .user-grant-row input{flex:0 0 auto;width:auto;accent-color:var(--accent)}
@@ -1926,7 +1926,7 @@ img.broken{visibility:hidden}
   .detail-panel.hero-compact .hero{display:none}
   .detail-panel .episodes,.detail-panel .sources{display:flex;flex:1 1 auto;min-height:0;flex-direction:column;overflow:hidden}
   .detail-panel .episodes.collapsed{flex:0 0 auto;overflow:visible}
-  .detail-panel .episode-list,.detail-panel .stream-list{flex:1 1 auto;min-height:120px;max-height:none;overflow-y:auto;overscroll-behavior:contain}
+  .detail-panel .episode-list,.detail-panel .stream-list{flex:1 1 auto;min-height:120px;max-height:none;overflow-y:auto;overscroll-behavior-y:contain}
   .detail-panel .source-footer{position:static;flex:0 0 auto}
   .detail-panel.series-sources-layout .hero{height:auto;min-height:0;max-height:none}
   .detail-panel .stream-filters{grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:8px}
@@ -2230,7 +2230,7 @@ button,.button{transition:background-color .15s ease,border-color .15s ease,filt
 /* Home: the compact navigation, the Downloads row and the More menu. Ported from
    docs/home-prototype/home.css, which stays the visual reference. */
 .hq{display:flex;gap:12px;overflow-x:auto;overflow-y:hidden;padding:3px 2px 8px;scroll-snap-type:x proximity;overscroll-behavior-x:contain;scroll-padding-inline:2px}
-.sidebar nav{overscroll-behavior:contain}
+.sidebar nav{overscroll-behavior-y:contain}
 .hq-card{flex:0 0 264px;scroll-snap-align:start;display:grid;gap:6px;padding:0 12px 10px;border:1px solid var(--line);border-radius:12px;background:var(--panel);min-width:0}
 .hq-card.attention{border-color:#e7b86755;background:linear-gradient(120deg,#e7b86712,var(--panel) 70%)}
 .hq-card.failed{border-color:#f06a7655;background:linear-gradient(120deg,#f06a7612,var(--panel) 70%)}
@@ -2297,7 +2297,7 @@ button,.button{transition:background-color .15s ease,border-color .15s ease,filt
 .home-shape-poster .home-row .browse-open strong{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-height:1.2;min-height:2.4em}
 .home-shape-poster .home-row .resume-strip .home-skeleton-line.title{font-size:12px;height:2.4em}
 .sidebar nav .nav-more{display:none}
-.more-menu{display:none;position:fixed;z-index:60;background:#141922;border:1px solid var(--line);border-radius:14px;box-shadow:0 18px 50px #000a;padding:6px;overflow:auto;overscroll-behavior:contain;max-width:calc(calc(100vw / var(--ui-scale, 1)) - 24px)}
+.more-menu{display:none;position:fixed;z-index:60;background:#141922;border:1px solid var(--line);border-radius:14px;box-shadow:0 18px 50px #000a;padding:6px;overflow:auto;overscroll-behavior-y:contain;max-width:calc(calc(100vw / var(--ui-scale, 1)) - 24px)}
 .more-menu.open{display:grid;gap:2px}
 .more-menu button{display:flex;align-items:center;gap:12px;justify-content:flex-start;min-height:48px;border:0;background:transparent;border-radius:9px;color:var(--text);padding:0 14px;font-weight:600}
 .more-menu button:hover{background:var(--panel2)}
@@ -2539,7 +2539,7 @@ button,.button{transition:background-color .15s ease,border-color .15s ease,filt
 .stream-list button>i.remote{color:var(--accent2)}
 @media(max-width:980px){.media-server-connections{grid-template-columns:1fr}.media-server-grants{grid-template-columns:1fr}}
 
-main.view-library>.library-page.library-remote-roots{overflow-anchor:none;overflow-y:auto;overscroll-behavior:contain}
+main.view-library>.library-page.library-remote-roots{overflow-anchor:none;overflow-y:auto;overscroll-behavior-y:contain}
 .library-remote-roots>.remote-libraries{flex:none}
 main.view-library>.library-remote-roots>.browse-panel{flex:none;min-height:240px;overflow:visible}
 .library-remote-roots>.browse-panel.remote-libraries{min-height:0}
@@ -2587,7 +2587,7 @@ main.view-library>.library-remote-roots>.browse-panel{flex:none;min-height:240px
 main.view-title-detail{height:calc(100dvh / var(--ui-scale, 1));overflow:hidden;display:flex;flex-direction:column;padding-bottom:22px}
 main.view-title-detail>.browse-panel{display:flex;flex-direction:column;flex:1 1 auto;min-height:0;overflow:hidden;padding:0}
 main.view-title-detail .browse-head{flex:0 0 auto}
-main.view-title-detail .browse-scroll{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:16px 16px calc(16px + env(safe-area-inset-bottom, 0px))}
+main.view-title-detail .browse-scroll{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior-y:contain;padding:16px 16px calc(16px + env(safe-area-inset-bottom, 0px))}
 main.view-title-detail .catalogue-title-detail{display:flex;flex-direction:column;gap:10px;min-height:0}
 
 /* The episode a series was opened on, and the way to another one: the picker the catalogue panel
@@ -2731,6 +2731,9 @@ p.next-episode b{color:var(--accent2)}
 /* The shared row-header rule below draws it; the detail row only pushes it to the right. */
 .extras-row-head .row-head-show-all{margin-left:auto}
 .extras-strip{display:flex;gap:14px;overflow-x:auto;overflow-y:hidden;padding:6px 6px 10px;margin:0 -6px;scroll-snap-type:x proximity;overscroll-behavior-x:contain;scroll-padding-inline:6px}
+/* A trackpad's swipe back starts only where nothing is left to scroll, so a strip at its start may
+   pass it on. On a touch screen the same movement is a flick of the strip. */
+@media(hover:hover) and (pointer:fine){.extras-strip{overscroll-behavior-x:auto}}
 .person{flex:0 0 96px;width:96px;min-height:0;display:grid;align-content:start;justify-items:center;gap:6px;border:0;background:none;padding:4px 0;color:inherit;text-align:center;scroll-snap-align:start;border-radius:10px}
 .person:hover .person-face,.person:focus-visible .person-face{outline:2px solid var(--accent);outline-offset:2px;border-color:transparent}
 .person-face{width:78px;height:78px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:22px;color:#ffffffcc;background:linear-gradient(140deg,#2b3446,#1a2029);border:1px solid var(--line);overflow:hidden}
@@ -2894,7 +2897,7 @@ a.detail-rate:hover,a.detail-rate:focus-visible{border-color:#ff5b3880;backgroun
 .avatar-initial{display:grid;place-items:center;width:100%;height:100%;border-radius:50%}
 .account-trigger{width:44px;height:44px;min-height:44px;padding:4px;border-color:transparent;background:transparent;border-radius:50%}
 .account-trigger:hover,.account-trigger[aria-expanded="true"]{border-color:var(--line);background:var(--panel2)}
-.account-menu{display:grid;gap:2px;position:fixed;z-index:80;width:min(300px,calc(calc(100vw / var(--ui-scale, 1)) - 16px));max-height:calc(calc(100dvh / var(--ui-scale, 1)) - 16px - env(safe-area-inset-top,0px));overflow:auto;overscroll-behavior:contain;padding:6px;border:1px solid var(--line);border-radius:14px;background:#141922;box-shadow:0 18px 50px #000a}
+.account-menu{display:grid;gap:2px;position:fixed;z-index:80;width:min(300px,calc(calc(100vw / var(--ui-scale, 1)) - 16px));max-height:calc(calc(100dvh / var(--ui-scale, 1)) - 16px - env(safe-area-inset-top,0px));overflow:auto;overscroll-behavior-y:contain;padding:6px;border:1px solid var(--line);border-radius:14px;background:#141922;box-shadow:0 18px 50px #000a}
 .account-menu-head{display:flex;align-items:center;gap:11px;min-width:0;padding:8px 10px 10px;border-bottom:1px solid var(--line);margin-bottom:4px}
 .account-menu-head>div{display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-width:0}
 .account-menu-head strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
@@ -2906,7 +2909,7 @@ a.detail-rate:hover,a.detail-rate:focus-visible{border-color:#ff5b3880;backgroun
 .avatar-picker-card{width:min(620px,100%);max-height:min(100%,760px)}
 .avatar-picker-current{display:flex;align-items:center;gap:14px;min-width:0}
 .avatar-picker-current>strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:17px}
-.avatar-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px;max-height:min(calc(45dvh / var(--ui-scale, 1)),420px);overflow:auto;overscroll-behavior:contain;padding:2px}
+.avatar-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px;max-height:min(calc(45dvh / var(--ui-scale, 1)),420px);overflow:auto;overscroll-behavior-y:contain;padding:2px}
 .avatar-grid>button{width:100%;min-width:44px;min-height:44px;padding:3px;border-color:transparent;background:transparent}
 .avatar-grid>button:hover,.avatar-grid>button[aria-pressed="true"]{border-color:var(--accent);background:var(--panel2)}
 .avatar-picker-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
@@ -2994,13 +2997,13 @@ a.detail-rate:hover,a.detail-rate:focus-visible{border-color:#ff5b3880;backgroun
 main.person-open > :not(.person-view){display:none!important}
 main.view-library.person-open > .person-view,
 main.view-catalog.person-open > .person-view,
-main.view-title-detail.person-open > .person-view{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+main.view-title-detail.person-open > .person-view{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior-y:contain}
 .addon-row-view{min-width:0;overflow-x:clip}
 .addon-row-view:focus{outline:none}
 main.row-open > :not(.addon-row-view){display:none!important}
 main.view-library.row-open > .addon-row-view,
 main.view-catalog.row-open > .addon-row-view,
-main.view-title-detail.row-open > .addon-row-view{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+main.view-title-detail.row-open > .addon-row-view{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior-y:contain}
 /* A phone on its side scrolls the page itself (see the detail's landscape rule), so the grid
    grows with it and its bar sticks under the top bar instead of riding away with the grid. */
 @media(max-width:980px) and (max-height:500px) and (orientation:landscape){

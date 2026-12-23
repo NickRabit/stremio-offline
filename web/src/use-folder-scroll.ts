@@ -20,6 +20,8 @@ export function useFolderScroll({ path, loadedPath, active, scroller, position, 
   forget: () => void;
   /** Notes where the listing stands, for a jump elsewhere that resets the offset first. */
   leave: () => void;
+  /** The next folder opens this far down: it is returned to, not entered. */
+  arrive: (path: string, top: number) => void;
 } {
   const left = useRef(new Map<string, number>());
   const previous = useRef(path);
@@ -27,6 +29,7 @@ export function useFolderScroll({ path, loadedPath, active, scroller, position, 
   const noted = useRef<number | null>(null);
   /** Where the last attempt ended up while the listing is still shorter than the offset it wants. */
   const reached = useRef<number | null>(null);
+  const expected = useRef<{ path: string; top: number } | null>(null);
 
   useLayoutEffect(() => {
     const from = previous.current;
@@ -36,7 +39,9 @@ export function useFolderScroll({ path, loadedPath, active, scroller, position, 
     if (!back) left.current.set(from, noted.current ?? position());
     noted.current = null;
     reached.current = null;
-    wanted.current = active ? (back ? left.current.get(path) ?? 0 : 0) : null;
+    const arrived = expected.current?.path === path ? expected.current.top : null;
+    expected.current = null;
+    wanted.current = active ? arrived ?? (back ? left.current.get(path) ?? 0 : 0) : null;
   }, [path]);
 
   useLayoutEffect(() => {
@@ -55,5 +60,6 @@ export function useFolderScroll({ path, loadedPath, active, scroller, position, 
   return {
     forget: useCallback(() => left.current.clear(), []),
     leave: useCallback(() => { noted.current = position(); }, []),
+    arrive: useCallback((target, top) => { expected.current = { path: target, top }; }, []),
   };
 }

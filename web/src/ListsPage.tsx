@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { placesOutdated, usePagePlace } from "./page-places";
 import {
   ChevronDown,
   ChevronLeft,
@@ -73,6 +74,18 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
   const [openFailure, setOpenFailure] = useState("");
   const [openTry, setOpenTry] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
+  /** How far down a list was when it was left; applied once its titles are on the page again. */
+  const arriveAt = useRef<{ id: string; top: number } | null>(null);
+  usePagePlace("lists", selectedId ?? "", () => ({ id: selectedId, top: window.scrollY }), (place) => {
+    arriveAt.current = place.id && place.id !== selectedId ? { id: place.id, top: place.top } : null;
+    setSelectedId(place.id);
+  });
+  useEffect(() => {
+    const arrive = arriveAt.current;
+    if (!arrive || busy || !items.length) return;
+    arriveAt.current = null;
+    if (arrive.id === selectedId) window.scrollTo(0, arrive.top);
+  }, [selectedId, busy, items]);
   const loadMoreRef = useRef<HTMLDivElement>(null);
   const epoch = useRef(0);
   const loadMoreBusy = useRef(false);
@@ -231,6 +244,7 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
     setError("");
     try {
       await api.deleteList(current.id);
+      placesOutdated();
       setOverview((shown) => shown ? { ...shown, lists: shown.lists.filter((list) => list.id !== current.id) } : shown);
       setSelectedId(null);
     } catch (failure) {
