@@ -3461,7 +3461,6 @@ button.dl-chip.dl-limit:hover{border-color:var(--accent)}
 .dl-select-banner{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:9px 14px;border-bottom:1px solid var(--line);background:#ff5b3812;font-size:12.5px;line-height:1.4}
 .dl-empty{display:grid;justify-items:center;gap:8px;padding:60px 20px;color:var(--muted);text-align:center}
 .dl-empty h3{margin:0;color:var(--text)}
-.dl-empty p{max-width:430px;margin:0;line-height:1.5}
 .dl-empty button{min-height:36px;padding:0 12px}
 .dl-device-clear{min-height:32px;padding:0 10px;font-size:12px;white-space:nowrap}
 .dl-device-row{grid-template-columns:minmax(0,1fr) 150px 210px 110px 44px;grid-template-areas:"title status metric speed menu"}
@@ -3647,6 +3646,9 @@ button.dl-chip.dl-limit:hover{border-color:var(--accent)}
 @media(max-width:700px){.subtitle-preview-sticky{top:66px}}
 /* A landscape phone has no room for a pinned preview and the controls under it. */
 @media(max-height:560px){.subtitle-preview-sticky{position:static}}
+.login-card label span>svg{width:14px;height:14px;vertical-align:-3px}
+.login-card label>small{font-size:11px;color:var(--muted)}
+@media (max-height:500px) and (orientation:landscape){.empty{min-height:0;padding:8px 0 16px}}
 .two-factor-card{width:min(480px,100%)}
 :where(.two-factor-card,.two-factor-inline) label:not(.login-remember){display:grid;gap:6px}
 .desktop-recovery-card{width:min(520px,100%)}

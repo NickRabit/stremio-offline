@@ -533,6 +533,8 @@ export const it: Catalog = {
   "lists.create": "Crea",
   "lists.save": "Salva",
   "lists.empty": "Nessun elenco per ora. Apri un titolo e scegli Aggiungi a un elenco.",
+  "lists.emptyTitle": "Nessun elenco per ora",
+  "lists.emptyText": "Apri un titolo e scegli Aggiungi a un elenco.",
   "lists.emptyList": "Questo elenco è vuoto.",
   "lists.count": { one: "1 titolo", other: "{count} titoli" },
   "lists.sort": "Ordine",

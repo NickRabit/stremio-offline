@@ -1,6 +1,7 @@
 import { createRef, useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { ArrowDownToLine, ArrowUpToLine, ChevronDown, ChevronRight, Download, Gauge, ListOrdered, MoreHorizontal, Pause, Play, RefreshCw, Search, Trash2, TriangleAlert, X } from "lucide-react";
 import { api } from "./api";
+import { Empty } from "./app-chrome";
 import { bytes, fmtEta, speed, statusLabel } from "./download-format";
 import { DownloadRowMenu, type DownloadMenuItem } from "./DownloadRowMenu";
 import { DownloadsRemoveDialog } from "./DownloadsRemoveDialog";
@@ -614,7 +615,7 @@ export function Downloads({ jobs, known = true, deviceTransfers, libraries, halt
     </>}
 
     {jobs.length === 0 && deviceTransfers.length === 0
-      ? !known ? <div className="loading">{t("common.loading")}</div> : <div className="dl-empty"><h3>{t("downloads.emptyTitle")}</h3><p>{t("downloads.emptyText")}</p></div>
+      ? !known ? <div className="loading">{t("common.loading")}</div> : <Empty icon={<Download/>} title={t("downloads.emptyTitle")} text={t("downloads.emptyText")}/>
       : <>
         {jobs.length > 0 && filtered.length === 0 && <div className="dl-empty"><h3>{t("downloads.noMatches")}</h3><button type="button" onClick={() => { setQuery(""); setFrom(""); setTo(""); onPrefs({ ...prefs, status: "" }); }}>{t("downloads.reset")}</button></div>}
         {SECTIONS.map(({ key, heading }) => {

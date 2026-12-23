@@ -533,6 +533,8 @@ export const ru: Catalog = {
   "lists.create": "Создать",
   "lists.save": "Сохранить",
   "lists.empty": "Списков пока нет. Откройте название и выберите «Добавить в список».",
+  "lists.emptyTitle": "Списков пока нет",
+  "lists.emptyText": "Откройте название и выберите «Добавить в список».",
   "lists.emptyList": "Этот список пуст.",
   "lists.count": { one: "{count} название", few: "{count} названия", many: "{count} названий", other: "{count} названия" },
   "lists.sort": "Порядок",

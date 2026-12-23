@@ -588,6 +588,8 @@ export const en = {
   "lists.create": "Create",
   "lists.save": "Save",
   "lists.empty": "No lists yet. Open a title and choose Add to list.",
+  "lists.emptyTitle": "No lists yet",
+  "lists.emptyText": "Open a title and choose Add to list.",
   "lists.emptyList": "This list is empty.",
   "lists.count": { one: "1 title", other: "{count} titles" },
   "lists.sort": "Order",

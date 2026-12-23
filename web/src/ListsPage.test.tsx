@@ -89,7 +89,7 @@ describe("ListsPage", () => {
   it("shows empty and unavailable states", async () => {
     vi.spyOn(api, "lists").mockResolvedValueOnce({ available: true, mdblist: true, tmdb: true, lists: [] });
     await render();
-    expect(host.textContent).toContain("No lists yet.");
+    expect(host.textContent).toContain("No lists yet");
     act(() => root.unmount());
     root = createRoot(host);
     vi.mocked(api.lists).mockResolvedValueOnce({ available: false, mdblist: false, tmdb: false, lists: [] });

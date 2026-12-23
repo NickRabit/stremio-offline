@@ -583,6 +583,8 @@ export const cs: Catalog = {
   "lists.create": "Vytvořit",
   "lists.save": "Uložit",
   "lists.empty": "Zatím tu nejsou žádné seznamy. Otevřete titul a zvolte Přidat do seznamu.",
+  "lists.emptyTitle": "Zatím tu nejsou žádné seznamy",
+  "lists.emptyText": "Otevřete titul a zvolte Přidat do seznamu.",
   "lists.emptyList": "Seznam je prázdný.",
   "lists.count": { one: "1 titul", few: "{count} tituly", other: "{count} titulů" },
   "lists.sort": "Řazení",

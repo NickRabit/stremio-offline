@@ -533,6 +533,8 @@ export const sk: Catalog = {
   "lists.create": "Vytvoriť",
   "lists.save": "Uložiť",
   "lists.empty": "Zatiaľ tu nie sú žiadne zoznamy. Otvorte titul a zvoľte Pridať do zoznamu.",
+  "lists.emptyTitle": "Zatiaľ tu nie sú žiadne zoznamy",
+  "lists.emptyText": "Otvorte titul a zvoľte Pridať do zoznamu.",
   "lists.emptyList": "Zoznam je prázdny.",
   "lists.count": { one: "1 titul", few: "{count} tituly", other: "{count} titulov" },
   "lists.sort": "Radenie",

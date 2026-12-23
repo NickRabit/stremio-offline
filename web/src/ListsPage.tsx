@@ -357,7 +357,7 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
       {error && <div className="remote-error" role="alert"><span>{error}</span></div>}
       {overview === null ? <div className="loading" role="status">{t("common.loading")}</div>
         : !overview.available ? <p className="notice">{t("lists.unavailable")}</p>
-        : overview.lists.length === 0 ? <Empty icon={<ListVideo/>} title={t("lists.empty")} text=""/>
+        : overview.lists.length === 0 ? <Empty icon={<ListVideo/>} title={t("lists.emptyTitle")} text={t("lists.emptyText")}/>
         : <>
           {own.length > 0 && <section className="lists-section" aria-label={t("lists.own")}>
             {shared.length > 0 && <h3>{t("lists.own")}</h3>}

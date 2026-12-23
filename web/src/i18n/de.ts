@@ -533,6 +533,8 @@ export const de: Catalog = {
   "lists.create": "Erstellen",
   "lists.save": "Speichern",
   "lists.empty": "Noch keine Listen. Öffnen Sie einen Titel und wählen Sie Zur Liste hinzufügen.",
+  "lists.emptyTitle": "Noch keine Listen",
+  "lists.emptyText": "Öffnen Sie einen Titel und wählen Sie Zur Liste hinzufügen.",
   "lists.emptyList": "Diese Liste ist leer.",
   "lists.count": { one: "1 Titel", other: "{count} Titel" },
   "lists.sort": "Reihenfolge",

@@ -213,7 +213,8 @@ export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true, tm
 
         <label><span>{t("auth.password")}</span>
           <PasswordInput value={password} onChange={(event) => setPassword(event.target.value)}
-            autoComplete={firstRun ? "new-password" : "current-password"} required/></label>
+            autoComplete={firstRun ? "new-password" : "current-password"} required/>
+          {firstRun && <small>{t("auth.adminPasswordLength")}</small>}</label>
 
         {firstRun && <label><span>{t("auth.passwordRepeat")}</span>
           <PasswordInput value={repeat} onChange={(event) => setRepeat(event.target.value)} autoComplete="new-password" required/></label>}

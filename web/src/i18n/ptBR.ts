@@ -533,6 +533,8 @@ export const ptBR: Catalog = {
   "lists.create": "Criar",
   "lists.save": "Salvar",
   "lists.empty": "Ainda não há listas. Abra um título e escolha Adicionar a uma lista.",
+  "lists.emptyTitle": "Ainda não há listas",
+  "lists.emptyText": "Abra um título e escolha Adicionar a uma lista.",
   "lists.emptyList": "Esta lista está vazia.",
   "lists.count": { one: "{count} título", other: "{count} títulos" },
   "lists.sort": "Ordem",
