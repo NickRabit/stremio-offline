@@ -973,7 +973,7 @@ const streamsOf = async (harness: Harness, manifestUrl: string, type: string, id
     title: string;
     description?: string;
     url: string;
-    behaviorHints?: { filename?: string; videoSize?: number; notWebReady?: boolean };
+    behaviorHints?: { filename?: string; videoSize?: number; notWebReady?: boolean; bingeGroup?: string; videoHash?: string };
     subtitles?: Array<{ id: string; url: string; lang: string }>;
   }> }>;
 };
@@ -3144,6 +3144,85 @@ test("addon ids use the stream route's remote lookup like IMDb ids", async (t) =
   const listing = await streamsOf(harness, manifestUrl, "movie", "sosac:1");
   assert.deepEqual(harness.remoteCalls.at(-1), { addons: ["sosac"], type: "movie", id: "sosac:1" });
   assert.deepEqual(listing.streams.map((stream) => stream.name), ["Sosáč"]);
+});
+
+test("an addon source keeps its quality line, its description and its subtitle hash", async (t) => {
+  const harness = await mount({
+    remoteStreams: async () => [
+      {
+        url: "https://source.example/new.mkv", addonKey: "debrid", addonName: "Debrid",
+        name: "Debrid\n4K HDR", description: "Film.2160p.mkv\n12 GB",
+        behaviorHints: { filename: "Film.2160p.mkv", videoHash: "8e245d9679d31e12" },
+      },
+      {
+        url: "https://source.example/old.mkv", addonKey: "debrid", addonName: "Debrid",
+        name: "1080p", title: "Film.1080p.mkv", description: "unused",
+        behaviorHints: { videoHash: "https://source.example/hash" },
+      },
+      { url: "https://source.example/bare.mkv", addonKey: "debrid", addonName: "Debrid", name: "720p", title: "" },
+      { url: "https://source.example/same.mkv", addonKey: "debrid", addonName: "Debrid", name: "Film", title: "Film" },
+    ],
+  });
+  t.after(harness.close);
+  harness.addons.push(addon("debrid", "Debrid", [ADULT]));
+  const { streams } = await streamsOf(harness, await issue(harness, ADULT), "movie", "tt9");
+  assert.deepEqual(streams.map(({ name, title, description }) => ({ name, title, description })), [
+    { name: "Debrid\n4K HDR", title: "Film.2160p.mkv\n12 GB", description: "Film.2160p.mkv\n12 GB" },
+    { name: "Debrid\n1080p", title: "Film.1080p.mkv", description: "Film.1080p.mkv" },
+    { name: "Debrid", title: "720p", description: "720p" },
+    { name: "Debrid", title: "Film", description: "Film" },
+  ]);
+  assert.deepEqual(streams.map((stream) => stream.behaviorHints?.videoHash), ["8e245d9679d31e12", undefined, undefined, undefined]);
+});
+
+test("an addon source continues with the next episode under an opaque group of its own", async (t) => {
+  const harness = await mount({
+    remoteStreams: async (_addons, _type, id) => ["debrid", "second"].flatMap((addonKey) => [
+      { url: `https://source.example/${addonKey}/${id}/4k.mkv`, addonKey, addonName: addonKey, title: "4K", behaviorHints: { bingeGroup: "private-host|4k" } },
+      { url: `https://source.example/${addonKey}/${id}/hd.mkv`, addonKey, addonName: addonKey, title: "HD", behaviorHints: { bingeGroup: "private-host|hd" } },
+      { url: `https://source.example/${addonKey}/${id}/none.mkv`, addonKey, addonName: addonKey, title: "None" },
+    ]),
+  });
+  t.after(harness.close);
+  harness.addons.push(addon("debrid", "Debrid", [ADULT]), addon("second", "Second", [ADULT]));
+  const manifestUrl = await issue(harness, ADULT);
+  const groups = async (id: string) => (await streamsOf(harness, manifestUrl, "series", id)).streams
+    .map((stream) => stream.behaviorHints?.bingeGroup);
+  const first = await groups("tt9:1:1");
+  assert.deepEqual(await groups("tt9:1:2"), first);
+  assert.equal(first[2], undefined, "a source that promises no continuation gets none");
+  assert.equal(new Set(first.filter(Boolean)).size, 4, "two addons using one word are two groups");
+  assert.equal(JSON.stringify(first).includes("private-host"), false);
+});
+
+test("a library episode continues with the next one, and several copies continue by quality", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const put = async (episode: number, names: string[]) => {
+    harness.copies.set(`series:tt7:1:${episode}`, await Promise.all(names.map(async (name) => {
+      const key = `${LIBRARY}/${name}`;
+      await writeFile(path.join(harness.root, name), "video");
+      harness.files.set(key, path.join(harness.root, name));
+      return { key, libraryId: LIBRARY, size: 5, modified: "2026-01-01" };
+    })));
+  };
+  await put(1, ["Pair.S01E01.mkv"]);
+  await put(2, ["Pair.S01E02.1080p.mkv"]);
+  await put(3, ["Pair.S01E03.1080p.mkv", "Pair.S01E03.2160p.mkv"]);
+  await put(4, ["Pair.S01E04.2160p.mkv", "Pair.S01E04.1080p.mkv"]);
+  const manifestUrl = await issue(harness, ADULT);
+  const groups = async (episode: number) => new Map<string | undefined, string | undefined>((await streamsOf(harness, manifestUrl, "series", `tt7:1:${episode}`)).streams
+    .map((stream) => [/(\d+p)?\.mkv$/.exec(stream.behaviorHints!.filename!)![1], stream.behaviorHints?.bingeGroup]));
+  const one = await groups(1);
+  assert.ok(one.get(undefined));
+  assert.equal((await groups(2)).get("1080p"), one.get(undefined), "one copy each is one group");
+  const three = await groups(3);
+  const four = await groups(4);
+  assert.notEqual(three.get("1080p"), three.get("2160p"));
+  assert.equal(four.get("1080p"), three.get("1080p"));
+  assert.equal(four.get("2160p"), three.get("2160p"));
+  const film = (await streamsOf(harness, manifestUrl, "movie", "tt1")).streams[0]!;
+  assert.equal(film.behaviorHints?.bingeGroup, undefined, "a film has no next episode");
 });
 
 test("addon catalogue, meta and stream requests share one installation lookup budget", async (t) => {

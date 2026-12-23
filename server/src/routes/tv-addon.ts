@@ -50,6 +50,7 @@ import { sourceVideoFacts } from "../source-rule-verdict.js";
 import { subtitleVtt } from "../subtitle-text.js";
 import { matchFactor, spendFactor } from "../two-factor.js";
 import { audioLabel, heightLabel, rangeLabel, sourceFactsLine, sourceLanguagesLine, videoCodecLabel } from "../tv-source-label.js";
+import { heightFromListing } from "../source-addon-evidence.js";
 import type { AddonRecord, CatalogDefinition, MetaItem, PublicStream, StreamItem } from "../types.js";
 import { findUserById, twoFactorSetupRequired, USER_ID, type UserRecord } from "../users.js";
 import { clientAddress } from "../client-address.js";
@@ -70,6 +71,8 @@ const ADDON_TICKET_ID = /^[A-Za-z0-9_-]{43}$/;
 const ADDON_BEARER = /^usr_[a-f0-9]{8}\.[A-Za-z0-9_-]{43}$/;
 /** The paths under a link that count as using it. */
 const ADDON_USE_PATH = /^\/(manifest\.json|catalog\/|meta\/|stream\/)/;
+/** The only hash the protocol's subtitle addons know; anything else is not passed on. */
+const OPENSUBTITLES_HASH = /^[0-9a-f]{16}$/i;
 const ADDON_TICKET_TTL_MS = 12 * 60 * 60_000;
 const ADDON_TICKET_LIMIT = 10_000;
 const ADDON_TICKET_INSTALLATION_LIMIT = 1_000;
@@ -211,6 +214,29 @@ function ticketStream(item: StreamItem): StreamItem | undefined {
     if (Object.keys(behaviorHints).length) stream.behaviorHints = behaviorHints;
   }
   return stream;
+}
+
+/** What the client compares to go on with the next episode by itself. Opaque: an addon's own
+ *  group may name a service or an account. */
+const continuationGroup = (...parts: string[]): string =>
+  `so-${createHash("sha256").update(JSON.stringify(parts)).digest("base64url").slice(0, 22)}`;
+
+const countBy = <T>(items: readonly T[], keyOf: (item: T) => string): Map<string, number> => {
+  const counts = new Map<string, number>();
+  for (const item of items) counts.set(keyOf(item), (counts.get(keyOf(item)) ?? 0) + 1);
+  return counts;
+};
+
+/** `title` is the older name of `description`; an addon may send either. */
+function addonSourceText(item: StreamItem): { name: string; title: string | undefined } {
+  const clean = (value: unknown) => safeSourceText(value, item)?.trim() || undefined;
+  const provider = clean(item.addonName) ?? "Stremio Offline";
+  const label = clean(item.name);
+  const text = clean(item.title) ?? clean(item.description);
+  if (!text) return { name: provider, title: label };
+  const known = new Set([provider, ...text.split("\n")].map((line) => line.trim().toLowerCase()));
+  const own = (label ?? "").split("\n").map((line) => line.trim()).filter((line) => line && !known.has(line.toLowerCase()));
+  return { name: [provider, ...own].join("\n"), title: text };
 }
 
 export interface AddonLocalCopy {
@@ -2622,6 +2648,10 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     const listed = [];
     // Links already in this response must not be evicted to make room for the next one.
     const handedOut = new Set<string>();
+    // One copy per episode is one group, whatever its file says; several are told apart by quality.
+    const libraryGroup = (libraryId: string, copies: number, quality: string | undefined) =>
+      type === "series" ? { bingeGroup: continuationGroup("library", libraryId, copies > 1 ? quality ?? "" : "") } : {};
+    const copiesIn = countBy(candidates, ({ copy }) => copy.libraryId);
     for (const { copy, size } of candidates) {
       if (!readableCopy(deps, owner, copy.key, copy.libraryId)) continue;
       const issued = tickets.issue({ kind: "local", owner, libraryId: copy.libraryId, key: copy.key, scope: type }, handedOut);
@@ -2685,12 +2715,18 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
         behaviorHints: {
           filename,
           videoSize: size,
+          // The file name only: what the file itself says may not have been read yet.
+          ...libraryGroup(copy.libraryId, copiesIn.get(copy.libraryId)!, heightLabel(heightFromListing({ behaviorHints: { filename } }))),
           ...(notWebReady ? { notWebReady: true } : {}),
         },
         ...(subtitles.length ? { subtitles } : {}),
       });
     }
     const seenMediaSources = new Set<string>();
+    const versionsIn = countBy(
+      [...new Map(mediaEntries.map((entry) => [entry.stream.sourceId, entry])).values()],
+      (entry) => entry.libraryId,
+    );
     for (const entry of mediaEntries) {
       if (seenMediaSources.has(entry.stream.sourceId) || !remoteAccessCurrent(deps, entry.snapshot)) continue;
       seenMediaSources.add(entry.stream.sourceId);
@@ -2752,6 +2788,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
             },
           }) ?? text.filename,
           videoSize: entry.stream.behaviorHints.videoSize,
+          ...libraryGroup(entry.libraryId, versionsIn.get(entry.libraryId)!, heightLabel(entry.stream.videoFacts?.heightPixels)),
           notWebReady: true,
         },
         ...(subtitles.length ? { subtitles } : {}),
@@ -2769,13 +2806,20 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       if (!issued) continue;
       handedOut.add(issued.id);
       const filename = safeSourceText(item.behaviorHints?.filename, item);
+      const text = addonSourceText(item);
+      const title = text.title ?? filename ?? "Stream";
+      const bingeGroup = stream.behaviorHints?.bingeGroup;
+      const videoHash = item.behaviorHints?.videoHash;
       listed.push({
-        name: safeSourceText(item.addonName, item) ?? "Stremio Offline",
-        title: safeSourceText(item.title ?? item.name, item) ?? filename ?? "Stream",
+        name: text.name,
+        title,
+        description: title,
         url: `${base}/tv-addon/media/${issued.id}`,
         behaviorHints: {
           filename,
           videoSize: item.behaviorHints?.videoSize,
+          ...(typeof videoHash === "string" && OPENSUBTITLES_HASH.test(videoHash) ? { videoHash } : {}),
+          ...(bingeGroup ? { bingeGroup: continuationGroup("addon", item.addonKey, bingeGroup) } : {}),
           notWebReady: true,
         },
       });
