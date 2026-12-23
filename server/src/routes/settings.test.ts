@@ -1597,6 +1597,31 @@ test("an imported settings backup without an away order clears the stored one", 
   assert.equal("streamSortAway" in (harness.state.userData?.[ADA]?.prefs ?? {}), false);
 });
 
+test("a backup with an addon that does not answer names its host, not its address, and changes nothing", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const before = JSON.stringify(harness.state);
+
+  const response = await api(harness.base, "/api/settings/import", {
+    method: "POST",
+    user: "ada",
+    body: {
+      format: "stremio-offline-settings",
+      version: 2,
+      settings: { streamSort: "addon" },
+      addons: ["one", "two"].map((name) => ({ manifestUrl: `http://127.0.0.1:1/${name}-secret/manifest.json`, role: "source", enabled: true })),
+      libraries: [],
+    },
+  });
+
+  const text = await response.text();
+  assert.equal(response.status, 502, text);
+  assert.equal((JSON.parse(text) as { messageKey?: string }).messageKey, "err.backupAddonLoad");
+  assert.match(text, /could not be loaded: 127\.0\.0\.1:1\. Nothing/);
+  assert.doesNotMatch(text, /secret/);
+  assert.equal(JSON.stringify(harness.state), before);
+});
+
 test("an exported away rule follows its profile's new id on import", async (t) => {
   const source = await mount();
   t.after(source.close);

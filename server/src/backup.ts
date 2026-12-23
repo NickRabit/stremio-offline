@@ -236,6 +236,9 @@ function parseSettings(value: unknown): Settings {
 export function parseSettingsBackup(value: unknown): Omit<SettingsBackup, "exportedAt"> & { exportedAt?: string } {
   const root = object(value);
   const version = Number(root.version);
+  if (root.format === BACKUP_FORMAT && version > BACKUP_VERSION) {
+    throw new AppError("This backup was made by a newer version of the application.", "err.backupNewer");
+  }
   if (root.format !== BACKUP_FORMAT || !READABLE_VERSIONS.includes(version)) throw new AppError("This is not a Stremio Offline settings backup.", "err.backupUnsupported");
   if (!Array.isArray(root.addons) || root.addons.length > 100) throw new AppError("The addon list in the backup is not valid.", "err.backupAddons");
   // A version 3 file carries the media-server setup, and the whole of it is validated here,
