@@ -215,7 +215,6 @@ fun SettingsRoute(
     AvatarPickerScreen(
       api = api,
       name = username,
-      seed = username,
       avatar = avatar,
       onChanged = onAvatarChanged,
       onClose = { avatarPickerOpen = false },

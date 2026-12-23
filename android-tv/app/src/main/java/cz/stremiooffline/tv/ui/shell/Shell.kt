@@ -1065,7 +1065,6 @@ fun Shell(
     AvatarPickerScreen(
       api = api,
       name = username,
-      seed = username,
       avatar = avatar,
       onChanged = onAvatarChanged,
       onClose = { avatarPickerOpen = false },
@@ -1349,7 +1348,7 @@ private fun Rail(
         .focusProperties { right = contentRequester() },
       leading = {
         Box {
-          ProfileFace(name = username, seed = username, avatar = avatar, size = 22.dp)
+          ProfileFace(name = username, avatar = avatar, size = 22.dp)
           if (pending) Box(
             Modifier.align(Alignment.TopEnd).size(9.dp).background(Tokens.Accent2, CircleShape)
               .border(1.dp, Tokens.Bg, CircleShape).testTag("update_pending"),
