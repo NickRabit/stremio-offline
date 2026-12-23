@@ -3648,6 +3648,7 @@ button.dl-chip.dl-limit:hover{border-color:var(--accent)}
 /* A landscape phone has no room for a pinned preview and the controls under it. */
 @media(max-height:560px){.subtitle-preview-sticky{position:static}}
 .two-factor-card{width:min(480px,100%)}
+:where(.two-factor-card,.two-factor-inline) label:not(.login-remember){display:grid;gap:6px}
 .desktop-recovery-card{width:min(520px,100%)}
 .device-dialog{width:min(520px,100%)}
 .device-list-dialog{width:min(680px,100%)}
@@ -3671,14 +3672,15 @@ button.dl-chip.dl-limit:hover{border-color:var(--accent)}
 .desktop-recovery-key{padding:12px;border-radius:10px;background:var(--panel2);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere;user-select:all}
 .two-factor-inline,.two-factor-code{display:grid;gap:12px}
 .two-factor-code.bare{gap:6px;justify-items:start}.two-factor-code.bare input{width:100%}
-.two-factor-codes{margin:0;padding:0;list-style:none;display:grid;gap:4px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.two-factor-codes{margin:0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(2,max-content);gap:4px 24px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
 .two-factor-apps{margin:0;padding:0;list-style:none;display:grid;gap:8px}
 .two-factor-apps li{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:3px 12px;padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:#0d1117}
 .two-factor-apps li>strong,.two-factor-apps li>span,.two-factor-apps li>small{grid-column:1;min-width:0}
 .two-factor-apps li>span,.two-factor-apps li>small{color:var(--muted);font-size:10px;line-height:1.4}
 .two-factor-app-details{display:flex;flex-wrap:wrap;gap:0 8px}
 .two-factor-apps li>button{grid-column:2;grid-row:1/4}
-.two-factor-key{margin:0;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.04em;word-break:break-all}
+.two-factor-key{margin:0;font-size:13px}
+.two-factor-key code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.04em;overflow-wrap:anywhere}
 .two-factor-qr{display:block;width:180px;height:180px;padding:8px;border-radius:8px;background:#fff}
 
 /* Landscape tablet (catalog-tablet, ui-scale.ts): the detail runs the full height of the view
