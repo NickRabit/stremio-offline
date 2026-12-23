@@ -310,7 +310,11 @@ export function registerCurateRoutes(app: express.Application, deps: CurateDeps)
       const previous = file.suggestions[target.relative];
       // Kept as the memory of a searched unit, so the next scan walks past it -- and marked
       // as a person's decision, so a later rule change does not undo it.
-      file.suggestions[target.relative] = scanMiss(previous?.type === "series" ? "series" : "movie", undefined, true);
+      file.suggestions[target.relative] = {
+        ...scanMiss(previous?.type === "series" ? "series" : "movie", undefined, true),
+        // The same NFO file must not bring back what was just turned down.
+        ...(previous?.nfo ? { nfo: previous.nfo } : {}),
+      };
     });
     invalidateLibraryMeta();
     res.status(204).end();
@@ -336,8 +340,9 @@ export function registerCurateRoutes(app: express.Application, deps: CurateDeps)
     // starts rather than at any of the writes behind it.
     assertStillAdmin(store.users(), currentUser(req));
     const state = await libraryScan.start({ force: req.body?.force === true, path: resolved?.key ?? "", libraryId: library?.id, recheckScanBindings });
-    // A manual run covers the same ground, so the automatic one starts from here too.
-    void libraryAutoScan.remember();
+    // A manual run covers the same ground, so the automatic one starts from here too. A run of
+    // one title, a recheck, or another run that was under way already leaves news unseen.
+    if (!state.scope && !state.recheck && !state.automatic && state.libraryId === library?.id && !resolved) void libraryAutoScan.remember(library?.id);
     res.json(scanView(state));
   }));
   app.post("/api/library/scan/stop", asyncRoute(async (_req, res) => { await libraryScan.stop(); res.status(204).end(); }));

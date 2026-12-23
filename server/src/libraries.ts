@@ -35,6 +35,8 @@ export interface LibraryRecord {
   showInSearch?: boolean;
   /** Off keeps this library out of the automatic scans, startup to watch. Absent means on. */
   autoScanMetadata?: boolean;
+  /** On lets the scan identify titles by the NFO files beside them. Absent means off. */
+  readNfo?: boolean;
   /** The root could not be reached at the last check. Metadata and artwork stay. */
   unreachable?: boolean;
   /** The users who may see this library. Absent or empty means administrators
@@ -83,6 +85,9 @@ export function libraryPathOpen(
 /** May an automatic scan look up catalogue metadata here? Only an explicit off opts out,
  *  so a record written before the switch keeps taking part. */
 export const automaticMetadataEnabled = (library: LibraryRecord): boolean => library.autoScanMetadata !== false;
+
+/** Only an explicit on reads the files somebody else's server left in the folders. */
+export const readsNfo = (library: LibraryRecord | undefined): boolean => library?.readNfo === true;
 
 /** A library that was removed without forgetting. Its id is kept so that adding the same
  *  folder again picks up its match history, its artwork and its favourite and resume rows

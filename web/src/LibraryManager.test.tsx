@@ -173,6 +173,19 @@ it("a granted root is selectable from the list, without opening it first", async
   expect(posted).toEqual([{ name: "Downloads", type: "mixed", root: "/downloads", autoScanMetadata: true }]);
 });
 
+it("adds a library that reads NFO files from its first scan", async () => {
+  const posted: Record<string, unknown>[] = [];
+  await openPicker(posted);
+  await clickIn(picker(), "Use this folder");
+  await fillIn(picker(), "Name", "Downloads");
+  const box = [...picker().querySelectorAll<HTMLInputElement>("input[type=checkbox]")]
+    .find((input) => input.closest("label")?.textContent?.includes("Read NFO files"))!;
+  expect(box.checked).toBe(false);
+  await act(async () => { box.click(); await Promise.resolve(); });
+  await clickIn(picker(), "Add library");
+  expect(posted).toEqual([{ name: "Downloads", type: "mixed", root: "/downloads", autoScanMetadata: true, readNfo: true }]);
+});
+
 it("keeps automatic lookup separate from the immediate metadata scan", async () => {
   const posted: Record<string, unknown>[] = [];
   const scans: Record<string, unknown>[] = [];
@@ -330,6 +343,30 @@ it("saves the per-library automatic metadata setting", async () => {
   await clickIn(host, "Save changes");
 
   expect(patched).toEqual([{ autoScanMetadata: false }]);
+});
+
+it("reads NFO files only once the library is told to", async () => {
+  const patched: Record<string, unknown>[] = [];
+  let readNfo: boolean | undefined;
+  fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+    if (init?.method === "PATCH") { const body = JSON.parse(String(init.body)); patched.push(body); readNfo = body.readNfo; return json(library({ readNfo })); }
+    return json([library(readNfo === undefined ? {} : { readNfo })]);
+  });
+  await act(async () => { root.render(<LibraryManager onError={vi.fn()} onNotify={vi.fn()}/>); });
+  await act(async () => { await Promise.resolve(); });
+  const box = () => [...host.querySelectorAll<HTMLInputElement>("input[type=checkbox]")]
+    .find((input) => input.closest("label")?.textContent?.includes("Read NFO files"))!;
+
+  await openEditor();
+  expect(box().checked, "a library that never had the setting does not read them").toBe(false);
+  await act(async () => { box().click(); await Promise.resolve(); });
+  await clickIn(host, "Save changes");
+  await openEditor();
+  expect(box().checked).toBe(true);
+  await act(async () => { box().click(); await Promise.resolve(); });
+  await clickIn(host, "Save changes");
+
+  expect(patched).toEqual([{ readNfo: true }, { readNfo: false }]);
 });
 
 it("can keep a library out of Continue watching from the library dialog", async () => {

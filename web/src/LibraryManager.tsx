@@ -191,7 +191,7 @@ function LibraryEditDialog({ library, libraryCount, onClose, onSave, onScan, onR
   useI18n();
   const [draft, setDraft] = useState(() => ({
     name: library.name, type: library.type, enabled: library.enabled, writeArtwork: library.writeArtwork,
-    autoScanMetadata: library.autoScanMetadata !== false,
+    autoScanMetadata: library.autoScanMetadata !== false, readNfo: library.readNfo === true,
     mosaic: library.mosaic !== false, showInContinueWatching: library.showInContinueWatching !== false,
     showOnHome: library.showOnHome !== false,
     showInFavorites: library.showInFavorites !== false,
@@ -202,7 +202,7 @@ function LibraryEditDialog({ library, libraryCount, onClose, onSave, onScan, onR
   const serves = (kind: "movie" | "series") => draft.type === kind || draft.type === "mixed";
   const dirty = draft.name.trim() !== library.name || draft.type !== library.type || draft.enabled !== library.enabled
     || draft.writeArtwork !== library.writeArtwork || draft.mosaic !== (library.mosaic !== false)
-    || draft.autoScanMetadata !== (library.autoScanMetadata !== false)
+    || draft.autoScanMetadata !== (library.autoScanMetadata !== false) || draft.readNfo !== (library.readNfo === true)
     || draft.showInContinueWatching !== (library.showInContinueWatching !== false)
     || draft.showOnHome !== (library.showOnHome !== false)
     || draft.showInFavorites !== (library.showInFavorites !== false)
@@ -229,6 +229,7 @@ function LibraryEditDialog({ library, libraryCount, onClose, onSave, onScan, onR
     if (draft.enabled !== library.enabled) patch.enabled = draft.enabled;
     if (draft.writeArtwork !== library.writeArtwork) patch.writeArtwork = draft.writeArtwork;
     if (draft.autoScanMetadata !== (library.autoScanMetadata !== false)) patch.autoScanMetadata = draft.autoScanMetadata;
+    if (draft.readNfo !== (library.readNfo === true)) patch.readNfo = draft.readNfo;
     if (draft.mosaic !== (library.mosaic !== false)) patch.mosaic = draft.mosaic;
     if (draft.showInContinueWatching !== (library.showInContinueWatching !== false)) patch.showInContinueWatching = draft.showInContinueWatching;
     if (draft.showOnHome !== (library.showOnHome !== false)) patch.showOnHome = draft.showOnHome;
@@ -238,7 +239,7 @@ function LibraryEditDialog({ library, libraryCount, onClose, onSave, onScan, onR
     if (draft.defaultSeries !== library.defaultSeries) patch.defaultSeries = draft.defaultSeries;
     await run(() => onSave(patch));
   };
-  const toggle = (key: "enabled" | "writeArtwork" | "autoScanMetadata" | "mosaic" | "showInContinueWatching" | "showOnHome" | "showInFavorites" | "showInSearch" | "defaultMovie" | "defaultSeries", label: string, disabled = false, title?: string) =>
+  const toggle = (key: "enabled" | "writeArtwork" | "autoScanMetadata" | "readNfo" | "mosaic" | "showInContinueWatching" | "showOnHome" | "showInFavorites" | "showInSearch" | "defaultMovie" | "defaultSeries", label: string, disabled = false, title?: string) =>
     <label className="library-check" title={title}>
       <span className="switch"><input type="checkbox" checked={draft[key]} disabled={busy || disabled}
         onChange={(event) => update({ [key]: event.target.checked } as Partial<typeof draft>)}/><span/></span>
@@ -291,6 +292,8 @@ function LibraryEditDialog({ library, libraryCount, onClose, onSave, onScan, onR
           <div className="library-edit-controls">
             {toggle("autoScanMetadata", t("library.autoScanMetadata"))}
             <p className="identify-hint">{t("library.autoScanMetadataHint")}</p>
+            {toggle("readNfo", t("library.readNfo"))}
+            <p className="identify-hint">{t("library.readNfoHint")}</p>
           </div>
           <button type="button" className="library-admin-scan" disabled={busy} onClick={() => void run(onScan)}><Sparkles/> {t("library.scanThis")}</button>
           <details className="library-admin-danger">
@@ -335,6 +338,7 @@ function RootPicker({ reroot, onClose, onDone, onError, onLibrariesChanged }:
   const [estimate, setEstimate] = useState<LibraryEstimate | null>(null);
   const [scanNow, setScanNow] = useState(true);
   const [autoScanMetadata, setAutoScanMetadata] = useState(true);
+  const [readNfo, setReadNfo] = useState(false);
   // Pointing at a folder and moving the tree into it are two different intentions with the
   // same destination, so they are one choice rather than two buttons that look alike.
   const [carryContent, setCarryContent] = useState(false);
@@ -414,7 +418,7 @@ function RootPicker({ reroot, onClose, onDone, onError, onLibrariesChanged }:
       }
       const library = reroot
         ? await api.updateLibrary(reroot.id, { root: selected, ...(pendingCreate ? { create: true } : {}) })
-        : await api.createLibrary({ name: name.trim(), type, root: selected, autoScanMetadata, ...(pendingCreate ? { create: true } : {}) });
+        : await api.createLibrary({ name: name.trim(), type, root: selected, autoScanMetadata, ...(readNfo ? { readNfo } : {}), ...(pendingCreate ? { create: true } : {}) });
       if (scanNow) await api.startLibraryScan({ libraryId: library.id });
       onDone(t(reroot ? "library.rerooted" : "library.created"));
     } catch (value) { applying.current = false; setError(describeError(value)); setBusy(false); }
@@ -554,6 +558,13 @@ function RootPicker({ reroot, onClose, onDone, onError, onLibrariesChanged }:
               <span>{t("library.autoScanMetadata")}</span>
             </label>
             <p>{t("library.autoScanMetadataHint")}</p>
+          </div>}
+          {selected && !reroot && <div className="library-auto-scan-setting">
+            <label className="library-scan-now">
+              <span className="switch"><input type="checkbox" checked={readNfo} onChange={(event) => setReadNfo(event.target.checked)}/><span/></span>
+              <span>{t("library.readNfo")}</span>
+            </label>
+            <p>{t("library.readNfoHint")}</p>
           </div>}
           {selected && !(reroot && carryContent) && <label className="library-scan-now">
             <span className="switch"><input type="checkbox" checked={scanNow} onChange={(event) => setScanNow(event.target.checked)}/><span/></span>

@@ -44,7 +44,7 @@ interface Calls {
   invalidated: number;
   metaInvalidated: number;
   matched: Array<{ body: Record<string, unknown>; language: string | undefined }>;
-  remembered: number;
+  remembered: Array<string | undefined>;
   unitWalks: number;
   unitReads: Array<{ stale?: boolean } | undefined>;
 }
@@ -104,7 +104,7 @@ const mount = async (options: {
       return Boolean(nested && withinLibraryRoot(new Set([nested]), relative, options.caseInsensitive));
     }));
   const activeItems = options.activeItems ?? (() => []);
-  const calls: Calls = { cancelled: [], enqueued: [], invalidated: 0, metaInvalidated: 0, matched: [], remembered: 0, unitWalks: 0, unitReads: [] };
+  const calls: Calls = { cancelled: [], enqueued: [], invalidated: 0, metaInvalidated: 0, matched: [], remembered: [], unitWalks: 0, unitReads: [] };
   const pendingOps = new Set(["job_1", "job_2"]);
   const dataDir = await makeRoot("stremio-curate-");
   const scan = new LibraryScan({
@@ -152,7 +152,7 @@ const mount = async (options: {
     stopContentAccess: async () => undefined,
     invalidateLibrary: () => { calls.invalidated += 1; },
     invalidateLibraryMeta: () => { calls.metaInvalidated += 1; },
-    libraryAutoScan: { remember: async () => { calls.remembered += 1; } } as unknown as LibraryAutoScan,
+    libraryAutoScan: { remember: async (libraryId?: string) => { calls.remembered.push(libraryId); } } as unknown as LibraryAutoScan,
     libraryOps: {
       cancel: async (id: string) => { calls.cancelled.push(id); return pendingOps.delete(id); },
       enqueue: async (operation: LibraryOp) => { calls.enqueued.push(operation); return { id: "job_new" }; },
@@ -435,6 +435,33 @@ test("GET /api/library/suggestions answers only what is neither bound nor skippe
   assert.equal(body.total, 2);
 });
 
+test("a dismissed proposal remembers which NFO files it was made from", async (t) => {
+  let updated: { suggestions: Record<string, LibrarySuggestion> } | undefined;
+  const harness = await mount({
+    units: [{ key: "lib_00000001/Films/Heat", kind: "movie", relative: "Films/Heat", sampleFiles: ["Films/Heat/Heat.mkv"] }],
+    suggestions: { "lib_00000001/Films/Heat": { type: "movie", id: "tt0113277", name: "Heat", score: 92, reason: "nfo", nfo: "0123456789abcdef" } },
+    onMetaUpdate: (file) => { updated = file; },
+  });
+  t.after(harness.close);
+  assert.equal((await api(harness.base, `/api/library/suggestion?key=${encodeURIComponent("Films/Heat")}`, { method: "DELETE" })).status, 204);
+  assert.equal(updated?.suggestions["Films/Heat"]?.dismissed, true);
+  assert.equal(updated?.suggestions["Films/Heat"]?.nfo, "0123456789abcdef");
+});
+
+test("only a run of a whole library becomes the automatic scan's baseline", async (t) => {
+  const heat: TitleUnit = { key: "lib_00000001/Heat", kind: "movie", relative: "Heat", sampleFiles: ["lib_00000001/Heat/Heat.mkv"] };
+  for (const [body, remembered] of [
+    [{ path: "Heat" }, []],
+    [{ libraryId: "lib_00000001", recheckScanBindings: true }, []],
+    [{ libraryId: "lib_00000001" }, ["lib_00000001"]],
+  ] as const) {
+    const harness = await mount({ units: [heat] });
+    t.after(harness.close);
+    assert.equal((await api(harness.base, "/api/library/scan", { method: "POST", body })).status, 200);
+    assert.deepEqual(harness.calls.remembered, remembered, JSON.stringify(body));
+  }
+});
+
 test("POST /api/library/scan answers the run already under way instead of starting a second", async (t) => {
   const harness = await mount();
   t.after(harness.close);
@@ -445,7 +472,7 @@ test("POST /api/library/scan answers the run already under way instead of starti
   assert.match(started.status, /^(running|paused)$/);
   assert.equal(harness.calls.unitWalks, 1, "the run walks the libraries once");
   assert.equal(harness.calls.invalidated, 1, "the walk is dropped so the run reads the tree as it is now");
-  assert.equal(harness.calls.remembered, 1);
+  assert.deepEqual(harness.calls.remembered, [undefined]);
 
   const second = await api(harness.base, "/api/library/scan", { method: "POST", body: { force: true } });
   assert.equal(second.status, 200);

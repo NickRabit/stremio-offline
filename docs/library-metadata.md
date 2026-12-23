@@ -86,6 +86,39 @@ resolves `/movie/{id}/external_ids` or `/tv/{id}/external_ids` and binds the
 IMDb id when TMDB has one, so every addon that speaks IMDb can be asked about
 the title afterwards. When it has none, the `tmdb:` id is kept as before.
 
+### NFO files
+
+Jellyfin, Emby and Kodi keep an `.nfo` file beside a film (`<video name>.nfo` or
+`movie.nfo`) or in a show's folder (`tvshow.nfo`), with the title's IMDb, TMDB or
+TVDB id in it. With **Read NFO files** on for a library, the scan uses that id
+before it searches by name, so a film named `x7f3.mkv` is identified too. The
+switch is off by default and per library. It works on a read-only library, and
+independently of **Automatically look up metadata**.
+
+- **Nothing is written to the media folders.** The files are only read, and a
+  title that has one keeps its posters and frames under `DATA_PATH`, even where
+  the library writes artwork next to the media.
+- An id in the file or folder name (`{imdb-tt…}`) still comes first.
+- The file has to agree with its own id (title, year, second id) and with the
+  names of the folder and the video. When something disagrees, such as the NFO
+  file of a 1984 film beside its 2021 remake, the title waits as a suggestion. A
+  name that says nothing does not count against the file.
+- When the id leads nowhere, the title and year in the file are searched, then the
+  name as usual. When a provider or the disk does not answer, the title stays
+  unmatched and the next automatic check asks again.
+- Turning the switch on changes no existing match. Unmatched titles are looked at
+  by the next scan, also those remembered as not found. For titles the scan
+  matched before, run **Recheck automatic matches**: a different title in the file
+  comes back as a correction to confirm. A dismissed suggestion stays dismissed
+  until another NFO file appears, and then it is only suggested again.
+- Plots, ratings, artwork and watched marks in the file are not read. Plain-text
+  `.nfo` files from release groups, an episode's own file and `season.nfo` are
+  ignored.
+- A new NFO file is noticed like a new video. After editing one under the same
+  name, use **Find metadata** on the title.
+
+The rules in full are in [nfo-files-spec.md](nfo-files-spec.md).
+
 ### How a candidate is judged
 
 Every form of the name is compared with every name the candidate has — the
@@ -124,7 +157,8 @@ It never rewrites them silently: a title that now reads differently comes back
 as a correction in the suggestions list, showing the current binding beside the
 proposed one. Confirming it updates the binding and its artwork; dismissing it
 keeps what was there. Bindings a person or a download made, locked records and
-items excluded from matching are never touched.
+items excluded from matching are never touched. A title whose match somebody
+removes while a recheck waits is left alone too.
 
 The scan runs **on its own** too (`LIBRARY_AUTO_SCAN`, both in Settings and in
 the environment), for each enabled library whose **Automatically look up
@@ -135,7 +169,8 @@ automatic scans:
 
 - every six hours, plus one check two minutes after start-up, it compares the
   tree against the last one it acted on — file count, total size and newest
-  modification time. An unchanged tree asks the catalogues nothing;
+  modification time, and the names of the NFO files where a library reads them. An
+  unchanged tree asks the catalogues nothing;
 - a filesystem watch makes that prompt where the platform delivers events. It is
   an accelerator, never the guarantee: an SMB or NFS share sends none. On Linux
   each watched path costs one of the system's inotify watches, so only folders

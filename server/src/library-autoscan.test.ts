@@ -152,3 +152,49 @@ test("a failing start is reported, not thrown, and the same tree is tried again"
   assert.equal(await auto.check("interval"), true, "the unchanged tree is retried, the failure was not remembered");
   assert.equal(state.starts, 1);
 });
+
+test("a new NFO file is a change only for a library that reads them", async () => {
+  let nfo: string[] | undefined = [];
+  const scanned: string[][] = [];
+  const { auto } = harness({
+    libraries: async () => [{ id: "lib_aaaaaaaa", files: async () => [file("lib_aaaaaaaa/Foo/a.mkv")], ...(nfo ? { nfo: async () => nfo! } : {}) }],
+    start: async (libraryIds) => { scanned.push(libraryIds); return { ...idle(), status: "running" }; },
+  });
+  await auto.check("startup");
+  assert.equal(await auto.check("interval"), false);
+  nfo = ["lib_aaaaaaaa/Foo/movie.nfo"];
+  assert.equal(await auto.check("interval"), true);
+  assert.equal(await auto.check("interval"), false);
+  nfo = ["lib_aaaaaaaa/Foo/a.nfo"];
+  assert.equal(await auto.check("interval"), true, "another name is another file");
+});
+
+test("a run of one library leaves what is new in another to be found", async () => {
+  const { auto, state } = harness();
+  state.libraries = [
+    { id: "lib_aaaaaaaa", files: [file("lib_aaaaaaaa/Foo/a.mkv")] },
+    { id: "lib_bbbbbbbb", files: [file("lib_bbbbbbbb/Show/01.mkv")] },
+  ];
+  await auto.remember("lib_aaaaaaaa");
+  assert.equal(await auto.check("interval"), true);
+  assert.deepEqual(state.scanned, [["lib_bbbbbbbb"]]);
+});
+
+test("a library with an unanswered title is due again until a run has started", async () => {
+  let refuse = true;
+  const scanned: string[][] = [];
+  const { auto } = harness({
+    start: async (libraryIds) => {
+      if (refuse) throw new Error("not now");
+      scanned.push(libraryIds);
+      return { ...idle(), status: "running" };
+    },
+  });
+  await auto.remember();
+  auto.retry("lib_aaaaaaaa");
+  assert.equal(await auto.check("interval"), false);
+  refuse = false;
+  assert.equal(await auto.check("interval"), true, "a start that failed does not lose the debt");
+  assert.deepEqual(scanned, [["lib_aaaaaaaa"]]);
+  assert.equal(await auto.check("interval"), false);
+});

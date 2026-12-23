@@ -207,6 +207,7 @@ export function numberedEpisode(relative: string, options: { loose?: boolean } =
 }
 
 export const isVideo = (filename: string) => VIDEO.has(path.extname(filename).toLowerCase());
+export const isNfo = (filename: string) => path.extname(filename).toLowerCase() === ".nfo";
 
 /** The path must not lead outside the download directory, not even through a symlink.
  *  `relative` is a POSIX key; the separator is converted only here, at the syscall. */
@@ -426,18 +427,20 @@ export async function listVideosChecked(root: string, exclude?: ReadonlySet<stri
   return { files, complete: report.complete };
 }
 
-export interface LibraryWalk { files: FoundFile[]; cut: string[] }
+/** `nfo` lists the `.nfo` files passed on the way. They are kept apart from the videos: nothing
+ *  that lists, counts or groups titles may see them. */
+export interface LibraryWalk { files: FoundFile[]; cut: string[]; nfo: string[] }
 
 /** The same walk as `listVideos`, naming the folders the depth cap left unread, so an index
  *  built from it can tell a complete folder from one with a branch cut off. */
 export async function walkLibrary(root: string, exclude?: ReadonlySet<string>): Promise<LibraryWalk> {
-  const report = { complete: true, cut: [] as string[] };
+  const report = { complete: true, cut: [] as string[], nfo: [] as string[] };
   const files = await walkVideos(root, "", 0, exclude, limiter(WALK_CONCURRENCY), report);
-  return { files, cut: report.cut };
+  return { files, cut: report.cut, nfo: report.nfo.sort() };
 }
 
 /** The unbounded walk, several calls in flight, answering in the order a sequential one would. */
-async function walkVideos(root: string, relative: string, depth: number, exclude: ReadonlySet<string> | undefined, slot: ReturnType<typeof limiter>, report?: { complete: boolean; cut?: string[] }): Promise<FoundFile[]> {
+async function walkVideos(root: string, relative: string, depth: number, exclude: ReadonlySet<string> | undefined, slot: ReturnType<typeof limiter>, report?: { complete: boolean; cut?: string[]; nfo?: string[] }): Promise<FoundFile[]> {
   if (depth > 8) { report?.cut?.push(relative); return []; }
   let entries;
   try { entries = await slot(() => readdir(path.join(root, toFs(relative)), { withFileTypes: true })); }
@@ -446,6 +449,7 @@ async function walkVideos(root: string, relative: string, depth: number, exclude
     if (entry.name.startsWith(".")) return [];
     const next = posixJoin(relative, entry.name);
     if (entry.isDirectory()) return exclude?.has(next) ? [] : walkVideos(root, next, depth + 1, exclude, slot, report);
+    if (report?.nfo && isNfo(entry.name) && (entry.isFile() || entry.isSymbolicLink())) report.nfo.push(next);
     if (!entry.isFile() || !isVideo(entry.name)) return [];
     try {
       const info = await slot(() => stat(path.join(root, toFs(next))));
@@ -459,15 +463,17 @@ async function walkVideos(root: string, relative: string, depth: number, exclude
 }
 
 /** A cheap stamp of the whole tree. The automatic scan compares it before doing anything,
- *  so an unchanged library asks the catalogues nothing. */
-export function libraryFingerprint(files: FoundFile[]): string {
+ *  so an unchanged library asks the catalogues nothing. `nfo` is given for a library that reads
+ *  NFO files: a new one is news even when no video changed. */
+export function libraryFingerprint(files: FoundFile[], nfo?: string[]): string {
   let size = 0;
   let newest = "";
   for (const file of files) {
     size += file.size;
     if (file.modified > newest) newest = file.modified;
   }
-  return `${files.length}:${size}:${newest}`;
+  const videos = `${files.length}:${size}:${newest}`;
+  return nfo ? `${videos}:${createHash("sha1").update(nfo.join("\n")).digest("hex")}` : videos;
 }
 
 /** One folder is one title. Several files in it are versions or episodes of the same thing, not separate items. */

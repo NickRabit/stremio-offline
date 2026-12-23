@@ -1,8 +1,9 @@
 # NFO files
 
-Status: design, reviewed twice, not implemented. Approved by the owner on
-2026-12-19, off by default; on 2026-12-23 the owner asked for the reading half
-first. Roadmap row: *Library metadata in NFO files*.
+Status: reading is implemented in 0.8.1; [writing](#writing-later) is not
+designed. Approved by the owner on 2026-12-19, off by default; on 2026-12-23 the
+owner asked for the reading half first. For using it, see
+[library-metadata.md](library-metadata.md#nfo-files).
 
 ## Outcome
 
@@ -22,7 +23,7 @@ on for a library, the scan uses that id instead of guessing from the file name.
 What version 1 does not promise: a match somebody made here by hand survives a
 reinstall only if an NFO file says the same. That needs [writing](#writing-later).
 
-## What the code does today
+## What the code did before
 
 - `LibraryScan.identify` (`server/src/library-scan.ts`) already accepts an exact
   id: a folder or file named `{imdb-tt…}`, `{tmdb-…}` or `{tvdb-…}` is looked up
