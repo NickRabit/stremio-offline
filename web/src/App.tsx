@@ -506,7 +506,12 @@ export function App() {
   const [resumeFilter, setResumeFilter] = useState<ResumeFilter>("all");
   const [favoritesFilter, setFavoritesFilter] = useState<FavoriteFilter>("all");
   const [libraries, setLibraries] = useState<LibraryView[]>([]);
-  const refreshLibraries = () => api.libraries().then(setLibraries).catch(() => undefined);
+  /** Counts the answers that did not come; without the list a library shows the wrong
+   *  controls and no dialog knows where to save, so it is asked for again. */
+  const [librariesMissed, setLibrariesMissed] = useState(0);
+  const refreshLibraries = () => api.libraries()
+    .then((visible) => { setLibraries(visible); setLibrariesMissed(0); return visible; })
+    .catch(() => { setLibrariesMissed((misses) => misses + 1); return null; });
   const libraryIds = useMemo(() => libraries.map((library) => library.id), [libraries]);
   const [views, setViews] = useState<UserViews>(() => emptyViews());
   const viewsRef = useRef(views);
@@ -2080,8 +2085,7 @@ export function App() {
    *  browser-wide choice is handed to the libraries this account can see, once, and then
    *  forgotten -- which is what ends the leak on a shared browser. */
   const loadViews = async () => {
-    const visible = await api.libraries().catch(() => [] as LibraryView[]);
-    setLibraries(visible);
+    const visible = await refreshLibraries() ?? [];
     let next = emptyViews();
     try { next = await api.views(); } catch { /* the defaults stand */ }
     const legacy = legacyLibraryView();
@@ -2163,8 +2167,18 @@ export function App() {
     if (!child || childCatalogue) api.sourceProfiles().then(setSourceProfiles).catch(() => setSourceProfiles([]));
     else setSourceProfiles([]);
     void loadViews();
-    return () => saves.reset();
+    return () => {
+      saves.reset();
+      // A failed answer keeps the list on the page, which must never be another account's.
+      setLibraries([]);
+      setLibrariesMissed(0);
+    };
   }, [ready, session?.username]);
+  useEffect(() => {
+    if (!ready || !librariesMissed) return;
+    const timer = window.setTimeout(() => void refreshLibraries(), Math.min(60_000, 2_000 * 2 ** (librariesMissed - 1)));
+    return () => clearTimeout(timer);
+  }, [ready, librariesMissed]);
   /** After an admin changed the rules: the sort options list them, and a deleted default came
    *  back as Balanced in the settings. */
   const reloadSourceRules = () => {

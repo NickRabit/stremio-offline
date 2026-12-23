@@ -24,6 +24,8 @@ const json = (body: unknown, status = 200) =>
 let root: Root;
 let host: HTMLDivElement;
 let me: Record<string, unknown>;
+let librariesFail = 0;
+let librariesAsked = 0;
 let meStatus: number;
 
 beforeEach(() => {
@@ -33,6 +35,7 @@ beforeEach(() => {
   localStorage.clear();
   me = { username: "ada", role: "admin", twoFactorSetupRequired: true };
   meStatus = 200;
+  librariesFail = librariesAsked = 0;
   vi.stubGlobal("matchMedia", () => ({
     matches: false, media: "", onchange: null,
     addEventListener: vi.fn(), removeEventListener: vi.fn(),
@@ -52,12 +55,12 @@ beforeEach(() => {
     if (path === "/api/status") return json({ status: "ok", version: "test", searchEverywhere: false });
     if (path === "/api/addons" || path === "/api/catalogs" || path === "/api/searchable" || path === "/api/languages" || path === "/api/progress" || path === "/api/watchlist") return json([]);
     if (path === "/api/downloads") return json({ jobs: [], halt: null, deviceTransfers: [] });
-    if (path === "/api/libraries") return json([]);
+    if (path === "/api/libraries") return ++librariesAsked <= librariesFail ? json({ error: "x" }, 502) : json([]);
     if (path === "/api/views") return json(emptyViews());
     if (path === "/api/home") return json({ generatedAt: "", order: [], rows: {} });
     if (path === "/api/source-profiles") return json({ profiles: [] });
     if (path === "/api/follows") return json({ follows: [] });
-    if (path === "/api/new-episodes") return json({ items: [] });
+    if (path === "/api/follows/new-episodes") return json({ items: [] });
     if (path === "/api/remote-libraries") return json({ libraries: [] });
     if (path === "/api/library/browse") return json({ path: "", items: [], total: 0, pending: false });
     if (path === "/api/profiles") return json({ profiles: [], canAdd: false, canSignOut: true, canRemove: false });
@@ -140,5 +143,24 @@ describe("App sign-in gates", () => {
     await act(async () => { root.render(<App/>); });
     await until(() => host.querySelector("input[type=password]") !== null);
     expect(host.querySelector("input[type=password]")).not.toBeNull();
+  });
+
+  it("asks for the libraries again when they did not come, and stops once they did", async () => {
+    me = { username: "ada", role: "admin" };
+    librariesFail = 2;
+    const { setTimeout: set } = window;
+    const waits: number[] = [];
+    const spy = vi.spyOn(window, "setTimeout").mockImplementation(((run: () => void, delay = 0) => {
+      if (delay !== 2_000 && delay !== 4_000) return set(run, delay);
+      waits.push(delay);
+      return set(run, 0);
+    }) as typeof window.setTimeout);
+    try {
+      await act(async () => { root.render(<App/>); });
+      await until(() => librariesAsked >= 3);
+      for (let step = 0; step < 10; step += 1) await flush();
+      expect(librariesAsked).toBe(3);
+      expect(waits).toEqual(expect.arrayContaining([2_000, 4_000]));
+    } finally { spy.mockRestore(); }
   });
 });
