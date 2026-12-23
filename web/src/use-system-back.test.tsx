@@ -2,6 +2,7 @@ import { act, useEffect, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useDialogFocus } from "./dialog-focus";
+import { usePagePlace } from "./page-places";
 import { useSystemBack } from "./use-system-back";
 
 let host: HTMLDivElement;
@@ -16,6 +17,7 @@ const back = async () => {
   return held;
 };
 const level = () => (history.state as { inside?: number } | null)?.inside ?? 0;
+const forward = async () => { await act(async () => { history.forward(); }); await pause(); };
 const inside = () => level() > 0;
 const tap = async (label: string) => {
   const button = [...host.querySelectorAll("button")].find((node) => node.textContent === label)!;
@@ -38,15 +40,31 @@ function Menu({ onClose }: { onClose(): void }) {
   return <div role="menu"><button role="menuitem">entry</button></div>;
 }
 
-function Shell({ busy = false, signedIn = true, start = "home", counted = true, covered = false }: {
-  busy?: boolean; signedIn?: boolean; start?: string; counted?: boolean; covered?: boolean;
+function Remembered({ view, path, onShow }: { view: string; path: string[]; onShow(place: { view: string; path: string[] }): void }) {
+  usePagePlace("shell", [view, ...path].join("/"), () => ({ view, path }), onShow);
+  return null;
+}
+
+/** A part that is on the page only in its own section, as the media-server browser is. */
+function Late() {
+  const [open, setOpen] = useState(false);
+  usePagePlace("late", String(open), () => open, setOpen);
+  return <button data-back={open ? "" : undefined} onClick={() => setOpen((shown) => !shown)}>{open ? "Late up" : "Late"}</button>;
+}
+
+function Shell({ busy = false, signedIn = true, start = "home", counted = true, covered = false, remembers = false, account }: {
+  busy?: boolean; signedIn?: boolean; start?: string; counted?: boolean; covered?: boolean; remembers?: boolean; account?: string;
 }) {
   const [view, setView] = useState(start);
   const [path, setPath] = useState<string[]>([]);
   const [open, setOpen] = useState(false);
   const [menu, setMenu] = useState(false);
-  useSystemBack({ view, root: start, enabled: signedIn, goRoot: () => { setView(start); setPath([]); } });
+  useSystemBack({ view, root: start, enabled: signedIn, account, goRoot: () => { setView(start); setPath([]); } });
   return <div>
+    {remembers && <Remembered view={view} path={path} onShow={(place) => { setView(place.view); setPath(place.path); }}/>}
+    {remembers && view === "late" && <Late/>}
+    <button onClick={() => { setView("late"); setPath([]); }}>Late section</button>
+    <button onClick={() => { setView("catalog"); setPath([]); }}>Catalog</button>
     <p id="at">{[view, ...path, open ? "window" : "", menu ? "menu" : ""].filter(Boolean).join("/")}</p>
     <button onClick={() => { setView(start); setPath([]); }}>Home</button>
     <button onClick={() => { setView("library"); setPath([]); }}>Library</button>
@@ -225,6 +243,65 @@ describe("useSystemBack", () => {
     await back();
     await act(async () => { history.forward(); });
     await pause();
+    expect([at(), inside()]).toEqual(["home", false]);
+  });
+
+  it("walks forward again through everything Back closed", async () => {
+    await show({ remembers: true });
+    await tap("Library"); await tap("Alien"); await tap("Alien");
+    expect(await walkOut()).toEqual(["library/Alien", "library", "home"]);
+    const seen = [];
+    for (let step = 1; step <= 3; step++) { await forward(); seen.push([at(), level()]); }
+    expect(seen).toEqual([["library", 1], ["library/Alien", 2], ["library/Alien/Alien", 3]]);
+    expect(await walkOut()).toEqual(["library/Alien", "library", "home"]);
+  });
+
+  it("goes forward to what the page's own controls closed", async () => {
+    await show({ remembers: true });
+    await tap("Library"); await tap("Alien"); await tap("Up");
+    await forward();
+    expect([at(), level()]).toEqual(["library/Alien", 2]);
+    await tap("Home");
+    await act(async () => { history.go(2); });
+    await pause();
+    expect([at(), level()]).toEqual(["library/Alien", 2]);
+  });
+
+  it("goes nowhere from a section the levels ahead do not belong to", async () => {
+    await show({ remembers: true });
+    await tap("Library"); await tap("Alien"); await tap("Up"); await tap("Catalog");
+    await forward();
+    expect([at(), level()]).toEqual(["catalog", 1]);
+  });
+
+  it("forgets what lay ahead once something else is opened", async () => {
+    await show({ remembers: true });
+    await tap("Library"); await tap("Alien"); await back(); await back();
+    await tap("Catalog");
+    await forward();
+    expect([at(), level()]).toEqual(["catalog", 1]);
+  });
+
+  it("does not open a window or a menu again", async () => {
+    await show({ remembers: true });
+    await tap("Library"); await tap("Window"); await back();
+    await forward();
+    expect([at(), level()]).toEqual(["library", 1]);
+  });
+
+  it("brings back a part that first has to appear", async () => {
+    await show({ remembers: true });
+    await tap("Late section"); await tap("Late");
+    await back(); await back();
+    await forward(); await forward();
+    expect([at(), level(), host.textContent!.includes("Late up")]).toEqual(["late", 2, true]);
+  });
+
+  it("never shows one account what another left", async () => {
+    await show({ remembers: true, account: "one" });
+    await tap("Library"); await back();
+    await show({ remembers: true, account: "two" });
+    await forward();
     expect([at(), inside()]).toEqual(["home", false]);
   });
 

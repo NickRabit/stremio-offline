@@ -1,10 +1,13 @@
 import { useEffect, useRef } from "react";
+import { forgetPlaces, readPlace, samePlace, showPlace, type PagePlace } from "./page-places";
 
 const MODALS = '[role="dialog"][aria-modal="true"],.player-overlay';
 const MENUS = '[role="menu"],.browse-actions,.library-maintenance-actions.open';
 const SETTLE_MS = 120;
 /** A move the browser has not answered by now was cancelled by another one and never will be. */
 const ANSWER_MS = 500;
+/** How long a place brought back by Forward may take to show all of its levels. */
+const ARRIVE_MS = 1500;
 
 const visible = (node: Element) => node.checkVisibility ? node.checkVisibility() : node.getClientRects().length > 0;
 const topmost = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)].filter(visible).at(-1);
@@ -43,12 +46,17 @@ const escape = (layer: HTMLElement) => {
  *  are counted from what is on the page, and a count that turns out wrong is put right by moving to
  *  the entry that matches: Back still takes one step, only its picture may be of another page.
  *
+ *  Forward shows again what Back closed. What stood on every entry is remembered until something else
+ *  takes its place; windows, menus and the player are not, and Forward into one changes nothing.
+ *
  *  `enabled` is undefined until it is known whether anybody is signed in. */
-export function useSystemBack({ view, root, enabled, goRoot }: {
+export function useSystemBack({ view, root, enabled, account, goRoot }: {
   view: string;
   /** The section the application is left from. */
   root: string;
   enabled: boolean | undefined;
+  /** Whose pages are remembered: another account never gets them back. */
+  account?: string | undefined;
   goRoot: () => void;
 }) {
   const latest = useRef({ view, root, goRoot });
@@ -67,6 +75,20 @@ export function useSystemBack({ view, root, enabled, goRoot }: {
     /** The entry stood on before the popstate being answered. */
     let at = level();
     let stepping = false;
+    /** What stood on each entry, by its level. */
+    let kept: (PagePlace | undefined)[] = [];
+    let arriving = 0;
+    const keep = (entry: number) => {
+      if (!layers() && depth() === entry) kept[entry] = readPlace();
+    };
+    /** Another place on the same entry: what lay ahead of the old one does not lie ahead of this. */
+    const review = () => {
+      const entry = level();
+      if (ours || layers() || depth() !== entry) return;
+      const before = kept[entry];
+      if (before && !samePlace(before)) kept = kept.slice(0, entry);
+      kept[entry] = readPlace();
+    };
     let timer: ReturnType<typeof setTimeout> | undefined;
     let unanswered: ReturnType<typeof setTimeout> | undefined;
     const move = (by: number, again = true) => {
@@ -88,14 +110,20 @@ export function useSystemBack({ view, root, enabled, goRoot }: {
       if (!tapped || ours) return;
       for (let next = level() + 1, last = depth(); next <= last; next++) {
         history.pushState({ inside: next }, "");
+        kept = kept.slice(0, next);
         highest = at = next;
       }
     };
-    const match = () => { if (!ours && target() !== level()) move(target() - level()); };
+    const match = () => {
+      if (ours || target() === level()) return;
+      if (target() < level() && performance.now() < arriving) { later(); return; }
+      move(target() - level());
+    };
     const settle = () => {
       timer = undefined;
       enter();
       match();
+      review();
     };
     // Not put off by further changes: a page that keeps redrawing would never settle.
     const later = () => {
@@ -106,6 +134,8 @@ export function useSystemBack({ view, root, enabled, goRoot }: {
     const onTap = () => {
       // The page's own back button is pressed for the viewer, who touched nothing.
       if (stepping) return;
+      arriving = 0;
+      keep(level());
       tapped = true;
       timer ??= setTimeout(settle, SETTLE_MS);
     };
@@ -126,6 +156,8 @@ export function useSystemBack({ view, root, enabled, goRoot }: {
       at = level();
       if (ours) ours -= 1;
       else if (at < from && depth() > at) {
+        arriving = 0;
+        keep(from);
         tapped = false;
         stepping = true;
         step();
@@ -133,6 +165,14 @@ export function useSystemBack({ view, root, enabled, goRoot }: {
         // When there is more to close than was counted, or a window stayed open, the entry is needed
         // at once: a second Back pressed right after the first must not leave the application.
         queueMicrotask(() => { if (target() > level()) match(); });
+      } else if (at > from && !layers()) {
+        const place = kept[at];
+        if (place?.size) {
+          keep(from);
+          tapped = false;
+          arriving = performance.now() + ARRIVE_MS;
+          showPlace(place);
+        }
       }
       later();
     };
@@ -154,8 +194,9 @@ export function useSystemBack({ view, root, enabled, goRoot }: {
       window.removeEventListener("popstate", onPop);
       window.removeEventListener("pageshow", onShow);
       check.current = () => {};
+      forgetPlaces();
     };
-  }, [enabled]);
+  }, [enabled, account]);
 
   // A view can change by hiding one section and showing another, with nothing added to the page.
   useEffect(() => { check.current(); });

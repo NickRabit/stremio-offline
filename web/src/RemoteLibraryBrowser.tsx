@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { usePagePlace } from "./page-places";
 import { genreLabel } from "./genres";
 import { useCrumbsAtEnd } from "./crumbs";
 import { ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, CirclePlay, Film, FolderOpen, HardDrive, LayoutGrid, List, ListPlus, Play, RectangleHorizontal, RectangleVertical, Search, Shuffle, SlidersHorizontal, Star } from "lucide-react";
@@ -1022,6 +1023,38 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     setSeries(null);
     setDetail(item);
   };
+  // Another episode of the open series is the same place: it is picked on the page, not entered.
+  usePagePlace("remote", `${navKey}:${(series ?? detail)?.id ?? ""}`, () => (selected ? {
+    library: selected, stack, detail, series, snapshots: snapshots.current,
+    listing: {
+      libraryId: selected.id, parentId, mode, searchInput, query, sort, desc,
+      status: { ...listing, loading: false }, scrollTop: detail ? savedScroll.current : scrollRef.current?.scrollTop ?? 0, focusId: "",
+    } satisfies ListingSnapshot,
+  } : null), (place) => {
+    if (!place) return;
+    endShuffle();
+    closeMenu();
+    cancelItemsMore();
+    cancelEpisodesMore();
+    cancelHandoff();
+    const same = navKey === `${place.library.id}:${place.stack.map((folder) => folder.id).join("/")}`;
+    if (selected?.id !== place.library.id) openLibrary(place.library);
+    if (!same) {
+      snapshots.current = place.snapshots;
+      setStack(place.stack);
+      setSearchInput(place.listing.searchInput);
+      setQuery(place.listing.query);
+      setSort(place.listing.sort);
+      setDesc(place.listing.desc);
+      if (!place.detail && place.listing.status.items.length) pendingRestore.current = place.listing;
+    }
+    savedScroll.current = place.listing.scrollTop;
+    needsDetailMeta.current = place.detail !== null && place.detail.type !== "series";
+    needsSeriesMeta.current = place.series !== null;
+    setSources(null); setSourceError(""); setState(null); setStateError("");
+    setSeries(place.series);
+    setDetail(place.detail);
+  });
   const openEpisode = (episode: RemoteItem) => {
     endShuffle();
     closeMenu();

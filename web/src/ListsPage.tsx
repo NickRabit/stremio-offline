@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { usePagePlace } from "./page-places";
 import {
   ChevronDown,
   ChevronLeft,
@@ -73,6 +74,7 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
   const [openFailure, setOpenFailure] = useState("");
   const [openTry, setOpenTry] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
+  usePagePlace("lists", selectedId ?? "", () => selectedId, setSelectedId);
   const loadMoreRef = useRef<HTMLDivElement>(null);
   const epoch = useRef(0);
   const loadMoreBusy = useRef(false);
