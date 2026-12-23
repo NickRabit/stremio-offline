@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { BellRing, ChevronLeft, ChevronRight, Film } from "lucide-react";
 import { api, describeError } from "./api";
-import { ShapeToggle } from "./app-chrome";
+import { Empty, ShapeToggle } from "./app-chrome";
 import { copyText } from "./clipboard";
 import { FollowDialog } from "./FollowDialog";
 import { Heading } from "./settings-ui";
@@ -29,6 +29,9 @@ interface FollowingPageProps {
   onNotify: (text: string) => void;
   /** Only an administrator may delete library files, so only they see retention. */
   canRetain?: boolean;
+  /** Until the list was read, an empty one says nothing about what is followed. */
+  read?: "pending" | "ready" | "failed";
+  onRetry?: () => void;
 }
 
 const TABS = ["overview", "calendar", "activity"] as const;
@@ -64,7 +67,7 @@ const LEGEND: CalendarEpisodeState[] = ["upcoming", "released", "queued", "waiti
 
 const DAY_MS = 24 * 60 * 60_000;
 
-export function FollowingPage({ follows, newEpisodes, canRetain = false, libraries, shape, onToggleShape, downloadSourceProfileId, followSourceProfileId, onRememberDownloadSourceProfile, onRememberFollowSourceProfile, onChanged, onOpenSeries, onNotify }: FollowingPageProps) {
+export function FollowingPage({ follows, newEpisodes, canRetain = false, read = "ready", onRetry, libraries, shape, onToggleShape, downloadSourceProfileId, followSourceProfileId, onRememberDownloadSourceProfile, onRememberFollowSourceProfile, onChanged, onOpenSeries, onNotify }: FollowingPageProps) {
   useI18n();
   const [tab, setTab] = useState<Tab>("overview");
   const [openId, setOpenId] = useState<string | null>(null);
@@ -82,7 +85,7 @@ export function FollowingPage({ follows, newEpisodes, canRetain = false, librari
         {...tabProps(name)}>{t(TAB_LABEL[name])}</button>)}
     </div>
     <div className="following-panel" role="tabpanel" id={`following-panel-${tab}`} aria-labelledby={`following-tab-${tab}`} tabIndex={0}>
-      {tab === "overview" && <Overview follows={follows} newEpisodes={newEpisodes} shape={shape} onToggleShape={onToggleShape} onOpen={setOpenId} onOpenSeries={onOpenSeries}/>}
+      {tab === "overview" && <Overview read={read} onRetry={onRetry} follows={follows} newEpisodes={newEpisodes} shape={shape} onToggleShape={onToggleShape} onOpen={setOpenId} onOpenSeries={onOpenSeries}/>}
       {tab === "calendar" && <CalendarTab onOpenSeries={onOpenSeries} onNotify={onNotify}/>}
       {tab === "activity" && <ActivityTab onNotify={onNotify}/>}
     </div>
@@ -124,7 +127,9 @@ function NewEpisodesSection({ episodes, onOpen }: { episodes: NewEpisode[]; onOp
   </section>;
 }
 
-function Overview({ follows, newEpisodes, shape, onToggleShape, onOpen, onOpenSeries }: {
+function Overview({ read, onRetry, follows, newEpisodes, shape, onToggleShape, onOpen, onOpenSeries }: {
+  read: NonNullable<FollowingPageProps["read"]>;
+  onRetry?: () => void;
   follows: FollowView[];
   newEpisodes: NewEpisode[];
   shape: TileShape;
@@ -135,6 +140,9 @@ function Overview({ follows, newEpisodes, shape, onToggleShape, onOpen, onOpenSe
   useI18n();
   const section = <NewEpisodesSection episodes={newEpisodes} onOpen={(episode) => onOpenSeries({ type: episode.type, id: episode.metaId, name: episode.name, poster: episode.poster })}/>;
   const shapeToggle = <div className="following-tools"><ShapeToggle shape={shape} onToggle={onToggleShape}/></div>;
+  if (!follows.length && read !== "ready") return read === "failed"
+    ? <Empty icon={<BellRing/>} title={t("detail.row.failed")} onRetry={onRetry}/>
+    : <div className="loading" role="status">{t("common.loading")}</div>;
   if (!follows.length) return <>{section}{shapeToggle}<div className="empty"><i><BellRing/></i><h3>{t("following.emptyTitle")}</h3><p>{t("following.emptyText")}</p></div></>;
   return <>{section}{shapeToggle}<div className={`browse-grid following-grid tile-shape-${shape}`}>
     {sortFollows(follows).map((follow) => {

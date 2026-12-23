@@ -296,6 +296,7 @@ export function App() {
   }, []);
   // Until the first answer, an empty list means "not read yet", not "no addon installed".
   const [catalogsKnown, setCatalogsKnown] = useState(false);
+  const [catalogsFailed, setCatalogsFailed] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     let stored: string | null = null;
     try { stored = localStorage.getItem("sidebar-collapsed"); } catch { /* private mode may forbid storage */ }
@@ -610,6 +611,7 @@ export function App() {
   const resumeRead = useRef(false);
   const [watchlist, setWatchlist] = useState<WatchlistEntry[]>([]);
   const [follows, setFollows] = useState<FollowView[]>([]);
+  const [followsRead, setFollowsRead] = useState<"pending" | "ready" | "failed">("pending");
   const [newEpisodes, setNewEpisodes] = useState<NewEpisode[]>([]);
   const [detailFollow, setDetailFollow] = useState<FollowView | null>(null);
   const [followDialogOpen, setFollowDialogOpen] = useState(false);
@@ -1790,7 +1792,9 @@ export function App() {
       setCatalogsKnown(true);
       return [] as Catalog[];
     }
-    const [nextAddons, manifestCatalogs] = await Promise.all([api.addons(), api.catalogs()]);
+    setCatalogsFailed(false);
+    const [nextAddons, manifestCatalogs] = await Promise.all([api.addons(), api.catalogs()])
+      .catch((error: unknown) => { setCatalogsFailed(true); throw error; });
     const nextCatalogs = browseCatalogs(manifestCatalogs);
     setAddons(nextAddons); setCatalogs(nextCatalogs); setCatalogsKnown(true);
     const firstCatalog = nextCatalogs.find(isBrowsable) ?? nextCatalogs[0];
@@ -1847,8 +1851,8 @@ export function App() {
   };
   /** The followed series and the episodes they announced: the Library row needs both. */
   const loadFollows = () => child && !childCatalogue ? Promise.resolve() : Promise.all([api.follows(), api.newEpisodes()])
-    .then(([list, items]) => { setFollows(list); setNewEpisodes(items); })
-    .catch(() => undefined);
+    .then(([list, items]) => { setFollows(list); setNewEpisodes(items); setFollowsRead("ready"); })
+    .catch(() => setFollowsRead((current) => current === "ready" ? current : "failed"));
   const applyFollowChange = (id: string, follow: FollowView | null) => {
     setDetailFollow((current) => current && current.id === id ? follow : current);
     setFollows((current) => follow
@@ -4731,7 +4735,8 @@ export function App() {
         }
         if (target.closest(".searchbar,.filterbar")) setCatalogCompact(false);
       }}><Heading eyebrow={t("catalog.eyebrow")} title={t("catalog.title")}/>
-        {!catalogs.length && !catalogsKnown ? <div className="loading" role="status">{t("common.loading")}</div> : !catalogs.length ? (restricted || session!.role !== "admin"
+        {!catalogs.length && !catalogsKnown && catalogsFailed ? <Empty icon={<Library/>} title={t("detail.row.failed")} onRetry={() => void refresh().catch(fail)}/>
+          : !catalogs.length && !catalogsKnown ? <div className="loading" role="status">{t("common.loading")}</div> : !catalogs.length ? (restricted || session!.role !== "admin"
           // An ordinary account seeing no catalogue has not been granted an addon, and
           // cannot add one: the invitation would lead to a screen it may not use.
           ? <Empty icon={<PackagePlus/>} title={t("onboarding.title")} text={t(restricted ? "restricted.notice" : "onboarding.noneGranted")}/>
@@ -5315,7 +5320,7 @@ export function App() {
       {view === "lists" && <ListsPage shape={settings.listsTileShape} onToggleShape={() => void toggleShape("listsTileShape")} onOpenTitle={(item) => openCatalogueDetail(item)} onPinned={(id) => home.refresh([homeListRowId(id)])}/>}
       {view === "downloads" && <Downloads jobs={downloads} known={downloadsKnown} deviceTransfers={deviceTransfers} libraries={libraries} halt={queueHalt} queueWindow={queueWindow} speedLimitMbps={speedLimitMbps} admin={session!.role === "admin"} refresh={loadDownloads} onError={fail} onReveal={revealInLibrary} prefs={views.downloads} onPrefs={persistDownloadPrefs} onOpenSettings={() => { openSettingsSection("downloads"); requestView("settings"); }}/>}
       {view === "stats" && <LazyScreenBoundary><Suspense fallback={null}><StatsPanel.Screen key={statsReset} onError={fail}/></Suspense></LazyScreenBoundary>}
-      {view === "following" && <FollowingPage canRetain={session!.role === "admin"} follows={follows} newEpisodes={newEpisodes} libraries={libraries} shape={settings.followingTileShape} onToggleShape={() => void toggleShape("followingTileShape")} downloadSourceProfileId={settings.downloadSourceProfile} followSourceProfileId={settings.followSourceProfile} onRememberDownloadSourceProfile={rememberSourceProfile} onRememberFollowSourceProfile={rememberFollowSourceProfile} onChanged={applyFollowChange} onOpenSeries={(item) => void openFromCatalog(item)} onNotify={notify}/>}
+      {view === "following" && <FollowingPage read={followsRead} onRetry={() => { setFollowsRead("pending"); void loadFollows(); }} canRetain={session!.role === "admin"} follows={follows} newEpisodes={newEpisodes} libraries={libraries} shape={settings.followingTileShape} onToggleShape={() => void toggleShape("followingTileShape")} downloadSourceProfileId={settings.downloadSourceProfile} followSourceProfileId={settings.followSourceProfile} onRememberDownloadSourceProfile={rememberSourceProfile} onRememberFollowSourceProfile={rememberFollowSourceProfile} onChanged={applyFollowChange} onOpenSeries={(item) => void openFromCatalog(item)} onNotify={notify}/>}
       {view === "settings" && <LazyScreenBoundary><Suspense fallback={null}><SettingsPage.Screen build={buildInfo} restricted={restricted} settings={settings} deviceStreamSort={deviceSort} onDeviceStreamSort={changeDeviceSort} deviceStreamSortAway={deviceSortAway} onDeviceStreamSortAway={changeDeviceSortAway} search={searchState} onSearch={(next) => { if (!next.saveHistory || !next.recent.length) clearPendingRecord(); setSearchState(next); }} languages={languages} libraries={libraries} addons={addons} onAddonsChanged={async () => { await refresh(); }} onSignInHere={(username) => setAddAccount({ username })} session={session!} onSession={setSession} sourceProfiles={sourceProfiles} onSourceProfilesChanged={reloadSourceRules} onAccountSettingsChanged={reloadSettings} onSave={saveSettings} onLibrariesChanged={refreshLibraries} onImported={async (backup) => {
         const restored = await api.importSettings(backup);
         setSettings(restored.settings);

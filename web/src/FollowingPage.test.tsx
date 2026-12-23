@@ -75,6 +75,16 @@ beforeEach(() => {
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
 
 describe("FollowingPage", () => {
+  it("claims nothing is followed only once the list was read", async () => {
+    const onRetry = vi.fn();
+    await render([], { read: "pending", onRetry });
+    expect(host.querySelector(".loading")).not.toBeNull();
+    await render([], { read: "failed", onRetry });
+    expect(host.querySelector(".empty h3")!.textContent).toBe("These titles could not be loaded.");
+    await act(async () => { host.querySelector<HTMLButtonElement>(".empty button")!.click(); });
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps the shared shape toggle available when the overview is empty", async () => {
     const onToggleShape = vi.fn();
     await render([], { onToggleShape });

@@ -66,6 +66,7 @@ let downloadReads: string[];
 let jobsBody: Array<Record<string, unknown>>;
 let statusBody: Record<string, unknown>;
 let statusLost = false;
+let catalogsLost = false;
 let authMeReply: () => Response | Promise<Response>;
 let profilesReply: () => Response | Promise<Response>;
 let deviceCredentialCalls: number;
@@ -81,6 +82,7 @@ beforeEach(() => {
   settings.startView = "catalog";
   statusBody = { status: "ok", version: "test", searchEverywhere: false };
   statusLost = false;
+  catalogsLost = false;
   downloadReads = [];
   jobsBody = [];
   authMeReply = () => json({ username: "alice", role: "admin", language: "en", canSwitch: true });
@@ -118,7 +120,7 @@ beforeEach(() => {
       return new Response(null, { status: 204 });
     }
     if (url.pathname === "/api/addons") return json([]);
-    if (url.pathname === "/api/catalogs") return json(catalogs);
+    if (url.pathname === "/api/catalogs") return catalogsLost ? json({ error: "away" }, 500) : json(catalogs);
     if (url.pathname === "/api/searchable") return json([]);
     if (url.pathname === "/api/catalog") return json([film]);
     if (url.pathname === "/api/search/state") return json({ saveHistory: false, liveSearch: false, defaultOrder: "source", recent: [] });
@@ -277,6 +279,17 @@ describe("header internet chip", () => {
     expect(chip.classList.contains("offline")).toBe(false);
     expect(chip.textContent).toContain(en["app.serverOnline"]);
   });
+});
+
+it("offers another try when the catalogues could not be read, and shows them once they are", async () => {
+  catalogsLost = true;
+  await act(async () => { root.render(<App/>); });
+  await waitForChip();
+  await act(async () => { [...host.querySelectorAll<HTMLButtonElement>("nav button")].find((button) => button.textContent?.includes(en["nav.catalog"]))!.click(); });
+  await vi.waitFor(() => expect(host.querySelector(".catalog-view .empty h3")!.textContent).toBe(en["detail.row.failed"]));
+  catalogsLost = false;
+  await act(async () => { host.querySelector<HTMLButtonElement>(".catalog-view .empty button")!.click(); });
+  await vi.waitFor(() => expect(host.querySelector(".catalog-view .filterbar")).not.toBeNull());
 });
 
 describe("the downloads poll outside Downloads", () => {
