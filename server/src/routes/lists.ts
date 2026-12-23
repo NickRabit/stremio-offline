@@ -2,7 +2,6 @@ import type express from "express";
 import type { FetchLike } from "../debrid.js";
 import { AppError } from "../errors.js";
 import type { Viewer } from "../libraries.js";
-import { parseCsv } from "../csv.js";
 import {
   itemAvailability,
   itemVisible,
@@ -22,7 +21,7 @@ import {
   type StoredList,
   type StoredListItem,
 } from "../lists.js";
-import { detectListFile, matchListFile } from "../list-import.js";
+import { matchListFile, readListFile } from "../list-import.js";
 import type { ListSync } from "../list-sync.js";
 import { isMediaServerKind, type MediaServerKind, type PublicRemoteLibrary } from "../media-server-types.js";
 import { mdblistPaused } from "../mdblist.js";
@@ -613,7 +612,7 @@ export function registerListRoutes(app: express.Application, deps: ListRouteDeps
     }
     const requestedFormat = body.format === undefined || body.format === "auto" ? "auto" : body.format;
     if (requestedFormat !== "auto" && requestedFormat !== "imdb" && requestedFormat !== "letterboxd") throw importFormat();
-    const detected = detectListFile(parseCsv(text));
+    const detected = readListFile(text);
     if (!detected || (requestedFormat !== "auto" && requestedFormat !== detected.format)) throw importFormat();
     if (detected.format === "letterboxd" && !tmdb()) {
       throw new AppError(
