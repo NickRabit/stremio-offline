@@ -358,8 +358,8 @@ export function registerCurateRoutes(app: express.Application, deps: CurateDeps)
     if (!resolved || !target || !(await stat(target).catch(() => undefined))?.isFile()) throw new ResourceError(404, "RESOURCE_NOT_FOUND");
     const relative = resolved.relative;
     const key = resolved.key;
-    // Under the name that was asked for: a link to a video may be called something else.
-    const { stem, names } = await offeredSidecars(path.join(path.dirname(target), posixBase(relative)));
+    // Beside the path that was asked for, where they are read from: a link leads elsewhere.
+    const { stem, names } = await offeredSidecars(resolved.absolute);
     const sidecars = names
       .map((name) => ({ url: `file://${path.posix.join(path.posix.dirname(key), name)}`, lang: sidecarLanguageOf(name, stem) }));
     // The media resource and its sidecars are minted here, in one step with the check: the

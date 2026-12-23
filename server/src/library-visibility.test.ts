@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
@@ -191,6 +191,24 @@ test("a subtitle too large to be read is not offered with its video", async () =
   } finally {
     await rm(path.join(folder, "Visible.en.srt"));
     await rm(path.join(folder, "Visible.cs.ass"));
+  }
+});
+
+test("a linked video is offered the subtitles beside the link", { skip: process.platform === "win32" ? "making a link needs a privilege there" : false }, async () => {
+  const folder = path.join(grantedRoot, "Open");
+  const store = path.join(grantedRoot, "Store");
+  await mkdir(store);
+  await writeFile(path.join(store, "Linked.mkv"), "video");
+  await writeFile(path.join(store, "Linked.cs.srt"), "x");
+  await writeFile(path.join(folder, "Linked.en.srt"), "x");
+  await symlink(path.join(store, "Linked.mkv"), path.join(folder, "Linked.mkv"));
+  try {
+    const source = await api("/api/library/source", { method: "POST", cookie: userCookie, body: { path: `${GRANTED}/Open/Linked.mkv` } });
+    assert.deepEqual((await source.json() as { subtitles: Array<{ lang: string }> }).subtitles.map((subtitle) => subtitle.lang), ["en"]);
+  } finally {
+    await rm(store, { recursive: true });
+    await rm(path.join(folder, "Linked.mkv"));
+    await rm(path.join(folder, "Linked.en.srt"));
   }
 });
 
