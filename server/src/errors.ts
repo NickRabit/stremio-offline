@@ -16,6 +16,12 @@ export class AppError extends Error {
 export const messageKeyOf = (error: unknown): string | undefined =>
   typeof (error as { messageKey?: unknown })?.messageKey === "string" ? (error as { messageKey: string }).messageKey : undefined;
 
+/** What a client is told of a failure. A media route hides the text, which can quote an address,
+ *  but a catalogue key says nothing private and is the only part the interface can translate. */
+export const failureText = (error: unknown, message: string, hidden: boolean): { error: string; messageKey: string | undefined } => hidden
+  ? { error: "Media source request failed.", messageKey: messageKeyOf(error) ?? "err.sourceConnectionLost" }
+  : { error: message, messageKey: messageKeyOf(error) };
+
 /** Where a failure came from, for a client that wants to group or route it by area rather
  *  than by the catalogue key alone. */
 export type ErrorCategory =

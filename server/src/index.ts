@@ -110,7 +110,7 @@ import { RepeatFilter } from "./access-log.js";
 import { randomUUID } from "node:crypto";
 import type { MediaInfo } from "./naming.js";
 import { defaultDownloadSettings } from "./naming.js";
-import { AppError, classifyError, explainedError, messageKeyOf } from "./errors.js";
+import { AppError, classifyError, explainedError, failureText, messageKeyOf } from "./errors.js";
 import { applyEnvPasswordReset } from "./env-reset.js";
 import { accessLost, contentOf, Revocations, type AccessClaim, type AccessNeed, type ActiveTransfer, type StopContentOptions } from "./revocation.js";
 import { automaticMetadataEnabled, carveOuts, queuedArtworkKey, isInside, libraryFor, libraryPath, libraryVisible, withProbedAccess, parseLibraryPath, playingUnder, posixBase, posixDir, posixJoin, realAncestor, realTarget, relativeWithin, resolveLibraryPath, toFs, toPosix, visibleLibraries, type LibraryRecord, type LibraryType, type RootGrant, type Viewer } from "./libraries.js";
@@ -4180,9 +4180,8 @@ app.use((error: unknown, req: express.Request, res: express.Response, _next: exp
   const retryAfter = (error as { retryAfterMs?: unknown }).retryAfterMs;
   if (typeof retryAfter === "number" && retryAfter > 0) res.setHeader("retry-after", String(Math.max(1, Math.round(retryAfter / 1000))));
   res.status(hideDetails ? 502 : status).json({
-    error: hideDetails ? "Media source request failed." : message,
+    ...failureText(error, message, hideDetails),
     code: error instanceof ResourceError ? error.code : undefined,
-    messageKey: hideDetails ? undefined : messageKeyOf(error),
     ...(vars ? { vars } : {}),
     category,
     retry,
