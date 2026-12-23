@@ -14,21 +14,15 @@ right to use.
 
 ## Video tours
 
-Both were recorded on an earlier version; the look has changed since.
+[![Watch the Stremio Offline 0.8 video tour](https://i.ytimg.com/vi/gwMla7-ardI/maxresdefault.jpg)](https://www.youtube.com/watch?v=gwMla7-ardI)
 
-[![Watch the Stremio Offline video tour](https://i.ytimg.com/vi/2WjzoIp16c4/hqdefault.jpg)](https://www.youtube.com/watch?v=2WjzoIp16c4)
-
-[Watch the 77-second tour on YouTube](https://www.youtube.com/watch?v=2WjzoIp16c4): browse an addon catalog,
-save a film to the server, and play it from the local library. The tour also
-shows the responsive phone interface. It uses CC BY Blender Foundation open
-movies; no media or demo addon is included with the app.
-
-[![One Film, Three Screens](https://i.ytimg.com/vi/3A4JtWVIZDg/hqdefault.jpg)](https://www.youtube.com/watch?v=3A4JtWVIZDg)
-
-[One Film, Three Screens (2:18)](https://www.youtube.com/watch?v=3A4JtWVIZDg)
-follows a search, a poster and a stream through the home server. See how a TV can
-play the original file, a phone can receive a hardware-encoded stream over VPN,
-and a laptop can queue a download into the NAS library.
+[Watch the 78-second tour on YouTube](https://www.youtube.com/watch?v=gwMla7-ardI):
+a home screen of your own, a title's detail, the player, a download into the
+library, the calendar of new episodes, Play on TV with the phone as the remote,
+watching together and Trakt.
+[A vertical version under a minute](https://www.youtube.com/shorts/qTyA9C9ouuU)
+is made for phones. Both show Blender Foundation open movies (CC BY) and
+public-domain classics; no media or demo addon is included with the app.
 
 ## Features
 
@@ -86,9 +80,9 @@ and a laptop can queue a download into the NAS library.
 | --- | --- | --- |
 | ![Home on a phone](https://raw.githubusercontent.com/NickRabit/stremio-offline/main/docs/images/v0.8/mobile-home.jpg) | ![A series' detail on a phone](https://raw.githubusercontent.com/NickRabit/stremio-offline/main/docs/images/v0.8/mobile-detail.jpg) | ![The phone as a remote for the television](https://raw.githubusercontent.com/NickRabit/stremio-offline/main/docs/images/v0.8/mobile-remote.jpg) |
 
-The films and the series shown are Blender Foundation open movies (CC BY),
-*Pioneer One* (CC BY-SA) and public-domain classics, served by a small local
-test addon. The posters come from Wikimedia Commons and the other pictures from
+The films shown are Blender Foundation open movies (CC BY) and public-domain
+classics, served by a small local test addon; the series is made up of the same
+open movies. The posters come from Wikimedia Commons and the other pictures from
 the films themselves. The app ships with no content.
 
 ## Supported platforms and tags
