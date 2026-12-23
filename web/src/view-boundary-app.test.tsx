@@ -65,7 +65,7 @@ let consoleError: ReturnType<typeof vi.spyOn>;
 let downloadReads: string[];
 let jobsBody: Array<Record<string, unknown>>;
 let statusBody: Record<string, unknown>;
-let statusLost = false;
+let statusLost: false | "gone" | "silent" = false;
 let catalogsLost = false;
 let authMeReply: () => Response | Promise<Response>;
 let profilesReply: () => Response | Promise<Response>;
@@ -106,6 +106,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), "http://test");
     if (url.pathname === "/api/status") {
+      if (statusLost === "silent") throw new DOMException("timed out", "TimeoutError");
       if (statusLost) throw new TypeError("Failed to fetch");
       return json(statusBody);
     }
@@ -258,11 +259,11 @@ describe("header internet chip", () => {
     expect(host.querySelector(".topbar .online")!.classList.contains("offline")).toBe(false);
   });
 
-  it("says the server is away after two lost polls, and takes it back once it answers", async () => {
+  it.each(["gone", "silent"] as const)("says the server is away after two lost polls (%s), and takes it back once it answers", async (way) => {
     vi.useFakeTimers();
     await act(async () => { root.render(<App/>); });
     await waitForChip();
-    statusLost = true;
+    statusLost = way;
     await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
     expect(host.querySelector(".topbar .online")!.textContent).toContain(en["app.serverOnline"]);
     await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });

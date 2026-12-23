@@ -1951,10 +1951,13 @@ export function App() {
     let timer: number | undefined;
     let stopped = false;
     let misses = 0;
+    let asking = false;
     const clear = () => { if (timer !== undefined) { window.clearTimeout(timer); timer = undefined; } };
     const interval = internet.status === "offline" ? 10_000 : 30_000;
     const tick = async () => {
-      if (stopped || document.visibilityState !== "visible") return;
+      // One question at a time: a page shown again meanwhile would count the same loss twice.
+      if (stopped || asking || document.visibilityState !== "visible") return;
+      asking = true;
       try {
         const info = await api.status();
         if (stopped) return;
@@ -1966,9 +1969,9 @@ export function App() {
       } catch (failure) {
         // The last known internet state stays; one lost request alone is no outage.
         if (stopped) return;
-        if (failure instanceof ApiError && failure.code === "NETWORK_ERROR") misses += 1;
+        if (failure instanceof ApiError && (failure.code === "NETWORK_ERROR" || failure.code === "REQUEST_TIMEOUT")) misses += 1;
         if (misses >= 2) setServerAway(true);
-      }
+      } finally { asking = false; }
       if (stopped || document.visibilityState !== "visible") return;
       // A visibility change during the request may have scheduled its own timer already.
       clear();
@@ -4916,7 +4919,7 @@ export function App() {
                 probe={(stream) => isLocalStream(stream) && selectedStream === stream
                   ? [...new Set((inspection?.audioTracks ?? []).map((track) => track.language).filter((language): language is string => Boolean(language)))] : []}/>
               {!sourceRows.length && sourcesPending && <div className="no-sources">{t("sources.asking")}</div>}
-              {!sourceRows.length && !sourcesPending && (!offered.length || localSelected || remoteSelected !== undefined) && <div className="no-sources">{sourcesFailed
+              {!sourceRows.length && !sourcesPending && (!offered.length || localSelected || remoteSelected !== undefined) && <div className="no-sources">{sourcesFailed && !localSelected && remoteSelected === undefined
                 ? <>{t("player.sourcesFailed")} <button type="button" className="link-button" onClick={() => void loadSources(selectedVideo ?? undefined)}>{t("common.retry")}</button></>
                 : t("sources.none")}</div>}
               {!child && Boolean(offered.length) && !sourceRows.length && !sourcesPending && !localSelected && hiddenTorrents && !addonFilter && !streamLanguage && <div className="no-sources">
