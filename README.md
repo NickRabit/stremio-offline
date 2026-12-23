@@ -12,16 +12,7 @@ you run at home. Phones, computers and the TV connect to it, and it does the tal
 to the outside: it gets the catalogs, posters and streams, and downloads what you
 want to keep. Your addons and debrid service see one address, your server's.
 
-```mermaid
-flowchart LR
-    devices["Phone, tablet,<br/>computer, TV"]
-    server["<b>Stremio Offline</b><br/>on your NAS or PC"]
-    outside["Your Stremio addons,<br/>debrid service,<br/>posters and catalogs"]
-    library[("Your library<br/>on disk")]
-    devices <--> server
-    server <--> outside
-    server <--> library
-```
+![Phones, computers and the TV connect to Stremio Offline at home, which talks to your addons and debrid service and keeps your library on disk](docs/images/overview.png)
 
 People often ask how it differs from Jellyfin or Radarr. It doesn't search indexers
 or build a collection for you like Radarr does. It has a library, but the main thing
