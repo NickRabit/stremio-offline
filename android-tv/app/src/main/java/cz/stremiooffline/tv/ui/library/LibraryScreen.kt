@@ -66,6 +66,7 @@ import cz.stremiooffline.tv.ui.components.PosterCard
 import cz.stremiooffline.tv.ui.components.ShimmerCards
 import cz.stremiooffline.tv.ui.catalog.FolderIcon
 import cz.stremiooffline.tv.ui.catalog.localShufflePlayTarget
+import cz.stremiooffline.tv.ui.components.SettleOnReturn
 import cz.stremiooffline.tv.ui.components.gridFocusGroup
 import cz.stremiooffline.tv.ui.detail.DetailData
 import cz.stremiooffline.tv.ui.detail.PlayTarget
@@ -543,7 +544,10 @@ fun LibraryRoute(
             else -> BoxWithConstraints(Modifier.fillMaxSize()) {
               val wideRoots = items.any { it is BrowseItem.Library }
               val columns = (((maxWidth.value + 18f) / if (wideRoots) 378f else 128f).toInt()).coerceAtLeast(1)
+              val grid = rememberLazyGridState()
+              SettleOnReturn(grid, restoreToken, selectedPath)
               LazyVerticalGrid(
+                state = grid,
                 columns = GridCells.Fixed(columns),
                 modifier = Modifier.focusRequester(gridFocus).gridFocusGroup(),
                 // Room for the focused card's scale and ring so the first row is not clipped.

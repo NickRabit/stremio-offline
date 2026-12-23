@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -83,6 +84,7 @@ import cz.stremiooffline.tv.ui.components.PosterCard
 import cz.stremiooffline.tv.ui.components.ShimmerCards
 import cz.stremiooffline.tv.ui.components.TvSpinner
 import cz.stremiooffline.tv.ui.components.WideCard
+import cz.stremiooffline.tv.ui.components.SettleOnReturn
 import cz.stremiooffline.tv.ui.components.gridFocusGroup
 import cz.stremiooffline.tv.ui.detail.PlayTarget
 import cz.stremiooffline.tv.ui.detail.ShuffleRun
@@ -488,6 +490,8 @@ fun RemoteLibraryRoute(
             onMenu = if (loadDestinations != null) { item -> openCardCopy(level.libraryId, item) } else null,
             onShuffle = { item -> openShuffle(level.libraryId, item.id, item.name) },
             onOpenItem = onOpenItem,
+            restoreToken = restoreToken,
+            selected = selected,
           )
         }
       }
@@ -738,6 +742,8 @@ private fun ItemBrowser(
   onShuffle: ((RemoteItemDto) -> Unit)? = null,
   onDownFromLastRow: (() -> Boolean)? = null,
   onOpenItem: (libraryId: String, libraryName: String, provider: String, item: RemoteItemDto) -> Unit,
+  restoreToken: Int,
+  selected: String?,
 ) {
   val search = level.state
   val appendRetryFocus = remember { FocusRequester() }
@@ -791,6 +797,8 @@ private fun ItemBrowser(
               onMenu = onMenu,
               onShuffle = onShuffle,
               onDownFromLastRow = onDownFromLastRow,
+              restoreToken = restoreToken,
+              selected = selected,
               onOpen = { item ->
                 // A folder opens one directory level deeper; it is never playable, so it never
                 // reaches the shell's item detail.
@@ -819,6 +827,8 @@ private fun ItemGrid(
   onMenu: ((RemoteItemDto) -> Unit)? = null,
   onShuffle: ((RemoteItemDto) -> Unit)? = null,
   onDownFromLastRow: (() -> Boolean)? = null,
+  restoreToken: Int,
+  selected: String?,
   onOpen: (RemoteItemDto) -> Unit,
 ) {
   val isEpisodes = level is RemoteLevel.Episodes
@@ -826,7 +836,10 @@ private fun ItemGrid(
   val loadingMore = level.state.loadingMore
   BoxWithConstraints(Modifier.fillMaxSize()) {
     val columns = (((maxWidth.value + 18f) / if (isEpisodes) 208f else 128f).toInt()).coerceAtLeast(1)
+    val grid = rememberLazyGridState()
+    SettleOnReturn(grid, restoreToken, selected)
     LazyVerticalGrid(
+      state = grid,
       columns = GridCells.Fixed(columns),
       modifier = Modifier.focusRequester(gridFocus).gridFocusGroup(),
       contentPadding = PaddingValues(start = CardRowInset, top = 10.dp, end = CardRowInset, bottom = 40.dp),
