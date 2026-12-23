@@ -3394,6 +3394,25 @@ describe("Player copied picture that starts on an earlier keyframe", () => {
   });
 });
 
+describe("Player keyboard focus", () => {
+  it("takes the focus from the page behind it, keeps Tab inside and gives it back", async () => {
+    const tile = document.createElement("button");
+    document.body.appendChild(tile);
+    tile.focus();
+    const boxes = vi.spyOn(Element.prototype, "getClientRects").mockReturnValue([new DOMRect(0, 0, 10, 10)] as unknown as DOMRectList);
+    try {
+      await render();
+      const player = host.querySelector<HTMLElement>(".player-overlay")!;
+      expect(document.activeElement).toBe(player);
+      await act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })); });
+      expect(player.contains(document.activeElement)).toBe(true);
+      expect(document.activeElement).not.toBe(player);
+      await rerender({ open: false });
+      expect(document.activeElement).toBe(tile);
+    } finally { boxes.mockRestore(); tile.remove(); }
+  });
+});
+
 describe("Player start of a growing playlist", () => {
   const converted = { mode: "transcode", url: "/api/playback/sess1/1/master.m3u8", playlist: true, offset: 607 };
   const retry = (hls: (typeof hlsMock.instances)[number]) =>
