@@ -1938,11 +1938,13 @@ export function App() {
       return status === "offline" ? { status, ...(offlineSince ? { offlineSince } : {}) } : { status: "online" };
     });
   };
+  const [serverAway, setServerAway] = useState(false);
   const readBuildInfo = () => loadBuildInfo().then((info) => { setBuildInfo(info); setBuildKnown(true); if (info) applyInternet(info); });
   useEffect(() => { void readBuildInfo(); }, []);
   useEffect(() => {
     let timer: number | undefined;
     let stopped = false;
+    let misses = 0;
     const clear = () => { if (timer !== undefined) { window.clearTimeout(timer); timer = undefined; } };
     const interval = internet.status === "offline" ? 10_000 : 30_000;
     const tick = async () => {
@@ -1950,14 +1952,21 @@ export function App() {
       try {
         const info = await api.status();
         if (stopped) return;
+        misses = 0;
+        setServerAway(false);
         applyInternet(info);
         // A start that found no server left the application without what this build can do.
         setBuildInfo((current) => current ?? info);
-      } catch { /* keep the last known internet state */ }
+      } catch (failure) {
+        // The last known internet state stays; one lost request alone is no outage.
+        if (stopped) return;
+        if (failure instanceof ApiError && failure.code === "NETWORK_ERROR") misses += 1;
+        if (misses >= 2) setServerAway(true);
+      }
       if (stopped || document.visibilityState !== "visible") return;
       // A visibility change during the request may have scheduled its own timer already.
       clear();
-      timer = window.setTimeout(() => { void tick(); }, interval);
+      timer = window.setTimeout(() => { void tick(); }, misses ? 5_000 : interval);
     };
     const onVisibility = () => {
       clear();
@@ -4560,7 +4569,9 @@ export function App() {
   <LiveTvProvider account={session!.username} enabled={!restricted}>
   <TitleExtrasActions.Provider value={{ searchPerson, openTitle: openRelatedTitle, openRow }}>
   <div className={`app-shell${tilesKnown ? "" : " tiles-pending"} tile-size-${settings.tileSize} catalog-shape-${settings.catalogTileShape} library-shape-${settings.libraryTileShape} home-shape-${settings.homeTileShape}${sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
-    <header className="topbar"><button className="brand brand-home" title={t(startHome ? "app.goToStart" : "app.goToCleanCatalog")} onClick={goToStart}><div className="brand-mark"><CirclePlay/></div><div><small>{t("auth.brandEyebrow")}</small><h1>Stremio <span>Offline</span></h1></div></button><div className="topbar-right">{restricted && <div className="restricted-chip">{t("restricted.chip")}</div>}{buildInfo?.searchEverywhere && <button className="topbar-search" aria-label={t("searchAll.open")} title={t("searchAll.open")} onClick={() => openSearch()}><Search/><span>{t("searchAll.open")}</span></button>}{internet.status === "offline"
+    <header className="topbar"><button className="brand brand-home" title={t(startHome ? "app.goToStart" : "app.goToCleanCatalog")} onClick={goToStart}><div className="brand-mark"><CirclePlay/></div><div><small>{t("auth.brandEyebrow")}</small><h1>Stremio <span>Offline</span></h1></div></button><div className="topbar-right">{restricted && <div className="restricted-chip">{t("restricted.chip")}</div>}{buildInfo?.searchEverywhere && <button className="topbar-search" aria-label={t("searchAll.open")} title={t("searchAll.open")} onClick={() => openSearch()}><Search/><span>{t("searchAll.open")}</span></button>}{serverAway
+        ? <div className="online offline" role="status"><i/> {t("tv.offlineTitle")}</div>
+        : internet.status === "offline"
         ? <div className="online offline" title={t("app.serverNoInternetHint")} role="status"><i/> {t("app.serverNoInternet")}</div>
         : <div className="online"><i/> {t("app.serverOnline")}</div>}
       <AccountMenu session={session!} onSwitchTo={(id) => { setSwitcherTarget(id); setSwitcherOpen(true); }} onAddAccount={() => setAddAccount({})} {...(!restricted ? { onChangeAvatar: () => setAvatarPickerOpen(true) } : {})} {...(child ? {} : { onSettings: () => { openSettingsSection("account"); requestView("settings"); } })} onSignOut={() => void signOut()}/>

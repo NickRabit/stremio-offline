@@ -65,6 +65,7 @@ let consoleError: ReturnType<typeof vi.spyOn>;
 let downloadReads: string[];
 let jobsBody: Array<Record<string, unknown>>;
 let statusBody: Record<string, unknown>;
+let statusLost = false;
 let authMeReply: () => Response | Promise<Response>;
 let profilesReply: () => Response | Promise<Response>;
 let deviceCredentialCalls: number;
@@ -79,6 +80,7 @@ beforeEach(() => {
   crash.filters = false;
   settings.startView = "catalog";
   statusBody = { status: "ok", version: "test", searchEverywhere: false };
+  statusLost = false;
   downloadReads = [];
   jobsBody = [];
   authMeReply = () => json({ username: "alice", role: "admin", language: "en", canSwitch: true });
@@ -101,7 +103,10 @@ beforeEach(() => {
   Element.prototype.scrollTo = () => undefined;
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), "http://test");
-    if (url.pathname === "/api/status") return json(statusBody);
+    if (url.pathname === "/api/status") {
+      if (statusLost) throw new TypeError("Failed to fetch");
+      return json(statusBody);
+    }
     if (url.pathname === "/api/auth/me") return authMeReply();
     if (url.pathname === "/api/profiles") return profilesReply();
     if (url.pathname === "/api/auth/logout" && init?.method === "POST") {
@@ -249,6 +254,20 @@ describe("header internet chip", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
     expect(host.querySelector(".topbar .online")!.textContent).toContain(en["app.serverOnline"]);
     expect(host.querySelector(".topbar .online")!.classList.contains("offline")).toBe(false);
+  });
+
+  it("says the server is away after two lost polls, and takes it back once it answers", async () => {
+    vi.useFakeTimers();
+    await act(async () => { root.render(<App/>); });
+    await waitForChip();
+    statusLost = true;
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    expect(host.querySelector(".topbar .online")!.textContent).toContain(en["app.serverOnline"]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(host.querySelector(".topbar .online")!.textContent).toContain(en["tv.offlineTitle"]);
+    statusLost = false;
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(host.querySelector(".topbar .online")!.textContent).toContain(en["app.serverOnline"]);
   });
 
   it("treats a missing internet field as online", async () => {
