@@ -1,0 +1,14 @@
+[
+  { "name": "in step", "ahead": 0.29, "direct": true, "sinceMoveMs": 60000, "sinceSeekMs": 60000, "rate": 1, "expect": 1 },
+  { "name": "behind", "ahead": -0.31, "direct": true, "sinceMoveMs": 60000, "sinceSeekMs": 60000, "rate": 1, "expect": 1.05 },
+  { "name": "ahead", "ahead": 0.31, "direct": false, "sinceMoveMs": 60000, "sinceSeekMs": 60000, "rate": 1, "expect": 0.95 },
+  { "name": "keeps correcting under the first threshold", "ahead": -0.2, "direct": true, "sinceMoveMs": 60000, "sinceSeekMs": 60000, "rate": 1.05, "expect": 1.05 },
+  { "name": "done correcting", "ahead": -0.09, "direct": true, "sinceMoveMs": 60000, "sinceSeekMs": 60000, "rate": 1.05, "expect": 1 },
+  { "name": "went past the time line", "ahead": 0.2, "direct": true, "sinceMoveMs": 60000, "sinceSeekMs": 60000, "rate": 1.05, "expect": 1 },
+  { "name": "just started", "ahead": -2, "direct": true, "sinceMoveMs": 4999, "sinceSeekMs": 60000, "rate": 1, "expect": 1 },
+  { "name": "just sought", "ahead": -20, "direct": true, "sinceMoveMs": 4999, "sinceSeekMs": 4999, "rate": 1, "expect": 1 },
+  { "name": "far off in the original file", "ahead": -3.1, "direct": true, "sinceMoveMs": 60000, "sinceSeekMs": 30000, "rate": 1, "expect": "seek" },
+  { "name": "far off again within thirty seconds", "ahead": -3.1, "direct": true, "sinceMoveMs": 29000, "sinceSeekMs": 29000, "rate": 1, "expect": 1.05 },
+  { "name": "far off in a converted stream", "ahead": -9.9, "direct": false, "sinceMoveMs": 60000, "sinceSeekMs": 60000, "rate": 1, "expect": 1.05 },
+  { "name": "too far off in a converted stream", "ahead": 10.1, "direct": false, "sinceMoveMs": 60000, "sinceSeekMs": 60000, "rate": 1, "expect": "seek" }
+]

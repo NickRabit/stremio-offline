@@ -44,6 +44,17 @@ const ALLOWED: Array<[string, string]> = [
   ["POST", "/live/targets/Ab3dE5fG7hJ9/play"],
   ["PUT", "/live/receiver/state"],
   ["POST", "/live/receiver/reply"],
+  ["POST", "/live/targets/Ab3dE5fG7hJ9/join"],
+  ["GET", "/live/clock"],
+  ["GET", "/parties"],
+  ["POST", "/parties"],
+  ["POST", "/parties/inspect"],
+  ["POST", "/parties/join"],
+  ["PATCH", "/parties/Ab3dE5fG"],
+  ["POST", "/parties/Ab3dE5fG/code"],
+  ["POST", "/parties/Ab3dE5fG/command"],
+  ["PUT", "/parties/Ab3dE5fG/member"],
+  ["DELETE", "/parties/Ab3dE5fG/member"],
   ["PATCH", "/auth/avatar"],
   ["PUT", "/auth/avatar/image"],
   ["GET", "/avatar/presets"],
@@ -406,6 +417,13 @@ const CHILD_ALLOWED_PATHS: Array<[string, string]> = [
   ["POST", "/live/targets/abc/command"],
   ["PUT", "/live/receiver/state"],
   ["POST", "/live/receiver/reply"],
+  ["POST", "/live/targets/abc/join"],
+  ["GET", "/live/clock"],
+  ["GET", "/parties"],
+  ["POST", "/parties/inspect"],
+  ["POST", "/parties/join"],
+  ["PUT", "/parties/abc/member"],
+  ["DELETE", "/parties/abc/member"],
   ["GET", "/settings"],
   ["GET", "/languages"],
 ];
@@ -443,6 +461,10 @@ const CHILD_CATALOGUE_EXTRA: Array<[string, string]> = [
 ];
 
 const CHILD_REFUSED: Array<[string, string]> = [
+  ["POST", "/parties"],
+  ["PATCH", "/parties/abc"],
+  ["POST", "/parties/abc/code"],
+  ["POST", "/parties/abc/command"],
   // Open paths in the running server, so a television can still sign a child in; they are
   // simply not on the child list.
   ["POST", "/auth/pair/start"],

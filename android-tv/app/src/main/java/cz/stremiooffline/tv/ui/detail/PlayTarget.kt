@@ -1,5 +1,6 @@
 package cz.stremiooffline.tv.ui.detail
 
+import cz.stremiooffline.tv.data.LiveTitle
 import cz.stremiooffline.tv.data.RemoteItemContext
 import cz.stremiooffline.tv.data.StreamDto
 import cz.stremiooffline.tv.playback.TrackPreferences
@@ -54,6 +55,9 @@ data class PlayTarget(
   val originPath: String? = null,
   /** The title or episode a detail played this for, whatever kind of row started it. */
   val playedFor: String? = null,
+  /** The same title the way every device names it, for watching together; null when only the file
+   *  or the media server's item is known. */
+  val named: LiveTitle? = null,
   /** Where this play begins, in seconds, instead of the stored position: a phone handed it over. */
   val startAt: Double? = null,
   /** The languages the phone was playing with, taken over with the position. */

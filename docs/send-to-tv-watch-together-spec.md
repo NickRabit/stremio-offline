@@ -1,7 +1,7 @@
 # Send to the television, watch together
 
 Status: approved by the owner on 2026-12-22 with every recommendation under [Decisions](#decisions).
-Slices 1 to 3 are built and waiting for release; what differs from the first design is described as built. Slices 4 to 6 have not started. Both features were approved as roadmap items on 2026-12-19.
+Slices 1 to 3 shipped in 0.7.296; what differs from the first design is described as built. Slices 4 to 6 ship in 0.8.0; [As built](#as-built) lists what differs. Both features were approved as roadmap items on 2026-12-19.
 Written against `main` at 0.7.295.
 
 ## Outcome
@@ -323,12 +323,11 @@ continue" and counts as not ready.
 
 The members' accounts can have different libraries and addons, so each resolves the title itself.
 The host's `stableKey`, an opaque hash, travels as a hint; a member whose own list contains the same
-source starts with it. Otherwise its rules choose. If the durations differ by more than 1 %, the
-member is told that its version may be a different cut: the positions then do not match and no
-correction can fix that.
+source starts with it. Otherwise its rules choose. If the durations differ by more than five
+seconds, the member is told so once over the picture and is offered its sources: it may be a
+different cut, the positions then do not match and no correction can fix that.
 
 Two devices mean two streams from the NAS and possibly two conversions. Nothing here changes that.
-The invite panel says so when the member's stream has to be converted.
 
 ### Keeping in step
 
@@ -374,6 +373,33 @@ How exactly the reported position matches the picture has to be **measured befor
 tuned**, above all in converted streams, whose start is tied to key frames. The first step of that
 slice is a test film with a burned-in time code played directly and converted on the web and on
 the emulator.
+
+#### Measured on the web
+
+Measured on 2026-12-22 in Chrome against 0.7.296, with a 25 fps film whose every frame carries its
+number and whose keyframes are five seconds apart. The value is the reported film time minus the
+time of the frame on screen, after a start at 103.3 s and after a seek to 403.3 s.
+
+| Playback | From the stream's real start | From `offset`, as the web player counts today |
+| --- | --- | --- |
+| Original file | 0.02 to 0.04 s | the same, there is no offset |
+| Copied picture (remux) | 0.01 to 0.04 s | **3.3 s**, up to one keyframe interval |
+| Converted picture | no `streamStart`, not needed | 0.10 s |
+
+So the web player has to count from `streamStart`, as the television already does. It does so in
+every playback since 0.7.297. The thresholds above can then stay.
+
+#### Measured on the television
+
+Measured on 2026-12-22 on the Android 12 emulator against Chrome, the original file on both sides.
+The television's own idea of its place came within 0.1 to 0.2 s of the browser. Its picture, read
+from screenshots that take 0.35 s each, was 0.25 to 0.4 s behind, up to 0.55 s in the first seconds
+after a start; the part above the television's own idea stays the same all the time and is the
+emulator's display and the screenshot. After a pause the two stood 0.12 s apart. On Android 9, whose
+screenshots take 0.05 s, the picture was 0.05 to 0.08 s from the browser's. A converted stream
+settled within 0.1 s, after up to 0.7 s in the first seconds behind a far seek. Safari on the iPhone
+simulator started with sound when somebody else pressed play, and stood within 0.1 s. A real
+television and sound passed through to an amplifier have not been measured.
 
 ### When somebody stalls
 
@@ -472,6 +498,37 @@ Members see each other's account name and picture, and the shared title. They do
 other's source, library, addon names, address or device list. For a file with no known title the
 name shown is the file's own, and only members who can see that library are in the party at all.
 
+### As built
+
+- The invite panel does not say that a stream has to be converted; it would come after the choice
+  was made and changes nothing about it.
+- **Invite** shows the code that is still valid and makes a new one only in its last two minutes, so
+  a link already sent keeps working. **Join with a code** is in the account menu.
+- On the television *Back* leaves the player and the party. On the web, closing the player leaves a
+  bar with **Return** and **Leave**; meanwhile the device neither records nor holds the others up.
+- A member that does not lead the party may put on an episode of the same show, or the file before
+  or after the one that plays. Anything else is up to the host.
+- When the host leaves, a connected adult takes over before one that is away at the moment, though
+  the other one may have been there longer.
+- A stream that lands short after three seeks plays from where it is, and the speed closes the gap.
+- On the web the panel shows the invitation while the host is alone, and opens by itself when one
+  starts from a title's page. Once somebody else is there it shows the people, with the invitation
+  behind **Invite**. The television shows both at once.
+- A player whose source failed counts as not watching along until it has another one, so the others do
+  not wait for it at each start and seek.
+- An account on several devices sees their names in the list and among those waited for; the other
+  members do not.
+- The name of the next episode is told only to the accounts that may open it.
+- A seek somebody else makes while one's own steps are still being gathered wins; the steps are
+  dropped. A stalled device does not cancel them.
+- The tabs of one browser are one device. A second tab leaves the party to the tab that is in it,
+  and a tab that joins takes it over.
+- Whoever leaves while the picture only waits for the others plays on.
+- An `http://` address has no clipboard API; the link is copied the old way, and shown to be copied
+  by hand when the browser refuses that too.
+- With sound that cannot change its speed the television stands still when it is ahead, up to ten
+  seconds; beyond that it seeks.
+
 ### Routes
 
 | Route | User | Child | Restricted mode |
@@ -479,8 +536,8 @@ name shown is the file's own, and only members who can see that library are in t
 | `GET /api/live`, `GET /api/live/clock` | yes | yes | refused |
 | `GET /api/live/targets`, `POST …/:id/play`, `POST …/:id/command`, `POST …/:id/join` | yes | yes | refused |
 | `PUT /api/live/receiver/state`, `POST /api/live/receiver/reply` | yes | yes | refused |
-| `POST /api/parties`, `POST /api/parties/:id/code`, `PATCH /api/parties/:id` | yes | **no** | refused |
-| `GET /api/parties` (own account's), `POST /api/parties/inspect`, `POST /api/parties/join`, `POST /api/parties/:id/command`, `PUT /api/parties/:id/member`, `DELETE /api/parties/:id/member` | yes | yes | refused |
+| `POST /api/parties`, `POST /api/parties/:id/code`, `POST /api/parties/:id/command`, `PATCH /api/parties/:id` | yes | **no** | refused |
+| `GET /api/parties` (own account's), `POST /api/parties/inspect`, `POST /api/parties/join`, `PUT /api/parties/:id/member`, `DELETE /api/parties/:id/member` | yes | yes | refused |
 
 Each goes into `USER_ALLOWED` and, where marked, `CHILD_ALLOWED`, with tests in `roles.test.ts`;
 the GETs also go into `DENIED_GETS` for restricted mode. The handler, not only the path rule,
@@ -526,7 +583,7 @@ Each slice works on its own. Slices 1 to 3 share one pull request, 4 to 6 a seco
 | Position in converted streams is less exact than the correction assumes | Measured first in slice 4; the thresholds follow from it |
 | Correction loops on a weak NAS | Speed before seek, one seek in 30 s, dead zone, two waits in five minutes |
 | A proxy buffers or cuts the stream | Header, heartbeat, clear message; long polling later if needed |
-| More load on the NAS from two conversions | Said in the invite panel; no change to conversion limits |
+| More load on the NAS from two conversions | No change to conversion limits |
 | Other work on the players at the same time (styled ASS/SSA) | Different files where possible; rebase before each slice |
 
 ## Decisions

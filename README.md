@@ -112,6 +112,9 @@ and a laptop can queue a download into the NAS library.
 - **An Android TV app** for the same server: Home, Catalog, Library, Search
   everywhere, playback with audio and subtitle choice, and season downloads
   by download rules, all with the remote.
+- **Play on TV and watch together.** Send a title from the phone to the Android
+  TV app and steer it from there, or watch one in step with people elsewhere,
+  each on their own account. See [Watching together](docs/playback.md#watching-together).
 - **Statistics and diagnostics** for administrators — traffic per day, what is
   playing now, recent activity per user, grouped errors, a filterable log, and
   what playback actually failed on.

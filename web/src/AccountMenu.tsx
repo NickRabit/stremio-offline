@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
-import { Camera, KeyRound, Lock, LogOut, Plus, Settings as SettingsIcon } from "lucide-react";
+import { Camera, KeyRound, Lock, LogOut, Plus, Settings as SettingsIcon, Users } from "lucide-react";
+import { useParty } from "./Party";
 import { api } from "./api";
 import { Avatar } from "./Avatar";
 import { t } from "./i18n";
@@ -114,6 +115,7 @@ export function AccountMenu({ session, onSwitchTo, onAddAccount, onChangeAvatar,
   };
 
   const others = profiles ?? [];
+  const party = useParty();
   return <>
     <button
       ref={trigger}
@@ -159,6 +161,7 @@ export function AccountMenu({ session, onSwitchTo, onAddAccount, onChangeAvatar,
           <Plus/><span>{t("profiles.addAccount")}</span>
         </button>}
       </>}
+      {party.canJoin && <button type="button" role="menuitem" tabIndex={-1} onClick={() => choose(party.askToJoin)}><Users/><span>{t("party.enter")}</span></button>}
       {onChangeAvatar && <button type="button" role="menuitem" tabIndex={-1} onClick={() => choose(onChangeAvatar)}><Camera/><span>{t("avatar.change")}</span></button>}
       {onSettings && <button type="button" role="menuitem" tabIndex={-1} onClick={() => choose(onSettings)}><SettingsIcon/><span>{t("nav.settings")}</span></button>}
       {(canSignOut || !session.canSwitch) && <button type="button" role="menuitem" tabIndex={-1} onClick={() => choose(onSignOut)}>

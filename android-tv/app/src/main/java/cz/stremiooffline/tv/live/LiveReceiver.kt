@@ -10,6 +10,7 @@ import cz.stremiooffline.tv.data.LiveStateDto
 import cz.stremiooffline.tv.data.LiveTitle
 import cz.stremiooffline.tv.data.LiveTrackDto
 import cz.stremiooffline.tv.diagnostics.AppLog
+import cz.stremiooffline.tv.party.PartyRoom
 import cz.stremiooffline.tv.playback.TrackPreferences
 import cz.stremiooffline.tv.ui.detail.PlayTarget
 import java.util.UUID
@@ -48,6 +49,21 @@ data class LivePlayerSnapshot(
   val source: String? = null,
 )
 
+/** Whether [target] plays [title]; [of] is the title whose detail started it. */
+internal fun plays(target: PlayTarget, of: String?, title: LiveTitle): Boolean = when (title) {
+  is LiveTitle.File -> target.path == title.path
+  is LiveTitle.Remote -> target.remoteItem?.let { it.libraryId == title.libraryId && it.itemId == title.itemId } == true
+  is LiveTitle.Title -> target.playedFor.let { video ->
+    when {
+      video == null -> false
+      title.season == null || title.episode == null -> video == title.id
+      video.startsWith("${title.id}:") -> video == "${title.id}:${title.season}:${title.episode}"
+      // An addon may name its episodes in its own way; the number is all there is to go by.
+      else -> of == title.id && video.endsWith(":${title.episode}")
+    }
+  }
+}
+
 /** The player on screen, as the live channel sees it. */
 interface LivePlayerPort {
   fun snapshot(): LivePlayerSnapshot
@@ -58,7 +74,7 @@ interface LivePlayerPort {
 
 /** The screens around the player: they open a sent title and take one away again. */
 interface LiveScreens {
-  suspend fun open(request: LiveEvent.Play)
+  suspend fun open(request: LiveEvent.Play, party: Boolean = false)
 
   /** [unopened]: no player is up, so one already asked for must not come up either. A player that
    *  is up leaves by its own exit. */
@@ -72,14 +88,24 @@ interface LiveScreens {
 class LiveReceiver(
   private val api: LiveApi,
   private val scope: CoroutineScope,
+  /** Watching together; null where nothing holds a party. */
+  val party: PartyRoom? = null,
   private val newId: () -> String = { UUID.randomUUID().toString() },
   private val now: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
   /** A title a phone sent that no player has taken up yet. */
-  private class Sent(val playId: String, val request: LiveEvent.Play) {
+  private class Sent(
+    val playId: String,
+    val request: LiveEvent.Play,
+    /** Where to start, asked when the player is about to: a party plays on meanwhile. */
+    val at: () -> Double? = { request.position },
+    /** Whether a player started with it; said once. */
+    val outcome: ((Boolean) -> Unit)? = null,
+  ) {
     var phase = LivePhase.Opening
     /** The play that is on its way to a player is this one. */
     var dressed = false
+    var taken = false
     /** Nothing starts by itself any more: the viewer decides, or it cannot play at all. */
     var settled = false
     var title = ""
@@ -89,6 +115,11 @@ class LiveReceiver(
   var screens: LiveScreens? = null
 
   private var sent: Sent? = null
+    set(next) {
+      val before = field
+      field = next
+      if (before != null && before !== next) before.outcome?.invoke(before.taken)
+    }
   private var opening: Job? = null
   private var player: LivePlayerPort? = null
   private var playId = ""
@@ -154,6 +185,7 @@ class LiveReceiver(
     // Anything else that starts meanwhile is the viewer's own.
     val taken = sent?.takeIf(Sent::dressed)
     if (taken != null) {
+      taken.taken = true
       sent = null
       playId = taken.playId
       playKey = port.snapshot().key
@@ -203,10 +235,16 @@ class LiveReceiver(
     if (sent === waiting) left()
   }
 
-  /** The app left the screen or the phone may not play here any more: a title still opening must
-   *  not start later. */
-  fun away() {
-    if (sent?.settled == false) drop()
+  /** The app left the screen ([stopped]) or the phone may not play here any more: a title still
+   *  opening must not start later. A party keeps this device and opens its title on the way back. */
+  fun away(stopped: Boolean = true) {
+    val waiting = sent ?: return
+    if (waiting.settled) return
+    if (waiting.outcome != null) {
+      if (!stopped) return
+      party?.interrupted()
+    }
+    drop()
   }
 
   private fun drop() {
@@ -235,27 +273,13 @@ class LiveReceiver(
     sent?.dressed = true
     val subtitle = request.subtitle
     return target.copy(
-      startAt = request.position,
+      startAt = sent?.at?.invoke(),
       trackChoice = if (request.audio == null && subtitle == null) {
         null
       } else {
         TrackPreferences(request.audio, subtitle?.language, subtitleOff = subtitle != null && subtitle.language == null)
       },
     )
-  }
-
-  private fun plays(target: PlayTarget, of: String?, title: LiveTitle): Boolean = when (title) {
-    is LiveTitle.File -> target.path == title.path
-    is LiveTitle.Remote -> target.remoteItem?.let { it.libraryId == title.libraryId && it.itemId == title.itemId } == true
-    is LiveTitle.Title -> target.playedFor.let { video ->
-      when {
-        video == null -> false
-        title.season == null || title.episode == null -> video == title.id
-        video.startsWith("${title.id}:") -> video == "${title.id}:${title.season}:${title.episode}"
-        // An addon may name its episodes in its own way; the number is all there is to go by.
-        else -> of == title.id && video.endsWith(":${title.episode}")
-      }
-    }
   }
 
   fun state(): LiveStateDto? {
@@ -298,6 +322,7 @@ class LiveReceiver(
       is LiveEvent.Probe -> reply(event.id, LiveResult.Here)
       is LiveEvent.Play -> once(event.id) { play(event) }
       is LiveEvent.Command -> once(event.id) { command(event) }
+      is LiveEvent.Join -> once(event.id) { join(event) }
     }
   }
 
@@ -309,7 +334,26 @@ class LiveReceiver(
     val open = screens ?: return LiveResult.Refused
     if (player != null && !request.replace) return LiveResult.Busy
     AppLog.info("Play from a phone", mapOf("kind" to kindOf(request.title)))
-    val waiting = Sent(newId(), request)
+    take(Sent(newId(), request), open)
+    return LiveResult.Accepted
+  }
+
+  private fun join(request: LiveEvent.Join): LiveResult {
+    val room = party ?: return LiveResult.Refused
+    if (player != null && !request.replace) return LiveResult.Busy
+    room.join(request.nonce)
+    return LiveResult.Accepted
+  }
+
+  /** Opens the title of a party the way a sent one opens. */
+  fun openForParty(title: LiveTitle, source: String?, at: () -> Double, outcome: (Boolean) -> Unit) {
+    val open = screens ?: return outcome(false)
+    AppLog.info("Play in a party", mapOf("kind" to kindOf(title)))
+    take(Sent(newId(), LiveEvent.Play(id = "", title = title, source = source, replace = true), at, outcome), open)
+  }
+
+  private fun take(waiting: Sent, open: LiveScreens) {
+    val request = waiting.request
     sent = waiting
     lastCommand = null
     // Its own exit saves the position and closes the session before anything new opens.
@@ -317,7 +361,7 @@ class LiveReceiver(
     opening?.cancel()
     opening = scope.launch {
       try {
-        open.open(request)
+        open.open(request, party = waiting.outcome != null)
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (error: Exception) {
@@ -325,7 +369,6 @@ class LiveReceiver(
         if (sent === waiting) failed()
       }
     }
-    return LiveResult.Accepted
   }
 
   private fun kindOf(title: LiveTitle) = when (title) {

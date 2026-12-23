@@ -68,7 +68,8 @@ fun PlayerQualityPanel(
   speed: Float = 1f,
   /** The asked-for speed could not be applied, so the row says why. */
   speedHeld: Boolean = false,
-  onSpeedStep: (Int) -> Unit = {},
+  /** Null while the speed is not this viewer's to choose. */
+  onSpeedStep: ((Int) -> Unit)? = {},
   fill: Boolean = false,
   onFill: () -> Unit = {},
   /** The picture's zoom in percent, 100 for none; LEFT and RIGHT step it, OK goes round. */
@@ -102,7 +103,7 @@ fun PlayerQualityPanel(
   ) {
     val locale = LocalConfiguration.current.locales[0]
     val speedText = if (speed == 1f) stringResource(R.string.player_speed_normal) else formatSpeed(speed, locale)
-    PanelOption(
+    if (onSpeedStep != null) PanelOption(
       text = stringResource(R.string.player_speed),
       supportingText = if (speedHeld) speedText + "\n" + stringResource(R.string.tv_speed_held) else speedText,
       // OK goes round the steps; LEFT and RIGHT stop at the ends, so a held RIGHT never drops to 0.5×.

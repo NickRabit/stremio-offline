@@ -303,8 +303,9 @@ measured between 0.05 s and 0.37 s on one film, a whole keyframe interval on spa
 encodes. Asking the source where that landing is costs a second connection, which is
 what these hosts refuse, but the conversion itself can say: `firstFrameArgs` adds an
 output of one copied frame, which ends and is written at once, and its timestamp is the
-landing. Only the TV app uses it so far (`startsInside`, see `first-frame.ts`); in the
-browser the head start remains. What is left of the offset is for the viewer to dial out: the player's subtitle timing
+landing. The TV app uses it (`startsInside`, see `first-frame.ts`), and the browser
+only while [watching together](playback.md#watching-together); otherwise the head start
+remains there. What is left of the offset is for the viewer to dial out: the player's subtitle timing
 steps by a quarter of a second, with the comma and full stop keys, and rides in the
 address of both the embedded cues and the addon ones, so the element simply reloads
 them. It resets with the film.

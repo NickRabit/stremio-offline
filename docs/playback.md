@@ -79,9 +79,9 @@ second. Subtitles shift by the same amount. Direct play seeks natively in the
 browser.
 
 Because remux copies video, the stream starts at the nearest keyframe before the
-requested time. The browser plays from there, usually a few seconds early, as Emby
-and Jellyfin do. The TV app sends the `startsInside` capability, is told where the
-stream really starts (`streamStart`) and goes on to the requested time by itself.
+requested time. The browser and the TV app send the `startsInside` capability, are told
+where the stream really starts (`streamStart`) and go on to the requested time by
+themselves.
 
 When restarting conversion at a new position fails twice, the session returns to
 the previous generation if its conversion is still running or exited cleanly and
@@ -463,6 +463,45 @@ A reverse proxy must pass the response on as it comes; the server asks for that
 with `X-Accel-Buffering: no` and sends something every 20 seconds. If a
 television stays unavailable only behind a proxy, turn response buffering off
 for that path. Nothing about it is written to disk.
+
+## Watching together
+
+Up to eight devices can play the same title in step, each signed in to its own
+account on this server: browsers, phones and televisions with the
+[Android TV app](install-android-tv.md).
+
+- **Watch together** is in a title's details, in the menu of a library file and
+  among the player's controls, on the television too. It shows a code and a QR
+  link, valid for ten minutes; whoever is invited opens the link, or types the
+  code under **Join with a code** in the account menu.
+- The invited person first sees who invites them, to what and how far it is, and
+  can watch there or on a television of their account. Somebody without access
+  to the title is refused and does not learn what it was.
+- Every device plays its **own source**, chosen for its own account. Two devices
+  mean two streams, possibly two conversions. When yours is more than five
+  seconds longer or shorter than the host's, the player says so over the
+  picture and offers another source; the scenes may then not match.
+- The panel lists who is watching. Where your own account is there on more than
+  one device, it names the device too; **Invite** brings the code back.
+- Pause, seek, **Skip intro** and the next episode apply to everyone, and the
+  others are told who did it. The host can choose **Only I control playback**;
+  another person's pause then stops only their own device, and Play returns
+  them to the others.
+- When somebody's playback stalls, the others wait for them, at most 30 seconds.
+  Who joins late, falls behind or picks another source catches up by themselves,
+  and nobody waits for a source that failed to play.
+- The speed is 1× and intros are not skipped automatically meanwhile. Both are
+  back afterwards.
+- Progress, history and trackers belong to each account separately. Of several
+  devices of one account only one records.
+- A child account can join what it may play itself, but not start a party. It is
+  not available in [restricted mode](users.md#restricted-mode).
+
+The devices usually stay within about a third of a second of each other, and
+within a second and a half on a television that passes surround sound through to
+an amplifier. In one room two loudspeakers that far apart are heard as an echo.
+A party lives in the server's memory and ends with a restart of the server;
+every device then plays on by itself.
 
 ## Remote playback
 

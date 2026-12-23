@@ -191,6 +191,94 @@ test("a title the account may not open is refused before the television hears of
   await receiver.close();
 });
 
+test("two accounts watch one file in step, and an account without the library learns nothing about it", async () => {
+  const ann = await phone("keeper");
+  const libraries = await (await request(ann, "/libraries")).json() as { libraries?: Array<{ id: string }> } | Array<{ id: string }>;
+  const libraryId = (Array.isArray(libraries) ? libraries : libraries.libraries!)[0]!.id;
+  const users = await (await request(ann, "/users")).json() as Array<{ id: string; username: string }>;
+  const other = users.find((user) => user.username === "other")!.id;
+  const grant = async (visibleTo: string[]) => {
+    const changed = await request(ann, `/libraries/${libraryId}`, { visibleTo }, "PATCH");
+    assert.equal(changed.ok, true, await changed.text());
+  };
+  const bob = await phone("other");
+  const kid = await phone("kid");
+
+  assert.equal((await request(kid, "/parties", { title: { kind: "file", path: VIDEO } })).status, 403);
+  const started = await request(ann, "/parties", { title: { kind: "file", path: VIDEO }, position: 60 });
+  assert.equal(started.status, 201, await started.clone().text());
+  const { id, code } = await started.json() as { id: string; code: string };
+  const annHears = await listen(ann, `party=${id}`);
+  assert.equal((await annHears.event("party")).timeline.position, 60);
+
+  const refused = await request(bob, "/parties/inspect", { code });
+  assert.equal(refused.status, 403);
+  assert.doesNotMatch(await refused.clone().text(), /Heat|Films|tt\d/);
+  assert.equal(await key(refused), "err.partyTitle");
+  assert.equal((await request(bob, `/live?party=${id}`)).status, 404);
+  assert.equal((await request(bob, `/parties/${id}/command`, { action: "pause" })).status, 404);
+
+  await grant([other]);
+  const preview = await (await request(bob, "/parties/inspect", { code })).json() as { nonce: string; name: string; host: string };
+  assert.deepEqual([preview.name, preview.host], ["Heat", "keeper"]);
+  assert.equal((await request(bob, "/parties/join", { nonce: preview.nonce })).status, 200);
+  assert.equal(await key(await request(bob, "/parties/join", { nonce: preview.nonce })), "err.partyCode");
+  const bobHears = await listen(bob, `party=${id}`);
+  const first = await bobHears.event("party");
+  assert.deepEqual(first.own, { title: { kind: "file", path: VIDEO }, name: "Heat" });
+  assert.equal(first.host, false);
+
+  for (const who of [ann, bob]) await request(who, `/parties/${id}/member`, { revision: 1, status: "ready", duration: 6000 }, "PUT");
+  const resumed = await (await request(bob, `/parties/${id}/command`, { action: "resume" })).json() as { timeline: { state: string; at: number } };
+  assert.equal(resumed.timeline.state, "playing");
+  const { now } = await (await request(bob, "/live/clock")).json() as { now: number };
+  assert.ok(Math.abs(now - resumed.timeline.at) < 2_000);
+  await annHears.until("the start", () => annHears.events.at(-1)?.data.timeline?.state === "playing" && annHears.events.at(-1)?.data.last.by === "other");
+
+  await grant([]);
+  assert.deepEqual(await bobHears.event("party-end"), { reason: "access" });
+  await bobHears.end();
+  await annHears.until("the one who left", () => annHears.events.at(-1)?.data.members?.length === 1);
+  assert.equal((await request(ann, `/parties/${id}/member`, undefined, "DELETE")).status, 204);
+  assert.deepEqual(await annHears.event("party-end"), { reason: "left" });
+  assert.deepEqual(await (await request(ann, "/parties")).json(), { parties: [] });
+});
+
+test("only one device of an account writes the progress of a party", async () => {
+  const hand = await phone("keeper");
+  const tv = await television("keeper", "Attic");
+  const { id } = await (await request(hand, "/parties", { title: { kind: "file", path: VIDEO } })).json() as { id: string };
+  const handHears = await listen(hand, `party=${id}`);
+  await handHears.event("party");
+  const { nonce } = await (await request(hand, "/parties/inspect", { id })).json() as { nonce: string };
+
+  const receiver = await listen(tv, "receiver=1");
+  await receiver.event("hello");
+  const target = (await targets(hand)).find((entry) => entry.name === "Attic")!;
+  const asked = request(hand, `/live/targets/${target.id}/join`, { commandId: "command-9", nonce });
+  const invited = await receiver.event("join");
+  assert.deepEqual(invited, { id: "command-9", nonce, from: "Kitchen phone" });
+  assert.equal((await request(tv, "/parties/join", { nonce: invited.nonce })).status, 200);
+  await request(tv, "/live/receiver/reply", { id: "command-9", result: "accepted", state: null });
+  assert.deepEqual(await (await asked).json(), { result: "accepted" });
+  const tvHears = await listen(tv, `party=${id}`);
+  await tvHears.event("party");
+
+  const report = (cookie: string, position: number, final = false) => fetch(`${server.base}/api/progress`, {
+    method: "POST", headers: { cookie, "content-type": "application/json", "x-party": id },
+    body: JSON.stringify({ key: `file:${VIDEO}`, path: VIDEO, title: "Heat", position, duration: 6000, ...(final ? { final } : {}) }),
+  });
+  const stored = async () => (await (await request(hand, `/progress/${encodeURIComponent(`file:${VIDEO}`)}`)).json() as { position?: number } | null)?.position;
+  assert.equal((await report(hand, 300)).status, 204);
+  assert.equal((await report(tv, 900, true)).status, 204);
+  assert.equal(await stored(), 300, "the television is not the one that records");
+  await request(hand, `/parties/${id}/member`, undefined, "DELETE");
+  await tvHears.until("the television alone", () => tvHears.events.at(-1)?.data.members?.length === 1);
+  await report(tv, 910, true);
+  assert.equal(await stored(), 910);
+  await Promise.all([receiver.close(), tvHears.close(), handHears.close()]);
+});
+
 test("an open stream does not hold the shutdown", { skip: process.platform === "win32" ? "Windows ends the process on SIGTERM without telling it" : false }, async () => {
   const receiver = await listen(await television("keeper", "Study"), "receiver=1");
   await receiver.event("hello");

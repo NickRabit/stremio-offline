@@ -219,19 +219,21 @@ test("saved-position controls remain usable across desktop and mobile viewports"
     const key = decodeURIComponent(new URL(route.request().url()).pathname.slice("/api/progress/".length));
     await route.fulfill({ json: { key, position: 3723, duration: 7200 } });
   });
-  for (const viewport of [{ width: 1440, height: 900 }, { width: 820, height: 1180 }, { width: 390, height: 844 }, { width: 844, height: 390 }, { width: 851, height: 393 }]) {
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 820, height: 1180 }, { width: 390, height: 844 }, { width: 360, height: 780 }, { width: 844, height: 390 }, { width: 851, height: 393 }]) {
     await page.setViewportSize(viewport);
     await openDetail(page);
     const detail = page.locator(".library-title-detail");
     await expect(detail.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "52");
     for (const name of ["Přehrát", "Přehrát od začátku", "Zapomenout postup", "Vybrat zdroj"]) {
       const button = detail.getByRole("button", { name, exact: true });
-      await button.scrollIntoViewIfNeeded();
-      await expect(button).toBeVisible();
-      const box = await button.boundingBox();
-      expect(box).not.toBeNull();
-      expect(box!.x).toBeGreaterThanOrEqual(0);
-      expect(box!.x + box!.width).toBeLessThanOrEqual(viewport.width + 1);
+      // A late progress answer swaps the row for its skeleton between two steps.
+      await expect(async () => {
+        await button.scrollIntoViewIfNeeded({ timeout: 2000 });
+        const box = await button.boundingBox();
+        expect(box).not.toBeNull();
+        expect(box!.x).toBeGreaterThanOrEqual(0);
+        expect(box!.x + box!.width).toBeLessThanOrEqual(viewport.width + 1);
+      }).toPass({ timeout: 10_000 });
     }
     await expect(detail.locator(":is(.detail-poster, .detail-heading-poster, .gallery-open):visible")).toHaveCount(1);
     await expect(detail.locator(".detail-ratings a")).toHaveCount(3);

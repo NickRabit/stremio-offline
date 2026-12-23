@@ -254,6 +254,7 @@ const mount = async (options: {
     libraryCandidates: candidates,
     language: () => "cs",
     remoteMatchTimeoutMs: options.remoteMatchTimeoutMs,
+    partyRecorder: (req) => ({ record: req.header("x-party") !== "other-records", final: req.header("x-party") === undefined }),
   });
   app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     const status = typeof (error as { status?: unknown }).status === "number" ? (error as { status: number }).status : 400;
@@ -1348,6 +1349,25 @@ test("a member's playback report is validated, accepted with 204 and handed to t
     assert.equal((await api(harness.base, `${path}?unknown=1`, {
       method: "POST", user: BOB, body: { mediaSourceId: "v1", position: 1, paused: false, event: "stop" },
     })).status, 400);
+  });
+});
+
+test("in a party only the recording device writes, and any device may end what it reported", async () => {
+  await withHarness(async (harness) => {
+    const item = `${harness.base}/api/remote-libraries/${harness.libraryId}/items/m1`;
+    const send = (method: string, path: string, party: string, body: unknown) => fetch(`${item}${path}`, {
+      method, headers: { "x-user": BOB, "x-party": party, "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+    const skipped = await send("PATCH", "/state", "other-records", { position: 900, duration: 3600, final: true });
+    assert.equal(skipped.status, 200);
+    assert.equal((await skipped.json() as { position: number }).position, 0);
+    assert.equal(harness.stateWrites, 0);
+    const starred = await (await send("PATCH", "/state", "other-records", { favorite: true, position: 900 })).json() as { favorite: boolean; position: number };
+    assert.deepEqual([starred.favorite, starred.position], [true, 0]);
+    assert.equal((await send("PATCH", "/state", "records", { position: 900, duration: 3600 })).status, 200);
+    const playing = { mediaSourceId: "v1", position: 900, paused: false };
+    for (const event of ["progress", "stop"]) assert.equal((await send("POST", "/playing", "other-records", { ...playing, event })).status, 204);
+    assert.deepEqual(harness.playbackReports.map((report) => report.event), ["stop"]);
   });
 });
 

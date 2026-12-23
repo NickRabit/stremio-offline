@@ -59,6 +59,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import cz.stremiooffline.tv.R
 import cz.stremiooffline.tv.catalog.Languages
@@ -79,6 +80,7 @@ const val TAG_OSD_TRACKS = "osd_tracks"
 const val TAG_OSD_SOURCES = "osd_sources"
 const val TAG_OSD_QUALITY = "osd_quality"
 const val TAG_OSD_NEXT = "osd_next"
+const val TAG_OSD_PARTY = "osd_party"
 const val TAG_OSD_DIAG = "osd_diag"
 const val TAG_OSD_TIMELINE = "osd_timeline"
 const val TAG_OSD_BADGES = "osd_badges"
@@ -211,6 +213,7 @@ fun Osd(
   onDiagnostics: () -> Unit = {},
   diagnosticsLabel: String = "",
   diagnosticsFocus: FocusRequester? = null,
+  party: PartyButton? = null,
   /** The speed the player really runs at: a badge beside the stream facts and the Ends at time. */
   speed: Float = 1f,
 ) {
@@ -359,6 +362,16 @@ fun Osd(
             onClick = onNext,
             onActivity = onActivity,
           ) { }
+        }
+        if (party != null) {
+          RoundButton(
+            label = party.label,
+            text = party.text,
+            tag = TAG_OSD_PARTY,
+            onClick = party.onClick,
+            onActivity = onActivity,
+            focusRequester = party.focus,
+          ) { Icon(PeopleIcon, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp)) }
         }
         if (onSkip != null) {
           RoundButton(

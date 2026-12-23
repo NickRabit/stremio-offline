@@ -2,7 +2,7 @@ import { enterPlayerFullscreen, exitPlayerFullscreen, playerIsFullscreen, suppor
 import { exitPictureInPicture, inPictureInPicture, nativeVideoPresentation, pictureInPictureFacts, pictureInPictureSupported, togglePictureInPicture } from "./player-presentation";
 import type Hls from "hls.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { AudioLines, Captions, CaptionsOff, Check, ChevronDown, ChevronLeft, ChevronRight, Download, HardDrive, ListVideo, Star, Gauge, Maximize, Minimize, Pause, PictureInPicture2, Play, RectangleHorizontal, RotateCcw, RotateCw, Settings, SlidersHorizontal, SkipBack, SkipForward, Tv, Volume2, X, ZoomIn } from "lucide-react";
+import { AudioLines, Captions, CaptionsOff, Check, ChevronDown, ChevronLeft, ChevronRight, Download, HardDrive, ListVideo, Star, Gauge, Maximize, Minimize, Pause, PictureInPicture2, Play, RectangleHorizontal, RotateCcw, RotateCw, Settings, SlidersHorizontal, SkipBack, SkipForward, Tv, Users, Volume2, X, ZoomIn } from "lucide-react";
 import { ApiError, api, describeError, guardChildRequest, subtitleUrl } from "./api";
 import { useChildMode } from "./child-mode";
 import { hlsIfLoaded, loadHls } from "./hls-loader";
@@ -29,7 +29,10 @@ import { activeSegment, fitSegments, introQueryOf, upNextPoint, type SegmentKind
 import { shouldAskStillWatching, STILL_WATCHING_TIMEOUT_MS } from "./still-watching";
 import { useLiveTv } from "./LiveTv";
 import { fmt, TimelineBar } from "./TimelineBar";
-import { tvRequest } from "./live-tv";
+import { namedTitle, tvRequest } from "./live-tv";
+import { PartyPanel, useParty } from "./Party";
+import { startsAfterTouch, usePartySeat } from "./party-player";
+import { sameTitle, type PartyPlayer } from "./party-sync";
 import type { Capabilities, IntroSegments, LiveTitle, PlaybackChapter, PlaybackMode, PlaybackSession, SourceProfile, StillWatching, Stream, Subtitle, Track, UpNextAt } from "./types";
 import { toCssPx } from "./ui-scale";
 import { SubtitleText, effectiveSubtitleStyle, subtitleStyleVars, type SubtitleStyle } from "./subtitle-style";
@@ -98,6 +101,20 @@ interface Props { /** The title a television is asked for; a library file or a m
   subtitleStyleHdr?: SubtitleStyle;
 }
 
+
+const PARTY_SEEK_MS = 350;
+/** The lengths are compared once both have settled after a change of source or title. */
+const CUT_SETTLE_MS = 1_500;
+const CUT_SHOWN_MS = 12_000;
+const NO_PLAYER: PartyPlayer = {
+  position: () => 0, busy: () => true, failed: () => false, ready: () => false, paused: () => true, ended: () => false, direct: () => true, covers: () => false,
+  play: async () => undefined, pause: () => undefined, seek: () => undefined, setRate: () => undefined, mustPlayFirst: () => false,
+};
+/** `series:tt…:1:2` as the pair a title is named by. */
+const catalogueKeyTitle = (key: string | undefined) => {
+  const at = key?.indexOf(":") ?? -1;
+  return key && at > 0 ? { type: key.slice(0, at), id: key.slice(at + 1) } : null;
+};
 
 const newRemotePlayId = (): string =>
   Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -206,10 +223,26 @@ const addonSubtitleLabels = (subtitles: Subtitle[]) => {
 const addonSubtitleLabel = (subtitle: Subtitle) =>
   `${t("player.fromAddon")} · ${trackLanguage(subtitle.lang)}${subtitle.addonName ? ` · ${subtitle.addonName}` : ""}`;
 
-export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, nextBusy, onNext, autoNext, open, title, stream, subtitles, subtitleLanguage, secondSubtitleLanguage = "en", subtitleMenuPreferredOnly = false, subtitleAutoSync = false, audioLanguage, onPreferences, progressKey, progressPoster, progressAddonKey, favorite, fromBeginning = false, onToggleFavorite, onDownload, onSaveElsewhere, onDeviceDownload, onProgressSaved, onClose, sources, startAtSeconds, sourceProfiles = null, defaultSort, homeSort, upNextAt, skipSegmentsAuto = false, skipBackSubtitles = false, stillWatching, shuffle = false, catalogueKey, subtitleStyle, subtitleStyleHdr }: Props) {
+export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious, nextTitle: ownNextTitle, nextBusy, onNext: ownNext, autoNext: ownAutoNext, open, title, stream, subtitles, subtitleLanguage, secondSubtitleLanguage = "en", subtitleMenuPreferredOnly = false, subtitleAutoSync = false, audioLanguage, onPreferences, progressKey, progressPoster, progressAddonKey, favorite, fromBeginning = false, onToggleFavorite, onDownload, onSaveElsewhere, onDeviceDownload, onProgressSaved, onClose, sources, startAtSeconds, sourceProfiles = null, defaultSort, homeSort, upNextAt, skipSegmentsAuto: ownSkipSegments = false, skipBackSubtitles = false, stillWatching, shuffle = false, catalogueKey, subtitleStyle, subtitleStyleHdr }: Props) {
   const { child } = useChildMode();
   // Subscribes the whole overlay to the language, so a switch behind it redraws every label.
   useI18n();
+  const partyAccount = useParty();
+  const [partyOpen, setPartyOpen] = useState(false);
+  const [partyBusy, setPartyBusy] = useState(false);
+  const partyPlayerRef = useRef<PartyPlayer>(NO_PLAYER);
+  const partyTitles = [namedTitle(catalogueKeyTitle(catalogueKey)), tvTitle, tvRequest(stream, tvTitle)?.title];
+  const [partyLength, setPartyLength] = useState(0);
+  const seat = usePartySeat(partyPlayerRef, { open, source: stream?.sourceId, titles: partyTitles, duration: partyLength });
+  const party = seat.party;
+  const seatRef = useRef(seat);
+  seatRef.current = seat;
+  // Nobody has a speed, a skipped intro or a next episode of their own while watching together.
+  const onPrevious = party ? undefined : ownPrevious;
+  const onNext = party ? seat.next : ownNext;
+  const nextTitle = party ? party.next : ownNextTitle;
+  const autoNext = party ? party.host && (ownAutoNext || !ownNext) : ownAutoNext;
+  const skipSegmentsAuto = !party && ownSkipSegments;
   const [subtitleIds, setSubtitleIds] = useState<Record<string, string>>({});
   const onProgressSavedRef = useRef(onProgressSaved);
   onProgressSavedRef.current = onProgressSaved;
@@ -225,7 +258,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
   const [pictureFilled, setPictureFilled] = useState(false);
   const [browserFullscreen, setBrowserFullscreen] = useState(false);
   const [volume, setVolume] = useState(readVolume);
-  const [speed, setSpeedState] = useState<Speed>(() => readSpeed());
+  const [ownSpeed, setSpeedState] = useState<Speed>(() => readSpeed());
+  const speed: Speed = party ? 1 : ownSpeed;
   const [soundPrefs, setSoundPrefs] = useState<SoundPrefs>(() => readSound());
   const speedRef = useRef(speed);
   speedRef.current = speed;
@@ -236,6 +270,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
     writeZoom(next);
   };
   const setSpeed = (next: Speed) => {
+    if (seatRef.current.party) return;
     if (next <= 1) setSpeedHint(false);
     setSpeedState(next);
     speedRef.current = next;
@@ -264,6 +299,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
   const thresholdDismissedRef = useRef(false);
   const advancingRef = useRef(false);
   const autoAdvancesRef = useRef(0);
+  /** The party's next episode comes from this countdown, not from a viewer. */
+  const ranOutRef = useRef(false);
   const noteInput = () => { autoAdvancesRef.current = 0; };
   const onNextRef = useRef(onNext);
   onNextRef.current = onNext;
@@ -293,11 +330,15 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
     setUpNext(false);
     // A hand-off that fails leaves the viewer where they are: closing the player behind their
     // back would take the error message with it, and the transport still has the button.
+    ranOutRef.current = automatic;
     try {
-      if (await advance()) {
+      const advanced = await advance();
+      if (advanced) {
         if (automatic) autoAdvancesRef.current += 1;
         return;
       }
+      ranOutRef.current = false;
+      if (advanced === undefined) return;
       report("WARN", "The next episode could not be started", { title, stream: stream?.kind });
       setError(t("player.noOtherSource"));
     } catch (failure) {
@@ -307,8 +348,10 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
     } finally { advancingRef.current = false; }
   };
 
+  /** Together only the host's device counts down; the others are shown what may follow. */
+  const countsDown = autoNext === true;
   useEffect(() => {
-    if (!upNext) return;
+    if (!upNext || !countsDown) return;
     const deadline = Date.now() + 5000;
     const tick = () => {
       const remaining = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
@@ -318,7 +361,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
     tick();
     const timer = window.setInterval(tick, 200);
     return () => clearInterval(timer);
-  }, [upNext]);
+  }, [upNext, countsDown]);
 
   useEffect(() => {
     cancelNext();
@@ -420,6 +463,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
   const offsetRef = useRef(0);
   /** Where in the element's own time a copied picture is wanted from, until the element gets there. */
   const startInsideRef = useRef(0);
+  /** A move within the converted part that waits for the conversion to get there. */
+  const catchingUpRef = useRef(false);
   const probeDurationRef = useRef(0);
   const timeRef = useRef(0);
   const seekingRef = useRef(false);
@@ -1230,7 +1275,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
     setSession(next); setOffset(start); showTime(next.offset);
     if (next.duration) { probeDurationRef.current = next.duration; setDuration(next.duration); }
     if (next.subtitleIds) setSubtitleIds(next.subtitleIds);
-    attach(next.url, next.mode, autoplay, Boolean(next.playlist), next.mode === "direct" ? undefined : startInsideRef.current);
+    attach(next.url, next.mode, autoplay && !seatRef.current.party, Boolean(next.playlist), next.mode === "direct" ? undefined : startInsideRef.current);
+    seatRef.current.opened();
   };
 
   const capturePlaybackHandoff = (): PlaybackHandoff | null => {
@@ -1276,14 +1322,15 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
       // one the version's remote state is the store, read with the guard it has always had.
       // A position handed over -- a source switch, a card's resume -- wins over the store, so the
       // store is not read: a slow read, or a media server's own, would only hold the start back.
-      const saved = fromBeginning || startAtSeconds !== undefined ? null : await versionSavedRow(progressKey, remoteItem);
+      const together = seatRef.current.startAt();
+      const saved = fromBeginning || startAtSeconds !== undefined || together !== undefined ? null : await versionSavedRow(progressKey, remoteItem);
       // The player may have been closed or handed another film while the state was in flight;
       // starting a session here would leave an orphan nobody watches.
       if (disposed) return null;
       // A switch hands over the position the other source was left at; anything else resumes
       // from the store the title keeps.
-      const from = startAtSeconds !== undefined ? Math.max(0, startAtSeconds) : initialPlaybackPosition(saved, null, fromBeginning);
-      if (from) setResumedFrom(from);
+      const from = together !== undefined ? together : startAtSeconds !== undefined ? Math.max(0, startAtSeconds) : initialPlaybackPosition(saved, null, fromBeginning);
+      if (from && together === undefined) setResumedFrom(from);
       intendedStartRef.current = from;
       startUnderstoodRef.current = audioPreferenceRef.current;
       const requested = playbackCapabilities();
@@ -1428,6 +1475,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
       return;
     }
     const token = ++catchupRef.current;
+    catchingUpRef.current = false;
     const relative = bounded - offsetRef.current;
     const end = video.seekable.length ? video.seekable.end(video.seekable.length - 1) : 0;
     const plan = forceRestart || seekInFlightRef.current ? "restart" : planSeek(relative, end);
@@ -1441,12 +1489,14 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
       showBufferSoon();
       const id = sessionRef.current;
       if (id) void api.pingPlayback(id, { waitingFor: bounded }).catch(() => undefined);
+      catchingUpRef.current = true;
       const covered = await waitForSeekable(
         () => video.seekable.length ? video.seekable.end(video.seekable.length - 1) : 0,
         relative, AHEAD_CATCHUP_MS,
         () => token !== catchupRef.current || epoch !== seekEpochRef.current,
       );
       clearBuffering();
+      if (token === catchupRef.current) catchingUpRef.current = false;
       if (token !== catchupRef.current || epoch !== seekEpochRef.current) return;
       if (covered) {
         moveInside(video, relative);
@@ -1536,7 +1586,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
           sidecarFinished = finishSidecarMove(sidecarEpoch, next.sidecarUrl, requested, id);
           showTime(filmTime(video));
           hlsRef.current?.startLoad(Math.max(video.currentTime, startInsideRef.current));
-          if (autoplay) void video.play().catch(() => undefined);
+          if (autoplay && !seatRef.current.party) void video.play().catch(() => undefined);
         } else {
           applySession(next, autoplay, requested);
           sidecarFinished = finishSidecarMove(sidecarEpoch, next.sidecarUrl, requested, id);
@@ -1585,13 +1635,36 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
       if (epoch === seekEpochRef.current) { pendingSeekRef.current = null; seekInFlightRef.current = false; seekingRef.current = false; setBuffering(false); }
     }
   };
-  seekToRef.current = (target) => { void seekTo(target); };
+  const partyTargetRef = useRef<{ position: number; timer: number } | null>(null);
+  /** Where a step of ten seconds starts: pressed again, from where the last one was going. */
+  const steppedFrom = () => partyTargetRef.current?.position ?? timeRef.current;
+  useEffect(() => () => window.clearTimeout(partyTargetRef.current?.timer), []);
+  /** Where the viewer wants to be. Together it is the time line that moves, and this player with it. */
+  const goTo = async (target: number) => {
+    // The keyboard and the media keys may hold on to a render older than the last time line.
+    const { party: now } = seatRef.current;
+    if (!now) return seekTo(target);
+    if (!now.canControl) { setPartyNotice(t("party.hostControls")); return; }
+    const bounded = Math.max(0, duration ? Math.min(target, duration - 1) : target);
+    setScrub(bounded);
+    window.clearTimeout(partyTargetRef.current?.timer);
+    // Several quick steps are one move for the others.
+    const move = { position: bounded, timer: window.setTimeout(() => {
+      void seatRef.current.seek(bounded, now).then(() => {
+        if (partyTargetRef.current !== move) return;
+        partyTargetRef.current = null;
+        setScrub(null);
+      });
+    }, PARTY_SEEK_MS) };
+    partyTargetRef.current = move;
+  };
+  seekToRef.current = (target) => { void goTo(target); };
   const skipBack = (seconds: number) => {
-    const from = timeRef.current;
+    const from = steppedFrom();
     const to = Math.max(0, from - seconds);
     const previous = replayRef.current;
-    void seekTo(to);
-    updateReplay(skipBackSubtitles && replaySource() !== "none" ? replayAfterSkip(previous, from, to) : null);
+    void goTo(to);
+    updateReplay(!seatRef.current.party && skipBackSubtitles && replaySource() !== "none" ? replayAfterSkip(previous, from, to) : null);
   };
   skipBackRef.current = skipBack;
 
@@ -2106,6 +2179,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
       setStartAttempt((attempt) => attempt + 1);
       return;
     }
+    if (seatRef.current.party) { seatRef.current.toggle(); return; }
     if (video.paused) {
       if (soundPrefsRef.current.dialogue || soundPrefsRef.current.level) sound.activate();
       setUserPaused(false);
@@ -2166,8 +2240,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
     if (!session) return;
     mediaHandlersCleanupRef.current?.();
     mediaHandlersCleanupRef.current = bindMediaSession(session, {
-      play: () => { noteInput(); if (videoRef.current?.paused) toggleRef.current(); },
-      pause: () => { noteInput(); if (videoRef.current && !videoRef.current.paused) toggleRef.current(); },
+      play: () => { noteInput(); if (shownPausedRef.current) toggleRef.current(); },
+      pause: () => { noteInput(); if (!shownPausedRef.current) toggleRef.current(); },
       seekBy: (delta) => {
         noteInput();
         if (delta < 0) skipBackRef.current(-delta);
@@ -2411,6 +2485,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
     setSlowSource(false);
     setSourceFailure("");
     sources.onOpen();
+    setPartyOpen(false);
     setSourcesOpen(true);
   };
   const canSwitchSource = Boolean(sources);
@@ -2430,6 +2505,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
     if (!sources || sourceBusy !== null || isPlayingRow(next)) return;
     // Before anything plays there is no position yet, only the one the start was asked for.
     const at = sessionRef.current ? (duration > 0 && timeRef.current > duration ? 0 : timeRef.current) : intendedStartRef.current;
+    if (party) partyAccount.alias(tvRequest(next, tvTitle)?.title);
     setSourceBusy(next.sourceId);
     setSourceFailure("");
     switchedRef.current = { row: next, at, renewed: false };
@@ -2489,8 +2565,9 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
     finally { setDeviceDownloadBusy(false); }
   };
 
-  const closePlayer = () => {
+  const closePlayer = (over = false) => {
     setStillAsk(false);
+    const together = Boolean(seatRef.current.party);
     updateReplay(null);
     const video = videoRef.current;
     if (video && inPictureInPicture(video)) void exitPictureInPicture(video).catch(() => undefined);
@@ -2500,11 +2577,29 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
 
     const fullscreen = playerIsFullscreen(overlayRef.current);
     onClose();
+    if (together) partyAccount.closed(over);
     // The overlay goes first, fullscreen second. Otherwise Safari slides its tabs out
     // over the video when the close button is up there.
     if (fullscreen) window.setTimeout(() => {
       void exitPlayerFullscreen();
     }, 80);
+  };
+  /** Leaving at the end of the film closes it; leaving from the panel lets it play on alone. */
+  const leaveParty = (over: boolean) => {
+    setPartyOpen(false);
+    if (over) closePlayer(true); else void partyAccount.leave();
+  };
+  const startParty = async () => {
+    const title = partyTitles.find((candidate) => candidate) ?? null;
+    if (!title || partyBusy) return;
+    const fallback = partyTitles.find((candidate) => candidate && !sameTitle(candidate, title));
+    setPartyBusy(true);
+    setSettingsOpen(false); setSourcesOpen(false);
+    const started = await partyAccount.start({
+      title, ...(fallback ? { fallback } : {}), ...(stream?.stableKey ? { source: stream.stableKey } : {}), position: Math.round(timeRef.current * 10) / 10,
+    });
+    setPartyBusy(false);
+    if (started) setPartyOpen(true);
   };
   // The timer outlives the render that set it: it closes through the newest closePlayer.
   const closePlayerRef = useRef(closePlayer);
@@ -2516,8 +2611,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
   }, [stillAsk]);
 
   const offerNext = () => {
-    if (shouldAskStillWatching(stillWatching, autoAdvancesRef.current)) {
-      videoRef.current?.pause();
+    if ((!party || party.host) && shouldAskStillWatching(stillWatching, autoAdvancesRef.current)) {
+      if (!party) videoRef.current?.pause(); else if (!seat.paused) seat.toggle();
       cancelNext();
       setSettingsOpen(false);
       setStillAsk(true);
@@ -2537,10 +2632,16 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
     if (onNextRef.current) { void startNext(); return; }
     const video = videoRef.current;
     if (!video || video.ended) { closePlayer(); return; }
+    if (party) { if (seat.paused) seat.toggle(); return; }
     void video.play().catch(() => undefined);
   };
 
   const finishPlayback = () => {
+    if (party) {
+      if (onNext) offerNext();
+      else if (!party.next) leaveParty(true);
+      return;
+    }
     if (!onNext || !autoNext) return closePlayer();
     offerNext();
   };
@@ -2604,6 +2705,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
         return;
       }
       keyboardControlsRef.current = true;
+      if (event.key === "Escape" && partyOpen) { event.preventDefault(); setPartyOpen(false); return; }
       const closesPanel = event.key === "Escape" && (settingsOpen || sourcesOpen);
       if (!closesPanel && event.target instanceof HTMLSelectElement) return;
       if (!closesPanel && event.target instanceof HTMLInputElement && event.target.type !== "range") return;
@@ -2628,7 +2730,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
       }
       if (event.key === " " || event.key === "k") { event.preventDefault(); toggle(); }
       else if (event.key === "ArrowLeft") { event.preventDefault(); skipBackRef.current(10); }
-      else if (event.key === "ArrowRight") { event.preventDefault(); void seekTo(timeRef.current + 10); }
+      else if (event.key === "ArrowRight") { event.preventDefault(); void goTo(steppedFrom() + 10); }
       else if (event.key === "c" || event.key === "t") { event.preventDefault(); updateReplay(null); setSubtitlesHidden((value) => !value); }
       else if (event.key === "<") { event.preventDefault(); setSpeed(stepSpeed(speedRef.current, -1)); }
       else if (event.key === ">") { event.preventDefault(); setSpeed(stepSpeed(speedRef.current, 1)); }
@@ -2643,9 +2745,82 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, time, duration, browserFullscreen, settingsOpen, settingsView, sourcesOpen, stillAsk]);
+  }, [open, time, duration, browserFullscreen, settingsOpen, settingsView, sourcesOpen, stillAsk, partyOpen]);
+
+  const [partyNotice, setPartyNotice] = useState("");
+  useEffect(() => {
+    if (!partyNotice) return;
+    const timer = window.setTimeout(() => setPartyNotice(""), 4000);
+    return () => window.clearTimeout(timer);
+  }, [partyNotice]);
+  /** Safari's floating window has its own Play and Pause, which reach the element alone. */
+  const partyActedRef = useRef(0);
+  const actedOutside = (nowPaused: boolean) =>
+    Boolean(party) && pip && !seekingRef.current && Date.now() - partyActedRef.current > 700 && nowPaused !== shownPaused;
+  partyPlayerRef.current = {
+    position: () => videoRef.current ? filmTime(videoRef.current) : offsetRef.current,
+    // Safari may load nothing at all before it is asked to play.
+    busy: () => !sessionRef.current || seekInFlightRef.current || recoveryInFlightRef.current || catchingUpRef.current
+      || (!startsAfterTouch(navigator.userAgent) && (directStartRef.current > 0 || (videoRef.current?.readyState ?? 0) < 1)),
+    failed: () => playbackFailed,
+    ready: () => (videoRef.current?.readyState ?? 0) >= 3 && !videoRef.current!.seeking,
+    paused: () => videoRef.current?.paused !== false,
+    ended: () => videoRef.current?.ended === true,
+    direct: () => modeRef.current === "direct",
+    covers: (position) => {
+      const { seekable } = videoRef.current ?? {};
+      return modeRef.current === "direct"
+        || Boolean(seekable?.length && planSeek(position - offsetRef.current, seekable.end(seekable.length - 1)) === "native");
+    },
+    play: async () => {
+      partyActedRef.current = Date.now();
+      setUserPaused(false); userPausedRef.current = false;
+      if (lostWhilePausedRef.current) { resumeLostWhilePaused(); return; }
+      await videoRef.current?.play();
+    },
+    pause: () => {
+      partyActedRef.current = Date.now();
+      const still = seatRef.current.paused || seatRef.current.apart;
+      setUserPaused(still); userPausedRef.current = still;
+      videoRef.current?.pause();
+    },
+    seek: (position) => { void seekTo(position); },
+    setRate: (rate) => { if (videoRef.current) videoRef.current.playbackRate = rate; },
+    mustPlayFirst: () => startsAfterTouch(navigator.userAgent),
+  };
+  useEffect(() => { setPartyLength(duration); }, [duration]);
+  const [cutShown, setCutShown] = useState(false);
+  const cutSaidRef = useRef("");
+  const cutHasRoom = !partyOpen && !sourcesOpen && !error && !slowSource && !speedHint && qualityHint === null;
+  useEffect(() => {
+    if (duration && !seat.otherCut) cutSaidRef.current = "";
+    if (!seat.otherCut || !cutHasRoom || cutSaidRef.current === seat.otherCut) return;
+    let timer = window.setTimeout(() => {
+      setCutShown(true);
+      timer = window.setTimeout(hideCut, CUT_SHOWN_MS);
+    }, CUT_SETTLE_MS);
+    return () => { window.clearTimeout(timer); setCutShown(false); };
+  }, [seat.otherCut, cutHasRoom, duration > 0]);
+  const hideCut = () => { cutSaidRef.current = seat.otherCut; setCutShown(false); };
+  useEffect(() => { if (!party) setPartyOpen(false); }, [Boolean(party)]);
+  // Started from a title's page, with nobody else here yet: the invitation is what comes next.
+  const invites = open && party?.host === true && party.members.length < 2 && partyAccount.code !== null;
+  useEffect(() => { if (invites) setPartyOpen(true); }, [open, party?.id]);
+  // Anybody acting answers Still watching? for all.
+  useEffect(() => {
+    if (!party?.last || !["resume", "seek", "title"].includes(party.last.deed)) return;
+    if (party.last.deed !== "title" || !ranOutRef.current) noteInput();
+    ranOutRef.current = false;
+    setStillAsk(false);
+  }, [party?.last?.seq]);
+  const shownPaused = party && !seat.apart ? seat.paused : paused;
+  const shownPausedRef = useRef(shownPaused);
+  shownPausedRef.current = shownPaused;
 
   if (!open) return null;
+  const waitingFor = party?.waitingFor ?? [];
+  const partySays = !party ? "" : !partyAccount.connected ? t("party.reconnecting")
+    : partyNotice || partyAccount.notice || (party.timeline.state === "waiting" && waitingFor.length ? t("party.waitingFor", { names: waitingFor.join(", ") }) : "");
   const toLibraryAction = <button className="player-action" disabled={downloadState === "busy"} onClick={() => void download()} title={t("save.toLibraryHint")} aria-label={t("save.toLibraryHint")}>
     {downloadState === "done" ? <><Check /> <span>{t("save.queued")}</span></> : <><HardDrive /> <span>{downloadState === "busy" ? t("save.adding") : t("save.toLibrary")}</span></>}
   </button>;
@@ -2680,7 +2855,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
         <Star/> <span>{favorite ? t("favorite.on") : t("favorite.off")}</span>
       </button>}
       <time className="player-clock" aria-live="off">{formatTimeOfDay(clockNow)}</time>
-      <button className="icon-button" aria-label={t("player.close")} onClick={closePlayer}><X /></button>
+      <button className="icon-button" aria-label={t("player.close")} onClick={() => closePlayer()}><X /></button>
     </div>
     <div className="player-host" onDoubleClick={(event) => {
       if ((event.target as HTMLElement).closest("button, input, select, a")) return;
@@ -2690,7 +2865,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
     }} onClick={(event) => {
       if ((event.target as HTMLElement).closest("button, input, select, a")) return;
       setSettingsOpen(false);
-      if (settingsOpen || controlsVisible) { clearControlsTimer(); setControlsVisible(false); }
+      setPartyOpen(false);
+      if (settingsOpen || partyOpen || controlsVisible) { clearControlsTimer(); setControlsVisible(false); }
       else revealControls();
     }}>
       <video ref={bindVideo} playsInline disableRemotePlayback x-webkit-airplay="deny"
@@ -2703,13 +2879,14 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
             return;
           }
           setPaused(false);
+          if (actedOutside(false)) toggle();
           // A failed seek or track change leaves the lock off. Playing again means it recovered.
           setPlaybackFailed(false);
           cancelNext();
           // Playing the title again from behind the question answers it: nothing may count down
           // to the next title behind a dialog that is still on screen.
           if (stillAsk) { setStillAsk(false); thresholdDismissedRef.current = true; }
-        }} onPause={() => setPaused(true)} onSeeking={() => { seekBeganAtRef.current = Date.now(); seekResumedAtRef.current = null; cancelEarlyStall(); cancelNext(); }} onSeeked={reportSeek}
+        }} onPause={(event) => { setPaused(true); if (!event.currentTarget.ended && actedOutside(true)) toggle(); }} onSeeking={() => { seekBeganAtRef.current = Date.now(); seekResumedAtRef.current = null; cancelEarlyStall(); cancelNext(); }} onSeeked={reportSeek}
         onEnded={() => { void playbackEnded(); }}
         onTimeUpdate={(event) => {
           const absolute = filmTime(event.currentTarget);
@@ -2727,7 +2904,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
             autoSkippedRef.current.add(currentSegment.kind);
             void seekTo(currentSegment.range.end);
           }
-          if (nextPoint !== undefined && onNext && autoNext
+          if (nextPoint !== undefined && onNext && (autoNext || party)
             && previousPosition < nextPoint && absolute >= nextPoint
             && !pausedRef.current && !upNext && !stillAsk && !thresholdDismissedRef.current) {
             offerNext();
@@ -2791,7 +2968,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
             onSettled={(loaded) => setFailedSubtitle(loaded ? null : shownAddonSubtitle.subtitleId)} />}
       </video>
       {subtitleText && <div className="player-subtitles" aria-live="off"><SubtitleText text={subtitleText} style={subtitleStyleForSession}/></div>}
-      {resumedFrom > 0 && <div className="player-resumed">{t("player.resumedAt", { time: fmt(resumedFrom) })}<button onClick={() => { setResumedFrom(0); void seekTo(0); }}>{t("player.playFromStart")}</button></div>}
+      {resumedFrom > 0 && <div className="player-resumed">{t("player.resumedAt", { time: fmt(resumedFrom) })}<button onClick={() => { setResumedFrom(0); void goTo(0); }}>{t("player.playFromStart")}</button></div>}
       {seekKept && !resumedFrom && !error && <div className="player-resumed" role="status">{t("player.seekRestored")}</div>}
       {buffering && !error && <div className="player-buffer">{t("common.loading")}</div>}
       {error && <div className="player-error"><div>
@@ -2802,6 +2979,11 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
         <span>{t("player.slowSource")}</span>
         <button onClick={openSources}>{t("player.chooseOtherSource")}</button>
         <button className="icon-button" aria-label={t("player.hideHint")} onClick={() => setSlowSource(false)}><X /></button>
+      </div>}
+      {cutShown && <div className="player-hint" role="status">
+        <span>{t("party.otherCut")}</span>
+        {sources && <button onClick={() => { hideCut(); openSources(); }}>{t("player.chooseOtherSource")}</button>}
+        <button className="icon-button" aria-label={t("player.hideHint")} onClick={hideCut}><X /></button>
       </div>}
       {speedHint && !error && <div className="player-hint">
         <span>{t("player.speedStalling")}</span>
@@ -2824,12 +3006,12 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
       </div> : upNext && <div className="player-up-next" role="status">
         <small>{t("player.upNext")}</small>
         <strong>{nextTitle}</strong>
-        <span>{t("player.upNextCountdown", { seconds: upNextSeconds })}</span>
+        {countsDown && <span>{t("player.upNextCountdown", { seconds: upNextSeconds })}</span>}
         <div><button className="primary" disabled={nextBusy} onClick={() => void startNext()}>{t("player.playNow")}</button><button disabled={nextBusy} onClick={dismissNext}>{t("common.cancel")}</button></div>
       </div>}
       {segment && !upNext && <button className="player-skip" onClick={() => {
         if (segment.kind === "outro" && onNext) void startNext();
-        else void seekTo(segment.range.end);
+        else void goTo(segment.range.end);
       }}>{t(SKIP_KEY[segment.kind])}</button>}
     </div>
     <div ref={bottomRef} className="player-bottom">
@@ -2842,7 +3024,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
         <span>{fmt(position)}</span>
         <TimelineBar sessionId={session?.id} chapters={chapters} segments={segments} value={Math.min(position, seekable)} max={seekable}
           onScrub={(next) => { revealControls(); setScrub(next); }}
-          onSeek={(next) => void seekTo(next)}
+          onSeek={(next) => void goTo(next)}
           onReveal={revealControls} />
         <span>{fmt(duration)}</span>
       </div>
@@ -2852,8 +3034,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
             episode steps stay at the ends of the row below. */}
         <div className="transport-controls">
           <button className="seek-step" onClick={() => skipBack(10)}><RotateCcw /> 10</button>
-          <button className="play-toggle" aria-label={paused ? t("player.play") : t("player.pause")} onClick={toggle}>{paused ? <Play /> : <Pause />}</button>
-          <button className="seek-step" onClick={() => void seekTo(timeRef.current + 10)}>10 <RotateCw /></button>
+          <button className="play-toggle" aria-label={shownPaused ? t("player.play") : t("player.pause")} onClick={toggle}>{shownPaused ? <Play /> : <Pause />}</button>
+          <button className="seek-step" onClick={() => void goTo(steppedFrom() + 10)}>10 <RotateCw /></button>
         </div>
         {onNext && <button className="next-episode" disabled={nextBusy} aria-label={t("player.nextEpisode")} title={t("player.nextEpisodeTitle", { title: nextTitle ?? "" })} onClick={() => void onNext()}><SkipForward /></button>}
         <Volume2 />
@@ -2865,12 +3047,19 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
           <button className="player-fill-toggle" aria-label={t("player.fillScreen")} title={t("player.fillScreen")} aria-pressed={pictureFilled} onClick={() => setPictureFilled(!pictureFilled)}><RectangleHorizontal /></button>
           {sources && <button className="player-action player-sources-toggle" aria-label={t("sources.heading")} title={t("sources.heading")} aria-expanded={sourcesOpen} aria-controls="player-sources" onClick={() => sourcesOpen ? setSourcesOpen(false) : openSources()}><ListVideo /> <span>{t("sources.heading")}</span></button>}
           {pipAvailable && !phonePortrait && <button className="player-pip-toggle" aria-label={pipLabel} title={pipLabel} aria-pressed={pip} onClick={togglePip}><PictureInPicture2 /></button>}
-          {tv.available && onTv && session && <button className="player-tv-toggle" aria-label={t("live.playOnTv")} title={t("live.playOnTv")} onClick={() => void playOnTv()}><Tv /></button>}
+          {(party || (partyAccount.available && session && partyTitles.some(Boolean))) && <button className={`player-party-toggle${party ? " on" : ""}`} disabled={partyBusy}
+            aria-label={t("party.title")} title={t("party.title")} {...(party ? { "aria-expanded": partyOpen, "aria-controls": "player-party" } : {})}
+            onClick={() => { if (!party) void startParty(); else { setSettingsOpen(false); setSourcesOpen(false); setPartyOpen(!partyOpen); } }}><Users />{party && party.members.length > 1 && <b>{party.members.length}</b>}</button>}
+          {tv.available && onTv && session && !party && <button className="player-tv-toggle" aria-label={t("live.playOnTv")} title={t("live.playOnTv")} onClick={() => void playOnTv()}><Tv /></button>}
           <button className="player-settings-toggle" aria-label={t("player.settings")} title={t("player.settings")} aria-expanded={settingsOpen} aria-controls="player-settings" onClick={() => setSettingsOpen(!settingsOpen)}><Settings /></button>
           {fullscreenSupported && <button className="player-action fullscreen-action" onClick={() => void toggleFullscreen()} title={t(browserFullscreen ? "player.exitFullscreen" : "player.fullscreen")} aria-label={t(browserFullscreen ? "player.exitFullscreen" : "player.fullscreen")}>{browserFullscreen ? <Minimize/> : <Maximize/>} <span>{t(browserFullscreen ? "player.exitFullscreen" : "player.fullscreen")}</span></button>}
         </div>
       </div>
     </div>
+    {partySays && !error && <div className="player-party-says" role="status"><Users/> {partySays}</div>}
+    {party && seat.apart && <div className="player-party-says"><span>{t("party.alone")}</span><button type="button" onClick={seat.toggle}>{t("party.rejoin")}</button></div>}
+    {party && seat.touchNeeded && <button type="button" className="player-party-touch primary" onClick={seat.touched}><Play/> {t("party.touch")}</button>}
+    {partyOpen && party && <PartyPanel otherCut={Boolean(seat.otherCut)} onClose={() => setPartyOpen(false)} onLeave={() => leaveParty(false)}/>}
     {fullscreenUnavailable && <div className="fullscreen-notice" role="status">{t("player.fullscreenUnavailable")}</div>}
     {sound.waiting && <div className="fullscreen-notice player-sound-notice" role="status">
       <span>{t("player.soundWaiting")}</span>
@@ -2896,7 +3085,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
         <div className="player-chapters" role="group" aria-label={t("player.chapters")}>
           {chapters.map((chapter, index) => <button key={chapter.start} aria-current={index === chapterIndex ? "true" : undefined}
             ref={index === chapterIndex ? (node) => node?.scrollIntoView?.({ block: "nearest" }) : undefined}
-            onClick={() => { void seekTo(chapter.start); }}>
+            onClick={() => { void goTo(chapter.start); }}>
             <span>{chapterLabel(chapters, index)}</span><small>{fmt(chapter.start)}</small>
           </button>)}
         </div>
@@ -2914,7 +3103,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
           <strong id="player-settings-picture">{t("player.picture")}</strong>
           <label className="track-picker" title={t("player.speedKey")}>
             <Gauge />
-            <select aria-label={t("player.speed")} value={speed} onChange={(event) => setSpeed(parseSpeed(event.target.value))}>
+            <select aria-label={t("player.speed")} value={speed} disabled={Boolean(party)} onChange={(event) => setSpeed(parseSpeed(event.target.value))}>
               {SPEEDS.map((value) => <option key={value} value={value}>{value === 1 ? t("player.speedNormal") : formatSpeed(value)}</option>)}
             </select>
           </label>

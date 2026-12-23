@@ -33,6 +33,8 @@ import cz.stremiooffline.tv.data.MetaDto
 import cz.stremiooffline.tv.data.TvApi
 import cz.stremiooffline.tv.data.TvPreferences
 import cz.stremiooffline.tv.episodeCode
+import cz.stremiooffline.tv.party.PartyRoom
+import cz.stremiooffline.tv.party.PartyStage
 import cz.stremiooffline.tv.playback.Progress
 import cz.stremiooffline.tv.ui.catalog.CatalogDetailArgs
 import cz.stremiooffline.tv.ui.catalog.CatalogueNextBridge
@@ -40,6 +42,7 @@ import cz.stremiooffline.tv.ui.detail.PlayTarget
 import cz.stremiooffline.tv.ui.detail.RemoteDetailData
 import cz.stremiooffline.tv.ui.home.HomeAction
 import cz.stremiooffline.tv.ui.idle.IdleInput
+import cz.stremiooffline.tv.ui.player.PartyNoticeHint
 import cz.stremiooffline.tv.ui.shell.Hint
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -61,9 +64,9 @@ private const val LOOKUP_MS = 4_000L
 private const val ALWAYS_NEWER = "2999-01-01T00:00:00Z"
 
 @Composable
-fun rememberLiveReceiver(api: TvApi): LiveReceiver {
+fun rememberLiveReceiver(api: TvApi, mayStartParty: Boolean = false): LiveReceiver {
   val scope = rememberCoroutineScope()
-  return remember(api) { LiveReceiver(api, scope) }
+  return remember(api, mayStartParty) { LiveReceiver(api, scope, PartyRoom(api, scope, mayStartParty)) }
 }
 
 /**
@@ -97,23 +100,34 @@ fun LiveReceiverEffects(
     val allowed = TvPreferences(context).playFromPhoneChanges()
     lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
       try {
-        allowed.collectLatest { on -> if (on) receiver.run() else receiver.away() }
+        allowed.collectLatest { on -> if (on) receiver.run() else receiver.away(stopped = false) }
       } finally {
         receiver.away()
       }
     }
   }
 
+  // A party goes on whether or not a phone may play here.
+  LaunchedEffect(receiver, lifecycle) {
+    lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { receiver.party?.run() }
+  }
+
   DisposableEffect(receiver, screens, bridge) {
     receiver.screens = screens
+    receiver.party?.stage = PartyStage(receiver::openForParty)
     bridge.onUnresolved = { receiver.choosing(possible = it) }
     onDispose {
-      if (receiver.screens === screens) receiver.screens = null
+      if (receiver.screens === screens) {
+        receiver.screens = null
+        receiver.party?.stage = null
+      }
       bridge.onUnresolved = {}
     }
   }
 
   LaunchedEffect(detailOpen, playerOpen) { screens.onScreen(detailOpen, playerOpen) }
+
+  receiver.party?.notice?.let { PartyNoticeHint(it) }
 
   val sender = screens.sender ?: return
   LaunchedEffect(sender) {
@@ -158,10 +172,10 @@ private class SentTitleScreens(
     }
   }
 
-  override suspend fun open(request: LiveEvent.Play) {
+  override suspend fun open(request: LiveEvent.Play, party: Boolean) {
     asked = false
     seen = false
-    sender = Sender(request.from)
+    sender = if (party) null else Sender(request.from)
     IdleInput.touch()
     clear()
     // The new title starts from an empty screen: the same title sent twice opens twice, and the

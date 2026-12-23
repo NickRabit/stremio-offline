@@ -1,5 +1,6 @@
 import { AppError } from "../errors.js";
 import { REMOTE_LIBRARY_ID } from "../media-server-types.js";
+import { MEMBER_STATUSES, type MemberReport, type PartyCommand } from "./party.js";
 
 /** What a device is asked to play: a name, never an address, a source id or a token. */
 export type LiveTitle =
@@ -192,4 +193,54 @@ export function readState(value: unknown): LiveState | null {
 export function readReply(value: unknown): LiveReply {
   const body = record(value);
   return { id: token(body.id), result: oneOf(body.result, LIVE_RESULTS), state: readState(body.state) };
+}
+
+export interface PartyStart { title: LiveTitle; source?: string; position: number }
+export function readPartyStart(value: unknown): PartyStart {
+  const body = record(value);
+  return defined({
+    title: readTitle(body.title),
+    source: optional(body.source, (entry) => text(entry, 200)),
+    position: optional(body.position, (entry) => number(entry, 0, MAX_SECONDS)) ?? 0,
+  });
+}
+
+export type PartyRequest = PartyCommand | { action: "next"; revision: number };
+export function readPartyCommand(value: unknown): PartyRequest {
+  const body = record(value);
+  switch (body.action) {
+    case "pause": case "resume":
+      return { action: body.action };
+    case "next":
+      return { action: "next", revision: whole(body.revision, Number.MAX_SAFE_INTEGER) };
+    case "seek":
+      return { action: "seek", revision: whole(body.revision, Number.MAX_SAFE_INTEGER), position: number(body.position, 0, MAX_SECONDS) };
+    default:
+      throw invalid();
+  }
+}
+
+export function readPartyChange(value: unknown): { control?: "all" | "host"; revision?: number; start?: PartyStart } {
+  const body = record(value);
+  const read = defined({
+    control: optional(body.control, (entry) => oneOf(entry, ["all", "host"] as const)),
+    revision: optional(body.revision, (entry) => whole(entry, Number.MAX_SAFE_INTEGER)),
+    start: body.title === undefined ? undefined : readPartyStart(body),
+  });
+  if (!read.control && !read.start) throw invalid();
+  return read;
+}
+
+export function readMember(value: unknown): MemberReport {
+  const body = record(value);
+  return defined({
+    revision: whole(body.revision, Number.MAX_SAFE_INTEGER),
+    status: oneOf(body.status, MEMBER_STATUSES),
+    duration: optional(body.duration, (entry) => number(entry, 0, MAX_SECONDS)),
+  });
+}
+
+export function readPartyInvite(value: unknown): { commandId: string; nonce: string; replace?: true } {
+  const body = record(value);
+  return defined({ commandId: token(body.commandId), nonce: token(body.nonce), replace: body.replace === true ? true as const : undefined });
 }

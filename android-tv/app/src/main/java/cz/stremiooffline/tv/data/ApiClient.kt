@@ -11,6 +11,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -52,6 +54,7 @@ internal const val SUBTITLE_SYNC_READ_TIMEOUT_S = 105L
 internal const val STATUS_TIMEOUT_S = 5L
 /** The live channel says something at least every twenty seconds. */
 internal const val LIVE_READ_TIMEOUT_S = 45L
+internal const val CLOCK_TIMEOUT_S = 5L
 
 class ApiError(
   val failure: ApiFailure,
@@ -142,6 +145,12 @@ class ApiClient(
   private val subtitleSyncClient = client.newBuilder()
     .readTimeout(SUBTITLE_SYNC_READ_TIMEOUT_S, TimeUnit.SECONDS)
     .build()
+  /** An answer that took longer says nothing about the time any more. */
+  private val clockClient by lazy {
+    client.newBuilder().callTimeout(CLOCK_TIMEOUT_S, TimeUnit.SECONDS).build()
+  }
+  @Volatile private var reportingParty: String? = null
+  private val partyReports = MutableStateFlow(0)
   private val statusClient = client.newBuilder()
     .readTimeout(STATUS_TIMEOUT_S, TimeUnit.SECONDS)
     .callTimeout(STATUS_TIMEOUT_S, TimeUnit.SECONDS)
@@ -1487,18 +1496,17 @@ class ApiClient(
     patch: RemoteItemStatePatch,
   ): RemoteItemStateDto {
     val payload = patchJson.encodeToString(RemoteItemStatePatch.serializer(), patch)
-    return request(
-      Request.Builder().url(address.resolve(remoteStatePath(libraryId, itemId))).patch(payload.toRequestBody(mediaType)).build(),
+    return requestProgress(
+      Request.Builder().url(address.resolve(remoteStatePath(libraryId, itemId))).patch(payload.toRequestBody(mediaType)),
     ).decode<RemoteItemStateDto>() ?: throw ApiError(ApiFailure.Generic)
   }
 
   override suspend fun reportRemotePlayback(libraryId: String, itemId: String, report: RemotePlaybackReport) {
     val payload = json.encodeToString(RemotePlaybackReport.serializer(), report)
-    request(
+    requestProgress(
       Request.Builder()
         .url(address.resolve(remoteItemsPath(libraryId) + "/" + encode(itemId) + "/playing"))
-        .post(payload.toRequestBody(mediaType))
-        .build(),
+        .post(payload.toRequestBody(mediaType)),
     )
   }
 
@@ -1541,12 +1549,14 @@ class ApiClient(
       ProgressRequest.serializer(),
       ProgressRequest(key, position, duration, title, path, poster, addonKey, VersionProgress.writer(remote)?.let { ProgressWriter(it.first, it.second, it.third) }, stableKey, final.takeIf { it }, shuffle.takeIf { it }),
     )
-    request(Request.Builder().url(address.resolve("/api/progress")).post(payload.toRequestBody(mediaType)).build())
+    requestProgress(Request.Builder().url(address.resolve("/api/progress")).post(payload.toRequestBody(mediaType)))
   }
 
-  override fun liveEvents(): Flow<LiveEvent> = callbackFlow {
+  override fun liveEvents(): Flow<LiveEvent> = events("/api/live?receiver=1", LiveEvents::parse)
+
+  private fun <T : Any> events(path: String, parse: (String, String) -> T?): Flow<T> = callbackFlow {
     val call = liveClient.newCall(
-      Request.Builder().url(address.resolve("/api/live?receiver=1")).header("Accept", "text/event-stream").get().build(),
+      Request.Builder().url(address.resolve(path)).header("Accept", "text/event-stream").get().build(),
     )
     call.enqueue(object : okhttp3.Callback {
       override fun onFailure(call: okhttp3.Call, e: IOException) {
@@ -1569,7 +1579,7 @@ class ApiClient(
       }
 
       private fun readLive(response: Response): ApiError? = try {
-        val parser = LiveEventParser()
+        val parser = EventParser(parse)
         val source = response.body.source()
         while (true) {
           val line = source.readUtf8Line() ?: break
@@ -1597,6 +1607,78 @@ class ApiClient(
     )
   }
 
+  override fun partyEvents(id: String): Flow<PartyEvent> = events("/api/live?party=" + encode(id), ::partyEvent)
+
+  override suspend fun liveClock(): Long =
+    requestCancellable(Request.Builder().url(address.resolve("/api/live/clock")).get().build(), logFailure = false, http = clockClient)
+      .decode<PartyClockDto>()?.now ?: throw ApiError(ApiFailure.Generic)
+
+  override suspend fun partiesKnown() {
+    requestCancellable(Request.Builder().url(address.resolve("/api/parties")).get().build(), logFailure = false)
+  }
+
+  override suspend fun startParty(title: LiveTitle, source: String?, position: Double): PartyStartedDto {
+    val payload = progressJson.encodeToString(PartyStartBody.serializer(), PartyStartBody(LiveTitleDto.of(title), source, position))
+    return requestCancellable(Request.Builder().url(address.resolve("/api/parties")).post(payload.toRequestBody(mediaType)).build())
+      .decode() ?: throw ApiError(ApiFailure.Generic)
+  }
+
+  override suspend fun joinParty(nonce: String): String {
+    val payload = json.encodeToString(PartyJoinBody.serializer(), PartyJoinBody(nonce))
+    return requestCancellable(Request.Builder().url(address.resolve("/api/parties/join")).post(payload.toRequestBody(mediaType)).build())
+      .decode<PartyIdDto>()?.id ?: throw ApiError(ApiFailure.Generic)
+  }
+
+  override suspend fun partyCode(id: String): PartyCodeDto =
+    requestCancellable(Request.Builder().url(address.resolve(partyPath(id) + "/code")).post("{}".toRequestBody(mediaType)).build())
+      .decode() ?: throw ApiError(ApiFailure.Generic)
+
+  override suspend fun commandParty(id: String, command: PartyCommand) {
+    val body = when (command) {
+      PartyCommand.Pause -> PartyCommandBody("pause")
+      PartyCommand.Resume -> PartyCommandBody("resume")
+      is PartyCommand.Seek -> PartyCommandBody("seek", command.revision, command.position)
+      is PartyCommand.Next -> PartyCommandBody("next", command.revision)
+    }
+    val payload = progressJson.encodeToString(PartyCommandBody.serializer(), body)
+    requestCancellable(Request.Builder().url(address.resolve(partyPath(id) + "/command")).post(payload.toRequestBody(mediaType)).build())
+  }
+
+  override suspend fun controlParty(id: String, hostOnly: Boolean) {
+    val payload = json.encodeToString(PartyControlBody.serializer(), PartyControlBody(if (hostOnly) "host" else "all"))
+    requestCancellable(Request.Builder().url(address.resolve(partyPath(id))).patch(payload.toRequestBody(mediaType)).build())
+  }
+
+  override suspend fun reportToParty(id: String, revision: Int, status: PartyStatus, duration: Double?) {
+    val payload = progressJson.encodeToString(PartyReportBody.serializer(), PartyReportBody(revision, status.wire, duration))
+    requestCancellable(Request.Builder().url(address.resolve(partyPath(id) + "/member")).put(payload.toRequestBody(mediaType)).build())
+  }
+
+  override suspend fun leaveParty(id: String) {
+    request(Request.Builder().url(address.resolve(partyPath(id) + "/member")).delete().build())
+  }
+
+  override fun reportForParty(id: String?) {
+    reportingParty = id
+  }
+
+  override suspend fun partyReportsSent() {
+    partyReports.first { it == 0 }
+  }
+
+  private fun partyPath(id: String): String = "/api/parties/" + encode(id)
+
+  /** Progress of a title: during a party the server takes it from one device of an account. */
+  private suspend fun requestProgress(request: Request.Builder): String {
+    val party = reportingParty ?: return request(request.build())
+    partyReports.update { it + 1 }
+    try {
+      return request(request.header("x-party", party).build())
+    } finally {
+      partyReports.update { it - 1 }
+    }
+  }
+
   private suspend fun request(request: Request, http: OkHttpClient = client): String {
     val started = System.currentTimeMillis()
     return call(request, http).closing { response ->
@@ -1604,9 +1686,9 @@ class ApiClient(
     }
   }
 
-  private suspend fun requestCancellable(request: Request, logFailure: Boolean = true): String {
+  private suspend fun requestCancellable(request: Request, logFailure: Boolean = true, http: OkHttpClient = client): String {
     val started = System.currentTimeMillis()
-    return callCancellable(request, logFailure).closing { response -> mappedBody(response, started, logFailure) }
+    return callCancellable(request, logFailure, http).closing { response -> mappedBody(response, started, logFailure) }
   }
 
   private suspend fun mappedBody(response: Response, started: Long, logFailure: Boolean = true): String {
@@ -1661,8 +1743,8 @@ class ApiClient(
   private suspend fun call(request: Request, http: OkHttpClient = client): Response =
     call(request, http, logFailure = true)
 
-  private suspend fun callCancellable(request: Request, logFailure: Boolean = true): Response =
-    call(request, client, logFailure)
+  private suspend fun callCancellable(request: Request, logFailure: Boolean = true, http: OkHttpClient = client): Response =
+    call(request, http, logFailure)
 
   private suspend fun call(request: Request, http: OkHttpClient, logFailure: Boolean): Response = suspendCancellableCoroutine { continuation ->
     val started = System.currentTimeMillis()

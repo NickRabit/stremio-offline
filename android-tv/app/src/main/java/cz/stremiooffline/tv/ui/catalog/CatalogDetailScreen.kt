@@ -57,6 +57,7 @@ import cz.stremiooffline.tv.catalog.ProgressKey
 import cz.stremiooffline.tv.catalog.Resume
 import cz.stremiooffline.tv.catalog.ResumeEpisode
 import cz.stremiooffline.tv.catalog.Streams
+import cz.stremiooffline.tv.data.LiveTitle
 import cz.stremiooffline.tv.data.AddonDto
 import cz.stremiooffline.tv.data.ApiError
 import cz.stremiooffline.tv.data.ApiFailure
@@ -344,6 +345,7 @@ fun CatalogDetailScreen(
   // Streams belong to a video; a series asks for nothing until an episode is chosen.
   val streamVideoId = if (isSeries) pick.selectedVideo?.id else meta.id
   val streamsKey = streamVideoId?.let { "$streamType:$it" }
+  val namedTitle = namedTitle(streamType, meta.id, pick.selectedVideo).takeIf { args.backend.catalogue }
   // The key the title's own position (and the source it was played from) is stored under.
   val progressKey = ProgressKey.of(streamType, meta.id, pick.selectedVideo?.id)
 
@@ -1001,6 +1003,7 @@ fun CatalogDetailScreen(
           sourceId = null,
           stableKey = stream.stableKey,
           playedFor = streamVideoId,
+          named = namedTitle,
           poster = args.meta.poster ?: meta.poster,
           catalogue = true,
         ),
@@ -1019,6 +1022,7 @@ fun CatalogDetailScreen(
           sourceId = stream.sourceId,
           stableKey = stream.stableKey,
           playedFor = streamVideoId,
+          named = namedTitle,
           poster = args.meta.poster ?: meta.poster,
           addonKey = args.addonKey ?: stream.addonKey?.takeIf { it.isNotBlank() },
           subtitleType = streamType.takeIf { args.backend.catalogue },
@@ -1178,6 +1182,7 @@ fun CatalogDetailScreen(
             sourceId = null,
             stableKey = stream.stableKey,
             playedFor = streamVideoId,
+            named = namedTitle,
             poster = args.meta.poster ?: meta.poster,
             catalogue = true,
           ),
@@ -1197,6 +1202,7 @@ fun CatalogDetailScreen(
             sourceId = stream.sourceId,
             stableKey = stream.stableKey,
             playedFor = streamVideoId,
+            named = namedTitle,
             poster = args.meta.poster ?: meta.poster,
             addonKey = args.addonKey ?: stream.addonKey?.takeIf { it.isNotBlank() },
             subtitleType = streamType.takeIf { args.backend.catalogue },
@@ -2479,3 +2485,10 @@ internal fun remoteNotice(failed: Boolean, labels: List<String>): String? = when
 internal fun remoteFailureText(labels: List<String>): String =
   if (labels.isEmpty()) stringResource(R.string.media_server_error)
   else stringResource(R.string.media_server_group_failed, labels.joinToString(", "))
+
+/** The title as a phone or another member of a party would open it. */
+internal fun namedTitle(type: String, id: String, episode: VideoDto?): LiveTitle.Title? = when {
+  type != "series" -> LiveTitle.Title(type, id)
+  episode?.season == null || episode.episode == null -> null
+  else -> LiveTitle.Title(type, id, episode.season, episode.episode)
+}

@@ -52,12 +52,21 @@ class PlayerSpeed internal constructor(requested: Float, private val apply: (Flo
     val next = parseSpeed(speed)
     requested = next
     store(next)
-    apply(next)
+    reapply()
   }
 
   fun step(step: Int) = choose(stepSpeed(requested, step))
 
-  internal fun reapply() = apply(requested)
+  /** Watching together goes at the normal speed; the viewer's own comes back afterwards. */
+  internal var locked = false
+    set(on) {
+      if (field == on) return
+      field = on
+      reapply()
+    }
+  internal val wanted: Float get() = if (locked) 1f else requested
+
+  internal fun reapply() = apply(wanted)
 }
 
 /**
@@ -87,7 +96,7 @@ fun rememberPlayerSpeed(player: Player): PlayerSpeed {
       }
 
       override fun onTimelineChanged(timeline: Timeline, reason: Int) {
-        if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED && player.playbackParameters.speed != speed.requested) speed.reapply()
+        if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED && player.playbackParameters.speed != speed.wanted) speed.reapply()
       }
     }
     player.addListener(listener)

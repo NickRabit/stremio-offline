@@ -3,7 +3,7 @@ import type { MediaServerKindCapabilities } from "./media-server-kinds";
 import { noteServerVersion } from "./app-update";
 import { childRefuses, childSession } from "./child-policy";
 import type { SaveTarget } from "./save-target";
-import type { StatsActivityPage, ActiveStream, ActivityItem, CalendarItem, UndatedCalendarItem, BulkDownloadOrigin, BulkPrepareResponse, ClientLogBundle, ClientLogSummary, Diagnostics, BuildInfo, AuthStatus, Avatar, StatsSummary, AdminRemoteLibrary, Addon, AddonDownloadSettings, AddonOrdersView, Capabilities, Catalog, CatalogSearchPollResult, CatalogSearchRequest, CatalogSearchSnapshot, DesktopRecoveryKey, DesktopRecoveryKeyStatus, DeviceList, Download, DownloadBulkAction, DownloadBulkResponse, DownloadRules, DownloadSelection, DownloadSnapshot, FavoriteFilter, FavoriteItem, FilmSeriesResponse, FollowDefaults, FollowEpisodeRow, FollowPreview, FollowStartMode, FollowView, Inspection, BrowseResult, IdentityPreview, IntroSegments, LibraryFolder, LibraryMatchResult, LibraryOp, LibraryOpsState, ListItemView, ListSort, ListSummary, MarkWatchedRequest, MediaServerConnection, MediaServerProvider, NewEpisode, PlexPin, PlexPinStatus, NotificationAdminView, NotificationKind, NotificationSettingsView, PairingApproved, PairingInspection, PairingStart, PersonFilmography, PersonHit, ProfileSelection, ProfilesAnswer, ProgressEntry, ProviderLibrary, PushSaveBody, RemoteBrowseMode, RemoteBrowseOrder, RemoteBrowseSort, RemoteHomeCard, RemoteItem, RemoteItemPage, RemoteItemState, RemoteItemType, RemoteLibrary, ResumeCard, ResumeFilter, UserViews, WatchlistEntry, WatchedTitleAnswer, TitleStatus, TitleStatusAnswer, GrantBrowse, LibraryEstimate, LibraryGrant, LibrarySummary, LibraryType, LibraryView, LiveAction, LiveResult, LiveTelevision, LiveTitle, SplitPlan, Meta, PlaybackSession, PlaybackStatus, ScanState, SearchMemberPage, SearchPollResult, SearchPreferences, SearchResult, SearchSnapshot, SearchStartBody, SearchState, SearchableCatalog, SeasonRatings, SiteLink, SuggestionRow, Session, Settings, SettingsBackup, SettingsPatch, SettingsView, SourceProfile, AdminSourceProfile, Stream, Subtitle, TitleExtras, TrackerConnectStatus, TrackerOverview, Trailer, TvUpdateRequest, TwoFactorAppSetup, TwoFactorSetup, TwoFactorStatus, UserAccount, UserPermissions, UserRole, RenamePlanRow, SignInOutcome, SignInSummary, SignInPage, BanRule, AllowEntry, SignInRules, SignInLock, BanDuration, Unavailable, RemoteQualitySetting } from "./types";
+import type { StatsActivityPage, ActiveStream, ActivityItem, CalendarItem, UndatedCalendarItem, BulkDownloadOrigin, BulkPrepareResponse, ClientLogBundle, ClientLogSummary, Diagnostics, BuildInfo, AuthStatus, Avatar, StatsSummary, AdminRemoteLibrary, Addon, AddonDownloadSettings, AddonOrdersView, Capabilities, Catalog, CatalogSearchPollResult, CatalogSearchRequest, CatalogSearchSnapshot, DesktopRecoveryKey, DesktopRecoveryKeyStatus, DeviceList, Download, DownloadBulkAction, DownloadBulkResponse, DownloadRules, DownloadSelection, DownloadSnapshot, FavoriteFilter, FavoriteItem, FilmSeriesResponse, FollowDefaults, FollowEpisodeRow, FollowPreview, FollowStartMode, FollowView, Inspection, BrowseResult, IdentityPreview, IntroSegments, LibraryFolder, LibraryMatchResult, LibraryOp, LibraryOpsState, ListItemView, ListSort, ListSummary, MarkWatchedRequest, MediaServerConnection, MediaServerProvider, NewEpisode, PlexPin, PlexPinStatus, NotificationAdminView, NotificationKind, NotificationSettingsView, PairingApproved, PairingInspection, PairingStart, PersonFilmography, PersonHit, ProfileSelection, ProfilesAnswer, ProgressEntry, ProviderLibrary, PushSaveBody, RemoteBrowseMode, RemoteBrowseOrder, RemoteBrowseSort, RemoteHomeCard, RemoteItem, RemoteItemPage, RemoteItemState, RemoteItemType, RemoteLibrary, ResumeCard, ResumeFilter, UserViews, WatchlistEntry, WatchedTitleAnswer, TitleStatus, TitleStatusAnswer, GrantBrowse, LibraryEstimate, LibraryGrant, LibrarySummary, LibraryType, LibraryView, LiveAction, LiveResult, LiveTelevision, LiveTitle, PartyCommand, PartyListed, PartyPreview, PartyStatus, PartyTimeline, SplitPlan, Meta, PlaybackSession, PlaybackStatus, ScanState, SearchMemberPage, SearchPollResult, SearchPreferences, SearchResult, SearchSnapshot, SearchStartBody, SearchState, SearchableCatalog, SeasonRatings, SiteLink, SuggestionRow, Session, Settings, SettingsBackup, SettingsPatch, SettingsView, SourceProfile, AdminSourceProfile, Stream, Subtitle, TitleExtras, TrackerConnectStatus, TrackerOverview, Trailer, TvUpdateRequest, TwoFactorAppSetup, TwoFactorSetup, TwoFactorStatus, UserAccount, UserPermissions, UserRole, RenamePlanRow, SignInOutcome, SignInSummary, SignInPage, BanRule, AllowEntry, SignInRules, SignInLock, BanDuration, Unavailable, RemoteQualitySetting } from "./types";
 import type { HomeLayoutResponse, HomeResponse, HomeRowId } from "../../server/src/home";
 import { deviceName } from "./device-name";
 import { markSignedOut } from "./signed-out-notice";
@@ -50,6 +50,22 @@ export interface ProgressPayload {
   /** This was a random-run play, so the server leaves the series marker alone. */
   shuffle?: true;
 }
+
+/** The party this device plays in. The server takes the progress of one device per account from it,
+ *  and has to know which reports those are. */
+let reportingParty: string | undefined;
+const partyReports = new Set<Promise<unknown>>();
+export const reportForParty = (id: string | undefined) => { reportingParty = id; };
+const partyHeader = (): Record<string, string> => reportingParty ? { "x-party": reportingParty } : {};
+const reported = <T,>(report: Promise<T>): Promise<T> => {
+  if (reportingParty) {
+    partyReports.add(report);
+    const done = () => { partyReports.delete(report); };
+    void report.then(done, done);
+  }
+  return report;
+};
+export const partyReportsSent = () => Promise.allSettled([...partyReports]);
 
 export interface ShuffleItem {
   path?: string;
@@ -669,12 +685,12 @@ export const api = {
   saveProgressOnUnload: (payload: ProgressPayload) => {
     if (childBlocks("POST", "/api/progress")) return;
     void fetch("/api/progress", {
-      method: "POST", keepalive: true, headers: { "content-type": "application/json" }, body: JSON.stringify(payload),
+      method: "POST", keepalive: true, headers: { "content-type": "application/json", ...partyHeader() }, body: JSON.stringify(payload),
     }).catch(() => undefined);
   },
   progressOf: (key: string, signal?: AbortSignal) => request<ProgressEntry | null>(`/api/progress/${encodeURIComponent(key)}`, { signal }),
   saveProgress: (payload: ProgressPayload) =>
-    request<void>("/api/progress", { method: "POST", body: JSON.stringify(payload) }),
+    reported(request<void>("/api/progress", { method: "POST", headers: partyHeader(), body: JSON.stringify(payload) })),
   clearProgress: () => request<void>("/api/progress", { method: "DELETE" }),
   watchedTitle: (type: "movie" | "series", id: string) =>
     request<WatchedTitleAnswer>(`/api/watched/title/${type}/${encodeURIComponent(id)}`),
@@ -760,6 +776,24 @@ export const api = {
     request<{ result: LiveResult }>(`/api/live/targets/${encodeURIComponent(id)}/play`, { method: "POST", body: JSON.stringify(body) }),
   controlTelevision: (id: string, body: { commandId: string; playId: string } & LiveAction) =>
     request<{ result: LiveResult }>(`/api/live/targets/${encodeURIComponent(id)}/command`, { method: "POST", body: JSON.stringify(body) }),
+  inviteTelevision: (id: string, body: { commandId: string; nonce: string; replace?: true }) =>
+    request<{ result: LiveResult }>(`/api/live/targets/${encodeURIComponent(id)}/join`, { method: "POST", body: JSON.stringify(body) }),
+  liveClock: () => request<{ now: number }>("/api/live/clock", { timeoutMs: 5_000 }),
+  partyStreamUrl: (id: string) => `/api/live?party=${encodeURIComponent(id)}`,
+  parties: () => request<{ parties: PartyListed[] }>("/api/parties"),
+  startParty: (body: { title: LiveTitle; source?: string; position?: number }) =>
+    request<{ id: string; code: string; expiresIn: number }>("/api/parties", { method: "POST", body: JSON.stringify(body) }),
+  inspectParty: (wanted: { code: string } | { id: string }, signal?: AbortSignal) =>
+    request<PartyPreview>("/api/parties/inspect", { method: "POST", body: JSON.stringify(wanted), signal }),
+  joinParty: (nonce: string) => request<{ id: string }>("/api/parties/join", { method: "POST", body: JSON.stringify({ nonce }) }),
+  partyCode: (id: string) => request<{ code: string; expiresIn: number }>(`/api/parties/${encodeURIComponent(id)}/code`, { method: "POST" }),
+  changeParty: (id: string, body: { control?: "all" | "host"; revision?: number; title?: LiveTitle; source?: string; position?: number }) =>
+    request<void>(`/api/parties/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(body) }),
+  commandParty: (id: string, command: PartyCommand) =>
+    request<{ timeline: PartyTimeline }>(`/api/parties/${encodeURIComponent(id)}/command`, { method: "POST", body: JSON.stringify(command) }),
+  reportToParty: (id: string, body: { revision: number; status: PartyStatus; duration?: number }) =>
+    request<{ timeline: PartyTimeline }>(`/api/parties/${encodeURIComponent(id)}/member`, { method: "PUT", body: JSON.stringify(body) }),
+  leaveParty: (id: string) => request<void>(`/api/parties/${encodeURIComponent(id)}/member`, { method: "DELETE" }),
   requestDeviceUpdate: (id: string) =>
     request<{ request: TvUpdateRequest }>(`/api/auth/devices/${encodeURIComponent(id)}/update-request`, {
       method: "POST", body: "{}",
@@ -925,19 +959,19 @@ export const api = {
   remoteState: (libraryId: string, itemId: string, signal?: AbortSignal) =>
     request<RemoteItemState>(`/api/remote-libraries/${encodeURIComponent(libraryId)}/items/${encodeURIComponent(itemId)}/state`, { signal }),
   saveRemoteState: (libraryId: string, itemId: string, body: { position?: number; duration?: number; favorite?: boolean; watched?: boolean; mediaSourceId?: string; final?: true }) =>
-    request<RemoteItemState>(`/api/remote-libraries/${encodeURIComponent(libraryId)}/items/${encodeURIComponent(itemId)}/state`, { method: "PATCH", body: JSON.stringify(body) }),
+    reported(request<RemoteItemState>(`/api/remote-libraries/${encodeURIComponent(libraryId)}/items/${encodeURIComponent(itemId)}/state`, { method: "PATCH", headers: partyHeader(), body: JSON.stringify(body) })),
   /** The page is going away: a keepalive PATCH outlives it, so the last position still lands. */
   saveRemoteStateOnUnload: (libraryId: string, itemId: string, body: { position?: number; duration?: number; mediaSourceId?: string; final?: true }) => {
     const url = `/api/remote-libraries/${encodeURIComponent(libraryId)}/items/${encodeURIComponent(itemId)}/state`;
     if (childBlocks("PATCH", url)) return;
-    void fetch(url, { method: "PATCH", keepalive: true, headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).catch(() => undefined);
+    void fetch(url, { method: "PATCH", keepalive: true, headers: { "content-type": "application/json", ...partyHeader() }, body: JSON.stringify(body) }).catch(() => undefined);
   },
   reportRemotePlayback: (libraryId: string, itemId: string, body: { mediaSourceId: string; position: number; paused: boolean; event: "start" | "progress" | "stop"; playId?: string }) =>
-    request<void>(`/api/remote-libraries/${encodeURIComponent(libraryId)}/items/${encodeURIComponent(itemId)}/playing`, { method: "POST", body: JSON.stringify(body) }),
+    reported(request<void>(`/api/remote-libraries/${encodeURIComponent(libraryId)}/items/${encodeURIComponent(itemId)}/playing`, { method: "POST", headers: partyHeader(), body: JSON.stringify(body) })),
   reportRemotePlaybackOnUnload: (libraryId: string, itemId: string, body: { mediaSourceId: string; position: number; paused: boolean; event: "start" | "progress" | "stop"; playId?: string }) => {
     const url = `/api/remote-libraries/${encodeURIComponent(libraryId)}/items/${encodeURIComponent(itemId)}/playing`;
     if (childBlocks("POST", url)) return;
-    void fetch(url, { method: "POST", keepalive: true, headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).catch(() => undefined);
+    void fetch(url, { method: "POST", keepalive: true, headers: { "content-type": "application/json", ...partyHeader() }, body: JSON.stringify(body) }).catch(() => undefined);
   },
 };
 
