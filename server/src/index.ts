@@ -116,7 +116,7 @@ import { defaultDownloadSettings } from "./naming.js";
 import { AppError, classifyError, explainedError, failureText, messageKeyOf } from "./errors.js";
 import { applyEnvPasswordReset } from "./env-reset.js";
 import { accessLost, contentOf, Revocations, type AccessClaim, type AccessNeed, type ActiveTransfer, type StopContentOptions } from "./revocation.js";
-import { automaticMetadataEnabled, carveOuts, queuedArtworkKey, isInside, libraryFor, libraryPath, libraryVisible, withProbedAccess, parseLibraryPath, playingUnder, posixBase, posixDir, posixJoin, realAncestor, realTarget, relativeWithin, resolveLibraryPath, toFs, toPosix, visibleLibraries, type LibraryRecord, type LibraryType, type RootGrant, type Viewer } from "./libraries.js";
+import { automaticMetadataEnabled, carveOuts, queuedArtworkKey, isInside, libraryFor, libraryPath, libraryVisible, oncePerLibrary, withProbedAccess, parseLibraryPath, playingUnder, posixBase, posixDir, posixJoin, realAncestor, realTarget, relativeWithin, resolveLibraryPath, toFs, toPosix, visibleLibraries, type LibraryRecord, type LibraryType, type RootGrant, type Viewer } from "./libraries.js";
 import { envGrants, grantView, mergeGrants } from "./library-grants.js";
 import { migrateStateFile } from "./library-migrate.js";
 import { LibraryMetaStore } from "./library-meta-store.js";
@@ -1843,6 +1843,9 @@ const nestedHiddenTest = (library: LibraryRecord, viewer: Viewer | undefined): (
 };
 const nestedHidden = (library: LibraryRecord, relative: string, viewer: Viewer | undefined): boolean =>
   nestedHiddenTest(library, viewer)(relative);
+/** `nestedHidden` for one synchronous pass over a listing. Made after the last await: it keeps
+ *  what the viewer may see from the first title it is asked about. */
+const nestedHiddenPass = (viewer: Viewer | undefined) => oncePerLibrary((library) => nestedHiddenTest(library, viewer));
 /** The library a key names, with the key's part below it. A key without a library id is
  *  the single-library pass-through; `singleLibrary` throws if there is no such library.
  *
@@ -2202,11 +2205,12 @@ const maintenance = createMaintenance({
 const localCopiesForViewer = async (type: string, id: string, viewer: Viewer) => {
   const visible = visibleLibraries(store.libraries(), viewer);
   const [files, units] = await Promise.all([libraryFiles({ stale: true }), libraryUnits({ stale: true })]);
+  const hidden = nestedHiddenPass(viewer);
   const records = Object.fromEntries(Object.entries(metaStore.qualifiedMeta())
     .filter(([key]) => {
       const parsed = parseLibraryPath(key);
       const library = parsed ? libraryFor(visible, parsed.libraryId) : undefined;
-      return Boolean(parsed && library && !nestedHidden(library, parsed.relative, viewer));
+      return Boolean(parsed && library && !hidden(library, parsed.relative));
     }));
   const apiKey = store.settings().tmdbApiKey;
   const titleIds = await localTitleIds(type, id, records, apiKey ? { apiKey, language: "en" } : undefined);
@@ -2222,11 +2226,12 @@ const tvAddonLibraryTitles = async (viewer: Viewer) => {
   const byId = new Map(visible.map((library) => [library.id, library]));
   const [files, units] = await Promise.all([libraryFiles({ stale: true }), libraryUnits({ stale: true })]);
   const records = metaStore.qualifiedMeta();
+  const hidden = nestedHiddenPass(viewer);
   const newest = new Map<string, string>();
   for (const file of files) {
     const parsed = parseLibraryPath(file.relative);
     const library = parsed ? byId.get(parsed.libraryId) : undefined;
-    if (!parsed || !library || nestedHidden(library, parsed.relative, viewer)) continue;
+    if (!parsed || !library || hidden(library, parsed.relative)) continue;
     const unit = unitFor(file.relative, units);
     if (!unit || !isPathWithin(file.relative, unit.key)) continue;
     const current = newest.get(unit.key);
@@ -2235,7 +2240,7 @@ const tvAddonLibraryTitles = async (viewer: Viewer) => {
   return units.flatMap((unit) => {
     const parsed = parseLibraryPath(unit.key);
     const library = parsed ? byId.get(parsed.libraryId) : undefined;
-    if (!parsed || !library || nestedHidden(library, parsed.relative, viewer)) return [];
+    if (!parsed || !library || hidden(library, parsed.relative)) return [];
     const record = knownTitleForUnit(unit, records);
     const filename = posixBase(unit.relative);
     const label = isVideo(filename) ? filename.replace(/\.[^.]+$/, "") : filename;
@@ -2261,10 +2266,11 @@ const tvAddonTitleFiles = async (key: string, viewer: Viewer) => {
   const unit = unitFor(key, units);
   const known = knownTitleForUnit(unit, records);
   const series = known?.type === "series" || unit?.kind === "series";
+  const hidden = nestedHiddenPass(viewer);
   return files.flatMap((file) => {
     const own = parseLibraryPath(file.relative);
     if (!own || own.libraryId !== library.id || !isVideo(posixBase(file.relative))
-      || !isPathWithin(file.relative, key) || nestedHidden(library, own.relative, viewer)) return [];
+      || !isPathWithin(file.relative, key) || hidden(library, own.relative)) return [];
     const record = records[file.relative]?.id ? records[file.relative] : undefined;
     const numbers = series ? episodeNumberOf(file.relative, record, { loose: true }) : undefined;
     return [{
