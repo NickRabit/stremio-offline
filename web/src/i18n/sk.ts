@@ -420,6 +420,7 @@ export const sk: Catalog = {
   "player.sourceKept": "Zdroj sa nepodarilo spustiť. Pôvodný hrá ďalej.",
   "player.playbackFailed": "Prehrávanie zlyhalo: {details} ({type})",
   "player.sourceStoppedEarly": "Zdroj prestal posielať film pred jeho koncom.",
+  "player.slowSource": "Načítanie trvá dlhšie ako zvyčajne.",
   "player.chooseOtherSource": "Vybrať iný zdroj",
   "player.noHls": "Tento prehliadač nedokáže prehrávať HLS.",
   "player.browserRefused": "Prehliadač nemohol prehrať tento stream.",

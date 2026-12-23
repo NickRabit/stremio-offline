@@ -471,6 +471,7 @@ export const en = {
   "player.sourceKept": "The source could not be started. The original keeps playing.",
   "player.playbackFailed": "Playback failed: {details} ({type})",
   "player.sourceStoppedEarly": "The source stopped sending the film before its end.",
+  "player.slowSource": "This is taking longer than usual.",
   "player.chooseOtherSource": "Choose another source",
   "player.noHls": "This browser cannot play HLS.",
   "player.browserRefused": "The browser could not play this stream.",

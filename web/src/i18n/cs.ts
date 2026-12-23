@@ -466,6 +466,7 @@ export const cs: Catalog = {
   "player.sourceKept": "Zdroj se nepodařilo spustit. Hraje dál původní.",
   "player.playbackFailed": "Přehrávání selhalo: {details} ({type})",
   "player.sourceStoppedEarly": "Zdroj přestal posílat film před jeho koncem.",
+  "player.slowSource": "Načítání trvá déle než obvykle.",
   "player.chooseOtherSource": "Vybrat jiný zdroj",
   "player.noHls": "Tento prohlížeč neumí přehrát HLS.",
   "player.browserRefused": "Prohlížeč tenhle stream nepřehrál.",

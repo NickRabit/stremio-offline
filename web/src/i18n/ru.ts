@@ -420,6 +420,7 @@ export const ru: Catalog = {
   "player.sourceKept": "Не удалось запустить источник. Продолжается исходный.",
   "player.playbackFailed": "Не удалось воспроизвести: {details} ({type})",
   "player.sourceStoppedEarly": "Источник перестал передавать фильм до его конца.",
+  "player.slowSource": "Загрузка длится дольше обычного.",
   "player.chooseOtherSource": "Выбрать другой источник",
   "player.noHls": "Этот браузер не может воспроизводить HLS.",
   "player.browserRefused": "Браузеру не удалось воспроизвести этот поток.",

@@ -420,6 +420,7 @@ export const de: Catalog = {
   "player.sourceKept": "Die Quelle konnte nicht gestartet werden. Die bisherige läuft weiter.",
   "player.playbackFailed": "Wiedergabe fehlgeschlagen: {details} ({type})",
   "player.sourceStoppedEarly": "Die Quelle hat den Film vor seinem Ende nicht mehr gesendet.",
+  "player.slowSource": "Das Laden dauert länger als gewöhnlich.",
   "player.chooseOtherSource": "Andere Quelle wählen",
   "player.noHls": "Dieser Browser kann HLS nicht abspielen.",
   "player.browserRefused": "Der Browser konnte diesen Stream nicht abspielen.",

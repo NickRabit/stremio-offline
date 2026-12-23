@@ -420,6 +420,7 @@ export const es: Catalog = {
   "player.sourceKept": "No se pudo iniciar la fuente. Sigue la original.",
   "player.playbackFailed": "Error de reproducción: {details} ({type})",
   "player.sourceStoppedEarly": "La fuente dejó de enviar la película antes del final.",
+  "player.slowSource": "La carga tarda más de lo habitual.",
   "player.chooseOtherSource": "Elegir otra fuente",
   "player.noHls": "Este navegador no puede reproducir HLS.",
   "player.browserRefused": "El navegador no pudo reproducir esta transmisión.",

@@ -420,6 +420,7 @@ export const fr: Catalog = {
   "player.sourceKept": "Impossible de lancer la source. L’originale continue.",
   "player.playbackFailed": "Échec de la lecture : {details} ({type})",
   "player.sourceStoppedEarly": "La source a cessé d'envoyer le film avant sa fin.",
+  "player.slowSource": "Le chargement prend plus de temps que d'habitude.",
   "player.chooseOtherSource": "Choisir une autre source",
   "player.noHls": "Ce navigateur ne peut pas lire HLS.",
   "player.browserRefused": "Le navigateur n'a pas pu lire ce flux.",

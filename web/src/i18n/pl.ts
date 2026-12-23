@@ -420,6 +420,7 @@ export const pl: Catalog = {
   "player.sourceKept": "Nie udało się uruchomić źródła. Nadal odtwarzane jest poprzednie.",
   "player.playbackFailed": "Odtwarzanie nie powiodło się: {details} ({type})",
   "player.sourceStoppedEarly": "Źródło przestało wysyłać film przed jego końcem.",
+  "player.slowSource": "Wczytywanie trwa dłużej niż zwykle.",
   "player.chooseOtherSource": "Wybierz inne źródło",
   "player.noHls": "Ta przeglądarka nie może odtwarzać plików HLS.",
   "player.browserRefused": "Przeglądarka nie mogła odtworzyć tego strumienia.",
