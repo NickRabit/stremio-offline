@@ -1691,6 +1691,7 @@ img.broken{visibility:hidden}
 .user-edit-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .user-edit-field{display:grid;gap:6px;min-width:0}
 .user-edit-field>span{font-size:11px;font-weight:700;color:var(--muted)}
+.user-edit-field>small{color:var(--muted);font-size:11px;font-weight:400;line-height:1.45}
 .user-edit-password{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:8px}
 .user-edit-password button{white-space:nowrap}
 .user-edit-danger{display:grid;gap:8px;margin-top:4px;padding-top:12px;border-top:1px solid var(--line)}

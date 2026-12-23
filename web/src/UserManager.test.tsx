@@ -925,13 +925,14 @@ it("creates an administrator without any grant writes", async () => {
 });
 
 it("a grant that fails after creation opens the account instead of creating it twice", async () => {
-  const onError = vi.fn();
+  const said: string[] = [];
+  const onError = vi.fn(() => { said.push("error"); });
   const posts: string[] = [];
   const users = [account()];
   const libraries = [library({ id: "lib_ab12cd34", name: "Films", visibleTo: [] })];
   const remoteLibraries = [remoteLibrary({ id: "rlib_a", name: "Remote clips", allowedUsers: [] })];
   await mount({
-    session: admin, users, libraries, remoteLibraries, onError,
+    session: admin, users, libraries, remoteLibraries, onError, onNotify: (message: string) => { said.push(message); },
     onWrite: (url, body) => {
       if (url === "/api/users") {
         posts.push(url);
@@ -954,6 +955,7 @@ it("a grant that fails after creation opens the account instead of creating it t
 
   expect(posts, "the account is made once, whatever the grants do").toEqual(["/api/users"]);
   expect(onError).toHaveBeenCalledTimes(1);
+  expect(said, "the last thing said wins, so the refusal comes last").toEqual(["Account created.", "error"]);
   expect([...host.querySelectorAll("button")].some((button) => button.textContent?.trim() === "Create account"),
     "the dialog edits the account that exists, so it cannot be created again").toBe(false);
   expect(host.querySelector(".identify-head h2")?.textContent).toBe("carol");

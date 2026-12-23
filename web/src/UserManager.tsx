@@ -403,9 +403,9 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
           await attempt(async () => onAddonUpdated(await api.updateAddon(addon.key, { allowedUsers: [...new Set([...(addon.allowedUsers ?? []), created.id])] })));
         }
       }
-      if (failures.length) onError(failures[0]);
       await onCreated(created);
       onNotify(t("users.added"));
+      if (failures.length) onError(failures[0]);
       return;
     }
     if (!account) return;

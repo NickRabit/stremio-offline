@@ -1048,6 +1048,26 @@ describe("title detail from the catalogue", () => {
     expect(remoteStreamCalls).toEqual([]);
   });
 
+  it("shows a success that follows an error instead of leaving the error up", async () => {
+    await openHeatDetail();
+    const answer = globalThis.fetch;
+    let refused = false;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (!refused && init?.method === "POST" && String(input).includes("/api/watchlist")) {
+        refused = true;
+        return Promise.resolve(json({ error: "The disk is busy." }, 500));
+      }
+      return answer(input, init);
+    }));
+    const star = () => [...host.querySelectorAll<HTMLButtonElement>(".view-title-detail button")]
+      .find((button) => /Add to favorites/.test(`${button.getAttribute("aria-label")} ${button.textContent}`))!;
+    await act(async () => { star().click(); });
+    await until(() => host.querySelector(".toast.error")?.textContent?.includes("The disk is busy.") ?? false);
+    await act(async () => { star().click(); });
+    await until(() => host.querySelector(".toast")?.textContent?.includes("Added to favorites.") ?? false);
+    expect(host.querySelector(".toast.error")).toBeNull();
+  });
+
   it("asks for extras again after a download lands in a library", async () => {
     downloadMode = "downloading";
     await openCatalog();

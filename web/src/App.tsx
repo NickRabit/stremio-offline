@@ -895,7 +895,7 @@ export function App() {
     setLibraryScan(state);
     if (state.status === "completed" && scanWanted.current) {
       scanWanted.current = false;
-      notify(t("library.scanDone", { matched: state.matched, skipped: state.skipped, failed: state.failed }));
+      notify(t("library.scanDone", { matched: state.matched, skipped: state.skipped, failed: state.failed }), true);
       setScanEpoch((value) => value + 1);
       clearTitleExtrasCache();
       clearSeasonRatingsCache();
@@ -1240,7 +1240,9 @@ export function App() {
       presentGallery(images.map(localGalleryImage));
     } catch (error) { fail(error); }
   };
-  const notify = (text: string) => { setMessage(text); clearTimeout(messageTimer.current); messageTimer.current = window.setTimeout(() => setMessage(""), 3200); };
+  /** The last thing said wins: a success hidden under the error before it would read as another
+   *  failure. News from the background leaves an error of the person's own doing in place. */
+  const notify = (text: string, background = false) => { if (!background) setError(""); setMessage(text); clearTimeout(messageTimer.current); messageTimer.current = window.setTimeout(() => setMessage(""), 3200); };
   useEffect(() => {
     if (!session || session.mustChangePassword || session.twoFactorSetupRequired) return;
     let text = "";
@@ -1806,10 +1808,10 @@ export function App() {
       for (const job of jobs) {
         const previous = jobStatus.current.get(job.id);
         if (previous === "waiting" && job.status !== "waiting" && job.status !== "paused" && job.status !== "failed") {
-          notify(t("downloads.debridReady", { title: job.title }));
+          notify(t("downloads.debridReady", { title: job.title }), true);
         }
         if (previous && previous !== "completed" && job.status === "completed") {
-          notify(t("downloads.inLibrary", { title: job.title }));
+          notify(t("downloads.inLibrary", { title: job.title }), true);
           clearTitleExtrasCache();
           clearSeasonRatingsCache();
           clearFilmSeriesCache();
@@ -1822,7 +1824,7 @@ export function App() {
     const drainNotice = Array.isArray(snapshot)
       ? null
       : session ? queueDrainNotice(snapshot.drain ?? null, session.username, lastDrainNotified) : null;
-    if (drainNotice) notify(drainNotice);
+    if (drainNotice) notify(drainNotice, true);
     downloadsSeen.current = true;
     setDownloadsKnown(true);
     jobStatus.current = new Map(jobs.map((job) => [job.id, job.status]));
