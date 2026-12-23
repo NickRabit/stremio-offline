@@ -24,6 +24,8 @@
      grid items and stack into a column. Portrait narrows it to six columns further down. */
   .browse-fold-inner{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:8px;min-width:0}
   .browse-fold-inner .search-input{flex:1 1 170px;min-width:0}
+  /* The fields give way first: at their natural width one button was left alone on a second row. */
+  .library-page .browse-fold>.browse-fold-inner>select{flex:1 1 110px}
   .fold>*{min-height:0;overflow:hidden;transition:padding .34s cubic-bezier(.22,.7,.26,1),border-width .34s cubic-bezier(.22,.7,.26,1)}
   .catalog-view .catalog-head{flex:0 0 auto}
   .catalog-view .fold{margin-bottom:9px}
@@ -1237,8 +1239,8 @@ img.broken{visibility:hidden}
 .library-maintenance-actions{display:none;position:absolute;right:0;top:calc(100% + 8px);z-index:10;width:max-content;max-width:calc(calc(100vw / var(--ui-scale, 1)) - 64px);padding:6px;border:1px solid var(--line);border-radius:10px;background:var(--panel2);box-shadow:0 12px 30px #0009}
 .library-maintenance-actions.open{display:grid}
 .library-page .library-maintenance-actions button{justify-content:flex-start;text-align:left;font-size:12px;border:0;background:transparent}
-.library-page .library-maintenance-actions button:hover{background:#ffffff10}@media(max-width:700px){
-  /* Portrait has room for six columns of controls and no more. */
+.library-page .library-maintenance-actions button:hover{background:#ffffff10}@media(max-width:700px),(max-width:800px) and (max-height:500px) and (orientation:landscape){
+  /* Portrait and a small phone on its side have room for six columns of controls and no more. */
   .library-page .browse-fold-inner{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
   .library-page .browse-fold-inner .search-input{grid-column:1/4;min-width:0}
   .library-page .browse-fold-inner>select{grid-column:4/-1}

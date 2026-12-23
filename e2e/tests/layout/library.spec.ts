@@ -311,3 +311,18 @@ test("a tile menu opens inside the screen in every column", async ({ page }) => 
     await expect(menu).toHaveCount(0);
   }
 });
+
+test("no library tool is left alone on a row of its own", async ({ page }) => {
+  await page.route("**/api/library/browse?*", (route) => {
+    const path = new URL(route.request().url()).searchParams.get("path") || "";
+    return route.fulfill({ json: { path, items: path ? [episode] : [folder, file] } });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Knihovna", exact: true }).click();
+  await page.locator(".browse-grid .library-open").first().click();
+  await expect(page.locator(".browse-fold .status-filter")).toBeVisible();
+  const tools = await page.locator(".browse-fold-inner>*").evaluateAll((nodes) => nodes
+    .map((node) => Math.round(node.getBoundingClientRect().top)).filter((top) => top > 0));
+  expect(tools.length).toBeGreaterThan(5);
+  expect(tools.filter((top) => tools.filter((other) => Math.abs(other - top) < 12).length === 1)).toEqual([]);
+});
