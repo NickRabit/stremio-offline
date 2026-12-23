@@ -539,7 +539,8 @@ export const api = {
   views: () => request<UserViews>("/api/views"),
   updateViews: (patch: Partial<UserViews>) => request<UserViews>("/api/views", { method: "PATCH", body: JSON.stringify(patch) }),
   exportSettings: () => request<SettingsBackup>("/api/settings/export"),
-  importSettings: (backup: unknown) => request<{ settings: Settings; addons: Addon[]; remapped: number }>("/api/settings/import", { method: "POST", body: JSON.stringify(backup), timeoutMs: 120_000 }),
+  /** `skipMissing` restores without the addons that do not answer; otherwise they stop it. */
+  importSettings: (backup: unknown, skipMissing = false) => request<{ settings: Settings; addons: Addon[]; remapped: number }>(`/api/settings/import${skipMissing ? "?skipMissing=1" : ""}`, { method: "POST", body: JSON.stringify(backup), timeoutMs: 120_000 }),
   languages: () => request<Array<{ code: string; name: string }>>("/api/languages"),
   inspect: (stream: Stream, signal?: AbortSignal) => request<Inspection>("/api/inspect", {
     method: "POST",

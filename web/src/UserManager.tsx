@@ -4,6 +4,7 @@ import { useDialogFocus } from "./dialog-focus";
 import { useDialogViewport } from "./dialog-viewport";
 import { UserDevicesDialog } from "./DeviceList";
 import { api } from "./api";
+import { askConfirm } from "./confirm-dialog";
 import { t, localeTag, useI18n } from "./i18n";
 import { mediaServerLabel } from "./media-server-kinds";
 import { useRovingTabs } from "./use-roving-tabs";
@@ -118,7 +119,7 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
     }));
 
   const remove = async (account: UserAccount) => {
-    if (!confirm(t("users.deleteConfirm", { name: account.username }))) return;
+    if (!await askConfirm(t("users.deleteConfirm", { name: account.username }), t("common.delete"))) return;
     setBusy(true);
     try {
       await api.deleteUser(account.id);
@@ -132,7 +133,7 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
   };
 
   const unlock = async (account: UserAccount) => {
-    if (!confirm(t("users.unlockConfirm", { name: account.username }))) return;
+    if (!await askConfirm(t("users.unlockConfirm", { name: account.username }), t("users.unlockSignIn"), false)) return;
     setBusy(true);
     try {
       await api.unlockSignIn(account.id);
@@ -307,15 +308,15 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
   const locked = Boolean(account && isLastAdmin(account, accounts));
   const self = Boolean(account && sameName(account.username, session.username));
   const trakt = account?.trackers?.find((tracker) => tracker.provider === "trakt");
-  const resetTwoFactor = () => {
-    if (!account || !confirm(t("users.twoFactorResetConfirm", { name: account.username }))) return;
+  const resetTwoFactor = async () => {
+    if (!account || !await askConfirm(t("users.twoFactorResetConfirm", { name: account.username }), t("users.twoFactorReset"))) return;
     void run(async () => {
       onUpdated(await api.disableUserTwoFactor(account.id));
       onNotify(t("users.twoFactorResetDone", { name: account.username }));
     });
   };
-  const disconnectTrakt = () => {
-    if (!account || !trakt || !confirm(t("users.traktDisconnectConfirm", { name: account.username }))) return;
+  const disconnectTrakt = async () => {
+    if (!account || !trakt || !await askConfirm(t("users.traktDisconnectConfirm", { name: account.username }), t("users.traktDisconnect"))) return;
     void run(async () => {
       await api.disconnectUserTracker(account.id, "trakt");
       onNotify(t("users.traktDisconnected", { name: account.username }));

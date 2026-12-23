@@ -255,6 +255,7 @@ export const cs: Catalog = {
   "common.sorting": "Řazení",
   "common.ascending": "Vzestupně",
   "common.descending": "Sestupně",
+  "confirm.discard": "Zahodit",
 
   "viewError.message": "Tuto obrazovku se kvůli chybě nepodařilo zobrazit.",
   "viewError.reload": "Načíst aplikaci znovu",
@@ -2126,6 +2127,7 @@ export const cs: Catalog = {
   "settings.pickBackup": "Vybrat zálohu nastavení",
   "settings.exported": "Nastavení exportováno.",
   "settings.importConfirm": "Nahradit současné nastavení a všechny doplňky obsahem zálohy? Nahradí se i připojení k mediálním serverům, pokud v záloze jsou; pak se k nim musíte znovu přihlásit a nastavit přístupy.",
+  "settings.importWithoutConfirm": "Obnovit nastavení bez nedostupných doplňků? Tyto doplňky ze zálohy teď neodpovídají: {addons}. Přidat je můžete později.",
   "settings.importNotJson": "Tenhle soubor není platný JSON.",
   "settings.imported": "Nastavení a doplňky importovány.",
   "settings.importRemapped": { one: "1 pravidlo ukládání míří do knihoven této instance.", few: "{count} pravidla ukládání míří do knihoven této instance.", other: "{count} pravidel ukládání míří do knihoven této instance." },

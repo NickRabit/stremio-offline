@@ -3514,6 +3514,13 @@ button.dl-chip.dl-limit:hover{border-color:var(--accent)}
 .dl-bar-more-inline{display:none}
 .dl-selbar-close{margin-left:auto;display:grid;place-items:center;width:40px;padding:0!important;border:0!important;background:transparent!important;color:var(--muted)!important}
 .dl-selbar-close svg{width:17px;height:17px}
+/* A question is a small card in the middle on every screen, over the dialog that asked. */
+.identify-overlay.confirm-overlay{z-index:305;place-items:center;padding:20px;background:#030507c7}
+.confirm-overlay .identify-card.confirm-card{width:min(440px,100%);height:auto;max-height:100%;border-radius:16px;padding:22px;gap:10px}
+.confirm-card h2{margin:0;font-size:18px;line-height:1.35;overflow-wrap:anywhere}
+.confirm-card p{margin:0;color:var(--muted);line-height:1.5;overflow-wrap:anywhere}
+.confirm-overlay .confirm-card .dialog-foot{padding:10px 0 0;border:0;background:none}
+@media(max-width:700px){.confirm-card .dialog-foot button{flex:1 1 auto}}
 .dl-remove-card{width:min(500px,100%)}
 .dl-remove-card .dialog-body ul{margin:0;padding-left:20px;line-height:1.55;color:var(--muted)}
 .dl-remove-card .dialog-body p{margin:10px 0 0;color:var(--muted);line-height:1.5}

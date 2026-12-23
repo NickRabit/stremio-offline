@@ -259,6 +259,7 @@ export const en = {
   "common.sorting": "Sorting",
   "common.ascending": "Ascending",
   "common.descending": "Descending",
+  "confirm.discard": "Discard",
 
   "viewError.message": "This screen ran into a problem and could not be shown.",
   "viewError.reload": "Reload the app",
@@ -2127,6 +2128,7 @@ export const en = {
   "settings.pickBackup": "Pick a settings backup",
   "settings.exported": "Settings exported.",
   "settings.importConfirm": "Replace the current settings and every installed addon with the backup? Media-server connections stored in the backup are replaced as well; they then need signing in again and their grants set up.",
+  "settings.importWithoutConfirm": "Restore the settings without the unavailable addons? These addons from the backup do not answer right now: {addons}. You can add them later.",
   "settings.importNotJson": "That file is not valid JSON.",
   "settings.imported": "Settings and addons imported.",
   "settings.importRemapped": { one: "1 save rule was pointed at this instance's libraries.", other: "{count} save rules were pointed at this instance's libraries." },

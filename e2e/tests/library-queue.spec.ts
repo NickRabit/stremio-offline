@@ -86,9 +86,9 @@ test("deleting one file goes through the queue too", async ({ page }) => {
   await row(page, source).getByRole("button", { name: /Otevřít složku/ }).click();
 
   await page.getByRole("button", { name: `Možnosti: ${path.parse(doomed).name}`, exact: true }).click();
-  page.once("dialog", (dialog) => dialog.accept());
   const queued = page.waitForResponse((response) => response.url().endsWith("/api/library/ops") && response.request().method() === "POST");
   await page.getByRole("button", { name: "Smazat", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Smazat", exact: true }).click();
   expect((await queued).status()).toBe(202);
 
   await expect(page.getByText("Smazáno.")).toBeVisible();

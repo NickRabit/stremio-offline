@@ -1,7 +1,7 @@
 import { PasswordInput } from "./PasswordInput";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Captions, Check, ChevronLeft, ChevronRight, CirclePlay, Download, FileJson, Globe, HardDrive, Heart, KeyRound, Library, Link2, ListFilter, PackagePlus, Server, ShieldCheck, Trash2, Upload, Users } from "lucide-react";
-import { api, describeError } from "./api";
+import { ApiError, api, describeError } from "./api";
 import { AddonManager } from "./AddonManager";
 import { TraktAccountCard } from "./ConnectedServices";
 import { DiagnosticsSection } from "./DiagnosticsPanel";
@@ -12,6 +12,7 @@ import { SearchSettings } from "./SearchSettings";
 import { HomeLayoutSettings } from "./HomeLayoutSettings";
 import { NotificationChannelSettings, NotificationSettings } from "./NotificationSettings";
 import { Heading, normalizeSearchText, SettingControl, SettingsSectionHead, SettingsSectionTitle } from "./settings-ui";
+import { askConfirm } from "./confirm-dialog";
 import { LOCALES, LOCALE_NAMES, languageName, localeTag, t, useI18n, type Key, type Locale } from "./i18n";
 import { sourceProfileName } from "./source-profile-copy";
 import type { Addon, BuildInfo, LibraryView, RemoteQualityTier, SearchState, Session, Settings as AppSettings, SettingsPatch, SourceProfile, StillWatching, UpNextAt } from "./types";
@@ -67,7 +68,7 @@ export function TmdbSettings({ configured, onSave, onError, restricted = false }
     finally { setBusy(false); }
   };
   const clear = async () => {
-    if (!confirm(t("tmdb.removeConfirm"))) return;
+    if (!await askConfirm(t("tmdb.removeConfirm"), t("common.remove"))) return;
     setBusy(true);
     try { await onSave({ tmdbApiKey: "" }); setApiKey(""); }
     catch (error) { onError(error); }
@@ -103,7 +104,7 @@ export function MdblistSettings({ configured, onSave, onError, restricted = fals
     finally { setBusy(false); }
   };
   const clear = async () => {
-    if (!confirm(t("mdblist.removeConfirm"))) return;
+    if (!await askConfirm(t("mdblist.removeConfirm"), t("common.remove"))) return;
     setBusy(true);
     try { await onSave({ mdblistApiKey: "" }); setApiKey(""); }
     catch (error) { onError(error); }
@@ -165,7 +166,7 @@ export function TraktSettings({ configured, onSave, onError, restricted = false,
   };
 
   const remove = async () => {
-    if (!confirm(t("traktAdmin.removeConfirm"))) return;
+    if (!await askConfirm(t("traktAdmin.removeConfirm"), t("common.remove"))) return;
     setBusy(true);
     try {
       await onSave({ traktClientId: "" });
@@ -229,7 +230,7 @@ export function RealDebridSettings({ configured, onSave, onError, restricted = f
     finally { setBusy(false); }
   };
   const clear = async () => {
-    if (!confirm(t("debrid.removeConfirm"))) return;
+    if (!await askConfirm(t("debrid.removeConfirm"), t("common.remove"))) return;
     setBusy(true);
     try { await onSave({ realDebridToken: "" }); setToken(""); }
     catch (error) { onError(error); }
@@ -516,7 +517,7 @@ function HomeNetworkSettings({ settings, restricted, onSave }: { settings: AppSe
  *  held upright keeps the app's sidebar, and the two columns left beside it are too narrow. */
 const SETTINGS_NARROW_QUERY = "(max-width: 900px)";
 
-export function SettingsPage({ build, restricted = false, settings, deviceStreamSort, onDeviceStreamSort, deviceStreamSortAway, onDeviceStreamSortAway, search, onSearch, languages, libraries = [], addons, session, onSession, onSave, onImported, onLibrariesChanged, onAddonsChanged, onSignInHere, onNotify, onError, sourceProfiles, onSourceProfilesChanged, onAccountSettingsChanged }: { onSourceProfilesChanged?: () => void; onAccountSettingsChanged?: () => void; build: BuildInfo | null; restricted?: boolean; settings: AppSettings; deviceStreamSort?: string | null; onDeviceStreamSort?: (value: string | null) => void; deviceStreamSortAway?: string | null; onDeviceStreamSortAway?: (value: string | null) => void; search: SearchState | null; onSearch: (state: SearchState) => void; languages: Array<{ code: string; name: string }>; libraries?: LibraryView[]; addons: Addon[]; session: Session; onSession: (session: Session) => void; onSave: (patch: SettingsPatch) => Promise<void>; onImported: (backup: unknown) => Promise<string | undefined>; onLibrariesChanged: () => void; onAddonsChanged: () => Promise<void>; onSignInHere?: (username: string) => void; onNotify: (message: string) => void; onError: (error: unknown) => void; sourceProfiles: SourceProfile[] | null }) {
+export function SettingsPage({ build, restricted = false, settings, deviceStreamSort, onDeviceStreamSort, deviceStreamSortAway, onDeviceStreamSortAway, search, onSearch, languages, libraries = [], addons, session, onSession, onSave, onImported, onLibrariesChanged, onAddonsChanged, onSignInHere, onNotify, onError, sourceProfiles, onSourceProfilesChanged, onAccountSettingsChanged }: { onSourceProfilesChanged?: () => void; onAccountSettingsChanged?: () => void; build: BuildInfo | null; restricted?: boolean; settings: AppSettings; deviceStreamSort?: string | null; onDeviceStreamSort?: (value: string | null) => void; deviceStreamSortAway?: string | null; onDeviceStreamSortAway?: (value: string | null) => void; search: SearchState | null; onSearch: (state: SearchState) => void; languages: Array<{ code: string; name: string }>; libraries?: LibraryView[]; addons: Addon[]; session: Session; onSession: (session: Session) => void; onSave: (patch: SettingsPatch) => Promise<void>; onImported: (backup: unknown, skipMissing?: boolean) => Promise<string | undefined>; onLibrariesChanged: () => void; onAddonsChanged: () => Promise<void>; onSignInHere?: (username: string) => void; onNotify: (message: string) => void; onError: (error: unknown) => void; sourceProfiles: SourceProfile[] | null }) {
   const { t, locale, setLocale } = useI18n();
   const away = useNetworkAway();
   const { chosen: chosenUiScale, effective: effectiveUiScaleValue } = useUiScale();
@@ -698,13 +699,18 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
   const importSettings = async (file?: File) => {
     if (!file) return;
     if (importInput.current) importInput.current.value = "";
-    if (!confirm(t("settings.importConfirm"))) return;
+    if (!await askConfirm(t("settings.importConfirm"), t("settings.import"))) return;
     setBackupBusy(true);
     try {
       let backup: unknown;
       try { backup = JSON.parse(await file.text()); }
       catch { throw new Error(t("settings.importNotJson")); }
-      const remapped = await onImported(backup);
+      const remapped = await onImported(backup).catch(async (error: unknown) => {
+        // One dead addon must not hold everything else back; without it is still the person's call.
+        if (!(error instanceof ApiError) || error.messageKey !== "err.backupAddonLoad") throw error;
+        if (!await askConfirm(t("settings.importWithoutConfirm", { addons: String(error.vars?.addons ?? "") }), t("settings.import"), false)) throw error;
+        return onImported(backup, true);
+      });
       onNotify([t("settings.imported"), remapped].filter(Boolean).join(" "));
     } catch (error) { onError(error); }
     finally { setBackupBusy(false); }
@@ -885,7 +891,7 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
             </select>
           </SettingControl>{!restricted && <SettingControl title={t("settings.history")} text={t("settings.historyHint")}>
             <button className="danger" onClick={async () => {
-              if (!confirm(t("settings.historyConfirm"))) return;
+              if (!await askConfirm(t("settings.historyConfirm"), t("common.delete"))) return;
               try { await api.clearProgress(); onNotify(t("settings.historyCleared")); } catch (error) { onError(error); }
             }}><Trash2/> {t("settings.clearHistory")}</button></SettingControl>}
         </section>

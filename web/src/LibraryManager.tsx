@@ -3,6 +3,7 @@ import { useDialogFocus } from "./dialog-focus";
 import { ArrowDown, ArrowUp, Check, ChevronRight, CornerLeftUp, FolderOpen, FolderPlus, HardDrive, Plus, RefreshCw, Search, SlidersHorizontal, Sparkles, Split, Trash2, X } from "lucide-react";
 import { api, describeError } from "./api";
 import { desktopBridge } from "./desktop-bridge";
+import { askConfirm } from "./confirm-dialog";
 import { t, useI18n } from "./i18n";
 import { LibrarySplitDialog } from "./LibrarySplitDialog";
 import { canSplitLibrary, offerCandidates, readDismissedIds, writeDismissedIds } from "./library-split";
@@ -89,7 +90,7 @@ export function LibraryManager({ restricted = false, onChanged, onError, onNotif
     finally { setBusy(false); }
   };
   const remove = async (library: LibraryView, forget: boolean) => {
-    if (!confirm(t(forget ? "library.removeForgetConfirm" : "library.removeConfirm", { name: library.name }))) return false;
+    if (!await askConfirm(t(forget ? "library.removeForgetConfirm" : "library.removeConfirm", { name: library.name }), t("common.remove"))) return false;
     setBusy(true);
     try { await api.deleteLibrary(library.id, forget); await load(); onChanged?.(); onNotify(t("library.removed")); return true; }
     catch (error) { onError(error); return false; }
@@ -426,7 +427,7 @@ function RootPicker({ reroot, onClose, onDone, onError, onLibrariesChanged }:
       .sort((a, b) => b.path.length - a.path.length)[0]
     : undefined;
   const revoke = async (grant: LibraryGrant) => {
-    if (!confirm(t("library.revokeGrantConfirm", { path: grant.path }))) return;
+    if (!await askConfirm(t("library.revokeGrantConfirm", { path: grant.path }), t("common.remove"))) return;
     setBusy(true);
     try { await api.revokeLibraryGrant(grant.path); select(""); await load(""); onLibrariesChanged?.(); }
     catch (value) { setError(describeError(value)); }

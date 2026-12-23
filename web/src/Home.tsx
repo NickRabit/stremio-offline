@@ -9,6 +9,7 @@ import { homeAllRowsEmpty, homeCatalogShelves, homeFeedTitle, homeRowsFor, isHom
 import { HomeShelf } from "./HomeShelf";
 import type { HomeCardActions } from "./HomeCard";
 import { HomeSpotlight } from "./HomeSpotlight";
+import { askConfirm } from "./confirm-dialog";
 import { t } from "./i18n";
 import { useChildMode } from "./child-mode";
 import { Carousel } from "./carousel";
@@ -85,15 +86,15 @@ export function Home({ jobs, addons, admin, onShowDownloads, onAction, rows, ord
     play: (card) => latest.current.onPlay(card),
     open: (card) => latest.current.onOpenCatalogue(card),
     reveal: (path) => latest.current.onReveal(path),
-    forget: (card) => {
+    forget: async (card) => {
       if (card.kind === "remote") {
-        if (!window.confirm(t("home.forgetConfirm", { title: card.title }))) return;
+        if (!await askConfirm(t("home.forgetConfirm", { title: card.title }), t("home.forget"))) return;
         // Forgetting a remote card clears its position only; the favourite and watched flags stay.
         void api.saveRemoteState(card.libraryId, card.itemId, { position: 0, duration: 0, final: true }).then(latest.current.onForgotten, latest.current.onError);
         return;
       }
       if (card.kind !== "resume-file" && card.kind !== "resume-catalogue") return;
-      if (!window.confirm(t("home.forgetConfirm", { title: card.title }))) return;
+      if (!await askConfirm(t("home.forgetConfirm", { title: card.title }), t("home.forget"))) return;
       void api.forgetManyProgress(card.forgetKeys).then(latest.current.onForgotten, latest.current.onError);
     },
   }).current;

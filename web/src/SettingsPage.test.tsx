@@ -92,6 +92,7 @@ const render = async (
   deviceStreamSort: string | null = null,
   sessionOver: Partial<Session> = {},
   deviceStreamSortAway: string | null = null,
+  onImported: (backup: unknown, skipMissing?: boolean) => Promise<string | undefined> = vi.fn(async () => undefined),
 ) => {
   const onSave = vi.fn(() => Promise.resolve());
   const onDeviceStreamSort = vi.fn();
@@ -103,7 +104,7 @@ const render = async (
       deviceStreamSortAway={deviceStreamSortAway} onDeviceStreamSortAway={onDeviceStreamSortAway}
       onSearch={vi.fn()} languages={[{ code: "en", name: "English" }]} libraries={[]} addons={addonFixtures}
       session={{ username: "bob", role, ...sessionOver }} onSession={vi.fn()} onSave={onSave} sourceProfiles={profiles}
-      onImported={vi.fn(async () => undefined)} onLibrariesChanged={vi.fn()} onAddonsChanged={onAddonsChanged}
+      onImported={onImported} onLibrariesChanged={vi.fn()} onAddonsChanged={onAddonsChanged}
       onNotify={vi.fn()} onError={vi.fn()}/>);
   });
   return { onSave, onDeviceStreamSort, onDeviceStreamSortAway, onAddonsChanged };
@@ -694,6 +695,28 @@ describe("SettingsPage search and external opens", () => {
     await selectTab("Account");
     expect(host.querySelector(".trakt-section")).toBeNull();
     expect(calls).not.toContain("/api/trackers");
+  });
+
+  it("offers a restore without the addons that do not answer, and stops when that is refused", async () => {
+    const refusal = new ApiError("no", 502, undefined, "err.backupAddonLoad", { addons: "addon.example" });
+    const pick = async () => {
+      const input = host.querySelector<HTMLInputElement>('.backup-section input[type="file"]')!;
+      Object.defineProperty(input, "files", { configurable: true, value: [new File(["{}"], "backup.json", { type: "application/json" })] });
+      await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); await new Promise((done) => setTimeout(done, 20)); });
+    };
+    const onImported = vi.fn(async (_backup: unknown, skipMissing?: boolean) => { if (!skipMissing) throw refusal; return undefined; });
+    const confirmMock = vi.fn(() => true);
+    vi.stubGlobal("confirm", confirmMock);
+    await render({}, false, "admin", sourceProfiles, null, {}, null, onImported);
+    await selectTab(en["settings.section.backup"]);
+    await pick();
+    expect(confirmMock).toHaveBeenLastCalledWith(expect.stringContaining("addon.example"));
+    expect(onImported.mock.calls.map((call) => call[1])).toEqual([undefined, true]);
+
+    onImported.mockClear();
+    confirmMock.mockImplementationOnce(() => true).mockImplementationOnce(() => false);
+    await pick();
+    expect(onImported.mock.calls.map((call) => call[1])).toEqual([undefined]);
   });
 
   it("saves and removes the Trakt client id in Services", async () => {

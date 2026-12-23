@@ -1,5 +1,6 @@
 import { useId, useRef, useState, type Ref } from "react";
 import { api } from "./api";
+import { askConfirm } from "./confirm-dialog";
 import { localeTag, t, useI18n } from "./i18n";
 import type { BanDuration, SignInRules as SignInRulesValue } from "./types";
 
@@ -74,7 +75,7 @@ export function SignInRules({ rules, draftRange, onDraftRange, reasonRef, notice
   };
 
   const removeBan = (id: string, range: string) => once(async () => {
-    if (!confirm(t("stats.rules.removeBanConfirm", { range }))) return;
+    if (!await askConfirm(t("stats.rules.removeBanConfirm", { range }), t("common.remove"))) return;
     setSavingBan(true);
     try {
       const answer = await api.removeSignInBan(id);
@@ -108,7 +109,7 @@ export function SignInRules({ rules, draftRange, onDraftRange, reasonRef, notice
   };
 
   const removeException = (id: string, range: string) => once(async () => {
-    if (!confirm(t("stats.rules.removeExceptionConfirm", { range }))) return;
+    if (!await askConfirm(t("stats.rules.removeExceptionConfirm", { range }), t("common.remove"))) return;
     setSavingException(true);
     try {
       await api.removeSignInException(id);
