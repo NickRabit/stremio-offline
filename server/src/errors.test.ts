@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import { hashPassword } from "./auth.js";
-import { AppError, classifyError, explainedError, type ErrorCategory } from "./errors.js";
+import { AppError, classifyError, explainedError, failureText, type ErrorCategory } from "./errors.js";
 import { DebridError } from "./debrid.js";
 import { ResourceError } from "./media-resources.js";
 import { RestrictedError } from "./restricted.js";
@@ -18,6 +18,7 @@ test("the table classifies a representative key into every category", () => {
     ["err.pathMissing", "library"],
     ["err.playbackSessionGone", "playback"],
     ["err.conversionFailed", "transcode"],
+    ["err.sourceNotOpened", "source"],
     ["err.addonNotFound", "addon"],
     ["err.restricted", "authentication"],
     ["err.debridNotConfigured", "configuration"],
@@ -153,4 +154,11 @@ test("an unknown exception carries a reference equal to the sent request id", as
   assert.equal(body.reference, requestId);
   // The line is written to a pipe and may reach this process after the response has.
   await server.logged(requestId);
+});
+
+test("a hidden media failure keeps its catalogue key and drops its text", () => {
+  const known = new AppError("The media server at http://10.0.0.5 is unavailable.", "err.mediaServerUnavailable", 503);
+  assert.deepEqual(failureText(known, known.message, true), { error: "Media source request failed.", messageKey: "err.mediaServerUnavailable" });
+  assert.deepEqual(failureText(new Error("connect 10.0.0.5"), "connect 10.0.0.5", true), { error: "Media source request failed.", messageKey: "err.sourceConnectionLost" });
+  assert.deepEqual(failureText(known, known.message, false), { error: known.message, messageKey: "err.mediaServerUnavailable" });
 });

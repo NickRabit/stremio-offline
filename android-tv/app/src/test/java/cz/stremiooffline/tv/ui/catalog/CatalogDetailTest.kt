@@ -1142,6 +1142,26 @@ class CatalogDetailTest {
   }
 
   @Test
+  fun `Play after a failed lookup asks again and starts what it finds`() {
+    val api = FakeTvApi()
+    api.settingsValue = settings()
+    api.streamSourcesFailures["movie:tt1"] = cz.stremiooffline.tv.data.ApiFailure.Unreachable
+    api.streamsValues["movie:tt1"] = listOf(stream("s1", name = "FullHD"))
+    mount(api, movieArgs())
+    compose.waitForIdle()
+
+    press(Key.DirectionCenter)
+    compose.waitForIdle()
+    assertTrue(played.isEmpty())
+    compose.onNodeWithTag(TagCatalogMessage).assertTextContains("The sources could not be loaded.")
+
+    api.streamSourcesFailures.remove("movie:tt1")
+    press(Key.DirectionCenter)
+    compose.waitForIdle()
+    assertEquals("s1", played.single().sourceId)
+  }
+
+  @Test
   fun `a failed addon list shows the error and retries`() {
     val api = FakeTvApi()
     api.settingsValue = settings()
@@ -1151,7 +1171,7 @@ class CatalogDetailTest {
     compose.waitForIdle()
 
     openSources()
-    compose.onNodeWithText("The library could not be loaded.").assertExists()
+    compose.onNodeWithText("The sources could not be loaded.").assertExists()
 
     api.streamSourcesFailures.remove("movie:tt1")
     focusFromLeft(TagCatalogRetry)

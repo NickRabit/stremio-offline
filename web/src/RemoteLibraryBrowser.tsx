@@ -1790,7 +1790,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
 
   /** A switch starts the chosen row through the very path the detail's Play uses, at the position
    *  the row on screen was left at. The player stays mounted, so its track choices stand. */
-  const switchDetailSource = (stream: Stream, positionSeconds: number) => {
+  const switchDetailSource = (stream: Stream, positionSeconds: number | undefined) => {
     const current = playingRef.current;
     const run = shuffleRunRef.current;
     const keepShuffle = Boolean(current && run && current.libraryId === run.libraryId && current.item.id === run.itemId);

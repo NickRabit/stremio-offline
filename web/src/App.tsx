@@ -1,7 +1,7 @@
 import { FormEvent, ReactNode, Suspense, TouchEvent as ReactTouchEvent, UIEvent, WheelEvent as ReactWheelEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { genreLabel } from "./genres";
 import { useCrumbsAtEnd } from "./crumbs";
-import { ArrowDown, BarChart3, Bell, BellRing, History, ArrowUp, Check, RectangleHorizontal, RectangleVertical, Copy, FolderInput, FolderOpen, Home as HomeIcon, ImageOff, Images, Info, LayoutGrid, Layers, Maximize2, PanelRight, List, ListPlus, ListVideo, MoreVertical, PanelLeftClose, PanelLeftOpen, Pencil, PenLine, RotateCcw, ShieldQuestion, Shuffle, SlidersHorizontal, Sparkles, Star, Link2, ChevronDown, ChevronLeft, ChevronRight, CirclePlay, Download, Film, FolderCog, HardDrive, Library, PackagePlus, Play, Plus, RefreshCw, Search, SearchX, Settings, Subtitles, Trash2, X } from "lucide-react";
+import { ArrowDown, BarChart3, Bell, BellRing, History, ArrowUp, Check, RectangleHorizontal, RectangleVertical, Copy, FolderInput, FolderOpen, Home as HomeIcon, ImageOff, Images, Info, LayoutGrid, Layers, Maximize2, PanelRight, List, ListPlus, ListVideo, MoreVertical, PanelLeftClose, PanelLeftOpen, Pencil, PenLine, RotateCcw, ShieldQuestion, Shuffle, SlidersHorizontal, Sparkles, Star, Link2, ChevronDown, ChevronLeft, ChevronRight, CirclePlay, Download, Film, FolderCog, HardDrive, Library, PackagePlus, Play, Plus, RefreshCw, Search, SearchX, Settings, Subtitles, Trash2, X, WifiOff } from "lucide-react";
 import { preloadLibraryPosters, scheduleIdle } from "./library-preload";
 import { CLEARABLE_SETTINGS, SettingsSaves, withoutAccountSettings } from "./settings-merge";
 import { addonsSectionFor, openSettingsSection } from "./settings-sections";
@@ -18,12 +18,14 @@ import { bytes, Heading, hideBroken } from "./settings-ui";
 import { Player } from "./Player";
 import { TrailerPlayer } from "./TrailerPlayer";
 import { IdentifyDialog } from "./IdentifyDialog";
+import { NameDialog } from "./NameDialog";
 import { RenamePatternDialog } from "./RenamePatternDialog";
 import { LibraryManagerDialog, libraryTypeLabel } from "./LibraryManager";
 import { LocalLibraryDetail, boundRef, type AlternativePlay } from "./LocalLibraryDetail";
 import { EpisodePicker } from "./EpisodePicker";
 import { chosenEpisode as chosenLocalEpisode, episodeName, useLocalSeries } from "./LocalSeriesDetail";
 import { DetailDescription, DetailHero } from "./DetailHero";
+import { TileMenu } from "./tile-menu";
 import { folderTitle, LibraryItem, LibraryItemMenu, rowDescription } from "./library-item";
 import { LibraryTile } from "./library-tile";
 import { TitleChips } from "./TitleChips";
@@ -86,6 +88,7 @@ import { usePagedList } from "./use-paged-list";
 import { useCatalogLoader } from "./use-catalog-loader";
 import { useLibraryBrowse } from "./use-library-browse";
 import { firstVisibleAnchor, useScrollMemory, type PlaybackAnchor } from "./use-scroll-memory";
+import { useFolderScroll } from "./use-folder-scroll";
 import { useTitleSources } from "./use-title-sources";
 import type { HomeCardActions } from "./HomeCard";
 import { useHome } from "./useHome";
@@ -101,7 +104,7 @@ import { loadTitleGallery, useCatalogueStills, type CatalogueRef } from "./title
 import { lazyScreen, LazyScreenBoundary } from "./lazy-screen";
 import { ViewBoundary } from "./view-boundary";
 import { rememberedStartView, rememberStartView, resolveStartView } from "./start-view";
-import { checkServerVersion, reloadForUpdate, takeUpdateResume, updatePending } from "./app-update";
+import { checkServerVersion, reloadForUpdate, reloadPage, takeUpdateResume, updatePending } from "./app-update";
 import { draftEdits, hasUnsavedDrafts, useUnsavedDraft } from "./unsaved-drafts";
 import { viewAllowed } from "./view-allowed";
 import { layoutKey, rememberedLayout, rememberLayout } from "./layout-memory";
@@ -187,6 +190,8 @@ const legacyLibraryView = (): LibraryViewPrefs | null => {
 const forgetLegacy = () => { try { for (const key of LEGACY_KEYS) localStorage.removeItem(`library-${key}`); } catch { /* storage may be unavailable */ } };
 
 export type View = "home" | "catalog" | "library" | "search" | "resume" | "favorites" | "following" | "lists" | "downloads" | "stats" | "settings";
+/** A job that will not move by itself. */
+const SETTLED_DOWNLOADS: ReadonlySet<DownloadJob["status"]> = new Set(["completed", "failed", "paused"]);
 const KNOWN_VIEWS: readonly View[] = ["home", "catalog", "library", "search", "resume", "favorites", "following", "lists", "downloads", "stats", "settings"];
 const legacyView = (value: string | undefined): string | undefined => value === "addons" ? "settings" : value;
 const isView = (value: string | undefined): value is View => KNOWN_VIEWS.includes(value as View);
@@ -291,6 +296,7 @@ export function App() {
   }, []);
   // Until the first answer, an empty list means "not read yet", not "no addon installed".
   const [catalogsKnown, setCatalogsKnown] = useState(false);
+  const [catalogsFailed, setCatalogsFailed] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     let stored: string | null = null;
     try { stored = localStorage.getItem("sidebar-collapsed"); } catch { /* private mode may forbid storage */ }
@@ -529,6 +535,16 @@ export function App() {
   const catalogueDetailScroll = useRef<HTMLDivElement | null>(null);
   const detailStack = useRef<DetailStackEntry[]>([]);
   const pendingCatalogueScroll = useRef<number | null>(null);
+  /** On a phone held sideways the whole page scrolls and the detail's own box does not. */
+  const detailRidesPage = () => {
+    const node = catalogueDetailScroll.current;
+    return node !== null && getComputedStyle(node).overflowY === "visible";
+  };
+  const readDetailScroll = () => (detailRidesPage() && window.scrollY) || (catalogueDetailScroll.current?.scrollTop ?? 0);
+  const applyDetailScroll = (top: number) => {
+    if (detailRidesPage()) window.scrollTo(0, top);
+    if (catalogueDetailScroll.current) catalogueDetailScroll.current.scrollTop = top;
+  };
   const [searchReturn, setSearchReturn] = useState(false);
   /** The destination dialog the shared detail's save arrow opens, with the row it was clicked for. */
   const [catalogueSave, setCatalogueSave] = useState<{ title: string; kind: "movie" | "series"; stream: Stream; media: Record<string, unknown>; season?: number; rule?: AddonDownloadSettings; ruleUnavailable?: boolean } | null>(null);
@@ -564,6 +580,7 @@ export function App() {
   const [libraryOps, setLibraryOps] = useState<LibraryOpsState[]>([]);
   const [bulkIdentifyPaths, setBulkIdentifyPaths] = useState<string[] | null>(null);
   const [renamePaths, setRenamePaths] = useState<string[] | null>(null);
+  const [naming, setNaming] = useState<{ path: string; name: string } | "folder" | null>(null);
   const [suggestionsOpen, setSuggestionsOpen] = useState(false);
   // Identification opened from the suggestion list sits above it rather than replacing it:
   // the list keeps its rows, its scroll position and its filter while the dialog is open.
@@ -594,6 +611,7 @@ export function App() {
   const resumeRead = useRef(false);
   const [watchlist, setWatchlist] = useState<WatchlistEntry[]>([]);
   const [follows, setFollows] = useState<FollowView[]>([]);
+  const [followsRead, setFollowsRead] = useState<"pending" | "ready" | "failed">("pending");
   const [newEpisodes, setNewEpisodes] = useState<NewEpisode[]>([]);
   const [detailFollow, setDetailFollow] = useState<FollowView | null>(null);
   const [followDialogOpen, setFollowDialogOpen] = useState(false);
@@ -626,7 +644,7 @@ export function App() {
   const leaveSelection = () => { setSelectionMode(false); setSelectedPaths(new Set()); };
   const refreshLibraryOps = async () => {
     const snapshot = await api.libraryOps();
-    setLibraryOps(snapshot.jobs);
+    setLibraryOps((previous) => sameJson(previous, snapshot.jobs) ? previous : snapshot.jobs);
     return snapshot.jobs;
   };
   const finishLibraryOp = async (job: LibraryOpsState) => {
@@ -700,14 +718,10 @@ export function App() {
     const items = [...selectedPaths];
     if (items.length && confirm(t("library.bulkDeleteConfirm", { count: items.length }))) void startBulk({ op: "delete", items });
   };
-  const createFolder = async () => {
-    const name = prompt(t("library.createFolderPrompt"));
-    if (!name) return;
-    try {
-      await api.createLibraryFolder(browsePath, name);
-      notify(t("library.folderCreated"));
-      await loadBrowse(browsePath);
-    } catch (error) { fail(error); }
+  const createFolder = async (name: string) => {
+    await api.createLibraryFolder(browsePath, name);
+    notify(t("library.folderCreated"));
+    await loadBrowse(browsePath);
   };
 
   const removeItem = async (itemPath: string, label: string, folder: boolean) => {
@@ -737,7 +751,7 @@ export function App() {
       setWatchlist(await api.watchlist());
       // The library's own stars follow the title's: the listing draws them from the browse rows.
       await loadBrowse(browsePath);
-      notify(t(favorite ? "watchlist.added" : "watchlist.removed"));
+      notify(t(favorite ? "favorite.added" : "favorite.removed"));
     } catch (error) { fail(error); }
   };
   /** The player's star points where it belongs: a file to the library, a title to the list. */
@@ -849,11 +863,10 @@ export function App() {
     try { await api.forgetProgress(`file:${itemPath}`, { unwatched: true }); await loadBrowse(browsePath); setResume(await api.progressList()); return true; }
     catch (error) { fail(error); return false; }
   };
-  const renameItem = async (itemPath: string, label: string) => {
-    setMenuFor(null);
-    const wanted = prompt(t("library.renamePrompt"), label);
-    if (!wanted || wanted === label) return;
-    try { await api.renameLibraryItem(itemPath, wanted); notify(t("library.renamed")); await loadBrowse(browsePath); } catch (error) { fail(error); }
+  const renameItem = async (itemPath: string, name: string) => {
+    await api.renameLibraryItem(itemPath, name);
+    notify(t("library.renamed"));
+    await loadBrowse(browsePath);
   };
   const openMove = (itemPath: string, label: string, type?: "movie" | "series", copy = false) => { setMenuFor(null); setMovePath({ path: itemPath, label, type, ...(copy ? { copy } : {}) }); };
   const openIdentify = (itemPath: string) => { setMenuFor(null); setIdentifyPath(itemPath); };
@@ -884,7 +897,7 @@ export function App() {
     setLibraryScan(state);
     if (state.status === "completed" && scanWanted.current) {
       scanWanted.current = false;
-      notify(t("library.scanDone", { matched: state.matched, skipped: state.skipped, failed: state.failed }));
+      notify(t("library.scanDone", { matched: state.matched, skipped: state.skipped, failed: state.failed }), true);
       setScanEpoch((value) => value + 1);
       clearTitleExtrasCache();
       clearSeasonRatingsCache();
@@ -952,9 +965,13 @@ export function App() {
   const scanItem = async (itemPath: string) => {
     setMenuFor(null);
     try {
-      await api.startLibraryScan({ path: itemPath });
+      scanWanted.current = true;
+      const state = await api.startLibraryScan({ path: itemPath });
+      scanStatus.current = state.status;
       notify(t("library.scanItemStarted"));
-    } catch (error) { fail(error); }
+      // Followed to its end like a whole scan: the tile reads its new title only then.
+      applyScanState(state);
+    } catch (error) { scanWanted.current = false; fail(error); }
   };
   /** The mosaic on the home screen is scanned over prepared artwork, so a cover that is not
    *  for the living-room screen is kept out here, and everything below a folder with it. */
@@ -1031,8 +1048,7 @@ export function App() {
   };
   const libraryMeta = (item: BrowseLibrary) => [
     libraryTypeLabel(item.type),
-    t("library.fileCount", { count: item.fileCount }),
-    bytes(item.size),
+    ...(item.unreachable ? [] : [t("library.fileCount", { count: item.fileCount }), bytes(item.size)]),
     !item.enabled ? t("library.disabled") : item.unreachable ? t("library.unreachable") : item.readOnly ? t("library.readOnly") : "",
   ].filter(Boolean).join(" · ");
   const folderMeta = (item: Extract<BrowseItem, { kind: "folder" }>) =>
@@ -1225,7 +1241,9 @@ export function App() {
       presentGallery(images.map(localGalleryImage));
     } catch (error) { fail(error); }
   };
-  const notify = (text: string) => { setMessage(text); setTimeout(() => setMessage(""), 3200); };
+  /** The last thing said wins: a success hidden under the error before it would read as another
+   *  failure. News from the background leaves an error of the person's own doing in place. */
+  const notify = (text: string, background = false) => { if (!background) setError(""); setMessage(text); clearTimeout(messageTimer.current); messageTimer.current = window.setTimeout(() => setMessage(""), 3200); };
   useEffect(() => {
     if (!session || session.mustChangePassword || session.twoFactorSetupRequired) return;
     let text = "";
@@ -1233,8 +1251,7 @@ export function App() {
     catch { return; }
     if (!text) return;
     sessionStorage.removeItem("two-factor-notice");
-    setMessage(text);
-    window.setTimeout(() => setMessage(""), 3200);
+    notify(text);
   }, [session]);
   const updateNoticeHandled = useRef(false);
   const [pairLink, setPairLink] = useState(() => pairLinkCode());
@@ -1257,6 +1274,8 @@ export function App() {
   // A sign-in on this page ties the browser's notifications to its device once the account is
   // past the password and two-step gates, which refuse the request until then.
   const linkPending = useRef(false);
+  const pageAccount = useRef<string>(undefined);
+  useEffect(() => { if (session?.username) pageAccount.current = session.username; }, [session?.username]);
   const pastGates = Boolean(session && !session.mustChangePassword && !session.twoFactorSetupRequired);
   useEffect(() => {
     if (!pastGates || !linkPending.current || !session) return;
@@ -1269,11 +1288,16 @@ export function App() {
     if (updateResume.expected === __APP_VERSION__) notify(t("app.updated", { version: __APP_VERSION__ }));
     else report("WARN", "Update reload landed on the old build", { running: __APP_VERSION__, expected: updateResume.expected });
   }, [mainUiVisible]);
+  // One timer each: an earlier notice must not take a later one down with it.
+  const messageTimer = useRef<number>(undefined);
+  const errorTimer = useRef<number>(undefined);
   const fail = (value: unknown) => {
     if (value instanceof ChildRefusedError) return;
     if (value instanceof ApiError && value.status === 401) { loseSession(); return; }
     // A failure with a reference stays long enough to copy the reference down.
-    setError(describeError(value)); setTimeout(() => setError(""), value instanceof ApiError && value.reference ? 15000 : 6000);
+    setError(describeError(value));
+    clearTimeout(errorTimer.current);
+    errorTimer.current = window.setTimeout(() => setError(""), value instanceof ApiError && value.reference ? 15000 : 6000);
   };
   const favoritesList = usePagedList({
     filter: favoritesFilter,
@@ -1288,7 +1312,7 @@ export function App() {
     onError: fail,
   });
   const {
-    browse, busy: browseBusy, load: loadBrowse, refresh: refreshBrowse, location: browseLocation,
+    browse, busy: browseBusy, failed: browseFailed, load: loadBrowse, refresh: refreshBrowse, location: browseLocation,
   } = useLibraryBrowse({
     ready,
     active: view === "library",
@@ -1305,7 +1329,7 @@ export function App() {
     fail,
   });
   const {
-    streams, localStreams, localLoading, subtitles, sourcesLoaded, sourcesComplete, pendingSources,
+    streams, localStreams, localLoading, subtitles, sourcesLoaded, sourcesComplete, sourcesFailed, pendingSources,
     setStreams, setLocalStreams, setLocalLoading, setSubtitles, setSourcesLoaded, setPendingSources,
     begin: beginSourcesRequest, current: currentSourcesRequest, isCurrent: isCurrentSourcesRequest,
     invalidate: invalidateSourcesRequest, load: loadTitleSources,
@@ -1531,6 +1555,15 @@ export function App() {
     catalogCompact,
     setCatalogCompact,
   });
+  const folderScroll = useFolderScroll({
+    path: browsePath,
+    loadedPath: browse?.path,
+    active: view === "library" && !localDetail && !browseFocus,
+    scroller: browseScrollRef,
+    position: () => scrollByView.current.library ?? 0,
+    rows: browse?.items.length,
+    more: browse !== null && browse.items.length < browse.total,
+  });
   useEffect(() => {
     const panel = detailRef.current;
     if (!panel || !selected) return;
@@ -1645,6 +1678,7 @@ export function App() {
     // remote title included; nothing is remembered for it.
     if (target === "library") {
       scrollByView.current.library = 0;
+      folderScroll.forget();
       setView("library");
       resetLibrary();
       pendingRootReset.current = true;
@@ -1759,7 +1793,9 @@ export function App() {
       setCatalogsKnown(true);
       return [] as Catalog[];
     }
-    const [nextAddons, manifestCatalogs] = await Promise.all([api.addons(), api.catalogs()]);
+    setCatalogsFailed(false);
+    const [nextAddons, manifestCatalogs] = await Promise.all([api.addons(), api.catalogs()])
+      .catch((error: unknown) => { setCatalogsFailed(true); throw error; });
     const nextCatalogs = browseCatalogs(manifestCatalogs);
     setAddons(nextAddons); setCatalogs(nextCatalogs); setCatalogsKnown(true);
     const firstCatalog = nextCatalogs.find(isBrowsable) ?? nextCatalogs[0];
@@ -1767,6 +1803,9 @@ export function App() {
     return nextCatalogs;
   };
   const downloadsSeen = useRef(false);
+  const [downloadsKnown, setDownloadsKnown] = useState(false);
+  const [downloadsFailed, setDownloadsFailed] = useState(false);
+  const jobsRef = useRef<DownloadJob[]>([]);
   const jobStatus = useRef(new Map<string, DownloadJob["status"]>());
   const lastDrainNotified = useRef<string | null>(null);
   const applyDownloads = (snapshot: { jobs?: DownloadJob[]; halt?: QueueHalt | null; window?: DownloadWindowState | null; speedLimitMbps?: number | null; deviceTransfers?: DeviceTransfer[]; drain?: DownloadDrainView | null } | DownloadJob[]) => {
@@ -1775,10 +1814,10 @@ export function App() {
       for (const job of jobs) {
         const previous = jobStatus.current.get(job.id);
         if (previous === "waiting" && job.status !== "waiting" && job.status !== "paused" && job.status !== "failed") {
-          notify(t("downloads.debridReady", { title: job.title }));
+          notify(t("downloads.debridReady", { title: job.title }), true);
         }
         if (previous && previous !== "completed" && job.status === "completed") {
-          notify(t("downloads.inLibrary", { title: job.title }));
+          notify(t("downloads.inLibrary", { title: job.title }), true);
           clearTitleExtrasCache();
           clearSeasonRatingsCache();
           clearFilmSeriesCache();
@@ -1791,13 +1830,15 @@ export function App() {
     const drainNotice = Array.isArray(snapshot)
       ? null
       : session ? queueDrainNotice(snapshot.drain ?? null, session.username, lastDrainNotified) : null;
-    if (drainNotice) notify(drainNotice);
+    if (drainNotice) notify(drainNotice, true);
     downloadsSeen.current = true;
+    setDownloadsKnown(true);
     jobStatus.current = new Map(jobs.map((job) => [job.id, job.status]));
     const halt = Array.isArray(snapshot) ? null : snapshot.halt ?? null;
     const queueWindowNext = Array.isArray(snapshot) ? null : snapshot.window ?? null;
     const speedLimit = Array.isArray(snapshot) ? null : snapshot.speedLimitMbps ?? null;
     const transfers = Array.isArray(snapshot) ? [] : snapshot.deviceTransfers ?? [];
+    jobsRef.current = jobs;
     setDownloads((previous) => sameJson(previous, jobs) ? previous : jobs);
     setQueueHalt((previous) => sameJson(previous, halt) ? previous : halt);
     setQueueWindow((previous) => sameJson(previous, queueWindowNext) ? previous : queueWindowNext);
@@ -1812,8 +1853,8 @@ export function App() {
   };
   /** The followed series and the episodes they announced: the Library row needs both. */
   const loadFollows = () => child && !childCatalogue ? Promise.resolve() : Promise.all([api.follows(), api.newEpisodes()])
-    .then(([list, items]) => { setFollows(list); setNewEpisodes(items); })
-    .catch(() => undefined);
+    .then(([list, items]) => { setFollows(list); setNewEpisodes(items); setFollowsRead("ready"); })
+    .catch(() => setFollowsRead((current) => current === "ready" ? current : "failed"));
   const applyFollowChange = (id: string, follow: FollowView | null) => {
     setDetailFollow((current) => current && current.id === id ? follow : current);
     setFollows((current) => follow
@@ -1903,22 +1944,38 @@ export function App() {
       return status === "offline" ? { status, ...(offlineSince ? { offlineSince } : {}) } : { status: "online" };
     });
   };
-  useEffect(() => { void loadBuildInfo().then((info) => { setBuildInfo(info); setBuildKnown(true); if (info) applyInternet(info); }); }, []);
+  const [serverAway, setServerAway] = useState(false);
+  const readBuildInfo = () => loadBuildInfo().then((info) => { setBuildInfo(info); setBuildKnown(true); if (info) applyInternet(info); });
+  useEffect(() => { void readBuildInfo(); }, []);
   useEffect(() => {
     let timer: number | undefined;
     let stopped = false;
+    let misses = 0;
+    let asking = false;
     const clear = () => { if (timer !== undefined) { window.clearTimeout(timer); timer = undefined; } };
     const interval = internet.status === "offline" ? 10_000 : 30_000;
     const tick = async () => {
-      if (stopped || document.visibilityState !== "visible") return;
+      // One question at a time: a page shown again meanwhile would count the same loss twice.
+      if (stopped || asking || document.visibilityState !== "visible") return;
+      asking = true;
       try {
         const info = await api.status();
-        if (!stopped) applyInternet(info);
-      } catch { /* keep the last known internet state */ }
+        if (stopped) return;
+        misses = 0;
+        setServerAway(false);
+        applyInternet(info);
+        // A start that found no server left the application without what this build can do.
+        setBuildInfo((current) => current ?? info);
+      } catch (failure) {
+        // The last known internet state stays; one lost request alone is no outage.
+        if (stopped) return;
+        if (failure instanceof ApiError && (failure.code === "NETWORK_ERROR" || failure.code === "REQUEST_TIMEOUT")) misses += 1;
+        if (misses >= 2) setServerAway(true);
+      } finally { asking = false; }
       if (stopped || document.visibilityState !== "visible") return;
       // A visibility change during the request may have scheduled its own timer already.
       clear();
-      timer = window.setTimeout(() => { void tick(); }, interval);
+      timer = window.setTimeout(() => { void tick(); }, misses ? 5_000 : interval);
     };
     const onVisibility = () => {
       clear();
@@ -1942,9 +1999,18 @@ export function App() {
   }, [buildInfo?.searchEverywhere, view, catalogueDetail]);
   // The sign-in and setup screens render before anything else, so the stored language
   // rides along on this one call. Only a fresh install falls back to the browser's guess.
+  const [unreachable, setUnreachable] = useState(false);
+  const startRef = useRef<() => void>(() => {});
   useEffect(() => {
-    api.me()
+    let timer: number | undefined;
+    let attempt = 0;
+    // Overlapping presses of Try again share one answer; only the last of them acts on it.
+    let turn = 0;
+    const start = () => { const mine = ++turn; window.clearTimeout(timer); api.me()
       .then(async (status) => {
+        if (mine !== turn) return;
+        setUnreachable(false);
+        if (attempt) { buildInfoRequest.current = null; void readBuildInfo(); }
         if (status.language) setLocale(status.language);
         // Recorded alongside start-up, never ahead of it: the app does not wait on IndexedDB.
         void reconcileViewer(viewerIdentity(status), {
@@ -1971,6 +2037,15 @@ export function App() {
         }
       })
       .catch(async (error: unknown) => {
+        if (mine !== turn) return;
+        // No answer says nothing about the sign-in. A sign-in form here would read as having been
+        // signed out, and would stay up after the server came back.
+        if (error instanceof ApiError && (error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500)) {
+          setUnreachable(true);
+          timer = window.setTimeout(start, Math.min(15_000, 2_000 * 2 ** attempt++));
+          return;
+        }
+        setUnreachable(false);
         void reconcileViewer(null, {
           signIn: t("notify.push.signIn"),
           something: t("notify.push.something"),
@@ -1981,7 +2056,10 @@ export function App() {
           if (answer?.profiles.length) setRememberedAccounts(answer);
           setSession(null);
         } else setSession(null);
-      });
+      }); };
+    startRef.current = start;
+    start();
+    return () => { turn += 1; window.clearTimeout(timer); };
   }, []);
   // Loading data only makes sense after signing in; before that it would just throw 401s.
   // Every settings answer is merged into the state rather than assigned over it: an ordinary
@@ -2233,10 +2311,13 @@ export function App() {
       return [...next];
     });
   }, [browse]);
+  const listingAfterPlayer = useRef(false);
   useEffect(() => {
     if (!ready) return;
+    if (playerOpen) listingAfterPlayer.current = true;
     // After the player closes the last position is still on its way, so we wait a moment.
-    // Both the catalogue and the library need the list; only the library needs the folder listing.
+    // Both the catalogue and the library need the list; the folder listing is read again only
+    // after a playback, because entering the library reads it anyway.
     // The first read is not held back: a view changed within the wait would push it out again,
     // and a detail opened meanwhile would learn of its saved position only after it had drawn.
     const first = !resumeRead.current;
@@ -2246,7 +2327,10 @@ export function App() {
         setResume(entries);
         if (!playerOpen) setLocalProgressRevision((value) => value + 1);
       }).catch(() => undefined).finally(() => setResumeKnown(true));
-      if (!playerOpen && view === "library") void refreshBrowse(browse?.items.length ?? 60);
+      if (!playerOpen && listingAfterPlayer.current) {
+        listingAfterPlayer.current = false;
+        if (view === "library") void refreshBrowse(browse?.items.length ?? 60);
+      }
     }, playerOpen || first ? 0 : 900);
     return () => clearTimeout(timer);
   }, [ready, view, playerOpen]);
@@ -2325,7 +2409,7 @@ export function App() {
           if (previous && (previous === "running" || previous === "paused") && terminal) completed = job;
           opsStatus.current.set(job.id, job.status);
         }
-        setLibraryOps(jobs.jobs);
+        setLibraryOps((previous) => sameJson(previous, jobs.jobs) ? previous : jobs.jobs);
         if (completed) await finishLibraryOp(completed);
       } catch { /* operation status is optional chrome */ }
     };
@@ -2393,6 +2477,8 @@ export function App() {
     const parts = file.split("/");
     revealInLibrary(parts.length > 2 ? parts.slice(0, -1).join("/") : file);
   };
+  const openTileTrailer = (trailer: Trailer) => { setMenuFor(null); setTrailerOpen(trailer); };
+
   const revealInLibrary = (target: string) => {
     navigated.current = true;
     const slash = target.lastIndexOf("/");
@@ -2401,7 +2487,9 @@ export function App() {
     pendingSeriesFocus.current = null;
     setLocalDetail(null);
     setOpenSeries(null);
-    setBrowsePath(slash > 0 ? target.slice(0, slash) : "");
+    const folder = slash > 0 ? target.slice(0, slash) : "";
+    if (folder !== browsePath) folderScroll.leave();
+    setBrowsePath(folder);
     focusScrolled.current = null;
     setBrowseFocus(target);
     // The view is switched in this same tick, so the scroller of the new listing need not exist
@@ -2841,11 +2929,28 @@ export function App() {
     let delay = base;
     let timer: number | undefined;
     let stopped = false;
+    let quietReads = 0;
     const plan = (ms: number) => { if (!stopped) timer = window.setTimeout(tick, ms); };
+    // Elsewhere than on Downloads the finished history is only re-read when something runs, and
+    // once in a while for what another device removed.
+    const read = async () => {
+      const idle = downloadsSeen.current && view !== "downloads" && quietReads < 11
+        && ![...jobStatus.current.values()].some((status) => !SETTLED_DOWNLOADS.has(status));
+      if (idle) {
+        const running = await api.downloads(8000, true);
+        if ((running.jobs ?? []).filter((job) => job.status !== "paused").length === 0
+          && (running.jobs ?? []).length === jobsRef.current.filter((job) => job.status === "paused").length) {
+          quietReads += 1;
+          return { ...running, jobs: jobsRef.current };
+        }
+      }
+      quietReads = 0;
+      return api.downloads(8000);
+    };
     const tick = async () => {
       if (document.hidden) return plan(base);
-      try { applyDownloads(await api.downloads(8000)); delay = base; }
-      catch (error) { if (error instanceof ApiError && error.status === 401) loseSession(); delay = Math.min(delay * 2, 30_000); }
+      try { applyDownloads(await read()); setDownloadsFailed(false); delay = base; }
+      catch (error) { if (error instanceof ApiError && error.status === 401) loseSession(); setDownloadsFailed(true); delay = Math.min(delay * 2, 30_000); }
       plan(delay);
     };
     const wake = () => { if (!document.hidden) { clearTimeout(timer); delay = base; void tick(); } };
@@ -3758,7 +3863,7 @@ export function App() {
         anchor: view === "catalog" && gridRef.current ? firstVisibleAnchor("catalog", gridRef.current) : null };
       detailStack.current = [];
     } else if (!options?.keepStack) detailStack.current = [];
-    if (options?.keepStack) pendingCatalogueScroll.current = 0;
+    pendingCatalogueScroll.current = 0;
     // Nothing the previous title read survives the next one: the episode it was on, the source it
     // selected, the follow it carried and the saved position drawn beside it all belong to it.
     setDetailRead(null); setDetailSource(null); setDetailSourcePicked(false); setCatalogueFollow(null); setDetailFollowOpen(false);
@@ -3850,7 +3955,7 @@ export function App() {
     const current = detailOnScreen();
     if (current) {
       if (detailStack.current.length >= 10) detailStack.current.shift();
-      detailStack.current.push({ kind: "title", target: current, scrollTop: catalogueDetailScroll.current?.scrollTop ?? 0 });
+      detailStack.current.push({ kind: "title", target: current, scrollTop: readDetailScroll() });
     }
     openCatalogueDetail({
       type: title.type, id: title.id, name: title.name, ...(title.poster ? { poster: title.poster } : {}),
@@ -3867,14 +3972,14 @@ export function App() {
       source: { type: title.type, id: title.id },
       ...(current?.name ? { sourceName: current.name } : {}),
       ...(current?.remoteFirst ? { remoteFirst: true } : {}),
-      ...(current ? { catalogue: true as const, detailScroll: catalogueDetailScroll.current?.scrollTop ?? 0 } : {}),
+      ...(current ? { catalogue: true as const, detailScroll: readDetailScroll() } : {}),
     });
   };
   const openTitleFromRow = (title: { type: "movie" | "series"; id: string; name: string; poster?: string }) => {
     const layer = rowLayer;
     if (!layer) return;
     const under = detailOnScreen();
-    const scrollTop = catalogueDetailScroll.current?.scrollTop ?? 0;
+    const scrollTop = layer.detailScroll ?? 0;
     const rowView = document.querySelector<HTMLElement>("main > .addon-row-view");
     const rowScroll = captureScroll(rowView ?? document.querySelector("main") ?? document);
     openCatalogueDetail({ type: title.type, id: title.id, name: title.name, ...(title.poster ? { poster: title.poster } : {}) },
@@ -4008,9 +4113,7 @@ export function App() {
     if (rowLayer || pendingRowReturn.current == null) return;
     const top = pendingRowReturn.current;
     pendingRowReturn.current = null;
-    const apply = () => {
-      if (catalogueDetailScroll.current) catalogueDetailScroll.current.scrollTop = top;
-    };
+    const apply = () => applyDetailScroll(top);
     apply();
     const handle = requestAnimationFrame(apply);
     return () => cancelAnimationFrame(handle);
@@ -4055,15 +4158,13 @@ export function App() {
       for (const event of ["wheel", "touchstart", "keydown"]) window.removeEventListener(event, stop);
     };
   }, [catalogueDetail, view]);
-  // A related title starts at the top; Back puts the previous title's own scroll back.
+  // Every title starts at the top; Back puts the previous title's own scroll back.
   useEffect(() => {
     const top = pendingCatalogueScroll.current;
     if (top == null || !catalogueDetail) return;
     pendingCatalogueScroll.current = null;
-    const node = catalogueDetailScroll.current;
-    if (!node) return;
-    node.scrollTop = top;
-    const handle = requestAnimationFrame(() => { node.scrollTop = top; });
+    applyDetailScroll(top);
+    const handle = requestAnimationFrame(() => applyDetailScroll(top));
     return () => cancelAnimationFrame(handle);
   }, [catalogueDetail]);
   /** The way into the full detail for whatever the panel holds: its title, the episode it is on,
@@ -4270,7 +4371,7 @@ export function App() {
   const playbackCatalogueRef = (): { type: "movie" | "series"; id: string } | null => playingCatalogue;
   /** Handing the player another source of the same title: it starts through the ordinary play
    *  path at the position it was chosen at, and the title's own progress is left untouched. */
-  const switchPlaybackSource = async (stream: Stream, positionSeconds: number): Promise<void> => {
+  const switchPlaybackSource = async (stream: Stream, positionSeconds: number | undefined): Promise<void> => {
     const ref = playbackCatalogueRef();
     if (!ref) throw new Error(t("player.noOtherSource"));
     playbackReturn.current = capturePlaybackReturn({ kind: "catalog", key: `${ref.type}:${ref.id}` });
@@ -4309,7 +4410,7 @@ export function App() {
   };
   /** The same switch for the second player, which is opened on one row of a title and replaces
    *  that row alone: the library player on screen behind it is never touched. */
-  const switchAlternativeSource = (stream: Stream, positionSeconds: number): void => {
+  const switchAlternativeSource = (stream: Stream, positionSeconds: number | undefined): void => {
     if (!alternative?.catalogue) throw new Error(t("player.noOtherSource"));
     const catalogue = alternative.catalogue;
     setAlternative((value) => value ? { ...value, stream, at: positionSeconds } : value);
@@ -4350,7 +4451,7 @@ export function App() {
   const detailWatchlisted = inWatchlist(catalogueDetail?.type, catalogueDetail?.id);
   // The shared detail has no catalogue behind it: the source it has selected names the add-on.
   const detailAddonKey = detailSource?.addonKey || catalogueDetail?.initialSource?.addonKey || undefined;
-  const detailWatchTitle = t(detailWatchlisted ? "watchlist.remove" : "watchlist.add");
+  const detailWatchTitle = t(detailWatchlisted ? "favorite.remove" : "favorite.add");
   const detailChips = catalogueDetail ? <TitleChips
     kind={t(catalogueDetail.type === "series" ? "catalog.oneSeries" : "catalog.oneMovie")}
     onTrailer={setTrailerOpen} secureMode={settings.secureMode}
@@ -4403,20 +4504,35 @@ export function App() {
     };
   };
 
+  if (session === undefined && unreachable) return <div className="login-screen"><div role="status"><Empty icon={<WifiOff/>} title={t("tv.offlineTitle")} onRetry={() => startRef.current()}/></div></div>;
   if (session === undefined) return <div className="login-screen"><div className="loading">{t("common.loading")}</div></div>;
+  const signedIn = (next: Session) => {
+    // The session ran out and somebody else signs in on the same page: what it holds in memory
+    // is the previous account's, so it starts over instead of showing it to them.
+    if (pageAccount.current && pageAccount.current !== next.username) {
+      clearHomeCache();
+      reloadPage();
+      return;
+    }
+    setSetupNeeded(false);
+    setSession(next);
+    linkPending.current = true;
+    // Safari leaves the page shifted by the keyboard that has just closed.
+    window.scrollTo(0, 0);
+  };
   if (addAccount) return <LoginScreen
     setup={false}
     add={{ ...(addAccount.username === undefined ? {} : { username: addAccount.username }), onBack: () => setAddAccount(null) }}
     phoneSignIn={!restricted}
     tmdbStep={!restricted}
-    onSession={(next) => { setSetupNeeded(false); setSession(next); linkPending.current = true; }}
+    onSession={(next) => { signedIn(next); }}
   />;
   if (!ready && rememberedAccounts?.profiles.length) return <ProfileSwitcher
     fullPage
     confirmStop={false}
     onAddAccount={() => setAddAccount({})}
   />;
-  if (!ready) return <LoginScreen setup={setupNeeded} signedOut={signedOut} pairCode={pairLink} phoneSignIn={!restricted} tmdbStep={!restricted} onSession={(next) => { setSetupNeeded(false); setSession(next); linkPending.current = true; }}/>;
+  if (!ready) return <LoginScreen setup={setupNeeded} signedOut={signedOut} pairCode={pairLink} phoneSignIn={!restricted} tmdbStep={!restricted} onSession={(next) => { signedIn(next); }}/>;
   // Signed in, but on a password an administrator chose: the server allows this form, reading
   // one's own name and signing out, and nothing else. Rendering the application here would
   // render a shell whose every request comes back refused with nothing to explain it.
@@ -4469,7 +4585,9 @@ export function App() {
   <LiveTvProvider account={session!.username} enabled={!restricted}>
   <TitleExtrasActions.Provider value={{ searchPerson, openTitle: openRelatedTitle, openRow }}>
   <div className={`app-shell${tilesKnown ? "" : " tiles-pending"} tile-size-${settings.tileSize} catalog-shape-${settings.catalogTileShape} library-shape-${settings.libraryTileShape} home-shape-${settings.homeTileShape}${sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
-    <header className="topbar"><button className="brand brand-home" title={t(startHome ? "app.goToStart" : "app.goToCleanCatalog")} onClick={goToStart}><div className="brand-mark"><CirclePlay/></div><div><small>{t("auth.brandEyebrow")}</small><h1>Stremio <span>Offline</span></h1></div></button><div className="topbar-right">{restricted && <div className="restricted-chip">{t("restricted.chip")}</div>}{buildInfo?.searchEverywhere && <button className="topbar-search" aria-label={t("searchAll.open")} title={t("searchAll.open")} onClick={() => openSearch()}><Search/><span>{t("searchAll.open")}</span></button>}{internet.status === "offline"
+    <header className="topbar"><button className="brand brand-home" title={t(startHome ? "app.goToStart" : "app.goToCleanCatalog")} onClick={goToStart}><div className="brand-mark"><CirclePlay/></div><div><small>{t("auth.brandEyebrow")}</small><h1>Stremio <span>Offline</span></h1></div></button><div className="topbar-right">{restricted && <div className="restricted-chip">{t("restricted.chip")}</div>}{buildInfo?.searchEverywhere && <button className="topbar-search" aria-label={t("searchAll.open")} title={t("searchAll.open")} onClick={() => openSearch()}><Search/><span>{t("searchAll.open")}</span></button>}{serverAway
+        ? <div className="online offline" role="status"><i/> {t("tv.offlineTitle")}</div>
+        : internet.status === "offline"
         ? <div className="online offline" title={t("app.serverNoInternetHint")} role="status"><i/> {t("app.serverNoInternet")}</div>
         : <div className="online"><i/> {t("app.serverOnline")}</div>}
       <AccountMenu session={session!} onSwitchTo={(id) => { setSwitcherTarget(id); setSwitcherOpen(true); }} onAddAccount={() => setAddAccount({})} {...(!restricted ? { onChangeAvatar: () => setAvatarPickerOpen(true) } : {})} {...(child ? {} : { onSettings: () => { openSettingsSection("account"); requestView("settings"); } })} onSignOut={() => void signOut()}/>
@@ -4496,7 +4614,7 @@ export function App() {
       {session!.role === "admin" && <Nav secondary icon={<BarChart3/>} label={t("nav.stats")} active={!personCoversNav && view === "stats"} onClick={() => requestView("stats")}/>}
       <MoreMenu items={moreItems} badge={followingBadge} active={moreActive}/>
       </>}
-    </nav><div className="sidebar-bottom"><button className="sidebar-toggle" onClick={toggleSidebar} title={t(sidebarCollapsed ? "app.expandMenu" : "app.collapseMenu")} aria-label={t(sidebarCollapsed ? "app.expandMenu" : "app.collapseMenu")}>{sidebarCollapsed ? <PanelLeftOpen/> : <PanelLeftClose/>}<span>{t(sidebarCollapsed ? "app.expandMenu" : "app.collapseMenu")}</span></button><div className="addon-status"><small>{t("app.activeAddons")}</small><strong>{catalogsKnown ? addons.filter((a) => a.enabled).length : "–"}</strong><span>{t("app.catalogsAndSources")}</span></div></div></aside>
+    </nav><div className="sidebar-bottom"><button className="sidebar-toggle" onClick={toggleSidebar} title={t(sidebarCollapsed ? "app.expandMenu" : "app.collapseMenu")} aria-label={t(sidebarCollapsed ? "app.expandMenu" : "app.collapseMenu")}>{sidebarCollapsed ? <PanelLeftOpen/> : <PanelLeftClose/>}<span>{t(sidebarCollapsed ? "app.expandMenu" : "app.collapseMenu")}</span></button>{(!child || childCatalogue) && <div className="addon-status"><small>{t("app.activeAddons")}</small><strong>{catalogsKnown ? addons.filter((a) => a.enabled).length : "–"}</strong><span>{t("app.catalogsAndSources")}</span></div>}</div></aside>
     <main className={`view-${view}${catalogueDetail ? " view-title-detail" : ""}${personLayer ? " person-open" : ""}${rowLayer ? " row-open" : ""}`}>
       {personLayer && <ViewBoundary resetKey={String(personLayer.id)} fallbackClassName="person-view"><PersonView key={personLayer.id} person={personLayer} language={settings.uiLanguage} shape={settings.searchTileShape}
         onToggleShape={() => void toggleShape("searchTileShape")} onSearchText={searchTypedText}
@@ -4515,7 +4633,7 @@ export function App() {
           const person = personLayer;
           if (!person) return;
           const under = detailOnScreen();
-          const scrollTop = catalogueDetailScroll.current?.scrollTop ?? 0;
+          const scrollTop = detailRidesPage() ? personPageSnapshot.current?.windowY ?? 0 : readDetailScroll();
           const personView = document.querySelector<HTMLElement>("main > .person-view");
           const personScroll = captureScroll(personView ?? document.querySelector("main") ?? document);
           openCatalogueDetail({ type: title.type, id: title.id, name: title.name, ...(title.poster ? { poster: title.poster } : {}) }, undefined, { keepStack: true });
@@ -4629,7 +4747,8 @@ export function App() {
         }
         if (target.closest(".searchbar,.filterbar")) setCatalogCompact(false);
       }}><Heading eyebrow={t("catalog.eyebrow")} title={t("catalog.title")}/>
-        {!catalogs.length && !catalogsKnown ? <div className="loading" role="status">{t("common.loading")}</div> : !catalogs.length ? (restricted || session!.role !== "admin"
+        {!catalogs.length && !catalogsKnown && catalogsFailed ? <Empty icon={<Library/>} title={t("detail.row.failed")} onRetry={() => void refresh().catch(fail)}/>
+          : !catalogs.length && !catalogsKnown ? <div className="loading" role="status">{t("common.loading")}</div> : !catalogs.length ? (restricted || session!.role !== "admin"
           // An ordinary account seeing no catalogue has not been granted an addon, and
           // cannot add one: the invitation would lead to a screen it may not use.
           ? <Empty icon={<PackagePlus/>} title={t("onboarding.title")} text={t(restricted ? "restricted.notice" : "onboarding.noneGranted")}/>
@@ -4716,7 +4835,7 @@ export function App() {
             {catalogCompact && submittedQuery && <button type="button" className="search-summary"
               onClick={(event) => expandCatalogToolbar(event.currentTarget)}>„{submittedQuery}“ · {scopeLabel}</button>}
           </div></div></div>
-          <div className="catalog-layout"><section className={`panel result-panel${staleGrid ? " refreshing" : ""}`}><div className={`panel-head${submittedQuery ? " search-head" : ""}`}><h3>{submittedQuery ? t("catalog.searchHeading", { query: submittedQuery }) : t("catalog.results")}</h3><small className="search-status" role="status">{liveState === "pending" || (busy && submittedQuery) ? t("catalog.searchUpdating") : liveState === "tooShort" ? t("catalog.searchMinChars") : ""}</small><span>{t(hasMore ? "catalog.itemCountMore" : "catalog.itemCount", { count: visibleItems.length })}</span>
+          <div className="catalog-layout"><section className={`panel result-panel${staleGrid ? " refreshing" : ""}`}><div className={`panel-head${submittedQuery ? " search-head" : ""}`}><h3>{submittedQuery ? t("catalog.searchHeading", { query: submittedQuery }) : t("catalog.results")}</h3><small className="search-status" role="status">{liveState === "pending" || (busy && submittedQuery) ? t("catalog.searchUpdating") : liveState === "tooShort" ? t("catalog.searchMinChars") : ""}</small>{!(pageFailed && !items.length) && <span>{t(hasMore ? "catalog.itemCountMore" : "catalog.itemCount", { count: visibleItems.length })}</span>}
             {!child && !restricted && <span className="open-mode" role="group" aria-label={t("catalog.openMode")}>
               <button type="button" aria-pressed={!catalogOpensDetail} title={t("catalog.openInPanel")} onClick={() => { if (catalogOpensDetail) toggleCatalogOpen(); }}><PanelRight/>{t("catalog.openModePanel")}</button>
               <button type="button" aria-pressed={catalogOpensDetail} title={t("catalog.openInDetail")} onClick={() => { if (!catalogOpensDetail) toggleCatalogOpen(); }}><Maximize2/>{t("catalog.openModeDetail")}</button>
@@ -4735,7 +4854,7 @@ export function App() {
                 const postup = catalogProgress(item);
                 const vSeznamu = inWatchlist(item.type, item.id);
                 const mixedType = !submittedQuery && currentCatalog?.[browseMembers] ? catalogTypeTag(item.type) : null;
-                const metadata = [item.releaseInfo || item.year, mixedType, submittedQuery ? (item.sources ?? [item.addonName]).filter(Boolean).join(", ") : null].filter(Boolean).join(" · ") || item.type;
+                const metadata = [item.releaseInfo || item.year, mixedType, submittedQuery ? (item.sources ?? [item.addonName]).filter(Boolean).join(", ") : null].filter(Boolean).join(" · ") || catalogTypeTag(item.type);
                 return <button key={klic} data-catalog-key={klic} className={`poster-card ${selected?.id === item.id ? "selected" : ""} ${menuFor === klic ? "menu-open" : ""}`} aria-haspopup="menu" aria-expanded={menuFor === klic} onClick={() => { if (submittedQuery) actOnSearch(submittedQuery); openCatalogItem(item); }}
                   // The tile is the button, so its menu cannot be one; the keyboard opens it the way a desktop opens any context menu.
                   onKeyDown={(event) => { if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) { event.preventDefault(); setMenuFor(menuFor === klic ? null : klic); } }}>
@@ -4747,16 +4866,17 @@ export function App() {
                   </span>
                   <strong>{item.name}</strong>
                   <small title={metadata}>{metadata}</small>
-                  {menuFor === klic && <span className="browse-actions" onClick={(event) => event.stopPropagation()}>
-                    <button onClick={() => { setMenuFor(null); void toggleWatchlist(item, panelAddonKey()); }}><Star/> {t(vSeznamu ? "watchlist.remove" : "watchlist.add")}</button>
+                  {menuFor === klic && <TileMenu onClose={() => setMenuFor(null)}>
+                    <button onClick={() => { setMenuFor(null); void toggleWatchlist(item, panelAddonKey()); }}><Star/> {t(vSeznamu ? "favorite.remove" : "favorite.add")}</button>
                     {postup && <button onClick={() => void forgetCatalogWatched(postup)}><RotateCcw/> {t("library.markUnwatched")}</button>}
-                  </span>}
+                  </TileMenu>}
                 </button>;
               })}
-              {hasMore && <div className="load-more">{loadingMore ? <span>{t("common.loadingMore")}</span> : <button onClick={() => void loadPage(false)}>{t(pageFailed ? "common.retry" : "common.loadMore")}</button>}</div>}
+              {hasMore && !(pageFailed && !items.length) && <div className="load-more">{loadingMore ? <span>{t("common.loadingMore")}</span> : <button onClick={() => void loadPage(false)}>{t(pageFailed ? "common.retry" : "common.loadMore")}</button>}</div>}
               </ArtworkProximity>
             </div>
-            {!items.length && !busy && <Empty icon={<Search/>}
+            {!items.length && !busy && pageFailed && <Empty icon={<Search/>} title={t("detail.row.failed")} onRetry={() => void loadPage(true)}/>}
+            {!items.length && !busy && !pageFailed && <Empty icon={<Search/>}
               title={t(submittedQuery ? "catalog.emptySearchTitle" : searchRequired ? "catalog.needQueryTitle" : "catalog.emptyTitle")}
               text={submittedQuery ? t("catalog.emptySearchText", { count: sourceCount }) : t(searchRequired ? "catalog.needQueryText" : "catalog.emptyText")}/>}
             {busy && <div className="loading">{t("common.loading")}</div>}
@@ -4768,7 +4888,7 @@ export function App() {
             </div>
             <div className="detail-primary"><DetailHero className={selected.videos?.length ? "series-hero" : ""} background={selected.background}
               gallery={panelGallery.length > 0 ? <button className={`gallery-open ${panelGallery[0].shape}`} onClick={() => presentGallery(panelGallery, panelRef)} title={t("gallery.openHint")}><img src={panelGallery[0].url} alt="" onError={hideBroken}/><span><Images/> {panelGallery.length > 1 ? t("gallery.stillCount", { count: panelGallery.length }) : t("gallery.enlarge")}</span></button> : undefined}
-              chips={<TitleChips leading={<><button className={`watch-star ${inWatchlist(selected.type, selected.id) ? "on" : ""}`} title={t(inWatchlist(selected.type, selected.id) ? "watchlist.remove" : "watchlist.add")}
+              chips={<TitleChips leading={<><button className={`watch-star ${inWatchlist(selected.type, selected.id) ? "on" : ""}`} title={t(inWatchlist(selected.type, selected.id) ? "favorite.remove" : "favorite.add")}
                 onClick={() => void toggleWatchlist(selected, panelAddonKey(selectedStream?.addonKey))}><Star/></button>{!child && (selected.type === "movie" || selected.type === "series") && <button className="list-chip" aria-label={t("lists.addTo")} title={t("lists.addTo")} onClick={() => setAddToListTitle({ type: selected.type as "movie" | "series", id: selected.id, name: selected.name, ...(selected.year ? { year: String(selected.year) } : {}), ...(selected.poster ? { poster: selected.poster } : {}), origin: { kind: "catalog" as const } })}><ListPlus/></button>}{(selected.type === "series" || selected.type === "movie" || Boolean(selected.videos?.length)) && (detailFollow ? <button className="follow-chip on" aria-label={t("follow.following")} title={t("follow.following")} onClick={() => setFollowDialogOpen(true)}><BellRing/><span className="follow-chip-label">{t("follow.following")}</span>{detailFollow.autoDownload && <span className="follow-chip-download" aria-hidden="true" title={t("follow.autoOnHint")}><Download/></span>}</button> : (selected.type !== "movie" || movieHasNoSource) && <button className="follow-chip" onClick={() => { const addonKey = panelAddonKey(selectedStream?.addonKey); setFollowStart(addonKey ? { ...selected, addonKey } : selected); }} aria-label={t("follow.follow")} title={t("follow.follow")}><Bell/><span className="follow-chip-label">{t("follow.follow")}</span></button>)}</>} kind={t(selected.type === "series" ? "catalog.oneSeries" : "catalog.oneMovie")} age={panelAge} trailer={titleTrailer} onTrailer={setTrailerOpen} secureMode={settings.secureMode}
                 {...(selected.type === "movie" || selected.type === "series" ? { trailing: <button type="button" className="detail-info" aria-label={t("catalog.openDetail")} title={t("catalog.openDetail")} onClick={openSelectedDetail}><Info/></button> } : {})}/>}
               copy={<><h2>{selected.name}</h2>{selectedFactText && <p className="meta-line">{selectedFactText}</p>}<DetailRatings imdb={panelScores.imdb} tmdb={panelScores.tmdb} tmdbVotes={panelScores.tmdbVotes} rottenTomatoes={panelScores.rottenTomatoes} metacritic={panelScores.metacritic} letterboxd={panelScores.letterboxd} {...(panelScores.links ? { links: panelScores.links } : {})} sites={titleLinks}/><DetailDescription text={selected.description} loading={metaLoading} identityKey={selected.id} skeleton={skeletonLines}/></>}/></div>
@@ -4799,7 +4919,9 @@ export function App() {
                 probe={(stream) => isLocalStream(stream) && selectedStream === stream
                   ? [...new Set((inspection?.audioTracks ?? []).map((track) => track.language).filter((language): language is string => Boolean(language)))] : []}/>
               {!sourceRows.length && sourcesPending && <div className="no-sources">{t("sources.asking")}</div>}
-              {!sourceRows.length && !sourcesPending && (!offered.length || localSelected || remoteSelected !== undefined) && <div className="no-sources">{t("sources.none")}</div>}
+              {!sourceRows.length && !sourcesPending && (!offered.length || localSelected || remoteSelected !== undefined) && <div className="no-sources">{sourcesFailed && !localSelected && remoteSelected === undefined
+                ? <>{t("player.sourcesFailed")} <button type="button" className="link-button" onClick={() => void loadSources(selectedVideo ?? undefined)}>{t("common.retry")}</button></>
+                : t("sources.none")}</div>}
               {!child && Boolean(offered.length) && !sourceRows.length && !sourcesPending && !localSelected && hiddenTorrents && !addonFilter && !streamLanguage && <div className="no-sources">
                 {admin
                   ? <>{t("sources.onlyTorrentsBefore")} <button className="link-button" onClick={() => { openSettingsSection("services"); requestView("settings"); }}>{t("nav.settings")}</button> {t("sources.onlyTorrentsAfter")}</>
@@ -4958,7 +5080,7 @@ export function App() {
                 <button title={t("library.recheckAutomaticHint")} onClick={() => void recheckAutomatic()} disabled={scanning || !currentLibraryId}>
                   <ShieldQuestion/> {t("library.recheckAutomatic")}
                 </button>
-                {!libraryList && !localDetail && !openLocalSeries && !browsePath.startsWith(":") && !libraryReadOnly && <button title={t("library.createFolder")} onClick={() => { setMenuFor(null); void createFolder(); }}>
+                {!libraryList && !localDetail && !openLocalSeries && !browsePath.startsWith(":") && !libraryReadOnly && <button title={t("library.createFolder")} onClick={() => { setMenuFor(null); setNaming("folder"); }}>
                   <Plus/> {t("library.createFolder")}
                 </button>}
                 {/* One library is one thing to manage: the settings section holds it, and the
@@ -5088,13 +5210,15 @@ export function App() {
           <button type="button" onClick={() => setSuggestionsOpen(true)}>{t("library.suggestionsReview")}</button>
         </div>}
         {!listedBrowse || !listedBrowse.items.length
-          ? (browseBusy ? <div className="loading">{t("common.loading")}</div>
+          ? (browseBusy || (!listedBrowse && !browseFailed) ? <div className="loading">{t("common.loading")}</div>
+            : browseFailed ? <Empty icon={<HardDrive/>} title={t("mediaServer.loadFailed")} onRetry={() => void loadBrowse(browsePath)}/>
+            : listedBrowse?.unreachable ? <Empty icon={<HardDrive/>} title={t("library.unreachableTitle")} text={admin ? t("library.unreachableText") : undefined} onRetry={() => void loadBrowse(browsePath)}/>
             : <Empty icon={<HardDrive/>} title={t(browseQuery ? "library.emptyFilterTitle" : onlyUnconfirmed ? "library.emptyUnconfirmedTitle" : browsePath === ":favorites" ? "library.emptyFavoritesTitle" : child ? "library.childEmptyTitle" : "library.emptyTitle")} text={t(browseQuery ? "library.emptyFilterText" : onlyUnconfirmed ? "library.emptyUnconfirmedText" : browsePath === ":favorites" ? "library.emptyFavoritesText" : child ? "library.childEmptyText" : "library.emptyText")}/>)
           : <>
             <div className={browseView === "grid" ? "browse-grid" : "browse-rows"}>
               {listedBrowse.items.map((item) => item.kind === "library"
                 ? <LibraryTile key={item.path} name={item.name} meta={libraryMeta(item)} posters={item.posters} mosaic={item.mosaic} poster={item.poster}
-                    fallback={<HardDrive/>} count={item.fileCount} enabled={item.enabled} unreachable={item.unreachable} path={item.path}
+                    fallback={<HardDrive/>} count={item.unreachable ? undefined : item.fileCount} enabled={item.enabled} unreachable={item.unreachable} path={item.path}
                     action={item.enabled ? <><FolderOpen/> {t("library.openFolder")} <ChevronRight/></> : t("library.disabled")}
                     onOpen={() => {
                       pendingSeriesFocus.current = null;
@@ -5129,14 +5253,14 @@ export function App() {
                     {!selectionMode && (item.gallery ?? 0) > 0 && <button className="browse-gallery" aria-label={t("gallery.openStored", { name: item.name })} title={t("gallery.openStored", { name: item.name })} onClick={(event) => { event.stopPropagation(); void openStoredGallery(item.path); }}><Images/></button>}
                     {!selectionMode && <LibraryItemMenu name={item.name} open={menuFor === item.path} onToggle={() => openMenu(item)}>
                       <button onClick={() => void startRandom(item.path)}><Shuffle/> {t("library.playRandom")}</button>
-                      {item.match === "matched" && <TitleChips trailer={libraryTrailers[item.path] ?? null} links={libraryLinks[item.path] ?? []} onTrailer={setTrailerOpen} secureMode={settings.secureMode}/>}
+                      {item.match === "matched" && <TitleChips trailer={libraryTrailers[item.path] ?? null} links={libraryLinks[item.path] ?? []} onTrailer={openTileTrailer} secureMode={settings.secureMode}/>}
                       {admin && matchActions(item)}
                       <button onClick={() => void toggleFavorite(item.path, !item.favorite)}><Star/> {t(item.favorite ? "favorite.remove" : "favorite.add")}</button>
                       {!child && item.match === "matched" && <button onClick={() => void addLibraryItemToList(item)}><ListPlus/> {t("detail.action.list")}</button>}
                       {admin && (libraryReadOnly
                         ? copyTargets && <button onClick={() => openMove(item.path, item.name, item.titleType, true)}><Copy/> {t("library.copy")}</button>
                         : <>
-                          <button onClick={() => void renameItem(item.path, item.name)}><Pencil/> {t("library.rename")}</button>
+                          <button onClick={() => { setMenuFor(null); setNaming({ path: item.path, name: item.name }); }}><Pencil/> {t("library.rename")}</button>
                           <button onClick={() => openMove(item.path, item.name, item.titleType)}><FolderInput/> {t("library.move")}</button>
                           <button className="danger" onClick={() => void removeItem(item.path, item.name, true)}><Trash2/> {t("common.delete")}</button>
                         </>)}
@@ -5163,7 +5287,7 @@ export function App() {
                     {selectionMode && <button className="browse-select" aria-label={t("library.selectItem", { name: item.label })} aria-pressed={selectedPaths.has(item.path)} onClick={(event) => { event.stopPropagation(); toggleSelection(item.path); }}>{selectedPaths.has(item.path) && <Check/>}</button>}
                     {!selectionMode && (item.gallery ?? 0) > 0 && <button className="browse-gallery" aria-label={t("gallery.openStored", { name: item.label })} title={t("gallery.openStored", { name: item.label })} onClick={(event) => { event.stopPropagation(); void openStoredGallery(item.path); }}><Images/></button>}
                     {!selectionMode && <LibraryItemMenu name={item.label} open={menuFor === item.path} onToggle={() => openMenu(item)}>
-                      {item.match === "matched" && <TitleChips trailer={libraryTrailers[item.path] ?? null} links={libraryLinks[item.path] ?? []} onTrailer={setTrailerOpen} secureMode={settings.secureMode}/>}
+                      {item.match === "matched" && <TitleChips trailer={libraryTrailers[item.path] ?? null} links={libraryLinks[item.path] ?? []} onTrailer={openTileTrailer} secureMode={settings.secureMode}/>}
                       {admin && matchActions(item)}
                       <button onClick={() => void toggleFavorite(item.path, !item.favorite)}><Star/> {t(item.favorite ? "favorite.remove" : "favorite.add")}</button>
                       {!child && item.match === "matched" && <button onClick={() => void addLibraryItemToList(item)}><ListPlus/> {t("detail.action.list")}</button>}
@@ -5174,7 +5298,7 @@ export function App() {
                       {admin && (libraryReadOnly
                         ? copyTargets && <button onClick={() => openMove(item.path, item.label, item.titleType, true)}><Copy/> {t("library.copy")}</button>
                         : <>
-                          <button onClick={() => void renameItem(item.path, item.label)}><Pencil/> {t("library.rename")}</button>
+                          <button onClick={() => { setMenuFor(null); setNaming({ path: item.path, name: item.label }); }}><Pencil/> {t("library.rename")}</button>
                           <button onClick={() => openMove(item.path, item.label, item.titleType)}><FolderInput/> {t("library.move")}</button>
                           <button className="danger" onClick={() => void removeItem(item.path, item.label, false)}><Trash2/> {t("common.delete")}</button>
                         </>)}
@@ -5198,7 +5322,7 @@ export function App() {
         filter={resumeFilter} onFilter={setResumeFilter}
         items={resumeList.items} busy={resumeList.busy} shape={settings.resumeTileShape} onToggleShape={() => void toggleShape("resumeTileShape")} actions={resumeActions} resumePlays={settings.resumeOpen === "play"}
         hasMore={resumeList.hasMore} loadingMore={resumeList.loadingMore}
-        onLoadMore={() => void resumeList.loadMore()}/>}
+        onLoadMore={() => void resumeList.loadMore()} failed={resumeList.failed} onRetry={() => void resumeList.refresh()}/>}
       {view === "favorites" && <FavoritesView
         filter={favoritesFilter} onFilter={setFavoritesFilter}
         items={favoritesList.items} busy={favoritesList.busy} shape={settings.favoritesTileShape} onToggleShape={() => void toggleShape("favoritesTileShape")}
@@ -5207,11 +5331,11 @@ export function App() {
         onOpenRemote={(item: FavoriteRemoteItem) => openRemoteCard(item)}
         onRemove={(item) => void removeFavorite(item)}
         hasMore={favoritesList.hasMore} loadingMore={favoritesList.loadingMore}
-        onLoadMore={() => void favoritesList.loadMore()}/>}
+        onLoadMore={() => void favoritesList.loadMore()} failed={favoritesList.failed} onRetry={() => void favoritesList.refresh()}/>}
       {view === "lists" && <ListsPage shape={settings.listsTileShape} onToggleShape={() => void toggleShape("listsTileShape")} onOpenTitle={(item) => openCatalogueDetail(item)} onPinned={(id) => home.refresh([homeListRowId(id)])}/>}
-      {view === "downloads" && <Downloads jobs={downloads} deviceTransfers={deviceTransfers} libraries={libraries} halt={queueHalt} queueWindow={queueWindow} speedLimitMbps={speedLimitMbps} admin={session!.role === "admin"} refresh={loadDownloads} onError={fail} onReveal={revealInLibrary} prefs={views.downloads} onPrefs={persistDownloadPrefs} onOpenSettings={() => { openSettingsSection("downloads"); requestView("settings"); }}/>}
+      {view === "downloads" && <Downloads jobs={downloads} known={downloadsKnown} failed={downloadsFailed} deviceTransfers={deviceTransfers} libraries={libraries} halt={queueHalt} queueWindow={queueWindow} speedLimitMbps={speedLimitMbps} admin={session!.role === "admin"} refresh={loadDownloads} onError={fail} onReveal={revealInLibrary} prefs={views.downloads} onPrefs={persistDownloadPrefs} onOpenSettings={() => { openSettingsSection("downloads"); requestView("settings"); }}/>}
       {view === "stats" && <LazyScreenBoundary><Suspense fallback={null}><StatsPanel.Screen key={statsReset} onError={fail}/></Suspense></LazyScreenBoundary>}
-      {view === "following" && <FollowingPage canRetain={session!.role === "admin"} follows={follows} newEpisodes={newEpisodes} libraries={libraries} shape={settings.followingTileShape} onToggleShape={() => void toggleShape("followingTileShape")} downloadSourceProfileId={settings.downloadSourceProfile} followSourceProfileId={settings.followSourceProfile} onRememberDownloadSourceProfile={rememberSourceProfile} onRememberFollowSourceProfile={rememberFollowSourceProfile} onChanged={applyFollowChange} onOpenSeries={(item) => void openFromCatalog(item)} onNotify={notify}/>}
+      {view === "following" && <FollowingPage read={followsRead} onRetry={() => { setFollowsRead("pending"); void loadFollows(); }} canRetain={session!.role === "admin"} follows={follows} newEpisodes={newEpisodes} libraries={libraries} shape={settings.followingTileShape} onToggleShape={() => void toggleShape("followingTileShape")} downloadSourceProfileId={settings.downloadSourceProfile} followSourceProfileId={settings.followSourceProfile} onRememberDownloadSourceProfile={rememberSourceProfile} onRememberFollowSourceProfile={rememberFollowSourceProfile} onChanged={applyFollowChange} onOpenSeries={(item) => void openFromCatalog(item)} onNotify={notify}/>}
       {view === "settings" && <LazyScreenBoundary><Suspense fallback={null}><SettingsPage.Screen build={buildInfo} restricted={restricted} settings={settings} deviceStreamSort={deviceSort} onDeviceStreamSort={changeDeviceSort} deviceStreamSortAway={deviceSortAway} onDeviceStreamSortAway={changeDeviceSortAway} search={searchState} onSearch={(next) => { if (!next.saveHistory || !next.recent.length) clearPendingRecord(); setSearchState(next); }} languages={languages} libraries={libraries} addons={addons} onAddonsChanged={async () => { await refresh(); }} onSignInHere={(username) => setAddAccount({ username })} session={session!} onSession={setSession} sourceProfiles={sourceProfiles} onSourceProfilesChanged={reloadSourceRules} onAccountSettingsChanged={reloadSettings} onSave={saveSettings} onLibrariesChanged={refreshLibraries} onImported={async (backup) => {
         const restored = await api.importSettings(backup);
         setSettings(restored.settings);
@@ -5219,8 +5343,8 @@ export function App() {
         setSelectedCatalog("");
         // Rules that named a library of the machine the backup came from are pointed at this
         // instance's own, or at the default; say how many had to move.
-        if (restored.remapped) notify(t("settings.importRemapped", { count: restored.remapped }));
         await refresh(true);
+        return restored.remapped ? t("settings.importRemapped", { count: restored.remapped }) : undefined;
       }} onNotify={notify} onError={fail}/></Suspense></LazyScreenBoundary>}
       </>}</ViewBoundary>
     </main>
@@ -5347,6 +5471,11 @@ export function App() {
       onApplied={() => { setIdentifyPath(null); void loadSuggestionCount(); void loadBrowse(browsePath); }}/>}
     {bulkIdentifyPaths?.length && <IdentifyDialog path={bulkIdentifyPaths[0]!} paths={bulkIdentifyPaths}
       onClose={() => setBulkIdentifyPaths(null)} onApplied={(id) => { setBulkIdentifyPaths(null); leaveSelection(); if (id) void trackQueuedOp(id); }}/>}
+    {naming && <NameDialog title={t(naming === "folder" ? "library.createFolder" : "library.rename")}
+      label={t(naming === "folder" ? "library.createFolderPrompt" : "library.renamePrompt")}
+      submitLabel={t(naming === "folder" ? "lists.create" : "common.save")}
+      initial={naming === "folder" ? "" : naming.name} onClose={() => setNaming(null)}
+      onSubmit={(name) => naming === "folder" ? createFolder(name) : renameItem(naming.path, name)}/>}
     {renamePaths?.length ? <RenamePatternDialog paths={renamePaths} onClose={() => setRenamePaths(null)}
       onStart={(operations) => { void startRenameOps(operations); }}/> : null}
     {suggestionsOpen && <SuggestionsDialog
@@ -5376,7 +5505,7 @@ export function App() {
     {galleryIndex !== null && shownGallery[galleryIndex] && <MediaGallery images={shownGallery} index={galleryIndex} onIndex={setGalleryIndex} onClose={closeGallery}/>}
     {pairLink && !restricted && <PairDeviceDialog session={session!} initialCode={pairLink} onClose={() => setPairLink(null)} onNotify={notify}/>}
     {addToListTitle && !child && <AddToListDialog title={addToListTitle} onClose={() => setAddToListTitle(null)}/>}
-    {(message || error) && <div className={`toast ${error ? "error" : ""}`}>{error || message}<button aria-label={t("common.close")} title={t("common.close")} onClick={() => {setError("");setMessage("");}}><X aria-hidden="true"/></button></div>}
+    {(message || error) && <div role={error ? "alert" : "status"} className={`toast ${error ? "error" : ""}`}>{error || message}<button aria-label={t("common.close")} title={t("common.close")} onClick={() => {setError("");setMessage("");}}><X aria-hidden="true"/></button></div>}
   </div>
   </TitleExtrasActions.Provider>
   </LiveTvProvider>

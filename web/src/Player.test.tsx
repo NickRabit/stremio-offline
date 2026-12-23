@@ -855,6 +855,34 @@ describe("Player subtitle languages", () => {
     expect(subtitleSelect()!.value).toBe("embedded:0");
   });
 
+  it("names the language of addon subtitles, numbers alike ones and says when a file did not load", async () => {
+    sessionShape = { subtitleTrack: null, audioTracks: [{ index: 0, codec: "aac", language: "fr" }], audioTrack: 0 };
+    await render({ subtitleLanguage: "cs", audioLanguage: "cs", subtitles: [
+      { subtitleId: "one", lang: "cze", addonName: "Subs" }, { subtitleId: "two", lang: "cs", addonName: "Subs" }, { subtitleId: "three", lang: "eng", addonName: "Subs" },
+    ] });
+    await waitUntil(() => playbackPosts.length === 1);
+    await openSettings();
+    expect(subtitleSelect()!.value).toBe("addon:0");
+    expect([...subtitleSelect()!.options].slice(-3).map((option) => option.text))
+      .toEqual(["Addon · Czech · Subs (1)", "Addon · Czech · Subs (2)", "Addon · English · Subs"]);
+
+    act(() => { host.querySelector("video track")!.dispatchEvent(new Event("error")); });
+    expect(host.textContent).toContain("These subtitles could not be loaded. Choose others.");
+    act(() => { host.querySelector("video track")!.dispatchEvent(new Event("load")); });
+    expect(host.textContent).not.toContain("These subtitles could not be loaded.");
+  });
+
+  it("says once that an embedded track is forced", async () => {
+    sessionShape = { subtitleTrack: null, subtitleTracks: [
+      { index: 0, codec: "subrip", language: "cs", title: "Forced", forced: true }, { index: 1, codec: "subrip", language: "cs", title: "Signs", forced: true },
+    ] };
+    await render({ subtitleLanguage: "cs" });
+    await waitUntil(() => playbackPosts.length === 1);
+    await openSettings();
+    expect([...subtitleSelect()!.options].slice(1).map((option) => option.text))
+      .toEqual(["Embedded · Czech · forced (subrip)", "Embedded · Czech · Signs · forced (subrip)"]);
+  });
+
   it("does not report an automatically chosen second language as the subtitle preference", async () => {
     sessionShape = {
       subtitleTrack: 1,
@@ -997,6 +1025,17 @@ describe("Player automatic subtitle timing", () => {
     expect(trackUrl()).toContain("sync=1.24&stretch=1.001000");
     expect(host.querySelector(".subtitle-auto-sync")?.textContent)
       .toContain(en["player.subtitleSyncShifted"].replace("{value}", "+1.24 s"));
+  });
+
+  it("does not blame subtitles whose fetch a restarted session only replaced", async () => {
+    sessionShape = { subtitleIds: { "sub-1": "sess1-sub-1" } };
+    await renderTiming();
+    await chooseSubtitle("addon:0");
+    const before = host.querySelector("video track")!;
+    await restartSession();
+    expect(trackUrl()).toContain("/api/subtitle/sess2-sub-1?");
+    act(() => { before.dispatchEvent(new Event("error")); });
+    expect(host.textContent).not.toContain(en["player.subtitleLoadFailed"]);
   });
 
   it("removes the correction on Undo and never asks again for that key, including after a restart", async () => {
@@ -1574,6 +1613,75 @@ describe("Player source switching", () => {
     expect(sourceRows()[0]!.textContent).toContain("1080p");
   });
 
+  it("closes the open Sources panel on Escape before it closes the player", async () => {
+    const playing = ownFile({ sourceId: "local-1" });
+    const onClose = vi.fn();
+    await render({ stream: playing, sources: sourcesOf(playing), onClose });
+    await click(sourceButton()!);
+    expect(host.querySelector("#player-sources")).not.toBeNull();
+
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    expect(host.querySelector("#player-sources")).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("tries the same source again when play is pressed after a start that failed", async () => {
+    const serve = globalThis.fetch;
+    let starts = 0;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), "http://localhost").pathname;
+      if (path === "/api/playback" && init?.method === "POST" && (starts += 1) === 1) return Promise.resolve(json({ error: "x", messageKey: "err.sourceNotOpened" }, 400));
+      return serve(input, init);
+    }));
+    await render({ stream: addonRow({ sourceId: "addon-1", name: "4K" }) });
+    await settle();
+    expect(host.querySelector(".player-error")).not.toBeNull();
+    await click(host.querySelector<HTMLButtonElement>('button[aria-label="Play"]')!);
+    await settle();
+    expect(starts).toBe(2);
+    expect(host.querySelector(".player-error")).toBeNull();
+  });
+
+  it("hands the asked-for position to the next source when the first never started", async () => {
+    const playing = addonRow({ sourceId: "addon-1", name: "4K" });
+    const other = addonRow({ sourceId: "addon-2", name: "1080p" });
+    const serve = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), "http://localhost").pathname;
+      if (path === "/api/playback" && init?.method === "POST") return Promise.resolve(json({ error: "x", messageKey: "err.sourceNotOpened" }, 400));
+      return serve(input, init);
+    }));
+    const onSwitch = vi.fn(async () => undefined);
+    await render({ stream: playing, startAtSeconds: 2400, sources: sourcesOf(playing, [addonGroup("cinema", "Cinema", [other])], { onSwitch }) });
+    await settle();
+    await act(async () => { host.querySelector<HTMLButtonElement>(".player-error button")!.click(); });
+    await click(sourceRows()[1]!);
+    expect(onSwitch).toHaveBeenCalledWith(other, 2400);
+  });
+
+  it("names a source that would not open and leads straight to the others", async () => {
+    const playing = addonRow({ sourceId: "addon-1", name: "4K" });
+    const other = addonRow({ sourceId: "addon-2", name: "1080p" });
+    const serve = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), "http://localhost").pathname;
+      if (path === "/api/playback" && init?.method === "POST") return Promise.resolve(json({ error: "x", messageKey: "err.sourceNotOpened" }, 400));
+      return serve(input, init);
+    }));
+    const onOpen = vi.fn();
+    await render({ stream: playing, sources: sourcesOf(playing, [addonGroup("cinema", "Cinema", [other])], { onOpen }) });
+    await settle();
+    expect(host.querySelector(".player-error p")?.textContent).toBe("The source could not be opened: it does not answer, or it sends no usable video.");
+    expect(host.textContent).not.toContain("PREPARING");
+    await act(async () => { host.querySelector<HTMLButtonElement>(".player-error button")!.click(); });
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    expect(host.querySelector("#player-sources")).not.toBeNull();
+    expect(host.querySelector(".player-error button")).toBeNull();
+  });
+
   it("reads the list on open, marks the playing row and hands another one over with the time", async () => {
     const playing = addonRow({ sourceId: "addon-1", name: "4K", behaviorHints: { videoSize: 8_000_000_000 } });
     const other = addonRow({ sourceId: "addon-2", name: "1080p" });
@@ -1589,7 +1697,7 @@ describe("Player source switching", () => {
     expect(sourceRows()).toHaveLength(2);
     expect(sourceRows()[0]!.querySelector("i")!.textContent).toBe("HTTP");
     expect(sourceRows()[0]!.textContent).toContain("4K");
-    expect(sourceRows()[0]!.textContent).toContain("8.0 GB");
+    expect(sourceRows()[0]!.textContent).toContain("8.0\u00a0GB");
     expect(sourceRows()[1]!.textContent).toContain("1080p");
     expect(sourceRows()[0]!.getAttribute("aria-pressed")).toBe("true");
     expect(sourceRows()[1]!.getAttribute("aria-pressed")).toBe("false");
@@ -2563,6 +2671,16 @@ describe("Player sound adjustments", () => {
     sessionShape = {
       audioTracks: [{ index: 0, codec: "aac", channels: 2 }],
     };
+  });
+
+  it("closes the settings on Escape from a switch that was just turned", async () => {
+    await render();
+    await openSettings();
+    const boost = soundSwitch("Boost dialogue")!;
+    await click(boost);
+    boost.focus();
+    await act(async () => { boost.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+    expect(host.querySelector("#player-settings")).toBeNull();
   });
 
   it("shows its own group with notes even for one audio track", async () => {
@@ -3599,7 +3717,7 @@ describe("Player lost playback session", () => {
       const playing = addonRow({ sourceId: "addon-1", stableKey: "cinema-4k" });
       const fresh = { ...playing, sourceId: "addon-1b" };
       const refind = vi.fn(async () => fresh);
-      const onSwitch = vi.fn(async (_row: Stream, _at: number) => undefined);
+      const onSwitch = vi.fn(async (_row: Stream, _at: number | undefined) => undefined);
       const sources = {
         lead: [playing], leadLabel: "Sources", groups: [], onOpen: vi.fn(), onSwitch,
         panel: { groups: [], retry: vi.fn(), refind },
@@ -3675,7 +3793,7 @@ describe("Player lost playback session", () => {
     const playing = { sourceId: "addon-1", kind: "remote", playable: true, name: "4K", addonKey: "cinema", addonName: "Cinema", stableKey: "cinema-4k" } as Stream;
     const fresh = { ...playing, sourceId: "addon-1b" };
     const refind = vi.fn(async () => fresh);
-    const onSwitch = vi.fn(async (_row: Stream, _at: number) => undefined);
+    const onSwitch = vi.fn(async (_row: Stream, _at: number | undefined) => undefined);
     const sources = { lead: [playing], leadLabel: "Sources", groups: [], onOpen: vi.fn(), onSwitch, panel: { groups: [], retry: vi.fn(), refind } };
     await render({ stream: playing, sources });
     const video = await at(42);
@@ -3709,7 +3827,7 @@ describe("Player lost playback session", () => {
     const playing = { sourceId: "addon-1", kind: "remote", playable: true, name: "4K", addonKey: "cinema", addonName: "Cinema", stableKey: "cinema-4k" } as Stream;
     const replacement = { ...playing, sourceId: "addon-2", stableKey: "cinema-2k" };
     const refind = vi.fn(async () => ({ ...playing, sourceId: "addon-1b" }));
-    const onSwitch = vi.fn(async (_row: Stream, _at: number) => undefined);
+    const onSwitch = vi.fn(async (_row: Stream, _at: number | undefined) => undefined);
     const sources = { lead: [playing], leadLabel: "Sources", groups: [], onOpen: vi.fn(), onSwitch, panel: { groups: [], retry: vi.fn(), refind } };
     await render({ stream: playing, sources });
     const video = await at(42);
@@ -3974,7 +4092,7 @@ describe("Player lost playback session", () => {
     const subtitles = [{ subtitleId: "en-1", lang: "en" }, { subtitleId: "en-2", lang: "en" }];
     const freshSubtitles = [{ subtitleId: "en-1b", lang: "en" }, { subtitleId: "en-2b", lang: "en" }];
     const refind = vi.fn(async () => fresh);
-    const onSwitch = vi.fn(async (_row: Stream, _at: number) => undefined);
+    const onSwitch = vi.fn(async (_row: Stream, _at: number | undefined) => undefined);
     const sources = {
       lead: [playing], leadLabel: "Sources", groups: [], onOpen: vi.fn(), onSwitch,
       panel: { groups: [], retry: vi.fn(), refind },
@@ -4053,7 +4171,7 @@ describe("Player lost playback session", () => {
     const playing = addonRow({ sourceId: "addon-1", stableKey: "cinema-4k" });
     const fresh = { ...playing, sourceId: "addon-1b" };
     const refind = vi.fn(async () => fresh);
-    const onSwitch = vi.fn(async (_row: Stream, _at: number) => undefined);
+    const onSwitch = vi.fn(async (_row: Stream, _at: number | undefined) => undefined);
     const sources = {
       lead: [playing], leadLabel: "Sources", groups: [], onOpen: vi.fn(), onSwitch,
       panel: { groups: [], retry: vi.fn(), refind },
@@ -4102,7 +4220,7 @@ describe("Player lost playback session", () => {
     const playing = addonRow({ sourceId: "addon-1", stableKey: "cinema-4k" });
     const fresh = { ...playing, sourceId: "addon-1b" };
     const refind = vi.fn(async () => fresh);
-    const onSwitch = vi.fn(async (_row: Stream, _at: number) => undefined);
+    const onSwitch = vi.fn(async (_row: Stream, _at: number | undefined) => undefined);
     const sources = {
       lead: [playing], leadLabel: "Sources", groups: [], onOpen: vi.fn(), onSwitch,
       panel: { groups: [], retry: vi.fn(), refind },
@@ -4164,7 +4282,7 @@ describe("Player lost playback session", () => {
     const fresh = { ...playing, sourceId: "addon-1b" };
     let findFresh: ((row: Stream) => void) | undefined;
     const refind = vi.fn(() => new Promise<Stream | null>((resolve) => { findFresh = resolve; }));
-    const onSwitch = vi.fn(async (_row: Stream, _at: number) => undefined);
+    const onSwitch = vi.fn(async (_row: Stream, _at: number | undefined) => undefined);
     const sources = {
       lead: [playing], leadLabel: "Sources", groups: [], onOpen: vi.fn(), onSwitch,
       panel: { groups: [], retry: vi.fn(), refind },

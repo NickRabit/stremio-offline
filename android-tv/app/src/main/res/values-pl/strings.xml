@@ -76,7 +76,10 @@
   <string name="tv_player_finding_source">Ponowne wyszukiwanie źródła…</string>
   <string name="tv_player_source_not_found">Nie udało się ponownie znaleźć źródła. Spróbuj ponownie albo wróć i wybierz inne źródło.</string>
   <string name="player_source_stopped_early">Źródło przestało wysyłać film przed jego końcem.</string>
+  <string name="player_sources_failed">Nie udało się wczytać źródeł.</string>
   <string name="tv_load_error">Nie udało się wczytać biblioteki.</string>
+  <string name="library_unreachable">W tej chwili nieosiągalny</string>
+  <string name="library_unreachable_title">Biblioteka jest teraz niedostępna</string>
   <string name="tv_back">Wstecz</string>
   <string name="tv_detail_eyebrow_movie">Film · %1$s</string>
   <string name="tv_detail_eyebrow_series">Serial · %1$s</string>
@@ -103,7 +106,7 @@
   <string name="sources_addon">Dodatek</string>
   <string name="sources_all_addons">Wszystko</string>
   <string name="sources_any_language">Dowolny</string>
-  <string name="sources_probing">czytając utwory…</string>
+  <string name="sources_probing">odczytywanie ścieżek…</string>
   <string name="sources_of_total">%1$s z %2$s</string>
   <string name="sources_sort_recommended">Zalecane</string>
   <string name="sources_rule_breaks">Nie spełnia reguł: %1$s</string>
@@ -131,10 +134,10 @@
   <string name="save_to_library">Do biblioteki</string>
   <string name="save_target_automatic">Automatycznie</string>
   <string name="save_queued">W kolejce</string>
-  <string name="player_play">Zagraj</string>
+  <string name="player_play">Odtwórz</string>
   <string name="player_seek_restored">Nie udało się przewinąć. Zachowano poprzednią pozycję.</string>
   <string name="player_track_kept">Nie udało się przełączyć ścieżki. Zachowano obecną.</string>
-  <string name="player_source_kept">Nie udało się uruchomić źródła. Gra dalej pierwotne.</string>
+  <string name="player_source_kept">Nie udało się uruchomić źródła. Nadal odtwarzane jest poprzednie.</string>
   <string name="favorite_add">Dodaj do ulubionych</string>
   <string name="favorite_remove">Usuń z ulubionych</string>
   <string name="episodes_season_number">Sezon %1$s</string>
@@ -259,6 +262,7 @@
   <string name="player_subtitle_sync_shifted">Zsynchronizowano automatycznie: %1$s</string>
   <string name="player_subtitle_sync_in_step">Napisy są już zsynchronizowane</string>
   <string name="player_subtitle_sync_unsure">Nie udało się zsynchronizować automatycznie</string>
+  <string name="player_subtitle_load_failed">Nie udało się wczytać tych napisów. Wybierz inne.</string>
   <string name="player_subtitle_sync_undo">Cofnij</string>
   <string name="player_from_addon">Dodatek</string>
   <string name="player_chapters">Rozdziały</string>
@@ -273,7 +277,7 @@
   <string name="player_still_watching_continue">Kontynuuj</string>
   <string name="player_still_watching_stop">Zakończ</string>
   <string name="player_ends_at">Koniec o %1$s</string>
-  <string name="player_play_now">Zagraj teraz</string>
+  <string name="player_play_now">Odtwórz teraz</string>
   <string name="player_next_episode">Następny odcinek</string>
   <string name="diag_title">Diagnostyka</string>
   <string name="diag_just_now">właśnie teraz</string>
@@ -426,11 +430,11 @@
   <string name="tv_chapters_button">Rozdziały</string>
   <string name="follow_follow">Obserwuj</string>
   <string name="follow_following">Obserwujesz</string>
-  <string name="follow_followed">Obserwujesz ten serial. Nowe odcinki pojawią się w Bibliotece.</string>
+  <string name="follow_followed">Obserwujesz ten serial. Nowe odcinki pojawią się na stronie Obserwowane.</string>
   <string name="follow_create_title">Obserwuj serial</string>
   <string name="follow_dialog_title">Obserwowanie</string>
   <string name="follow_mode_notify">Tylko powiadamiaj o nowych odcinkach</string>
-  <string name="follow_mode_notify_hint">Nowe odcinki pojawią się w Bibliotece; nic nie jest pobierane.</string>
+  <string name="follow_mode_notify_hint">Nowe odcinki pojawią się na stronie Obserwowane; nic nie jest pobierane.</string>
   <string name="follow_mode_download">Automatycznie pobieraj nowe odcinki</string>
   <string name="follow_mode_download_hint">Każdy nowy odcinek zostanie pobrany raz, gdy tylko pojawi się odpowiednie źródło.</string>
   <string name="follow_auto_on_hint">Nowe odcinki pobierają się automatycznie</string>

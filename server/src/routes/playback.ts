@@ -564,7 +564,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
         const subtitle = mediaResources.get(id, owner.sid, "subtitle");
         subtitleIds[id] = mediaResources.add(subtitle.stream, owner, "subtitle", prepared.resourceId);
       }
-      started = await playback.start(prepared.stream, clientCapabilities(req.body.capabilities), options, controller.signal);
+      started = await playback.start(prepared.stream, clientCapabilities(req.body.capabilities), options, controller.signal, owner.userId);
       controller.signal.throwIfAborted();
       // FFmpeg took its time starting: the account, its session and its rights are re-read
       // here, and the registration below follows in the same synchronous step.

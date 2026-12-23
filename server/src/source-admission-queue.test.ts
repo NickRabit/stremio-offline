@@ -1463,6 +1463,34 @@ test("a selected Travel source transfers over HTTP and persists no cursor beside
   }
 });
 
+test("a rule-picked source whose provider is busy waits for it instead of being picked again and again", async () => {
+  const { directory, data, downloads, state } = await setup();
+  const { server, url, entered, release } = await gatedBodyServer();
+  let picks = 0;
+  await writeFile(state, JSON.stringify([
+    { ...rawLazyJob(), id: "job-first", title: "First", source: undefined, target: `${LIBRARY_ID}/First/First.mp4`, stream: { url } },
+    { ...rawLazyJob(travelSnapshot()), ownerUserId: "usr_00000013" },
+  ]));
+  const configured = library(downloads);
+  const queue = new DownloadQueue(() => 2, () => 1, data, downloads, { libraries: () => [configured], defaultLibrary: () => configured });
+  queue.setTravelResolver(async () => { picks += 1; return selectedTravel(url); });
+  await queue.load();
+  try {
+    await entered;
+    await waitFor(queue, () => picks > 0);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal(picks, 1);
+    release();
+    await waitFor(queue, () => queue.list().every((job) => job.status === "completed"));
+    assert.equal(picks, 2);
+  } finally {
+    release();
+    await queue.stop();
+    server.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("an unavailable optional subtitle does not pause valid Provider priority or Travel jobs", async () => {
   for (const profile of ["Provider priority", "Travel"] as const) {
     await test(profile, async () => {

@@ -35,7 +35,7 @@ const itemKey = (item: FavoriteItem): string =>
 const itemTitle = (item: FavoriteItem): string =>
   item.kind === "library" ? item.label : item.kind === "catalog" ? item.name : item.title;
 
-export function FavoritesView({ filter, onFilter, items, busy, shape, onToggleShape, onPlay, onOpenFolder, onOpenTitle, onOpenCatalog, onOpenRemote, onRemove, hasMore, loadingMore, onLoadMore }: {
+export function FavoritesView({ filter, onFilter, items, busy, shape, onToggleShape, onPlay, onOpenFolder, onOpenTitle, onOpenCatalog, onOpenRemote, onRemove, hasMore, loadingMore, onLoadMore, failed, onRetry }: {
   filter: FavoriteFilter;
   onFilter: (filter: FavoriteFilter) => void;
   items: FavoriteItem[];
@@ -52,6 +52,8 @@ export function FavoritesView({ filter, onFilter, items, busy, shape, onToggleSh
   hasMore: boolean;
   loadingMore: boolean;
   onLoadMore: () => void;
+  failed?: boolean;
+  onRetry?: () => void;
 }) {
   const empty = EMPTY[filter];
   const [menuFor, setMenuFor] = useState<string | null>(null);
@@ -75,6 +77,8 @@ export function FavoritesView({ filter, onFilter, items, busy, shape, onToggleSh
     </div>
     {busy && !items.length
       ? <div className="loading">{t("common.loading")}</div>
+      : failed && !items.length
+        ? <Empty icon={<Star/>} title={t("detail.row.failed")} onRetry={onRetry}/>
       : !items.length
         ? <Empty icon={<Star/>} title={t(empty.title)} text={t(empty.text)}/>
         : <>

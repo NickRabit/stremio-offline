@@ -348,7 +348,7 @@ fun GlobalSearchScreen(
       downFocus = contentFocus?.takeIf { state.submitted || showRecent },
       onFocusChanged = { toolbarFocusIndex = it },
       onSources = {
-        viewModel.setSources(it)
+        viewModel.setSources(it, draft)
         if (catalogueAvailable && (SourceClass.Catalog in it || it.isEmpty())) {
           viewModel.loadSearchable()
         } else {
@@ -436,7 +436,7 @@ fun GlobalSearchScreen(
       rows = rows,
       focusIndex = entry,
       onPick = { picked ->
-        viewModel.setScope(picked)
+        viewModel.setScope(picked, draft)
         scopePanel = false
       },
       onClose = { scopePanel = false },
@@ -447,7 +447,7 @@ fun GlobalSearchScreen(
     GlobalSearchKindPanel(
       kind = state.kind,
       onPick = {
-        viewModel.setKind(it)
+        viewModel.setKind(it, draft)
         kindPanel = false
       },
       onClose = { kindPanel = false },

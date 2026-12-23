@@ -83,6 +83,7 @@ fun SignInScreen(
   val pairingCancelFocus = remember { FocusRequester() }
 
   val usernameFocus = remember { FocusRequester() }
+  val passwordFocus = remember { FocusRequester() }
   val codeFocus = remember { FocusRequester() }
   // A sign-in checks the server again before it sends the password; that brief check must not make
   // the buttons unfocusable, or focus falls back to the address field and OK starts editing it.
@@ -122,6 +123,13 @@ fun SignInScreen(
   }
   LaunchedEffect(state.challenge) {
     if (state.challenge != null && state.pairing is PairingState.Idle) runCatching { codeFocus.requestFocus() }
+  }
+  LaunchedEffect(state.missing) {
+    when (state.missing) {
+      SignInField.Username -> runCatching { usernameFocus.requestFocus() }
+      SignInField.Password -> runCatching { passwordFocus.requestFocus() }
+      null -> Unit
+    }
   }
   DisposableEffect(Unit) {
     onDispose { viewModel.onScreenLeave() }
@@ -203,6 +211,7 @@ fun SignInScreen(
             onValueChange = viewModel::onPasswordChange,
             password = true,
             imeAction = ImeAction.Done,
+            surfaceRequester = passwordFocus,
             testTag = TagPassword,
             enabled = ready,
           )
@@ -237,6 +246,7 @@ fun SignInScreen(
             else stringResource(error.messageRes()),
             color = Tokens.Red,
             fontSize = 10.sp,
+            lineHeight = 14.sp,
           )
         }
         Text(

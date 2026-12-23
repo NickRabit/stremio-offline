@@ -22,7 +22,7 @@ import { isPathWithin, isVideo, type BrowseItem } from "../library.js";
 import type { LibraryMetaStore } from "../library-meta-store.js";
 import { artworkBindingKey, knownTitleEntry, type LibraryMetaRecord } from "../library-match.js";
 import type { LibrarySeenStore } from "../library-seen.js";
-import { itemAvailability, itemVisible, readableBy, sortItems, type ListStore, type StoredList, type StoredListItem } from "../lists.js";
+import { itemAvailability, itemVisible, listPoster, readableBy, sortItems, type ListStore, type StoredList, type StoredListItem } from "../lists.js";
 import type { ListSync } from "../list-sync.js";
 import type { MediaServerAuthority } from "../media-server-manager.js";
 import type { MediaServerPersonal, RemoteCards } from "../media-server-personal.js";
@@ -511,7 +511,8 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): Ho
   ): Promise<HomeRow> => {
     if (!child) listSync?.scheduleIfDue(list);
     const localTitles = listLocalTitles(viewer);
-    const items = sortItems(lists.items(list.id), list.sort);
+    const own = currentUser(req)?.id === list.ownerId;
+    const items = sortItems(lists.items(list.id), list.sort).map((item) => ({ ...item, poster: listPoster(item, own) }));
     if (!child) {
       const remote = await listRemoteState(req);
       const visible = items.filter((item) => itemVisible(item, { child: false }, localTitles, remote.enabled));

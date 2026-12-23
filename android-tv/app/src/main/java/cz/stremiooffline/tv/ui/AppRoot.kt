@@ -45,6 +45,7 @@ import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
@@ -176,6 +177,14 @@ class SessionViewModel(
     }
   }
 
+  /** Asks a server that was out of reach once more, leaving the screen alone until it answers. */
+  suspend fun recover() {
+    val lost = state as? SessionState.Offline ?: return
+    val address = store.serverUrl?.let(ServerAddress::parse) ?: return
+    val next = sessionState(ApiClient(address, CookieStore(address.origin, store), deviceName = deviceName), address)
+    if (state === lost && next !is SessionState.Offline) state = next
+  }
+
   fun signedIn(
     username: String,
     language: String?,
@@ -189,7 +198,7 @@ class SessionViewModel(
       username = username,
       language = language,
       start = if (child) Section.Home else start,
-      api = api,
+      api = watched(api),
       child = child,
       catalogue = child && catalogue,
       avatar = avatar,
@@ -206,10 +215,30 @@ class SessionViewModel(
     if ((state as? SessionState.SignedIn)?.api !== api) return
     if (failure == ApiFailure.TwoFactorSetup) {
       api.logout()
-      store.clearSession()
+      endSession()
       state = SessionState.SignedOut(address, failure)
     } else {
       state = expiredState(ServerAddress.parse(address) ?: return)
+    }
+  }
+
+  private var confirming = false
+
+  /** A television in use is signed out as well, not only one that wakes: any refused request asks
+   *  who is signed in, because a wrong PIN is refused the same way and must not end the session. */
+  private fun watched(api: ApiClient): ApiClient = api.apply {
+    onUnauthorized = {
+      viewModelScope.launch {
+        if (confirming || (state as? SessionState.SignedIn)?.api !== api) return@launch
+        confirming = true
+        try {
+          api.me()
+        } catch (error: Exception) {
+          signOutRefused(error, api, api.serverAddress)
+        } finally {
+          confirming = false
+        }
+      }
     }
   }
 
@@ -266,7 +295,7 @@ class SessionViewModel(
         username = me.username,
         language = me.language,
         start = start,
-        api = api,
+        api = watched(api),
         canSwitch = me.canSwitch,
         child = me.child,
         catalogue = catalogue,
@@ -382,7 +411,7 @@ class SessionViewModel(
       username = me.username,
       language = me.language,
       start = start,
-      api = api,
+      api = watched(api),
       canSwitch = me.canSwitch,
       child = me.child,
       catalogue = me.child && me.catalogue,
@@ -409,19 +438,30 @@ class SessionViewModel(
       }
     }
   } catch (error: ApiError) {
-    when (error.failure) {
-      ApiFailure.Unreachable -> SessionState.Offline(address.display)
-      ApiFailure.SessionExpired -> expiredState(address)
+    when {
+      // A proxy answers for a server that is restarting: that says nothing about the sign-in.
+      error.failure == ApiFailure.Unreachable || error.status.let { it == 408 || it == 429 || (it ?: 0) >= 500 } ->
+        SessionState.Offline(address.display)
+      error.failure == ApiFailure.SessionExpired -> expiredState(address)
+      // Not this server's answer at all, so the stored sign-in is kept for when it is back.
+      error.failure == ApiFailure.Incompatible -> SessionState.SignedOut(address.display, error.failure)
       else -> {
         if (error.failure == ApiFailure.TwoFactorSetup) api.logout()
-        store.clearSession()
+        endSession()
         SessionState.SignedOut(address.display, error.failure)
       }
     }
   }
 
-  private suspend fun expiredState(address: ServerAddress): SessionState {
+  /** A sign-in that ended without anybody pressing Sign out: what the account was watching must
+   *  not stay on the television's own home screen either. */
+  private suspend fun endSession() {
     store.clearSession()
+    appContext?.let { WatchNextPublisher.clear(it) }
+  }
+
+  private suspend fun expiredState(address: ServerAddress): SessionState {
+    endSession()
     val deviceApi = ApiClient(address, CookieStore(address.origin, store), deviceName = deviceName)
     val profiles = try {
       deviceApi.profiles()
@@ -495,7 +535,7 @@ private fun AppContent() {
     onDispose { }
   }
   when (val state = session.state) {
-    SessionState.Loading -> Box(Modifier.fillMaxSize().appBackground())
+    SessionState.Loading -> LoadingPanel()
 
     is SessionState.SignedOut -> {
       val signInPreferences = remember { TvPreferences(context.applicationContext) }
@@ -676,6 +716,7 @@ private fun AppContent() {
       server = state.server,
       onRetry = session::restore,
       onChangeServer = session::changeServer,
+      onRecover = session::recover,
     )
   }
 }
@@ -757,8 +798,40 @@ private class SessionViewModelStoreOwner : ViewModelStoreOwner {
   override val viewModelStore = ViewModelStore()
 }
 
+/** Blank while the server answers at once; only a wait long enough to look broken says so. */
 @Composable
-internal fun OfflinePanel(server: String, onRetry: () -> Unit, onChangeServer: () -> Unit) {
+internal fun LoadingPanel() {
+  var slow by remember { mutableStateOf(false) }
+  LaunchedEffect(Unit) {
+    delay(LOADING_SAYS_SO_MS)
+    slow = true
+  }
+  Box(Modifier.fillMaxSize().appBackground(), contentAlignment = Alignment.Center) {
+    if (slow) Text(stringResource(R.string.common_loading), color = Tokens.Muted, fontSize = 14.sp)
+  }
+}
+
+private const val LOADING_SAYS_SO_MS = 1_000L
+
+/** How often a lost server is asked again: a television is on before a home server after a power cut. */
+private const val RECOVER_EVERY_MS = 5_000L
+
+@Composable
+internal fun OfflinePanel(
+  server: String,
+  onRetry: () -> Unit,
+  onChangeServer: () -> Unit,
+  onRecover: suspend () -> Unit = {},
+) {
+  val lifecycle = LocalLifecycleOwner.current.lifecycle
+  LaunchedEffect(lifecycle) {
+    lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+      while (true) {
+        delay(RECOVER_EVERY_MS)
+        onRecover()
+      }
+    }
+  }
   val shape = RoundedCornerShape(12.dp)
   // Nothing else on screen holds focus, so without this the first press of the remote only wakes it.
   val retryFocus = remember { FocusRequester() }

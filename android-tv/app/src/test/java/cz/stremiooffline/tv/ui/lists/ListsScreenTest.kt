@@ -5,12 +5,14 @@ package cz.stremiooffline.tv.ui.lists
 import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -20,6 +22,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import cz.stremiooffline.tv.data.ListItemView
 import cz.stremiooffline.tv.data.ListOwner
+import cz.stremiooffline.tv.data.MetaDto
 import cz.stremiooffline.tv.data.ListSummary
 import cz.stremiooffline.tv.data.ListSource
 import cz.stremiooffline.tv.data.TvApi
@@ -178,6 +181,21 @@ class ListsScreenTest {
   }
 
   @Test
+  fun `a list that could not be read puts the remote on its retry`() {
+    val api = api()
+    api.listFailure = ApiError(ApiFailure.Generic)
+    mount(api)
+
+    compose.onNodeWithTag(listTileTag("own")).assertIsFocused()
+    press(Key.DirectionCenter)
+    compose.waitUntil(5_000) { focused(TagListsDetailRetry) }
+
+    api.listFailure = null
+    press(Key.DirectionCenter)
+    compose.waitUntil(5_000) { focused(TagListsPin) }
+  }
+
+  @Test
   fun `OK on a title opens the catalogue detail`() {
     val api = api()
     val opened = mutableListOf<CatalogDetailArgs>()
@@ -217,5 +235,45 @@ class ListsScreenTest {
     compose.waitUntil(5_000) { hints.isNotEmpty() }
     compose.onNodeWithTag(TagListsPin).assertTextContains("Pin to Home", substring = true)
     assertEquals(listOf("Pinning is turned off."), hints)
+  }
+
+  @Test
+  fun `returning from a title focuses the poster that was opened`() {
+    val api = api()
+    val opened = mutableListOf<String>()
+    val token = mutableIntStateOf(0)
+    scenario.onActivity { activity ->
+      activity.setContent {
+        ListsRoute(
+          api = api,
+          onOpenCatalog = { opened += it.meta.id },
+          onHint = {},
+          restoreToken = token.intValue,
+        )
+      }
+    }
+    compose.waitForIdle()
+
+    compose.onNodeWithTag(listTileTag("own")).assertIsFocused()
+    press(Key.DirectionCenter)
+    compose.waitUntil(5_000) { focused(TagListsPin) }
+    press(Key.DirectionDown)
+    press(Key.DirectionRight)
+    val second = posterTag(MetaDto(type = "series", id = "tt2"))
+    compose.onNodeWithTag(second).assertIsFocused()
+    press(Key.DirectionCenter)
+    assertEquals(listOf("tt2"), opened)
+
+    token.intValue = 1
+    compose.waitUntil(5_000) { focused(second) }
+    compose.onNodeWithTag(second).assertIsFocused()
+
+    // A list opened afresh starts at its top, not at a poster remembered from an earlier visit.
+    scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+    compose.waitUntil(5_000) { focused(listTileTag("own")) }
+    press(Key.DirectionCenter)
+    compose.waitUntil(5_000) { compose.onAllNodesWithTag(TagListsPin).fetchSemanticsNodes().isNotEmpty() }
+    compose.waitForIdle()
+    compose.onNodeWithTag(TagListsPin).assertIsFocused()
   }
 }

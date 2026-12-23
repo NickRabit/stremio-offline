@@ -2,7 +2,6 @@ package cz.stremiooffline.tv.ui.favorites
 
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -15,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -49,9 +49,12 @@ import cz.stremiooffline.tv.data.TvApi
 import cz.stremiooffline.tv.ui.catalog.CatalogDetailArgs
 import cz.stremiooffline.tv.ui.components.CardRowInset
 import cz.stremiooffline.tv.ui.components.FocusButton
+import cz.stremiooffline.tv.ui.components.LoadError
 import cz.stremiooffline.tv.ui.components.FocusButtonKind
 import cz.stremiooffline.tv.ui.components.PosterCard
 import cz.stremiooffline.tv.ui.components.ShimmerCards
+import cz.stremiooffline.tv.ui.components.SettleOnReturn
+import cz.stremiooffline.tv.ui.components.gridFocusGroup
 import cz.stremiooffline.tv.ui.components.leftToNeighbour
 import cz.stremiooffline.tv.ui.detail.DetailData
 import cz.stremiooffline.tv.ui.detail.seriesFiles
@@ -92,6 +95,9 @@ fun FavoritesRoute(
   val gridFocus = remember { FocusRequester() }
   val filterFocus = remember { FavoriteFilter.entries.associateWith { FocusRequester() } }
   val cardFocus = remember { mutableMapOf<String, FocusRequester>() }
+  // Read while composing: a closing detail first hands focus to the first card, which would then
+  // be the remembered one.
+  val selectedKey = viewModel.selectedKey
 
   // The first card (or the remembered one) takes focus once the rows land; an empty filter leaves
   // the remote on its chip.
@@ -102,7 +108,7 @@ fun FavoritesRoute(
       runCatching { filterFocus.getValue(state.filter).requestFocus() }
       return@LaunchedEffect
     }
-    val wanted = viewModel.selectedKey.takeIf { it in keys } ?: keys.first()
+    val wanted = selectedKey.takeIf { it in keys } ?: keys.first()
     runCatching { (cardFocus[wanted] ?: gridFocus).requestFocus() }
   }
 
@@ -141,7 +147,7 @@ fun FavoritesRoute(
     Box(Modifier.weight(1f).fillMaxWidth()) {
       when {
         state.loading -> ShimmerCards()
-        state.error -> FavoritesError(onRetry = { viewModel.retry() })
+        state.error -> LoadError(onRetry = { viewModel.retry() })
         state.items.isEmpty() -> Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
           if (state.partial) {
             Text(
@@ -169,9 +175,12 @@ fun FavoritesRoute(
                 maxLines = 1,
               )
             }
+            val grid = rememberLazyGridState()
+            SettleOnReturn(grid, restoreToken, selectedKey)
             LazyVerticalGrid(
+              state = grid,
               columns = GridCells.Fixed(columns),
-              modifier = Modifier.focusRequester(gridFocus).focusGroup(),
+              modifier = Modifier.focusRequester(gridFocus).gridFocusGroup(),
               contentPadding = PaddingValues(start = CardRowInset, top = 10.dp, end = CardRowInset, bottom = 40.dp),
               horizontalArrangement = Arrangement.spacedBy(18.dp),
               verticalArrangement = Arrangement.spacedBy(18.dp),
@@ -330,11 +339,4 @@ private fun filterEmpty(filter: FavoriteFilter): Int = when (filter) {
   FavoriteFilter.All -> R.string.favorites_empty_all_text
   FavoriteFilter.Movies -> R.string.favorites_empty_movies_text
   FavoriteFilter.Series -> R.string.favorites_empty_series_text
-}
-
-@Composable
-private fun FavoritesError(onRetry: () -> Unit) {
-  Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-    FocusButton(stringResource(R.string.tv_try_again), onClick = onRetry, kind = FocusButtonKind.Primary)
-  }
 }

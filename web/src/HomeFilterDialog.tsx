@@ -6,9 +6,9 @@ import { useDialogViewport } from "./dialog-viewport";
 import {
   homeFilterDraft,
   homeFilterGenreOptions,
-  homeFilterIsValid,
   homeFilterLibraries,
   homeFilterPayload,
+  homeFilterProblem,
   homeFilterWithType,
 } from "./home-filter";
 import { t, useI18n } from "./i18n";
@@ -28,12 +28,12 @@ export function HomeFilterDialog(props: {
   const offeredLibraryIds = new Set(libraries.map((library) => library.id));
   const hasUnavailableLibraries = draft.libraries.some((id) => !offeredLibraryIds.has(id));
   const genres = homeFilterGenreOptions(draft.type);
-  const valid = homeFilterIsValid(draft);
+  const problem = homeFilterProblem(draft);
   const patch = (fields: Partial<typeof draft>) => setDraft((current) => ({ ...current, ...fields }));
   const toggle = (values: string[], value: string) =>
     values.includes(value) ? values.filter((held) => held !== value) : [...values, value];
   const save = () => {
-    if (!valid) return;
+    if (problem) return;
     props.onSave(homeFilterPayload(draft));
     props.onClose();
   };
@@ -141,8 +141,9 @@ export function HomeFilterDialog(props: {
         </div>
       </div>
       <footer className="dialog-foot">
+        {problem && <p className="identify-hint rules-blocker" aria-live="polite">{t(problem)}</p>}
         <button type="button" onClick={props.onClose}>{t("common.cancel")}</button>
-        <button type="submit" className="primary" disabled={!valid}>{t("common.save")}</button>
+        <button type="submit" className="primary" disabled={problem !== null}>{t("common.save")}</button>
       </footer>
     </form>
   </div>;

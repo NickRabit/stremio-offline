@@ -63,7 +63,6 @@ fun avatarPresetTag(id: String): String = "avatar_$id"
 fun AvatarPickerScreen(
   api: TvApi,
   name: String,
-  seed: String,
   avatar: AvatarDto?,
   onChanged: (AvatarDto?) -> Unit,
   onClose: () -> Unit,
@@ -131,7 +130,7 @@ fun AvatarPickerScreen(
         horizontalArrangement = Arrangement.spacedBy(18.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        ProfileFace(name = name, seed = seed, avatar = avatar, size = 72.dp)
+        ProfileFace(name = name, avatar = avatar, size = 72.dp)
         Text(
           stringResource(R.string.avatar_pick),
           color = Tokens.Text,
@@ -209,7 +208,6 @@ private fun AvatarPreset(
     Box(Modifier.padding(2.dp)) {
       ProfileFace(
         name = name,
-        seed = id,
         avatar = AvatarDto(kind = "preset", id = id),
         size = 96.dp,
       )

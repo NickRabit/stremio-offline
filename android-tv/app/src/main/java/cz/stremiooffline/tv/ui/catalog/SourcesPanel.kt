@@ -135,7 +135,7 @@ fun SourcesPanel(
 ) {
   val defaultText = stringResource(R.string.tv_default)
   val nowPlayingText = stringResource(R.string.tv_now_playing)
-  val loadErrorText = stringResource(R.string.tv_load_error)
+  val loadErrorText = stringResource(R.string.player_sources_failed)
   val tryAgainText = stringResource(R.string.tv_try_again)
   val findingSourcesText = stringResource(R.string.tv_finding_sources)
   val saveText = stringResource(R.string.save_to_library)

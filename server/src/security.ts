@@ -95,7 +95,7 @@ export function restoreAddonHosts(manifestUrls: string[]): void {
 
 const answerAddresses = (address: string | LookupAddress[] | undefined): string[] =>
   Array.isArray(address) ? address.map((answer) => answer.address) : address ? [address] : [];
-const homeNetworkName = (host: string): boolean =>
+export const homeNetworkName = (host: string): boolean =>
   homeAnswered.has(host)
   || !host.includes(".")
   || HOME_SUFFIXES.some((suffix) => host.endsWith(suffix))

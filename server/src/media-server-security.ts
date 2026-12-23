@@ -212,6 +212,8 @@ const DIRECTORY_SORT_ORDER = new Set(["Ascending", "Descending"]);
 
 const invalid = (message: string): MediaServerError => new MediaServerError("invalid-input", message);
 const lookupFailure = (): MediaServerError => new MediaServerError("unsafe-address", "The media-server name did not resolve.");
+/** The resolver has no such name: nothing was refused, there is just nobody there. */
+const unknownName = (): MediaServerError => new MediaServerError("unavailable", "The media-server name does not exist.");
 
 const CONTROL = /[\u0000-\u001f\u007f]/;
 const RAW_ILLEGAL = /[\s\u0000-\u001f\u007f\\]/;
@@ -1316,7 +1318,7 @@ export function createMediaServerTransport<Ops = MediaServerOperationArgs>(
       answers = await guard(lookupAll(hostname, { all: true }), signal, timedOut);
     } catch (error) {
       if (error instanceof MediaServerError) throw error;
-      throw lookupFailure();
+      throw unknownName();
     }
     checkedAnswers(answers, policy);
   }
@@ -1367,7 +1369,7 @@ export function createMediaServerTransport<Ops = MediaServerOperationArgs>(
       answers = await guard(lookupImageAll(hostname, { all: true }), signal, timedOut);
     } catch (error) {
       if (error instanceof MediaServerError) throw error;
-      throw lookupFailure();
+      throw unknownName();
     }
     checkedAnswers(answers, policy);
   }

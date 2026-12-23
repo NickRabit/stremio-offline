@@ -498,11 +498,11 @@ test("GET next and previous step through one folder from the one registration", 
   const next = await api(harness.base, `/api/library/next/${middle}`);
   assert.equal(next.status, 200);
   assert.equal(next.headers.get("cache-control"), "private, no-store");
-  assert.deepEqual(await next.json(), { path: "lib_00000001/Films/Zulu.mkv", title: "Zulu.mkv" });
+  assert.deepEqual(await next.json(), { path: "lib_00000001/Films/Zulu.mkv", title: "Zulu" });
 
   const previous = await api(harness.base, `/api/library/previous/${middle}`);
   assert.equal(previous.status, 200);
-  assert.deepEqual(await previous.json(), { path: "lib_00000001/Films/Heat.mkv", title: "Heat.mkv" });
+  assert.deepEqual(await previous.json(), { path: "lib_00000001/Films/Heat.mkv", title: "Heat" });
 
   const last = mediaResources.add({ url: "file://lib_00000001/Films/Zulu.mkv" }, owner, "source");
   assert.deepEqual(await (await api(harness.base, `/api/library/next/${last}`)).json(), null);
@@ -525,10 +525,10 @@ test("GET next and previous cross into the neighbouring season folder", async (t
 
   const owner: ResourceOwner = { userId: "usr_00000001", sid: "sid-1", expiresAt: Date.now() + 60_000 };
   const lastOfFirst = mediaResources.add({ url: "file://lib_00000001/Season 1/E02.mkv" }, owner, "source");
-  assert.deepEqual(await (await api(harness.base, `/api/library/next/${lastOfFirst}`)).json(), { path: "lib_00000001/Season 2/E01.mkv", title: "E01.mkv" });
+  assert.deepEqual(await (await api(harness.base, `/api/library/next/${lastOfFirst}`)).json(), { path: "lib_00000001/Season 2/E01.mkv", title: "E01" });
 
   const firstOfSecond = mediaResources.add({ url: "file://lib_00000001/Season 2/E01.mkv" }, owner, "source");
-  assert.deepEqual(await (await api(harness.base, `/api/library/previous/${firstOfSecond}`)).json(), { path: "lib_00000001/Season 1/E02.mkv", title: "E02.mkv" });
+  assert.deepEqual(await (await api(harness.base, `/api/library/previous/${firstOfSecond}`)).json(), { path: "lib_00000001/Season 1/E02.mkv", title: "E02" });
 
   const lastOfShow = mediaResources.add({ url: "file://lib_00000001/Season 2/E02.mkv" }, owner, "source");
   assert.deepEqual(await (await api(harness.base, `/api/library/next/${lastOfShow}`)).json(), null);

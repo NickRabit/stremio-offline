@@ -6,6 +6,7 @@ import { parseCsv } from "../csv.js";
 import {
   itemAvailability,
   itemVisible,
+  listPoster,
   LIST_LIMITS,
   listDescription,
   listName,
@@ -255,7 +256,7 @@ export function registerListRoutes(app: express.Application, deps: ListRouteDeps
     const items = visibleItems(list, view);
     const users = deps.store.users();
     const posters = items
-      .map((item) => deps.proxied(item.poster))
+      .map((item) => deps.proxied(listPoster(item, own)))
       .filter((poster): poster is string => Boolean(poster))
       .slice(0, 4);
     return {
@@ -279,12 +280,12 @@ export function registerListRoutes(app: express.Application, deps: ListRouteDeps
     };
   };
 
-  const itemView = (item: StoredListItem, view: Viewing): ListItemView => ({
+  const itemView = (item: StoredListItem, view: Viewing, own: boolean): ListItemView => ({
     type: item.type,
     id: item.titleId,
     name: item.name,
     ...(item.year === undefined ? {} : { year: item.year }),
-    ...(item.poster === undefined ? {} : { poster: deps.proxied(item.poster) }),
+    ...(listPoster(item, own) === undefined ? {} : { poster: deps.proxied(listPoster(item, own)) }),
     addedAt: item.addedAt,
     available: itemAvailability(item, view.local, view.providers),
   });
@@ -442,7 +443,7 @@ export function registerListRoutes(app: express.Application, deps: ListRouteDeps
     const limit = Number.isSafeInteger(limitValue) && limitValue >= 1 ? Math.min(limitValue, 200) : 60;
     res.json({
       list: summary(access.list, access.own, access.pinned, view),
-      items: items.slice(offset, offset + limit).map((item) => itemView(item, view)),
+      items: items.slice(offset, offset + limit).map((item) => itemView(item, view, access.own)),
       total: items.length,
     });
   }));
@@ -543,7 +544,7 @@ export function registerListRoutes(app: express.Application, deps: ListRouteDeps
     }, nowOf().toISOString());
     if (added && watchlist) await watchlist.queue(user.id, { type, titleId: id }, "watchlist-add");
     const view = await viewing(req, user, viewer);
-    res.status(added ? 201 : 200).json(itemView(stored, view));
+    res.status(added ? 201 : 200).json(itemView(stored, view, true));
   }));
 
   app.delete("/api/lists/:id/items/:type/:titleId", asyncRoute(async (req, res) => {

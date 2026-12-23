@@ -212,6 +212,7 @@ internal fun AddToListPanelHost(
         noticeText(error),
         color = Tokens.Red,
         fontSize = 11.sp,
+        lineHeight = 15.sp,
         fontWeight = FontWeight.Medium,
         modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp).testTag(TagAddToListError),
       )

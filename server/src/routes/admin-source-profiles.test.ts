@@ -7,7 +7,7 @@ import path from "node:path";
 import { test } from "node:test";
 import express from "express";
 import { DeviceTransfers } from "../device-transfers.js";
-import { DownloadQueue, type DownloadSelection, type PendingAdmissionOutcome, type PendingAdmissionRequest } from "../downloads.js";
+import { DownloadQueue, type DownloadJob, type DownloadSelection, type PendingAdmissionOutcome, type PendingAdmissionRequest } from "../downloads.js";
 import { ForbiddenError, roleMiddleware } from "../roles.js";
 import { RestrictedError, restrictedMiddleware } from "../restricted.js";
 import type { DownloadStatus } from "../api-types.js";
@@ -224,7 +224,7 @@ const mount = async (options: {
       retry: async () => undefined,
       move: async () => undefined,
       remove: async () => undefined,
-      clearCompleted: async () => undefined,
+      clearCompleted: async (_include?: (job: Readonly<DownloadJob>) => boolean) => undefined,
       add: async () => ({ id: "job-1", target: "" }),
     };
     const downloadDeps: DownloadsDeps = {

@@ -2,7 +2,6 @@ package cz.stremiooffline.tv.ui.detail
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -44,6 +43,7 @@ import cz.stremiooffline.tv.data.TitleRowDto
 import cz.stremiooffline.tv.ui.components.CardRowInset
 import cz.stremiooffline.tv.ui.components.FocusButton
 import cz.stremiooffline.tv.ui.components.TvSpinner
+import cz.stremiooffline.tv.ui.components.gridFocusGroup
 import cz.stremiooffline.tv.ui.theme.Tokens
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.android.awaitFrame
@@ -281,7 +281,7 @@ private fun AddonRowGrid(
     LazyVerticalGrid(
       columns = GridCells.Fixed(columns),
       state = grid,
-      modifier = Modifier.fillMaxSize().focusGroup().testTag(TagAddonRowGrid),
+      modifier = Modifier.fillMaxSize().gridFocusGroup().testTag(TagAddonRowGrid),
       contentPadding = PaddingValues(
         start = CardRowInset,
         top = 10.dp,

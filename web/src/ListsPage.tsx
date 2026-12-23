@@ -21,6 +21,7 @@ import { OverviewCard } from "./OverviewCard";
 import { localeTag, t, useI18n } from "./i18n";
 import { PosterMosaic, TileArt } from "./TileArt";
 import type { ListItemView, ListSort, ListSummary, TileShape } from "./types";
+import { TileMenu } from "./tile-menu";
 
 /** How long Refresh on a Trakt list waits for the Trakt sync, and how often it asks. */
 export const TRAKT_WAIT_MS = 60_000;
@@ -67,6 +68,9 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
   const [mdblistOpen, setMdblistOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [outsideNotice, setOutsideNotice] = useState("");
+  const [overviewFailure, setOverviewFailure] = useState("");
+  const [openFailure, setOpenFailure] = useState("");
+  const [openTry, setOpenTry] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const loadMoreRef = useRef<HTMLDivElement>(null);
   const epoch = useRef(0);
@@ -75,18 +79,20 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
   const loadOverview = useCallback(async () => {
     const answer = await api.lists();
     setOverview(answer);
+    setOverviewFailure("");
   }, []);
 
-  useEffect(() => {
-    void loadOverview().catch((failure) => {
-      setOverview({ lists: [], available: false, mdblist: false, tmdb: false });
-      setError(describeError(failure));
-    });
+  const openOverview = useCallback(() => {
+    setOverviewFailure("");
+    void loadOverview().catch((failure) => setOverviewFailure(describeError(failure)));
   }, [loadOverview]);
+
+  useEffect(openOverview, [openOverview]);
 
   useEffect(() => {
     setMenuFor(null);
     setError("");
+    setOpenFailure("");
     if (!selectedId) {
       setCurrent(null);
       setItems([]);
@@ -103,10 +109,10 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
         setItems(answer.items);
         setTotal(answer.total);
       })
-      .catch((failure) => { if (live) setError(describeError(failure)); })
+      .catch((failure) => { if (live) setOpenFailure(describeError(failure)); })
       .finally(() => { if (live) setBusy(false); });
     return () => { live = false; };
-  }, [selectedId]);
+  }, [selectedId, openTry]);
 
   const loadMore = useCallback(async () => {
     if (!selectedId || !current || loadMoreBusy.current || items.length >= total) return;
@@ -337,26 +343,28 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
     return <div className="favorites-view lists-view">
       <div className="heading"><small>{t("home.eyebrow")}</small><h2>{t("nav.lists")}</h2></div>
       <div className="filterbar section-filter lists-toolbar">
-        {overview?.available && <button type="button" className="primary" onClick={() => setCreateOpen(true)}><Plus/> {t("lists.new")}</button>}
-        {overview?.available && <div className="lists-outside">
-          <button type="button" aria-haspopup="menu" aria-expanded={outsideOpen} onClick={() => setOutsideOpen((open) => !open)}>
+        {(overview?.available ?? true) && <button type="button" className="primary" disabled={!overview} onClick={() => setCreateOpen(true)}><Plus/> {t("lists.new")}</button>}
+        {(overview?.available ?? true) && <div className="lists-outside">
+          <button type="button" disabled={!overview} aria-haspopup="menu" aria-expanded={outsideOpen} onClick={() => setOutsideOpen((open) => !open)}>
             <ChevronDown/> {t("lists.fromOutside")}
           </button>
-          {outsideOpen && <div className="browse-actions lists-outside-menu" role="menu">
-            {overview.mdblist && <button type="button" role="menuitem" onClick={() => { setOutsideOpen(false); setMdblistOpen(true); }}>
+          {outsideOpen && <TileMenu className="lists-outside-menu" role="menu" onClose={() => setOutsideOpen(false)}>
+            {overview?.mdblist && <button type="button" role="menuitem" onClick={() => { setOutsideOpen(false); setMdblistOpen(true); }}>
               {t("lists.fromMdblist")}
             </button>}
             <button type="button" role="menuitem" onClick={() => { setOutsideOpen(false); setImportOpen(true); }}>
               {t("lists.fromFile")}
             </button>
-          </div>}
+          </TileMenu>}
         </div>}
         <ShapeToggle shape={shape} onToggle={onToggleShape}/>
       </div>
       {error && <div className="remote-error" role="alert"><span>{error}</span></div>}
-      {overview === null ? <div className="loading" role="status">{t("common.loading")}</div>
+      {overview === null ? (overviewFailure
+        ? <div role="alert"><Empty icon={<ListVideo/>} title={overviewFailure} onRetry={openOverview}/></div>
+        : <div className="loading" role="status">{t("common.loading")}</div>)
         : !overview.available ? <p className="notice">{t("lists.unavailable")}</p>
-        : overview.lists.length === 0 ? <Empty icon={<ListVideo/>} title={t("lists.empty")} text=""/>
+        : overview.lists.length === 0 ? <Empty icon={<ListVideo/>} title={t("lists.emptyTitle")} text={t("lists.emptyText")}/>
         : <>
           {own.length > 0 && <section className="lists-section" aria-label={t("lists.own")}>
             {shared.length > 0 && <h3>{t("lists.own")}</h3>}
@@ -389,6 +397,7 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
     {outsideNotice && <p className="notice" role="status">{outsideNotice}</p>}
     {error && <div className="remote-error" role="alert"><span>{error}</span></div>}
     {busy && !current ? <div className="loading" role="status">{t("common.loading")}</div>
+      : openFailure ? <div role="alert"><Empty icon={<ListVideo/>} title={openFailure} onRetry={() => setOpenTry((value) => value + 1)}/></div>
       : current && <>
         <div className="heading list-detail-heading">
           <small>{caption(current)}</small>

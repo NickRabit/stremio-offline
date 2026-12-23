@@ -1,3 +1,6 @@
+import { messageKeyOf } from "./errors.js";
+import { isMediaServerError } from "./media-server-types.js";
+
 export type FailureClass = "transient" | "source" | "storage" | "pause";
 
 export type { QueueHalt } from "./api-types.js";
@@ -63,6 +66,39 @@ export function classifyFailure(error: unknown, extras: { stalled?: boolean } = 
   if (/ENOSPC|EDQUOT|no space left|quota exceeded/i.test(message)) return "storage";
   if (/EIO|ESTALE|read-only/i.test(message)) return "storage";
   return "transient";
+}
+
+const CONNECTION_CODES = /^(?:UND_ERR_|ERR_TLS|ERR_SSL|CERT_|ERR_STREAM_PREMATURE_CLOSE$|E(?:CONN\w+|TIMEDOUT|PIPE|HOSTUNREACH|NETUNREACH|NETDOWN|NOTFOUND|AI_AGAIN)$)/;
+
+/** Whether the network gave up, as opposed to the disk or the program itself. */
+const connectionFailed = (error: unknown): boolean => {
+  if (!(error instanceof Error)) return false;
+  if (error.name === "AbortError" || error.name === "TimeoutError") return true;
+  if (error instanceof TypeError && (error.message === "fetch failed" || error.message === "terminated")) return true;
+  return CONNECTION_CODES.test(String((error as NodeJS.ErrnoException).code ?? "")) || connectionFailed(error.cause);
+};
+
+/** A transfer that broke for want of a connection. A media server's transport keeps no cause, only
+ *  the sentence it answers with, so its own failures without a status count as one. */
+export const connectionLost = (error: unknown, extras: { stalled?: boolean } = {}): boolean =>
+  Boolean(extras.stalled) || error instanceof IncompleteDownloadError || connectionFailed(error)
+  || (isMediaServerError(error) && error.status === undefined && ["unavailable", "timeout"].includes(error.code));
+
+/** What a failed transfer tells the person: a sentence with a key the clients translate. `reason` is the
+ *  short form another sentence quotes, the same in every language where it can be. */
+export function describeFailure(error: unknown, extras: { stalled?: boolean } = {}): {
+  message: string; reason: string; key?: string; vars?: Record<string, string | number>;
+} {
+  if (extras.stalled) return { message: "The transfer carried no data.", reason: "The transfer carried no data.", key: "err.sourceStalled" };
+  const message = error instanceof Error ? error.message : String(error);
+  const known = messageKeyOf(error);
+  if (known) return { message, reason: message, key: known };
+  if (error instanceof HttpSourceError) {
+    return { message, reason: `HTTP ${error.httpStatus}`, key: "err.sourceHttp", vars: { status: error.httpStatus } };
+  }
+  if (error instanceof IncompleteDownloadError) return { message, reason: message, key: "err.downloadIncomplete" };
+  if (connectionFailed(error)) return { message, reason: message, key: "err.sourceConnectionLost" };
+  return { message, reason: message };
 }
 
 export function parseContentRange(header: string | null | undefined): { start: number; end: number; total?: number } | undefined {

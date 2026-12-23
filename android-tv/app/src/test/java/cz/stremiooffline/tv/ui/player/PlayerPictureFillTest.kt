@@ -116,6 +116,25 @@ class PlayerPictureFillTest {
   }
 
   @Test
+  fun `lines of a wide picture stay clear of the controls after they move to the whole screen`() {
+    val view = PlayerView(context)
+    val subtitles = requireNotNull(view.subtitleView)
+    val fraction = subtitles.javaClass.getDeclaredField("bottomPaddingFraction").apply { isAccessible = true }
+    contentFrame(view).setAspectRatio(2.4f)
+    keepSubtitlesPadded(view) { null to true }
+    layOut(view)
+    assertTrue(subtitles.height in 799..800)
+
+    placeSubtitles(view, fill = true)
+    padSubtitles(view, null, lifted = true)
+    layOut(view)
+
+    assertEquals(1080, subtitles.height)
+    val density = view.resources.displayMetrics.density
+    assertEquals(subtitlePadding(null, lifted = true, screen = 1080, own = 1080, density = density), fraction.getFloat(subtitles), 0.0001f)
+  }
+
+  @Test
   fun `quality opens on the choice in use and Up reaches Fill screen`() {
     mount(FakeTvApi())
 

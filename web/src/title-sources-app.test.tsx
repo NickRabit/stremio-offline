@@ -330,6 +330,18 @@ describe("selected title sources", () => {
     expect(host.textContent).not.toContain(en["sources.none"]);
   });
 
+  it("tells an addon that did not answer from one that has nothing, and asks again", async () => {
+    addonStreamReply = () => json({ error: "away" }, 502);
+    await openCatalog();
+    await clickCard("Heat");
+    await until(() => Boolean(host.textContent?.includes(en["player.sourcesFailed"])), "failed sources");
+    expect(host.textContent).not.toContain(en["sources.none"]);
+    addonStreamReply = () => json([]);
+    await act(async () => { host.querySelector<HTMLButtonElement>(".no-sources .link-button")!.click(); });
+    await until(() => Boolean(host.textContent?.includes(en["sources.none"])), "an honest empty answer");
+    expect(host.textContent).not.toContain(en["player.sourcesFailed"]);
+  });
+
   it("keeps the home pick while away when no away order is chosen", async () => {
     sourceProfiles = awayProfiles;
     networkReply = () => json({ away: true });

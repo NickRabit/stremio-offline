@@ -40,8 +40,10 @@ import cz.stremiooffline.tv.data.MetaDto
 import cz.stremiooffline.tv.data.TvApi
 import cz.stremiooffline.tv.ui.catalog.CatalogDetailArgs
 import cz.stremiooffline.tv.ui.catalog.PosterGrid
+import cz.stremiooffline.tv.ui.catalog.posterKey
 import cz.stremiooffline.tv.ui.components.CardRowInset
 import cz.stremiooffline.tv.ui.components.FocusButton
+import cz.stremiooffline.tv.ui.components.LoadError
 import cz.stremiooffline.tv.ui.components.FocusButtonKind
 import cz.stremiooffline.tv.ui.components.PosterCard
 import cz.stremiooffline.tv.ui.components.ShimmerCards
@@ -73,8 +75,10 @@ fun ListsRoute(
   val pinFocus = remember { FocusRequester() }
   val gridFocus = remember { FocusRequester() }
   val firstPosterFocus = remember { FocusRequester() }
+  val openedItemFocus = remember { FocusRequester() }
   val tileFocuses = remember { mutableMapOf<String, FocusRequester>() }
   var lastOpenedId by rememberSaveable { mutableStateOf<String?>(null) }
+  var openedItemKey by rememberSaveable { mutableStateOf<String?>(null) }
 
   val failure = state.notice
   val failureText = failure?.failure?.let { stringResource(it.messageRes()) }
@@ -98,13 +102,16 @@ fun ListsRoute(
   }
 
   LaunchedEffect(state.opened?.id, state.detailLoading) {
-    if (state.opened == null || state.detailLoading) return@LaunchedEffect
+    if (state.opened == null || state.detailLoading || state.detailFailed) return@LaunchedEffect
     awaitFrame()
     runCatching { pinFocus.requestFocus() }
   }
 
   LaunchedEffect(restoreToken) {
     if (restoreToken == 0 || state.opened == null || state.items.isEmpty()) return@LaunchedEffect
+    val key = openedItemKey
+    val present = key != null && state.items.any { posterKey(it.toMeta()) == key }
+    if (present) return@LaunchedEffect
     awaitFrame()
     runCatching { firstPosterFocus.requestFocus() }
   }
@@ -118,6 +125,7 @@ fun ListsRoute(
       onRetry = viewModel::retry,
       onOpen = { list ->
         lastOpenedId = list.id
+        openedItemKey = null
         viewModel.openList(list)
       },
       imageUrl = { path -> path?.let(api::url) },
@@ -129,20 +137,18 @@ fun ListsRoute(
       pinFocus = pinFocus,
       gridFocus = gridFocus,
       firstPosterFocus = firstPosterFocus,
+      restoreKey = openedItemKey,
+      restoreFocus = openedItemFocus,
+      restoreToken = restoreToken,
       imageUrl = { path -> path?.let(api::url) },
       onPin = viewModel::togglePin,
       onRetry = viewModel::retryDetail,
       onNearEnd = viewModel::loadMore,
       onOpen = { item ->
+        openedItemKey = posterKey(item.toMeta())
         onOpenCatalog(
           CatalogDetailArgs(
-            meta = MetaDto(
-              id = item.id,
-              type = item.type,
-              name = item.name,
-              poster = item.poster,
-              year = item.year?.let(::JsonPrimitive),
-            ),
+            meta = item.toMeta(),
             addonName = "",
             type = item.type,
           ),
@@ -187,7 +193,7 @@ private fun ListsOverview(
       when {
         state.loading -> ShimmerCards()
         !state.available -> Note(R.string.lists_unavailable)
-        state.failed -> ErrorRetry(onRetry, TagListsRetry)
+        state.failed -> LoadError(onRetry, TagListsRetry)
         state.lists.isEmpty() -> Note(R.string.lists_empty)
         else -> LazyColumn(
           contentPadding = PaddingValues(top = 8.dp, bottom = 40.dp),
@@ -253,12 +259,23 @@ private fun listCaption(list: ListSummary, shared: Boolean): String = listOfNotN
   if (list.pinned) stringResource(R.string.lists_pinned) else null,
 ).joinToString(" · ")
 
+private fun ListItemView.toMeta() = MetaDto(
+  id = id,
+  type = type,
+  name = name,
+  poster = poster,
+  year = year?.let(::JsonPrimitive),
+)
+
 @Composable
 private fun ListDetail(
   state: ListsState,
   pinFocus: FocusRequester,
   gridFocus: FocusRequester,
   firstPosterFocus: FocusRequester,
+  restoreKey: String?,
+  restoreFocus: FocusRequester,
+  restoreToken: Int,
   imageUrl: (String?) -> String?,
   onPin: () -> Unit,
   onRetry: () -> Unit,
@@ -300,25 +317,20 @@ private fun ListDetail(
       onClick = onPin,
       modifier = Modifier
         .focusRequester(pinFocus)
-        .focusProperties { down = firstPosterFocus }
+        .focusProperties {
+          // Without the grid nothing holds that requester, and Down would lead nowhere.
+          if (!state.detailFailed) down = firstPosterFocus
+        }
         .testTag(TagListsPin),
     )
 
     Box(Modifier.weight(1f).fillMaxWidth()) {
       when {
         state.detailLoading -> ShimmerCards()
-        state.detailFailed -> ErrorRetry(onRetry, TagListsDetailRetry)
+        state.detailFailed -> LoadError(onRetry, TagListsDetailRetry)
         state.items.isEmpty() -> Note(R.string.lists_empty_list)
         else -> PosterGrid(
-          items = state.items.map { item ->
-            MetaDto(
-              id = item.id,
-              type = item.type,
-              name = item.name,
-              poster = item.poster,
-              year = item.year?.let(::JsonPrimitive),
-            )
-          },
+          items = state.items.map { it.toMeta() },
           imageUrl = imageUrl,
           onOpen = { item ->
             state.items.firstOrNull { it.type == item.type && it.id == item.id }?.let(onOpen)
@@ -326,6 +338,9 @@ private fun ListDetail(
           onNearEnd = onNearEnd,
           gridFocus = gridFocus,
           firstItemFocus = firstPosterFocus,
+          restoreKey = restoreKey,
+          restoreFocus = restoreFocus,
+          restoreToken = restoreToken,
           modifier = Modifier.fillMaxSize(),
         )
       }
@@ -348,17 +363,5 @@ private fun SectionTitle(text: Int) {
 private fun Note(text: Int) {
   Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
     Text(stringResource(text), color = Tokens.Muted, fontSize = 12.sp)
-  }
-}
-
-@Composable
-private fun ErrorRetry(onRetry: () -> Unit, tag: String) {
-  Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-    FocusButton(
-      text = stringResource(R.string.tv_try_again),
-      onClick = onRetry,
-      kind = FocusButtonKind.Primary,
-      modifier = Modifier.testTag(tag),
-    )
   }
 }

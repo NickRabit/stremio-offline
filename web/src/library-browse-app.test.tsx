@@ -247,14 +247,14 @@ describe("library browsing", () => {
     expect(labels()).toEqual(items.map((item) => item.kind === "folder" ? item.name : ""));
   });
 
-  it("keeps the appended page when the re-read after entering the library lands after it", async () => {
+  it("keeps the appended page when the artwork re-read lands after it", async () => {
     vi.useFakeTimers();
     const items = named("Entry", 61);
     const releaseLoadMore = hold((url) => url.pathname === "/api/library/browse"
       && url.searchParams.get("skip") === "60");
     browseReply = (url) => json(url.searchParams.get("skip") === "60"
       ? page([items[60]!], 61)
-      : page(items.slice(0, 60), 61));
+      : { ...page(items.slice(0, 60), 61), pending: true });
     const firstPage = (url: URL) => !url.searchParams.has("skip") && !url.searchParams.has("prewarm");
 
     await openLibrary();
@@ -265,7 +265,7 @@ describe("library browsing", () => {
     await act(async () => { host.querySelector<HTMLButtonElement>(".browse-panel .load-more button")!.click(); });
     await until(() => browseUrls.some((url) => url.searchParams.get("skip") === "60"), "load more request");
     await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
-    await until(() => browseUrls.filter(firstPage).length > readsBefore, "re-read after entering the library");
+    await until(() => browseUrls.filter(firstPage).length > readsBefore, "artwork re-read");
 
     releaseLoadMore();
     await until(() => labels().length === 61, "second page");
@@ -276,12 +276,21 @@ describe("library browsing", () => {
     expect(labels()).toEqual(items.map((item) => item.kind === "folder" ? item.name : ""));
   });
 
-  it("re-reads every loaded entry when the re-read after entering the library starts after an appended page", async () => {
+  it("reads the listing once on entering the library", async () => {
+    vi.useFakeTimers();
+    browseReply = () => json(page(named("Entry", 3), 3));
+    await openLibrary();
+    await until(() => labels().length === 3, "first page");
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    expect(browseUrls.filter((url) => !url.searchParams.has("prewarm"))).toHaveLength(1);
+  });
+
+  it("re-reads every loaded entry when the artwork re-read starts after an appended page", async () => {
     vi.useFakeTimers();
     const items = named("Entry", 61);
     browseReply = (url) => {
-      if (url.searchParams.get("skip") === "60") return json(page([items[60]!], 61));
-      return json(page(items.slice(0, Number(url.searchParams.get("limit") ?? 60)), 61));
+      if (url.searchParams.get("skip") === "60") return json({ ...page([items[60]!], 61), pending: true });
+      return json({ ...page(items.slice(0, Number(url.searchParams.get("limit") ?? 60)), 61), pending: true });
     };
     const firstPage = (url: URL) => !url.searchParams.has("skip") && !url.searchParams.has("prewarm");
 
@@ -292,7 +301,7 @@ describe("library browsing", () => {
     await until(() => labels().length === 61, "second page");
 
     await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
-    await until(() => browseUrls.filter(firstPage).length > readsBefore, "re-read after entering the library");
+    await until(() => browseUrls.filter(firstPage).length > readsBefore, "artwork re-read");
     await flush();
     await flush();
 

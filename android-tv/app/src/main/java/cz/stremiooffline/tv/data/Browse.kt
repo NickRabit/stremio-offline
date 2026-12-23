@@ -105,9 +105,17 @@ data class BrowsePage(
   val items: List<JsonObject> = emptyList(),
   val total: Int = 0,
   val pending: Boolean = false,
+  val unreachable: Boolean = false,
 )
 
-data class BrowseResult(val path: String, val items: List<BrowseItem>, val total: Int, val pending: Boolean)
+data class BrowseResult(
+  val path: String,
+  val items: List<BrowseItem>,
+  val total: Int,
+  val pending: Boolean,
+  /** The library's disk is away, so an empty page says nothing about what the library holds. */
+  val unreachable: Boolean = false,
+)
 
 /** The library JSON with `kind` as the discriminator; an item of an unknown kind decodes to null. */
 val BrowseJson: Json = Json { classDiscriminator = "kind"; ignoreUnknownKeys = true }

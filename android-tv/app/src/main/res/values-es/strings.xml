@@ -76,7 +76,10 @@
   <string name="tv_player_finding_source">Buscando la fuente de nuevo…</string>
   <string name="tv_player_source_not_found">No se pudo volver a encontrar la fuente. Inténtalo de nuevo o vuelve atrás y elige otra fuente.</string>
   <string name="player_source_stopped_early">La fuente dejó de enviar la película antes del final.</string>
+  <string name="player_sources_failed">No se pudieron cargar las fuentes.</string>
   <string name="tv_load_error">No se pudo cargar la biblioteca.</string>
+  <string name="library_unreachable">No accesible en este momento</string>
+  <string name="library_unreachable_title">La biblioteca no está accesible en este momento</string>
   <string name="tv_back">Atrás</string>
   <string name="tv_detail_eyebrow_movie">Película · %1$s</string>
   <string name="tv_detail_eyebrow_series">Serie · %1$s</string>
@@ -103,7 +106,7 @@
   <string name="sources_addon">complemento</string>
   <string name="sources_all_addons">Todos</string>
   <string name="sources_any_language">Cualquiera</string>
-  <string name="sources_probing">leyendo las pistas...</string>
+  <string name="sources_probing">leyendo las pistas…</string>
   <string name="sources_of_total">%1$s de %2$s</string>
   <string name="sources_sort_recommended">Recomendado</string>
   <string name="sources_rule_breaks">No cumple las reglas: %1$s</string>
@@ -131,7 +134,7 @@
   <string name="save_to_library">A la biblioteca</string>
   <string name="save_target_automatic">Automático</string>
   <string name="save_queued">En cola</string>
-  <string name="player_play">Jugar</string>
+  <string name="player_play">Reproducir</string>
   <string name="player_seek_restored">No se pudo cambiar de posición. Se mantuvo la posición anterior.</string>
   <string name="player_track_kept">No se pudo cambiar de pista. Se mantuvo la actual.</string>
   <string name="player_source_kept">No se pudo iniciar la fuente. Sigue la original.</string>
@@ -253,6 +256,7 @@
   <string name="player_subtitle_sync_shifted">Sincronizados automáticamente: %1$s</string>
   <string name="player_subtitle_sync_in_step">Ya están sincronizados</string>
   <string name="player_subtitle_sync_unsure">No se pudieron sincronizar automáticamente</string>
+  <string name="player_subtitle_load_failed">No se han podido cargar estos subtítulos. Elija otros.</string>
   <string name="player_subtitle_sync_undo">Deshacer</string>
   <string name="player_from_addon">complemento</string>
   <string name="player_chapters">Capítulos</string>
@@ -267,7 +271,7 @@
   <string name="player_still_watching_continue">Continuar</string>
   <string name="player_still_watching_stop">Detener</string>
   <string name="player_ends_at">Termina a las %1$s</string>
-  <string name="player_play_now">Juega ahora</string>
+  <string name="player_play_now">Reproducir ahora</string>
   <string name="player_next_episode">Próximo episodio</string>
   <string name="diag_title">Diagnóstico</string>
   <string name="diag_just_now">justo ahora</string>
@@ -420,11 +424,11 @@
   <string name="tv_chapters_button">Capítulos</string>
   <string name="follow_follow">Seguir</string>
   <string name="follow_following">Siguiendo</string>
-  <string name="follow_followed">Estás siguiendo esta serie. Los nuevos episodios aparecen en la Biblioteca.</string>
+  <string name="follow_followed">Estás siguiendo esta serie. Los nuevos episodios aparecen en la página Siguiendo.</string>
   <string name="follow_create_title">Seguir serie</string>
   <string name="follow_dialog_title">Siguiendo</string>
   <string name="follow_mode_notify">Solo avisarme de los episodios nuevos</string>
-  <string name="follow_mode_notify_hint">Los episodios nuevos aparecen en la Biblioteca; no se descarga nada.</string>
+  <string name="follow_mode_notify_hint">Los episodios nuevos aparecen en la página Siguiendo; no se descarga nada.</string>
   <string name="follow_mode_download">Descargar episodios nuevos automáticamente</string>
   <string name="follow_mode_download_hint">Cada episodio nuevo se descarga una vez, en cuanto aparece una fuente adecuada.</string>
   <string name="follow_auto_on_hint">Los nuevos episodios se descargan automáticamente</string>

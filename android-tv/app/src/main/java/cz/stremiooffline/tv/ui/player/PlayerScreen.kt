@@ -145,6 +145,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.android.awaitFrame
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -216,6 +217,7 @@ fun PlayerScreen(
   // next start restarts that episode instead of the title the player was opened on.
   var currentTarget by remember(target) { mutableStateOf(target) }
   var loadedUrl by remember(exoPlayer) { mutableStateOf<String?>(null) }
+  var loadedSession by remember(exoPlayer) { mutableStateOf<String?>(null) }
   var playerStartAt by remember { mutableStateOf<Double?>(null) }
   var playing by remember { mutableStateOf(false) }
   // The intent to play: true from the start, so the OSD offers Pause while the video is still buffering.
@@ -319,6 +321,7 @@ fun PlayerScreen(
   var delaySeconds by remember(target.key) { mutableDoubleStateOf(0.0) }
   val autoSyncState = remember(target.key) { SubtitleAutoSyncState() }
   var cues by remember { mutableStateOf<List<VttCue>>(emptyList()) }
+  var failedSubtitle by remember { mutableStateOf<String?>(null) }
   val sourceFilters = remember(target.key) { SourceFilterState() }
   BindSourceProfiles(api.takeIf { catalogue }, sourceFilters)
   LaunchedEffect(api, target.key) {
@@ -1070,6 +1073,12 @@ fun PlayerScreen(
     onSeek = {
       steered = it
       timelinePosition = controller.shownPosition
+      // Someone is watching, and wants to go on from there.
+      if (stillAsk) {
+        stillAsk = false
+        upNextTrigger.dismiss()
+        exoPlayer.play()
+      }
     },
     onNext = { startNext() },
     onLeave = leave,
@@ -1080,6 +1089,9 @@ fun PlayerScreen(
 
   LaunchedEffect(exoPlayer, state.revision) {
     val url = state.url?.let(api::url) ?: return@LaunchedEffect
+    // A seek inside what is already loaded leaves the pause alone; anything newly opened plays.
+    val moved = loadedUrl != null && (loadedSession == state.sessionId || state.recovered)
+    loadedSession = state.sessionId
     if (url != loadedUrl) {
       loadedUrl = url
       if (state.playlist) {
@@ -1097,7 +1109,7 @@ fun PlayerScreen(
     val target = playerStartAt ?: state.target
     exoPlayer.seekTo(playerStartMs(target, state))
     playerStartAt = null
-    exoPlayer.playWhenReady = !startPaused
+    if (startPaused || !moved) exoPlayer.playWhenReady = !startPaused
     startPaused = false
     applyTracks()
   }
@@ -1326,13 +1338,19 @@ fun PlayerScreen(
     autoSyncStretch,
   ) {
     if (!resumed || addonChoice == null || resolvedAddonId == null) return@LaunchedEffect
+    failedSubtitle = null
     cues = emptyList()
     // The language it is listed under, else the one asked for: a file that is not Unicode is
     // read by the server in that language's code page.
     val lang = state.addonSubtitles.firstOrNull { it.subtitleId == addonChoice.subtitleId }?.lang ?: settings.subtitleLanguage
     val text = runCatching {
       api.subtitleText(resolvedAddonId, state.offset, delaySeconds, lang, autoSyncSync, autoSyncStretch)
-    }.getOrNull() ?: return@LaunchedEffect
+    }.getOrNull()
+    if (text == null) {
+      ensureActive()
+      failedSubtitle = addonChoice.subtitleId
+      return@LaunchedEffect
+    }
     cues = absoluteCues(parseVtt(text), state.offset)
   }
 
@@ -1514,6 +1532,7 @@ fun PlayerScreen(
   val sourcesShown = state.started && (offeredSources.isNotEmpty() || sourcesAsking)
   val qualityShown = state.started
 
+  var controlsUp by remember { mutableStateOf(false) }
   val subtitleLook = effectiveSubtitleLook(settings, hdr = state.playing?.hdr != null)
   PlayerOverlayShell(
     position = timelinePosition,
@@ -1588,6 +1607,7 @@ fun PlayerScreen(
     diagnosticsLabel = stringResource(R.string.diag_title),
     diagnosticsFocus = diagnosticsFocus,
     subtitleText = subtitleText,
+    onControls = { controlsUp = it },
     subtitleLook = subtitleLook ?: DEFAULT_SUBTITLE_LOOK,
     speed = speed.effective,
     modifier = Modifier.onPreviewKeyEvent { event ->
@@ -1608,6 +1628,7 @@ fun PlayerScreen(
           delayEnabled = delayEnabled,
           autoSyncLine = autoSync.line,
           onUndoAutoSync = autoSync.onUndo,
+          subtitleFailed = addonChoice != null && failedSubtitle == addonChoice.subtitleId,
           onAudio = { controller.selectAudio(it) },
           onSubtitle = { controller.selectSubtitle(it) },
           onDelay = { delaySeconds = SubtitleDelay.nudge(delaySeconds, it) },
@@ -1860,7 +1881,7 @@ fun PlayerScreen(
       }
     },
   ) {
-    PlayerVideoSurface(exoPlayer, subtitleLook, pictureFill.on, pictureZoom.percent)
+    PlayerVideoSurface(exoPlayer, subtitleLook, controlsUp, pictureFill.on, pictureZoom.percent)
 
     if (state.error == null && (!state.started || advancing || state.switching)) LoadingOverlay(title = if (advancing) currentNext?.title ?: title else title)
   }
@@ -2206,7 +2227,8 @@ internal fun remoteSelectedSubtitles(target: PlayTarget, offered: List<StreamDto
 
 /** The picture: Media3's view, which also draws embedded text tracks in direct play in [subtitleLook]. */
 @Composable
-private fun PlayerVideoSurface(exoPlayer: ExoPlayer, subtitleLook: SubtitleLook?, fill: Boolean, zoom: Int) {
+private fun PlayerVideoSurface(exoPlayer: ExoPlayer, subtitleLook: SubtitleLook?, lifted: Boolean, fill: Boolean, zoom: Int) {
+  val subtitlePlace = rememberUpdatedState(subtitleLook to lifted)
   AndroidView(
     factory = { ctx ->
       PlayerView(ctx).apply {
@@ -2221,6 +2243,7 @@ private fun PlayerVideoSurface(exoPlayer: ExoPlayer, subtitleLook: SubtitleLook?
             changed.post { zoomPicture(changed as PlayerView, (changed.tag as? Int) ?: PictureZoomSteps.OFF) }
           }
         }
+        keepSubtitlesPadded(this) { subtitlePlace.value }
       }
     },
     update = { view ->
@@ -2234,6 +2257,7 @@ private fun PlayerVideoSurface(exoPlayer: ExoPlayer, subtitleLook: SubtitleLook?
       zoomPicture(view, zoom)
       placeSubtitles(view, fill || zoom > PictureZoomSteps.OFF)
       view.subtitleView?.let { applySubtitleLook(it, subtitleLook) }
+      padSubtitles(view, subtitleLook, lifted)
     },
     modifier = Modifier.fillMaxSize(),
   )
@@ -2262,6 +2286,21 @@ internal fun zoomPicture(view: PlayerView, percent: Int) {
   params.height = height
   params.gravity = Gravity.CENTER
   frame.layoutParams = params
+}
+
+/** The padding is a fraction of the lines' own height, which changes when they move between the
+ *  picture and the whole screen and is known only once they are laid out there. */
+internal fun keepSubtitlesPadded(view: PlayerView, place: () -> Pair<SubtitleLook?, Boolean>) {
+  view.subtitleView?.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+    if (bottom - top != oldBottom - oldTop) place().let { (look, lifted) -> padSubtitles(view, look, lifted) }
+  }
+}
+
+internal fun padSubtitles(view: PlayerView, look: SubtitleLook?, lifted: Boolean) {
+  val subtitles = view.subtitleView ?: return
+  subtitles.setBottomPaddingFraction(
+    subtitlePadding(look, lifted, view.height, subtitles.height, view.resources.displayMetrics.density),
+  )
 }
 
 internal fun placeSubtitles(view: PlayerView, fill: Boolean) {

@@ -70,6 +70,7 @@ class PlayerTracksPanelTest {
     delayEnabled: Boolean = true,
     autoSyncLine: String? = null,
     onUndoAutoSync: (() -> Unit)? = null,
+    subtitleFailed: Boolean = false,
   ) {
     compose.setContent {
       PlayerTracksPanel(
@@ -83,6 +84,7 @@ class PlayerTracksPanelTest {
         delayEnabled = delayEnabled,
         autoSyncLine = autoSyncLine,
         onUndoAutoSync = onUndoAutoSync,
+        subtitleFailed = subtitleFailed,
         onAudio = { audioCalls += it },
         onSubtitle = { subtitleCalls += it },
         onDelay = { delayCalls += it },
@@ -102,7 +104,15 @@ class PlayerTracksPanelTest {
     compose.onNodeWithTag(embeddedRowTag(0)).assertIsSelected()
     compose.onNodeWithTag(addonRowTag(0)).assertExists()
     // The capability of each audio track is spelled out.
-    compose.onNodeWithText("CZ · eac3 · 5.1 · passthrough to the receiver").assertExists()
+    compose.onNodeWithText("Czech · eac3 · 5.1 · passthrough to the receiver").assertExists()
+  }
+
+  @Test
+  fun `a subtitle that could not be read says so in the panel`() {
+    mount(subtitle = SubtitleChoice.Addon("sid"), subtitleFailed = true)
+
+    compose.onNodeWithText("These subtitles could not be loaded. Choose others.").assertExists()
+    compose.onNodeWithText("Czech · OpenSubtitles").assertExists()
   }
 
   @Test
@@ -284,8 +294,8 @@ class PlayerTracksPanelTest {
 
     compose.onNodeWithTag(addonRowTag(0)).assertExists()
     compose.onNodeWithTag(addonRowTag(1)).assertExists()
-    compose.onNodeWithText("EN · OpenSubtitles v3 · 1").assertExists()
-    compose.onNodeWithText("EN · OpenSubtitles v3 · 2").assertExists()
+    compose.onNodeWithText("English · OpenSubtitles v3 · 1").assertExists()
+    compose.onNodeWithText("English · OpenSubtitles v3 · 2").assertExists()
   }
 
   @Test

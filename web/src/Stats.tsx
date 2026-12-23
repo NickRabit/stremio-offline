@@ -1,15 +1,17 @@
 import { useEffect, useMemo, useRef, useState, type Ref } from "react";
-import { UserRound } from "lucide-react";
+import { BarChart3, UserRound } from "lucide-react";
+import { Empty } from "./app-chrome";
 import { api } from "./api";
 import type { StatsActivityPage, ActiveStream, StatsBucket, StatsSeries, StatsSummary } from "./types";
 import { FilterTabs } from "./FilterTabs";
 import { localeTag, serverText, t, useI18n } from "./i18n";
+import { decimal } from "./settings-ui";
 
-const size = (value: number) => !value ? "0 B"
-  : value >= 1e12 ? `${(value / 1e12).toFixed(2)} TB`
-  : value >= 1e9 ? `${(value / 1e9).toFixed(1)} GB`
-  : value >= 1e6 ? `${Math.round(value / 1e6)} MB`
-  : `${Math.round(value / 1e3)} kB`;
+const size = (value: number) => !value ? "0\u00a0B"
+  : value >= 1e12 ? `${decimal(value / 1e12, 2)}\u00a0TB`
+  : value >= 1e9 ? `${decimal(value / 1e9, 1)}\u00a0GB`
+  : value >= 1e6 ? `${Math.round(value / 1e6)}\u00a0MB`
+  : `${Math.round(value / 1e3)}\u00a0kB`;
 
 // Only a transfer that ended counts; one still running adds its bytes and nothing here.
 const files = (count: number) => t("stats.finished", { count });
@@ -272,8 +274,8 @@ function ActivityHistory({ hours, user: chosenUser, onUser, sectionRef, onError 
       </div>
     </div>
     <p className="stats-hint">{t("stats.history.hint")}</p>
-    {loading ? <p>{t("common.loading")}</p> : !page?.items.length ? <p className="stats-empty">{t("stats.history.empty")}</p> : <>
-      <ul className="stats-history-list">{page.items.map((item) => <li key={item.id}>
+    {loading ? <p>{t("common.loading")}</p> : !page?.items.length ? <p className="stats-empty">{t(page ? "stats.history.empty" : "stats.loadFailed")}</p> : <>
+      <ul className="stats-history-list" tabIndex={0} aria-label={t("stats.history.title")}>{page.items.map((item) => <li key={item.id}>
         <div><strong>{item.title}</strong>{item.filename && item.filename !== item.title && <small>{item.filename}</small>}</div>
         <div><span>{t(`stats.history.${item.kind}`)}{item.partial ? ` · ${t("stats.history.partial")}` : ""}</span><small>{item.username ?? t("stats.history.unknownUser")}</small></div>
         <div><time dateTime={item.at}>{new Date(item.at).toLocaleString(localeTag())}</time>{item.bytes !== undefined && <small>{size(item.bytes)}</small>}</div>
@@ -295,6 +297,7 @@ export function StatsPanel({ onError }: { onError: (error: unknown) => void }) {
   const displayedRef = useRef(displayed);
   displayedRef.current = displayed;
   const [loading, setLoading] = useState(true);
+  const [attempt, setAttempt] = useState(0);
   const [chosen, setChosen] = useState<Set<string>>(new Set());
   const [streams, setStreams] = useState<ActiveStream[]>([]);
   const [historyUser, setHistoryUser] = useState<HistoryUser>();
@@ -341,7 +344,7 @@ export function StatsPanel({ onError }: { onError: (error: unknown) => void }) {
       })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, [hours]);
+  }, [hours, attempt]);
 
   const summary = displayed?.data ?? null;
   const stale = Boolean(displayed && loading && displayed.hours !== hours);
@@ -396,7 +399,8 @@ export function StatsPanel({ onError }: { onError: (error: unknown) => void }) {
     <>
       <Live streams={streams} now={now} onUser={showUser}/>
 
-      {!summary ? <p className="stats-empty">{loading ? t("common.loading") : t("stats.loadFailed")}</p> : <div
+      {!summary ? (loading ? <p className="stats-empty">{t("common.loading")}</p>
+        : <Empty icon={<BarChart3/>} title={t("stats.loadFailed")} onRetry={() => setAttempt((current) => current + 1)}/>) : <div
         className={stale ? "stats-body stats-stale" : "stats-body"} aria-busy={stale ? true : undefined}>
         <div className="stats-cards">
           <Card title={t("stats.card.period")} window={period!}/>

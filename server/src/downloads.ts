@@ -1,3 +1,6 @@
+import { connectivity, isOfflineError, OfflineError } from "./connectivity.js";
+import { isIP } from "node:net";
+import { addressRefusal } from "./address-policy.js";
 import { AppError, messageKeyOf } from "./errors.js";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -15,7 +18,7 @@ import { defaultDownloadSettings, fitTargetName, joinTarget, nameExtension, safe
 import { torrentKey } from "./download-selection.js";
 import { episodeTag } from "./library.js";
 import type { DownloadTargetSettings } from "./types.js";
-import { safeFetch } from "./security.js";
+import { homeNetworkName, safeFetch } from "./security.js";
 import { renameWithRetry } from "./fs-retry.js";
 import { log } from "./logger.js";
 import { ffmpegPath, mediaStopping, trackMedia } from "./media-tools.js";
@@ -23,7 +26,7 @@ import { internalUrl, redactMediaText } from "./internal-url.js";
 import { mediaResources } from "./media-resources.js";
 import { retryAfterMs } from "./outbound.js";
 import {
-  classifyFailure, expectedSize, HttpSourceError, IncompleteDownloadError, parseContentRange,
+  classifyFailure, connectionLost, describeFailure, expectedSize, HttpSourceError, IncompleteDownloadError, parseContentRange,
   retryDelayMs, SourceError, StorageError, storageHeadroom, storageMessage, storageResumeNeed,
 } from "./download-policy.js";
 import { isRetryableDebridFailure, type DebridAdvance } from "./debrid.js";
@@ -189,6 +192,9 @@ export interface DownloadJob {
   /** The source advertised byte ranges and then ignored them. Segmenting it again would
    *  fail the same way, so every further attempt runs over one stream. */
   rangesIgnored?: boolean;
+  /** The size came from the source itself, not from what the addon had claimed. Stored, so a
+   *  resume after a restart can still tell that the source now serves another file. */
+  sizeConfirmed?: boolean;
   createdAt: string; updatedAt: string; startedAt?: string; completedAt?: string;
   /** Set only when a queued profile job finishes by pointing at an adequate existing file. */
   reusedLocalCopy?: true;
@@ -771,10 +777,16 @@ type OwnerRefusal =
   | { reason: "permission" }
   | { reason: "library"; error: LibraryUnavailableError };
 
-export async function volumeSpace(target: string) {
+/** Blocks are counted in fragments. A folder Docker Desktop shares from its host prefers far
+ *  larger transfers, and that size would report a disk hundreds of times bigger than it is. */
+export function spaceOf(info: { bavail: number; blocks: number; bsize: number; frsize?: number }) {
+  const block = info.frsize || info.bsize;
+  return { freeBytes: info.bavail * block, totalBytes: info.blocks * block };
+}
+
+export async function volumeSpace(target: string): Promise<{ freeBytes?: number; totalBytes?: number }> {
   try {
-    const info = await statfs(target);
-    return { freeBytes: info.bavail * info.bsize, totalBytes: info.blocks * info.bsize };
+    return spaceOf(await statfs(target));
   } catch {
     return {};
   }
@@ -898,6 +910,22 @@ function parseQueueJobs(parsed: unknown): DownloadJob[] {
   return jobs;
 }
 
+/** With the server offline an empty or failed lookup says nothing about the sources: the addons
+ *  could not be asked. The job waits for the connection instead of failing over it. */
+const assertAnswerCounts = (outcome: string) => {
+  if (connectivity.state === "offline" && (outcome === "noMatch" || outcome === "temporaryFailure")) throw new OfflineError();
+};
+
+/** Whether a job's bytes come over the internet, so that an outage of it explains a lost connection.
+ *  A media server may be on either side; waiting for it costs nothing. */
+const beyondHome = (job: DownloadJob): boolean => {
+  if (job.remoteDownload) return true;
+  try {
+    const host = new URL(job.stream?.url ?? "").hostname.replace(/^\[|\]$/g, "");
+    return isIP(host) ? addressRefusal(host, { allowLan: false, allowLoopback: false }) === undefined : !homeNetworkName(host.toLowerCase());
+  } catch { return false; }
+};
+
 export class DownloadQueue {
   private jobs: DownloadJob[] = [];
   private database?: AppDatabase;
@@ -912,6 +940,9 @@ export class DownloadQueue {
   private stopped = false;
   private pauseRequested = new Set<string>();
   private pumpScheduled = false;
+  /** Whose turn a job waits for after its chosen source was put back: without this it would be
+   *  chosen again at once, over and over, for as long as that provider stays busy. */
+  private readonly awaitedProvider = new Map<string, string>();
   private saveTimer?: NodeJS.Timeout;
   private retryTimer?: NodeJS.Timeout;
   private saveRetryTimer?: NodeJS.Timeout;
@@ -2313,6 +2344,8 @@ export class DownloadQueue {
     log("INFO", "Download paused", { id, title: job.title, received: job.received });
     await this.save();
     for (let attempt = 0; attempt < 100 && this.active.has(id); attempt += 1) await new Promise((resolve) => setTimeout(resolve, 25));
+    // The others of its provider may have been waiting only for this one's next try.
+    this.pump();
   }
 
   async startNow(id: string): Promise<void> {
@@ -2787,8 +2820,8 @@ export class DownloadQueue {
       addonName: job.stream?.addonName, title: job.title, kind: job.media?.kind,
     }));
   }
-  async clearCompleted() {
-    const completed = this.jobs.filter((job) => job.status === "completed");
+  async clearCompleted(include: (job: Readonly<DownloadJob>) => boolean = () => true) {
+    const completed = this.jobs.filter((job) => job.status === "completed" && include(job));
     await this.beforeClearCompleted?.(completed);
     let before: DownloadJob[] = [];
     await this.persist({
@@ -3053,13 +3086,22 @@ export class DownloadQueue {
    *  picked yet shares "?": a series added in bulk thus queues up behind itself. */
   private provider(job: DownloadJob) {
     if (job.remoteDownload) return `remote:${job.remoteDownload.provider}:${job.remoteDownload.serverId}`;
-    const url = job.stream?.url; if (!url) return "?"; try { return new URL(url).hostname; } catch { return "?"; }
+    const url = job.stream?.url; if (!url) return this.awaitedProvider.get(job.id) ?? "?"; try { return new URL(url).hostname; } catch { return "?"; }
   }
 
   /** How many transfers one bucket admits at once. A remote original is always one at a time,
    *  whatever the account's own per-provider preference says. */
   private providerLimit(job: DownloadJob, perProvider: number) {
-    return job.remoteDownload ? 1 : (this.provider(job) === "?" ? 1 : perProvider);
+    const provider = this.provider(job);
+    return provider === "?" || provider.startsWith("remote:") ? 1 : perProvider;
+  }
+
+  /** Providers with a job waiting for its next try. The others of the same provider wait with it:
+   *  in an outage each of them would only spend its own tries, and fail with it. */
+  private resting(now: number): Set<string> {
+    return new Set(this.jobs
+      .filter((job) => job.status === "queued" && !this.active.has(job.id) && (job.notBefore ?? 0) > now)
+      .map((job) => this.provider(job)));
   }
 
   private busy(provider: string, except?: string) {
@@ -3229,13 +3271,15 @@ export class DownloadQueue {
       const perProvider = Math.max(1, Math.min(8, this.perProvider()));
       const taken = new Map<string, number>();
       const now = this.now();
+      const resting = this.resting(now);
+      for (const id of this.awaitedProvider.keys()) if (!this.jobs.some((job) => job.id === id)) this.awaitedProvider.delete(id);
       for (const job of this.jobs) if (this.active.has(job.id)) { const key = this.provider(job); taken.set(key, (taken.get(key) ?? 0) + 1); }
       while (this.active.size < limit) {
         const job = this.jobs.find((item) => {
           const provider = this.provider(item);
           const providerLimit = this.providerLimit(item, perProvider);
           return this.windowAllows(item, now)
-            && item.status === "queued" && !this.active.has(item.id) && !this.admitting.has(item.id) && (item.notBefore ?? 0) <= now && (taken.get(provider) ?? 0) < providerLimit;
+            && item.status === "queued" && !this.active.has(item.id) && !this.admitting.has(item.id) && (item.notBefore ?? 0) <= now && !resting.has(provider) && (taken.get(provider) ?? 0) < providerLimit;
         });
         if (!job) break;
         const key = this.provider(job); taken.set(key, (taken.get(key) ?? 0) + 1);
@@ -3527,6 +3571,7 @@ export class DownloadQueue {
         ...(job.travelCursor === undefined ? {} : { cursor: job.travelCursor }),
       });
       controller.signal.throwIfAborted();
+      assertAnswerCounts(outcome.status);
 
       if (outcome.status === "accessDenied" || outcome.status === "cancelled") {
         this.pauseForPermission(job);
@@ -3550,6 +3595,7 @@ export class DownloadQueue {
           delete job.travelCursor;
           delete job.travelTemporaryFailures;
           delete job.travelBudgetAttempts;
+          assertAnswerCounts("noMatch");
           job.status = "failed";
           job.speed = 0;
           this.setError(job, "No matching source was found.", "err.noMatchingSource");
@@ -3602,6 +3648,7 @@ export class DownloadQueue {
           : {}),
       });
       controller.signal.throwIfAborted();
+      assertAnswerCounts(outcome.status);
 
       if (outcome.status === "accessDenied" || outcome.status === "cancelled") {
         this.pauseForPermission(job);
@@ -3634,6 +3681,7 @@ export class DownloadQueue {
           delete job.rulesCursor;
           delete job.rulesTemporaryFailures;
           delete job.rulesBudgetAttempts;
+          assertAnswerCounts("noMatch");
           job.status = "failed";
           job.speed = 0;
           if (budgetAttempts !== undefined) {
@@ -3692,6 +3740,7 @@ export class DownloadQueue {
       signal: controller.signal,
     });
     controller.signal.throwIfAborted();
+    assertAnswerCounts(outcome.status);
     if (outcome.status === "accessDenied" || outcome.status === "cancelled") {
       this.pauseForPermission(job);
       return false;
@@ -3731,6 +3780,7 @@ export class DownloadQueue {
         this.pauseForRefusal(job, refused);
         return false;
       }
+      assertAnswerCounts("noMatch");
       const selection = job.source.selection;
       const requested = selection
         ? selection.audioMode === "preferred"
@@ -4089,6 +4139,7 @@ export class DownloadQueue {
     const plan = total ? planSegments(total, wanted) : [];
     if (plan.length < 2) return undefined;
     job.total = total;
+    job.sizeConfirmed = true;
     log("INFO", "The file will be downloaded in segments", { id: job.id, segments: plan.length, total });
     return plan;
   }
@@ -4130,7 +4181,7 @@ export class DownloadQueue {
     throw new RuleSizeError();
   }
 
-  private async transferSegment(stream: StreamItem, handle: FileHandle, segment: Segment, controller: AbortController, note: (bytes: number) => void) {
+  private async transferSegment(stream: StreamItem, handle: FileHandle, segment: Segment, total: number, controller: AbortController, note: (bytes: number) => void) {
     const size = segmentSize(segment);
     if (segment.received >= size) return;
     const from = segment.start + segment.received;
@@ -4144,6 +4195,10 @@ export class DownloadQueue {
       throw new HttpSourceError(response.status, `The source answered HTTP ${response.status} to a range request.`, wait);
     }
     const range = parseContentRange(response.headers.get("content-range"));
+    if (range?.total && range.total !== total) {
+      await response.body.cancel().catch(() => undefined);
+      throw replacedAtSource();
+    }
     if (range && range.start !== from) throw new IncompleteDownloadError(segment.received, size);
     const body = Readable.fromWeb(response.body as never);
     // Only bytes on disk count as received: the segment resumes from there after a stop.
@@ -4480,7 +4535,6 @@ export class DownloadQueue {
 
   private async download(job: DownloadJob) {
     const controller = new AbortController(); this.active.set(job.id, controller); job.status = job.stream ? "downloading" : "checking"; job.startedAt ??= new Date(this.now()).toISOString(); this.setError(job); job.pauseReason = undefined; job.updatedAt = new Date().toISOString(); log("INFO", "Download started", { id: job.id, title: job.title, target: job.target || "(to be chosen)", previousBytes: job.received }); await this.save();
-    let retryScheduled = false;
     let inactivity: NodeJS.Timeout | undefined;
     let stalled = false;
     let remoteStopped = false;
@@ -4531,7 +4585,11 @@ export class DownloadQueue {
         return;
       }
       if (!job.stream) {
-        if (!await this.resolve(job, controller)) return;
+        try {
+          if (!await this.resolve(job, controller)) return;
+        } finally {
+          this.awaitedProvider.delete(job.id);
+        }
         if (controller.signal.aborted) throw new Error("The download was stopped.");
         // The lazy resolve is where this matters most: the enqueue validated a selection, not
         // the addon the resolver eventually picks, and the owner may have lost that one.
@@ -4560,10 +4618,15 @@ export class DownloadQueue {
       job.status = "downloading";
       // The provider is known only after a source is picked. If it is busy, the job goes back to
       // the queue; the next pump puts it in the right bucket and leaves it alone until that frees up.
-      if (this.busy(this.provider(job), job.id) >= this.providerLimit(job, Math.max(1, Math.min(8, this.perProvider())))) {
-        if (job.sourceAdmission) await this.discardProfileSelection(job, false);
+      const picked = this.provider(job);
+      if (this.resting(this.now()).has(picked)
+        || this.busy(picked, job.id) >= this.providerLimit(job, Math.max(1, Math.min(8, this.perProvider())))) {
+        if (job.sourceAdmission) {
+          await this.discardProfileSelection(job, false);
+          this.awaitedProvider.set(job.id, picked);
+        }
         job.status = "queued";
-        log("INFO", "The provider is busy, the job will wait", { id: job.id, title: job.title, provider: this.provider(job) });
+        log("INFO", "The provider is busy, the job will wait", { id: job.id, title: job.title, provider: picked });
         return;
       }
       const stream = job.stream!;
@@ -4673,7 +4736,7 @@ export class DownloadQueue {
           let failure: unknown;
           watchStall(() => Math.min(...touched));
           await Promise.all(plan.map((segment, index) => this
-            .transferSegment(stream, handle, segment, controller, (bytes) => { touched[index] = this.now(); note(bytes); })
+            .transferSegment(stream, handle, segment, job.total!, controller, (bytes) => { touched[index] = this.now(); note(bytes); })
             .then(() => { touched[index] = Number.POSITIVE_INFINITY; })
             .catch((error: unknown) => { touched[index] = Number.POSITIVE_INFINITY; failure ??= error; controller.abort(); })));
           if (failure) throw failure;
@@ -4703,7 +4766,13 @@ export class DownloadQueue {
         const range = parseContentRange(response.headers.get("content-range"));
         let resumed = false;
         if (offset > 0 && response.status === 206) {
-          if (range?.start === offset) resumed = true;
+          if (range?.start === offset) {
+            if (range.total && job.total && range.total !== job.total && (job.total !== hinted || job.sizeConfirmed)) {
+              await response.body.cancel().catch(() => undefined);
+              throw replacedAtSource();
+            }
+            resumed = true;
+          }
           else if (range?.start === 0 || !range) offset = 0;
           else throw new IncompleteDownloadError(offset, range.total);
         } else if (offset > 0) {
@@ -4715,6 +4784,7 @@ export class DownloadQueue {
           this.requireRuleSize(job, sourceSize);
         }
         job.total = expectedSize(sourceSize, hinted);
+        job.sizeConfirmed = sourceSize ? true : undefined;
         start(offset);
         if (job.total) await this.admitStorage(job.total - offset, path.dirname(target));
         lastProgressAt = this.now();
@@ -4804,7 +4874,8 @@ export class DownloadQueue {
         this.pauseForPermission(job);
         return;
       }
-      const message = stalled ? "The transfer carried no data." : (error instanceof Error ? error.message : String(error));
+      const failure = describeFailure(error, { stalled });
+      const { message } = failure;
       const kind = this.pauseRequested.has(job.id) ? "pause" as const : classifyFailure(error, { stalled });
       if (kind === "pause") {
         job.status = "paused";
@@ -4812,6 +4883,16 @@ export class DownloadQueue {
       } else if (kind === "storage") {
         if (job.sourceAdmission && job.stream) await this.discardProfileSelection(job, false);
         await this.haltForStorage(storageMessage(error));
+      } else if (isOfflineError(error) || (connectivity.state === "offline" && kind === "transient"
+        && !(error instanceof HttpSourceError) && connectionLost(error, { stalled }) && beyondHome(job))) {
+        // No source is to blame for the server's own connection, so nothing is spent on it, and
+        // what has already arrived is picked up from the same source.
+        if (job.sourceAdmission && job.stream && job.received === 0) await this.discardProfileSelection(job, false);
+        const offline = new OfflineError();
+        job.status = "queued";
+        job.notBefore = this.now() + this.retryDelay(3);
+        this.setError(job, offline.message, offline.messageKey);
+        log("WARN", "The server is offline, the transfer will be retried", { id: job.id, reason: message });
       } else if (job.sourceAdmission && job.stream) {
         const cleanupError = await this.removeAbandonedPartials(job);
         if (cleanupError !== undefined) {
@@ -4840,13 +4921,10 @@ export class DownloadQueue {
           job.status = "queued";
           const wait = this.retryDelay(1);
           job.notBefore = this.now() + wait;
-          this.setError(job, `Source failed (${message}), trying the next one\u2026`, "err.sourceFailedTryingNext", { reason: message });
-          retryScheduled = true;
+          this.setError(job, `Source failed (${message}), trying the next one\u2026`, "err.sourceFailedTryingNext", { reason: failure.reason });
           log("WARN", "The profile source failed, trying the next one", {
             id: job.id, title: job.title, reason: message, tried: job.source?.tried.length,
           });
-          if (this.retryTimer) clearTimeout(this.retryTimer);
-          this.retryTimer = setTimeout(() => { this.retryTimer = undefined; this.pump(); }, wait);
         }
       } else if (kind === "transient" && error instanceof HttpSourceError && error.httpStatus === 200 && job.segments) {
         // The source promised ranges and then answered one with the whole file. The plan cannot
@@ -4859,11 +4937,8 @@ export class DownloadQueue {
         const abandoned = await this.jobPath(job);
         if (abandoned) await unlink(`${abandoned}.part`).catch(() => undefined);
         job.received = 0; job.total = undefined; job.segments = undefined;
-        job.status = "queued"; job.notBefore = undefined;
-        retryScheduled = true;
+        job.status = "queued"; job.notBefore = this.now() + 2000;
         log("INFO", "The source ignored byte ranges, the segment plan was abandoned", { id: job.id });
-        if (this.retryTimer) clearTimeout(this.retryTimer);
-        this.retryTimer = setTimeout(() => { this.retryTimer = undefined; this.pump(); }, 2000);
       } else if (kind === "transient" && (job.retryCount ?? 0) < 3) {
         if (error instanceof HttpSourceError && error.httpStatus === 416 && job.target) {
           const stale = await this.jobPath(job);
@@ -4875,10 +4950,7 @@ export class DownloadQueue {
         job.notBefore = this.now() + wait;
         job.status = "queued";
         this.setError(job, `Connection dropped, retry ${job.retryCount}/3\u2026`, "err.retryingAfterDrop", { attempt: job.retryCount, of: 3 });
-        retryScheduled = true;
         log("WARN", "The transfer broke off, it will be retried", { id: job.id, reason: message, retry: job.retryCount, waitMs: wait });
-        if (this.retryTimer) clearTimeout(this.retryTimer);
-        this.retryTimer = setTimeout(() => { this.retryTimer = undefined; this.pump(); }, wait);
       } else if (job.source && job.stream?.url) {
         const cleanupError = await this.removeAbandonedPartials(job);
         if (cleanupError !== undefined) {
@@ -4903,12 +4975,11 @@ export class DownloadQueue {
         // would be chosen again on the next resolve.
         if (job.stream.infoHash) job.source.tried.push(torrentKey(job.stream));
         job.stream = undefined; job.subtitle = undefined; job.resolution = undefined; delete job.sourceStreamAddonIdentity; delete job.sourceSubtitleAddonIdentity; job.target = ""; job.received = 0; job.total = undefined; job.segments = undefined; job.rangesIgnored = undefined; job.retryCount = 0; job.notBefore = undefined;
-        job.status = "queued"; this.setError(job, `Source failed (${message}), trying the next one\u2026`, "err.sourceFailedTryingNext", { reason: message });
-        retryScheduled = true; log("WARN", "The source failed, trying the next one", { id: job.id, title: job.title, reason: message, tried: job.source.tried.length });
-        if (this.retryTimer) clearTimeout(this.retryTimer);
-        this.retryTimer = setTimeout(() => { this.retryTimer = undefined; this.pump(); }, 2000);
+        job.status = "queued"; this.setError(job, `Source failed (${message}), trying the next one\u2026`, "err.sourceFailedTryingNext", { reason: failure.reason });
+        job.notBefore = this.now() + 2000;
+        log("WARN", "The source failed, trying the next one", { id: job.id, title: job.title, reason: message, tried: job.source.tried.length });
       } else {
-        job.status = "failed"; this.setError(job, message, messageKeyOf(error));
+        job.status = "failed"; this.setError(job, message, failure.key, failure.vars);
         log("ERROR", "Download failed", { id: job.id, reason: message, received: job.received, total: job.total });
       }
     } finally {
@@ -4918,10 +4989,15 @@ export class DownloadQueue {
       this.active.delete(job.id);
       await this.applyWindow();
       await this.save();
-      if (!retryScheduled) this.pump();
+      // Also while this one waits for its next try: other providers have no part in that.
+      this.pump();
     }
   }
 }
+
+/** The address now serves a file of another size, so what is on disk is the beginning of a
+ *  different one. That is what a 416 says, and it is handled the same: the part is dropped. */
+const replacedAtSource = () => new HttpSourceError(416, "The file at the source was replaced by another one.");
 
 /** A source that lists segments rather than being the video itself. */
 export function isPlaylist(url: string): boolean {

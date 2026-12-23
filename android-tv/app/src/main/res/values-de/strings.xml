@@ -76,7 +76,10 @@
   <string name="tv_player_finding_source">Quelle wird erneut gesucht…</string>
   <string name="tv_player_source_not_found">Die Quelle wurde nicht wiedergefunden. Versuche es erneut oder geh zurück und wähle eine andere Quelle.</string>
   <string name="player_source_stopped_early">Die Quelle hat den Film vor seinem Ende nicht mehr gesendet.</string>
+  <string name="player_sources_failed">Die Quellen konnten nicht geladen werden.</string>
   <string name="tv_load_error">Die Bibliothek konnte nicht geladen werden.</string>
+  <string name="library_unreachable">Im Moment nicht erreichbar</string>
+  <string name="library_unreachable_title">Die Bibliothek ist gerade nicht erreichbar</string>
   <string name="tv_back">Zurück</string>
   <string name="tv_detail_eyebrow_movie">Film · %1$s</string>
   <string name="tv_detail_eyebrow_series">Serie · %1$s</string>
@@ -103,7 +106,7 @@
   <string name="sources_addon">Addon</string>
   <string name="sources_all_addons">Alle</string>
   <string name="sources_any_language">Irgendein</string>
-  <string name="sources_probing">die Spuren lesen…</string>
+  <string name="sources_probing">Spuren werden gelesen…</string>
   <string name="sources_of_total">%1$s von %2$s</string>
   <string name="sources_sort_recommended">Empfohlen</string>
   <string name="sources_rule_breaks">Erfüllt die Regeln nicht: %1$s</string>
@@ -131,7 +134,7 @@
   <string name="save_to_library">Zur Bibliothek</string>
   <string name="save_target_automatic">Automatisch</string>
   <string name="save_queued">In der Warteschlange</string>
-  <string name="player_play">Spielen</string>
+  <string name="player_play">Abspielen</string>
   <string name="player_seek_restored">Springen nicht möglich. Die vorherige Position wurde beibehalten.</string>
   <string name="player_track_kept">Die Spur konnte nicht gewechselt werden. Die bisherige wurde beibehalten.</string>
   <string name="player_source_kept">Die Quelle konnte nicht gestartet werden. Die bisherige läuft weiter.</string>
@@ -168,7 +171,7 @@
   <string name="home_empty_title">Hier ist noch nichts</string>
   <string name="home_empty_text">Laden Sie etwas herunter oder beginnen Sie zu schauen – es erscheint dann hier.</string>
   <string name="tv_home_load_error">Die Startseite konnte nicht geladen werden.</string>
-  <string name="tv_home_unavailable">Home ist für dieses Konto auf diesem Server nicht verfügbar.</string>
+  <string name="tv_home_unavailable">Die Startseite ist für dieses Konto auf diesem Server nicht verfügbar.</string>
   <string name="tv_no_library_to_save">Es gibt keine Bibliothek, in der dieses Konto speichern darf.</string>
   <string name="tv_send_diagnostics">Diagnose senden</string>
   <string name="tv_send_diagnostics_note">Lädt die letzten 1000 Protokollzeilen auf den Server.</string>
@@ -253,6 +256,7 @@
   <string name="player_subtitle_sync_shifted">Automatisch synchronisiert: %1$s</string>
   <string name="player_subtitle_sync_in_step">Bereits synchron</string>
   <string name="player_subtitle_sync_unsure">Automatische Synchronisierung nicht möglich</string>
+  <string name="player_subtitle_load_failed">Diese Untertitel konnten nicht geladen werden. Wählen Sie andere.</string>
   <string name="player_subtitle_sync_undo">Rückgängig</string>
   <string name="player_from_addon">Addon</string>
   <string name="player_chapters">Kapitel</string>
@@ -267,7 +271,7 @@
   <string name="player_still_watching_continue">Weiter</string>
   <string name="player_still_watching_stop">Beenden</string>
   <string name="player_ends_at">Endet um %1$s</string>
-  <string name="player_play_now">Jetzt spielen</string>
+  <string name="player_play_now">Jetzt abspielen</string>
   <string name="player_next_episode">Nächste Folge</string>
   <string name="diag_title">Diagnose</string>
   <string name="diag_just_now">gerade jetzt</string>
@@ -420,11 +424,11 @@
   <string name="tv_chapters_button">Kapitel</string>
   <string name="follow_follow">Folgen</string>
   <string name="follow_following">Du folgst</string>
-  <string name="follow_followed">Du folgst dieser Serie. Neue Folgen erscheinen in der Bibliothek.</string>
+  <string name="follow_followed">Du folgst dieser Serie. Neue Folgen erscheinen auf der Seite „Gefolgt“.</string>
   <string name="follow_create_title">Serie folgen</string>
   <string name="follow_dialog_title">Folgen</string>
   <string name="follow_mode_notify">Nur über neue Folgen informieren</string>
-  <string name="follow_mode_notify_hint">Neue Folgen erscheinen in der Bibliothek; es wird nichts heruntergeladen.</string>
+  <string name="follow_mode_notify_hint">Neue Folgen erscheinen auf der Seite „Gefolgt“; es wird nichts heruntergeladen.</string>
   <string name="follow_mode_download">Neue Folgen automatisch herunterladen</string>
   <string name="follow_mode_download_hint">Jede neue Folge wird einmal heruntergeladen, sobald eine passende Quelle erscheint.</string>
   <string name="follow_auto_on_hint">Neue Folgen werden automatisch heruntergeladen</string>

@@ -47,8 +47,8 @@ const render = async (...rows: LibraryView[]) => {
 it("reports the size on disk, not the number of files", async () => {
   await render(library());
   // 27 files through the byte formatter rounds to "0 kB", which is what the row used to show.
-  expect(host.textContent).toContain("48.5 GB");
-  expect(host.textContent).not.toContain("0 kB");
+  expect(host.textContent).toContain("48.5\u00a0GB");
+  expect(host.textContent).not.toContain("0\u00a0kB");
 });
 
 it("a library that holds nothing yet shows no size rather than a zero", async () => {
@@ -661,4 +661,20 @@ it("a read-only library cannot be switched on as a download default, but a stale
 
   await show(library({ type: "mixed", readOnly: true, defaultMovie: true, defaultSeries: false }));
   expect(defaults().map((input) => input.disabled)).toEqual([false, true]);
+});
+
+it("Escape closes the folder picker alone, and only then the dialog under it", async () => {
+  await openPicker([], false);
+  const onClose = vi.fn();
+  await act(async () => { root.render(<LibraryManagerDialog onClose={onClose} onError={vi.fn()} onNotify={vi.fn()}/>); });
+  await act(async () => { await Promise.resolve(); });
+  await clickIn(host, "Add library");
+  const escape = () => act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+
+  await escape();
+  expect(picker()).toBeNull();
+  expect(onClose).not.toHaveBeenCalled();
+
+  await escape();
+  expect(onClose).toHaveBeenCalledTimes(1);
 });

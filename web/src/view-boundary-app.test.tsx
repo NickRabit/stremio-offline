@@ -62,7 +62,11 @@ const json = (body: unknown, status = 200) =>
 let root: Root;
 let host: HTMLDivElement;
 let consoleError: ReturnType<typeof vi.spyOn>;
+let downloadReads: string[];
+let jobsBody: Array<Record<string, unknown>>;
 let statusBody: Record<string, unknown>;
+let statusLost: false | "gone" | "silent" = false;
+let catalogsLost = false;
 let authMeReply: () => Response | Promise<Response>;
 let profilesReply: () => Response | Promise<Response>;
 let deviceCredentialCalls: number;
@@ -77,6 +81,10 @@ beforeEach(() => {
   crash.filters = false;
   settings.startView = "catalog";
   statusBody = { status: "ok", version: "test", searchEverywhere: false };
+  statusLost = false;
+  catalogsLost = false;
+  downloadReads = [];
+  jobsBody = [];
   authMeReply = () => json({ username: "alice", role: "admin", language: "en", canSwitch: true });
   profilesReply = () => json({
     profiles: [{ id: "alice", username: "alice", unlock: "none", current: true }],
@@ -97,7 +105,11 @@ beforeEach(() => {
   Element.prototype.scrollTo = () => undefined;
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), "http://test");
-    if (url.pathname === "/api/status") return json(statusBody);
+    if (url.pathname === "/api/status") {
+      if (statusLost === "silent") throw new DOMException("timed out", "TimeoutError");
+      if (statusLost) throw new TypeError("Failed to fetch");
+      return json(statusBody);
+    }
     if (url.pathname === "/api/auth/me") return authMeReply();
     if (url.pathname === "/api/profiles") return profilesReply();
     if (url.pathname === "/api/auth/logout" && init?.method === "POST") {
@@ -109,7 +121,7 @@ beforeEach(() => {
       return new Response(null, { status: 204 });
     }
     if (url.pathname === "/api/addons") return json([]);
-    if (url.pathname === "/api/catalogs") return json(catalogs);
+    if (url.pathname === "/api/catalogs") return catalogsLost ? json({ error: "away" }, 500) : json(catalogs);
     if (url.pathname === "/api/searchable") return json([]);
     if (url.pathname === "/api/catalog") return json([film]);
     if (url.pathname === "/api/search/state") return json({ saveHistory: false, liveSearch: false, defaultOrder: "source", recent: [] });
@@ -118,7 +130,10 @@ beforeEach(() => {
     if (url.pathname === "/api/libraries") return json([]);
     if (url.pathname === "/api/views") return json(emptyViews());
     if (url.pathname === "/api/languages") return json([]);
-    if (url.pathname === "/api/downloads") return json({ jobs: [], halt: null, deviceTransfers: [] });
+    if (url.pathname === "/api/downloads") {
+      downloadReads.push(url.search);
+      return json({ jobs: url.searchParams.get("active") === "1" ? jobsBody.filter((job) => job.status === "downloading") : jobsBody, halt: null, deviceTransfers: [] });
+    }
     if (url.pathname === "/api/follows") return json({ follows: [] });
     if (url.pathname === "/api/new-episodes") return json({ items: [] });
     if (url.pathname === "/api/source-profiles") return json({ profiles: [] });
@@ -205,21 +220,21 @@ describe("view boundaries in App", () => {
   });
 });
 
+const waitForChip = async () => {
+  for (let step = 0; step < 80; step += 1) {
+    if (host.querySelector(".topbar .online")) return;
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(0);
+      else await new Promise((done) => setTimeout(done, 0));
+    });
+  }
+  expect(host.querySelector(".topbar .online"), "header chip").not.toBeNull();
+};
+
 describe("header internet chip", () => {
   afterEach(() => { vi.useRealTimers(); });
-
-  const waitForChip = async () => {
-    for (let step = 0; step < 80; step += 1) {
-      if (host.querySelector(".topbar .online")) return;
-      await act(async () => {
-        await Promise.resolve();
-        await Promise.resolve();
-        if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(0);
-        else await new Promise((done) => setTimeout(done, 0));
-      });
-    }
-    expect(host.querySelector(".topbar .online"), "header chip").not.toBeNull();
-  };
 
   it("shows No internet when status reports offline", async () => {
     statusBody = { status: "ok", version: "test", searchEverywhere: false, internet: "offline" };
@@ -244,12 +259,70 @@ describe("header internet chip", () => {
     expect(host.querySelector(".topbar .online")!.classList.contains("offline")).toBe(false);
   });
 
+  it.each(["gone", "silent"] as const)("says the server is away after two lost polls (%s), and takes it back once it answers", async (way) => {
+    vi.useFakeTimers();
+    await act(async () => { root.render(<App/>); });
+    await waitForChip();
+    statusLost = way;
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    expect(host.querySelector(".topbar .online")!.textContent).toContain(en["app.serverOnline"]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(host.querySelector(".topbar .online")!.textContent).toContain(en["tv.offlineTitle"]);
+    statusLost = false;
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(host.querySelector(".topbar .online")!.textContent).toContain(en["app.serverOnline"]);
+  });
+
   it("treats a missing internet field as online", async () => {
     await act(async () => { root.render(<App/>); });
     await waitForChip();
     const chip = host.querySelector(".topbar .online")!;
     expect(chip.classList.contains("offline")).toBe(false);
     expect(chip.textContent).toContain(en["app.serverOnline"]);
+  });
+});
+
+it("offers another try when the catalogues could not be read, and shows them once they are", async () => {
+  catalogsLost = true;
+  await act(async () => { root.render(<App/>); });
+  await waitForChip();
+  await act(async () => { [...host.querySelectorAll<HTMLButtonElement>("nav button")].find((button) => button.textContent?.includes(en["nav.catalog"]))!.click(); });
+  await vi.waitFor(() => expect(host.querySelector(".catalog-view .empty h3")!.textContent).toBe(en["detail.row.failed"]));
+  catalogsLost = false;
+  await act(async () => { host.querySelector<HTMLButtonElement>(".catalog-view .empty button")!.click(); });
+  await vi.waitFor(() => expect(host.querySelector(".catalog-view .filterbar")).not.toBeNull());
+});
+
+describe("the downloads poll outside Downloads", () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  const job = (id: string, status: string) => ({ id, title: id, status, received: 0, attempts: 0, createdAt: "2026-01-01T00:00:00.000Z" });
+
+  it("asks for running jobs alone while nothing runs and for the whole list once something does", async () => {
+    vi.useFakeTimers();
+    jobsBody = [job("old", "completed")];
+    await act(async () => { root.render(<App/>); });
+    await waitForChip();
+    await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+    downloadReads.length = 0;
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(downloadReads).toEqual(["?active=1", "?active=1"]);
+
+    jobsBody = [job("old", "completed"), job("new", "downloading")];
+    downloadReads.length = 0;
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(downloadReads).toEqual(["?active=1", "", ""]);
+  });
+
+  it("still re-reads the finished history once a minute", async () => {
+    vi.useFakeTimers();
+    await act(async () => { root.render(<App/>); });
+    await waitForChip();
+    await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+    downloadReads.length = 0;
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(downloadReads.filter((query) => query === "")).toHaveLength(1);
   });
 });
 

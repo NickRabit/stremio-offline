@@ -21,6 +21,7 @@ import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -264,6 +265,36 @@ class GlobalSearchScreenTest {
     compose.onNodeWithTag(TagGlobalSearchInput).performImeAction()
     compose.waitForIdle()
     assertEquals("matrix", api.globalStartCalls.single().query)
+  }
+
+  @Test
+  fun `picking a source searches for text that was typed but not sent`() {
+    val api = FakeTvApi()
+    mount(api)
+
+    focus(TagGlobalSearchField)
+    press(Key.DirectionCenter)
+    compose.onNodeWithTag(TagGlobalSearchInput).performTextInput("matrix")
+    chooseCatalogSource()
+    compose.waitForIdle()
+
+    assertEquals("matrix", api.globalStartCalls.single().query)
+  }
+
+  @Test
+  fun `picking a source after editing the text runs one search with the new text`() {
+    val api = FakeTvApi()
+    mount(api)
+    search()
+    val before = api.globalStartCalls.size
+
+    focus(TagGlobalSearchField)
+    press(Key.DirectionCenter)
+    compose.onNodeWithTag(TagGlobalSearchInput).performTextReplacement("heat")
+    chooseCatalogSource()
+    compose.waitForIdle()
+
+    assertEquals(listOf("heat"), api.globalStartCalls.drop(before).map { it.query })
   }
 
   @Test

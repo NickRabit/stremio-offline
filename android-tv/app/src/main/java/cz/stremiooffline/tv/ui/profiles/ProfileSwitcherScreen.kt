@@ -424,7 +424,7 @@ private fun AddAccountTile(
         focusedContainerColor = Color.Transparent,
       ),
     ) {
-      ProfileFace(name = "+", seed = "add-account", avatar = null, size = 100.dp)
+      ProfileFace(name = "+", avatar = null, size = 100.dp, background = AddAccountBrush)
     }
     Text(
       stringResource(R.string.profiles_add_account),
@@ -479,7 +479,6 @@ internal fun ProfileAvatar(
     val face = @Composable {
       ProfileFace(
         name = profile.username,
-        seed = profile.id,
         avatar = profile.avatar,
         size = size.dp,
       )
@@ -534,16 +533,7 @@ private fun ProfileBadge(
   }
 }
 
-internal fun profileAvatarBrush(seed: String): Brush {
-  val tones = listOf(
-    listOf(Tokens.Accent, Tokens.Plum),
-    listOf(Color(0xFF3A8F7A), Color(0xFF235A8C)),
-    listOf(Color(0xFFB98A2E), Color(0xFFA84F2C)),
-    listOf(Color(0xFF6A5ACD), Tokens.Plum),
-  )
-  val pair = tones[(seed.hashCode() ushr 1) % tones.size]
-  return Brush.linearGradient(pair)
-}
+private val AddAccountBrush = Brush.linearGradient(listOf(Tokens.Accent, Tokens.Plum))
 
 internal val ProfileLockIcon = outlineIcon("ProfileLock") {
   moveTo(4f, 11f)

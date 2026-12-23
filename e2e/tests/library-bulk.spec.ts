@@ -25,8 +25,10 @@ test.afterAll(async () => {
 test("library tools create a folder and the API enforces the bulk cap", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Knihovna", exact: true }).click();
-  page.once("dialog", (dialog) => dialog.accept(created));
-  (await libraryTool(page, "Vytvořit složku")).click();
+  await (await libraryTool(page, "Vytvořit složku")).click();
+  const dialog = page.getByRole("dialog", { name: "Vytvořit složku" });
+  await dialog.getByLabel("Název složky").fill(created);
+  await dialog.getByRole("button", { name: "Vytvořit", exact: true }).click();
   await expect(page.getByText("Složka vytvořena.")).toBeVisible();
   await expect.poll(() => stat(path.join(downloads, created)).then((info) => info.isDirectory(), () => false)).toBe(true);
 

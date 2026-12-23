@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { STARTUP_GETS, startStartupGets } from "./api";
 import { App } from "./App";
+import { setReloadForTests } from "./app-update";
 import { setChildSession } from "./child-policy";
 
 const settingsChunk = vi.hoisted(() => {
@@ -129,6 +130,7 @@ let catalogItems: Meta[];
 let libraryItems: Array<typeof heatFile>;
 let remoteLibraries: Array<typeof jellyLibrary>;
 let downloadMode: "idle" | "downloading" | "completed" | "unauthorized";
+let loginName = "bob";
 let personHits: Array<{ id: number; name: string; photo?: string; knownFor: "acting" | "crew"; knownTitles: string[] }>;
 let extrasCalls: string[];
 let remoteStreamCalls: string[];
@@ -224,7 +226,7 @@ beforeEach(() => {
     if (path === "/api/auth/me") return json(childAccount
       ? { username: "child", role: "user", language: "en", child: true, catalogue: false, canSwitch: false }
       : { username: "alice", role: "admin", language: "en" });
-    if (path === "/api/auth/login" && method === "POST") return json({ username: "bob", role: "admin", language: "en" });
+    if (path === "/api/auth/login" && method === "POST") return json({ username: loginName, role: "admin", language: "en" });
     if (path === "/api/addons") return json(configuredAddons);
     if (path === "/api/searchable" || path === "/api/languages") return json([]);
     if (path === "/api/catalogs") return json(startupCatalogs);
@@ -922,7 +924,7 @@ describe("title detail from the catalogue", () => {
     }
     const optionLabels = [...host.querySelectorAll<HTMLOptionElement>("#player-settings select option")]
       .map((option) => option.textContent ?? "");
-    expect(optionLabels.some((label) => label.endsWith("EN"))).toBe(true);
+    expect(optionLabels.some((label) => label.includes("English"))).toBe(true);
     const actions = [...host.querySelectorAll<HTMLButtonElement>(".player-action")];
     await act(async () => { actions.find((button) => button.textContent?.includes("To device"))!.click(); });
     await until(() => devicePosts.length === 1);
@@ -1048,6 +1050,26 @@ describe("title detail from the catalogue", () => {
     expect(remoteStreamCalls).toEqual([]);
   });
 
+  it("shows a success that follows an error instead of leaving the error up", async () => {
+    await openHeatDetail();
+    const answer = globalThis.fetch;
+    let refused = false;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (!refused && init?.method === "POST" && String(input).includes("/api/watchlist")) {
+        refused = true;
+        return Promise.resolve(json({ error: "The disk is busy." }, 500));
+      }
+      return answer(input, init);
+    }));
+    const star = () => [...host.querySelectorAll<HTMLButtonElement>(".view-title-detail button")]
+      .find((button) => /Add to favorites/.test(`${button.getAttribute("aria-label")} ${button.textContent}`))!;
+    await act(async () => { star().click(); });
+    await until(() => host.querySelector(".toast.error")?.textContent?.includes("The disk is busy.") ?? false);
+    await act(async () => { star().click(); });
+    await until(() => host.querySelector(".toast")?.textContent?.includes("Added to favorites.") ?? false);
+    expect(host.querySelector(".toast.error")).toBeNull();
+  });
+
   it("asks for extras again after a download lands in a library", async () => {
     downloadMode = "downloading";
     await openCatalog();
@@ -1068,27 +1090,29 @@ describe("title detail from the catalogue", () => {
     expect(extrasCalls.filter((path) => path.includes("/tt1/")).length).toBe(before + 1);
   });
 
-  it("asks for extras again after the signed-in account changes", async () => {
-    await openCatalog();
-    await act(async () => { host.querySelector<HTMLButtonElement>(".poster-card")!.click(); });
-    await until(() => host.querySelector(".detail-panel .age-badge")?.textContent === "R");
-    await act(async () => { host.querySelector<HTMLButtonElement>(".detail-info")!.click(); });
-    await until(() => host.querySelector(".view-title-detail .person") !== null);
-    const before = extrasCalls.filter((path) => path.includes("/tt1/")).length;
-    expect(before).toBeGreaterThan(0);
-    downloadMode = "unauthorized";
-    await clickNav("Library");
-    await until(() => host.querySelector(".login-card") !== null);
-    downloadMode = "idle";
-    await typeInto(host.querySelector<HTMLInputElement>("input[autocomplete='username']")!, "bob");
-    await typeInto(host.querySelector<HTMLInputElement>("input[type='password']")!, "secret");
-    await act(async () => { host.querySelector<HTMLFormElement>(".login-card")!.requestSubmit(); });
-    await until(() => host.querySelector<HTMLElement>(".account-trigger")?.title === "bob");
-    await clickNav("Catalog");
-    await until(() => host.querySelector(".detail-info") !== null);
-    await act(async () => { host.querySelector<HTMLButtonElement>(".detail-info")!.click(); });
-    await until(() => host.querySelector(".view-title-detail .person") !== null);
-    expect(extrasCalls.filter((path) => path.includes("/tt1/")).length).toBe(before + 1);
+  it("starts the page over when somebody else signs in after the session ran out", async () => {
+    const reload = vi.fn();
+    setReloadForTests(reload);
+    try {
+      await openCatalog();
+      const signIn = async (name: string) => {
+        downloadMode = "unauthorized";
+        await clickNav("Library");
+        await until(() => host.querySelector(".login-card") !== null);
+        downloadMode = "idle";
+        loginName = name;
+        await typeInto(host.querySelector<HTMLInputElement>("input[autocomplete='username']")!, name);
+        await typeInto(host.querySelector<HTMLInputElement>("input[type='password']")!, "secret");
+        await act(async () => { host.querySelector<HTMLFormElement>(".login-card")!.requestSubmit(); });
+      };
+      const owner = host.querySelector<HTMLElement>(".account-trigger")!.title;
+      await signIn(owner);
+      await until(() => host.querySelector<HTMLElement>(".account-trigger")?.title === owner);
+      expect(reload).not.toHaveBeenCalled();
+      await signIn("bob");
+      await until(() => reload.mock.calls.length === 1);
+      expect(host.querySelector(".account-trigger")).toBeNull();
+    } finally { setReloadForTests(null); }
   });
 });
 

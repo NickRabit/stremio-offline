@@ -257,7 +257,7 @@ export function registerDiagnosticsRoutes(app: express.Application, deps: Diagno
       downloads: {
         total: jobs.length, byStatus,
         halt: queue.haltInfo(),
-        failed: jobs.filter((job) => job.status === "failed").slice(0, 10).map((job) => ({ id: job.id, title: job.title, error: job.error, errorKey: job.errorKey })),
+        failed: jobs.filter((job) => job.status === "failed").slice(0, 10).map((job) => ({ id: job.id, title: job.title, error: job.error, errorKey: job.errorKey, errorVars: job.errorVars })),
       },
       addons: store.addons().map((addon) => ({ name: addon.manifest.name, role: addon.role, enabled: addon.enabled })),
       outbound: outbound.diagnostics(),

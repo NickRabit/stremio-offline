@@ -30,6 +30,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -49,6 +50,7 @@ import cz.stremiooffline.tv.playback.normalizeLanguage
 import cz.stremiooffline.tv.playback.subtitleLanguageOrder
 import cz.stremiooffline.tv.ui.catalog.PanelOption
 import cz.stremiooffline.tv.ui.catalog.SidePanel
+import cz.stremiooffline.tv.ui.settings.contentLanguageLabel
 import cz.stremiooffline.tv.ui.theme.Tokens
 import kotlinx.coroutines.android.awaitFrame
 
@@ -115,9 +117,12 @@ internal fun tracksRowIndex(entry: TracksEntry, audioCount: Int, embeddedCount: 
  * The addon rows' labels. Several releases of one film in one language arrive with the same
  * language and addon name, so only the shared ones are numbered -- that is what tells them apart.
  */
-internal fun addonSubtitleLabels(addonSubtitles: List<AddonSubtitleDto>): List<String> {
+internal fun addonSubtitleLabels(
+  addonSubtitles: List<AddonSubtitleDto>,
+  name: (String?) -> String = Languages::label,
+): List<String> {
   val bases = addonSubtitles.map { item ->
-    val parts = mutableListOf(Languages.label(item.lang))
+    val parts = mutableListOf(name(item.lang))
     item.addonName?.takeIf { it.isNotBlank() }?.let(parts::add)
     parts.joinToString(" · ")
   }
@@ -148,20 +153,33 @@ internal fun audioCapabilityLabel(track: DescriptorTrack, capabilities: ClientCa
   }
 }
 
-/** `label(language) · title · codec · channels · capability`, the panel's audio row. */
+/** A track's language by its name in the interface language; an unknown tag keeps the short mark. */
+internal fun trackLanguageName(language: String?, uiLanguage: String?): String {
+  val code = normalizeLanguage(language)?.takeIf { it.length == 2 } ?: return Languages.label(language)
+  return contentLanguageLabel(code, uiLanguage)
+}
+
+@Composable
+private fun interfaceLanguage(): String = LocalConfiguration.current.locales[0].toLanguageTag()
+
+/** `language · title · codec · channels · capability`, the panel's audio row; a language nobody
+ *  declared is left out. */
 @Composable
 internal fun audioRowLabel(track: DescriptorTrack, capabilities: ClientCapabilitiesDto): String {
-  val parts = mutableListOf(Languages.label(track.language))
+  val parts = mutableListOf<String>()
+  if (normalizeLanguage(track.language).let { it != null && it != "und" }) {
+    parts.add(trackLanguageName(track.language, interfaceLanguage()))
+  }
   track.title?.takeIf { it.isNotBlank() }?.let(parts::add)
   track.codec?.takeIf { it.isNotBlank() }?.let(parts::add)
   channelLabel(track.channels)?.let(parts::add)
   return parts.joinToString(" · ") + " · " + stringResource(audioCapabilityLabel(track, capabilities))
 }
 
-/** `label(language) · title · forced · source`, the panel's embedded subtitle row. */
+/** `language · title · forced · source`, the panel's embedded subtitle row. */
 @Composable
 internal fun embeddedRowLabel(track: DescriptorTrack): String {
-  val parts = mutableListOf(Languages.label(track.language))
+  val parts = mutableListOf(trackLanguageName(track.language, interfaceLanguage()))
   track.title?.takeIf { it.isNotBlank() }?.let(parts::add)
   if (track.forced) parts.add(stringResource(R.string.tv_subtitle_forced))
   parts.add(stringResource(R.string.tv_subtitle_embedded))
@@ -196,9 +214,12 @@ fun PlayerTracksPanel(
   second: String? = null,
   autoSyncLine: String? = null,
   onUndoAutoSync: (() -> Unit)? = null,
+  /** The chosen addon subtitle could not be read. */
+  subtitleFailed: Boolean = false,
 ) {
   val entry = tracksEntry(audioTracks, audioTrackIndex, subtitleTracks, subtitle, addonSubtitles)
-  val addonLabels = addonSubtitleLabels(addonSubtitles)
+  val uiLanguage = interfaceLanguage()
+  val addonLabels = addonSubtitleLabels(addonSubtitles) { trackLanguageName(it, uiLanguage) }
   val listState = rememberLazyListState()
   var showAll by rememberSaveable { mutableStateOf(false) }
   var focusRevealed by remember { mutableStateOf(false) }
@@ -340,20 +361,31 @@ fun PlayerTracksPanel(
         )
       }
       items(addonRows, key = { (index, _) -> "subtitle-addon-$index" }) { (index, item) ->
-        PanelOption(
-          text = addonLabels[index],
-          selected = subtitle == SubtitleChoice.Addon(item.subtitleId),
-          onClick = { onSubtitle(SubtitleChoice.Addon(item.subtitleId)) },
-          modifier = Modifier
-            .testTag(addonRowTag(index))
-            .then(
-              when {
-                focusRevealed && index == firstRevealedAddon -> Modifier.focusRequester(revealFocus)
-                initialFocus != null && entry == TracksEntry.Addon(index) -> Modifier.focusRequester(initialFocus)
-                else -> Modifier
-              },
-            ),
-        )
+        Column {
+          PanelOption(
+            text = addonLabels[index],
+            selected = subtitle == SubtitleChoice.Addon(item.subtitleId),
+            onClick = { onSubtitle(SubtitleChoice.Addon(item.subtitleId)) },
+            modifier = Modifier
+              .testTag(addonRowTag(index))
+              .then(
+                when {
+                  focusRevealed && index == firstRevealedAddon -> Modifier.focusRequester(revealFocus)
+                  initialFocus != null && entry == TracksEntry.Addon(index) -> Modifier.focusRequester(initialFocus)
+                  else -> Modifier
+                },
+              ),
+          )
+          if (subtitleFailed && subtitle == SubtitleChoice.Addon(item.subtitleId)) {
+            Text(
+              stringResource(R.string.player_subtitle_load_failed),
+              color = Tokens.Red,
+              fontSize = 13.sp,
+              fontWeight = FontWeight.SemiBold,
+              modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp),
+            )
+          }
+        }
       }
 
       if (preferredOnly && !showAll && hidden) {

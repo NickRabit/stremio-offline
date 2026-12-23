@@ -53,7 +53,7 @@ it("reloads the personal settings when the account editor changes an account", a
     root.render(<SettingsPage build={null} settings={{ uiLanguage: "en" } as AppSettings} search={null}
       onSearch={vi.fn()} languages={[{ code: "en", name: "English" }]} libraries={[]} addons={[]}
       session={{ username: "admin", role: "admin" } as Session} onSession={vi.fn()} onSave={vi.fn(() => Promise.resolve())} sourceProfiles={null}
-      onImported={vi.fn(() => Promise.resolve())} onLibrariesChanged={vi.fn()} onAddonsChanged={vi.fn(() => Promise.resolve())}
+      onImported={vi.fn(async () => undefined)} onLibrariesChanged={vi.fn()} onAddonsChanged={vi.fn(() => Promise.resolve())}
       onAccountSettingsChanged={onAccountSettingsChanged} onNotify={vi.fn()} onError={vi.fn()}/>);
   });
   expect(editor.onAccountsChanged).toBeTypeOf("function");

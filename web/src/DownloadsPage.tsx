@@ -1,6 +1,7 @@
 import { createRef, useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { ArrowDownToLine, ArrowUpToLine, ChevronDown, ChevronRight, Download, Gauge, ListOrdered, MoreHorizontal, Pause, Play, RefreshCw, Search, Trash2, TriangleAlert, X } from "lucide-react";
 import { api } from "./api";
+import { Empty } from "./app-chrome";
 import { bytes, fmtEta, speed, statusLabel } from "./download-format";
 import { DownloadRowMenu, type DownloadMenuItem } from "./DownloadRowMenu";
 import { DownloadsRemoveDialog } from "./DownloadsRemoveDialog";
@@ -46,7 +47,7 @@ const PAGED_SECTIONS = ["queued", "paused", "completed"] as const;
 type PagedSection = (typeof PAGED_SECTIONS)[number];
 type MenuState = { kind: "row"; id: string } | { kind: "bar" } | null;
 
-export function Downloads({ jobs, deviceTransfers, libraries, halt, queueWindow, speedLimitMbps, admin, refresh, onError, onReveal, prefs, onPrefs, onOpenSettings }: { jobs: DownloadJob[]; deviceTransfers: DeviceTransfer[]; libraries: LibraryView[]; halt: QueueHalt | null; queueWindow: DownloadWindowState | null; speedLimitMbps: number | null; admin: boolean; refresh: () => Promise<void>; onError: (e: unknown) => void; onReveal: (target: string) => void; prefs: DownloadsViewPrefs; onPrefs: (prefs: DownloadsViewPrefs) => void; onOpenSettings?: () => void }) {
+export function Downloads({ jobs, known = true, failed = false, deviceTransfers, libraries, halt, queueWindow, speedLimitMbps, admin, refresh, onError, onReveal, prefs, onPrefs, onOpenSettings }: { jobs: DownloadJob[]; /** False until the queue was read once: nothing is known about it yet. */ known?: boolean; /** The last read did not arrive. */ failed?: boolean; deviceTransfers: DeviceTransfer[]; libraries: LibraryView[]; halt: QueueHalt | null; queueWindow: DownloadWindowState | null; speedLimitMbps: number | null; admin: boolean; refresh: () => Promise<void>; onError: (e: unknown) => void; onReveal: (target: string) => void; prefs: DownloadsViewPrefs; onPrefs: (prefs: DownloadsViewPrefs) => void; onOpenSettings?: () => void }) {
   const [query, setQuery] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -59,6 +60,8 @@ export function Downloads({ jobs, deviceTransfers, libraries, halt, queueWindow,
   const [selectMode, setSelectMode] = useState(false);
   const [menu, setMenu] = useState<MenuState>(null);
   const [removeJobs, setRemoveJobs] = useState<DownloadJob[] | null>(null);
+  /** The dialog is about the whole finished history, which the server clears in one go. */
+  const [clearing, setClearing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ text: string; token: number } | null>(null);
   const resultToken = useRef(0);
@@ -294,8 +297,9 @@ export function Downloads({ jobs, deviceTransfers, libraries, halt, queueWindow,
     });
   };
 
-  const openRemove = (ids: string[]) => {
+  const openRemove = (ids: string[], everyCompleted = false) => {
     setRemoveJobs(jobs.filter((job) => ids.includes(job.id)));
+    setClearing(everyCompleted);
   };
 
   const rowMenuJob = menu?.kind === "row" ? jobs.find((job) => job.id === menu.id) : undefined;
@@ -448,10 +452,10 @@ export function Downloads({ jobs, deviceTransfers, libraries, halt, queueWindow,
   const mobileText = (job: DownloadJob) => {
     if (job.status === "waiting") return t("downloads.row.debrid", { percent: Math.round(job.debridProgress ?? 0) });
     if (job.status === "queued") {
-      const prefix = positions.has(job.id) ? `#${positions.get(job.id)} · ` : "";
-      if (job.pending) return `${prefix}${t("downloads.sourcePickedLater")}`;
-      if (queueWindow && !queueWindow.open && !job.windowExempt) return `${prefix}${t("downloads.row.startsAt", { time: queueWindow.start })}`;
-      return job.total != null ? `${prefix}${bytes(job.total)}` : prefix;
+      const detail = job.pending ? t("downloads.sourcePickedLater")
+        : queueWindow && !queueWindow.open && !job.windowExempt ? t("downloads.row.startsAt", { time: queueWindow.start })
+        : job.total != null ? bytes(job.total) : "";
+      return [positions.has(job.id) ? `#${positions.get(job.id)}` : "", detail].filter(Boolean).join(" · ");
     }
     if (job.status === "checking") return audioText(job);
     if (job.status === "completed") return t("downloads.row.completedAt", { date: formatDate(job.completedAt) });
@@ -611,7 +615,9 @@ export function Downloads({ jobs, deviceTransfers, libraries, halt, queueWindow,
     </>}
 
     {jobs.length === 0 && deviceTransfers.length === 0
-      ? <div className="dl-empty"><h3>{t("downloads.emptyTitle")}</h3><p>{t("downloads.emptyText")}</p></div>
+      ? !known ? failed
+        ? <Empty icon={<Download/>} title={t("tv.downloads.loadError")} onRetry={() => void refresh()}/>
+        : <div className="loading">{t("common.loading")}</div> : <Empty icon={<Download/>} title={t("downloads.emptyTitle")} text={t("downloads.emptyText")}/>
       : <>
         {jobs.length > 0 && filtered.length === 0 && <div className="dl-empty"><h3>{t("downloads.noMatches")}</h3><button type="button" onClick={() => { setQuery(""); setFrom(""); setTo(""); onPrefs({ ...prefs, status: "" }); }}>{t("downloads.reset")}</button></div>}
         {SECTIONS.map(({ key, heading }) => {
@@ -672,7 +678,7 @@ export function Downloads({ jobs, deviceTransfers, libraries, halt, queueWindow,
               {key === "attention" && failed > 0 && <button type="button" className="dl-sec-action" disabled={busy} onClick={() => void runBulk("retry", items.filter(eligible.retry).map((job) => job.id))}>{t("downloads.action.retryFailed", { count: failed })}</button>}
               {key === "active" && <span className="dl-live">{speed(sectionSpeed)}</span>}
               {key === "paused" && manualPaused > 0 && <button type="button" className="dl-sec-action" disabled={busy} onClick={() => void runBulk("resume", items.filter((job) => job.pauseReason === "user").map((job) => job.id))}>{t("downloads.action.resumeManual", { count: manualPaused })}</button>}
-              {key === "completed" && admin && <button type="button" className="dl-sec-action danger" disabled={busy} onClick={() => query || status || from || to ? openRemove(grouped.completed.map((job) => job.id)) : void runAction(api.clearCompleted)}>{t("downloads.clearCompleted")}</button>}
+              {key === "completed" && admin && <button type="button" className="dl-sec-action danger" disabled={busy} onClick={() => openRemove(grouped.completed.map((job) => job.id), !(query || status || from || to))}>{t("downloads.clearCompleted")}</button>}
             </div>
             {body && <div className="dl-section-body" id={key === "completed" ? "dl-completed-content" : undefined}>{body}</div>}
           </section>;
@@ -740,7 +746,8 @@ export function Downloads({ jobs, deviceTransfers, libraries, halt, queueWindow,
       onClose={() => setRemoveJobs(null)}
       onConfirm={(ids) => {
         setRemoveJobs(null);
-        void runBulk("remove", ids);
+        if (clearing) void runAction(api.clearCompleted);
+        else void runBulk("remove", ids);
       }}
     />}
   </section>;

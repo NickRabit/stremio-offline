@@ -50,6 +50,14 @@ const menus = () => [...host.querySelectorAll<HTMLButtonElement>(".favorites-gri
 const click = async (element: HTMLElement) => { await act(async () => { element.click(); await Promise.resolve(); }); };
 
 describe("FavoritesView", () => {
+  it("offers another try instead of claiming there are no favourites when they could not be read", async () => {
+    const { onRetry } = await render({ failed: true, onRetry: vi.fn() });
+    expect(host.textContent).not.toContain("No favourites yet");
+    expect(host.querySelector(".empty h3")!.textContent).toBe("These titles could not be loaded.");
+    await click(host.querySelector<HTMLButtonElement>(".empty button")!);
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
   it("offers the three title filters and reports the chosen one", async () => {
     const { onFilter } = await render({ filter: "all", items: [film()] });
     expect(chips().map((button) => button.textContent)).toEqual(["All", "Films", "Series"]);

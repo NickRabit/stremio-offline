@@ -11,7 +11,7 @@ import type { SignInRules as SignInRulesValue, Unavailable } from "./types";
 
 type RulesResponse = ({ available: true } & SignInRulesValue) | Unavailable;
 
-export function SignInRulesSettings({ onError }: { onError(error: unknown): void }) {
+export function SignInRulesSettings({ onError, onNotify }: { onError(error: unknown): void; onNotify?(message: string): void }) {
   useI18n();
   const [rules, setRules] = useState<RulesResponse>();
   const [draftRange, setDraftRange] = useState("");
@@ -72,7 +72,7 @@ export function SignInRulesSettings({ onError }: { onError(error: unknown): void
     <SettingsSectionHead icon={<Ban/>} title={t("settings.blockingTitle")} text={t("settings.blockingText")}/>
     <SignInRules rules={rules} draftRange={draftRange}
       onDraftRange={setDraftRange} reasonRef={reasonRef} notice={notice} onNotice={setNotice}
-      onChanged={announceSignInRulesChanged} onError={onError} reloading={loading}/>
+      onChanged={() => { onNotify?.(t("settings.saved")); announceSignInRulesChanged(); }} onError={onError} reloading={loading}/>
   </section>;
 }
 

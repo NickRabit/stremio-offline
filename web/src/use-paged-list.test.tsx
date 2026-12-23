@@ -114,6 +114,16 @@ describe("usePagedList", () => {
     expect(current.busy).toBe(false);
   });
 
+  it("tells a failed first page from an empty one, until the next try answers", async () => {
+    await mount();
+    await reject("A", 0, new Error("away"));
+    expect([current.items.length, current.busy, current.failed]).toEqual([0, false, true]);
+    await act(async () => { void current.refresh(); });
+    expect([current.busy, current.failed]).toEqual([true, false]);
+    await answer("A", 0, { items: [], total: 0 });
+    expect([current.busy, current.failed]).toEqual([false, false]);
+  });
+
   it("keeps loading until the current filter answers", async () => {
     await mount();
     await setFilter("B");

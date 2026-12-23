@@ -138,6 +138,8 @@ fun PlayerOverlayShell(
   diagnosticsFocus: FocusRequester? = null,
   /** The server-delivered cue over the picture, or null when nothing is on screen. */
   subtitleText: String? = null,
+  /** Tells the picture underneath whether the controls are up, for the subtitles it draws itself. */
+  onControls: (Boolean) -> Unit = {},
   /** The account's subtitle look for [subtitleText]. */
   subtitleLook: SubtitleLook = DEFAULT_SUBTITLE_LOOK,
   /** The speed the player really runs at, for the OSD's badge and Ends at. */
@@ -270,6 +272,7 @@ fun PlayerOverlayShell(
   // The hidden state needs a focus target of its own: the video is not focusable, so without this
   // the remote went dead once the OSD was gone.
   LaunchedEffect(controls) {
+    onControls(controls)
     awaitFrame()
     if (controls) runCatching { playFocus.requestFocus() } else runCatching { rootFocus.requestFocus() }
   }

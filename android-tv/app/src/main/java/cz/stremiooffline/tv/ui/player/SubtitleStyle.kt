@@ -143,6 +143,19 @@ fun applySubtitleLook(target: SubtitleViewTarget, look: SubtitleLook?) {
   }
 }
 
+/**
+ * The space Media3 keeps under the lines it draws itself, as a fraction of its own height. [lifted]
+ * holds them clear of the controls the way [SubtitleOverlay] does; the bar under a wide picture
+ * already holds part of that distance. A line whose file places it elsewhere stays there.
+ */
+internal fun subtitlePadding(look: SubtitleLook?, lifted: Boolean, screen: Int, own: Int, density: Float): Float {
+  val position = (look?.position ?: 0) / 100f
+  val rest = SubtitleView.DEFAULT_BOTTOM_PADDING_FRACTION + position
+  if (!lifted || screen <= 0 || own <= 0) return rest
+  val bar = ((screen - own) / 2).coerceAtLeast(0)
+  return maxOf(rest, (SUBTITLE_LIFTED_BOTTOM.value * density - bar) / own + position)
+}
+
 /** Sets [view] only when the look changed: the player recomposes often, and the default look
  *  reads the system caption settings each time it is applied. */
 fun applySubtitleLook(view: SubtitleView, look: SubtitleLook?) {

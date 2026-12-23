@@ -63,6 +63,16 @@ describe("MoreMenu", () => {
     expect(menu()).toBeNull();
   });
 
+  it("returns focus to the trigger for a keyboard choice, not for a tap", async () => {
+    await render([item({ key: "following", label: "Following" })]);
+    await open();
+    await act(async () => { button("Following")!.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })); });
+    expect(document.activeElement).not.toBe(trigger());
+    await open();
+    await act(async () => { button("Following")!.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 })); });
+    expect(document.activeElement).toBe(trigger());
+  });
+
   it("closes when a click lands outside it", async () => {
     await render([item({ key: "following" })]);
     await open();

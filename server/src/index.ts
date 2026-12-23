@@ -6,7 +6,7 @@ import { isInternalMediaPath, mediaResources, ResourceError, safeSourceText, typ
 import { AirPlayAccess } from "./airplay-access.js";
 import path from "node:path";
 import { constants } from "node:fs";
-import { access, mkdir, readdir, realpath, rm, stat, statfs, writeFile } from "node:fs/promises";
+import { access, mkdir, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { addonAllowed, allowedAddons, catalog, fetchCatalogPage, loadAddon, metadata, orderFor, orderedForUser, searchAll, searchableCatalogs, storeOrderSource, subtitles, type MetaProvider } from "./addons.js";
@@ -14,7 +14,7 @@ import { addonInstallationSid, readAddonInstallation } from "./addon-installatio
 import { CatalogPageCache } from "./catalog-page-cache.js";
 import { StreamListingCache } from "./stream-listing-cache.js";
 import { autoRefreshEnabled, refreshDue, refreshManifests, type RefreshOutcome } from "./addon-refresh.js";
-import { defaultDownloadLibrary, DownloadQueue, mayDownloadToLibrary, ownerMayDownload, type DownloadJob, type RemoteDownloadBackend } from "./downloads.js";
+import { defaultDownloadLibrary, DownloadQueue, mayDownloadToLibrary, ownerMayDownload, volumeSpace, type DownloadJob, type RemoteDownloadBackend } from "./downloads.js";
 import { serverTimeZone } from "./download-window.js";
 import { applyAddonManifestRefreshes } from "./addon-identity.js";
 import { createCachedMeta } from "./cached-meta.js";
@@ -99,6 +99,7 @@ import {
 import {
   hashDeviceSecret, matchCredential, parseDeviceCookie,
 } from "./device-accounts.js";
+import { MissingPictures } from "./missing-pictures.js";
 import { sessionRenewal } from "./session-renewal.js";
 import { deviceKeyOf, DeviceRegistry, readDeviceNameHeader } from "./devices.js";
 import { AddonUseRegistry } from "./addon-use.js";
@@ -109,7 +110,7 @@ import { RepeatFilter } from "./access-log.js";
 import { randomUUID } from "node:crypto";
 import type { MediaInfo } from "./naming.js";
 import { defaultDownloadSettings } from "./naming.js";
-import { AppError, classifyError, explainedError, messageKeyOf } from "./errors.js";
+import { AppError, classifyError, explainedError, failureText, messageKeyOf } from "./errors.js";
 import { applyEnvPasswordReset } from "./env-reset.js";
 import { accessLost, contentOf, Revocations, type AccessClaim, type AccessNeed, type ActiveTransfer, type StopContentOptions } from "./revocation.js";
 import { automaticMetadataEnabled, carveOuts, queuedArtworkKey, isInside, libraryFor, libraryPath, libraryVisible, withProbedAccess, parseLibraryPath, playingUnder, posixBase, posixDir, posixJoin, realAncestor, realTarget, relativeWithin, resolveLibraryPath, toFs, toPosix, visibleLibraries, type LibraryRecord, type LibraryType, type RootGrant, type Viewer } from "./libraries.js";
@@ -127,6 +128,7 @@ import {
 import { subtitleSidecars } from "./library-sidecars.js";
 import { createRenameEntry } from "./library-rename-entry.js";
 import { artworks } from "./artwork-cache.js";
+import { resolveArtworkFile } from "./artwork-file.js";
 import { FileSnapCache, preheatFileSnaps } from "./byte-cache.js";
 import { RemoteImageCache } from "./remote-image-cache.js";
 import type { AddonRecord, MetaItem, StreamItem } from "./types.js";
@@ -2233,16 +2235,6 @@ const tvAddonTitleFiles = async (key: string, viewer: Viewer) => {
     }];
   });
 };
-/** Roots resolved for the TV's artwork guard, kept a minute: a grid asks for dozens at once. */
-const realRoots = new Map<string, { real: string | undefined; at: number }>();
-const realRoot = async (root: string): Promise<string | undefined> => {
-  const held = realRoots.get(root);
-  if (held && Date.now() - held.at < 60_000) return held.real;
-  const real = await realpath(root).catch(() => undefined);
-  if (realRoots.size > 1_000) realRoots.clear();
-  realRoots.set(root, { real, at: Date.now() });
-  return real;
-};
 const tvAddonTitleArtwork = async (key: string, role: "poster" | "background") => {
   const located = isVideo(posixBase(key))
     ? await locateFileArtwork(key, role === "poster" ? "poster" : "wide")
@@ -2250,12 +2242,7 @@ const tvAddonTitleArtwork = async (key: string, role: "poster" | "background") =
   const parsed = parseLibraryPath(key);
   const library = parsed ? libraryFor(store.libraries(), parsed.libraryId) : undefined;
   if (!located || !parsed || !library) return undefined;
-  const file = await realpath(located).catch(() => undefined);
-  if (!file) return undefined;
-  const libraryRoot = await realRoot(library.root);
-  if (libraryRoot && isInside(file, libraryRoot)) return file;
-  const generatedRoot = await realRoot(artworks.dirOf(parsed.libraryId));
-  return generatedRoot && isInside(file, generatedRoot) ? file : undefined;
+  return (await resolveArtworkFile(located, store.libraries(), artworks.directory))?.path;
 };
 const catalogPages = new CatalogPageCache();
 const remoteOwnership = createRemoteOwnership({ tmdbOf: (kind, imdb) => tmdbIds.tmdbOf(kind, imdb) });
@@ -2405,6 +2392,7 @@ if (searchEverywhereEnabled()) {
     addonOrder: (user) => orderFor(user, "search", storeOrderSource(store)),
     libraries: () => store.libraries(),
     localIndex: index,
+    localPoster: (entry) => currentTargetArtwork(entry.key),
     remote: {
       visibleLibraries: (authority) => mediaServers.visibleLibraries(authority),
       searchLibrary: (authority, libraryId, query, signal) =>
@@ -2662,12 +2650,17 @@ const grantRows = async () => Promise.all(libraryGrants().map(async (grant) => (
 
 /** Titles, files and bytes per library, taken from the walks the listing already caches. */
 const libraryStats = async (read?: WalkRead) => {
-  const [entries, files] = await Promise.all([libraryEntries(read), libraryFiles(read)]);
+  const [entries, files, units] = await Promise.all([libraryEntries(read), libraryFiles(read), libraryUnits(read)]);
   const stats = new Map<string, { titles: number; files: number; bytes: number }>();
   for (const library of store.libraries()) stats.set(library.id, { titles: 0, files: 0, bytes: 0 });
   for (const entry of entries) {
     const stat = stats.get(parseLibraryPath(entry.key)?.libraryId ?? "");
-    if (stat) { stat.titles += 1; stat.bytes += entry.size; }
+    if (stat) stat.bytes += entry.size;
+  }
+  // Counted by title, not by top-level entry: a "Films" folder is one entry and holds hundreds.
+  for (const unit of units) {
+    const stat = stats.get(parseLibraryPath(unit.key)?.libraryId ?? "");
+    if (stat) stat.titles += 1;
   }
   for (const file of files) {
     const stat = stats.get(parseLibraryPath(file.relative)?.libraryId ?? "");
@@ -3027,6 +3020,11 @@ const attachBrowseMeta = async <T extends { path: string; kind: string; name?: s
   return { item: { ...item, ...safeExtra, ...titled }, backfill };
 };
 
+const missingPictures = new MissingPictures(BACKFILL_RETRY_MS);
+const notePicture = (taken: PictureOutcome | undefined): void => {
+  if (taken && !taken.ok && taken.reason === "status") missingPictures.note(taken.url, Number(taken.detail));
+};
+
 /** An episode gets its own still. Falling back to the series poster would paint
  *  the same picture on every row, so it is left to the frame grabber instead. */
 async function catalogPosterIfBound(key: string, target: string) {
@@ -3036,16 +3034,19 @@ async function catalogPosterIfBound(key: string, target: string) {
   if (known.type === "series" && isVideo(posixBase(key))) {
     const numbers = episodeNumberOf(key, ownRecord(key, records), { loose: true });
     const row = numbers ? metaStore.episodes()[episodeKey(known.type, known.id, numbers.season, numbers.episode)] : undefined;
-    if (!row?.thumbnail) return false;
-    if (await savePosterReport(key, target, await takePicture(row.thumbnail), "The episode still")) {
+    if (!row?.thumbnail || missingPictures.has(row.thumbnail)) return false;
+    const still = await takePicture(row.thumbnail);
+    notePicture(still);
+    if (await savePosterReport(key, target, still, "The episode still")) {
       log("INFO", "Episode still filled in from metadata", { path: key });
       return true;
     }
     return false;
   }
   const meta = await cachedMeta(known.type, known.id);
-  if (!meta?.poster) return false;
+  if (!meta?.poster || missingPictures.has(meta.poster)) return false;
   const poster = await catalogArt("poster", meta.poster, meta.background);
+  notePicture(poster);
   if (poster && await savePosterReport(key, target, poster, "The metadata poster")) {
     log("INFO", "Poster filled in from metadata", { path: key });
     return true;
@@ -3511,7 +3512,7 @@ const renameEntry = createRenameEntry({
   invalidateLibrary,
 });
 
-registerContentRoutes(app, { ...routeContext, artStamp, artworkBusy, mosaics, attachBrowseMeta, carveOutsOf, nestedHidden, dataOf, deleteLibraryItem, fileExists, filmSeriesMembers, filmSeriesNames, fileSnaps, galleryArtwork, galleryOf, healthOf, heldTreeOf, invalidateLibrary, libraryEntries, libraryKey, libraryPathBusy, libraryPathsBusy, libraryRootBrowse, libraryUnits, locateArtwork, locateFileArtwork, locateFolderArtwork, locateFolderArtworkPair, markBrowsed, markersOf, metaStore, pathReservations, prefsOf, progressOf, relativeKeyIn, renameLibraryItem: (request) => renameRecovery.rename(request), scheduleFileArtwork, scheduleFolderArtwork, sweepArtwork, titleStatusOfIds: personal.titleStatusOfIds, thumbUrl, tmdbIds, transferLibraryItem, wirePath, withFavorites });
+registerContentRoutes(app, { ...routeContext, artStamp, artworkBusy, mosaics, attachBrowseMeta, carveOutsOf, nestedHidden, dataOf, deleteLibraryItem, fileExists, filmSeriesMembers, filmSeriesNames, fileSnaps, galleryArtwork, galleryOf, healthOf, heldTreeOf, invalidateLibrary, libraryAway: async (library, now) => (await (now ? libraryProbe.probe(library.root) : libraryProbe.cached(library.root, { stale: true }))).unreachable, libraryEntries, libraryKey, libraryPathBusy, libraryPathsBusy, libraryRootBrowse, libraryUnits, locateArtwork, locateFileArtwork, locateFolderArtwork, locateFolderArtworkPair, markBrowsed, markersOf, metaStore, pathReservations, prefsOf, progressOf, relativeKeyIn, renameLibraryItem: (request) => renameRecovery.rename(request), scheduleFileArtwork, scheduleFolderArtwork, sweepArtwork, titleStatusOfIds: personal.titleStatusOfIds, thumbUrl, tmdbIds, transferLibraryItem, wirePath, withFavorites });
 /** The one search and resolution service behind both the scan and the manual identity
  *  search, so the row somebody picks by hand is the row the scanner would have picked. */
 const libraryCandidates = createLibraryCandidates({
@@ -4011,10 +4012,7 @@ const homeBuilder = registerHomeRoutes(app, { ...routeContext, homeCatalogs, lis
 
 registerDeviceRoutes(app, { ...routeContext, stats, countBytes, deviceDownloadTickets, deviceTransfers, DEVICE_TICKET_TTL, httpSourceOf, libraryTarget, mediaSource, mediaSources: mediaServerSources, ownerOf, pruneDeviceDownloadTickets, statMeta, trackMedia });
 registerDownloadRoutes(app, { ...routeContext, queue, mediaSources: mediaServerSources, deviceTransfers, jobView, sourceOf, ownerOf, mediaSource, posterOf, rememberTitle, titleKey, saveCatalogPoster, libraryKey, nestedHidden, cachedMeta, prefsOf, defaultDownloadLibrary: downloadDefaultLibrary });
-const freeSpace = async (target: string) => {
-  try { const info = await statfs(target); return { path: target, freeBytes: info.bavail * info.bsize, totalBytes: info.blocks * info.bsize }; }
-  catch { return { path: target }; }
-};
+const freeSpace = async (target: string) => ({ path: target, ...await volumeSpace(target) });
 registerDiagnosticsRoutes(app, { ...routeContext, stats, imageStats, providerStats, playback, addonPlaybacks, playbackUserId: (id) => playbackOwners.get(id)?.owner.userId, throughput, queue, libraryScan, playbackMeta, freeSpace, clientLogs, dataDir: DATA_DIR, eventLoop: new EventLoopDelay({ logStallsOverMs: 500 }) });
 registerSettingsRoutes(app, { ...routeContext, STREAM_SORTS, accountIdOf, invalidateLibrary, invalidateLibraryMeta, mediaServers, metaCache, metaStore, mutateData, playback, prefsOf, queue, streamCache, publicAddonView });
 registerNetworkRoutes(app, routeContext);
@@ -4155,6 +4153,10 @@ app.use((error: unknown, req: express.Request, res: express.Response, _next: exp
   } else if (error instanceof SearchError && (error.status ?? 400) < 500) {
     // An expired or replaced search session is routine for a client that polls it.
     log("DEBUG", "A search request was refused", { req: req.id, path: req.path, status, key: error.messageKey });
+  } else if ((error as { code?: unknown }).code === "ECONNABORTED" && res.destroyed) {
+    // The browser moved on before the file was sent, so nobody is waiting for an answer.
+    log("DEBUG", "The client left before the answer was sent", { req: req.id, method: req.method, path: logPath });
+    return;
   } else {
     const cause = (error as { cause?: unknown }).cause;
     const fields = {
@@ -4167,6 +4169,8 @@ app.use((error: unknown, req: express.Request, res: express.Response, _next: exp
     else log("ERROR", "Request failed", fields);
   }
   if (mediaRead && answerMediaFailure(error, req, res)) return;
+  // Half an answer is already out: only cutting the connection tells the client it is not whole.
+  if (res.headersSent) { res.destroy(); return; }
   const mediaRoute = addonPath || /^(?:\/api)?\/(?:media|playback|inspect|streams|subtitle|subtitles|device-download|library\/source)(?:\/|$)/.test(req.path);
   // A breaker refusal is the server's own sentence about its own state, not a source's
   // answer, so the media routes have nothing to hide behind a generic 502 here.
@@ -4176,9 +4180,8 @@ app.use((error: unknown, req: express.Request, res: express.Response, _next: exp
   const retryAfter = (error as { retryAfterMs?: unknown }).retryAfterMs;
   if (typeof retryAfter === "number" && retryAfter > 0) res.setHeader("retry-after", String(Math.max(1, Math.round(retryAfter / 1000))));
   res.status(hideDetails ? 502 : status).json({
-    error: hideDetails ? "Media source request failed." : message,
+    ...failureText(error, message, hideDetails),
     code: error instanceof ResourceError ? error.code : undefined,
-    messageKey: hideDetails ? undefined : messageKeyOf(error),
     ...(vars ? { vars } : {}),
     category,
     retry,

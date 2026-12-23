@@ -109,6 +109,17 @@ it("takes a block range from a settings event while mounted", async () => {
   expect(document.activeElement).toBe(host.querySelector(".stats-rules-ban-form input[maxlength='200']"));
 });
 
+it("confirms an added exception, so an earlier refusal does not stay on screen", async () => {
+  const onNotify = vi.fn();
+  await act(async () => { root.render(<SignInRulesSettings onError={vi.fn()} onNotify={onNotify}/>); await drain(); });
+  const forms = host.querySelectorAll<HTMLFormElement>("form.stats-rules-form");
+  const form = forms[forms.length - 1]!;
+  fetchMock.mockImplementation((_input: unknown, init?: RequestInit) => Promise.resolve(json(init?.method === "POST"
+    ? { id: "x", range: "203.0.113.7/32", createdAt: 1, actor: "a", seeded: false } : rulesResponse())));
+  await act(async () => { form.requestSubmit(); await drain(); });
+  expect(onNotify).toHaveBeenCalledWith(en["settings.saved"]);
+});
+
 const attemptsFetch = (source: string) => (input: RequestInfo | URL) => {
   const url = new URL(String(input), "http://localhost");
   if (url.pathname === "/api/security/sign-ins/summary") {

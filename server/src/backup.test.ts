@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createSettingsBackup, parseSettingsBackup, remapBackupLibraries } from "./backup.js";
+import { BACKUP_VERSION, createSettingsBackup, parseSettingsBackup, remapBackupLibraries } from "./backup.js";
 import { defaultDownloadSettings } from "./naming.js";
 import { RULE_PRESETS } from "./source-profiles.js";
 import { defaultSettings, type StoredSourceProfile } from "./store.js";
@@ -424,9 +424,12 @@ test("a version 4 backup refuses a revision that cannot be incremented safely", 
   }), /source profiles in the backup are not valid/);
 });
 
-test("an unknown backup version is still refused", () => {
-  assert.throws(
-    () => parseSettingsBackup({ format: "stremio-offline-settings", version: 5, settings: {}, addons: [] }),
-    /not a Stremio Offline settings backup/,
-  );
+test("an unknown backup version is still refused, and a newer one says so", () => {
+  const refused = (version: unknown) => {
+    try { parseSettingsBackup({ format: "stremio-offline-settings", version, settings: {}, addons: [] }); }
+    catch (error) { return (error as { messageKey?: string }).messageKey; }
+    return "accepted";
+  };
+  assert.equal(refused(0), "err.backupUnsupported");
+  assert.equal(refused(BACKUP_VERSION + 1), "err.backupNewer");
 });

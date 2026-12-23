@@ -40,14 +40,16 @@ export function MoreMenu({ items, badge, active }: {
     return () => { document.removeEventListener("keydown", onKey); document.removeEventListener("click", onOutside, true); };
   }, [open]);
 
-  const choose = (item: MoreItem) => { setOpen(false); trigger.current?.focus(); item.onSelect(); };
+  // A keyboard (a click without a pointer) needs the focus back; after a tap Safari would only draw
+  // the focus ring around the trigger.
+  const choose = (item: MoreItem, keyboard: boolean) => { setOpen(false); if (keyboard) trigger.current?.focus(); item.onSelect(); };
   return <>
     <button ref={trigger} className={`nav-more${active ? " active" : ""}`} title={t("nav.more")} aria-label={t("nav.more")} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
       <MoreHorizontal/><span>{t("nav.more")}</span>{badge ? <b>{badge}</b> : null}
     </button>
     {open && createPortal(
       <div className="more-menu open" role="menu" ref={menu}>
-        {items.map((item) => <button key={item.key} role="menuitem" aria-current={item.active ? "page" : undefined} onClick={() => choose(item)}>{item.icon}<span>{item.label}</span>{item.badge ? <b>{item.badge}</b> : null}</button>)}
+        {items.map((item) => <button key={item.key} role="menuitem" aria-current={item.active ? "page" : undefined} onClick={(event) => choose(item, event.detail === 0)}>{item.icon}<span>{item.label}</span>{item.badge ? <b>{item.badge}</b> : null}</button>)}
       </div>, document.body)}
   </>;
 }

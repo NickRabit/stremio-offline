@@ -516,7 +516,7 @@ function HomeNetworkSettings({ settings, restricted, onSave }: { settings: AppSe
  *  held upright keeps the app's sidebar, and the two columns left beside it are too narrow. */
 const SETTINGS_NARROW_QUERY = "(max-width: 900px)";
 
-export function SettingsPage({ build, restricted = false, settings, deviceStreamSort, onDeviceStreamSort, deviceStreamSortAway, onDeviceStreamSortAway, search, onSearch, languages, libraries = [], addons, session, onSession, onSave, onImported, onLibrariesChanged, onAddonsChanged, onSignInHere, onNotify, onError, sourceProfiles, onSourceProfilesChanged, onAccountSettingsChanged }: { onSourceProfilesChanged?: () => void; onAccountSettingsChanged?: () => void; build: BuildInfo | null; restricted?: boolean; settings: AppSettings; deviceStreamSort?: string | null; onDeviceStreamSort?: (value: string | null) => void; deviceStreamSortAway?: string | null; onDeviceStreamSortAway?: (value: string | null) => void; search: SearchState | null; onSearch: (state: SearchState) => void; languages: Array<{ code: string; name: string }>; libraries?: LibraryView[]; addons: Addon[]; session: Session; onSession: (session: Session) => void; onSave: (patch: SettingsPatch) => Promise<void>; onImported: (backup: unknown) => Promise<void>; onLibrariesChanged: () => void; onAddonsChanged: () => Promise<void>; onSignInHere?: (username: string) => void; onNotify: (message: string) => void; onError: (error: unknown) => void; sourceProfiles: SourceProfile[] | null }) {
+export function SettingsPage({ build, restricted = false, settings, deviceStreamSort, onDeviceStreamSort, deviceStreamSortAway, onDeviceStreamSortAway, search, onSearch, languages, libraries = [], addons, session, onSession, onSave, onImported, onLibrariesChanged, onAddonsChanged, onSignInHere, onNotify, onError, sourceProfiles, onSourceProfilesChanged, onAccountSettingsChanged }: { onSourceProfilesChanged?: () => void; onAccountSettingsChanged?: () => void; build: BuildInfo | null; restricted?: boolean; settings: AppSettings; deviceStreamSort?: string | null; onDeviceStreamSort?: (value: string | null) => void; deviceStreamSortAway?: string | null; onDeviceStreamSortAway?: (value: string | null) => void; search: SearchState | null; onSearch: (state: SearchState) => void; languages: Array<{ code: string; name: string }>; libraries?: LibraryView[]; addons: Addon[]; session: Session; onSession: (session: Session) => void; onSave: (patch: SettingsPatch) => Promise<void>; onImported: (backup: unknown) => Promise<string | undefined>; onLibrariesChanged: () => void; onAddonsChanged: () => Promise<void>; onSignInHere?: (username: string) => void; onNotify: (message: string) => void; onError: (error: unknown) => void; sourceProfiles: SourceProfile[] | null }) {
   const { t, locale, setLocale } = useI18n();
   const away = useNetworkAway();
   const { chosen: chosenUiScale, effective: effectiveUiScaleValue } = useUiScale();
@@ -562,6 +562,7 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
 
   useEffect(() => { consumePendingSettingsSection(); }, []);
 
+  const headerRef = useRef<HTMLElement>(null);
   const scrollWindow = (top: number) => {
     if (window.scrollY === top) return;
     try { window.scrollTo({ top }); } catch { /* scrolling is unavailable in jsdom */ }
@@ -576,7 +577,10 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
       focusDetailHeading.current = true;
       setDetail(true);
       scrollWindow(0);
+      return;
     }
+    // The index stays in view while the page is scrolled; the section it opens starts at its heading.
+    if (next !== section) headerRef.current?.scrollIntoView?.({ block: "nearest" });
   };
   // On a phone the arrows only move along the index; Enter, Space or a tap opens the section.
   const moveSelection = (next: SettingsSectionId) => {
@@ -700,8 +704,8 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
       let backup: unknown;
       try { backup = JSON.parse(await file.text()); }
       catch { throw new Error(t("settings.importNotJson")); }
-      await onImported(backup);
-      onNotify(t("settings.imported"));
+      const remapped = await onImported(backup);
+      onNotify([t("settings.imported"), remapped].filter(Boolean).join(" "));
     } catch (error) { onError(error); }
     finally { setBackupBusy(false); }
   };
@@ -737,7 +741,7 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
                     className={`settings-tab settings-tab-${candidate.group}${candidate.id === section ? " active" : ""}`}
                     onClick={() => selectSection(candidate.id)} {...tabProps(candidate.id)}>
                     <i><Icon aria-hidden="true"/></i>
-                    <span><span>{t(candidate.title)}</span><small id={`settings-tab-${candidate.id}-text`} aria-hidden="true">{t(candidate.text)}</small></span>
+                    <span><span>{t(candidate.title)}</span><small id={`settings-tab-${candidate.id}-text`} aria-hidden="true" title={t(candidate.text)}>{t(candidate.text)}</small></span>
                     {narrow && <ChevronRight className="settings-tab-chevron" aria-hidden="true"/>}
                   </button>;
                 })}
@@ -746,7 +750,7 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
       </nav>
       <div className="settings-content" hidden={narrow && !detail}>
         {narrow && <button type="button" className="settings-back" onClick={returnToIndex}><ChevronLeft aria-hidden="true"/>{t("settings.back")}</button>}
-        <header className="settings-section-header">
+        <header ref={headerRef} className="settings-section-header">
           <i>{(() => { const Icon = selectedSection.icon; return <Icon aria-hidden="true"/>; })()}</i>
           <div><h2 id={SETTINGS_HEADING_ID} tabIndex={-1}>{t(selectedSection.title)}</h2><p>{t(selectedSection.text)}</p></div>
           <span className={`scope-badge settings-scope-${selectedSection.group}`}>{t(`settings.scope.${selectedSection.group}` as Key)}</span>
@@ -1027,7 +1031,7 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
           <TwoFactorRequirement restricted={restricted} onError={onError}/>
         </section>
         {!restricted && <SignInAttemptsSettings onError={onError}/>}
-        {!restricted && <SignInRulesSettings onError={onError}/>}
+        {!restricted && <SignInRulesSettings onError={onError} onNotify={onNotify}/>}
         <section className="panel settings-section security-privacy-section"><SettingsSectionHead icon={<ShieldCheck/>} title={t("settings.privacyTitle")} text={t("settings.privacyText")}/>
           <SettingControl title={t("settings.secureMode")} text={t("settings.secureModeHint")}>
             <select aria-label={t("settings.secureModeLabel")} disabled={restricted} value={settings.secureMode ? "1" : "0"} onChange={(event) => void onSave({ secureMode: event.target.value === "1" })}>

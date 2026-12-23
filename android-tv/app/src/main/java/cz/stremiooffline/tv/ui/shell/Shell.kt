@@ -666,6 +666,9 @@ fun Shell(
       true
     },
     onBackToExit = onExitApp,
+    covered = {
+      catalogDetail != null || player != null || personScreen != null || rowScreen != null || switcherOpen || avatarPickerOpen
+    },
     railHidden = catalogDetail != null || personScreen != null || rowScreen != null || switcherOpen || avatarPickerOpen,
     canSwitch = canSwitch,
     child = child,
@@ -797,12 +800,14 @@ fun Shell(
                   shellState.pick(Section.Catalog)
                 }
               } else null,
+              restoreToken = returnToken,
             )
           }
         }
         Section.Home -> HomeScreen(
           api = api,
           refreshToken = homeRefreshToken + returnToken,
+          restoreToken = returnToken,
           onHint = ::showHint,
           onAction = ::onHomeAction,
           catalogue = !child || childCatalogue,
@@ -1063,7 +1068,6 @@ fun Shell(
     AvatarPickerScreen(
       api = api,
       name = username,
-      seed = username,
       avatar = avatar,
       onChanged = onAvatarChanged,
       onClose = { avatarPickerOpen = false },
@@ -1128,7 +1132,11 @@ fun Shell(
       avatarPickerOpen = false
       updateOffer = null
     },
-    onDropPlayer = { player = null },
+    onDropPlayer = {
+      // The sent title's detail goes with its player, so the remote belongs to what is under both.
+      if (player != null || catalogDetail != null) returnToken++
+      player = null
+    },
     onAction = ::onHomeAction,
   )
 }
@@ -1184,6 +1192,10 @@ fun ShellScaffold(
   childCatalogue: Boolean = false,
   avatar: AvatarDto? = null,
   onAccountLongPress: () -> Unit = {},
+  /** Whether a detail, the player or an account screen lies over the section, which stays composed.
+   *  Asked at the moment the focus moves, since the last cover is already gone when its focus is
+   *  handed back. */
+  covered: () -> Boolean = { false },
   content: @Composable (FocusRequester) -> Unit,
 ) {
   val railFocusRequesters = remember { Section.entries.associateWith { FocusRequester() } }
@@ -1212,10 +1224,18 @@ fun ShellScaffold(
         .fillMaxSize()
         .padding(start = CollapsedRail)
         .focusProperties {
+          // A player closing over a detail leaves the window to pick a focus; a hidden card it picked
+          // would scroll the section and become the card it returns to.
+          onEnter = { if (covered()) cancelFocusChange() }
           onExit = {
-            if (requestedFocusDirection == FocusDirection.Left) {
-              runCatching { railFocusRequesters.getValue(current).requestFocus() }
-              cancelFocusChange()
+            when (requestedFocusDirection) {
+              FocusDirection.Left -> {
+                runCatching { railFocusRequesters.getValue(current).requestFocus() }
+                cancelFocusChange()
+              }
+              // A short row has nothing past its last card; these would land on a rail icon beside it.
+              FocusDirection.Down, FocusDirection.Up, FocusDirection.Right -> cancelFocusChange()
+              else -> Unit
             }
           }
         }
@@ -1342,7 +1362,7 @@ private fun Rail(
         .focusProperties { right = contentRequester() },
       leading = {
         Box {
-          ProfileFace(name = username, seed = username, avatar = avatar, size = 22.dp)
+          ProfileFace(name = username, avatar = avatar, size = 22.dp)
           if (pending) Box(
             Modifier.align(Alignment.TopEnd).size(9.dp).background(Tokens.Accent2, CircleShape)
               .border(1.dp, Tokens.Bg, CircleShape).testTag("update_pending"),

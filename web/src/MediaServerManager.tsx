@@ -244,7 +244,8 @@ export function MediaServerManager({ onError, onChanged, localLibraries = [] }: 
       </div>
     </section>}
     {connecting && <ConnectionDialog kinds={kinds} onClose={() => setConnecting(false)}
-      onDone={async () => { setConnecting(false); await boot(); }}/>}
+      // Nothing of the server shows anywhere until one of its libraries is attached.
+      onDone={async (created) => { setConnecting(false); await boot(); setDialogError(""); setDiscovering(created); }}/>}
     {discovering && <DiscoverDialog connection={discovering} attached={libraries} busy={busy} error={dialogError} onClose={() => setDiscovering(null)}
       onAttach={(library) => runDialog(async () => { await api.attachMediaServerLibrary(discovering.id, { remoteId: library.id, name: library.name }); await load(); onChanged?.(); })}/>}
     {renaming && <FormDialog title={t("mediaServer.rename")} busy={busy} error={dialogError} onClose={() => setRenaming(null)}
@@ -484,7 +485,7 @@ function PlexSignInStep({ purpose, busy, onError, onChoice, onPrefillName }: {
   </>;
 }
 
-function ConnectionDialog({ kinds, onClose, onDone }: { kinds: readonly MediaServerKindCapabilities[] | undefined; onClose: () => void; onDone: () => Promise<void> }) {
+function ConnectionDialog({ kinds, onClose, onDone }: { kinds: readonly MediaServerKindCapabilities[] | undefined; onClose: () => void; onDone: (created: MediaServerConnection) => Promise<void> }) {
   const offered = offeredMediaServerKinds(kinds);
   const [provider, setProvider] = useState<MediaServerProvider>(offered[0]?.kind ?? "jellyfin");
   const [name, setName] = useState("");
@@ -505,13 +506,14 @@ function ConnectionDialog({ kinds, onClose, onDone }: { kinds: readonly MediaSer
     setBusy(true);
     setError("");
     try {
+      let created: MediaServerConnection | undefined;
       if (plex && plexChoice) {
-        await api.createMediaServer({ provider: "plex", name: name.trim(), pin: plexChoice.handle, resource: plexChoice.resource, connection: plexChoice.connection, allowLan, allowLoopback });
+        created = await api.createMediaServer({ provider: "plex", name: name.trim(), pin: plexChoice.handle, resource: plexChoice.resource, connection: plexChoice.connection, allowLan, allowLoopback });
       } else if (!plex) {
-        await api.createMediaServer({ provider, name: name.trim(), baseUrl: baseUrl.trim(), allowLan, allowLoopback, username: username.trim(), password });
+        created = await api.createMediaServer({ provider, name: name.trim(), baseUrl: baseUrl.trim(), allowLan, allowLoopback, username: username.trim(), password });
       }
       setPassword("");
-      await onDone();
+      if (created) await onDone(created);
     } catch (value) { setError(describeError(value)); }
     finally { setBusy(false); }
   };
@@ -519,6 +521,7 @@ function ConnectionDialog({ kinds, onClose, onDone }: { kinds: readonly MediaSer
   return <Dialog title={t("mediaServer.add")} cardClass="media-server-card" busy={busy} onClose={onClose}
     footer={<>
       {error && <p className="login-error" role="alert">{error}</p>}
+      {!plex && !ready && <p className="identify-hint">{t("mediaServer.fillAll")}</p>}
       <button type="button" disabled={busy} onClick={onClose}>{t("common.cancel")}</button>
       <button type="submit" form="media-server-connect" className="primary" disabled={busy || !ready}>{busy ? t("mediaServer.connecting") : t("mediaServer.connect")}</button>
     </>}>

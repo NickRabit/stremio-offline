@@ -3207,7 +3207,7 @@ describe("RemoteLibraryBrowser addon sources", () => {
 
     await openSettings();
     expect([...host.querySelectorAll<HTMLOptionElement>("#player-settings select option")]
-      .some((option) => option.textContent?.endsWith("EN"))).toBe(true);
+      .some((option) => option.textContent?.includes("English"))).toBe(true);
     await click(byText(".player-action", "To device")!);
     expect(deviceCalls[0]).toEqual(expect.objectContaining({ sourceId: "src-ms2" }));
     expect(deviceCalls[0]!.media).toMatchObject({ id: "tt2", title: "Two" });
@@ -3231,7 +3231,7 @@ describe("RemoteLibraryBrowser addon sources", () => {
     expect(calls.stateUrls.at(-1)).toBe("/api/remote-libraries/rlib_a/items/3/state");
     await openSettings();
     expect([...host.querySelectorAll<HTMLOptionElement>("#player-settings select option")]
-      .some((option) => option.textContent?.endsWith("EN"))).toBe(true);
+      .some((option) => option.textContent?.includes("English"))).toBe(true);
     await click(byText(".player-action", "To device")!);
     expect(deviceCalls[1]).toEqual(expect.objectContaining({ sourceId: "src-ms3" }));
     expect(deviceCalls[1]!.media).toMatchObject({ id: "tt3", title: "Three" });

@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { DOLBY_VISION_UNITS_FILTER, PlaybackManager, fitsQuality, SOURCE_UNREACHABLE, SerialOperations, clientCapabilities, describeFailure, hlsCanStart, hlsPlaylistFiles, isPlaylistSource, shortConversion, sourceReachable, nvencBusy } from "./playback.js";
+import { AppError } from "./errors.js";
 import { mediaResources as registry, type ResourceOwner } from "./media-resources.js";
 import { setFetchTransport } from "./security.js";
 import { mp4Patches, mp4SourceKey } from "./mp4-layout.js";
@@ -2059,6 +2060,127 @@ test("conversionStarting covers a conversion until it produces its initial outpu
   assert.equal(manager.conversionStarting(), false);
 });
 
+const conversionStarter = (manager: any) => {
+  manager.inspect = async () => fourKInfo;
+  manager.spawnAt = async (session: any, time: number) => {
+    session.mode = manager.plan(session).copyVideo ? "remux" : "transcode";
+    session.generation += 1;
+    session.offset = time;
+    return `/api/playback/${session.id}/${session.generation}/master.m3u8`;
+  };
+  return (accountUserId?: string) =>
+    manager.start({ url: "https://cdn.example/movie.mkv" }, playCaps, { quality: 720 }, undefined, accountUserId);
+};
+
+const rejectsConversionLimit = (error: unknown) =>
+  error instanceof AppError && error.status === 429 && error.messageKey === "err.tooManyConversions";
+
+test("one account's ninth conversion is refused while direct play and another account still start", async () => {
+  const manager = new PlaybackManager(tmp("test-conversion-limit-account")) as any;
+  const start = conversionStarter(manager);
+  for (let index = 0; index < 8; index += 1) await start("alice");
+
+  await assert.rejects(start("alice"), rejectsConversionLimit);
+  assert.equal((await start("bob")).mode, "transcode");
+  assert.equal((await start()).mode, "transcode", "internal callers have no account cap");
+
+  manager.inspect = async () => nativeInfo();
+  manager.spawnAt = async () => { throw new Error("direct play must not spawn a conversion"); };
+  assert.equal((await manager.start({ url: "https://cdn.example/movie.mkv" }, nativeCaps, {}, undefined, "alice")).mode, "direct");
+});
+
+test("parallel conversion starts admit exactly eight sessions for one account", async () => {
+  const manager = new PlaybackManager(tmp("test-conversion-limit-parallel")) as any;
+  const start = conversionStarter(manager);
+  const results = await Promise.allSettled(Array.from({ length: 9 }, () => start("alice")));
+
+  assert.equal(results.filter((result) => result.status === "fulfilled").length, 8);
+  const refused = results.filter((result): result is PromiseRejectedResult => result.status === "rejected");
+  assert.equal(refused.length, 1);
+  assert.ok(rejectsConversionLimit(refused[0]!.reason));
+  assert.equal(manager.sessions.size, 8);
+});
+
+test("stopping a conversion releases its slot for the next session", async () => {
+  const manager = new PlaybackManager(tmp("test-conversion-limit-stop")) as any;
+  const start = conversionStarter(manager);
+  const started = [];
+  for (let index = 0; index < 8; index += 1) started.push(await start("alice"));
+  await assert.rejects(start("alice"), rejectsConversionLimit);
+
+  await manager.stop(started[0]!.id);
+
+  assert.equal((await start("alice")).mode, "transcode");
+});
+
+test("a session that went back to direct play gives its conversion slot up", async () => {
+  const manager = new PlaybackManager(tmp("test-conversion-limit-direct")) as any;
+  const start = conversionStarter(manager);
+  const started = [];
+  for (let index = 0; index < 8; index += 1) started.push(await start("alice"));
+  await assert.rejects(start("alice"), rejectsConversionLimit);
+
+  manager.directAllowed = () => ({ ok: true, reason: "test" });
+  manager.checkLayout = async () => undefined;
+  assert.equal((await manager.track(started[0]!.id, { quality: null })).mode, "direct");
+  manager.directAllowed = () => ({ ok: false, reason: "test" });
+
+  assert.equal((await start("alice")).mode, "transcode");
+});
+
+test("a stopped conversion keeps its slot until its process has ended", async () => {
+  const manager = new PlaybackManager(tmp("test-conversion-limit-ending")) as any;
+  const start = conversionStarter(manager);
+  const started: Array<{ id: string }> = [];
+  for (let index = 0; index < 8; index += 1) started.push(await start("alice"));
+  let end!: () => void;
+  const ended = new Promise<void>((resolve) => { end = resolve; });
+  const kill = manager.kill.bind(manager);
+  manager.kill = async (session: any) => {
+    if (session.id === started[0]!.id) await ended;
+    return kill(session);
+  };
+
+  const stopping = manager.stop(started[0]!.id);
+  await assert.rejects(start("alice"), rejectsConversionLimit);
+  end();
+  await stopping;
+  assert.equal((await start("alice")).mode, "transcode");
+});
+
+test("a failed conversion start releases its slot", async () => {
+  const manager = new PlaybackManager(tmp("test-conversion-limit-failure")) as any;
+  const start = conversionStarter(manager);
+  for (let index = 0; index < 7; index += 1) await start("alice");
+  const spawn = manager.spawnAt;
+  let fail = true;
+  manager.spawnAt = async (session: any, time: number) => {
+    if (fail) {
+      fail = false;
+      throw new Error("conversion failed to start");
+    }
+    return spawn(session, time);
+  };
+
+  await assert.rejects(start("alice"), /conversion failed to start/);
+  await start("alice");
+  await assert.rejects(start("alice"), rejectsConversionLimit);
+});
+
+test("a seek or quality switch reuses an existing conversion slot", async () => {
+  const manager = new PlaybackManager(tmp("test-conversion-limit-existing")) as any;
+  const start = conversionStarter(manager);
+  const started = [];
+  for (let index = 0; index < 8; index += 1) started.push(await start("alice"));
+
+  await manager.seek(started[0]!.id, 60);
+  await manager.track(started[0]!.id, { quality: 480, time: 90 });
+
+  assert.equal(manager.sessions.size, 8);
+  await manager.stop(started[1]!.id);
+  assert.equal((await start("alice")).mode, "transcode");
+});
+
 test("onStopped fires when a session stops and stays silent after the listener is removed", async () => {
   const manager = new PlaybackManager(tmp("test-sync-stopped")) as any;
   const session = remuxSession(manager, { id: "stopping", mode: "direct" });
@@ -3716,8 +3838,35 @@ test("a source that answers 404 is not handed to FFmpeg a second time", async ()
   assert.equal(attempts, 1);
 });
 
+test("sources that cannot be opened never cost the server its hardware encoder", async () => {
+  const manager = new PlaybackManager(tmp("test-playback-source")) as any;
+  manager.vaapiDevice = "/dev/dri/renderD128";
+  const answers = [
+    "Error opening input: Server returned 5XX Server Error reply\nError opening input files: Server returned 5XX Server Error reply\n",
+    "Error opening input file x\nError opening input files: Input/output error\n",
+    "Error opening input file x\nError opening input files: Invalid data found when processing input\n",
+  ];
+  let attempts = 0;
+  for (const stderr of answers) {
+    const session = remuxSession(manager, { mode: "transcode", copyRejected: true });
+    manager.run = async () => { attempts += 1; session.error = describeFailure(stderr, 8); return undefined; };
+    await assert.rejects(manager.spawnAt(session, 0), (error: any) => error.messageKey === "err.sourceNotOpened");
+  }
+  assert.equal(attempts, answers.length);
+  assert.equal(manager.vaapiFailures, 0);
+  assert.equal(manager.vaapiDevice, "/dev/dri/renderD128");
+
+  const session = remuxSession(manager, { mode: "transcode", copyRejected: true });
+  manager.run = async () => { attempts += 1; session.error = "Unrecognized hwaccel: vaapi. Error opening input files: Invalid argument"; return undefined; };
+  await assert.rejects(manager.spawnAt(session, 0), (error: any) => error.messageKey === "err.conversionFailed");
+  assert.equal(attempts, answers.length + 2);
+});
+
 test("a conversion FFmpeg could not open is told apart from one the viewer walked away from", () => {
   assert.equal(describeFailure("[http @ 0x1] HTTP error 404 Not Found\nError opening input: Server returned 404 Not Found\n", 8), SOURCE_UNREACHABLE);
+  for (const status of [502, 503]) {
+    assert.equal(describeFailure(`[in#0 @ 0x1] Error opening input: Server returned 5XX Server Error reply\nError opening input file http://127.0.0.1/${status}.\nError opening input files: Server returned 5XX Server Error reply\n`, 8), SOURCE_UNREACHABLE);
+  }
   assert.match(describeFailure("[libx264 @ 0x1] height not divisible by 2\n", 1), /height not divisible by 2/);
 });
 

@@ -103,7 +103,7 @@ const render = async (
       deviceStreamSortAway={deviceStreamSortAway} onDeviceStreamSortAway={onDeviceStreamSortAway}
       onSearch={vi.fn()} languages={[{ code: "en", name: "English" }]} libraries={[]} addons={addonFixtures}
       session={{ username: "bob", role, ...sessionOver }} onSession={vi.fn()} onSave={onSave} sourceProfiles={profiles}
-      onImported={vi.fn(() => Promise.resolve())} onLibrariesChanged={vi.fn()} onAddonsChanged={onAddonsChanged}
+      onImported={vi.fn(async () => undefined)} onLibrariesChanged={vi.fn()} onAddonsChanged={onAddonsChanged}
       onNotify={vi.fn()} onError={vi.fn()}/>);
   });
   return { onSave, onDeviceStreamSort, onDeviceStreamSortAway, onAddonsChanged };
@@ -976,7 +976,8 @@ describe("SettingsPage search and external opens", () => {
       }));
       if (url.startsWith("/api/diagnostics")) return Promise.resolve(json({
         version: "test", uptimeSeconds: 60, playback: { capabilities: "ready", sessions: [], ffmpeg: { version: "8" } },
-        downloads: { byStatus: {}, failed: [] }, outbound: [], storage: [], logLevel: "INFO",
+        downloads: { byStatus: { failed: 1 }, failed: [{ id: "a", title: "Gone film", error: "HTTP 404", errorKey: "err.sourceHttp", errorVars: { status: 404 } }] },
+        outbound: [], storage: [], logLevel: "INFO",
       }));
       if (url.startsWith("/api/logs")) return Promise.resolve(new Response("", { status: 200 }));
       if (url.includes("/api/home/layout")) {
@@ -989,6 +990,11 @@ describe("SettingsPage search and external opens", () => {
     await selectTab("Diagnostics");
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>(".diagnostics-toggle")!.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(host.textContent).toContain("The source answered with error HTTP 404.");
     const counters = host.querySelector<HTMLElement>(".diagnostics-counters")!;
     expect(counters.textContent).toContain(en["diag.countersTitle"]);
     expect(counters.textContent).toContain(en["stats.images.title"]);

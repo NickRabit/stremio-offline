@@ -19,7 +19,9 @@ type UnlockMode = "pin" | "password";
 
 const mappedError = (error: ApiError) => {
   const key = error.messageKey;
-  return key === "err.badPin" || key === "err.badCredentials" || key === "err.profileUnavailable"
+  // The name was picked from the list, so only the password can be wrong here.
+  if (key === "err.badCredentials") return t("profiles.wrongPassword");
+  return key === "err.badPin" || key === "err.profileUnavailable"
     ? t(key as Key)
     : null;
 };
@@ -103,10 +105,14 @@ export function ProfileSwitcher({ onClose, confirmStop, onSignOut, preselectId, 
     return () => window.clearTimeout(timer);
   }, [remaining]);
 
-  const clearField = () => {
-    setSecret("");
-    field.current?.focus({ preventScroll: true });
-  };
+  // A disabled field loses the focus and cannot take it, so it goes back only once the answer is in.
+  useEffect(() => {
+    if (busy || !error || document.activeElement !== document.body) return;
+    const wrong = needsCode && secret ? ".two-factor-code input" : ".dialog-body input:not([type=checkbox])";
+    overlay.current?.querySelector<HTMLInputElement>(wrong)?.focus({ preventScroll: true });
+  }, [busy, error]);
+
+  const clearField = () => setSecret("");
 
   const switchTo = async (profile: ProfileEntry, body: { pin?: string; password?: string; code?: string; recoveryCode?: string }) => {
     setBusy(true);

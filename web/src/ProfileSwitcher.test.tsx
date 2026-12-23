@@ -217,6 +217,21 @@ describe("ProfileSwitcher", () => {
     expect(viewerHooks.order).toEqual(["changeViewer", "switchProfile", "meIdentity"]);
   });
 
+  it("gives a wrong password its field back after the browser dropped the focus of the disabled one", async () => {
+    profilesMock.mockResolvedValue({ profiles: [{ id: "usr_b", username: "Bob", unlock: "password", current: false }], canAdd: false, canSignOut: true, canRemove: true });
+    await mount();
+    await choose("Bob");
+    const input = document.body.querySelector<HTMLInputElement>(".profile-password")!;
+    switchMock.mockImplementation(async () => {
+      input.blur();
+      throw new ApiError("Wrong username or password.", 401, undefined, "err.badCredentials");
+    });
+    await fill("nope", ".profile-password");
+    await act(async () => { button("Switch")!.click(); await flush(); });
+    expect(document.body.querySelector(".dialog-foot .login-error")?.textContent).toBe("Wrong password.");
+    expect(document.activeElement).toBe(input);
+  });
+
   it("counts a 429 down before enabling the primary button", async () => {
     switchMock.mockRejectedValue(new ApiError("Too many", 429, undefined, "err.tooManyAttempts", { seconds: 2 }));
     await mount();
@@ -364,6 +379,25 @@ describe("ProfileSwitcher", () => {
 
     expect(switchMock).toHaveBeenNthCalledWith(1, { id: "usr_a", password: "secret" });
     expect(switchMock).toHaveBeenNthCalledWith(2, { id: "usr_a", password: "secret", code: "123456" });
+  });
+
+  it("returns the cursor to a refused recovery code, not to the password", async () => {
+    profilesMock.mockResolvedValue({ profiles: [{ id: "usr_a", username: "Alice", unlock: "password", current: false }], canAdd: false, canSignOut: true, canRemove: true });
+    switchMock.mockRejectedValueOnce(new ApiError("Enter the code", 401, undefined, "err.secondFactorRequired"));
+    await mount();
+    await choose("Alice");
+    await fill("secret", ".profile-password");
+    await act(async () => { button("Switch")!.click(); await flush(); });
+    await act(async () => { button("Use a recovery code")!.click(); });
+    await fill("ABCD-EFGH", ".two-factor-code input");
+    switchMock.mockImplementationOnce(async () => {
+      (document.activeElement as HTMLElement).blur();
+      throw new ApiError("Wrong code.", 401, undefined, "err.badCode");
+    });
+    await act(async () => { button("Switch")!.click(); await flush(); });
+
+    expect(document.body.querySelector(".dialog-foot .login-error")).not.toBeNull();
+    expect(document.activeElement).toBe(document.body.querySelector(".two-factor-code input"));
   });
 
   it("renders the full-page chooser without close and offers Add account and device sign-out", async () => {

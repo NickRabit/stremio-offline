@@ -471,6 +471,8 @@ describe("Plex sign-in", () => {
     expect(posts.find((post) => post.url === "/api/media-servers")?.body).toEqual({
       provider: "plex", pin: "pin_1", resource: 2, connection: 4, allowLan: false, allowLoopback: false, name: "Mine",
     });
+    // Nothing of the new server shows anywhere yet, so the choice of its libraries comes next.
+    expect(document.querySelector('[role="dialog"]')?.getAttribute("aria-label")).toBe(en["mediaServer.discoverTitle"]);
   });
 
   it("asks for a new code when the sign-in expires", async () => {

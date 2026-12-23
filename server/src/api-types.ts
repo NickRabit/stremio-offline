@@ -134,6 +134,7 @@ export interface PublicDownload {
   pauseReason?: PauseReason;
   debridStartedAt?: string;
   rangesIgnored?: boolean;
+  sizeConfirmed?: boolean;
   createdAt: string;
   updatedAt: string;
   startedAt?: string;

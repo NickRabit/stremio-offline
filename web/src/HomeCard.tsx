@@ -2,6 +2,7 @@ import { memo, useState } from "react";
 import { CirclePlay, Film, FolderOpen, HardDrive, Maximize2, MoreVertical, RotateCcw } from "lucide-react";
 import { TileArt } from "./TileArt";
 import { localeTag, t } from "./i18n";
+import { TileMenu } from "./tile-menu";
 import { cardLabel, cardNumbering, cardProgress, relativeAge } from "./home-cards";
 import type { HomeCard as HomeCardData } from "../../server/src/home";
 import type { TileShape } from "./types";
@@ -94,12 +95,12 @@ export const HomeCard = memo(function HomeCard({ card, shape, actions, eager, ar
       </button>
       {menu && <button className="browse-menu" aria-label={t("home.menu", { title })} aria-expanded={menuOpen} onClick={() => setMenuOpen((open) => !open)}><MoreVertical/></button>}
     </div>
-    {menu && menuOpen && <span className="browse-actions home-actions" onClick={(event) => event.stopPropagation()}>
+    {menu && menuOpen && <TileMenu className="home-actions" onClose={() => setMenuOpen(false)}>
       {resuming && resumePlays
         ? <button onClick={() => { setMenuOpen(false); actions.open(card); }}><Maximize2/> {t("home.openDetail")}</button>
         : (card.kind === "completed" || card.kind === "recent" || resuming) && <button onClick={() => { setMenuOpen(false); actions.play(card); }}><CirclePlay/> {t("player.play")}</button>}
       {hasPath(card) && <button onClick={() => { setMenuOpen(false); actions.reveal(card.path); }}><HardDrive/> {t("library.showInLibrary")}</button>}
       {(card.kind === "resume-file" || card.kind === "resume-catalogue" || card.kind === "remote") && <button onClick={() => { setMenuOpen(false); actions.forget(card); }}><RotateCcw/> {t("home.forget")}</button>}
-    </span>}
+    </TileMenu>}
   </article>;
 });

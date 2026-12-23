@@ -125,7 +125,7 @@ What secure mode covers, and what it deliberately leaves out:
 | --- | --- | --- |
 | `IMAGE_CACHE_MB` | `512` | Disk the cached artwork may take before the oldest images are dropped. |
 | `IMAGE_CACHE_TTL_DAYS` | `0` | Age at which a cached image is dropped even while the cache is under its limit. `0` keeps the limit as the only rule. |
-| `IMAGE_CACHE_INDEX_TTL_DAYS` | `90` | Days after which an unused link to a remote image, with no cached bytes, is forgotten. `0` keeps links forever. |
+| `IMAGE_CACHE_INDEX_TTL_DAYS` | `90` | Days after which an unused link to a remote image, with no cached bytes, is forgotten. `0` keeps links whatever their age; past 200,000 links without bytes the oldest go anyway. |
 | `IMAGE_MEMORY_MB` | `32` | Process memory in front of the cached catalogue images. A hit is served without touching the disk; `0` turns the layer off. |
 
 The byte limit and `IMAGE_CACHE_TTL_DAYS` govern the cached **image data**;

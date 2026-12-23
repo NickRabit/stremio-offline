@@ -76,7 +76,10 @@
   <string name="tv_player_finding_source">Looking for the source again…</string>
   <string name="tv_player_source_not_found">The source could not be found again. Try again, or go back and choose another source.</string>
   <string name="player_source_stopped_early">The source stopped sending the film before its end.</string>
+  <string name="player_sources_failed">The sources could not be loaded.</string>
   <string name="tv_load_error">The library could not be loaded.</string>
+  <string name="library_unreachable">Not reachable right now</string>
+  <string name="library_unreachable_title">The library is not reachable right now</string>
   <string name="tv_back">Back</string>
   <string name="tv_detail_eyebrow_movie">Movie · %1$s</string>
   <string name="tv_detail_eyebrow_series">Series · %1$s</string>
@@ -253,6 +256,7 @@
   <string name="player_subtitle_sync_shifted">Timed automatically: %1$s</string>
   <string name="player_subtitle_sync_in_step">Already in step</string>
   <string name="player_subtitle_sync_unsure">Could not be timed automatically</string>
+  <string name="player_subtitle_load_failed">These subtitles could not be loaded. Choose others.</string>
   <string name="player_subtitle_sync_undo">Undo</string>
   <string name="player_from_addon">Addon</string>
   <string name="player_chapters">Chapters</string>
@@ -420,11 +424,11 @@
   <string name="tv_chapters_button">Chapters</string>
   <string name="follow_follow">Follow</string>
   <string name="follow_following">Following</string>
-  <string name="follow_followed">You are following this series. New episodes appear in the Library.</string>
+  <string name="follow_followed">You are following this series. New episodes appear on the Following page.</string>
   <string name="follow_create_title">Follow series</string>
   <string name="follow_dialog_title">Following</string>
   <string name="follow_mode_notify">Only tell me about new episodes</string>
-  <string name="follow_mode_notify_hint">New episodes show up in the Library; nothing is downloaded.</string>
+  <string name="follow_mode_notify_hint">New episodes show up on the Following page; nothing is downloaded.</string>
   <string name="follow_mode_download">Download new episodes automatically</string>
   <string name="follow_mode_download_hint">Each new episode is downloaded once, as soon as a matching source appears.</string>
   <string name="follow_auto_on_hint">New episodes download automatically</string>

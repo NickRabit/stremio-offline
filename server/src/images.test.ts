@@ -1185,6 +1185,19 @@ test("a retired link answers 404 and is issued again on the next emission", asyn
   assert.deepEqual(calls, [REMOTE]);
 });
 
+test("the oldest links beyond the cap are dropped, stored pictures stay", async () => {
+  let clock = 1_000_000;
+  const { proxy } = await harness(jpeg, 1024 * 1024, 0, 0, () => clock);
+  proxy.linkCap = 2;
+  const stored = proxy.proxied(REMOTE)!;
+  assert.ok(await proxy.fetch(stored.split("/").pop()!));
+  const links: string[] = [];
+  for (let i = 0; i < 4; i += 1) { clock += 10; links.push(proxy.proxied(`${REMOTE}&link=${i}`)!); }
+  await proxy.maintain();
+  assert.deepEqual(links.map((link) => proxy.original(link) !== undefined), [false, false, true, true]);
+  assert.equal(proxy.original(stored), REMOTE);
+});
+
 test("a cached image that cannot be removed is kept and retried", async () => {
   let clock = 1_000_000;
   const { proxy, calls, dir } = await harness(jpeg, 1024 * 1024, 1000, 90 * DAY, () => clock);
@@ -1349,6 +1362,27 @@ test("a locked index file still gets written while the index schedule is driven 
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("a picture its host does not have is asked for once per ten minutes, a failing host every time", async () => {
+  let clock = Date.UTC(2026, 10, 4);
+  let status = 404;
+  let calls = 0;
+  const { proxy } = await harness(async () => { calls += 1; return imageResponse(PNG, "image/png", status); },
+    undefined, undefined, undefined, () => clock);
+  const id = proxy.proxied(`${REMOTE}&gone=1`)!.split("/").pop()!;
+  for (let i = 0; i < 3; i += 1) assert.equal(await proxy.fetch(id), undefined);
+  assert.equal(calls, 1);
+  clock += 11 * 60_000;
+  status = 200;
+  assert.ok(await proxy.fetch(id), "a picture that appeared later is found");
+  assert.equal(calls, 2);
+
+  status = 503;
+  const busy = proxy.proxied(`${REMOTE}&busy=1`)!.split("/").pop()!;
+  await proxy.fetch(busy);
+  await proxy.fetch(busy);
+  assert.equal(calls, 4);
 });
 
 test("a failed download is a warning once per picture per window, without the address", async () => {

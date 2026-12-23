@@ -76,7 +76,10 @@
   <string name="tv_player_finding_source">Повторный поиск источника…</string>
   <string name="tv_player_source_not_found">Не удалось снова найти источник. Попробуйте ещё раз или вернитесь и выберите другой источник.</string>
   <string name="player_source_stopped_early">Источник перестал передавать фильм до его конца.</string>
+  <string name="player_sources_failed">Не удалось загрузить источники.</string>
   <string name="tv_load_error">Не удалось загрузить библиотеку.</string>
+  <string name="library_unreachable">Сейчас недоступен</string>
+  <string name="library_unreachable_title">Библиотека сейчас недоступна</string>
   <string name="tv_back">Назад</string>
   <string name="tv_detail_eyebrow_movie">Фильм · %1$s</string>
   <string name="tv_detail_eyebrow_series">Сериал · %1$s</string>
@@ -103,7 +106,7 @@
   <string name="sources_addon">Аддон</string>
   <string name="sources_all_addons">Все</string>
   <string name="sources_any_language">Любой</string>
-  <string name="sources_probing">читаю следы…</string>
+  <string name="sources_probing">чтение дорожек…</string>
   <string name="sources_of_total">%1$s из %2$s</string>
   <string name="sources_sort_recommended">Рекомендуется</string>
   <string name="sources_rule_breaks">Не соответствует правилам: %1$s</string>
@@ -131,7 +134,7 @@
   <string name="save_to_library">В библиотеку</string>
   <string name="save_target_automatic">Автоматически</string>
   <string name="save_queued">В очереди</string>
-  <string name="player_play">Играть</string>
+  <string name="player_play">Смотреть</string>
   <string name="player_seek_restored">Не удалось перемотать. Сохранена предыдущая позиция.</string>
   <string name="player_track_kept">Не удалось переключить дорожку. Сохранена текущая.</string>
   <string name="player_source_kept">Не удалось запустить источник. Продолжается исходный.</string>
@@ -259,6 +262,7 @@
   <string name="player_subtitle_sync_shifted">Синхронизировано автоматически: %1$s</string>
   <string name="player_subtitle_sync_in_step">Уже синхронизированы</string>
   <string name="player_subtitle_sync_unsure">Не удалось синхронизировать автоматически</string>
+  <string name="player_subtitle_load_failed">Не удалось загрузить эти субтитры. Выберите другие.</string>
   <string name="player_subtitle_sync_undo">Отменить</string>
   <string name="player_from_addon">Аддон</string>
   <string name="player_chapters">Главы</string>
@@ -273,7 +277,7 @@
   <string name="player_still_watching_continue">Продолжить</string>
   <string name="player_still_watching_stop">Остановить</string>
   <string name="player_ends_at">Закончится в %1$s</string>
-  <string name="player_play_now">Играть сейчас</string>
+  <string name="player_play_now">Смотреть сейчас</string>
   <string name="player_next_episode">Следующий выпуск</string>
   <string name="diag_title">Диагностика</string>
   <string name="diag_just_now">только что</string>
@@ -426,11 +430,11 @@
   <string name="tv_chapters_button">Главы</string>
   <string name="follow_follow">Следить</string>
   <string name="follow_following">Вы следите</string>
-  <string name="follow_followed">Вы следите за этим сериалом. Новые эпизоды появятся в Библиотеке.</string>
+  <string name="follow_followed">Вы следите за этим сериалом. Новые эпизоды появятся на странице «Отслеживаемые».</string>
   <string name="follow_create_title">Следить за сериалом</string>
   <string name="follow_dialog_title">Отслеживание</string>
   <string name="follow_mode_notify">Только сообщать о новых сериях</string>
-  <string name="follow_mode_notify_hint">Новые серии появятся в Библиотеке; ничего не скачивается.</string>
+  <string name="follow_mode_notify_hint">Новые серии появятся на странице «Отслеживаемые»; ничего не скачивается.</string>
   <string name="follow_mode_download">Автоматически скачивать новые серии</string>
   <string name="follow_mode_download_hint">Каждая новая серия скачивается один раз, как только появится подходящий источник.</string>
   <string name="follow_auto_on_hint">Новые эпизоды скачиваются автоматически</string>

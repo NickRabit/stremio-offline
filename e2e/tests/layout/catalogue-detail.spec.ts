@@ -102,7 +102,7 @@ test("a film opens the full detail over the catalogue and comes back to it", asy
   // The row the buttons act on is named above them, so Play, To library and To device visibly act
   // on the version the catalogue had chosen.
   await expect(detail.locator(".detail-tech")).toContainText(pickedRow);
-  await expect(detail.locator(".detail-tech")).toContainText("900.0 MB");
+  await expect(detail.locator(".detail-tech")).toContainText("900,0 MB");
 
   // The way back is outside the scroller, so it is reachable from wherever the reader has got to.
   const back = main.locator(".browse-head .library-back");
@@ -157,7 +157,7 @@ test("the full detail draws the title's own chips, watch star and follow", async
   // What the panel offered to add the title to the list with travels into the full detail: the star
   // writes the same watchlist entry (among the labelled actions), and the show can be followed from
   // either place.
-  await expect(main.locator(".detail-secondary").getByRole("button", { name: "Přidat do mého seznamu" })).toBeVisible();
+  await expect(main.locator(".detail-secondary").getByRole("button", { name: "Přidat do oblíbených" })).toBeVisible();
   const follow = chips.getByRole("button", { name: /Sledovat/ });
   await expect(follow).toBeVisible();
   await follow.click();

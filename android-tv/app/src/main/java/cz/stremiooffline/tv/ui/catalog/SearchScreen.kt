@@ -97,20 +97,26 @@ fun SearchScreen(
   voiceAvailable: Boolean = voiceSearchAvailable(),
   /** Test seam: answers a mic press without a device. Null asks the platform recognizer. */
   voiceLauncher: VoiceLauncher? = null,
+  /** Bumped when a detail or the player closes, so focus returns to the opened poster. */
+  restoreToken: Int = 0,
 ) {
   val viewModel = viewModel<SearchViewModel>(factory = SearchViewModel.factory(api, catalogSessions))
   val state = viewModel.state
   var text by rememberSaveable { mutableStateOf("") }
   val fieldFocus = remember { FocusRequester() }
   val gridFocus = remember { FocusRequester() }
+  val openedFocus = remember { FocusRequester() }
+  var openedKey by rememberSaveable { mutableStateOf<String?>(null) }
   val scopeFocus = remember { FocusRequester() }
   val panelEntry = remember { FocusRequester() }
   var scopePanel by remember { mutableStateOf(false) }
   var panelOpener by remember { mutableStateOf<FocusRequester?>(null) }
 
   // Search is everywhere, so an item carries its own addon name for the detail's eyebrow.
-  fun open(item: cz.stremiooffline.tv.data.MetaDto) =
+  fun open(item: cz.stremiooffline.tv.data.MetaDto) {
+    openedKey = posterKey(item)
     onOpenDetail(CatalogDetailArgs(item, item.addonName.orEmpty(), item.type ?: "movie"))
+  }
 
   // A heard query is a typed one: the field shows it and the same submit runs, so whatever a
   // submit records it records here too.
@@ -118,6 +124,7 @@ fun SearchScreen(
     val query = spoken.trim()
     if (query.isEmpty()) return
     text = query
+    openedKey = null
     viewModel.submit(query)
   }
 
@@ -155,7 +162,7 @@ fun SearchScreen(
         surfaceRequester = fieldFocus,
         testTag = TagSearchField,
         inputTestTag = TagSearchInput,
-        onSubmit = { viewModel.submit(text) },
+        onSubmit = { openedKey = null; viewModel.submit(text) },
         modifier = Modifier.width(520.dp),
       )
       Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -207,6 +214,7 @@ fun SearchScreen(
           fieldFocus = fieldFocus,
           onPick = { picked ->
             text = picked
+            openedKey = null
             viewModel.submit(picked)
           },
           onForget = { viewModel.forget(it) },
@@ -214,7 +222,7 @@ fun SearchScreen(
         state.submitted && state.loading -> ShimmerCards()
         state.submitted && state.error -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
           Column(verticalArrangement = Arrangement.spacedBy(11.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(stringResource(R.string.tv_load_error), color = Tokens.Muted, fontSize = 12.sp)
+            Text(stringResource(R.string.detail_row_failed), color = Tokens.Muted, fontSize = 12.sp)
             FocusButton(
               text = stringResource(R.string.tv_try_again),
               onClick = { viewModel.retry() },
@@ -229,6 +237,9 @@ fun SearchScreen(
           onOpen = { open(it) },
           onNearEnd = { viewModel.loadMore() },
           gridFocus = gridFocus,
+          restoreKey = openedKey,
+          restoreFocus = openedFocus,
+          restoreToken = restoreToken,
           modifier = Modifier.fillMaxSize(),
         )
       }
@@ -242,6 +253,7 @@ fun SearchScreen(
       rows = rows,
       focusIndex = entry,
       onPick = { picked ->
+        openedKey = null
         viewModel.setScope(picked)
         onScopeChange(picked)
         scopePanel = false

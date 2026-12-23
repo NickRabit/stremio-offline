@@ -14,7 +14,9 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -27,16 +29,18 @@ import coil3.request.ImageRequest
 import cz.stremiooffline.tv.data.AvatarDto
 import cz.stremiooffline.tv.ui.sessionImageLoader
 import cz.stremiooffline.tv.ui.theme.Tokens
+import java.util.Locale
+import kotlin.math.abs
 
 internal val LocalProfileServer = staticCompositionLocalOf { "" }
 
 @Composable
 fun ProfileFace(
   name: String,
-  seed: String,
   avatar: AvatarDto?,
   size: Dp,
   modifier: Modifier = Modifier,
+  background: Brush = SolidColor(profileColor(name)),
 ) {
   val model = avatarModel(avatar, LocalProfileServer.current)
   var loaded by remember(model) { mutableStateOf(false) }
@@ -57,7 +61,7 @@ fun ProfileFace(
       .clip(CircleShape)
       .then(
         if (preset && loaded) Modifier.background(Tokens.Panel2)
-        else Modifier.background(profileAvatarBrush(seed)),
+        else Modifier.background(background),
       ),
     contentAlignment = Alignment.Center,
   ) {
@@ -83,6 +87,17 @@ fun ProfileFace(
       )
     }
   }
+}
+
+private val ProfileColors = listOf(
+  0xFF9B3F36, 0xFF8A5A2B, 0xFF477A48, 0xFF2F7474, 0xFF3B63A0, 0xFF704C9B, 0xFF9A3F6E, 0xFF666B75,
+).map(::Color)
+
+/** The web's `avatarColor`: one account keeps one colour on every device. */
+internal fun profileColor(name: String): Color {
+  val value = name.trim().lowercase(Locale.ROOT).codePoints().toArray()
+    .fold(7L) { hash, character -> (hash.toInt() * 31).toLong() + character }
+  return ProfileColors[(abs(value) % ProfileColors.size).toInt()]
 }
 
 internal fun avatarModel(avatar: AvatarDto?, server: String): String? {

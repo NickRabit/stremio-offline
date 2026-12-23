@@ -253,6 +253,19 @@ const tvAddonInstallationPath = (childId?: string) => {
   return `/api/tv-addon/installation${query ? `?${query}` : ""}`;
 };
 
+const postsUnderWay = new Map<string, Promise<unknown>>();
+
+/** A second click while the server is still answering the first joins it; the server would refuse
+ *  it as already done, and that error would cover the success. */
+function postOnce<T>(url: string, body?: string): Promise<T> {
+  const key = `${url}\n${body ?? ""}`;
+  const running = postsUnderWay.get(key);
+  if (running) return running as Promise<T>;
+  const sent = request<T>(url, { method: "POST", ...(body === undefined ? {} : { body }) }).finally(() => { postsUnderWay.delete(key); });
+  postsUnderWay.set(key, sent);
+  return sent;
+}
+
 export const api = {
   startPairing: (deviceLabel: string, signal?: AbortSignal) =>
     request<PairingStart>("/api/auth/pair/start", { method: "POST", body: JSON.stringify({ deviceLabel }), signal }),
@@ -446,8 +459,9 @@ export const api = {
   streams: (type: string, id: string, addon?: string, signal?: AbortSignal) => request<Stream[]>(`/api/streams/${encodeURIComponent(type)}/${encodeURIComponent(id)}${addon ? `?addon=${encodeURIComponent(addon)}` : ""}`, { signal }),
   localStreams: (type: string, id: string, signal?: AbortSignal) => request<Stream[]>(`/api/local-streams/${encodeURIComponent(type)}/${encodeURIComponent(id)}`, { signal }),
   subtitles: (type: string, id: string, signal?: AbortSignal) => request<Subtitle[]>(`/api/subtitles/${encodeURIComponent(type)}/${encodeURIComponent(id)}`, { signal }),
-  downloads: (timeoutMs?: number) => request<DownloadSnapshot>("/api/downloads", { timeoutMs }),
-  download: (title: string, stream: Stream, media?: Record<string, unknown>, target?: SaveTarget) => request<Download>("/api/downloads", { method: "POST", body: JSON.stringify({ title, sourceId: stream.sourceId, media, ...(target ? { target } : {}) }) }),
+  /** `active` answers with the running jobs alone, without building the finished history. */
+  downloads: (timeoutMs?: number, active = false) => request<DownloadSnapshot>(`/api/downloads${active ? "?active=1" : ""}`, { timeoutMs }),
+  download: (title: string, stream: Stream, media?: Record<string, unknown>, target?: SaveTarget) => postOnce<Download>("/api/downloads", JSON.stringify({ title, sourceId: stream.sourceId, media, ...(target ? { target } : {}) })),
   prepareDeviceDownload: (payload: { title?: string; stream?: Stream; media?: Record<string, unknown>; path?: string }) =>
     request<{ url: string; filename: string }>("/api/device-download", { method: "POST", body: JSON.stringify({ title: payload.title, sourceId: payload.stream?.sourceId, media: payload.media }) }),
   prepareBulk: (body: {
@@ -474,7 +488,7 @@ export const api = {
     method: "POST",
     body: JSON.stringify({ title, type, episodes, selection, media, ...(target ? { target } : {}), ...(origin ? { origin } : {}) }),
   }),
-  downloadAction: (id: string, action: "pause" | "resume" | "retry" | "now") => request<void>(`/api/downloads/${id}/${action}`, { method: "POST" }),
+  downloadAction: (id: string, action: "pause" | "resume" | "retry" | "now") => postOnce<void>(`/api/downloads/${id}/${action}`),
   downloadsBulkAction: (action: DownloadBulkAction, ids: string[], requestId?: string) =>
     request<DownloadBulkResponse>("/api/downloads/actions", { method: "POST", body: JSON.stringify({ action, ids, requestId }) }),
   reorderDownloads: (ids: string[], position: "top" | "bottom") =>

@@ -177,8 +177,8 @@ it("shows only the selected-period sum and total, and keeps its counters out of 
 
   const cards = [...hostElement.querySelectorAll<HTMLElement>(".stats-body > .stats-cards .stats-card")];
   expect(cards.map((card) => card.textContent)).toEqual([
-    `${en["stats.card.period"]}4.0 GB${en["stats.finished"].replace("{count}", "1")}`,
-    `${en["stats.card.total"]}8.0 GB${en["stats.finished"].replace("{count}", "2")}`,
+    `${en["stats.card.period"]}4.0\u00a0GB${en["stats.finished"].replace("{count}", "1")}`,
+    `${en["stats.card.total"]}8.0\u00a0GB${en["stats.finished"].replace("{count}", "2")}`,
   ]);
   expect(hostElement.textContent).not.toContain(en["stats.images.title"]);
   expect(hostElement.textContent).not.toContain(en["stats.provider.title"]);
@@ -223,8 +223,8 @@ it("opens a provider row onto the hosts behind it, largest first", async () => {
   await act(async () => { control(0, "2 servers")?.click(); });
   const hosts = [...panel(0).querySelectorAll(".stats-hosts li")].map((row) => row.textContent);
   expect(hosts).toEqual([
-    "den2-4.download.real-debrid.com · 9.0 GB · Finished: 1",
-    "131-4.download.real-debrid.com · 4.0 GB · Finished: 1",
+    "den2-4.download.real-debrid.com · 9.0\u00a0GB · Finished: 1",
+    "131-4.download.real-debrid.com · 4.0\u00a0GB · Finished: 1",
   ]);
 
   await act(async () => { control(0, "Show fewer")?.click(); });
@@ -372,6 +372,10 @@ it("does not show the empty lead when the first request fails", async () => {
   await act(async () => { await Promise.resolve(); });
   expect(lead().textContent).not.toContain(en["stats.leadEmpty"]);
   expect(hostElement.textContent).toContain(en["stats.loadFailed"]);
+  const asked = () => fetchMock.mock.calls.filter(([input]) => /\/api\/stats\?/.test(String(input))).length;
+  const before = asked();
+  await act(async () => { hostElement.querySelector<HTMLButtonElement>(".empty button")!.click(); });
+  expect(asked()).toBe(before + 1);
 });
 
 it("keeps the previous summary stale while another period loads, and reverts on failure", async () => {
@@ -398,7 +402,7 @@ it("keeps the previous summary stale while another period loads, and reverts on 
   expect(stale).toBeTruthy();
   expect(stale.getAttribute("aria-busy")).toBe("true");
   expect(periodButton("7 days").getAttribute("aria-pressed")).toBe("true");
-  expect(hostElement.textContent).toContain("30.0 GB");
+  expect(hostElement.textContent).toContain("30.0\u00a0GB");
 
   await act(async () => { pending!.resolve(json({ error: "fail" }, 500)); });
   expect(onError).toHaveBeenCalledTimes(1);
@@ -430,8 +434,8 @@ it("shows the new period once its summary arrives", async () => {
   expect(periodButton("7 days").getAttribute("aria-pressed")).toBe("true");
   expect(hostElement.querySelector(".stats-stale")).toBeNull();
   expect(lead().textContent).toContain(new Date(week.since!).toLocaleDateString(localeTag()));
-  expect(hostElement.textContent).toContain("7.0 GB");
-  expect(hostElement.textContent).not.toContain("30.0 GB");
+  expect(hostElement.textContent).toContain("7.0\u00a0GB");
+  expect(hostElement.textContent).not.toContain("30.0\u00a0GB");
 });
 
 it("shows traffic only: no section tabs and no sign-in reads, since attempts live in Settings", async () => {

@@ -403,9 +403,9 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
           await attempt(async () => onAddonUpdated(await api.updateAddon(addon.key, { allowedUsers: [...new Set([...(addon.allowedUsers ?? []), created.id])] })));
         }
       }
-      if (failures.length) onError(failures[0]);
       await onCreated(created);
       onNotify(t("users.added"));
+      if (failures.length) onError(failures[0]);
       return;
     }
     if (!account) return;
@@ -450,17 +450,17 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
 
   /** An administrator sees every library and addon by role and downloads without a
    *  permission, so those three panes would each hold one sentence. They are left out, and a
-   *  strip of one tab is not drawn at all. */
+   *  strip of one tab is not drawn at all. A child never downloads, whatever its switches said. */
   const tabs = currentRole === "admin"
     ? [{ id: "account" as const, label: t("users.accountHeading"), count: undefined }]
     : [
       { id: "account" as const, label: t("users.accountHeading"), count: undefined },
       { id: "libraries" as const, label: t("users.librariesHeading"), count: libraries.length + remoteLibraries.length },
       { id: "addons" as const, label: t("users.addonsHeading"), count: addons.length },
-      { id: "downloads" as const, label: t("users.downloadsHeading"), count: undefined },
+      ...(account?.child ? [] : [{ id: "downloads" as const, label: t("users.downloadsHeading"), count: undefined }]),
     ];
   // Promoting somebody while their addons are on screen must not leave the dialog empty.
-  useEffect(() => { if (!tabs.some((entry) => entry.id === tab)) setTab("account"); }, [currentRole]);
+  useEffect(() => { if (!tabs.some((entry) => entry.id === tab)) setTab("account"); }, [currentRole, account?.child]);
   const tabProps = useRovingTabs<"account" | "libraries" | "addons" | "downloads">(
     tabs.map((entry) => entry.id), tab, setTab);
 

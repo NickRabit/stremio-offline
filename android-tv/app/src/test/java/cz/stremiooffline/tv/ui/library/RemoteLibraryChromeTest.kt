@@ -25,6 +25,9 @@ import androidx.compose.ui.test.pressKey
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
+import cz.stremiooffline.tv.ui.components.TagLoadErrorRetry
+import cz.stremiooffline.tv.data.ApiFailure
+import cz.stremiooffline.tv.data.ApiError
 import cz.stremiooffline.tv.R
 import cz.stremiooffline.tv.data.RemoteItemDto
 import cz.stremiooffline.tv.data.RemoteItemsPageDto
@@ -225,6 +228,26 @@ class RemoteLibraryChromeTest {
     compose.onNodeWithTag(TagLibrarySearchField).assertDoesNotExist()
     compose.onNodeWithTag(TagLibrarySearchAction).assert(hasText("Search"))
     assertEquals(1, api.remoteBrowseRequests.count { it.search == "Shows" })
+  }
+
+  @Test
+  fun `a level that fails while a search is typed leaves the remote in the field`() {
+    val api = api()
+    mountEmbedded(api)
+    openLibrary(api)
+    val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+    api.remoteBrowseGates["f1"] = gate
+    focusOn(remoteItemTag("f1"))
+    press(Key.DirectionCenter)
+    focusOn(TagLibrarySearchAction)
+    press(Key.DirectionCenter)
+    compose.onNodeWithTag(TagLibrarySearchField).assertIsFocused()
+
+    api.remoteBrowseFailure = ApiError(ApiFailure.Generic)
+    gate.complete(Unit)
+    compose.waitForIdle()
+    compose.onNodeWithTag(TagLoadErrorRetry).assertExists()
+    compose.onNodeWithTag(TagLibrarySearchField).assertIsFocused()
   }
 
   @Test

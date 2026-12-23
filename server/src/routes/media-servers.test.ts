@@ -1172,6 +1172,32 @@ test("every internal failure maps to a fixed status and key, and its internal te
   });
 });
 
+test("adding a server names a bad address, an address that is not allowed and a wrong password", async () => {
+  await withHarness(async (harness) => {
+    const input = { provider: "jellyfin", name: "Second", baseUrl: "http://media.example", allowLan: false, allowLoopback: false, username: "reader", password: "pw" };
+    const send = async (path: string, body: unknown) => {
+      const response = await api(harness.base, path, { method: "POST", body });
+      return [response.status, (await response.json() as { messageKey?: string }).messageKey];
+    };
+    assert.deepEqual(await send("/api/media-servers", { ...input, baseUrl: "media.example" }), [400, "err.mediaServerUrlInvalid"]);
+    assert.deepEqual(await send("/api/media-servers", { ...input, username: 5 }), [400, "err.invalidRequest"]);
+    harness.server.errors.login = new MediaServerError("unsafe-address", "detail");
+    assert.deepEqual(await send("/api/media-servers", input), [400, "err.mediaServerAddressNotAllowed"]);
+    for (const code of ["not-found", "invalid-response", "unavailable", "timeout"] as const) {
+      harness.server.errors.login = new MediaServerError(code, "detail");
+      assert.deepEqual(await send("/api/media-servers", input), [502, "err.mediaServerNotThere"], code);
+    }
+    harness.server.errors.login = new MediaServerError("unavailable", "detail", 503);
+    assert.notEqual((await send("/api/media-servers", input))[1], "err.mediaServerNotThere");
+    harness.server.errors.login = new MediaServerError("authentication-required", "detail", 401);
+    assert.deepEqual(await send("/api/media-servers", input), [400, "err.badCredentials"]);
+    assert.deepEqual(
+      await send(`/api/media-servers/${harness.connectionId}/reauthenticate`, { username: "reader", password: "no" }),
+      [400, "err.badCredentials"],
+    );
+  });
+});
+
 test("a rate-limited failure carries a bounded Retry-After", async () => {
   await withHarness(async (harness) => {
     harness.server.errors.detail = new MediaServerError("rate-limited", "slow", 429, 120_000);

@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { DownloadQueue } from "./downloads.js";
+import { DownloadQueue, type DownloadJob } from "./downloads.js";
 import { AppError } from "./errors.js";
 import { HASH, LIBRARY_ID, listen, queueAdmission, queuedFile, send, tempQueue, waitFor } from "./downloads-test-support.js";
 
@@ -280,6 +280,36 @@ test("clearing history that cannot be saved keeps the finished rows", async () =
   } finally {
     await queue.stop();
     server.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("clearing completed jobs selects before the guard and passes only the rows it removes", async () => {
+  const guarded: string[][] = [];
+  const { directory, queue } = await tempQueue({
+    beforeClearCompleted: async (jobs) => { guarded.push(jobs.map((job) => job.id)); },
+  });
+  const internal = queue as unknown as { jobs: DownloadJob[]; save(): Promise<void> };
+  const at = "2026-01-01T00:00:00.000Z";
+  const job = (id: string, ownerUserId: string, status: DownloadJob["status"]): DownloadJob => ({
+    id, title: id, ownerUserId, status, target: `${id}.mkv`,
+    received: 0, speed: 0, createdAt: at, updatedAt: at,
+  });
+  try {
+    internal.jobs.push(
+      job("alice-done", "alice", "completed"),
+      job("bob-done", "bob", "completed"),
+      job("alice-active", "alice", "downloading"),
+      job("alice-failed", "alice", "failed"),
+    );
+    await internal.save();
+
+    await queue.clearCompleted((row) => row.ownerUserId === "alice");
+
+    assert.deepEqual(guarded, [["alice-done"]]);
+    assert.deepEqual(queue.list().map((row) => row.id), ["bob-done", "alice-active", "alice-failed"]);
+  } finally {
+    await queue.stop();
     await rm(directory, { recursive: true, force: true });
   }
 });

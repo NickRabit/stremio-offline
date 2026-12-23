@@ -26,6 +26,7 @@ const REACHABILITY_TIMEOUT_MS = 8_000;
 /** The whole layout check, all its header reads together. */
 const LAYOUT_TIMEOUT_MS = 3_000;
 const LAYOUT_TTL_MS = 10 * 60_000;
+const MAX_CONVERSIONS_PER_ACCOUNT = 8;
 
 /** A one-byte range request is far cheaper than spawning ffprobe, so a source that is simply
  *  gone -- a dead torrent, an expired debrid link -- is ruled out before paying for that. Only
@@ -318,6 +319,8 @@ interface Session {
   ending?: { generation: number; short: boolean; failed?: boolean; reached?: number };
   ledger?: ConversionLedger;
   conversionStarting?: boolean;
+  accountUserId?: string;
+  conversionSlot?: string;
 }
 
 /** Main and Main 10 are two different codecs to a browser. A ten-bit stream must not be copied
@@ -470,14 +473,20 @@ export const SOURCE_UNREACHABLE = "The source could not be opened: it did not an
 
 export const describeFailure = (stderr: string, code: number | null) => {
   const lines = redact(stderr).split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !NOISE.test(line));
-  // "Server returned 400 Bad Request" is our own proxy answering for a source that stays
+  // "Server returned 400 Bad Request" -- or "5XX Server Error reply", FFmpeg's wording for every
+  // 5xx -- is our own proxy answering for a source that stays
   // silent or refuses the connection. Without a word about the source it reads like a
   // conversion error, which is the wrong place to go looking.
-  if (lines.some((line) => /Error opening input/i.test(line)) && lines.some((line) => /Server returned \d{3}/i.test(line))) {
+  if (lines.some((line) => /Error opening input/i.test(line)) && lines.some((line) => /Server returned (?:\d{3}|\dXX)/i.test(line))) {
     return SOURCE_UNREACHABLE;
   }
   return lines.length ? lines.slice(-2).join(" ") : `FFmpeg exited with code ${code}.`;
 };
+
+/** Named one by one: FFmpeg also says "Error opening input" over a hardware option it does not
+ *  know, and there the software pass has to follow. */
+const sourceNotOpened = (reason: string | undefined) => reason === SOURCE_UNREACHABLE
+  || /Error opening input files?: (?:Invalid data found|Input\/output error|End of file|Connection |Operation timed out)/i.test(reason ?? "");
 
 export const DOLBY_VISION_UNITS_FILTER = "filter_units=remove_types=62|63";
 
@@ -556,6 +565,7 @@ export class PlaybackManager {
   private capabilitiesProbe?: Promise<void>;
   private capabilityState: "pending" | "ready" | "failed" = "pending";
   private readonly pausedReleaseMs: number;
+  private readonly conversionSlots = new Map<string, Set<Session>>();
 
   constructor(
     dataDir = process.env.DATA_DIR ?? "/data",
@@ -964,7 +974,13 @@ export class PlaybackManager {
 
   private hostOf(url?: string) { try { return url ? new URL(url).hostname : undefined; } catch { return undefined; } }
 
-  async start(stream: StreamItem, capabilities: ClientCapabilities = {}, options: PlaybackOptions = {}, signal?: AbortSignal): Promise<PlaybackDescriptor> {
+  async start(
+    stream: StreamItem,
+    capabilities: ClientCapabilities = {},
+    options: PlaybackOptions = {},
+    signal?: AbortSignal,
+    accountUserId?: string,
+  ): Promise<PlaybackDescriptor> {
     signal?.throwIfAborted();
     if (!stream.url) throw new AppError("This source has no direct address to play.", "err.noPlayableAddress");
     const id = crypto.randomUUID();
@@ -1002,6 +1018,7 @@ export class PlaybackManager {
       id, stream, capabilities, info, mode: "direct", generation: 0, offset: 0, hardware: false,
       audioTrack, subtitleTrack, requestedQuality, limit, quality,
       startedAt: Date.now(), lastAccess: Date.now(), operations: new SerialOperations(), stopped: false, claimed: false, suspendedMs: 0,
+      accountUserId,
     };
     this.sessions.set(id, session);
     const summary = {
@@ -1030,6 +1047,7 @@ export class PlaybackManager {
         return this.describe(session, source);
       }
 
+      this.reserveConversion(session);
       const plan = this.plan(session);
       session.mode = plan.copyVideo ? "remux" : "transcode";
       const limit = info?.duration ? Math.max(0, info.duration - 2) : Number.POSITIVE_INFINITY;
@@ -1198,6 +1216,7 @@ export class PlaybackManager {
         if (this.directAllowed(session).ok && !await this.checkLayout(session)) {
           session.pendingKill = this.kill(session);
           session.mode = "direct"; session.offset = 0;
+          this.releaseConversion(session);
           if (session.subtitleTrack !== null && !this.clientRendersSubtitle(session)) this.extractSidecar(session, changes.time ?? 0);
           else await this.sidecars.stop(id);
           log("INFO", "Back to direct play", { id });
@@ -1275,6 +1294,7 @@ export class PlaybackManager {
           // comes back whole, so the descriptor still names the stream the player keeps; the
           // generation sequence stays advanced, so the failed number is never reused.
           Object.assign(session, playing);
+          this.releaseConversion(session);
           if (session.ledger) session.ledger.mode = "direct";
           if (playingMonitor) this.monitors.set(id, playingMonitor);
           else this.monitors.delete(id);
@@ -1380,10 +1400,13 @@ export class PlaybackManager {
     for (const listener of listeners ?? []) {
       try { listener(); } catch (error) { log("WARN", "A playback stop listener failed", { id, error }); }
     }
-    await Promise.all([this.sidecars.stop(id), this.kill(session)]);
-    this.onStop(id);
-    await session.operations.wait();
-    await this.kill(session);
+    // The account's conversion is over once its process is gone, not when it was told to end.
+    try {
+      await Promise.all([this.sidecars.stop(id), this.kill(session)]);
+      this.onStop(id);
+      await session.operations.wait();
+      await this.kill(session);
+    } finally { this.releaseConversion(session); }
     await this.settleLedger(session);
     if (session.ledger) {
       const generations = [...session.ledger.generations.values()];
@@ -2128,12 +2151,34 @@ export class PlaybackManager {
   }
 
   private async spawnAt(session: Session, offset: number): Promise<string> {
+    this.reserveConversion(session);
     session.conversionStarting = true;
     try {
       return await this.spawnAtNow(session, offset);
     } finally {
       session.conversionStarting = false;
     }
+  }
+
+  private reserveConversion(session: Session): void {
+    const account = session.accountUserId;
+    if (!account || session.conversionSlot) return;
+    const active = this.conversionSlots.get(account);
+    if ((active?.size ?? 0) >= MAX_CONVERSIONS_PER_ACCOUNT) {
+      throw new AppError("Too many conversions are already running for this account.", "err.tooManyConversions", 429, { n: MAX_CONVERSIONS_PER_ACCOUNT });
+    }
+    session.conversionSlot = account;
+    if (active) active.add(session);
+    else this.conversionSlots.set(account, new Set([session]));
+  }
+
+  private releaseConversion(session: Session): void {
+    const account = session.conversionSlot;
+    if (!account) return;
+    session.conversionSlot = undefined;
+    const active = this.conversionSlots.get(account);
+    active?.delete(session);
+    if (active?.size === 0) this.conversionSlots.delete(account);
   }
 
   private async spawnAtNow(session: Session, offset: number): Promise<string> {
@@ -2180,8 +2225,8 @@ export class PlaybackManager {
       }
       // Closed while this attempt was opening: nothing failed, and the path it ran on is not to blame.
       if (session.stopped) break;
-      // Switching encoders cannot repair an input FFmpeg could not open.
-      if (session.error === SOURCE_UNREACHABLE || /Error opening input files?: Invalid data found when processing input/i.test(session.error ?? "")) break;
+      // Switching encoders cannot repair an input FFmpeg could not open, and the encoder is not to blame.
+      if (sourceNotOpened(session.error)) break;
       if (hardware) {
         if (accelerator === "videotoolbox") {
           log("WARN", "VideoToolbox failed, falling back to a software conversion", { id: session.id, reason: session.error });
@@ -2225,7 +2270,8 @@ export class PlaybackManager {
     if (generation) await this.settleGeneration(generation, directory);
     await this.purge(directory, "a conversion that failed");
     this.assertActive(session);
-    throw new AppError(session.error || "The video conversion could not be started.", "err.conversionFailed");
+    throw new AppError(session.error || "The video conversion could not be started.",
+      sourceNotOpened(session.error) ? "err.sourceNotOpened" : "err.conversionFailed");
   }
 
   private async run(session: Session, offset: number, directory: string, hardware: boolean) {

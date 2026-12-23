@@ -190,6 +190,10 @@ const restoreSourceProfiles = (
   return { idMap, summary };
 };
 
+const addonHost = (manifestUrl: string): string => {
+  try { return new URL(manifestUrl).host || "?"; } catch { return "?"; }
+};
+
 export function registerSettingsRoutes(app: express.Application, deps: SettingsDeps): void {
   const { store, STREAM_SORTS, accountIdOf, currentUser, invalidateLibraryMeta, mediaServers, metaCache, metaStore, mutateData, playback, prefsOf, queue, requireAccess, stopContentAccess, streamCache, publicAddonView } = deps;
 
@@ -315,28 +319,37 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
       throw new AppError("The media server configuration in the backup is too large.", "err.invalidRequest", 413);
     }
     // Manifests are loaded before a single write, so a broken backup changes no part of the configuration.
-    const loaded = await Promise.all(backup.addons.map(async (saved, index) => {
-      try {
-        const addon = await loadAddon(saved.manifestUrl, saved.role);
-        addon.enabled = saved.enabled;
-        addon.globalSearch = saved.globalSearch;
-        addon.showOnHome = saved.showOnHome !== false;
-        if (saved.homeCatalogs !== undefined) {
-          const known = new Set(addon.manifest.catalogs?.map((catalog) => `${encodeURIComponent(catalog.type)}:${encodeURIComponent(catalog.id)}`) ?? []);
-          addon.homeCatalogs = saved.homeCatalogs.filter((key) => known.has(key));
-        }
-        addon.addedAt = saved.addedAt;
-        addon.downloadSettings = saved.downloadSettings;
-        return addon;
-      } catch (error) {
-        const reason = error instanceof Error ? error.message : String(error);
-        throw new Error(`Addon ${index + 1} could not be loaded: ${reason}`);
+    const answers = await Promise.allSettled(backup.addons.map(async (saved) => {
+      const addon = await loadAddon(saved.manifestUrl, saved.role);
+      addon.enabled = saved.enabled;
+      addon.globalSearch = saved.globalSearch;
+      addon.showOnHome = saved.showOnHome !== false;
+      if (saved.homeCatalogs !== undefined) {
+        const known = new Set(addon.manifest.catalogs?.map((catalog) => `${encodeURIComponent(catalog.type)}:${encodeURIComponent(catalog.id)}`) ?? []);
+        addon.homeCatalogs = saved.homeCatalogs.filter((key) => known.has(key));
       }
+      addon.addedAt = saved.addedAt;
+      addon.downloadSettings = saved.downloadSettings;
+      return addon;
     }));
+    const loaded = answers.flatMap((answer) => answer.status === "fulfilled" ? [answer.value] : []);
+    if (loaded.length < answers.length) {
+      // Only the host: an addon's address often carries the account's own keys.
+      const missing = answers.flatMap((answer, index) => {
+        if (answer.status === "fulfilled") return [];
+        const host = addonHost(backup.addons[index]!.manifestUrl);
+        log("WARN", "An addon in the backup could not be loaded", { host, error: answer.reason instanceof Error ? answer.reason.message : String(answer.reason) });
+        return [host];
+      });
+      const addons = [...new Set(missing)].join(", ");
+      throw new AppError(`These addons from the backup could not be loaded: ${addons}. Nothing was changed.`, "err.backupAddonLoad", 502, { addons });
+    }
     const identities = new Set<string>();
     for (const addon of loaded) {
       const identity = `${addon.manifest.id}\n${addon.manifestUrl}`;
-      if (identities.has(identity)) throw new Error(`The backup holds the addon "${addon.manifest.name}" more than once.`);
+      if (identities.has(identity)) {
+        throw new AppError(`The backup holds the addon "${addon.manifest.name}" more than once.`, "err.backupAddonTwice", 400, { addon: addon.manifest.name });
+      }
       identities.add(identity);
     }
     // The list as it is on either side of the write, read from the state the write lands on:

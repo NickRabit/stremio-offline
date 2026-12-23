@@ -5,6 +5,8 @@ package cz.stremiooffline.tv.ui.player
 import android.content.Context
 import android.os.Looper
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasTestTag
@@ -22,14 +24,29 @@ import androidx.media3.test.utils.ExoPlayerTestRunner
 import androidx.media3.test.utils.FakeMediaSource
 import androidx.media3.test.utils.FakeTimeline
 import androidx.media3.test.utils.TestExoPlayerBuilder
+import cz.stremiooffline.tv.data.LiveAction
+import cz.stremiooffline.tv.data.LiveApi
+import cz.stremiooffline.tv.data.LiveEvent
+import cz.stremiooffline.tv.data.LiveResult
+import cz.stremiooffline.tv.data.LiveStateDto
 import cz.stremiooffline.tv.data.NextFileDto
 import cz.stremiooffline.tv.data.PlaybackDescriptorDto
 import cz.stremiooffline.tv.data.SettingsResponse
+import cz.stremiooffline.tv.live.LiveReceiver
+import cz.stremiooffline.tv.live.LocalLiveReceiver
 import cz.stremiooffline.tv.playback.Progress
 import cz.stremiooffline.tv.playback.STILL_WATCHING_TIMEOUT_MS
 import cz.stremiooffline.tv.ui.FakeTvApi
 import cz.stremiooffline.tv.ui.detail.PlayTarget
 import java.time.Duration
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -104,11 +121,11 @@ class PlayerStillWatchingTest {
   private fun cardShown() = compose.onAllNodes(hasTestTag(TagNextCard)).fetchSemanticsNodes().isNotEmpty()
   private fun promptShown() = compose.onAllNodes(hasTestTag(TagStillWatching)).fetchSemanticsNodes().isNotEmpty()
 
-  private fun mount(api: FakeTvApi, onExit: () -> Unit): ExoPlayer {
+  private fun mount(api: FakeTvApi, receiver: LiveReceiver? = null, onExit: () -> Unit): ExoPlayer {
     var player: ExoPlayer? = null
     val path = "Show/E1.mkv"
     compose.setContent {
-      PlayerScreen(
+      val screen = @Composable { PlayerScreen(
         api = api,
         target = PlayTarget(
           key = Progress.libraryKey(path),
@@ -120,7 +137,8 @@ class PlayerStillWatchingTest {
         createPlayer = { context: Context, _: OkHttpClient, _ ->
           TestExoPlayerBuilder(context).setMediaSourceFactory(FakeMedia()).build().also { player = it }
         },
-      )
+      ) }
+      if (receiver == null) screen() else CompositionLocalProvider(LocalLiveReceiver provides receiver) { screen() }
     }
     compose.waitForIdle()
     playUntil { api.startedSources.isNotEmpty() }
@@ -205,6 +223,38 @@ class PlayerStillWatchingTest {
     compose.onNodeWithTag(TagStillWatching).assertDoesNotExist()
     assertEquals(0, exits)
     assertFalse(player.playWhenReady)
+  }
+
+  @Test
+  fun `a seek from the phone answers the prompt and goes on playing`() {
+    val api = series("2", 3)
+    val events = Channel<LiveEvent>(Channel.UNLIMITED)
+    val line = object : LiveApi {
+      override fun liveEvents(): Flow<LiveEvent> = flow {
+        emit(LiveEvent.Hello)
+        for (event in events) emit(event)
+      }
+      override suspend fun liveReply(id: String, result: LiveResult, state: LiveStateDto?) = Unit
+      override suspend fun liveReport(state: LiveStateDto?) = Unit
+    }
+    val scope = CoroutineScope(Job() + Dispatchers.Main.immediate)
+    try {
+      val receiver = LiveReceiver(line, scope)
+      var exits = 0
+      val player = mount(api, receiver) { exits += 1 }
+      scope.launch { receiver.run() }
+      advanceToPrompt(api, player) { exits > 0 }
+
+      val play = compose.runOnUiThread<LiveStateDto?> { receiver.state() }!!.playId
+      events.trySend(LiveEvent.Command("cmd-00001", play, LiveAction.Seek(2.0)))
+      playUntil { !promptShown() }
+
+      assertTrue(player.playWhenReady)
+      assertEquals(2, api.startedSources.size)
+      assertEquals(0, exits)
+    } finally {
+      scope.cancel()
+    }
   }
 
   @Test

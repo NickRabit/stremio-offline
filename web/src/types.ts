@@ -618,7 +618,7 @@ export interface Diagnostics {
     mediafoundation?: { available: boolean; hardware: boolean; constantQuality: boolean; failures: number };
     sessions: DiagnosticsSession[];
   };
-  downloads: { total: number; byStatus: Record<string, number>; halt: QueueHalt | null; failed: Array<{ id: string; title: string; error?: string; errorKey?: string }> };
+  downloads: { total: number; byStatus: Record<string, number>; halt: QueueHalt | null; failed: Array<{ id: string; title: string; error?: string; errorKey?: string; errorVars?: Record<string, string | number> }> };
   addons: Array<{ name: string; role: string; enabled: boolean }>;
   outbound: Array<{ host: string; state: "closed" | "open" | "half-open"; active: number; queued: number; failures: number; rejected: number; opened: number; opensInSeconds?: number }>;
   storage: Array<{ path: string; freeBytes?: number; totalBytes?: number }>;
@@ -1100,7 +1100,7 @@ export interface LibraryFolder { path: string; name: string }
 
 /** `series` is set on the answer for one opened film series group (`series=<id>`), whose
  *  listing shares the folder's path. */
-export interface BrowseResult { path: string; items: BrowseItem[]; total: number; pending: boolean; series?: number }
+export interface BrowseResult { path: string; items: BrowseItem[]; total: number; pending: boolean; series?: number; unreachable?: boolean }
 export type LibrarySort = "name" | "added" | "size" | "random";
 export type LibraryOrder = "asc" | "desc";
 export type LibraryLayout = "grid" | "list";

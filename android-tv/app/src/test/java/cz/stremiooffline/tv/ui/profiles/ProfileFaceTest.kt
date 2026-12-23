@@ -1,11 +1,21 @@
 package cz.stremiooffline.tv.ui.profiles
 
+import androidx.compose.ui.graphics.Color
 import cz.stremiooffline.tv.data.AvatarDto
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ProfileFaceTest {
+
+  @Test
+  fun `an account has the colour the web gives it`() {
+    assertEquals(Color(0xFF9A3F6E), profileColor("audit-admin"))
+    assertEquals(Color(0xFF9A3F6E), profileColor(" Audit-Admin "))
+    assertEquals(Color(0xFF477A48), profileColor("Žofie"))
+    assertEquals(Color(0xFF8A5A2B), profileColor("a very long account name 0123456789"))
+    assertEquals(Color(0xFF477A48), profileColor("👧 kid"))
+  }
 
   @Test
   fun `avatar model resolves presets and relative custom pictures`() {

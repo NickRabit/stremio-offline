@@ -213,7 +213,8 @@ export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true, tm
 
         <label><span>{t("auth.password")}</span>
           <PasswordInput value={password} onChange={(event) => setPassword(event.target.value)}
-            autoComplete={firstRun ? "new-password" : "current-password"} required/></label>
+            autoComplete={firstRun ? "new-password" : "current-password"} aria-describedby={firstRun ? "password-rule" : undefined} required/></label>
+        {firstRun && <small id="password-rule" className="login-field-rule">{t("auth.adminPasswordLength")}</small>}
 
         {firstRun && <label><span>{t("auth.passwordRepeat")}</span>
           <PasswordInput value={repeat} onChange={(event) => setRepeat(event.target.value)} autoComplete="new-password" required/></label>}
@@ -492,7 +493,7 @@ export function AccountSettings({ session, onSession, onNotify, onError, restric
         <button type="button" onClick={() => void signOut()}><LogOut/> {t("auth.signOut")}</button>
         {!restricted && <button type="button" disabled={busy} onClick={() => setPairing(true)}>{t("pair.title")}</button>}
       </div>
-      {!restricted && <small className="setting-note">{t("auth.sessionNote")}</small>}
+      {!restricted && <small className="setting-note">{t("auth.sessionNote")}{session.role === "admin" && ` ${t("auth.sessionNoteAdmin")}`}</small>}
     </form>
     {!restricted && !session.child && <AccountDevices session={session} onNotify={onNotify} onError={onError}/>}
     {showTwoFactor && <section className="panel settings-section two-factor-section">

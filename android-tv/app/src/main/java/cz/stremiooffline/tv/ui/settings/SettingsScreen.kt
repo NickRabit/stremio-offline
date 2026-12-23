@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -214,7 +215,6 @@ fun SettingsRoute(
     AvatarPickerScreen(
       api = api,
       name = username,
-      seed = username,
       avatar = avatar,
       onChanged = onAvatarChanged,
       onClose = { avatarPickerOpen = false },
@@ -893,6 +893,7 @@ fun SettingsScreen(
         stringResource(failure.messageRes()),
         color = Tokens.Red,
         fontSize = 11.sp,
+        lineHeight = 15.sp,
         modifier = Modifier.testTag(TagSettingsError),
       )
     }
@@ -1557,10 +1558,10 @@ private fun ToggleRow(
 ) {
   var focused by remember { mutableStateOf(false) }
   val shape = RoundedCornerShape(8.dp)
-  Row(
+  Column(
     modifier = modifier
       .fillMaxWidth()
-      .height(56.dp)
+      .heightIn(min = 56.dp)
       // Observes the row's own focus target, so it has to sit before `focusable()`.
       .onFocusChanged { focused = it.isFocused }
       .focusable()
@@ -1573,17 +1574,17 @@ private fun ToggleRow(
         }
       }
       .then(if (focused) Modifier.background(Tokens.Panel2, shape).border(1.5.dp, Tokens.Accent2, shape) else Modifier)
-      .padding(horizontal = 16.dp),
-    verticalAlignment = Alignment.CenterVertically,
+      .padding(horizontal = 16.dp, vertical = 8.dp),
+    verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
   ) {
-    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-      Text(label, color = Tokens.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-      if (note.isNotBlank()) {
-        Text(note, color = Tokens.Muted, fontSize = 11.sp, lineHeight = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-      }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+      Text(label, modifier = Modifier.weight(1f), color = Tokens.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+      Text(value, modifier = Modifier.weight(1f, fill = false), color = Tokens.Muted, fontSize = 13.sp, textAlign = TextAlign.End, maxLines = 1)
+      ChevronSpace()
     }
-    Text(value, modifier = Modifier.weight(1f, fill = false), color = Tokens.Muted, fontSize = 13.sp, textAlign = TextAlign.End, maxLines = 1)
-    ChevronSpace()
+    if (note.isNotBlank()) {
+      Text(note, color = Tokens.Muted, fontSize = 11.sp, lineHeight = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
   }
 }
 

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { api } from "./api";
+import { api, ApiError } from "./api";
 import { setLocale, t } from "./i18n";
 import { TwoFactorSetup } from "./TwoFactorSetup";
 import type { Session } from "./types";
@@ -79,6 +79,22 @@ describe("TwoFactorSetup", () => {
 
     await act(async () => { host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(); });
     expect(button("Done")!.disabled).toBe(false);
+  });
+
+  it("puts the cursor back in the code field when the code is refused", async () => {
+    vi.spyOn(api, "twoFactorSetup").mockResolvedValue({ secret, otpauthUri: "otpauth://totp/x?secret=ABCDEFGHIJKLMNOP" });
+    const enable = vi.spyOn(api, "twoFactorEnable").mockRejectedValue(new ApiError("That code is not right.", 400, undefined, "err.badCode"));
+    await act(async () => { root.render(<TwoFactorSetup session={session} onClose={vi.fn()} onFinished={vi.fn()}/>); });
+    await fill(host.querySelector<HTMLInputElement>('input[type="password"]')!, "secret");
+    await act(async () => { button("Next")!.click(); await Promise.resolve(); });
+    await vi.waitFor(() => expect(host.querySelector("input[autocomplete='one-time-code']")).not.toBeNull());
+    const code = host.querySelector<HTMLInputElement>("input[autocomplete='one-time-code']")!;
+    await fill(code, "000000");
+    await act(async () => { button("Next")!.focus(); button("Next")!.click(); });
+    await flush();
+    expect(enable).toHaveBeenCalledTimes(1);
+    expect(code.value).toBe("");
+    expect(document.activeElement).toBe(code);
   });
 
   it("cannot be closed while the enable request is out, because its answer holds the only copy of the codes", async () => {

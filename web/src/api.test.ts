@@ -502,6 +502,40 @@ describe("query building", () => {
   });
 });
 
+describe("queueing a download", () => {
+  it("joins a click repeated while the first is being answered, and asks again afterwards", async () => {
+    const answers: Array<(value: Response) => void> = [];
+    fetchMock.mockImplementation(() => new Promise<Response>((resolve) => { answers.push(resolve); }));
+    const source = { sourceId: "a" } as Parameters<typeof api.download>[1];
+    const other = { sourceId: "b" } as Parameters<typeof api.download>[1];
+    const both = Promise.all([api.download("Film", source), api.download("Film", source)]);
+    const different = api.download("Film", other);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    answers[0](json({ id: "1" }));
+    answers[1](json({ id: "2" }));
+    expect((await both).map((job) => job.id)).toEqual(["1", "1"]);
+    expect((await different).id).toBe("2");
+
+    const failed = api.download("Film", source);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    answers[2](json({ error: "No." }, 400));
+    await expect(failed).rejects.toBeInstanceOf(ApiError);
+    const again = api.download("Film", source);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    answers[3](json({ id: "4" }));
+    expect((await again).id).toBe("4");
+  });
+
+  it("sends one queue action for a double click and keeps different actions apart", async () => {
+    const answers: Array<(value: Response) => void> = [];
+    fetchMock.mockImplementation(() => new Promise<Response>((resolve) => { answers.push(resolve); }));
+    const calls = [api.downloadAction("1", "retry"), api.downloadAction("1", "retry"), api.downloadAction("1", "pause"), api.downloadAction("2", "retry")];
+    expect(fetchMock.mock.calls.map((call) => call[0])).toEqual(["/api/downloads/1/retry", "/api/downloads/1/pause", "/api/downloads/2/retry"]);
+    for (const answer of answers) answer(new Response(null, { status: 204 }));
+    await Promise.all(calls);
+  });
+});
+
 describe("opaque media contracts", () => {
   it("sends only the source ID for inspection and downloads", async () => {
     fetchMock.mockImplementation(() => Promise.resolve(json({})));

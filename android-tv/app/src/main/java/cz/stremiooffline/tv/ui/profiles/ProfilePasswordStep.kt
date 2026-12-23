@@ -53,6 +53,7 @@ fun ProfilePasswordStep(
         hint,
         color = Tokens.Muted,
         fontSize = 13.sp,
+        lineHeight = 18.sp,
         modifier = Modifier.testTag("profile_locked_hint"),
       )
     }
@@ -69,7 +70,7 @@ fun ProfilePasswordStep(
       onSubmit = onSubmit,
     )
     if (!error.isNullOrEmpty()) {
-      Text(error, color = Tokens.Red, fontSize = 13.sp, modifier = Modifier.testTag(TagProfileError))
+      Text(error, color = Tokens.Red, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.testTag(TagProfileError))
     }
     FocusButton(
       text = submitText,

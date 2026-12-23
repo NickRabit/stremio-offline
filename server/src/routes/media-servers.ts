@@ -5,6 +5,7 @@ import { IMAGE_FROM_HEADER, askedSurface, imageSurface, logPoster } from "../ima
 import { log } from "../logger.js";
 import { ResourceError } from "../media-resources.js";
 import { ForbiddenError } from "../roles.js";
+import { normalizeMediaServerUrl } from "../media-server-security.js";
 import { MEDIA_SERVER_LIMITS, MediaServerError, isMediaServerError } from "../media-server-types.js";
 import { REMOTE_IMAGE_CACHE_CONTROL, type MediaServerAuthority, type MediaServerManager } from "../media-server-manager.js";
 import { composeMosaic, MosaicCache, mosaicShape } from "../mosaic.js";
@@ -115,6 +116,28 @@ export const toHttpError = (error: MediaServerError): AppError => {
       return new AppError(TEXTS.unavailable, "err.mediaServerUnavailable", 502);
     default:
       return new AppError(TEXTS.unavailable, "err.mediaServerUnavailable", 502);
+  }
+};
+
+/** While adding a server or signing in to it again, the administrator can fix the address or the
+ *  password in the same form, so those refusals say what is wrong instead of reading as an outage. */
+const setupError = (error: unknown, input: unknown): unknown => {
+  if (!(error instanceof MediaServerError)) return error;
+  if (error.code === "authentication-required" && typeof (input as { password?: unknown } | null)?.password === "string") {
+    return new AppError("Wrong username or password.", "err.badCredentials", 400);
+  }
+  if (error.code === "unsafe-address") {
+    return new AppError("That address is on the local network or this computer. Allow it in the form and try again.", "err.mediaServerAddressNotAllowed", 400);
+  }
+  const url = (input as { baseUrl?: unknown } | null)?.baseUrl;
+  // A server that answers with an error of its own is there, only not well.
+  const answered = error.code === "unavailable" && error.status !== undefined;
+  if (typeof url === "string" && !answered && ["not-found", "invalid-response", "unavailable", "timeout"].includes(error.code)) {
+    return new AppError("No media server answers at that address. Check the address and the port.", "err.mediaServerNotThere", 502);
+  }
+  if (error.code !== "invalid-input" || typeof url !== "string") return error;
+  try { normalizeMediaServerUrl(url); return error; } catch {
+    return new AppError("Enter the whole server address, including http:// or https://.", "err.mediaServerUrlInvalid", 400);
   }
 };
 
@@ -348,13 +371,18 @@ export function registerMediaServerRoutes(app: express.Application, deps: MediaS
   }));
   app.post("/api/media-servers", noStore, jsonOnly, handle(async (req, authority, signal) => {
     const input = body(req);
-    if (typeof input === "object" && input !== null && !Array.isArray(input) && (input as { provider?: unknown }).provider === "plex") {
-      return mediaServers.createPlexConnection(authority, input, signal);
-    }
-    return mediaServers.createConnection(authority, input, signal);
+    const plex = typeof input === "object" && input !== null && !Array.isArray(input) && (input as { provider?: unknown }).provider === "plex";
+    try {
+      return await (plex
+        ? mediaServers.createPlexConnection(authority, input, signal)
+        : mediaServers.createConnection(authority, input, signal));
+    } catch (error) { throw setupError(error, input); }
   }, 201));
-  app.post("/api/media-servers/:id/reauthenticate", handle(async (req, authority, signal) =>
-    mediaServers.reauthenticate(authority, req.params.id, body(req), signal)));
+  app.post("/api/media-servers/:id/reauthenticate", handle(async (req, authority, signal) => {
+    const input = body(req);
+    try { return await mediaServers.reauthenticate(authority, req.params.id, input, signal); }
+    catch (error) { throw setupError(error, input); }
+  }));
   app.get("/api/media-servers/:id/libraries", handle(async (req, authority, signal) => {
     assertNoBody(req);
     assertNoQuery(req.query);
