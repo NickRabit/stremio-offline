@@ -1385,7 +1385,9 @@ fun CatalogDetailScreen(
         ) {
           // A series goes to its seasons first, the way a media-server series does; an episode
           // card off screen could not take the focus at all.
-          if (isSeries && meta.videos.orEmpty().isNotEmpty()) {
+          if (ui.caption.focusLineBelow()) {
+            true
+          } else if (isSeries && meta.videos.orEmpty().isNotEmpty()) {
             runCatching { focus.season.requestFocus() }.isSuccess || runCatching { focus.row.requestFocus() }.isSuccess
           } else {
             ui.extras.focusFirst()

@@ -1133,8 +1133,9 @@ fun Shell(
       updateOffer = null
     },
     onDropPlayer = {
+      // The sent title's detail goes with its player, so the remote belongs to what is under both.
+      if (player != null || catalogDetail != null) returnToken++
       player = null
-      if (catalogDetail != null) detailReturnToken++ else returnToken++
     },
     onAction = ::onHomeAction,
   )

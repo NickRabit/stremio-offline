@@ -3,8 +3,8 @@
 package cz.stremiooffline.tv.ui.catalog
 
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.platform.testTag
-import androidx.compose.runtime.remember
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -16,6 +16,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import cz.stremiooffline.tv.ui.components.FocusButton
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -31,6 +33,7 @@ class DetailActionRowTest {
 
   private val primaryTag = "row_primary"
   private val primaryLabel = "Play"
+  private val caption = ActionCaption()
 
   private fun action(tag: String, label: String = tag) =
     DetailAction(label = label, icon = null, onClick = {}, tag = tag)
@@ -51,6 +54,8 @@ class DetailActionRowTest {
     startOver: DetailAction? = action("row_start_over"),
     toLibrary: DetailAction? = action("row_to_library"),
     addToList: DetailAction? = action("row_add_to_list"),
+    titleStatus: DetailAction? = null,
+    follow: DetailAction? = null,
     unwatched: DetailAction? = action("row_unwatched"),
     watched: DetailAction? = action("row_watched"),
     extras: List<DetailAction> = listOf(action("row_extra_a"), action("row_extra_b")),
@@ -69,9 +74,11 @@ class DetailActionRowTest {
           tag = "row_favourite",
         ),
         addToList = addToList,
+        titleStatus = titleStatus,
+        follow = follow,
         unwatched = unwatched,
         watched = watched,
-        caption = remember { ActionCaption() },
+        caption = caption,
         extras = extras,
       )
     }
@@ -115,6 +122,53 @@ class DetailActionRowTest {
       listOf(primaryTag, "row_sources", "row_to_library", "row_favourite", "row_add_to_list", "row_watched"),
       drawnOrder(),
     )
+  }
+
+  @Test
+  @Config(qualifiers = "cs-w840dp-h540dp-xhdpi")
+  fun `a full row squeezes none of its buttons`() {
+    mount(
+      titleStatus = action("row_status"),
+      follow = action("row_follow", "Sledujete"),
+      extras = listOf(action("row_extra_a", "Složka"), action("row_extra_b", "Něco dalšího")),
+    )
+
+    val widths = (everything - "row_sources" + "row_status" + "row_follow")
+      .associateWith { compose.onNodeWithTag(it).fetchSemanticsNode().size.width }
+    assertEquals(widths.toString(), 1, widths.values.distinct().size)
+  }
+
+  @Test
+  @Config(qualifiers = "w640dp-h540dp-xhdpi")
+  fun `the line below is reached from either end of the first line, and left from the last`() {
+    mount(
+      titleStatus = action("row_status"),
+      follow = action("row_follow"),
+      extras = listOf(action("row_extra_a"), action("row_extra_b")),
+    )
+    fun top(tag: String) = compose.onNodeWithTag(tag).fetchSemanticsNode().positionInRoot.y
+    val first = top("row_start_over")
+    val icons = everything - "row_sources" + "row_status" + "row_follow"
+    val firstLineEnd = icons.filter { top(it) == first }
+      .maxBy { compose.onNodeWithTag(it).fetchSemanticsNode().positionInRoot.x }
+
+    for (from in listOf(primaryTag, firstLineEnd)) {
+      compose.onNodeWithTag(from).performSemanticsAction(SemanticsActions.RequestFocus)
+      compose.waitForIdle()
+      assertTrue(from, compose.runOnIdle { caption.focusLineBelow() })
+      compose.waitForIdle()
+      assertTrue(from, compose.onNode(isFocused()).fetchSemanticsNode().positionInRoot.y > first)
+      assertFalse(from, compose.runOnIdle { caption.focusLineBelow() })
+    }
+  }
+
+  @Test
+  fun `a row on one line lets Down out of it`() {
+    mount()
+
+    compose.onNodeWithTag("row_sources").performSemanticsAction(SemanticsActions.RequestFocus)
+    compose.waitForIdle()
+    assertFalse(compose.runOnIdle { caption.focusLineBelow() })
   }
 
   @Test
