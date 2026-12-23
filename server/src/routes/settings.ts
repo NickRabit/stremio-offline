@@ -320,7 +320,13 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
     }
     // Manifests are loaded before a single write, so a broken backup changes no part of the configuration.
     const answers = await Promise.allSettled(backup.addons.map(async (saved) => {
-      const addon = await loadAddon(saved.manifestUrl, saved.role);
+      const addon = await loadAddon(saved.manifestUrl, saved.role).catch((error: unknown) => {
+        // An addon this server already has needs no answer: what it last said about itself is held.
+        const held = store.addons().find((item) => item.manifestUrl === saved.manifestUrl);
+        if (!held) throw error;
+        log("INFO", "An addon in the backup did not answer, its installed copy is used", { host: addonHost(saved.manifestUrl), error: error instanceof Error ? error.message : String(error) });
+        return { ...structuredClone(held), role: saved.role };
+      });
       addon.enabled = saved.enabled;
       addon.globalSearch = saved.globalSearch;
       addon.showOnHome = saved.showOnHome !== false;
@@ -342,7 +348,10 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
         return [host];
       });
       const addons = [...new Set(missing)].join(", ");
-      throw new AppError(`These addons from the backup could not be loaded: ${addons}. Nothing was changed.`, "err.backupAddonLoad", 502, { addons });
+      // Left out only when the person restoring was told which ones and said so.
+      if (req.query.skipMissing !== "1") {
+        throw new AppError(`These addons from the backup could not be loaded: ${addons}. Nothing was changed.`, "err.backupAddonLoad", 502, { addons });
+      }
     }
     const identities = new Set<string>();
     for (const addon of loaded) {
