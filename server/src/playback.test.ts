@@ -3838,8 +3838,35 @@ test("a source that answers 404 is not handed to FFmpeg a second time", async ()
   assert.equal(attempts, 1);
 });
 
+test("sources that cannot be opened never cost the server its hardware encoder", async () => {
+  const manager = new PlaybackManager(tmp("test-playback-source")) as any;
+  manager.vaapiDevice = "/dev/dri/renderD128";
+  const answers = [
+    "Error opening input: Server returned 5XX Server Error reply\nError opening input files: Server returned 5XX Server Error reply\n",
+    "Error opening input file x\nError opening input files: Input/output error\n",
+    "Error opening input file x\nError opening input files: Invalid data found when processing input\n",
+  ];
+  let attempts = 0;
+  for (const stderr of answers) {
+    const session = remuxSession(manager, { mode: "transcode", copyRejected: true });
+    manager.run = async () => { attempts += 1; session.error = describeFailure(stderr, 8); return undefined; };
+    await assert.rejects(manager.spawnAt(session, 0), (error: any) => error.messageKey === "err.sourceNotOpened");
+  }
+  assert.equal(attempts, answers.length);
+  assert.equal(manager.vaapiFailures, 0);
+  assert.equal(manager.vaapiDevice, "/dev/dri/renderD128");
+
+  const session = remuxSession(manager, { mode: "transcode", copyRejected: true });
+  manager.run = async () => { attempts += 1; session.error = "Unrecognized hwaccel: vaapi. Error opening input files: Invalid argument"; return undefined; };
+  await assert.rejects(manager.spawnAt(session, 0), (error: any) => error.messageKey === "err.conversionFailed");
+  assert.equal(attempts, answers.length + 2);
+});
+
 test("a conversion FFmpeg could not open is told apart from one the viewer walked away from", () => {
   assert.equal(describeFailure("[http @ 0x1] HTTP error 404 Not Found\nError opening input: Server returned 404 Not Found\n", 8), SOURCE_UNREACHABLE);
+  for (const status of [502, 503]) {
+    assert.equal(describeFailure(`[in#0 @ 0x1] Error opening input: Server returned 5XX Server Error reply\nError opening input file http://127.0.0.1/${status}.\nError opening input files: Server returned 5XX Server Error reply\n`, 8), SOURCE_UNREACHABLE);
+  }
   assert.match(describeFailure("[libx264 @ 0x1] height not divisible by 2\n", 1), /height not divisible by 2/);
 });
 

@@ -1589,6 +1589,26 @@ describe("Player source switching", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it("names a source that would not open and leads straight to the others", async () => {
+    const playing = addonRow({ sourceId: "addon-1", name: "4K" });
+    const other = addonRow({ sourceId: "addon-2", name: "1080p" });
+    const serve = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), "http://localhost").pathname;
+      if (path === "/api/playback" && init?.method === "POST") return Promise.resolve(json({ error: "x", messageKey: "err.sourceNotOpened" }, 400));
+      return serve(input, init);
+    }));
+    const onOpen = vi.fn();
+    await render({ stream: playing, sources: sourcesOf(playing, [addonGroup("cinema", "Cinema", [other])], { onOpen }) });
+    await settle();
+    expect(host.querySelector(".player-error p")?.textContent).toBe("The source could not be opened: it does not answer, or it sends no usable video.");
+    expect(host.textContent).not.toContain("PREPARING");
+    await act(async () => { host.querySelector<HTMLButtonElement>(".player-error button")!.click(); });
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    expect(host.querySelector("#player-sources")).not.toBeNull();
+    expect(host.querySelector(".player-error button")).toBeNull();
+  });
+
   it("reads the list on open, marks the playing row and hands another one over with the time", async () => {
     const playing = addonRow({ sourceId: "addon-1", name: "4K", behaviorHints: { videoSize: 8_000_000_000 } });
     const other = addonRow({ sourceId: "addon-2", name: "1080p" });

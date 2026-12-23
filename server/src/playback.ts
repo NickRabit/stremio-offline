@@ -473,14 +473,20 @@ export const SOURCE_UNREACHABLE = "The source could not be opened: it did not an
 
 export const describeFailure = (stderr: string, code: number | null) => {
   const lines = redact(stderr).split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !NOISE.test(line));
-  // "Server returned 400 Bad Request" is our own proxy answering for a source that stays
+  // "Server returned 400 Bad Request" -- or "5XX Server Error reply", FFmpeg's wording for every
+  // 5xx -- is our own proxy answering for a source that stays
   // silent or refuses the connection. Without a word about the source it reads like a
   // conversion error, which is the wrong place to go looking.
-  if (lines.some((line) => /Error opening input/i.test(line)) && lines.some((line) => /Server returned \d{3}/i.test(line))) {
+  if (lines.some((line) => /Error opening input/i.test(line)) && lines.some((line) => /Server returned (?:\d{3}|\dXX)/i.test(line))) {
     return SOURCE_UNREACHABLE;
   }
   return lines.length ? lines.slice(-2).join(" ") : `FFmpeg exited with code ${code}.`;
 };
+
+/** Named one by one: FFmpeg also says "Error opening input" over a hardware option it does not
+ *  know, and there the software pass has to follow. */
+const sourceNotOpened = (reason: string | undefined) => reason === SOURCE_UNREACHABLE
+  || /Error opening input files?: (?:Invalid data found|Input\/output error|End of file|Connection |Operation timed out)/i.test(reason ?? "");
 
 export const DOLBY_VISION_UNITS_FILTER = "filter_units=remove_types=62|63";
 
@@ -2219,8 +2225,8 @@ export class PlaybackManager {
       }
       // Closed while this attempt was opening: nothing failed, and the path it ran on is not to blame.
       if (session.stopped) break;
-      // Switching encoders cannot repair an input FFmpeg could not open.
-      if (session.error === SOURCE_UNREACHABLE || /Error opening input files?: Invalid data found when processing input/i.test(session.error ?? "")) break;
+      // Switching encoders cannot repair an input FFmpeg could not open, and the encoder is not to blame.
+      if (sourceNotOpened(session.error)) break;
       if (hardware) {
         if (accelerator === "videotoolbox") {
           log("WARN", "VideoToolbox failed, falling back to a software conversion", { id: session.id, reason: session.error });
@@ -2264,7 +2270,8 @@ export class PlaybackManager {
     if (generation) await this.settleGeneration(generation, directory);
     await this.purge(directory, "a conversion that failed");
     this.assertActive(session);
-    throw new AppError(session.error || "The video conversion could not be started.", "err.conversionFailed");
+    throw new AppError(session.error || "The video conversion could not be started.",
+      sourceNotOpened(session.error) ? "err.sourceNotOpened" : "err.conversionFailed");
   }
 
   private async run(session: Session, offset: number, directory: string, hardware: boolean) {

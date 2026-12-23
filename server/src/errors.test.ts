@@ -18,6 +18,7 @@ test("the table classifies a representative key into every category", () => {
     ["err.pathMissing", "library"],
     ["err.playbackSessionGone", "playback"],
     ["err.conversionFailed", "transcode"],
+    ["err.sourceNotOpened", "source"],
     ["err.addonNotFound", "addon"],
     ["err.restricted", "authentication"],
     ["err.debridNotConfigured", "configuration"],

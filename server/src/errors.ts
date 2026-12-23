@@ -110,6 +110,7 @@ const TABLE: Record<string, ErrorClassification> = {
   // Playback and conversion.
   "err.noPlayableAddress": { category: "source", retry: "action" },
   "err.playbackSessionGone": { category: "playback", retry: "permanent" },
+  "err.sourceNotOpened": { category: "source", retry: "action" },
   "err.conversionFailed": { category: "transcode", retry: "manual" },
 
   // Account, session and permission gates.
