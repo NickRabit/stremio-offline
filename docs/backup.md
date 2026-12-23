@@ -4,8 +4,8 @@ There are two different things called a backup, and they protect different data.
 
 | | Settings export | Instance backup |
 | --- | --- | --- |
-| How | **Settings → Export** in the app | A copy of the `DATA_PATH` folder |
-| Holds | App settings, addons and their order, save rules, library names and roots | Everything the server remembers |
+| How | **Settings → Backup → Export settings** in the app | A copy of the `DATA_PATH` folder |
+| Holds | App settings, addons and their order, save rules, source selection rules, library names and roots, media servers without their sign-ins, the administrator's own preferences | Everything the server remembers |
 | Accounts, favourites, resume positions | No | Yes |
 | Match history, followed series, queue | No | Yes |
 | Media | No | No — back the library folders up separately |
@@ -22,8 +22,8 @@ password hashes. Store them like passwords. The settings export is described in
 | --- | --- | --- |
 | `application.sqlite` (with `-wal`/`-shm`) | The image link registry, hourly picture and provider-call counts, activity history, traffic events, library match history and episode metadata, library file facts, `file_fingerprints`, artwork recency, first-seen library file dates, external id links, film series membership, lists with their titles and shares, followed series and automatic-download decisions, the download queue and history, TMDB id mappings, and each account's favourites, resume positions, watchlist, watched-series markers and remote-media state | **Yes** — copy it with the rest of `DATA_PATH` while the server is stopped |
 | `state.json` | Accounts, grants, libraries, settings, addons, and each account's preferences, addon order, browse and search history, and follow defaults. When `application.sqlite` exists, the hot personal collections live in the database instead | **Yes** — cannot be rebuilt |
-| `media-server.key` | Key that decrypts saved Jellyfin and Emby logins. Present only when the server created it; a deployment that sets `MEDIA_SERVER_KEY_FILE` keeps the key at that path instead | **Yes** — without it those logins cannot be read |
-| `media-server-secrets/` | Encrypted provider tokens | **Yes** — together with the key and `state.json` |
+| `media-server.key` | Key that decrypts saved Jellyfin, Emby, Plex and Trakt sign-ins. Present only when the server created it; a deployment that sets `MEDIA_SERVER_KEY_FILE` keeps the key at that path instead | **Yes** — without it those logins cannot be read |
+| `media-server-secrets/`, `tracker-secrets/` | Encrypted sign-ins to media servers and to Trakt | **Yes** — together with the key and `state.json` |
 | `library/<library id>.json`, `library/episodes.json`, `follows.json`, `downloads.json` | Library match history and episode metadata, followed series and automatic-download decisions, and the download queue and history, from before the move to `application.sqlite`. Once their one-time import has run they are moved to `migration-backup/` | **Yes** while there is no `application.sqlite`: a first start that could not open SQLite keeps running on these files, and they are then the only copy. **No** once they have been moved to `migration-backup/` — the current data is in `application.sqlite` |
 | `library-ops.json` | Queued and recent library operations, and the record of a move in progress | Yes |
 | `library-scan.json` | Progress of an interrupted library scan | Optional — a scan can run again |

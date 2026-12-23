@@ -7,9 +7,9 @@ decides.
 | Source | Mode | NAS load |
 | --- | --- | --- |
 | MP4/WebM the browser can play | direct play, FFmpeg never starts | none |
-| MKV with H.264 or HEVC | remux to fMP4, video and audio copied | negligible |
+| MKV with H.264 or HEVC the player supports | remux to fMP4, video copied | negligible |
 | HLS playlist, whatever the addon names it | remux of the tallest rendition, copied | negligible |
-| AC3, DTS, or TrueHD audio | remux, audio only converted to AAC | low |
+| AC3, DTS, or TrueHD audio the player cannot take | remux, only the audio converted to AAC | low |
 | MPEG-4 ASP, VC-1, and similar | real transcode to H.264 | high |
 
 A playlist is never handed to the browser as it is: some hosts cut segments that
@@ -34,8 +34,8 @@ of the quality's cap (1080p 6 Mb/s, 720p 3 Mb/s, 480p 1.5 Mb/s) so its peaks abo
 the average stay under it, and a picture codec the player can take as it is.
 When the probe found no height or bitrate, or the player refused a copy, the
 picture is transcoded; the sound is converted whenever the player cannot take it
-as it is. On a NAS without QuickSync, stay on original quality — the mode label
-then reads *Direct Stream* and the CPU stays idle. See
+as it is. On a NAS without QuickSync, stay on original quality: with a codec the
+player supports, the mode label then reads *Direct Stream* and the CPU stays idle. See
 [Hardware acceleration](hardware-acceleration.md).
 
 A direct stream the browser refuses before its first frame is converted once,
@@ -67,8 +67,9 @@ stalling worse.
 
 ## Seeking
 
-Converted segments currently stay in `DATA_DIR/playback` for the lifetime of
-their generation. The proposed [bounded playback buffer](playback-buffer-spec.md)
+Converted segments currently stay in `DATA_DIR/playback`, or under
+[`PLAYBACK_DIR`](configuration.md) when it is set, for the lifetime of their
+generation. The proposed [bounded playback buffer](playback-buffer-spec.md)
 describes RAM storage, safe eviction, and the verification required before
 changing this behavior; it is not implemented yet.
 
@@ -205,6 +206,10 @@ the row below **Fill screen**, where LEFT and RIGHT change it a step at a time
 and OK goes round the steps. Each browser and each television keeps its own
 zoom for every later playback; it is off until someone chooses one.
 
+**Picture in picture** keeps the film in a small window above other windows while
+you do something else. On the web and the desktop app it is a button in the
+player, shown when the browser supports it.
+
 The close button and favorite star stay at the top right in every orientation.
 Playback, seeking, subtitle visibility, settings and fullscreen are available
 from the bottom controls. Playback settings contain quality, audio and subtitle
@@ -230,12 +235,12 @@ not just one of the same name) while it has a source, and otherwise the detail's
 rules pick, the same way Play would there. When that episode has nothing playable, the player closes on its detail,
 which shows the sources or the reason.
 
-**Settings → Playback → Offer the next episode** can bring that offer forward: at
+**Settings → Playback and subtitles → Offer the next episode** can bring that offer forward: at
 97–99 % of the episode, or 30 s to 3 min before its end. With either of those, a
 known start of the end credits brings it forward further. **When the episode ends**
 keeps the behaviour above.
 
-**Settings → Playback → Still watching?** (per account, after 3 episodes by
+**Settings → Playback and subtitles → Still watching?** (per account, after 3 episodes by
 default; Never, or after 2–5) stops episodes running on to an empty room. When
 the player has moved on by itself that many times in a row with nobody touching
 anything -- the countdown ran out each time -- the next offer pauses the
@@ -276,8 +281,8 @@ For a film or an episode with an IMDb id, the server asks
 [IntroDB](https://introdb.app), a community database, where the intro, the recap
 and the end credits are. While one of them plays, **Skip intro**, **Skip recap** or
 **Skip credits** appears (on the TV, OK skips while the controls are hidden).
-Skip credits starts the next episode when there is one. **Settings → Playback →
-Intro and recap → Skip automatically** skips intro and recap without asking,
+Skip credits starts the next episode when there is one. **Settings → Playback and
+subtitles → Intro and recap → Skip automatically** skips intro and recap without asking,
 once each per episode. Only the server talks to IntroDB, sends it nothing but the
 IMDb id with the season and episode, and keeps its answers for a day, so secure
 mode leaves it on. A library file is looked up under the title it is bound to.
@@ -291,10 +296,12 @@ A title IntroDB does not know, or an unavailable service, simply shows no button
 
 | Key | Action |
 | --- | --- |
-| <kbd>Space</kbd> | play / pause |
+| <kbd>Space</kbd> or <kbd>k</kbd> | play / pause |
 | <kbd>←</kbd> <kbd>→</kbd> | ±10 s |
 | <kbd>f</kbd> | fullscreen |
+| <kbd>p</kbd> | picture in picture |
 | <kbd>c</kbd> | hide / show subtitles |
+| <kbd>&lt;</kbd> / <kbd>&gt;</kbd> | slower / faster |
 | <kbd>,</kbd> / <kbd>.</kbd> | move subtitles earlier / later by 0.25 s |
 
 ## Media keys and system controls
@@ -335,7 +342,7 @@ player uses.
 line) and its opacity, edge (shadow, outline or none) and height above the
 bottom -- is stored with the account, so the web, the desktop app and Android TV
 draw subtitles alike. An HDR title can use its own look, which starts as the
-normal one with the text at 75 %. On the web it is in **Settings → Subtitles**;
+normal one with the text at 75 %. On the web it is in **Settings → Playback and subtitles**;
 on Android TV in **Settings → Audio and subtitles → Subtitle appearance**, a panel with a full-size
 preview where **Left**/**Right** change a value and every change is saved at
 once. Untouched, the TV keeps its own system subtitle style, as before.
@@ -411,6 +418,15 @@ asked to restart anything.
 in 0.25-second steps, from −30 to +30 seconds. Positive delay makes text appear
 later; **Back in step** resets it. The adjustment lasts for this playback session.
 
+**Automatic subtitle timing** does it for you. Turn it on in **Settings →
+Playback and subtitles** (on Android TV in **Settings → Audio and subtitles**);
+it is off at first and belongs to the account. When you play a video from a local library and choose an
+addon subtitle or a subtitle file beside it, the server compares the times of the
+lines with the speech in the audio. If it finds a reliable match, it moves the
+subtitles earlier or later; the player says so and lets you undo it. Otherwise
+nothing changes. A measurement can take a minute or more. Embedded and forced
+subtitles and sources outside your own library are left alone.
+
 **Settings** pick preferred audio and subtitle languages. The first-run
 interface language seeds both preferences. Audio selection prefers that
 language, then the account's second audio language, then a default or first
@@ -472,8 +488,8 @@ for that path. Nothing about it is written to disk.
 
 ## Watching together
 
-Up to eight devices can play the same title in step, each signed in to its own
-account on this server: browsers, phones and televisions with the
+Up to eight devices signed in to this server can play the same title in step, on
+one account or several: browsers, phones and televisions with the
 [Android TV app](install-android-tv.md).
 
 - **Watch together** is in a title's details, in the menu of a library file and

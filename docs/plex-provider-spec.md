@@ -3,7 +3,7 @@
 Status: implemented in 0.7.212 (PR #1000) for servers the plex.tv account
 owns. Written on 2026-12-07 against `main` at 0.7.211, PMS 1.43.6.11212 and the
 PMS API specification 1.2.5 published at [developer.plex.tv/pms](https://developer.plex.tv/pms/).
-The design below is what was built; [Implementation notes](#implementation-notes-0-7-212)
+The design below is what was built; [Implementation notes](#implementation-notes-07212)
 at the end list where the build settled an open point or departs from it.
 Roadmap row: [Plex as a third media server](roadmap.md#rechecked-on-2026-12-03).
 

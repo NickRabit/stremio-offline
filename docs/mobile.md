@@ -47,6 +47,17 @@ See [Google's instructions for Android](https://support.google.com/chrome/answer
 The web app can send a title to a television with the Android TV app and act as
 its remote: see [Playing on a television](playback.md#playing-on-a-television).
 
+## Notifications
+
+The app can tell the phone about new episodes and finished downloads. Browser
+notifications need the server opened over https; at a plain `http://` address like
+the one above, use ntfy instead. See [Notifications](notifications.md).
+
+## Going back
+
+The phone's Back button, a swipe from the edge and the browser's Back arrow close
+an open menu or dialog first and then return through the pages of the app.
+
 ## Server access and downloads
 
 Adding the app to your Home Screen does not copy your library to the device.
