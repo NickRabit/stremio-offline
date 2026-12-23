@@ -92,6 +92,9 @@ const REMOTE_EPISODES_DEADLINE_MS = 20_000;
 /** Remote posters a TV may fetch per installation and minute: a board page is up to a hundred
  *  of them, and they must not spend the budget the rows and sources need. */
 const REMOTE_ART_LIMIT = 1_200;
+/** The Nuvio apps give an addon 60 seconds and then drop its whole answer, the library copies
+ *  included. The list goes out before that with what has been found. */
+const TV_SOURCE_LIST_DEADLINE_MS = 45_000;
 /** How long a TV's source list waits for the descriptions of its library files. */
 const TV_SOURCE_FACTS_DEADLINE_MS = 1_000;
 const TV_SUBTITLE_LIMIT = 10;
@@ -537,7 +540,7 @@ export interface TvAddonDeps extends RouteContext {
     libraryId?: string;
   }): void;
   tickets: AddonMediaTickets;
-  remoteStreams?(addons: AddonRecord[], type: string, id: string, signal?: AbortSignal): Promise<StreamItem[]>;
+  remoteStreams?(addons: AddonRecord[], type: string, id: string, signal?: AbortSignal, withinMs?: number): Promise<StreamItem[]>;
   mediaResources: Pick<MediaResources, "mediaStream" | "get">;
   airplayAccess: Pick<AirPlayAccess, "create" | "keep" | "url">;
   lookups?: AddonLookupLimiter;
@@ -1075,7 +1078,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     `${sid}\0${libraryId}\0${type}\0${imdb}`;
   const mediaServerTv = deps.mediaServerTv;
   const loadRemoteStreams = deps.remoteStreams
-    ?? ((addons, type, id, signal) => addonStreams(addons, type, id, undefined, true, signal));
+    ?? ((addons, type, id, signal, withinMs) => addonStreams(addons, type, id, undefined, true, signal, withinMs));
   const titleCache = new Map<string, {
     expiresAt: number;
     titles: Promise<AddonLibraryTitle[]>;
@@ -2412,7 +2415,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     const abort = () => controller.abort();
     parentSignal.addEventListener("abort", abort, { once: true });
     if (parentSignal.aborted) controller.abort();
-    const deadlineMs = Math.max(0, deps.remoteLookupTimeoutMs ?? STREAM_TIMEOUT_MS);
+    const deadlineMs = Math.max(0, deps.remoteLookupTimeoutMs ?? Math.min(STREAM_TIMEOUT_MS, TV_SOURCE_LIST_DEADLINE_MS));
     const timer = setTimeout(abort, deadlineMs);
     timer.unref();
     const matched: MediaServerSourceEntry[] = [];
@@ -2619,7 +2622,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     // refreshed meanwhile is not the provider whose answer came back.
     const askedProviders = new Map(streamAddons.map((addon) => [addon.key, providerPrint(addon)]));
     const remoteLookup = streamAddons.length
-      ? loadRemoteStreams(streamAddons, type, id, disconnect.signal).catch((): StreamItem[] => [])
+      ? loadRemoteStreams(streamAddons, type, id, disconnect.signal, TV_SOURCE_LIST_DEADLINE_MS).catch((): StreamItem[] => [])
       : Promise.resolve([]);
     const mediaServerLookup = mediaServerTv
       ? remoteItem

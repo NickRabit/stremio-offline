@@ -265,6 +265,28 @@ test("a stalled non-search body reaches its deadline and releases the host", asy
   });
 });
 
+test("a source list with a time to answer in keeps the addons that made it", async () => {
+  setFetchTransport(async (url) => {
+    if (new URL(url).hostname === "quick.example") return json({ streams: [{ url: "https://cdn.example/film.mp4" }] });
+    return new Promise<Response>(() => undefined);
+  });
+  const startedAt = Date.now();
+  const keepAlive = setTimeout(() => undefined, 5_000);
+  try {
+    // All but the first wait in the host's queue, where no deadline of their own runs yet.
+    const hanging = Array.from({ length: 6 }, (_, index) => ({ ...addon("hanging.example", "stream"), key: `hanging-${index}` }));
+    const found = await streams(
+      [...hanging, addon("quick.example", "stream")],
+      "movie", "tt0241527", undefined, true, undefined, 30,
+    );
+    assert.deepEqual(found.map((stream) => stream.addonKey), ["quick.example"]);
+  } finally {
+    clearTimeout(keepAlive);
+  }
+  assert.ok(Date.now() - startedAt < 450, `answered after ${Date.now() - startedAt} ms`);
+  assert.equal(hostDiagnostics("hanging.example")?.failures, 1, "the addon's silence still counts against it");
+});
+
 test("non-search JSON keeps HTTP and JSON errors recognizable to callers", async () => {
   setFetchTransport(async (url) => {
     const host = new URL(url).hostname;

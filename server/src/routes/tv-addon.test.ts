@@ -777,9 +777,9 @@ const mount = async (options: {
       return libraries.length === 1 ? libraryPath(libraries[0]!.id, value) : value;
     },
     imdbOfTmdb: (kind, tmdb) => imdbPairs.get(`${kind}:${tmdb}`),
-    remoteStreams: async (addons, type, id, signal) => {
+    remoteStreams: async (addons, type, id, signal, withinMs) => {
       remoteCalls.push({ addons: addons.map((entry) => entry.key), type, id });
-      return options.remoteStreams ? options.remoteStreams(addons, type, id, signal) : [];
+      return options.remoteStreams ? options.remoteStreams(addons, type, id, signal, withinMs) : [];
     },
     authorityOf: authorityForRequest,
     mediaServerTv,
@@ -3107,6 +3107,20 @@ test("a meta resource without its own prefixes inherits the manifest's", async (
   harness.addons.push(plain);
   const manifest = await (await fetch(await issue(harness, ADULT))).json() as { idPrefixes: string[] };
   assert.ok(manifest.idPrefixes.includes("plain:"), JSON.stringify(manifest.idPrefixes));
+});
+
+test("a source list leaves time to reach the TV before the TV gives up", async (t) => {
+  let within: number | undefined;
+  const harness = await mount({
+    remoteStreams: async (_addons, _type, _id, _signal, withinMs) => {
+      within = withinMs;
+      return [];
+    },
+  });
+  t.after(harness.close);
+  harness.addons.push(addon("debrid", "Debrid", [ADULT]));
+  await streamsOf(harness, await issue(harness, ADULT), "movie", "tt1");
+  assert.ok(within !== undefined && within <= 50_000, "Nuvio drops an addon after 60 seconds");
 });
 
 test("a stream provider switched to another role while it was asked is not listed", async (t) => {

@@ -562,9 +562,10 @@ async function streamListingCandidates(
   type: string,
   interactive: boolean,
   signal?: AbortSignal,
+  timeoutMs = STREAM_TIMEOUT_MS,
 ): Promise<StreamListing[]> {
   const results = await Promise.allSettled(candidates.map(async (addon) => {
-    const response = await jsonFetch<unknown>(resourceUrl(addon.addon, "stream", type, addon.id), STREAM_TIMEOUT_MS, interactive, signal);
+    const response = await jsonFetch<unknown>(resourceUrl(addon.addon, "stream", type, addon.id), timeoutMs, interactive, signal);
     return mapStreams(response, addon.addon);
   }));
   if (!signal?.aborted) {
@@ -578,6 +579,11 @@ async function streamListingCandidates(
     : { addonKey: candidates[index]!.addon.key, status: "failure" });
 }
 
+/** Room for an addon's own deadline to end first, so its silence counts against its host. */
+const DEADLINE_MARGIN_MS = 20;
+
+/** `withinMs` bounds the whole lookup, a wait in a host's queue included: an addon that did not
+ *  make it is left out and the others are kept. */
 export async function streams(
   addons: AddonRecord[],
   type: string,
@@ -585,10 +591,22 @@ export async function streams(
   addonKey?: string,
   interactive = false,
   signal?: AbortSignal,
+  withinMs?: number,
 ): Promise<StreamItem[]> {
-  const candidates = (await streamCandidates(addons, type, id, interactive, signal))
+  const endsAt = Date.now() + (withinMs ?? 0);
+  const until = (ms: number) => withinMs === undefined
+    ? signal
+    : AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(ms)]);
+  const candidates = (await streamCandidates(addons, type, id, interactive, until((withinMs ?? 0) / 2)))
     .filter((candidate) => !addonKey || candidate.addon.key === addonKey);
-  const listings = await streamListingCandidates(candidates, type, interactive, signal);
+  const leftMs = Math.max(1, endsAt - Date.now());
+  const listings = await streamListingCandidates(
+    candidates,
+    type,
+    interactive,
+    until(leftMs + DEADLINE_MARGIN_MS),
+    withinMs === undefined ? STREAM_TIMEOUT_MS : Math.min(STREAM_TIMEOUT_MS, leftMs),
+  );
   if (signal?.aborted) return [];
   return listings.flatMap((listing) => listing.status === "success" ? listing.items : []);
 }
