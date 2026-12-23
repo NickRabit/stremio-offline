@@ -87,7 +87,7 @@ This matters: Jellyfin writes `<tmdbid>` inside every `<actor>`, and a film's
 | TMDB | `uniqueid type="tmdb"`, `tmdbid` |
 | TVDB | `uniqueid type="tvdb"`, `tvdbid` |
 
-`title`, `originaltitle` and `year` (or the year of `premiered`) are read as a
+`title`, `originaltitle` and `year` (the year of `premiered` when there is no `year`) are read as a
 check on the ids and, when there is no usable id, as a better search query than
 the file name. A bare numeric `<id>` is ignored, because its meaning depends on
 the program that wrote it, with one exception: in `tvshow.nfo` it is the TVDB id
@@ -165,7 +165,8 @@ with the record:
 - a title or original title that matches one of the record's names by the
   existing scoring, at 0.8 or more, with no disagreement about the part. A title
   in a language the record does not carry gets a second chance: the trusted search
-  for it has to put this very record first;
+  for it has to put this very record first. When one of the file's two names fits,
+  the other may leave the part number out, but not state another one;
 - a second id: when the file has both an IMDb and a TMDB id, TMDB has to pair
   them, whichever of them led to the record. Without a TMDB key nobody can check
   the pair; then the file's title has to match, and a file without one can only
@@ -192,7 +193,8 @@ nothing, and is exactly the case an NFO file helps with.
   the name is a generic word such as `movie` or `video`, the name is unreadable. A
   folder that fits therefore does not vouch for a video named after another film.
 - A series is judged by its folder name and by what its episode files write in
-  front of the episode number, in any spelling the library reads.
+  front of the episode number, in any spelling the library reads. A season
+  written there (`Season 2 Episode 1`) is not part of the name.
 - More than four names to search for disagree without a search: that folder holds
   more than one title.
 

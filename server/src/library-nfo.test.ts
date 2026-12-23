@@ -77,7 +77,8 @@ test("a file that names title after title is given up on, and years that differ 
   assert.equal(parse(`<movie>${titles}</movie>`), undefined);
   assert.deepEqual(parse("<movie><title>Film</title><title>Film</title></movie>")?.titles, ["Film"]);
   assert.deepEqual(parse("<movie><premiered>2009-12-30</premiered><year>2010</year></movie>"), { ids: {}, titles: [], year: 2010 });
-  assert.deepEqual(parse("<movie><premiered>1995-01-01</premiered><year>2010</year></movie>"), { ids: {}, titles: [], year: 2010, otherYears: [1995] });
+  assert.deepEqual(parse("<movie><premiered>2007-01-01</premiered><year>2010</year></movie>"), { ids: {}, titles: [], year: 2010 }, "a film may premiere years before its release");
+  assert.deepEqual(parse("<movie><year>2010</year><year>1995</year></movie>"), { ids: {}, titles: [], year: 2010, otherYears: [1995] });
 });
 
 test("a file about something else is not evidence", () => {
@@ -361,6 +362,9 @@ test("everything a file states has to fit the record of its id", async () => {
   assert.equal(await judge({ year: 2010 }, record(), never, "unverified"), "disagrees", "nothing says which of the two ids is right");
   assert.equal(await judge({ titles: ["Inception"] }, record(), never, "unverified"), "agrees");
   assert.equal(await judge({ titles: ["Inception", "Inception 2"] }), "disagrees", "a name that fits does not excuse the other");
+  const second = record({ name: "Rambo II", originalTitle: undefined, releaseInfo: "1985" });
+  assert.equal(await judge({ titles: ["Rambo II", "Rambo"] }, second), "agrees", "a name without the number is no other film");
+  assert.equal(await judge({ titles: ["Rambo"] }, second), "disagrees");
   assert.equal(await judge({ titles: ["Shutter Island"], year: 2010 }, record(), knows({ id: "tmdb:11324", type: "movie", name: "Shutter Island" })), "disagrees");
   assert.equal(await judge({ titles: ["El origen"] }, record(), knows({ id: "tmdb:27205", type: "movie", name: "Inception" })), "agrees");
   assert.equal(await judge({ titles: ["El origen"] }, record(), broken), "unanswered");
@@ -425,6 +429,10 @@ test("a show is judged by what its episodes write before their number", async ()
   assert.equal(await judgeNames(show("lib/Lost", "lib/Lost/Season 01/Breaking.Bad.S01E01.mkv"), facts, lost, knows(other)), "disagrees");
   for (const name of ["Breaking.Bad.E01.mkv", "Breaking.Bad.1x1.mkv", "Breaking Bad - díl 3.mkv"]) {
     assert.equal(await judgeNames(show("lib/Lost", `lib/Lost/${name}`), facts, lost, knows(other)), "disagrees", name);
+  }
+  for (const [name, title] of [["Season", "Episode"], ["Lost Season", "Episode"], ["Lost S", " Ep"], ["Lost - řada", "díl"]]) {
+    const seasons = [1, 2, 3, 4, 5, 6].map((season) => `lib/Lost/Season ${season}/${name} ${season} ${title} 1.mkv`);
+    assert.equal(await judgeNames(show("lib/Lost", ...seasons), facts, lost, never), "agrees", `${name} is a season, not a title`);
   }
   const later = [1, 2, 3, 4, 5].map((episode) => `lib/Lost/S01E0${episode}.mkv`);
   assert.equal(await judgeNames(show("lib/Lost", ...later, "lib/Lost/Breaking Bad S01E06.mkv"), facts, lost, knows(other)), "disagrees");

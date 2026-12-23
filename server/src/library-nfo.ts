@@ -242,6 +242,7 @@ export function parseNfo(data: Buffer, kind: TitleKind): NfoFacts | undefined {
   let bareId = "";
   let guide = "";
   const years: number[] = [];
+  let premiered: number | undefined;
   let depth = 0;
   let elements = 0;
   let child: { name: string; provider?: NfoProvider; text: string } | undefined;
@@ -264,7 +265,7 @@ export function parseNfo(data: Buffer, kind: TitleKind): NfoFacts | undefined {
     else {
       const stated = /^(18|19|20)\d{2}(?!\d)/.exec(value);
       if (!stated) return;
-      if (name === "year") years.unshift(Number(stated[0])); else years.push(Number(stated[0]));
+      if (name === "year") years.push(Number(stated[0])); else premiered ??= Number(stated[0]);
     }
   };
   const append = (text: string) => {
@@ -312,7 +313,7 @@ export function parseNfo(data: Buffer, kind: TitleKind): NfoFacts | undefined {
   const guided = kind === "series" ? guideTvdbIds(guide) : new Set<string>();
   if (guided.size === 1 && guided.has(bareId)) claim("tvdb", bareId);
 
-  const facts: NfoFacts = { ids: {}, titles, ...statedYears(years) };
+  const facts: NfoFacts = { ids: {}, titles, ...statedYears(years.length || !premiered ? years : [premiered]) };
   for (const [provider, values] of ids) if (values.size === 1) facts.ids[provider] = [...values][0]!;
   return Object.keys(facts.ids).length || facts.titles.length || facts.year ? facts : undefined;
 }
@@ -434,10 +435,13 @@ export async function judgeFacts(facts: NfoFacts, record: MetaItem, kind: TitleK
   if (pair === "other") return "disagrees";
   // An id nobody could check needs the title to speak for the other one.
   if (!facts.titles.length) return pair === "unverified" ? "disagrees" : "agrees";
-  const hits = facts.titles.map((title) => scoreHit(asParsed(title, facts.year), record, kind));
-  const close = hits.filter((hit) => hit.titleSimilarity >= TITLE_AGREES);
-  if (close.some((hit) => hit.partConflict)) return "disagrees";
-  if (close.some((hit) => !hit.sideMatch)) return "agrees";
+  const close = facts.titles.map((title) => ({ title, hit: scoreHit(asParsed(title, facts.year), record, kind) }))
+    .filter(({ hit }) => hit.titleSimilarity >= TITLE_AGREES);
+  // Another number is another film. A name that leaves the number out may just be the original
+  // one, as long as the other name fits.
+  if (close.some(({ title, hit }) => hit.partConflict && partSignature(title, true))) return "disagrees";
+  if (close.some(({ hit }) => !hit.partConflict && !hit.sideMatch)) return "agrees";
+  if (close.some(({ hit }) => hit.partConflict)) return "disagrees";
   // The title may be in a language the record does not carry. The provider knows the others.
   let failed = false;
   for (const title of facts.titles) {
