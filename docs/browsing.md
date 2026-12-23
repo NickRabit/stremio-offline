@@ -1,16 +1,15 @@
 # Home, search and the title detail
 
-How to find something to watch, and how to arrange the app around what you
-watch. Everything here belongs to the signed-in account: another person on the
-same server has their own Home, lists, progress and settings.
+Where things are and how to change them. All of it is per account, so nobody else at
+home can mess up your Home, and they see a list of yours only when you share it.
 
 ![Home with the Spotlight and Continue watching](images/v0.8/home.jpg)
 
 ## Home
 
-Home is made of rows, and adults arrange them. A child account has a fixed Home
-with Continue watching, Favourites, Recently added and a list assigned to it, if
-any. The built-in rows are:
+Home is made of rows and you choose which ones. Child accounts are the exception:
+they always have Continue watching, Favourites, Recently added and a list, if you
+gave them one. These rows are there from the start:
 
 | Row | What it shows |
 | --- | --- |
@@ -23,8 +22,8 @@ any. The built-in rows are:
 | **Recently added** | New titles in your libraries |
 | **To confirm** | Uncertain library matches waiting for an administrator |
 
-Rows from addon catalogues, lists you pinned and your own filtered rows stand
-between them. A row with nothing in it is not drawn.
+You can add rows from addon catalogues, your lists and rows with a filter. An empty
+row doesn't show.
 
 ### Arranging it
 
@@ -85,8 +84,8 @@ history** turns that off and deletes them.
 
 ## The title detail
 
-A film or series looks the same whether it comes from a catalogue, a library or
-a media server.
+It looks the same for something from an addon, from your library or from a media
+server.
 
 ![A film's detail](images/v0.8/detail.jpg)
 
@@ -124,8 +123,8 @@ the detail shows what the addon knows.
 
 ## Lists
 
-**Lists** holds named collections of your own: a series of evenings, films for
-the children, a wish list. Add a title with **To list** in its detail, change
+Make a **list** for anything you like: films for the children, a wish list, what to
+watch at Christmas. Add a title with **To list** in its detail, change
 the order by hand, share the list with other adults on the server, and pin it
 to Home. Lists can also come from MDBList, IMDb, Letterboxd and Trakt. See
 [Accounts → Lists](users.md#lists).

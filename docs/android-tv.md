@@ -1,9 +1,9 @@
 # Android TV app
 
-A client for the television, driven with the remote. It connects to a server
-you already run and shows the same Home, libraries, lists and progress as the
-browser. [Installing the Android TV app](install-android-tv.md) covers getting
-it onto the television and its updates; this page covers using it.
+The TV app connects to the server you already have, so you find the same Home,
+libraries and lists there, and you can finish on the TV what you started on the
+phone. This page is about using it.
+[Installing it](install-android-tv.md) is on another one.
 
 ![Home on Android TV](images/v0.8/tv-home.jpg)
 
@@ -54,8 +54,8 @@ The bottom row has audio and subtitles, **Sources**, quality with speed, **Fill
 screen** and **Zoom**, the chapters, **Together** and information about the
 stream.
 
-The television plays a file as it is whenever it can. When the picture or sound
-plays badly, **Convert on the server** in the quality panel has the server
+The television plays the file as it is whenever it can. If the picture stutters or
+there is no sound, **Convert on the server** in the quality panel has the server
 re-encode it. **Settings → Playback → Prefer server conversion** makes the server
 treat the television like a browser and convert everything a browser cannot play.
 
