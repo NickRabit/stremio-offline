@@ -2042,7 +2042,7 @@ export const sk: Catalog = {
   "settings.import": "Importovať nastavenia",
   "settings.pickBackup": "Vyberte zálohu nastavení",
   "settings.exported": "Nastavenia boli exportované.",
-  "settings.importConfirm": "Nahradiť aktuálne nastavenia a všetky nainštalované doplnky údajmi zo zálohy? Záloha verzie 3 navyše nahradí pripojenia k mediálnym serverom, ktoré potom vyžadujú nové prihlásenie a nastavenie prístupov; staršie zálohy ich ponechajú.",
+  "settings.importConfirm": "Nahradiť aktuálne nastavenia a všetky nainštalované doplnky údajmi zo zálohy? Nahradia sa aj pripojenia k mediálnym serverom, ak v zálohe sú; potom sa k nim musíte znova prihlásiť a nastaviť prístupy.",
   "settings.importNotJson": "Tento súbor nie je platný JSON.",
   "settings.imported": "Nastavenia a doplnky boli importované.",
   "settings.importRemapped": { one: "1 pravidlo uloženia bolo nasmerované na knižnice tejto inštancie.", other: "{count} pravidiel ukladania bolo nasmerovaných na knižnice tejto inštancie.", few: "{count} pravidlá uloženia boli nasmerované na knižnice tejto inštancie." },

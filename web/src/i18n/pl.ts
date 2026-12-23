@@ -2042,7 +2042,7 @@ export const pl: Catalog = {
   "settings.import": "Importuj ustawienia",
   "settings.pickBackup": "Wybierz kopię zapasową ustawień",
   "settings.exported": "Ustawienia wyeksportowane.",
-  "settings.importConfirm": "Zastąpić bieżące ustawienia i każdy zainstalowany dodatek kopią zapasową? Kopia w wersji 3 zastępuje także połączenia z serwerami multimediów, które wymagają wtedy ponownego zalogowania i ustawienia uprawnień; starsze kopie pozostawiają je bez zmian.",
+  "settings.importConfirm": "Zastąpić bieżące ustawienia i każdy zainstalowany dodatek kopią zapasową? Zastąpione zostaną także połączenia z serwerami multimediów zapisane w kopii; potem trzeba się do nich ponownie zalogować i ustawić uprawnienia.",
   "settings.importNotJson": "Ten plik nie jest prawidłowym formatem JSON.",
   "settings.imported": "Zaimportowano ustawienia i dodatki.",
   "settings.importRemapped": { one: "Na biblioteki tej instancji wskazano 1 regułę zapisu.", other: "Na biblioteki tej instancji wskazano {count} reguł zapisu.", few: "Na biblioteki tej instancji wskazano {count} reguły zapisu.", many: "Na biblioteki tej instancji wskazano {count} reguł zapisu." },

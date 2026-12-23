@@ -2116,7 +2116,7 @@ export const cs: Catalog = {
   "settings.import": "Importovat nastavení",
   "settings.pickBackup": "Vybrat zálohu nastavení",
   "settings.exported": "Nastavení exportováno.",
-  "settings.importConfirm": "Nahradit současné nastavení a všechny doplňky obsahem zálohy? Záloha verze 3 navíc nahradí připojení k mediálním serverům, která pak vyžadují nové přihlášení a nastavení přístupů; starší zálohy je ponechají.",
+  "settings.importConfirm": "Nahradit současné nastavení a všechny doplňky obsahem zálohy? Nahradí se i připojení k mediálním serverům, pokud v záloze jsou; pak se k nim musíte znovu přihlásit a nastavit přístupy.",
   "settings.importNotJson": "Tenhle soubor není platný JSON.",
   "settings.imported": "Nastavení a doplňky importovány.",
   "settings.importRemapped": { one: "1 pravidlo ukládání míří do knihoven této instance.", few: "{count} pravidla ukládání míří do knihoven této instance.", other: "{count} pravidel ukládání míří do knihoven této instance." },

@@ -81,6 +81,13 @@ A source that dies mid-transfer is retried from the partial file; a full disk
 pauses the whole queue and starts it again when space is free. Once a transfer
 is moving again, the retry budget is restored.
 
+While a job waits for its next try, the other queued jobs of the same source
+host wait with it, so an outage there does not use up the retries of a whole
+series; jobs from other hosts go on. Pausing the waiting job lets the rest of
+its host continue at once. When the server itself has no internet connection,
+jobs wait for it without spending any retries, and sources on the home network
+keep downloading.
+
 **Settings** choose how many files download at once overall and how many from
 one source. Providers usually cap concurrent connections and kill or starve the
 extras, so one transfer per source is the safest default.
@@ -142,6 +149,7 @@ are ignored. Reordering is administrator-only.
 | `waiting` | `failed` | Real-Debrid is missing the token, the torrent has no `infoHash`, it resolved a different episode, or it timed out (a manual torrent) | The job stays, with the reason, for Retry. |
 | `downloading` | `completed` | The transfer finished intact | The `.part` is renamed into the library (the subtitle `.part` becomes a `.vtt` sidecar); the file is published; the failure and retry fields are cleared; the library caches are refreshed and a follow that queued the job is told it finished. |
 | `downloading` | `queued` | Dropped connection, within the retry budget | The `.part` is kept and the job waits out a delay; the budget is restored once 50 MiB has moved again. |
+| `checking`/`downloading` | `queued` | The server has no internet connection | No retry is spent; the job tries again every half a minute, and the source is looked up again once the connection is back. |
 | `downloading` | `queued` | The source advertised byte ranges and then ignored them | The segment plan is abandoned and its `.part` deleted; the next attempt runs over one stream. |
 | `downloading` | `queued` | A lazy job's source failed and other candidates remain | The `.part` and subtitle `.part` are deleted, the source and target cleared, and the next source tried. |
 | `downloading` | `paused` (`user`) | **Pause** on the row, or a pause requested mid-transfer | The transfer is aborted; the `.part` is kept and resumes from its offset. |

@@ -2040,7 +2040,7 @@ export const it: Catalog = {
   "settings.import": "Importa impostazioni",
   "settings.pickBackup": "Scegli un backup delle impostazioni",
   "settings.exported": "Impostazioni esportate.",
-  "settings.importConfirm": "Sostituire le impostazioni correnti e ogni componente aggiuntivo installato con il backup? Un backup di versione 3 sostituisce anche le connessioni ai server multimediali, che richiedono poi un nuovo accesso e la configurazione delle autorizzazioni; i backup più vecchi le lasciano intatte.",
+  "settings.importConfirm": "Sostituire le impostazioni correnti e ogni componente aggiuntivo installato con il backup? Vengono sostituite anche le connessioni ai server multimediali presenti nel backup; poi occorre accedervi di nuovo e configurare le autorizzazioni.",
   "settings.importNotJson": "Quel file non è un JSON valido.",
   "settings.imported": "Impostazioni e componenti aggiuntivi importati.",
   "settings.importRemapped": { one: "1 regola di salvataggio è stata puntata sulle librerie di questa istanza.", other: "{count} regole di salvataggio sono state indirizzate alle librerie di questa istanza." },

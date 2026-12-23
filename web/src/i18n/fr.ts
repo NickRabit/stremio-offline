@@ -2040,7 +2040,7 @@ export const fr: Catalog = {
   "settings.import": "Paramètres d'importation",
   "settings.pickBackup": "Choisissez une sauvegarde des paramètres",
   "settings.exported": "Paramètres exportés.",
-  "settings.importConfirm": "Remplacer les paramètres actuels et chaque module complémentaire installé par la sauvegarde ? Une sauvegarde de version 3 remplace aussi les connexions aux serveurs multimédias, qui demandent alors une nouvelle connexion et la définition de leurs autorisations ; les sauvegardes plus anciennes les laissent intactes.",
+  "settings.importConfirm": "Remplacer les paramètres actuels et chaque module complémentaire installé par la sauvegarde ? Les connexions aux serveurs multimédias présentes dans la sauvegarde sont aussi remplacées ; il faut ensuite s'y reconnecter et définir leurs autorisations.",
   "settings.importNotJson": "Ce fichier n'est pas un JSON valide.",
   "settings.imported": "Paramètres et modules complémentaires importés.",
   "settings.importRemapped": { one: "{count} règle de sauvegarde a été pointée vers les bibliothèques de cette instance.", other: "{count} règles de sauvegarde ont été pointées vers les bibliothèques de cette instance." },

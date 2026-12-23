@@ -2040,7 +2040,7 @@ export const es: Catalog = {
   "settings.import": "Importar configuración",
   "settings.pickBackup": "Elija una copia de seguridad de la configuración",
   "settings.exported": "Configuración exportada.",
-  "settings.importConfirm": "¿Reemplazar la configuración actual y todos los complementos instalados con la copia de seguridad? Una copia de la versión 3 también reemplaza las conexiones de los servidores multimedia, que luego requieren volver a iniciar sesión y configurar sus permisos; las copias antiguas las dejan intactas.",
+  "settings.importConfirm": "¿Reemplazar la configuración actual y todos los complementos instalados con la copia de seguridad? También se reemplazan las conexiones de servidores multimedia guardadas en la copia; después hay que volver a iniciar sesión en ellas y configurar sus permisos.",
   "settings.importNotJson": "Ese archivo no es JSON válido.",
   "settings.imported": "Configuraciones y complementos importados.",
   "settings.importRemapped": { one: "Se apuntó 1 regla de guardado a las bibliotecas de esta instancia.", other: "{count} reglas de guardado apuntaron a las bibliotecas de esta instancia." },

@@ -2040,7 +2040,7 @@ export const ptBR: Catalog = {
   "settings.import": "Importar configurações",
   "settings.pickBackup": "Escolha um backup de configurações",
   "settings.exported": "Configurações exportadas.",
-  "settings.importConfirm": "Substituir as configurações atuais e todos os complementos instalados pelo backup? Um backup de versão 3 também substitui as conexões dos servidores de mídia, que então exigem novo login e a configuração das permissões; backups mais antigos as deixam intactas.",
+  "settings.importConfirm": "Substituir as configurações atuais e todos os complementos instalados pelo backup? As conexões de servidores de mídia salvas no backup também são substituídas; depois é preciso entrar nelas de novo e configurar as permissões.",
   "settings.importNotJson": "Esse arquivo não é JSON válido.",
   "settings.imported": "Configurações e complementos importados.",
   "settings.importRemapped": { one: "{count} regra de salvamento foi apontada para as bibliotecas desta instância.", other: "{count} regras de salvamento foram apontadas para as bibliotecas desta instância." },

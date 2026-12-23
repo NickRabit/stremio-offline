@@ -2117,7 +2117,7 @@ export const en = {
   "settings.import": "Import settings",
   "settings.pickBackup": "Pick a settings backup",
   "settings.exported": "Settings exported.",
-  "settings.importConfirm": "Replace the current settings and every installed addon with the backup? A version 3 backup also replaces the media-server connections, which then need signing in again and their grants set up; older backups leave them alone.",
+  "settings.importConfirm": "Replace the current settings and every installed addon with the backup? Media-server connections stored in the backup are replaced as well; they then need signing in again and their grants set up.",
   "settings.importNotJson": "That file is not valid JSON.",
   "settings.imported": "Settings and addons imported.",
   "settings.importRemapped": { one: "1 save rule was pointed at this instance's libraries.", other: "{count} save rules were pointed at this instance's libraries." },

@@ -2040,7 +2040,7 @@ export const de: Catalog = {
   "settings.import": "Einstellungen importieren",
   "settings.pickBackup": "Wählen Sie eine Sicherung der Einstellungen",
   "settings.exported": "Einstellungen exportiert.",
-  "settings.importConfirm": "Die aktuellen Einstellungen und jedes installierte Add-on durch das Backup ersetzen? Ein Backup der Version 3 ersetzt außerdem die Medienserver-Verbindungen, die dann erneut angemeldet und deren Freigaben eingerichtet werden müssen; ältere Backups lassen sie unangetastet.",
+  "settings.importConfirm": "Die aktuellen Einstellungen und jedes installierte Add-on durch das Backup ersetzen? Im Backup gespeicherte Medienserver-Verbindungen werden ebenfalls ersetzt; danach müssen sie neu angemeldet und ihre Freigaben eingerichtet werden.",
   "settings.importNotJson": "Diese Datei ist kein gültiges JSON.",
   "settings.imported": "Einstellungen und Addons importiert.",
   "settings.importRemapped": { one: "1 Speicherregel wurde auf die Bibliotheken dieser Instanz verwiesen.", other: "{count} Speicherregeln wurden auf die Bibliotheken dieser Instanz verwiesen." },
