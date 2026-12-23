@@ -526,9 +526,9 @@ fun LibraryRoute(
         Box(Modifier.weight(1f).fillMaxWidth()) {
           when {
             state.loading -> ShimmerCards()
-            state.error -> LoadError(onRetry = { viewModel.retry() }, text = R.string.tv_load_error)
+            state.error -> LoadError(onRetry = { viewModel.retry() }, text = R.string.tv_load_error, takeFocus = !editorOpen)
             items.isEmpty() && state.current?.unreachable == true ->
-              LoadError(onRetry = { viewModel.retry() }, text = R.string.library_unreachable_title)
+              LoadError(onRetry = { viewModel.retry() }, text = R.string.library_unreachable_title, takeFocus = !editorOpen)
             items.isEmpty() -> Text(
               // A level that was narrowed and matched nothing says so rather than reading as empty.
               stringResource(

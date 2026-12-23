@@ -666,7 +666,9 @@ fun Shell(
       true
     },
     onBackToExit = onExitApp,
-    covered = { catalogDetail != null || player != null || personScreen != null || rowScreen != null },
+    covered = {
+      catalogDetail != null || player != null || personScreen != null || rowScreen != null || switcherOpen || avatarPickerOpen
+    },
     railHidden = catalogDetail != null || personScreen != null || rowScreen != null || switcherOpen || avatarPickerOpen,
     canSwitch = canSwitch,
     child = child,
@@ -1130,7 +1132,10 @@ fun Shell(
       avatarPickerOpen = false
       updateOffer = null
     },
-    onDropPlayer = { player = null },
+    onDropPlayer = {
+      player = null
+      if (catalogDetail != null) detailReturnToken++ else returnToken++
+    },
     onAction = ::onHomeAction,
   )
 }
@@ -1186,8 +1191,9 @@ fun ShellScaffold(
   childCatalogue: Boolean = false,
   avatar: AvatarDto? = null,
   onAccountLongPress: () -> Unit = {},
-  /** Whether a detail or the player lies over the section, which stays composed. Asked at the moment
-   *  the focus moves, since the last cover is already gone when its focus is handed back. */
+  /** Whether a detail, the player or an account screen lies over the section, which stays composed.
+   *  Asked at the moment the focus moves, since the last cover is already gone when its focus is
+   *  handed back. */
   covered: () -> Boolean = { false },
   content: @Composable (FocusRequester) -> Unit,
 ) {

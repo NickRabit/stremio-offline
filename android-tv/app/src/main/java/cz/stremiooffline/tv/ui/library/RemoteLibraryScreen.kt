@@ -491,6 +491,7 @@ fun RemoteLibraryRoute(
             onOpenItem = onOpenItem,
             restoreToken = restoreToken,
             selected = selected,
+            typing = editorOpen,
           )
         }
       }
@@ -741,6 +742,7 @@ private fun ItemBrowser(
   onOpenItem: (libraryId: String, libraryName: String, provider: String, item: RemoteItemDto) -> Unit,
   restoreToken: Int,
   selected: String?,
+  typing: Boolean,
 ) {
   val search = level.state
   val appendRetryFocus = remember { FocusRequester() }
@@ -775,7 +777,7 @@ private fun ItemBrowser(
         Box(Modifier.weight(1f).fillMaxWidth()) {
           when {
             search.loading -> ShimmerCards(modifier = Modifier.focusRequester(gridFocus).focusable().testTag("remote-loading"))
-            search.error != null -> RemoteErrorPanel(search.error, { viewModel.retry() })
+            search.error != null -> RemoteErrorPanel(search.error, { viewModel.retry() }, takeFocus = !typing)
             // Rows may be filtered out entirely while a cursor still holds more: keep the Load more.
             items.isEmpty() && !search.hasMore -> Text(
               if (committed.isNotEmpty()) stringResource(R.string.media_server_no_matches) else stringResource(R.string.media_server_empty_items),
@@ -992,8 +994,9 @@ private fun LoadMoreCard(loading: Boolean, onClick: () -> Unit, focus: FocusRequ
 }
 
 @Composable
-private fun RemoteErrorPanel(kind: RemoteErrorKind?, onRetry: () -> Unit) {
-  LoadError(onRetry, text = if (kind == RemoteErrorKind.Offline) R.string.media_server_offline else R.string.media_server_error)
+private fun RemoteErrorPanel(kind: RemoteErrorKind?, onRetry: () -> Unit, takeFocus: Boolean = true) {
+  val text = if (kind == RemoteErrorKind.Offline) R.string.media_server_offline else R.string.media_server_error
+  LoadError(onRetry, text = text, takeFocus = takeFocus)
 }
 
 @Composable

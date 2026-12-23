@@ -181,16 +181,14 @@ class ListsScreenTest {
   }
 
   @Test
-  fun `Down reaches the retry of a list that could not be read`() {
+  fun `a list that could not be read puts the remote on its retry`() {
     val api = api()
     api.listFailure = ApiError(ApiFailure.Generic)
     mount(api)
 
     compose.onNodeWithTag(listTileTag("own")).assertIsFocused()
     press(Key.DirectionCenter)
-    compose.waitUntil(5_000) { focused(TagListsPin) }
-    press(Key.DirectionDown)
-    compose.onNodeWithTag(TagListsDetailRetry).assertIsFocused()
+    compose.waitUntil(5_000) { focused(TagListsDetailRetry) }
 
     api.listFailure = null
     press(Key.DirectionCenter)
