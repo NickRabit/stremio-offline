@@ -2878,7 +2878,6 @@ export const cs: Catalog = {
   "tv.hideSpoilers": "Rozmazat náhledy nezhlédnutých dílů",
   "tv.skipBackSubtitles": "Titulky po skoku zpět",
   "tv.backToSource": "Zpět na předchozí zdroj",
-  "tv.homeLayout": "Domovská obrazovka",
   "tv.homeLayoutUnavailable": "Uspořádání domovské obrazovky na tomto serveru není dostupné.",
   "tv.homeLayoutNote": "Katalogy na domovskou obrazovku přidáte ve webovém rozhraní.",
   "tv.homeShow": "Zobrazit",

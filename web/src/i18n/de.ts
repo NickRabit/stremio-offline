@@ -2784,7 +2784,6 @@ export const de: Catalog = {
   "tv.hideSpoilers": "Vorschaubilder ungesehener Folgen verwischen",
   "tv.skipBackSubtitles": "Untertitel nach dem Zurückspringen",
   "tv.backToSource": "Zurück zur vorherigen Quelle",
-  "tv.homeLayout": "Startseite",
   "tv.homeLayoutUnavailable": "Die Startseiten-Anordnung ist auf diesem Server nicht verfügbar.",
   "tv.homeLayoutNote": "Kataloge lassen sich im Web zur Startseite hinzufügen.",
   "tv.homeShow": "Anzeigen",

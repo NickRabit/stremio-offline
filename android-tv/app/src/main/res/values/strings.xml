@@ -502,7 +502,7 @@
   <string name="tv_back_to_source">Back to the previous source</string>
   <string name="library_mosaic_alt">Poster mosaic of %1$s films</string>
   <string name="library_show_in_library">Show in library</string>
-  <string name="tv_home_layout">Home</string>
+  <string name="settings_section_home">Home screen</string>
   <string name="tv_home_layout_unavailable">The Home arrangement is not available on this server.</string>
   <string name="tv_home_layout_note">Add catalogues to Home on the web.</string>
   <string name="tv_home_show">Show</string>

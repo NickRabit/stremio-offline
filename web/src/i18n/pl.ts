@@ -2786,7 +2786,6 @@ export const pl: Catalog = {
   "tv.hideSpoilers": "Rozmyj miniatury nieobejrzanych odcinków",
   "tv.skipBackSubtitles": "Napisy po przewinięciu do tyłu",
   "tv.backToSource": "Wróć do poprzedniego źródła",
-  "tv.homeLayout": "Strona główna",
   "tv.homeLayoutUnavailable": "Układ strony głównej nie jest dostępny na tym serwerze.",
   "tv.homeLayoutNote": "Katalogi dodasz do strony głównej w przeglądarce.",
   "tv.homeShow": "Pokaż",

@@ -2880,7 +2880,6 @@ export const en = {
   "tv.hideSpoilers": "Blur unwatched episode images",
   "tv.skipBackSubtitles": "Subtitles after a skip back",
   "tv.backToSource": "Back to the previous source",
-  "tv.homeLayout": "Home",
   "tv.homeLayoutUnavailable": "The Home arrangement is not available on this server.",
   "tv.homeLayoutNote": "Add catalogues to Home on the web.",
   "tv.homeShow": "Show",

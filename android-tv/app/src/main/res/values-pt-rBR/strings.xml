@@ -502,7 +502,7 @@
   <string name="tv_back_to_source">Voltar à fonte anterior</string>
   <string name="library_mosaic_alt">Mosaico de pôsteres de %1$s filmes</string>
   <string name="library_show_in_library">Mostrar na biblioteca</string>
-  <string name="tv_home_layout">Início</string>
+  <string name="settings_section_home">Tela inicial</string>
   <string name="tv_home_layout_unavailable">O layout do Início não está disponível neste servidor.</string>
   <string name="tv_home_layout_note">Adicione catálogos ao Início pela web.</string>
   <string name="tv_home_show">Mostrar</string>

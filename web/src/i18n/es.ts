@@ -2784,7 +2784,6 @@ export const es: Catalog = {
   "tv.hideSpoilers": "Difuminar las imágenes de episodios no vistos",
   "tv.skipBackSubtitles": "Subtítulos al retroceder",
   "tv.backToSource": "Volver a la fuente anterior",
-  "tv.homeLayout": "Inicio",
   "tv.homeLayoutUnavailable": "La disposición de Inicio no está disponible en este servidor.",
   "tv.homeLayoutNote": "Añade catálogos a Inicio desde la web.",
   "tv.homeShow": "Mostrar",

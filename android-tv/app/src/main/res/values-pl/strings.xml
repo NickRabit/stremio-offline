@@ -516,7 +516,7 @@
   <string name="tv_back_to_source">Wróć do poprzedniego źródła</string>
   <string name="library_mosaic_alt">Mozaika plakatowa z %1$s filmów</string>
   <string name="library_show_in_library">Pokaż w bibliotece</string>
-  <string name="tv_home_layout">Strona główna</string>
+  <string name="settings_section_home">Ekran główny</string>
   <string name="tv_home_layout_unavailable">Układ strony głównej nie jest dostępny na tym serwerze.</string>
   <string name="tv_home_layout_note">Katalogi dodasz do strony głównej w przeglądarce.</string>
   <string name="tv_home_show">Pokaż</string>

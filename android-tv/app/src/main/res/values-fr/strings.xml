@@ -502,7 +502,7 @@
   <string name="tv_back_to_source">Revenir à la source précédente</string>
   <string name="library_mosaic_alt">Mosaïque d\'affiches de %1$s films</string>
   <string name="library_show_in_library">Afficher dans la bibliothèque</string>
-  <string name="tv_home_layout">Accueil</string>
+  <string name="settings_section_home">Écran d’accueil</string>
   <string name="tv_home_layout_unavailable">La disposition de l\'accueil n\'est pas disponible sur ce serveur.</string>
   <string name="tv_home_layout_note">Ajoutez des catalogues à l\'accueil depuis le web.</string>
   <string name="tv_home_show">Afficher</string>

@@ -2786,7 +2786,6 @@ export const sk: Catalog = {
   "tv.hideSpoilers": "Rozmazať náhľady nepozretých dielov",
   "tv.skipBackSubtitles": "Titulky po skoku späť",
   "tv.backToSource": "Späť na predchádzajúci zdroj",
-  "tv.homeLayout": "Domovská obrazovka",
   "tv.homeLayoutUnavailable": "Rozloženie domovskej obrazovky na tomto serveri nie je dostupné.",
   "tv.homeLayoutNote": "Katalógy na domovskú obrazovku pridáte vo webovom rozhraní.",
   "tv.homeShow": "Zobraziť",

@@ -502,7 +502,7 @@
   <string name="tv_back_to_source">Zurück zur vorherigen Quelle</string>
   <string name="library_mosaic_alt">Postermosaik aus %1$s Filmen</string>
   <string name="library_show_in_library">In der Bibliothek anzeigen</string>
-  <string name="tv_home_layout">Startseite</string>
+  <string name="settings_section_home">Startbildschirm</string>
   <string name="tv_home_layout_unavailable">Die Startseiten-Anordnung ist auf diesem Server nicht verfügbar.</string>
   <string name="tv_home_layout_note">Kataloge lassen sich im Web zur Startseite hinzufügen.</string>
   <string name="tv_home_show">Anzeigen</string>

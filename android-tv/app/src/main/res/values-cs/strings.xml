@@ -516,7 +516,7 @@
   <string name="tv_back_to_source">Zpět na předchozí zdroj</string>
   <string name="library_mosaic_alt">Mozaika plakátů %1$s filmů</string>
   <string name="library_show_in_library">Zobrazit v knihovně</string>
-  <string name="tv_home_layout">Domovská obrazovka</string>
+  <string name="settings_section_home">Domovská obrazovka</string>
   <string name="tv_home_layout_unavailable">Uspořádání domovské obrazovky na tomto serveru není dostupné.</string>
   <string name="tv_home_layout_note">Katalogy na domovskou obrazovku přidáte ve webovém rozhraní.</string>
   <string name="tv_home_show">Zobrazit</string>

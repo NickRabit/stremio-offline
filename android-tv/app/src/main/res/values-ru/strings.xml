@@ -516,7 +516,7 @@
   <string name="tv_back_to_source">Вернуться к предыдущему источнику</string>
   <string name="library_mosaic_alt">Постерная мозаика из %1$s фильмов</string>
   <string name="library_show_in_library">Показать в библиотеке</string>
-  <string name="tv_home_layout">Домашняя страница</string>
+  <string name="settings_section_home">Главный экран</string>
   <string name="tv_home_layout_unavailable">Макет домашней страницы недоступен на этом сервере.</string>
   <string name="tv_home_layout_note">Каталоги добавляются на домашнюю страницу в веб-интерфейсе.</string>
   <string name="tv_home_show">Показать</string>

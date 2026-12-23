@@ -2784,7 +2784,6 @@ export const ptBR: Catalog = {
   "tv.hideSpoilers": "Desfocar imagens de episódios não assistidos",
   "tv.skipBackSubtitles": "Legendas ao voltar",
   "tv.backToSource": "Voltar à fonte anterior",
-  "tv.homeLayout": "Início",
   "tv.homeLayoutUnavailable": "O layout do Início não está disponível neste servidor.",
   "tv.homeLayoutNote": "Adicione catálogos ao Início pela web.",
   "tv.homeShow": "Mostrar",

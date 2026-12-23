@@ -2784,7 +2784,6 @@ export const it: Catalog = {
   "tv.hideSpoilers": "Sfoca le immagini degli episodi non visti",
   "tv.skipBackSubtitles": "Sottotitoli dopo un salto indietro",
   "tv.backToSource": "Torna alla sorgente precedente",
-  "tv.homeLayout": "Home",
   "tv.homeLayoutUnavailable": "La disposizione della Home non è disponibile su questo server.",
   "tv.homeLayoutNote": "Aggiungi i cataloghi alla Home dal web.",
   "tv.homeShow": "Mostra",

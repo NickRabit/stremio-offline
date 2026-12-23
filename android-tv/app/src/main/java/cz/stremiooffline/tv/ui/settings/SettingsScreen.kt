@@ -738,7 +738,7 @@ fun SettingsScreen(
               modifier = Modifier.testTag(TagSettingsRowStartView).focusRequester(startFocus),
             )
             SettingsRow(
-              label = stringResource(R.string.tv_home_layout),
+              label = stringResource(R.string.settings_section_home),
               value = homeLayoutValue,
               onClick = {
                 if (homeLayout is HomeLayoutState.Ready) {

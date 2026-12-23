@@ -480,7 +480,7 @@ settings.stillWatchingAfter
 tv.backToSource
 library.mosaicAlt
 library.showInLibrary
-tv.homeLayout
+settings.section.home
 tv.homeLayoutUnavailable
 tv.homeLayoutNote
 tv.homeShow

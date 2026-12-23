@@ -2786,7 +2786,6 @@ export const ru: Catalog = {
   "tv.hideSpoilers": "Размывать кадры непросмотренных серий",
   "tv.skipBackSubtitles": "Субтитры после перемотки назад",
   "tv.backToSource": "Вернуться к предыдущему источнику",
-  "tv.homeLayout": "Домашняя страница",
   "tv.homeLayoutUnavailable": "Макет домашней страницы недоступен на этом сервере.",
   "tv.homeLayoutNote": "Каталоги добавляются на домашнюю страницу в веб-интерфейсе.",
   "tv.homeShow": "Показать",
