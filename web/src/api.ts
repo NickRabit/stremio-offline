@@ -253,6 +253,18 @@ const tvAddonInstallationPath = (childId?: string) => {
   return `/api/tv-addon/installation${query ? `?${query}` : ""}`;
 };
 
+const queueing = new Map<string, Promise<Download>>();
+
+/** A second click while the server is still answering the first joins it; the server would refuse
+ *  it as already queued, and that error would cover the success. */
+function queueOnce(body: string): Promise<Download> {
+  const running = queueing.get(body);
+  if (running) return running;
+  const sent = request<Download>("/api/downloads", { method: "POST", body }).finally(() => { queueing.delete(body); });
+  queueing.set(body, sent);
+  return sent;
+}
+
 export const api = {
   startPairing: (deviceLabel: string, signal?: AbortSignal) =>
     request<PairingStart>("/api/auth/pair/start", { method: "POST", body: JSON.stringify({ deviceLabel }), signal }),
@@ -448,7 +460,7 @@ export const api = {
   subtitles: (type: string, id: string, signal?: AbortSignal) => request<Subtitle[]>(`/api/subtitles/${encodeURIComponent(type)}/${encodeURIComponent(id)}`, { signal }),
   /** `active` answers with the running jobs alone, without building the finished history. */
   downloads: (timeoutMs?: number, active = false) => request<DownloadSnapshot>(`/api/downloads${active ? "?active=1" : ""}`, { timeoutMs }),
-  download: (title: string, stream: Stream, media?: Record<string, unknown>, target?: SaveTarget) => request<Download>("/api/downloads", { method: "POST", body: JSON.stringify({ title, sourceId: stream.sourceId, media, ...(target ? { target } : {}) }) }),
+  download: (title: string, stream: Stream, media?: Record<string, unknown>, target?: SaveTarget) => queueOnce(JSON.stringify({ title, sourceId: stream.sourceId, media, ...(target ? { target } : {}) })),
   prepareDeviceDownload: (payload: { title?: string; stream?: Stream; media?: Record<string, unknown>; path?: string }) =>
     request<{ url: string; filename: string }>("/api/device-download", { method: "POST", body: JSON.stringify({ title: payload.title, sourceId: payload.stream?.sourceId, media: payload.media }) }),
   prepareBulk: (body: {
