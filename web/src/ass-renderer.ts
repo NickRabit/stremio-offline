@@ -21,10 +21,20 @@ const answer = (message: RendererAnswer) => scope.postMessage(message);
 let renderer: ASSRenderer | undefined;
 let size = "";
 
+/** Loaded here because the renderer only logs a font it did not get, and then draws nothing.
+ *  An address that is gone may be answered by the page, so the first bytes are looked at. */
+async function ownFont(): Promise<Uint8Array> {
+  const response = await fetch(fallbackFont);
+  const bytes = response.ok ? new Uint8Array(await response.arrayBuffer()) : new Uint8Array();
+  if (String.fromCharCode(...bytes.subarray(0, 4)) !== "wOF2") throw new Error("the renderer's own font did not load");
+  return bytes;
+}
+
 async function start({ canvas, track, fonts }: Extract<RendererRequest, { type: "start" }>) {
   const memory = (navigator as { deviceMemory?: number }).deviceMemory ?? Infinity;
   // The faster build also takes two to three times the memory.
   const modern = memory > 2 && WebAssembly.validate(RELAXED_SIMD);
+  const font = await ownFont();
   renderer = await new ASSRenderer({
     wasmUrl: modern ? modernWasm : wasm,
     wasmWorkerUrl: modern ? modernGlue : glue,
@@ -32,7 +42,7 @@ async function start({ canvas, track, fonts }: Extract<RendererRequest, { type: 
     height: canvas.height,
     subUrl: undefined,
     subContent: track,
-    fonts: [fallbackFont, ...fonts],
+    fonts: [...fonts, font],
     availableFonts: {},
     defaultFont: "liberation sans",
     debug: false,

@@ -43,6 +43,8 @@ export const assLines = (written?: Buffer, limit = ASS_TRACK_MAX_BYTES) => {
   }
   let section: "header" | "format" | "events" = written ? "header" : "events";
   let pending: Buffer = Buffer.alloc(0);
+  /** Its line break aside, which may not have arrived yet. */
+  const tooLong = (line: Buffer) => line.length - (line.at(-1) === NEWLINE ? 1 : 0) > LINE_MAX_BYTES;
   const keep = (bytes: Buffer): boolean => {
     const line = bytes.toString("latin1").replace(/\n$/, "");
     if (section !== "events") {
@@ -62,14 +64,18 @@ export const assLines = (written?: Buffer, limit = ASS_TRACK_MAX_BYTES) => {
       let from = 0;
       for (let at = bytes.indexOf(NEWLINE); at >= 0; at = bytes.indexOf(NEWLINE, from)) {
         const line = bytes.subarray(from, at + 1);
+        if (tooLong(line)) return next(new AssTooLarge());
         if (keep(line)) kept.push(line);
         from = at + 1;
       }
       pending = Buffer.from(bytes.subarray(from));
       size += kept.reduce((sum, line) => sum + line.length, 0);
-      if (size > limit || pending.length > LINE_MAX_BYTES) return next(new AssTooLarge());
+      if (size > limit || tooLong(pending)) return next(new AssTooLarge());
       next(null, kept.length ? Buffer.concat(kept) : undefined);
     },
-    flush(next) { next(null, pending.length && keep(pending) ? pending : undefined); },
+    flush(next) {
+      if (!pending.length || !keep(pending)) return next();
+      next(size + pending.length > limit ? new AssTooLarge() : null, pending);
+    },
   });
 };

@@ -2614,6 +2614,17 @@ test("a styled subtitle and its plain form cost the addon one download, for an a
   });
 });
 
+test("the original of a styled subtitle spells its records the way the renderer reads them", async (t) => {
+  const id = externalSubtitle("https://subtitle-spelling.example/one.ass");
+  t.after(() => mediaResources.remove(id));
+  const harness = await mount();
+  t.after(harness.close);
+  harness.prefs.styledSubtitles = true;
+  await withStubbedAddons(() => new Response(ASS.replace("Format:", " FORMAT:").replace("Dialogue:", "\tdialogue:")), async () => {
+    assert.equal(await (await api(harness.base, `/api/subtitle/${id}?format=ass`)).text(), ASS);
+  });
+});
+
 test("a truncated external subtitle body is accounted as a host failure", async (t) => {
   const host = "subtitle-truncated.example";
   const subtitleId = externalSubtitle(`https://${host}/subtitle.srt`);

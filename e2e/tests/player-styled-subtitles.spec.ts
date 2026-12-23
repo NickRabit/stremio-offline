@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { execFile } from "node:child_process";
-import { copyFile, readdir, rm, writeFile } from "node:fs/promises";
+import { readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 
@@ -35,7 +35,8 @@ const ffmpeg = (...args: string[]) => promisify(execFile)("ffmpeg", ["-hide_bann
 test.beforeAll(async () => {
   await writeFile(source, ass);
   await ffmpeg("-stream_loop", "59", "-i", path.resolve("e2e/fixtures/media/sample.mp4"), "-c:v", "libvpx-vp9", "-c:a", "libopus", "-y", files[0]);
-  await copyFile(source, files[1]);
+  // Lower case, as some tools write it: the renderer alone would find no line in it.
+  await writeFile(files[1], ass.replaceAll("Dialogue:", "dialogue:"));
   const fonts = (await promisify(execFile)("fc-list", ["-f", "%{file}\n"])).stdout.split("\n").filter((file) => file.endsWith(".ttf"));
   expect(fonts.length).toBeGreaterThan(0);
   await ffmpeg("-i", files[0], "-i", source, "-map", "0", "-map", "1", "-c", "copy",
@@ -171,4 +172,14 @@ test("plain text stays where the renderer is not allowed to start", async ({ pag
   await expect.poll(() => reports.length, { timeout: 20_000 }).toBe(1);
   await expect(plain(page)).toHaveText("Prostý text");
   await expect(page.locator(".player-styled-subtitles canvas")).toHaveCount(0);
+});
+
+test("plain text stays where the renderer's own font does not arrive", async ({ page }) => {
+  let asked = 0;
+  await page.route(/\/assets\/default-[^/]*\.woff2$/, async (route) => { asked += 1; await route.fulfill({ status: 503 }); });
+  await play(page, beside);
+  await expect(plain(page)).toHaveText("Prostý text");
+  await expect.poll(() => asked, { timeout: 20_000 }).toBe(1);
+  await expect(page.locator(".player-styled-subtitles canvas")).toHaveCount(0);
+  await expect(plain(page)).toHaveText("Prostý text");
 });

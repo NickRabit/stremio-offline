@@ -163,6 +163,20 @@ it("is out of the way from a track that no longer fits until the next one is dra
   expect(onDrawn).toHaveBeenCalledTimes(2);
 });
 
+it("does not bring back a track retired before the renderer was ready", () => {
+  const layer = canvas();
+  layer.setTrack("newer");
+  layer.retire();
+  worker.answer({ type: "ready" });
+  showFrame(11);
+  expect(worker.sent.map((message) => message.type)).toEqual(["start"]);
+  expect(onDrawn).not.toHaveBeenCalled();
+  layer.setTrack("next");
+  worker.answer({ type: "drawn" });
+  expect(worker.sent[1]).toEqual({ type: "track", track: "next" });
+  expect(onDrawn).toHaveBeenCalledOnce();
+});
+
 it("leaves no worker behind when the start itself fails", () => {
   HTMLCanvasElement.prototype.transferControlToOffscreen = () => { throw new Error("no context"); };
   expect(() => canvas()).toThrow("no context");

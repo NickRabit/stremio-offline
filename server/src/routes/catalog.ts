@@ -31,7 +31,7 @@ import { tmdbIds } from "../tmdb-ids.js";
 import type { MetaItem, StreamItem } from "../types.js";
 import { readSubtitleFile, SUBTITLE_MAX_BYTES } from "../subtitle-file.js";
 import { RecentBytes } from "../recent-bytes.js";
-import { ASS_TYPE, decodeSubtitle, isAss, subtitleVtt, toWebVtt } from "../subtitle-text.js";
+import { ASS_TYPE, decodeSubtitle, isAss, spelledForRenderer, subtitleVtt, toWebVtt } from "../subtitle-text.js";
 import { shiftVtt, transformVtt } from "../vtt.js";
 import { listedLocalCopyEvidence } from "../local-copy-admission.js";
 import { listedAddonSourceEvidence } from "../source-addon-evidence.js";
@@ -807,7 +807,7 @@ export function registerCatalogRoutes(app: express.Application, deps: CatalogDep
       });
       if (disconnect.signal.aborted || res.destroyed || res.writableEnded) return;
       if (original && !isAss(read)) return void res.status(406).end();
-      const text = original ? read : serveSubtitle(toWebVtt(read), req);
+      const text = original ? spelledForRenderer(read) : serveSubtitle(toWebVtt(read), req);
       res.type(original ? ASS_TYPE : "text/vtt; charset=utf-8")
         .setHeader("cache-control", "private, no-store")
         .setHeader("x-content-type-options", "nosniff")

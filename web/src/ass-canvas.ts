@@ -100,6 +100,7 @@ export class AssCanvas {
   /** Clears the way for the plain text until another track is given and drawn. */
   retire() {
     this.stale = true;
+    this.nextTrack = undefined;
     this.drawn = false;
     this.show();
   }

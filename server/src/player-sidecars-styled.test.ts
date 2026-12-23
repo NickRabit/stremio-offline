@@ -229,6 +229,33 @@ test("a line without an end is given up on", async () => {
   assert.ok((await failed)[0] instanceof AssTooLarge);
 });
 
+test("the longest line that is kept does not depend on where the pipe splits it", async () => {
+  const longest = 1024 * 1024;
+  const passes = (length: number, ending: string, split: number) => new Promise<boolean>((resolve) => {
+    const through = assLines();
+    through.on("error", (error) => resolve(!(error instanceof AssTooLarge)));
+    through.on("end", () => resolve(true));
+    through.resume();
+    const bytes = Buffer.concat([Buffer.alloc(length, "a"), Buffer.from(ending)]);
+    through.write(bytes.subarray(0, split));
+    through.end(bytes.subarray(split));
+  });
+  for (const ending of ["\n", ""]) {
+    for (const split of [1000, longest, longest + 1]) {
+      assert.equal(await passes(longest, ending, split), true, `${split} ${JSON.stringify(ending)}`);
+      assert.equal(await passes(longest + 1, ending, split), false, `${split} ${JSON.stringify(ending)}`);
+    }
+  }
+});
+
+test("a track without a last line break is held to the limit as well", async () => {
+  const through = assLines(undefined, 10);
+  const failed = once(through, "error");
+  through.resume();
+  through.end(Buffer.from("aaaa\nbbbbbbbb"));
+  assert.ok((await failed)[0] instanceof AssTooLarge);
+});
+
 test("a filter that refuses the track ends its reader", { skip: process.platform === "win32" ? "needs a POSIX executable" : false }, async (t) => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "sidecar-refused-"));
   const executable = path.join(directory, "ffmpeg");

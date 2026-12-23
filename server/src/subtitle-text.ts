@@ -39,6 +39,11 @@ export function isAss(text: string): boolean {
   return false;
 }
 
+/** An ASS text as libass reads it: it knows the records by this spelling alone, at the start of
+ *  a line, while `assToWebVtt` and many players are more forgiving. */
+export const spelledForRenderer = (text: string): string =>
+  text.replace(/^[ \t]*(format|style|dialogue):/gim, (_whole, word: string) => `${word[0]!.toUpperCase()}${word.slice(1).toLowerCase()}:`);
+
 export const assMillis = (value: string | undefined): number | undefined => {
   const match = /^\s*(\d+):(\d{1,2}):(\d{1,2})(?:[.:,](\d{1,3}))?\s*$/.exec(value ?? "");
   if (!match) return undefined;
