@@ -13,13 +13,17 @@ test("the browser's Back closes one thing at a time and leaves only from Home", 
   await list.click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
-  await expect.poll(() => page.evaluate(() => Boolean(history.state?.inside))).toBe(true);
+  // Each level has its own entry, or Safari would show the picture of another page during a swipe.
+  const level = () => page.evaluate(() => Number(history.state?.inside ?? 0));
+  await expect.poll(level).toBeGreaterThan(1);
+  const deepest = await level();
 
   await page.goBack();
   await expect(dialog).toBeHidden();
+  await expect.poll(level).toBe(deepest - 1);
   await expect(list).toBeVisible();
   await page.goBack();
   await expect(page.locator("main.view-home")).toBeVisible();
   await expect(page.locator(".detail-panel")).toBeHidden();
-  await expect.poll(() => page.evaluate(() => Boolean(history.state?.inside))).toBe(false);
+  await expect.poll(level).toBe(0);
 });

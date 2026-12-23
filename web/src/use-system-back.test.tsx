@@ -15,7 +15,8 @@ const back = async () => {
   await pause();
   return held;
 };
-const inside = () => Boolean((history.state as { inside?: boolean } | null)?.inside);
+const level = () => (history.state as { inside?: number } | null)?.inside ?? 0;
+const inside = () => level() > 0;
 const tap = async (label: string) => {
   const button = [...host.querySelectorAll("button")].find((node) => node.textContent === label)!;
   await act(async () => { button.click(); });
@@ -37,7 +38,9 @@ function Menu({ onClose }: { onClose(): void }) {
   return <div role="menu"><button role="menuitem">entry</button></div>;
 }
 
-function Shell({ busy = false, signedIn = true, start = "home" }: { busy?: boolean; signedIn?: boolean; start?: string }) {
+function Shell({ busy = false, signedIn = true, start = "home", counted = true, covered = false }: {
+  busy?: boolean; signedIn?: boolean; start?: string; counted?: boolean; covered?: boolean;
+}) {
   const [view, setView] = useState(start);
   const [path, setPath] = useState<string[]>([]);
   const [open, setOpen] = useState(false);
@@ -51,7 +54,7 @@ function Shell({ busy = false, signedIn = true, start = "home" }: { busy?: boole
     <button onClick={() => setPath((names) => [...names, "Alien"])}>Alien</button>
     <button onClick={() => setOpen(true)}>Window</button>
     <button onClick={() => setMenu(true)}>Menu</button>
-    {path.length > 0 && <nav><button data-back="" onClick={() => setPath((names) => names.slice(0, -1))}>Up</button></nav>}
+    {path.length > 0 && <nav data-covered={covered ? "" : undefined} style={covered ? { display: "none" } : undefined}><button data-back={counted ? path.length : ""} onClick={() => setPath((names) => names.slice(0, -1))}>Up</button></nav>}
     {menu && <Menu onClose={() => setMenu(false)}/>}
     {open && <Window busy={busy} onClose={() => setOpen(false)}/>}
   </div>;
@@ -97,14 +100,57 @@ describe("useSystemBack", () => {
     expect(await walkOut()).toEqual(["home/Alien/Alien", "home/Alien", "home"]);
   });
 
+  // Safari shows the picture of the entry a swipe leads to, so each page needs its own.
+  it("keeps an entry for every level a tap goes down and stands on the one that matches", async () => {
+    await show();
+    const seen = [level()];
+    for (const label of ["Library", "Alien", "Alien", "Window"]) { await tap(label); seen.push(level()); }
+    expect(seen).toEqual([0, 1, 2, 3, 4]);
+    const go = vi.spyOn(history, "go");
+    for (const left of [3, 2, 1, 0]) { await back(); expect(level()).toBe(left); }
+    // The browser is where it should be after every press, so nothing moves under the swipe.
+    expect(go).not.toHaveBeenCalled();
+  });
+
+  it("gives up as many entries as the page's own controls close", async () => {
+    await show();
+    await tap("Recent");
+    expect(level()).toBe(4);
+    await tap("Up");
+    expect(level()).toBe(3);
+    await tap("Library");
+    expect(level()).toBe(1);
+    await tap("Alien");
+    expect(level()).toBe(2);
+    expect(await walkOut()).toEqual(["library", "home"]);
+  });
+
+  it("still takes one step at a time where a page does not say how deep it is", async () => {
+    await show({ counted: false });
+    await tap("Recent");
+    expect(level()).toBe(2);
+    expect(await walkOut()).toEqual(["library/disk/films", "library/disk", "library", "home"]);
+  });
+
+  it("counts the steps of a page that another one covers", async () => {
+    vi.mocked(HTMLElement.prototype.getClientRects).mockImplementation(function (this: HTMLElement) {
+      return (this.closest('nav[style*="none"]') ? [] : [{}]) as unknown as DOMRectList;
+    });
+    await show();
+    await tap("Recent");
+    await show({ covered: true });
+    expect(level()).toBe(4);
+  });
+
   // A browser skips an entry added while nobody touched the page, so Back itself may never add one.
-  it("adds one entry for the tap that left the root and none by itself", async () => {
+  it("adds entries for taps and none by itself", async () => {
     await show();
     expect(pushed).not.toHaveBeenCalled();
     await tap("Recent");
     await tap("Window");
+    const added = pushed.mock.calls.length;
     await walkOut();
-    expect(pushed).toHaveBeenCalledTimes(1);
+    expect(pushed).toHaveBeenCalledTimes(added);
   });
 
   it("stays however many times a busy window refuses to close", async () => {
@@ -119,7 +165,7 @@ describe("useSystemBack", () => {
   });
 
   it("holds against a second Back pressed before the page settled", async () => {
-    await show();
+    await show({ counted: false });
     await tap("Recent");
     await act(async () => { history.back(); await new Promise((done) => setTimeout(done, 25)); });
     expect(inside()).toBe(true);
@@ -128,13 +174,13 @@ describe("useSystemBack", () => {
   });
 
   it("finds its entry again when the browser drops the move back to it", async () => {
-    await show();
+    await show({ counted: false });
     await tap("Recent");
     const go = vi.spyOn(history, "go").mockImplementationOnce(() => {});
     await back();
-    expect([at(), inside()]).toEqual(["library/disk/films", false]);
+    expect([at(), level()]).toEqual(["library/disk/films", 1]);
     await pause(600);
-    expect([inside(), go.mock.calls.length]).toEqual([true, 2]);
+    expect([level(), go.mock.calls.length]).toEqual([2, 2]);
     expect(await walkOut()).toEqual(["library/disk", "library", "home"]);
   });
 
