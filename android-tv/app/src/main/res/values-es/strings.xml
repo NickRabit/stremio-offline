@@ -106,7 +106,7 @@
   <string name="sources_addon">complemento</string>
   <string name="sources_all_addons">Todos</string>
   <string name="sources_any_language">Cualquiera</string>
-  <string name="sources_probing">leyendo las pistas...</string>
+  <string name="sources_probing">leyendo las pistas…</string>
   <string name="sources_of_total">%1$s de %2$s</string>
   <string name="sources_sort_recommended">Recomendado</string>
   <string name="sources_rule_breaks">No cumple las reglas: %1$s</string>
@@ -134,7 +134,7 @@
   <string name="save_to_library">A la biblioteca</string>
   <string name="save_target_automatic">Automático</string>
   <string name="save_queued">En cola</string>
-  <string name="player_play">Jugar</string>
+  <string name="player_play">Reproducir</string>
   <string name="player_seek_restored">No se pudo cambiar de posición. Se mantuvo la posición anterior.</string>
   <string name="player_track_kept">No se pudo cambiar de pista. Se mantuvo la actual.</string>
   <string name="player_source_kept">No se pudo iniciar la fuente. Sigue la original.</string>
@@ -271,7 +271,7 @@
   <string name="player_still_watching_continue">Continuar</string>
   <string name="player_still_watching_stop">Detener</string>
   <string name="player_ends_at">Termina a las %1$s</string>
-  <string name="player_play_now">Juega ahora</string>
+  <string name="player_play_now">Reproducir ahora</string>
   <string name="player_next_episode">Próximo episodio</string>
   <string name="diag_title">Diagnóstico</string>
   <string name="diag_just_now">justo ahora</string>

@@ -212,9 +212,9 @@ test("download titles keep enough width at narrow breakpoints", async ({ page })
     await page.setViewportSize({ width, height: 800 });
     await page.goto("/");
     await page.getByRole("button", { name: "Stahování", exact: true }).click();
+    await expect(page.locator(".dl-name").first()).toBeVisible();
     const widths = await page.locator(".dl-name").evaluateAll((names) =>
       names.map((name) => name.getBoundingClientRect().width));
-    expect(widths.length).toBeGreaterThan(0);
     expect(widths.every((value) => value >= 120)).toBe(true);
   }
 });
