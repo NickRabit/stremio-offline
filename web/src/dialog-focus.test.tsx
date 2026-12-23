@@ -55,6 +55,24 @@ it("closes on Escape only when asked to, and only as the topmost modal", () => {
   next.querySelector("button")!.focus(); escape(); expect(onEscape).toHaveBeenCalledTimes(1); next.remove();
 });
 
+it("hands the focus back to a control that was disabled while the form saved", async () => {
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+  const [first, , , last] = host.querySelectorAll("button");
+  last!.focus();
+  last!.disabled = true;
+  await settle();
+  // A browser drops the focus of a disabled control on its own; jsdom does not.
+  last!.blur();
+  await settle(); expect(document.activeElement).toBe(document.body);
+  last!.disabled = false;
+  await settle(); expect(document.activeElement).toBe(last);
+  last!.disabled = true;
+  await settle();
+  first!.focus();
+  last!.disabled = false;
+  await settle(); expect(document.activeElement).toBe(first);
+});
+
 it("keeps an all-disabled dialog focused and recovers when a control enables", () => {
   for (const button of host.querySelectorAll("button")) button.disabled = true;
   trigger.focus(); tab(); expect(document.activeElement).toBe(host.querySelector('[role="dialog"]'));
