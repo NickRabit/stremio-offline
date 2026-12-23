@@ -104,7 +104,7 @@ import { loadTitleGallery, useCatalogueStills, type CatalogueRef } from "./title
 import { lazyScreen, LazyScreenBoundary } from "./lazy-screen";
 import { ViewBoundary } from "./view-boundary";
 import { rememberedStartView, rememberStartView, resolveStartView } from "./start-view";
-import { checkServerVersion, reloadForUpdate, takeUpdateResume, updatePending } from "./app-update";
+import { checkServerVersion, reloadForUpdate, reloadPage, takeUpdateResume, updatePending } from "./app-update";
 import { draftEdits, hasUnsavedDrafts, useUnsavedDraft } from "./unsaved-drafts";
 import { viewAllowed } from "./view-allowed";
 import { layoutKey, rememberedLayout, rememberLayout } from "./layout-memory";
@@ -1275,6 +1275,8 @@ export function App() {
   // A sign-in on this page ties the browser's notifications to its device once the account is
   // past the password and two-step gates, which refuse the request until then.
   const linkPending = useRef(false);
+  const pageAccount = useRef<string>(undefined);
+  useEffect(() => { if (session?.username) pageAccount.current = session.username; }, [session?.username]);
   const pastGates = Boolean(session && !session.mustChangePassword && !session.twoFactorSetupRequired);
   useEffect(() => {
     if (!pastGates || !linkPending.current || !session) return;
@@ -4502,6 +4504,13 @@ export function App() {
   if (session === undefined && unreachable) return <div className="login-screen"><div role="status"><Empty icon={<WifiOff/>} title={t("tv.offlineTitle")} onRetry={() => startRef.current()}/></div></div>;
   if (session === undefined) return <div className="login-screen"><div className="loading">{t("common.loading")}</div></div>;
   const signedIn = (next: Session) => {
+    // The session ran out and somebody else signs in on the same page: what it holds in memory
+    // is the previous account's, so it starts over instead of showing it to them.
+    if (pageAccount.current && pageAccount.current !== next.username) {
+      clearHomeCache();
+      reloadPage();
+      return;
+    }
     setSetupNeeded(false);
     setSession(next);
     linkPending.current = true;
