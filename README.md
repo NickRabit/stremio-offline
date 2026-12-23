@@ -12,13 +12,7 @@ you run at home. Phones, computers and the TV connect to it, and it does the tal
 to the outside: it gets the catalogs, posters and streams, and downloads what you
 want to keep. Your addons and debrid service see one address, your server's.
 
-```text
- phone, tablet,           Stremio Offline            your Stremio addons
- computer, TV    ----->   on your NAS or PC  ----->  debrid service
-                          |                          posters and catalogs
-                          v
-                          your library on disk
-```
+![Phones, computers and the TV connect to Stremio Offline at home, which talks to your addons and debrid service and keeps your library on disk](docs/images/overview.png)
 
 People often ask how it differs from Jellyfin or Radarr. It doesn't search indexers
 or build a collection for you like Radarr does. It has a library, but the main thing
