@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 /** The actions hanging from a tile's right edge. They may be wider than the tile, so in the
  *  leftmost column they open rightwards instead of running past the page. Escape and a click
  *  outside the tile close them, as they close every other menu. */
-export function TileMenu({ className, onClose, children }: { className?: string; onClose: () => void; children: ReactNode }) {
+export function TileMenu({ className, role, onClose, children }: { className?: string; role?: "menu"; onClose: () => void; children: ReactNode }) {
   const menu = useRef<HTMLSpanElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
@@ -14,7 +14,7 @@ export function TileMenu({ className, onClose, children }: { className?: string;
       // The page behind has its own Escape; this one belongs to the menu.
       event.stopPropagation();
       close.current();
-      (tile?.querySelector<HTMLElement>("button.browse-menu") ?? tile?.closest<HTMLElement>("button"))?.focus();
+      (tile?.querySelector<HTMLElement>("button.browse-menu,:scope>button[aria-haspopup]") ?? tile?.closest<HTMLElement>("button"))?.focus();
     };
     const onOutside = (event: MouseEvent) => { if (!tile?.contains(event.target as Node)) close.current(); };
     document.addEventListener("keydown", onKey, true);
@@ -36,5 +36,5 @@ export function TileMenu({ className, onClose, children }: { className?: string;
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
-  return <span ref={menu} className={className ? `browse-actions ${className}` : "browse-actions"} onClick={(event) => event.stopPropagation()}>{children}</span>;
+  return <span ref={menu} role={role} className={className ? `browse-actions ${className}` : "browse-actions"} onClick={(event) => event.stopPropagation()}>{children}</span>;
 }

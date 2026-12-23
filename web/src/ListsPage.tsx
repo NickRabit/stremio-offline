@@ -21,6 +21,7 @@ import { OverviewCard } from "./OverviewCard";
 import { localeTag, t, useI18n } from "./i18n";
 import { PosterMosaic, TileArt } from "./TileArt";
 import type { ListItemView, ListSort, ListSummary, TileShape } from "./types";
+import { TileMenu } from "./tile-menu";
 
 /** How long Refresh on a Trakt list waits for the Trakt sync, and how often it asks. */
 export const TRAKT_WAIT_MS = 60_000;
@@ -342,14 +343,14 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
           <button type="button" disabled={!overview} aria-haspopup="menu" aria-expanded={outsideOpen} onClick={() => setOutsideOpen((open) => !open)}>
             <ChevronDown/> {t("lists.fromOutside")}
           </button>
-          {outsideOpen && <div className="browse-actions lists-outside-menu" role="menu">
+          {outsideOpen && <TileMenu className="lists-outside-menu" role="menu" onClose={() => setOutsideOpen(false)}>
             {overview?.mdblist && <button type="button" role="menuitem" onClick={() => { setOutsideOpen(false); setMdblistOpen(true); }}>
               {t("lists.fromMdblist")}
             </button>}
             <button type="button" role="menuitem" onClick={() => { setOutsideOpen(false); setImportOpen(true); }}>
               {t("lists.fromFile")}
             </button>
-          </div>}
+          </TileMenu>}
         </div>}
         <ShapeToggle shape={shape} onToggle={onToggleShape}/>
       </div>

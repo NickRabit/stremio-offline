@@ -224,6 +224,21 @@ describe("ListsPage", () => {
     expect(host.textContent).toContain("Ronin");
   });
 
+  it("closes the Add from outside menu on Escape, with the focus back on its button, and on a click beside it", async () => {
+    vi.spyOn(api, "lists").mockResolvedValue({ available: true, mdblist: true, tmdb: false, lists: [] });
+    await render();
+    const trigger = [...host.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.includes("Add from outside"))!;
+    await act(async () => { trigger.click(); });
+    const menu = host.querySelector<HTMLElement>('[role="menu"]')!;
+    await act(async () => { menu.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+    expect(host.querySelector('[role="menu"]')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    await act(async () => { trigger.click(); });
+    expect(host.querySelector('[role="menu"]')).not.toBeNull();
+    await act(async () => { document.body.click(); });
+    expect(host.querySelector('[role="menu"]')).toBeNull();
+  });
+
   it("hides the MDBList entry point when no key is configured", async () => {
     vi.spyOn(api, "lists").mockResolvedValue({ available: true, mdblist: false, tmdb: false, lists: [] });
     await render();
