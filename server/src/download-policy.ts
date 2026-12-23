@@ -1,4 +1,5 @@
 import { messageKeyOf } from "./errors.js";
+import { isMediaServerError } from "./media-server-types.js";
 
 export type FailureClass = "transient" | "source" | "storage" | "pause";
 
@@ -76,6 +77,12 @@ const connectionFailed = (error: unknown): boolean => {
   if (error instanceof TypeError && (error.message === "fetch failed" || error.message === "terminated")) return true;
   return CONNECTION_CODES.test(String((error as NodeJS.ErrnoException).code ?? "")) || connectionFailed(error.cause);
 };
+
+/** A transfer that broke for want of a connection. A media server's transport keeps no cause, only
+ *  the sentence it answers with, so its own failures without a status count as one. */
+export const connectionLost = (error: unknown, extras: { stalled?: boolean } = {}): boolean =>
+  Boolean(extras.stalled) || error instanceof IncompleteDownloadError || connectionFailed(error)
+  || (isMediaServerError(error) && error.status === undefined && ["unavailable", "timeout"].includes(error.code));
 
 /** What a failed transfer tells the person: a sentence with a key the clients translate. `reason` is the
  *  short form another sentence quotes, the same in every language where it can be. */

@@ -1606,6 +1606,23 @@ describe("Player source switching", () => {
     expect(host.querySelector(".player-error")).toBeNull();
   });
 
+  it("hands the asked-for position to the next source when the first never started", async () => {
+    const playing = addonRow({ sourceId: "addon-1", name: "4K" });
+    const other = addonRow({ sourceId: "addon-2", name: "1080p" });
+    const serve = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), "http://localhost").pathname;
+      if (path === "/api/playback" && init?.method === "POST") return Promise.resolve(json({ error: "x", messageKey: "err.sourceNotOpened" }, 400));
+      return serve(input, init);
+    }));
+    const onSwitch = vi.fn(async () => undefined);
+    await render({ stream: playing, startAtSeconds: 2400, sources: sourcesOf(playing, [addonGroup("cinema", "Cinema", [other])], { onSwitch }) });
+    await settle();
+    await act(async () => { host.querySelector<HTMLButtonElement>(".player-error button")!.click(); });
+    await click(sourceRows()[1]!);
+    expect(onSwitch).toHaveBeenCalledWith(other, 2400);
+  });
+
   it("names a source that would not open and leads straight to the others", async () => {
     const playing = addonRow({ sourceId: "addon-1", name: "4K" });
     const other = addonRow({ sourceId: "addon-2", name: "1080p" });
@@ -3661,7 +3678,7 @@ describe("Player lost playback session", () => {
       const playing = addonRow({ sourceId: "addon-1", stableKey: "cinema-4k" });
       const fresh = { ...playing, sourceId: "addon-1b" };
       const refind = vi.fn(async () => fresh);
-      const onSwitch = vi.fn(async (_row: Stream, _at: number) => undefined);
+      const onSwitch = vi.fn(async (_row: Stream, _at: number | undefined) => undefined);
       const sources = {
         lead: [playing], leadLabel: "Sources", groups: [], onOpen: vi.fn(), onSwitch,
         panel: { groups: [], retry: vi.fn(), refind },
@@ -3737,7 +3754,7 @@ describe("Player lost playback session", () => {
     const playing = { sourceId: "addon-1", kind: "remote", playable: true, name: "4K", addonKey: "cinema", addonName: "Cinema", stableKey: "cinema-4k" } as Stream;
     const fresh = { ...playing, sourceId: "addon-1b" };
     const refind = vi.fn(async () => fresh);
-    const onSwitch = vi.fn(async (_row: Stream, _at: number) => undefined);
+    const onSwitch = vi.fn(async (_row: Stream, _at: number | undefined) => undefined);
     const sources = { lead: [playing], leadLabel: "Sources", groups: [], onOpen: vi.fn(), onSwitch, panel: { groups: [], retry: vi.fn(), refind } };
     await render({ stream: playing, sources });
     const video = await at(42);
@@ -3771,7 +3788,7 @@ describe("Player lost playback session", () => {
     const playing = { sourceId: "addon-1", kind: "remote", playable: true, name: "4K", addonKey: "cinema", addonName: "Cinema", stableKey: "cinema-4k" } as Stream;
     const replacement = { ...playing, sourceId: "addon-2", stableKey: "cinema-2k" };
     const refind = vi.fn(async () => ({ ...playing, sourceId: "addon-1b" }));
-    const onSwitch = vi.fn(async (_row: Stream, _at: number) => undefined);
+    const onSwitch = vi.fn(async (_row: Stream, _at: number | undefined) => undefined);
     const sources = { lead: [playing], leadLabel: "Sources", groups: [], onOpen: vi.fn(), onSwitch, panel: { groups: [], retry: vi.fn(), refind } };
     await render({ stream: playing, sources });
     const video = await at(42);

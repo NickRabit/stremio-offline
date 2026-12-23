@@ -587,12 +587,48 @@ test("without an internet connection a job waits and spends nothing, and a sourc
     await queue.add("Cut off at home", { url: `http://127.0.0.1:${port}/cut.mp4` });
     await queue.add("Good at home", { url: `http://127.0.0.1:${port}/good.mp4` });
     await waitFor(queue, () => job("Good at home").status === "completed" && job("Cut off at home").status === "failed");
-    await waitFor(queue, () => ["Far", "Far too"].every((title) => job(title).errorKey === "err.offline"));
+    await waitFor(queue, () => job("Far").errorKey === "err.offline");
     assert.deepEqual(["Far", "Far too"].map((title) => [job(title).status, job(title).retryCount ?? 0]), [["queued", 0], ["queued", 0]]);
   } finally {
     backOnline();
     await queue.stop();
     server.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("in an outage one job of a provider keeps asking and the others wait with it", async () => {
+  const { directory, queue } = await tempQueue({ retryDelay: () => 60_000 });
+  await goOffline();
+  try {
+    for (let index = 0; index < 5; index += 1) await queue.add(`Far ${index}`, { url: `http://films.example/${index}.mp4` });
+    await waitFor(queue, () => queue.list().some((job) => job.errorKey === "err.offline"));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(queue.list().filter((job) => job.errorKey === "err.offline").length, 1);
+  } finally {
+    backOnline();
+    await queue.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("a transfer cut off by the outage waits for the connection, one from the home network is the source's own fault", async () => {
+  const { directory, queue } = await tempQueue({ retryDelay: () => 60_000 });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => { throw new TypeError("terminated"); }) as typeof fetch;
+  const job = (title: string) => queue.list().find((item) => item.title === title)!;
+  await goOffline();
+  try {
+    // A public address needs no lookup, so nothing but the state of the connection explains the cut.
+    await queue.add("Far", { url: "http://203.0.114.7/film.mp4" });
+    await queue.add("Home", { url: "http://127.0.0.1:9/film.mp4" });
+    await waitFor(queue, () => Boolean(job("Far").errorKey && job("Home").errorKey));
+    assert.deepEqual([job("Far").errorKey, job("Far").retryCount ?? 0], ["err.offline", 0]);
+    assert.deepEqual([job("Home").errorKey, job("Home").retryCount], ["err.retryingAfterDrop", 1]);
+  } finally {
+    globalThis.fetch = originalFetch;
+    backOnline();
+    await queue.stop();
     await rm(directory, { recursive: true, force: true });
   }
 });
@@ -608,8 +644,7 @@ test("a source lookup that comes back empty offline is asked again once the conn
   await goOffline();
   try {
     await queue.addPending("Film", { type: "movie", videoId: "tt0000001" }, { kind: "movie", title: "Film" });
-    await waitFor(queue, () => asked >= 3);
-    assert.deepEqual([queue.list()[0].status, queue.list()[0].errorKey], ["queued", "err.offline"]);
+    await waitFor(queue, () => asked >= 3 && queue.list()[0].status === "queued" && queue.list()[0].errorKey === "err.offline");
     backOnline();
     await waitFor(queue, () => queue.list()[0].status === "completed");
   } finally {

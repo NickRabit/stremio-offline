@@ -85,8 +85,8 @@ While a job waits for its next try, the other queued jobs of the same source
 host wait with it, so an outage there does not use up the retries of a whole
 series; jobs from other hosts go on. Pausing the waiting job lets the rest of
 its host continue at once. When the server itself has no internet connection,
-jobs wait for it without spending any retries, and sources on the home network
-keep downloading.
+jobs wait for it without spending any retries, one per host asking again every
+half a minute, and sources on the home network keep downloading.
 
 **Settings** choose how many files download at once overall and how many from
 one source. Providers usually cap concurrent connections and kill or starve the

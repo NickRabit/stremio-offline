@@ -4353,7 +4353,7 @@ export function App() {
   const playbackCatalogueRef = (): { type: "movie" | "series"; id: string } | null => playingCatalogue;
   /** Handing the player another source of the same title: it starts through the ordinary play
    *  path at the position it was chosen at, and the title's own progress is left untouched. */
-  const switchPlaybackSource = async (stream: Stream, positionSeconds: number): Promise<void> => {
+  const switchPlaybackSource = async (stream: Stream, positionSeconds: number | undefined): Promise<void> => {
     const ref = playbackCatalogueRef();
     if (!ref) throw new Error(t("player.noOtherSource"));
     playbackReturn.current = capturePlaybackReturn({ kind: "catalog", key: `${ref.type}:${ref.id}` });
@@ -4392,7 +4392,7 @@ export function App() {
   };
   /** The same switch for the second player, which is opened on one row of a title and replaces
    *  that row alone: the library player on screen behind it is never touched. */
-  const switchAlternativeSource = (stream: Stream, positionSeconds: number): void => {
+  const switchAlternativeSource = (stream: Stream, positionSeconds: number | undefined): void => {
     if (!alternative?.catalogue) throw new Error(t("player.noOtherSource"));
     const catalogue = alternative.catalogue;
     setAlternative((value) => value ? { ...value, stream, at: positionSeconds } : value);

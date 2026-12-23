@@ -79,7 +79,8 @@ export interface PlayerSources {
   onOpen: () => void;
   /** Starts another source at the position the one on screen reached. The position is 0 when the
    *  playing length says the new source cannot hold it. */
-  onSwitch: (stream: Stream, positionSeconds: number) => Promise<void> | void;
+  /** No position means the saved one: the source left never got as far as reading it. */
+  onSwitch: (stream: Stream, positionSeconds: number | undefined) => Promise<void> | void;
 }
 
 interface Props { /** The title a television is asked for; a library file or a media-server version names itself. */
@@ -1226,6 +1227,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
       ? { sourceId: stream.sourceId, addonSubtitle: handoff.addonSubtitle, addonSubtitleIndex: handoff.addonSubtitleIndex }
       : null;
     setError(""); setUserPaused(false); setPlaybackFailed(false); setBuffering(true); setTime(0); setDuration(0); setOffset(0); setScrub(null); setSession(null); setAddonSubtitle(handoffSubtitle); updateReplay(null);
+    intendedStartRef.current = startAtSeconds;
     timeRef.current = 0; offsetRef.current = 0; startInsideRef.current = 0; probeDurationRef.current = 0; seekingRef.current = false; pendingSeekRef.current = null; seekBeganAtRef.current = null; seekResumedAtRef.current = null;
     reportRef.current = { position: 0, duration: 0 }; setResumedFrom(0);
     stallsRef.current = []; stallAdviceEpochRef.current += 1; setQualityHint(null); setSpeedHint(false); setDownloadState("idle");
@@ -1246,6 +1248,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
       // from the store the title keeps.
       const from = startAtSeconds !== undefined ? Math.max(0, startAtSeconds) : initialPlaybackPosition(saved, null, fromBeginning);
       if (from) setResumedFrom(from);
+      intendedStartRef.current = from;
       startUnderstoodRef.current = audioPreferenceRef.current;
       const requested = playbackCapabilities();
       return { created: await api.startPlayback(stream, requested.capabilities, from, addonSubtitles.map((item) => item.subtitleId), {
@@ -2382,7 +2385,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
   const chooseSource = async (next: Stream) => {
     // One switch at a time, and the row already on screen is not a switch at all.
     if (!sources || sourceBusy !== null || isPlayingRow(next)) return;
-    const at = duration > 0 && timeRef.current > duration ? 0 : timeRef.current;
+    // Before anything plays there is no position yet, only the one the start was asked for.
+    const at = sessionRef.current ? (duration > 0 && timeRef.current > duration ? 0 : timeRef.current) : intendedStartRef.current;
     setSourceBusy(next.sourceId);
     setSourceFailure("");
     switchedRef.current = { row: next, at, renewed: false };
@@ -2395,7 +2399,9 @@ export function Player({ tvTitle = null, previousTitle, onPrevious, nextTitle, n
   };
   /** The row the viewer last switched to, so a start refused for an expired id can look it up in a
    *  fresh list once instead of failing on a row the panel held too long. */
-  const switchedRef = useRef<{ row: Stream; at: number; renewed: boolean } | null>(null);
+  const switchedRef = useRef<{ row: Stream; at: number | undefined; renewed: boolean } | null>(null);
+  /** Where the current start was asked to begin; undefined until the saved position is known. */
+  const intendedStartRef = useRef<number | undefined>(undefined);
 
 
   const tv = useLiveTv();

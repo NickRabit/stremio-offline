@@ -1,4 +1,6 @@
 import { connectivity, isOfflineError, OfflineError } from "./connectivity.js";
+import { isIP } from "node:net";
+import { addressRefusal } from "./address-policy.js";
 import { AppError, messageKeyOf } from "./errors.js";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -24,7 +26,7 @@ import { internalUrl, redactMediaText } from "./internal-url.js";
 import { mediaResources } from "./media-resources.js";
 import { retryAfterMs } from "./outbound.js";
 import {
-  classifyFailure, describeFailure, expectedSize, HttpSourceError, IncompleteDownloadError, parseContentRange,
+  classifyFailure, connectionLost, describeFailure, expectedSize, HttpSourceError, IncompleteDownloadError, parseContentRange,
   retryDelayMs, SourceError, StorageError, storageHeadroom, storageMessage, storageResumeNeed,
 } from "./download-policy.js";
 import { isRetryableDebridFailure, type DebridAdvance } from "./debrid.js";
@@ -903,6 +905,18 @@ function parseQueueJobs(parsed: unknown): DownloadJob[] {
  *  could not be asked. The job waits for the connection instead of failing over it. */
 const assertAnswerCounts = (outcome: string) => {
   if (connectivity.state === "offline" && (outcome === "noMatch" || outcome === "temporaryFailure")) throw new OfflineError();
+};
+
+const HOME_NAME = /^[^.]+$|\.(?:local|localdomain|lan|home|internal|arpa)$/i;
+
+/** Whether a job's bytes come over the internet, so that an outage of it explains a lost connection.
+ *  A media server may be on either side; waiting for it costs nothing. */
+const beyondHome = (job: DownloadJob): boolean => {
+  if (job.remoteDownload) return true;
+  try {
+    const host = new URL(job.stream?.url ?? "").hostname.replace(/^\[|\]$/g, "");
+    return isIP(host) ? addressRefusal(host, { allowLan: false, allowLoopback: false }) === undefined : !HOME_NAME.test(host);
+  } catch { return false; }
 };
 
 export class DownloadQueue {
@@ -3076,11 +3090,10 @@ export class DownloadQueue {
   }
 
   /** Providers with a job waiting for its next try. The others of the same provider wait with it:
-   *  in an outage each of them would only spend its own tries, and fail with it. A wait for the
-   *  server's own connection spends none and says nothing about the provider, so it holds up nobody. */
+   *  in an outage each of them would only spend its own tries, and fail with it. */
   private resting(now: number): Set<string> {
     return new Set(this.jobs
-      .filter((job) => job.status === "queued" && !this.active.has(job.id) && (job.notBefore ?? 0) > now && job.errorKey !== "err.offline")
+      .filter((job) => job.status === "queued" && !this.active.has(job.id) && (job.notBefore ?? 0) > now)
       .map((job) => this.provider(job)));
   }
 
@@ -3575,6 +3588,7 @@ export class DownloadQueue {
           delete job.travelCursor;
           delete job.travelTemporaryFailures;
           delete job.travelBudgetAttempts;
+          assertAnswerCounts("noMatch");
           job.status = "failed";
           job.speed = 0;
           this.setError(job, "No matching source was found.", "err.noMatchingSource");
@@ -3660,6 +3674,7 @@ export class DownloadQueue {
           delete job.rulesCursor;
           delete job.rulesTemporaryFailures;
           delete job.rulesBudgetAttempts;
+          assertAnswerCounts("noMatch");
           job.status = "failed";
           job.speed = 0;
           if (budgetAttempts !== undefined) {
@@ -4849,7 +4864,8 @@ export class DownloadQueue {
       } else if (kind === "storage") {
         if (job.sourceAdmission && job.stream) await this.discardProfileSelection(job, false);
         await this.haltForStorage(storageMessage(error));
-      } else if (isOfflineError(error)) {
+      } else if (isOfflineError(error) || (connectivity.state === "offline" && kind === "transient"
+        && !(error instanceof HttpSourceError) && connectionLost(error, { stalled }) && beyondHome(job))) {
         // No source is to blame for the server's own connection, so nothing is spent on it.
         if (job.sourceAdmission && job.stream) await this.discardProfileSelection(job, false);
         const offline = new OfflineError();

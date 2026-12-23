@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { connectivity } from "./connectivity.js";
 import { DownloadQueue, REMOTE_DOWNLOAD_MARKER, type RemoteDownloadBackend } from "./downloads.js";
 import { flushLog, initLogger, readLog } from "./logger.js";
 import { relativeWithin, type LibraryRecord } from "./libraries.js";
@@ -975,4 +976,25 @@ test("a native original without a known extension is refused instead of mislabel
     assert.deepEqual(h.queue.list(), []);
     assert.equal(h.remote.calls.length, 0);
   } finally { await close(h); }
+});
+
+test("a copy from a media server waits out an internet outage instead of failing", async () => {
+  const h = await harness();
+  connectivity.useResolver(async () => { throw Object.assign(new Error("no answer"), { code: "EAI_AGAIN" }); });
+  connectivity.recordLookupFailure("addon.example", "EAI_AGAIN");
+  try {
+    await waitFor(h.queue, () => connectivity.state === "offline");
+    const ref = reference();
+    h.remote.openError = new MediaServerError("unavailable", "The media server could not be reached.");
+    await h.queue.add("Movie", sealedStream(ref, h.remote.body.length), undefined, settings, OWNER, ref);
+    await waitFor(h.queue, () => h.remote.calls.length >= 6);
+    assert.notEqual(h.queue.list()[0]!.status, "failed");
+    assert.equal(h.queue.list()[0]!.retryCount ?? 0, 0);
+    h.remote.openError = undefined;
+    await waitFor(h.queue, () => h.queue.list()[0]!.status === "completed");
+  } finally {
+    connectivity.reset();
+    connectivity.useResolver(undefined);
+    await close(h);
+  }
 });
