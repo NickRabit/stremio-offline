@@ -5,7 +5,9 @@ import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
@@ -24,12 +26,17 @@ fun Modifier.gridFocusGroup(): Modifier = focusProperties {
 @Composable
 fun SettleOnReturn(grid: LazyGridState, returns: Int, key: String?) {
   val seen = remember(grid) { returns }
-  LaunchedEffect(grid, returns) { if (returns != seen && key != null) grid.settleOn(key) }
+  val selected by rememberUpdatedState(key)
+  LaunchedEffect(grid, returns) {
+    // A key pressed meanwhile moved the selection on, and the grid follows that one by itself.
+    if (returns != seen && key != null) grid.settleOn(key) { selected == key }
+  }
 }
 
-private suspend fun LazyGridState.settleOn(key: String) {
+private suspend fun LazyGridState.settleOn(key: String, wanted: () -> Boolean) {
   repeat(2) { awaitFrame() }
   snapshotFlow { isScrollInProgress }.first { !it }
+  if (!wanted()) return
   val card = layoutInfo.visibleItemsInfo.firstOrNull { it.key == key } ?: return
   val below = card.offset.y + card.size.height - (layoutInfo.viewportEndOffset - layoutInfo.afterContentPadding)
   val above = card.offset.y - layoutInfo.viewportStartOffset
