@@ -301,6 +301,30 @@ class RemoteLibraryViewModelTest {
   }
 
   @Test
+  fun `a level opened as the half comes into view is read once`() = runTest(dispatcher) {
+    val api = FakeRemoteApi()
+    api.episodePages["s1|"] = page(listOf(item("e1")))
+    val gate = CompletableDeferred<Unit>()
+    api.episodeGates["s1"] = gate
+    val vm = RemoteLibraryViewModel(api)
+
+    vm.openSeries("rlibA", "Shows", "jellyfin", RemoteItemDto(id = "s1", name = "Show", type = "series"))
+    runCurrent()
+    vm.onShown()
+    runCurrent()
+    gate.complete(Unit)
+    advanceUntilIdle()
+    assertEquals(1, api.episodeRequests.size)
+    assertEquals(listOf("e1"), state(vm).items.map { it.id })
+
+    // Coming back later still reads the level again.
+    vm.onHidden()
+    vm.onShown()
+    advanceUntilIdle()
+    assertEquals(2, api.episodeRequests.size)
+  }
+
+  @Test
   fun `a mixed library browses folders and a movie library browses titles`() = runTest(dispatcher) {
     val api = FakeRemoteApi()
     api.pages[""] = page(listOf(item("a")))
