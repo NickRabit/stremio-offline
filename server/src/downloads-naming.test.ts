@@ -269,3 +269,91 @@ test("a failed final rename leaves no empty placeholder at the target", async ()
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+const VTT = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nAhoj\n";
+const SUBTITLES = {
+  srt: "1\n00:00:01,000 --> 00:00:02,000\nAhoj\n",
+  vtt: VTT,
+  ass: "[Script Info]\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Ahoj\n",
+};
+
+/** One film with Czech addon subtitles, downloaded into a folder that already holds `beside`. */
+async function downloadFilm(subtitle: string | Buffer, options: { beside?: Record<string, string>; subtitleMode?: "optional" | "required"; during?: (folder: string) => Promise<void> } = {}) {
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const { server, port } = await listen(async (req, res) => {
+    if (req.url === "/film.sub") return void res.writeHead(200, { "content-type": "text/plain" }).end(subtitle);
+    res.writeHead(200, { "content-length": "4096", "content-type": "video/x-matroska" });
+    res.write(Buffer.alloc(2048, 1));
+    await gate;
+    res.end(Buffer.alloc(2048, 2));
+  });
+  const { directory, queue, downloads } = await tempQueue();
+  const folder = path.join(downloads, "Film");
+  try {
+    await mkdir(folder, { recursive: true });
+    for (const [name, text] of Object.entries(options.beside ?? {})) await writeFile(path.join(folder, name), text);
+    queue.setResolver(async () => ({
+      stream: { url: `http://127.0.0.1:${port}/film.mkv`, addonKey: "source" },
+      subtitle: { url: `http://127.0.0.1:${port}/film.sub`, lang: "cs" },
+      resolution: { checkedCandidates: 1, audioLanguage: "en", audioTrack: 0, subtitleLanguage: "cs", subtitleSource: "addon", subtitleStatus: "ready" },
+      settings: defaultDownloadSettings(),
+    }));
+    await queue.addPending("Film", { type: "movie", videoId: "tt1", selection: {
+      addonKeys: ["source"], sourceStrategy: "priority", audioLanguage: "en", subtitleMode: options.subtitleMode ?? "required",
+      subtitleLanguage: "cs", targetSettings: defaultDownloadSettings().movie,
+    } }, { kind: "movie", title: "Film" });
+    const settled = () => ["completed", "failed"].includes(queue.list()[0].status) || queue.list()[0].errorKey === "err.sourceFailedTryingNext";
+    await waitFor(queue, () => settled() || existsSync(path.join(folder, "Film.mkv.part")), 10_000);
+    await options.during?.(folder);
+    release();
+    await waitFor(queue, settled);
+    const files: Record<string, string> = {};
+    for (const name of await readdir(folder)) if (!/\.(?:mkv|mp4)$/.test(name)) files[name] = await readFile(path.join(folder, name), "utf8");
+    return { job: queue.list()[0], names: (await readdir(folder)).sort(), files };
+  } finally {
+    release();
+    await queue.stop(); server.close(); await rm(directory, { recursive: true, force: true });
+  }
+}
+
+for (const [format, text] of Object.entries(SUBTITLES)) {
+  test(`downloaded ${format} subtitles leave those of another video with the same name alone`, async () => {
+    const { job, names, files } = await downloadFilm(text, { beside: { "Film.mp4": "another film", "Film.cs.vtt": "corrected by hand" } });
+    assert.equal(job.status, "completed", job.error);
+    assert.equal(job.target, `${LIBRARY_ID}/Film/Film (2).mkv`);
+    assert.deepEqual(names, ["Film (2).cs.vtt", "Film (2).mkv", "Film.cs.vtt", "Film.mp4"]);
+    assert.equal(files["Film.cs.vtt"], "corrected by hand");
+    assert.match(files["Film (2).cs.vtt"]!, /Ahoj/);
+  });
+}
+
+test("a film looks for a name that is free for its subtitles as well", async () => {
+  const { job, names } = await downloadFilm(SUBTITLES.srt, { beside: { "Film.cs.vtt": "one", "Film (2).cs.vtt": "two" } });
+  assert.equal(job.status, "completed", job.error);
+  assert.deepEqual(names, ["Film (2).cs.vtt", "Film (3).cs.vtt", "Film (3).mkv", "Film.cs.vtt"]);
+});
+
+test("a download takes back the subtitles a crash let it publish before its film", async () => {
+  const published = await downloadFilm(SUBTITLES.srt);
+  assert.deepEqual(published.names, ["Film.cs.vtt", "Film.mkv"]);
+  for (const left of [published.files["Film.cs.vtt"]!, ""]) {
+    const again = await downloadFilm(SUBTITLES.srt, { during: (folder) => writeFile(path.join(folder, "Film.cs.vtt"), left) });
+    assert.equal(again.job.status, "completed", again.job.error);
+    assert.deepEqual(again.names, ["Film.cs.vtt", "Film.mkv"]);
+    assert.deepEqual(again.files, published.files);
+  }
+});
+
+test("subtitles that grow over the size a library reads are not kept", async () => {
+  // Two bytes a letter once it is UTF-8: what fits on the way in does not fit on the disk.
+  const cue = Buffer.concat([Buffer.from("1\n00:00:01,000 --> 00:00:02,000\n"), Buffer.alloc(400, 0xf9), Buffer.from("\n\n")]);
+  const long = Buffer.concat(Array.from({ length: Math.floor(1_900_000 / cue.length) }, () => cue));
+  const optional = await downloadFilm(long, { subtitleMode: "optional" });
+  assert.equal(optional.job.status, "completed", optional.job.error);
+  assert.equal(optional.job.resolution?.subtitleStatus, "missing");
+  assert.deepEqual(optional.names, ["Film.mkv"]);
+  const required = await downloadFilm(long);
+  assert.match(required.job.error ?? "", /too large/);
+  assert.deepEqual(required.names, []);
+});
