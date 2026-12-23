@@ -541,7 +541,7 @@ and only those they can write to appear in the folder browser.
 ## Backing up the configuration
 
 **Settings → Backup** can export the configuration to JSON and import it later. An administrator finds it there. The
-backup holds app settings, installed addons with their order, state and save
+file holds app settings, installed addons with their order, state and save
 rules, source selection rules, media servers without their sign-ins, and that
 administrator's own preferences. It does **not** hold the accounts, the media library, or watch history; for those
 see [Backing up and restoring](backup.md).
@@ -552,9 +552,21 @@ at one with the same name and type, and falls back to the default for anything
 it cannot place. The count it reports afterwards is how many references had to
 move.
 
-Personalized addon URLs and the Real-Debrid API token are stored in the file in
-the clear — treat it as a password. Import replaces the current configuration
-and re-checks every manifest before saving.
+**What the file holds** offers three kinds:
+
+| Kind | Secrets | Can be imported |
+| --- | --- | --- |
+| Everything, readable | In the clear: addon addresses with whatever keys are in them, the Real-Debrid token, the TMDB and MDBList keys, the Trakt client ID. Treat the file as a password. | Yes |
+| Everything, locked with a password | Encrypted with the password you type, at least eight characters. Nobody can recover a forgotten one. | Yes, it asks for the password |
+| For sharing, without secrets | Left out | No |
+
+The last one is for a question on a forum or a bug report. The names and folders of
+your libraries, names of lists and filters, and the names and addresses of media
+servers are left out as well. The domain of each addon stays, because that is usually
+what the question is about. Look through the file before you post it anyway.
+
+Import replaces the current configuration and re-checks every manifest before
+saving.
 
 ## Queue browsing
 

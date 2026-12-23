@@ -77,7 +77,14 @@ const mount = async (value: TitleRow = row, currentTitle?: { type: "movie"; id: 
   await vi.waitFor(() => expect(api.catalogPage).toHaveBeenCalled());
 };
 
-const trigger = async (observer = RecordingIntersectionObserver.instances.at(-1)!) => {
+/** The observer follows the render that shows the cards, so on a busy machine it can come later. */
+const watching = () => vi.waitFor(() => {
+  const observer = RecordingIntersectionObserver.instances.at(-1);
+  if (!observer?.elements.size) throw new Error("nothing is observed yet");
+  return observer;
+});
+const trigger = async (given?: RecordingIntersectionObserver) => {
+  const observer = given ?? await watching();
   await act(async () => {
     observer.callback([{ isIntersecting: true } as IntersectionObserverEntry], observer as unknown as IntersectionObserver);
     await Promise.resolve();

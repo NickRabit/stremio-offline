@@ -14,6 +14,7 @@ const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 const notificationStub = (url: string) => {
+  if (url === "/api/backups") return Promise.resolve(json({ schedule: "weekly", kept: 4, folder: "/data/backups", running: false, backups: [] }));
   if (url === "/api/notifications/settings") {
     return Promise.resolve(json({ available: false, prefs: {}, destinations: [], channels: { ntfy: false }, admin: false }));
   }

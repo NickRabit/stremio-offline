@@ -37,7 +37,7 @@ smaller sources away from home (0.7.283), automatic subtitle timing (0.7.287),
 a custom zoom (0.7.293), playing on the television from a phone (0.7.296) and
 watching together (0.8.0) have shipped. On 2026-12-23 the owner asked for the
 designs of the two approved features that remained, NFO files and styled ASS/SSA
-subtitles. Reading NFO files is implemented (0.8.6); writing them and styled
+subtitles. Reading NFO files is implemented (0.8.9); writing them and styled
 subtitles are not. The other **Proposed** rows have no order.
 The rows marked **Proposed** come from a comparison with Plex, Jellyfin, Emby,
 Stremio and Nuvio on 2026-11-05, extended on 2026-11-18, 2026-11-29 and 2026-12-03 (see
@@ -76,7 +76,7 @@ metadata store, or scheduler for each platform.
 | Implemented | Dialogue boost and remote bitrate cap | Dialogue boost and loudness levelling in the web player, per device, through Web Audio in the browser, so the server transcodes nothing for them (a stream above six channels is converted only when the viewer asks); a bitrate limit for viewers outside the administrator's home networks, an instance default with a per-account override, shown on the TV's Quality button (0.7.282). Still open: splitting the TV's night audio into the same two switches. See [Player extras](#player-extras) and [the design](dialogue-boost-remote-cap-spec.md). |
 | Implemented | Player and interface polish | The finish time in the player on the web, desktop and Android TV; seeking on the TV that grows while a direction is held (taps stay 10 s); an account setting on the TV that blurs the stills of unwatched episodes; and a per-device interface size of 100 to 150 % on the web and desktop. See [Player and interface polish](#player-and-interface-polish). |
 | Implemented | Smaller sources outside the home network | Away from home, playback ranks and picks addon sources by a second order, "away from home", set for the account and overridable per device, with "the same as at home" as the default for both, so nothing changes until someone chooses one. When that order leaves nothing to start, Play takes what the home order would have picked, and the bitrate cap's conversion stays the fallback. Downloads and follows keep the account's rules. Web and Android TV; the server tells a client where it is. Shipped in 0.7.283. See [Player extras](#player-extras) and the [design](source-rule-away-spec.md). |
-| Implemented | Reading NFO files | **Read NFO files** per library, off by default: the scan identifies a title by the id in the `.nfo` file Jellyfin, Emby or Kodi left beside it, checked against the file and the video, and writes nothing to the media folders (0.8.6). See [NFO files](library-metadata.md#nfo-files) and the [specification](nfo-files-spec.md). |
+| Implemented | Reading NFO files | **Read NFO files** per library, off by default: the scan identifies a title by the id in the `.nfo` file Jellyfin, Emby or Kodi left beside it, checked against the file and the video, and writes nothing to the media folders (0.8.9). See [NFO files](library-metadata.md#nfo-files) and the [specification](nfo-files-spec.md). |
 | Proposed | Writing NFO files | Write an `.nfo` file after a match a person confirmed, so it survives a reinstall and Jellyfin or Emby on the same NAS agrees. Approved by the owner on 2026-12-19, off by default; not designed. See [NFO files](#nfo-files). |
 | Implemented | More ratings | Rotten Tomatoes, Metacritic and Letterboxd beside IMDb and TMDB, through MDBList (0.7.215). The key lives in Settings → Services, and the ratings show on web, desktop and Android TV detail. |
 | Implemented | Automatic subtitle timing | A per-account setting, off by default, that times a chosen subtitle to the speech of a library file: the server measures 4 × 5 minutes of the audio once per subtitle, file and audio track, keeps the answer, and serves the subtitle shifted and, for a frame-rate mismatch, stretched. The manual timing stays on top, with Undo for the automatic one. Web and Android TV, 0.7.287. Not yet: addon and media-server sources. See [Subtitles](#subtitles) and [the design](subtitle-sync-spec.md). |
@@ -615,13 +615,29 @@ write only changed rows. The one-time imports move old JSON files to
 moved to SQLite in #685. Library operations and scan progress also stay in JSON.
 
 The [decision record](adr/0001-sqlite-storage.md) owns runtime and cutover
-contracts, and [Backup](backup.md) describes stopped-instance backup and restore.
+contracts, and [Backup](backup.md) describes backup and restore.
 An existing database that cannot be opened blocks startup; it never silently
-falls back to stale JSON. Online backup is still deferred. Packaged
+falls back to stale JSON. Online backup shipped in 0.8.8; what is left of it is in
+[Backups](#backups). Packaged
 Windows/Linux Electron verification remains open in the decision record.
 SQLite does not replace filesystem journals or make separate domain mutations
 one transaction. Further migration needs measured benefit; the file-fingerprint
 feature can now build on this storage.
+
+### Backups
+
+The server backs itself up on a schedule while it runs, and the settings export can
+be locked with a password or made without secrets (0.8.8). What would make it better,
+in this order:
+
+1. **Say when a backup failed.** The settings page shows it, but nobody opens that
+   page. Use the existing administrator notifications.
+2. **Restore from the app.** Pick a backup, check its version and database, take a
+   safety copy of what is there, and restart into it. Restoring is a manual copy today.
+3. **Look before importing settings.** Show what an import would change before
+   anything is written.
+4. **Download a backup** as one encrypted file, for servers without another disk. It
+   needs a streamed archive, because the export's format encrypts in memory.
 
 ### Major dependency updates
 
@@ -1885,13 +1901,13 @@ Deliver in these boundaries:
    replacement and cleanup; metadata binding after an external rename or a
    vanished file. Explicit preconditions, no swallowed errors, no success shown
    for a failure, and a domain-layer regression test for each case found.
-5. **Backup scope, written down.** *(Instance backup guide shipped as [backup.md](backup.md); the settings import preview below is still open.)* `backup.ts` exports settings and addons and
+5. **Backup scope, written down.** *(Guide shipped as [backup.md](backup.md), online backups and the locked and secret-free export in 0.8.8; the settings import preview is still open, see [Backups](#backups).)* `backup.ts` exports settings and addons and
    remaps library roots; it deliberately carries neither accounts nor media.
    Document which state must be preserved (favourites, resume state, metadata
    bindings, download settings), which is verified rebuildable cache, and how
    addon URL secrets are handled. The target is a restore preview that
-   validates before mutation. A full-instance restore remains a separate,
-   undesigned operation.
+   validates before mutation. A full-instance restore from the app is a separate
+   operation and has no design yet.
 
 **Follow/queue reconciliation:** preserve the newly shipped owner-aware policy,
 reserved episode intents, adoption of manual jobs and completion/removal guards.
