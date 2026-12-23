@@ -3,6 +3,8 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 import { constants as fsConstants } from "node:fs";
 import { lstat, open, stat } from "node:fs/promises";
 import path from "node:path";
+import { promisify } from "node:util";
+import { gzip } from "node:zlib";
 import {
   addonInstallationActive,
   addonInstallationSid,
@@ -46,11 +48,12 @@ import { HOME_BUILTIN_LABELS, withEpisodeNaming, type HomeCard, type BuiltinHome
 import { homeCatalogExtras } from "../home-catalogs.js";
 import { uiText } from "../notifications/render.js";
 import { normalizeLanguage, stremioLanguage, UI_LANGUAGES } from "../language.js";
+import { heightFromListing } from "../source-addon-evidence.js";
 import { sourceVideoFacts } from "../source-rule-verdict.js";
+import { acceptedEncodings } from "../static-assets.js";
 import { subtitleVtt } from "../subtitle-text.js";
 import { matchFactor, spendFactor } from "../two-factor.js";
 import { audioLabel, heightLabel, rangeLabel, sourceFactsLine, sourceLanguagesLine, videoCodecLabel } from "../tv-source-label.js";
-import { heightFromListing } from "../source-addon-evidence.js";
 import type { AddonRecord, CatalogDefinition, MetaItem, PublicStream, StreamItem } from "../types.js";
 import { findUserById, twoFactorSetupRequired, USER_ID, type UserRecord } from "../users.js";
 import { clientAddress } from "../client-address.js";
@@ -119,6 +122,8 @@ const readSubtitleFile = async (target: string): Promise<Buffer | undefined> => 
     await handle.close().catch(() => undefined);
   }
 };
+const gzipAsync = promisify(gzip);
+const COMPRESS_FROM_BYTES = 8 * 1024;
 const ADDON_TRANSFER_CHECK_MS = 5_000;
 const REMOTE_PAGE_TTL_MS = 30 * 60_000;
 const REMOTE_PAGE_LIMIT = 2_000;
@@ -587,6 +592,19 @@ const notFound = (res: express.Response) => {
 const mediaNotFound = (res: express.Response) => {
   addonHeaders(res);
   res.status(404).setHeader("content-length", "0").end();
+};
+
+/** Rows and episode lists repeat themselves: a hundred films or a long series shrink to a
+ *  fraction, which a TV on Wi-Fi or away from home notices. */
+const sendJson = async (req: express.Request, res: express.Response, value: unknown): Promise<void> => {
+  const body = Buffer.from(JSON.stringify(value));
+  res.type("json");
+  if (body.length < COMPRESS_FROM_BYTES) return void res.send(body);
+  res.vary("Accept-Encoding");
+  if (!acceptedEncodings(req.get("accept-encoding")).includes("gzip")) return void res.send(body);
+  const packed = await gzipAsync(body, { level: 1 });
+  res.setHeader("content-encoding", "gzip");
+  res.send(packed);
 };
 
 const configuredBase = (value: string | undefined): string | undefined => {
@@ -1852,7 +1870,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
         const library = parsed ? libraryFor(finalLibraries, parsed.libraryId) : undefined;
         return Boolean(parsed && library && !deps.nestedHidden(library, parsed.relative, finalViewer));
       };
-      return res.json({ metas: metas
+      return sendJson(req, res, { metas: metas
         .filter((entry) => (entry.libraryKey === undefined || stillVisible(entry.libraryKey))
           // A media-server title needs one of its libraries still visible.
           && (entry.remoteLibraryIds === undefined
@@ -1930,7 +1948,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
           );
         }
       }
-      return res.json({ metas });
+      return sendJson(req, res, { metas });
     }
 
     const addonCatalog = ADDON_CATALOGUE_ID.exec(targetCatalogId);
@@ -1980,7 +1998,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
         || !readAddonInstallationAccount(store, currentInstall, { addonKey })) {
         return res.json({ metas: [] });
       }
-      return res.json({ metas: items.map((item) => tvMeta(item, base, currentInstall, addonKey, false)) });
+      return sendJson(req, res, { metas: items.map((item) => tvMeta(item, base, currentInstall, addonKey, false)) });
     }
     const catalog = /^lib\.(lib_[0-9a-f]{8})\.(movie|series)$/.exec(targetCatalogId);
     if (!catalog || (type !== "movie" && type !== "series") || catalog[2] !== type) return res.json({ metas: [] });
@@ -2041,7 +2059,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
         ...(row.title.description ? { description: row.title.description } : {}),
       });
     }
-    return res.json({ metas });
+    return sendJson(req, res, { metas });
   });
   app.get("/tv-addon/:bearer/catalog/:type/:catalog.json", catalogRoute);
   app.get("/tv-addon/:bearer/catalog/:type/:catalog/:extra.json", catalogRoute);
@@ -2160,7 +2178,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       }
       current = remoteAccessCurrent(deps, snapshot);
       if (!current) return res.json({ meta: null });
-      return res.json({ meta: remoteDetailMeta(base, current, library, detail.item, type as "movie" | "series", videos) });
+      return sendJson(req, res, { meta: remoteDetailMeta(base, current, library, detail.item, type as "movie" | "series", videos) });
     }
     if (addonMeta) {
       const viewer: Viewer = { id: install.id, role: install.role };
@@ -2180,7 +2198,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
         return res.json({ meta: null });
       }
       const owner = ownerOfId(mirroredAddons(currentInstall), type, id);
-      return res.json({ meta: meta ? tvMeta(meta, base, currentInstall, owner?.key, true) : null });
+      return sendJson(req, res, { meta: meta ? tvMeta(meta, base, currentInstall, owner?.key, true) : null });
     }
     const viewer: Viewer = { id: install.id, role: install.role };
     const title = await resolveSoff(viewer, id.slice(5), type as "movie" | "series").catch(() => undefined);
@@ -2218,7 +2236,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
         released: file.modified,
       });
     }
-    return res.json({ meta: {
+    return sendJson(req, res, { meta: {
       id,
       type,
       name: title.name,
@@ -2839,7 +2857,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
         },
       });
     }
-    return res.json({ streams: listed });
+    return sendJson(req, res, { streams: listed });
   }));
 
   const relistedSource = async (

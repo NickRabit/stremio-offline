@@ -3109,6 +3109,29 @@ test("a meta resource without its own prefixes inherits the manifest's", async (
   assert.ok(manifest.idPrefixes.includes("plain:"), JSON.stringify(manifest.idPrefixes));
 });
 
+test("a large answer travels compressed to a client that takes it", async (t) => {
+  const harness = await mount({
+    addonCatalog: async () => Array.from({ length: 100 }, (_, index) => ({
+      id: `example:${index}`, type: "movie", name: `Film ${index}`, description: "A quiet town and an old secret. ".repeat(10),
+    })),
+  });
+  t.after(harness.close);
+  harness.addons.push(catalogueAddon("example", "Example", [ADULT]));
+  const bearer = bearerOf(await issue(harness, ADULT));
+  const large = `${harness.base}/tv-addon/${bearer}/catalog/movie/${addonCatalogueId("example", "popular")}.json`;
+  const packed = await fetch(large, { headers: { "accept-encoding": "gzip" } });
+  assert.equal(packed.headers.get("content-encoding"), "gzip");
+  assert.equal(packed.headers.get("vary"), "Accept-Encoding");
+  assert.match(packed.headers.get("content-type") ?? "", /^application\/json/);
+  const plain = await fetch(large, { headers: { "accept-encoding": "identity" } });
+  assert.equal(plain.headers.get("content-encoding"), null);
+  const body = await plain.text();
+  assert.equal(await packed.text(), body);
+  assert.ok(Number(packed.headers.get("content-length")) < body.length / 5);
+  const small = await fetch(`${harness.base}/tv-addon/${bearer}/stream/movie/tt1.json`, { headers: { "accept-encoding": "gzip" } });
+  assert.equal(small.headers.get("content-encoding"), null, "a short answer is not worth the work");
+});
+
 test("a source list leaves time to reach the TV before the TV gives up", async (t) => {
   let within: number | undefined;
   const harness = await mount({
