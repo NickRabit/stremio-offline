@@ -2207,6 +2207,7 @@ export const it: Catalog = {
   "err.mediaServerRestricted": "Questo account del server multimediale ha restrizioni non supportate.",
   "err.mediaServerAddressNotAllowed": "Questo indirizzo è nella rete locale o su questo computer. Consentilo nel modulo e riprova.",
   "err.mediaServerUrlInvalid": "Inserisci l'indirizzo completo del server, con http:// o https://.",
+  "err.mediaServerNotThere": "Nessun server multimediale risponde a questo indirizzo. Controllate l’indirizzo e la porta.",
   "err.mediaServerTooOld": "Il server multimediale è troppo vecchio. Aggiornalo e riprova.",
   "err.mediaServerOpenAccess": "Il server multimediale consente l'accesso da questo indirizzo senza accesso. Rimuovilo dall'elenco delle reti autorizzate senza autenticazione.",
   "err.plexSignInExpired": "Il codice di accesso è scaduto. Ricomincia.",

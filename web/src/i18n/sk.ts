@@ -2209,6 +2209,7 @@ export const sk: Catalog = {
   "err.mediaServerRestricted": "Tento účet mediálneho serveru má nepodporované obmedzenia.",
   "err.mediaServerAddressNotAllowed": "Táto adresa je v miestnej sieti alebo na tomto počítači. Povoľte ju vo formulári a skúste to znova.",
   "err.mediaServerUrlInvalid": "Zadajte celú adresu servera vrátane http:// alebo https://.",
+  "err.mediaServerNotThere": "Na tejto adrese žiadny mediálny server neodpovedá. Skontrolujte adresu a port.",
   "err.mediaServerTooOld": "Mediálny server je príliš starý. Aktualizujte ho a skúste to znova.",
   "err.mediaServerOpenAccess": "Mediálny server púšťa túto adresu bez prihlásenia. Odstráňte ju zo zoznamu sietí, ktoré server púšťa bez overenia.",
   "err.plexSignInExpired": "Prihlasovací kód vypršal. Začnite znova.",

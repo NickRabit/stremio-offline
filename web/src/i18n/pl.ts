@@ -2209,6 +2209,7 @@ export const pl: Catalog = {
   "err.mediaServerRestricted": "To konto serwera multimediów ma nieobsługiwane ograniczenia.",
   "err.mediaServerAddressNotAllowed": "Ten adres jest w sieci lokalnej lub na tym komputerze. Zezwól na niego w formularzu i spróbuj ponownie.",
   "err.mediaServerUrlInvalid": "Podaj pełny adres serwera, łącznie z http:// lub https://.",
+  "err.mediaServerNotThere": "Pod tym adresem nie odpowiada żaden serwer multimediów. Sprawdź adres i port.",
   "err.mediaServerTooOld": "Serwer multimediów jest zbyt stary. Zaktualizuj go i spróbuj ponownie.",
   "err.mediaServerOpenAccess": "Serwer multimediów wpuszcza ten adres bez logowania. Usuń go z listy sieci dozwolonych bez uwierzytelniania.",
   "err.plexSignInExpired": "Kod logowania wygasł. Zacznij ponownie.",

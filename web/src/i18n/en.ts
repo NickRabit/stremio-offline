@@ -2293,6 +2293,7 @@ export const en = {
   "err.mediaServerRestricted": "This media-server account has unsupported restrictions.",
   "err.mediaServerAddressNotAllowed": "That address is on the local network or this computer. Allow it in the form and try again.",
   "err.mediaServerUrlInvalid": "Enter the whole server address, including http:// or https://.",
+  "err.mediaServerNotThere": "No media server answers at that address. Check the address and the port.",
   "err.mediaServerTooOld": "The media server is too old. Update it and try again.",
   "err.mediaServerOpenAccess": "The media server lets this address in without sign-in. Remove it from the server's list of networks allowed without authorisation.",
   "err.plexSignInExpired": "The sign-in code expired. Start again.",

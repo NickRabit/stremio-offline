@@ -2207,6 +2207,7 @@ export const es: Catalog = {
   "err.mediaServerRestricted": "Esta cuenta del servidor multimedia tiene restricciones no compatibles.",
   "err.mediaServerAddressNotAllowed": "Esa dirección está en la red local o en este equipo. Permítala en el formulario e inténtelo de nuevo.",
   "err.mediaServerUrlInvalid": "Introduzca la dirección completa del servidor, con http:// o https://.",
+  "err.mediaServerNotThere": "Ningún servidor multimedia responde en esa dirección. Compruebe la dirección y el puerto.",
   "err.mediaServerTooOld": "El servidor multimedia es demasiado antiguo. Actualícelo e inténtelo de nuevo.",
   "err.mediaServerOpenAccess": "El servidor multimedia permite el acceso desde esta dirección sin iniciar sesión. Elimínela de la lista de redes autorizadas sin autenticación.",
   "err.plexSignInExpired": "El código de inicio de sesión ha caducado. Empiece de nuevo.",

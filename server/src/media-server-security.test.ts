@@ -691,8 +691,8 @@ test("DNS is checked per instance and fails closed on empty, blocked or mixed an
   const empty = createMediaServerTransport({ baseUrl: "http://media.example", allowLan: false, allowLoopback: false }, { lookupAll: answers([]), fetch: never });
   await assert.rejects(empty.requestJson("info", {}), { code: "unsafe-address" });
 
-  const malformed = createMediaServerTransport({ baseUrl: "http://media.example", allowLan: false, allowLoopback: false }, { lookupAll: async () => { throw Object.assign(new Error("ENOTFOUND"), { code: "ENOTFOUND" }); }, fetch: never });
-  await assert.rejects(malformed.requestJson("info", {}), { code: "unsafe-address" });
+  const unknown = createMediaServerTransport({ baseUrl: "http://media.example", allowLan: false, allowLoopback: false }, { lookupAll: async () => { throw Object.assign(new Error("ENOTFOUND"), { code: "ENOTFOUND" }); }, fetch: never });
+  await assert.rejects(unknown.requestJson("info", {}), { code: "unavailable" }, "a name nobody knows is an outage or a typo, not a refused address");
 
   const blocked = createMediaServerTransport({ baseUrl: "http://media.example", allowLan: false, allowLoopback: false }, { lookupAll: answers([{ address: "169.254.1.1", family: 4 }]), fetch: never });
   await assert.rejects(blocked.requestJson("info", {}), { code: "unsafe-address" });

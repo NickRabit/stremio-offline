@@ -2207,6 +2207,7 @@ export const fr: Catalog = {
   "err.mediaServerRestricted": "Ce compte du serveur multimédia présente des restrictions non prises en charge.",
   "err.mediaServerAddressNotAllowed": "Cette adresse se trouve sur le réseau local ou sur cet ordinateur. Autorisez-la dans le formulaire et réessayez.",
   "err.mediaServerUrlInvalid": "Saisissez l'adresse complète du serveur, avec http:// ou https://.",
+  "err.mediaServerNotThere": "Aucun serveur multimédia ne répond à cette adresse. Vérifiez l’adresse et le port.",
   "err.mediaServerTooOld": "Le serveur multimédia est trop ancien. Mettez-le à jour et réessayez.",
   "err.mediaServerOpenAccess": "Le serveur multimédia autorise cette adresse sans connexion. Retirez-la de la liste des réseaux autorisés sans authentification.",
   "err.plexSignInExpired": "Le code de connexion a expiré. Recommencez.",

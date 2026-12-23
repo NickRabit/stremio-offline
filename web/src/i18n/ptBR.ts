@@ -2207,6 +2207,7 @@ export const ptBR: Catalog = {
   "err.mediaServerRestricted": "Esta conta do servidor de mídia tem restrições não suportadas.",
   "err.mediaServerAddressNotAllowed": "Esse endereço está na rede local ou neste computador. Permita-o no formulário e tente novamente.",
   "err.mediaServerUrlInvalid": "Digite o endereço completo do servidor, com http:// ou https://.",
+  "err.mediaServerNotThere": "Nenhum servidor de mídia responde nesse endereço. Verifique o endereço e a porta.",
   "err.mediaServerTooOld": "O servidor de mídia está muito desatualizado. Atualize-o e tente novamente.",
   "err.mediaServerOpenAccess": "O servidor de mídia permite este endereço sem login. Remova-o da lista de redes permitidas sem autorização.",
   "err.plexSignInExpired": "O código de login expirou. Comece novamente.",

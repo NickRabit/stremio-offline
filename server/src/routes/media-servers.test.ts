@@ -1183,6 +1183,10 @@ test("adding a server names a bad address, an address that is not allowed and a 
     assert.deepEqual(await send("/api/media-servers", { ...input, username: 5 }), [400, "err.invalidRequest"]);
     harness.server.errors.login = new MediaServerError("unsafe-address", "detail");
     assert.deepEqual(await send("/api/media-servers", input), [400, "err.mediaServerAddressNotAllowed"]);
+    for (const code of ["not-found", "invalid-response", "unavailable", "timeout"] as const) {
+      harness.server.errors.login = new MediaServerError(code, "detail");
+      assert.deepEqual(await send("/api/media-servers", input), [502, "err.mediaServerNotThere"], code);
+    }
     harness.server.errors.login = new MediaServerError("authentication-required", "detail", 401);
     assert.deepEqual(await send("/api/media-servers", input), [400, "err.badCredentials"]);
     assert.deepEqual(
