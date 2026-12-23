@@ -1,3 +1,4 @@
+import type { BackupSchedule } from "./instance-backup.js";
 import { isDeepStrictEqual } from "node:util";
 import { randomBytes, randomUUID } from "node:crypto";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
@@ -180,6 +181,8 @@ export interface InstanceSettings {
   traktClientId?: string;
   /** Administrators must enrol before they can use anything else. */
   requireAdminTwoFactor?: boolean;
+  /** How often the server copies its own data aside. Absent means the default. */
+  instanceBackup?: BackupSchedule;
 }
 
 /** Settings that belong to the person. Each user has their own. The keys are the ones
@@ -1450,6 +1453,12 @@ export class Store {
     });
     this.chain = write.catch(() => undefined);
     return write;
+  }
+  /** Runs between two writes, so the state file and what it names stay as they are meanwhile. */
+  async betweenWrites(work: () => Promise<void>): Promise<void> {
+    const turn = this.chain.then(work);
+    this.chain = turn.catch(() => undefined);
+    return turn;
   }
   /** Settles once every write queued so far has landed or failed. */
   async flush(): Promise<void> {

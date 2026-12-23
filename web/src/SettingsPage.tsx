@@ -13,6 +13,7 @@ import { SearchSettings } from "./SearchSettings";
 import { HomeLayoutSettings } from "./HomeLayoutSettings";
 import { NotificationChannelSettings, NotificationSettings } from "./NotificationSettings";
 import { Heading, normalizeSearchText, SettingControl, SettingsSectionHead, SettingsSectionTitle } from "./settings-ui";
+import { ServerBackupSettings, SettingsBackupSection } from "./BackupSettings";
 import { askConfirm } from "./confirm-dialog";
 import { LOCALES, LOCALE_NAMES, languageName, localeTag, t, useI18n, type Key, type Locale } from "./i18n";
 import { sourceProfileName } from "./source-profile-copy";
@@ -669,8 +670,6 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
     .map((item) => <option key={item.code} value={item.code}>{item.name}</option>);
   const tileShapes = [{ value: "poster", key: "settings.shape.poster" }, { value: "wide", key: "settings.shape.wide" }] as const;
   const tileSizes = [{ value: "compact", key: "settings.tile.compact" }, { value: "small", key: "settings.tile.small" }, { value: "medium", key: "settings.tile.medium" }, { value: "large", key: "settings.tile.large" }, { value: "xlarge", key: "settings.tile.xlarge" }] as const;
-  const importInput = useRef<HTMLInputElement>(null);
-  const [backupBusy, setBackupBusy] = useState(false);
   // The server stores a download or follow default only from rules this account may download with.
   const ruleProfiles = sourceProfiles?.filter((profile) => profile.template === "rules" && profile.operations.includes("downloadToLibrary")) ?? [];
   // Which root a download lands under is a property of the library, and a mount differs per
@@ -691,41 +690,6 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
       })
     : [];
 
-  const exportSettings = async () => {
-    setBackupBusy(true);
-    try {
-      const backup = await api.exportSettings();
-      const url = URL.createObjectURL(new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" }));
-      const link = document.createElement("a");
-      link.href = url; link.download = `stremio-offline-settings-${new Date().toISOString().slice(0, 10)}.json`; link.click();
-      URL.revokeObjectURL(url);
-      onNotify(t("settings.exported"));
-    } catch (error) { onError(error); }
-    finally { setBackupBusy(false); }
-  };
-  const here = useRef(true);
-  useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
-  const importSettings = async (file?: File) => {
-    if (!file) return;
-    if (importInput.current) importInput.current.value = "";
-    if (!await askConfirm(t("settings.importConfirm"), t("settings.import"))) return;
-    setBackupBusy(true);
-    try {
-      let backup: unknown;
-      try { backup = JSON.parse(await file.text()); }
-      catch { throw new Error(t("settings.importNotJson")); }
-      const remapped = await onImported(backup).catch(async (error: unknown) => {
-        // One dead addon must not hold everything else back; without it is still the person's call.
-        if (!(error instanceof ApiError) || error.messageKey !== "err.backupAddonLoad") throw error;
-        // Somebody who has gone elsewhere is told, not asked over another page.
-        if (!here.current) throw error;
-        if (!await askConfirm(t("settings.importWithoutConfirm", { addons: String(error.vars?.addons ?? "") }), t("settings.import"), false)) throw error;
-        return onImported(backup, true);
-      });
-      onNotify([t("settings.imported"), remapped].filter(Boolean).join(" "));
-    } catch (error) { onError(error); }
-    finally { setBackupBusy(false); }
-  };
   const returnToIndex = () => {
     focusSelectedOnIndex.current = true;
     setDetail(false);
@@ -1059,7 +1023,10 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
             </select></SettingControl>
         </section>
       </>}
-      {section === "backup" && !restricted && <section className="panel settings-section backup-section"><SettingsSectionHead icon={<FileJson/>} title={t("settings.backupTitle")} text={t("settings.backupText")}/><p>{t("settings.backupBody")}</p><p className="notice">{t("settings.backupWarning")}</p><p>{t("settings.backupRemote")}</p><div className="setting-actions"><button disabled={backupBusy} onClick={() => void exportSettings()}><Download/> {t("settings.export")}</button><button disabled={backupBusy} onClick={() => importInput.current?.click()}><Upload/> {t("settings.import")}</button><input ref={importInput} className="file-input" type="file" accept="application/json,.json" aria-label={t("settings.pickBackup")} onChange={(event) => void importSettings(event.target.files?.[0])}/></div></section>}
+      {section === "backup" && !restricted && <>
+        <ServerBackupSettings onError={onError}/>
+        <SettingsBackupSection onImported={onImported} onNotify={onNotify} onError={onError}/>
+      </>}
       {section === "diagnostics" && !restricted && <>
         <DiagnosticsCounters onError={onError}/>
         <section className="panel settings-section storage-section"><SettingsSectionHead icon={<HardDrive/>} title={t("settings.storageTitle")} text={t("settings.storageText")}/><p>{t("settings.artworkMoved")}</p><div className="storage-path"><span>{t("settings.dockerPath")}</span><code>{libraryRoot}</code></div><p>{t("settings.storageNoteBefore")} <code>DOWNLOAD_PATH</code> {t("settings.storageNoteAfter")}</p></section>

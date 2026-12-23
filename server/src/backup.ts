@@ -13,6 +13,8 @@ import {
 } from "./source-profiles.js";
 import { parseDownloadRules } from "./download-rules.js";
 import type { StoredSourceProfile } from "./store.js";
+import { REDACTED_FORMAT } from "./backup-redaction.js";
+import { BACKUP_SCHEDULES, type BackupSchedule } from "./instance-backup.js";
 import { STREAM_SORTS } from "./stream-sort.js";
 import { DOWNLOAD_SPEED_LIMITS } from "./byte-rate.js";
 import { parseDownloadWindow } from "./download-window.js";
@@ -200,6 +202,7 @@ function parseSettings(value: unknown): Settings {
     ...(typeof downloadSpeedLimitMbps === "number" ? { downloadSpeedLimitMbps } : {}),
     ...(homeNetworks?.length ? { homeNetworks } : {}),
     ...(remoteQualityDefault !== undefined ? { remoteQualityDefault } : {}),
+    ...(BACKUP_SCHEDULES.includes(source.instanceBackup as BackupSchedule) ? { instanceBackup: source.instanceBackup as BackupSchedule } : {}),
     ...(remoteQuality !== undefined ? { remoteQuality } : {}),
     ...(streamSortAway !== undefined ? { streamSortAway } : {}),
     tileSize: TILE_SIZES.has(tileSize) ? tileSize as Settings["tileSize"] : fallback.tileSize,
@@ -237,6 +240,7 @@ function parseSettings(value: unknown): Settings {
 export function parseSettingsBackup(value: unknown): Omit<SettingsBackup, "exportedAt"> & { exportedAt?: string } {
   const root = object(value);
   const version = Number(root.version);
+  if (root.format === REDACTED_FORMAT) throw new AppError("This file was made for sharing: its secrets are left out, so it cannot be restored.", "err.backupRedacted");
   if (root.format === BACKUP_FORMAT && version > BACKUP_VERSION) {
     throw new AppError("This backup was made by a newer version of the application.", "err.backupNewer");
   }

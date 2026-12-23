@@ -730,6 +730,11 @@ export type SettingsPatch = Partial<Omit<Settings, "realDebridConfigured" | "tmd
 /** The media-server metadata a version 3 backup adds: the server's own metadata-only export,
  *  reused so a credential, generation or grant can never reach a settings file. */
 export type SettingsBackupMediaServers = MediaServerConfigurationExport;
+export type BackupSchedule = "off" | "daily" | "weekly";
+export interface InstanceBackupStatus {
+  schedule: BackupSchedule; kept: number; folder: string; running: boolean; failedAt?: string;
+  backups: Array<{ name: string; createdAt: string; bytes: number; version: string }>;
+}
 export interface SettingsBackup {
   format: "stremio-offline-settings"; version: number; exportedAt: string; settings: Settings;
   libraries?: Array<{ id: string; name: string; type: LibraryType; root: string }>;

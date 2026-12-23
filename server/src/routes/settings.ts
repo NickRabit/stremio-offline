@@ -3,6 +3,8 @@ import type express from "express";
 import { addonIdentity } from "../addon-identity.js";
 import { normalizeRefreshHours } from "../addon-refresh.js";
 import { allowedAddons, loadAddon } from "../addons.js";
+import { decryptSettingsBackup, encryptSettingsBackup, isEncryptedBackup, requireBackupPassword } from "../backup-encryption.js";
+import { redactSettingsBackup } from "../backup-redaction.js";
 import { createSettingsBackup, parseSettingsBackup, remapBackupLibraries } from "../backup.js";
 import { normalizeToken, verifyRealDebridToken } from "../debrid.js";
 import type { DownloadQueue } from "../downloads.js";
@@ -272,7 +274,7 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
     };
   };
 
-  app.get("/api/settings/export", asyncRoute(async (req, res) => {
+  const settingsBackup = async (req: express.Request) => {
     // Read before anything is awaited: the media-server half of the file is an administrator's
     // read, and an account signed out while the export waited must not be the one that lands in
     // it. The same captured identity answers the access gate and the configuration read.
@@ -280,11 +282,10 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
     mediaServers.exportConfiguration(authority);
     await metaStore.flush();
     const mediaServersView = mediaServers.exportConfiguration(authority);
-    res.setHeader("content-disposition", `attachment; filename=stremio-offline-settings-${new Date().toISOString().slice(0, 10)}.json`);
     const prefs = prefsOf(req);
     const { streamSortAway: storedStreamSortAway, ...personal } = prefs;
     const streamSortAway = normalizeStreamSortAway(storedStreamSortAway, store.sourceProfiles());
-    res.json(createSettingsBackup(
+    return createSettingsBackup(
       {
         ...store.settings(),
         ...personal,
@@ -297,16 +298,33 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
       store.libraries(),
       mediaServersView,
       { profiles: store.sourceProfiles(), deletedIds: store.deletedSourceProfileIds() },
-    ));
+    );
+  };
+  const sendExport = (res: express.Response, body: unknown, suffix = "") => {
+    res.setHeader("content-disposition", `attachment; filename=stremio-offline-settings${suffix}-${new Date().toISOString().slice(0, 10)}.json`);
+    res.json(body);
+  };
+
+  app.get("/api/settings/export", asyncRoute(async (req, res) => {
+    const backup = await settingsBackup(req);
+    if (req.query.redacted === "1") sendExport(res, redactSettingsBackup(backup), "-redacted");
+    else sendExport(res, backup);
+  }));
+  // A POST, so the password stays out of addresses and access logs.
+  app.post("/api/settings/export", asyncRoute(async (req, res) => {
+    const password = requireBackupPassword(req.body?.password);
+    sendExport(res, await encryptSettingsBackup(await settingsBackup(req), password), "-encrypted");
   }));
   app.post("/api/settings/import", asyncRoute(async (req, res) => {
     // Captured before the manifests are fetched: read again inside the mutator it would
     // answer `undefined` for an account switched off or signed out while this waited, and a
     // record compared against itself proves nothing.
     const actor = currentUser(req);
+    const file: unknown = isEncryptedBackup(req.body?.backup) ? req.body.backup : req.body;
+    const posted = isEncryptedBackup(file) ? await decryptSettingsBackup(file, req.body.password) : file;
     // The libraries are this instance's, so a rule that names one from somewhere else is
     // remapped before anything is written: by root first, then by name.
-    const parsed = remapBackupLibraries(parseSettingsBackup(req.body), store.libraries());
+    const parsed = remapBackupLibraries(parseSettingsBackup(posted), store.libraries());
     for (const remap of parsed.remaps) {
       log("INFO", "A save rule named a library this instance does not have", { what: remap.what, addon: remap.addon, from: remap.from, to: remap.to ?? "default" });
     }

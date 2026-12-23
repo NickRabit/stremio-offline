@@ -1,0 +1,314 @@
+import { randomBytes } from "node:crypto";
+import { chmod, copyFile, mkdir, readFile, readdir, realpath, rename, rm, stat, statfs, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { AppError } from "./errors.js";
+import { syncDirectory } from "./fs-retry.js";
+import { log } from "./logger.js";
+import type { AppDatabase } from "./storage/app-database.js";
+import { backupDatabase } from "./storage/backup-database.js";
+
+export const BACKUP_SCHEDULES = ["off", "daily", "weekly"] as const;
+export type BackupSchedule = typeof BACKUP_SCHEDULES[number];
+export const DEFAULT_BACKUP_SCHEDULE: BackupSchedule = "weekly";
+export const BACKUPS_KEPT = 4;
+
+const DAY_MS = 24 * 60 * 60_000;
+/** A pass comes every few hours; without the slack a daily backup would slip later every day. */
+const SLACK_MS = 3 * 60 * 60_000;
+const EVERY: Record<Exclude<BackupSchedule, "off">, number> = { daily: DAY_MS, weekly: 7 * DAY_MS };
+
+const STOP_WAIT_MS = 3_000;
+const DATABASE = "application.sqlite";
+const MANIFEST = "backup.json";
+const PARTIAL = ".partial-";
+const PARTIAL_NAME = /^\.partial-[0-9a-f]{12}$/;
+const FORMAT = "stremio-offline-instance";
+const STATE = "state.json";
+const NAME = /^\d{4}-\d{2}-\d{2}_\d{6}$/;
+/** Folders of `DATA_PATH` that cannot be rebuilt. Everything else there is a cache. */
+/** Read together with the state file, which names the secrets and the libraries in them. */
+const STATE_FOLDERS = ["library-rename-intents", "media-server-secrets", "tracker-secrets"];
+const OTHER_FOLDERS = ["avatars", "library"];
+/** Every other file at the top is copied, so one added later is not forgotten here. */
+const skipped = (name: string) => name.startsWith(DATABASE) || name.startsWith("app.log") || name.startsWith(".")
+  || name.endsWith(".tmp") || name.endsWith(".bak") || name.includes(".damaged-") || name === MANIFEST;
+
+export interface InstanceBackup { name: string; createdAt: string; bytes: number; version: string }
+export interface InstanceBackupStatus {
+  schedule: BackupSchedule;
+  kept: number;
+  folder: string;
+  running: boolean;
+  backups: InstanceBackup[];
+  /** When the last attempt since the start failed; a later success clears it. */
+  failedAt?: string;
+}
+
+export interface InstanceBackupsOptions {
+  dataDir: string;
+  folder: string;
+  version: string;
+  database: AppDatabase | undefined;
+  schedule(): BackupSchedule;
+  /** Writes what is still waiting in memory. */
+  flush(): Promise<unknown>;
+  /** Runs between two writes of the state file, so the secrets it names are the ones copied. */
+  betweenStateWrites(work: () => Promise<void>): Promise<void>;
+  now?: () => number;
+  copyDatabase?: typeof backupDatabase;
+  freeBytes?: (folder: string) => Promise<number>;
+}
+
+const pad = (value: number) => String(value).padStart(2, "0");
+const nameOf = (at: Date) => `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}_${pad(at.getHours())}${pad(at.getMinutes())}${pad(at.getSeconds())}`;
+const reasonOf = (error: unknown) => error instanceof Error ? error.message : String(error);
+const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT";
+
+/** On Windows the way to another drive is an absolute path, not one that starts with dots. */
+const contains = (parent: string, child: string) => {
+  const way = path.relative(parent, child);
+  return way !== ".." && !way.startsWith(`..${path.sep}`) && !path.isAbsolute(way);
+};
+
+async function sizeOf(folder: string): Promise<number> {
+  let bytes = 0;
+  for (const entry of await readdir(folder, { withFileTypes: true }).catch(() => [])) {
+    const file = path.join(folder, entry.name);
+    if (entry.isDirectory()) bytes += await sizeOf(file);
+    else if (entry.isFile()) bytes += await stat(file).then((info) => info.size, () => 0);
+  }
+  return bytes;
+}
+
+/** The files of a folder in memory: reading them takes a moment even when writing the copy to
+ *  a slow disk does not, and the state file waits only for the reading. */
+async function readFiles(folder: string, keep: (name: string) => boolean): Promise<Array<{ name: string; data: Buffer }>> {
+  const entries = await readdir(folder, { withFileTypes: true }).catch((error: unknown) => {
+    if (missing(error)) return [];
+    throw error;
+  });
+  const files: Array<{ name: string; data: Buffer }> = [];
+  for (const entry of entries) {
+    if (!entry.isFile() || !keep(entry.name)) continue;
+    const data = await readFile(path.join(folder, entry.name)).catch((error: unknown) => {
+      if (missing(error) && entry.name !== STATE) return undefined;
+      throw error;
+    });
+    if (data) files.push({ name: entry.name, data });
+  }
+  return files;
+}
+
+async function copyTree(from: string, to: string, signal: AbortSignal): Promise<number> {
+  const entries = await readdir(from, { withFileTypes: true }).catch((error: unknown) => {
+    if (missing(error)) return undefined;
+    throw error;
+  });
+  if (!entries?.length) return 0;
+  await mkdir(to, { recursive: true, mode: 0o700 });
+  let bytes = 0;
+  for (const entry of entries) {
+    signal.throwIfAborted();
+    if (entry.isDirectory()) bytes += await copyTree(path.join(from, entry.name), path.join(to, entry.name), signal);
+    else if (entry.isFile() && !entry.name.endsWith(".tmp")) bytes += await copyOne(path.join(from, entry.name), path.join(to, entry.name));
+  }
+  return bytes;
+}
+
+async function copyOne(from: string, to: string): Promise<number> {
+  try {
+    await copyFile(from, to);
+  } catch (error) {
+    if (missing(error)) return 0;
+    throw error;
+  }
+  await chmod(to, 0o600);
+  return (await stat(to)).size;
+}
+
+/** Copies of everything the server cannot rebuild, taken while it runs. Each one is a folder
+ *  that replaces the content of `DATA_PATH`; it appears under its name only once it is whole. */
+export class InstanceBackups {
+  private current: Promise<InstanceBackup> | undefined;
+  private failedAt: string | undefined;
+  private readonly stopping = new AbortController();
+  private readonly now: () => number;
+
+  constructor(private readonly options: InstanceBackupsOptions) { this.now = options.now ?? Date.now; }
+
+  async list(): Promise<InstanceBackup[]> {
+    const names = await readdir(this.options.folder).catch((error: unknown) => {
+      if (missing(error)) return [] as string[];
+      throw error;
+    });
+    const found = await Promise.all(names.filter((name) => NAME.test(name)).map(async (name) => {
+      try {
+        const { format, createdAt, bytes, version } = JSON.parse(await readFile(path.join(this.options.folder, name, MANIFEST), "utf8")) as Record<string, unknown>;
+        // Somebody else's dated folder is neither offered nor pruned.
+        if (format !== FORMAT || typeof createdAt !== "string" || Number.isNaN(Date.parse(createdAt))) return [];
+        return [{ name, createdAt, bytes: Number(bytes) || 0, version: String(version ?? "") }];
+      } catch {
+        return [];
+      }
+    }));
+    return found.flat().sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt));
+  }
+
+  /** Ends a backup in progress, so shutting down never waits for a slow disk. */
+  async stop(): Promise<void> {
+    this.stopping.abort(new Error("The server is shutting down."));
+    // A write to a disk that stopped answering cannot be called back; the next start sweeps it.
+    await Promise.race([
+      this.current?.catch(() => undefined),
+      new Promise((resolve) => { setTimeout(resolve, STOP_WAIT_MS).unref(); }),
+    ]);
+  }
+
+  async status(): Promise<InstanceBackupStatus> {
+    // The schedule has to stay changeable when the folder itself cannot be read.
+    const backups = await this.list().catch((error: unknown) => {
+      this.failedAt ??= new Date(this.now()).toISOString();
+      log("WARN", "The backup folder could not be read", { reason: reasonOf(error) });
+      return [];
+    });
+    return {
+      schedule: this.options.schedule(),
+      kept: BACKUPS_KEPT,
+      folder: this.options.folder,
+      running: this.current !== undefined,
+      backups,
+      ...(this.failedAt ? { failedAt: this.failedAt } : {}),
+    };
+  }
+
+  /** The scheduled pass: takes a backup only when the newest one is old enough. */
+  async runIfDue(signal?: AbortSignal): Promise<void> {
+    const schedule = this.options.schedule();
+    if (schedule === "off") return;
+    // A clock set back leaves backups from the future; they say nothing about the last one.
+    const newest = (await this.list()).find((backup) => !this.fromFuture(backup));
+    if (newest && this.now() - Date.parse(newest.createdAt) < EVERY[schedule] - SLACK_MS) return;
+    await this.create(signal);
+  }
+
+  /** Takes a backup now. One already running is joined rather than doubled. */
+  create(signal?: AbortSignal): Promise<InstanceBackup> {
+    const either = AbortSignal.any([this.stopping.signal, ...(signal ? [signal] : [])]);
+    this.current ??= this.take(either).then((backup) => {
+      this.failedAt = undefined;
+      return backup;
+    }, (error: unknown) => {
+      if (!either.aborted) {
+        this.failedAt = new Date(this.now()).toISOString();
+        log("WARN", "The server's data could not be backed up", { reason: reasonOf(error) });
+      }
+      throw error;
+    }).finally(() => { this.current = undefined; });
+    return this.current;
+  }
+
+  private async take(signal: AbortSignal): Promise<InstanceBackup> {
+    const { dataDir, folder, database, version } = this.options;
+    const startedAt = this.now();
+    signal.throwIfAborted();
+    await mkdir(folder, { recursive: true, mode: 0o700 });
+    const real = await realpath(folder);
+    for (const name of [...STATE_FOLDERS, ...OTHER_FOLDERS]) {
+      const source = await realpath(path.join(dataDir, name)).catch(() => undefined);
+      if (source && contains(source, real)) throw new Error(`The backup folder must not be inside ${name}.`);
+    }
+    await this.sweepPartial();
+    await this.requireSpace();
+    const partial = path.join(folder, `${PARTIAL}${randomBytes(6).toString("hex")}`);
+    await mkdir(partial, { mode: 0o700 });
+    const giveUp = new AbortController();
+    let copying: Promise<void> | undefined;
+    try {
+      await this.options.flush();
+      const files: Array<{ name: string; data: Buffer }> = [];
+      const target = path.join(partial, DATABASE);
+      // The database's moment is fixed and the state file read while neither can change.
+      await this.options.betweenStateWrites(async () => {
+        if (database) {
+          await new Promise<void>((resolve, reject) => {
+            copying = (this.options.copyDatabase ?? backupDatabase)(database.info, target, { signal: AbortSignal.any([signal, giveUp.signal]), onSnapshot: resolve });
+            copying.then(resolve, reject);
+          });
+        }
+        files.push(...await readFiles(dataDir, (name) => !skipped(name)));
+        for (const name of STATE_FOLDERS) {
+          for (const file of await readFiles(path.join(dataDir, name), (entry) => !entry.endsWith(".tmp"))) files.push({ name: path.join(name, file.name), data: file.data });
+        }
+      });
+      if (!files.some(({ name }) => name === STATE)) throw new Error(`${STATE} is missing.`);
+      let bytes = 0;
+      for (const { name, data } of files) {
+        signal.throwIfAborted();
+        await mkdir(path.dirname(path.join(partial, name)), { recursive: true, mode: 0o700 });
+        await writeFile(path.join(partial, name), data, { mode: 0o600 });
+        bytes += data.length;
+      }
+      for (const name of OTHER_FOLDERS) bytes += await copyTree(path.join(dataDir, name), path.join(partial, name), signal);
+      if (copying) {
+        await copying;
+        await chmod(target, 0o600);
+        bytes += (await stat(target)).size;
+      }
+      signal.throwIfAborted();
+      const at = new Date(this.now());
+      const backup: InstanceBackup = { name: nameOf(at), createdAt: at.toISOString(), bytes, version };
+      await writeFile(path.join(partial, MANIFEST), JSON.stringify({
+        format: FORMAT,
+        createdAt: backup.createdAt,
+        version,
+        ...(database ? { schemaVersion: database.info.schemaVersion } : {}),
+        bytes,
+      }, null, 2), { mode: 0o600 });
+      signal.throwIfAborted();
+      await rename(partial, path.join(folder, backup.name));
+      await syncDirectory(folder);
+      log("INFO", "The server's data was backed up", { name: backup.name, bytes, ms: this.now() - startedAt });
+      await this.prune();
+      return backup;
+    } catch (error) {
+      giveUp.abort();
+      await copying?.catch(() => undefined);
+      await rm(partial, { recursive: true, force: true }).catch(() => undefined);
+      throw error;
+    }
+  }
+
+  private async requireSpace(): Promise<void> {
+    const { dataDir, folder, database } = this.options;
+    const sizes = [...STATE_FOLDERS, ...OTHER_FOLDERS].map((name) => sizeOf(path.join(dataDir, name)));
+    let needed = (await Promise.all(sizes)).reduce((sum, size) => sum + size, 0);
+    for (const entry of await readdir(dataDir, { withFileTypes: true })) {
+      if (entry.isFile() && !skipped(entry.name)) needed += await stat(path.join(dataDir, entry.name)).then((file) => file.size, () => 0);
+    }
+    if (database) needed += (await stat(database.info.file)).size + await stat(`${database.info.file}-wal`).then((file) => file.size, () => 0);
+    const free = await (this.options.freeBytes ?? (async (at) => {
+      const disk = await statfs(at);
+      return disk.bavail * disk.bsize;
+    }))(folder);
+    // The live database must never be the one that runs out of room because of its backup.
+    if (free < needed * 2) throw new AppError("There is not enough free space for a backup.", "err.backupSpace", 507);
+  }
+
+  private async sweepPartial(): Promise<void> {
+    for (const name of await readdir(this.options.folder)) {
+      if (PARTIAL_NAME.test(name)) await rm(path.join(this.options.folder, name), { recursive: true, force: true });
+    }
+  }
+
+  private fromFuture(backup: InstanceBackup): boolean { return Date.parse(backup.createdAt) > this.now(); }
+
+  private async prune(): Promise<void> {
+    const all = await this.list();
+    const inOrder = [...all.filter((backup) => !this.fromFuture(backup)), ...all.filter((backup) => this.fromFuture(backup))];
+    for (const { name } of inOrder.slice(BACKUPS_KEPT)) {
+      await rm(path.join(this.options.folder, name), { recursive: true, force: true }).catch((error: unknown) => {
+        log("WARN", "An old backup could not be removed", { name, reason: error instanceof Error ? error.message : String(error) });
+      });
+    }
+  }
+}

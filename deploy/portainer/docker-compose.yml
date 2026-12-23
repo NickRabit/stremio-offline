@@ -14,6 +14,8 @@ services:
       RENDER_GID: "${RENDER_GID:-}"
       DATA_DIR: /data
       DOWNLOAD_DIR: /downloads
+      # Where the server keeps its own backups. Empty keeps DATA_DIR/backups.
+      BACKUP_DIR: "${BACKUP_DIR:-}"
       LIBRARY_ROOTS: "${LIBRARY_ROOTS:-}"
       ALLOW_PRIVATE_ADDONS: "${ALLOW_PRIVATE_ADDONS:-0}"
       ALLOW_ADDON_HOSTS: "${ALLOW_ADDON_HOSTS:-}"
@@ -41,3 +43,10 @@ services:
     volumes:
       - "${DATA_PATH:-./data}:/data"
       - "${DOWNLOAD_PATH:-./downloads}:/downloads"
+      # Backups on another disk. Uncomment and set BACKUP_DIR=/backups.
+      # - "/path/to/backups:/backups"
+      # A library you already have, read-only. Uncomment and set
+      # LIBRARY_ROOTS=/downloads,/libraries/media. To move finished downloads into a
+      # library without copying, mount their common parent as DOWNLOAD_PATH instead.
+      # See docs/libraries.md.
+      # - "/path/to/your/media:/libraries/media:ro"
