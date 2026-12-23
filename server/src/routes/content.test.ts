@@ -218,6 +218,7 @@ const mount = async (libraries: LibraryRecord[], entries: LibraryEntry[] = [], a
       : undefined,
     galleryOf: () => state.gallery ?? [],
     galleryArtwork: (key, index) => state.galleryArtwork?.(key, index),
+    libraryAway: async () => health.unreachable,
     healthOf: (record) => ({ unreachable: health.unreachable, readOnly: false, realRoot: record.root, caseInsensitive: state.caseInsensitive ?? false }),
     heldTreeOf: async () => { calls.heldTreeReads += 1; return state.heldTree; },
     invalidateLibrary: () => { calls.invalidated += 1; },
@@ -431,6 +432,8 @@ test("GET /api/library/browse tells a disk that is away from an empty library", 
   assert.equal((await read()).unreachable, undefined);
   harness.health.unreachable = true;
   assert.deepEqual(((body) => [body.items, body.unreachable])(await read()), [[], true]);
+  await writeFile(path.join(root, "Film (2020).mkv"), "x");
+  assert.deepEqual(((body) => [body.items.length, body.unreachable])(await read()), [1, undefined], "files on screen speak for themselves");
 });
 
 test("groupSeries folds a movie library and answers the first name from its first part", async (t) => {

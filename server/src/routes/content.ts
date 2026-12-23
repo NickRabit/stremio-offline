@@ -51,6 +51,8 @@ export interface ContentDeps extends RouteContext {
   /** Where one gallery slot's picture sits, or nothing where the store cannot place it. */
   galleryArtwork(key: string, index: number): string | undefined;
   healthOf(library: LibraryRecord): LibraryHealth;
+  /** Asks the disk itself, so the answer is about this moment and not about the last sweep. */
+  libraryAway(library: LibraryRecord): Promise<boolean>;
   heldTreeOf(library: LibraryRecord): Promise<HeldTree | undefined>;
   invalidateLibrary(): void;
   libraryEntries(read?: { stale?: boolean }): Promise<LibraryEntry[]>;
@@ -94,7 +96,7 @@ export interface ContentDeps extends RouteContext {
 }
 
 export function registerContentRoutes(app: express.Application, deps: ContentDeps): void {
-  const { artStamp, artworkBusy, store, currentUser, attachBrowseMeta, carveOutsOf, nestedHidden, dataOf, deleteLibraryItem, fileExists, filmSeriesMembers, filmSeriesNames, galleryArtwork, galleryOf, healthOf, heldTreeOf, invalidateLibrary, libraryEntries, libraryKey, libraryPathBusy, libraryPathsBusy, libraryRootBrowse, libraryUnits, locateArtwork, pathReservations, locateFileArtwork, locateFolderArtwork, locateFolderArtworkPair, markBrowsed, markersOf, metaStore, prefsOf, progressOf, relativeKeyIn, renameLibraryItem, scheduleFileArtwork, scheduleFolderArtwork, sweepArtwork, thumbUrl, tmdbIds, transferLibraryItem, wirePath, withFavorites } = deps;
+  const { artStamp, artworkBusy, store, currentUser, attachBrowseMeta, carveOutsOf, nestedHidden, dataOf, deleteLibraryItem, fileExists, filmSeriesMembers, filmSeriesNames, galleryArtwork, galleryOf, healthOf, heldTreeOf, invalidateLibrary, libraryAway, libraryEntries, libraryKey, libraryPathBusy, libraryPathsBusy, libraryRootBrowse, libraryUnits, locateArtwork, pathReservations, locateFileArtwork, locateFolderArtwork, locateFolderArtworkPair, markBrowsed, markersOf, metaStore, prefsOf, progressOf, relativeKeyIn, renameLibraryItem, scheduleFileArtwork, scheduleFolderArtwork, sweepArtwork, thumbUrl, tmdbIds, transferLibraryItem, wirePath, withFavorites } = deps;
   const artworkFile = (file: string) => resolveArtworkFile(file, store.libraries(), artworks.directory);
   const fileSnaps = deps.fileSnaps ?? new FileSnapCache();
   const mosaics = deps.mosaics ?? new MosaicCache(path.join(os.tmpdir(), `mosaics-${randomBytes(6).toString("hex")}`));
@@ -288,6 +290,8 @@ export function registerContentRoutes(app: express.Application, deps: ContentDep
     const result = hidden ? { path: relative, items: [], total: 0 } : await browseDirectory(library.root, relative, String(req.query.query ?? ""),
       Math.max(0, Number(req.query.skip) || 0), limit, sort, req.query.order === "desc", String(req.query.seed ?? ""), onlyPaths,
       carveOutsOf(library), looseEpisodes, await heldTreeOf(library), grouping);
+    // An empty answer from a disk that is away must not read as an empty library.
+    const away = !hidden && !result.items.length && await libraryAway(library);
     // Missing thumbnails are produced in the background; the client asks for the page again shortly.
     const language = prefsOf(req).uiLanguage;
     const missingNames = new Set<number>();
@@ -395,8 +399,7 @@ export function registerContentRoutes(app: express.Application, deps: ContentDep
       // An opened group says which one it is: its listing shares the folder's path, so the
       // client tells it from the folder's own answer by this alone.
       ...(onlySeries === undefined ? {} : { series: onlySeries }),
-      // An empty answer from a disk that is away must not read as an empty library.
-      ...(healthOf(library).unreachable ? { unreachable: true } : {}),
+      ...(away ? { unreachable: true } : {}),
       items: marked.map((item) => {
         if (item.kind === "series") {
           const { namePending: _namePending, ...row } = item;
