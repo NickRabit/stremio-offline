@@ -12,6 +12,7 @@ import { hostOf, report } from "./diagnostics";
 import { releaseMediaElement, AHEAD_CATCHUP_MS, hlsPlayerConfig, ignoreHlsErrorDuringRestart, planDecodeRecovery, planSeek, recordDecodeRecover, watchDirectStart, watchRemuxStart, waitForSeekable } from "./player-hls";
 import { clampVolume, readVolume, writeVolume } from "./player-volume";
 import { formatZoom, parseZoom, readZoom, writeZoom, ZOOMS, type Zoom } from "./player-zoom";
+import { playerShortcut } from "./player-shortcuts";
 import { applySpeed, formatSpeed, parseSpeed, readSpeed, SPEEDS, stepSpeed, writeSpeed, type Speed } from "./player-speed";
 import { bindMediaSession, claimMediaSession, clearMediaSession, mediaPositionState, mediaSession, ownsMediaSession, releaseMediaSession, setMediaMetadata } from "./player-media-session";
 import { PlaybackWakeLock, screenWakeLock } from "./playback-wake-lock";
@@ -133,8 +134,6 @@ const MODE_KEY: Record<PlaybackMode, Key> = {
   transcode: "player.mode.transcode",
 };
 
-/** Keys the player claims for itself. Anything else (Escape) leaves focus alone. */
-const SHORTCUT_KEYS = new Set([" ", "k", "ArrowLeft", "ArrowRight", "c", "t", "f", "p", "<", ">"]);
 const SHORT_END_RESTARTS = 3;
 const SHORT_END_PROGRESS_S = 60;
 const PAUSED_REPORT_MS = 15_000;
@@ -2713,7 +2712,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       // A mouse click leaves focus on the button. The browser draws no ring for it, but the
       // first shortcut switches it to keyboard modality and lights the ring on a control that
       // has nothing to do with that shortcut, so the player drops focus first.
-      if (SHORTCUT_KEYS.has(event.key)) {
+      const shortcut = playerShortcut(event);
+      if (shortcut) {
         const active = document.activeElement;
         if (active instanceof HTMLElement && active !== document.body && overlayRef.current?.contains(active)) active.blur();
       }
@@ -2728,16 +2728,16 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
         setSourcesOpen(false);
         return;
       }
-      if (event.key === " " || event.key === "k") { event.preventDefault(); toggle(); }
-      else if (event.key === "ArrowLeft") { event.preventDefault(); skipBackRef.current(10); }
-      else if (event.key === "ArrowRight") { event.preventDefault(); void goTo(steppedFrom() + 10); }
-      else if (event.key === "c" || event.key === "t") { event.preventDefault(); updateReplay(null); setSubtitlesHidden((value) => !value); }
-      else if (event.key === "<") { event.preventDefault(); setSpeed(stepSpeed(speedRef.current, -1)); }
-      else if (event.key === ">") { event.preventDefault(); setSpeed(stepSpeed(speedRef.current, 1)); }
-      else if (event.key === ",") { event.preventDefault(); nudgeSubtitlesRef.current(-SUBTITLE_DELAY_STEP_S); }
-      else if (event.key === ".") { event.preventDefault(); nudgeSubtitlesRef.current(SUBTITLE_DELAY_STEP_S); }
-      else if (event.key === "f") void toggleFullscreen();
-      else if (event.key === "p" && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      if (shortcut === "toggle") { event.preventDefault(); toggle(); }
+      else if (shortcut === "back") { event.preventDefault(); skipBackRef.current(10); }
+      else if (shortcut === "forward") { event.preventDefault(); void goTo(steppedFrom() + 10); }
+      else if (shortcut === "subtitles") { event.preventDefault(); updateReplay(null); setSubtitlesHidden((value) => !value); }
+      else if (shortcut === "slower") { event.preventDefault(); setSpeed(stepSpeed(speedRef.current, -1)); }
+      else if (shortcut === "faster") { event.preventDefault(); setSpeed(stepSpeed(speedRef.current, 1)); }
+      else if (shortcut === "subtitlesEarlier") { event.preventDefault(); nudgeSubtitlesRef.current(-SUBTITLE_DELAY_STEP_S); }
+      else if (shortcut === "subtitlesLater") { event.preventDefault(); nudgeSubtitlesRef.current(SUBTITLE_DELAY_STEP_S); }
+      else if (shortcut === "fullscreen") void toggleFullscreen();
+      else if (shortcut === "pip") {
         const video = videoRef.current;
         if (video && pictureInPictureSupported(video)) { event.preventDefault(); togglePip(); }
       }

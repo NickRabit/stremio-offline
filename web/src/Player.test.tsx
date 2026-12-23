@@ -3530,6 +3530,19 @@ describe("Player refused direct stream", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it("hides the subtitles with Caps Lock on, and leaves copying alone", async () => {
+    await render();
+    const press = async (init: KeyboardEventInit) => {
+      const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+      await act(async () => { document.dispatchEvent(event); });
+      return event.defaultPrevented;
+    };
+    expect(await press({ key: "C" })).toBe(true);
+    expect(await press({ key: "c", metaKey: true })).toBe(false);
+    expect(await press({ key: "c", ctrlKey: true })).toBe(false);
+    expect(await press({ key: "ArrowLeft", altKey: true })).toBe(false);
+  });
+
   it("a refusal and a stall together ask for one conversion", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     try {
