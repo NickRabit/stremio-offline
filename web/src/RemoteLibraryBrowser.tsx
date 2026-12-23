@@ -2043,7 +2043,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
       <div className="browse-head">
         <div className="browse-bar">
           <nav className="crumbs" ref={crumbsRef} aria-label={t("library.breadcrumbs")}>
-            <button className="library-back" aria-label={detail || stack.length ? t("mediaServer.back") : t("mediaServer.backToLibraries")}
+            <button data-back="" className="library-back" aria-label={detail || stack.length ? t("mediaServer.back") : t("mediaServer.backToLibraries")}
               title={detail || stack.length ? t("mediaServer.back") : t("mediaServer.backToLibraries")} onClick={stepBack}><ChevronLeft/></button>
             {/* The same first step the library's own listing keeps: whichever library is open, the
                 way back to the section is named the same way, and only that step wears the icon. It

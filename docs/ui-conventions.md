@@ -42,6 +42,22 @@ Every dialog is the same shell:
   trigger leaves the viewport, so a browser scrolling an item into view does
   not shut the menu under the finger.
 
+## Going back
+
+The device's own Back (Android's button, the browser's arrow, a swipe from the edge)
+takes one step at a time and leaves the application only from Home; a build without
+Home is left from the catalogue. `useSystemBack` does it with what the page already
+has: an open menu, the topmost dialog or the player gets Escape, otherwise the last
+visible control marked `data-back` is pressed, otherwise the section goes Home.
+
+So a new back control needs the `data-back` attribute, a new dialog needs
+`aria-modal="true"`, a new menu `role="menu"`, and the last two have to close on Escape
+wherever the focus is inside them.
+
+Anywhere but at the root the page stands on one history entry of its own, added by a
+tap, and returns to it after each step. Never add an entry without a tap: browsers skip
+those, and Playwright's `goBack` does not, so it cannot show that mistake.
+
 ## Safe areas
 
 The app can be added to the home screen. It then draws under the status bar
