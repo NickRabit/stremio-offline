@@ -131,6 +131,25 @@ test("a folder that may not be listed is unreachable, not an empty library, and 
   assert.equal(back.readOnly, false);
 });
 
+test("a mount that never answers is asked once at a time, and a new one at the same path is asked afresh", async (t) => {
+  const root = await temp(t);
+  let clock = 0;
+  let asked = 0;
+  let answers = false;
+  const probe = createLibraryProbe({
+    timeoutMs: 20, ttlMs: 30_000, now: () => clock,
+    list: () => { asked += 1; return answers ? Promise.resolve(true) : new Promise(() => undefined); },
+  });
+  const both = await Promise.all([probe.probe(root), probe.probe(root)]);
+  assert.deepEqual(both.map((health) => health.unreachable), [true, true]);
+  assert.equal((await probe.probe(root)).unreachable, true);
+  assert.equal(asked, 1, "nobody piles another hanging call on it");
+  answers = true;
+  clock = 30_000;
+  assert.equal((await probe.probe(root)).unreachable, false);
+  assert.equal(asked, 2);
+});
+
 test("the answer is cached until the TTL passes", async (t) => {
   const dir = await temp(t);
   let clock = 1_000;

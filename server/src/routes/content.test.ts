@@ -55,6 +55,8 @@ interface Calls {
   browseMetaPrewarm: boolean[];
   browseMetaUnits: Array<TitleUnit[] | undefined>;
   heldTreeReads: number;
+  /** Whether each empty page asked the disk itself. */
+  awayAsked: boolean[];
   unitReads: Array<{ stale?: boolean } | undefined>;
 }
 
@@ -151,7 +153,7 @@ const makeRoot = () => mkdtemp(path.join(tmpdir(), "stremio-content-"));
  *  is real: the resolver, the browse walk and the name checks are module singletons. */
 const mount = async (libraries: LibraryRecord[], entries: LibraryEntry[] = [], activeItems: () => string[] = () => [], state: LibraryState = {}): Promise<Harness> => {
   const pathReservations = new PathReservations();
-  const calls: Calls = { invalidated: 0, browsed: [], rootBrowses: 0, deleted: [], transfers: [], relocated: [], thumbAsked: [], entriesAsked: 0, entriesStale: [], artworkAsked: [], nameWanted: [], swept: 0, scheduledFolder: [], scheduledFile: [], rootPrewarm: [], browseMetaPrewarm: [], browseMetaUnits: [], heldTreeReads: 0, unitReads: [] };
+  const calls: Calls = { invalidated: 0, browsed: [], rootBrowses: 0, deleted: [], transfers: [], relocated: [], thumbAsked: [], entriesAsked: 0, entriesStale: [], artworkAsked: [], nameWanted: [], swept: 0, scheduledFolder: [], scheduledFile: [], rootPrewarm: [], browseMetaPrewarm: [], browseMetaUnits: [], heldTreeReads: 0, awayAsked: [], unitReads: [] };
   const nestedRelative = (library: LibraryRecord, other: LibraryRecord): string | undefined => {
     const relative = path.relative(path.resolve(library.root), path.resolve(other.root));
     if (!relative || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return undefined;
@@ -218,7 +220,7 @@ const mount = async (libraries: LibraryRecord[], entries: LibraryEntry[] = [], a
       : undefined,
     galleryOf: () => state.gallery ?? [],
     galleryArtwork: (key, index) => state.galleryArtwork?.(key, index),
-    libraryAway: async () => health.unreachable,
+    libraryAway: async (_library, now) => { calls.awayAsked.push(now); return health.unreachable; },
     healthOf: (record) => ({ unreachable: health.unreachable, readOnly: false, realRoot: record.root, caseInsensitive: state.caseInsensitive ?? false }),
     heldTreeOf: async () => { calls.heldTreeReads += 1; return state.heldTree; },
     invalidateLibrary: () => { calls.invalidated += 1; },
@@ -432,6 +434,9 @@ test("GET /api/library/browse tells a disk that is away from an empty library", 
   assert.equal((await read()).unreachable, undefined);
   harness.health.unreachable = true;
   assert.deepEqual(((body) => [body.items, body.unreachable])(await read()), [[], true]);
+  harness.calls.awayAsked.length = 0;
+  for (const search of ["?query=nothing", "?skip=100", "?status=dropped", ""]) await api(harness.base, `/api/library/browse${search}`);
+  assert.deepEqual(harness.calls.awayAsked, [false, false, false, true], "a search or a filter that found nothing does not wake the disk");
   await writeFile(path.join(root, "Film (2020).mkv"), "x");
   assert.deepEqual(((body) => [body.items.length, body.unreachable])(await read()), [1, undefined], "files on screen speak for themselves");
 });

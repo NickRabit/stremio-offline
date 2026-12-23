@@ -51,8 +51,8 @@ export interface ContentDeps extends RouteContext {
   /** Where one gallery slot's picture sits, or nothing where the store cannot place it. */
   galleryArtwork(key: string, index: number): string | undefined;
   healthOf(library: LibraryRecord): LibraryHealth;
-  /** Asks the disk itself, so the answer is about this moment and not about the last sweep. */
-  libraryAway(library: LibraryRecord): Promise<boolean>;
+  /** Whether the disk is away: `now` asks the disk itself, otherwise a recent answer will do. */
+  libraryAway(library: LibraryRecord, now: boolean): Promise<boolean>;
   heldTreeOf(library: LibraryRecord): Promise<HeldTree | undefined>;
   invalidateLibrary(): void;
   libraryEntries(read?: { stale?: boolean }): Promise<LibraryEntry[]>;
@@ -290,8 +290,10 @@ export function registerContentRoutes(app: express.Application, deps: ContentDep
     const result = hidden ? { path: relative, items: [], total: 0 } : await browseDirectory(library.root, relative, String(req.query.query ?? ""),
       Math.max(0, Number(req.query.skip) || 0), limit, sort, req.query.order === "desc", String(req.query.seed ?? ""), onlyPaths,
       carveOutsOf(library), looseEpisodes, await heldTreeOf(library), grouping);
-    // An empty answer from a disk that is away must not read as an empty library.
-    const away = !hidden && !result.items.length && await libraryAway(library);
+    // An empty answer from a disk that is away must not read as an empty library. A search or a
+    // filter that found nothing is an everyday answer and must not wake a sleeping disk.
+    const narrowed = Boolean(String(req.query.query ?? "") || onlyPaths || Number(req.query.skip) > 0);
+    const away = !hidden && !result.items.length && await libraryAway(library, !narrowed);
     // Missing thumbnails are produced in the background; the client asks for the page again shortly.
     const language = prefsOf(req).uiLanguage;
     const missingNames = new Set<number>();

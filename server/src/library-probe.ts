@@ -81,6 +81,8 @@ export function createLibraryProbe(opts: {
   ttlMs?: number;
   volumeTtlMs?: number;
   now?: () => number;
+  /** Proves the root can be listed; replaced in tests by a mount that never answers. */
+  list?: (absolute: string) => Promise<boolean>;
 } = {}): LibraryProbe {
   const timeoutMs = opts.timeoutMs ?? 2_000;
   const ttlMs = opts.ttlMs ?? 30_000;
@@ -98,25 +100,41 @@ export function createLibraryProbe(opts: {
   }>();
   const realRoots = new Map<string, string>();
   const previouslyUnreachable = new Set<string>();
+  const list = opts.list ?? (async (absolute: string) => {
+    await access(absolute, constants.X_OK);
+    await (await opendir(absolute)).close();
+    return true;
+  });
   const inflight = new Map<string, { generation: string; promise: Promise<LibraryHealth> }>();
   // Per root, so invalidating one library does not discard the probes of the others.
   let everyRoot = 0;
   const rootGenerations = new Map<string, number>();
   const generationOf = (absolute: string) => `${everyRoot}:${rootGenerations.get(absolute) ?? 0}`;
 
+  // A call a dead mount never answers holds a thread until it does, so whoever asks next waits for
+  // the same one. Only for as long as the cache would hold an answer: the disk that comes back at
+  // the same path is not kept out by a question put to the one it replaced.
+  const asked = new Map<string, { at: number; work: Promise<unknown> }>();
+  const shared = <T>(question: string, ask: () => Promise<T>): Promise<T> => {
+    const running = asked.get(question);
+    if (running && now() - running.at < ttlMs) return running.work as Promise<T>;
+    const work = ask();
+    const entry = { at: now(), work };
+    asked.set(question, entry);
+    const settled = () => { if (asked.get(question) === entry) asked.delete(question); };
+    work.then(settled, settled);
+    return work;
+  };
+
   const probe = async (root: string): Promise<LibraryHealth> => {
     const absolute = path.resolve(root);
     const generationAtStart = generationOf(absolute);
     // As bigints: Windows file ids pass 2^53, and a rounded id could match another directory.
-    const info = await within(stat(absolute, { bigint: true }), timeoutMs);
+    const info = await within(shared(`stat ${absolute}`, () => stat(absolute, { bigint: true })), timeoutMs);
     // A folder this process may not list still answers `stat`; taken as reachable it would read as
     // a library that lost everything it held. It is opened because Windows answers `access` for any
     // folder that exists.
-    const listed = info?.isDirectory() && await within((async () => {
-      await access(absolute, constants.X_OK);
-      await (await opendir(absolute)).close();
-      return true;
-    })(), timeoutMs);
+    const listed = info?.isDirectory() && await within(shared(`list ${absolute}`, () => list(absolute)), timeoutMs);
     if (!info || !listed) {
       if (generationAtStart === generationOf(absolute)) previouslyUnreachable.add(absolute);
       // Nothing is known but the spelling: `realpath` would hang on the same mount that made
@@ -192,6 +210,7 @@ export function createLibraryProbe(opts: {
         realRoots.clear();
         previouslyUnreachable.clear();
         inflight.clear();
+        asked.clear();
         return;
       }
       const absolute = path.resolve(root);
@@ -202,6 +221,8 @@ export function createLibraryProbe(opts: {
       realRoots.delete(absolute);
       previouslyUnreachable.delete(absolute);
       inflight.delete(absolute);
+      asked.delete(`stat ${absolute}`);
+      asked.delete(`list ${absolute}`);
     },
   };
 }
