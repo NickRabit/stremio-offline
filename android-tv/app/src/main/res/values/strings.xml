@@ -197,6 +197,9 @@
   <string name="err_debrid_timeout">Real-Debrid did not finish the torrent in time.</string>
   <string name="err_media_server_unavailable">The media server is unavailable.</string>
   <string name="err_storage_unresponsive">The storage is not responding.</string>
+  <string name="err_download_cleanup_failed">Could not remove the previous download\'s temporary files. Check storage access and retry.</string>
+  <string name="err_debrid_token_missing">The Real-Debrid token is missing.</string>
+  <string name="err_debrid_wrong_episode">Real-Debrid resolved a different episode.</string>
   <string name="downloads_empty_active">No downloads running right now.</string>
   <plurals name="tv_downloads_running">
     <item quantity="one">%1$s running</item>
@@ -210,6 +213,7 @@
   </plurals>
   <string name="tv_downloads_manage_on_web">Manage the queue on the web</string>
   <string name="tv_downloads_load_error">The downloads could not be loaded.</string>
+  <string name="tv_downloads_failed_other">The download failed. The web interface has the details.</string>
   <string name="catalog_type_movie">movie</string>
   <string name="catalog_type_series">series</string>
   <string name="favorites_title">Favourites</string>

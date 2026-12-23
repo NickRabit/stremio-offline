@@ -372,9 +372,8 @@ private fun DownloadNumbers(job: DownloadDto) {
 @Composable
 private fun detailOf(job: DownloadDto, libraryName: String?): String {
   if (job.status == "failed") {
-    val reason = failureRes(job) ?: return libraryName.orEmpty()
     // The one value these texts name; the others take none and ignore it.
-    return stringResource(reason, job.errorVars?.get("status")?.jsonPrimitive?.content.orEmpty())
+    return stringResource(failureRes(job), job.errorVars?.get("status")?.jsonPrimitive?.content.orEmpty())
   }
   if (job.status == "waiting") return stringResource(R.string.downloads_waiting_debrid)
   if (job.status == "checking" && job.total == null) return ""

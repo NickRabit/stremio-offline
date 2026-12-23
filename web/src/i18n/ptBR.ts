@@ -2684,6 +2684,7 @@ export const ptBR: Catalog = {
   "tv.downloads.inQueue": { one: "{count} aguardando na fila", other: "{count} aguardando na fila" },
   "tv.downloads.manageOnWeb": "Gerenciar a fila na web",
   "tv.downloads.loadError": "Não foi possível carregar os downloads.",
+  "tv.downloads.failedOther": "O download falhou. Os detalhes estão na interface web.",
   "tv.back": "Voltar",
   "tv.detailEyebrowMovie": "Filme · {addon}",
   "tv.detailEyebrowSeries": "Série · {addon}",

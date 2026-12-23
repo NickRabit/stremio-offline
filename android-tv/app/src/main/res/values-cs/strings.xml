@@ -197,6 +197,9 @@
   <string name="err_debrid_timeout">Real-Debrid torrent nedokončil včas.</string>
   <string name="err_media_server_unavailable">Mediální server není dostupný.</string>
   <string name="err_storage_unresponsive">Úložiště neodpovídá.</string>
+  <string name="err_download_cleanup_failed">Nepodařilo se odstranit dočasné soubory předchozího stahování. Zkontrolujte přístup k úložišti a zkuste to znovu.</string>
+  <string name="err_debrid_token_missing">Chybí token Real-Debrid.</string>
+  <string name="err_debrid_wrong_episode">Real-Debrid vyřešil jiný díl.</string>
   <string name="downloads_empty_active">Právě neprobíhá žádné stahování.</string>
   <plurals name="tv_downloads_running">
     <item quantity="one">%1$s právě běží</item>
@@ -214,6 +217,7 @@
   </plurals>
   <string name="tv_downloads_manage_on_web">Správa fronty je na webu</string>
   <string name="tv_downloads_load_error">Stahování se nepodařilo načíst.</string>
+  <string name="tv_downloads_failed_other">Stahování selhalo. Podrobnosti najdete na webu.</string>
   <string name="catalog_type_movie">film</string>
   <string name="catalog_type_series">seriál</string>
   <string name="favorites_title">Oblíbené</string>

@@ -197,6 +197,9 @@
   <string name="err_debrid_timeout">Real-Debrid n\'a pas terminé le torrent à temps.</string>
   <string name="err_media_server_unavailable">Le serveur multimédia est indisponible.</string>
   <string name="err_storage_unresponsive">Le stockage ne répond pas.</string>
+  <string name="err_download_cleanup_failed">Impossible de supprimer les fichiers temporaires du téléchargement précédent. Vérifiez l’accès au stockage et réessayez.</string>
+  <string name="err_debrid_token_missing">Le jeton Real-Debrid est manquant.</string>
+  <string name="err_debrid_wrong_episode">Real-Debrid a résolu un autre épisode.</string>
   <string name="downloads_empty_active">Aucun téléchargement en cours pour le moment.</string>
   <plurals name="tv_downloads_running">
     <item quantity="one">%1$s en cours</item>
@@ -210,6 +213,7 @@
   </plurals>
   <string name="tv_downloads_manage_on_web">Gérer la file d\'attente sur le web</string>
   <string name="tv_downloads_load_error">Impossible de charger les téléchargements.</string>
+  <string name="tv_downloads_failed_other">Le téléchargement a échoué. Les détails sont dans l’interface web.</string>
   <string name="catalog_type_movie">film</string>
   <string name="catalog_type_series">série</string>
   <string name="favorites_title">Favoris</string>

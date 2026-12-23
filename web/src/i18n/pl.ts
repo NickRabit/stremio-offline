@@ -2686,6 +2686,7 @@ export const pl: Catalog = {
   "tv.downloads.inQueue": { one: "{count} zadanie czeka w kolejce", few: "{count} zadania czekają w kolejce", many: "{count} zadań czeka w kolejce", other: "{count} zadania czeka w kolejce" },
   "tv.downloads.manageOnWeb": "Zarządzaj kolejką w przeglądarce",
   "tv.downloads.loadError": "Nie udało się wczytać pobrań.",
+  "tv.downloads.failedOther": "Pobieranie nie powiodło się. Szczegóły są w interfejsie webowym.",
   "tv.back": "Wstecz",
   "tv.detailEyebrowMovie": "Film · {addon}",
   "tv.detailEyebrowSeries": "Serial · {addon}",

@@ -17,8 +17,8 @@ fun activeJobs(jobs: List<DownloadDto>): List<DownloadDto> =
 fun listedJobs(jobs: List<DownloadDto>): List<DownloadDto> =
   activeJobs(jobs) + jobs.filter { it.status == "failed" }.sortedWith(compareBy<DownloadDto> { it.order }.thenBy { it.id })
 
-/** The text of a failure this client has a translation for; null for the rest, never raw English. */
-@StringRes fun failureRes(job: DownloadDto): Int? = when (job.errorKey) {
+/** The text of a failure this client has a translation for; the rest point to the web, never raw English. */
+@StringRes fun failureRes(job: DownloadDto): Int = when (job.errorKey) {
   "err.noMatchingSource" -> R.string.err_no_matching_source
   "err.sourceHttp" -> R.string.err_source_http
   "err.sourceConnectionLost" -> R.string.err_source_connection_lost
@@ -31,7 +31,10 @@ fun listedJobs(jobs: List<DownloadDto>): List<DownloadDto> =
   "err.debridTimeout" -> R.string.err_debrid_timeout
   "err.mediaServerUnavailable" -> R.string.err_media_server_unavailable
   "err.storageUnresponsive" -> R.string.err_storage_unresponsive
-  else -> null
+  "err.downloadCleanupFailed" -> R.string.err_download_cleanup_failed
+  "err.debridTokenMissing" -> R.string.err_debrid_token_missing
+  "err.debridWrongEpisode" -> R.string.err_debrid_wrong_episode
+  else -> R.string.tv_downloads_failed_other
 }
 
 fun hasActiveDownloads(jobs: List<DownloadDto>): Boolean = activeJobs(jobs).isNotEmpty()

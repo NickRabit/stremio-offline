@@ -2684,6 +2684,7 @@ export const de: Catalog = {
   "tv.downloads.inQueue": { one: "{count} wartet in der Warteschlange", other: "{count} warten in der Warteschlange" },
   "tv.downloads.manageOnWeb": "Warteschlange im Web verwalten",
   "tv.downloads.loadError": "Die Downloads konnten nicht geladen werden.",
+  "tv.downloads.failedOther": "Der Download ist fehlgeschlagen. Details stehen in der Weboberfläche.",
   "tv.back": "Zurück",
   "tv.detailEyebrowMovie": "Film · {addon}",
   "tv.detailEyebrowSeries": "Serie · {addon}",

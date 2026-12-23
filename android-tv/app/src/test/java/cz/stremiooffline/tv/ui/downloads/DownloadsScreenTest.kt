@@ -79,7 +79,7 @@ class DownloadsScreenTest {
   }
 
   @Test
-  fun `a failed job names its reason, and an unknown one stays without English`() {
+  fun `a failed job names its reason, and an unknown one points to the web`() {
     val api = FakeTvApi()
     api.downloadsValue = DownloadsResponseDto(
       listOf(
@@ -94,7 +94,7 @@ class DownloadsScreenTest {
     fun top(id: String) = compose.onNodeWithTag(TagDownloadRow + id).fetchSemanticsNode().positionInRoot.y
     org.junit.Assert.assertTrue(top("running") < top("odd") && top("odd") < top("gone"))
     compose.onNodeWithText(context.getString(R.string.err_source_http, "404")).assertExists()
-    compose.onNodeWithText("err.somethingNew").assertDoesNotExist()
+    compose.onNodeWithText(context.getString(R.string.tv_downloads_failed_other)).assertExists()
   }
 
   @Test

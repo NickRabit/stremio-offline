@@ -196,6 +196,9 @@ err.chosenLibraryGone
 err.debridTimeout
 err.mediaServerUnavailable
 err.storageUnresponsive
+err.downloadCleanupFailed
+err.debridTokenMissing
+err.debridWrongEpisode
 downloads.empty.active
 tv.downloads.running
 tv.downloads.progress
@@ -203,6 +206,7 @@ tv.downloads.left
 tv.downloads.inQueue
 tv.downloads.manageOnWeb
 tv.downloads.loadError
+tv.downloads.failedOther
 catalog.typeMovie
 catalog.typeSeries
 favorites.title

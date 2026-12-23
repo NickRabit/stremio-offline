@@ -197,6 +197,9 @@
   <string name="err_debrid_timeout">Реал-Дебрид не успел закончить торрент.</string>
   <string name="err_media_server_unavailable">Медиасервер недоступен.</string>
   <string name="err_storage_unresponsive">Хранилище не отвечает.</string>
+  <string name="err_download_cleanup_failed">Не удалось удалить временные файлы предыдущей загрузки. Проверьте доступ к хранилищу и повторите попытку.</string>
+  <string name="err_debrid_token_missing">Токен Real-Debrid отсутствует.</string>
+  <string name="err_debrid_wrong_episode">Реал-Дебрид вернул другой эпизод.</string>
   <string name="downloads_empty_active">В данный момент загрузки не выполняются.</string>
   <plurals name="tv_downloads_running">
     <item quantity="one">%1$s загружается</item>
@@ -214,6 +217,7 @@
   </plurals>
   <string name="tv_downloads_manage_on_web">Управление очередью на сайте</string>
   <string name="tv_downloads_load_error">Не удалось загрузить данные о загрузках.</string>
+  <string name="tv_downloads_failed_other">Загрузка не удалась. Подробности — в веб-интерфейсе.</string>
   <string name="catalog_type_movie">фильм</string>
   <string name="catalog_type_series">серия</string>
   <string name="favorites_title">Избранное</string>

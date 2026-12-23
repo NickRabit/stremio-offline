@@ -2686,6 +2686,7 @@ export const ru: Catalog = {
   "tv.downloads.inQueue": { one: "{count} задание ожидает в очереди", few: "{count} задания ожидают в очереди", many: "{count} заданий ожидают в очереди", other: "{count} задания ожидают в очереди" },
   "tv.downloads.manageOnWeb": "Управление очередью на сайте",
   "tv.downloads.loadError": "Не удалось загрузить данные о загрузках.",
+  "tv.downloads.failedOther": "Загрузка не удалась. Подробности — в веб-интерфейсе.",
   "tv.back": "Назад",
   "tv.detailEyebrowMovie": "Фильм · {addon}",
   "tv.detailEyebrowSeries": "Сериал · {addon}",

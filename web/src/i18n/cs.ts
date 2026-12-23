@@ -2778,6 +2778,7 @@ export const cs: Catalog = {
   "tv.downloads.inQueue": { one: "Ve frontě čeká {count} položka", few: "Ve frontě čekají {count} položky", many: "Ve frontě čeká {count} položky", other: "Ve frontě čeká {count} položek" },
   "tv.downloads.manageOnWeb": "Správa fronty je na webu",
   "tv.downloads.loadError": "Stahování se nepodařilo načíst.",
+  "tv.downloads.failedOther": "Stahování selhalo. Podrobnosti najdete na webu.",
   "tv.back": "Zpět",
   "tv.detailEyebrowMovie": "Film · {addon}",
   "tv.detailEyebrowSeries": "Seriál · {addon}",

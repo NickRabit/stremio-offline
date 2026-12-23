@@ -2684,6 +2684,7 @@ export const it: Catalog = {
   "tv.downloads.inQueue": { one: "{count} in attesa nella coda", other: "{count} in attesa nella coda" },
   "tv.downloads.manageOnWeb": "Gestisci la coda sul web",
   "tv.downloads.loadError": "Impossibile caricare i download.",
+  "tv.downloads.failedOther": "Il download non è riuscito. I dettagli sono nell’interfaccia web.",
   "tv.back": "Indietro",
   "tv.detailEyebrowMovie": "Film · {addon}",
   "tv.detailEyebrowSeries": "Serie · {addon}",

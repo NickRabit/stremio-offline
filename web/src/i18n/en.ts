@@ -2780,6 +2780,7 @@ export const en = {
   "tv.downloads.inQueue": { one: "{count} waiting in the queue", other: "{count} waiting in the queue" },
   "tv.downloads.manageOnWeb": "Manage the queue on the web",
   "tv.downloads.loadError": "The downloads could not be loaded.",
+  "tv.downloads.failedOther": "The download failed. The web interface has the details.",
   "tv.back": "Back",
   "tv.detailEyebrowMovie": "Movie · {addon}",
   "tv.detailEyebrowSeries": "Series · {addon}",
