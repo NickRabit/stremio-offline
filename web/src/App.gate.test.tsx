@@ -25,6 +25,7 @@ let root: Root;
 let host: HTMLDivElement;
 let me: Record<string, unknown>;
 let librariesFail = 0;
+let librariesStatus = 502;
 let librariesAsked = 0;
 let meStatus: number;
 
@@ -36,6 +37,7 @@ beforeEach(() => {
   me = { username: "ada", role: "admin", twoFactorSetupRequired: true };
   meStatus = 200;
   librariesFail = librariesAsked = 0;
+  librariesStatus = 502;
   vi.stubGlobal("matchMedia", () => ({
     matches: false, media: "", onchange: null,
     addEventListener: vi.fn(), removeEventListener: vi.fn(),
@@ -55,7 +57,7 @@ beforeEach(() => {
     if (path === "/api/status") return json({ status: "ok", version: "test", searchEverywhere: false });
     if (path === "/api/addons" || path === "/api/catalogs" || path === "/api/searchable" || path === "/api/languages" || path === "/api/progress" || path === "/api/watchlist") return json([]);
     if (path === "/api/downloads") return json({ jobs: [], halt: null, deviceTransfers: [] });
-    if (path === "/api/libraries") return ++librariesAsked <= librariesFail ? json({ error: "x" }, 502) : json([]);
+    if (path === "/api/libraries") return ++librariesAsked <= librariesFail ? json({ error: "x" }, librariesStatus) : json([]);
     if (path === "/api/views") return json(emptyViews());
     if (path === "/api/home") return json({ generatedAt: "", order: [], rows: {} });
     if (path === "/api/source-profiles") return json({ profiles: [] });
@@ -161,6 +163,19 @@ describe("App sign-in gates", () => {
       for (let step = 0; step < 10; step += 1) await flush();
       expect(librariesAsked).toBe(3);
       expect(waits).toEqual(expect.arrayContaining([2_000, 4_000]));
+    } finally { spy.mockRestore(); }
+  });
+
+  it("does not keep asking for libraries the account may not see", async () => {
+    me = { username: "ada", role: "admin" };
+    librariesFail = Infinity;
+    librariesStatus = 403;
+    const spy = vi.spyOn(window, "setTimeout");
+    try {
+      await act(async () => { root.render(<App/>); });
+      await until(() => librariesAsked >= 1);
+      for (let step = 0; step < 10; step += 1) await flush();
+      expect(spy.mock.calls.some(([, delay]) => delay === 2_000)).toBe(false);
     } finally { spy.mockRestore(); }
   });
 });

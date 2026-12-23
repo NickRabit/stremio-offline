@@ -509,9 +509,22 @@ export function App() {
   /** Counts the answers that did not come; without the list a library shows the wrong
    *  controls and no dialog knows where to save, so it is asked for again. */
   const [librariesMissed, setLibrariesMissed] = useState(0);
-  const refreshLibraries = () => api.libraries()
-    .then((visible) => { setLibraries(visible); setLibrariesMissed(0); return visible; })
-    .catch(() => { setLibrariesMissed((misses) => misses + 1); return null; });
+  /** Raised with every sign-in, so that a late answer never lands in another account. */
+  const librariesFor = useRef(0);
+  const refreshLibraries = async () => {
+    const mine = librariesFor.current;
+    try {
+      const visible = await api.libraries();
+      if (mine !== librariesFor.current) return null;
+      setLibraries(visible);
+      setLibrariesMissed(0);
+      return visible;
+    } catch (error) {
+      const refused = error instanceof ApiError && (error.status === 401 || error.status === 403);
+      if (mine === librariesFor.current && !refused) setLibrariesMissed((misses) => misses + 1);
+      return null;
+    }
+  };
   const libraryIds = useMemo(() => libraries.map((library) => library.id), [libraries]);
   const [views, setViews] = useState<UserViews>(() => emptyViews());
   const viewsRef = useRef(views);
@@ -2085,7 +2098,9 @@ export function App() {
    *  browser-wide choice is handed to the libraries this account can see, once, and then
    *  forgotten -- which is what ends the leak on a shared browser. */
   const loadViews = async () => {
+    const mine = librariesFor.current;
     const visible = await refreshLibraries() ?? [];
+    if (mine !== librariesFor.current) return;
     let next = emptyViews();
     try { next = await api.views(); } catch { /* the defaults stand */ }
     const legacy = legacyLibraryView();
@@ -2170,6 +2185,7 @@ export function App() {
     return () => {
       saves.reset();
       // A failed answer keeps the list on the page, which must never be another account's.
+      librariesFor.current += 1;
       setLibraries([]);
       setLibrariesMissed(0);
     };
