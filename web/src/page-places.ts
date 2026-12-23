@@ -8,6 +8,11 @@ interface Part { key: string; read: () => unknown; show: (value: never) => void 
 const parts = new Map<string, Part>();
 /** Places of parts that are not on the page yet; each takes its own as it appears. */
 let waiting = new Map<string, unknown>();
+let edition = 0;
+
+/** Something was deleted, moved or renamed: a remembered place may name what is gone. */
+export const placesOutdated = () => { edition += 1; };
+export const placesEdition = () => edition;
 
 /** Lets the device's Forward bring a part of the page back to a place it was left from. `read` is
  *  asked when the place is about to be left, so it can say how far the page was scrolled. */

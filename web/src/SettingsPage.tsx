@@ -544,8 +544,10 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
   // A role or restricted-mode change while the page is open can take the chosen section away.
   const section = sections.some((candidate) => candidate.id === requestedSection) ? requestedSection : sections[0]!.id;
   const [detail, setDetail] = useState(() => Boolean(narrow && pendingSection));
-  usePagePlace("settings", narrow && detail ? section : "", () => (narrow && detail ? section : null), (place) => {
-    if (place) selectSection(place);
+  usePagePlace("settings", narrow && detail ? section : "", () => ({ section: narrow && detail ? section : null, top: window.scrollY }), (place) => {
+    if (!place.section) return;
+    selectSection(place.section);
+    requestAnimationFrame(() => scrollWindow(place.top));
   });
   const [query, setQuery] = useState("");
   const [reveal, setReveal] = useState<{ section: SettingsSectionId; term: Key; nonce: number } | null>(null);

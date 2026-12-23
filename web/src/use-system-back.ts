@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { forgetPlaces, readPlace, samePlace, showPlace, type PagePlace } from "./page-places";
+import { forgetPlaces, placesEdition, readPlace, samePlace, showPlace, type PagePlace } from "./page-places";
 
 const MODALS = '[role="dialog"][aria-modal="true"],.player-overlay';
 const MENUS = '[role="menu"],.browse-actions,.library-maintenance-actions.open';
@@ -77,12 +77,19 @@ export function useSystemBack({ view, root, enabled, account, goRoot }: {
     let stepping = false;
     /** What stood on each entry, by its level. */
     let kept: (PagePlace | undefined)[] = [];
+    let edition = placesEdition();
+    const drop = () => {
+      if (edition === placesEdition()) return;
+      edition = placesEdition();
+      kept = [];
+    };
     let arriving = 0;
     const keep = (entry: number) => {
       if (!layers() && depth() === entry) kept[entry] = readPlace();
     };
     /** Another place on the same entry: what lay ahead of the old one does not lie ahead of this. */
     const review = () => {
+      drop();
       const entry = level();
       if (ours || layers() || depth() !== entry) return;
       const before = kept[entry];
@@ -152,6 +159,7 @@ export function useSystemBack({ view, root, enabled, account, goRoot }: {
     // Brought back from the browser's own cache: whatever was on its way then is gone.
     const onShow = (event: PageTransitionEvent) => { if (event.persisted) { ours = 0; later(); } };
     const onPop = () => {
+      drop();
       const from = at;
       at = level();
       if (ours) ours -= 1;

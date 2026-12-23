@@ -789,7 +789,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     if (!restore || restore.status !== listing) return;
     restoredListing.current = null;
     savedScroll.current = restore.offset;
-    if (scrollRef.current) scrollRef.current.scrollTop = restore.offset;
+    if (scrollRef.current && !detail) scrollRef.current.scrollTop = restore.offset;
   }, [listing, navKey]);
   useEffect(() => () => {
     endShuffle();
@@ -1046,7 +1046,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
       setQuery(place.listing.query);
       setSort(place.listing.sort);
       setDesc(place.listing.desc);
-      if (!place.detail && place.listing.status.items.length) pendingRestore.current = place.listing;
+      if (place.listing.status.items.length) pendingRestore.current = place.listing;
     }
     savedScroll.current = place.listing.scrollTop;
     needsDetailMeta.current = place.detail !== null && place.detail.type !== "series";

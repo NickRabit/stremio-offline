@@ -2,7 +2,7 @@ import { act, useEffect, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useDialogFocus } from "./dialog-focus";
-import { usePagePlace } from "./page-places";
+import { placesOutdated, usePagePlace } from "./page-places";
 import { useSystemBack } from "./use-system-back";
 
 let host: HTMLDivElement;
@@ -295,6 +295,14 @@ describe("useSystemBack", () => {
     await back(); await back();
     await forward(); await forward();
     expect([at(), level(), host.textContent!.includes("Late up")]).toEqual(["late", 2, true]);
+  });
+
+  it("does not return to what may have been deleted", async () => {
+    await show({ remembers: true });
+    await tap("Library"); await tap("Alien"); await back();
+    placesOutdated();
+    await forward();
+    expect([at(), level()]).toEqual(["library", 1]);
   });
 
   it("never shows one account what another left", async () => {

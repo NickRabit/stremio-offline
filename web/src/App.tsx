@@ -87,7 +87,7 @@ import { captureScroll, restoreScroll, snapshotScrollTop, type ScrollSnapshot } 
 import { useSearchEverywhere } from "./useSearchEverywhere";
 import { usePagedList } from "./use-paged-list";
 import { useSystemBack } from "./use-system-back";
-import { usePagePlace } from "./page-places";
+import { placesOutdated, usePagePlace } from "./page-places";
 import { useCatalogLoader } from "./use-catalog-loader";
 import { useLibraryBrowse } from "./use-library-browse";
 import { firstVisibleAnchor, useScrollMemory, type PlaybackAnchor } from "./use-scroll-memory";
@@ -655,6 +655,7 @@ export function App() {
   const finishLibraryOp = async (job: LibraryOpsState) => {
     if (finishingOps.current.has(job.id)) return;
     finishingOps.current.add(job.id);
+    placesOutdated();
     clearTitleExtrasCache();
     clearSeasonRatingsCache();
     clearFilmSeriesCache();
@@ -870,6 +871,7 @@ export function App() {
   };
   const renameItem = async (itemPath: string, name: string) => {
     await api.renameLibraryItem(itemPath, name);
+    placesOutdated();
     notify(t("library.renamed"));
     await loadBrowse(browsePath);
   };
@@ -4161,7 +4163,11 @@ export function App() {
       setLocalSeriesSeason(place.localSeriesSeason);
       setLocalFolderView(place.localFolderView);
       setOpenSeries(place.openSeries);
-      if (place.localDetail && !localDetail) openLocalDetail(place.localDetail.item);
+      if (place.localDetail && !localDetail) {
+        openLocalDetail(place.localDetail.item);
+        // The listing under it was not on the page, so it could not say where it stands.
+        if (place.view !== view || place.browsePath !== browsePath) localDetailScroll.current = place.listTop;
+      }
       else setLocalDetail(place.localDetail);
     }
     if (place.view === "catalog" && place.panel) {
