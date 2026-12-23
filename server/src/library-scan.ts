@@ -70,8 +70,8 @@ export interface ScanState {
 
 export type ScanView = Omit<ScanState, "remaining"> & { remainingCount: number };
 
-export function scanView(state: ScanState): ScanView {
-  const { remaining, ...view } = state;
+export function scanView(state: ScanState & { joined?: boolean }): ScanView {
+  const { remaining, joined: _joined, ...view } = state;
   return { ...view, remainingCount: remaining.length };
 }
 
@@ -331,7 +331,7 @@ export class LibraryScan {
    *  run to one item, which the interface uses for "find metadata" on a single title. */
   async start({ force = false, path: scope = "", libraryId, automatic = false, libraryIds = [], recheckScanBindings = false }: {
     force?: boolean; path?: string; libraryId?: string; automatic?: boolean; libraryIds?: string[]; recheckScanBindings?: boolean;
-  } = {}): Promise<ScanState> {
+  } = {}): Promise<ScanState & { joined?: boolean }> {
     // An automatic call always names the libraries that changed. An empty list is a caller
     // mistake, and reading it as "every library" is the one thing it must never mean.
     if (automatic && !libraryIds.length) {
@@ -345,7 +345,7 @@ export class LibraryScan {
       log("WARN", "An automatic-match recheck named no library, so nothing was rechecked");
       return this.snapshot();
     }
-    if (this.state.status === "running" || this.state.status === "paused") return this.snapshot();
+    if (this.state.status === "running" || this.state.status === "paused") return { ...this.snapshot(), joined: true };
     const units = await this.opts.units();
     this.units = new Map(units.map((unit) => [unit.key, unit]));
     this.refreshing.clear();
@@ -362,7 +362,9 @@ export class LibraryScan {
     const again = force || Boolean(scope);
     // A recheck keeps the binding and the suggestion it already has: what it adds is a
     // correction beside them, never a proposal that replaced them before anybody looked.
-    if (again && !recheck) await this.opts.updateMeta((_meta, current) => { for (const unit of wanted) delete current[unit.key]; });
+    if (again && !recheck) await this.opts.updateMeta((_meta, current) => {
+      for (const unit of wanted) if (!this.onlyProposes(unit, current[unit.key])) delete current[unit.key];
+    });
     this.state = {
       status: "running",
       startedAt: nowIso(),
@@ -570,6 +572,13 @@ export class LibraryScan {
         await this.finishUnit("skipped");
         return;
       }
+      // A refresh of a match somebody removed meanwhile has nothing left to refresh.
+      if (refresh && !bound?.id) {
+        this.refreshing.delete(key);
+        this.note("excluded", key, { kind: unit.kind });
+        await this.finishUnit("skipped");
+        return;
+      }
       // A refresh is the one turn allowed to ask about a binding that already exists.
       if (!refresh && !recheck && (lookupSkipped(key, records) || scanSkipReason(records[key]) || knownTitleForUnit(key, records)?.id)) {
         this.note("excluded", key, { kind: unit.kind });
@@ -591,33 +600,36 @@ export class LibraryScan {
       const previous = this.opts.librarySuggestions()[key];
       // A dismissed proposal is only reopened by an NFO file it had not seen, and only as
       // another proposal.
-      const dismissed = nfo && previous?.dismissed === true && scannedRecently(previous);
+      const cautious = this.onlyProposes(unit, previous);
+      const dismissed = cautious && previous?.dismissed === true && scannedRecently(previous) && !this.state.force && !this.state.scope;
       if (dismissed && previous.nfo === nfoSignature(unit)) {
         this.note("excluded", key, { kind: unit.kind });
         await this.finishUnit("skipped");
         return;
       }
 
-      const identified = dismissed ? await this.reconsider(unit, parsed) : await this.identify(unit, parsed, nfo);
+      const identified = dismissed ? await this.reconsider(unit, parsed) : await this.identify(unit, parsed, nfo, cautious);
       addonCall = identified.called;
-
-      if (identified.unanswered) {
+      const unanswered = async () => {
         this.opts.onUnanswered?.(parseLibraryPath(key)?.libraryId ?? "");
         this.note("failed", key, { kind: unit.kind, ...identified.diagnostic });
         await this.finishUnit("failed");
-        return;
-      }
+      };
+
+      if (identified.unanswered) { await unanswered(); return; }
 
       if (identified.accept) {
         const item = identified.accept.item;
-        const meta = identified.accept.meta ?? await this.opts.metadata(this.opts.addons(), item.type, item.id);
+        const outcome = { failed: false };
+        const meta = identified.accept.meta ?? await this.opts.metadata(this.opts.addons(), item.type, item.id, outcome);
         addonCall = true;
         // A trusted candidate still has to resolve to a real record. A TMDB search hit is a
         // name and a picture, not a title the catalogue can describe, and binding it would
         // be exactly the "looks right" match this pass exists to stop making.
         if (identified.accept.fromSearch && !meta) {
+          if (nfo && outcome.failed) { await unanswered(); return; }
           log("DEBUG", "The chosen candidate resolved to no metadata record", { key, id: item.id });
-          await this.rememberSuggestion(key, unit, identified.suggestion);
+          await this.rememberSuggestion(key, unit, identified.suggestion, undefined, cautious ? previous : undefined);
           return;
         }
         const record = meta ?? item;
@@ -666,7 +678,7 @@ export class LibraryScan {
 
       // Either way the unit is remembered as searched, so a later scan can walk
       // past it instead of asking the catalogues the same question again.
-      await this.rememberSuggestion(key, unit, identified.suggestion, identified.diagnostic, dismissed ? previous : undefined);
+      await this.rememberSuggestion(key, unit, identified.suggestion, identified.diagnostic, cautious ? previous : undefined);
     } catch (error) {
       this.state.error = error instanceof Error ? error.message : String(error);
       log("WARN", "Library scan unit failed", { key, reason: this.state.error });
@@ -738,12 +750,18 @@ export class LibraryScan {
     log("DEBUG", "Library match decision", { ...diagnostic });
   }
 
-  /** Remembers what a unit's search came to, so a later scan walks past it. `standing` is a
-   *  dismissal nothing new was found against: it stays, and only learns which files it has seen. */
+  /** Whether a person turned down a proposal for this title, so its NFO file may not bind it. */
+  private onlyProposes(unit: TitleUnit, suggestion: LibrarySuggestion | undefined): boolean {
+    return Boolean(suggestion?.dismissed || suggestion?.reopened) && this.readsNfo(unit);
+  }
+
+  /** Remembers what a unit's search came to, so a later scan walks past it. `standing` is what
+   *  is left of a dismissal: it holds until a new proposal takes its place. */
   private async rememberSuggestion(key: string, unit: TitleUnit, suggestion: LibrarySuggestion | undefined, diagnostic?: Partial<ScanDiagnostic>, standing?: LibrarySuggestion) {
     const seen = this.readsNfo(unit) ? nfoSignature(unit) : undefined;
     const outcome = {
-      ...(suggestion ? { ...suggestion, scannedAt: nowIso() } : standing ?? scanMiss(unit.kind)),
+      ...(suggestion ? { ...suggestion, scannedAt: nowIso() } : scanMiss(unit.kind, undefined, standing?.dismissed)),
+      ...(standing && (suggestion || !standing.dismissed) ? { reopened: true } : {}),
       ...(seen ? { nfo: seen } : {}),
     };
     await this.opts.updateMeta((_metaMap, suggestions) => { suggestions[key] = outcome; });
@@ -777,7 +795,9 @@ export class LibraryScan {
   private async recheckBinding(key: string, unit: TitleUnit, bound: LibraryMetaRecord, parsed: ParsedMedia) {
     // An id in a name outranks the file here as well. A file that fails a check is no reason to
     // doubt a match, so only a proven one speaks up; the rest is the recheck as it always was.
-    if (this.readsNfo(unit) && !parsed.providerHints && !videoHints(unit).hints) {
+    const nfo = this.readsNfo(unit) ? nfoSignature(unit) : undefined;
+    const standing = this.opts.librarySuggestions()[key];
+    if (nfo && !(standing?.dismissed && standing.nfo === nfo) && !parsed.providerHints && !videoHints(unit).hints) {
       const named = await this.identifyByNfo(unit, false);
       if (named.unanswered) {
         log("DEBUG", "An automatic binding survived its recheck", { key, id: bound.id });
@@ -787,7 +807,7 @@ export class LibraryScan {
       if (named.accept) {
         const { item } = named.accept;
         const hit = scoreHit(parsed, item, unit.kind);
-        await this.settleRecheck(key, bound, item.tmdbId === bound.id ? { ...item, id: bound.id } : item, hit);
+        await this.settleRecheck(key, bound, item.tmdbId === bound.id ? { ...item, id: bound.id } : item, hit, nfo);
         return;
       }
     }
@@ -805,7 +825,7 @@ export class LibraryScan {
   }
 
   /** Writes down what a recheck came to: nothing when the match holds, a correction otherwise. */
-  private async settleRecheck(key: string, bound: LibraryMetaRecord, chosen: MetaItem, accepted: ScoredHit) {
+  private async settleRecheck(key: string, bound: LibraryMetaRecord, chosen: MetaItem, accepted: ScoredHit, nfo?: string) {
     if (chosen.id === bound.id) {
       await this.opts.updateMeta((metaMap, suggestions) => {
         if (metaMap[key]?.id === bound.id && suggestions[key]?.replacesId === bound.id) delete suggestions[key];
@@ -822,7 +842,7 @@ export class LibraryScan {
       suggestions[key] = {
         type: chosen.type, id: chosen.id, name: chosen.name, score: accepted.score,
         titleSimilarity: Math.round(accepted.titleSimilarity * 100), reason: "correction",
-        scannedAt: nowIso(), replacesId: bound.id, ...(year != null ? { year } : {}),
+        scannedAt: nowIso(), replacesId: bound.id, ...(nfo ? { nfo } : {}), ...(year != null ? { year } : {}),
         ...(chosen.poster ? { poster: chosen.poster } : {}),
         ...(bound.name ? { replacesName: bound.name } : {}),
         ...(Number.isFinite(previousYear) ? { replacesYear: previousYear } : {}),
@@ -988,11 +1008,10 @@ export class LibraryScan {
       for (const title of facts.titles) {
         const parsed: ParsedMedia = { title, query: title, ...(facts.year ? { year: facts.year } : {}) };
         const { found, failed } = await search(parsed);
+        // Half an answer cannot say that no other title has this name.
+        if (failed) return { called: true, unanswered: true, diagnostic: about("no-answer") };
         const best = autoAccept(found.map((entry) => scoreHit(parsed, entry.item, kind)));
-        if (!best) {
-          if (failed) return { called: true, unanswered: true, diagnostic: about("no-answer") };
-          continue;
-        }
+        if (!best) continue;
         candidate = found.find((entry) => entry.item.id === best.item.id)!;
         const chosen = await this.opts.candidates.resolveSelected(candidate, kind, this.language());
         const outcome = { failed: false };
@@ -1008,7 +1027,7 @@ export class LibraryScan {
     }
     if (!record) return { called: true, diagnostic: about("no-title") };
 
-    let verdict = await judgeFacts(facts, record, kind, search);
+    let verdict = await judgeFacts(facts, record, kind, search, resolved.status === "found" ? resolved.pair : undefined);
     if (verdict === "agrees") verdict = await judgeNames(unit, facts, record, search);
     if (verdict === "unanswered") return { called: true, unanswered: true, diagnostic: about("no-answer", by) };
     const diagnostic = {
@@ -1038,7 +1057,7 @@ export class LibraryScan {
     return this.identifyByNfo(unit, true);
   }
 
-  private async identify(unit: TitleUnit, parsed: ParsedMedia, nfo: boolean): Promise<Identified> {
+  private async identify(unit: TitleUnit, parsed: ParsedMedia, nfo: boolean, cautious: boolean): Promise<Identified> {
     const addons = this.opts.addons();
     const written = nfo ? videoHints(unit) : { conflicting: false };
     const hints = parsed.providerHints ?? written.hints;
@@ -1049,7 +1068,7 @@ export class LibraryScan {
         ?? await this.opts.metadata(addons, unit.kind === "movie" ? "series" : "movie", imdb, outcome);
       if (!meta && nfo) {
         if (outcome.failed) return { called: true, unanswered: true, diagnostic: { query: imdb, querySource: "provider-hint" } };
-        return { ...await this.identifyByNfo(unit, written.conflicting), called: true };
+        return { ...await this.identifyByNfo(unit, written.conflicting || cautious), called: true };
       }
       return {
         called: true,
@@ -1072,13 +1091,12 @@ export class LibraryScan {
     }
     let byNfo: Identified | undefined;
     if (nfo) {
-      byNfo = await this.identifyByNfo(unit, written.conflicting);
+      byNfo = await this.identifyByNfo(unit, written.conflicting || cautious);
       if (byNfo.accept || byNfo.suggestion || byNfo.unanswered) return byNfo;
     }
     // Only the trusted providers are asked. Arbitrary catalogue addons, including ones
     // opted out of the global search, are what bound "Flashdance" to the wrong row.
     const found = await this.searchTrusted(unit, parsed, nfo ? outcome : undefined);
-    if (nfo && outcome.failed && !found.length) return { called: true, unanswered: true, diagnostic: { query: parsed.query, querySource: "search" } };
     const byId = new Map(found.map((candidate) => [candidate.item.id, candidate]));
     const hits = found.filter((candidate) => candidate.item.name).map((candidate) => scoreHit(parsed, candidate.item, unit.kind));
     let accepted = autoAccept(hits, undefined, { country: parsed.country });
@@ -1123,6 +1141,7 @@ export class LibraryScan {
     // one, so the same title can be looked up by every addon that speaks it.
     const item = episodeAccept?.item ?? runtimeAccept?.item
       ?? (candidate ? await this.opts.candidates.resolveSelected(candidate, unit.kind, this.language()) : accepted?.item);
+    if (nfo && outcome.failed && !accepted) return { called: true, unanswered: true, diagnostic };
     // Why a title stayed unmatched is the question the scan gets asked most, and the scores
     // that decided it are gone the moment this returns. Debug level: one line per title.
     if (!accepted || !item) log("DEBUG", "No match was accepted for the title", {

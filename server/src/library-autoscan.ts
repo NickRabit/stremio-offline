@@ -113,9 +113,14 @@ export class LibraryAutoScan {
       if (!changed.length) return false;
       // Cleared first: the run may find the provider still away before the call returns.
       const owed = changed.filter((id) => this.due.delete(id));
-      let state: ScanState;
+      let state: ScanState & { joined?: boolean };
       try { state = await this.opts.start(changed); }
       catch (error) { for (const id of owed) this.due.add(id); throw error; }
+      // Somebody else's run got there first, and it need not cover any of this.
+      if (state.joined) {
+        for (const id of owed) this.due.add(id);
+        return false;
+      }
       // Recorded only once the scan is under way, so a start that failed on a
       // sleeping addon is tried again at the next check.
       for (const [id, stamp] of stamps) this.fingerprints.set(id, stamp);

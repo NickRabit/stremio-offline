@@ -295,7 +295,7 @@ function LibraryEditDialog({ library, libraryCount, onClose, onSave, onScan, onR
             {toggle("readNfo", t("library.readNfo"))}
             <p className="identify-hint">{t("library.readNfoHint")}</p>
           </div>
-          <button type="button" className="library-admin-scan" disabled={busy} onClick={() => void run(onScan)}><Sparkles/> {t("library.scanThis")}</button>
+          <button type="button" className="library-admin-scan" disabled={busy || draft.readNfo !== (library.readNfo === true)} onClick={() => void run(onScan)}><Sparkles/> {t("library.scanThis")}</button>
           <details className="library-admin-danger">
             <summary><Trash2/> {t("library.removeOptions")}</summary>
             <div>{libraryCount > 1

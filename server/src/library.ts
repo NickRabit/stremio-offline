@@ -132,6 +132,13 @@ export function episodeTag(name: string): { season?: number; episode: number } |
   return worded ? { episode: Number(worded[1]) } : undefined;
 }
 
+/** What a name writes in front of its episode number, which is where a release puts the show. */
+export function beforeEpisodeTag(name: string): string {
+  const stem = isVideo(name) ? name.replace(/\.[^.]+$/, "") : name;
+  const tag = TAGGED_EPISODE.exec(stem) ?? CROSS_EPISODE.exec(stem) ?? WORDED_EPISODE.exec(stem);
+  return tag ? stem.slice(0, tag.index).replace(/[\s._-]+$/, "") : "";
+}
+
 /** A folder named for the one episode it holds: "1x01 - Strange Love", "Show.S02E03", "Ep 5". */
 function isEpisodeFolderName(name: string): boolean {
   return episodeTag(name) !== undefined;

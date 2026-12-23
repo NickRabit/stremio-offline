@@ -85,7 +85,7 @@ import { saveHandover, takeHandover } from "./playback-handover.js";
 import { switchRerootedRoot } from "./library-admin.js";
 import { starredPath, titleOfPath } from "./favorite-identity.js";
 import { browseMeta, cacheFieldsFromMeta, dropAutomaticInside, episodeKey, episodeNumberOf, episodesFromMeta, dropKeyed, folderMosaicUnits, knownEntryForUnit, knownTitleEntry, knownTitleOf, knownTitleForUnit, matchKeyFor, mosaicIdentities, mosaicSkipped, needsBackfill, needsEpisodes, staleScanRecordKeys, staleSuggestionKeys, titleUnits, unitFor, unmatchAt, withSkipFlag, type GalleryEntry, type LibraryMetaRecord, type TitleKind, type TitleUnit } from "./library-match.js";
-import { NfoReader, resolveNfoIds, withNfoFiles } from "./library-nfo.js";
+import { besideNfo, NfoReader, resolveNfoIds, withNfoFiles } from "./library-nfo.js";
 import { LibraryScan, prefixedAddonId } from "./library-scan.js";
 import { probe } from "./probe.js";
 import { createLibraryFileFacts, type LibraryFileStamp } from "./library-file-facts.js";
@@ -2736,7 +2736,7 @@ const artworkBesideMediaFor = (key: string) => {
 const placesArtworkBesideMedia = async (key: string) => {
   if (!artworkBesideMediaFor(key)) return false;
   if (!readsNfo(libraryOfKey(key).library)) return true;
-  return !unitFor(key, await libraryUnits())?.nfoFiles?.length;
+  return !besideNfo(key, await libraryUnits());
 };
 
 /** The wire view of a library. `root` reaches only a caller who can act on it. Restricted
@@ -3581,7 +3581,7 @@ const nfoReader = new NfoReader({
     const root = path.resolve(library.root);
     return {
       root, absolute: path.join(root, toFs(target.relative)),
-      excluded: store.libraries().filter((other) => other.id !== library.id && isInside(path.resolve(other.root), root)).map((other) => other.root),
+      excluded: [...carveOutsOf(library)].map((relative) => path.join(root, toFs(relative))),
     };
   },
 });

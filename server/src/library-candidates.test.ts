@@ -43,12 +43,12 @@ const service = (options: {
     searchTmdb: async (_kind, query, _config: TmdbConfig, year?: number) => {
       calls.tmdb.push(query);
       calls.tmdbYears.push(year);
-      if (options.throwTmdb) throw new Error("TMDB is down");
+      if (options.throwTmdb) throw new Error(`TMDB is down for ${query}`);
       return options.tmdbItems?.(query, year) ?? [];
     },
     searchCinemeta: async (_addons, query, kind) => {
       calls.cinemeta.push(query);
-      if (options.throwCinemeta) throw new Error("Cinemeta is down");
+      if (options.throwCinemeta) throw new Error(`Cinemeta is down for ${query}`);
       return options.cinemetaItems?.(query, kind) ?? [];
     },
     externalId: async (_kind, id) => {

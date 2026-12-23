@@ -342,7 +342,7 @@ export function registerCurateRoutes(app: express.Application, deps: CurateDeps)
     const state = await libraryScan.start({ force: req.body?.force === true, path: resolved?.key ?? "", libraryId: library?.id, recheckScanBindings });
     // A manual run covers the same ground, so the automatic one starts from here too. A run of
     // one title, a recheck, or another run that was under way already leaves news unseen.
-    if (!state.scope && !state.recheck && !state.automatic && state.libraryId === library?.id && !resolved) void libraryAutoScan.remember(library?.id);
+    if (!state.joined && !state.scope && !state.recheck && !state.automatic && state.libraryId === library?.id && !resolved) void libraryAutoScan.remember(library?.id);
     res.json(scanView(state));
   }));
   app.post("/api/library/scan/stop", asyncRoute(async (_req, res) => { await libraryScan.stop(); res.status(204).end(); }));

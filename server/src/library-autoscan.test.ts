@@ -167,6 +167,21 @@ test("a new NFO file is a change only for a library that reads them", async () =
   assert.equal(await auto.check("interval"), false);
   nfo = ["lib_aaaaaaaa/Foo/a.nfo"];
   assert.equal(await auto.check("interval"), true, "another name is another file");
+  nfo = undefined;
+  assert.equal(await auto.check("interval"), true, "the switch itself is a change");
+  assert.equal(await auto.check("interval"), false);
+  assert.equal(scanned.length, 4);
+});
+
+test("a check that only met somebody else's run keeps what it had found", async () => {
+  let joined = true;
+  const { auto } = harness({ start: async () => ({ ...idle(), status: "running", ...(joined ? { joined: true } : {}) }) });
+  await auto.remember();
+  auto.retry("lib_aaaaaaaa");
+  assert.equal(await auto.check("interval"), false);
+  joined = false;
+  assert.equal(await auto.check("interval"), true);
+  assert.equal(await auto.check("interval"), false);
 });
 
 test("a run of one library leaves what is new in another to be found", async () => {

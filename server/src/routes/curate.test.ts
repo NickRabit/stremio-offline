@@ -459,6 +459,9 @@ test("only a run of a whole library becomes the automatic scan's baseline", asyn
     t.after(harness.close);
     assert.equal((await api(harness.base, "/api/library/scan", { method: "POST", body })).status, 200);
     assert.deepEqual(harness.calls.remembered, remembered, JSON.stringify(body));
+    const again = await api(harness.base, "/api/library/scan", { method: "POST", body });
+    assert.equal("joined" in (await again.json() as object), false);
+    assert.deepEqual(harness.calls.remembered, remembered, "a run that was under way covers nothing new");
   }
 });
 

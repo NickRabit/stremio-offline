@@ -1,4 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { createHash } from "node:crypto";
 import { copyFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { scanLibrary } from "./library-tools";
@@ -8,6 +9,8 @@ import { openSettingsSection } from "./nav";
 const root = path.resolve("e2e/.tmp/nfo-root");
 const named = path.join(root, "x7f3 batch");
 const plain = path.join(root, "q9k2 batch");
+/** A film beside a folder of extras is a file of its own, so its folder is no title. */
+const nested = path.join(root, "k7m2 batch");
 const NFO = `<?xml version="1.0" encoding="utf-8" standalone="yes"?>
 <movie>
   <title>Film poznaný ze souboru</title>
@@ -18,12 +21,22 @@ const NFO = `<?xml version="1.0" encoding="utf-8" standalone="yes"?>
 `;
 
 test.beforeAll(async () => {
-  for (const folder of [named, plain]) {
+  for (const folder of [named, plain, nested]) {
     await mkdir(folder, { recursive: true });
     await copyFile("e2e/fixtures/media/sample.mp4", path.join(folder, `${path.basename(folder).split(" ")[0]}.mp4`));
   }
   await writeFile(path.join(named, "x7f3.nfo"), NFO);
+  await writeFile(path.join(nested, "k7m2.nfo"), "<movie><title>Nobody knows this one</title></movie>");
+  await mkdir(path.join(nested, "Extras"));
+  await copyFile("e2e/fixtures/media/sample.mp4", path.join(nested, "Extras", "Trailer.mp4"));
 });
+
+/** Every file under a folder with a digest of what is in it. */
+const inventory = async (folder: string) => {
+  const files = (await readdir(folder, { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile())
+    .map((entry) => path.join(entry.parentPath, entry.name)).sort();
+  return Promise.all(files.map(async (file) => `${path.relative(folder, file)} ${createHash("sha256").update(await readFile(file)).digest("hex")}`));
+};
 
 test.afterAll(async () => { await rm(root, { recursive: true, force: true }); });
 
@@ -33,13 +46,13 @@ const openLibrary = async (page: Page, name: string) => {
   await page.locator(".browse-item.library").filter({ hasText: name }).getByRole("button").first().click();
 };
 
-const withLibrary = async (request: APIRequestContext, body: Record<string, unknown>, run: () => Promise<void>) => {
+const withLibrary = async (request: APIRequestContext, body: Record<string, unknown>, run: (id: string) => Promise<void>) => {
   expect((await request.post("/api/libraries/grants", { data: { path: root } })).status()).toBe(201);
   const created = await request.post("/api/libraries", { data: { type: "movie", root, ...body } });
   expect(created.status()).toBe(201);
   const library = await created.json() as { id: string; readNfo: boolean };
   expect(library.readNfo).toBe(body.readNfo === true);
-  try { await run(); }
+  try { await run(library.id); }
   finally {
     await request.delete(`/api/libraries/${library.id}?forget=1`);
     await request.delete(`/api/libraries/grants?path=${encodeURIComponent(root)}`);
@@ -73,15 +86,17 @@ test("a badly named film is identified by its NFO file once the library reads th
 });
 
 test("reading an NFO file writes nothing beside it, where other titles get their artwork", async ({ page }) => {
-  await withLibrary(page.request, { name: "S obrázky", readNfo: true, writeArtwork: true }, async () => {
+  const before = [await inventory(named), await inventory(nested)];
+  await withLibrary(page.request, { name: "S obrázky", readNfo: true, writeArtwork: true }, async (id) => {
     const tile = page.locator(".browse-item", { hasText: "x7f3 batch" });
     await openLibrary(page, "S obrázky");
     await scanLibrary(page);
     await expect(tile.locator(".library-desc")).toContainText("Film, který zná jen soubor NFO.");
-    await expect.poll(async () => (await readdir(plain)).length, { timeout: 15_000 }).toBeGreaterThan(1);
-    await openLibrary(page, "S obrázky");
-    await expect.poll(() => tile.locator("img").first().evaluate((image: HTMLImageElement) => image.naturalWidth), { timeout: 10_000 }).toBeGreaterThan(0);
-    expect((await readdir(named)).sort()).toEqual(["x7f3.mp4", "x7f3.nfo"]);
-    expect(await readFile(path.join(named, "x7f3.nfo"), "utf8")).toBe(NFO);
+    await expect.poll(async () => {
+      const { items } = await (await page.request.get(`/api/library/browse?path=${id}`)).json() as { items: Array<{ poster?: string; wide?: string; moving?: boolean }> };
+      return items.length === 3 && items.every((item) => item.poster && item.wide && !item.moving);
+    }, { message: "every title has both pictures and none is being written", timeout: 30_000 }).toBe(true);
+    expect((await readdir(plain)).length, "a title without an NFO file has them beside it").toBeGreaterThan(1);
+    expect([await inventory(named), await inventory(nested)]).toEqual(before);
   });
 });

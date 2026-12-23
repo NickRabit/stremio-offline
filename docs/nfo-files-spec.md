@@ -56,7 +56,8 @@ walk has already read.
 | Series keyed by a loose video | none | |
 
 - `movie.nfo` counts only for a folder unit. In a folder of several films it
-  cannot say which one it means.
+  cannot say which one it means, not even beside a video called `movie`.
+- On a disk that tells case apart, every spelling of a name is read.
 - A file with another root (`episodedetails`, `season`, `musicvideo`) is not
   about the unit and is ignored. An episode's own id must never become the
   series' id.
@@ -64,7 +65,11 @@ walk has already read.
   different ids of one provider, or that share no provider and state different
   titles or years, are a contradiction: none is used, the scan continues by name,
   and the diagnostics say so.
-- One file with two different ids of the same provider loses both.
+- One file with two different ids of the same provider loses both. Two years more
+  than a year apart, in one file or in two that share an id, disagree with any
+  record.
+- A unit whose files state more than four different titles is given up on: every
+  title is a search.
 - A show whose only folder is `Specials` is not recognised as a show in a `mixed`
   library today, and its `tvshow.nfo` does not change that.
 - Plain-text `.nfo` files from release groups are ignored in version 1, even
@@ -162,7 +167,9 @@ with the record:
   in a language the record does not carry gets a second chance: the trusted search
   for it has to put this very record first;
 - a second id: when the file has both an IMDb and a TMDB id, TMDB has to pair
-  them.
+  them, whichever of them led to the record. Without a TMDB key nobody can check
+  the pair; then the file's title has to match, and a file without one can only
+  propose.
 
 When the file states neither title nor year, the id stands on its own, as an id
 in a file name does.
@@ -185,7 +192,9 @@ nothing, and is exactly the case an NFO file helps with.
   the name is a generic word such as `movie` or `video`, the name is unreadable. A
   folder that fits therefore does not vouch for a video named after another film.
 - A series is judged by its folder name and by what its episode files write in
-  front of the episode number.
+  front of the episode number, in any spelling the library reads.
+- More than four names to search for disagree without a search: that folder holds
+  more than one title.
 
 The same check applies to a match found by searching for the file's title.
 
@@ -200,7 +209,9 @@ The same check applies to a match found by searching for the file's title.
 
 **Artwork.** With the switch on, a title with an NFO file keeps its posters,
 backdrops and extracted frames in the application's own store, whoever asks for
-them: the scan, its early pass for wide pictures, or a page opened later.
+them: the scan, its early pass for wide pictures, or a page opened later. The same
+goes for a folder that is no title of its own but holds such a file, as a film
+beside a folder of extras does.
 **Save artwork beside the media** keeps applying to the library's other titles.
 
 ## Existing libraries
@@ -214,7 +225,9 @@ Turning the switch on changes no binding.
   the switch is on.
 - **A dismissed proposal** keeps the signature, so the same file does not bring it
   back. A new file is read, but it can only propose, and the title search is not
-  repeated.
+  repeated. Once the memory of the search has expired, or somebody asks for a full
+  scan, the title is searched again, and its NFO file still only proposes. A
+  dismissed correction of a recheck is remembered the same way.
 - **Titles the scan matched** are only revisited by **Library tools → Recheck
   automatic matches**. The recheck asks the NFO file first. A different title the
   file proves becomes a correction to confirm, never a silent change. A file that

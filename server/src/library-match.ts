@@ -58,6 +58,8 @@ export interface LibrarySuggestion {
   rule?: number;
   /** Set when a person dismissed the proposal: the rules stop asking about it. */
   dismissed?: boolean;
+  /** Set on what became of a dismissal an NFO file reopened: the file may still only propose. */
+  reopened?: boolean;
   /** Which NFO files the search behind this row had seen, by name. */
   nfo?: string;
 }

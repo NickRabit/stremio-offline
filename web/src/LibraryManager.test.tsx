@@ -359,10 +359,14 @@ it("reads NFO files only once the library is told to", async () => {
 
   await openEditor();
   expect(box().checked, "a library that never had the setting does not read them").toBe(false);
+  const scan = () => host.querySelector<HTMLButtonElement>(".library-admin-scan")!.disabled;
+  expect(scan()).toBe(false);
   await act(async () => { box().click(); await Promise.resolve(); });
+  expect(scan(), "a scan now would still go by the saved setting").toBe(true);
   await clickIn(host, "Save changes");
   await openEditor();
   expect(box().checked).toBe(true);
+  expect(scan()).toBe(false);
   await act(async () => { box().click(); await Promise.resolve(); });
   await clickIn(host, "Save changes");
 

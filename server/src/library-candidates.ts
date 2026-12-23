@@ -97,7 +97,7 @@ export class LibraryCandidates implements LibraryCandidateSource {
       return items.map((item) => ({ item: { ...item, type: item.type || kind }, provider: "cinemeta" as const }));
     } catch (error) {
       if (outcome) outcome.failed = true;
-      this.log("WARN", "The Cinemeta search failed", { provider: "cinemeta", kind, reason: error instanceof Error ? error.message : String(error) });
+      this.log("WARN", "The Cinemeta search failed", { provider: "cinemeta", kind, reason: quiet ? "error" : error instanceof Error ? error.message : String(error) });
       return [];
     }
   }
@@ -144,7 +144,7 @@ export class LibraryCandidates implements LibraryCandidateSource {
           return items.map((item) => ({ item, provider: "tmdb" as const }));
         } catch (error) {
           if (options.outcome) options.outcome.failed = true;
-          this.log("WARN", "The TMDB search failed", { provider: "tmdb", kind, reason: error instanceof Error ? error.message : String(error) });
+          this.log("WARN", "The TMDB search failed", { provider: "tmdb", kind, reason: options.quiet ? "error" : error instanceof Error ? error.message : String(error) });
           return [];
         }
       };
