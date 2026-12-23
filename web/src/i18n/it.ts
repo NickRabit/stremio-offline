@@ -2505,7 +2505,7 @@ export const it: Catalog = {
   "desktop.saveFailed": "Impossibile salvare il server.",
   "desktop.sectionThisMac": "Questo Mac",
   "desktop.sectionThisMacText": "Il server su cui viene eseguita l'app.",
-  "desktop.localRunning": "Corsa",
+  "desktop.localRunning": "In esecuzione",
   "desktop.localStopped": "Non in esecuzione",
   "desktop.share": "Condividi con i dispositivi sulla mia rete",
   "desktop.shareText": "Telefoni, TV e altri computer collegati al Wi-Fi lo aprono in un browser e accedono con un account da qui. macOS chiede una volta se accettare le connessioni in entrata. Mentre qualcosa suona, il Mac non va in stop da solo.",

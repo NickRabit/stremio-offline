@@ -163,7 +163,7 @@ export const sk: Catalog = {
   "stats.live.count": { one: "1 prúd", other: "{count} streamov", few: "{count} prúdy" },
   "stats.live.rate": "{rate}/s",
   "stats.live.transferred": "Prenesené: {bytes}",
-  "stats.live.elapsed": "hrá už {time}",
+  "stats.live.elapsed": "beží už {time}",
   "stats.live.stalled": "čakanie na dáta",
   "stats.live.buffered": "prehrávanie z vyrovnávacej pamäte",
   "stats.live.quality": "{quality}p",

@@ -2507,7 +2507,7 @@ export const pl: Catalog = {
   "desktop.saveFailed": "Nie udało się zapisać serwera.",
   "desktop.sectionThisMac": "Tego Maca",
   "desktop.sectionThisMacText": "Serwer, na którym aplikacja sama się uruchamia.",
-  "desktop.localRunning": "Działanie",
+  "desktop.localRunning": "Działa",
   "desktop.localStopped": "Nie działa",
   "desktop.share": "Udostępnij urządzeniom w mojej sieci",
   "desktop.shareText": "Telefony, telewizory i inne komputery podłączone do sieci Wi-Fi otwierają ją w przeglądarce i logują się na konto tutaj. macOS pyta raz, czy akceptować połączenia przychodzące. Gdy coś gra, Mac nie zasypia sam.",
