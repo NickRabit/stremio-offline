@@ -207,7 +207,9 @@ const isSessionGone = (value: unknown): boolean =>
 const sourceIdGone = (value: unknown): boolean =>
   value instanceof ApiError && (value.code === "RESOURCE_EXPIRED" || value.code === "RESOURCE_NOT_FOUND");
 
-const serverUnreachable = (value: unknown): boolean => value instanceof ApiError && value.code === "NETWORK_ERROR";
+/** A proxy in front of a server that is starting answers for it with one of these. */
+const serverUnreachable = (value: unknown): boolean => value instanceof ApiError
+  && (value.code === "NETWORK_ERROR" || [408, 502, 503, 504].includes(value.status));
 
 /** A file of the library outlives its id: a server that restarted gives it a new one. */
 const startSource = async (stream: Stream, ...rest: Tail<Parameters<typeof api.startPlayback>>) => {

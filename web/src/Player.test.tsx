@@ -3780,6 +3780,19 @@ describe("Player lost playback session", () => {
       expect(host.querySelector(".player-error")).toBeNull();
     });
 
+    it("waits as well while a proxy answers for the server", async () => {
+      away = false;
+      pingStatus = 503;
+      pingBody = null;
+      await failThrice();
+      expect(host.querySelector(".player-error")?.textContent).toContain("The server cannot be reached.");
+      pingStatus = 404;
+      pingBody = gone;
+      await pass(2_000);
+      expect(playbackPosts).toHaveLength(2);
+      expect(host.querySelector(".player-error")).toBeNull();
+    });
+
     it("only loads on when the server still has the session", async () => {
       pingStatus = 204;
       const hls = await failThrice();
