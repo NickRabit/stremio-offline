@@ -2940,6 +2940,7 @@ export const en = {
   "mediaServer.reauthenticate": "Sign in again",
   "mediaServer.reauthenticateHint": "Sign in with the same account. A different server or account is refused.",
   "mediaServer.reauthenticateAction": "Sign in",
+  "mediaServer.enabled": "Enabled",
   "mediaServer.libraries": "Libraries",
   "mediaServer.discoverTitle": "Attach libraries",
   "mediaServer.discoverHint": "Pick the libraries members may browse. Each one is granted separately.",

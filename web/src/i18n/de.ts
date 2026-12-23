@@ -2844,6 +2844,7 @@ export const de: Catalog = {
   "mediaServer.reauthenticate": "Erneut anmelden",
   "mediaServer.reauthenticateHint": "Melde dich mit demselben Konto an. Ein anderer Server oder ein anderes Konto wird abgelehnt.",
   "mediaServer.reauthenticateAction": "Anmelden",
+  "mediaServer.enabled": "Aktiviert",
   "mediaServer.libraries": "Bibliotheken",
   "mediaServer.discoverTitle": "Bibliotheken verbinden",
   "mediaServer.discoverHint": "Wähle die Bibliotheken, die Mitglieder durchsuchen dürfen. Jede wird einzeln freigegeben.",

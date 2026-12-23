@@ -2844,6 +2844,7 @@ export const es: Catalog = {
   "mediaServer.reauthenticate": "Iniciar sesión de nuevo",
   "mediaServer.reauthenticateHint": "Inicia sesión con la misma cuenta. Se rechaza otro servidor o cuenta.",
   "mediaServer.reauthenticateAction": "Iniciar sesión",
+  "mediaServer.enabled": "Habilitada",
   "mediaServer.libraries": "Bibliotecas",
   "mediaServer.discoverTitle": "Conectar bibliotecas",
   "mediaServer.discoverHint": "Elige las bibliotecas que pueden explorar los usuarios. Cada una se concede por separado.",

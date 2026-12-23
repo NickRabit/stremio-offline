@@ -2844,6 +2844,7 @@ export const fr: Catalog = {
   "mediaServer.reauthenticate": "Se reconnecter",
   "mediaServer.reauthenticateHint": "Connectez-vous avec le même compte. Un autre serveur ou compte est refusé.",
   "mediaServer.reauthenticateAction": "Se connecter",
+  "mediaServer.enabled": "Activée",
   "mediaServer.libraries": "Bibliothèques",
   "mediaServer.discoverTitle": "Connecter des bibliothèques",
   "mediaServer.discoverHint": "Choisissez les bibliothèques que les membres peuvent parcourir. Chacune est accordée séparément.",

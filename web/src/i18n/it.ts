@@ -2844,6 +2844,7 @@ export const it: Catalog = {
   "mediaServer.reauthenticate": "Accedi di nuovo",
   "mediaServer.reauthenticateHint": "Accedi con lo stesso account. Un altro server o account viene rifiutato.",
   "mediaServer.reauthenticateAction": "Accedi",
+  "mediaServer.enabled": "Abilitata",
   "mediaServer.libraries": "Librerie",
   "mediaServer.discoverTitle": "Collega librerie",
   "mediaServer.discoverHint": "Scegli le librerie che gli utenti possono sfogliare. Ognuna viene concessa separatamente.",

@@ -2846,6 +2846,7 @@ export const ru: Catalog = {
   "mediaServer.reauthenticate": "Войти снова",
   "mediaServer.reauthenticateHint": "Войдите с той же учётной записью. Другой сервер или аккаунт будет отклонён.",
   "mediaServer.reauthenticateAction": "Войти",
+  "mediaServer.enabled": "Включено",
   "mediaServer.libraries": "Библиотеки",
   "mediaServer.discoverTitle": "Подключить библиотеки",
   "mediaServer.discoverHint": "Выберите библиотеки, которые могут просматривать пользователи. Каждая выдаётся отдельно.",

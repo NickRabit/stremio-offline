@@ -2844,6 +2844,7 @@ export const ptBR: Catalog = {
   "mediaServer.reauthenticate": "Entrar novamente",
   "mediaServer.reauthenticateHint": "Entre com a mesma conta. Outro servidor ou conta é recusado.",
   "mediaServer.reauthenticateAction": "Entrar",
+  "mediaServer.enabled": "Habilitada",
   "mediaServer.libraries": "Bibliotecas",
   "mediaServer.discoverTitle": "Conectar bibliotecas",
   "mediaServer.discoverHint": "Escolha as bibliotecas que os usuários podem navegar. Cada uma é concedida separadamente.",

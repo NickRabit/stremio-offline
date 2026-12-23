@@ -2846,6 +2846,7 @@ export const pl: Catalog = {
   "mediaServer.reauthenticate": "Zaloguj ponownie",
   "mediaServer.reauthenticateHint": "Zaloguj się tym samym kontem. Inny serwer lub konto zostanie odrzucone.",
   "mediaServer.reauthenticateAction": "Zaloguj",
+  "mediaServer.enabled": "Włączone",
   "mediaServer.libraries": "Biblioteki",
   "mediaServer.discoverTitle": "Podłącz biblioteki",
   "mediaServer.discoverHint": "Wybierz biblioteki, które mogą przeglądać użytkownicy. Każda jest przyznawana osobno.",
