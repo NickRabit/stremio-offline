@@ -899,6 +899,12 @@ function parseQueueJobs(parsed: unknown): DownloadJob[] {
   return jobs;
 }
 
+/** With the server offline an empty or failed lookup says nothing about the sources: the addons
+ *  could not be asked. The job waits for the connection instead of failing over it. */
+const assertAnswerCounts = (outcome: string) => {
+  if (connectivity.state === "offline" && (outcome === "noMatch" || outcome === "temporaryFailure")) throw new OfflineError();
+};
+
 export class DownloadQueue {
   private jobs: DownloadJob[] = [];
   private database?: AppDatabase;
@@ -2317,6 +2323,8 @@ export class DownloadQueue {
     log("INFO", "Download paused", { id, title: job.title, received: job.received });
     await this.save();
     for (let attempt = 0; attempt < 100 && this.active.has(id); attempt += 1) await new Promise((resolve) => setTimeout(resolve, 25));
+    // The others of its provider may have been waiting only for this one's next try.
+    this.pump();
   }
 
   async startNow(id: string): Promise<void> {
@@ -3068,10 +3076,11 @@ export class DownloadQueue {
   }
 
   /** Providers with a job waiting for its next try. The others of the same provider wait with it:
-   *  in an outage each of them would only spend its own tries, and fail with it. */
+   *  in an outage each of them would only spend its own tries, and fail with it. A wait for the
+   *  server's own connection spends none and says nothing about the provider, so it holds up nobody. */
   private resting(now: number): Set<string> {
     return new Set(this.jobs
-      .filter((job) => job.status === "queued" && !this.active.has(job.id) && (job.notBefore ?? 0) > now)
+      .filter((job) => job.status === "queued" && !this.active.has(job.id) && (job.notBefore ?? 0) > now && job.errorKey !== "err.offline")
       .map((job) => this.provider(job)));
   }
 
@@ -3250,11 +3259,10 @@ export class DownloadQueue {
           const provider = this.provider(item);
           const providerLimit = this.providerLimit(item, perProvider);
           return this.windowAllows(item, now)
-            && item.status === "queued" && !this.active.has(item.id) && !this.admitting.has(item.id) && !resting.has(provider) && (taken.get(provider) ?? 0) < providerLimit;
+            && item.status === "queued" && !this.active.has(item.id) && !this.admitting.has(item.id) && (item.notBefore ?? 0) <= now && !resting.has(provider) && (taken.get(provider) ?? 0) < providerLimit;
         });
         if (!job) break;
         const key = this.provider(job); taken.set(key, (taken.get(key) ?? 0) + 1);
-        this.awaitedProvider.delete(job.id);
         const run = this.download(job);
         this.running.add(run);
         this.runningById.set(job.id, run);
@@ -3543,6 +3551,7 @@ export class DownloadQueue {
         ...(job.travelCursor === undefined ? {} : { cursor: job.travelCursor }),
       });
       controller.signal.throwIfAborted();
+      assertAnswerCounts(outcome.status);
 
       if (outcome.status === "accessDenied" || outcome.status === "cancelled") {
         this.pauseForPermission(job);
@@ -3618,6 +3627,7 @@ export class DownloadQueue {
           : {}),
       });
       controller.signal.throwIfAborted();
+      assertAnswerCounts(outcome.status);
 
       if (outcome.status === "accessDenied" || outcome.status === "cancelled") {
         this.pauseForPermission(job);
@@ -3708,6 +3718,7 @@ export class DownloadQueue {
       signal: controller.signal,
     });
     controller.signal.throwIfAborted();
+    assertAnswerCounts(outcome.status);
     if (outcome.status === "accessDenied" || outcome.status === "cancelled") {
       this.pauseForPermission(job);
       return false;
@@ -3747,6 +3758,7 @@ export class DownloadQueue {
         this.pauseForRefusal(job, refused);
         return false;
       }
+      assertAnswerCounts("noMatch");
       const selection = job.source.selection;
       const requested = selection
         ? selection.audioMode === "preferred"
@@ -4546,7 +4558,11 @@ export class DownloadQueue {
         return;
       }
       if (!job.stream) {
-        if (!await this.resolve(job, controller)) return;
+        try {
+          if (!await this.resolve(job, controller)) return;
+        } finally {
+          this.awaitedProvider.delete(job.id);
+        }
         if (controller.signal.aborted) throw new Error("The download was stopped.");
         // The lazy resolve is where this matters most: the enqueue validated a selection, not
         // the addon the resolver eventually picks, and the owner may have lost that one.
@@ -4833,7 +4849,7 @@ export class DownloadQueue {
       } else if (kind === "storage") {
         if (job.sourceAdmission && job.stream) await this.discardProfileSelection(job, false);
         await this.haltForStorage(storageMessage(error));
-      } else if (kind === "transient" && !(error instanceof HttpSourceError) && (isOfflineError(error) || connectivity.state === "offline")) {
+      } else if (isOfflineError(error)) {
         // No source is to blame for the server's own connection, so nothing is spent on it.
         if (job.sourceAdmission && job.stream) await this.discardProfileSelection(job, false);
         const offline = new OfflineError();

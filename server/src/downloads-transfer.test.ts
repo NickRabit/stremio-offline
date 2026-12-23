@@ -8,6 +8,7 @@ import { Writable } from "node:stream";
 import test from "node:test";
 import { connectivity, resetConnectivityForTests } from "./connectivity.js";
 import { DownloadQueue, PROGRESS_SAVE_MS, type DownloadJob } from "./downloads.js";
+import { defaultDownloadSettings } from "./naming.js";
 import { MB, deferred, downloadLibrary, filled, listen, queuedFile, send, tempQueue, waitFor } from "./downloads-test-support.js";
 
 const GiB = 1024 ** 3;
@@ -560,26 +561,80 @@ test("a source that is down for a while costs at most the one job that was tryin
   }
 });
 
-test("without an internet connection nothing is spent on a source", async () => {
-  let tries = 0;
+const goOffline = async () => {
+  connectivity.useResolver(async () => { throw Object.assign(new Error("no answer"), { code: "EAI_AGAIN" }); });
+  connectivity.recordLookupFailure("addon.example", "EAI_AGAIN");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(connectivity.state, "offline");
+};
+const backOnline = () => {
+  resetConnectivityForTests();
+  connectivity.useResolver(undefined);
+};
+
+test("without an internet connection a job waits and spends nothing, and a source on the home network goes on", async () => {
   const { server, port } = await listen((req, res) => {
-    tries += 1;
-    if (tries <= 6) { req.socket.destroy(); return; }
+    res.writeHead(200, { "content-length": "4096" });
+    if (req.url === "/cut.mp4") { res.write(Buffer.alloc(100, 7)); setTimeout(() => res.destroy(), 5); return; }
+    res.end(Buffer.alloc(4096, 7));
+  });
+  const { directory, queue } = await tempQueue({ retryDelay: () => 20 });
+  const job = (title: string) => queue.list().find((item) => item.title === title)!;
+  await goOffline();
+  try {
+    await queue.add("Far", { url: "http://films.example/far.mp4" });
+    await queue.add("Far too", { url: "http://films.example/far-too.mp4" });
+    await queue.add("Cut off at home", { url: `http://127.0.0.1:${port}/cut.mp4` });
+    await queue.add("Good at home", { url: `http://127.0.0.1:${port}/good.mp4` });
+    await waitFor(queue, () => job("Good at home").status === "completed" && job("Cut off at home").status === "failed");
+    await waitFor(queue, () => ["Far", "Far too"].every((title) => job(title).errorKey === "err.offline"));
+    assert.deepEqual(["Far", "Far too"].map((title) => [job(title).status, job(title).retryCount ?? 0]), [["queued", 0], ["queued", 0]]);
+  } finally {
+    backOnline();
+    await queue.stop();
+    server.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("a source lookup that comes back empty offline is asked again once the connection is back", async () => {
+  const { server, port } = await listen((_req, res) => { res.writeHead(200, { "content-length": "4096" }); res.end(Buffer.alloc(4096, 7)); });
+  const { directory, queue } = await tempQueue({ retryDelay: () => 20 });
+  let asked = 0;
+  queue.setResolver(async () => {
+    asked += 1;
+    return connectivity.state === "offline" ? undefined : { stream: { url: `http://127.0.0.1:${port}/film.mp4` }, settings: defaultDownloadSettings() };
+  });
+  await goOffline();
+  try {
+    await queue.addPending("Film", { type: "movie", videoId: "tt0000001" }, { kind: "movie", title: "Film" });
+    await waitFor(queue, () => asked >= 3);
+    assert.deepEqual([queue.list()[0].status, queue.list()[0].errorKey], ["queued", "err.offline"]);
+    backOnline();
+    await waitFor(queue, () => queue.list()[0].status === "completed");
+  } finally {
+    backOnline();
+    await queue.stop();
+    server.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("pausing the job that waits for its next try lets the rest of its provider go on", async () => {
+  const { server, port } = await listen((req, res) => {
+    if (req.url === "/busy.mp4") { res.writeHead(429); res.end(); return; }
     res.writeHead(200, { "content-length": "4096" });
     res.end(Buffer.alloc(4096, 7));
   });
-  const { directory, queue } = await tempQueue({ retryDelay: () => 10 });
-  connectivity.useResolver(async () => { throw Object.assign(new Error("no answer"), { code: "EAI_AGAIN" }); });
-  connectivity.recordLookupFailure("addon.example", "EAI_AGAIN");
+  const { directory, queue } = await tempQueue({ retryDelay: () => 60_000 });
+  const job = (title: string) => queue.list().find((item) => item.title === title)!;
   try {
-    await queue.add("Film", { url: `http://127.0.0.1:${port}/film.mp4` });
-    await waitFor(queue, () => tries >= 2);
-    assert.equal(connectivity.state, "offline");
-    assert.equal(queue.list()[0].retryCount ?? 0, 0);
-    await waitFor(queue, () => ["completed", "failed"].includes(queue.list()[0].status));
-    assert.equal(queue.list()[0].status, "completed", queue.list()[0].error);
+    const busy = await queue.add("Busy", { url: `http://127.0.0.1:${port}/busy.mp4` });
+    await queue.add("Next", { url: `http://127.0.0.1:${port}/next.mp4` });
+    await waitFor(queue, () => job("Busy").retryCount === 1);
+    await queue.pause(busy.id);
+    await waitFor(queue, () => job("Next").status === "completed");
   } finally {
-    resetConnectivityForTests();
     await queue.stop();
     server.close();
     await rm(directory, { recursive: true, force: true });
