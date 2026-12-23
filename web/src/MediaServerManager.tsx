@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { placesOutdated } from "./page-places";
 import { createPortal } from "react-dom";
 import { ArrowDown, ArrowUp, Check, KeyRound, Library, Pencil, Plus, RefreshCw, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { useDialogFocus } from "./dialog-focus";
@@ -149,6 +150,7 @@ export function MediaServerManager({ onError, onChanged, localLibraries = [] }: 
     void runDialog(async () => {
       if (current.kind === "connection") await api.deleteMediaServer(current.connection.id, forget);
       else await api.deleteRemoteLibrary(current.library.id, forget);
+      placesOutdated();
       await load();
       onChanged?.();
     }).then((done) => { if (done) { setRemoving(null); restoreRemoveFocus(); } });
