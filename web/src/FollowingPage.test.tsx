@@ -75,6 +75,19 @@ beforeEach(() => {
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
 
 describe("FollowingPage", () => {
+  it("offers another try when the calendar or the activity could not be read", async () => {
+    fetchMock.mockImplementation(async () => json({ error: "away" }, 500));
+    await render([]);
+    for (const [tab, back] of [["Calendar", { items: [], undated: [] }], ["Activity", { items: [] }]] as const) {
+      fetchMock.mockImplementation(async () => json({ error: "away" }, 500));
+      await clickTab(tab);
+      await vi.waitFor(() => expect(host.querySelector(".empty h3")?.textContent).toBe("These titles could not be loaded."));
+      fetchMock.mockImplementation(async () => json(back));
+      await act(async () => { host.querySelector<HTMLButtonElement>(".empty button")!.click(); });
+      await vi.waitFor(() => expect(host.querySelector(".empty")).toBeNull());
+    }
+  });
+
   it("claims nothing is followed only once the list was read", async () => {
     const onRetry = vi.fn();
     await render([], { read: "pending", onRetry });

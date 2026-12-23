@@ -23,6 +23,8 @@ export interface TitleSources {
   subtitles: Subtitle[];
   sourcesLoaded: boolean;
   sourcesComplete: boolean;
+  /** Somebody asked for sources did not answer, so an empty list does not mean there are none. */
+  sourcesFailed: boolean;
   pendingSources: number;
   setStreams: Dispatch<SetStateAction<Stream[]>>;
   setLocalStreams: Dispatch<SetStateAction<Stream[]>>;
@@ -58,6 +60,7 @@ export function useTitleSources(options: TitleSourcesOptions): TitleSources {
   const [sourcesLoaded, setSourcesLoaded] = useState(false);
   const [sourcesComplete, setSourcesComplete] = useState(false);
   const [pendingSources, setPendingSources] = useState(0);
+  const [sourcesFailed, setSourcesFailed] = useState(false);
 
   const sourcesRequestRef = useRef(0);
   const subtitlesReadyRef = useRef<Promise<unknown>>(Promise.resolve());
@@ -84,11 +87,12 @@ export function useTitleSources(options: TitleSourcesOptions): TitleSources {
   }, []);
 
   /** One addon's answer, with a failure turned into nothing. */
-  const loadStreamPart = useCallback(async (type: string, id: string, source: { key: string; name: string }) => {
+  const loadStreamPart = useCallback(async (type: string, id: string, source: { key: string; name: string }, onFailed?: () => void) => {
     try { return await api.streams(type, id, source.key); }
     catch (error) {
       // One unreachable addon must neither bring the rest down nor flood the screen with errors.
       report("WARN", `Sources from the addon could not be loaded: ${source.name}`, { addon: source.name, reason: error instanceof Error ? error.message : String(error) });
+      onFailed?.();
       return [] as Stream[];
     }
   }, []);
@@ -105,7 +109,7 @@ export function useTitleSources(options: TitleSourcesOptions): TitleSources {
   const load = useCallback(async (type: string, id: string, token: number) => {
     const stale = () => !isCurrent(token);
     sourcesBusyRef.current = true;
-    setSourcesLoaded(false); setSourcesComplete(false); optionsRef.current.setBusy(true);
+    setSourcesLoaded(false); setSourcesComplete(false); setSourcesFailed(false); optionsRef.current.setBusy(true);
     setStreams([]); setLocalStreams([]); setLocalLoading(false); setSubtitles([]); setPendingSources(0);
     // Local copies are asked for beside the addons and outside the try: an addon or subtitle
     // failure must not drop them.
@@ -124,13 +128,13 @@ export function useTitleSources(options: TitleSourcesOptions): TitleSources {
       if (stale()) return;
       setSourcesLoaded(true); optionsRef.current.setBusy(false); sourcesBusyRef.current = false; setPendingSources(sources.length);
       await Promise.all(sources.map(async (source) => {
-        const part = await loadStreamPart(type, id, source);
+        const part = await loadStreamPart(type, id, source, () => { if (!stale()) setSourcesFailed(true); });
         if (!stale() && part.length) setStreams((previous) => [...previous, ...part]);
         if (!stale()) setPendingSources((count) => count - 1);
       }));
       // Every provider has answered: the shared detail may take these rows instead of asking again.
       if (!stale()) setSourcesComplete(true);
-    } catch (error) { if (!stale()) { optionsRef.current.fail(error); setSourcesLoaded(true); } }
+    } catch (error) { if (!stale()) { optionsRef.current.fail(error); setSourcesFailed(true); setSourcesLoaded(true); } }
     finally { if (!stale()) { optionsRef.current.setBusy(false); sourcesBusyRef.current = false; } }
   }, [isCurrent, loadStreamPart]);
 
@@ -162,6 +166,7 @@ export function useTitleSources(options: TitleSourcesOptions): TitleSources {
     subtitles,
     sourcesLoaded,
     sourcesComplete,
+    sourcesFailed,
     pendingSources,
     setStreams,
     setLocalStreams,

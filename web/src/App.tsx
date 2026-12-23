@@ -1328,7 +1328,7 @@ export function App() {
     fail,
   });
   const {
-    streams, localStreams, localLoading, subtitles, sourcesLoaded, sourcesComplete, pendingSources,
+    streams, localStreams, localLoading, subtitles, sourcesLoaded, sourcesComplete, sourcesFailed, pendingSources,
     setStreams, setLocalStreams, setLocalLoading, setSubtitles, setSourcesLoaded, setPendingSources,
     begin: beginSourcesRequest, current: currentSourcesRequest, isCurrent: isCurrentSourcesRequest,
     invalidate: invalidateSourcesRequest, load: loadTitleSources,
@@ -4907,7 +4907,9 @@ export function App() {
                 probe={(stream) => isLocalStream(stream) && selectedStream === stream
                   ? [...new Set((inspection?.audioTracks ?? []).map((track) => track.language).filter((language): language is string => Boolean(language)))] : []}/>
               {!sourceRows.length && sourcesPending && <div className="no-sources">{t("sources.asking")}</div>}
-              {!sourceRows.length && !sourcesPending && (!offered.length || localSelected || remoteSelected !== undefined) && <div className="no-sources">{t("sources.none")}</div>}
+              {!sourceRows.length && !sourcesPending && (!offered.length || localSelected || remoteSelected !== undefined) && <div className="no-sources">{sourcesFailed
+                ? <>{t("player.sourcesFailed")} <button type="button" className="link-button" onClick={() => void loadSources(selectedVideo ?? undefined)}>{t("common.retry")}</button></>
+                : t("sources.none")}</div>}
               {!child && Boolean(offered.length) && !sourceRows.length && !sourcesPending && !localSelected && hiddenTorrents && !addonFilter && !streamLanguage && <div className="no-sources">
                 {admin
                   ? <>{t("sources.onlyTorrentsBefore")} <button className="link-button" onClick={() => { openSettingsSection("services"); requestView("settings"); }}>{t("nav.settings")}</button> {t("sources.onlyTorrentsAfter")}</>

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { BellRing, ChevronLeft, ChevronRight, Film } from "lucide-react";
+import { BellRing, CalendarX, ChevronLeft, ChevronRight, Film } from "lucide-react";
 import { api, describeError } from "./api";
 import { Empty, ShapeToggle } from "./app-chrome";
 import { copyText } from "./clipboard";
@@ -251,6 +251,8 @@ function CalendarTab({ onOpenSeries, onNotify }: { onOpenSeries: FollowingPagePr
   const [items, setItems] = useState<CalendarItem[]>([]);
   const [undated, setUndated] = useState<UndatedCalendarItem[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   const monthStart = new Date(cursor.getFullYear(), cursor.getMonth(), 1);
   const gridStart = addDays(monthStart, -mondayIndex(monthStart));
@@ -264,10 +266,10 @@ function CalendarTab({ onOpenSeries, onNotify }: { onOpenSeries: FollowingPagePr
     // The server windows in UTC and the days here are local, so a day either side keeps an
     // episode near midnight from falling between the two; the buckets drop what is off-screen.
     api.followCalendar(rangeFrom - DAY_MS, rangeTo + DAY_MS)
-      .then((rows) => { if (!stale) { setItems(rows.items); setUndated(rows.undated); setLoaded(true); } })
-      .catch(() => { if (!stale) { setItems([]); setUndated([]); setLoaded(true); } });
+      .then((rows) => { if (!stale) { setItems(rows.items); setUndated(rows.undated); setLoaded(true); setFailed(false); } })
+      .catch(() => { if (!stale) { setItems([]); setUndated([]); setLoaded(true); setFailed(true); } });
     return () => { stale = true; };
-  }, [rangeFrom, rangeTo]);
+  }, [rangeFrom, rangeTo, attempt]);
 
   const byDay = useMemo(() => {
     const map = new Map<string, CalendarItem[]>();
@@ -326,7 +328,8 @@ function CalendarTab({ onOpenSeries, onNotify }: { onOpenSeries: FollowingPagePr
         <button type="button" aria-label={t("following.nextMonth")} onClick={() => goMonth(1)}><ChevronRight/></button>
       </div>
     </div>
-    {mode === "agenda" ? <div className="following-agenda" aria-label={monthLabel}>
+    {failed ? <Empty icon={<CalendarX/>} title={t("detail.row.failed")} onRetry={() => setAttempt((value) => value + 1)}/>
+    : mode === "agenda" ? <div className="following-agenda" aria-label={monthLabel}>
       {agendaDays.length ? agendaDays.map((entry) => entry.kind === "today"
         ? <div key="today-marker" className="following-agenda-now"><span>{t("following.todayLabel")}</span></div>
         : <section key={entry.key} className={`following-agenda-day${entry.key < today ? " past" : ""}${entry.key === today ? " today" : ""}`}>
@@ -391,13 +394,14 @@ function ActivityTab({ onNotify }: { onNotify: (text: string) => void }) {
   useI18n();
   const [items, setItems] = useState<ActivityItem[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
   const [reload, setReload] = useState(0);
 
   useEffect(() => {
     let stale = false;
     api.followActivity()
-      .then((rows) => { if (!stale) { setItems(rows); setLoaded(true); } })
-      .catch(() => { if (!stale) { setItems([]); setLoaded(true); } });
+      .then((rows) => { if (!stale) { setItems(rows); setLoaded(true); setFailed(false); } })
+      .catch(() => { if (!stale) { setItems([]); setLoaded(true); setFailed(true); } });
     return () => { stale = true; };
   }, [reload]);
 
@@ -406,6 +410,7 @@ function ActivityTab({ onNotify }: { onNotify: (text: string) => void }) {
     catch (error) { onNotify(describeError(error)); }
   };
 
+  if (failed) return <Empty icon={<BellRing/>} title={t("detail.row.failed")} onRetry={() => setReload((value) => value + 1)}/>;
   if (loaded && !items.length) return <p className="following-empty">{t("following.activityEmpty")}</p>;
   return <div className="following-activity">
     {items.map((item) => {
