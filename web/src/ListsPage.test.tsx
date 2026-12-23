@@ -98,6 +98,16 @@ describe("ListsPage", () => {
     expect([...host.querySelectorAll("button")].some((button) => button.textContent?.includes("New list"))).toBe(false);
   });
 
+  it("offers another try when the lists could not be read, without blaming the storage", async () => {
+    vi.spyOn(api, "lists").mockRejectedValueOnce(new Error("The server is away"))
+      .mockResolvedValueOnce({ available: true, mdblist: true, tmdb: true, lists: [] });
+    await render();
+    expect(host.querySelector(".empty h3")!.textContent).toBe("The server is away");
+    expect(host.textContent).not.toContain("Lists cannot be stored on this server right now.");
+    await act(async () => { host.querySelector<HTMLButtonElement>(".empty button")!.click(); });
+    expect(host.textContent).toContain("No lists yet");
+  });
+
   it("keeps owner controls off a shared list", async () => {
     const onPinned = vi.fn();
     const shared = list({ id: "shared", name: "Friends", own: false, owner: { id: "other", name: "Bob" }, shares: undefined });

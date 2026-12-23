@@ -5291,7 +5291,7 @@ export function App() {
         filter={resumeFilter} onFilter={setResumeFilter}
         items={resumeList.items} busy={resumeList.busy} shape={settings.resumeTileShape} onToggleShape={() => void toggleShape("resumeTileShape")} actions={resumeActions} resumePlays={settings.resumeOpen === "play"}
         hasMore={resumeList.hasMore} loadingMore={resumeList.loadingMore}
-        onLoadMore={() => void resumeList.loadMore()}/>}
+        onLoadMore={() => void resumeList.loadMore()} failed={resumeList.failed} onRetry={() => void resumeList.refresh()}/>}
       {view === "favorites" && <FavoritesView
         filter={favoritesFilter} onFilter={setFavoritesFilter}
         items={favoritesList.items} busy={favoritesList.busy} shape={settings.favoritesTileShape} onToggleShape={() => void toggleShape("favoritesTileShape")}
@@ -5300,7 +5300,7 @@ export function App() {
         onOpenRemote={(item: FavoriteRemoteItem) => openRemoteCard(item)}
         onRemove={(item) => void removeFavorite(item)}
         hasMore={favoritesList.hasMore} loadingMore={favoritesList.loadingMore}
-        onLoadMore={() => void favoritesList.loadMore()}/>}
+        onLoadMore={() => void favoritesList.loadMore()} failed={favoritesList.failed} onRetry={() => void favoritesList.refresh()}/>}
       {view === "lists" && <ListsPage shape={settings.listsTileShape} onToggleShape={() => void toggleShape("listsTileShape")} onOpenTitle={(item) => openCatalogueDetail(item)} onPinned={(id) => home.refresh([homeListRowId(id)])}/>}
       {view === "downloads" && <Downloads jobs={downloads} known={downloadsKnown} deviceTransfers={deviceTransfers} libraries={libraries} halt={queueHalt} queueWindow={queueWindow} speedLimitMbps={speedLimitMbps} admin={session!.role === "admin"} refresh={loadDownloads} onError={fail} onReveal={revealInLibrary} prefs={views.downloads} onPrefs={persistDownloadPrefs} onOpenSettings={() => { openSettingsSection("downloads"); requestView("settings"); }}/>}
       {view === "stats" && <LazyScreenBoundary><Suspense fallback={null}><StatsPanel.Screen key={statsReset} onError={fail}/></Suspense></LazyScreenBoundary>}

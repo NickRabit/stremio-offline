@@ -372,6 +372,10 @@ it("does not show the empty lead when the first request fails", async () => {
   await act(async () => { await Promise.resolve(); });
   expect(lead().textContent).not.toContain(en["stats.leadEmpty"]);
   expect(hostElement.textContent).toContain(en["stats.loadFailed"]);
+  const asked = () => fetchMock.mock.calls.filter(([input]) => /\/api\/stats\?/.test(String(input))).length;
+  const before = asked();
+  await act(async () => { hostElement.querySelector<HTMLButtonElement>(".empty button")!.click(); });
+  expect(asked()).toBe(before + 1);
 });
 
 it("keeps the previous summary stale while another period loads, and reverts on failure", async () => {

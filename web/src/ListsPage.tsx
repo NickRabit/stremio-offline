@@ -68,6 +68,7 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
   const [mdblistOpen, setMdblistOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [outsideNotice, setOutsideNotice] = useState("");
+  const [overviewFailure, setOverviewFailure] = useState("");
   const [refreshing, setRefreshing] = useState(false);
   const loadMoreRef = useRef<HTMLDivElement>(null);
   const epoch = useRef(0);
@@ -76,14 +77,15 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
   const loadOverview = useCallback(async () => {
     const answer = await api.lists();
     setOverview(answer);
+    setOverviewFailure("");
   }, []);
 
-  useEffect(() => {
-    void loadOverview().catch((failure) => {
-      setOverview({ lists: [], available: false, mdblist: false, tmdb: false });
-      setError(describeError(failure));
-    });
+  const openOverview = useCallback(() => {
+    setOverviewFailure("");
+    void loadOverview().catch((failure) => setOverviewFailure(describeError(failure)));
   }, [loadOverview]);
+
+  useEffect(openOverview, [openOverview]);
 
   useEffect(() => {
     setMenuFor(null);
@@ -355,7 +357,9 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
         <ShapeToggle shape={shape} onToggle={onToggleShape}/>
       </div>
       {error && <div className="remote-error" role="alert"><span>{error}</span></div>}
-      {overview === null ? <div className="loading" role="status">{t("common.loading")}</div>
+      {overview === null ? (overviewFailure
+        ? <div role="alert"><Empty icon={<ListVideo/>} title={overviewFailure} onRetry={openOverview}/></div>
+        : <div className="loading" role="status">{t("common.loading")}</div>)
         : !overview.available ? <p className="notice">{t("lists.unavailable")}</p>
         : overview.lists.length === 0 ? <Empty icon={<ListVideo/>} title={t("lists.emptyTitle")} text={t("lists.emptyText")}/>
         : <>

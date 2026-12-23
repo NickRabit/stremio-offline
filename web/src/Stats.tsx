@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type Ref } from "react";
-import { UserRound } from "lucide-react";
+import { BarChart3, UserRound } from "lucide-react";
+import { Empty } from "./app-chrome";
 import { api } from "./api";
 import type { StatsActivityPage, ActiveStream, StatsBucket, StatsSeries, StatsSummary } from "./types";
 import { FilterTabs } from "./FilterTabs";
@@ -296,6 +297,7 @@ export function StatsPanel({ onError }: { onError: (error: unknown) => void }) {
   const displayedRef = useRef(displayed);
   displayedRef.current = displayed;
   const [loading, setLoading] = useState(true);
+  const [attempt, setAttempt] = useState(0);
   const [chosen, setChosen] = useState<Set<string>>(new Set());
   const [streams, setStreams] = useState<ActiveStream[]>([]);
   const [historyUser, setHistoryUser] = useState<HistoryUser>();
@@ -342,7 +344,7 @@ export function StatsPanel({ onError }: { onError: (error: unknown) => void }) {
       })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, [hours]);
+  }, [hours, attempt]);
 
   const summary = displayed?.data ?? null;
   const stale = Boolean(displayed && loading && displayed.hours !== hours);
@@ -397,7 +399,8 @@ export function StatsPanel({ onError }: { onError: (error: unknown) => void }) {
     <>
       <Live streams={streams} now={now} onUser={showUser}/>
 
-      {!summary ? <p className="stats-empty">{loading ? t("common.loading") : t("stats.loadFailed")}</p> : <div
+      {!summary ? (loading ? <p className="stats-empty">{t("common.loading")}</p>
+        : <Empty icon={<BarChart3/>} title={t("stats.loadFailed")} onRetry={() => setAttempt((current) => current + 1)}/>) : <div
         className={stale ? "stats-body stats-stale" : "stats-body"} aria-busy={stale ? true : undefined}>
         <div className="stats-cards">
           <Card title={t("stats.card.period")} window={period!}/>
