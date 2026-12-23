@@ -5,6 +5,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.runtime.remember
@@ -40,11 +42,18 @@ import cz.stremiooffline.tv.ui.theme.Tokens
 class ActionCaption {
   var text by mutableStateOf("")
 
-  /** Where each icon stands, by its label; Play and Sources always open the first line. */
-  internal val lines = mutableMapOf<String, Float>()
+  internal class Place(val y: Float, val focus: FocusRequester)
 
-  /** The focused button has another line of the row under it, so Down stays in the row. */
-  val lineBelow: Boolean get() = (lines[text] ?: 0f) < (lines.values.maxOrNull() ?: 0f)
+  /** Where each icon stands, by its tag; Play and Sources always open the first line. */
+  internal val places = linkedMapOf<String, Place>()
+  internal var focusedTag = ""
+
+  /** Moves to the next line of a row that took more than one; false when there is none below. */
+  fun focusLineBelow(): Boolean {
+    val y = places[focusedTag]?.y ?: 0f
+    val next = places.values.filter { it.y > y }.minByOrNull { it.y } ?: return false
+    return runCatching { next.focus.requestFocus() }.isSuccess
+  }
 }
 
 /** The short name under the focused icon; the others carry the same line, dimmed. */
@@ -120,18 +129,24 @@ private fun extraName(action: DetailAction): String = when (action.tag) {
 @Composable
 private fun DetailActionButton(action: DetailAction, slotName: String, caption: ActionCaption) {
   var focused by remember { mutableStateOf(false) }
-  DisposableEffect(action.label) { onDispose { caption.lines.remove(action.label) } }
+  val requester = remember { FocusRequester() }
+  DisposableEffect(action.tag) { onDispose { caption.places.remove(action.tag) } }
   Column(
     horizontalAlignment = Alignment.CenterHorizontally,
     verticalArrangement = Arrangement.spacedBy(5.dp),
-    modifier = Modifier.widthIn(min = 64.dp).onGloballyPositioned { caption.lines[action.label] = it.positionInParent().y },
+    modifier = Modifier.widthIn(min = 64.dp).onGloballyPositioned {
+      caption.places[action.tag] = ActionCaption.Place(it.positionInParent().y, requester)
+    },
   ) {
     ActionIconButton(
       label = action.label,
       icon = action.icon,
       onClick = action.onClick,
       caption = caption,
-      modifier = action.modifier.testTag(action.tag).onFocusChanged { focused = it.isFocused },
+      modifier = action.modifier.focusRequester(requester).testTag(action.tag).onFocusChanged {
+        focused = it.isFocused
+        if (it.isFocused) caption.focusedTag = action.tag else if (caption.focusedTag == action.tag) caption.focusedTag = ""
+      },
       enabled = action.enabled,
       glyph = action.glyph,
     )

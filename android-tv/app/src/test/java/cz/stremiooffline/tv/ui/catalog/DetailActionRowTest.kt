@@ -3,11 +3,7 @@
 package cz.stremiooffline.tv.ui.catalog
 
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.isFocused
-import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -144,22 +140,26 @@ class DetailActionRowTest {
 
   @Test
   @Config(qualifiers = "w640dp-h540dp-xhdpi")
-  fun `Down visits the second line of a row wider than the screen before it leaves the row`() {
+  fun `the line below is reached from either end of the first line, and left from the last`() {
     mount(
       titleStatus = action("row_status"),
       follow = action("row_follow"),
       extras = listOf(action("row_extra_a"), action("row_extra_b")),
     )
+    fun top(tag: String) = compose.onNodeWithTag(tag).fetchSemanticsNode().positionInRoot.y
+    val first = top("row_start_over")
+    val icons = everything - "row_sources" + "row_status" + "row_follow"
+    val firstLineEnd = icons.filter { top(it) == first }
+      .maxBy { compose.onNodeWithTag(it).fetchSemanticsNode().positionInRoot.x }
 
-    compose.onNodeWithTag(primaryTag).performSemanticsAction(SemanticsActions.RequestFocus)
-    compose.waitForIdle()
-    assertTrue(caption.lineBelow)
-    compose.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
-    compose.waitForIdle()
-    val second = compose.onNodeWithTag("row_extra_b").fetchSemanticsNode().positionInRoot.y
-    assertTrue(second > compose.onNodeWithTag(primaryTag).fetchSemanticsNode().positionInRoot.y)
-    assertEquals(second, compose.onNode(isFocused()).fetchSemanticsNode().positionInRoot.y)
-    assertFalse(caption.lineBelow)
+    for (from in listOf(primaryTag, firstLineEnd)) {
+      compose.onNodeWithTag(from).performSemanticsAction(SemanticsActions.RequestFocus)
+      compose.waitForIdle()
+      assertTrue(from, compose.runOnIdle { caption.focusLineBelow() })
+      compose.waitForIdle()
+      assertTrue(from, compose.onNode(isFocused()).fetchSemanticsNode().positionInRoot.y > first)
+      assertFalse(from, compose.runOnIdle { caption.focusLineBelow() })
+    }
   }
 
   @Test
@@ -168,7 +168,7 @@ class DetailActionRowTest {
 
     compose.onNodeWithTag("row_sources").performSemanticsAction(SemanticsActions.RequestFocus)
     compose.waitForIdle()
-    assertFalse(caption.lineBelow)
+    assertFalse(compose.runOnIdle { caption.focusLineBelow() })
   }
 
   @Test
