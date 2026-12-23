@@ -99,6 +99,7 @@ import {
 import {
   hashDeviceSecret, matchCredential, parseDeviceCookie,
 } from "./device-accounts.js";
+import { MissingPictures } from "./missing-pictures.js";
 import { sessionRenewal } from "./session-renewal.js";
 import { deviceKeyOf, DeviceRegistry, readDeviceNameHeader } from "./devices.js";
 import { AddonUseRegistry } from "./addon-use.js";
@@ -3014,6 +3015,11 @@ const attachBrowseMeta = async <T extends { path: string; kind: string; name?: s
   return { item: { ...item, ...safeExtra, ...titled }, backfill };
 };
 
+const missingPictures = new MissingPictures(BACKFILL_RETRY_MS);
+const notePicture = (taken: PictureOutcome | undefined): void => {
+  if (taken && !taken.ok && taken.reason === "status") missingPictures.note(taken.url, Number(taken.detail));
+};
+
 /** An episode gets its own still. Falling back to the series poster would paint
  *  the same picture on every row, so it is left to the frame grabber instead. */
 async function catalogPosterIfBound(key: string, target: string) {
@@ -3023,16 +3029,19 @@ async function catalogPosterIfBound(key: string, target: string) {
   if (known.type === "series" && isVideo(posixBase(key))) {
     const numbers = episodeNumberOf(key, ownRecord(key, records), { loose: true });
     const row = numbers ? metaStore.episodes()[episodeKey(known.type, known.id, numbers.season, numbers.episode)] : undefined;
-    if (!row?.thumbnail) return false;
-    if (await savePosterReport(key, target, await takePicture(row.thumbnail), "The episode still")) {
+    if (!row?.thumbnail || missingPictures.has(row.thumbnail)) return false;
+    const still = await takePicture(row.thumbnail);
+    notePicture(still);
+    if (await savePosterReport(key, target, still, "The episode still")) {
       log("INFO", "Episode still filled in from metadata", { path: key });
       return true;
     }
     return false;
   }
   const meta = await cachedMeta(known.type, known.id);
-  if (!meta?.poster) return false;
+  if (!meta?.poster || missingPictures.has(meta.poster)) return false;
   const poster = await catalogArt("poster", meta.poster, meta.background);
+  notePicture(poster);
   if (poster && await savePosterReport(key, target, poster, "The metadata poster")) {
     log("INFO", "Poster filled in from metadata", { path: key });
     return true;
