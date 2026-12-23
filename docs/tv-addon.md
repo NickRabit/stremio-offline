@@ -2,16 +2,18 @@
 
 Stremio Offline can publish itself as a **private addon** for one account. Paste
 its address into Stremio or Nuvio, on a Samsung TV or anywhere else, and the
-client shows the same rows as the app's Home: your libraries, your Jellyfin and
-Emby libraries and the catalogues of your addons. Every title opens and plays
+client shows the same rows as the app's Home: your libraries, your Jellyfin,
+Emby and Plex libraries and the catalogues of your addons. Every title opens and plays
 through your server.
 
 No new app goes on the television. The household keeps the player it already
 knows, and the NAS does the work:
 
-- **One address for everything.** The TV talks to your server and nothing else.
-  It never contacts a debrid service, an addon or a Jellyfin server, and their
-  addresses and tokens never reach it.
+- **One address for everything.** For these rows, their sources and the video
+  the TV talks to your server and nothing else. It never contacts a debrid
+  service, an addon or a Jellyfin server for them, and their addresses and
+  tokens never reach it. The client's own metadata addon is the exception: see
+  [Security and privacy](#security-and-privacy).
 - **Any client that speaks the addon protocol.** A client that installs a
   Stremio addon from a manifest URL can use it. Stremio and Nuvio are the
   clients it is built and tested for.
@@ -37,7 +39,7 @@ flowchart LR
     end
 
     LIB[("Libraries<br/>on the NAS")]
-    JF["Jellyfin / Emby"]
+    JF["Jellyfin, Emby<br/>or Plex"]
     ADD["Your addons<br/>and debrid service"]
     META["Metadata<br/>and artwork"]
 
@@ -53,11 +55,11 @@ What the TV asks for and what it gets back:
 | The TV asks for | The server answers with |
 | --- | --- |
 | The addon's manifest | The list of rows the account sees, in its Home order |
-| A row, a page, a genre or a search | Titles from that library or that addon catalogue, filtered by the account's access |
+| A row, a page, a genre or a search | Titles from that library or that addon catalogue, filtered by the account's access. A large answer is compressed for a client that asks for it |
 | A title's detail | Description, cast, seasons and episodes, with every image address pointing at the server |
-| The sources of a film or an episode | Local copies first, then Jellyfin and Emby versions, then the account's addon sources, each as a short-lived link on the server |
+| The sources of a film or an episode | Local copies first, then Jellyfin, Emby and Plex versions, then the account's addon sources, each as a short-lived link on the server |
 | A source's link | The video, with seeking. A remote stream is fetched by the server and passed through; an HLS playlist keeps its segments on the server too |
-| A subtitle | WebVTT converted to UTF-8, from a file beside the video or from Jellyfin or Emby |
+| A subtitle | WebVTT converted to UTF-8, from a file beside the video or from Jellyfin, Emby or Plex |
 | A poster, a backdrop, a still | The image, served by the server after an access check |
 
 ### Playing a film
@@ -74,7 +76,7 @@ sequenceDiagram
 
     TV->>S: Sources for this film?
     S->>S: Which copies and addons may this account use?
-    S->>U: Ask the account's addons and Jellyfin
+    S->>U: Ask the account's addons and media servers
     U-->>S: Sources, with their own addresses and tokens
     S-->>TV: Sources as short-lived links to the server
     Note over TV,S: No outside address or token is in the answer
@@ -88,17 +90,30 @@ sequenceDiagram
     end
 ```
 
+The server asks everyone at once and answers when the last one has. An addon
+that says nothing for 45 seconds is left out and the rest of the list goes to
+the TV: the Nuvio apps wait 60 seconds and then show nothing at all.
+
+Each source shows the addon's name with its own quality line below it, and the
+description the addon wrote. A source also tells the client which one to take
+for the next episode, so Stremio and Nuvio can go on without asking. A library
+that has one file per episode always goes on; when it has several, the client
+picks the one with the same quality in its file name. An addon's sources go on
+when the addon itself marks them as belonging together.
+
 ## What the TV shows
 
 | Row | Where it comes from |
 | --- | --- |
 | Home rows | The account's [Home layout](home-spec.md): Favourites, Recently added, New episodes, Ready to play and the addon catalogues placed there, in the same order and with the same names, in the account's language |
 | Libraries | A film row and a series row for every library the account sees |
-| Jellyfin and Emby | A film row and a series row for every remote library the account sees |
+| Jellyfin, Emby and Plex | A film row and a series row for every remote library the account sees |
 | Addon catalogues | Every catalogue of every addon the account may use, as its own row named `<Addon> – <Catalogue>`, for example `Sosáč – Populární`, with that addon's genres |
 
 Rows are never merged: a library and an addon stay apart, as they do in the app.
-Every row has paging and search, and genres where the source has them. A title
+Library rows and addon catalogues have paging and search, and genres where the
+source has them. A Home row such as Favourites is one short list, as in the app,
+with nothing to search. An addon catalogue has only what the addon offers. A title
 from an addon row opens its detail and episodes through the server, so the addon
 does not have to be installed on the TV.
 
@@ -179,7 +194,11 @@ it can see and play what that account can, so treat it like a password:
 - A video, subtitle or image link is bound to the account and to one item, and
   expires within 12 hours. The TV asks for fresh sources when it needs them.
 - Every image address in the answers points at the server, so no artwork
-  provider learns what the TV is browsing.
+  provider learns what the TV is browsing in our rows.
+- A title with an IMDb number is one the whole addon world knows. The client
+  reads its detail from its own metadata addon, on Stremio usually Cinemeta, and
+  asks our server only for the sources. Titles without one, and titles of your
+  addons with ids of their own, get their detail from the server too.
 - The server keeps the link encrypted with a key tied to the account, so it can
   be shown again. Changing the password or signing out of all devices makes
   that copy unreadable, together with the link itself. It is never part of
@@ -205,11 +224,20 @@ refuse a plain-HTTP addon address that is not on the local network.
 - **HTTP sources only.** Addon sources that are web addresses, such as debrid
   links, are offered. A raw torrent is not.
 - **Progress stays in the client.** Continue watching on the TV is Stremio's or
-  Nuvio's own. The addon protocol has no way to report progress back, so the
-  app's Continue watching reflects playback in the app only.
-- **Row changes need a refresh.** The client stores the list of rows. After a
-  change of Home layout or libraries, a new row appears when the client
-  refreshes its addons, while a row the account lost is empty at once.
+  Nuvio's own, and the app's Continue watching reflects playback in the app
+  only. The addon protocol got a way to report playback in October 2026; the
+  server does not use it yet.
+- **Row changes need a refresh.** The client stores the list of rows. A row the
+  account lost is empty at once, but a new or moved row waits for the client.
+  Nuvio looks for changes when it starts and every few hours. Stremio does not:
+  open the addon in its addon list and select **Update**, or install the same
+  link again.
+- **A restart of the server ends the links it gave out.** A film that was
+  playing stops, and a source list the TV still shows no longer plays. Go back
+  to the film and open its sources again.
+- **A minute has a limit.** One link may ask for 300 rows, searches and details
+  a minute, and separately open 120 titles. No person with a remote gets there;
+  a client that has gone wrong does.
 
 ## When something does not work
 
@@ -219,6 +247,8 @@ refuse a plain-HTTP addon address that is not on the local network.
 | The client cannot install the link | Open the link in a browser on the same network as the TV; it should show a small JSON document. If it does not, the TV cannot reach that address either. |
 | Rows are there, but empty | The link was rotated or removed, the password was changed, or the account lost access to that row. Create a new link and install it. |
 | Behind an HTTPS reverse proxy, rows show no pictures or films do not start | The addon answers with `http://` addresses when it cannot tell the TV came over HTTPS. Have the proxy send `X-Forwarded-Proto: https`, or set [`PUBLIC_URL`](configuration.md#paths-and-identity) to the HTTPS address. |
+| Sources take most of a minute to appear | One of the account's addons does not answer. The server log names it. Turn it off, or remove it from the account. |
+| A source worked a while ago and now does not start | The link expired after 12 hours, or the server was restarted. Open the film's sources again. |
 | A film does not start | Play the same source in the app. If it plays there only after conversion, the TV cannot decode the original. |
 | An addon row is missing for a child | Turn on **Catalogue browsing** for the child and grant the addon. |
 

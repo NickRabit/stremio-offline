@@ -47,8 +47,8 @@ catalogue per row; nothing is merged across sources.
   account's interface language: Favourites, Recently added, New episodes, Ready
   to play and every addon catalogue feed the account placed there. Hidden rows
   stay off. Continue watching is the TV client's own; the app's row reflects
-  playback in the app only, because the addon protocol has no way to report
-  progress back.
+  playback in the app only. The addon protocol had no way to report progress
+  back when this was built; since October 2026 it has one, not used here yet.
 - **Libraries.** One film row and one series row per library the account sees,
   named after the library, as the app's library view separates them.
 - **Jellyfin and Emby.** Every remote library the account sees through a
