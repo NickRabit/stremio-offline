@@ -78,12 +78,14 @@ const validInteger = (value: string, minimum: number, maximum: number): boolean 
   return Number.isInteger(number) && number >= minimum && number <= maximum;
 };
 
-export function homeFilterIsValid(draft: HomeFilterDraft): boolean {
-  if (!draft.name.trim() || draft.name.trim().length > 80) return false;
-  if (draft.type === "movie" && draft.maxMinutes && !validInteger(draft.maxMinutes, 1, 600)) return false;
-  if (draft.yearFrom && !validInteger(draft.yearFrom, 1870, 2100)) return false;
-  if (draft.yearTo && !validInteger(draft.yearTo, 1870, 2100)) return false;
-  return !(draft.yearFrom && draft.yearTo) || Number(draft.yearFrom) <= Number(draft.yearTo);
+/** The first thing the row still needs, or null when it can be saved. */
+export function homeFilterProblem(draft: HomeFilterDraft) {
+  if (!draft.name.trim() || draft.name.trim().length > 80) return "rules.needName";
+  if (draft.type === "movie" && draft.maxMinutes && !validInteger(draft.maxMinutes, 1, 600)) return "settings.homeFilterBadMinutes";
+  if (draft.yearFrom && !validInteger(draft.yearFrom, 1870, 2100)) return "settings.homeFilterBadYear";
+  if (draft.yearTo && !validInteger(draft.yearTo, 1870, 2100)) return "settings.homeFilterBadYear";
+  if (draft.yearFrom && draft.yearTo && Number(draft.yearFrom) > Number(draft.yearTo)) return "settings.homeFilterYearsReversed";
+  return null;
 }
 
 export function homeFilterPayload(draft: HomeFilterDraft): HomeFilterRow | Omit<HomeFilterRow, "id"> {
