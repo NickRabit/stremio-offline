@@ -216,17 +216,15 @@ explains how to tell the GPU is really working.
 | `/data` | Accounts, settings, addons, library metadata, follows, download queue/history, statistics and artwork |
 | `/downloads` | Downloaded media |
 
-Back up `/data` with the server stopped, and back up downloaded media and any
-extra library folders separately. Recreating the container keeps your
-installation when these mounts are preserved. Extra libraries require both a
-volume mount and the `LIBRARY_ROOTS` configuration; see the library guide.
+The server backs itself up into `/data/backups` every week while it runs. Copy that
+folder to another disk. If you would rather copy all of `/data`, stop the server
+first: a copy of the live database is not a valid backup. Films and your other
+library folders are not part of the backup, so back those up separately. See
+[Backup and restore](https://github.com/NickRabit/stremio-offline/blob/main/docs/backup.md).
 
-Library matches, episodes, downloads, follows, statistics and several caches
-now live in `/data/application.sqlite`; accounts and settings stay in
-`/data/state.json`. Copy the complete data folder, including SQLite `-wal` and
-`-shm` files when present. A copy of the live database file alone is not a valid
-backup. Old JSON files in `migration-backup/` are cutover snapshots, not current
-state. See [Backup and restore](https://github.com/NickRabit/stremio-offline/blob/main/docs/backup.md).
+Recreating the container keeps your installation as long as these mounts stay. An
+extra library needs a volume mount and an entry in `LIBRARY_ROOTS`; see the library
+guide.
 
 ## Updating
 

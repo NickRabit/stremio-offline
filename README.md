@@ -10,7 +10,7 @@
 Stremio Offline is a server for your [Stremio](https://www.stremio.com/) addons that
 you run at home. Phones, computers and the TV connect to it, and it does the talking
 to the outside: it gets the catalogs, posters and streams, and downloads what you
-want to keep. Whatever is on the other end sees one address, your server's.
+want to keep. Your addons and debrid service see one address, your server's.
 
 ```text
  phone, tablet,           Stremio Offline            your Stremio addons
@@ -100,6 +100,8 @@ public domain ones. No films or addons come with the app.
 - [Jellyfin, Emby and Plex](docs/media-server-management.md) libraries work as well.
   The app only reads them. You sign in to Plex on plex.tv, not here.
 - Any file can be saved to the phone or laptop you are holding.
+- The server backs up its own data every week. Copy that folder
+  [to another disk](docs/backup.md), and back up your films separately.
 
 ### For everybody at home
 
@@ -294,7 +296,7 @@ access. The TV plays the original file with its own supported codecs.
 | [Playback](docs/playback.md) | Direct play vs. remux vs. transcode, the player, tracks and subtitles, play on TV, watching together |
 | [Trailers](docs/trailers.md) | Where the trailer comes from, and how secure mode plays it |
 | [Addons and downloads](docs/downloads.md) | Debrid addons, the queue, download rules, following series and films, save rules, saving to a device, config backup |
-| [Backing up and restoring](docs/backup.md) | What is in the data folder, what to copy, how to restore |
+| [Backing up and restoring](docs/backup.md) | The weekly backup, getting it onto another disk, restoring, what is in the data folder |
 | [Libraries](docs/libraries.md) | Several roots, types, artwork per library, splitting the download folder |
 | [Library identification](docs/library-metadata.md) | How folders become titles, the scan, suggestions and Identify |
 | [Languages](docs/languages.md) | Ten web and desktop languages, first-run detection, audio and subtitle preferences |
