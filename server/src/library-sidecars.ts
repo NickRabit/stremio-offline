@@ -31,7 +31,7 @@ export const sidecarLanguage = (name: string): string | undefined => normalizeLa
 
 /** SRT and WebVTT ahead of ASS and SSA, each in the order given: of two files in one language
  *  the plain one is what an automatic choice took before the others were offered. */
-export const plainFirst = (names: readonly string[]): string[] => {
+const plainFirst = (names: readonly string[]): string[] => {
   const styled = (name: string) => /\.(?:ass|ssa)$/i.test(name);
   return [...names.filter((name) => !styled(name)), ...names.filter(styled)];
 };
@@ -58,12 +58,18 @@ export async function subtitleSidecars(videoPath: string): Promise<SubtitleSidec
   return { stem, names: names.filter((name) => !others.some((other) => isSidecarOf(name, other))) };
 }
 
-/** The subtitle files a video is offered: also those it shares with another one, but none too
- *  large to be read. */
-export async function offeredSidecars(videoPath: string): Promise<SubtitleSidecars> {
+/** Every subtitle file beside a video, for a caller that looks at the files itself. */
+export async function listedSidecars(videoPath: string): Promise<SubtitleSidecars> {
   const { stem, names } = await besideVideo(videoPath);
-  const readable = await Promise.all(names.map((name) => stat(path.join(path.dirname(videoPath), name))
-    .then((info) => info.size > 0 && info.size <= SUBTITLE_MAX_BYTES, (error: NodeJS.ErrnoException) => error.code !== "ENOENT")));
+  return { stem, names };
+}
+
+/** The subtitle files a video is offered: also those it shares with another one, but none that is
+ *  too large or cannot be looked at. */
+export async function offeredSidecars(videoPath: string, inspect: (file: string) => Promise<{ size: number }> = stat): Promise<SubtitleSidecars> {
+  const { stem, names } = await besideVideo(videoPath);
+  const readable = await Promise.all(names.map((name) => inspect(path.join(path.dirname(videoPath), name))
+    .then((info) => info.size > 0 && info.size <= SUBTITLE_MAX_BYTES, () => false)));
   return { stem, names: names.filter((_name, index) => readable[index]) };
 }
 

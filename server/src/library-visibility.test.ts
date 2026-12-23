@@ -181,6 +181,19 @@ test("source does not mint a nested file through its parent", async () => {
   assert.equal(open.status, 200);
 });
 
+test("a subtitle too large to be read is not offered with its video", async () => {
+  const folder = path.join(grantedRoot, "Open");
+  await writeFile(path.join(folder, "Visible.en.srt"), "1\n00:00:01,000 --> 00:00:02,000\nHi\n");
+  await writeFile(path.join(folder, "Visible.cs.ass"), Buffer.alloc(2 * 1024 * 1024 + 1, "a"));
+  try {
+    const source = await api("/api/library/source", { method: "POST", cookie: userCookie, body: { path: `${GRANTED}/Open/Visible.mkv` } });
+    assert.deepEqual((await source.json() as { subtitles: Array<{ lang: string }> }).subtitles.map((subtitle) => subtitle.lang), ["en"]);
+  } finally {
+    await rm(path.join(folder, "Visible.en.srt"));
+    await rm(path.join(folder, "Visible.cs.ass"));
+  }
+});
+
 test("the same carve-out is refused when its spelling differs on a folding volume", async () => {
   const browse = await api(`/api/library/browse?path=${encodeURIComponent(`${GRANTED}/NESTED/Season 1`)}`, { cookie: userCookie });
   const missing = await api(`/api/library/browse?path=${encodeURIComponent(`${GRANTED}/Missing/Season 1`)}`, { cookie: userCookie });

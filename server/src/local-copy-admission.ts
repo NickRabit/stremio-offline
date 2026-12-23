@@ -2,7 +2,7 @@ import { stat as statPath } from "node:fs/promises";
 import path from "node:path";
 import type { FoundFile } from "./library.js";
 import type { LibraryMetaRecord, TitleUnit } from "./library-match.js";
-import { offeredSidecars, sidecarLanguage, type SubtitleSidecars } from "./library-sidecars.js";
+import { listedSidecars, sidecarLanguage, type SubtitleSidecars } from "./library-sidecars.js";
 import {
   resolveLibraryPath as resolveConfiguredLibraryPath,
   visibleLibraries,
@@ -200,7 +200,7 @@ async function inspectExistingLocalCopy(
 ): Promise<ExistingLocalCopyLookupResult> {
   const stat = deps.stat ?? statPath;
   const resolve = deps.resolveLibraryPath ?? resolveConfiguredLibraryPath;
-  const sidecars = deps.subtitleSidecars ?? offeredSidecars;
+  const sidecars = deps.subtitleSidecars ?? listedSidecars;
 
   const currentScope = (): OwnerScope | undefined => {
     if (!input.ownerUserId) return undefined;

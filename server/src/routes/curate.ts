@@ -1,6 +1,6 @@
 import type express from "express";
 import path from "node:path";
-import { readdir, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { AppError } from "../errors.js";
 import { statUnlessMissing } from "../folder-access.js";
 import { assertStillAdmin } from "../roles.js";
@@ -13,7 +13,7 @@ import type { LibraryOp, LibraryOps } from "../library-ops.js";
 import { parseMediaPath } from "../library-parse.js";
 import type { LibraryHealth } from "../library-probe.js";
 import { scanView, type LibraryScan } from "../library-scan.js";
-import { isSidecarOf, plainFirst, sidecarLanguageOf } from "../library-sidecars.js";
+import { offeredSidecars, sidecarLanguageOf } from "../library-sidecars.js";
 import { isPathWithin, isVideo } from "../library.js";
 import { mediaResources, ResourceError, type ResourceOwner } from "../media-resources.js";
 import { adjacentFile } from "../next-file.js";
@@ -358,11 +358,9 @@ export function registerCurateRoutes(app: express.Application, deps: CurateDeps)
     if (!resolved || !target || !(await stat(target).catch(() => undefined))?.isFile()) throw new ResourceError(404, "RESOURCE_NOT_FOUND");
     const relative = resolved.relative;
     const key = resolved.key;
-    const directory = path.dirname(target);
-    const stem = posixBase(relative).replace(/\.[^.]+$/, "");
-    const beside = (await readdir(directory, { withFileTypes: true }))
-      .filter((entry) => entry.isFile() && isSidecarOf(entry.name, stem)).map((entry) => entry.name);
-    const sidecars = plainFirst(beside)
+    // Under the name that was asked for: a link to a video may be called something else.
+    const { stem, names } = await offeredSidecars(path.join(path.dirname(target), posixBase(relative)));
+    const sidecars = names
       .map((name) => ({ url: `file://${path.posix.join(path.posix.dirname(key), name)}`, lang: sidecarLanguageOf(name, stem) }));
     // The media resource and its sidecars are minted here, in one step with the check: the
     // library may have been switched off, or its grant withdrawn, while the tree was read.
