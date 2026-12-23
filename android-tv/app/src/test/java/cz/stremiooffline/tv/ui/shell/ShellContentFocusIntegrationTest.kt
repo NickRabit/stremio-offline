@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
@@ -158,6 +159,19 @@ class ShellContentFocusIntegrationTest {
     compose.waitForIdle()
     compose.openSettings(SettingsSection.Playback)
     rightIntoAndLeftBack(Section.Account, settingsSectionTag(SettingsSection.Playback))
+  }
+
+  @Test
+  fun `a held Left stops at the settings sections`() {
+    mount(Section.Account, FakeTvApi())
+    compose.goToSetting(TagSettingsRowSubtitle)
+    compose.onRoot().performKeyInput {
+      keyDown(Key.DirectionLeft)
+      advanceEventTime(1_000)
+      keyUp(Key.DirectionLeft)
+    }
+    compose.waitForIdle()
+    compose.onNodeWithTag(settingsSectionTag(SettingsSection.Languages)).assertIsFocused()
   }
 
   @Test

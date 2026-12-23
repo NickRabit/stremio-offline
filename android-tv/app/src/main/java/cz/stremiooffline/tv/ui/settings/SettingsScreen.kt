@@ -658,7 +658,11 @@ fun SettingsScreen(
             // The rail enters the list at the open section, not at the one its own item lies beside.
             onEnter = { runCatching { sectionFocus.getValue(section).requestFocus() } }
           }
-          .onKeyEvent { it.moves(Key.DirectionRight) { rowsFocus.requestFocus() } }
+          .onKeyEvent {
+            // A Left held in the rows ends here; only a new press goes on to the rail.
+            (it.key == Key.DirectionLeft && it.nativeKeyEvent.repeatCount > 0) ||
+              it.moves(Key.DirectionRight) { rowsFocus.requestFocus() }
+          }
           .focusGroup(),
         verticalArrangement = Arrangement.spacedBy(4.dp),
       ) {
@@ -1730,7 +1734,7 @@ private fun DiagnosticsRow(
   val shape = RoundedCornerShape(8.dp)
   Surface(
     onClick = onClick,
-    modifier = modifier.fillMaxWidth().height(56.dp),
+    modifier = modifier.fillMaxWidth(),
     shape = ClickableSurfaceDefaults.shape(shape = shape),
     colors = ClickableSurfaceDefaults.colors(
       containerColor = Color.Transparent,
@@ -1747,11 +1751,11 @@ private fun DiagnosticsRow(
     ),
   ) {
     Row(
-      modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+      modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 4.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
       Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(label, color = Tokens.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, color = Tokens.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text(note, color = Tokens.Muted, fontSize = 11.sp, lineHeight = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
       }
       if (value != null) {
