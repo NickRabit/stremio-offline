@@ -78,6 +78,7 @@ import { FreshValueCache } from "./value-cache.js";
 import { killRunningMedia } from "./media-tools.js";
 import { browseDirectory, describePath, entryDirectory, heldTree, isPathWithin, isVideo, listVideos, listVideosChecked, walkLibrary, pageFiles, summarize, buildLibrary, withinLibraryRoot, type FoundFile, type HeldTree, type LibraryEntry } from "./library.js";
 import { createArtworkSweep, type SweepDeps, type SweepLibrary } from "./artwork-sweep.js";
+import { DEFAULT_BACKUP_SCHEDULE, InstanceBackups } from "./instance-backup.js";
 import { createMaintenance } from "./maintenance.js";
 import { SignInPolicy } from "./sign-in-policy.js";
 import { createShutdown, installSignalHandlers } from "./server-shutdown.js";
@@ -167,6 +168,7 @@ import { registerHomeRoutes } from "./routes/home.js";
 import { HomeCatalogCache, homeCatalogTargets } from "./home-catalogs.js";
 import { registerPairingRoutes } from "./routes/pairing.js";
 import { registerPlaybackRoutes } from "./routes/playback.js";
+import { registerBackupRoutes } from "./routes/backups.js";
 import { registerSettingsRoutes } from "./routes/settings.js";
 import { registerTrackerRoutes } from "./routes/trackers.js";
 import { AddonMediaTickets, registerTvAddonRoutes } from "./routes/tv-addon.js";
@@ -1319,6 +1321,9 @@ app.use("/api/client-log/bundle", express.json({ limit: "1mb" }));
 // parser sits above the route's 8 MiB ceiling so an over-limit body still gets the key.
 const mediaImportBody = express.json({ limit: "9mb" });
 const listImportBody = express.json({ limit: "3mb" });
+// A settings backup carries the media servers too, and encrypting it adds a third. Whatever
+// this server exports has to fit back in.
+const settingsImportBody = express.json({ limit: "32mb" });
 const isMediaServerImportPath = (path: string): boolean => {
   const trimmed = path.length > 1 && path.endsWith("/") ? path.slice(0, -1) : path;
   return trimmed.toLowerCase() === "/api/media-servers/import";
@@ -1329,6 +1334,7 @@ const isListImportPath = (path: string): boolean => {
   return trimmed.toLowerCase() === "/api/lists/import";
 };
 app.use((req, res, next) => req.method === "POST" && isListImportPath(req.path) ? listImportBody(req, res, next) : next());
+app.use((req, res, next) => req.method === "POST" && /^\/api\/settings\/import\/?$/i.test(req.path) ? settingsImportBody(req, res, next) : next());
 app.use(express.json({ limit: "256kb" }));
 /** Measures how much the response actually sends and reports it to the statistics.
  * It counts at write time, so what the client asked for and then abandoned by closing
@@ -2099,6 +2105,18 @@ const sweepDeps: SweepDeps = {
   signal: new AbortController().signal,
 };
 const artworkSweep = createArtworkSweep(sweepDeps);
+const instanceBackups = new InstanceBackups({
+  dataDir: DATA_DIR,
+  folder: path.resolve(process.env.BACKUP_DIR?.trim() || path.join(DATA_DIR, "backups")),
+  version: build.version,
+  database,
+  schedule: () => store.settings().instanceBackup ?? DEFAULT_BACKUP_SCHEDULE,
+  flush: async () => {
+    // All of it has to be on disk, or the copy would pass off old data as new.
+    await Promise.all([...databaseFlushes(), libraryOps.flush(), store.flush()]);
+  },
+  betweenStateWrites: (work) => store.betweenWrites(work),
+});
 const maintenance = createMaintenance({
   tasks: [
     { name: "images", run: () => images.maintain() },
@@ -2109,6 +2127,7 @@ const maintenance = createMaintenance({
     { name: "devices", run: () => devices.prune(store.users()) },
     { name: "addon-use", run: () => addonUse.prune(store.users()) },
     { name: "sign-in-policy", run: () => signInPolicy.prune(() => store.pendingSignIns().map(({ id }) => id)) },
+    { name: "instance-backup", run: async (signal) => { if (!testInstance()) await instanceBackups.runIfDue(signal); } },
     // The pass signal is swapped in here: the sweep is built once so its empty-library
     // memory survives between passes, and the signal only exists while a pass is running.
     {
@@ -4065,6 +4084,7 @@ registerDeviceRoutes(app, { ...routeContext, stats, countBytes, deviceDownloadTi
 registerDownloadRoutes(app, { ...routeContext, queue, mediaSources: mediaServerSources, deviceTransfers, jobView, sourceOf, ownerOf, mediaSource, posterOf, rememberTitle, titleKey, saveCatalogPoster, libraryKey, nestedHidden, cachedMeta, prefsOf, defaultDownloadLibrary: downloadDefaultLibrary });
 const freeSpace = async (target: string) => ({ path: target, ...await volumeSpace(target) });
 registerDiagnosticsRoutes(app, { ...routeContext, stats, imageStats, providerStats, playback, addonPlaybacks, playbackUserId: (id) => playbackOwners.get(id)?.owner.userId, throughput, queue, libraryScan, playbackMeta, freeSpace, clientLogs, dataDir: DATA_DIR, eventLoop: new EventLoopDelay({ logStallsOverMs: 500 }) });
+registerBackupRoutes(app, { ...routeContext, backups: instanceBackups });
 registerSettingsRoutes(app, { ...routeContext, STREAM_SORTS, accountIdOf, invalidateLibrary, invalidateLibraryMeta, mediaServers, metaCache, metaStore, mutateData, playback, prefsOf, queue, streamCache, publicAddonView });
 registerNetworkRoutes(app, routeContext);
 const introSegments = new IntroSegmentsCache();
@@ -4310,27 +4330,26 @@ try {
   // A short grace period, so the failure message reaches the desktop before this process goes.
   setTimeout(() => process.exit(1), 50);
 }
-const flushDatabaseStores = async () => {
-  await Promise.allSettled([
-    queue.flush(),
-    ...(database ? [followStore.flush()] : []),
-    metaStore.flush(),
-    stats.flush(),
-    stats.activity.flush(),
-    images.flush(),
-    imageStats.flush(),
-    providerStats.flush(),
-    libraryFileFacts.flush(),
-    tmdbIds.flush(),
-    artworks.flush(),
-    seen.flush(),
-    fingerprints.flush(),
-    externalIds.flush(),
-    trackerLinks.flush(),
-    devices.flush(),
-    addonUse.flush(),
-  ]);
-};
+const databaseFlushes = () => [
+  queue.flush(),
+  ...(database ? [followStore.flush()] : []),
+  metaStore.flush(),
+  stats.flush(),
+  stats.activity.flush(),
+  images.flush(),
+  imageStats.flush(),
+  providerStats.flush(),
+  libraryFileFacts.flush(),
+  tmdbIds.flush(),
+  artworks.flush(),
+  seen.flush(),
+  fingerprints.flush(),
+  externalIds.flush(),
+  trackerLinks.flush(),
+  devices.flush(),
+  addonUse.flush(),
+];
+const flushDatabaseStores = async () => { await Promise.allSettled(databaseFlushes()); };
 const trackerShutdown = async () => {
   trackerScrobbler.stop();
   trackerConnect.stop();
@@ -4347,7 +4366,7 @@ const shutdown = createShutdown({
       log("INFO", "Sources of running playback kept for the restart", { sessions: sids.size });
     }
   },
-  flushes: [() => filmSeriesBackfill.stop(), () => notificationSender.stop(), () => trackerShutdown(), flushDatabaseStores, () => libraryOps.flush(), () => libraryScan.flush(), () => mediaServerGuard.close(), () => closePlaybackReporting(playbackReports, mediaServers)],
+  flushes: [() => instanceBackups.stop(), () => filmSeriesBackfill.stop(), () => notificationSender.stop(), () => trackerShutdown(), flushDatabaseStores, () => libraryOps.flush(), () => libraryScan.flush(), () => mediaServerGuard.close(), () => closePlaybackReporting(playbackReports, mediaServers)],
   lateFlushes: [flushDatabaseStores],
   store,
   closeStorage: async () => {

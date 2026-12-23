@@ -13,6 +13,7 @@ part worth fixing first.
 | Where | What | Post-quantum status |
 | --- | --- | --- |
 | Media server tokens at rest (`media-server-secrets.ts`) | AES-256-GCM, versioned envelope (`v`) bound into the additional data | No known quantum break. The version field lets the cipher change later without losing data. |
+| Settings export locked with a password (`backup-encryption.ts`) | AES-256-GCM, key derived from the password by scrypt (N=2^15, r=8, p=3), versioned format | No known quantum break. The file is only as strong as the password. |
 | Addon installation tokens (`addon-installation.ts`) | AES-256-GCM, key derived from the account secret by HMAC-SHA256, versioned (`v1.`) | No known quantum break |
 | Sealed playlist child addresses (`media-resources.ts`) | AES-256-GCM with a key generated at every start | No known quantum break; addresses sealed before a restart stop opening after it |
 | Passwords and PINs | salted scrypt | No known quantum break. Resistance to guessing still rests on the secret's length, the hashing cost and the sign-in rate limits, as it does today. |

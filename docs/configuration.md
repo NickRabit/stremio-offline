@@ -15,7 +15,8 @@ service and recreate the container with `docker compose up -d`.
 | `STREMIO_OFFLINE_PORT` | `8090` | Host port the UI is published on. |
 | `DOWNLOAD_PATH` | `./downloads` | Host directory for downloaded media. |
 | `PUBLIC_URL` | *(unset)* | The address phones reach this instance at, such as `https://media.example.net/offline/`. Used for the QR code of **Sign in with phone** in a browser opened on `localhost`, where the page's own address would open the phone itself, and as the address of the [Stremio and Nuvio addon link](tv-addon.md#setting-it-up); without it the link uses the address the settings page was opened at. A loopback address, credentials, a query or a fragment make the value ignored. See [Accounts](users.md#signing-a-browser-in-with-a-phone). |
-| `DATA_PATH` | `./data` | Server data: account, addons, artwork, stats, queue. An ordinary folder — copy it with the server stopped to back it up; see [Backing up and restoring](backup.md). |
+| `DATA_PATH` | `./data` | Server data: account, addons, artwork, stats, queue. An ordinary folder. The server backs it up by itself; see [Backing up and restoring](backup.md). |
+| `BACKUP_DIR` | `DATA_DIR/backups` | Where those backups go, as a path inside the container. A folder on another disk needs a mount of its own and has to be writable by `PUID`/`PGID`. |
 | `PLAYBACK_DIR` | `DATA_DIR/playback` | Parent folder for temporary converted films. When set, the server creates and owns the `stremio-offline-playback` child and never removes or empties the configured folder itself. If a file or link already has that name, it is left alone and the server falls back to `DATA_DIR/playback` with an error in the log. Conversion output and extracted subtitle files live there; the output can hold a whole film per viewer, so leave room for roughly one film per concurrent viewer. A RAM folder without the bounded design in [Issue #682](https://github.com/NickRabit/stremio-offline/issues/682) can run out of memory; use another disk such as an SSD/NVMe volume instead of RAM. |
 | `PLAYBACK_PAUSED_RELEASE_MINUTES` | `30` | How long a converted session may stay paused before the server stops it. The player reports paused on the existing ping; a ping without that field never starts the clock, so an older client is left alone. `0` disables the release. A non-numeric or negative value uses the default. Direct play is never released this way. |
 | `TZ` | `Europe/Prague` | Container timezone. Log timestamps stay in UTC whatever it is set to. |
@@ -216,6 +217,7 @@ environment, on a desktop build from the native folder picker.
 | --- | --- | --- |
 | `LIBRARY_ROOTS` | `DOWNLOAD_PATH` | Comma-separated roots a library may be added from. A relative entry is ignored and logged. |
 | `EXTRA_LIBRARY_PATH` | `./datacenter` | Host folder behind the second mount compose ships, `/libraries/datacenter` in the container. |
+| `EXTRA_LIBRARY_MODE` | `rw` | `ro` mounts that folder read-only, so the app cannot change anything in it. |
 
 Both compose files already carry that second mount, so an extra disk is one
 variable and one entry:
@@ -224,6 +226,9 @@ variable and one entry:
 EXTRA_LIBRARY_PATH=/volume2/datacenter
 LIBRARY_ROOTS=/downloads,/libraries/datacenter
 ```
+
+[Connecting media you already have](libraries.md#connecting-media-you-already-have)
+compares a read-only library with one shared folder.
 
 The mount only makes the disk reachable; `LIBRARY_ROOTS` is what grants it. Once
 the variable is set it replaces the default, so the download directory has to be

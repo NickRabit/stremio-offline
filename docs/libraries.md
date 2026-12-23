@@ -9,6 +9,49 @@ friend's folder mounted read-only.
 Everything else in the app spans all of them: Continue watching, favorites,
 search, the metadata scan and the queue.
 
+## Connecting media you already have
+
+There are two good ways to do it under Docker. Both are a few lines in `.env`.
+
+| | A: look, don't touch | B: one shared folder |
+| --- | --- | --- |
+| Good for | A folder that Plex, Jellyfin or somebody else looks after | A library this app may organise |
+| Existing files | Mounted read-only; the app cannot change, rename or delete them | The app can rename, move and delete them when you ask it to |
+| Downloads | In a folder of their own | In the same tree as the library |
+| Moving a download into the library | Not possible, the library is read-only | Instant, nothing is copied |
+
+**A: look, don't touch**
+
+```dotenv
+DOWNLOAD_PATH=/volume1/downloads
+EXTRA_LIBRARY_PATH=/volume1/video
+EXTRA_LIBRARY_MODE=ro
+LIBRARY_ROOTS=/downloads,/libraries/datacenter
+```
+
+Then add `/libraries/datacenter`, or a folder in it, under **Settings →
+Libraries**. Posters and metadata go to `DATA_PATH`, never next to your files.
+
+**B: one shared folder**
+
+```dotenv
+DOWNLOAD_PATH=/volume1/media
+```
+
+with, for example, `/volume1/media/films`, `/volume1/media/series` and
+`/volume1/media/downloads` inside. In the app they are `/downloads/films` and so
+on; add the ones you want as libraries and choose where each addon saves in its
+rules.
+
+A move is instant only inside **one mount**. Two mounts are two filesystems to the
+container even when both folders are on the same disk, and the file is then copied
+and the original deleted. On a Synology with Btrfs the same goes for two shared
+folders, so keep everything for variant B inside one of them.
+
+The user from `PUID`/`PGID` has to be able to read the library in A and to write to
+it in B. After changing `.env`, run `docker compose up -d`; a restart alone doesn't
+pick it up.
+
 ## Adding a library
 
 **Settings → Libraries → Add library**, or the library tools menu in the
