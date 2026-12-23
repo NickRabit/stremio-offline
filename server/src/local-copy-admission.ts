@@ -2,14 +2,13 @@ import { stat as statPath } from "node:fs/promises";
 import path from "node:path";
 import type { FoundFile } from "./library.js";
 import type { LibraryMetaRecord, TitleUnit } from "./library-match.js";
-import { subtitleSidecars as readSubtitleSidecars, type SubtitleSidecars } from "./library-sidecars.js";
+import { sidecarLanguage, subtitleSidecars as readSubtitleSidecars, type SubtitleSidecars } from "./library-sidecars.js";
 import {
   resolveLibraryPath as resolveConfiguredLibraryPath,
   visibleLibraries,
   type LibraryRecord,
   type ResolvedPath,
 } from "./libraries.js";
-import { normalizeLanguage } from "./language.js";
 import { localCopies, type LocalCopy } from "./local-sources.js";
 import type { MediaInfo } from "./probe.js";
 import {
@@ -25,6 +24,7 @@ import {
   type SourceFact,
 } from "./source-evidence.js";
 import type { SourceAdmissionSnapshotV1 } from "./source-admission.js";
+import { SUBTITLE_MAX_BYTES } from "./subtitle-file.js";
 import type { UserRecord } from "./users.js";
 import { videoResolutionClass } from "./video-resolution.js";
 
@@ -134,11 +134,6 @@ const inspectedFacts = (
   sampleOrTrailer: unknownFact(),
   ...inspectedVideoFacts(info.video),
 });
-
-export const sidecarLanguage = (name: string): string | undefined => {
-  const match = /\.([a-zA-Z]{2,3})\.(?:srt|vtt)$/i.exec(name);
-  return match?.[1] ? normalizeLanguage(match[1]) : undefined;
-};
 
 const evidenceCandidate = (
   copy: LocalCopy,
@@ -349,7 +344,7 @@ async function inspectExistingLocalCopy(
       for (const name of adjacent.names) {
         try {
           const info = await stat(path.join(path.dirname(copy.absolute), name));
-          if (info.isFile() && info.size > 0) present.push(sidecarLanguage(name));
+          if (info.isFile() && info.size > 0 && info.size <= SUBTITLE_MAX_BYTES) present.push(sidecarLanguage(name));
         } catch (error) {
           if (!isMissingPathError(error)) return unknownFact();
         }

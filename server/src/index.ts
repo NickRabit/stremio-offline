@@ -124,10 +124,9 @@ import { carryMovePairs, LibraryFingerprints } from "./library-fingerprints.js";
 import { localCopies, localTitleIds } from "./local-sources.js";
 import {
   findAdequateExistingLocalCopy,
-  sidecarLanguage,
   type ExistingLocalCopyDeps,
 } from "./local-copy-admission.js";
-import { subtitleSidecars } from "./library-sidecars.js";
+import { sidecarLanguage, subtitleSidecars } from "./library-sidecars.js";
 import { createRenameEntry } from "./library-rename-entry.js";
 import { artworks } from "./artwork-cache.js";
 import { resolveArtworkFile } from "./artwork-file.js";

@@ -24,9 +24,85 @@ export function decodeSubtitle(bytes: Uint8Array, language?: string): string {
   }
 }
 
-/** SRT to WebVTT: commas in the timings become points and the cue numbers go. */
+const ASS_SECTION = /^\[(?:script info|v4\+? styles\+?|events)\]\s*$/i;
+/** Where the columns lie when `[Events]` names none, in ASS and SSA alike. */
+const ASS_COLUMNS = { start: 1, end: 2, text: 9 };
+
+/** Whether a subtitle is ASS or SSA. Its first line says so; its name often does not. */
+export function isAss(text: string): boolean {
+  for (const [line] of text.matchAll(/[^\r\n]+/g)) {
+    const trimmed = line.replace(/^\uFEFF/, "").trim();
+    if (trimmed && !trimmed.startsWith(";")) return ASS_SECTION.test(trimmed);
+  }
+  return false;
+}
+
+const assMillis = (value: string | undefined): number | undefined => {
+  const match = /^\s*(\d+):(\d{1,2}):(\d{1,2})(?:[.:,](\d{1,3}))?\s*$/.exec(value ?? "");
+  if (!match) return undefined;
+  return ((Number(match[1]) * 60 + Number(match[2])) * 60 + Number(match[3])) * 1000 + Number((match[4] ?? "").padEnd(3, "0"));
+};
+
+const vttStamp = (millis: number): string => {
+  const pad = (value: number, width = 2) => String(value).padStart(width, "0");
+  return `${pad(Math.floor(millis / 3_600_000))}:${pad(Math.floor(millis / 60_000) % 60)}:${pad(Math.floor(millis / 1000) % 60)}.${pad(millis % 1000, 3)}`;
+};
+
+/** What a viewer reads of an event: no override blocks, no drawings, no blank lines, which
+ *  would end the cue. */
+const assText = (raw: string): string => {
+  let drawing = false;
+  let text = "";
+  for (const part of raw.split(/(\{[^}]*\})/)) {
+    if (part.startsWith("{") && part.endsWith("}")) {
+      for (const [, scale] of part.matchAll(/\\p(\d+)/g)) drawing = Number(scale) > 0;
+    } else if (!drawing) text += part;
+  }
+  return text.replace(/\\h/g, " ").split(/\\[Nn]/).map((line) => line.trim()).filter(Boolean).join("\n");
+};
+
+/** Only what WebVTT would misread: TV apps installed earlier show entities as they are. */
+const vttText = (text: string): string =>
+  text.replace(/&(?=#?\w+;)/g, "&amp;").replace(/</g, "&lt;").replace(/-->/g, "--&gt;");
+
+/** The `[Events]` of an ASS or SSA file as WebVTT, in the order they are shown. Signs are often
+ *  drawn as several identical layers, which read as one line. */
+function assToWebVtt(text: string): string {
+  const cues: Array<{ start: number; end: number; text: string }> = [];
+  const seen = new Set<string>();
+  let events = false;
+  let columns = ASS_COLUMNS;
+  for (const [line] of text.matchAll(/[^\r\n]+/g)) {
+    if (line.startsWith("[")) { events = /^\[events\]/i.test(line); continue; }
+    if (!events) continue;
+    const format = /^format:(.*)$/i.exec(line);
+    if (format) {
+      const names = format[1]!.split(",").map((name) => name.trim().toLowerCase());
+      const found = { start: names.indexOf("start"), end: names.indexOf("end"), text: names.length - 1 };
+      if (found.start >= 0 && found.end >= 0) columns = found;
+      continue;
+    }
+    const dialogue = /^dialogue:(.*)$/i.exec(line);
+    if (!dialogue) continue;
+    const fields = dialogue[1]!.split(",");
+    const start = assMillis(fields[columns.start]);
+    const end = assMillis(fields[columns.end]);
+    const shown = assText(fields.slice(columns.text).join(","));
+    if (start === undefined || end === undefined || end <= start || !shown) continue;
+    const key = `${start} ${end} ${shown}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    cues.push({ start, end, text: shown });
+  }
+  cues.sort((a, b) => a.start - b.start);
+  return `WEBVTT\n\n${cues.map((cue) => `${vttStamp(cue.start)} --> ${vttStamp(cue.end)}\n${vttText(cue.text)}\n`).join("\n")}`;
+}
+
+/** A subtitle as WebVTT. In an SRT the commas in the timings become points and the cue
+ *  numbers go. */
 export function toWebVtt(text: string): string {
   if (text.trimStart().startsWith("WEBVTT")) return text;
+  if (isAss(text)) return assToWebVtt(text);
   return `WEBVTT\n\n${text.replace(/^﻿/, "").replace(/\r/g, "").replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, "$1.$2").replace(/^\d+\n(?=\d{2}:\d{2}:\d{2}[.,]\d{3} -->)/gm, "")}`;
 }
 

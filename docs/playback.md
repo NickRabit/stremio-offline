@@ -374,8 +374,14 @@ two places:
   fMP4 HLS makes FFmpeg die with "timescale not set"),
 - **subtitle addons** (for example OpenSubtitles) — attached in the browser.
 
-Downloaded language-tagged `.srt` and `.vtt` sidecars are discovered beside
-library videos and offered in the player as external tracks.
+Subtitle files beside a library video (`Film.srt`, `Film.cs.srt`; also `.vtt`,
+`.ass` and `.ssa`, up to 2 MB) are offered in the player as external tracks and
+follow the video when it is renamed, moved or deleted. A file that would belong
+to two videos in the folder (`Film.en.srt` beside `Film.mkv` and `Film.en.mkv`)
+is offered but never moved or deleted with either.
+
+ASS and SSA subtitles are read whatever they are named and shown as plain text,
+without their drawings, fonts and positions.
 
 Audio or quality changes restart conversion at the current position. Subtitle
 changes keep video playing; **Off** stops the subtitle reader. If an audio,

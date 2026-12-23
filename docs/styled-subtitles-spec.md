@@ -1,6 +1,6 @@
 # Styled ASS/SSA subtitles
 
-Status: design, reviewed and revised on 2026-12-23 (see [What the review
+Status: step 1 implemented. Reviewed and revised on 2026-12-23 (see [What the review
 changed](#what-the-review-changed)). Approved by the owner on 2026-12-19. Roadmap row: *Styled ASS/SSA subtitles*.
 
 ## Outcome

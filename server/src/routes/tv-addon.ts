@@ -1,7 +1,6 @@
 import type express from "express";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { constants as fsConstants } from "node:fs";
-import { lstat, open, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import path from "node:path";
 import {
   addonInstallationActive,
@@ -32,8 +31,8 @@ import {
   type Viewer,
 } from "../libraries.js";
 import { localCopySummary } from "../library-file-facts.js";
-import { subtitleSidecars } from "../library-sidecars.js";
-import { listedLocalCopyEvidence, sidecarLanguage } from "../local-copy-admission.js";
+import { sidecarLanguage, subtitleSidecars } from "../library-sidecars.js";
+import { listedLocalCopyEvidence } from "../local-copy-admission.js";
 import { REMOTE_IMAGE_CACHE_CONTROL, requestItemId, remoteLibraryVisibleTo, type MediaServerAuthority, type MediaServerBrowsePage, type MediaServerDetail, type MediaServerManager } from "../media-server-manager.js";
 import type { MediaServerSources } from "../media-server-sources.js";
 import { openRemoteContent } from "../media-server-reference.js";
@@ -47,6 +46,7 @@ import { homeCatalogExtras } from "../home-catalogs.js";
 import { uiText } from "../notifications/render.js";
 import { normalizeLanguage, stremioLanguage, UI_LANGUAGES } from "../language.js";
 import { sourceVideoFacts } from "../source-rule-verdict.js";
+import { readSubtitleFile } from "../subtitle-file.js";
 import { subtitleVtt } from "../subtitle-text.js";
 import { matchFactor, spendFactor } from "../two-factor.js";
 import { audioLabel, heightLabel, rangeLabel, sourceFactsLine, sourceLanguagesLine, videoCodecLabel } from "../tv-source-label.js";
@@ -88,27 +88,6 @@ const REMOTE_ART_LIMIT = 1_200;
 /** How long a TV's source list waits for the descriptions of its library files. */
 const TV_SOURCE_FACTS_DEADLINE_MS = 1_000;
 const TV_SUBTITLE_LIMIT = 10;
-const TV_SUBTITLE_MAX_BYTES = 2 * 1024 * 1024;
-
-const readSubtitleFile = async (target: string): Promise<Buffer | undefined> => {
-  // Windows has no O_NOFOLLOW: the entry is looked at first, and the opened file must be it.
-  const entry = await lstat(target).catch(() => undefined);
-  if (!entry || entry.isSymbolicLink() || !entry.isFile()) return undefined;
-  const handle = await open(target, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0))
-    .catch(() => undefined);
-  if (!handle) return undefined;
-  try {
-    const info = await handle.stat();
-    if (!info.isFile() || info.size > TV_SUBTITLE_MAX_BYTES) return undefined;
-    if (info.dev !== entry.dev || (info.ino !== 0 && entry.ino !== 0 && info.ino !== entry.ino)) return undefined;
-    const bytes = await handle.readFile();
-    return bytes.length > TV_SUBTITLE_MAX_BYTES ? undefined : bytes;
-  } catch {
-    return undefined;
-  } finally {
-    await handle.close().catch(() => undefined);
-  }
-};
 const ADDON_TRANSFER_CHECK_MS = 5_000;
 const REMOTE_PAGE_TTL_MS = 30 * 60_000;
 const REMOTE_PAGE_LIMIT = 2_000;

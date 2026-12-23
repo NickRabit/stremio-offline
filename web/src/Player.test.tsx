@@ -622,6 +622,12 @@ describe("Player subtitles after a skip back", () => {
     expect(subtitleSelect()!.value).toBe("off");
   });
 
+  it("offers a start no more subtitles than the server accepts", async () => {
+    const many = Array.from({ length: 120 }, (_, index) => ({ subtitleId: `sub-${index}`, lang: "en", addonName: "Many" }));
+    await render({ subtitles: many as never, subtitleLanguage: "en" });
+    expect(playbackPosts[0]!.subtitleIds).toEqual(many.slice(0, 100).map((item) => item.subtitleId));
+  });
+
   it("does not mount a replay subtitle when the setting is off", async () => {
     await render({ subtitles, subtitleLanguage: "en", skipBackSubtitles: false });
     await openSettings();

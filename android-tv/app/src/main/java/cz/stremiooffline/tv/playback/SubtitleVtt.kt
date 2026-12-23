@@ -38,9 +38,23 @@ fun parseVtt(text: String): List<VttCue> {
     val start = parseTimestamp(timing.substring(0, arrow).trim()) ?: continue
     val end = parseTimestamp(timing.substring(arrow + 3).trim().substringBefore(' ').trim()) ?: continue
     val body = lines.drop(timingIndex + 1).joinToString("\n")
-    if (body.isNotBlank()) cues += VttCue(start, end, body)
+    if (body.isNotBlank()) cues += VttCue(start, end, decodeEntities(body))
   }
   return cues
+}
+
+private val ENTITY = Regex("&(amp|lt|gt|nbsp|lrm|rlm);")
+
+/** The escapes WebVTT defines, each read once: `&amp;lt;` is the text `&lt;`. */
+internal fun decodeEntities(text: String): String = ENTITY.replace(text) {
+  when (it.groupValues[1]) {
+    "amp" -> "&"
+    "lt" -> "<"
+    "gt" -> ">"
+    "nbsp" -> "\u00A0"
+    "lrm" -> "\u200E"
+    else -> "\u200F"
+  }
 }
 
 /** `hh:mm:ss.mmm` or `mm:ss.mmm`, with a dot or a comma before the milliseconds. */

@@ -4,7 +4,6 @@ import { readdir, stat } from "node:fs/promises";
 import { AppError } from "../errors.js";
 import { statUnlessMissing } from "../folder-access.js";
 import { assertStillAdmin } from "../roles.js";
-import { normalizeLanguage } from "../language.js";
 import { libraryFor, libraryVisible, parseLibraryPath, posixBase, posixDir, resolveLibraryPath, type LibraryRecord, type Viewer } from "../libraries.js";
 import type { LibraryAutoScan } from "../library-autoscan.js";
 import type { LibraryCandidateSource } from "../library-candidates.js";
@@ -14,6 +13,7 @@ import type { LibraryOp, LibraryOps } from "../library-ops.js";
 import { parseMediaPath } from "../library-parse.js";
 import type { LibraryHealth } from "../library-probe.js";
 import { scanView, type LibraryScan } from "../library-scan.js";
+import { isSidecarOf, plainFirst, sidecarLanguageOf } from "../library-sidecars.js";
 import { isPathWithin, isVideo } from "../library.js";
 import { mediaResources, ResourceError, type ResourceOwner } from "../media-resources.js";
 import { adjacentFile } from "../next-file.js";
@@ -360,13 +360,10 @@ export function registerCurateRoutes(app: express.Application, deps: CurateDeps)
     const key = resolved.key;
     const directory = path.dirname(target);
     const stem = posixBase(relative).replace(/\.[^.]+$/, "");
-    const escaped = stem.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const sidecars = (await readdir(directory, { withFileTypes: true })).flatMap((entry) => {
-      if (!entry.isFile()) return [];
-      const match = new RegExp(`^${escaped}(?:\\.([a-zA-Z]{2,3}))?\\.(?:srt|vtt)$`, "i").exec(entry.name);
-      if (!match) return [];
-      return [{ url: `file://${path.posix.join(path.posix.dirname(key), entry.name)}`, lang: normalizeLanguage(match[1]) }];
-    });
+    const beside = (await readdir(directory, { withFileTypes: true }))
+      .filter((entry) => entry.isFile() && isSidecarOf(entry.name, stem)).map((entry) => entry.name);
+    const sidecars = plainFirst(beside)
+      .map((name) => ({ url: `file://${path.posix.join(path.posix.dirname(key), name)}`, lang: sidecarLanguageOf(name, stem) }));
     // The media resource and its sidecars are minted here, in one step with the check: the
     // library may have been switched off, or its grant withdrawn, while the tree was read.
     requireAccess(req, { libraryId: parseLibraryPath(key)?.libraryId });

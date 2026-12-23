@@ -1,5 +1,4 @@
 import type express from "express";
-import { readFile } from "node:fs/promises";
 import { allowedAddons, catalog, catalogNamedExtras, orderedForUser, orderFor, pinnedCatalogue, pinnedCatalogueAccepts, searchAll, searchableCatalogs, storeOrderSource, streamCandidates, streams, subtitleTarget, subtitles, supports, type AddonOrderResource, type MetaProvider } from "../addons.js";
 import { CatalogPageCache } from "../catalog-page-cache.js";
 import { OfflineError, type Connectivity } from "../connectivity.js";
@@ -30,6 +29,7 @@ import { imdbIdOfMeta, seasonRatings, titleExtras } from "../title-extras.js";
 import { tmdbExternalIdResult, tmdbGallery } from "../tmdb.js";
 import { tmdbIds } from "../tmdb-ids.js";
 import type { MetaItem, StreamItem } from "../types.js";
+import { readSubtitleFile, SUBTITLE_MAX_BYTES } from "../subtitle-file.js";
 import { subtitleVtt } from "../subtitle-text.js";
 import { shiftVtt, transformVtt } from "../vtt.js";
 import { listedLocalCopyEvidence } from "../local-copy-admission.js";
@@ -73,9 +73,9 @@ export interface CatalogDeps extends RouteContext {
   subtitleDelay(value: unknown): number;
   mediaSources: MediaServerSources;
   imageProxy?: ImageProxy;
+  readSubtitleFile?: typeof readSubtitleFile;
 }
 
-const SUBTITLE_MAX_BYTES = 2 * 1024 * 1024;
 const SUBTITLE_DEADLINE_MS = 20_000;
 const SUBTITLE_SYNC_LIMIT_S = 90;
 const SUBTITLE_STRETCH_MIN = 0.95;
@@ -91,6 +91,7 @@ export interface SubtitleReadDeps {
   libraryTarget: CatalogDeps["libraryTarget"];
   ownerOf: CatalogDeps["ownerOf"];
   requireAccess: CatalogDeps["requireAccess"];
+  readSubtitleFile?: typeof readSubtitleFile;
 }
 
 export async function readSubtitleVtt(
@@ -106,7 +107,9 @@ export async function readSubtitleVtt(
     const key = raw.slice(7);
     const parsed = parseLibraryPath(key);
     const target = await deps.libraryTarget(key, deps.currentUser(req));
-    const text = subtitleVtt(await readFile(target), lang);
+    const bytes = await (deps.readSubtitleFile ?? readSubtitleFile)(target);
+    if (!bytes) throw new Error("Subtitle source unavailable.");
+    const text = subtitleVtt(bytes, lang);
     signal.throwIfAborted();
     const need = contentOf(resource.stream);
     if (parsed) need.libraryId = parsed.libraryId;
@@ -159,7 +162,7 @@ export function registerCatalogRoutes(app: express.Application, deps: CatalogDep
   const imageProxy = deps.imageProxy ?? images;
   const catalogPages = deps.catalogPages ?? new CatalogPageCache();
   const orderSource = storeOrderSource(store);
-  const subtitleReadDeps: SubtitleReadDeps = { currentUser, libraryTarget, ownerOf, requireAccess };
+  const subtitleReadDeps: SubtitleReadDeps = { currentUser, libraryTarget, ownerOf, requireAccess, readSubtitleFile: deps.readSubtitleFile };
   const serveSubtitle = (text: string, req: express.Request): string => {
     const offset = Number(req.query.offset) || 0;
     const delay = subtitleDelay(req.query.delay);
