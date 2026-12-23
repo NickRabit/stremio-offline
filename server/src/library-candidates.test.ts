@@ -250,3 +250,18 @@ test("the candidates come back best-scored first, ties in the provider's order",
   const same = await tied.candidates.searchLibraryCandidates("Flashdance", "movie", 1983, "en");
   assert.deepEqual(same.map((entry) => entry.item.id), ["tmdb:a", "tmdb:b"], "a tie keeps the order the provider gave");
 });
+
+test("a caller that asks is told which searches failed, and can keep its query out of the log", async () => {
+  const run = async (options: Parameters<typeof service>[0], quiet = false) => {
+    const { candidates, calls } = service(options);
+    const outcome = { failed: false };
+    const found = await candidates.searchLibraryCandidates("Private words", "movie", undefined, "en", [], { outcome, quiet });
+    return { failed: outcome.failed, found: found.length, logs: JSON.stringify(calls.logs) };
+  };
+  assert.equal((await run({ tmdb: config })).failed, false, "an empty answer is an answer");
+  assert.equal((await run({ tmdb: config, throwTmdb: true })).failed, true, "although Cinemeta did answer");
+  assert.equal((await run({ throwCinemeta: true })).failed, true);
+  for (const options of [{ tmdb: config }, { tmdb: config, throwTmdb: true, throwCinemeta: true }, { addons: [] }]) {
+    assert.doesNotMatch((await run(options, true)).logs, /Private/);
+  }
+});

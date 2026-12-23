@@ -11,6 +11,9 @@ export interface TitleUnit {
   kind: TitleKind;
   relative: string;
   sampleFiles: string[];
+  /** The NFO files that may name this title, in the order they are read. Present only where the
+   *  library reads them and the folder holds one. */
+  nfoFiles?: string[];
 }
 
 export interface ScoredHit {
@@ -55,10 +58,12 @@ export interface LibrarySuggestion {
   rule?: number;
   /** Set when a person dismissed the proposal: the rules stop asking about it. */
   dismissed?: boolean;
+  /** Which NFO files the search behind this row had seen, by name. */
+  nfo?: string;
 }
 
 /** The short explanation a proposal carries when a high score is not the whole story. */
-export type SuggestionReason = "ambiguous" | "year" | "part" | "correction";
+export type SuggestionReason = "ambiguous" | "year" | "part" | "correction" | "nfo";
 
 /** One competing candidate of a proposal, just enough for a person to tell them apart. */
 export interface SuggestionAlternative {
