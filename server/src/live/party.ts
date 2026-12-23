@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomInt } from "node:crypto";
 import { AppError } from "../errors.js";
 import { normalizePairingCode, PAIRING_ALPHABET } from "../pairing.js";
 import type { LiveTitle } from "./messages.js";
@@ -188,7 +188,7 @@ export class PartyRegistry {
     const left = (party.code?.until ?? 0) - this.now();
     if (party.code && left >= PARTY_CODE_KEPT_MS) return { code: party.code.value, expiresIn: Math.floor(left / 1000) };
     let code: string;
-    do code = [...randomBytes(8)].map((byte) => PAIRING_ALPHABET[byte % PAIRING_ALPHABET.length]).join("");
+    do code = Array.from({ length: 8 }, () => PAIRING_ALPHABET[randomInt(PAIRING_ALPHABET.length)]).join("");
     while ([...this.parties.values()].some((other) => other.code?.value === code));
     party.code = { value: code, until: this.now() + PARTY_CODE_MS };
     return { code, expiresIn: Math.floor(PARTY_CODE_MS / 1000) };
