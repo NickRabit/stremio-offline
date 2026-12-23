@@ -102,7 +102,7 @@ fun ListsRoute(
   }
 
   LaunchedEffect(state.opened?.id, state.detailLoading) {
-    if (state.opened == null || state.detailLoading) return@LaunchedEffect
+    if (state.opened == null || state.detailLoading || state.detailFailed) return@LaunchedEffect
     awaitFrame()
     runCatching { pinFocus.requestFocus() }
   }

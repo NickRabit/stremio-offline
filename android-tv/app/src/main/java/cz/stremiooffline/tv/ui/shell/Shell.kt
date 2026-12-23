@@ -1132,7 +1132,10 @@ fun Shell(
       avatarPickerOpen = false
       updateOffer = null
     },
-    onDropPlayer = { player = null },
+    onDropPlayer = {
+      player = null
+      if (catalogDetail != null) detailReturnToken++ else returnToken++
+    },
     onAction = ::onHomeAction,
   )
 }

@@ -22,12 +22,13 @@ import cz.stremiooffline.tv.ui.theme.Tokens
 
 const val TagLoadErrorRetry = "load_error_retry"
 
-/** A page whose content could not be read: what happened, and the one way on. */
+/** A page whose content could not be read: what happened, and the one way on. [takeFocus] is off
+ *  while the person is typing beside it. */
 @Composable
-fun LoadError(onRetry: () -> Unit, tag: String = TagLoadErrorRetry, @StringRes text: Int = R.string.detail_row_failed) {
+fun LoadError(onRetry: () -> Unit, tag: String = TagLoadErrorRetry, @StringRes text: Int = R.string.detail_row_failed, takeFocus: Boolean = true) {
   // The placeholder that held the remote is gone, and the nearest thing left is an icon of the rail.
   val retry = remember { FocusRequester() }
-  LaunchedEffect(Unit) { runCatching { retry.requestFocus() } }
+  LaunchedEffect(Unit) { if (takeFocus) runCatching { retry.requestFocus() } }
   Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
     Column(verticalArrangement = Arrangement.spacedBy(11.dp), horizontalAlignment = Alignment.CenterHorizontally) {
       Text(stringResource(text), color = Tokens.Muted, fontSize = 12.sp)
