@@ -59,7 +59,8 @@ export const cs: Catalog = {
   "auth.newPasswordHint": "Aspoň 6 znaků. Odhlásí všechna ostatní zařízení.",
   "auth.changeCredentials": "Změnit údaje",
   "auth.signOut": "Odhlásit se",
-  "auth.sessionNote": "Odhlášení ukončí relaci i na serveru, takže zachycená cookie přestane fungovat. Záložní údaje z ADMIN_USERNAME a ADMIN_PASSWORD platí zvlášť a tímto formulářem se nemění.",
+  "auth.sessionNote": "Odhlášení ukončí relaci i na serveru, takže zachycená cookie přestane fungovat.",
+  "auth.sessionNoteAdmin": "Záložní údaje z ADMIN_USERNAME a ADMIN_PASSWORD platí zvlášť a tímto formulářem se nemění.",
 
   // Device-code sign-in.
   "pair.title": "Spárovat zařízení",

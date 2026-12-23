@@ -63,7 +63,8 @@ export const en = {
   "auth.newPasswordHint": "At least 6 characters. Signs out every other device.",
   "auth.changeCredentials": "Change credentials",
   "auth.signOut": "Sign out",
-  "auth.sessionNote": "Signing out ends the session on the server too, so a stolen cookie stops working. The ADMIN_USERNAME and ADMIN_PASSWORD fallback is separate and this form leaves it alone.",
+  "auth.sessionNote": "Signing out ends the session on the server too, so a stolen cookie stops working.",
+  "auth.sessionNoteAdmin": "The ADMIN_USERNAME and ADMIN_PASSWORD fallback is separate and this form leaves it alone.",
 
   // Device-code sign-in.
   "pair.title": "Pair a device",
