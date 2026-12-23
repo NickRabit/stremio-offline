@@ -1073,6 +1073,12 @@ fun PlayerScreen(
     onSeek = {
       steered = it
       timelinePosition = controller.shownPosition
+      // Someone is watching, and wants to go on from there.
+      if (stillAsk) {
+        stillAsk = false
+        upNextTrigger.dismiss()
+        exoPlayer.play()
+      }
     },
     onNext = { startNext() },
     onLeave = leave,
@@ -1084,7 +1090,7 @@ fun PlayerScreen(
   LaunchedEffect(exoPlayer, state.revision) {
     val url = state.url?.let(api::url) ?: return@LaunchedEffect
     // A seek inside what is already loaded leaves the pause alone; anything newly opened plays.
-    val moved = loadedUrl != null && loadedSession == state.sessionId
+    val moved = loadedUrl != null && (loadedSession == state.sessionId || state.recovered)
     loadedSession = state.sessionId
     if (url != loadedUrl) {
       loadedUrl = url

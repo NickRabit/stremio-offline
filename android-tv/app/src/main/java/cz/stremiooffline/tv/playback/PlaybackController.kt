@@ -154,6 +154,8 @@ data class PlaybackState(
   val loading: Boolean = false,
   val started: Boolean = false,
   val sessionId: String? = null,
+  /** This session took over from one the server had dropped, at the same place. */
+  val recovered: Boolean = false,
   val url: String? = null,
   val playlist: Boolean = false,
   /** What the server times subtitles against; the picture itself starts at [streamStart]. */
@@ -1578,6 +1580,7 @@ class PlaybackController(
         started = true,
         handover = false,
         sessionId = descriptor.id,
+        recovered = recovered,
         url = descriptor.url,
         playlist = playlist,
         offset = descriptor.offset,
