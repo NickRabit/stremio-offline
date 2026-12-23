@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { ListsPage, TRAKT_POLL_MS } from "./ListsPage";
+import { readPlace, showPlace } from "./page-places";
 import { api } from "./api";
 import { setLocale } from "./i18n";
 import type { ListItemView, ListSummary } from "./types";
@@ -303,6 +304,24 @@ describe("ListsPage", () => {
     await click("All lists");
     await flush();
     expect(host.querySelector(".notice")).toBeNull();
+  });
+
+  it("opens a list again where it was left, once its titles are back", async () => {
+    vi.spyOn(api, "lists").mockResolvedValue({ available: true, mdblist: true, tmdb: true, lists: [list()] });
+    vi.spyOn(api, "list").mockResolvedValue({ list: list({ count: 1 }), items: [item("movie", "tt1", "One")], total: 1 });
+    const scrolled = vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
+    await render();
+    await open("Weekend");
+    vi.stubGlobal("scrollY", 640);
+    const left = readPlace();
+    await act(async () => { host.querySelector<HTMLButtonElement>(".lists-back")!.click(); });
+    await flush();
+    expect(titleTile("One")).toBeUndefined();
+    scrolled.mockClear();
+    await act(async () => { showPlace(left); });
+    await flush();
+    expect(titleTile("One")).toBeDefined();
+    expect(scrolled).toHaveBeenLastCalledWith(0, 640);
   });
 
   it("moves a title down with the full reordered key list and updates the grid", async () => {
