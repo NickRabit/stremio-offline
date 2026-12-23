@@ -186,7 +186,9 @@ run on every project, `desktop-short` included. They live in
 
 They are only comparable when every one of them is produced in the same place,
 so they are always generated inside the image in `e2e/Dockerfile`, based on
-`mcr.microsoft.com/playwright:v1.56.1-noble`:
+`mcr.microsoft.com/playwright`. Its version has to equal `@playwright/test` in
+`package.json` and the images in `ci.yml` and `update-snapshots.yml`, so bump
+all of them together:
 
 ```
 npm run test:e2e:snapshots

@@ -21,7 +21,7 @@ jobs:
   update:
     runs-on: ubuntu-24.04
     container:
-      image: mcr.microsoft.com/playwright:v1.66.0-noble
+      image: mcr.microsoft.com/playwright:v1.66.1-noble
     outputs:
       sha: ${{ steps.head.outputs.sha }}
     steps:

@@ -42,7 +42,7 @@
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
     "@bcoe/v8-coverage": "1.0.2",
-    "@playwright/test": "1.66.0",
+    "@playwright/test": "1.66.1",
     "ast-v8-to-istanbul": "1.1.1",
     "istanbul-lib-coverage": "3.2.2",
     "istanbul-lib-report": "3.0.1",
