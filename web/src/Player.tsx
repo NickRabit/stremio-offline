@@ -9,7 +9,7 @@ import { hlsIfLoaded, loadHls } from "./hls-loader";
 import { sidecarFrom, watchSidecar } from "./player-sidecar";
 import { label, languageCode, pickAddonSubtitle } from "./languages";
 import { hostOf, report } from "./diagnostics";
-import { releaseMediaElement, AHEAD_CATCHUP_MS, hlsPlayerConfig, ignoreHlsErrorDuringRestart, planDecodeRecovery, planSeek, recordDecodeRecover, watchDirectStart, watchRemuxStart, waitForSeekable } from "./player-hls";
+import { releaseMediaElement, AHEAD_CATCHUP_MS, hlsPlayerConfig, ignoreHlsErrorDuringRestart, planDecodeRecovery, planSeek, recordDecodeRecover, watchDirectStart, watchRemuxStart, waitForSeekable, reloadOnceListed, endedByJump } from "./player-hls";
 import { clampVolume, readVolume, writeVolume } from "./player-volume";
 import { formatZoom, parseZoom, readZoom, writeZoom, ZOOMS, type Zoom } from "./player-zoom";
 import { playerShortcut } from "./player-shortcuts";
@@ -477,6 +477,9 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   const catchupRef = useRef(0);
   const decodeRecoversRef = useRef<number[]>([]);
   const shortEndsRef = useRef(0);
+  const lastTickRef = useRef({ position: 0, at: 0 });
+  /** Where a direct stream stopped having any film, once it jumped from there to its end. */
+  const cutShortAtRef = useRef<number | null>(null);
   const shortRestartFromRef = useRef<number | null>(null);
   const shortRestartRef = useRef(false);
   const recoverFromDecodeRef = useRef<(reason: string) => void>(() => undefined);
@@ -1312,7 +1315,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     timeRef.current = 0; offsetRef.current = 0; startInsideRef.current = 0; probeDurationRef.current = 0; seekingRef.current = false; pendingSeekRef.current = null; seekBeganAtRef.current = null; seekResumedAtRef.current = null;
     reportRef.current = { position: 0, duration: 0 }; setResumedFrom(0);
     stallsRef.current = []; stallAdviceEpochRef.current += 1; setQualityHint(null); setSpeedHint(false); setDownloadState("idle");
-    decodeRecoversRef.current = []; shortEndsRef.current = 0; shortRestartFromRef.current = null; shortRestartRef.current = false; abandonedRef.current = false; lostRecoveredRef.current = handoff ? lostRecoveredRef.current : false; lostWhilePausedRef.current = false; escalateRef.current = false; escalateStalledRef.current = false; stalledCopyRef.current = false; directStartRef.current = 0; playedRef.current = false; directRefusedRef.current = false; setSidecarReady(false); setSidecarPass(0); sidecarHoldingRef.current = false; sidecarLastStateRef.current = null; sidecarCoverageRef.current = -Infinity; sidecarStartRef.current = -Infinity; cancelSidecarMove(); setSubtitleDelay(handoff?.subtitleDelay ?? 0);
+    decodeRecoversRef.current = []; shortEndsRef.current = 0; lastTickRef.current = { position: 0, at: Date.now() }; cutShortAtRef.current = null; shortRestartFromRef.current = null; shortRestartRef.current = false; abandonedRef.current = false; lostRecoveredRef.current = handoff ? lostRecoveredRef.current : false; lostWhilePausedRef.current = false; escalateRef.current = false; escalateStalledRef.current = false; stalledCopyRef.current = false; directStartRef.current = 0; playedRef.current = false; directRefusedRef.current = false; setSidecarReady(false); setSidecarPass(0); sidecarHoldingRef.current = false; sidecarLastStateRef.current = null; sidecarCoverageRef.current = -Infinity; sidecarStartRef.current = -Infinity; cancelSidecarMove(); setSubtitleDelay(handoff?.subtitleDelay ?? 0);
     setSubtitlesHidden(handoff?.subtitlesHidden ?? false); subtitlesHiddenRef.current = handoff?.subtitlesHidden ?? false; viewerSubtitlesHiddenRef.current = handoff?.subtitlesHidden ?? false;
     // Resuming: the server knows the position and starts playback right there. A start-over
     // never reads the store and never writes to it -- the saved position simply stays.
@@ -1489,11 +1492,16 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       const id = sessionRef.current;
       if (id) void api.pingPlayback(id, { waitingFor: bounded }).catch(() => undefined);
       catchingUpRef.current = true;
+      const superseded = () => token !== catchupRef.current || epoch !== seekEpochRef.current;
+      const hls = hlsRef.current;
+      let waiting = true;
+      if (hls) void reloadOnceListed(hls, relative, () => video.currentTime,
+        () => !waiting || superseded() || hlsRef.current !== hls);
       const covered = await waitForSeekable(
         () => video.seekable.length ? video.seekable.end(video.seekable.length - 1) : 0,
-        relative, AHEAD_CATCHUP_MS,
-        () => token !== catchupRef.current || epoch !== seekEpochRef.current,
+        relative, AHEAD_CATCHUP_MS, superseded,
       );
+      waiting = false;
       clearBuffering();
       if (token === catchupRef.current) catchingUpRef.current = false;
       if (token !== catchupRef.current || epoch !== seekEpochRef.current) return;
@@ -2647,6 +2655,14 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
 
   const playbackEnded = async () => {
     const id = sessionRef.current;
+    const cutAt = cutShortAtRef.current;
+    cutShortAtRef.current = null;
+    if (cutAt !== null) {
+      report("WARN", "The file ended before the film did", { ...context(), reached: Math.round(cutAt) });
+      showTime(cutAt);
+      abandon(t("player.sourceStoppedEarly"));
+      return;
+    }
     if (modeRef.current === "direct" || !id) {
       finishPlayback();
       return;
@@ -2886,10 +2902,17 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
           // Playing the title again from behind the question answers it: nothing may count down
           // to the next title behind a dialog that is still on screen.
           if (stillAsk) { setStillAsk(false); thresholdDismissedRef.current = true; }
-        }} onPause={(event) => { setPaused(true); if (!event.currentTarget.ended && actedOutside(true)) toggle(); }} onSeeking={() => { seekBeganAtRef.current = Date.now(); seekResumedAtRef.current = null; cancelEarlyStall(); cancelNext(); }} onSeeked={reportSeek}
+        }} onPause={(event) => { setPaused(true); if (!event.currentTarget.ended && actedOutside(true)) toggle(); }} onSeeking={(event) => { lastTickRef.current = { position: filmTime(event.currentTarget), at: Date.now() }; seekBeganAtRef.current = Date.now(); seekResumedAtRef.current = null; cancelEarlyStall(); cancelNext(); }} onSeeked={reportSeek}
         onEnded={() => { void playbackEnded(); }}
         onTimeUpdate={(event) => {
           const absolute = filmTime(event.currentTarget);
+          const tick = { position: absolute, at: Date.now() };
+          if (modeRef.current === "direct" && event.currentTarget.ended
+            && endedByJump(lastTickRef.current, { ...tick, duration: event.currentTarget.duration, rate: event.currentTarget.playbackRate })) {
+            cutShortAtRef.current = lastTickRef.current.position;
+            return;
+          }
+          lastTickRef.current = tick;
           if (replayRef.current) updateReplay(replayAtPosition(replayRef.current, absolute));
           if (shortRestartFromRef.current !== null && absolute >= shortRestartFromRef.current + SHORT_END_PROGRESS_S) {
             shortEndsRef.current = 0;

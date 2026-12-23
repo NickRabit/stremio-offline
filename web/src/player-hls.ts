@@ -149,6 +149,62 @@ export async function waitForSeekable(
   return relative <= Math.max(0, playlistEnd() - 0.5);
 }
 
+/** Seconds of film a media playlist lists. */
+export function playlistSeconds(text: string): number {
+  let seconds = 0;
+  for (const match of text.matchAll(/^#EXTINF:([0-9]+(?:\.[0-9]+)?)/gm)) seconds += Number(match[1]);
+  return seconds;
+}
+
+type GrowingStream = {
+  levels: { details?: { url: string; live: boolean; requestScheduled: number } }[] | null;
+  loadLevel: number;
+  startLoad(position: number): void;
+};
+
+/** hls.js reads a growing playlist again only once per segment length, so a place converted a moment
+ *  after the last read stays out of reach for up to ten seconds. While somebody waits for one, the
+ *  playlist is asked beside it, and hls.js is sent for it once the place is listed. */
+export async function reloadOnceListed(
+  hls: GrowingStream,
+  relative: number,
+  position: () => number,
+  cancelled: () => boolean,
+  read: (url: string) => Promise<string> = async (url) => {
+    const response = await fetch(url, { cache: "no-store" });
+    return response.ok ? response.text() : "";
+  },
+  delay: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+): Promise<void> {
+  while (!cancelled()) {
+    const details = hls.levels?.[hls.loadLevel]?.details;
+    if (!details?.live) return;
+    const listed = playlistSeconds(await read(details.url).catch(() => ""));
+    if (cancelled()) return;
+    if (relative <= listed - 0.5) {
+      const current = hls.levels?.[hls.loadLevel]?.details;
+      if (current?.live) current.requestScheduled = 0;
+      hls.startLoad(position());
+      return;
+    }
+    await delay(500);
+  }
+}
+
+const BROKEN_END_JUMP_S = 10;
+const PLAYED_OUT = 0.9;
+
+/** A file cut short still names its full length, and Chrome answers the missing part by jumping
+ *  to the end as if the film had played out. */
+export function endedByJump(
+  last: { position: number; at: number },
+  end: { position: number; at: number; duration: number; rate: number },
+): boolean {
+  if (!Number.isFinite(end.duration) || last.position >= end.duration * PLAYED_OUT) return false;
+  const played = Math.max(0, end.at - last.at) / 1000 * Math.max(1, end.rate);
+  return end.position - last.position > played + BROKEN_END_JUMP_S;
+}
+
 export const DECODE_RECOVER_LIMIT = 2;
 export const DECODE_RECOVER_WINDOW_MS = 60_000;
 

@@ -3709,6 +3709,26 @@ describe("Player lost playback session", () => {
     }
   });
 
+  it("sends hls.js for the playlist as soon as the place waited for is listed", async () => {
+    pingStatus = 204;
+    seekGone = false;
+    await render();
+    const video = await at(5);
+    Object.defineProperty(video, "seekable", { configurable: true, get: () => ({ length: 1, start: () => 0, end: () => 10 }) });
+    const hls = hlsMock.instances.at(-1)!;
+    const details = { url: "/api/playback/sess1/1/index-0.m3u8", live: true, requestScheduled: 9_999_999 };
+    Object.assign(hls, { levels: [{ details }], loadLevel: 0 });
+    const answer = globalThis.fetch;
+    globalThis.fetch = async (input, init) => String(input) === details.url
+      ? new Response("#EXTINF:10,\na\n#EXTINF:10,\nb\n") : answer(input, init);
+    try {
+      await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })); });
+      await flushAll();
+      expect(details.requestScheduled).toBe(0);
+      expect(hls.startLoadPositions).toEqual([5]);
+    } finally { globalThis.fetch = answer; }
+  });
+
   it("still handles an ordinary fatal network error", async () => {
     await render();
     await at(42);
@@ -4741,6 +4761,22 @@ describe("Player chapters, segments and next episode", () => {
     await endVideo();
     expect(value.onClose).toHaveBeenCalledTimes(1);
     expect(value.onNext).not.toHaveBeenCalled();
+  });
+
+  it("says a file is cut short instead of closing on it as watched", async () => {
+    const value = await render({ progressKey: "movie:tt0172495", onNext: vi.fn(async () => true), autoNext: true, upNextAt: "end" });
+    await startPlaying();
+    const video = await videoAt(120);
+    Object.defineProperty(video, "duration", { configurable: true, get: () => 3600 });
+    Object.defineProperty(video, "ended", { configurable: true, get: () => true });
+    await videoAt(3600);
+    await endVideo();
+    expect(value.onClose).not.toHaveBeenCalled();
+    expect(host.querySelector(".player-up-next")).toBeNull();
+    expect(host.querySelector(".player-error")?.textContent).toContain("The source stopped sending the film before its end.");
+    await rerender({ open: false, progressKey: "movie:tt0172495" });
+    expect(progressPosts.at(-1)).toMatchObject({ position: 120 });
+    expect(progressPosts.every((post) => (post as { position: number }).position < 3000)).toBe(true);
   });
 
   it("closes at the end when nothing follows", async () => {
