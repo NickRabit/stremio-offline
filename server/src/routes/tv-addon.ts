@@ -31,7 +31,7 @@ import {
   type Viewer,
 } from "../libraries.js";
 import { localCopySummary } from "../library-file-facts.js";
-import { sidecarLanguage, subtitleSidecars } from "../library-sidecars.js";
+import { offeredSidecars, sidecarLanguage } from "../library-sidecars.js";
 import { listedLocalCopyEvidence } from "../local-copy-admission.js";
 import { REMOTE_IMAGE_CACHE_CONTROL, requestItemId, remoteLibraryVisibleTo, type MediaServerAuthority, type MediaServerBrowsePage, type MediaServerDetail, type MediaServerManager } from "../media-server-manager.js";
 import type { MediaServerSources } from "../media-server-sources.js";
@@ -2527,7 +2527,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
         : Promise.resolve(new Map<string, AddonLocalCopyFacts>());
       const sidecars = Promise.all(candidates.map(async ({ copy, target }) => [
         copy.key,
-        await subtitleSidecars(target).then(({ names }) => names.slice(0, TV_SUBTITLE_LIMIT)).catch((): string[] => []),
+        await offeredSidecars(target).then(({ names }) => names.slice(0, TV_SUBTITLE_LIMIT)).catch((): string[] => []),
       ] as const)).then((entries) => new Map<string, string[]>(entries));
       return { candidates, facts, sidecars };
     };

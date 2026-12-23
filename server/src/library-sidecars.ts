@@ -1,7 +1,8 @@
-import { readdir } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { normalizeLanguage } from "./language.js";
 import { isVideo } from "./library.js";
+import { SUBTITLE_MAX_BYTES } from "./subtitle-file.js";
 
 const EXTENSION = "(?:srt|vtt|ass|ssa)";
 /** What follows a video's own name in a subtitle beside it: an optional two- or three-letter
@@ -37,18 +38,33 @@ export const plainFirst = (names: readonly string[]): string[] => {
 
 const stemOf = (name: string): string => name.slice(0, name.length - path.extname(name).length);
 
-/** The subtitle files that belong to a video alone. None for anything that is not a video, and
- *  none that another video in the folder would be offered too: `Film.en.srt` is as much
- *  `Film.en.mkv`'s as `Film.mkv`'s, so a rename, move or delete of either leaves it be. */
-export async function subtitleSidecars(videoPath: string): Promise<SubtitleSidecars> {
+async function besideVideo(videoPath: string) {
   const own = path.basename(videoPath);
   const stem = stemOf(own);
-  if (!isVideo(own)) return { stem, names: [] };
-  const entries = await readdir(path.dirname(videoPath), { withFileTypes: true }).catch(() => []);
-  const files = entries.filter((entry) => entry.isFile() && entry.name !== own).map((entry) => entry.name);
-  const names = files.filter((name) => isSidecarOf(name, stem));
-  const others = names.length ? files.filter(isVideo).map(stemOf) : [];
-  return { stem, names: plainFirst(names.filter((name) => !others.some((other) => isSidecarOf(name, other)))) };
+  const entries = isVideo(own) ? await readdir(path.dirname(videoPath), { withFileTypes: true }).catch(() => []) : [];
+  const names = plainFirst(entries.filter((entry) => entry.isFile() && isSidecarOf(entry.name, stem)).map((entry) => entry.name));
+  return { own, stem, entries, names };
+}
+
+/** The subtitle files that belong to a video alone. None for anything that is not a video, and
+ *  none that another video in the folder would be offered too: `Film.en.srt` is as much
+ *  `Film.en.mkv`'s as `Film.mkv`'s, so a rename, move or delete of either leaves it be. A link
+ *  to a video counts as one. */
+export async function subtitleSidecars(videoPath: string): Promise<SubtitleSidecars> {
+  const { own, stem, entries, names } = await besideVideo(videoPath);
+  const others = names.length
+    ? entries.filter((entry) => !entry.isDirectory() && entry.name !== own && isVideo(entry.name)).map((entry) => stemOf(entry.name))
+    : [];
+  return { stem, names: names.filter((name) => !others.some((other) => isSidecarOf(name, other))) };
+}
+
+/** The subtitle files a video is offered: also those it shares with another one, but none too
+ *  large to be read. */
+export async function offeredSidecars(videoPath: string): Promise<SubtitleSidecars> {
+  const { stem, names } = await besideVideo(videoPath);
+  const readable = await Promise.all(names.map((name) => stat(path.join(path.dirname(videoPath), name))
+    .then((info) => info.size > 0 && info.size <= SUBTITLE_MAX_BYTES, (error: NodeJS.ErrnoException) => error.code !== "ENOENT")));
+  return { stem, names: names.filter((_name, index) => readable[index]) };
 }
 
 /** A subtitle's name under the video's new stem, keeping its language and extension. */

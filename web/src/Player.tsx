@@ -725,6 +725,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     || languageCode(secondSubtitleLanguage) === preferredSubtitleCode
     ? ""
     : languageCode(secondSubtitleLanguage);
+  const addonSubtitleIds = addonSubtitles.slice(0, SUBTITLE_IDS_LIMIT).map((item) => item.subtitleId);
   const addonSubtitleLanguages = [...new Set(addonSubtitles.map((item) => languageCode(item.lang)).filter(Boolean))].slice(0, SUBTITLE_IDS_LIMIT);
   const subtitleValue = session?.subtitleTrack !== null && session?.subtitleTrack !== undefined
     ? `embedded:${session.subtitleTrack}`
@@ -1336,7 +1337,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       intendedStartRef.current = from;
       startUnderstoodRef.current = audioPreferenceRef.current;
       const requested = playbackCapabilities();
-      return { created: await api.startPlayback(stream, requested.capabilities, from, addonSubtitles.slice(0, SUBTITLE_IDS_LIMIT).map((item) => item.subtitleId), {
+      return { created: await api.startPlayback(stream, requested.capabilities, from, addonSubtitleIds, {
         audioLanguage: audioPreferenceRef.current, subtitleLanguage: subtitlePreferenceRef.current, addonSubtitleLanguages,
         ...(handoff ? {
           audioTrack: handoff.audioTrack, subtitleTrack: handoff.subtitleTrack, quality: handoff.quality,
@@ -1548,7 +1549,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
           try {
             const start = playbackCapabilities();
             limited = start.limited;
-            next = await api.startPlayback(stream!, start.capabilities, requested, addonSubtitles.map((item) => item.subtitleId), {
+            next = await api.startPlayback(stream!, start.capabilities, requested, addonSubtitleIds, {
               audioLanguage: audioPreferenceRef.current, subtitleLanguage: subtitlePreferenceRef.current, addonSubtitleLanguages,
               // The same file, so the same track numbers: what the viewer picked by hand comes along.
               ...(currentSessionRef.current ? {

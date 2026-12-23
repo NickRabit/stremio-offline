@@ -67,9 +67,10 @@ No switch. It is worth shipping by itself.
 - **Size.** Addon files are limited to 2 MB. Library files are limited only on
   the TV addon's route; the player's route reads a file of any size into memory.
   Both now open it the TV addon's way: a regular file of at most 2 MB. Where a
-  path may lead is still decided by `libraryTarget`, which resolves links and
-  checks the viewer's rights to the result. A larger ASS file, usually one with fonts packed into its `[Fonts]` section, is
-  refused, and does not count as a subtitle when a rule requires one.
+  path may lead is still decided by `libraryTarget`, which refuses a link that
+  leaves the library. A larger ASS file, usually one with fonts packed into its
+  `[Fonts]` section, is refused, and does not count as a subtitle when a rule
+  requires one.
 - **Not here:** offering files beside a library video on Android TV. It is
   missing for `.srt` as well and is a change of its own in the TV app.
 
@@ -362,7 +363,8 @@ from coverage, a script without a font keeps plain text, the list of languages i
 capped too. Not accepted:
 
 - *The file check still follows links.* `libraryTarget` resolves a link before the
-  file is opened, and refuses a result outside the viewer's libraries. What is
-  left is a small file the viewer may read anyway.
+  file is opened, and refuses a result outside the library. A link inside a library
+  that leads into a library nested in it and hidden from the viewer is followed
+  today for videos and subtitles alike; that check is a change of its own.
 - *A newly found Czech file displaces an English one.* That is what the viewer's
   order of languages asks for.

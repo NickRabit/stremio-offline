@@ -53,10 +53,14 @@ const vttStamp = (millis: number): string => {
 const assText = (raw: string): string => {
   let drawing = false;
   let text = "";
-  for (const part of raw.split(/(\{[^}]*\})/)) {
-    if (part.startsWith("{") && part.endsWith("}")) {
-      for (const [, scale] of part.matchAll(/\\p(\d+)/g)) drawing = Number(scale) > 0;
-    } else if (!drawing) text += part;
+  let from = 0;
+  while (from < raw.length) {
+    const open = raw.indexOf("{", from);
+    const close = open < 0 ? -1 : raw.indexOf("}", open);
+    if (!drawing) text += raw.slice(from, close < 0 ? raw.length : open);
+    if (close < 0) break;
+    for (const [, scale] of raw.slice(open, close).matchAll(/\\p(\d+)/g)) drawing = Number(scale) > 0;
+    from = close + 1;
   }
   return text.replace(/\\h/g, " ").split(/\\[Nn]/).map((line) => line.trim()).filter(Boolean).join("\n");
 };
@@ -72,7 +76,8 @@ function assToWebVtt(text: string): string {
   const seen = new Set<string>();
   let events = false;
   let columns = ASS_COLUMNS;
-  for (const [line] of text.matchAll(/[^\r\n]+/g)) {
+  for (const [whole] of text.matchAll(/[^\r\n]+/g)) {
+    const line = whole.trimStart();
     if (line.startsWith("[")) { events = /^\[events\]/i.test(line); continue; }
     if (!events) continue;
     const format = /^format:(.*)$/i.exec(line);

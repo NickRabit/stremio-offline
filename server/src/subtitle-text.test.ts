@@ -69,7 +69,18 @@ test("override blocks, drawings and comments do not reach the viewer", () => {
   assert.equal(shown("{\\pos(1,1)\\p2}m 0 0 l 1 1"), "");
   assert.equal(shown("{\\pbo10\\pos(1,1)}kept"), "kept");
   assert.equal(shown("a brace { that never closes"), "a brace { that never closes");
+  assert.equal(shown("{\\i1}a{\\p1}m 0 0{\\p0}b { c"), "ab { c");
   assert.equal(vtt(`${STYLES}${EVENTS}Comment: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,note\n`), "WEBVTT\n\n");
+});
+
+test("a line of braces that never close is read in one pass", () => {
+  const started = performance.now();
+  vtt(EVENTS + line("0:00:01.00", "0:00:02.00", "{".repeat(1_000_000)));
+  assert.ok(performance.now() - started < 2_000);
+});
+
+test("indented sections and lines are read, as libass reads them", () => {
+  assert.equal(vtt("  [Events]\n  Format: Start, End, Text\n\tDialogue: 0:00:01.00,0:00:02.00,Hello\n"), "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello\n");
 });
 
 test("only what WebVTT would misread is escaped", () => {

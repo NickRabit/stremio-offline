@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { access, chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { access, chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -957,6 +957,14 @@ test("a subtitle two videos would both be offered survives the deletion of eithe
   await withRoot(files, async (root, actions) => {
     await actions.deleteLibraryItem(`${LIBRARY_ID}/Films/Heat.en.mkv`);
     assert.deepEqual((await readdir(path.join(root, "Films"))).sort(), ["Heat.cs.srt", "Heat.en.ass", "Heat.en.srt", "Heat.mkv"]);
+  });
+});
+
+test("a subtitle shared with a link to a video survives too", async () => {
+  await withRoot(["Films/Heat.mkv", "Films/Other.mkv", "Films/Heat.en.ass"], async (root, actions) => {
+    await symlink(path.join(root, "Films/Other.mkv"), path.join(root, "Films/Heat.en.mkv"));
+    await actions.deleteLibraryItem(`${LIBRARY_ID}/Films/Heat.mkv`);
+    assert.equal(await exists(path.join(root, "Films/Heat.en.ass")), true);
   });
 });
 

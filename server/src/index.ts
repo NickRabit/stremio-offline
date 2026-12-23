@@ -126,7 +126,7 @@ import {
   findAdequateExistingLocalCopy,
   type ExistingLocalCopyDeps,
 } from "./local-copy-admission.js";
-import { sidecarLanguage, subtitleSidecars } from "./library-sidecars.js";
+import { offeredSidecars, sidecarLanguage } from "./library-sidecars.js";
 import { createRenameEntry } from "./library-rename-entry.js";
 import { artworks } from "./artwork-cache.js";
 import { resolveArtworkFile } from "./artwork-file.js";
@@ -1907,7 +1907,7 @@ const libraryFileFacts = createLibraryFileFacts({
 const localCopyFacts = async (copies: readonly LibraryFileStamp[], waitMs?: number) => {
   const read = await libraryFileFacts.read(copies, waitMs === undefined ? undefined : { waitMs });
   return new Map(await Promise.all([...read].map(async ([key, info]) => {
-    const sidecars = await Promise.resolve().then(() => subtitleSidecars(mediaPath(key)))
+    const sidecars = await Promise.resolve().then(() => offeredSidecars(mediaPath(key)))
       .catch(() => ({ names: [] as string[] }));
     return [key, { info, subtitleSidecars: sidecars.names.map(sidecarLanguage) }] as const;
   })));
