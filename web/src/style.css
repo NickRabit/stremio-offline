@@ -1497,6 +1497,8 @@ img.broken{visibility:hidden}
 /* One line that never wraps, so the footer's height is a constant whatever is selected. */
 .library-picker-status{flex:1 1 auto;min-width:0;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:var(--muted)}
 .library-picker-status.blocked{color:var(--text)}
+.rules-blocker{color:var(--text)}
+.manifest-field.rules-name input{font-family:inherit;font-size:13px}
 /* The buttons keep their own width inside the row, or the primary's full-width rule from
    the narrow breakpoint grows over the line that says what is about to happen. */
 .library-picker-footer .library-picker-actions button{flex:0 0 auto;width:auto;justify-self:auto}
