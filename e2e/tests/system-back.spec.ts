@@ -26,4 +26,29 @@ test("the browser's Back closes one thing at a time and leaves only from Home", 
   await expect(page.locator("main.view-home")).toBeVisible();
   await expect(page.locator(".detail-panel")).toBeHidden();
   await expect.poll(level).toBe(0);
+
+  // Forward shows again what Back closed, but never a window.
+  await page.goForward();
+  await expect(page.locator("main.view-catalog")).toBeVisible();
+  await expect.poll(level).toBe(1);
+  await page.goBack();
+  await expect(page.locator("main.view-home")).toBeVisible();
+});
+
+test("the browser's Forward returns through a detail and the folders of the library", async ({ page }) => {
+  await page.goto("/");
+  await page.locator("aside.sidebar nav").getByRole("button", { name: "Domů", exact: true }).click();
+  await page.locator("aside.sidebar nav").getByRole("button", { name: "Knihovna", exact: true }).click();
+  await page.locator(".library-open").first().click();
+  const level = () => page.evaluate(() => Number(history.state?.inside ?? 0));
+  const back = page.locator(".library-back:visible").first();
+  await expect(back).toBeVisible();
+  await expect.poll(level).toBeGreaterThan(1);
+  const deepest = await level();
+  const opened = await page.locator("main.view-library nav.crumbs").innerText();
+  for (let step = deepest; step > 0; step--) { await page.goBack(); await expect.poll(level).toBe(step - 1); }
+  await expect(page.locator("main.view-home")).toBeVisible();
+  for (let step = 1; step <= deepest; step++) { await page.goForward(); await expect.poll(level).toBe(step); }
+  await expect(back).toBeVisible();
+  await expect(page.locator("main.view-library nav.crumbs")).toHaveText(opened, { useInnerText: true });
 });

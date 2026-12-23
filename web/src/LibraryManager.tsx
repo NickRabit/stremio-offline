@@ -1,4 +1,5 @@
 import { useEffect, useState, useRef } from "react";
+import { placesOutdated } from "./page-places";
 import { useDialogFocus } from "./dialog-focus";
 import { ArrowDown, ArrowUp, Check, ChevronRight, CornerLeftUp, FolderOpen, FolderPlus, HardDrive, Plus, RefreshCw, Search, SlidersHorizontal, Sparkles, Split, Trash2, X } from "lucide-react";
 import { api, describeError } from "./api";
@@ -92,7 +93,7 @@ export function LibraryManager({ restricted = false, onChanged, onError, onNotif
   const remove = async (library: LibraryView, forget: boolean) => {
     if (!await askConfirm(t(forget ? "library.removeForgetConfirm" : "library.removeConfirm", { name: library.name }), t("common.remove"))) return false;
     setBusy(true);
-    try { await api.deleteLibrary(library.id, forget); await load(); onChanged?.(); onNotify(t("library.removed")); return true; }
+    try { await api.deleteLibrary(library.id, forget); placesOutdated(); await load(); onChanged?.(); onNotify(t("library.removed")); return true; }
     catch (error) { onError(error); return false; }
     finally { setBusy(false); }
   };
