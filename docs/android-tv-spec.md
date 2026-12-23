@@ -324,7 +324,7 @@ the whole design is in
 [send-to-tv-watch-together-spec.md](send-to-tv-watch-together-spec.md).
 
 - `live/LiveReceiver` holds the channel while the app is on screen and
-  **Settings → Play from the phone** is on (`TvPreferences`, on by default). A
+  **Settings → This television → Play from the phone** is on (`TvPreferences`, on by default). A
   server that has no channel, or refuses it, is left alone until the app comes
   back to the screen.
 - `live/LiveReceiverEffects` opens a sent title the way a Continue watching card
@@ -336,7 +336,7 @@ the whole design is in
 
 ### Idle screen
 
-After a chosen time without a key or a touch outside the player (Settings →
+After a chosen time without a key or a touch outside the player (Settings → This television →
 Idle screen: off, 5, 10, 15 or 30 minutes, 10 by default, kept on the device
 in `TvPreferences`), the app covers the screen with a slow slideshow of the
 landscape artwork of the account's **Tonight** and **Recently added** rows.

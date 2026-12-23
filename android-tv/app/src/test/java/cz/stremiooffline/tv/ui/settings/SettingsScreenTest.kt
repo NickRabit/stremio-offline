@@ -113,11 +113,12 @@ class SettingsScreenTest {
     compose.waitForIdle()
   }
 
-  /** The rows of a section the D-pad can stand on, in the order it meets them. */
-  private fun reachable(section: SettingsSection): List<String> = settingsRows.getValue(section).filter { tag ->
-    val node = compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().singleOrNull()
-    node != null && node.config.contains(SemanticsProperties.Focused)
-  }
+  /** The rows of a section the D-pad has to stand on: all but the facts and what this account lacks. */
+  private fun expected(section: SettingsSection): List<String> = settingsRows.getValue(section) - setOf(
+    TagSettingsRowDevice, TagSettingsRowVersion, TagSettingsNetworkPlace,
+    TagSettingsRowTrakt, TagSettingsRowSwitchProfile, TagSettingsRowClearHistory,
+    TagSettingsRowAutoUpdate, TagSettingsRowInstallPermission, TagSettingsRowUpdateAction,
+  )
 
   @Test
   fun `the settings open on the first section and moving in the list shows each one`() {
@@ -143,8 +144,7 @@ class SettingsScreenTest {
     SettingsSection.entries.forEach { section ->
       compose.openSettings(section)
       press(Key.DirectionRight)
-      val rows = reachable(section)
-      assertTrue("$section has rows", rows.isNotEmpty())
+      val rows = expected(section)
       rows.forEachIndexed { index, tag ->
         if (index > 0) press(Key.DirectionDown)
         focusRow(tag)
@@ -162,20 +162,22 @@ class SettingsScreenTest {
   }
 
   @Test
-  fun `Left and Back lead from any row to its own section`() {
+  fun `Left and Back lead from every row to its own section, and OK steps in like Right`() {
     mount(fake())
-    // The row stands far from the first section; the list must not switch to whatever lies beside it.
-    compose.goToSetting(TagSettingsRowSkipBackSubtitles)
-    press(Key.DirectionLeft)
-    focusRow(settingsSectionTag(SettingsSection.Languages))
-    compose.onNodeWithTag(TagSettingsRowAudio).assertExists()
-
-    // OK steps in the same as Right.
-    press(Key.DirectionCenter)
-    focusRow(TagSettingsRowAudio)
-    press(Key.DirectionDown)
-    back()
-    focusRow(settingsSectionTag(SettingsSection.Languages))
+    SettingsSection.entries.forEach { section ->
+      val rows = expected(section)
+      rows.forEach { row ->
+        compose.goToSetting(row)
+        press(Key.DirectionLeft)
+        focusRow(settingsSectionTag(section))
+        press(Key.DirectionCenter)
+        focusRow(rows.first())
+        repeat(rows.indexOf(row)) { press(Key.DirectionDown) }
+        focusRow(row)
+        back()
+        focusRow(settingsSectionTag(section))
+      }
+    }
   }
 
   @Test

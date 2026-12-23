@@ -42,7 +42,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -54,8 +53,10 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
@@ -199,7 +200,7 @@ enum class SettingsSection(@StringRes val title: Int) {
 }
 
 /** How much of a row its label takes against one part for the value, so the values share a column. */
-private const val LabelShare = 1.5f
+private const val LabelShare = 1.25f
 
 fun settingsSectionTag(section: SettingsSection): String = "settings_section_${section.name}"
 
@@ -656,13 +657,8 @@ fun SettingsScreen(
           .focusProperties {
             // The rail enters the list at the open section, not at the one its own item lies beside.
             onEnter = { runCatching { sectionFocus.getValue(section).requestFocus() } }
-            onExit = {
-              if (requestedFocusDirection == FocusDirection.Right) {
-                runCatching { rowsFocus.requestFocus() }
-                cancelFocusChange()
-              }
-            }
           }
+          .onKeyEvent { it.moves(Key.DirectionRight) { rowsFocus.requestFocus() } }
           .focusGroup(),
         verticalArrangement = Arrangement.spacedBy(4.dp),
       ) {
@@ -685,14 +681,7 @@ fun SettingsScreen(
           .fillMaxHeight()
           .padding(end = Tokens.SafeX)
           .onFocusChanged { rowsFocused = it.hasFocus }
-          .focusProperties {
-            onExit = {
-              if (requestedFocusDirection == FocusDirection.Left) {
-                runCatching { sectionFocus.getValue(section).requestFocus() }
-                cancelFocusChange()
-              }
-            }
-          }
+          .onKeyEvent { it.moves(Key.DirectionLeft) { sectionFocus.getValue(section).requestFocus() } }
           .focusGroup(),
       ) {
         when (section) {
@@ -1578,6 +1567,14 @@ fun inlineContentLanguageLabel(code: String, uiLanguage: String?): String {
   return label.ifBlank { code.uppercase(Locale.ROOT) }
 }
 
+/** Moves the focus on [key] and keeps the press. A focus change cancelled in `onExit` leaves the press
+ *  unanswered, and the frame around the settings would take the same Left on to the rail. */
+private fun KeyEvent.moves(key: Key, focus: () -> Unit): Boolean {
+  if (this.key != key || type != KeyEventType.KeyDown) return false
+  runCatching(focus)
+  return true
+}
+
 /** The rows of the open section. Each section starts at its top, so the scroll is its own. */
 @Composable
 private fun SectionRows(focusRequester: FocusRequester, content: @Composable ColumnScope.() -> Unit) {
@@ -1600,7 +1597,7 @@ private fun SectionItem(text: String, selected: Boolean, onFocused: () -> Unit, 
   Surface(
     selected = selected,
     onClick = onClick,
-    modifier = modifier.fillMaxWidth().height(44.dp).onFocusChanged { if (it.isFocused) onFocused() },
+    modifier = modifier.fillMaxWidth().onFocusChanged { if (it.isFocused) onFocused() },
     shape = SelectableSurfaceDefaults.shape(shape = shape),
     colors = SelectableSurfaceDefaults.colors(
       containerColor = Color.Transparent,
@@ -1623,8 +1620,8 @@ private fun SectionItem(text: String, selected: Boolean, onFocused: () -> Unit, 
       focusedSelectedBorder = Border(BorderStroke(1.5.dp, Tokens.Accent2), shape = shape),
     ),
   ) {
-    Box(Modifier.fillMaxSize().padding(horizontal = 14.dp), contentAlignment = Alignment.CenterStart) {
-      Text(text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Box(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 14.dp, vertical = 4.dp), contentAlignment = Alignment.CenterStart) {
+      Text(text, fontSize = 14.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
   }
 }
@@ -1661,7 +1658,7 @@ private fun SettingsRow(
         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Text(label, modifier = Modifier.weight(LabelShare), color = Tokens.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, modifier = Modifier.weight(LabelShare), color = Tokens.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text(value, modifier = Modifier.weight(1f, fill = false), color = Tokens.Muted, fontSize = 13.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.width(10.dp))
         Chevron()
@@ -1669,7 +1666,7 @@ private fun SettingsRow(
     } else {
       Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-          Text(label, modifier = Modifier.weight(LabelShare), color = Tokens.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+          Text(label, modifier = Modifier.weight(LabelShare), color = Tokens.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
           Text(value, modifier = Modifier.weight(1f, fill = false), color = Tokens.Muted, fontSize = 13.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
           Spacer(Modifier.width(10.dp))
           Chevron()
@@ -1711,7 +1708,7 @@ private fun ToggleRow(
     verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
   ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-      Text(label, modifier = Modifier.weight(LabelShare), color = Tokens.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+      Text(label, modifier = Modifier.weight(LabelShare), color = Tokens.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
       Text(value, modifier = Modifier.weight(1f, fill = false), color = Tokens.Muted, fontSize = 13.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
       ChevronSpace()
     }

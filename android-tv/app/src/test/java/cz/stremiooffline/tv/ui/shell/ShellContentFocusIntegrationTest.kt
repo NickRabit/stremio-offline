@@ -27,6 +27,8 @@ import cz.stremiooffline.tv.ui.catalog.TagSearchField
 import cz.stremiooffline.tv.ui.home.homeCardTag
 import cz.stremiooffline.tv.ui.settings.SettingsSection
 import cz.stremiooffline.tv.ui.settings.openSettings
+import cz.stremiooffline.tv.ui.settings.goToSetting
+import cz.stremiooffline.tv.ui.settings.TagSettingsRowSubtitle
 import cz.stremiooffline.tv.ui.settings.settingsSectionTag
 import kotlinx.serialization.json.JsonObject
 import org.junit.After
@@ -156,5 +158,17 @@ class ShellContentFocusIntegrationTest {
     compose.waitForIdle()
     compose.openSettings(SettingsSection.Playback)
     rightIntoAndLeftBack(Section.Account, settingsSectionTag(SettingsSection.Playback))
+  }
+
+  @Test
+  fun `Left from a settings row returns to its section and only then to the rail`() {
+    mount(Section.Account, FakeTvApi())
+    compose.goToSetting(TagSettingsRowSubtitle)
+    compose.onNodeWithTag(TagSettingsRowSubtitle).performKeyInput { pressKey(Key.DirectionLeft) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(settingsSectionTag(SettingsSection.Languages)).assertIsFocused()
+    compose.onNodeWithTag(settingsSectionTag(SettingsSection.Languages)).performKeyInput { pressKey(Key.DirectionLeft) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(railTag(Section.Account)).assertIsFocused()
   }
 }

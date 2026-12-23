@@ -17,7 +17,7 @@ not answer is asked again after two minutes, so a television that wakes before i
 catches up. A new server or sign-in starts a fresh check, and so does turning
 **Automatic updates** back on.
 
-Under **Automatic updates** in Settings, a single row checks and installs. It
+Under **Settings → This television → Automatic updates**, a single row checks and installs. It
 reads **Check for updates** and says how the last check went: an unreachable
 server, an invalid version, a missing release file, insufficient space, a failed
 download or an unverified APK. Once a version is downloaded, the same row
@@ -40,7 +40,7 @@ while the screen is off, trying again for 24 hours and only after checking the
 server version. A sleeping TV may not run the job. The next launch checks again.
 Diagnostics include the previous installation attempt, time and trigger.
 
-On Android 8 and newer, **Settings → Allow installs from this app on the TV**
+On Android 8 and newer, **Settings → This television → Allow installs from this app on the TV**
 is shown while installation permission is blocked, even before an update is
 available. Select it, allow **Install unknown apps** for Stremio Offline, then
 return to the app. Android may still require confirmation. Android 7–11

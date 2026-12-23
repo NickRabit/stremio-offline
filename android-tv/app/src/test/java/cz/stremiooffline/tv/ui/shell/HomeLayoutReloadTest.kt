@@ -120,6 +120,8 @@ class HomeLayoutReloadTest {
     // reload below only proves the pre-existing return-to-Home refresh.
     assertEquals(listOf("resume"), api.homeLayoutPatches.single()!!.hidden)
 
+    // From the row to its section; the rail is one more step.
+    press(Key.DirectionLeft)
     railTo(Section.Home, Key.DirectionUp)
 
     assertTrue("Home did not ask again after the arrangement changed", api.homeRequests.count { it.isEmpty() } > probesBefore)
