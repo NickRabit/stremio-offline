@@ -30,6 +30,7 @@ data class LibraryPage(
    *  configured lists the libraries themselves, which the server never filters; every other level
    *  is a directory and stays searchable even while it is loading, empty or broken. */
   val searchable: Boolean = false,
+  val unreachable: Boolean = false,
 )
 
 data class LibraryState(
@@ -198,7 +199,7 @@ class LibraryViewModel(
 
   private suspend fun readPage(path: String?, skip: Int, query: String): BrowsePage =
     api.browse(path, limit = PAGE, skip = skip, query = query).let {
-      BrowsePage(it.path, it.items, it.total, it.pending)
+      BrowsePage(it.path, it.items, it.total, it.pending, it.unreachable)
     }
 
   private suspend fun readOrNull(path: String?, skip: Int, query: String): PageRead? = try {
@@ -258,7 +259,7 @@ class LibraryViewModel(
       } else {
         page.items
       }
-      current.copy(path = page.path, items = items, total = page.total)
+      current.copy(path = page.path, items = items, total = page.total, unreachable = page.unreachable)
     }
   }
 
@@ -325,4 +326,10 @@ class LibraryViewModel(
   }
 }
 
-private data class BrowsePage(val path: String, val items: List<BrowseItem>, val total: Int, val pending: Boolean)
+private data class BrowsePage(
+  val path: String,
+  val items: List<BrowseItem>,
+  val total: Int,
+  val pending: Boolean,
+  val unreachable: Boolean,
+)

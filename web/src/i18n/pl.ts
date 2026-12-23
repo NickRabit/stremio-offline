@@ -1104,6 +1104,8 @@ export const pl: Catalog = {
   "library.libraryTypeMixed": "Mieszane",
   "library.disabled": "Wyłączony",
   "library.unreachable": "W tej chwili nieosiągalny",
+  "library.unreachableTitle": "Biblioteka jest teraz niedostępna",
+  "library.unreachableText": "Nie można odczytać jej folderu. Sprawdź, czy dysk jest podłączony i czy aplikacja może otworzyć folder. Tytuły wrócą, gdy tylko da się go znów odczytać.",
   "library.readOnly": "Tylko do odczytu",
   "library.revokeGrant": "Odwołaj folder",
   "library.revokeGrantConfirm": "Unieważnić {path}? Biblioteki pod nim są wyłączone. Nic na dysku nie zostanie usunięte.",

@@ -1104,6 +1104,8 @@ export const ru: Catalog = {
   "library.libraryTypeMixed": "Смешанный",
   "library.disabled": "Выключено",
   "library.unreachable": "Сейчас недоступен",
+  "library.unreachableTitle": "Библиотека сейчас недоступна",
+  "library.unreachableText": "Её папку не удаётся прочитать. Проверьте, что диск подключён и приложение может открыть папку. Названия вернутся, как только её снова можно будет прочитать.",
   "library.readOnly": "Только чтение",
   "library.revokeGrant": "Отозвать папку",
   "library.revokeGrantConfirm": "Отозвать {path}? Библиотеки под ним отключены. На диске ничего не удаляется.",

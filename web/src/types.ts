@@ -1100,7 +1100,7 @@ export interface LibraryFolder { path: string; name: string }
 
 /** `series` is set on the answer for one opened film series group (`series=<id>`), whose
  *  listing shares the folder's path. */
-export interface BrowseResult { path: string; items: BrowseItem[]; total: number; pending: boolean; series?: number }
+export interface BrowseResult { path: string; items: BrowseItem[]; total: number; pending: boolean; series?: number; unreachable?: boolean }
 export type LibrarySort = "name" | "added" | "size" | "random";
 export type LibraryOrder = "asc" | "desc";
 export type LibraryLayout = "grid" | "list";

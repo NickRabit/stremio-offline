@@ -77,6 +77,8 @@ tv.playerSourceNotFound
 player.sourceStoppedEarly
 player.sourcesFailed
 tv.loadError
+library.unreachable
+library.unreachableTitle
 tv.back
 tv.detailEyebrowMovie
 tv.detailEyebrowSeries

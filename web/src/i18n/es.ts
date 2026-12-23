@@ -1102,6 +1102,8 @@ export const es: Catalog = {
   "library.libraryTypeMixed": "Mixto",
   "library.disabled": "Apagado",
   "library.unreachable": "No accesible en este momento",
+  "library.unreachableTitle": "La biblioteca no está accesible en este momento",
+  "library.unreachableText": "No se puede leer su carpeta. Compruebe que el disco está conectado y que la aplicación puede abrirla. Los títulos volverán en cuanto se pueda leer de nuevo.",
   "library.readOnly": "Sólo lectura",
   "library.revokeGrant": "Revocar la carpeta",
   "library.revokeGrantConfirm": "¿Revocar {path}? Las bibliotecas que se encuentran debajo están desactivadas. No se elimina nada del disco.",

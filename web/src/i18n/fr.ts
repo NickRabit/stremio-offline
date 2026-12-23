@@ -1102,6 +1102,8 @@ export const fr: Catalog = {
   "library.libraryTypeMixed": "Mixte",
   "library.disabled": "Éteint",
   "library.unreachable": "Non joignable pour le moment",
+  "library.unreachableTitle": "La bibliothèque n’est pas joignable pour le moment",
+  "library.unreachableText": "Son dossier ne peut pas être lu. Vérifiez que le disque est connecté et que l’application peut ouvrir le dossier. Les titres reviendront dès qu’il sera de nouveau lisible.",
   "library.readOnly": "Lecture seule",
   "library.revokeGrant": "Révoquer le dossier",
   "library.revokeGrantConfirm": "Révoquer {path} ? Les bibliothèques en dessous sont désactivées. Rien sur le disque n'est supprimé.",

@@ -78,6 +78,8 @@
   <string name="player_source_stopped_early">Zdroj přestal posílat film před jeho koncem.</string>
   <string name="player_sources_failed">Zdroje se nepodařilo načíst.</string>
   <string name="tv_load_error">Knihovnu se nepodařilo načíst.</string>
+  <string name="library_unreachable">Teď nedostupná</string>
+  <string name="library_unreachable_title">Knihovna je teď nedostupná</string>
   <string name="tv_back">Zpět</string>
   <string name="tv_detail_eyebrow_movie">Film · %1$s</string>
   <string name="tv_detail_eyebrow_series">Seriál · %1$s</string>
@@ -427,11 +429,11 @@
   <string name="tv_chapters_button">Kapitoly</string>
   <string name="follow_follow">Sledovat</string>
   <string name="follow_following">Sledujete</string>
-  <string name="follow_followed">Seriál sledujete. Nové díly uvidíte v Knihovně.</string>
+  <string name="follow_followed">Seriál sledujete. Nové díly uvidíte na stránce Sledované.</string>
   <string name="follow_create_title">Sledovat seriál</string>
   <string name="follow_dialog_title">Sledování seriálu</string>
   <string name="follow_mode_notify">Jen upozorňovat na nové díly</string>
-  <string name="follow_mode_notify_hint">Nové díly uvidíte v Knihovně, nic se nestahuje.</string>
+  <string name="follow_mode_notify_hint">Nové díly uvidíte na stránce Sledované, nic se nestahuje.</string>
   <string name="follow_mode_download">Automaticky stahovat nové díly</string>
   <string name="follow_mode_download_hint">Každý nový díl se stáhne jednou, jakmile se objeví vhodný zdroj.</string>
   <string name="follow_auto_on_hint">Nové díly se stahují automaticky</string>

@@ -78,6 +78,8 @@
   <string name="player_source_stopped_early">La fuente dejó de enviar la película antes del final.</string>
   <string name="player_sources_failed">No se pudieron cargar las fuentes.</string>
   <string name="tv_load_error">No se pudo cargar la biblioteca.</string>
+  <string name="library_unreachable">No accesible en este momento</string>
+  <string name="library_unreachable_title">La biblioteca no está accesible en este momento</string>
   <string name="tv_back">Atrás</string>
   <string name="tv_detail_eyebrow_movie">Película · %1$s</string>
   <string name="tv_detail_eyebrow_series">Serie · %1$s</string>
@@ -421,11 +423,11 @@
   <string name="tv_chapters_button">Capítulos</string>
   <string name="follow_follow">Seguir</string>
   <string name="follow_following">Siguiendo</string>
-  <string name="follow_followed">Estás siguiendo esta serie. Los nuevos episodios aparecen en la Biblioteca.</string>
+  <string name="follow_followed">Estás siguiendo esta serie. Los nuevos episodios aparecen en la página Siguiendo.</string>
   <string name="follow_create_title">Seguir serie</string>
   <string name="follow_dialog_title">Siguiendo</string>
   <string name="follow_mode_notify">Solo avisarme de los episodios nuevos</string>
-  <string name="follow_mode_notify_hint">Los episodios nuevos aparecen en la Biblioteca; no se descarga nada.</string>
+  <string name="follow_mode_notify_hint">Los episodios nuevos aparecen en la página Siguiendo; no se descarga nada.</string>
   <string name="follow_mode_download">Descargar episodios nuevos automáticamente</string>
   <string name="follow_mode_download_hint">Cada episodio nuevo se descarga una vez, en cuanto aparece una fuente adecuada.</string>
   <string name="follow_auto_on_hint">Los nuevos episodios se descargan automáticamente</string>

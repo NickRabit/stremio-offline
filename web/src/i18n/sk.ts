@@ -1104,6 +1104,8 @@ export const sk: Catalog = {
   "library.libraryTypeMixed": "Zmiešané",
   "library.disabled": "Vypnuté",
   "library.unreachable": "Momentálne nedostupné",
+  "library.unreachableTitle": "Knižnica je teraz nedostupná",
+  "library.unreachableText": "Priečinok na disku sa nedá prečítať. Skontrolujte, či je disk pripojený a či k nemu má aplikácia prístup. Tituly sa vrátia, len čo sa bude dať znova otvoriť.",
   "library.readOnly": "Iba na čítanie",
   "library.revokeGrant": "Odvolať priečinok",
   "library.revokeGrantConfirm": "Odvolať {path}? Knižnice pod ním sú vypnuté. Nič na disku sa neodstráni.",

@@ -1102,6 +1102,8 @@ export const de: Catalog = {
   "library.libraryTypeMixed": "Gemischt",
   "library.disabled": "Ausgeschaltet",
   "library.unreachable": "Im Moment nicht erreichbar",
+  "library.unreachableTitle": "Die Bibliothek ist gerade nicht erreichbar",
+  "library.unreachableText": "Ihr Ordner lässt sich nicht lesen. Prüfen Sie, ob das Laufwerk verbunden ist und die App den Ordner öffnen darf. Die Titel sind wieder da, sobald er lesbar ist.",
   "library.readOnly": "Schreibgeschützt",
   "library.revokeGrant": "Widerrufen Sie den Ordner",
   "library.revokeGrantConfirm": "{path} widerrufen? Die darunter liegenden Bibliotheken sind deaktiviert. Es wird nichts auf der Festplatte gelöscht.",

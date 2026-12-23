@@ -165,6 +165,30 @@ class LibraryScreenTest {
   }
 
   @Test
+  fun `a library on a disk that is away says so and comes back`() {
+    val api = FakeTvApi()
+    api.pages[null] = BrowseResult("", listOf(
+      BrowseItem.Library(path = "one", libraryId = "one", name = "One", label = "One", fileCount = 3),
+      BrowseItem.Library(path = "two", libraryId = "two", name = "Two", label = "Two", fileCount = 0, unreachable = true),
+    ), 2, false)
+    api.pages["two"] = BrowseResult("two", emptyList(), 0, false, unreachable = true)
+    mount(api)
+    switchTo("Files")
+    compose.onNodeWithText("Not reachable right now").assertExists()
+
+    focusOn("two")
+    press(Key.DirectionCenter)
+    compose.waitForIdle()
+    compose.onNodeWithText("The library is not reachable right now").assertExists()
+
+    api.pages["two"] = BrowseResult("two", listOf(folder("two/Back", "Back"), folder("two/Too", "Too")), 2, false)
+    focusOn(TagLoadErrorRetry)
+    press(Key.DirectionCenter)
+    compose.waitForIdle()
+    compose.onNodeWithTag("two/Back").assertExists()
+  }
+
+  @Test
   fun `the root page shows the fake's folders`() {
     val api = FakeTvApi()
     api.pages[null] = BrowseResult("", listOf(folder("Films", "Films"), folder("Shows", "Shows")), 2, false)

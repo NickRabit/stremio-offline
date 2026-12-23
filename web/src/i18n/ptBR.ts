@@ -1102,6 +1102,8 @@ export const ptBR: Catalog = {
   "library.libraryTypeMixed": "Misto",
   "library.disabled": "Desligado",
   "library.unreachable": "Não acessível no momento",
+  "library.unreachableTitle": "A biblioteca não está acessível no momento",
+  "library.unreachableText": "Não é possível ler a pasta dela. Verifique se o disco está conectado e se o aplicativo pode abri-la. Os títulos voltam assim que ela puder ser lida de novo.",
   "library.readOnly": "Somente leitura",
   "library.revokeGrant": "Revogar a pasta",
   "library.revokeGrantConfirm": "Revogar {path}? As bibliotecas abaixo dele estão desativadas. Nada no disco é excluído.",

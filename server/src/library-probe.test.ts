@@ -118,6 +118,19 @@ test("a directory that refuses the probe file reads as read-only", {
   assert.deepEqual(standing(await probe.probe(dir)), { unreachable: false, readOnly: true });
 });
 
+test("a folder that may not be listed is unreachable, not an empty library, and comes back", {
+  skip: process.platform === "win32" || process.getuid?.() === 0,
+}, async (t) => {
+  const dir = await temp(t);
+  const probe = createLibraryProbe({ ttlMs: 0 });
+  assert.equal((await probe.cached(dir)).unreachable, false);
+  await chmod(dir, 0o000);
+  try { assert.equal((await probe.cached(dir)).unreachable, true); } finally { await chmod(dir, 0o700); }
+  const back = await probe.cached(dir);
+  assert.equal(back.unreachable, false);
+  assert.equal(back.readOnly, false);
+});
+
 test("the answer is cached until the TTL passes", async (t) => {
   const dir = await temp(t);
   let clock = 1_000;

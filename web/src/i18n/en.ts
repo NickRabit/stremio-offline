@@ -1170,6 +1170,8 @@ export const en = {
   "library.libraryTypeMixed": "Mixed",
   "library.disabled": "Turned off",
   "library.unreachable": "Not reachable right now",
+  "library.unreachableTitle": "The library is not reachable right now",
+  "library.unreachableText": "Its folder cannot be read. Check that the disk is connected and that the app may open the folder. The titles return as soon as it can be read again.",
   "library.readOnly": "Read-only",
   "library.revokeGrant": "Revoke the folder",
   "library.revokeGrantConfirm": "Revoke {path}? Libraries under it are turned off. Nothing on disk is deleted.",

@@ -78,6 +78,8 @@
   <string name="player_source_stopped_early">Die Quelle hat den Film vor seinem Ende nicht mehr gesendet.</string>
   <string name="player_sources_failed">Die Quellen konnten nicht geladen werden.</string>
   <string name="tv_load_error">Die Bibliothek konnte nicht geladen werden.</string>
+  <string name="library_unreachable">Im Moment nicht erreichbar</string>
+  <string name="library_unreachable_title">Die Bibliothek ist gerade nicht erreichbar</string>
   <string name="tv_back">Zurück</string>
   <string name="tv_detail_eyebrow_movie">Film · %1$s</string>
   <string name="tv_detail_eyebrow_series">Serie · %1$s</string>
@@ -421,11 +423,11 @@
   <string name="tv_chapters_button">Kapitel</string>
   <string name="follow_follow">Folgen</string>
   <string name="follow_following">Du folgst</string>
-  <string name="follow_followed">Du folgst dieser Serie. Neue Folgen erscheinen in der Bibliothek.</string>
+  <string name="follow_followed">Du folgst dieser Serie. Neue Folgen erscheinen auf der Seite „Gefolgt“.</string>
   <string name="follow_create_title">Serie folgen</string>
   <string name="follow_dialog_title">Folgen</string>
   <string name="follow_mode_notify">Nur über neue Folgen informieren</string>
-  <string name="follow_mode_notify_hint">Neue Folgen erscheinen in der Bibliothek; es wird nichts heruntergeladen.</string>
+  <string name="follow_mode_notify_hint">Neue Folgen erscheinen auf der Seite „Gefolgt“; es wird nichts heruntergeladen.</string>
   <string name="follow_mode_download">Neue Folgen automatisch herunterladen</string>
   <string name="follow_mode_download_hint">Jede neue Folge wird einmal heruntergeladen, sobald eine passende Quelle erscheint.</string>
   <string name="follow_auto_on_hint">Neue Folgen werden automatisch heruntergeladen</string>

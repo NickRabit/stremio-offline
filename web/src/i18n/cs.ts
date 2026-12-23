@@ -1169,6 +1169,8 @@ export const cs: Catalog = {
   "library.libraryTypeMixed": "Smíšená",
   "library.disabled": "Vypnutá",
   "library.unreachable": "Teď nedostupná",
+  "library.unreachableTitle": "Knihovna je teď nedostupná",
+  "library.unreachableText": "Složka na disku nejde přečíst. Zkontrolujte, že je disk připojený a že k ní aplikace má přístup. Tituly se vrátí, jakmile půjde znovu otevřít.",
   "library.readOnly": "Jen pro čtení",
   "library.revokeGrant": "Odebrat povolení",
   "library.revokeGrantConfirm": "Odebrat povolení pro {path}? Knihovny pod ním se vypnou. Na disku se nic nemaže.",

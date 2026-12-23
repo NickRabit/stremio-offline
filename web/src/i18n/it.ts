@@ -1102,6 +1102,8 @@ export const it: Catalog = {
   "library.libraryTypeMixed": "Misto",
   "library.disabled": "Spento",
   "library.unreachable": "Non raggiungibile in questo momento",
+  "library.unreachableTitle": "La libreria non è raggiungibile in questo momento",
+  "library.unreachableText": "La sua cartella non può essere letta. Controllate che il disco sia collegato e che l’app possa aprirla. I titoli torneranno appena sarà di nuovo leggibile.",
   "library.readOnly": "Sola lettura",
   "library.revokeGrant": "Revoca la cartella",
   "library.revokeGrantConfirm": "Revoca {path}? Le librerie sottostanti sono disattivate. Niente sul disco viene eliminato.",

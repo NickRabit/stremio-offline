@@ -59,6 +59,7 @@ interface Calls {
 }
 
 interface Harness {
+  health: { unreachable: boolean };
   base: string;
   calls: Calls;
   close(): Promise<void>;
@@ -173,6 +174,7 @@ const mount = async (libraries: LibraryRecord[], entries: LibraryEntry[] = [], a
     if (parsed) return libraryPath(parsed.libraryId, parsed.relative);
     return libraries.length === 1 ? libraryPath(libraries[0]!.id, value) : value;
   };
+  const health = { unreachable: false };
   const deps: ContentDeps = {
     artStamp: async (file) => state.artStamp?.(file) ?? "stamp",
     artworkBusy: (key) => state.writing?.(key) === true,
@@ -216,7 +218,7 @@ const mount = async (libraries: LibraryRecord[], entries: LibraryEntry[] = [], a
       : undefined,
     galleryOf: () => state.gallery ?? [],
     galleryArtwork: (key, index) => state.galleryArtwork?.(key, index),
-    healthOf: (record) => ({ unreachable: false, readOnly: false, realRoot: record.root, caseInsensitive: state.caseInsensitive ?? false }),
+    healthOf: (record) => ({ unreachable: health.unreachable, readOnly: false, realRoot: record.root, caseInsensitive: state.caseInsensitive ?? false }),
     heldTreeOf: async () => { calls.heldTreeReads += 1; return state.heldTree; },
     invalidateLibrary: () => { calls.invalidated += 1; },
     libraryEntries: async (read?: { stale?: boolean }) => { calls.entriesAsked += 1; calls.entriesStale.push(read?.stale === true); return entries; },
@@ -354,6 +356,7 @@ const mount = async (libraries: LibraryRecord[], entries: LibraryEntry[] = [], a
   return {
     base: `http://127.0.0.1:${port}`,
     calls,
+    health,
     close: async () => {
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -417,6 +420,17 @@ test("GET /api/library/browse lists what is inside one library", async (t) => {
   assert.equal(body.total, 1);
   assert.deepEqual(body.items.map((item) => [item.kind, item.path, item.label]), [["file", "Films/Heat.mkv", "Heat"]]);
   assert.equal(harness.calls.rootBrowses, 0, "one library is opened, not listed");
+});
+
+test("GET /api/library/browse tells a disk that is away from an empty library", async (t) => {
+  const root = await makeRoot();
+  const harness = await mount([library("lib_00000001", root)]);
+  t.after(async () => { await harness.close(); await rm(root, { recursive: true, force: true }); });
+  const read = async () => await (await api(harness.base, "/api/library/browse")).json() as { items: unknown[]; unreachable?: boolean };
+
+  assert.equal((await read()).unreachable, undefined);
+  harness.health.unreachable = true;
+  assert.deepEqual(((body) => [body.items, body.unreachable])(await read()), [[], true]);
 });
 
 test("groupSeries folds a movie library and answers the first name from its first part", async (t) => {

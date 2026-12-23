@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { realpath, stat, unlink, writeFile } from "node:fs/promises";
+import { access, constants, realpath, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 /** A library root that cannot be reached is normal operation once external disks are
@@ -109,7 +109,11 @@ export function createLibraryProbe(opts: {
     const generationAtStart = generationOf(absolute);
     // As bigints: Windows file ids pass 2^53, and a rounded id could match another directory.
     const info = await within(stat(absolute, { bigint: true }), timeoutMs);
-    if (!info?.isDirectory()) {
+    // A folder this process may not list still answers `stat`; taken as reachable it would read as
+    // a library that lost everything it held.
+    const listed = info?.isDirectory()
+      && await within(access(absolute, constants.R_OK | constants.X_OK).then(() => true), timeoutMs);
+    if (!info || !listed) {
       if (generationAtStart === generationOf(absolute)) previouslyUnreachable.add(absolute);
       // Nothing is known but the spelling: `realpath` would hang on the same mount that made
       // this stat fail, and there is no volume to ask about the fold.

@@ -665,7 +665,7 @@ class ApiClient(
     }
     val page = request(Request.Builder().url(address.resolve("/api/library/browse$suffix")).get().build())
       .decode<BrowsePage>() ?: throw ApiError(ApiFailure.Generic)
-    return BrowseResult(page.path, browseItems(page), page.total, page.pending)
+    return BrowseResult(page.path, browseItems(page), page.total, page.pending, page.unreachable)
   }
 
   /** Mints a playable source for one library file. */

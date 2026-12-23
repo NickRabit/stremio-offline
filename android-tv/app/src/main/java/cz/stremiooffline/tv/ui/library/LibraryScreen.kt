@@ -509,6 +509,8 @@ fun LibraryRoute(
           when {
             state.loading -> ShimmerCards()
             state.error -> LoadError(onRetry = { viewModel.retry() }, text = R.string.tv_load_error)
+            items.isEmpty() && state.current?.unreachable == true ->
+              LoadError(onRetry = { viewModel.retry() }, text = R.string.library_unreachable_title)
             items.isEmpty() -> Text(
               // A level that was narrowed and matched nothing says so rather than reading as empty.
               stringResource(
@@ -642,7 +644,7 @@ private fun LocalLibraryCard(
       poster = (item.poster ?: item.wide)?.let(api::url),
       composedMosaic = item.mosaicImage?.let(api::url)?.let(::posterMosaicUrl),
       posters = item.mosaic.map(api::url),
-      count = item.fileCount,
+      count = item.fileCount.takeUnless { item.unreachable },
       fallback = {
         Icon(FolderIcon, contentDescription = null, tint = Tokens.Muted, modifier = Modifier.size(46.dp))
       },
@@ -681,7 +683,9 @@ private fun Modifier.libraryShuffleMenu(onMenu: () -> Unit): Modifier =
 @Composable
 private fun caption(item: BrowseItem): String =
   when (item) {
-    is BrowseItem.Library -> stringResource(R.string.tv_library_files, item.fileCount.toString())
+    is BrowseItem.Library ->
+      if (item.unreachable) stringResource(R.string.library_unreachable)
+      else stringResource(R.string.tv_library_files, item.fileCount.toString())
     is BrowseItem.Folder -> listOfNotNull(
       item.year?.takeIf { it.isNotBlank() },
       stringResource(R.string.tv_library_files, item.fileCount.toString()),

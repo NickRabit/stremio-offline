@@ -78,6 +78,8 @@
   <string name="player_source_stopped_early">La source a cessé d\'envoyer le film avant sa fin.</string>
   <string name="player_sources_failed">Impossible de charger les sources.</string>
   <string name="tv_load_error">La bibliothèque n\'a pas pu être chargée.</string>
+  <string name="library_unreachable">Non joignable pour le moment</string>
+  <string name="library_unreachable_title">La bibliothèque n’est pas joignable pour le moment</string>
   <string name="tv_back">Retour</string>
   <string name="tv_detail_eyebrow_movie">Film · %1$s</string>
   <string name="tv_detail_eyebrow_series">Série · %1$s</string>
@@ -421,11 +423,11 @@
   <string name="tv_chapters_button">Chapitres</string>
   <string name="follow_follow">Suivre</string>
   <string name="follow_following">Suivi</string>
-  <string name="follow_followed">Vous suivez cette série. Les nouveaux épisodes apparaissent dans la bibliothèque.</string>
+  <string name="follow_followed">Vous suivez cette série. Les nouveaux épisodes apparaissent sur la page Suivis.</string>
   <string name="follow_create_title">Suivre la série</string>
   <string name="follow_dialog_title">Suivi</string>
   <string name="follow_mode_notify">Seulement me signaler les nouveaux épisodes</string>
-  <string name="follow_mode_notify_hint">Les nouveaux épisodes apparaissent dans la Bibliothèque ; rien n\'est téléchargé.</string>
+  <string name="follow_mode_notify_hint">Les nouveaux épisodes apparaissent sur la page Suivis ; rien n\'est téléchargé.</string>
   <string name="follow_mode_download">Télécharger automatiquement les nouveaux épisodes</string>
   <string name="follow_mode_download_hint">Chaque nouvel épisode est téléchargé une fois, dès qu\'une source adaptée apparaît.</string>
   <string name="follow_auto_on_hint">Les nouveaux épisodes se téléchargent automatiquement</string>

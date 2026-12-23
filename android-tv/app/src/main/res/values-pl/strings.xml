@@ -78,6 +78,8 @@
   <string name="player_source_stopped_early">Źródło przestało wysyłać film przed jego końcem.</string>
   <string name="player_sources_failed">Nie udało się wczytać źródeł.</string>
   <string name="tv_load_error">Nie udało się wczytać biblioteki.</string>
+  <string name="library_unreachable">W tej chwili nieosiągalny</string>
+  <string name="library_unreachable_title">Biblioteka jest teraz niedostępna</string>
   <string name="tv_back">Wstecz</string>
   <string name="tv_detail_eyebrow_movie">Film · %1$s</string>
   <string name="tv_detail_eyebrow_series">Serial · %1$s</string>
@@ -427,11 +429,11 @@
   <string name="tv_chapters_button">Rozdziały</string>
   <string name="follow_follow">Obserwuj</string>
   <string name="follow_following">Obserwujesz</string>
-  <string name="follow_followed">Obserwujesz ten serial. Nowe odcinki pojawią się w Bibliotece.</string>
+  <string name="follow_followed">Obserwujesz ten serial. Nowe odcinki pojawią się na stronie Obserwowane.</string>
   <string name="follow_create_title">Obserwuj serial</string>
   <string name="follow_dialog_title">Obserwowanie</string>
   <string name="follow_mode_notify">Tylko powiadamiaj o nowych odcinkach</string>
-  <string name="follow_mode_notify_hint">Nowe odcinki pojawią się w Bibliotece; nic nie jest pobierane.</string>
+  <string name="follow_mode_notify_hint">Nowe odcinki pojawią się na stronie Obserwowane; nic nie jest pobierane.</string>
   <string name="follow_mode_download">Automatycznie pobieraj nowe odcinki</string>
   <string name="follow_mode_download_hint">Każdy nowy odcinek zostanie pobrany raz, gdy tylko pojawi się odpowiednie źródło.</string>
   <string name="follow_auto_on_hint">Nowe odcinki pobierają się automatycznie</string>

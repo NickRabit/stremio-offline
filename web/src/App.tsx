@@ -1048,8 +1048,7 @@ export function App() {
   };
   const libraryMeta = (item: BrowseLibrary) => [
     libraryTypeLabel(item.type),
-    t("library.fileCount", { count: item.fileCount }),
-    bytes(item.size),
+    ...(item.unreachable ? [] : [t("library.fileCount", { count: item.fileCount }), bytes(item.size)]),
     !item.enabled ? t("library.disabled") : item.unreachable ? t("library.unreachable") : item.readOnly ? t("library.readOnly") : "",
   ].filter(Boolean).join(" · ");
   const folderMeta = (item: Extract<BrowseItem, { kind: "folder" }>) =>
@@ -5212,12 +5211,13 @@ export function App() {
         {!listedBrowse || !listedBrowse.items.length
           ? (browseBusy || (!listedBrowse && !browseFailed) ? <div className="loading">{t("common.loading")}</div>
             : browseFailed ? <Empty icon={<HardDrive/>} title={t("mediaServer.loadFailed")} onRetry={() => void loadBrowse(browsePath)}/>
+            : listedBrowse?.unreachable ? <Empty icon={<HardDrive/>} title={t("library.unreachableTitle")} text={admin ? t("library.unreachableText") : undefined} onRetry={() => void loadBrowse(browsePath)}/>
             : <Empty icon={<HardDrive/>} title={t(browseQuery ? "library.emptyFilterTitle" : onlyUnconfirmed ? "library.emptyUnconfirmedTitle" : browsePath === ":favorites" ? "library.emptyFavoritesTitle" : child ? "library.childEmptyTitle" : "library.emptyTitle")} text={t(browseQuery ? "library.emptyFilterText" : onlyUnconfirmed ? "library.emptyUnconfirmedText" : browsePath === ":favorites" ? "library.emptyFavoritesText" : child ? "library.childEmptyText" : "library.emptyText")}/>)
           : <>
             <div className={browseView === "grid" ? "browse-grid" : "browse-rows"}>
               {listedBrowse.items.map((item) => item.kind === "library"
                 ? <LibraryTile key={item.path} name={item.name} meta={libraryMeta(item)} posters={item.posters} mosaic={item.mosaic} poster={item.poster}
-                    fallback={<HardDrive/>} count={item.fileCount} enabled={item.enabled} unreachable={item.unreachable} path={item.path}
+                    fallback={<HardDrive/>} count={item.unreachable ? undefined : item.fileCount} enabled={item.enabled} unreachable={item.unreachable} path={item.path}
                     action={item.enabled ? <><FolderOpen/> {t("library.openFolder")} <ChevronRight/></> : t("library.disabled")}
                     onOpen={() => {
                       pendingSeriesFocus.current = null;
