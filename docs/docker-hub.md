@@ -12,17 +12,14 @@ This is an independent project, not affiliated with Stremio or Smart Code Ltd.
 No media content is included. Connect only sources and accounts you have the
 right to use.
 
-## Video tours
+## Video
 
-[![Watch the Stremio Offline 0.8 video tour](https://i.ytimg.com/vi/gwMla7-ardI/maxresdefault.jpg)](https://www.youtube.com/watch?v=gwMla7-ardI)
+[![Stremio Offline 0.8 on YouTube](https://i.ytimg.com/vi/gwMla7-ardI/maxresdefault.jpg)](https://www.youtube.com/watch?v=gwMla7-ardI)
 
-[Watch the 78-second tour on YouTube](https://www.youtube.com/watch?v=gwMla7-ardI):
-a home screen of your own, a title's detail, the player, a download into the
-library, the calendar of new episodes, Play on TV with the phone as the remote,
-watching together and Trakt.
-[A vertical version under a minute](https://www.youtube.com/shorts/qTyA9C9ouuU)
-is made for phones. Both show Blender Foundation open movies (CC BY) and
-public-domain classics; no media or demo addon is included with the app.
+[A quick look at version 0.8](https://www.youtube.com/watch?v=gwMla7-ardI), and
+[a shorter vertical one](https://www.youtube.com/shorts/qTyA9C9ouuU) if you are on
+a phone. The films in them are Blender Foundation open movies (CC BY) and old
+public domain ones. No films or addons come with the app.
 
 ## Features
 
