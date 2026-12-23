@@ -2919,3 +2919,59 @@ test("settings import leaves the two-factor requirement as it was", async (t) =>
   assert.equal(response.status, 200);
   assert.equal(harness.state.settings.requireAdminTwoFactor, true);
 });
+
+test("an export for sharing carries no secret and cannot be restored", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.state.addons = [sourceAddon("https://source.example/my-token/manifest.json")];
+
+  const answer = await api(harness.base, "/api/settings/export?redacted=1", { user: "ada" });
+  const text = await answer.text();
+  assert.equal(answer.status, 200);
+  assert.match(answer.headers.get("content-disposition") ?? "", /redacted/);
+  for (const secret of ["rd-token", "tmdb-key", "my-token", "media.example", "account-1"]) assert.equal(text.includes(secret), false, secret);
+  assert.match(text, /source\.example/);
+
+  const restored = await api(harness.base, "/api/settings/import", { method: "POST", user: "ada", body: JSON.parse(text) });
+  assert.equal(restored.status, 400);
+  assert.equal((await restored.json() as { messageKey?: string }).messageKey, "err.backupRedacted");
+  assert.equal(harness.state.settings.realDebridToken, "rd-token");
+});
+
+test("an export with a password restores with that password and with no other", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const answer = await api(harness.base, "/api/settings/export", { method: "POST", user: "ada", body: { password: "correct horse" } });
+  assert.equal(answer.status, 200);
+  const backup = await answer.json() as Record<string, unknown>;
+  assert.equal(JSON.stringify(backup).includes("rd-token"), false);
+  const restore = (body: unknown) => api(harness.base, "/api/settings/import", { method: "POST", user: "ada", body });
+  const key = async (body: unknown) => (await (await restore(body)).json() as { messageKey?: string }).messageKey;
+
+  harness.state.settings.realDebridToken = "changed since";
+  assert.equal(await key(backup), "err.backupPasswordNeeded");
+  assert.equal(await key({ backup, password: "wrong horse!" }), "err.backupPasswordWrong");
+  assert.equal(harness.state.settings.realDebridToken, "changed since");
+  assert.equal((await restore({ backup, password: "correct horse" })).status, 200);
+  assert.equal(harness.state.settings.realDebridToken, "rd-token");
+});
+
+test("every kind of export stays an administrator's", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  assert.equal((await api(harness.base, "/api/settings/export?redacted=1", { user: "carol" })).status, 403);
+  assert.equal((await api(harness.base, "/api/settings/export", { method: "POST", user: "carol", body: { password: "correct horse" } })).status, 403);
+  const short = await api(harness.base, "/api/settings/export", { method: "POST", user: "ada", body: { password: "short" } });
+  assert.equal((await short.json() as { messageKey?: string }).messageKey, "err.backupPasswordShort");
+});
+
+test("the backup schedule travels in the settings backup", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.state.settings.instanceBackup = "daily";
+  const backup = await (await api(harness.base, "/api/settings/export", { user: "ada" })).json() as { settings: { instanceBackup?: string } };
+  assert.equal(backup.settings.instanceBackup, "daily");
+  delete harness.state.settings.instanceBackup;
+  assert.equal((await api(harness.base, "/api/settings/import", { method: "POST", user: "ada", body: backup })).status, 200);
+  assert.equal(harness.state.settings.instanceBackup, "daily");
+});

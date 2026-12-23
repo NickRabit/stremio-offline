@@ -188,7 +188,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
     icon: FileJson,
     title: "settings.section.backup",
     text: "settings.section.backupText",
-    terms: ["settings.backupTitle"],
+    terms: ["serverBackup.title", "settings.backupTitle", "settings.exportKind"],
     hiddenRestricted: true,
   },
   {

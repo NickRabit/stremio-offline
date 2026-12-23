@@ -37,6 +37,7 @@ const match = (rules: Rule[], method: string, path: string) => {
 export const DENIED_GETS: Rule[] = [
   { method: "GET", pattern: /^\/addons\/[^/]+\/export$/ },
   { method: "GET", pattern: /^\/settings\/export$/ },
+  { method: "GET", pattern: /^\/backups$/ },
   { method: "GET", pattern: /^\/logs$/ },
   { method: "GET", pattern: /^\/diagnostics$/ },
   { method: "GET", pattern: /^\/admin\/source-profiles$/ },
