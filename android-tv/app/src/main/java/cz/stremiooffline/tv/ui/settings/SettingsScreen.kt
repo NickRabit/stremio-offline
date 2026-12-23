@@ -198,6 +198,9 @@ enum class SettingsSection(@StringRes val title: Int) {
   Device(R.string.tv_settings_title),
 }
 
+/** How much of a row its label takes against one part for the value, so the values share a column. */
+private const val LabelShare = 1.5f
+
 fun settingsSectionTag(section: SettingsSection): String = "settings_section_${section.name}"
 
 private enum class SettingsPanel { SignOut, UiLanguage, AudioLanguage, SecondAudioLanguage, SubtitleLanguage, SecondSubtitleLanguage, SubtitleStyle, StreamSort, StreamSortAway, DeviceName, DeviceStreamSort, DeviceStreamSortAway, StartView, UpNext, StillWatching, HomeLayout, ClearHistory, Trakt }
@@ -649,7 +652,7 @@ fun SettingsScreen(
     Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
       Column(
         modifier = Modifier
-          .width(200.dp)
+          .width(216.dp)
           .focusProperties {
             // The rail enters the list at the open section, not at the one its own item lies beside.
             onEnter = { runCatching { sectionFocus.getValue(section).requestFocus() } }
@@ -897,7 +900,7 @@ fun SettingsScreen(
               stringResource(if (away) R.string.settings_network_away else R.string.settings_network_home),
               color = Tokens.Muted,
               fontSize = 11.sp,
-              modifier = Modifier.testTag(TagSettingsNetworkPlace),
+              modifier = Modifier.padding(horizontal = 16.dp).testTag(TagSettingsNetworkPlace),
             )
           }
           SettingsSection.Device -> SectionRows(rowsFocus) {
@@ -1658,16 +1661,16 @@ private fun SettingsRow(
         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Text(label, modifier = Modifier.weight(1f), color = Tokens.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(value, modifier = Modifier.weight(1f, fill = false), color = Tokens.Muted, fontSize = 13.sp, textAlign = TextAlign.End, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, modifier = Modifier.weight(LabelShare), color = Tokens.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(value, modifier = Modifier.weight(1f, fill = false), color = Tokens.Muted, fontSize = 13.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.width(10.dp))
         Chevron()
       }
     } else {
       Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-          Text(label, modifier = Modifier.weight(1f), color = Tokens.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-          Text(value, modifier = Modifier.weight(1f, fill = false), color = Tokens.Muted, fontSize = 13.sp, textAlign = TextAlign.End, maxLines = 1, overflow = TextOverflow.Ellipsis)
+          Text(label, modifier = Modifier.weight(LabelShare), color = Tokens.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+          Text(value, modifier = Modifier.weight(1f, fill = false), color = Tokens.Muted, fontSize = 13.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
           Spacer(Modifier.width(10.dp))
           Chevron()
         }
@@ -1708,8 +1711,8 @@ private fun ToggleRow(
     verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
   ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-      Text(label, modifier = Modifier.weight(1f), color = Tokens.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-      Text(value, modifier = Modifier.weight(1f, fill = false), color = Tokens.Muted, fontSize = 13.sp, textAlign = TextAlign.End, maxLines = 1)
+      Text(label, modifier = Modifier.weight(LabelShare), color = Tokens.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+      Text(value, modifier = Modifier.weight(1f, fill = false), color = Tokens.Muted, fontSize = 13.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
       ChevronSpace()
     }
     if (note.isNotBlank()) {
@@ -1772,8 +1775,8 @@ private fun InfoRow(
 ) {
   Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-      Text(label, modifier = Modifier.weight(1f), color = Tokens.Muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-      Text(value, modifier = Modifier.weight(1f, fill = false), color = Tokens.Muted, fontSize = 13.sp, textAlign = TextAlign.End, maxLines = 1, overflow = TextOverflow.Ellipsis)
+      Text(label, modifier = Modifier.weight(LabelShare), color = Tokens.Muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+      Text(value, modifier = Modifier.weight(1f, fill = false), color = Tokens.Muted, fontSize = 13.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
       ChevronSpace()
     }
     if (note.isNotBlank()) {

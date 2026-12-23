@@ -33,7 +33,7 @@ The app mirrors the web navigation, so a person who knows one knows the other.
 | **Catalog** | Addon catalogs with the type and genre choice the web has, paged with `skip`; search across searchable catalogs; title detail. | `/api/catalogs`, `/api/catalog`, `/api/search`, `/api/searchable`, `/api/meta/:type/:id` |
 | **Library** | Granted libraries, their folders and titles, title detail with seasons and episodes, favourites. | `/api/libraries`, `/api/library/browse`, `/api/library/resume`, `/api/library/favorites`, `/api/library/favorite` |
 | **Lists** | The account's own and shared lists, one list's titles, pin to Home; **Add to list** in the catalogue title detail. Adults only; lists are made on the web. | `/api/lists`, `/api/lists/:id`, `/api/lists/:id/pin`, `/api/lists/containing`, `/api/lists/:id/items` |
-| Settings | Server address, account and sign-out, interface language, preferred audio and subtitle languages, start page. | `GET`/`PATCH /api/settings` (the personal part only), `/api/languages` |
+| Settings | Six sections beside a list: account and server, appearance and browsing, audio and subtitles, playback, source selection, and this television. | `GET`/`PATCH /api/settings` (the personal part only), `/api/languages` |
 
 The start page follows the account's **Start page** setting (`startView`:
 `catalog`, `home` or `library`), as on the web.
@@ -120,6 +120,12 @@ and resume bar. Actions in one row, Resume focused: Resume, Start over,
 Favourite (icon), To library, Sources. A series adds its season and the episode
 row underneath, with the next episode focused, watched ones ticked and a new one
 badged.
+
+**Settings.** The sections stand in a list on the left; the focused one shows
+its rows beside it. Right or OK steps into the rows, Left or Back returns to
+their section, and Back from the list goes to the rail. A choice opens the side
+panel; a switch turns in place. **This television** holds what is kept on the
+device and not in the account.
 
 **Side panels instead of dialogs.** Sources, audio and subtitles, diagnostics,
 and every choice list (language, genre, sort) open as a panel from the right,
