@@ -364,6 +364,33 @@ class SessionViewModelSwitchTest {
   }
 
   @Test
+  fun `a TV signed out while in use leaves the page on the first refused request`() {
+    server.start()
+    val address = ServerAddress.parse(server.url("/").toString())!!
+    val store = MemoryStore(context)
+    store.serverUrl = address.display
+    store.saveSession(address.origin, "token")
+    server.enqueue(MockResponse().setBody("""{"username":"ondra","language":"cs"}"""))
+    server.enqueue(MockResponse().setBody("""{"startView":"library"}"""))
+    val session = session(store)
+    val api = signedIn(session).api
+
+    // A refusal while the account is still signed in is somebody's wrong PIN, not the end of it.
+    server.enqueue(MockResponse().setResponseCode(401).setBody("""{"messageKey":"err.badPin"}"""))
+    server.enqueue(MockResponse().setBody("""{"username":"ondra","language":"cs"}"""))
+    runBlocking { runCatching { api.network() } }
+    assertSame(api, signedIn(session).api)
+
+    server.enqueue(MockResponse().setResponseCode(401).setBody("""{"messageKey":"err.notSignedIn"}"""))
+    server.enqueue(MockResponse().setResponseCode(401).setBody("""{"messageKey":"err.notSignedIn"}"""))
+    server.enqueue(MockResponse().setResponseCode(401).setBody("""{"messageKey":"err.notSignedIn"}"""))
+    runBlocking { runCatching { api.network() } }
+    val state = settle(session)
+    assertTrue(state is SessionState.SignedOut)
+    assertEquals(ApiFailure.SessionExpired, (state as SessionState.SignedOut).error)
+  }
+
+  @Test
   fun `a signed-in account without a device credential requests one once`() {
     server.start()
     val address = ServerAddress.parse(server.url("/").toString())!!

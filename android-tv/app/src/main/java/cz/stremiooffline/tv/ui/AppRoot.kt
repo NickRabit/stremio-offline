@@ -198,7 +198,7 @@ class SessionViewModel(
       username = username,
       language = language,
       start = if (child) Section.Home else start,
-      api = api,
+      api = watched(api),
       child = child,
       catalogue = child && catalogue,
       avatar = avatar,
@@ -219,6 +219,26 @@ class SessionViewModel(
       state = SessionState.SignedOut(address, failure)
     } else {
       state = expiredState(ServerAddress.parse(address) ?: return)
+    }
+  }
+
+  private var confirming = false
+
+  /** A television in use is signed out as well, not only one that wakes: any refused request asks
+   *  who is signed in, because a wrong PIN is refused the same way and must not end the session. */
+  private fun watched(api: ApiClient): ApiClient = api.apply {
+    onUnauthorized = {
+      viewModelScope.launch {
+        if (confirming || (state as? SessionState.SignedIn)?.api !== api) return@launch
+        confirming = true
+        try {
+          api.me()
+        } catch (error: Exception) {
+          signOutRefused(error, api, api.serverAddress)
+        } finally {
+          confirming = false
+        }
+      }
     }
   }
 
@@ -275,7 +295,7 @@ class SessionViewModel(
         username = me.username,
         language = me.language,
         start = start,
-        api = api,
+        api = watched(api),
         canSwitch = me.canSwitch,
         child = me.child,
         catalogue = catalogue,
@@ -391,7 +411,7 @@ class SessionViewModel(
       username = me.username,
       language = me.language,
       start = start,
-      api = api,
+      api = watched(api),
       canSwitch = me.canSwitch,
       child = me.child,
       catalogue = me.child && me.catalogue,

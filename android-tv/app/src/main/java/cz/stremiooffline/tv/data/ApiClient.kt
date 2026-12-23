@@ -155,6 +155,10 @@ class ApiClient(
       .build()
   }
 
+  /** Told about every answer that says nobody is signed in, so the session can check whether it still lives. */
+  @Volatile
+  var onUnauthorized: (() -> Unit)? = null
+
   /** The one HTTP client of the session: images and the player share it so they share the cookie. */
   override val http: OkHttpClient get() = client
 
@@ -1552,7 +1556,10 @@ class ApiClient(
       override fun onResponse(call: okhttp3.Call, response: Response) {
         val failure = response.use {
           when {
-            !it.isSuccessful -> ApiError(if (it.code == 401) ApiFailure.SessionExpired else ApiFailure.Generic, status = it.code)
+            !it.isSuccessful -> {
+              if (it.code == 401) onUnauthorized?.invoke()
+              ApiError(if (it.code == 401) ApiFailure.SessionExpired else ApiFailure.Generic, status = it.code)
+            }
             // An older server, or a page in front of it, answers something else here.
             it.header("Content-Type")?.startsWith("text/event-stream") != true -> ApiError(ApiFailure.NotFound, status = 404)
             else -> readLive(it)
@@ -1616,7 +1623,10 @@ class ApiClient(
     // the interface shows the message when it can explain a failure better than a generic line.
     val error = readBody(response, logFailure).decodeOrNull<ErrorBody>()
     return when (response.code) {
-      401 -> throw ApiError(ApiFailure.SessionExpired, serverMessage = error?.error, status = response.code, messageKey = error?.messageKey)
+      401 -> {
+        onUnauthorized?.invoke()
+        throw ApiError(ApiFailure.SessionExpired, serverMessage = error?.error, status = response.code, messageKey = error?.messageKey)
+      }
       403 -> throw ApiError(ApiFailure.Forbidden, serverMessage = error?.error, status = response.code, messageKey = error?.messageKey)
       404, 410 -> throw ApiError(ApiFailure.NotFound, serverMessage = error?.error, status = response.code, messageKey = error?.messageKey)
       else -> throw ApiError(ApiFailure.Generic, serverMessage = error?.error, status = response.code, messageKey = error?.messageKey)
