@@ -86,7 +86,8 @@ TV manually once first.
 5. Set the update check to roughly **every hour**.
 
 Then open the app and sign in with the server address, the username and the
-password of an account on that server.
+password of an account on that server. [Android TV app](android-tv.md) describes
+what it can do.
 
 ## With the Downloader app
 

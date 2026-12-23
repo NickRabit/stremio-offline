@@ -4,7 +4,7 @@ There are two different things called a backup, and they protect different data.
 
 | | Settings export | Instance backup |
 | --- | --- | --- |
-| How | **Settings → Export** in the app | A copy of the `DATA_PATH` folder |
+| How | **Settings → Backup → Export settings** in the app | A copy of the `DATA_PATH` folder |
 | Holds | App settings, addons and their order, save rules, library names and roots | Everything the server remembers |
 | Accounts, favourites, resume positions | No | Yes |
 | Match history, followed series, queue | No | Yes |

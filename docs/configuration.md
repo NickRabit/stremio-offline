@@ -45,7 +45,7 @@ local checks always use the real connection, never these headers.
 
 Private addresses always count as home: loopback, RFC 1918, link-local and IPv6 ULA
 addresses. An administrator can add more single addresses or CIDR ranges, one per line,
-under **Settings → Server → Away from home → Home network**. The server normalizes and
+under **Settings → Away from home → Home network**. The server normalizes and
 de-duplicates them, keeps at most 64, and refuses ranges that would include every address.
 
 - **NAS port publishing** that keeps the client's source address, such as iptables DNAT or
@@ -73,12 +73,13 @@ devices** the phone must show as away from home, while a computer at home shows 
 every device shows as home, the server sees one shared address; review the deployment cases
 above.
 
-Administrators can also set a **quality limit away from home** under
-**Settings → Server → Away from home**: No limit, 1080p, 720p or 480p. No limit is the
-server default. An adult account can choose its own value under **Settings → Playback**,
-higher than the server default too, or inherit it. A child account cannot: an administrator
-sets its value under **Settings → Users**, where the same choice exists for every account. The limit applies only to playback started away from home and only
-when the server has confirmed an encoder.
+Administrators can also set a **quality limit away from home** under **Settings → Away
+from home**: No limit, 1080p, 720p or 480p. No limit is the server default. An adult
+account can choose its own value under **Settings → Playback and subtitles**, higher
+than the server default too, or inherit it. A child account cannot: an administrator
+sets its value under **Settings → Users**, where the same choice exists for every
+account. The limit applies only to playback started away from home and only when the
+server has confirmed an encoder.
 
 It is a resolution limit with a best-effort bitrate target. VideoToolbox, NVENC, Media
 Foundation and libx264 honour the target bitrate; VAAPI without bitrate control falls back
@@ -104,7 +105,7 @@ opaque link, so no artwork address ever reaches the machine the browser runs on.
 A Content-Security-Policy enforces it: the page may load nothing but this
 instance.
 
-The switch lives in **Settings -> Privacy**, not in the environment: it is the
+The switch lives in **Settings → Security and privacy**, not in the environment: it is the
 kind of thing worth trying both ways without recreating the container. It is on
 for a new install and stays on across upgrades; turning it off makes the browser
 load artwork straight from the provider again.

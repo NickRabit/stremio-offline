@@ -11,7 +11,7 @@ positions and the sort, filter and layout of the library and download queue are
 kept apart from everybody else's, and its unfinished downloads belong to it.
 
 Addons have three orders: **Sources**, **Catalogs** and **Search**, all edited in
-**Settings → Add-ons**. The sources order is the original addon order and also
+**Settings → Addons**. The sources order is the original addon order and also
 ranks streams and subtitles. The catalogs order also arranges the addon rows of
 the default Home once somebody sets one; until then Home keeps the instance
 order, and an account that arranged its own Home keeps its layout. An
@@ -97,10 +97,10 @@ dialog:
   write to, into a folder it picks there ([downloads.md](downloads.md#choosing-the-place-for-one-download));
   *Save to this device* lets it save content to the device it is using.
   An administrator has both.
-- **Quality away from home.** The server default is set under **Settings → Server →
+- **Quality away from home.** The server default is set under **Settings →
   Away from home**. An administrator can set a per-account value under **Settings →
   Users**: inherit the server default, No limit, 1080p, 720p or 480p. An adult can also
-  choose its own value under **Settings → Playback**. A child account cannot change it
+  choose its own value under **Settings → Playback and subtitles**. A child account cannot change it
   and inherits the administrator's choice: the per-account value or the server default.
 - **The account itself.** The role, whether it is enabled, and a new password.
 
@@ -193,7 +193,7 @@ addresses always count as home, and the label also honours the administrator's
 [Home network ranges](configuration.md#home-network).
 
 - **Rename** gives a device a name in the list. An empty name gives the
-  device's own name back: the one set under **Settings → Device name** on the
+  device's own name back: the one set under **Settings → General → Device name** on the
   web or in the television's settings. A device sends that name each time it
   starts, so a renamed television shows the new name without signing in again.
   The description beside the name always comes from the device itself, so a
@@ -301,7 +301,7 @@ client address with the default bridge network.
   list starts with loopback and the private home ranges and can be edited.
 - **Alerts.** Administrators are notified of an automatic ban, of ten failures
   from one source within ten minutes, and of an administrator signing in from a
-  new address (see [Notifications](notifications-spec.md)). Each can be
+  new address (see [Notifications](notifications.md)). Each can be
   switched off in **Settings → Notifications**; the messages never name an
   address or an account.
 - **Recovery** clears the bans and locks it could otherwise leave in place:
@@ -545,7 +545,8 @@ Restricted mode lists no profiles and refuses the switch.
 
 ## Browser notifications
 
-An adult can turn on **This browser** under Settings -> Account -> Notifications.
+An adult can turn on **This browser** in **Settings → Notifications**; the whole
+set-up, ntfy included, is in [Notifications](notifications.md).
 The page asks the browser for permission, subscribes this browser and lets the
 account choose whether lock-screen text shows titles or only a generic message.
 The test button confirms delivery. The same subscription stays with the browser
@@ -555,7 +556,7 @@ Web Push works in desktop browsers and Android Chrome. On iPhone and iPad it
 requires iOS or iPadOS 16.4 or newer and the app added to the home screen; it
 does not work in Safari browser chrome. The desktop apps show no browser option.
 An administrator can switch Web Push off for the instance under
-Settings -> Services; it is on by default.
+**Settings → Services and notification channels**; it is on by default.
 
 ## Child accounts
 
@@ -649,7 +650,24 @@ shared with an account that is later disabled or made a child account stops
 being readable by it; the share comes back when the switch is cleared.
 
 Deleting an account deletes its lists and removes it from the lists shared
-with it.
+with it. An account can have 200 lists, with up to 1,000 titles in each.
+
+### Lists from elsewhere
+
+**Lists → Add from outside** on the web brings in a list made somewhere else.
+
+- **MDBList.** Paste the address of a list, or search for a public one.
+  **Link** keeps it up to date: the server compares it at most every twelve
+  hours, and its titles cannot be edited here. **Copy once** makes an ordinary
+  list of your own. **Unlink** turns a linked list into one. It needs an
+  administrator's [MDBList key](library-metadata.md#ratings-from-mdblist).
+  IMDb, Letterboxd and Trakt lists can be added to MDBList on its website and
+  linked from there.
+- **A file from IMDb or Letterboxd.** Export the list or watchlist there as CSV
+  and choose the file, for a new list or an existing one. The result says how
+  many titles were added, already there, or not found.
+- **Trakt.** An account [connected to Trakt](trakt.md) gets its Trakt watchlist
+  as a list that works both ways.
 
 ## Disabling and deleting
 

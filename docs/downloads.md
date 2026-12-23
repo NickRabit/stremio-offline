@@ -2,7 +2,7 @@
 
 ## Adding an addon
 
-In **Addons**, paste a full `manifest.json` URL. A catalog manifest supplies
+In **Settings → Addons**, paste a full `manifest.json` URL. A catalog manifest supplies
 movies, series, and metadata. A source manifest supplies streams or subtitles.
 One manifest can do both.
 
@@ -34,7 +34,7 @@ already returns HTTPS, the app plays and downloads it like any other HTTP
 stream. The sensitive part of the URL is hidden after you save it.
 
 A raw torrent (`infoHash` or magnet, no HTTP URL) needs an API token in
-**Settings → Real-Debrid**. The token is verified against a premium account
+**Settings → Services and notification channels → Real-Debrid**. The token is verified against a premium account
 before it is stored, hidden in the UI, and treated as a secret in the backup.
 The app never runs a torrent engine. Real-Debrid fetches the torrent on its
 servers; this app then pulls the unrestricted HTTPS file through the existing
@@ -284,8 +284,8 @@ a direct measurement of picture quality.
 rules serves everyone. All six skip cinema copies (CAM, TS) and use the addons
 each person may use, in that person's addon order.
 
-Administrators adjust, duplicate, add and delete rules in **Settings → Download
-rules**. One set of rules holds:
+Administrators adjust, duplicate, add and delete rules in **Settings → Source
+selection rules**. One set of rules holds:
 
 - **Sources** -- all allowed addons or only selected ones, each person's addon
   order or a fixed one, and whether torrents may go through Real-Debrid.
@@ -401,7 +401,7 @@ the web.
 ### Segmented downloads
 
 One file can also be pulled over several connections at once, each fetching its
-own byte range. **Settings → Segments per file** sets how many; the default is
+own byte range. **Settings → Downloads → Segments per file** sets how many; the default is
 2, and 1 turns the split off.
 
 A file is split only when the source answers a range request with `206` and the
@@ -466,7 +466,7 @@ download fails too rather than keeping a cut-off file.
 
 ## Where files are saved
 
-In **Addons → Storage rules**, each stream addon sets where its movies and its
+In **Settings → Addons**, under an addon's storage rules, each stream addon sets where its movies and its
 series are saved. Each kind picks a **library** and a subfolder inside it:
 
 - **Default** is the library whose row in **Settings → Libraries** is switched to
@@ -493,7 +493,7 @@ library are never moved by a change of rule; it applies to newly queued items.
 
 The change applies to newly queued items.
 
-**Settings → Downloaded title language** chooses the language used to name new
+**Settings → Sources and downloads → Downloaded title language** chooses the language used to name new
 movie and episode downloads. It defaults to the interface language and uses a
 matching configured metadata addon where available, otherwise keeping the
 catalogue title. Changing it does not rename files already saved.
@@ -528,7 +528,7 @@ and only those they can write to appear in the folder browser.
 
 ## Backing up the configuration
 
-**Settings** can export the configuration to JSON and import it later. The backup
+**Settings → Backup** can export the configuration to JSON and import it later. The backup
 holds app settings, installed addon order and state, and their save rules. It
 does **not** hold the accounts, the media library, or watch history; for those
 see [Backing up and restoring](backup.md).

@@ -222,7 +222,7 @@ is never evidence for an automatic binding.
 
 ## Ratings from MDBList
 
-An administrator can save an MDBList API key in **Settings → Services**, next to
+An administrator can save an MDBList API key in **Settings → Services and notification channels**, next to
 the TMDB key. Without a key the server makes no MDBList request and title details
 stay unchanged. With a key, web, desktop and Android TV title details can show
 Rotten Tomatoes critics, Metacritic critics and Letterboxd beside IMDb and TMDB
