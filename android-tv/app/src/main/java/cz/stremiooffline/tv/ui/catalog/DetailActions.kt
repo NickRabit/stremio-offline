@@ -8,7 +8,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
@@ -80,10 +80,12 @@ fun DetailActionRow(
   modifier: Modifier = Modifier,
   extras: List<DetailAction> = emptyList(),
 ) {
-  Row(
+  val icons = listOfNotNull(startOver, toLibrary, favourite, addToList, titleStatus, follow, unwatched, watched).size + extras.size
+  // A full row fits one line with less air between the names; a longer language wraps to a second.
+  FlowRow(
     modifier = modifier,
-    horizontalArrangement = Arrangement.spacedBy(12.dp),
-    verticalAlignment = Alignment.Top,
+    horizontalArrangement = Arrangement.spacedBy(if (icons > 7) 6.dp else 12.dp),
+    verticalArrangement = Arrangement.spacedBy(6.dp),
   ) {
     primary()
     sources?.invoke()

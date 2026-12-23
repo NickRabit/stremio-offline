@@ -51,6 +51,8 @@ class DetailActionRowTest {
     startOver: DetailAction? = action("row_start_over"),
     toLibrary: DetailAction? = action("row_to_library"),
     addToList: DetailAction? = action("row_add_to_list"),
+    titleStatus: DetailAction? = null,
+    follow: DetailAction? = null,
     unwatched: DetailAction? = action("row_unwatched"),
     watched: DetailAction? = action("row_watched"),
     extras: List<DetailAction> = listOf(action("row_extra_a"), action("row_extra_b")),
@@ -69,6 +71,8 @@ class DetailActionRowTest {
           tag = "row_favourite",
         ),
         addToList = addToList,
+        titleStatus = titleStatus,
+        follow = follow,
         unwatched = unwatched,
         watched = watched,
         caption = remember { ActionCaption() },
@@ -115,6 +119,20 @@ class DetailActionRowTest {
       listOf(primaryTag, "row_sources", "row_to_library", "row_favourite", "row_add_to_list", "row_watched"),
       drawnOrder(),
     )
+  }
+
+  @Test
+  @Config(qualifiers = "cs-w840dp-h540dp-xhdpi")
+  fun `a full row squeezes none of its buttons`() {
+    mount(
+      titleStatus = action("row_status"),
+      follow = action("row_follow", "Sledujete"),
+      extras = listOf(action("row_extra_a", "Složka"), action("row_extra_b", "Něco dalšího")),
+    )
+
+    val widths = (everything - "row_sources" + "row_status" + "row_follow")
+      .associateWith { compose.onNodeWithTag(it).fetchSemanticsNode().size.width }
+    assertEquals(widths.toString(), 1, widths.values.distinct().size)
   }
 
   @Test
