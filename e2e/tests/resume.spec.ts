@@ -36,6 +36,8 @@ test("resume collection includes every existing local file and supports paging a
 
 /** The one Continue watching section and Home's row read the same merged list, so hiding a
  *  library has to empty both while the stored position stays where the player left it. */
+// A dialog that has just closed is still leaving its history entry, which can stop a visit or a
+// reload that follows at once; the ones below are therefore repeated.
 test("a library kept out of Continue watching hides its rows and keeps their positions", async ({ page, request }) => {
   const downloads = path.resolve("e2e/.tmp/downloads");
   const directory = path.join(downloads, "resume-hidden");
@@ -65,7 +67,7 @@ test("a library kept out of Continue watching hides its rows and keeps their pos
     expect(await (await request.get(`/api/progress/${encodeURIComponent(`file:${relative}`)}`)).json(), "the position is hidden, not forgotten")
       .toMatchObject({ position: 120, title });
 
-    await page.reload();
+    await expect(() => page.reload()).toPass();
     await goToView(page, "Pokračovat ve sledování");
     await expect(card(), "the section drops it too").toHaveCount(0);
     await page.getByRole("button", { name: "Nastavení", exact: true }).click();
@@ -79,7 +81,7 @@ test("a library kept out of Continue watching hides its rows and keeps their pos
     expect(await (await request.patch(`/api/libraries/${library.id}`, { data: { showInContinueWatching: true } })).json())
       .toMatchObject({ showInContinueWatching: true });
     expect(await listed(), "turning it back on brings the stored position with it").toBe(true);
-    await page.reload();
+    await expect(() => page.reload()).toPass();
     await goToView(page, "Pokračovat ve sledování");
     await expect(card()).toBeVisible();
   } finally {
@@ -112,7 +114,6 @@ test("an addon kept out of Continue watching hides its titles and keeps their po
     await expect.poll(stored).toBe(on);
   };
   const openList = async () => {
-    // A dialog that has just closed is still leaving its history entry, which can stop a new visit.
     await expect(() => page.goto("/")).toPass();
     await goToView(page, "Pokračovat ve sledování");
   };
