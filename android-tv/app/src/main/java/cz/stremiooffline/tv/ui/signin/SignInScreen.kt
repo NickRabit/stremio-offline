@@ -246,6 +246,7 @@ fun SignInScreen(
             else stringResource(error.messageRes()),
             color = Tokens.Red,
             fontSize = 10.sp,
+            lineHeight = 14.sp,
           )
         }
         Text(

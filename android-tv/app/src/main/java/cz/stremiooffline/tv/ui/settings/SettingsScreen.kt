@@ -894,6 +894,7 @@ fun SettingsScreen(
         stringResource(failure.messageRes()),
         color = Tokens.Red,
         fontSize = 11.sp,
+        lineHeight = 15.sp,
         modifier = Modifier.testTag(TagSettingsError),
       )
     }
