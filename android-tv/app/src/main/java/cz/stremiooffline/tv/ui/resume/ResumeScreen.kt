@@ -37,6 +37,7 @@ import cz.stremiooffline.tv.data.progressFraction
 import cz.stremiooffline.tv.ui.catalog.CatalogDetailArgs
 import cz.stremiooffline.tv.ui.components.CardRowInset
 import cz.stremiooffline.tv.ui.components.FocusButton
+import cz.stremiooffline.tv.ui.components.LoadError
 import cz.stremiooffline.tv.ui.components.FocusButtonKind
 import cz.stremiooffline.tv.ui.components.ShimmerCards
 import cz.stremiooffline.tv.ui.components.WideCard
@@ -133,7 +134,7 @@ fun ResumeRoute(
     Box(Modifier.weight(1f).fillMaxWidth()) {
       when {
         state.loading -> ShimmerCards()
-        state.error -> ResumeError(onRetry = { viewModel.retry() })
+        state.error -> LoadError(onRetry = { viewModel.retry() })
         state.items.isEmpty() -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
           Text(stringResource(filterEmptyTitle(state.filter)), color = Tokens.Text, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
           Text(stringResource(filterEmptyText(state.filter)), color = Tokens.Muted, fontSize = 12.sp)
@@ -214,11 +215,4 @@ private fun filterEmptyText(filter: ResumeFilter): Int = when (filter) {
   ResumeFilter.All -> R.string.resume_empty_all_text
   ResumeFilter.Movies -> R.string.resume_empty_movies_text
   ResumeFilter.Series -> R.string.resume_empty_series_text
-}
-
-@Composable
-private fun ResumeError(onRetry: () -> Unit) {
-  Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-    FocusButton(stringResource(R.string.tv_try_again), onClick = onRetry, kind = FocusButtonKind.Primary)
-  }
 }

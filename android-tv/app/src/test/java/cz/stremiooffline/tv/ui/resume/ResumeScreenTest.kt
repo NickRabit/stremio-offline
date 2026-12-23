@@ -26,6 +26,7 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
@@ -37,6 +38,7 @@ import cz.stremiooffline.tv.data.ResumeFilter
 import cz.stremiooffline.tv.data.ResumePage
 import cz.stremiooffline.tv.ui.FakeTvApi
 import cz.stremiooffline.tv.ui.catalog.CatalogDetailArgs
+import cz.stremiooffline.tv.ui.components.TagLoadErrorRetry
 import cz.stremiooffline.tv.ui.detail.DetailData
 import cz.stremiooffline.tv.ui.detail.PlayTarget
 import org.junit.After
@@ -139,6 +141,20 @@ class ResumeScreenTest {
       press(key)
     }
     compose.onNodeWithTag(tag).assertIsFocused()
+  }
+
+  @Test
+  fun `a page that could not be read says so and OK on try again reads it`() {
+    val api = FakeTvApi()
+    api.failResume = true
+    mount(api)
+    compose.onNodeWithText("These titles could not be loaded.").assertExists()
+
+    api.failResume = false
+    api.resumeValue = ResumePage(items = listOf(fileCard()), total = 1, pending = false)
+    focusBy(TagLoadErrorRetry, Key.DirectionDown)
+    press(Key.DirectionCenter)
+    compose.onNodeWithTag(resumeCardTag("file:browse/A.mkv")).assertIsFocused()
   }
 
   @Test

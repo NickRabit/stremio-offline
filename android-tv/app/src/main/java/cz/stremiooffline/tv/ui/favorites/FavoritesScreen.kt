@@ -48,6 +48,7 @@ import cz.stremiooffline.tv.data.TvApi
 import cz.stremiooffline.tv.ui.catalog.CatalogDetailArgs
 import cz.stremiooffline.tv.ui.components.CardRowInset
 import cz.stremiooffline.tv.ui.components.FocusButton
+import cz.stremiooffline.tv.ui.components.LoadError
 import cz.stremiooffline.tv.ui.components.FocusButtonKind
 import cz.stremiooffline.tv.ui.components.PosterCard
 import cz.stremiooffline.tv.ui.components.ShimmerCards
@@ -144,7 +145,7 @@ fun FavoritesRoute(
     Box(Modifier.weight(1f).fillMaxWidth()) {
       when {
         state.loading -> ShimmerCards()
-        state.error -> FavoritesError(onRetry = { viewModel.retry() })
+        state.error -> LoadError(onRetry = { viewModel.retry() })
         state.items.isEmpty() -> Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
           if (state.partial) {
             Text(
@@ -333,11 +334,4 @@ private fun filterEmpty(filter: FavoriteFilter): Int = when (filter) {
   FavoriteFilter.All -> R.string.favorites_empty_all_text
   FavoriteFilter.Movies -> R.string.favorites_empty_movies_text
   FavoriteFilter.Series -> R.string.favorites_empty_series_text
-}
-
-@Composable
-private fun FavoritesError(onRetry: () -> Unit) {
-  Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-    FocusButton(stringResource(R.string.tv_try_again), onClick = onRetry, kind = FocusButtonKind.Primary)
-  }
 }

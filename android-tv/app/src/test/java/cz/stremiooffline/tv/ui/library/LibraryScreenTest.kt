@@ -49,6 +49,7 @@ import cz.stremiooffline.tv.data.RemoteItemsPageDto
 import cz.stremiooffline.tv.data.RemoteLibraryDto
 import cz.stremiooffline.tv.data.ShuffleRemoteDto
 import cz.stremiooffline.tv.data.StreamDto
+import cz.stremiooffline.tv.ui.components.TagLoadErrorRetry
 import cz.stremiooffline.tv.ui.components.TagPosterMosaic
 import cz.stremiooffline.tv.ui.components.libraryRootCountTag
 import cz.stremiooffline.tv.ui.BrowseRequest
@@ -142,6 +143,25 @@ class LibraryScreenTest {
 
     assertEquals(1, call)
     compose.onNodeWithTag("Films").assertDoesNotExist()
+  }
+
+  @Test
+  fun `libraries that could not be read offer another try instead of an empty page`() {
+    val api = FakeTvApi()
+    api.failBrowse = true
+    api.remoteLibrariesFailure = ApiFailure.Generic
+    mount(api)
+    compose.waitForIdle()
+    compose.onNodeWithTag(TagLoadErrorRetry).assertExists()
+
+    api.failBrowse = false
+    api.remoteLibrariesFailure = null
+    api.pages[null] = BrowseResult("", listOf(folder("Films", "Films"), folder("Shows", "Shows")), 2, false)
+    focusOn(TagLoadErrorRetry)
+    press(Key.DirectionCenter)
+    compose.waitForIdle()
+    compose.onNodeWithTag(TagLoadErrorRetry).assertDoesNotExist()
+    compose.onNodeWithTag(TagLibraryAllGrid).assertExists()
   }
 
   @Test

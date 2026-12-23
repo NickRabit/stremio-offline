@@ -56,6 +56,7 @@ import cz.stremiooffline.tv.data.TvApi
 import cz.stremiooffline.tv.ui.components.FilmIcon
 import cz.stremiooffline.tv.ui.components.CardRowInset
 import cz.stremiooffline.tv.ui.components.FocusButton
+import cz.stremiooffline.tv.ui.components.LoadError
 import cz.stremiooffline.tv.ui.components.FocusButtonKind
 import cz.stremiooffline.tv.ui.components.LibraryRootCard
 import cz.stremiooffline.tv.ui.components.PosterCard
@@ -395,6 +396,8 @@ fun LibraryRoute(
           // simply contributes no tiles while it is empty, loading or failed.
           if (state.loading && local.isEmpty()) {
             ShimmerCards()
+          } else if (state.error && local.isEmpty() && remote.isEmpty()) {
+            LoadError(onRetry = { viewModel.retry(); remoteViewModel.loadLibraries() }, text = R.string.tv_load_error)
           } else {
             BoxWithConstraints(Modifier.fillMaxSize()) {
               val columns = (((maxWidth.value + 18f) / 378f).toInt()).coerceAtLeast(1)
@@ -505,7 +508,7 @@ fun LibraryRoute(
         Box(Modifier.weight(1f).fillMaxWidth()) {
           when {
             state.loading -> ShimmerCards()
-            state.error -> ErrorPanel { viewModel.retry() }
+            state.error -> LoadError(onRetry = { viewModel.retry() }, text = R.string.tv_load_error)
             items.isEmpty() -> Text(
               // A level that was narrowed and matched nothing says so rather than reading as empty.
               stringResource(
@@ -674,16 +677,6 @@ private fun Modifier.libraryShuffleMenu(onMenu: () -> Unit): Modifier =
       false
     }
   }
-
-@Composable
-private fun ErrorPanel(onRetry: () -> Unit) {
-  Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-    Column(verticalArrangement = Arrangement.spacedBy(11.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-      Text(stringResource(R.string.tv_load_error), color = Tokens.Muted, fontSize = 12.sp)
-      FocusButton(stringResource(R.string.tv_try_again), onClick = onRetry, kind = FocusButtonKind.Primary)
-    }
-  }
-}
 
 @Composable
 private fun caption(item: BrowseItem): String =

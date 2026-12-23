@@ -43,6 +43,7 @@ import cz.stremiooffline.tv.ui.catalog.PosterGrid
 import cz.stremiooffline.tv.ui.catalog.posterKey
 import cz.stremiooffline.tv.ui.components.CardRowInset
 import cz.stremiooffline.tv.ui.components.FocusButton
+import cz.stremiooffline.tv.ui.components.LoadError
 import cz.stremiooffline.tv.ui.components.FocusButtonKind
 import cz.stremiooffline.tv.ui.components.PosterCard
 import cz.stremiooffline.tv.ui.components.ShimmerCards
@@ -192,7 +193,7 @@ private fun ListsOverview(
       when {
         state.loading -> ShimmerCards()
         !state.available -> Note(R.string.lists_unavailable)
-        state.failed -> ErrorRetry(onRetry, TagListsRetry)
+        state.failed -> LoadError(onRetry, TagListsRetry)
         state.lists.isEmpty() -> Note(R.string.lists_empty)
         else -> LazyColumn(
           contentPadding = PaddingValues(top = 8.dp, bottom = 40.dp),
@@ -323,7 +324,7 @@ private fun ListDetail(
     Box(Modifier.weight(1f).fillMaxWidth()) {
       when {
         state.detailLoading -> ShimmerCards()
-        state.detailFailed -> ErrorRetry(onRetry, TagListsDetailRetry)
+        state.detailFailed -> LoadError(onRetry, TagListsDetailRetry)
         state.items.isEmpty() -> Note(R.string.lists_empty_list)
         else -> PosterGrid(
           items = state.items.map { it.toMeta() },
@@ -359,17 +360,5 @@ private fun SectionTitle(text: Int) {
 private fun Note(text: Int) {
   Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
     Text(stringResource(text), color = Tokens.Muted, fontSize = 12.sp)
-  }
-}
-
-@Composable
-private fun ErrorRetry(onRetry: () -> Unit, tag: String) {
-  Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-    FocusButton(
-      text = stringResource(R.string.tv_try_again),
-      onClick = onRetry,
-      kind = FocusButtonKind.Primary,
-      modifier = Modifier.testTag(tag),
-    )
   }
 }
