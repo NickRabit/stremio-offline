@@ -181,6 +181,23 @@ class ListsScreenTest {
   }
 
   @Test
+  fun `Down reaches the retry of a list that could not be read`() {
+    val api = api()
+    api.listFailure = ApiError(ApiFailure.Generic)
+    mount(api)
+
+    compose.onNodeWithTag(listTileTag("own")).assertIsFocused()
+    press(Key.DirectionCenter)
+    compose.waitUntil(5_000) { focused(TagListsPin) }
+    press(Key.DirectionDown)
+    compose.onNodeWithTag(TagListsDetailRetry).assertIsFocused()
+
+    api.listFailure = null
+    press(Key.DirectionCenter)
+    compose.waitUntil(5_000) { focused(TagListsPin) }
+  }
+
+  @Test
   fun `OK on a title opens the catalogue detail`() {
     val api = api()
     val opened = mutableListOf<CatalogDetailArgs>()

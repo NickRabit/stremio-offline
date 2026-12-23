@@ -317,7 +317,10 @@ private fun ListDetail(
       onClick = onPin,
       modifier = Modifier
         .focusRequester(pinFocus)
-        .focusProperties { down = firstPosterFocus }
+        .focusProperties {
+          // Without the grid nothing holds that requester, and Down would lead nowhere.
+          if (!state.detailFailed) down = firstPosterFocus
+        }
         .testTag(TagListsPin),
     )
 
