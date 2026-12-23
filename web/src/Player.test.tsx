@@ -4053,7 +4053,7 @@ describe("Player lost playback session", () => {
     const subtitles = [{ subtitleId: "en-1", lang: "en" }, { subtitleId: "en-2", lang: "en" }];
     const freshSubtitles = [{ subtitleId: "en-1b", lang: "en" }, { subtitleId: "en-2b", lang: "en" }];
     const refind = vi.fn(async () => fresh);
-    const onSwitch = vi.fn(async (_row: Stream, _at: number) => undefined);
+    const onSwitch = vi.fn(async (_row: Stream, _at: number | undefined) => undefined);
     const sources = {
       lead: [playing], leadLabel: "Sources", groups: [], onOpen: vi.fn(), onSwitch,
       panel: { groups: [], retry: vi.fn(), refind },
@@ -4132,7 +4132,7 @@ describe("Player lost playback session", () => {
     const playing = addonRow({ sourceId: "addon-1", stableKey: "cinema-4k" });
     const fresh = { ...playing, sourceId: "addon-1b" };
     const refind = vi.fn(async () => fresh);
-    const onSwitch = vi.fn(async (_row: Stream, _at: number) => undefined);
+    const onSwitch = vi.fn(async (_row: Stream, _at: number | undefined) => undefined);
     const sources = {
       lead: [playing], leadLabel: "Sources", groups: [], onOpen: vi.fn(), onSwitch,
       panel: { groups: [], retry: vi.fn(), refind },
@@ -4181,7 +4181,7 @@ describe("Player lost playback session", () => {
     const playing = addonRow({ sourceId: "addon-1", stableKey: "cinema-4k" });
     const fresh = { ...playing, sourceId: "addon-1b" };
     const refind = vi.fn(async () => fresh);
-    const onSwitch = vi.fn(async (_row: Stream, _at: number) => undefined);
+    const onSwitch = vi.fn(async (_row: Stream, _at: number | undefined) => undefined);
     const sources = {
       lead: [playing], leadLabel: "Sources", groups: [], onOpen: vi.fn(), onSwitch,
       panel: { groups: [], retry: vi.fn(), refind },
@@ -4243,7 +4243,7 @@ describe("Player lost playback session", () => {
     const fresh = { ...playing, sourceId: "addon-1b" };
     let findFresh: ((row: Stream) => void) | undefined;
     const refind = vi.fn(() => new Promise<Stream | null>((resolve) => { findFresh = resolve; }));
-    const onSwitch = vi.fn(async (_row: Stream, _at: number) => undefined);
+    const onSwitch = vi.fn(async (_row: Stream, _at: number | undefined) => undefined);
     const sources = {
       lead: [playing], leadLabel: "Sources", groups: [], onOpen: vi.fn(), onSwitch,
       panel: { groups: [], retry: vi.fn(), refind },
