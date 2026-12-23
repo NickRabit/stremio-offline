@@ -341,7 +341,7 @@ Each step is its own pull request and release, because each is useful alone:
 1. **Off by default.** Recommended, because it costs power on a weak device.
 2. **`'wasm-unsafe-eval'` for the renderer's worker.** Needed for step 2. The
    page's own policy stays as it is; only one script file is served with the
-   permission. Recommended: accept. **Not confirmed by the owner yet.**
+   permission. **Accepted by the owner on 2026-12-23.**
 3. **Step 1 by itself, first.** Recommended: it repairs subtitles that do not
    work today.
 
