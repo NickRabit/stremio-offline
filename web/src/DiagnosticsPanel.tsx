@@ -169,7 +169,7 @@ export function DiagnosticsSection({ build, onNotify, onError }: { build: BuildI
       </li></ul>}
 
       {failed.length > 0 && <ul className="diagnostics-list">{failed.map((job) => <li key={job.id}>
-        <strong>{job.title}</strong><span>{job.error ? serverText(job.errorKey, job.error) : t("diag.errorWithoutDetail")}</span>
+        <strong>{job.title}</strong><span>{job.error ? serverText(job.errorKey, job.error, job.errorVars) : t("diag.errorWithoutDetail")}</span>
       </li>)}</ul>}
 
       {troubled.length > 0 && <ul className="diagnostics-list">{troubled.map((host) => <li key={host.host}>

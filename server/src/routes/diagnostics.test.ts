@@ -136,16 +136,17 @@ test("GET /api/stats defaults to 720 when hours is absent or unparseable", async
 
 test("GET /api/diagnostics groups the queue by status and caps the failed list at ten", async (t) => {
   const statuses = [...Array.from({ length: 12 }, () => "failed"), "completed", "queued", "completed"];
-  const jobs = statuses.map((status, index) => ({ id: `job-${index}`, status, title: `Job ${index}`, error: "boom", errorKey: "err.boom" }));
+  const jobs = statuses.map((status, index) => ({ id: `job-${index}`, status, title: `Job ${index}`, error: "boom", errorKey: "err.boom", errorVars: { status: 404 } }));
   const harness = await mount(jobs);
   t.after(harness.close);
   const response = await api(harness.base, "/api/diagnostics");
   assert.equal(response.status, 200);
-  const body = await response.json() as { downloads: { total: number; byStatus: Record<string, number>; halt: unknown; failed: Array<{ id: string }> } };
+  const body = await response.json() as { downloads: { total: number; byStatus: Record<string, number>; halt: unknown; failed: Array<{ id: string; errorVars?: unknown }> } };
   assert.equal(body.downloads.total, 15);
   assert.deepEqual(body.downloads.byStatus, { failed: 12, completed: 2, queued: 1 });
   assert.equal(body.downloads.halt, null);
   assert.equal(body.downloads.failed.length, 10);
+  assert.deepEqual(body.downloads.failed[0]!.errorVars, { status: 404 }, "a reason with a value needs the value");
   assert.deepEqual(body.downloads.failed.map((job) => job.id), Array.from({ length: 10 }, (_, index) => `job-${index}`));
 });
 

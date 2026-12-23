@@ -192,6 +192,9 @@ export interface DownloadJob {
   /** The source advertised byte ranges and then ignored them. Segmenting it again would
    *  fail the same way, so every further attempt runs over one stream. */
   rangesIgnored?: boolean;
+  /** The size came from the source itself, not from what the addon had claimed. Stored, so a
+   *  resume after a restart can still tell that the source now serves another file. */
+  sizeConfirmed?: boolean;
   createdAt: string; updatedAt: string; startedAt?: string; completedAt?: string;
   /** Set only when a queued profile job finishes by pointing at an adequate existing file. */
   reusedLocalCopy?: true;
@@ -774,10 +777,16 @@ type OwnerRefusal =
   | { reason: "permission" }
   | { reason: "library"; error: LibraryUnavailableError };
 
-export async function volumeSpace(target: string) {
+/** Blocks are counted in fragments. A folder Docker Desktop shares from its host prefers far
+ *  larger transfers, and that size would report a disk hundreds of times bigger than it is. */
+export function spaceOf(info: { bavail: number; blocks: number; bsize: number; frsize?: number }) {
+  const block = info.frsize || info.bsize;
+  return { freeBytes: info.bavail * block, totalBytes: info.blocks * block };
+}
+
+export async function volumeSpace(target: string): Promise<{ freeBytes?: number; totalBytes?: number }> {
   try {
-    const info = await statfs(target);
-    return { freeBytes: info.bavail * info.bsize, totalBytes: info.blocks * info.bsize };
+    return spaceOf(await statfs(target));
   } catch {
     return {};
   }
@@ -930,8 +939,6 @@ export class DownloadQueue {
   private runningById = new Map<string, Promise<void>>();
   private stopped = false;
   private pauseRequested = new Set<string>();
-  /** Transfers whose size came from the source itself, not from what the addon had claimed. */
-  private measured = new WeakSet<DownloadJob>();
   private pumpScheduled = false;
   /** Whose turn a job waits for after its chosen source was put back: without this it would be
    *  chosen again at once, over and over, for as long as that provider stays busy. */
@@ -4132,6 +4139,7 @@ export class DownloadQueue {
     const plan = total ? planSegments(total, wanted) : [];
     if (plan.length < 2) return undefined;
     job.total = total;
+    job.sizeConfirmed = true;
     log("INFO", "The file will be downloaded in segments", { id: job.id, segments: plan.length, total });
     return plan;
   }
@@ -4759,7 +4767,7 @@ export class DownloadQueue {
         let resumed = false;
         if (offset > 0 && response.status === 206) {
           if (range?.start === offset) {
-            if (range.total && job.total && range.total !== job.total && (job.total !== hinted || this.measured.has(job))) {
+            if (range.total && job.total && range.total !== job.total && (job.total !== hinted || job.sizeConfirmed)) {
               await response.body.cancel().catch(() => undefined);
               throw replacedAtSource();
             }
@@ -4776,7 +4784,7 @@ export class DownloadQueue {
           this.requireRuleSize(job, sourceSize);
         }
         job.total = expectedSize(sourceSize, hinted);
-        if (sourceSize) this.measured.add(job); else this.measured.delete(job);
+        job.sizeConfirmed = sourceSize ? true : undefined;
         start(offset);
         if (job.total) await this.admitStorage(job.total - offset, path.dirname(target));
         lastProgressAt = this.now();

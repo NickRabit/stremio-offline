@@ -271,7 +271,8 @@ export function registerDownloadRoutes(app: express.Application, deps: Downloads
         if ((action === "resume" || action === "retry") && status === "paused" && (after?.pauseReason === "permission" || after?.pauseReason === "library")) {
           const refused: DownloadBulkResult = after?.pauseReason === "library"
             ? { id, outcome: "failed", status, errorKey: "err.libraryNotWritable", error: "The library this download goes to is not available right now." }
-            : { id, outcome: "failed", status, errorKey: after?.errorKey ?? "err.cannotResume", error: after?.error ?? "This item cannot be resumed." };
+            : { id, outcome: "failed", status, errorKey: after?.errorKey ?? "err.cannotResume", error: after?.error ?? "This item cannot be resumed.",
+              ...(after?.errorVars === undefined ? {} : { errorVars: after.errorVars }) };
           results.push(refused);
           continue;
         }

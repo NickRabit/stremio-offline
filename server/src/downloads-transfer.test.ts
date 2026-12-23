@@ -7,7 +7,7 @@ import path from "node:path";
 import { Writable } from "node:stream";
 import test from "node:test";
 import { connectivity, resetConnectivityForTests } from "./connectivity.js";
-import { DownloadQueue, PROGRESS_SAVE_MS, type DownloadJob } from "./downloads.js";
+import { DownloadQueue, PROGRESS_SAVE_MS, spaceOf, type DownloadJob } from "./downloads.js";
 import { defaultDownloadSettings } from "./naming.js";
 import { setFetchTransport } from "./security.js";
 import { MB, deferred, downloadLibrary, filled, listen, queueAdmission, queuedFile, send, tempQueue, waitFor } from "./downloads-test-support.js";
@@ -20,6 +20,11 @@ const DROP_AFTER = 51 * MB;
 
 test("download progress checkpoints use the bounded interval", () => {
   assert.equal(PROGRESS_SAVE_MS, 30_000);
+});
+
+test("free space is counted in fragments, not in the transfer size a shared folder prefers", () => {
+  assert.deepEqual(spaceOf({ bavail: 100, blocks: 1000, bsize: 1024 ** 2, frsize: 4096 }), { freeBytes: 409_600, totalBytes: 4_096_000 });
+  assert.deepEqual(spaceOf({ bavail: 100, blocks: 1000, bsize: 4096, frsize: 0 }), { freeBytes: 409_600, totalBytes: 4_096_000 });
 });
 
 const flakyServer = () => new Promise<{ server: Server; port: number; drops: () => number }>((resolve) => {
@@ -493,6 +498,49 @@ test("a different file behind the same address is fetched whole, never joined on
   } finally {
     firstCut.release();
     await queue.stop();
+    server.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("a different file is still noticed after a restart when the addon had named the same size", async () => {
+  const before = 2 * MB;
+  const after = 3 * MB;
+  const replacement = Buffer.alloc(after, 7);
+  let first = true;
+  const { server, port } = await listen(async (req, res) => {
+    if (first) {
+      first = false;
+      res.writeHead(200, { "content-length": String(before), "content-type": "video/mp4" });
+      await send(res, 512 * 1024);
+      req.socket.destroy();
+      return;
+    }
+    const from = Number(/bytes=(\d+)-/.exec(req.headers.range ?? "")?.[1] ?? 0);
+    res.writeHead(from ? 206 : 200, {
+      "content-length": String(after - from), "content-type": "video/mp4",
+      ...(from ? { "content-range": `bytes ${from}-${after - 1}/${after}` } : {}),
+    });
+    res.end(replacement.subarray(from));
+  });
+  const { directory, queue, downloads } = await tempQueue({ retryDelay: () => 1_000 });
+  const library = downloadLibrary(downloads);
+  const restored = new DownloadQueue(() => 1, () => 1, path.join(directory, "data"), downloads, {
+    retryDelay: () => 30, libraries: () => [library], defaultLibrary: () => library,
+  });
+  try {
+    await queue.add("Film", { url: `http://127.0.0.1:${port}/film.mp4`, behaviorHints: { videoSize: before } });
+    await waitFor(queue, () => queue.list()[0]?.retryCount === 1);
+    assert.ok(queue.list()[0].received > 0, "a part has to be on disk for this to prove anything");
+    await queue.stop();
+    await restored.load();
+    await waitFor(restored, () => restored.list()[0]?.status === "completed" || restored.list()[0]?.status === "failed");
+    const job = restored.list()[0];
+    assert.equal(job.status, "completed", job.error);
+    assert.equal((await readFile(queuedFile(downloads, job.target))).equals(replacement), true, "the old beginning must not survive");
+  } finally {
+    await queue.stop();
+    await restored.stop();
     server.close();
     await rm(directory, { recursive: true, force: true });
   }
