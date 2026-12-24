@@ -153,6 +153,13 @@ interface IndexEntry {
   at: number;
 }
 
+/** The pages an interrupted scan had read; `at` is when its first page was asked for. */
+interface PartialIndex extends IndexEntry {
+  next: number;
+  read: number;
+  total: number;
+}
+
 interface SectionPage extends ProviderPage {
   rawCount: number;
 }
@@ -162,7 +169,8 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
   const itemTypes = new Map<string, ProviderItemType>();
   const metadataCache = new Map<string, { body: unknown; at: number }>();
   const indexes = new Map<string, IndexEntry>();
-  const indexBuilds = new Map<string, { promise: Promise<IndexEntry | undefined>; controller: AbortController; waiters: number; finish: boolean }>();
+  const indexBuilds = new Map<string, { promise: Promise<IndexEntry | undefined>; controller: AbortController; waiters: number }>();
+  const partialIndexes = new Map<string, PartialIndex>();
   const indexWarnings = new Set<string>();
 
   const requestRoot = plex.requestJson as (
@@ -930,15 +938,13 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
 
   /** The section's provider-id index. Callers that miss at the same time share one scan of the
    *  section instead of each paging through it; each caller can stop waiting on its own, and the
-   *  scan is cancelled only when the last one has gone -- unless one of them asked for it with
-   *  `finish`, which lets it run to its end for the next request to use. */
+   *  scan is cancelled only when the last one has gone. */
   function buildIndex(
     token: string,
     accountId: string,
     library: ProviderLibraryScope,
     type: "movie" | "series",
     signal?: AbortSignal,
-    finish = false,
   ): Promise<IndexEntry | undefined> {
     const key = indexKey(library, type);
     const cached = indexes.get(key);
@@ -947,7 +953,7 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
     let build = indexBuilds.get(key);
     if (!build) {
       const controller = new AbortController();
-      const shared = { controller, waiters: 0, finish: false } as { promise: Promise<IndexEntry | undefined>; controller: AbortController; waiters: number; finish: boolean };
+      const shared = { controller, waiters: 0 } as { promise: Promise<IndexEntry | undefined>; controller: AbortController; waiters: number };
       shared.promise = scanIndex(token, accountId, library, type, key, controller.signal)
         .finally(() => { if (indexBuilds.get(key) === shared) indexBuilds.delete(key); });
       // A scan nobody waits for any more must not surface as an unhandled rejection.
@@ -957,7 +963,6 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
     }
     const joined = build;
     joined.waiters += 1;
-    if (finish) joined.finish = true;
     return new Promise<IndexEntry | undefined>((resolve, reject) => {
       let done = false;
       const leave = () => {
@@ -969,7 +974,7 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
       };
       const onAbort = () => {
         if (!leave()) return;
-        if (joined.waiters === 0 && !joined.finish) {
+        if (joined.waiters === 0) {
           if (indexBuilds.get(key) === joined) indexBuilds.delete(key);
           joined.controller.abort(signal!.reason);
         }
@@ -983,6 +988,9 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
     });
   }
 
+  /** Reads the section's ids page by page. A scan that is cancelled or fails leaves the pages it
+   *  has, and the next one goes on from there: a section too large for one caller's patience is
+   *  read over a few, and a page that keeps failing costs one request, not all those before it. */
   async function scanIndex(
     token: string,
     accountId: string,
@@ -992,10 +1000,14 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
     signal: AbortSignal,
   ): Promise<IndexEntry | undefined> {
     const target: ProviderTarget = { kind: "library", id: library.remoteId };
-    const ids = new Map<string, string[]>();
-    let read = 0;
-    let total: number | undefined;
-    for (let start = 0; total === undefined || start < total; start += PAGE_MAX) {
+    let partial = partialIndexes.get(key);
+    if (partial && Date.now() - partial.at > INDEX_TTL_MS) partial = undefined;
+    let ids = partial?.ids ?? new Map<string, string[]>();
+    let at = partial?.at ?? Date.now();
+    let read = partial?.read ?? 0;
+    let total = partial?.total;
+    let start = partial?.next ?? 0;
+    while (total === undefined || start < total) {
       const page = await sectionPage(
         token,
         accountId,
@@ -1014,6 +1026,19 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
         "",
         signal,
       );
+      if (signal.aborted) throw signal.reason;
+      if (partial && page.total !== partial.total) {
+        // The section changed since the scan stopped, so the rows may have moved.
+        partial = undefined;
+        partialIndexes.delete(key);
+        ids = new Map();
+        at = Date.now();
+        read = 0;
+        start = 0;
+        total = undefined;
+        continue;
+      }
+      partial = undefined;
       total = page.total;
       if (total > INDEX_MAX) {
         if (!indexWarnings.has(key)) {
@@ -1036,8 +1061,11 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
         }
       }
       if (page.rawCount === 0) break;
+      start += PAGE_MAX;
+      partialIndexes.set(key, { ids, at, next: start, read, total });
     }
-    const entry: IndexEntry = { ids, at: Date.now() };
+    partialIndexes.delete(key);
+    const entry: IndexEntry = { ids, at };
     indexes.set(key, entry);
     return entry;
   }
@@ -1127,7 +1155,7 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
     const library = libraryScope(rawLibrary);
     if (type !== "movie" && type !== "series") throw invalid("The Plex match type is not supported.");
     if (titles.length === 0) return [];
-    const index = await buildIndex(token, accountId, library, type, signal, true);
+    const index = await buildIndex(token, accountId, library, type, signal);
     if (!index) return [];
     return titles
       .filter(({ tmdb, imdb }) => index.ids.has(`tmdb:${tmdb}`) || (imdb !== undefined && index.ids.has(`imdb:${imdb}`)))

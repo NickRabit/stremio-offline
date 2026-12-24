@@ -414,20 +414,23 @@ fun PlayerTracksPanel(
         }
       }
 
-      if (autoSyncLine != null) {
-        item(key = "autoSync") {
-          AutoSyncRow(
-            line = autoSyncLine,
-            onUndo = onUndoAutoSync?.let { undo ->
-              {
-                if (delayEnabled) runCatching { delayFocus.requestFocus() }
-                undo()
-              }
-            },
-          )
+      // One item, so the delay row is laid out whenever the row that hands focus to it is.
+      item(key = "timing") {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          if (autoSyncLine != null) {
+            AutoSyncRow(
+              line = autoSyncLine,
+              onUndo = onUndoAutoSync?.let { undo ->
+                {
+                  if (delayEnabled) runCatching { delayFocus.requestFocus() }
+                  undo()
+                }
+              },
+            )
+          }
+          DelayRow(delay = delay, enabled = delayEnabled, onDelay = onDelay, focusRequester = delayFocus)
         }
       }
-      item(key = "delay") { DelayRow(delay = delay, enabled = delayEnabled, onDelay = onDelay, focusRequester = delayFocus) }
     }
   }
 }

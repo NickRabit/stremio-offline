@@ -211,8 +211,7 @@ look a person up by name. The app already keeps an index of the TMDB and IMDb
 ids in a Plex section for catalogue matching, so it looks the person's TMDB
 credits up there:
 
-1. The index is read in pages of 200 titles, at most once in ten minutes for a
-   section, and shared with catalogue matching. While it is warm, a filmography
+1. The index is read in pages of 200 titles, kept for ten minutes and shared with catalogue matching. While it is warm, a filmography
    costs no title request at all. A section of more than 20,000 titles has no
    index and nothing in it is marked.
 2. A film library is asked about films only, and a show library about shows. With
@@ -220,8 +219,9 @@ credits up there:
 3. The same grants, ten-minute memory and four-second budget apply. The memory is
    kept by TMDB person id, as the answer covers that person's credits only.
 4. A large section may take longer than four seconds to read. The filmography is
-   then answered without it, the reading goes on, and the titles are marked the
-   next time.
+   then answered without it and the reading stops. The next request goes on from
+   the page it reached, so the titles are marked after a few. Nothing is read in
+   the background, where it would take request slots from browsing and playback.
 
 An index row is not read again to prove it, so a title added to or removed from
 Plex can take up to twenty minutes to show.

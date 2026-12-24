@@ -522,7 +522,7 @@ describes, with its execution order in
 [person-filmography-agent-task.md](person-filmography-agent-task.md). It
 supersedes the proposal below where they differ: IMDb ids are resolved one
 title at a time, owned titles are marked for local libraries and, since
-0.7.295, for Jellyfin and Emby, and the way
+0.7.295, for Jellyfin and Emby (0.8.31 for Plex), and the way
 back to the cast row is deferred. The analysis below is kept as the record of
 how the name search behaves today.
 

@@ -49,7 +49,7 @@ nothing about a series is stored as something a person could delete.
 | Home rows | `server/src/home.ts` `HomeLayout`, `HOME_BUILTIN_ROWS`, `homeCatalogRowId`; `routes/home.ts` `arrangementOf`, `/api/home?rows=` | Each account orders and hides rows; addon catalogue rows are `catalog:<addon>:<type>:<id>` and are offered per account. A child gets the fixed `CHILD_ROWS`. Rows can be requested one by one. |
 | TMDB detail | `tmdb.ts` `tmdbTitleExtras`, `title-extras.ts` `tmdbRelated` | `/movie/{id}` with `append_to_response=…recommendations…`; up to 12 related titles mapped to IMDb ids. Only runs when someone opens the detail. The plain `/movie/{id}` answer carries `belongs_to_collection`, which nothing reads yet. |
 | TMDB id mappings | `tmdb-ids.ts`, table `tmdb_ids` | IMDb ↔ TMDB in both directions, persisted. |
-| Owned titles | [person-filmography-spec.md](person-filmography-spec.md#owned-titles), `localCopies` in `index.ts` | Local library records the viewer may see, matched by TMDB id, computed per request. Jellyfin and Emby are not consulted: there is no index of their provider ids. |
+| Owned titles | [person-filmography-spec.md](person-filmography-spec.md#owned-titles), `localCopies` in `index.ts` | Local library records the viewer may see, matched by TMDB id, computed per request. Media servers are asked separately, see the same section. |
 | Library record | `library-match.ts` `LibraryMetaRecord` | Type, id, name, year, description. No genres and no runtime. |
 | Library "collection" | `library.ts` `LibraryKind` | Already means a folder holding several films. The new feature is called **film series** in code and interface to avoid the clash. |
 | Views | `views.ts` `parseViews` | Per-account sort, filter and layout of each library. |

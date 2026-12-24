@@ -377,7 +377,7 @@ direct play, the server does no extra work and the sound keeps its channels.
 - **Boost dialogue** lowers everything but speech. Speech means the centre
   channel of a 5.1 or 7.1 track, or what both sides of a stereo track share. The
   rest goes down by 4 dB (3 dB on stereo) and the bass channel by 6 dB more. A
-  mono track has nothing to lower and stays as it is.
+  mono track, or a rare layout such as 5.0 or 6.1, stays as it is.
 - **Even out loudness** presses loud scenes towards quiet ones and lifts the
   whole by up to 9 dB.
 - With both on, speech is made louder instead of the rest quieter, because the

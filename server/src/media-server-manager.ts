@@ -2346,8 +2346,8 @@ export class MediaServerManager {
   }
 
   /** Which of these titles one visible Plex library holds, for the ownership marks of a
-   *  filmography. Answered from the section's index of external ids, which is read at most once
-   *  in ten minutes; nothing is minted from the answer, so no title is read again to prove it. */
+   *  filmography. Answered from the section's index of external ids, kept for ten minutes;
+   *  nothing is minted from the answer, so no title is read again to prove it. */
   async heldTitles(
     authority: MediaServerAuthority,
     libraryId: unknown,

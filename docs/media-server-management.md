@@ -456,7 +456,7 @@ this stage does not claim exhaustive remote parental-policy support.
   catalogue source. Legacy callers without a title search one bounded ID-bearing
   page. This never guesses a match or starts a full-library scan on a click;
   opening and playing an item directly from its library remains unaffected.
-- **A filmography asks two bounded questions per library.** To mark which of a
+- **A filmography asks a Jellyfin or Emby library two bounded questions.** To mark which of a
   person's titles a library holds, the server searches `/Persons` for the
   person's name (at most 20 people), keeps only people of exactly that name,
   and lists the library's movies and shows with `PersonIds` (at most 200). It
