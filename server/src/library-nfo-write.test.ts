@@ -66,7 +66,7 @@ const harness = async (files: Record<string, string>, opts: Opts = {}) => {
     ...opts.deps,
   });
   const read = (file: string, library = LIB) => readFile(path.join(roots[library]!, file), "utf8").catch(() => undefined);
-  const nfo = async () => (await readdir(roots[LIB]!, { recursive: true })).filter((file) => /nfo|part$/i.test(file)).sort();
+  const nfo = async () => (await readdir(roots[LIB]!, { recursive: true })).filter((file) => /nfo|part$/i.test(file)).map((file) => file.replaceAll(path.sep, "/")).sort();
   /** Every file and folder with what would change if it were written to. */
   const stamps = async () => Promise.all(["", ...(await readdir(roots[LIB]!, { recursive: true })).sort()].map(async (file) => {
     const info = await stat(path.join(roots[LIB]!, file), { bigint: true });

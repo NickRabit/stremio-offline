@@ -44,12 +44,13 @@ test("removing a match removes our file on the server too, and a test instance l
     await match("tt0113277");
     await match("");
     assert.deepEqual(await files(), ["x7f3.mkv", "x7f3.nfo"], "a copy of another instance keeps out of its files");
-    await match("tt0113277");
     await server!.stop();
 
     cookie = "";
     await boot();
     await send("/api/auth/login", { ...account, remember: false });
+    // Matched again in this run: on Windows the first server is killed and may not have saved.
+    await match("tt0113277");
     await match("");
     assert.deepEqual(await files(), ["x7f3.mkv"]);
   } finally {
