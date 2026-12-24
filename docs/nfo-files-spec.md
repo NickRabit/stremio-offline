@@ -371,7 +371,8 @@ copy of another one's matches, writes nothing.
 
 Holding the paths, it reads the match and the switch again right before it writes.
 The removals below go through the same line, one per library, so a match removed
-meanwhile cannot get its file back.
+meanwhile cannot get its file back. A request waits for
+such a removal five seconds at most.
 
 ### Which file
 

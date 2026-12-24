@@ -1783,6 +1783,8 @@ export const sk: Catalog = {
   "tvAddon.install": "Vytvoriť odkaz",
   "tvAddon.rotate": "Obnoviť odkaz",
   "tvAddon.revoke": "Odstrániť odkaz",
+  "tvAddon.rotateConfirm": "Vymeniť odkaz za nový? Súčasný hneď prestane fungovať na všetkých televízoroch a telefónoch, ktoré ho používajú, a nový na nich budete musieť nainštalovať.",
+  "tvAddon.revokeConfirm": "Odstrániť odkaz? Všetky televízory a telefóny, ktoré ho používajú, hneď prídu o addon a čo na nich hrá, sa zastaví.",
   "tvAddon.copied": "Skopírované",
   "tvAddon.reveal": "Zobraziť odkaz",
   "tvAddon.revealTitle": "Zobraziť odkaz pre TV",

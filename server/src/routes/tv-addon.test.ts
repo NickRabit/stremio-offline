@@ -347,6 +347,7 @@ const mount = async (options: {
   onDestroyed?: (sid: string) => void;
   transferCheckMs?: number;
   lookups?: AddonLookupLimiter;
+  sourceLookups?: AddonLookupLimiter;
   remoteArtLookups?: AddonLookupLimiter;
   remoteEpisodesDeadlineMs?: number;
   remoteStreams?: TvAddonDeps["remoteStreams"];
@@ -656,11 +657,11 @@ const mount = async (options: {
         if (options.mediaServerDetail) return options.mediaServerDetail(authority, libraryId, itemId, signal);
         throw new ResourceError(404, "RESOURCE_NOT_FOUND");
       },
-      itemEpisodes: async (authority, libraryId, itemId, query, signal) => {
+      itemEpisodes: async (authority, libraryId, itemId, query, signal, episodeOptions) => {
         authority.assertCurrent();
         const record = query as Record<string, unknown>;
         mediaServerCalls.episodes.push({ libraryId: String(libraryId), itemId: String(itemId), query: record });
-        if (options.mediaServerEpisodes) return options.mediaServerEpisodes(authority, libraryId, itemId, query, signal);
+        if (options.mediaServerEpisodes) return options.mediaServerEpisodes(authority, libraryId, itemId, query, signal, episodeOptions);
         return { items: [], total: 0, asOf: "2026-01-01T00:00:00.000Z", stale: false, capabilities: READ_ONLY_MEDIA_CAPABILITIES };
       },
       readArtwork: async (authority, libraryId, itemId, imageType, signal, artworkOptions) => {
@@ -776,9 +777,9 @@ const mount = async (options: {
       return libraries.length === 1 ? libraryPath(libraries[0]!.id, value) : value;
     },
     imdbOfTmdb: (kind, tmdb) => imdbPairs.get(`${kind}:${tmdb}`),
-    remoteStreams: async (addons, type, id, signal) => {
+    remoteStreams: async (addons, type, id, signal, withinMs) => {
       remoteCalls.push({ addons: addons.map((entry) => entry.key), type, id });
-      return options.remoteStreams ? options.remoteStreams(addons, type, id, signal) : [];
+      return options.remoteStreams ? options.remoteStreams(addons, type, id, signal, withinMs) : [];
     },
     authorityOf: authorityForRequest,
     mediaServerTv,
@@ -886,6 +887,7 @@ const mount = async (options: {
     tickets,
     ...(options.transferCheckMs ? { transferCheckMs: options.transferCheckMs } : {}),
     ...(options.lookups ? { lookups: options.lookups } : {}),
+    ...(options.sourceLookups ? { sourceLookups: options.sourceLookups } : {}),
     ...(options.remoteArtLookups ? { remoteArtLookups: options.remoteArtLookups } : {}),
     ...(options.remoteEpisodesDeadlineMs === undefined ? {} : { remoteEpisodesDeadlineMs: options.remoteEpisodesDeadlineMs }),
   });
@@ -973,7 +975,7 @@ const streamsOf = async (harness: Harness, manifestUrl: string, type: string, id
     title: string;
     description?: string;
     url: string;
-    behaviorHints?: { filename?: string; videoSize?: number; notWebReady?: boolean };
+    behaviorHints?: { filename?: string; videoSize?: number; notWebReady?: boolean; bingeGroup?: string; videoHash?: string };
     subtitles?: Array<{ id: string; url: string; lang: string }>;
   }> }>;
 };
@@ -1686,6 +1688,43 @@ test("remote series metadata lists every bounded episode page with signed artwor
   const text = JSON.stringify(answer);
   assert.equal(text.includes("media.example"), false);
   assert.equal(text.includes("secret"), false);
+});
+
+test("a media server's episodes come with what they are about and their picture", async (t) => {
+  let asked: unknown;
+  const harness = await mount({
+    mediaServerDetail: async (): Promise<MediaServerDetail> => ({
+      item: publicRemoteItem({ id: "series.1", name: "Remote Show", type: "series", providerIds: {} }),
+      capabilities: READ_ONLY_MEDIA_CAPABILITIES,
+    }),
+    mediaServerEpisodes: async (_authority, _libraryId, _itemId, _query, _signal, options) => {
+      asked = options;
+      return {
+        items: [
+          publicRemoteItem({
+            id: "episode.1", name: "Pilot", type: "episode", season: 1, episode: 1, providerIds: {},
+            overview: "It starts at http://media.example/private.", poster: "http://media.example/still?token=secret",
+          }),
+          publicRemoteItem({ id: "episode.2", name: "Second", type: "episode", season: 1, episode: 2, providerIds: {} }),
+        ],
+        total: 2, asOf: "2026-01-01T00:00:00.000Z", stale: false, capabilities: READ_ONLY_MEDIA_CAPABILITIES,
+      };
+    },
+  });
+  t.after(harness.close);
+  harness.mediaConnections.push(mediaConnection(CONNECTION));
+  harness.remoteLibraries.push(remoteLibrary(REMOTE, CONNECTION, { type: "series" }));
+  harness.mediaServerArtwork.set(`${REMOTE}\0episode.1\0Primary`, { type: "image/jpeg", bytes: Buffer.from("still") });
+  const user = harness.users.find((entry) => entry.id === ADULT)!;
+  const { meta } = await metaOf(harness, await issue(harness, ADULT), "series", remoteItemIdFor(REMOTE, "series.1"));
+  const [pilot, second] = meta!.videos as unknown as Array<Record<string, string>>;
+  assert.deepEqual(asked, { overviews: true });
+  assert.match(pilot!.overview!, /^It starts at/);
+  assert.equal(pilot!.overview!.includes("media.example"), false);
+  assert.equal(pilot!.thumbnail, remoteArtUrlFor(harness, user, REMOTE, "episode.1", "poster"));
+  assert.equal(await (await fetch(pilot!.thumbnail!)).text(), "still");
+  assert.equal("thumbnail" in second!, false, "an episode without a picture names none");
+  assert.equal("overview" in second!, false);
 });
 
 test("media-server text never carries the server's address to the TV", async (t) => {
@@ -3107,6 +3146,43 @@ test("a meta resource without its own prefixes inherits the manifest's", async (
   assert.ok(manifest.idPrefixes.includes("plain:"), JSON.stringify(manifest.idPrefixes));
 });
 
+test("a large answer travels compressed to a client that takes it", async (t) => {
+  const harness = await mount({
+    addonCatalog: async () => Array.from({ length: 100 }, (_, index) => ({
+      id: `example:${index}`, type: "movie", name: `Film ${index}`, description: "A quiet town and an old secret. ".repeat(10),
+    })),
+  });
+  t.after(harness.close);
+  harness.addons.push(catalogueAddon("example", "Example", [ADULT]));
+  const bearer = bearerOf(await issue(harness, ADULT));
+  const large = `${harness.base}/tv-addon/${bearer}/catalog/movie/${addonCatalogueId("example", "popular")}.json`;
+  const packed = await fetch(large, { headers: { "accept-encoding": "gzip" } });
+  assert.equal(packed.headers.get("content-encoding"), "gzip");
+  assert.equal(packed.headers.get("vary"), "Accept-Encoding");
+  assert.match(packed.headers.get("content-type") ?? "", /^application\/json/);
+  const plain = await fetch(large, { headers: { "accept-encoding": "identity" } });
+  assert.equal(plain.headers.get("content-encoding"), null);
+  const body = await plain.text();
+  assert.equal(await packed.text(), body);
+  assert.ok(Number(packed.headers.get("content-length")) < body.length / 5);
+  const small = await fetch(`${harness.base}/tv-addon/${bearer}/stream/movie/tt1.json`, { headers: { "accept-encoding": "gzip" } });
+  assert.equal(small.headers.get("content-encoding"), null, "a short answer is not worth the work");
+});
+
+test("a source list leaves time to reach the TV before the TV gives up", async (t) => {
+  let within: number | undefined;
+  const harness = await mount({
+    remoteStreams: async (_addons, _type, _id, _signal, withinMs) => {
+      within = withinMs;
+      return [];
+    },
+  });
+  t.after(harness.close);
+  harness.addons.push(addon("debrid", "Debrid", [ADULT]));
+  await streamsOf(harness, await issue(harness, ADULT), "movie", "tt1");
+  assert.ok(within !== undefined && within <= 50_000, "Nuvio drops an addon after 60 seconds");
+});
+
 test("a stream provider switched to another role while it was asked is not listed", async (t) => {
   const pending = deferred();
   const entered = deferred();
@@ -3146,17 +3222,191 @@ test("addon ids use the stream route's remote lookup like IMDb ids", async (t) =
   assert.deepEqual(listing.streams.map((stream) => stream.name), ["Sosáč"]);
 });
 
-test("addon catalogue, meta and stream requests share one installation lookup budget", async (t) => {
-  const harness = await mount({ lookups: new AddonLookupLimiter(Date.now, 3) });
+test("an addon source keeps its quality line, its description and its subtitle hash", async (t) => {
+  const harness = await mount({
+    remoteStreams: async () => [
+      {
+        url: "https://source.example/new.mkv", addonKey: "debrid", addonName: "Debrid",
+        name: "Debrid\n4K HDR", description: "Film.2160p.mkv\n12 GB",
+        behaviorHints: { filename: "Film.2160p.mkv", videoHash: "8e245d9679d31e12" },
+      },
+      {
+        url: "https://source.example/old.mkv", addonKey: "debrid", addonName: "Debrid",
+        name: "1080p", title: "Film.1080p.mkv", description: "unused",
+        behaviorHints: { videoHash: "https://source.example/hash" },
+      },
+      { url: "https://source.example/bare.mkv", addonKey: "debrid", addonName: "Debrid", name: "720p", title: "" },
+      { url: "https://source.example/same.mkv", addonKey: "debrid", addonName: "Debrid", name: "Film", title: "Film" },
+    ],
+  });
   t.after(harness.close);
-  harness.addons.push(catalogueAddon("sosac", "Sosáč", [ADULT]));
+  harness.addons.push(addon("debrid", "Debrid", [ADULT]));
+  const { streams } = await streamsOf(harness, await issue(harness, ADULT), "movie", "tt9");
+  assert.deepEqual(streams.map(({ name, title, description }) => ({ name, title, description })), [
+    { name: "Debrid\n4K HDR", title: "Film.2160p.mkv\n12 GB", description: "Film.2160p.mkv\n12 GB" },
+    { name: "Debrid\n1080p", title: "Film.1080p.mkv", description: "Film.1080p.mkv" },
+    { name: "Debrid", title: "720p", description: "720p" },
+    { name: "Debrid", title: "Film", description: "Film" },
+  ]);
+  assert.deepEqual(streams.map((stream) => stream.behaviorHints?.videoHash), ["8e245d9679d31e12", undefined, undefined, undefined]);
+});
+
+test("an addon source continues with the next episode under an opaque group of its own", async (t) => {
+  const harness = await mount({
+    remoteStreams: async (_addons, _type, id) => ["debrid", "second"].flatMap((addonKey) => [
+      { url: `https://source.example/${addonKey}/${id}/4k.mkv`, addonKey, addonName: addonKey, title: "4K", behaviorHints: { bingeGroup: "private-host|4k" } },
+      { url: `https://source.example/${addonKey}/${id}/hd.mkv`, addonKey, addonName: addonKey, title: "HD", behaviorHints: { bingeGroup: "private-host|hd" } },
+      { url: `https://source.example/${addonKey}/${id}/none.mkv`, addonKey, addonName: addonKey, title: "None" },
+    ]),
+  });
+  t.after(harness.close);
+  harness.addons.push(addon("debrid", "Debrid", [ADULT]), addon("second", "Second", [ADULT]));
+  const manifestUrl = await issue(harness, ADULT);
+  const groups = async (id: string) => (await streamsOf(harness, manifestUrl, "series", id)).streams
+    .map((stream) => stream.behaviorHints?.bingeGroup);
+  const first = await groups("tt9:1:1");
+  assert.deepEqual(await groups("tt9:1:2"), first);
+  assert.equal(first[2], undefined, "a source that promises no continuation gets none");
+  assert.equal(new Set(first.filter(Boolean)).size, 4, "two addons using one word are two groups");
+  assert.equal(JSON.stringify(first).includes("private-host"), false);
+});
+
+test("a library episode continues with the next one, whatever the number of its copies", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const put = async (episode: number, names: string[]) => {
+    harness.copies.set(`series:tt7:1:${episode}`, await Promise.all(names.map(async (name) => {
+      const key = `${LIBRARY}/${name}`;
+      await writeFile(path.join(harness.root, name), "video");
+      harness.files.set(key, path.join(harness.root, name));
+      return { key, libraryId: LIBRARY, size: 5, modified: "2026-01-01" };
+    })));
+  };
+  await put(1, ["Pair.S01E01.mkv"]);
+  await put(2, ["Pair.S01E02.1080p.mkv"]);
+  await put(3, ["Pair.S01E03.1080p.mkv", "Pair.S01E03.2160p.mkv"]);
+  await put(4, ["Pair.S01E04.2160p.mkv", "Pair.S01E04.1080p.mkv"]);
+  const manifestUrl = await issue(harness, ADULT);
+  const groups = async (episode: number) => new Map<string | undefined, string | undefined>((await streamsOf(harness, manifestUrl, "series", `tt7:1:${episode}`)).streams
+    .map((stream) => [/(\d+p)?\.mkv$/.exec(stream.behaviorHints!.filename!)![1], stream.behaviorHints?.bingeGroup]));
+  const one = await groups(1);
+  assert.ok(one.get(undefined));
+  assert.equal((await groups(2)).get("1080p"), one.get(undefined), "one copy each is one group");
+  const three = await groups(3);
+  const four = await groups(4);
+  assert.equal(three.get("1080p"), one.get(undefined), "a season goes on where a second copy appears");
+  assert.notEqual(three.get("1080p"), three.get("2160p"));
+  assert.equal(four.get("1080p"), three.get("1080p"));
+  assert.equal(four.get("2160p"), three.get("2160p"));
+  const film = (await streamsOf(harness, manifestUrl, "movie", "tt1")).streams[0]!;
+  assert.equal(film.behaviorHints?.bingeGroup, undefined, "a film has no next episode");
+});
+
+test("two crops of one quality on a media server continue as one", async (t) => {
+  const heights: Record<string, number[]> = { "tt9:1:1": [1080, 1072, 2160], "tt9:1:2": [2076, 1040] };
+  const harness = await mount({
+    mediaServerMatched: async (_authority, _owner, libraryId, _type, id) => heights[id]!.map((heightPixels) =>
+      publicRemoteStream(libraryId, `${id}-${heightPixels}`, {
+        sourceId: `source-${id}-${heightPixels}`,
+        videoFacts: { heightPixels },
+      } as Partial<PublicStream>)),
+  });
+  t.after(harness.close);
+  harness.mediaConnections.push(mediaConnection(CONNECTION));
+  harness.remoteLibraries.push(remoteLibrary(REMOTE, CONNECTION, { type: "series" }));
+  const manifestUrl = await issue(harness, ADULT);
+  const groups = async (id: string) => (await streamsOf(harness, manifestUrl, "series", id)).streams
+    .map((stream) => stream.behaviorHints?.bingeGroup);
+  const [full, cropped, better] = await groups("tt9:1:1");
+  assert.ok(full);
+  assert.equal(full, cropped);
+  assert.notEqual(full, better);
+  assert.deepEqual(await groups("tt9:1:2"), [better, full]);
+});
+
+test("addon details read the protocol's current field names", async (t) => {
+  const harness = await mount({
+    titleMeta: async (type, id) => ({
+      id, type, name: "Show",
+      behaviorHints: { defaultVideoId: "example:1:1:1", other: "dropped" },
+      videos: [
+        { id: "example:1:1:1", name: "Named", season: 1, number: 1, description: "Told" },
+        { id: "example:1:1:2", title: "Titled", name: "ignored", season: 1, episode: 2, overview: "Seen", description: "ignored" },
+      ],
+    }),
+  });
+  t.after(harness.close);
+  harness.addons.push(catalogueAddon("example", "Example", [ADULT]));
+  const { meta } = await metaOf(harness, await issue(harness, ADULT), "movie", "example:1") as unknown as { meta: Record<string, unknown> };
+  assert.deepEqual(meta.videos, [
+    { id: "example:1:1:1", title: "Named", season: 1, episode: 1, overview: "Told" },
+    { id: "example:1:1:2", title: "Titled", season: 1, episode: 2, overview: "Seen" },
+  ]);
+  assert.deepEqual(meta.behaviorHints, { defaultVideoId: "example:1:1:1" });
+});
+
+test("addon details pass on text and the id of a video they list, and nothing else in their place", async (t) => {
+  const harness = await mount({
+    titleMeta: async (type, id) => ({
+      id, type, name: "Show",
+      behaviorHints: { defaultVideoId: "https://source.example/play?token=private" },
+      videos: [{ id: "example:1:1:1", title: { url: "https://source.example/title" }, name: "Named", season: 1, number: { deep: "https://source.example/number" }, description: ["https://source.example/told"] },
+        { id: "example:1:1:2", title: 24, season: "https://source.example/season", number: "2" }],
+    }),
+  });
+  t.after(harness.close);
+  harness.addons.push(catalogueAddon("example", "Example", [ADULT]));
+  const { meta } = await metaOf(harness, await issue(harness, ADULT), "movie", "example:1") as unknown as { meta: Record<string, unknown> };
+  assert.deepEqual(meta.videos, [
+    { id: "example:1:1:1", title: "Named", season: 1 },
+    { id: "example:1:1:2", title: "24", episode: 2 },
+  ]);
+  assert.equal(JSON.stringify(meta).includes("source.example"), false);
+});
+
+test("an addon source's text never carries the addon's own address or key", async (t) => {
+  const key = "k3yk3yk3yk3yk3yk3yk3yk3y";
+  const harness = await mount({
+    remoteStreams: async () => [{
+      url: "https://cdn.example/film.mkv", addonKey: "debrid", addonName: `private-addon.example ${key}`,
+      name: `private-addon.example ${key}\n4K`, description: `Film from private-addon.example\nkey ${key} pass45 secretword\nstremio 1080p`,
+      behaviorHints: { filename: `Film.${key}.mkv` },
+    }],
+  });
+  t.after(harness.close);
+  harness.addons.push({ ...addon("debrid", "private-addon.example", [ADULT]), manifestUrl: `https://private-addon.example/stremio/${key}/manifest.json?quality=1080p&user=pass45&pass=secretword` });
+  const { streams } = await streamsOf(harness, await issue(harness, ADULT), "movie", "tt9");
+  assert.equal(streams[0]!.name, "private-addon.example [redacted]\n4K", "the host the addon goes by stays");
+  assert.equal(streams[0]!.description, "Film from [redacted]\nkey [redacted] [redacted] [redacted]\nstremio 1080p");
+  assert.equal(JSON.stringify(streams).includes(key), false);
+});
+
+test("addon catalogue and meta requests share one installation budget, and a title still opens when it is spent", async (t) => {
+  const harness = await mount({ lookups: new AddonLookupLimiter(Date.now, 2) });
+  t.after(harness.close);
+  harness.addons.push(catalogueAddon("example", "Example", [ADULT]));
   const manifestUrl = await issue(harness, ADULT);
   const bearer = bearerOf(manifestUrl);
-  const row = addonCatalogueId("sosac", "popular");
+  const row = addonCatalogueId("example", "popular");
   assert.equal((await fetch(`${harness.base}/tv-addon/${bearer}/catalog/movie/${row}.json`)).status, 200);
-  assert.equal((await fetch(`${harness.base}/tv-addon/${bearer}/meta/movie/sosac:1.json`)).status, 200);
-  assert.equal((await fetch(`${harness.base}/tv-addon/${bearer}/stream/movie/sosac:1.json`)).status, 200);
+  assert.equal((await fetch(`${harness.base}/tv-addon/${bearer}/meta/movie/example:1.json`)).status, 200);
   assert.equal((await fetch(`${harness.base}/tv-addon/${bearer}/catalog/movie/${row}.json`)).status, 429);
+  assert.equal((await fetch(`${harness.base}/tv-addon/${bearer}/stream/movie/example:1.json`)).status, 200);
+});
+
+test("a Home full of rows can be opened several times a minute", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const bearer = bearerOf(await issue(harness, ADULT));
+  const statuses = new Set<number>();
+  for (let visit = 0; visit < 6; visit += 1) {
+    for (const response of await Promise.all(Array.from({ length: 40 }, () =>
+      fetch(`${harness.base}/tv-addon/${bearer}/catalog/movie/lib.${LIBRARY}.movie.json`)))) {
+      statuses.add(response.status);
+      await response.body?.cancel();
+    }
+  }
+  assert.deepEqual([...statuses], [200]);
 });
 
 test("catalogue search folds case and diacritics, requires every word and keeps an encoded ampersand", async (t) => {
@@ -4053,7 +4303,7 @@ test("a playing transfer stops once a folder is hidden or two-factor setup becom
 });
 
 test("stream lookups are limited per installation and another installation is unaffected", async (t) => {
-  const harness = await mount({ lookups: new AddonLookupLimiter(Date.now, 2) });
+  const harness = await mount({ sourceLookups: new AddonLookupLimiter(Date.now, 2) });
   t.after(harness.close);
   const adult = await issue(harness, ADULT);
   const other = await issue(harness, OTHER);

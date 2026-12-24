@@ -66,6 +66,8 @@ export interface ProviderDirectoryOptions {
   order?: ProviderOrder;
   /** The bounded `ParentIndexNumber` of a season page: one episode page for exactly that season. */
   season?: number;
+  /** The rows' overviews too, which a grid leaves to the detail. */
+  overviews?: boolean;
 }
 
 export const DIRECTORY_MEDIA_TYPES = "Movie,Series,Season,Episode,MusicVideo";
@@ -963,6 +965,7 @@ function createJellyfinCompatibleProvider(kind: MediaServerKind, transport: Medi
       enableTotalRecordCount: !continuation,
       ...(season !== undefined ? { parentIndexNumber: season } : {}),
       ...(search !== undefined ? { searchTerm: search } : {}),
+      ...(options.overviews ? { overviews: true } : {}),
     };
     const response = asObject(await transport.requestJson("directory", args, token, signal), "The browse response");
     if (!Array.isArray(response.Items)) throw invalidResponse("The browse response has no item array.");
