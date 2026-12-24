@@ -1877,7 +1877,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     decodeRecoversRef.current = recordDecodeRecover(decodeRecoversRef.current);
     escalateRef.current = action === "escalate";
     report("WARN", `Restarting conversion after a decode error (${reason})`, { ...context(), action });
-    void seekTo(timeRef.current, true);
+    // Safari reports an element whose media source it has closed as paused.
+    void seekTo(timeRef.current, true, !userPausedRef.current);
   };
 
   /** Subtitles are read beside the conversion, so switching them leaves the picture alone. */

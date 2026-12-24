@@ -3811,6 +3811,24 @@ describe("Player refused direct stream", () => {
       });
     }
 
+    // Safari reports an element whose media source it has closed as paused.
+    for (const [name, byViewer] of [["goes on playing", false], ["stays paused for a viewer who paused", true]] as const) {
+      it(`${name} once the transcode is there`, async () => {
+        await render();
+        await at(12);
+        const video = host.querySelector<HTMLVideoElement>("video")!;
+        Object.defineProperty(video, "paused", { configurable: true, get: () => false });
+        if (byViewer) await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", bubbles: true })); });
+        Object.defineProperty(video, "paused", { configurable: true, get: () => true });
+        await fail(false);
+        const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+        await fail(false);
+        await act(async () => { hlsMock.instances.at(-1)!.emit("manifestParsed", {}); });
+        expect(escalationBodies).toHaveLength(1);
+        if (byViewer) expect(play).not.toHaveBeenCalled(); else expect(play).toHaveBeenCalled();
+      });
+    }
+
     it("leaves single failures far apart to hls.js", async () => {
       await render();
       for (const place of [12, 90, 300]) {
