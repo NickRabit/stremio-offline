@@ -319,7 +319,9 @@ Unknown or missing audio metadata never counts as a language match. A fallback
 language is used only when no source has the preferred one. Required subtitles
 make the queue try another source when neither an embedded track nor an
 external subtitle from an addon is available. External SRT, WebVTT, ASS
-and SSA subtitles are saved as a language-tagged `.vtt` sidecar next to the video. The queue shows
+and SSA subtitles are saved as a language-tagged `.vtt` sidecar next to the video. Subtitles
+that are already there are never replaced: when `Film.cs.vtt` belongs to another file, the
+download is saved as `Film (2)`, together with its subtitles. The queue shows
 the resolved languages and whether a fallback was used.
 
 ### The order of sources for playback

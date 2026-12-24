@@ -1984,6 +1984,8 @@ export const ru: Catalog = {
   "settings.subtitleStyleText": "Как выглядят субтитры в проигрывателе для этой учётной записи.",
   "settings.subtitleAutoSync": "Автоматическая синхронизация субтитров",
   "settings.subtitleAutoSyncHint": "Один раз сравнивает субтитры со звуком фильма из вашей библиотеки и сдвигает их, когда уверен в результате. Серверу нужно до минуты на одни субтитры.",
+  "settings.styledSubtitles": "Стилизованные субтитры",
+  "settings.styledSubtitlesHint": "Показывает субтитры ASS и SSA со шрифтами, цветами и расположением, заданными автором. Ваш собственный стиль субтитров к ним не применяется.",
   "settings.subtitleSize": "Размер",
   "settings.subtitleColor": "Цвет",
   "settings.subtitleColorWhite": "Белый",

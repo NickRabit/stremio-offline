@@ -1982,6 +1982,8 @@ export const fr: Catalog = {
   "settings.subtitleStyleText": "L’apparence des sous-titres dans le lecteur de ce compte.",
   "settings.subtitleAutoSync": "Synchronisation automatique des sous-titres",
   "settings.subtitleAutoSyncHint": "Compare une fois les sous-titres à l'audio d'un film de votre bibliothèque et les décale lorsqu'il est sûr du résultat. Le serveur y passe jusqu'à une minute par sous-titre.",
+  "settings.styledSubtitles": "Sous-titres stylisés",
+  "settings.styledSubtitlesHint": "Affiche les sous-titres ASS et SSA avec les polices, les couleurs et les positions choisies par leur auteur. Votre propre style de sous-titres ne s'y applique pas.",
   "settings.subtitleSize": "Taille",
   "settings.subtitleColor": "Couleur",
   "settings.subtitleColorWhite": "Blanc",
