@@ -170,6 +170,7 @@ let subtitleGate: Promise<void> | null;
 let restrictedBuild: boolean;
 let startupCatalogs: Array<{ addonKey: string; addonName: string; type: string; id: string; name: string }>;
 let childAccount: boolean;
+let catalogsDown = false;
 
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -178,6 +179,7 @@ beforeEach(() => {
   clearSeasonRatingsCache();
   sessionStorage.clear();
   localStorage.clear();
+  catalogsDown = false;
   settings.startView = "catalog";
   settings.tileSize = "medium";
   followsShow = false; searchEverywhere = true;
@@ -246,7 +248,7 @@ beforeEach(() => {
     if (path === "/api/auth/login" && method === "POST") return json({ username: loginName, role: "admin", language: "en" });
     if (path === "/api/addons") return json(configuredAddons);
     if (path === "/api/searchable" || path === "/api/languages") return json([]);
-    if (path === "/api/catalogs") return json(startupCatalogs);
+    if (path === "/api/catalogs") return catalogsDown ? new Response(JSON.stringify({ error: "down" }), { status: 500, headers: { "Content-Type": "application/json" } }) : json(startupCatalogs);
     if (path === "/api/home") return json({ generatedAt: "", order: [], rows: {} });
     if (path === "/api/catalog") return json(catalogItems);
     if (path === "/api/libraries") return json([]);
@@ -621,6 +623,15 @@ describe("title detail from the catalogue", () => {
     await until(() => localStorage.getItem("start-view") === "home"
       && ["/api/follows", "/api/follows/new-episodes", "/api/downloads", "/api/watchlist", "/api/searchable"]
         .every((path) => requestCounts.get(path) === 1));
+  });
+
+  it("stays on the chosen start page when the list of catalogues fails to load", async () => {
+    settings.startView = "home";
+    catalogsDown = true;
+    await act(async () => { root.render(<App/>); });
+    await until(() => localStorage.getItem("start-view") !== null);
+    expect(localStorage.getItem("start-view")).toBe("home");
+    expect(host.querySelector("main.view-home")).not.toBeNull();
   });
 
   it("asks the early start-up endpoints once when main.tsx started them", async () => {

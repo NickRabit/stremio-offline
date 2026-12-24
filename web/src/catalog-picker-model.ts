@@ -6,7 +6,14 @@ export type BrowseCatalog = Catalog & { [browseMembers]?: Catalog[] };
 export type TypeBucket = "all" | "movie" | "series" | "other";
 export const BUCKETS: readonly TypeBucket[] = ["all", "movie", "series", "other"];
 
-type ExtraCatalog = Pick<Catalog, "extra"> & { extraRequired?: unknown };
+type ExtraCatalog = Pick<Catalog, "extra"> & { extraRequired?: unknown; extraSupported?: unknown };
+
+/** Whether the catalogue says it can be read past its first page. Many can without saying so. */
+export function declaresPaging(catalog: Pick<Catalog, "extra">): boolean {
+  if (Array.isArray(catalog.extra) && catalog.extra.some((extra) => extra?.name === "skip")) return true;
+  const supported = (catalog as ExtraCatalog).extraSupported;
+  return Array.isArray(supported) && supported.includes("skip");
+}
 
 export const typeBucket = (type: string): TypeBucket =>
   type === "movie" || type === "series" ? type : "other";

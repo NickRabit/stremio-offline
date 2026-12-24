@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { api } from "./api";
+import { api, ApiError } from "./api";
 import { useCatalogLoader, type CatalogLoader } from "./use-catalog-loader";
 import type { BrowseCatalog } from "./catalog-picker-model";
 import type { Meta } from "./types";
 
-const catalog: BrowseCatalog = { addonKey: "addon", addonName: "Addon", type: "movie", id: "top" };
+let catalog: BrowseCatalog = { addonKey: "addon", addonName: "Addon", type: "movie", id: "top" };
 const films = (start: number, count: number): Meta[] =>
   Array.from({ length: count }, (_, i) => ({ type: "movie", id: `tt${start + i}`, name: `Film ${start + i}` }));
 
@@ -24,6 +24,8 @@ const Probe = ({ view = "catalog", query = "" }: { view?: string; query?: string
 };
 
 beforeEach(() => {
+  catalog = { addonKey: "addon", addonName: "Addon", type: "movie", id: "top" };
+  onError = () => undefined;
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   root = createRoot(document.createElement("div"));
 });
@@ -90,4 +92,34 @@ it("searches again after the viewer left before the search answered", async () =
   answers = true;
   await act(async () => root.render(<Probe query="film"/>));
   expect([hook.items.length, hook.pageFailed]).toEqual([2, false]);
+});
+
+const refused = () => new ApiError("The addon answered with error 404.", 502, undefined, "err.addonHttp", { status: 404 });
+const pagesThenRefuses = () => vi.spyOn(api, "catalog").mockImplementation(async (_catalog, _search, skip = 0) => {
+  if (skip === 0) return films(0, 80);
+  throw refused();
+});
+
+it("takes a refused second page for the end where the catalogue never promised one", async () => {
+  pagesThenRefuses();
+  const failed = vi.fn();
+  onError = failed;
+  await act(async () => root.render(<Probe/>));
+  await act(async () => hook.loadPage(false));
+  expect([hook.items.length, hook.hasMore, hook.pageFailed]).toEqual([80, false, false]);
+  expect(failed).not.toHaveBeenCalled();
+});
+
+it("reports a refused page where the catalogue declares paging, and any other failure everywhere", async () => {
+  catalog = { ...catalog, extra: [{ name: "skip" }] } as BrowseCatalog;
+  pagesThenRefuses();
+  await act(async () => root.render(<Probe/>));
+  await act(async () => hook.loadPage(false));
+  expect([hook.items.length, hook.hasMore, hook.pageFailed]).toEqual([80, true, true]);
+});
+
+it("still reports a refused first page", async () => {
+  vi.spyOn(api, "catalog").mockRejectedValue(refused());
+  await act(async () => root.render(<Probe/>));
+  expect([hook.items.length, hook.pageFailed]).toEqual([0, true]);
 });
