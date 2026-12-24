@@ -896,6 +896,12 @@
   <string name="err_person_unavailable">Об этом человеке ничего не известно.</string>
   <string name="err_person_lookup_failed">Не удалось загрузить фильмографию. Попробуйте позже.</string>
   <string name="search_all_people">Люди</string>
+  <plurals name="search_all_status_failed">
+    <item quantity="one">%1$s источник не ответил</item>
+    <item quantity="few">%1$s источника не ответили</item>
+    <item quantity="many">%1$s источников не ответили</item>
+    <item quantity="other">%1$s источника не ответили</item>
+  </plurals>
   <string name="home_child_empty_text">То, что ты посмотришь, появится здесь.</string>
   <string name="library_child_empty_text">Что будет в библиотеке, выбирает взрослый.</string>
   <string name="tv_err_second_factor">Эта учётная запись использует двухфакторный вход. Войдите с помощью телефона.</string>

@@ -242,6 +242,7 @@ internal fun GlobalSearchResults(
 
   fun openCluster(cluster: GlobalSearchClusterDto, anchor: String) {
     search.setFocusAnchor(anchor)
+    search.opened()
     scope.launch {
       val page = try { search.members(anchor, 0) } catch (_: Exception) { null }
       val canonical = page?.canonical

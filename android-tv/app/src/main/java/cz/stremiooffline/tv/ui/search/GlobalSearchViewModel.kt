@@ -35,6 +35,20 @@ private const val PollPartialMs = 250L
 private const val PollCompleteMs = 1_000L
 private const val PollCompleteSlowMs = 10_000L
 private const val PollCompleteSlowAfterMs = 30_000L
+private const val FailedMs = 1_000L
+private const val FailedMaxMs = 15_000L
+
+/** Longer than on the web: a letter picked with the D-pad takes most of a second, and every
+ *  search asks every addon. */
+internal const val LiveSearchDelayMs = 800L
+internal const val LiveSearchMinLength = 3
+
+/** A failure the next attempt may not meet again: a dropped connection or a server that is not up. */
+private fun ApiError.passing(): Boolean {
+  if (messageKey == "err.searchSessionLimit" || messageKey == "err.searchCapacityLimit") return false
+  val code = status ?: return failure == ApiFailure.Unreachable
+  return code == 408 || code >= 500
+}
 
 enum class SourceClass(val wire: String) {
   Catalog("catalog"),
@@ -161,12 +175,61 @@ class GlobalSearchViewModel(
   private var peopleJob: Job? = null
   private var peopleRequest: String? = null
   private var completeSince: Long? = null
+  /** The account's "search while typing"; off until the account's own choice has been read. */
+  private var liveSearch = false
+  private var liveJob: Job? = null
+  private var draft = ""
+  /** A query searched while it was typed: it joins the history once it is confirmed or used. */
+  private var unrecorded: String? = null
+  private var recordOnAnswer = false
+  private var failures = 0
+  /** False from a start until its answer: the id still names the session of the results on screen,
+   *  which can be opened but must not be asked for more under the new query. */
+  private var sessionCurrent = false
+  /** A lost session whose replacement failed while the page was covered; it goes on at the return. */
+  private var restartWaiting = false
 
   fun submit(query: String) {
     val trimmed = query.trim()
     if (trimmed.isEmpty()) return
+    liveJob?.cancel()
+    draft = trimmed
+    // Typing has searched it already; confirming it must not throw the answer away.
+    if (unrecorded == trimmed && state.committed == trimmed && state.error == null) {
+      unrecorded = null
+      if (state.loading) recordOnAnswer = true else noteQuery(trimmed)
+      return
+    }
     restartDepth = 0
     startSearch(trimmed, freshLayout = true, record = true)
+  }
+
+  /** The field's text after every change. With the account's search while typing on, it is
+   *  searched once the typing rests. */
+  fun typed(text: String) {
+    draft = text.trim()
+    scheduleLive()
+  }
+
+  private fun scheduleLive() {
+    liveJob?.cancel()
+    val query = draft
+    if (!liveSearch || query == state.committed) return
+    if (query.codePointCount(0, query.length) < LiveSearchMinLength) return
+    liveJob = viewModelScope.launch {
+      delay(LiveSearchDelayMs)
+      restartDepth = 0
+      startSearch(query, freshLayout = true, live = true)
+    }
+  }
+
+  /** A result of the search was opened, so it was the one meant. */
+  fun opened() {
+    liveJob?.cancel()
+    val query = unrecorded ?: return
+    if (state.previousQuery) return
+    unrecorded = null
+    noteQuery(query)
   }
 
   fun applyPreset(preset: SearchPreset) {
@@ -260,7 +323,14 @@ class GlobalSearchViewModel(
 
   fun setActive(value: Boolean) {
     active = value
-    if (value) launchPoll(generation, 0) else pollJob?.cancel()
+    if (!value) {
+      liveJob?.cancel()
+      pollJob?.cancel()
+    } else if (restartWaiting) {
+      startSearch(state.committed, freshLayout = false)
+    } else {
+      launchPoll(generation, 0)
+    }
   }
 
   fun setFocusAnchor(anchor: String?) {
@@ -269,36 +339,41 @@ class GlobalSearchViewModel(
   }
 
   fun loadMore() {
-    val id = sessionId ?: return
     if (actionJob?.isActive == true) return
     interacted = true
+    sessionAction { api.pageGlobalSearch(it) }
+  }
+
+  fun retry(sourceId: String) = sessionAction { api.retryGlobalSearchSource(it, sourceId) }
+
+  /** Asks the session for more. A failure leaves the results and their polling alone. */
+  private fun sessionAction(action: suspend (String) -> Unit) {
+    val id = sessionId?.takeIf { sessionCurrent } ?: return
     val currentGeneration = generation
     actionJob = viewModelScope.launch {
-      try {
-        api.pageGlobalSearch(id)
-        if (currentGeneration == generation) launchPoll(currentGeneration, 0)
-      } catch (cancelled: CancellationException) {
-        throw cancelled
-      } catch (error: ApiError) {
-        handleError(error, currentGeneration, state.committed)
+      var attempt = 0
+      while (active) {
+        try {
+          action(id)
+        } catch (cancelled: CancellationException) {
+          throw cancelled
+        } catch (error: ApiError) {
+          if (error.lost()) break
+          if (!error.passing()) return@launch
+          delay((FailedMs shl attempt.coerceAtMost(4)).coerceAtMost(FailedMaxMs))
+          attempt += 1
+          continue
+        }
+        break
       }
+      // A lost session is met by the poll as well, which starts it again.
+      launchPoll(currentGeneration, 0)
     }
   }
 
-  fun retry(sourceId: String) {
-    val id = sessionId ?: return
-    val currentGeneration = generation
-    actionJob = viewModelScope.launch {
-      try {
-        api.retryGlobalSearchSource(id, sourceId)
-        if (currentGeneration == generation) launchPoll(currentGeneration, 0)
-      } catch (cancelled: CancellationException) {
-        throw cancelled
-      } catch (error: ApiError) {
-        handleError(error, currentGeneration, state.committed)
-      }
-    }
-  }
+  // 410 is a search the server retired; 404 is one it has forgotten altogether, as it does a few
+  // minutes after an idle search expires -- a film watched over the results is that long.
+  private fun ApiError.lost(): Boolean = status == 410 || (status == 404 && sessionId != null)
 
   suspend fun members(memberKey: String, from: Int): GlobalSearchMemberPageDto {
     val id = sessionId ?: throw ApiError(ApiFailure.Generic)
@@ -317,6 +392,13 @@ class GlobalSearchViewModel(
     val id = sessionId
     generation += 1
     active = false
+    liveJob?.cancel()
+    draft = ""
+    unrecorded = null
+    recordOnAnswer = false
+    failures = 0
+    sessionCurrent = false
+    restartWaiting = false
     startJob?.cancel()
     pollJob?.cancel()
     actionJob?.cancel()
@@ -351,6 +433,7 @@ class GlobalSearchViewModel(
   override fun onCleared() {
     val id = sessionId
     generation += 1
+    liveJob?.cancel()
     startJob?.cancel()
     pollJob?.cancel()
     actionJob?.cancel()
@@ -362,8 +445,17 @@ class GlobalSearchViewModel(
     super.onCleared()
   }
 
-  private fun startSearch(query: String, freshLayout: Boolean, record: Boolean = false) {
-    if (freshLayout) interacted = false
+  private fun startSearch(query: String, freshLayout: Boolean, record: Boolean = false, live: Boolean = false) {
+    if (freshLayout) {
+      interacted = false
+      failures = 0
+      // A filter changed over a query searched while typing leaves it as unconfirmed as it was.
+      if (live) unrecorded = query else if (record || unrecorded != query) unrecorded = null
+      recordOnAnswer = record || (recordOnAnswer && query == state.committed)
+    }
+    liveJob?.cancel()
+    sessionCurrent = false
+    restartWaiting = false
     val queryChanged = state.committed != query
     val currentGeneration = ++generation
     startJob?.cancel()
@@ -400,15 +492,37 @@ class GlobalSearchViewModel(
         )
         if (currentGeneration != generation) return@launch
         sessionId = answer.id
+        sessionCurrent = true
         applySnapshot(answer.snapshot, freshLayout)
-        if (record) noteQuery(query)
+        if (recordOnAnswer) {
+          recordOnAnswer = false
+          noteQuery(query)
+        }
         launchPoll(currentGeneration, 0)
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (error: ApiError) {
-        handleError(error, currentGeneration, query)
+        if (currentGeneration != generation) return@launch
+        // The server went away again while a lost session was being replaced.
+        if (!freshLayout && error.passing()) retryRestart(query) else handleError(error)
       }
     }
+  }
+
+  private suspend fun retryRestart(query: String) {
+    restartDepth = 0
+    showFailure()
+    delay(failureDelay())
+    // Outside the job the new start cancels.
+    if (active) viewModelScope.launch { startSearch(query, freshLayout = false) } else restartWaiting = true
+  }
+
+  private fun failureDelay(): Long = (FailedMs shl failures.coerceAtMost(4)).coerceAtMost(FailedMaxMs).also { failures += 1 }
+
+  /** Results on screen stay there, with the focus in them; only an empty page says what happened. */
+  private fun showFailure() {
+    val empty = state.order.isEmpty() && state.unidentifiedOrder.isEmpty()
+    state = state.copy(loading = false, error = if (empty) R.string.detail_row_failed else null)
   }
 
   private fun loadPeople(query: String) {
@@ -465,11 +579,14 @@ class GlobalSearchViewModel(
 
   private fun applySearchState(next: SearchStateDto) {
     state = state.copy(recent = next.recent, saveHistory = next.saveHistory)
+    if (liveSearch == next.liveSearch) return
+    liveSearch = next.liveSearch
+    if (liveSearch) scheduleLive() else liveJob?.cancel()
   }
 
   private fun launchPoll(currentGeneration: Int, wait: Long) {
     pollJob?.cancel()
-    if (!active || sessionId == null || currentGeneration != generation) return
+    if (!active || sessionId == null || !sessionCurrent || currentGeneration != generation) return
     pollJob = viewModelScope.launch {
       if (wait > 0) delay(wait)
       while (active && currentGeneration == generation) {
@@ -479,10 +596,18 @@ class GlobalSearchViewModel(
         } catch (cancelled: CancellationException) {
           throw cancelled
         } catch (error: ApiError) {
-          handleError(error, currentGeneration, state.committed)
-          break
+          if (currentGeneration != generation) break
+          if (!error.passing()) {
+            handleError(error)
+            break
+          }
+          showFailure()
+          delay(failureDelay())
+          continue
         }
         if (currentGeneration != generation) break
+        failures = 0
+        if (state.error != null) state = state.copy(error = null)
         // The session answers again, so a later expiry may restart it once more.
         restartDepth = 0
         if (answer.changed && answer.snapshot != null) {
@@ -532,12 +657,9 @@ class GlobalSearchViewModel(
     )
   }
 
-  private fun handleError(error: ApiError, currentGeneration: Int, query: String) {
-    if (currentGeneration != generation) return
-    // 410 is a search the server retired; 404 is one it has forgotten altogether, as it does a few
-    // minutes after an idle search expires -- a film watched over the results is that long.
-    if (error.status == 410 || (error.status == 404 && sessionId != null)) {
-      restartExpired(currentGeneration)
+  private fun handleError(error: ApiError) {
+    if (error.lost()) {
+      restartExpired(generation)
       return
     }
     pollJob?.cancel()

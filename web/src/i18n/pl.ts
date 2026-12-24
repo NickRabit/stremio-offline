@@ -3055,7 +3055,7 @@ export const pl: Catalog = {
     other: "Nadal wyszukiwanie w {count} źródła",
   },
   "searchAll.statusDone": "Wszystkie źródła odpowiedziały",
-  "searchAll.statusFailed": { one: "1 źródło nie odpowiedziało", few: "{count} źródła nie odpowiedziały", many: "{count} źródeł nie odpowiedziało", other: "{count} źródła nie odpowiedziało" },
+  "searchAll.statusFailed": { one: "{count} źródło nie odpowiedziało", few: "{count} źródła nie odpowiedziały", many: "{count} źródeł nie odpowiedziało", other: "{count} źródła nie odpowiedziało" },
   "searchAll.sourcesToggle": "Źródła",
   "searchAll.state.queued": "Oczekuje",
   "searchAll.state.loading": "Wyszukiwanie…",

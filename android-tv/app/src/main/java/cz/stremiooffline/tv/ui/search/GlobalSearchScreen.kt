@@ -283,7 +283,7 @@ fun GlobalSearchScreen(
       TvTextField(
         label = stringResource(R.string.tv_global_search_title),
         value = voice.heard.ifEmpty { draft },
-        onValueChange = { voice.cancel(); draft = it },
+        onValueChange = { voice.cancel(); draft = it; viewModel.typed(it) },
         imeAction = ImeAction.Done,
         surfaceRequester = fieldFocus,
         testTag = TagGlobalSearchField,
@@ -707,9 +707,12 @@ private fun GlobalSourceStrip(
   focus: FocusRequester,
 ) {
   val pending = sources.count { it.state == "queued" || it.state == "loading" || it.state == "indexing" }
+  val unanswered = sources.count { it.state == "failed" || it.state == "timedOut" || it.state == "unavailable" }
   val loading = snapshotState == null || snapshotState == "partial"
   val text = if (loading) {
     pluralStringResource(R.plurals.tv_global_search_status_loading, pending.coerceAtLeast(1), pending.coerceAtLeast(1))
+  } else if (unanswered > 0) {
+    pluralStringResource(R.plurals.search_all_status_failed, unanswered, unanswered)
   } else {
     stringResource(R.string.tv_global_search_status_done)
   }

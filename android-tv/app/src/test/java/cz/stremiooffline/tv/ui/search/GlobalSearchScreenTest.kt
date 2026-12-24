@@ -252,14 +252,55 @@ class GlobalSearchScreenTest {
   }
 
   @Test
-  fun `typing waits for Done before starting a search`() {
+  fun `typing searches by itself and leaves the field being edited`() {
     val api = FakeTvApi()
+    start(api, listOf(cluster("matrix", "m1")))
+    mount(api)
+
+    focus(TagGlobalSearchField)
+    press(Key.DirectionCenter)
+    compose.onNodeWithTag(TagGlobalSearchInput).performTextInput("mat")
+    advance(1_000)
+    assertEquals(listOf("mat"), api.globalStartCalls.map { it.query })
+    compose.onNodeWithTag(globalSearchCardTag("m1")).assertExists()
+    compose.onNodeWithTag(TagGlobalSearchInput).assertIsFocused()
+
+    compose.onNodeWithTag(TagGlobalSearchInput).performTextInput("rix")
+    advance(1_000)
+    assertEquals(listOf("mat", "matrix"), api.globalStartCalls.map { it.query })
+    compose.onNodeWithTag(TagGlobalSearchInput).assertIsFocused()
+
+    press(Key.DirectionDown)
+    press(Key.DirectionDown)
+    compose.onNodeWithTag(globalSearchCardTag("m1")).assertIsFocused()
+    press(Key.DirectionCenter)
+    assertEquals(listOf("matrix"), api.recordedSearches)
+  }
+
+  @Test
+  fun `the status row says how many sources did not answer`() {
+    val api = FakeTvApi()
+    api.globalStartHandler = {
+      GlobalSearchStartResultDto(
+        id = "gs",
+        snapshot = snapshot(1, listOf(cluster("matrix", "m1")), sources = listOf(source(), source("two", "failed", retryable = true))),
+      )
+    }
+    mount(api)
+    search()
+    compose.onNodeWithText("1 source did not answer").assertExists()
+  }
+
+  @Test
+  fun `typing waits for Done when the account has live search off`() {
+    val api = FakeTvApi()
+    api.searchStateValue = api.searchStateValue.copy(liveSearch = false)
     mount(api)
 
     focus(TagGlobalSearchField)
     press(Key.DirectionCenter)
     compose.onNodeWithTag(TagGlobalSearchInput).performTextInput("matrix")
-    compose.waitForIdle()
+    advance(5_000)
     assertEquals(0, api.globalStartCalls.size)
 
     compose.onNodeWithTag(TagGlobalSearchInput).performImeAction()
