@@ -514,3 +514,59 @@ test("activeEpisodeIn matches an owner's video id or destination episode", async
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("activeFilms names the owner's unfinished films however they were queued", async () => {
+  let releaseResolver!: () => void;
+  const resolverGate = new Promise<void>((resolve) => { releaseResolver = resolve; });
+  const { directory, queue } = await tempQueue();
+  queue.setResolver(async () => {
+    await resolverGate;
+    return undefined;
+  });
+  try {
+    await queue.addPending("By rules", { type: "movie", videoId: "tt0000001" }, { kind: "movie", title: "By rules", id: "tt0000001" }, "usr_00000001");
+    const exact = await queue.add("One source", { url: "http://127.0.0.1:9/film.mkv" }, { kind: "movie", title: "One source", id: "tt0000002" }, undefined, "usr_00000001");
+    await queue.pause(exact.id);
+    await queue.addPending("Somebody else's", { type: "movie", videoId: "tt0000003" }, { kind: "movie", title: "Somebody else's", id: "tt0000003" }, "usr_00000002");
+    await queue.addPending("Show", { type: "series", videoId: "tt0000004:1:1" }, { kind: "episode", title: "Show", id: "tt0000004", season: 1, episode: 1 }, "usr_00000001");
+    assert.deepEqual([...queue.activeFilms("usr_00000001").keys()].sort(), ["tt0000001", "tt0000002"]);
+    assert.equal(queue.activeFilms("usr_00000001").get("tt0000002"), "queued", "a paused job is still on its way");
+    await queue.remove(exact.id);
+    assert.equal(queue.activeFilms("usr_00000001").has("tt0000002"), false);
+  } finally {
+    releaseResolver();
+    await queue.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("activeFilms holds a finished film until the library has recorded it", async () => {
+  const bytes = Buffer.alloc(4096, 1);
+  const { server, port } = await listen((_req, res) => {
+    res.writeHead(200, { "content-length": String(bytes.length), "content-type": "video/mp4" });
+    res.end(bytes);
+  });
+  const { directory, queue } = await tempQueue();
+  let during: string | undefined;
+  let status: string | undefined;
+  const recorded = new Promise<void>((resolve) => {
+    queue.onCompleted = async (job) => {
+      status = job.status;
+      during = queue.activeFilms("usr_00000001").get("tt0000005");
+      resolve();
+    };
+  });
+  try {
+    await queue.add("Film", { url: `http://127.0.0.1:${port}/film.mp4` }, { kind: "movie", title: "Film", id: "tt0000005" }, undefined, "usr_00000001");
+    await recorded;
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(status, "completed");
+    assert.equal(during, "landed");
+    assert.equal(queue.activeFilms("usr_00000001").has("tt0000005"), false);
+  } finally {
+    await queue.stop();
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await rm(directory, { recursive: true, force: true });
+  }
+});

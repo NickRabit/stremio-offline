@@ -681,6 +681,9 @@ filmSeries.watched
 filmSeries.unreleased
 filmSeries.unknown
 filmSeries.missing
+filmSeries.queued
+filmSeries.downloading
+filmSeries.noId
 detail.role.director
 detail.role.creator
 detail.role.writer
