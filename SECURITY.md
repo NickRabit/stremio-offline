@@ -69,7 +69,7 @@ check the latest successful run.
 This applies to releases whose notes have a **Verify this release** section.
 Older releases have no checksums file and no attestations.
 
-`SHA256SUMS` on the release lists every attached file. In the folder with your
+`SHA256SUMS` on the release lists every other attached file. In the folder with your
 download:
 
 ```bash

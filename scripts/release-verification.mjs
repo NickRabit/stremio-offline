@@ -46,6 +46,7 @@ export async function checksums(directory) {
   for (const [index, digest] of (await Promise.all(files.map(sha256))).entries()) {
     const name = basename(files[index]);
     if (/[\s\\]/.test(name)) throw new Error(`a release file name may not hold a space or a backslash: ${name}`);
+    if (name.startsWith("SHA256SUMS")) throw new Error(`${name} is a checksums file, not a release file`);
     if (digests.has(name) && digests.get(name) !== digest) throw new Error(`two different files are both named ${name}`);
     digests.set(name, digest);
   }

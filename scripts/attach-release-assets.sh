@@ -2,8 +2,9 @@
 # Attaches files to the release named by GITHUB_REF_NAME, one at a time. A rerun never replaces
 # what was published: a name the release already carries is skipped when it holds the same bytes,
 # and fails the job when it does not, because SHA256SUMS and the attestations describe the files
-# given here. A failed upload counts as done when the release carries the file afterwards, and is
-# tried once more otherwise.
+# given here. An upload GitHub broke off leaves an unusable asset, which is deleted. A failed
+# upload counts as done when the release carries the file afterwards, and is tried once more
+# otherwise.
 set -euo pipefail
 
 sha256_of() {
@@ -13,10 +14,15 @@ sha256_of() {
 # Succeeds when the release carries this file, fails when it has no such name, and stops the
 # script when the name is taken by something else.
 has_asset() {
-  local assets published
-  assets="$(gh release view "${GITHUB_REF_NAME}" --json assets --jq '.assets[] | "\(.name) \(.digest)"')" || exit 1
-  published="$(printf '%s\n' "$assets" | awk -v name="$1" '$1 == name { print $2 }')"
-  if [ -z "$published" ]; then return 1; fi
+  local assets published state
+  assets="$(gh release view "${GITHUB_REF_NAME}" --json assets --jq '.assets[] | "\(.name) \(.state) \(.digest)"')" || exit 1
+  read -r state published <<< "$(printf '%s\n' "$assets" | awk -v name="$1" '$1 == name { print $2, $3 }')" || true
+  if [ -z "$state" ]; then return 1; fi
+  if [ "$state" != uploaded ]; then
+    echo "removing the unfinished upload of $1"
+    gh release delete-asset "${GITHUB_REF_NAME}" "$1" --yes || exit 1
+    return 1
+  fi
   if [ "$published" != "sha256:$2" ]; then
     echo "::error::the release already carries a different $1 ($published, expected sha256:$2)" >&2
     exit 1

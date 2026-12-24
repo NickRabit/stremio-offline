@@ -27,6 +27,7 @@ test("one name for two different files, a name with a space and an empty release
   await assert.rejects(checksums(staged({ "a/x": "1", "b/x": "2" })), /both named x/);
   await assert.rejects(checksums(staged({ "a/x y": "1" })), /may not hold a space/);
   await assert.rejects(checksums(staged({})), /no files/);
+  await assert.rejects(checksums(staged({ "a/x": "1", "b/SHA256SUMS": "2" })), /not a release file/);
 });
 
 test("a release has every package, and an APK exactly when it was planned", () => {

@@ -17,9 +17,11 @@ function attach(files, { published = "", upload = "ok" } = {}) {
   writeFileSync(assets, published);
   writeFileSync(join(root, "gh"), `#!/usr/bin/env bash
 if [ "$2" = view ]; then cat "$ASSETS"; exit 0; fi
+if [ "$2" = delete-asset ]; then grep -v "^$4 " "$ASSETS" > "$ASSETS.new"; mv "$ASSETS.new" "$ASSETS"; exit 0; fi
 echo "$4" >> "$ASSETS.uploads"
+if [ "$UPLOAD" = broken ] && [ "$(wc -l < "$ASSETS.uploads")" -eq 1 ]; then echo "$(basename "$4") starter null" >> "$ASSETS"; echo "HTTP 502" >&2; exit 1; fi
 if [ "$UPLOAD" = fail ]; then echo "HTTP 404" >&2; exit 1; fi
-echo "$(basename "$4") sha256:$( (sha256sum "$4" 2>/dev/null || shasum -a 256 "$4") | cut -d' ' -f1)" >> "$ASSETS"
+echo "$(basename "$4") uploaded sha256:$( (sha256sum "$4" 2>/dev/null || shasum -a 256 "$4") | cut -d' ' -f1)" >> "$ASSETS"
 if [ "$UPLOAD" = late ]; then echo "HTTP 502" >&2; exit 1; fi
 `);
   chmodSync(join(root, "gh"), 0o755);
@@ -43,11 +45,18 @@ test("a file staged by two jobs is attached once", () => {
 });
 
 test("a rerun skips the same bytes and refuses different ones", () => {
-  const same = attach([["app.zip", "x"]], { published: `app.zip ${sha("x")}\n` });
+  const same = attach([["app.zip", "x"]], { published: `app.zip uploaded ${sha("x")}\n` });
   assert.deepEqual([same.status, same.uploads], [0, 0]);
-  const different = attach([["app.zip", "x"]], { published: `app.zip ${sha("y")}\n` });
+  const different = attach([["app.zip", "x"]], { published: `app.zip uploaded ${sha("y")}\n` });
   assert.deepEqual([different.status, different.uploads], [1, 0]);
   assert.match(different.stderr, /already carries a different app\.zip/);
+});
+
+test("an upload GitHub broke off is removed and sent again", () => {
+  const broken = attach([["app.zip", "x"]], { upload: "broken" });
+  assert.deepEqual([broken.status, broken.uploads], [0, 2]);
+  const leftover = attach([["app.zip", "x"]], { published: "app.zip starter null\n" });
+  assert.deepEqual([leftover.status, leftover.uploads], [0, 1]);
 });
 
 test("an upload that failed but arrived counts, one that did not is tried twice", () => {

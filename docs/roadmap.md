@@ -1470,8 +1470,8 @@ release as security-hardened or production-ready.
    release has a documented successful verification.
 
    Started on 2026-12-24: the images carry an SBOM and maximum provenance, and
-   the release checks that both are there. `SHA256SUMS` covers every attached
-   file, GitHub attestations cover those files and the image index, and the
+   the release checks that both are there. `SHA256SUMS` covers every other
+   attached file, GitHub attestations cover those files and the image index, and the
    release notes show the index and platform digests with the command to check
    them ([SECURITY.md](../SECURITY.md#checking-a-download)). The copy on Docker
    Hub has to have the same digest as the one on GHCR. A release without the

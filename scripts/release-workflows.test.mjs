@@ -65,6 +65,28 @@ test("the TV certificate is decided on before anything is built, and checked on 
   assert.ok(build.indexOf("apk-policy.mjs certificate") < build.indexOf("release-assets"));
 });
 
+test("the checksums artifact is not one of the packages it describes", () => {
+  const uses = (job, action) => job.steps.filter((item) => item.uses?.startsWith(`actions/${action}@`)).map((item) => item.with);
+  const [{ name }] = uses(release.attest, "upload-artifact");
+  assert.equal(uses(release.attest, "download-artifact")[0].pattern, "release-*");
+  assert.ok(!name.startsWith("release-"));
+  assert.ok(uses(release.release, "download-artifact").some((item) => item.name === name));
+});
+
+test("a published release is not built again", { skip: process.platform === "win32" }, () => {
+  const { run } = step(release.version, "Refuse to build a published release again");
+  const status = (answer, code) => {
+    const root = mkdtempSync(join(tmpdir(), "published-"));
+    writeFileSync(join(root, "gh"), `#!/usr/bin/env bash\necho "${answer}"\nexit ${code}\n`);
+    chmodSync(join(root, "gh"), 0o755);
+    return spawnSync("bash", ["-e", "-c", run], { env: { ...process.env, PATH: `${root}:${process.env.PATH}`, GITHUB_REF_NAME: "v1.2.3" } }).status;
+  };
+  assert.equal(status("release not found", 1), 0);
+  assert.equal(status("0", 0), 0);
+  assert.equal(status("12", 0), 1);
+  assert.equal(status("HTTP 502", 1), 1);
+});
+
 /** Runs the manifest job's two publishing steps the way GitHub does: the second only after the first. */
 function publish(scans) {
   const root = mkdtempSync(join(tmpdir(), "publish-"));
