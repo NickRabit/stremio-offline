@@ -753,6 +753,18 @@ describe("title detail from the catalogue", () => {
     expect(host.querySelector("[data-search-input]")).not.toBeNull();
   });
 
+  it("gives the focus back to the card a title was opened from", async () => {
+    await openCatalog();
+    await act(async () => { host.querySelector<HTMLButtonElement>(".poster-card")!.click(); });
+    await until(() => host.querySelector(".detail-info") !== null);
+    const opener = host.querySelector<HTMLButtonElement>(".detail-info")!;
+    await act(async () => { opener.focus(); opener.click(); });
+    await until(() => host.querySelector(".view-title-detail .library-back") !== null);
+    await act(async () => { (document.activeElement as HTMLElement).blur(); });
+    await act(async () => { host.querySelector<HTMLButtonElement>(".view-title-detail .library-back")!.click(); });
+    await until(() => (document.activeElement as HTMLElement).classList.contains("detail-info"));
+  });
+
   it("returns to the title a similar title was opened from, then searches a person", async () => {
     await openCatalog();
     await act(async () => { host.querySelector<HTMLButtonElement>(".poster-card")!.click(); });

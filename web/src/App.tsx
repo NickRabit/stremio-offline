@@ -266,6 +266,16 @@ const orderedVideos = (videos: Video[]) => videos.map((video, index) => ({ video
   const season = (value: Video) => value.season === 0 ? Number.MAX_SAFE_INTEGER : value.season ?? Number.MAX_SAFE_INTEGER - 1;
   return season(a.video) - season(b.video) || (a.video.episode ?? a.index) - (b.video.episode ?? b.index) || a.index - b.index;
 }).map(({ video }) => video);
+/** Finds the control again by its name and its place among those of the same name. */
+const namedControl = (control: Element | null) => {
+  if (!control?.closest("main")) return null;
+  const nameOf = (node: Element) => node.getAttribute("aria-label") ?? node.textContent;
+  const name = nameOf(control);
+  const alike = () => [...document.querySelectorAll<HTMLElement>(`main ${control.localName}`)].filter((node) => nameOf(node) === name);
+  const place = alike().indexOf(control as HTMLElement);
+  return () => alike()[place];
+};
+
 export function App() {
   useUiScale();
   const { t } = useI18n();
@@ -3940,6 +3950,17 @@ export function App() {
     view, windowY: window.scrollY, pane: view === "catalog" ? "catalog" as const : null, paneY: gridRef.current?.scrollTop ?? 0,
     anchor: view === "catalog" && gridRef.current ? firstVisibleAnchor("catalog", gridRef.current) : null,
   });
+  const detailOpener = useRef<ReturnType<typeof namedControl>>(null);
+  // The page under the detail draws its cards anew, so the one that opened it is found by its name.
+  useEffect(() => {
+    const opener = detailOpener.current;
+    if (catalogueDetail || !opener) return;
+    detailOpener.current = null;
+    const frame = window.requestAnimationFrame(() => {
+      if (document.activeElement === document.body) opener()?.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [catalogueDetail]);
   const openCatalogueDetail = (
     target: Omit<CatalogueDetailTarget, "type"> & { type: string },
     initialSources?: Stream[],
@@ -3950,6 +3971,7 @@ export function App() {
     navigated.current = true;
     if (!catalogueDetail) {
       detailReturn.current = sectionPlace();
+      detailOpener.current = namedControl(document.activeElement);
       detailStack.current = [];
     } else if (!options?.keepStack) detailStack.current = [];
     pendingCatalogueScroll.current = 0;

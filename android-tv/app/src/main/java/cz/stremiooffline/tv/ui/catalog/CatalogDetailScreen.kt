@@ -347,6 +347,8 @@ fun CatalogDetailScreen(
   // Streams belong to a video; a series asks for nothing until an episode is chosen.
   val streamVideoId = if (isSeries) pick.selectedVideo?.id else meta.id
   val streamsKey = streamVideoId?.let { "$streamType:$it" }
+  // Without the title a series has no episode either, and nothing could be asked for its sources.
+  val sourcesUnread = pick.sourcesFailed || (pick.titleAway && streamVideoId == null)
   val namedTitle = namedTitle(streamType, meta.id, pick.selectedVideo).takeIf { args.backend.catalogue }
   // The key the title's own position (and the source it was played from) is stored under.
   val progressKey = ProgressKey.of(streamType, meta.id, pick.selectedVideo?.id)
@@ -360,10 +362,13 @@ fun CatalogDetailScreen(
   // metadata waits for the settings it takes its language from.
   LaunchedEffect(args.meta.id, pick.titleRetry) {
     pick.titleAway = false
+    pick.titleReading = args.backend.catalogue && access.catalogueCalls
     // Reading the same title again keeps what the viewer has opened and chosen meanwhile.
     if (pick.titleShown != args.meta.id) {
       pick.titleShown = args.meta.id
       pick.episodeChosen = false
+      // The episode of the title before would keep its sources, and Play would start them.
+      pick.selectedVideo = null
       // Back to an earlier title must not keep the one it left when its metadata cannot be read.
       meta = args.meta
       save.queuedSourceId = null
@@ -408,6 +413,7 @@ fun CatalogDetailScreen(
           .getOrNull()
       }
       val detail = metaJob.await()
+      pick.titleReading = false
       if (detail != null) meta = mergeMeta(args.meta, detail)
       addons = addonsJob.await()
       librariesJob.await()?.let { save.libraries = it; save.librariesLoaded = true }
@@ -595,7 +601,12 @@ fun CatalogDetailScreen(
     }
   }
 
-  WhenServerReturns(api, args.meta.id to streamsKey, pick.titleAway || pick.sourcesAway) {
+  WhenServerReturns(
+    api,
+    args.meta.id to streamsKey,
+    away = pick.titleAway || pick.sourcesAway,
+    read = pick.titleRead && pick.sourcesRead,
+  ) {
     if (pick.titleAway) {
       pick.titleRetry += 1
       titleStatus.reload()
@@ -1161,7 +1172,7 @@ fun CatalogDetailScreen(
       notice(null)
       pick.closeToPlay = true
       pick.sourcesOpen = true
-    } else if (pick.sourcesFailed) {
+    } else if (sourcesUnread) {
       notice(texts.sourcesFailed, CatalogNotice.Failure)
     } else if (pick.localStreams.isEmpty()) {
       notice(if (offered.isEmpty()) texts.noSources else texts.torrent, CatalogNotice.Failure)
@@ -1330,10 +1341,10 @@ fun CatalogDetailScreen(
 
   /** Selecting an episode drops the list, the queued state and any message at once. */
   fun selectVideo(video: VideoDto) {
+    pick.episodeChosen = true
     if (video.id == pick.selectedVideo?.id) return
     cancelPendingPlay()
     pick.selectedVideo = video
-    pick.episodeChosen = true
     pick.selectedStream = null
     pick.pickedStream = false
     pick.chosenInPanel = false
@@ -1545,7 +1556,7 @@ fun CatalogDetailScreen(
         sources = {
           FocusButton(
             // A lookup that failed counted nothing, so it must not read as "none".
-            text = if (pick.sourcesFailed && rows.isEmpty()) stringResource(R.string.sources_heading)
+            text = if (sourcesUnread && rows.isEmpty()) stringResource(R.string.sources_heading)
             else stringResource(R.string.tv_sources_count, rows.size.toString()),
             onClick = {
               cancelPendingPlay()
@@ -1723,7 +1734,7 @@ fun CatalogDetailScreen(
           preferredLanguage = settings.audioLanguage,
         )
       }
-      val shown = message ?: texts.sourcesFailed.takeIf { pick.sourcesFailed && rows.isEmpty() && !pick.sourcesOpen }
+      val shown = message ?: texts.sourcesFailed.takeIf { sourcesUnread && rows.isEmpty() && !pick.sourcesOpen }
       if (shown != null) {
         Text(
           shown,
@@ -1823,11 +1834,14 @@ fun CatalogDetailScreen(
         asking = anyAsking,
         // A failure only stands in for the list when there is nothing to show: a nonempty filtered
         // list is never hidden by a group that failed, which stays a note beside the rows instead.
-        failed = (pick.sourcesFailed || remoteFailed) && rows.isEmpty(),
+        failed = (sourcesUnread || remoteFailed) && rows.isEmpty(),
         notices = notices,
         emptyText = emptyText,
         failureText = if (remoteFailed && rows.isEmpty()) remoteFailureText(remoteFailedLabels) else texts.sourcesFailed,
-        onRetry = { pick.sourcesRetry++ },
+        onRetry = {
+          if (pick.titleAway) pick.titleRetry++
+          pick.sourcesRetry++
+        },
         retryTag = TagCatalogRetry,
         filters = if (totalSources > 1) chips else emptyList(),
         onFilterSelect = { chip, key ->
@@ -2378,6 +2392,9 @@ private class SourcePickState {
   var sourcesAway by mutableStateOf(false)
   var titleAway by mutableStateOf(false)
   var titleShown: String? = null
+  var titleReading by mutableStateOf(false)
+  val titleRead get() = !titleReading && !titleAway
+  val sourcesRead get() = sourcesLoaded && pendingSources == 0 && !localLoading && !sourcesFailed
   /** The viewer picked this episode; reading the title again must not move them off it. */
   var episodeChosen = false
   /** A part of the lookup was lost with the server, rather than answered with nothing. */

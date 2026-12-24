@@ -74,6 +74,8 @@ export function HomeLayoutSettings({ disabled = false, onError }: { disabled?: b
    *  arrangement, hidden rows and feeds stay the server's canonical answer. */
   const save = (next: HomeLayoutDraft) => {
     setDraft(next);
+    // A retry now would read the arrangement from before this change; the save reads it back itself.
+    setFailed(false);
     pending.current = next;
     if (timer.current) clearTimeout(timer.current);
     const token = ++sequence.current;
@@ -91,6 +93,7 @@ export function HomeLayoutSettings({ disabled = false, onError }: { disabled?: b
     pending.current = null;
     const token = ++sequence.current;
     setDraft({ order: [], hidden: [], feeds: [] });
+    setFailed(false);
     api.updateSettings({ homeLayout: null })
       .then(() => { if (token === sequence.current) return load(token); }, (error) => report.current(error))
       .catch(() => undefined);

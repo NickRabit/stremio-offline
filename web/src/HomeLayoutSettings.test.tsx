@@ -64,8 +64,15 @@ describe("HomeLayoutSettings", () => {
     await flushSave();
     expect(host.textContent).toContain("could not be loaded");
     expect(labels()).toEqual(before);
+    await act(async () => { host.querySelectorAll<HTMLInputElement>(".home-layout-switch input")[1]!.click(); });
+    expect(host.textContent, "a retry would undo the change being saved").not.toContain("could not be loaded");
+    homeLayout.mockRejectedValueOnce(new Error("offline"));
+    await flushSave();
+    const reads = homeLayout.mock.calls.length;
+    homeLayout.mockResolvedValueOnce({ ...layout(), rows: layout().rows.slice(0, 2) });
     await act(async () => { [...host.querySelectorAll("button")].find((button) => button.textContent === "Try again")!.click(); });
-    expect(host.textContent).not.toContain("could not be loaded");
+    expect(homeLayout.mock.calls.length).toBe(reads + 1);
+    expect(labels()).toHaveLength(2);
   });
 
   it("shows the because row's built-in label", async () => {
