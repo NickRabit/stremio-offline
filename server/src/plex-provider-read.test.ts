@@ -717,6 +717,25 @@ test("a page of a Plex section that keeps failing costs one request each time", 
   assert.deepEqual(starts(made), [0, 200, 200, 200, 400]);
 });
 
+test("an interrupted Plex scan is resumed while it makes progress, for an hour at most", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  let failAt = 200;
+  const made = bigSection(() => 2_000, (start) => {
+    if (start === failAt) throw new MediaServerError("unavailable", "down");
+  });
+  const ask = () => made.provider.heldTitles!("token", "account", films, "movie", [{ tmdb: "2000" }]);
+  // One page every nine minutes: long past ten minutes in all, never ten minutes idle.
+  for (failAt = 200; failAt <= 1_200; failAt += 200) {
+    await assert.rejects(ask(), { code: "unavailable" });
+    t.mock.timers.tick(9 * 60_000);
+  }
+  assert.equal(starts(made).filter((start) => start === 0).length, 1);
+  t.mock.timers.tick(7 * 60_000);
+  failAt = -1;
+  assert.deepEqual(await ask(), ["2000"]);
+  assert.equal(starts(made).filter((start) => start === 0).length, 2, "an hour after it began it starts over");
+});
+
 test("an interrupted Plex scan starts again when the section changed meanwhile", async () => {
   let total = 500;
   let broken = true;

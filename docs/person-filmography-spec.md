@@ -224,7 +224,9 @@ credits up there:
    the background, where it would take request slots from browsing and playback.
 
 An index row is not read again to prove it, so a title added to or removed from
-Plex can take up to twenty minutes to show.
+Plex can take up to twenty minutes to show, or longer in a section read over
+several requests. Such a reading is dropped after ten idle minutes, and an hour
+after it began at the latest.
 
 ### Cache
 

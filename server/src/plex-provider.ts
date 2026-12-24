@@ -37,6 +37,8 @@ const STREAM_PATH = /^\/library\/streams\/\d{1,20}$/;
 const PAGE_MAX = 200;
 const INDEX_MAX = 20_000;
 const INDEX_TTL_MS = 10 * 60_000;
+/** How long an interrupted index scan may be resumed, counted from its first page. */
+const INDEX_SCAN_MAX_MS = 60 * 60_000;
 const METADATA_TTL_MS = 2_000;
 const METADATA_CACHE_MAX = 32;
 const ITEM_TYPES_MAX = 4_096;
@@ -153,8 +155,9 @@ interface IndexEntry {
   at: number;
 }
 
-/** The pages an interrupted scan had read; `at` is when its first page was asked for. */
+/** The pages an interrupted scan had read; `at` is when it read the last of them. */
 interface PartialIndex extends IndexEntry {
+  startedAt: number;
   next: number;
   read: number;
   total: number;
@@ -1001,9 +1004,9 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
   ): Promise<IndexEntry | undefined> {
     const target: ProviderTarget = { kind: "library", id: library.remoteId };
     let partial = partialIndexes.get(key);
-    if (partial && Date.now() - partial.at > INDEX_TTL_MS) partial = undefined;
+    if (partial && (Date.now() - partial.at > INDEX_TTL_MS || Date.now() - partial.startedAt > INDEX_SCAN_MAX_MS)) partial = undefined;
     let ids = partial?.ids ?? new Map<string, string[]>();
-    let at = partial?.at ?? Date.now();
+    let startedAt = partial?.startedAt ?? Date.now();
     let read = partial?.read ?? 0;
     let total = partial?.total;
     let start = partial?.next ?? 0;
@@ -1032,7 +1035,7 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
         partial = undefined;
         partialIndexes.delete(key);
         ids = new Map();
-        at = Date.now();
+        startedAt = Date.now();
         read = 0;
         start = 0;
         total = undefined;
@@ -1062,10 +1065,10 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
       }
       if (page.rawCount === 0) break;
       start += PAGE_MAX;
-      partialIndexes.set(key, { ids, at, next: start, read, total });
+      partialIndexes.set(key, { ids, at: Date.now(), startedAt, next: start, read, total });
     }
     partialIndexes.delete(key);
-    const entry: IndexEntry = { ids, at };
+    const entry: IndexEntry = { ids, at: Date.now() };
     indexes.set(key, entry);
     return entry;
   }
