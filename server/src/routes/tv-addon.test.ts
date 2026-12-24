@@ -351,6 +351,8 @@ const mount = async (options: {
   lookups?: AddonLookupLimiter;
   sourceLookups?: AddonLookupLimiter;
   playerEvents?: AddonLookupLimiter;
+  playerClock?: () => number;
+  onProgress?: (position: number) => void;
   remoteArtLookups?: AddonLookupLimiter;
   remoteEpisodesDeadlineMs?: number;
   remoteStreams?: TvAddonDeps["remoteStreams"];
@@ -797,7 +799,9 @@ const mount = async (options: {
     addonUse,
     recordProgress: async (req, body, recordOptions) => {
       progress.push({ userId: currentUser(req)?.id, body, trackers: recordOptions?.trackers });
+      options.onProgress?.(Number(body.position));
     },
+    ...(options.playerClock ? { playerClock: options.playerClock } : {}),
     ...(options.playerEvents ? { playerEvents: options.playerEvents } : {}),
     addonCatalog: async (addon, type, id, extra, signal) => {
       addonCatalogCalls.push({ addon, type, id, extra, signal });
@@ -4804,17 +4808,18 @@ test("a player event is kept for the link's account under the app's own key", as
   assert.equal(await sendEvent(link, "series", "tt2:1:2", "stop", 700), true);
   assert.deepEqual(harness.progress, [
     { userId: ADULT, trackers: false, body: {
-      key: "movie:tt1", title: "Heat", addonKey: "cat", poster: "https://img.example/p.jpg", position: 600, duration: 6_000, final: false,
+      key: "movie:tt1", title: "Heat", poster: "https://img.example/p.jpg", position: 600, duration: 6_000, final: false,
     } },
     { userId: ADULT, trackers: false, body: {
-      key: "series:tt2:1:2", title: "The Show · S1 · E2", addonKey: "cat", poster: "https://img.example/p.jpg",
+      key: "series:tt2:1:2", title: "The Show · S1 · E2", poster: "https://img.example/p.jpg",
       series: { id: "tt2", name: "The Show", season: 1, episode: 2 }, position: 700, duration: 6_000, final: true,
     } },
   ]);
 });
 
 test("events that would erase or falsely finish a title are left out", async (t) => {
-  const harness = await mount({ titleMeta: async () => named("Heat") });
+  let now = 0;
+  const harness = await mount({ titleMeta: async () => named("Heat"), playerClock: () => now });
   t.after(harness.close);
   harness.addons.push(catalogueAddon("cat", "Cat", [ADULT]));
   const link = await issue(harness, ADULT);
@@ -4829,6 +4834,7 @@ test("events that would erase or falsely finish a title are left out", async (t)
   assert.deepEqual(harness.progress, []);
   await sendEvent(link, "movie", "tt1", "stop", 20);
   await sendEvent(link, "movie", "tt1", "start", 3_000);
+  now += 2_900_000;
   assert.equal(await sendEvent(link, "movie", "tt1", "stop", 5_900), true);
   assert.equal(harness.progress.length, 1);
 });
@@ -4902,37 +4908,92 @@ test("a link revoked during the title lookup writes nothing, and a flood is refu
   assert.equal((await fetch(playerUrl(link, "movie", "tt1", "pause", 600))).status, 429);
 });
 
-test("opening a film at the client's own older position writes nothing until it plays on", async (t) => {
-  const harness = await mount({ titleMeta: async () => named("Heat") });
+const playing = async (t: { after(fn: () => unknown): void }, over: { id?: string; type?: string; key?: string; path?: string } = {}) => {
+  let now = 1_000_000;
+  let stamp = 0;
+  const harness: Harness = await mount({
+    titleMeta: async () => named("Heat"), playerClock: () => now, onProgress: (position) => keep(position),
+  });
   t.after(harness.close);
-  harness.addons.push(catalogueAddon("cat", "Cat", [ADULT]));
+  if (!over.path) harness.addons.push(catalogueAddon("cat", "Cat", [ADULT]));
   const link = await issue(harness, ADULT);
-  const event = (action: string, seconds: number) => sendEvent(link, "movie", "tt1", action, seconds);
-  assert.equal(await event("start", 0), false);
-  assert.equal(await event("start", 1_200), false, "the jump to the remembered place");
-  assert.equal(await event("pause", 1_205), false);
-  assert.equal(await event("stop", 1_205), false);
-  assert.equal(await event("stop", 1_205), false, "a repeated stop");
-  assert.equal(harness.progress.length, 0);
-  assert.equal(await event("start", 1_200), false);
-  assert.equal(await event("pause", 1_800), true);
-  assert.equal(await event("start", 1_190), true, "a seek back in a film that plays");
-  assert.equal(await event("stop", 1_200), true);
-  assert.deepEqual(harness.progress.map(({ body }) => body.position), [1_800, 1_190, 1_200]);
+  const keep = (position: number) => harness.personalData.set(ADULT, { progress: { [over.key ?? "movie:tt1"]: {
+    position, duration: 6_000, title: "Heat", path: over.path, updatedAt: `write-${stamp += 1}`,
+  } } });
+  let written = 0;
+  return {
+    harness,
+    app: keep,
+    forget: () => harness.personalData.set(ADULT, {}),
+    wait: (seconds: number) => { now += seconds * 1000; },
+    /** Sends an event and answers the position it left in the store, if it wrote one. */
+    tv: async (action: string, position: number, duration = 6_000) => {
+      await sendEvent(link, over.type ?? "movie", over.id ?? "tt1", action, position, duration);
+      if (harness.progress.length === written) return undefined;
+      written = harness.progress.length;
+      return harness.progress.at(-1)!.body.position;
+    },
+  };
+};
+
+test("opening a film at the client's own older position writes nothing until it plays on", async (t) => {
+  const { app, wait, tv } = await playing(t);
+  app(3_600);
+  assert.equal(await tv("start", 0), undefined);
+  wait(2);
+  assert.equal(await tv("start", 1_200), undefined, "the jump to the remembered place");
+  wait(5);
+  assert.equal(await tv("pause", 1_205), undefined);
+  assert.equal(await tv("stop", 1_205), undefined);
+  assert.equal(await tv("stop", 1_205), undefined, "a repeated stop");
+  assert.equal(await tv("start", 0), undefined);
+  wait(3);
+  assert.equal(await tv("stop", 1_200), undefined, "a jump nobody announced");
+  assert.equal(await tv("start", 1_200), undefined);
+  wait(600);
+  assert.equal(await tv("pause", 1_800), 1_800);
+  assert.equal(await tv("start", 1_190), 1_190, "a seek back in a film that plays");
+  assert.equal(await tv("stop", 1_200), 1_200);
+});
+
+test("a player left open on the TV does not take back what the app went on with", async (t) => {
+  const { app, wait, tv } = await playing(t);
+  await tv("start", 600);
+  wait(600);
+  assert.equal(await tv("pause", 1_200), 1_200);
+  app(3_600);
+  assert.equal(await tv("stop", 1_200), undefined);
+  await tv("start", 1_200);
+  app(3_700);
+  wait(1_500);
+  assert.equal(await tv("stop", 2_700), 2_700, "the TV really played on, so it is the newest");
 });
 
 test("a film continued elsewhere after the TV was switched off is opened anew", async (t) => {
-  const harness = await mount({ titleMeta: async () => named("Heat") });
-  t.after(harness.close);
-  harness.addons.push(catalogueAddon("cat", "Cat", [ADULT]));
-  const link = await issue(harness, ADULT);
-  assert.equal(await sendEvent(link, "movie", "tt1", "pause", 1_200), true);
-  harness.personalData.set(ADULT, { progress: { "movie:tt1": {
-    position: 3_600, duration: 6_000, title: "Heat", updatedAt: new Date(Date.now() + 5_000).toISOString(),
-  } } });
-  assert.equal(await sendEvent(link, "movie", "tt1", "start", 1_200), false);
-  assert.equal(await sendEvent(link, "movie", "tt1", "stop", 1_205), false);
-  assert.equal(harness.progress.length, 1);
+  const { app, wait, tv } = await playing(t);
+  await tv("start", 600);
+  wait(600);
+  assert.equal(await tv("pause", 1_200), 1_200);
+  app(3_600);
+  wait(3_600);
+  assert.equal(await tv("start", 0, 0), undefined, "before the client knows the length");
+  wait(2);
+  assert.equal(await tv("start", 1_200), undefined);
+  wait(5);
+  assert.equal(await tv("stop", 1_205), undefined);
+});
+
+test("a library title finished in the app does not come back from the TV", async (t) => {
+  for (const [type, id, file] of [["movie", "tt1", "Heat.mkv"], ["series", "tt2:1:2", "Show.S01E02.mkv"]] as const) {
+    const { forget, wait, tv } = await playing(t, { type, id, key: `${type}:${id}`, path: `${LIBRARY}/${file}` });
+    await tv("start", 600);
+    wait(600);
+    assert.equal(await tv("pause", 1_200), 1_200);
+    forget();
+    wait(4_000);
+    assert.equal(await tv("start", 1_200), undefined);
+    assert.equal(await tv("stop", 1_205), undefined);
+  }
 });
 
 test("a metadata outage keeps the known title, and an addon lost meanwhile writes nothing", async (t) => {

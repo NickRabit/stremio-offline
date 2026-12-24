@@ -556,6 +556,7 @@ export interface TvAddonDeps extends RouteContext {
   /** Opening a title has its own budget: a search across many rows must not close the film. */
   sourceLookups?: AddonLookupLimiter;
   playerEvents?: AddonLookupLimiter;
+  playerClock?: () => number;
   /** The remote poster budget, separate from `lookups` (tests pass their own). */
   remoteArtLookups?: AddonLookupLimiter;
   /** Titles a remote row showed under an IMDb id, so the source lookup for that id can ask
@@ -2982,8 +2983,8 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     const key = `${type}:${id}`;
     const previous = (store.userData(install.id).progress as Record<string, StoredProgress> | undefined)?.[key];
     const addonKeyOf = (titleId: string) => {
-      const addons = mirroredAddons(install);
-      const owner = imdb ? addons.find((addon) => supports(addon, "meta", type, titleId)) : ownerOfId(addons, type, titleId);
+      // A title with an IMDb number belongs to no single addon.
+      const owner = imdb ? undefined : ownerOfId(mirroredAddons(install), type, titleId);
       return owner ? { addonKey: owner.key } : {};
     };
     if (type === "movie" || numbers) {
@@ -3023,27 +3024,39 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
 
   /** One playing of a title in a client. The client opens it at the position it remembers itself,
    *  which may be older than the app's, so nothing is written until playback has moved from there. */
-  interface ClientPlay { base: number; openedAt: number; seenAt: number; moved: boolean; closed: boolean }
+  interface ClientPlay {
+    base: number;
+    last: number;
+    lastAt: number;
+    openedAt: number;
+    moved: boolean;
+    closed: boolean;
+    /** What the app kept about the title when this play last looked. */
+    kept?: string;
+  }
+  const playerClock = deps.playerClock ?? Date.now;
   const clientPlays = new Map<string, ClientPlay>();
-  const openPlay = (playKey: string, base: number, moved: boolean): ClientPlay => {
-    const now = Date.now();
-    const play = { base, openedAt: now, seenAt: now, moved, closed: false };
+  const openPlay = (playKey: string, base: number, moved: boolean, kept?: string, openedAt = playerClock()): ClientPlay => {
+    const play = { base, last: base, lastAt: openedAt, openedAt, moved, closed: false, kept };
     clientPlays.delete(playKey);
     clientPlays.set(playKey, play);
     if (clientPlays.size > ADDON_PLAY_LIMIT) clientPlays.delete(clientPlays.keys().next().value!);
     return play;
   };
-  /** Whether the app kept something about the title after `since`: another device went on with it. */
-  const keptSince = (userId: string, played: ProgressReport, since: number): boolean => {
+  /** What the app keeps about a title now. A change this link did not make is another device
+   *  that went on with the title, finished it or forgot it. */
+  const keptPrint = (userId: string, played: ProgressReport): string => {
     const data = store.userData(userId);
-    const times = Object.entries((data.progress ?? {}) as Record<string, StoredProgress>)
-      .filter(([key, row]) => key === played.key || (played.path && row.path === played.path)
-        || (played.series && row.series?.id === played.series.id))
-      .map(([, row]) => row.updatedAt);
     const markers = data.watchedSeries as Record<string, WatchedMarker> | undefined;
     const finished = data.watchedTitles as Record<string, { finishedAt: string }> | undefined;
-    times.push(markers?.[played.series?.id]?.updatedAt ?? "", finished?.[played.key]?.finishedAt ?? "");
-    return times.some((time) => Date.parse(time) > since);
+    return JSON.stringify([
+      Object.entries((data.progress ?? {}) as Record<string, StoredProgress>)
+        .filter(([key, row]) => key === played.key || (played.path && row.path === played.path)
+          || (played.series && row.series?.id === played.series.id))
+        .map(([key, row]) => [key, row.updatedAt]).sort(),
+      markers?.[played.series?.id]?.updatedAt,
+      finished?.[played.key]?.finishedAt,
+    ]);
   };
 
   // One link's events are written in the order they came: a slow title lookup must not let the
@@ -3085,34 +3098,36 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     if (store.prefs(install.id).trackProgress === false) return done(false);
     const recorded = await inOrder(sid, async () => {
       const playKey = `${sid}\0${type}\0${id}`;
+      const providers = providerSet(install);
+      const played = await playedTitle(install, type, id);
+      const current = readAddonInstallation(store, bearer);
+      if (!played || !current || current.id !== install.id || !readAddonInstallationAccount(store, current)
+        || providerSet(current) !== providers) return false;
+      const kept = keptPrint(install.id, played);
       let play = clientPlays.get(playKey);
-      if (action === "start" && (!play || play.closed || (!play.moved && Date.now() - play.openedAt < ADDON_PLAYER_SETTLE_MS))) {
-        openPlay(playKey, position, false);
+      if (action === "start" && (!play || play.closed || play.kept !== kept
+        || (!play.moved && playerClock() - play.openedAt < ADDON_PLAYER_SETTLE_MS))) {
+        openPlay(playKey, position, false, kept);
         return false;
       }
       // A pause or a stop with no start before it belongs to a film running since before a restart.
-      play ??= openPlay(playKey, position, true);
-      const lastSeen = play.seenAt;
-      play.seenAt = Date.now();
+      if (!play) play = openPlay(playKey, position, true, kept);
+      // Another device went on meanwhile: only what the TV plays from here on counts.
+      else if (play.kept !== kept) play = openPlay(playKey, play.last, false, kept, play.lastAt);
+      const elapsed = (playerClock() - play.openedAt) / 1000;
+      // Right after opening, further than anybody could have watched is the client's own jump.
+      if (!play.moved && elapsed * 1000 < ADDON_PLAYER_SETTLE_MS && !play.closed
+        && Math.abs(position - play.base) > elapsed * 3 + PROGRESS_MIN_SECONDS) play.base = position;
+      play.last = position;
+      play.lastAt = playerClock();
       play.moved ||= Math.abs(position - play.base) >= PROGRESS_MIN_SECONDS;
       if (action === "stop") play.closed = true;
       // The very beginning is not worth keeping, and a seek near the end is not a film watched
       // to the end: only leaving it there is.
       if (!play.moved || !(duration > 0) || position < PROGRESS_MIN_SECONDS) return false;
       if (action !== "stop" && position / duration > PROGRESS_DONE) return false;
-      const providers = providerSet(install);
-      const played = await playedTitle(install, type, id);
-      const current = readAddonInstallation(store, bearer);
-      if (!played || !current || current.id !== install.id || !readAddonInstallationAccount(store, current)
-        || providerSet(current) !== providers) return false;
-      // A TV switched off in the middle of a film never said stop. When another device went on
-      // with it since, this start opens it anew.
-      if (action === "start" && keptSince(install.id, played, lastSeen)) {
-        openPlay(playKey, position, false);
-        return false;
-      }
-      await deps.recordProgress(req, { ...played, position, duration, final: action === "stop" }, { trackers: false });
-      play.seenAt = Date.now();
+      await deps.recordProgress(req, { ...played, position, duration, final: action === "stop" }, { trackers: false, inheritAddon: false });
+      play.kept = keptPrint(install.id, played);
       return true;
     });
     done(recorded);

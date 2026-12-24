@@ -205,8 +205,9 @@ export interface TitleArtworkOptions {
  *  the store itself, so exactly one place applies the permission rules. */
 export interface PersonalApi {
   /** Writes one position for the request's account, by the rules of `POST /api/progress`. With
-   *  `trackers: false` a finished title is not passed on to the account's linked trackers. */
-  recordProgress(req: express.Request, body: ProgressReport, options?: { trackers?: boolean }): Promise<void>;
+   *  `trackers: false` a finished title is not passed on to the account's linked trackers;
+   *  with `inheritAddon: false` a row names only the addon the body names. */
+  recordProgress(req: express.Request, body: ProgressReport, options?: { trackers?: boolean; inheritAddon?: boolean }): Promise<void>;
   progressRows(req: express.Request, options?: ProgressRowOptions): Promise<ProgressPage>;
   libraryResumeItems(req: express.Request, options?: ResumeRowOptions): Promise<ResumePage>;
   titleArtwork(req: express.Request, identity: ResumeIdentity, options?: TitleArtworkOptions): Promise<TitleArtwork>;
@@ -1182,7 +1183,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     res.set("Cache-Control", "no-store");
     res.json(watchedTitleAnswer(dataOf(req), kind, titleId, ids));
   }));
-  const recordProgress: PersonalApi["recordProgress"] = async (req, body, { trackers = true } = {}) => {
+  const recordProgress: PersonalApi["recordProgress"] = async (req, body, { trackers = true, inheritAddon = true } = {}) => {
     // With tracking switched off the position is written nowhere.
     if (!prefsOf(req).trackProgress) return;
     const sent = storedProgressKey(String(body.key ?? "").trim());
@@ -1307,7 +1308,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
         // to an addon answer stops claiming the library file it used to be played from.
         path: source ? filePath : previous?.path,
         poster: posterOf(body.poster) ?? previous?.poster,
-        addonKey: typeof body.addonKey === "string" ? body.addonKey : previous?.addonKey,
+        addonKey: typeof body.addonKey === "string" ? body.addonKey : inheritAddon ? previous?.addonKey : undefined,
         series: reportedSeries(key, title, body.series) ?? boundSeries,
         ...(writer ? { remote: writer } : {}),
         ...(source ? { stableKey: source } : previous?.stableKey ? { stableKey: previous.stableKey } : {}),
