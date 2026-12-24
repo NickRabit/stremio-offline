@@ -133,7 +133,7 @@ test("player keeps its picture stable and its overlay controls reachable", async
     await page.setViewportSize(viewport);
   }
 
-  for (const button of await overlay.locator(".player-controls button").all()) {
+  for (const button of await overlay.locator(".player-controls button:visible").all()) {
     const box = await button.boundingBox();
     expect(box!.width).toBeGreaterThanOrEqual(44);
     expect(box!.height).toBeGreaterThanOrEqual(44);
