@@ -140,22 +140,22 @@ for (const [held, viewport] of [["upright", { width: 390, height: 664 }], ["side
     await resting();
 
     await page.evaluate(() => {
-      const state = window as typeof window & { frames?: { bar: number; list: number | null }[] };
+      const state = window as typeof window & { backFrames?: { bar: number; list: number | null }[] };
       window.addEventListener("popstate", () => {
-        state.frames = [];
+        state.backFrames = [];
         const look = () => {
           const list = document.querySelector(".poster-grid");
-          state.frames!.push({
+          state.backFrames!.push({
             bar: Math.round(document.querySelector(".topbar")!.getBoundingClientRect().bottom),
             list: list && Math.round(list.getBoundingClientRect().top),
           });
-          if (state.frames!.length < 40) requestAnimationFrame(look);
+          if (state.backFrames!.length < 40) requestAnimationFrame(look);
         };
         requestAnimationFrame(look);
       }, { once: true });
     });
     await page.goBack();
-    const frames = () => page.evaluate(() => (window as typeof window & { frames?: { bar: number; list: number | null }[] }).frames ?? []);
+    const frames = () => page.evaluate(() => (window as typeof window & { backFrames?: { bar: number; list: number | null }[] }).backFrames ?? []);
     await expect.poll(async () => (await frames()).length).toBe(40);
     const seen = await frames();
     expect(Math.max(...seen.map((frame) => frame.bar))).toBeLessThanOrEqual(0);
