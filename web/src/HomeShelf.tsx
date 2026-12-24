@@ -152,7 +152,7 @@ export const HomeShelf = memo(function HomeShelf({ row, title, state, shape, act
   const target = showAllTarget(row, state.hasMore);
   // The last refresh failed, but the cards from before are still here.
   const stale = state.status === "error" && state.items.length > 0;
-  const partial = stale || (state.status !== "error" && state.partial === true);
+  const partial = (stale && row !== "because") || (state.status !== "error" && state.partial === true);
   const mark = t(stale ? "home.rowFailed" : "home.partial");
 
   return <section className="home-row" data-row={row}>

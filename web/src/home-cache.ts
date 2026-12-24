@@ -180,7 +180,7 @@ export function readHomeCache(account: string): CachedHome | null {
 export function writeHomeCache(account: string, order: HomeOrderEntry[], rows: HomeRows): void {
   try {
     const storedRows = Object.fromEntries(Object.entries(rows).flatMap(([id, row]) =>
-      row && (row.items.length > 0 || row.status === "ok")
+      row && (row.items.length > 0 || row.status === "ok" || row.settled)
         ? [[id, {
             items: row.items,
             hasMore: row.hasMore,

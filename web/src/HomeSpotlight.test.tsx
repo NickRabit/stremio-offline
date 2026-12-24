@@ -217,7 +217,9 @@ describe("HomeSpotlight pictures", () => {
     expect(host.querySelectorAll(".home-spotlight-slide")).toHaveLength(5);
     await render(many, { resume: { ...states.resume!, status: "loading", request: 2 } });
     expect(host.querySelectorAll(".home-spotlight-slide")).toHaveLength(5);
-    await render(many, { resume: { ...states.resume!, request: 2 } });
+    await render(many, { resume: { ...states.resume!, status: "error", request: 2 } });
+    expect(host.querySelectorAll(".home-spotlight-slide")).toHaveLength(5);
+    await render(many, { resume: { ...states.resume!, request: 3 } });
     expect(host.querySelectorAll(".home-spotlight-slide")).toHaveLength(6);
   });
 
@@ -249,8 +251,10 @@ describe("HomeSpotlight pictures", () => {
     };
     await swipe([300, 100], [200, 110]);
     expect(activeTitle()).toBe("B");
+    host.querySelector<HTMLButtonElement>(".home-spotlight-slide.active")!.focus();
     await swipe([200, 100], [300, 110]);
     expect(activeTitle()).toBe("A");
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("A");
     expect(cardActions.open).not.toHaveBeenCalled();
     // Chrome sends no click after a longer swipe, so the next one may be the keyboard's.
     const key = new MouseEvent("click", { bubbles: true, detail: 0 });

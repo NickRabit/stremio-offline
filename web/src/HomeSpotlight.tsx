@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type JSX } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type JSX } from "react";
 import { ChevronLeft, ChevronRight, Pause, Play } from "lucide-react";
 import type { HomeRowId } from "../../server/src/home";
 import type { HomeRows } from "./home-state";
@@ -31,7 +31,7 @@ export function HomeSpotlight({ rows, states, actions, resumePlays, onVisible }:
   const answered = useRef(new Map<HomeRowId, number>());
   for (const row of rows) {
     const state = states[row];
-    if (state && state.status !== "loading") answered.current.set(row, state.request);
+    if (state?.status === "ok") answered.current.set(row, state.request);
   }
   const answers = rows.map((row) => answered.current.get(row) ?? 0).join(",");
   const [failure, setFailure] = useState({ answers, urls: [] as string[] });
@@ -105,6 +105,14 @@ export function HomeSpotlight({ rows, states, actions, resumePlays, onVisible }:
     return () => window.clearInterval(timer);
     // The shown slide is a dependency, so one just chosen by hand gets its full time.
   }, [paused, awaiting, slides.length, activeIndex]);
+
+  // A slide that gave way must not keep the focus: Enter would open a title nobody sees.
+  const shownKey = slides[activeIndex]?.key;
+  useLayoutEffect(() => {
+    const focus = document.activeElement;
+    if (!section.current?.contains(focus) || !focus!.matches(".home-spotlight-slide:not(.active)")) return;
+    section.current.querySelector<HTMLElement>(".home-spotlight-slide.active")?.focus({ preventScroll: true });
+  }, [shownKey]);
 
   if (!slides.length) {
     return settled ? null : <section className="home-spotlight home-spotlight-pending" aria-hidden="true"/>;

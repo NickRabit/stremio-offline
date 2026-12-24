@@ -866,6 +866,9 @@ describe("Home after a refresh that failed", () => {
   it("never draws an error for Because you watched", async () => {
     await render({ rows: allEmpty({ because: rowState({ status: "error" }), resume: rowState({ items: [resumeFile()] }) }) });
     expect(row("because")).toBeNull();
+    await render({ rows: allEmpty({ because: rowState({ status: "error", settled: true, items: [becauseCard()] }) }) });
+    expect(row("because")!.querySelectorAll(".home-card")).toHaveLength(1);
+    expect(row("because")!.querySelector(".home-partial")).toBeNull();
   });
 
   it("keeps the confirm chip on its last known count", async () => {
