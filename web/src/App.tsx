@@ -66,7 +66,8 @@ import { rankByTitle } from "./title-match";
 import { CandidatePool, suggest, type Suggestion } from "./search-suggestions";
 import { galleryPayload, gridArt, localizedDownloadTitle, mergeMetaDetail } from "./meta";
 import { resumeVideo, type ResumeTarget } from "./resume-target";
-import { emptyViews, prefsFor, pushRecentCatalog, scopeOf, withCatalog, withDownloads, withExtra, withLibrary } from "./views";
+import { emptyViews, mergeEarlyCatalog, prefsFor, pushRecentCatalog, scopeOf, withCatalog, withDownloads, withExtra, withLibrary } from "./views";
+import { StartReads } from "./start-reads";
 import { ArtworkProximity } from "./artwork-proximity";
 import { Empty, Nav, Onboarding } from "./app-chrome";
 import { FavoritesView } from "./FavoritesView";
@@ -1411,6 +1412,19 @@ export function App() {
   type ViewsPatch = Partial<Omit<UserViews, "catalog">> & { catalog?: Partial<CatalogViewPrefs> };
   const pendingViews = useRef<ViewsPatch>({});
   const viewsTimer = useRef(0);
+  const startReads = useRef(new StartReads());
+  /** The account's stored choices have been read. Until then the lists on screen are the defaults,
+   *  and writing one of them would replace what is stored. */
+  const viewsKnown = useRef(false);
+  const earlyCatalog = useRef<Partial<CatalogViewPrefs>>({});
+  const takeStoredViews = (next: UserViews) => {
+    const early = earlyCatalog.current;
+    earlyCatalog.current = {};
+    viewsKnown.current = true;
+    viewsRef.current = next;
+    setViews(next);
+    if (Object.keys(early).length) persistCatalogPrefs(mergeEarlyCatalog(next.catalog, early));
+  };
   const queueViews = (patch: ViewsPatch) => {
     const pending = pendingViews.current;
     const catalog = patch.catalog ? { ...pending.catalog, ...patch.catalog } : pending.catalog;
@@ -1425,7 +1439,8 @@ export function App() {
     viewsTimer.current = window.setTimeout(() => {
       const body = pendingViews.current;
       pendingViews.current = {};
-      api.updateViews(body as Partial<UserViews>).then((next) => { viewsRef.current = next; setViews(next); }).catch(fail);
+      const mine = librariesFor.current;
+      api.updateViews(body as Partial<UserViews>).then((next) => { if (mine === librariesFor.current) takeStoredViews(next); }).catch(fail);
     }, 300);
   };
   const persistCatalogPrefs = (patch: Partial<CatalogViewPrefs>) => {
@@ -1436,7 +1451,8 @@ export function App() {
     const next = withCatalog(current, patch);
     viewsRef.current = next;
     setViews(next);
-    queueViews({ catalog: patch });
+    if (viewsKnown.current) queueViews({ catalog: patch });
+    else earlyCatalog.current = { ...earlyCatalog.current, ...patch };
   };
   const persistLibraryPrefs = (next: Partial<LibraryViewPrefs>) => {
     const scope = scopeOf(browsePath, libraryIds);
@@ -2099,23 +2115,28 @@ export function App() {
    *  forgotten -- which is what ends the leak on a shared browser. */
   const loadViews = async () => {
     const mine = librariesFor.current;
-    const visible = await refreshLibraries() ?? [];
+    const [visible] = await Promise.all([
+      refreshLibraries(),
+      startReads.current.run(api.views, (next) => {
+        takeStoredViews(next);
+        // An answer that came late finds the library already open with the defaults.
+        appliedScope.current = "";
+      }),
+    ]);
     if (mine !== librariesFor.current) return;
-    let next = emptyViews();
-    try { next = await api.views(); } catch { /* the defaults stand */ }
     const legacy = legacyLibraryView();
-    if (legacy) {
-      if (Object.keys(next.libraries).length) forgetLegacy();
-      else if (visible.length) {
+    if (legacy && viewsKnown.current) {
+      if (Object.keys(viewsRef.current.libraries).length) forgetLegacy();
+      else if (visible?.length) {
         const libraries = Object.fromEntries(visible.map((library) => [library.id, legacy]));
         try {
-          next = await api.updateViews({ libraries });
+          const next = await api.updateViews({ libraries });
+          if (mine !== librariesFor.current) return;
+          takeStoredViews(next);
           forgetLegacy();
         } catch { /* keep the keys and try again next visit */ }
       }
     }
-    viewsRef.current = next;
-    setViews(next);
     setViewsReady(true);
   };
   useEffect(() => {
@@ -2129,8 +2150,7 @@ export function App() {
       : refresh().catch((error: unknown) => { fail(error); return null; });
     const saves = settingsSaves.current;
     const seq = saves.next();
-    saves.request(seq, api.settings).then(async (next) => {
-      if (!next || !saves.counts(seq)) return;
+    const applySettings = (seq: number, next: Awaited<ReturnType<typeof api.settings>>) => {
       settingsArrived.current = true;
       // Remembered here as well as in the effect: an answer equal to the defaults changes
       // nothing the effect watches, and would otherwise never be kept. The rows are shown in
@@ -2138,6 +2158,10 @@ export function App() {
       setSettings((current: AppSettings) => { const merged = saves.saved(seq, current, next, {}); rememberLayout(merged); return merged; });
       setTilesKnown(true);
       setLocale(next.uiLanguage);
+    };
+    saves.request(seq, api.settings).then(async (next) => {
+      if (!next || !saves.counts(seq)) return;
+      applySettings(seq, next);
       // An install with no catalogue yet keeps its first run on the catalogue's onboarding.
       const nextCatalogs = await loaded;
       const hasCatalogs = Boolean(nextCatalogs?.length);
@@ -2177,13 +2201,29 @@ export function App() {
         }
         navigated.current = true;
       }
-    }).catch((error: unknown) => { if (saves.counts(seq)) { setTilesKnown(true); fail(error); } });
-    api.languages().then(setLanguages).catch(() => undefined);
-    if (!child || childCatalogue) api.sourceProfiles().then(setSourceProfiles).catch(() => setSourceProfiles([]));
+    }).catch((error: unknown) => {
+      if (!saves.counts(seq)) return;
+      setTilesKnown(true);
+      fail(error);
+      // The page on screen stays: a start page opened so late would take somebody away from it.
+      navigated.current = true;
+      if (error instanceof ApiError && (error.status === 401 || error.status === 403)) return;
+      startReads.current.again(async () => {
+        const later = saves.next();
+        return { later, next: await saves.request(later, api.settings) };
+      }, ({ later, next }) => { if (next) applySettings(later, next); });
+    });
+    void startReads.current.run(api.languages, setLanguages);
+    if (!child || childCatalogue) void startReads.current.run(api.sourceProfiles, setSourceProfiles, () => setSourceProfiles([]));
     else setSourceProfiles([]);
     void loadViews();
     return () => {
       saves.reset();
+      startReads.current.reset();
+      viewsKnown.current = false;
+      earlyCatalog.current = {};
+      window.clearTimeout(viewsTimer.current);
+      pendingViews.current = {};
       // A failed answer keeps the list on the page, which must never be another account's.
       librariesFor.current += 1;
       setLibraries([]);
