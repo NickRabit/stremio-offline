@@ -442,7 +442,7 @@ export function App() {
   const [season, setSeason] = useState<number | null>(null);
   const [bulkDownload, setBulkDownload] = useState<{ label: string; title: string; type: string; episodes: Array<{ id: string; season?: number; episode?: number; title?: string }>; media: Record<string, unknown>; exactSource?: { stream: Stream; label: string; preferred: boolean }; detail?: CatalogueDetailTarget } | null>(null);
   const [seriesBulk, setSeriesBulk] = useState<SeriesBulkRequest | null>(null);
-  const [downloads, setDownloads] = useState<DownloadJob[]>([]); const [queueHalt, setQueueHalt] = useState<QueueHalt | null>(null); const [queueWindow, setQueueWindow] = useState<DownloadWindowState | null>(null); const [speedLimitMbps, setSpeedLimitMbps] = useState<number | null>(null); const [busy, setBusy] = useState(false); const [message, setMessage] = useState(""); const [error, setError] = useState(""); const [playerOpen, setPlayerOpen] = useState(false);
+  const [downloads, setDownloads] = useState<DownloadJob[]>([]); const [queueHalt, setQueueHalt] = useState<QueueHalt | null>(null); const [queueWindow, setQueueWindow] = useState<DownloadWindowState | null>(null); const [speedLimitMbps, setSpeedLimitMbps] = useState<number | null>(null); const [busy, setBusy] = useState(false); const [message, setMessage] = useState(""); const [messageWarns, setMessageWarns] = useState(false); const [error, setError] = useState(""); const [playerOpen, setPlayerOpen] = useState(false);
   const [deviceTransfers, setDeviceTransfers] = useState<DeviceTransfer[]>([]);
   const [settings, setSettings] = useState<AppSettings>(() => ({ concurrentDownloads: 1, parallelPerProvider: 1, downloadSegments: 2, uiLanguage: locale(), audioLanguage: "en", secondAudioLanguage: "en", subtitleLanguage: "en", secondSubtitleLanguage: "en", downloadTitleLanguage: "ui", mergeByName: true, streamSort: "recommended", trackProgress: true, showResumeRow: true, upNextAt: "end", skipSegmentsAuto: false, skipBackSubtitles: true, subtitleMenuPreferredOnly: false, libraryAutoScan: true, libraryScanPauseOnDownload: false, secureMode: true, addonRefreshHours: 24, tileSize: "medium", catalogTileShape: "poster", libraryTileShape: "poster", favoritesTileShape: "poster", resumeTileShape: "poster", followingTileShape: "poster", listsTileShape: "poster", homeTileShape: "wide", searchTileShape: "poster", startView: "home", libraryShelf: "resume", realDebridConfigured: false, tmdbConfigured: false, mdblistConfigured: false, ...rememberedLayout() }));
   // Only what the server said is remembered: the guess above must not overwrite the last answer.
@@ -1285,7 +1285,7 @@ export function App() {
   };
   /** The last thing said wins: a success hidden under the error before it would read as another
    *  failure. News from the background leaves an error of the person's own doing in place. */
-  const notify = (text: string, background = false) => { if (!background) setError(""); setMessage(text); clearTimeout(messageTimer.current); messageTimer.current = window.setTimeout(() => setMessage(""), 3200); };
+  const notify = (text: string, background = false, warn = false) => { if (!background) setError(""); setMessage(text); setMessageWarns(warn); clearTimeout(messageTimer.current); messageTimer.current = window.setTimeout(() => setMessage(""), 3200); };
   useEffect(() => {
     if (!session || session.mustChangePassword || session.twoFactorSetupRequired) return;
     let text = "";
@@ -1893,7 +1893,7 @@ export function App() {
       ? null
       : session ? queueDrainNotice(snapshot.drain ?? null, session.username, lastDrainNotified, undefined,
         jobs.some((job) => ["queued", "waiting", "checking", "downloading"].includes(job.status))) : null;
-    if (drainNotice) notify(drainNotice, true);
+    if (drainNotice) notify(drainNotice, true, !Array.isArray(snapshot) && Boolean(snapshot.drain?.failed));
     downloadsSeen.current = true;
     setDownloadsKnown(true);
     jobStatus.current = new Map(jobs.map((job) => [job.id, job.status]));
@@ -5725,7 +5725,7 @@ export function App() {
     {galleryIndex !== null && shownGallery[galleryIndex] && <MediaGallery images={shownGallery} index={galleryIndex} onIndex={setGalleryIndex} onClose={closeGallery}/>}
     {pairLink && !restricted && <PairDeviceDialog session={session!} initialCode={pairLink} onClose={() => setPairLink(null)} onNotify={notify}/>}
     {addToListTitle && !child && <AddToListDialog title={addToListTitle} onClose={() => setAddToListTitle(null)}/>}
-    {(message || error) && <div role={error ? "alert" : "status"} className={`toast ${error ? "error" : ""}`}>{error || message}<button aria-label={t("common.close")} title={t("common.close")} onClick={() => {setError("");setMessage("");}}><X aria-hidden="true"/></button></div>}
+    {(message || error) && <div role={error ? "alert" : "status"} className={`toast ${error ? "error" : messageWarns ? "warn" : ""}`}>{error || message}<button aria-label={t("common.close")} title={t("common.close")} onClick={() => {setError("");setMessage("");}}><X aria-hidden="true"/></button></div>}
   </div>
   </TitleExtrasActions.Provider>
   </PartyProvider>
