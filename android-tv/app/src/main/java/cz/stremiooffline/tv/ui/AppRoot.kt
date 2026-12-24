@@ -344,9 +344,10 @@ class SessionViewModel(
   /** The interface language of this session: /api/auth/me answers it at first, a Settings pick
    *  replaces it. It is the one place the app's language lives, so a locale change cannot
    *  re-apply an older one when the activity is recreated. */
-  fun setLanguage(code: String) {
+  fun setLanguage(code: String, from: ApiClient) {
     val signedIn = state as? SessionState.SignedIn ?: return
-    if (signedIn.language == code) return
+    // A late answer to the account that was here before is not this one's choice.
+    if (signedIn.api !== from || signedIn.language == code) return
     state = signedIn.copy(language = code)
   }
 
@@ -706,7 +707,7 @@ private fun AppContent() {
             }
           },
           onExitApp = { hostActivity?.finish() },
-          onLocale = session::setLanguage,
+          onLocale = { session.setLanguage(it, state.api) },
           onAvatarChanged = session::setAvatar,
         )
       }

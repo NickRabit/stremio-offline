@@ -1797,9 +1797,10 @@ fun PlayerScreen(
       if (tracksOpen && state.error == null) {
         // Either switch rebuilds the player, which then starts where this one stood.
         val switchSound = { toggle: () -> Unit ->
-          val current = absolutePlayerPosition(exoPlayer.currentPosition, state.streamStart)
-          controller.onPlayerPosition(exoPlayer.currentPosition / 1000.0)
-          playerStartAt = current
+          // An answer not in the player yet names its own place; the picture still stands at the old one.
+          val loaded = seat.applied == controller.state.value.revision
+          if (loaded) controller.onPlayerPosition(exoPlayer.currentPosition / 1000.0)
+          playerStartAt = if (loaded) absolutePlayerPosition(exoPlayer.currentPosition, state.streamStart) else null
           startPaused = !wantsPlay
           toggle()
         }

@@ -128,6 +128,28 @@ class SettingsViewModelTest {
   }
 
   @Test
+  fun `a language the server took but could not confirm is applied on the next visit`() = runTest(dispatcher) {
+    val api = fake()
+    val spoken = mutableListOf<String>()
+    val viewModel = SettingsViewModel(api, onLocale = { spoken += it })
+    advanceUntilIdle()
+    viewModel.setUiLanguage("cs")
+    advanceUntilIdle()
+
+    api.settingsFailure = ApiFailure.Unreachable
+    viewModel.setUiLanguage("de")
+    advanceUntilIdle()
+    assertEquals("cs", viewModel.state.uiLanguage)
+    api.settingsFailure = null
+    api.settingsValue = api.settingsValue.copy(uiLanguage = "de")
+
+    viewModel.readSettings()
+    advanceUntilIdle()
+    assertEquals("de", viewModel.state.uiLanguage)
+    assertEquals("de", spoken.last())
+  }
+
+  @Test
   fun `quick presses are written in order and the newest one stays`() = runTest(dispatcher) {
     val api = fake()
     val viewModel = SettingsViewModel(api, onLocale = {})

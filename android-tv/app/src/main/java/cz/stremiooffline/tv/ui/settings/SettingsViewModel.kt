@@ -184,6 +184,8 @@ class SettingsViewModel(
       if (!row.landed) row.confirmed = kept
       if (row.landed || row.waiting > 0) row.take(next, shown) else next
     }
+    // The server may keep a language whose answer never came, or one chosen on the web.
+    if ((rowWrites["uiLanguage"]?.waiting ?: 0) == 0) settings.uiLanguage?.let(onLocale)
     if (state.hideSpoilers == settings.hideSpoilers) SpoilerSetting.lastKnown = settings.hideSpoilers
   }
 
@@ -372,6 +374,11 @@ class SettingsViewModel(
       } catch (error: ApiError) {
         // An older press that failed still says so; only the newest decides the value shown.
         state = (if (press == row.presses) state.take(row.confirmed) else state).copy(error = error.failure)
+        // The server may have taken it and only the answer got lost, so the next visit reads again.
+        if (error.failure == ApiFailure.Unreachable) {
+          row.landed = false
+          settingsRead = false
+        }
       } finally {
         row.waiting -= 1
       }
