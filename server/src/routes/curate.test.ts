@@ -912,6 +912,21 @@ test("POST /api/library/source hands the file and its sidecars to the media reso
   assert.equal(missing.status, 404);
 });
 
+test("POST /api/library/source lists an ASS subtitle after the plain ones", async (t) => {
+  const root = await makeRoot("stremio-curate-source-ass-");
+  for (const file of ["It.mkv", "It.cs.ass", "It.cs.srt", "It.en.SSA", "It.sk.vtt", "It.txt"]) await put(root, `Films/${file}`);
+  const harness = await mount({ libraries: [library("lib_00000001", root)] });
+  t.after(async () => { await harness.close(); await rm(root, { recursive: true, force: true }); });
+
+  const response = await api(harness.base, "/api/library/source", { method: "POST", body: { path: "Films/It.mkv" } });
+  const { subtitles } = await response.json() as { subtitles: Array<{ lang?: string; subtitleId: string }> };
+  assert.equal(subtitles.length, 4);
+  const names = subtitles.map(({ subtitleId }) => mediaResources.get(subtitleId, "sid-1", "subtitle").stream.url!.split("/").pop()!);
+  assert.deepEqual(names.slice(0, 2).sort(), ["It.cs.srt", "It.sk.vtt"]);
+  assert.deepEqual(names.slice(2).sort(), ["It.cs.ass", "It.en.SSA"]);
+  assert.equal(subtitles[names.indexOf("It.en.SSA")]!.lang, "en");
+});
+
 test("GET /api/library/suggestions scopes to one library and proxies the candidate poster", async (t) => {
   const harness = await mount({
     libraries: [library("lib_00000001", "/media/films"), library("lib_00000002", "/media/series", 1)],

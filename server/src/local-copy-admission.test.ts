@@ -271,6 +271,12 @@ test("required subtitles accept embedded or supported adjacent tracks and reject
 
     await unlink(harness.file("Show/S01E01.cs.srt"));
     assert.equal(await harness.has(snapshot({ subtitleMode: "required", subtitle: "cs" }), "tt1:1:1"), false);
+
+    await harness.write("Show/S01E01.cs.ass", 20);
+    assert.equal(await harness.has(snapshot({ subtitleMode: "required", subtitle: "cs" }), "tt1:1:1"), true);
+    // Too large to be read, so it cannot be the subtitle a rule asks for.
+    await harness.write("Show/S01E01.cs.ass", 2 * 1024 * 1024 + 1);
+    assert.equal(await harness.has(snapshot({ subtitleMode: "required", subtitle: "cs" }), "tt1:1:1"), false);
   } finally {
     await harness.cleanup();
   }

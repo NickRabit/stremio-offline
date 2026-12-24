@@ -72,6 +72,7 @@ before(async () => {
   await writeFile(path.join(dataDir, "state.json"), JSON.stringify({ addons: [], defaultsInstalled: true }, null, 2));
   await put(root, "Heat.mkv");
   await put(root, "Heat.en.srt", "subtitle");
+  await put(root, "Heat.cs.ass", "styled");
   await put(pausedRoot, "Ronin.mkv");
   server = await spawnServer({
     DATA_DIR: dataDir,
@@ -104,6 +105,7 @@ test("an executed rename moves the video and its sidecar and answers the destina
   assert.deepEqual(job.results, [{ path: source, ok: true, to: destination }]);
   assert.equal(await exists(path.join(root, "Thief.mkv")), true);
   assert.equal(await exists(path.join(root, "Thief.en.srt")), true);
+  assert.equal(await exists(path.join(root, "Thief.cs.ass")), true);
   assert.equal(await exists(path.join(root, "Heat.mkv")), false);
 });
 

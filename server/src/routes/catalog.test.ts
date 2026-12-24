@@ -1,14 +1,12 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, open, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import net from "node:net";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { promisify } from "node:util";
 import express from "express";
 import { configureClientAddresses, installedClientAddressConfig } from "../client-address.js";
 import { messageKeyOf } from "../errors.js";
@@ -76,6 +74,7 @@ const mount = async (records: AddonRecord[] = [], meta: MetaItem | null = null, 
   units?: TitleUnit[];
   cachedMeta?: CatalogDeps["cachedMeta"];
   libraryTarget?: CatalogDeps["libraryTarget"];
+  readSubtitleFile?: CatalogDeps["readSubtitleFile"];
   tmdbApiKey?: string;
   externalIds?: ExternalIdStore;
   imageProxy?: ImageProxy;
@@ -137,6 +136,7 @@ const mount = async (records: AddonRecord[] = [], meta: MetaItem | null = null, 
     subtitleDelay: () => 0,
     mediaSources: {} as unknown as CatalogDeps["mediaSources"],
     ...(options.imageProxy ? { imageProxy: options.imageProxy } : {}),
+    ...(options.readSubtitleFile ? { readSubtitleFile: options.readSubtitleFile } : {}),
   };
   const app = express();
   let responseCloses = 0;
@@ -2722,27 +2722,22 @@ test("a file subtitle re-checks its library after the held target", async (t) =>
   assert.deepEqual(asked, [undefined, "lib_00000001"]);
 });
 
-test("a file subtitle re-checks its library after the file read itself", { skip: process.platform === "win32" ? "named pipes are POSIX" : false }, async (t) => {
-  const folder = await mkdtemp(path.join(os.tmpdir(), "catalog-subtitle-read-recheck-"));
-  t.after(() => rm(folder, { recursive: true, force: true }));
-  // A named pipe holds the handler inside its own read: opening it for writing completes only
-  // once the handler has opened it to read, and the read ends only when the writer closes.
-  const pipe = path.join(folder, "secret.srt");
-  await promisify(execFile)("mkfifo", [pipe]);
+test("a file subtitle re-checks its library after the file read itself", async (t) => {
   const subtitleId = mediaResources.add({ url: "file://lib_00000001/secret.srt" }, subtitleOwner, "subtitle");
   t.after(() => mediaResources.remove(subtitleId));
   let allowed = true;
+  const entered = deferred();
+  const bytes = deferred<Buffer>();
   const harness = await mount([], null, {
     access: () => { if (!allowed) throw Object.assign(new Error("revoked"), { status: 404 }); },
-    libraryTarget: async () => pipe,
+    readSubtitleFile: async () => { entered.resolve(); return bytes.promise; },
   });
   t.after(harness.close);
 
   const pending = api(harness.base, `/api/subtitle/${subtitleId}`);
-  const writer = await open(pipe, "w");
+  await entered.promise;
   allowed = false;
-  await writer.writeFile("1\n00:00:01,000 --> 00:00:02,000\nsecret subtitle\n");
-  await writer.close();
+  bytes.resolve(Buffer.from("1\n00:00:01,000 --> 00:00:02,000\nsecret subtitle\n"));
   const response = await prompt(pending, "the subtitle revoked during its read");
   assert.equal(response.status, 404);
   assert.equal((await response.text()).includes("secret subtitle"), false);
@@ -2963,6 +2958,36 @@ test("a subtitle beside a library file is shifted to the playing position like a
   assert.match(fromVtt, /00:00:20\.000 --> 00:00:22\.000/);
   const fromSrt = await (await api(harness.base, `/api/subtitle/${srtId}?offset=600`)).text();
   assert.match(fromSrt, /00:00:05\.000 --> 00:00:07\.000/);
+});
+
+test("an ASS subtitle from an addon or beside a file is served as cues", async (t) => {
+  const ass = "[Script Info]\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:10:05.00,0:10:07.00,Default,,0,0,0,,{\\pos(1,1)}sign\n";
+  const folder = await mkdtemp(path.join(os.tmpdir(), "local-ass-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  await writeFile(path.join(folder, "Film.ass"), ass);
+  const localId = mediaResources.add({ url: `file://${path.join(folder, "Film.ass")}` }, subtitleOwner, "subtitle");
+  const addonId = externalSubtitle("https://subtitle-ass.example/movie.srt");
+  t.after(() => { mediaResources.remove(localId); mediaResources.remove(addonId); });
+  const harness = await mount();
+  t.after(harness.close);
+
+  const expected = "WEBVTT\n\n00:00:05.000 --> 00:00:07.000\nsign\n";
+  assert.equal(await (await api(harness.base, `/api/subtitle/${localId}?offset=600`)).text(), expected);
+  await withStubbedAddons(() => new Response(ass), async () => {
+    assert.equal(await (await api(harness.base, `/api/subtitle/${addonId}?offset=600`)).text(), expected);
+  });
+});
+
+test("a library subtitle over the size limit is refused, not read into memory", async (t) => {
+  const folder = await mkdtemp(path.join(os.tmpdir(), "large-subtitle-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const file = path.join(folder, "Film.ass");
+  await writeFile(file, Buffer.alloc(2 * 1024 * 1024 + 1, 0x20));
+  const subtitleId = mediaResources.add({ url: `file://${file}` }, subtitleOwner, "subtitle");
+  t.after(() => mediaResources.remove(subtitleId));
+  const harness = await mount();
+  t.after(harness.close);
+  assert.equal((await api(harness.base, `/api/subtitle/${subtitleId}`)).ok, false);
 });
 
 test("a library subtitle applies sync and stretch while invalid values leave the bytes unchanged", async (t) => {
