@@ -488,9 +488,13 @@ export const describeFailure = (stderr: string, code: number | null) => {
   return lines.length ? lines.slice(-2).join(" ") : `FFmpeg exited with code ${code}.`;
 };
 
+const SOURCE_STARVED = "The conversion spent its 40 seconds waiting for the source.";
+/** This much of the wait spent on the source leaves the encoder nothing to be blamed for. */
+const STARVED_MS = 20_000;
+
 /** Named one by one: FFmpeg also says "Error opening input" over a hardware option it does not
  *  know, and there the software pass has to follow. */
-const sourceNotOpened = (reason: string | undefined) => reason === SOURCE_UNREACHABLE
+const sourceNotOpened = (reason: string | undefined) => reason === SOURCE_UNREACHABLE || reason === SOURCE_STARVED
   || /Error opening input files?: (?:Invalid data found|Input\/output error|End of file|Connection |Operation timed out)/i.test(reason ?? "");
 
 export const DOLBY_VISION_UNITS_FILTER = "filter_units=remove_types=62|63";
@@ -2305,6 +2309,7 @@ export class PlaybackManager {
     const playlist = isPlaylistSource(session.stream, session.info) ? await playlistArgs("ffmpeg") : [];
     const args = this.args(session, offset, directory, hardware, playlist);
     const startedAt = Date.now();
+    const waitedBefore = sourcePace.read(session.id).sourceMs;
     log("DEBUG", "FFmpeg starting", {
       id: session.id, generation: session.generation, mode: session.mode, hardware,
       offset: Math.round(offset), args: args.join(" "),
@@ -2399,7 +2404,8 @@ export class PlaybackManager {
       // exitCode/signalCode stay null until the child's exit event, which can come after the
       // retry's purge: remembered here, the purge knows this one is no longer writing.
       this.abandoned.add(child);
-      session.error ||= "The conversion did not get going within 40 seconds.";
+      session.error ||= sourcePace.read(session.id).sourceMs - waitedBefore >= STARVED_MS
+        ? SOURCE_STARVED : "The conversion did not get going within 40 seconds.";
     }
     session.error ||= describeFailure(stderr, exitCode);
     log("ERROR", "The conversion could not be started", {

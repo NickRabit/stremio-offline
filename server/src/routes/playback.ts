@@ -1061,6 +1061,11 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     // and it lasts the whole film. Asked once up front, it would never be credited to anyone.
     let owner = ownedSession;
     const ownerNow = () => (owner ??= findOwner()) ?? addonPlayback;
+    /** A source slow to its first byte keeps FFmpeg waiting as much as one slow in between. */
+    const noteWaited = (since: number) => {
+      const paced = ownerNow();
+      if (paced) sourcePace.note(paced, performance.now() - since, 0, 0);
+    };
     if (ownedSession && !opening) {
       playback.touch(ownedSession);
       const heartbeat = setInterval(() => playback.touch(ownedSession), 30_000);
@@ -1246,6 +1251,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
         log("DEBUG", "Asking the source", { req: req.id, range, block: true });
         // A player's dropped reads of this film let go of the source before it is asked again.
         if (webkitProbe) sharedReads.letGo(cacheKey);
+        const asked = performance.now();
         const deadline = Date.now() + SOURCE_HEADER_MS;
         const waiting = new AbortController();
         const timer = setTimeout(() => { silent = true; waiting.abort(); }, SOURCE_HEADER_MS);
@@ -1266,7 +1272,10 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
           await sleep(REFUSAL_RETRY_MS);
           return await ask();
         }
-        finally { clearTimeout(timer); }
+        finally {
+          clearTimeout(timer);
+          if (internal) noteWaited(asked);
+        }
       };
       const start = Number(wanted[1]);
       const asked = wanted[2] ? Number(wanted[2]) : undefined;
@@ -1561,6 +1570,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     /** Where the record of the source's versions stood when it was asked (see `superseded` below). */
     let askedAt = remoteReadAhead.mark();
     for (; ; attempt += 1) {
+      const asked = performance.now();
       try {
         upstream = await fetchSource(
           { method: req.method === "HEAD" ? "HEAD" : "GET", headers },
@@ -1569,9 +1579,11 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
           Math.max(0, headerDeadline - Date.now()),
           false,
         );
+        noteWaited(asked);
         break;
       }
       catch (error) {
+        noteWaited(asked);
         if (res.destroyed || res.writableEnded) {
           clearTimeout(headerTimeout);
           log("DEBUG", "The client closed the transfer", { req: req.id, url: raw, range: req.headers.range });
@@ -2034,8 +2046,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
         }
         break;
       }
-      const waited = ownerNow();
-      if (waited) sourcePace.note(waited, performance.now() - waitingSince, 0, 0);
+      noteWaited(waitingSince);
       const resumed = broken(delivered);
       if (resumed > SOURCE_RESUMES || expected === undefined || !short || unplaced) {
         noteQuiet(resource.parent ?? resource.id);

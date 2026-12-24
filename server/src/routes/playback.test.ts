@@ -24,6 +24,7 @@ import { MediaServerSources } from "../media-server-sources.js";
 import { MediaServerError } from "../media-server-types.js";
 import type { PlaybackManager } from "../playback.js";
 import { RangeCache } from "../range-cache.js";
+import { sourcePace } from "../conversion-pace.js";
 import { mp4Patches, mp4SourceKey } from "../mp4-layout.js";
 import { RemoteReadAhead, type OpenRange } from "../remote-read-ahead.js";
 import { SharedRemoteReads } from "../shared-remote-read.js";
@@ -2242,6 +2243,20 @@ test("a source that stops sending without closing the connection is asked again 
   const response = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", range: "bytes=0-255" }, signal: AbortSignal.timeout(3_000) });
   assert.deepEqual(Buffer.from(await response.arrayBuffer()), file);
   assert.deepEqual(host.ranges, ["bytes=0-255", "bytes=100-255"]);
+});
+
+test("the wait for a source's first answer counts as waiting for the source", async (t) => {
+  const harness = await mount(new RemoteReadAhead(), { internalMediaRequest: () => true });
+  t.after(harness.close);
+  const file = filmBytes(256);
+  const host = await scriptedHost(t, (req, res) => { setTimeout(() => answerPart(req, res, file), 120); });
+  const resourceId = registry.mediaStream({ url: `${host.base}/film.avi` } as StreamItem, ADA).resourceId;
+  harness.playbackOwners.set("pb_waits", { owner: ADA, resourceId });
+  harness.playback.touch = () => undefined;
+  t.after(() => { harness.playbackOwners.delete("pb_waits"); sourcePace.forget("pb_waits"); });
+
+  await (await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", range: "bytes=0-" } })).arrayBuffer();
+  assert.ok(sourcePace.read("pb_waits").sourceMs >= 110, `waited ${sourcePace.read("pb_waits").sourceMs} ms`);
 });
 
 test("a player that stops reading is not taken for a silent source", async (t) => {

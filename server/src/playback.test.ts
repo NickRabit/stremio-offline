@@ -8,6 +8,7 @@ import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, wat
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import { sourcePace } from "./conversion-pace.js";
 import { DOLBY_VISION_UNITS_FILTER, PlaybackManager, fitsQuality, SOURCE_UNREACHABLE, SerialOperations, clientCapabilities, describeFailure, hlsCanStart, hlsPlaylistFiles, isPlaylistSource, shortConversion, sourceReachable, nvencBusy } from "./playback.js";
 import { AppError } from "./errors.js";
 import { mediaResources as registry, type ResourceOwner } from "./media-resources.js";
@@ -4939,6 +4940,40 @@ test("a timed-out hardware pass is dead before the retry purges its directory", 
   assert.deepEqual(seen.map((pass) => pass.hardware), [true, false], "a hardware pass, then a software retry");
   assert.equal(seen[0].playlist, true, "the failed pass's playlist is in the directory to begin with");
   assert.equal(seen[1].playlist, false, "the retry purged it before the software pass started");
+});
+
+test("a hardware pass that only waited for its source is not the accelerator's failure", { timeout: 20_000 }, async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "playback-starved-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const fake = path.join(directory, "ffmpeg");
+  await writeFile(fake, "#!/usr/bin/env node\nsetInterval(() => {}, 1000);\n");
+  await chmod(fake, 0o755);
+  const originalBinary = process.env.FFMPEG_PATH;
+  process.env.FFMPEG_PATH = fake;
+  t.after(() => { if (originalBinary === undefined) delete process.env.FFMPEG_PATH; else process.env.FFMPEG_PATH = originalBinary; });
+  const manager = new PlaybackManager(directory) as any;
+  manager.vaapiDevice = "/dev/dri/renderD128";
+  manager.softwareEncoder = true;
+  const session = remuxSession(manager, { id: "starved", mode: "transcode", generation: 0, copyRejected: true });
+  t.after(() => sourcePace.forget("starved"));
+  // Waited for before this pass, so none of its own.
+  sourcePace.note("starved", 5_000, 60_000, 1);
+
+  const passes: boolean[] = [];
+  const realArgs = manager.args.bind(manager);
+  manager.args = (...values: any[]) => {
+    passes.push(values[3]);
+    setTimeout(() => sourcePace.note("starved", 30_000, 0, 0), 30_000);
+    return realArgs(...values);
+  };
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  let refused: any;
+  const failed = manager.spawnAt(session, 0).catch((error: unknown) => { refused = error; });
+  while (!refused) { await flushPlayback(); t.mock.timers.tick(100); }
+  await failed;
+  assert.deepEqual(passes, [true], "a software pass would only wait for the same source");
+  assert.equal(manager.vaapiFailures, 0);
+  assert.equal(refused.messageKey, "err.sourceNotOpened");
 });
 
 for (const copy of [false, true]) {
