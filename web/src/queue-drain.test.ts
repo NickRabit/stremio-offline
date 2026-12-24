@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { queueDrainNotice } from "./App";
+import { jobInRun, queueDrainNotice } from "./App";
 import { setLocale } from "./i18n";
 import type { DownloadDrainView } from "../../server/src/api-types";
 
@@ -43,6 +43,14 @@ describe("queue drain notice", () => {
     expect(queueDrainNotice(clean, "alice", seen, localStorage, true)).toBeNull();
     expect(queueDrainNotice(clean, "alice", seen, localStorage, false)).not.toBeNull();
     expect(queueDrainNotice({ ...drain(), id: "drain-3" }, "alice", seen, localStorage, true), "failures are news either way").not.toBeNull();
+  });
+
+  it("counts a job held back by the disk or the schedule as an unfinished run", () => {
+    expect(jobInRun({ status: "paused", pauseReason: "storage" })).toBe(true);
+    expect(jobInRun({ status: "paused", pauseReason: "schedule" })).toBe(true);
+    expect(jobInRun({ status: "paused", pauseReason: "user" })).toBe(false);
+    expect(jobInRun({ status: "checking" })).toBe(true);
+    expect(jobInRun({ status: "completed" })).toBe(false);
   });
 
   it("keeps the seen id per account", () => {

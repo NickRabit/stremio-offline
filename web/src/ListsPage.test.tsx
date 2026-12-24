@@ -331,13 +331,72 @@ describe("ListsPage", () => {
     await render();
     await open("Weekend");
     await render(undefined, true);
-    expect(readPlace().get("lists")?.value, "the title's own scroll is not the list's").toEqual({ id: "lst_own", top: null });
+    expect(readPlace().get("lists")?.value, "the title's own scroll is not the list's").toEqual({ id: "lst_own", top: null, count: 2 });
     expect(read).toHaveBeenCalledTimes(1);
     read.mockResolvedValue({ list: list({ count: 1 }), items: [item("movie", "tt2", "Two")], total: 1 });
     await render();
     expect(read).toHaveBeenCalledTimes(2);
     expect(titleTile("One")).toBeUndefined();
     expect(titleTile("Two")).toBeDefined();
+  });
+
+  const many = (count: number) => Array.from({ length: count }, (_, at) => item("movie", `tt${at}`, `Film ${at}`));
+  const pages = (held: () => ListItemView[]) => async (_id: string, offset = 0, limit = 60) =>
+    ({ list: list({ count: held().length }), items: held().slice(offset, offset + limit), total: held().length });
+
+  it("opens a long list again as far as it was read", async () => {
+    vi.spyOn(api, "lists").mockResolvedValue({ available: true, mdblist: true, tmdb: true, lists: [list()] });
+    const all = many(260);
+    vi.spyOn(api, "list").mockImplementation(pages(() => all));
+    const scrolled = vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
+    await render();
+    await act(async () => { showPlace(new Map([["lists", { key: "lst_own", value: { id: "lst_own", top: 9000, count: 240 } }]])); });
+    await flush();
+    await flush();
+    expect(host.querySelectorAll(".list-title-tile").length).toBeGreaterThanOrEqual(240);
+    expect(scrolled).toHaveBeenLastCalledWith(0, 9000);
+  });
+
+  it("keeps a removal made while the list is read again after a title", async () => {
+    vi.spyOn(api, "lists").mockResolvedValue({ available: true, mdblist: true, tmdb: true, lists: [list()] });
+    let held = many(3);
+    const read = vi.spyOn(api, "list").mockImplementation(pages(() => held));
+    await render();
+    await open("Weekend");
+    await render(undefined, true);
+    let answerLate = () => undefined as void;
+    const before = { list: list(), items: held, total: 3 };
+    read.mockImplementationOnce(() => new Promise((done) => { answerLate = () => done(before); }));
+    await render();
+    vi.mocked(api.removeFromList).mockImplementation(async (_id, _type, id) => { held = held.filter((entry) => entry.id !== id); });
+    await menuAction("Film 1", "Remove");
+    await act(async () => { answerLate(); });
+    await flush();
+    expect(titleTile("Film 1")).toBeUndefined();
+    expect(titleTile("Film 2")).toBeDefined();
+  });
+
+  it("does not put a refreshed Trakt list over another one opened meanwhile", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const trakt = list({ id: "lst_trakt", name: "Trakt", source: { kind: "trakt" } as ListSummary["source"] });
+      vi.spyOn(api, "lists").mockResolvedValue({ available: true, mdblist: true, tmdb: true, lists: [trakt, list()] });
+      vi.spyOn(api, "list").mockImplementation(async (id) => id === "lst_trakt"
+        ? { list: trakt, items: [item("movie", "tt9", "Synced")], total: 1 }
+        : { list: list(), items: [item("movie", "tt1", "One")], total: 1 });
+      vi.spyOn(api, "syncList").mockResolvedValue(trakt);
+      vi.spyOn(api, "trackers").mockResolvedValue({ links: [] } as unknown as Awaited<ReturnType<typeof api.trackers>>);
+      await render();
+      await open("Trakt");
+      await act(async () => { [...host.querySelectorAll("button")].find((button) => button.textContent?.trim() === "Refresh")!.click(); });
+      await act(async () => { host.querySelector<HTMLButtonElement>(".lists-back")!.click(); });
+      await open("Weekend");
+      await act(async () => { await vi.advanceTimersByTimeAsync(TRAKT_POLL_MS * 2); });
+      expect(titleTile("One")).toBeDefined();
+      expect(titleTile("Synced")).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("moves a title down with the full reordered key list and updates the grid", async () => {

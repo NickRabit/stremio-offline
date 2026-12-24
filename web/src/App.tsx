@@ -145,6 +145,11 @@ import {
   type CatalogRef,
 } from "./catalog-picker-model";
 
+/** The same jobs the server counts as an unfinished run of the queue. */
+export const jobInRun = (job: Pick<DownloadJob, "status" | "pauseReason">): boolean =>
+  ["queued", "waiting", "checking", "downloading"].includes(job.status)
+  || (job.status === "paused" && (job.pauseReason === "storage" || job.pauseReason === "schedule"));
+
 export const queueDrainNotice = (
   drain: DownloadDrainView | null,
   username: string,
@@ -1892,7 +1897,7 @@ export function App() {
     const drainNotice = Array.isArray(snapshot)
       ? null
       : session ? queueDrainNotice(snapshot.drain ?? null, session.username, lastDrainNotified, undefined,
-        jobs.some((job) => ["queued", "waiting", "checking", "downloading"].includes(job.status))) : null;
+        jobs.some(jobInRun)) : null;
     if (drainNotice) notify(drainNotice, true, !Array.isArray(snapshot) && Boolean(snapshot.drain?.failed));
     downloadsSeen.current = true;
     setDownloadsKnown(true);
@@ -1967,18 +1972,20 @@ export function App() {
     dropRowLayer();
     scrollByView.current.search = 0;
     // The top-bar button passes its click through; only a real query string starts a search.
-    if (typeof query === "string" && query.trim()) {
+    const started = typeof query === "string" && Boolean(query.trim());
+    if (started) {
       searchEverywhere.setDraft(query);
       searchEverywhere.submit();
     }
     if (view === "search" && !catalogueDetail) {
       window.scrollTo({ top: 0, behavior: "smooth" });
-      focusSearchInput();
+      if (!started) focusSearchInput();
       return;
     }
     if (view === "search") detailReturn.current = null;
     requestView("search");
-    focusSearchInput();
+    // Focus would drop the recent searches over the answers that are coming.
+    if (!started) focusSearchInput();
   };
   /** The logo leads to the account's own start page: Home or the Library when chosen (a restricted
    *  build has no Home), otherwise a clean catalogue as it always has. */

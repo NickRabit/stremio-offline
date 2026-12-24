@@ -84,7 +84,9 @@ describe("HomeSpotlight", () => {
     await act(async () => { root.render(null); });
     await render([...rows, "recent"], { ...states, recent: row([card("Fourth", "fourth.jpg")]), "catalog:addon:movie:top": { ...row([]), partial: true } });
     expect(activeTitle()).toBe("First");
-    await act(async () => { await vi.advanceTimersByTimeAsync(SPOTLIGHT_WAIT_MS); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(SPOTLIGHT_WAIT_MS - 100); });
+    expect(activeTitle()).toBe("First");
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
     await act(async () => { await vi.advanceTimersByTimeAsync(SPOTLIGHT_INTERVAL_MS); });
     expect(activeTitle()).not.toBe("First");
   });

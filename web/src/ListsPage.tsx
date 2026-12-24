@@ -31,6 +31,7 @@ export const TRAKT_POLL_MS = 1_500;
 
 /** The most titles one request for a list returns. */
 const MAX_PAGE = 200;
+const FIRST_PAGE = 60;
 
 interface ListsPageProps {
   /** The poster or landscape frame, kept per account like the other overview pages. */
@@ -80,23 +81,31 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
   const [openTry, setOpenTry] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   /** How far down a list was when it was left; applied once its titles are on the page again. */
-  const arriveAt = useRef<{ id: string; top: number } | null>(null);
-  usePagePlace("lists", selectedId ?? "", () => ({ id: selectedId, top: covered ? null : window.scrollY }), (place) => {
-    arriveAt.current = place.id && place.id !== selectedId && place.top !== null ? { id: place.id, top: place.top } : null;
+  const arriveAt = useRef<{ id: string; top: number; count: number } | null>(null);
+  const selected = useRef(selectedId);
+  selected.current = selectedId;
+  useEffect(() => () => { selected.current = null; }, []);
+  usePagePlace("lists", selectedId ?? "", () => ({ id: selectedId, top: covered ? null : window.scrollY, count: items.length }), (place) => {
+    arriveAt.current = place.id && place.id !== selectedId ? { id: place.id, top: place.top ?? 0, count: place.count } : null;
     setSelectedId(place.id);
   });
   useEffect(() => {
     const arrive = arriveAt.current;
     if (!arrive || busy || !items.length) return;
     arriveAt.current = null;
-    if (arrive.id === selectedId) window.scrollTo(0, arrive.top);
+    if (arrive.id === selectedId && !covered) window.scrollTo(0, arrive.top);
   }, [selectedId, busy, items]);
   const loadMoreRef = useRef<HTMLDivElement>(null);
   const epoch = useRef(0);
   const loadMoreBusy = useRef(false);
+  /** A page that came too late was thrown away, so the end of the list has to be watched anew. */
+  const [thrownAway, setThrownAway] = useState(0);
 
+  const overviewEdition = useRef(0);
   const loadOverview = useCallback(async () => {
+    const mine = overviewEdition.current;
     const answer = await api.lists();
+    if (mine !== overviewEdition.current) return;
     setOverview(answer);
     setOverviewFailure("");
   }, []);
@@ -107,6 +116,24 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
   }, [loadOverview]);
 
   useEffect(openOverview, [openOverview]);
+
+  /** Reads the first `count` titles of the open list and shows them together. Tells false when the
+   *  list changed or was left meanwhile, and what was read is thrown away. */
+  const reread = useCallback(async (id: string, count = FIRST_PAGE): Promise<boolean> => {
+    if (selected.current !== id) return false;
+    const mine = ++epoch.current;
+    const held: ListItemView[] = [];
+    for (;;) {
+      const answer = await api.list(id, held.length, Math.min(MAX_PAGE, Math.max(FIRST_PAGE, count - held.length)));
+      if (mine !== epoch.current || selected.current !== id) return false;
+      held.push(...answer.items);
+      if (answer.items.length && held.length < Math.min(count, answer.total)) continue;
+      setCurrent(answer.list);
+      setItems(held);
+      setTotal(answer.total);
+      return true;
+    }
+  }, []);
 
   useEffect(() => {
     setMenuFor(null);
@@ -121,17 +148,11 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
     }
     let live = true;
     setBusy(true);
-    api.list(selectedId)
-      .then((answer) => {
-        if (!live) return;
-        setCurrent(answer.list);
-        setItems(answer.items);
-        setTotal(answer.total);
-      })
+    reread(selectedId, arriveAt.current?.id === selectedId ? arriveAt.current.count : undefined)
       .catch((failure) => { if (live) setOpenFailure(describeError(failure)); })
       .finally(() => { if (live) setBusy(false); });
     return () => { live = false; };
-  }, [selectedId, openTry]);
+  }, [selectedId, openTry, reread]);
 
   // The title above may have changed what is in the lists: they are read again, and stay as they are meanwhile.
   const wasCovered = useRef(covered);
@@ -140,19 +161,17 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
   useEffect(() => {
     const returned = wasCovered.current && !covered;
     wasCovered.current = covered;
+    setMenuFor(null);
     if (!returned) return;
     void loadOverview().catch(() => undefined);
-    if (!selectedId || shownCount.current > MAX_PAGE) return;
-    const mine = epoch.current;
+    if (!selectedId) return;
     let live = true;
-    api.list(selectedId, 0, Math.max(60, shownCount.current)).then((answer) => {
-      if (!live || mine !== epoch.current) return;
-      setCurrent(answer.list);
-      setItems(answer.items);
-      setTotal(answer.total);
-    }).catch(() => undefined);
+    void (async () => {
+      // A change made while it is being read wins, and the list is read once more.
+      for (let tries = 0; live && tries < 5; tries += 1) if (await reread(selectedId, shownCount.current)) return;
+    })().catch(() => undefined);
     return () => { live = false; };
-  }, [covered, selectedId, loadOverview]);
+  }, [covered, selectedId, loadOverview, reread]);
 
   const loadMore = useCallback(async () => {
     if (!selectedId || !current || loadMoreBusy.current || items.length >= total) return;
@@ -161,14 +180,14 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
     setLoadingMore(true);
     try {
       const answer = await api.list(selectedId, items.length);
-      if (mine !== epoch.current) return;
+      if (mine !== epoch.current) { setThrownAway((count) => count + 1); return; }
       setItems((shown) => [...shown, ...answer.items]);
       setTotal(answer.total);
       setCurrent(answer.list);
     } catch (failure) {
       if (mine === epoch.current) setError(describeError(failure));
     } finally {
-      if (mine === epoch.current) setLoadingMore(false);
+      setLoadingMore(false);
       loadMoreBusy.current = false;
     }
   }, [selectedId, current, items.length, total]);
@@ -182,9 +201,10 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
     }, { rootMargin: "400px" });
     observer.observe(target);
     return () => observer.disconnect();
-  }, [selectedId, busy, items.length, total, loadMore]);
+  }, [selectedId, busy, items.length, total, loadMore, thrownAway]);
 
   const replaceSummary = (next: ListSummary) => {
+    overviewEdition.current += 1;
     setCurrent((shown) => shown?.id === next.id ? next : shown);
     setOverview((shown) => shown ? { ...shown, lists: shown.lists.map((list) => list.id === next.id ? next : list) } : shown);
   };
@@ -207,10 +227,7 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
     try {
       const updated = await api.updateList(current.id, { sort });
       replaceSummary(updated);
-      const answer = await api.list(current.id);
-      setItems(answer.items);
-      setTotal(answer.total);
-      setCurrent(answer.list);
+      await reread(current.id);
     } catch (failure) {
       setError(describeError(failure));
     }
@@ -220,11 +237,14 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
     if (!current) return;
     setMenuFor(null);
     setError("");
+    epoch.current += 1;
     try {
       await api.removeFromList(current.id, item.type, item.id);
+      replaceSummary({ ...current, count: Math.max(0, current.count - 1) });
+      if (selected.current !== current.id) return;
+      epoch.current += 1;
       setItems((shown) => shown.filter((held) => itemKey(held) !== itemKey(item)));
       setTotal((count) => Math.max(0, count - 1));
-      replaceSummary({ ...current, count: Math.max(0, current.count - 1) });
     } catch (failure) {
       setError(describeError(failure));
     }
@@ -255,6 +275,8 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
       if (index < 0 || next < 0 || next >= keys.length) return;
       [keys[index], keys[next]] = [keys[next]!, keys[index]!];
       await api.reorderList(current.id, keys);
+      if (selected.current !== current.id) return;
+      epoch.current += 1;
       const byKey = new Map(all.map((entry) => [itemKey(entry), entry]));
       setItems(keys.map((key) => byKey.get(key)!));
       setTotal(keys.length);
@@ -271,6 +293,7 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
     try {
       await api.deleteList(current.id);
       placesOutdated();
+      overviewEdition.current += 1;
       setOverview((shown) => shown ? { ...shown, lists: shown.lists.filter((list) => list.id !== current.id) } : shown);
       setSelectedId(null);
     } catch (failure) {
@@ -278,9 +301,9 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
     }
   };
 
-  const traktSyncDone = async () => {
+  const traktSyncDone = async (id: string) => {
     const deadline = Date.now() + TRAKT_WAIT_MS;
-    while (Date.now() < deadline) {
+    while (Date.now() < deadline && selected.current === id) {
       await new Promise((done) => setTimeout(done, TRAKT_POLL_MS));
       const overview = await api.trackers().catch(() => undefined);
       if (!overview?.links.find((link) => link.provider === "trakt")?.syncing) return;
@@ -296,11 +319,8 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
     try {
       replaceSummary(await api.syncList(current.id));
       // A Trakt list is refreshed by the account's Trakt sync, which runs on its own: wait for it.
-      if (current.source?.kind === "trakt") await traktSyncDone();
-      const answer = await api.list(current.id);
-      setCurrent(answer.list);
-      setItems(answer.items);
-      setTotal(answer.total);
+      if (current.source?.kind === "trakt") await traktSyncDone(current.id);
+      await reread(current.id);
       void loadOverview().catch(() => undefined);
     } catch (failure) {
       setError(describeError(failure));
@@ -330,6 +350,7 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
     fetched?: { skipped: number; truncated: boolean },
     replace = false,
   ) => {
+    overviewEdition.current += 1;
     setOverview((shown) => {
       if (!shown) return shown;
       const lists = replace
