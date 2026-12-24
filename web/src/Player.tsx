@@ -294,7 +294,15 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   /** The sound went off during this film: subtitles that are off or hidden show until it is back. */
   const [quiet, setQuiet] = useState(false);
   const [sleep, setSleep] = useState<Sleep>(null);
+  const sleepRef = useRef<Sleep>(null);
+  sleepRef.current = sleep;
   const [slept, setSlept] = useState(false);
+  /** The timer has paused the film and nobody has touched anything since: a start, a seek or a
+   *  recovery that was under way must not set it going again. */
+  const sleepHeldRef = useRef(false);
+  const autoPlay = (video: HTMLVideoElement) => {
+    if (!sleepHeldRef.current) void video.play().catch(() => undefined);
+  };
   const [ownSpeed, setSpeedState] = useState<Speed>(() => readSpeed());
   const speed: Speed = party ? 1 : ownSpeed;
   const [soundPrefs, setSoundPrefs] = useState<SoundPrefs>(() => readSound());
@@ -338,7 +346,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   const autoAdvancesRef = useRef(0);
   /** The party's next episode comes from this countdown, not from a viewer. */
   const ranOutRef = useRef(false);
-  const noteInput = () => { autoAdvancesRef.current = 0; };
+  const noteInput = () => { autoAdvancesRef.current = 0; sleepHeldRef.current = false; };
   const onNextRef = useRef(onNext);
   onNextRef.current = onNext;
   const onPreviousRef = useRef(onPrevious);
@@ -362,6 +370,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   const startNext = async (automatic = false) => {
     const advance = onNextRef.current;
     if (advancingRef.current || !advance) return;
+    if (automatic && (sleepHeldRef.current || sleepRef.current === "end")) return;
     advancingRef.current = true;
     setError("");
     setUpNext(false);
@@ -817,7 +826,9 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     return "none";
   };
   const quietReveals = quiet && replaySource() !== "none";
-  const subtitlesOut = subtitlesHidden && !quietReveals;
+  /** With subtitles off and no sound, the button lends one and takes it back. */
+  const lends = silent && replaySource() === "addon";
+  const subtitlesOut = lends ? !quiet : subtitlesHidden && !quietReveals;
   const replayAddonSubtitle = (replay !== null || quiet) && replaySource() === "addon" ? replaySubtitle : null;
   const shownAddonSubtitle = replayAddonSubtitle ?? addonSubtitle;
   const [failedSubtitle, setFailedSubtitle] = useState<string | null>(null);
@@ -996,7 +1007,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   useEffect(() => {
     subtitlesHiddenRef.current = effectiveHidden;
     applySubtitleVisibilityRef.current?.();
-  }, [effectiveHidden]);
+    // A new session starts from the viewer's own choice, so what is lent on top is applied again.
+  }, [effectiveHidden, session?.id]);
 
   useEffect(() => {
     const query = window.matchMedia("(max-width: 700px) and (orientation: portrait)");
@@ -1071,7 +1083,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     // does — and costs the server nothing, unlike converting it would.
     if (mode === "direct" && !playlist) {
       video.src = url;
-      if (autoplay) void video.play().catch(() => undefined);
+      if (autoplay) autoPlay(video);
       cancelDirectWatchRef.current = watchDirectStart(video,
         () => seq === attachSeqRef.current && !abandonedRef.current && !seekInFlightRef.current && modeRef.current === "direct",
         () => !video.paused && !userPausedRef.current,
@@ -1085,7 +1097,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
         if (seq === attachSeqRef.current) video.currentTime = Math.max(startInsideRef.current, 0.01);
       }, { once: true });
       video.src = url;
-      if (autoplay) void video.play().catch(() => undefined);
+      if (autoplay) autoPlay(video);
     };
     const Hls = hlsIfLoaded();
     if (!Hls) {
@@ -1107,7 +1119,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       // on key frames) instead of letting playback freeze on them.
       const hls = new Hls(hlsPlayerConfig(startInside));
       hlsRef.current = hls;
-      hls.on(Hls.Events.MANIFEST_PARSED, () => { if (autoplay) void video.play().catch(() => undefined); });
+      hls.on(Hls.Events.MANIFEST_PARSED, () => { if (autoplay) autoPlay(video); });
       let recoveries = 0;
       let checkingSession = false;
       let failureWhileChecking: (() => void) | undefined;
@@ -1378,7 +1390,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     pendingSubtitleRef.current = handoff?.addonSubtitle && !handoffSubtitle && stream.sourceId
       ? { sourceId: stream.sourceId, addonSubtitle: handoff.addonSubtitle, addonSubtitleIndex: handoff.addonSubtitleIndex }
       : null;
-    setError(""); setUserPaused(false); setPlaybackFailed(false); setBuffering(true); setTime(0); setDuration(0); setOffset(0); setScrub(null); setSession(null); setAddonSubtitle(handoffSubtitle); updateReplay(null);
+    setError(""); setUserPaused(sleepHeldRef.current); setPlaybackFailed(false); setBuffering(true); setTime(0); setDuration(0); setOffset(0); setScrub(null); setSession(null); setAddonSubtitle(handoffSubtitle); updateReplay(null);
     intendedStartRef.current = startAtSeconds;
     timeRef.current = 0; offsetRef.current = 0; startInsideRef.current = 0; probeDurationRef.current = 0; seekingRef.current = false; pendingSeekRef.current = null; seekBeganAtRef.current = null; seekResumedAtRef.current = null;
     reportRef.current = { position: 0, duration: 0 }; setResumedFrom(0);
@@ -1661,7 +1673,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
           sidecarFinished = finishSidecarMove(sidecarEpoch, next.sidecarUrl, requested, id);
           showTime(filmTime(video));
           hlsRef.current?.startLoad(Math.max(video.currentTime, startInsideRef.current));
-          if (autoplay && !seatRef.current.party) void video.play().catch(() => undefined);
+          if (autoplay && !seatRef.current.party) autoPlay(video);
         } else {
           applySession(next, autoplay, requested);
           sidecarFinished = finishSidecarMove(sidecarEpoch, next.sidecarUrl, requested, id);
@@ -2094,6 +2106,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
 
   const toggleSubtitles = () => {
     updateReplay(null);
+    if (lends) { setQuiet(!quiet); return; }
     setQuiet(false);
     if (!quietReveals) setSubtitlesHidden((value) => !value);
   };
@@ -2299,6 +2312,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     if (seatRef.current.party) { seatRef.current.toggle(); return; }
     if (video.paused) {
       if (soundPrefsRef.current.dialogue || soundPrefsRef.current.level) sound.activate();
+      sleepHeldRef.current = false;
       setUserPaused(false);
       userPausedRef.current = false;
       if (lostWhilePausedRef.current) {
@@ -2753,26 +2767,25 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     void video.play().catch(() => undefined);
   };
 
-  /** The timer's moment. A film that is just starting or moving elsewhere would play on after the
-   *  pause, so it is let to settle first; one that is already standing needs nothing. */
   const sleepNow = () => {
-    const video = videoRef.current;
-    if (!video || advancingRef.current || !sessionRef.current || seekInFlightRef.current || recoveryInFlightRef.current) {
-      if (playbackFailed) setSleep(null);
-      return;
-    }
-    if (video.ended) { setSleep(null); closePlayer(); return; }
-    if (video.paused) {
-      if (!buffering || userPausedRef.current || stillAsk || playbackFailed) setSleep(null);
-      return;
-    }
     setSleep(null);
+    const video = videoRef.current;
     if (upNext) dismissNext();
+    if (video?.ended && !advancingRef.current && !stillAsk) { closePlayer(); return; }
+    // A film that already stands, or asks whether anybody is there, stays as it is.
+    if (userPausedRef.current || stillAsk || (playbackFailed && !serverAwayRef.current)) return;
+    sleepHeldRef.current = true;
     setUserPaused(true);
     userPausedRef.current = true;
-    video.pause();
+    video?.pause();
     setSlept(true);
     revealControls();
+  };
+  const chooseSleep = (value: string) => {
+    const next = parseSleep(value, Date.now());
+    if (next === "end" && upNext) dismissNext();
+    setSleep(next);
+    if (next === "end" && videoRef.current?.ended) closePlayer();
   };
   const sleepNowRef = useRef(sleepNow);
   sleepNowRef.current = sleepNow;
@@ -2785,7 +2798,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   }, [open, sleepAt]);
   // Everybody in a party plays by one clock, so one member's timer has no say in it.
   const together = Boolean(party);
-  useEffect(() => { if (!open || together) { setSleep(null); setSlept(false); } }, [open, together]);
+  useEffect(() => { if (!open || together) { setSleep(null); setSlept(false); sleepHeldRef.current = false; } }, [open, together]);
 
   const finishPlayback = () => {
     if (party) {
@@ -2906,7 +2919,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, time, duration, browserFullscreen, settingsOpen, settingsView, sourcesOpen, stillAsk, partyOpen, silent, volume, quietReveals]);
+  }, [open, time, duration, browserFullscreen, settingsOpen, settingsView, sourcesOpen, stillAsk, partyOpen, silent, volume, quiet, quietReveals, lends]);
 
   const [partyNotice, setPartyNotice] = useState("");
   useEffect(() => {
@@ -3032,7 +3045,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       else revealControls();
     }}>
       <video ref={bindVideo} playsInline disableRemotePlayback x-webkit-airplay="deny"
-        onPlay={() => {
+        onPlay={(event) => {
           if (lostWhilePausedRef.current) {
             videoRef.current?.pause();
             setUserPaused(false);
@@ -3042,6 +3055,12 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
           }
           setPaused(false);
           setSlept(false);
+          // The floating window and the phone's own fullscreen resume the element past our button.
+          if (!party && userPausedRef.current && !event.currentTarget.paused) {
+            sleepHeldRef.current = false;
+            setUserPaused(false);
+            userPausedRef.current = false;
+          }
           if (actedOutside(false)) toggle();
           // A failed seek or track change leaves the lock off. Playing again means it recovered.
           setPlaybackFailed(false);
@@ -3204,11 +3223,11 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
           <button className="seek-step" onClick={() => void goTo(steppedFrom() + 10)}>10 <RotateCw /></button>
         </div>
         {onNext && <button className="next-episode" disabled={nextBusy} aria-label={t("player.nextEpisode")} title={t("player.nextEpisodeTitle", { title: nextTitle ?? "" })} onClick={() => void onNext()}><SkipForward /></button>}
-        <button className="player-mute" aria-label={t(silent ? "player.unmute" : "player.mute")} title={`${t(silent ? "player.unmute" : "player.mute")} (M)`} aria-pressed={silent} onClick={toggleMuted}>{silent ? <VolumeX /> : <Volume2 />}</button>
+        <button className="player-mute" aria-label={t(silent ? "player.unmute" : "player.mute")} title={`${t(silent ? "player.unmute" : "player.mute")} (M)`} onClick={toggleMuted}>{silent ? <VolumeX /> : <Volume2 />}</button>
         <input aria-label={t("player.volume")} className="volume" type="range" min="0" max="100" value={muted ? 0 : Math.round(volume * 100)}
           onChange={(event) => { const next = clampVolume(Number(event.target.value) / 100); setMuted(false); setVolume(next); writeVolume(next); }} />
 
-        {((session?.subtitleTracks.length ?? 0) > 0 || addonSubtitles.length > 0 || session?.sidecarUrl) && <button disabled={subtitleValue === "off" && !session?.sidecarUrl && !quietReveals} aria-label={subtitlesOut ? t("player.showSubtitles") : t("player.hideSubtitles")} title={subtitlesOut ? t("player.showSubtitlesKey") : t("player.hideSubtitlesKey")} aria-pressed={!subtitlesOut} onClick={toggleSubtitles}>{subtitlesOut ? <CaptionsOff /> : <Captions />}</button>}
+        {((session?.subtitleTracks.length ?? 0) > 0 || addonSubtitles.length > 0 || session?.sidecarUrl) && <button disabled={subtitleValue === "off" && !session?.sidecarUrl && !lends} aria-label={subtitlesOut ? t("player.showSubtitles") : t("player.hideSubtitles")} title={subtitlesOut ? t("player.showSubtitlesKey") : t("player.hideSubtitlesKey")} aria-pressed={!subtitlesOut} onClick={toggleSubtitles}>{subtitlesOut ? <CaptionsOff /> : <Captions />}</button>}
         <div className="player-view-controls">
           <button className="player-fill-toggle" aria-label={t("player.fillScreen")} title={t("player.fillScreen")} aria-pressed={pictureFilled} onClick={() => setPictureFilled(!pictureFilled)}><RectangleHorizontal /></button>
           {sources && <button className="player-action player-sources-toggle" aria-label={t("sources.heading")} title={t("sources.heading")} aria-expanded={sourcesOpen} aria-controls="player-sources" onClick={() => sourcesOpen ? setSourcesOpen(false) : openSources()}><ListVideo /> <span>{t("sources.heading")}</span></button>}
@@ -3297,7 +3316,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
           </label>
           <label className="track-picker" title={t("player.sleepNote")}>
             <Moon />
-            <select aria-label={t("player.sleep")} value={sleepValue(sleep)} disabled={Boolean(party)} onChange={(event) => setSleep(parseSleep(event.target.value, Date.now()))}>
+            <select aria-label={t("player.sleep")} value={sleepValue(sleep)} disabled={Boolean(party)} onChange={(event) => chooseSleep(event.target.value)}>
               <option value="off">{`${t("player.sleep")}: ${t("player.sleepOff")}`}</option>
               {SLEEP_MINUTES.map((minutes) => <option key={minutes} value={minutes}>{`${t("player.sleep")}: ${t("player.sleepMinutes", { minutes })}`}</option>)}
               <option value="end">{`${t("player.sleep")}: ${t("player.sleepEnd")}`}</option>
@@ -3341,9 +3360,9 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
         {((session?.subtitleTracks.length ?? 0) > 0 || addonSubtitles.length > 0 || subtitleValue !== "off" || Boolean(session?.sidecarUrl)) && <section className="player-settings-group" aria-labelledby="player-settings-subtitles">
           <strong id="player-settings-subtitles">{t("player.subtitles")}</strong>
           {((session?.subtitleTracks.length ?? 0) > 0 || addonSubtitles.length > 0) && <div className="track-picker">
-            <button className={`picker-toggle${subtitlesOut ? " off" : ""}`} disabled={subtitleValue === "off" && !quietReveals}
+            <button className={`picker-toggle${subtitlesOut ? " off" : ""}`} disabled={subtitleValue === "off" && !lends}
               onClick={toggleSubtitles}
-              title={subtitleValue === "off" && !quietReveals ? t("player.subtitles") : subtitlesOut ? t("player.showSubtitlesKey") : t("player.hideSubtitlesKey")}
+              title={subtitleValue === "off" && !lends ? t("player.subtitles") : subtitlesOut ? t("player.showSubtitlesKey") : t("player.hideSubtitlesKey")}
               aria-pressed={!subtitlesOut} aria-label={subtitlesOut ? t("player.showSubtitles") : t("player.hideSubtitles")}>
               {subtitlesOut ? <CaptionsOff /> : <Captions />}
             </button>

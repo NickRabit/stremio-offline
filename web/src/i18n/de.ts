@@ -363,7 +363,7 @@ export const de: Catalog = {
   "player.mute": "Stummschalten",
   "player.unmute": "Ton einschalten",
   "player.sleep": "Einschlaftimer",
-  "player.sleepNote": "Hält die Wiedergabe von selbst an, wenn Sie beim Film einschlafen",
+  "player.sleepNote": "Hält nach der gewählten Zeit an oder schließt den Player am Ende des Titels",
   "player.sleepOff": "Aus",
   "player.sleepMinutes": "{minutes} Min.",
   "player.sleepEnd": "Am Ende dieses Titels",

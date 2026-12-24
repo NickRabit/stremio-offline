@@ -409,7 +409,7 @@ export const cs: Catalog = {
   "player.mute": "Ztlumit",
   "player.unmute": "Zapnout zvuk",
   "player.sleep": "Časovač vypnutí",
-  "player.sleepNote": "Sám pozastaví přehrávání, když u filmu usínáte",
+  "player.sleepNote": "Po nastavené době pozastaví přehrávání, nebo na konci titulu zavře přehrávač",
   "player.sleepOff": "Vypnuto",
   "player.sleepMinutes": "{minutes} min",
   "player.sleepEnd": "Na konci tohoto titulu",

@@ -216,6 +216,8 @@ zoom for every later playback; it is off until someone chooses one.
 **Sleep timer** (the web and the desktop app, the **Picture** group of the player
 settings) pauses playback after 15 minutes to 2 hours, or closes the player when
 this title ends instead of going on to the next episode. The bottom bar says when.
+A film the timer has paused stays paused until you touch something, even when a seek or
+a restarting server was just being dealt with.
 The paused screen may then go dark, and the place in the film is kept. The timer
 follows you to the next episode and ends when the player closes; watching
 together has none, because everybody plays by one clock.
@@ -421,7 +423,7 @@ subtitles back on is instant, even mid-line.
 
 **Subtitles while the sound is off**: muting the web player with the speaker or
 <kbd>m</kbd>, or pulling its volume down to nothing, shows subtitles that are hidden
-or off until the sound is back; <kbd>c</kbd> hides them again. Hidden subtitles come
+or off until the sound is back; <kbd>c</kbd> hides them again and brings them back. Hidden subtitles come
 back as they were. With subtitles off it uses one from an addon in your subtitle
 language, your second one or the spoken one; tracks inside the file are not started,
 because that would interrupt the film. Your own choice of subtitles does not change.

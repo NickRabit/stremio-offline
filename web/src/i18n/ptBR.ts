@@ -363,7 +363,7 @@ export const ptBR: Catalog = {
   "player.mute": "Silenciar",
   "player.unmute": "Ativar o som",
   "player.sleep": "Timer de desligamento",
-  "player.sleepNote": "Pausa a reprodução sozinho se você dormir durante o filme",
+  "player.sleepNote": "Pausa após o tempo escolhido ou fecha o player no fim do título",
   "player.sleepOff": "Desativado",
   "player.sleepMinutes": "{minutes} min",
   "player.sleepEnd": "No fim deste título",

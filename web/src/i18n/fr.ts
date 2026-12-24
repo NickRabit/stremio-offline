@@ -363,7 +363,7 @@ export const fr: Catalog = {
   "player.mute": "Couper le son",
   "player.unmute": "Rétablir le son",
   "player.sleep": "Minuterie de veille",
-  "player.sleepNote": "Met la lecture en pause d’elle-même si vous vous endormez",
+  "player.sleepNote": "Met en pause après la durée choisie ou ferme le lecteur à la fin du titre",
   "player.sleepOff": "Désactivée",
   "player.sleepMinutes": "{minutes} min",
   "player.sleepEnd": "À la fin de ce titre",

@@ -363,7 +363,7 @@ export const sk: Catalog = {
   "player.mute": "Stlmiť",
   "player.unmute": "Zapnúť zvuk",
   "player.sleep": "Časovač vypnutia",
-  "player.sleepNote": "Sám pozastaví prehrávanie, keď pri filme zaspávate",
+  "player.sleepNote": "Po nastavenom čase pozastaví prehrávanie, alebo na konci titulu zavrie prehrávač",
   "player.sleepOff": "Vypnuté",
   "player.sleepMinutes": "{minutes} min",
   "player.sleepEnd": "Na konci tohto titulu",

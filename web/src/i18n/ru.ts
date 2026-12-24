@@ -363,7 +363,7 @@ export const ru: Catalog = {
   "player.mute": "Выключить звук",
   "player.unmute": "Включить звук",
   "player.sleep": "Таймер сна",
-  "player.sleepNote": "Сам приостановит воспроизведение, если вы уснёте за фильмом",
+  "player.sleepNote": "Ставит паузу через заданное время или закрывает плеер в конце видео",
   "player.sleepOff": "Выкл.",
   "player.sleepMinutes": "{minutes} мин",
   "player.sleepEnd": "В конце этого видео",

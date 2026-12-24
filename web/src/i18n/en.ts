@@ -414,7 +414,7 @@ export const en = {
   "player.mute": "Mute",
   "player.unmute": "Unmute",
   "player.sleep": "Sleep timer",
-  "player.sleepNote": "Pauses playback by itself, for falling asleep to a film",
+  "player.sleepNote": "Pauses after a set time, or closes the player when this title ends",
   "player.sleepOff": "Off",
   "player.sleepMinutes": "{minutes} min",
   "player.sleepEnd": "At the end of this title",

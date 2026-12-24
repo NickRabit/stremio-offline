@@ -749,6 +749,9 @@ describe("Player sound off", () => {
     await press("c");
     expect(track()).toBeNull();
     expect(video().muted).toBe(true);
+    expect(host.querySelector('.player-controls button[aria-label="Show subtitles"]')!.hasAttribute("disabled")).toBe(false);
+    await press("c");
+    expect(track()).toContain("/api/subtitle/sub-en");
   });
 
   it("brings hidden subtitles back only while muted", async () => {
@@ -5074,6 +5077,63 @@ describe("Player chapters, segments and next episode", () => {
       expect(paused).toBe(false);
       await pass(16 * 60_000);
       expect(paused).toBe(true);
+    });
+
+    it("keeps a start that was under way from playing on", async () => {
+      sessionShape = { mode: "remux", url: "/api/playback/sess1/index.m3u8", playlist: true };
+      const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+      const common = { onNext: vi.fn(async () => true), autoNext: true, upNextAt: "end" as const };
+      await render(common);
+      await playing();
+      await setTimer("15");
+      await pass(15 * 60_000 + 1_000);
+      expect(paused).toBe(true);
+      play.mockClear();
+      await rerender({ ...common, stream: addonRow({ sourceId: "addon-2" }) });
+      await flush();
+      expect(play).not.toHaveBeenCalled();
+      await click(host.querySelector(".play-toggle")!);
+      expect(play).toHaveBeenCalled();
+    });
+
+    it("stops a countdown to the next episode, also over a paused film", async () => {
+      const onNext = vi.fn(async () => true);
+      await render({ onNext, autoNext: true, upNextAt: "sec30" });
+      await playing();
+      await setTimer("15");
+      await pass(15 * 60_000 - 2_000);
+      await videoAt(3575);
+      expect(host.querySelector(".player-up-next")).not.toBeNull();
+      await click(host.querySelector(".play-toggle")!);
+      await pass(3_000);
+      expect(host.querySelector(".player-up-next")).toBeNull();
+      await pass(10_000);
+      expect(onNext).not.toHaveBeenCalled();
+    });
+
+    it("stops a running countdown when the end is chosen", async () => {
+      const onNext = vi.fn(async () => true);
+      await render({ onNext, autoNext: true, upNextAt: "sec30" });
+      await playing();
+      await videoAt(3575);
+      expect(host.querySelector(".player-up-next")).not.toBeNull();
+      await setTimer("end");
+      expect(host.querySelector(".player-up-next")).toBeNull();
+      await pass(10_000);
+      expect(onNext).not.toHaveBeenCalled();
+    });
+
+    it("takes a film resumed from the floating window as playing again", async () => {
+      await render();
+      await playing();
+      await setTimer("15");
+      await pass(15 * 60_000 + 1_000);
+      expect(paused).toBe(true);
+      await playing();
+      pingBodies = [];
+      await pass(60_000);
+      expect(pingBodies).toContainEqual({ paused: false });
+      expect(pingBodies).not.toContainEqual({ paused: true });
     });
 
     it("closes at the end instead of offering the next episode", async () => {

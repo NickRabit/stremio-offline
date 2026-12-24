@@ -363,7 +363,7 @@ export const it: Catalog = {
   "player.mute": "Disattiva audio",
   "player.unmute": "Attiva audio",
   "player.sleep": "Timer di spegnimento",
-  "player.sleepNote": "Mette in pausa da solo se ti addormenti davanti al film",
+  "player.sleepNote": "Mette in pausa dopo il tempo scelto o chiude il lettore alla fine del titolo",
   "player.sleepOff": "Disattivato",
   "player.sleepMinutes": "{minutes} min",
   "player.sleepEnd": "Alla fine di questo titolo",
