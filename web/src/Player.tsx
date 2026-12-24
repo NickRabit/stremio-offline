@@ -2752,6 +2752,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     if (!onTv) return;
     const video = videoRef.current;
     if (!userPausedRef.current) { setUserPaused(true); userPausedRef.current = true; }
+    if (seekInFlightRef.current) { movePlaysRef.current = false; setPaused(true); }
     video?.pause();
     if (video && inPictureInPicture(video)) void exitPictureInPicture(video).catch(() => undefined);
     // The dialog is drawn beside the player, where a fullscreen element would cover it.

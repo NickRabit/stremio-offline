@@ -4903,7 +4903,7 @@ describe("Player handing over to a television", () => {
   /** Everything that reached the server for the hand-over, in order. */
   let order: string[];
   let result: string;
-  const mount = async (over: Partial<Parameters<typeof Player>[0]> = {}) => {
+  const mount = async (over: Partial<Parameters<typeof Player>[0]> = {}, meanwhile?: () => Promise<void>) => {
     sent = [];
     order = [];
     const inner = globalThis.fetch as typeof fetch;
@@ -4930,8 +4930,10 @@ describe("Player handing over to a television", () => {
       video.dispatchEvent(new Event("timeupdate", { bubbles: true }));
     });
     order = [];
+    await meanwhile?.();
     await click(host.querySelector(".player-tv-toggle")!);
     await settle();
+    if (meanwhile) return { onClose, video };
     await click(document.querySelector(".live-tv-row")!);
     await settle();
     return { onClose, video };
@@ -4946,6 +4948,25 @@ describe("Player handing over to a television", () => {
     // This source has no subtitles; nobody turned them off, so the television looks for its own.
     expect(sent[0]).not.toHaveProperty("subtitle");
     expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("does not start here again when a seek lands while a television is being chosen", async () => {
+    sessionShape = { mode: "transcode" };
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockImplementation((type: string) => /mpegurl/i.test(type) ? "maybe" : "");
+    let release!: () => void;
+    let play!: ReturnType<typeof vi.spyOn>;
+    await mount({}, async () => {
+      vi.spyOn(HTMLMediaElement.prototype, "paused", "get").mockReturnValue(false);
+      heldSeek = new Promise<void>((resolve) => { release = resolve; });
+      await pressArrow(989);
+      await waitUntil(() => seekRequests.length === 1);
+      play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    });
+    heldSeek = null;
+    await act(async () => { release(); });
+    await settle();
+    expect(play).not.toHaveBeenCalled();
+    expect(host.querySelector(".play-toggle")!.getAttribute("aria-label")).toBe("Play");
   });
 
   it("tells the television to show no subtitles when the viewer turned them off", async () => {
