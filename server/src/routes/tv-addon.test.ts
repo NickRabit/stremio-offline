@@ -4788,12 +4788,13 @@ test("an unknown media ticket is a bare 404, with no body a player would read as
 
 const playerUrl = (manifestUrl: string, type: string, id: string, action: string, seconds: number, duration = 6_000) =>
   manifestUrl.replace(/manifest\.json$/, `player/${type}/${encodeURIComponent(id)}/action=${action}&currentTime=${seconds * 1000}&duration=${duration * 1000}.json`);
-const sendEvent = async (...args: Parameters<typeof playerUrl>) => {
-  const answer = await fetch(playerUrl(...args));
+const sendEventAs = async (device: string, ...args: Parameters<typeof playerUrl>) => {
+  const answer = await fetch(playerUrl(...args), { headers: { "user-agent": device } });
   assert.equal(answer.status, 200);
   assert.equal(answer.headers.get("access-control-allow-origin"), "*");
   return ((await answer.json()) as { success: boolean }).success;
 };
+const sendEvent = (...args: Parameters<typeof playerUrl>) => sendEventAs("tv", ...args);
 const named = (name: string, over: Partial<MetaItem> = {}) =>
   ({ id: "x", type: "movie", name, poster: "https://img.example/p.jpg", ...over }) as MetaItem;
 
@@ -4927,8 +4928,8 @@ const playing = async (t: { after(fn: () => unknown): void }, over: { id?: strin
     forget: () => harness.personalData.set(ADULT, {}),
     wait: (seconds: number) => { now += seconds * 1000; },
     /** Sends an event and answers the position it left in the store, if it wrote one. */
-    tv: async (action: string, position: number, duration = 6_000) => {
-      await sendEvent(link, over.type ?? "movie", over.id ?? "tt1", action, position, duration);
+    tv: async (action: string, position: number, duration = 6_000, device = "tv") => {
+      await sendEventAs(device, link, over.type ?? "movie", over.id ?? "tt1", action, position, duration);
       if (harness.progress.length === written) return undefined;
       written = harness.progress.length;
       return harness.progress.at(-1)!.body.position;
@@ -4994,6 +4995,31 @@ test("a library title finished in the app does not come back from the TV", async
     assert.equal(await tv("start", 1_200), undefined);
     assert.equal(await tv("stop", 1_205), undefined);
   }
+});
+
+test("a phone on the same link is a playing of its own", async (t) => {
+  const { wait, tv } = await playing(t);
+  const phone = (action: string, position: number) => tv(action, position, 6_000, "phone");
+  await tv("start", 600);
+  wait(600);
+  assert.equal(await tv("pause", 1_200), 1_200);
+  await phone("start", 1_200);
+  wait(2_400);
+  assert.equal(await phone("pause", 3_600), 3_600);
+  assert.equal(await tv("stop", 1_200), undefined);
+  assert.equal(await phone("stop", 3_600), 3_600);
+});
+
+test("a film opened while its name cannot be read is still only opened", async (t) => {
+  let known = false;
+  const harness = await mount({ titleMeta: async () => known ? named("Heat") : null });
+  t.after(harness.close);
+  harness.addons.push(catalogueAddon("cat", "Cat", [ADULT]));
+  const link = await issue(harness, ADULT);
+  assert.equal(await sendEvent(link, "movie", "tt78", "start", 1_200), false);
+  known = true;
+  assert.equal(await sendEvent(link, "movie", "tt78", "stop", 1_205), false);
+  assert.equal(harness.progress.length, 0);
 });
 
 test("a metadata outage keeps the known title, and an addon lost meanwhile writes nothing", async (t) => {

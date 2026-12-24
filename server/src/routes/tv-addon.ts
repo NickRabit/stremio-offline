@@ -3097,12 +3097,17 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     }
     if (store.prefs(install.id).trackProgress === false) return done(false);
     const recorded = await inOrder(sid, async () => {
-      const playKey = `${sid}\0${type}\0${id}`;
+      // A TV and a phone signed in to one Stremio account share the link, not the playing.
+      const device = `${JSON.stringify(clientAddress(req))}\0${(req.get("user-agent") ?? "").slice(0, 300)}`;
+      const playKey = `${sid}\0${type}\0${id}\0${device}`;
       const providers = providerSet(install);
       const played = await playedTitle(install, type, id);
       const current = readAddonInstallation(store, bearer);
       if (!played || !current || current.id !== install.id || !readAddonInstallationAccount(store, current)
-        || providerSet(current) !== providers) return false;
+        || providerSet(current) !== providers) {
+        if (action === "start") openPlay(playKey, position, false);
+        return false;
+      }
       const kept = keptPrint(install.id, played);
       let play = clientPlays.get(playKey);
       if (action === "start" && (!play || play.closed || play.kept !== kept

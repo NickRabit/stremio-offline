@@ -105,7 +105,8 @@ it by the rules of `POST /api/progress`, for the account the link belongs to.
   nothing is written until an event is at least 30 seconds away from it. A jump
   right after opening moves the mark. The route remembers what the app kept after
   its own write; when that changed, another device went on with the title, and the
-  TV counts again from where it last was.
+  TV counts again from where it last was. Devices sharing one link are told apart by
+  address and user agent.
 - **What is ignored.** No duration, a position under 30 seconds, and a start or
   pause past 94 %. Only a stop there finishes a title.
 - **Order.** Events of one link are written one after another. The link, the
