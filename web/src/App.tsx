@@ -5040,7 +5040,7 @@ export function App() {
           : !catalogs.length && !catalogsKnown ? <div className="loading" role="status">{t("common.loading")}</div> : !catalogs.length ? (restricted || session!.role !== "admin"
           // An ordinary account seeing no catalogue has not been granted an addon, and
           // cannot add one: the invitation would lead to a screen it may not use.
-          ? <Empty icon={<PackagePlus/>} title={t("onboarding.title")} text={t(restricted ? "restricted.notice" : "onboarding.noneGranted")}/>
+          ? <Empty icon={<PackagePlus/>} title={t("onboarding.noneTitle")} text={t(restricted ? "restricted.notice" : "onboarding.noneGranted")}/>
           : <Onboarding onOpen={() => {
             navigated.current = true;
             openSettingsSection(addonsSectionFor(admin));
