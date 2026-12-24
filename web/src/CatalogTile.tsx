@@ -2,7 +2,7 @@ import { memo } from "react";
 import { Film, MoreVertical, RotateCcw, Star } from "lucide-react";
 import { TileArt } from "./TileArt";
 import { TileMenu } from "./tile-menu";
-import { t } from "./i18n";
+import { useI18n } from "./i18n";
 import type { Meta, ProgressEntry, TileShape } from "./types";
 
 export const catalogTileKey = (item: Pick<Meta, "type" | "id">) => `${item.type || "movie"}:${item.id}`;
@@ -26,6 +26,15 @@ export interface CatalogTileActions {
   menu: (key: string | null) => void;
   favorite: (item: Meta) => void;
   forget: (entry: ProgressEntry) => void;
+}
+
+/** Apart from the tile, so that an open menu follows a change of language the memo would hide. */
+function CatalogTileMenu({ item, favorite, progress, actions }: { item: Meta; favorite: boolean; progress?: ProgressEntry; actions: CatalogTileActions }) {
+  const { t } = useI18n();
+  return <TileMenu onClose={() => actions.menu(null)}>
+    <button onClick={() => { actions.menu(null); actions.favorite(item); }}><Star/> {t(favorite ? "favorite.remove" : "favorite.add")}</button>
+    {progress && <button onClick={() => actions.forget(progress)}><RotateCcw/> {t("library.markUnwatched")}</button>}
+  </TileMenu>;
 }
 
 /** One title of the catalogue. A long listing holds over a thousand of these, so nothing that
@@ -54,9 +63,6 @@ export const CatalogTile = memo(function CatalogTile({ item, shape, metadata, fa
     </span>
     <strong>{item.name}</strong>
     <small title={metadata}>{metadata}</small>
-    {menuOpen && <TileMenu onClose={() => actions.menu(null)}>
-      <button onClick={() => { actions.menu(null); actions.favorite(item); }}><Star/> {t(favorite ? "favorite.remove" : "favorite.add")}</button>
-      {progress && <button onClick={() => actions.forget(progress)}><RotateCcw/> {t("library.markUnwatched")}</button>}
-    </TileMenu>}
+    {menuOpen && <CatalogTileMenu item={item} favorite={favorite} progress={progress} actions={actions}/>}
   </button>;
 });

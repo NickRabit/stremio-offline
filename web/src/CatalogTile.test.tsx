@@ -65,4 +65,12 @@ describe("CatalogTile", () => {
     expect(own.forget).toHaveBeenCalledWith(progress);
     expect(own.open).toHaveBeenCalledTimes(1);
   });
+
+  it("follows a change of language while its menu is open", () => {
+    act(() => root.render(tile({ menuOpen: true }, actions())));
+    const label = () => host.querySelector(".browse-actions button")!.textContent;
+    const english = label();
+    act(() => setLocale("cs"));
+    expect(label()).not.toBe(english);
+  });
 });
