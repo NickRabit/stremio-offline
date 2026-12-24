@@ -4430,7 +4430,8 @@ export function App() {
       // The panel's own read is handed over only once it has landed: before that the shared
       // detail reads the metadata itself rather than opening half empty.
       ...(metaLoading ? {} : { initialMeta: selected }),
-    }, sourcesComplete ? streams : undefined);
+      // An empty list with an addon that failed is no answer: the detail asks again and can say so.
+    }, sourcesComplete && (streams.length > 0 || !sourcesFailed) ? streams : undefined);
   };
   /** The subject a catalogue queue call is proved against, built the way the panel builds it. An
    *  episode's numbering has to travel with its own video: a series is never queued as a film, and
