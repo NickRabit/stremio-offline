@@ -237,6 +237,26 @@ describe("SeriesDownloadDialog", () => {
     expect(host.querySelector<HTMLButtonElement>(".dialog-foot button.primary")!.disabled).toBe(false);
   });
 
+  it("asks for the preview of a follow once, however often the page behind redraws", async () => {
+    vi.useFakeTimers();
+    try {
+      setupFetch([balanced]);
+      const preview = vi.spyOn(api, "followPreview").mockResolvedValue({ count: 4, episodes: [] });
+      const draw = () => act(async () => {
+        root.render(<SeriesDownloadDialog type="series" label="Show" title="Show" libraries={[]} episodes={[{ id: "tt1:1:1", season: 1, episode: 1 }]}
+          follow={{ followId: "f1" }} onClose={() => undefined}/>);
+      });
+      for (let turn = 0; turn < 4; turn += 1) {
+        await draw();
+        await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+      }
+      expect(preview).toHaveBeenCalledTimes(1);
+      preview.mockRestore();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("sends an ahead start rule and administrator retention", async () => {
     setupFetch([myLanguage]);
     await renderDialog({ canRetain: true, follow: { followId: "f1" } });

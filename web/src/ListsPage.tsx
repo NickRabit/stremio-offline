@@ -141,6 +141,8 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
         if (seen !== changes.current) { held = []; seen = changes.current; continue; }
         held.push(...answer.items);
         if (answer.items.length && held.length < Math.min(count, answer.total)) continue;
+        // A further page asked for meanwhile counted from what this replaces.
+        changes.current += 1;
         setCurrent(answer.list);
         setItems(held);
         setTotal(answer.total);

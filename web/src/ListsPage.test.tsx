@@ -456,6 +456,39 @@ describe("ListsPage", () => {
     expect(tile("Weekend")).toBeDefined();
   });
 
+  it("neither repeats nor skips a title when a further page meets the reading after a removal", async () => {
+    let seen = () => undefined as void;
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(run: (entries: Array<{ isIntersecting: boolean }>) => void) { seen = () => run([{ isIntersecting: true }]); }
+      observe() { return undefined; }
+      disconnect() { return undefined; }
+    });
+    vi.spyOn(api, "lists").mockResolvedValue({ available: true, mdblist: true, tmdb: true, lists: [list()] });
+    let held = many(80);
+    const read = vi.spyOn(api, "list").mockImplementation(pages(() => held));
+    await render();
+    await open("Weekend");
+    vi.mocked(api.removeFromList).mockImplementation(async (_id, _type, id) => { held = held.filter((entry) => entry.id !== id); });
+    let rereadDone = () => undefined as void;
+    let pageDone = () => undefined as void;
+    read.mockImplementation((id, offset = 0, limit = 60) => new Promise((resolve) => {
+      const done = () => { void pages(() => held)(id, offset, limit).then(resolve); };
+      if (offset === 0) rereadDone = done; else pageDone = done;
+    }));
+    await menuAction("Film 5", "Remove");
+    await act(async () => { seen(); });
+    await act(async () => { rereadDone(); });
+    await flush();
+    read.mockImplementation(pages(() => held));
+    await act(async () => { pageDone(); });
+    await flush();
+    await act(async () => { seen(); });
+    await flush();
+    const names = [...host.querySelectorAll(".list-title-tile strong")].map((node) => node.textContent);
+    expect(new Set(names).size).toBe(names.length);
+    expect(names).toEqual(held.map((entry) => entry.name));
+  });
+
   it("does not put a refreshed Trakt list over another one opened meanwhile", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {

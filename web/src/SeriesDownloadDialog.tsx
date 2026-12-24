@@ -159,11 +159,14 @@ export function SeriesDownloadDialog({ type, label, title, episodes, libraries, 
       .catch(() => { if (alive.current) setProfilesState("unavailable"); });
   }, [downloading]);
 
+  // The server is asked by the follow's id: the page behind hands over a new object with every redraw.
+  const following = Boolean(follow);
+  const followId = follow?.followId;
+  const counted = followId ? undefined : episodes;
   useEffect(() => {
-    if (!follow) return;
+    if (!following) return;
     if (startMode === "from" && (startSeason == null || startEpisode == null)) { setPreview(null); return; }
-    const followId = follow.followId;
-    if (!followId) { setPreview(localPreview(episodes, startMode, startSeason, startEpisode, aheadCount)); return; }
+    if (!followId) { setPreview(localPreview(counted ?? [], startMode, startSeason, startEpisode, aheadCount)); return; }
     let stale = false;
     const timer = window.setTimeout(() => {
       api.followPreview(followId, { startMode, startSeason, startEpisode, aheadCount })
@@ -171,7 +174,7 @@ export function SeriesDownloadDialog({ type, label, title, episodes, libraries, 
         .catch(() => { if (!stale) setPreview(null); });
     }, 300);
     return () => { stale = true; window.clearTimeout(timer); };
-  }, [follow, episodes, startMode, startSeason, startEpisode, aheadCount]);
+  }, [following, followId, counted, startMode, startSeason, startEpisode, aheadCount]);
 
   const startSeasons = useMemo(() => [...new Set(episodes.map((episode) => episode.season)
     .filter((value): value is number => typeof value === "number"))].sort((a, b) => a - b), [episodes]);
