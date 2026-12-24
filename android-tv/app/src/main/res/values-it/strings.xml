@@ -419,6 +419,12 @@
   <string name="player_zoom">Zoom</string>
   <string name="player_zoom_off">Disattivato</string>
   <string name="player_zoom_note">Ingrandisce l\'immagine e ne ritaglia i bordi.</string>
+  <string name="player_sleep">Timer di spegnimento</string>
+  <string name="player_sleep_note">Mette in pausa dopo il tempo scelto o chiude il lettore alla fine del titolo</string>
+  <string name="player_sleep_off">Disattivato</string>
+  <string name="player_sleeps_at">In pausa alle %1$s</string>
+  <string name="player_sleeps_at_end">Si chiude alla fine</string>
+  <string name="player_slept">Il timer di spegnimento ha messo in pausa la riproduzione.</string>
   <string name="tv_now_playing">In riproduzione</string>
   <string name="tv_force_conversion">Converti sul server</string>
   <string name="tv_force_conversion_note">Usalo quando l\'immagine si vede male o l\'audio si sente male. Il server ricodifica il video.</string>

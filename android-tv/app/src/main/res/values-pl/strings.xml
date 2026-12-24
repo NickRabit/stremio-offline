@@ -425,6 +425,12 @@
   <string name="player_zoom">Powiększenie</string>
   <string name="player_zoom_off">Wyłączone</string>
   <string name="player_zoom_note">Powiększa obraz i przycina jego krawędzie.</string>
+  <string name="player_sleep">Wyłącznik czasowy</string>
+  <string name="player_sleep_note">Wstrzymuje odtwarzanie po ustawionym czasie albo zamyka odtwarzacz na końcu tytułu</string>
+  <string name="player_sleep_off">Wyłączony</string>
+  <string name="player_sleeps_at">Wstrzyma się o %1$s</string>
+  <string name="player_sleeps_at_end">Zamknie się na końcu</string>
+  <string name="player_slept">Wyłącznik czasowy wstrzymał odtwarzanie.</string>
   <string name="tv_now_playing">Odtwarzane</string>
   <string name="tv_force_conversion">Konwertuj na serwerze</string>
   <string name="tv_force_conversion_note">Użyj, gdy obraz lub dźwięk odtwarza się źle. Serwer ponownie koduje wideo.</string>
