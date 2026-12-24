@@ -930,7 +930,33 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       const paced = () => owner() ?? startingSessions.get(resource.parent ?? resource.id);
       const awaitSource = () => { if (internal && !res.destroyed) end ??= sourcePace.wait(paced); };
       if (internal) res.once("close", sourceArrived);
-      return { awaitSource, sourceArrived };
+      let arrived: number | undefined;
+      /** For a transfer that only says when it waits: the time in between is the reader's. */
+      const waits = (waiting: boolean) => {
+        const reader = internal && arrived !== undefined ? paced() : undefined;
+        if (waiting && reader) sourcePace.note(reader, 0, performance.now() - arrived!, 0);
+        if (waiting) awaitSource(); else sourceArrived();
+        arrived = waiting ? undefined : performance.now();
+      };
+      /** The film as it is, with every wait for its next piece counted. */
+      const counted = (body: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> => {
+        if (!internal) return body;
+        const reader = body.getReader();
+        return new ReadableStream<Uint8Array>({
+          async pull(controller) {
+            waits(true);
+            try {
+              const { done, value } = await reader.read();
+              if (done) return controller.close();
+              const session = paced();
+              if (session) sourcePace.note(session, 0, 0, value.length);
+              controller.enqueue(value);
+            } finally { waits(false); }
+          },
+          cancel: (reason) => reader.cancel(reason),
+        }, { highWaterMark: 0 });
+      };
+      return { awaitSource, sourceArrived, waits, counted };
     };
     if (isRemoteMediaStream(resource.stream)) {
       // A media-server original is a single file, never a playlist, and it leaves only through
@@ -946,7 +972,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
         res.once("close", () => clearInterval(heartbeat));
       }
       countBytes(res, playbackMeta(resource.stream), ownerNow);
-      const { awaitSource, sourceArrived } = sourceWaits(ownerNow);
+      const { awaitSource, sourceArrived, waits, counted } = sourceWaits(ownerNow);
       const controller = new AbortController();
       res.on("close", () => { if (!res.writableEnded) controller.abort(); });
       // The body is cancelled without waiting: a source may never settle the cancel promise.
@@ -1001,7 +1027,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
           try {
             const progress = {
               position, identity: undefined as SourceIdentity | undefined,
-              waits: (waiting: boolean) => { if (waiting) awaitSource(); else sourceArrived(); },
+              waits,
             };
             let broke = false;
             // A block that broke off is picked up from the byte it reached by the transfer below.
@@ -1020,7 +1046,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
             const answered = parseContentRange(rest.headers.get("content-range"));
             if (rest.status !== 206 || answered?.start !== position || answered.end < last || !rest.body
               || !continues(progress.identity ?? { size: first.size }, identityOf(rest))) { discard(rest.body); res.destroy(); return; }
-            await sendExactly(rest.body, res, last - position + 1, controller.signal);
+            await sendExactly(counted(rest.body), res, last - position + 1, controller.signal);
           } catch { if (!res.writableEnded) res.destroy(); }
           return;
         }
@@ -1055,7 +1081,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       // The stream pipeline on this response is what crosses Node's default of ten `close`
       // listeners. One slot, not a raised global default.
       res.setMaxListeners(res.getMaxListeners() + 1);
-      try { await pipeline(Readable.fromWeb(upstream.body as never), res, { signal: controller.signal }); }
+      try { await pipeline(Readable.fromWeb(counted(upstream.body) as never), res, { signal: controller.signal }); }
       catch { if (res.headersSent) res.destroy(); else throw new AppError("The media server is unavailable.", "err.mediaServerUnavailable", 502); }
       return;
     }
@@ -1091,7 +1117,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     // and it lasts the whole film. Asked once up front, it would never be credited to anyone.
     let owner = ownedSession;
     const ownerNow = () => (owner ??= findOwner()) ?? addonPlayback;
-    const { awaitSource, sourceArrived } = sourceWaits(ownerNow);
+    const { awaitSource, sourceArrived, waits } = sourceWaits(ownerNow);
     if (ownedSession && !opening) {
       playback.touch(ownedSession);
       const heartbeat = setInterval(() => playback.touch(ownedSession), 30_000);
@@ -1357,7 +1383,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
           return void res.status(416).end();
         }
         const progress: { position: number; identity?: SourceIdentity; waits: (waiting: boolean) => void } = {
-          position: start, waits: (waiting) => { if (waiting) awaitSource(); else sourceArrived(); },
+          position: start, waits,
         };
         let broke = false;
         // A media server's read near the end of the file is kept to its end (see READ_AHEAD_TAIL).

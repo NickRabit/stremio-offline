@@ -2334,6 +2334,34 @@ test("a conversion's source that sends only its headers is given up on", async (
   assert.ok(response.status >= 500, `${response.status}`);
 });
 
+test("a media server's pauses inside the film count as waiting for the source, and a slow reader does not", async (t) => {
+  const harness = await mount(new RemoteReadAhead(), { internalMediaRequest: () => true });
+  t.after(harness.close);
+  const sources = harness.mediaSources as unknown as { open(...args: unknown[]): Promise<Response>; assertCurrent(): void };
+  sources.assertCurrent = () => undefined;
+  // No range in the answer, so the read-ahead leaves the film to the ordinary transfer.
+  sources.open = async () => {
+    let pieces = 0;
+    return new Response(new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        if (++pieces > 2) controller.close(); else controller.enqueue(new Uint8Array(1024));
+      },
+    }, { highWaterMark: 0 }), { status: 200, headers: { "content-type": "video/x-matroska" } });
+  };
+  const resourceId = registry.mediaStream({ url: sealedRemote() } as StreamItem, ADA).resourceId;
+  harness.playbackOwners.set("pb_remote", { owner: ADA, resourceId });
+  harness.playback.touch = () => undefined;
+  t.after(() => { harness.playbackOwners.delete("pb_remote"); sourcePace.forget("pb_remote"); });
+
+  const response = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", range: "bytes=0-" } });
+  assert.equal((await response.arrayBuffer()).byteLength, 2048);
+  const { sourceMs, readerMs, bytes } = sourcePace.read("pb_remote");
+  assert.ok(sourceMs >= 420, `waited ${sourceMs} ms`);
+  assert.ok(readerMs < 100, `the reader took ${readerMs} ms`);
+  assert.equal(bytes, 2048);
+});
+
 test("a block that sends only its headers counts as waiting for the source", async (t) => {
   const harness = await mount(new RemoteReadAhead(), { internalMediaRequest: () => true });
   t.after(harness.close);
