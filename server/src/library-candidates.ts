@@ -3,7 +3,7 @@ import { parseMediaName, titleVariants, type ParsedMedia } from "./library-parse
 import { AUTO_ACCEPT_MIN_SCORE, normalizeTitle, scoreHit, SUGGESTION_MIN_SCORE, type TitleKind } from "./library-match.js";
 import { log as serverLog } from "./logger.js";
 import type { MediaInfo } from "./naming.js";
-import { tmdbExternalId, tmdbGallery, tmdbSearch, type TmdbConfig } from "./tmdb.js";
+import { tmdbExternalIdResult, tmdbGallery, tmdbSearch, type TmdbConfig, type TmdbExternalIdResult } from "./tmdb.js";
 import type { AddonRecord, MetaItem } from "./types.js";
 
 /** One candidate a trusted provider offered for a library title. */
@@ -12,13 +12,21 @@ export interface LibraryCandidate {
   provider: "tmdb" | "cinemeta";
 }
 
+export interface CandidateSearchOptions {
+  /** Set when a provider failed rather than answered. */
+  outcome?: { failed: boolean };
+  /** The query comes from a file's contents, which are kept out of the log. */
+  quiet?: boolean;
+}
+
 /** The seam the scan and the manual search both need: a title search, the identity
  *  resolution of the chosen candidate, and its alternate artwork. */
 export interface LibraryCandidateSource {
   searchLibraryCandidates(
-    query: string, kind: TitleKind, year: number | undefined, language: string, extraQueries?: string[],
+    query: string, kind: TitleKind, year: number | undefined, language: string, extraQueries?: string[], options?: CandidateSearchOptions,
   ): Promise<LibraryCandidate[]>;
-  resolveSelected(candidate: LibraryCandidate, kind: TitleKind, language: string): Promise<MetaItem>;
+  /** `outcome` is told when the identity did not come, and the answer is only the provider's own id. */
+  resolveSelected(candidate: LibraryCandidate, kind: TitleKind, language: string, outcome?: { failed: boolean }): Promise<MetaItem>;
   galleryOf(candidate: LibraryCandidate, kind: TitleKind, language: string): Promise<NonNullable<MediaInfo["gallery"]>>;
 }
 
@@ -32,9 +40,9 @@ export interface LibraryCandidatesDeps {
   tmdb: () => TmdbConfig | undefined;
   /** Every configured addon; only the Cinemeta one is ever searched. */
   addons: () => AddonRecord[];
-  searchTmdb?: (kind: TitleKind, query: string, config: TmdbConfig, year?: number) => Promise<MetaItem[]>;
-  searchCinemeta?: (addons: AddonRecord[], query: string, kind: TitleKind) => Promise<MetaItem[]>;
-  externalId?: (kind: TitleKind, tmdbId: number, config: TmdbConfig) => Promise<string | null>;
+  searchTmdb?: (kind: TitleKind, query: string, config: TmdbConfig, year?: number, outcome?: { failed: boolean }) => Promise<MetaItem[]>;
+  searchCinemeta?: (addons: AddonRecord[], query: string, kind: TitleKind, outcome?: { failed: boolean }) => Promise<MetaItem[]>;
+  externalId?: (kind: TitleKind, tmdbId: number, config: TmdbConfig) => Promise<TmdbExternalIdResult>;
   gallery?: (kind: TitleKind, id: string, config: TmdbConfig) => Promise<NonNullable<MediaInfo["gallery"]>>;
   log?: Logger;
 }
@@ -71,24 +79,27 @@ export class LibraryCandidates implements LibraryCandidateSource {
     return configured?.apiKey ? { ...configured, language } : undefined;
   }
 
-  private searchTmdbOf(kind: TitleKind, query: string, config: TmdbConfig, year?: number): Promise<MetaItem[]> {
-    const search = this.deps.searchTmdb ?? ((type, text, cfg, when) => tmdbSearch(type, text, cfg, undefined, when != null ? { year: when } : {}));
-    return search(kind, query, config, year);
+  private searchTmdbOf(kind: TitleKind, query: string, config: TmdbConfig, year?: number, outcome?: { failed: boolean }): Promise<MetaItem[]> {
+    const search = this.deps.searchTmdb ?? ((type, text, cfg, when, result) =>
+      tmdbSearch(type, text, cfg, undefined, { ...(when != null ? { year: when } : {}), ...(result ? { outcome: result } : {}) }));
+    return search(kind, query, config, year, outcome);
   }
 
-  private async searchCinemetaOf(query: string, kind: TitleKind): Promise<LibraryCandidate[]> {
+  private async searchCinemetaOf(query: string, kind: TitleKind, { outcome, quiet }: CandidateSearchOptions): Promise<LibraryCandidate[]> {
     const addon = this.deps.addons().find((item) => item.enabled && item.role !== "source" && isCinemeta(item));
     if (!addon) {
-      this.log("DEBUG", "No Cinemeta addon to search for a library title", { query, kind });
+      this.log("DEBUG", "No Cinemeta addon to search for a library title", { ...(quiet ? {} : { query }), kind });
       return [];
     }
     const search = this.deps.searchCinemeta
-      ?? (async (addons, text, type) => (await searchAll(addons, text, type, undefined, { respectGlobalSearch: false })).items);
+      ?? (async (addons, text, type, result) => (await searchAll(addons, text, type, undefined, { respectGlobalSearch: false }, false,
+        { ...(result ? { outcome: Object.assign(result, { notFoundIsAbsent: true }) } : {}) })).items);
     try {
-      const items = await search([addon], query, kind);
+      const items = await search([addon], query, kind, outcome);
       return items.map((item) => ({ item: { ...item, type: item.type || kind }, provider: "cinemeta" as const }));
     } catch (error) {
-      this.log("WARN", "The Cinemeta search failed", { provider: "cinemeta", kind, reason: error instanceof Error ? error.message : String(error) });
+      if (outcome) outcome.failed = true;
+      this.log("WARN", "The Cinemeta search failed", { provider: "cinemeta", kind, reason: quiet ? "error" : error instanceof Error ? error.message : String(error) });
       return [];
     }
   }
@@ -99,7 +110,7 @@ export class LibraryCandidates implements LibraryCandidateSource {
    *  that comes back with nothing plausible is asked again without it. Names the caller kept
    *  beside the title, such as the one file of a folder, are searched after the title's own. */
   async searchLibraryCandidates(
-    query: string, kind: TitleKind, year: number | undefined, language: string, extraQueries: string[] = [],
+    query: string, kind: TitleKind, year: number | undefined, language: string, extraQueries: string[] = [], options: CandidateSearchOptions = {},
   ): Promise<LibraryCandidate[]> {
     const trimmed = query.trim();
     if (!trimmed) return [];
@@ -131,10 +142,11 @@ export class LibraryCandidates implements LibraryCandidateSource {
     if (config) {
       const ask = async (text: string, when?: number): Promise<LibraryCandidate[]> => {
         try {
-          const items = await this.searchTmdbOf(kind, text, config, when);
+          const items = await this.searchTmdbOf(kind, text, config, when, options.outcome);
           return items.map((item) => ({ item, provider: "tmdb" as const }));
         } catch (error) {
-          this.log("WARN", "The TMDB search failed", { provider: "tmdb", kind, reason: error instanceof Error ? error.message : String(error) });
+          if (options.outcome) options.outcome.failed = true;
+          this.log("WARN", "The TMDB search failed", { provider: "tmdb", kind, reason: options.quiet ? "error" : error instanceof Error ? error.message : String(error) });
           return [];
         }
       };
@@ -151,13 +163,13 @@ export class LibraryCandidates implements LibraryCandidateSource {
         if (best >= AUTO_ACCEPT_MIN_SCORE) break;
       }
       if (best >= SUGGESTION_MIN_SCORE) return ranked(merged);
-      this.log("DEBUG", "TMDB offered no plausible candidate, trying Cinemeta", { provider: "tmdb", kind, query: trimmed, best });
+      this.log("DEBUG", "TMDB offered no plausible candidate, trying Cinemeta", { provider: "tmdb", kind, ...(options.quiet ? {} : { query: trimmed }), best });
     }
 
     let merged: LibraryCandidate[] = [];
     let best = 0;
     for (const text of searchQueries) {
-      merged = dedupe([...merged, ...await this.searchCinemetaOf(text, kind)]);
+      merged = dedupe([...merged, ...await this.searchCinemetaOf(text, kind, options)]);
       best = scoreOf(merged);
       if (best >= AUTO_ACCEPT_MIN_SCORE) break;
     }
@@ -166,19 +178,20 @@ export class LibraryCandidates implements LibraryCandidateSource {
 
   /** The identity to bind for the chosen candidate: an IMDb id when TMDB has one, the
    *  TMDB id itself otherwise. A Cinemeta candidate is already bindable. */
-  async resolveSelected(candidate: LibraryCandidate, kind: TitleKind, language: string): Promise<MetaItem> {
+  async resolveSelected(candidate: LibraryCandidate, kind: TitleKind, language: string, outcome?: { failed: boolean }): Promise<MetaItem> {
     if (candidate.provider !== "tmdb") return candidate.item;
     const tmdbId = tmdbIdOf(candidate.item.id);
     const config = this.tmdbConfig(language);
     if (tmdbId == null || !config) return candidate.item;
-    const external = this.deps.externalId ?? ((type, id, cfg) => tmdbExternalId(type, id, cfg));
-    let imdb: string | null = null;
-    try { imdb = await external(kind, tmdbId, config); }
+    const external = this.deps.externalId ?? ((type, id, cfg) => tmdbExternalIdResult(type, id, cfg));
+    let answer: TmdbExternalIdResult = { status: "failed" };
+    try { answer = await external(kind, tmdbId, config); }
     catch (error) {
       this.log("WARN", "The TMDB identity lookup failed", { provider: "tmdb", kind, reason: error instanceof Error ? error.message : String(error) });
     }
-    if (!imdb) return candidate.item;
-    return { ...candidate.item, id: imdb, tmdbId: candidate.item.id };
+    if (answer.status === "failed" && outcome) outcome.failed = true;
+    if (answer.status !== "found") return candidate.item;
+    return { ...candidate.item, id: answer.imdb, tmdbId: candidate.item.id };
   }
 
   /** Alternate artwork of a chosen title, through the same provider that named it. */

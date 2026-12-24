@@ -1,7 +1,7 @@
 import { watch, type FSWatcher } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
-import { isVideo } from "./library.js";
+import { isNfo, isVideo } from "./library.js";
 import { log } from "./logger.js";
 
 export interface LibraryWatch {
@@ -20,12 +20,14 @@ export const skippedFolder = (name: string) => name.startsWith(".") || name.star
 export function watchLibrary(
   dir: string,
   onChange: (file: string) => void,
-  { debounceMs = 30_000, timer = setTimeout, clear = clearTimeout, platform = process.platform, inspect = stat }: {
+  { debounceMs = 30_000, timer = setTimeout, clear = clearTimeout, platform = process.platform, inspect = stat, nfo = () => false }: {
     debounceMs?: number;
     timer?: typeof setTimeout;
     clear?: typeof clearTimeout;
     platform?: NodeJS.Platform;
     inspect?: typeof stat;
+    /** Whether an NFO file is news right now. Asked per event, so the switch needs no new watch. */
+    nfo?: () => boolean;
   } = {},
 ): LibraryWatch {
   let pending: ReturnType<typeof setTimeout> | undefined;
@@ -41,7 +43,7 @@ export function watchLibrary(
   };
   const noticed = (name: string) => {
     if (name.split(/[\\/]/).some(skippedFolder)) return;
-    if (name && !isVideo(name) && path.extname(name)) return;
+    if (name && !isVideo(name) && path.extname(name) && !(isNfo(name) && nfo())) return;
     settle(name);
   };
 

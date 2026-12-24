@@ -682,6 +682,33 @@ test("two edits that reach one folder by two spellings together leave one librar
   assert.deepEqual(answers.map((answer) => answer.status).sort(), [200, 400], "the second spelling of the same folder is refused");
 });
 
+test("the NFO switch is off until asked for, and moving it makes the library be looked at again", async (t) => {
+  const { root, films, shows } = await grantedRoot("nfo");
+  const harness = await mount([library("alpha", 0)], [{ path: root, source: "env", grantedAt: "2024-01-01T00:00:00.000Z" }]);
+  t.after(async () => { await harness.close(); await rm(root, { recursive: true, force: true }); });
+  const stored = () => harness.stored().find((item) => item.id === "alpha")!;
+  const patch = async (body: Record<string, unknown>) => (await api(harness.base, "/api/libraries/alpha", { method: "PATCH", body })).status;
+
+  assert.equal(await patch({ name: "Renamed" }), 200);
+  assert.equal(stored().readNfo, undefined);
+  assert.equal(await patch({ readNfo: false }), 200);
+  assert.deepEqual(harness.invalidated, [], "absent means off, so nothing moved");
+  assert.equal(await patch({ readNfo: true }), 200);
+  assert.equal(stored().readNfo, true);
+  assert.deepEqual(harness.invalidated, ["alpha"]);
+  assert.equal(harness.walkInvalidations(), 1);
+  assert.equal(await patch({ readNfo: "yes" }), 400);
+  assert.equal(stored().readNfo, true);
+  assert.equal(await patch({ readNfo: false }), 200);
+  assert.equal(stored().readNfo, false);
+
+  assert.equal((await api(harness.base, "/api/libraries", { method: "POST", body: { name: "Films", type: "movie", root: films, readNfo: true } })).status, 201);
+  assert.equal(harness.stored().at(-1)!.readNfo, true);
+  assert.equal((await api(harness.base, "/api/libraries", { method: "POST", body: { name: "Shows", type: "series", root: shows } })).status, 201);
+  assert.equal(harness.stored().at(-1)!.readNfo, undefined);
+  assert.equal((await api(harness.base, "/api/libraries", { method: "POST", body: { name: "Bad", type: "series", root: shows, readNfo: 1 } })).status, 400);
+});
+
 test("PATCH /api/libraries/:id persists the automatic metadata switch and invalidates it when it moves", async (t) => {
   const harness = await mount([library("alpha", 0)]);
   t.after(harness.close);

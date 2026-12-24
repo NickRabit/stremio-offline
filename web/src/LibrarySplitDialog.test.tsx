@@ -225,6 +225,21 @@ it("creates a new films folder fresh with its grants in one request, then defaul
   ]);
 });
 
+it("hands the reading of NFO files down to a library it creates", async () => {
+  await open(planOf({ children: [seriesChild], items: [item({ key: "mov", label: "Movie", kind: "movie" })] }), parent({ readNfo: true }), (url, init) => {
+    if (url === "/api/libraries" && init?.method === "POST") return json(createdLibrary("lib_created", "Films"), 201);
+    if (String(url).startsWith("/api/libraries/") && init?.method === "PATCH") return json(parent());
+    if (url === "/api/library/ops" && init?.method === "POST") return json({ id: "job_1" });
+    if (url === "/api/library/ops") return json({ jobs: [job({ id: "job_1", status: "completed", total: 1, done: 1 })] });
+    return undefined;
+  });
+  await click(t("split.next"));
+  await click(t("split.next"));
+  await click(t("split.start"));
+  await flushUntil(() => mutating().some((call) => call.url === "/api/libraries"));
+  expect(mutating()[0]?.body).toMatchObject({ readNfo: true });
+});
+
 it("chunks 1201 movable items of one kind into three move requests", async () => {
   const items = Array.from({ length: 1201 }, (_, index) => item({
     key: `m${index}`, label: `Movie ${index}`, kind: "movie",

@@ -109,7 +109,7 @@ test("a granted root is added, previewed and revoked without losing what it reme
   const scanNow = creator.getByRole("checkbox", { name: "Prohledat metadata teď" });
   await expect(automaticLookup).toBeChecked();
   await expect(scanNow).toBeChecked();
-  await creator.locator(".library-auto-scan-setting label").click();
+  await creator.locator(".library-auto-scan-setting label", { hasText: "Automaticky dohledávat metadata" }).click();
   await expect(automaticLookup).not.toBeChecked();
   await expect(scanNow, "disabling scheduled lookups leaves the explicit first scan on").toBeChecked();
   await creator.getByRole("button", { name: "Přidat knihovnu" }).click();

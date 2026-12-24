@@ -127,7 +127,8 @@ test("a queued delete of a read-only item fails with the read-only reason", { sk
   for (let attempt = 0; attempt < 100; attempt += 1) {
     const jobs = (await (await api("/api/library/ops")).json() as { jobs: Array<NonNullable<typeof job> & { id: string }> }).jobs;
     job = jobs.find((entry) => entry.id === id);
-    if (job && job.status !== "queued" && job.status !== "running") break;
+    // A job waits as "paused" until the queue takes it.
+    if (job && job.status !== "paused" && job.status !== "running") break;
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   assert.equal(job?.status, "failed");
