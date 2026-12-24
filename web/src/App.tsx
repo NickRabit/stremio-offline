@@ -1362,7 +1362,7 @@ export function App() {
     onError: fail,
   });
   const {
-    browse, busy: browseBusy, failed: browseFailed, load: loadBrowse, refresh: refreshBrowse, location: browseLocation,
+    browse, busy: browseBusy, failed: browseFailed, load: loadBrowse, refresh: refreshBrowse, retry: retryBrowse, location: browseLocation,
   } = useLibraryBrowse({
     ready,
     active: view === "library",
@@ -2547,13 +2547,14 @@ export function App() {
     const nactenych = browse.items.length;
     if (nactenych >= browse.total) return;
     const onScroll = () => {
-      if (browseBusy || restoringScroll.current) return;
+      // A page that failed waits for the button, or a server that is down would be asked without end.
+      if (browseBusy || browseFailed || restoringScroll.current) return;
       if (element.scrollTop + element.clientHeight >= element.scrollHeight - 500) void loadBrowse(browsePath, nactenych);
     };
     element.addEventListener("scroll", onScroll, { passive: true });
     onScroll();
     return () => element.removeEventListener("scroll", onScroll);
-  }, [view, browse, browseBusy, browsePath]);
+  }, [view, browse, browseBusy, browseFailed, browsePath]);
 
   // The wanted entry need not be on the first page, so pages load until it turns up.
   // Scroll and the hide timer run once per jump; a later artwork refresh must not repeat them.
@@ -2565,7 +2566,8 @@ export function App() {
     }
     if (view !== "library" || !browse || browse.path !== browsePath) return;
     if (!browse.items.some((item) => item.path === browseFocus)) {
-      if (browseBusy) return;
+      // After a page that failed the search waits for Try again, still knowing what it is after.
+      if (browseBusy || browseFailed) return;
       if (browse.items.length < browse.total) void loadBrowse(browsePath, browse.items.length);
       else setBrowseFocus(null);
       return;
@@ -2575,7 +2577,7 @@ export function App() {
     focusScrolled.current = browseFocus;
     window.clearTimeout(focusTimer.current);
     focusTimer.current = window.setTimeout(() => setBrowseFocus(null), 5000);
-  }, [view, browse, browseBusy, browseFocus]);
+  }, [view, browse, browseBusy, browseFailed, browseFocus]);
 
   /** Jumping from the download queue: opens the folder the file sits in and finds it there.
    * The filters have to be cleared, or the wanted file would stay filtered out of the listing. */
@@ -2697,7 +2699,7 @@ export function App() {
     // The listing reloads from its first page; the tile may sit further down, so pages load until
     // it turns up or the listing ends, as a jump to one title does.
     if (!browse.items.some((item) => item.path === wanted)) {
-      if (browseBusy) return;
+      if (browseBusy || browseFailed) return;
       if (browse.items.length < browse.total) void loadBrowse(browsePath, browse.items.length);
       else pendingSeriesFocus.current = null;
       return;
@@ -2709,7 +2711,7 @@ export function App() {
       tile?.scrollIntoView({ block: "center" });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [browse, browseBusy, view, localDetail, openSeries, browsePath]);
+  }, [browse, browseBusy, browseFailed, view, localDetail, openSeries, browsePath]);
   // A remote library or another view owns the page: the local detail must not linger behind it.
   useEffect(() => {
     if (!remoteOpen) return;
@@ -5570,8 +5572,8 @@ export function App() {
             {browseBusy && <div className="loading">{t("common.loading")}</div>}
             {(() => {
               const nactenych = listedBrowse.items.length;
-              return !browseBusy && nactenych < listedBrowse.total && <div className="load-more">
-                <button onClick={() => void loadBrowse(browsePath, nactenych)}>{t("common.loadMore")} ({listedBrowse.total - nactenych})</button>
+              return !browseBusy && (browseFailed || nactenych < listedBrowse.total) && <div className="load-more">
+                <button onClick={() => void (browseFailed ? retryBrowse() : loadBrowse(browsePath, nactenych))}>{t(browseFailed ? "common.retry" : "common.loadMore")}{nactenych < listedBrowse.total ? ` (${listedBrowse.total - nactenych})` : ""}</button>
               </div>;
             })()}
           </>}

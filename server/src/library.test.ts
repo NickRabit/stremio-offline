@@ -1177,3 +1177,9 @@ test("the walk names NFO files beside its videos, never among them", async () =>
     assert.notEqual(libraryFingerprint(walk.files, []), libraryFingerprint(walk.files, walk.nfo));
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+test("names sort by the numbers in them", () => {
+  const file = (label: string) => ({ label, path: label, size: 0, modified: "" });
+  const names = ["Film 10", "Film 2", "Čaj", "Dům", "film 1", "Cesta"];
+  assert.deepEqual(sortFiles(names.map(file), "name", false).map((item) => item.label), ["Cesta", "Čaj", "Dům", "film 1", "Film 2", "Film 10"]);
+});

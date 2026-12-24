@@ -175,6 +175,11 @@ const typeFilter = async (value: string) => {
     setValue.call(input, value);
     input!.dispatchEvent(new Event("input", { bubbles: true }));
   });
+  // The listing is read once the typing rests.
+  await act(async () => {
+    if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(250);
+    else await new Promise((resolve) => setTimeout(resolve, 250));
+  });
 };
 
 const labels = () => [...host.querySelectorAll(".browse-panel .browse-item .library-copy > strong")]
@@ -245,6 +250,36 @@ describe("library browsing", () => {
     const loadMore = browseUrls.find((url) => url.searchParams.get("skip") === "60");
     expect(loadMore?.searchParams.get("skip")).toBe("60");
     expect(labels()).toEqual(items.map((item) => item.kind === "folder" ? item.name : ""));
+  });
+
+  it("does not ask for a page that failed again until somebody does", async () => {
+    const items = named("Entry", 61);
+    let down = true;
+    const second = () => browseUrls.filter((url) => url.searchParams.get("skip") === "60").length;
+    browseReply = (url) => url.searchParams.get("skip") !== "60" ? json(page(items.slice(0, 60), 61))
+      : down ? json({ error: "down" }, 500) : json(page([items[60]!], 61));
+
+    await openLibrary();
+    await until(() => labels().length === 60 && host.querySelector(".browse-scroll") !== null, "first page");
+    const scroller = host.querySelector<HTMLElement>(".browse-scroll")!;
+    scroller.scrollTop = 600;
+    const rest = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 60)); });
+    // The page holds its scroll for a few frames after it opens.
+    for (let turn = 0; turn < 20 && !second(); turn += 1) {
+      await act(async () => { scroller.dispatchEvent(new Event("scroll")); });
+      await rest();
+    }
+    for (let turn = 0; turn < 4; turn += 1) {
+      await act(async () => { scroller.dispatchEvent(new Event("scroll")); });
+      await rest();
+    }
+    expect(second()).toBe(1);
+
+    down = false;
+    const button = host.querySelector<HTMLButtonElement>(".browse-panel .load-more button")!;
+    expect(button.textContent).toContain("Try again");
+    await act(async () => { button.click(); });
+    await until(() => labels().length === 61, "second page");
   });
 
   it("keeps the appended page when the artwork re-read lands after it", async () => {
@@ -426,6 +461,53 @@ describe("library browsing", () => {
 
     expect(browseUrls).toHaveLength(libraryRequests);
     expect(favoritesUrls[0]!.pathname).toBe("/api/library/favorites");
+  });
+
+  it("finds the file it was sent to once a failed page is asked for again", async () => {
+    const jumped = vi.fn();
+    vi.stubGlobal("CSS", { ...globalThis.CSS, escape: (value: string) => value });
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: jumped });
+    const wanted = {
+      kind: "file", path: "Films/Wanted.mkv", name: "Wanted.mkv", label: "Wanted", size: 1, match: "unmatched", favorite: true,
+      progress: { position: 1, duration: 4 },
+    } as unknown as BrowseItem;
+    const items = named("Entry", 60);
+    let down = true;
+    browseReply = (url) => {
+      if (url.searchParams.get("path") !== "Films") return json(page([{ ...folder("Favourites"), path: ":favorites" }]));
+      if (url.searchParams.get("skip") !== "60") return json({ ...page(items, 61), path: "Films" });
+      return down ? json({ error: "down" }, 500) : json({ ...page([wanted], 61), path: "Films" });
+    };
+    favoritesReply = () => json(page([wanted]));
+
+    await openLibrary();
+    await until(() => host.querySelector('[data-path=":favorites"] .library-open') !== null, "favourites path");
+    await act(async () => { host.querySelector<HTMLButtonElement>('[data-path=":favorites"] .library-open')!.click(); });
+    await until(() => labels().includes("Wanted"), "favourites listing");
+    await act(async () => { host.querySelector<HTMLButtonElement>(".browse-item .browse-menu")!.click(); });
+    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>(".browse-actions button")].find((button) => button.textContent?.includes("Show in library"))!.click(); });
+    const again = () => host.querySelector<HTMLButtonElement>(".browse-panel .load-more button");
+    await until(() => again()?.textContent?.includes("Try again") === true, "failed second page");
+
+    down = false;
+    await act(async () => { again()!.click(); });
+    await until(() => labels().includes("Wanted"), "second page");
+    await until(() => jumped.mock.calls.length > 0, "the jump");
+  });
+
+  it("offers to read a fully loaded listing again when a re-read failed", async () => {
+    browseReply = () => json(page([folder("One")]));
+    await openLibrary();
+    await until(() => labels().length === 1, "listing");
+    await act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label="Home"]')!.click(); });
+    browseReply = () => json({ error: "down" }, 500);
+    await act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label="Library"]')!.click(); });
+    const again = () => host.querySelector<HTMLButtonElement>(".browse-panel .load-more button");
+    await until(() => again() !== null, "try again");
+    expect(labels()).toEqual(["One"]);
+    browseReply = () => json(page([folder("One"), folder("Two")]));
+    await act(async () => { again()!.click(); });
+    await until(() => labels().length === 2 && again() === null, "the listing read again");
   });
 
   it("shows rename by pattern in selection mode and posts a plan", async () => {

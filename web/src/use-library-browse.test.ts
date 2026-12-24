@@ -12,13 +12,14 @@ let root: Root;
 let host: HTMLDivElement;
 let latest: LibraryBrowse;
 
-function Harness({ groupSeries = false, series, status }: { groupSeries?: boolean; series?: number; status?: "dropped" }) {
+interface HarnessProps { groupSeries?: boolean; series?: number; status?: "dropped"; query?: string }
+function Harness({ groupSeries = false, series, status, query = "heat" }: HarnessProps) {
   latest = useLibraryBrowse({
     ready: true,
     active: true,
     applied: true,
     path: "Films",
-    query: "heat",
+    query,
     sort: "size",
     desc: true,
     unconfirmed: false,
@@ -31,7 +32,7 @@ function Harness({ groupSeries = false, series, status }: { groupSeries?: boolea
   return null;
 }
 
-const render = async (props: { groupSeries?: boolean; series?: number; status?: "dropped" } = {}) => {
+const render = async (props: HarnessProps = {}) => {
   await act(async () => { root.render(createElement(Harness, props)); });
 };
 
@@ -123,5 +124,124 @@ describe("useLibraryBrowse grouping", () => {
 
     await act(async () => { await latest.load(); });
     expect([latest.browse?.items.length, latest.failed]).toEqual([0, false]);
+  });
+});
+
+describe("useLibraryBrowse keeps what is on screen", () => {
+  const row = (index: number) => ({ kind: "folder", name: `Row ${index}`, path: `Row ${index}` }) as unknown as BrowseResult["items"][number];
+  let rows: BrowseResult["items"];
+  beforeEach(() => {
+    rows = Array.from({ length: 400 }, (_, index) => row(index));
+    vi.mocked(api.browse).mockImplementation(async ({ skip = 0, limit = 60 }) => ({ ...emptyPage, items: rows.slice(skip, skip + Math.min(limit, 120)), total: rows.length }));
+  });
+  const names = () => latest.browse!.items.map((item) => item.path);
+  const three = async () => {
+    await render();
+    await act(async () => { await latest.load(undefined, 60); });
+    await act(async () => { await latest.load(undefined, 120); });
+  };
+
+  it("reads as many rows as were loaded when the same listing is read again", async () => {
+    await three();
+    rows = rows.filter((item) => item.path !== "Row 100");
+    await act(async () => { await latest.load(); });
+    expect(names()).toHaveLength(180);
+    expect(names()).toEqual(rows.slice(0, 180).map((item) => item.path));
+  });
+
+  it("starts another listing at its first page", async () => {
+    await three();
+    await render({ status: "dropped" });
+    expect(names()).toHaveLength(60);
+  });
+
+  it("never lists a row twice when the folder grew between two pages", async () => {
+    await render();
+    rows = [row(-1), ...rows];
+    await act(async () => { await latest.load(undefined, 60); });
+    expect(new Set(names()).size).toBe(names().length);
+  });
+
+  it("does not leave one listing under another's settings when that one fails", async () => {
+    await render();
+    vi.mocked(api.browse).mockRejectedValueOnce(new Error("down"));
+    await render({ status: "dropped" });
+    expect([latest.browse, latest.failed]).toEqual([null, true]);
+  });
+
+  it("keeps the rows when reading the same listing again fails", async () => {
+    await render();
+    vi.mocked(api.browse).mockRejectedValueOnce(new Error("down"));
+    await act(async () => { await latest.load(); });
+    expect([names().length, latest.failed]).toEqual([60, true]);
+  });
+
+  it("keeps a page's failure through an artwork re-read, and asks for that page on a retry", async () => {
+    await render();
+    vi.mocked(api.browse).mockRejectedValueOnce(new Error("down"));
+    await act(async () => { await latest.load(undefined, 60); });
+    await act(async () => { await latest.refresh(60); });
+    expect([names().length, latest.failed]).toEqual([60, true]);
+    await act(async () => { await latest.retry(); });
+    expect([names().length, latest.failed]).toEqual([120, false]);
+  });
+
+  it("reads the listing itself again on a retry when that was what failed", async () => {
+    await three();
+    rows = [row(-1), ...rows];
+    vi.mocked(api.browse).mockRejectedValueOnce(new Error("down"));
+    await act(async () => { await latest.load(); });
+    await act(async () => { await latest.retry(); });
+    expect(names()).toEqual(rows.slice(0, 180).map((item) => item.path));
+    expect(latest.failed).toBe(false);
+  });
+
+  it("reads a folder that shifted between two pages again, so that every row is reached", async () => {
+    rows = rows.slice(0, 61);
+    await render();
+    rows = [row(-1), ...rows];
+    await act(async () => { await latest.load(undefined, 60); });
+    expect(names()).toEqual(rows.map((item) => item.path));
+  });
+
+  it("reads a folder that lost a row between two pages again, so that none is skipped", async () => {
+    rows = rows.slice(0, 100);
+    await render();
+    rows = rows.filter((item) => item.path !== "Row 10");
+    await act(async () => { await latest.load(undefined, 60); });
+    expect(names()).toEqual(rows.map((item) => item.path));
+  });
+
+  it("ends a listing whose further pages bring nothing new", async () => {
+    vi.mocked(api.browse).mockImplementation(async ({ skip = 0 }) => ({ ...emptyPage, items: skip ? [] : rows.slice(0, 60), total: 90 }));
+    await render();
+    await act(async () => { await latest.load(undefined, 60); });
+    expect([names().length, latest.browse!.total]).toEqual([60, 60]);
+  });
+
+  it("ignores a read asked for by a listing that is no longer open", async () => {
+    await render();
+    const late = latest.load;
+    vi.mocked(api.browse).mockRejectedValueOnce(new Error("down"));
+    await render({ status: "dropped" });
+    vi.mocked(api.browse).mockClear();
+    await act(async () => { await late(); });
+    expect(api.browse).not.toHaveBeenCalled();
+    expect([latest.browse, latest.failed]).toEqual([null, true]);
+  });
+
+  it("asks once for a filter typed in one go, and at once when it is cleared", async () => {
+    vi.useFakeTimers();
+    try {
+      await render({ query: "" });
+      vi.mocked(api.browse).mockClear();
+      for (const query of ["h", "he", "hea", "heat"]) await render({ query });
+      await act(async () => { await latest.load(undefined, 60); });
+      expect(api.browse).not.toHaveBeenCalled();
+      await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+      expect(vi.mocked(api.browse).mock.calls.map(([options]) => options!.query)).toEqual(["heat"]);
+      await render({ query: "" });
+      expect(api.browse).toHaveBeenCalledTimes(2);
+    } finally { vi.useRealTimers(); }
   });
 });
