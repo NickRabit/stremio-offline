@@ -89,6 +89,23 @@ describe("TvAddonSettings", () => {
     expect(changes).toEqual(["DELETE"]);
   });
 
+  it("drops an answer given after the section is gone, also when the link was just replaced", async () => {
+    const changes: string[] = [];
+    vi.stubGlobal("fetch", vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method && init.method !== "GET") changes.push(init.method);
+      return Promise.resolve(json({ active: true, manifestUrl: "https://tv.example.test/new/manifest.json" }));
+    }));
+    await render({ username: "ada", role: "admin" });
+    await vi.waitFor(() => expect(button(en["tvAddon.rotate"])).toBeDefined());
+    await act(async () => { button(en["tvAddon.rotate"]).click(); });
+    await answer(en["tvAddon.rotate"]);
+    await vi.waitFor(() => expect(button(en["tvAddon.revoke"]).disabled).toBe(false));
+    await act(async () => { button(en["tvAddon.revoke"]).click(); });
+    await act(async () => { root.render(<>{null}<ConfirmHost/></>); });
+    await answer(en["tvAddon.revoke"]);
+    expect(changes).toEqual(["POST"]);
+  });
+
   it("drops an answer given after another account took the page over", async () => {
     const changes: string[] = [];
     vi.stubGlobal("fetch", vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {

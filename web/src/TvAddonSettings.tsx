@@ -53,9 +53,7 @@ export function TvAddonSettings({ session, restricted = false, child, onNotify, 
     }, (error) => {
       if (request === generation.current && currentTarget.current === target) onError(error);
     });
-    return () => {
-      if (request === generation.current) generation.current += 1;
-    };
+    return () => { generation.current += 1; };
   }, [account, childId]);
 
   const change = async () => {
