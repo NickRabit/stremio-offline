@@ -88,4 +88,37 @@ describe("HomeShelf", () => {
     comeBack("recent", state(...films));
     expect(strip().scrollLeft).toBe(0);
   });
+
+  it("goes to the start when the film played over it comes first, and stays for any other refresh", () => {
+    const anew = state("Film 7", ...films.filter((name) => name !== "Film 7"));
+    const drawn = (rowState: HomeRowState, visit: number) => act(() => root.render(
+      <HomeShelf row="episodes" state={rowState} shape="wide" actions={actions} visit={visit} onRetry={vi.fn()} onShowAll={vi.fn()}/>));
+    drawn(state(...films), 0);
+    scrollTo(900);
+    drawn(anew, 0);
+    expect(strip().scrollLeft).toBe(900);
+
+    drawn(anew, 1);
+    drawn(state(...films), 1);
+    expect(strip().scrollLeft).toBe(0);
+  });
+
+  it("stays at the start when the browser snapped to the card that used to be first", () => {
+    render("recent", state(...films));
+    // The snap moves the strip before its scroll event arrives.
+    strip().scrollLeft = 276;
+    render("recent", state("New film", ...films));
+    expect(strip().scrollLeft).toBe(0);
+  });
+
+  it("forgets where the old strip stood when an error note took its place", () => {
+    render("recent", state(...films));
+    scrollTo(900);
+    render("recent", { ...state(), status: "error" });
+    expect(strip()).toBeNull();
+    render("recent", state(...films));
+    strip().scrollLeft = 276;
+    render("recent", state("New film", ...films));
+    expect(strip().scrollLeft).toBe(0);
+  });
 });

@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -36,6 +37,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -60,6 +62,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -81,6 +84,8 @@ import cz.stremiooffline.tv.data.progressFraction
 import cz.stremiooffline.tv.data.wideImage
 import cz.stremiooffline.tv.data.yearText
 import cz.stremiooffline.tv.ui.components.CardRowInset
+import cz.stremiooffline.tv.ui.components.PosterCardWidth
+import cz.stremiooffline.tv.ui.components.WideCardWidth
 import cz.stremiooffline.tv.ui.components.PosterCard
 import cz.stremiooffline.tv.ui.components.ShimmerCard
 import cz.stremiooffline.tv.ui.components.ShimmerCards
@@ -414,6 +419,7 @@ private fun HomeBody(
             },
             onRetry = { onRetry(slot.id) },
             onSize = { rowHeights[slot.id] = it },
+            onStartOver = { cardMemory.remove(slot.id) },
           )
         }
       }
@@ -589,6 +595,13 @@ private fun rowTitle(slot: HomeRowSlot): String {
   return "$title (${typeTag(type)})"
 }
 
+/** Whether the card at [index] is wholly in view while the row stands at its start. */
+private fun fitsFromStart(rowId: String, items: List<HomeCard>, index: Int, room: Dp): Boolean {
+  var end = CardRowInset + RowGap * index
+  for (card in items.take(index + 1)) end += if (card.drawnWide(rowId)) WideCardWidth else PosterCardWidth
+  return end <= room
+}
+
 @Composable
 private fun HomeRowView(
   slot: HomeRowSlot,
@@ -601,6 +614,7 @@ private fun HomeRowView(
   onCardClick: (HomeCard) -> Unit,
   onRetry: () -> Unit,
   onSize: (Int) -> Unit,
+  onStartOver: () -> Unit,
 ) {
   Column(
     modifier = Modifier
@@ -634,8 +648,26 @@ private fun HomeRowView(
           Spacer(Modifier.height(6.dp))
         }
         val listState = remember(slot.id) { LazyListState() }
+        // The list holds on to the card it stood at, which hides one put in front of it. Another
+        // first card means the row was arranged anew, and its start is what there is to see.
+        val firstKey = content.items.firstOrNull()?.key
+        val drawnFirst = remember(slot.id) { arrayOf(firstKey) }
+        val density = LocalDensity.current
+        val startOver = drawnFirst[0] != firstKey && (
+          !isFocusedRow || fitsFromStart(
+            slot.id, content.items, focusedCardIndex,
+            Snapshot.withoutReadObservation { with(density) { listState.layoutInfo.viewportSize.width.toDp() } },
+          )
+        )
+        SideEffect {
+          if (startOver) {
+            listState.requestScrollToItem(0)
+            if (!isFocusedRow) onStartOver()
+          }
+          drawnFirst[0] = firstKey
+        }
         LaunchedEffect(isFocusedRow, focusedCardIndex) {
-          if (isFocusedRow) listState.animateScrollToItem(focusedCardIndex.coerceAtLeast(0))
+          if (isFocusedRow && !startOver) listState.animateScrollToItem(focusedCardIndex.coerceAtLeast(0))
         }
         LazyRow(
           state = listState,
