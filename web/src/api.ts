@@ -287,10 +287,10 @@ export const api = {
   startPairing: (deviceLabel: string, signal?: AbortSignal) =>
     request<PairingStart>("/api/auth/pair/start", { method: "POST", body: JSON.stringify({ deviceLabel }), signal }),
   /** `signedOut` asks the server not to replace a session this browser gained meanwhile. */
-  pollPairing: (pollToken: string) =>
+  pollPairing: (pollToken: string, signedOut = true) =>
     request<PairingApproved | { status: "pending" }>("/api/auth/pair/poll", {
       method: "POST",
-      body: JSON.stringify({ pollToken, signedOut: true }),
+      body: JSON.stringify({ pollToken, signedOut }),
     }),
   /** Keepalive, so a request abandoned by leaving the page still reaches the server. */
   cancelPairing: (pollToken: string) =>

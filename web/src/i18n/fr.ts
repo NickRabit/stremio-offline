@@ -1094,6 +1094,7 @@ export const fr: Catalog = {
   "onboarding.title": "Ajoutez votre premier module complémentaire Stremio",
   "onboarding.text": "L'application a besoin d'au moins un manifeste de catalogue. Les manifestes sources peuvent être ajoutés séparément.",
   "onboarding.action": "Ajouter un manifeste",
+  "onboarding.noneTitle": "Rien à parcourir pour le moment",
   "onboarding.noneGranted": "Aucun module complémentaire n'a encore été mis à disposition pour ce compte. Un administrateur décide lesquels il peut utiliser.",
   "library.eyebrow": "BIBLIOTHÈQUE",
   "library.title": "Vos bibliothèques",

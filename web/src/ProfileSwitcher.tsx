@@ -45,6 +45,7 @@ export function ProfileSwitcher({ onClose, confirmStop, onSignOut, preselectId, 
   const [step, setStep] = useState<Step>(confirmStop && !fullPage ? "confirm" : "choose");
   const [purpose, setPurpose] = useState<Purpose>("switch");
   const [profiles, setProfiles] = useState<ProfileEntry[] | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [canAdd, setCanAdd] = useState(false);
   const [canSignOut, setCanSignOut] = useState(false);
   const [canRemove, setCanRemove] = useState(false);
@@ -57,6 +58,9 @@ export function ProfileSwitcher({ onClose, confirmStop, onSignOut, preselectId, 
   const [hint, setHint] = useState("");
   const [error, setError] = useState("");
   const [remaining, setRemaining] = useState(0);
+  const [unread, setUnread] = useState(false);
+  const waitUntil = useRef(0);
+  const reads = useRef(0);
   const [busy, setBusy] = useState(false);
   const preselected = useRef(false);
   useDialogFocus(overlay);
@@ -71,17 +75,14 @@ export function ProfileSwitcher({ onClose, confirmStop, onSignOut, preselectId, 
 
   useEffect(() => {
     let alive = true;
+    const read = ++reads.current;
+    setError("");
+    setUnread(false);
     api.profiles()
-      .then((answer) => {
-        if (!alive) return;
-        setProfiles(answer.profiles);
-        setCanAdd(answer.canAdd);
-        setCanSignOut(answer.canSignOut);
-        setCanRemove(answer.canRemove);
-      })
-      .catch((value) => { if (alive) setError(describeError(value)); });
+      .then((answer) => { if (alive && read === reads.current) applyProfiles(answer); })
+      .catch((value) => { if (alive && read === reads.current) { setUnread(true); setError(describeError(value)); } });
     return () => { alive = false; };
-  }, []);
+  }, [attempt]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -95,15 +96,17 @@ export function ProfileSwitcher({ onClose, confirmStop, onSignOut, preselectId, 
     if (step === "unlock" && !needsCode) field.current?.focus({ preventScroll: true });
   }, [mode, selected?.id, step, needsCode]);
 
+  const waiting = remaining > 0;
   useEffect(() => {
-    if (remaining <= 0) return;
-    const timer = window.setTimeout(() => {
-      const next = Math.max(0, remaining - 1);
+    if (!waiting) return;
+    // By the clock: a tab in the background is not woken every second.
+    const timer = window.setInterval(() => {
+      const next = Math.max(0, Math.ceil((waitUntil.current - Date.now()) / 1000));
       setRemaining(next);
       setError(next > 0 ? t("err.tooManyAttempts", { seconds: next }) : "");
     }, 1000);
-    return () => window.clearTimeout(timer);
-  }, [remaining]);
+    return () => window.clearInterval(timer);
+  }, [waiting]);
 
   // A disabled field loses the focus and cannot take it, so it goes back only once the answer is in.
   useEffect(() => {
@@ -113,6 +116,7 @@ export function ProfileSwitcher({ onClose, confirmStop, onSignOut, preselectId, 
   }, [busy, error]);
 
   const clearField = () => setSecret("");
+  const wait = (seconds: number) => { waitUntil.current = Date.now() + seconds * 1000; setRemaining(seconds); };
 
   const switchTo = async (profile: ProfileEntry, body: { pin?: string; password?: string; code?: string; recoveryCode?: string }) => {
     setBusy(true);
@@ -149,7 +153,7 @@ export function ProfileSwitcher({ onClose, confirmStop, onSignOut, preselectId, 
         setError("");
       } else if (value.status === 429) {
         const seconds = Math.max(1, Number(value.vars?.seconds) || 1);
-        setRemaining(seconds);
+        wait(seconds);
         setError(t("err.tooManyAttempts", { seconds }));
       } else {
         setError(mappedError(value) ?? describeError(value));
@@ -192,20 +196,24 @@ export function ProfileSwitcher({ onClose, confirmStop, onSignOut, preselectId, 
     if (profile && !profile.current) choose(profile);
   }, [preselectId, profiles, step]);
 
-  const refreshAfterForget = async () => {
+  const refreshAfterForget = async (gone: ProfileEntry) => {
     announceAccountChange();
     resetUnlock();
     setPurpose("switch");
     setSelected(null);
     setStep("choose");
+    reads.current += 1;
     try {
       applyProfiles(await api.profiles());
+      setUnread(false);
     } catch (value) {
       if (fullPage && value instanceof ApiError && value.status === 401) {
         clearHomeCache();
         location.reload();
         return;
       }
+      setProfiles((current) => current && current.filter((profile) => profile.id !== gone.id));
+      setUnread(true);
       setError(describeError(value));
     }
   };
@@ -222,7 +230,7 @@ export function ProfileSwitcher({ onClose, confirmStop, onSignOut, preselectId, 
       setError("");
     } else if (value.status === 429) {
       const seconds = Math.max(1, Number(value.vars?.seconds) || 1);
-      setRemaining(seconds);
+      wait(seconds);
       setError(t("err.tooManyAttempts", { seconds }));
     } else {
       setError(mappedError(value) ?? describeError(value));
@@ -234,7 +242,7 @@ export function ProfileSwitcher({ onClose, confirmStop, onSignOut, preselectId, 
     setError("");
     try {
       await api.forgetProfile({ id: profile.id, ...body });
-      await refreshAfterForget();
+      await refreshAfterForget(profile);
     } catch (value) {
       handleForgetFailure(value);
     } finally {
@@ -247,7 +255,7 @@ export function ProfileSwitcher({ onClose, confirmStop, onSignOut, preselectId, 
     setError("");
     try {
       await api.forgetProfile({ id: profile.id });
-      await refreshAfterForget();
+      await refreshAfterForget(profile);
     } catch (value) {
       setError(describeError(value));
     } finally {
@@ -381,6 +389,7 @@ export function ProfileSwitcher({ onClose, confirmStop, onSignOut, preselectId, 
         </div>
         {(error || !fullPage || canSignOut) && <footer className="dialog-foot">
           {error && <p className="login-error" role="alert">{error}</p>}
+          {error && unread && <button type="button" onClick={() => { overlay.current?.focus({ preventScroll: true }); setAttempt((value) => value + 1); }}>{t("common.retry")}</button>}
           {fullPage
             ? canSignOut && <button type="button" className="profile-signout-device" disabled={busy} onClick={() => void signOutDevice()}>
                 {t("profiles.signOutDevice")}

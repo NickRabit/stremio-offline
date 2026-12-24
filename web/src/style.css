@@ -409,10 +409,11 @@ main.view-catalog .catalog-layout{flex:1 1 auto;min-height:340px;height:auto}
   .filterbar select{width:100%;min-height:42px;padding:8px 10px}
   .filterbar select.catalog-select{max-width:none}
   .sidebar nav{width:100%;gap:2px}
-  .sidebar nav button{flex:1 1 0;min-width:0;padding:5px 2px}
+  .sidebar nav button{position:relative;flex:1 1 0;min-width:0;padding:5px 2px}
   .sidebar nav button>span{max-width:100%;font-size:8px;line-height:1.1;text-align:center;white-space:normal;overflow-wrap:normal}
   .sidebar nav button svg{width:19px;height:19px}
-  .sidebar nav b{margin-left:min(35px,calc(8vw / var(--ui-scale, 1)))}
+  /* Beside the icon: a number of three digits would cover it. */
+  .sidebar nav b{left:calc(50% + 8px);right:auto;top:2px;margin:0;padding:1px 4px;font-size:9px}
   /* The search block folds rather than vanishing: `display:none` cannot be animated, and the jump
      was the thing that made the header feel like it was fighting the scroll. */
   .catalog-view .searchbar{margin-bottom:0}
@@ -516,7 +517,7 @@ main.view-catalog .catalog-layout{flex:1 1 auto;min-height:340px;height:auto}
   .sidebar nav{display:flex;width:100%;height:100%;flex-direction:column;justify-content:space-around;gap:1px}
   .sidebar nav button{position:relative;min-width:0;padding:6px;flex:1 1 0;font-size:0}
   .sidebar nav button svg{width:19px;height:19px}
-  .sidebar nav b{position:absolute;right:1px;top:1px;margin:0;padding:1px 4px}
+  .sidebar nav b{position:absolute;left:auto;right:1px;top:1px;margin:0;padding:1px 4px}
   .sidebar-bottom{display:none}
   .toast{left:calc(68px + env(safe-area-inset-left, 0px));right:max(12px, env(safe-area-inset-right, 0px));bottom:max(12px, env(safe-area-inset-bottom, 0px))}
   main{padding:62px max(10px, env(safe-area-inset-right, 0px)) max(16px, env(safe-area-inset-bottom, 0px)) calc(66px + env(safe-area-inset-left, 0px))}
@@ -2515,6 +2516,10 @@ button,.button{transition:background-color .15s ease,border-color .15s ease,filt
 .remote-season{margin:8px 0 2px;font-size:10px;font-weight:800;letter-spacing:.6px;text-transform:uppercase;color:var(--muted)}
 .remote-error{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:10px 12px;font-size:11px;color:var(--red);background:#2a171a;border-radius:8px}
 .remote-error span{flex:1 1 200px;min-width:0;line-height:1.45}
+.toast{overflow-wrap:anywhere}
+/* A title far down a long list can fail to be removed: the reason follows the reader there. */
+.lists-view>.remote-error{position:sticky;z-index:5;top:94px}
+@media(max-width:700px){.lists-view>.remote-error{top:74px}}
 .offline-resume{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:10px;padding:10px 12px;font-size:12px;background:var(--panel2);border:1px solid var(--line);border-radius:8px}
 .offline-resume span{flex:1 1 220px;min-width:0;line-height:1.45;color:var(--muted)}
 .remote-detail{display:grid;gap:10px;align-content:start}

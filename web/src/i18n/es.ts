@@ -1094,6 +1094,7 @@ export const es: Catalog = {
   "onboarding.title": "Añade tu primer complemento Stremio",
   "onboarding.text": "La aplicación necesita al menos un manifiesto de catálogo. Los manifiestos de origen se pueden agregar por separado.",
   "onboarding.action": "Agregar un manifiesto",
+  "onboarding.noneTitle": "Aún no hay nada que explorar",
   "onboarding.noneGranted": "Aún no se ha puesto ningún complemento disponible para esta cuenta. Un administrador decide cuáles puede utilizar.",
   "library.eyebrow": "BIBLIOTECA",
   "library.title": "Tus bibliotecas",
