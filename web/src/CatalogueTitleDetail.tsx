@@ -358,13 +358,16 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
 
   // The viewer's own copies are asked for beside the addons, the way the catalogue asks for them:
   // they lead its list and its default, so the detail of the same title must hold them too.
+  const [localReading, setLocalReading] = useState(true);
   useEffect(() => {
     setLocal([]);
+    setLocalReading(!waitingEpisode);
     if (waitingEpisode) return;
     const controller = new AbortController();
     void api.localStreams(type, streamId, controller.signal)
       .then((found) => setLocal(found.filter(isLocalStream)))
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => { if (!controller.signal.aborted) setLocalReading(false); });
     return () => controller.abort();
   }, [type, streamId, waitingEpisode]);
 
@@ -441,15 +444,16 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
   // What this detail holds is the caller's business too: its chips, its saved position and the
   // episode after the one it plays all belong to the title read here.
   const playable = (detailSources ?? rows ?? []).some((stream) => stream.playable);
-  const latest = useRef({ snapshot, rows, effective, pendingProviders, playable });
-  latest.current = { snapshot, rows, effective, pendingProviders, playable };
+  const pending = rows === null || pendingProviders > 0 || localReading;
+  const latest = useRef({ snapshot, effective, pending, playable });
+  latest.current = { snapshot, effective, pending, playable };
   const report = useRef(onRead);
   report.current = onRead;
   const episodeKey = `${effective.type}:${catalogueStreamId(effective)}`;
   useEffect(() => {
     const read = latest.current;
-    report.current?.({ meta: read.snapshot, target: read.effective, pending: read.rows === null || read.pendingProviders > 0, playable: read.playable });
-  }, [episodeKey, snapshot, rows, pendingProviders, playable]);
+    report.current?.({ meta: read.snapshot, target: read.effective, pending: read.pending, playable: read.playable });
+  }, [episodeKey, snapshot, rows, pending, playable]);
 
   // Continue watching plays once, the first time the rows are known: an addon that renames or
   // resizes the row it answered with must not leave the card that asked to play doing nothing.
