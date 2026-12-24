@@ -442,9 +442,11 @@
   <string name="player_speed">Скорость</string>
   <string name="player_speed_normal">Обычная</string>
   <string name="tv_speed_held">Звук идёт на усилитель без изменений, поэтому скорость остаётся обычной.</string>
-  <string name="tv_night_audio">Ночной звук</string>
-  <string name="tv_night_audio_note">Громкие сцены тише, диалоги разборчивее.</string>
-  <string name="tv_night_audio_passthrough">Звук идёт на усилитель без изменений, поэтому ночной звук не может его изменить.</string>
+  <string name="player_dialogue_boost">Усилить диалоги</string>
+  <string name="tv_dialogue_boost_note">Приглушает остальные звуки, чтобы речь была отчётливее.</string>
+  <string name="player_loudness_level">Выровнять громкость</string>
+  <string name="tv_loudness_level_note">Делает громкие сцены тише, а тихие громче.</string>
+  <string name="tv_sound_passthrough">Звук идёт на усилитель без изменений, поэтому здесь его нельзя настроить.</string>
   <string name="tv_fill_screen_note">Обрезает края, чтобы изображение заполнило экран.</string>
   <string name="tv_prefer_conversion">Предпочитать конвертацию на сервере</string>
   <string name="tv_prefer_conversion_note">Каждое воспроизведение начинается как в браузере, поэтому сервер конвертирует то, что телевизор не может воспроизвести. Медленнее запуск и выше нагрузка на сервер.</string>

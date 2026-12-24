@@ -442,9 +442,11 @@
   <string name="player_speed">Prędkość</string>
   <string name="player_speed_normal">Normalna</string>
   <string name="tv_speed_held">Dźwięk trafia do wzmacniacza bez zmian, więc prędkość pozostaje normalna.</string>
-  <string name="tv_night_audio">Tryb nocny</string>
-  <string name="tv_night_audio_note">Cichsze głośne sceny, wyraźniejsze dialogi.</string>
-  <string name="tv_night_audio_passthrough">Dźwięk trafia do wzmacniacza bez zmian, więc tryb nocny nie może go zmienić.</string>
+  <string name="player_dialogue_boost">Wzmocnij dialogi</string>
+  <string name="tv_dialogue_boost_note">Ścisza pozostałe dźwięki, aby wyróżnić mowę.</string>
+  <string name="player_loudness_level">Wyrównaj głośność</string>
+  <string name="tv_loudness_level_note">Ścisza głośne sceny i podgłaśnia ciche.</string>
+  <string name="tv_sound_passthrough">Dźwięk trafia do wzmacniacza bez zmian, więc nie można go tu dostosować.</string>
   <string name="tv_fill_screen_note">Przycina krawędzie, aby obraz wypełnił ekran.</string>
   <string name="tv_prefer_conversion">Preferuj konwersję na serwerze</string>
   <string name="tv_prefer_conversion_note">Każde odtwarzanie startuje jak w przeglądarce, więc serwer konwertuje to, czego telewizor nie odtworzy. Wolniejszy start i większe obciążenie serwera.</string>

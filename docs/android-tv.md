@@ -59,8 +59,8 @@ there is no sound, **Convert on the server** in the quality panel has the server
 re-encode it. **Settings → Playback → Prefer server conversion** makes the server
 treat the television like a browser and convert everything a browser cannot play.
 
-Audio and subtitle settings, **Night audio** and speed are described in
-[Playback](playback.md#speed-subtitle-appearance-and-night-audio).
+Audio and subtitle settings, **Boost dialogue**, **Even out loudness** and speed are described in
+[Playback](playback.md#speed-subtitle-appearance-and-sound).
 
 ## Playing from the phone
 
@@ -100,8 +100,8 @@ settings still apply.
 | **This television** | Name, play from the phone, idle screen, updates, **Send diagnostics** |
 
 Languages, subtitle appearance and the order of sources belong to the account
-and are the same everywhere. The name, the idle screen, zoom, speed and night
-audio belong to the television.
+and are the same everywhere. The name, the idle screen, zoom, speed and the
+two sound switches belong to the television.
 
 **Send diagnostics** uploads the last thousand lines of the app's log to the
 server, where an administrator finds them in **Settings → Diagnostics**.

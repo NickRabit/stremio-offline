@@ -338,7 +338,7 @@ when the player has a next or previous episode. Seeks from these controls go
 through the player's own timeline, so a converted stream seeks the same way as
 <kbd>←</kbd> <kbd>→</kbd>. Closing the player clears what it published.
 
-### Speed, subtitle appearance and night audio
+### Speed, subtitle appearance and sound
 
 **Speed** runs from 0.5× to 2× in quarter steps, with the pitch kept. It is
 remembered on the current device, a badge such as `1.5×` shows any speed other
@@ -351,7 +351,7 @@ cannot be stretched: the TV plays at normal speed, the badge shows that, and the
 row says why. Above 1.5× a converted stream can outrun the server's conversion
 and stall; the web offers to go back to normal speed, the TV does not yet.
 
-**Dialogue boost** and **Even out loudness** are the two switches in the web and
+**Boost dialogue** and **Even out loudness** are the two switches in the web and
 desktop player's **Sound** settings group. Dialogue boost moves the balance
 towards the centre of a surround mix or the middle of stereo, while Even out
 loudness compresses loud and quiet parts towards the same level. They can be
@@ -370,15 +370,25 @@ on Android TV in **Settings → Audio and subtitles → Subtitle appearance**, a
 preview where **Left**/**Right** change a value and every change is saved at
 once. Untouched, the TV keeps its own system subtitle style, as before.
 
-**Night audio** (Android TV, in the **Audio and subtitles** panel under the
-audio tracks) presses loud scenes towards quiet ones and lifts dialogue: the
-centre channel of a 5.1 or 7.1 track by 4 dB, the part common to both sides of
-a stereo one by 3 dB, with the bass channel 6 dB lower. It runs in the TV's own
-player, so direct play stays direct play and the server does no extra work. It
-is remembered on the device. Switching it reloads the stream at the same
-position, because the processor joins the player's audio sink only while night
-audio is on. It cannot change sound passed through to an amplifier as a
-bitstream, and the row says so for such a track.
+**The same two switches on Android TV** are in the **Audio and subtitles** panel,
+under the audio tracks. They run in the TV's own player, so direct play stays
+direct play, the server does no extra work and the sound keeps its channels.
+
+- **Boost dialogue** lowers everything but speech. Speech means the centre
+  channel of a 5.1 or 7.1 track, or what both sides of a stereo track share. The
+  rest goes down by 4 dB (3 dB on stereo) and the bass channel by 6 dB more. A
+  mono track, or a rare layout such as 5.0 or 6.1, stays as it is.
+- **Even out loudness** presses loud scenes towards quiet ones and lifts the
+  whole by up to 9 dB.
+- With both on, speech is made louder instead of the rest quieter, because the
+  levelling keeps it in range. That is what the single **Night audio** switch did
+  before 0.8.31. A TV that had it on starts with both switches on and sounds the
+  same.
+
+The choices are remembered on the device. Changing either one reloads the stream
+at the same position, and with both off the processor is not part of the player's
+sound at all. Neither can change sound passed through to an amplifier as a
+bitstream, and the rows say so for such a track.
 
 **E-AC-3 7.1 to a receiver** (Android TV). The TV player passes E-AC-3 7.1
 through with the HDMI layout of E-AC-3 5.1. A 7.1 stream is a full 5.1

@@ -287,7 +287,18 @@ export interface RemoteOwnershipViewer {
   id: string;
   libraries(signal: AbortSignal): Promise<readonly RemoteLibraryView[]>;
   titlesWithPerson(libraryId: string, name: string, signal: AbortSignal): Promise<ReadonlyArray<RemoteTitleIds>>;
+  /** Which of these titles a Plex library holds. Plex is asked by title, not by person. */
+  heldTitles(libraryId: string, titles: readonly WantedTitle[], signal: AbortSignal): Promise<ReadonlyArray<{ type: string; tmdb: string }>>;
 }
+
+export interface WantedTitle {
+  type: "movie" | "series";
+  tmdb: string;
+  imdb?: string;
+}
+
+/** The person whose titles are being marked: the TMDB name and credits. */
+export type OwnershipPerson = Pick<PersonCredits, "id" | "name" | "acting" | "crew">;
 
 export interface RemoteTitleIds {
   type: string;
@@ -296,6 +307,7 @@ export interface RemoteTitleIds {
 
 export interface RemoteOwnershipDeps {
   tmdbOf(type: "movie" | "series", imdb: string): number | null | undefined;
+  imdbOf(type: "movie" | "series", tmdbId: number): string | null | undefined;
   now?: () => number;
   /** How long a filmography waits for the media servers; a library still asking then adds nothing. */
   budgetMs?: number;
@@ -307,7 +319,7 @@ const REMOTE_OWNED_LIMIT = 500;
 const REMOTE_LIBRARY_TYPES = new Set(["movie", "series", "mixed"]);
 
 /** `${type}:${tmdbId}` of the titles the viewer's media-server libraries hold with this person
- *  in their cast or crew. Each library is asked once per viewer, person and ten minutes; a
+ *  in their cast or crew; a Plex library is asked which of the person's titles it has. Each library is asked once per viewer, person and ten minutes; a
  *  library that fails adds nothing and is asked again next time. Which libraries the viewer may
  *  see is read for every request, so a library taken away stops counting at once. */
 export function createRemoteOwnership(deps: RemoteOwnershipDeps) {
@@ -329,7 +341,11 @@ export function createRemoteOwnership(deps: RemoteOwnershipDeps) {
     }
     return keys;
   };
-  return async (viewer: RemoteOwnershipViewer, name: string, signal: AbortSignal): Promise<Set<string>> => {
+  const wantedOf = (person: OwnershipPerson): WantedTitle[] => [...person.acting, ...person.crew].map(({ type, tmdbId }) => {
+    const imdb = deps.imdbOf(type, tmdbId);
+    return { type, tmdb: String(tmdbId), ...(typeof imdb === "string" ? { imdb } : {}) };
+  });
+  return async (viewer: RemoteOwnershipViewer, person: OwnershipPerson, signal: AbortSignal): Promise<Set<string>> => {
     const owned = new Set<string>();
     // One budget for the whole collection: a hanging server must not hold the filmography.
     const budget = new AbortController();
@@ -339,7 +355,7 @@ export function createRemoteOwnership(deps: RemoteOwnershipDeps) {
     if (signal.aborted) budget.abort();
     const expired = new Promise<void>((resolve) => budget.signal.addEventListener("abort", () => resolve(), { once: true }));
     try {
-      await Promise.race([expired, collect(viewer, name, budget.signal, owned)]);
+      await Promise.race([expired, collect(viewer, person, budget.signal, owned)]);
     } finally {
       clearTimeout(timer);
       signal.removeEventListener("abort", stop);
@@ -348,7 +364,7 @@ export function createRemoteOwnership(deps: RemoteOwnershipDeps) {
     return new Set(owned);
   };
 
-  async function collect(viewer: RemoteOwnershipViewer, name: string, signal: AbortSignal, owned: Set<string>): Promise<void> {
+  async function collect(viewer: RemoteOwnershipViewer, person: OwnershipPerson, signal: AbortSignal, owned: Set<string>): Promise<void> {
     let libraries: readonly RemoteLibraryView[];
     try {
       libraries = await viewer.libraries(signal);
@@ -357,15 +373,19 @@ export function createRemoteOwnership(deps: RemoteOwnershipDeps) {
     }
     if (signal.aborted) return;
     await Promise.all(libraries
-      .filter((library) => library.enabled && REMOTE_LIBRARY_TYPES.has(library.type) && library.provider !== "plex")
+      .filter((library) => library.enabled && REMOTE_LIBRARY_TYPES.has(library.type))
       .map(async (library) => {
-        const key = `${viewer.id}\0${library.id}\0${name}`;
+        // A Plex answer covers this person's credits only, so a namesake must not reuse it.
+        const plex = library.provider === "plex";
+        const key = `${viewer.id}\0${library.id}\0${plex ? person.id : person.name}`;
         const at = now();
         const hit = answers.get(key);
         let keys = hit && at - hit.at < REMOTE_OWNED_TTL_MS ? hit.keys : undefined;
         if (!keys) {
           try {
-            keys = keysOf(await viewer.titlesWithPerson(library.id, name, signal));
+            keys = plex
+              ? (await viewer.heldTitles(library.id, wantedOf(person), signal)).map((title) => `${title.type}:${title.tmdb}`)
+              : keysOf(await viewer.titlesWithPerson(library.id, person.name, signal));
           } catch {
             return;
           }

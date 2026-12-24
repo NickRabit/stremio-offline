@@ -227,6 +227,16 @@ export interface MediaServerProvider {
     name: string,
     signal?: AbortSignal,
   ): Promise<ProviderItem[]>;
+  /** Which of `titles` the library holds, by their TMDB ids, from an index of the whole library
+   *  the provider keeps for a while. Only Plex has one; the others are asked by person. */
+  heldTitles?(
+    token: string,
+    accountId: string,
+    library: ProviderLibraryScope,
+    type: "movie" | "series",
+    titles: ReadonlyArray<{ tmdb: string; imdb?: string }>,
+    signal?: AbortSignal,
+  ): Promise<string[]>;
 }
 
 const LIBRARIES_MAX = MEDIA_SERVER_LIMITS.libraries;

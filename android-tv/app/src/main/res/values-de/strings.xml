@@ -436,9 +436,11 @@
   <string name="player_speed">Geschwindigkeit</string>
   <string name="player_speed_normal">Normal</string>
   <string name="tv_speed_held">Der Ton geht unverändert an den Verstärker, daher bleibt die Geschwindigkeit normal.</string>
-  <string name="tv_night_audio">Nachtmodus</string>
-  <string name="tv_night_audio_note">Leisere laute Szenen, klarere Dialoge.</string>
-  <string name="tv_night_audio_passthrough">Der Ton geht unverändert an den Verstärker, daher kann der Nachtmodus ihn nicht ändern.</string>
+  <string name="player_dialogue_boost">Dialoge hervorheben</string>
+  <string name="tv_dialogue_boost_note">Dämpft alles andere, damit Sprache hervortritt.</string>
+  <string name="player_loudness_level">Lautstärke angleichen</string>
+  <string name="tv_loudness_level_note">Macht laute Szenen leiser und leise lauter.</string>
+  <string name="tv_sound_passthrough">Der Ton geht unverändert an den Verstärker, daher lässt er sich hier nicht anpassen.</string>
   <string name="tv_fill_screen_note">Schneidet die Ränder ab, damit das Bild den Bildschirm füllt.</string>
   <string name="tv_prefer_conversion">Serverkonvertierung bevorzugen</string>
   <string name="tv_prefer_conversion_note">Jede Wiedergabe startet wie im Browser, daher konvertiert der Server, was der Fernseher nicht abspielt. Langsamerer Start und höhere Serverlast.</string>
