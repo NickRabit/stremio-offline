@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createWriteStream, existsSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
-import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { defaultDownloadSettings } from "./naming.js";
@@ -97,7 +97,7 @@ test("an episode published under (2) takes its subtitles along", async () => {
     } }, { kind: "episode", title: "Show", season: 1, episode: 1 });
     const season = path.join(downloads, "Show", "01 serie");
     const taken = path.join(season, "Show - S01E01.mp4");
-    await waitFor(queue, () => existsSync(`${taken}.part`) && existsSync(path.join(season, "Show - S01E01.cs.vtt.part")), 10_000);
+    await waitFor(queue, () => existsSync(`${taken}.part`) && existsSync(path.join(season, "Show - S01E01.mp4.cs.part")), 10_000);
     // Another file lands at the episode's name while it downloads.
     await writeFile(taken, "somebody else's file");
     release();
@@ -105,7 +105,7 @@ test("an episode published under (2) takes its subtitles along", async () => {
     assert.equal(queue.list()[0].status, "completed", queue.list()[0].error);
     assert.match(queue.list()[0].target, /Show - S01E01 \(2\)\.mp4$/);
     assert.match(await readFile(path.join(season, "Show - S01E01 (2).cs.vtt"), "utf8"), /Ahoj/, "the subtitles follow the episode to its new name");
-    assert.equal(existsSync(path.join(season, "Show - S01E01.cs.vtt.part")), false, "no partial subtitle is left behind");
+    assert.equal(existsSync(path.join(season, "Show - S01E01.mp4.cs.part")), false, "no partial subtitle is left behind");
   } finally {
     release();
     await queue.stop(); server.close(); await rm(directory, { recursive: true, force: true });
@@ -309,7 +309,7 @@ async function downloadFilm(subtitle: string | Buffer, options: { beside?: Recor
     release();
     await waitFor(queue, settled);
     const files: Record<string, string> = {};
-    for (const name of await readdir(folder)) if (!/\.(?:mkv|mp4)$/.test(name)) files[name] = await readFile(path.join(folder, name), "utf8");
+    for (const name of await readdir(folder)) if (!/\.(?:mkv|mp4)$/.test(name)) files[name] = await readFile(path.join(folder, name), "utf8").catch(() => "");
     return { job: queue.list()[0], names: (await readdir(folder)).sort(), files };
   } finally {
     release();
@@ -356,4 +356,175 @@ test("subtitles that grow over the size a library reads are not kept", async () 
   const required = await downloadFilm(long);
   assert.match(required.job.error ?? "", /too large/);
   assert.deepEqual(required.names, []);
+});
+
+/** Films called alike in one folder, each held halfway through until `release`. */
+async function filmQueue(hooks: Parameters<typeof tempQueue>[0] = {}) {
+  const served = { from: [] as number[], subtitles: true };
+  const texts = new Map<string, string>();
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const { server, port } = await listen(async (req, res) => {
+    const name = req.url!.slice(1);
+    if (name.endsWith(".srt")) {
+      if (!served.subtitles) return void res.writeHead(404).end();
+      return void res.writeHead(200, { "content-type": "text/plain" }).end(texts.get(name.slice(0, -4)));
+    }
+    const from = Number(/bytes=(\d+)-/.exec(req.headers.range ?? "")?.[1] ?? 0);
+    served.from.push(from);
+    res.writeHead(from ? 206 : 200, {
+      "content-length": String(4096 - from), "content-type": "video/mp4", "accept-ranges": "bytes",
+      ...(from ? { "content-range": `bytes ${from}-4095/4096` } : {}),
+    });
+    if (from < 2048) res.write(Buffer.alloc(2048 - from, 1));
+    await gate;
+    res.end(Buffer.alloc(4096 - Math.max(from, 2048), 2));
+  });
+  const { directory, queue, downloads } = await tempQueue(hooks, 2);
+  const folder = path.join(downloads, "Film");
+  await mkdir(folder, { recursive: true });
+  queue.setResolver(async ({ videoId }) => ({
+    stream: { url: `http://127.0.0.1:${port}/film.${videoId}`, addonKey: "source" },
+    subtitle: { url: `http://127.0.0.1:${port}/${videoId}.srt`, lang: "cs" },
+    resolution: { checkedCandidates: 1, audioLanguage: "en", audioTrack: 0, subtitleLanguage: "cs", subtitleSource: "addon", subtitleStatus: "ready" },
+    settings: defaultDownloadSettings(),
+  }));
+  const text = (name: string) => readFile(path.join(folder, name), "utf8");
+  return {
+    queue, folder, served, release, text,
+    names: async () => (await readdir(folder)).sort(),
+    /** Starts one and waits until both its files are under way. */
+    async start(extension: string, subtitle: string) {
+      texts.set(extension, `1\n00:00:01,000 --> 00:00:02,000\n${subtitle}\n`);
+      await queue.addPending("Film", { type: "movie", videoId: extension, selection: {
+        addonKeys: ["source"], sourceStrategy: "priority", audioLanguage: "en", subtitleMode: "required",
+        subtitleLanguage: "cs", targetSettings: defaultDownloadSettings().movie,
+      } }, { kind: "movie", title: "Film" });
+      const id = queue.list().at(-1)!.id;
+      await waitFor(queue, () => queue.list().find((item) => item.id === id)?.received === 2048, 10_000);
+      return id;
+    },
+    find: (id: string) => queue.list().find((item) => item.id === id)!,
+    settled: (ids: string[]) => waitFor(queue, () => ids.every((id) => ["completed", "failed"].includes(queue.list().find((item) => item.id === id)!.status))),
+    async close() {
+      release();
+      await queue.stop(); server.close(); await rm(directory, { recursive: true, force: true });
+    },
+  };
+}
+
+test("two films that finish together keep their own subtitles", async () => {
+  const films = await filmQueue();
+  try {
+    await writeFile(path.join(films.folder, "Film.cs.vtt"), "corrected by hand");
+    // Every step of a publication gives the other one time to get in between.
+    const inner = films.queue as unknown as { publicationGate: (...args: unknown[]) => Promise<unknown> };
+    const gate = inner.publicationGate.bind(films.queue);
+    inner.publicationGate = async (...args) => { await new Promise((resolve) => setTimeout(resolve, 40)); return gate(...args); };
+    const ids = [await films.start("mkv", "Matroska"), await films.start("mp4", "MPEG")];
+    films.release();
+    await films.settled(ids);
+    assert.equal(await films.text("Film.cs.vtt"), "corrected by hand");
+    for (const [id, line] of [[ids[0]!, "Matroska"], [ids[1]!, "MPEG"]] as const) {
+      const { status, target, error } = films.find(id);
+      assert.equal(status, "completed", error);
+      assert.match(await films.text(path.basename(target).replace(/\.\w+$/, ".cs.vtt")), new RegExp(line));
+    }
+    assert.equal((await films.names()).length, 5);
+  } finally { await films.close(); }
+});
+
+test("films that share a stem do not share the subtitles they wait with", async () => {
+  const films = await filmQueue();
+  try {
+    await films.start("mkv", "Matroska");
+    await films.start("mp4", "MPEG");
+    assert.match(await films.text("Film.mkv.cs.part"), /Matroska/);
+    assert.match(await films.text("Film.mp4.cs.part"), /MPEG/);
+  } finally { await films.close(); }
+});
+
+test("a publication that fails leaves the download its name and its partial files", async () => {
+  let full = true;
+  const films = await filmQueue({
+    renamePublication: async (from, to) => {
+      if (full) throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
+      await rename(from, to);
+    },
+  });
+  try {
+    await writeFile(path.join(films.folder, "Film.cs.vtt"), "corrected by hand");
+    await writeFile(path.join(films.folder, "Film (2).mkv.cs.part"), "another download's");
+    const id = await films.start("mkv", "Matroska");
+    films.release();
+    await waitFor(films.queue, () => films.find(id).status !== "downloading");
+    await films.queue.pause(id).catch(() => undefined);
+    assert.equal(films.find(id).target, `${LIBRARY_ID}/Film/Film.mkv`);
+    assert.deepEqual(await films.names(), ["Film (2).mkv.cs.part", "Film.cs.vtt", "Film.mkv.cs.part", "Film.mkv.part"]);
+
+    full = false;
+    films.served.from.length = 0;
+    if (films.find(id).status === "failed") await films.queue.retry(id); else await films.queue.resume(id);
+    await films.settled([id]);
+    assert.equal(films.find(id).target, `${LIBRARY_ID}/Film/Film (2).mkv`);
+    assert.equal(films.served.from[0], 4096, "it goes on from its own partial file");
+    assert.match(await films.text("Film (2).cs.vtt"), /Matroska/);
+    assert.equal(await films.text("Film (2).mkv.cs.part"), "another download's");
+  } finally { await films.close(); }
+});
+
+test("subtitles an earlier version left waiting are taken over, unless two films could mean them", async () => {
+  for (const shared of [false, true]) {
+    const films = await filmQueue();
+    try {
+      const ids = [await films.start("mkv", "Matroska"), ...(shared ? [await films.start("mp4", "MPEG")] : [])];
+      for (const id of ids) await films.queue.pause(id);
+      await rename(path.join(films.folder, "Film.mkv.cs.part"), path.join(films.folder, "Film.cs.vtt.part"));
+      if (shared) await rm(path.join(films.folder, "Film.mp4.cs.part"));
+      films.served.subtitles = shared;
+      films.release();
+      for (const id of ids) await films.queue.resume(id);
+      await films.settled(ids);
+      for (const [index, id] of ids.entries()) {
+        const { status, target, error } = films.find(id);
+        assert.equal(status, "completed", error);
+        assert.match(await films.text(path.basename(target).replace(/\.\w+$/, ".cs.vtt")), [/Matroska/, /MPEG/][index]!);
+      }
+      assert.deepEqual((await films.names()).filter((name) => name.endsWith(".part")), []);
+    } finally { await films.close(); }
+  }
+});
+
+test("a removed download takes the subtitles an earlier version left waiting with it", async () => {
+  const films = await filmQueue();
+  try {
+    const id = await films.start("mkv", "Matroska");
+    await films.queue.pause(id);
+    await rename(path.join(films.folder, "Film.mkv.cs.part"), path.join(films.folder, "Film.cs.vtt.part"));
+    await films.queue.remove(id);
+    assert.deepEqual(await films.names(), []);
+  } finally { await films.close(); }
+});
+
+test("waiting subtitles that are too large to be read back are fetched again", async () => {
+  const films = await filmQueue();
+  try {
+    const id = await films.start("mkv", "Matroska");
+    await films.queue.pause(id);
+    await writeFile(path.join(films.folder, "Film.mkv.cs.part"), `${VTT}${"a".repeat(2 * MB)}`);
+    films.release();
+    await films.queue.resume(id);
+    await films.settled([id]);
+    assert.equal(films.find(id).status, "completed", films.find(id).error);
+    assert.match(await films.text("Film.cs.vtt"), /Matroska\n$/);
+  } finally { await films.close(); }
+});
+
+test("subtitles that cannot be read count as somebody else's", { skip: process.platform === "win32" || process.getuid?.() === 0 ? "needs a file this account cannot read" : false }, async () => {
+  const { job, names } = await downloadFilm(SUBTITLES.srt, { during: async (folder) => {
+    await writeFile(path.join(folder, "Film.cs.vtt"), VTT);
+    await chmod(path.join(folder, "Film.cs.vtt"), 0o000);
+  } });
+  assert.equal(job.status, "completed", job.error);
+  assert.deepEqual(names, ["Film (2).cs.vtt", "Film (2).mkv", "Film.cs.vtt"]);
 });

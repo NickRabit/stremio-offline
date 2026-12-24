@@ -92,6 +92,12 @@ const OPEN_APPEND = constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND 
 
 /** Where downloaded subtitles go; `present` when the same text is already there. */
 interface SubtitleClaim { target: string; present: boolean }
+interface SubtitleFiles { target: string; partial: string; legacy?: string }
+
+const withoutExtension = (file: string) => file.slice(0, file.length - path.extname(file).length);
+const subtitleBeside = (video: string, language: string) => `${withoutExtension(video)}.${language}.vtt`;
+const waitingSubtitles = (files: SubtitleFiles | undefined) =>
+  files ? [files.partial, ...(files.legacy ? [files.legacy] : [])] : [];
 
 export type { DownloadStatus, PauseReason, QueueHalt };
 export type SubtitleMode = "off" | "optional" | "required";
@@ -969,6 +975,7 @@ export class DownloadQueue {
   private admission: Promise<unknown> = Promise.resolve();
   /** Targets chosen but not yet covered by the job list, so a name is never handed out twice. */
   private targetsInFlight = new Map<string, string>();
+  private publishing: Promise<void> = Promise.resolve();
   /** Jobs pushed but not yet written: the pump leaves them alone, so a job whose write fails
    *  is taken back out before anything started transferring it. */
   private admitting = new Set<string>();
@@ -1616,7 +1623,7 @@ export class DownloadQueue {
    *  first failure instead of throwing. */
   private async removeAbandonedPartials(job: DownloadJob): Promise<unknown | undefined> {
     let abandoned: string | undefined;
-    let subtitleFiles: { target: string; partial: string } | undefined;
+    let subtitleFiles: SubtitleFiles | undefined;
     try {
       abandoned = await this.jobPath(job);
       subtitleFiles = await this.subtitleFiles(job);
@@ -1625,7 +1632,7 @@ export class DownloadQueue {
     }
     const partials = [
       ...(job.target && abandoned ? [`${abandoned}.part`] : []),
-      ...(subtitleFiles ? [subtitleFiles.partial] : []),
+      ...waitingSubtitles(subtitleFiles),
     ];
     let cleanupError: unknown;
     for (const partial of partials) {
@@ -1683,7 +1690,7 @@ export class DownloadQueue {
     job.debrid = undefined;
     job.debridStartedAt = undefined;
     if (abandoned) await this.dropPartial(job, `${abandoned}.part`, "A discarded download left a temporary file behind");
-    if (subtitleFiles) await this.dropPartial(job, subtitleFiles.partial, "A discarded download left a temporary file behind");
+    for (const file of waitingSubtitles(subtitleFiles)) await this.dropPartial(job, file, "A discarded download left a temporary file behind");
   }
 
   private pauseForPermission(job: DownloadJob) {
@@ -2778,7 +2785,7 @@ export class DownloadQueue {
         const partial = await this.jobPath(job);
         if (partial) await this.dropPartial(job, `${partial}.part`, "A removed download left a temporary file behind");
         const subtitleFiles = await this.subtitleFiles(job);
-        if (subtitleFiles) await this.dropPartial(job, subtitleFiles.partial, "A removed download left a temporary file behind");
+        for (const file of waitingSubtitles(subtitleFiles)) await this.dropPartial(job, file, "A removed download left a temporary file behind");
       } catch (error) {
         log("WARN", "A removed download's unsafe target was left untouched", {
           id: job.id,
@@ -3853,13 +3860,23 @@ export class DownloadQueue {
     return true;
   }
 
-  private async subtitleFiles(job: DownloadJob) {
+  /** The subtitles wait under the video's whole name, which no other download has: `Film.mkv`
+   *  and `Film.mp4` both end up with a `Film.cs.vtt`. */
+  private async subtitleFiles(job: DownloadJob): Promise<SubtitleFiles | undefined> {
     if (!job.target || !job.resolution?.subtitleLanguage || job.resolution.subtitleSource !== "addon") return undefined;
     const located = this.locate(job);
     if (!located) return undefined;
-    const base = located.relative.slice(0, -path.extname(located.relative).length);
-    const target = await this.safeTargetPath(job, path.join(located.root, `${base}.${job.resolution.subtitleLanguage}.vtt`));
-    return { target, partial: `${target}.part` };
+    const video = await this.safeTargetPath(job, path.join(located.root, located.relative));
+    const target = subtitleBeside(video, job.resolution.subtitleLanguage);
+    return { target, partial: `${video}.${job.resolution.subtitleLanguage}.part`, legacy: await this.legacySubtitle(job, target) };
+  }
+
+  /** Earlier versions let the subtitles wait under their final name. Such a file is this
+   *  download's only while no other unfinished one could have written it. */
+  private async legacySubtitle(job: DownloadJob, target: string, name = job.target): Promise<string | undefined> {
+    const stem = foldPath(withoutExtension(name));
+    const shared = this.jobs.some((other) => other !== job && other.status !== "completed" && foldPath(withoutExtension(other.target)) === stem);
+    return !shared && await exists(`${target}.part`) ? `${target}.part` : undefined;
   }
 
   private async remoteSubtitleTarget(
@@ -3937,10 +3954,12 @@ export class DownloadQueue {
   private async prepareSubtitle(job: DownloadJob, controller: AbortController) {
     const files = await this.subtitleFiles(job);
     if (!files || !job.subtitle?.url) return;
+    if (files.legacy && !await exists(files.partial)) await rename(files.legacy, files.partial);
     if (await exists(files.partial)) {
       const info = await lstat(files.partial).catch(() => undefined);
       if (!info?.isFile()) throw new UnsafeDownloadTargetError();
-      return;
+      if (info.size <= SUBTITLE_MAX_BYTES) return;
+      await this.unlinkIfPresent(files.partial);
     }
     try {
       const response = await safeFetch(job.subtitle.url, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]) });
@@ -3969,36 +3988,51 @@ export class DownloadQueue {
     return handle.createWriteStream();
   }
 
+  /** One publication at a time, from claiming the names to the last rename: an empty file met
+   *  under a wanted name is then never another download's placeholder. */
+  private async publishAlone<T>(work: () => Promise<T>): Promise<T> {
+    const turn = this.publishing.then(work);
+    this.publishing = turn.then(() => undefined, () => undefined);
+    return turn;
+  }
+
   /** A finished download never replaces what took its name while it was in flight: the final
    *  name is claimed with an exclusive create, and a name already taken sends the file to the
    *  next free one -- the same `(2)` naming a fresh download gets. The empty file this leaves
    *  is what the rename below replaces, so nothing that was already there is ever lost.
    *
    *  Subtitles waiting at `subtitlePartial` claim their name with it: `Film.cs.vtt` may belong
-   *  to `Film.mp4`, and then the film goes to the next name that is free for both. */
-  private async reserveTarget(job: DownloadJob, target: string, subtitlePartial?: string): Promise<{ video: string; subtitle?: SubtitleClaim }> {
+   *  to `Film.mp4`, and then the film goes to the next name that is free for both. The job keeps
+   *  the name its partial files go by; `commit` hands it the new one once they are published. */
+  private async reserveTarget(job: DownloadJob, target: string, subtitlePartial?: string): Promise<{ name: string; video: string; subtitle?: SubtitleClaim }> {
     const libraryId = job.libraryId ?? parseLibraryPath(job.target)?.libraryId;
     const library = libraryId ? this.libraries().find((item) => item.id === libraryId) : undefined;
     const extension = job.stream ? streamExtension(job.stream) : path.extname(target);
     const { directory, base } = targetPath(job.media, job.title, extension, job.targetSettings ?? defaultDownloadSettings().movie);
-    let reserved = target;
+    const language = subtitlePartial ? job.resolution?.subtitleLanguage : undefined;
+    let name = job.target;
+    let video = target;
     for (let attempt = 0; attempt < 5; attempt += 1) {
-      if (await this.claimName(reserved)) {
-        if (!subtitlePartial) return { video: reserved };
-        try {
-          const subtitle = await this.claimSubtitle(job, subtitlePartial);
-          if (subtitle) return { video: reserved, subtitle };
-        } catch (error) {
-          await this.dropPlaceholder(reserved);
-          throw error;
+      try {
+        if (await this.claimName(video)) {
+          if (!subtitlePartial || !language) return { name, video };
+          try {
+            const subtitle = await this.claimSubtitle(subtitleBeside(video, language), subtitlePartial);
+            if (subtitle) return { name, video, subtitle };
+          } catch (error) {
+            await this.dropPlaceholder(video);
+            throw error;
+          }
+          await this.dropPlaceholder(video);
         }
-        await this.dropPlaceholder(reserved);
+      } finally {
+        // The claimed file holds the name from here on.
+        if (name !== job.target) this.targetsInFlight.delete(name);
       }
-      job.target = await this.uniqueTarget(job, library, directory, base, extension, subtitlePartial ? job.resolution?.subtitleLanguage : undefined);
-      this.targetsInFlight.delete(job.target);
-      reserved = (await this.jobPath(job)) ?? target;
-      log("INFO", "The download's name was taken meanwhile, it was published under another", { id: job.id, title: job.title, target: job.target });
+      name = await this.uniqueTarget(job, library, directory, base, extension, language);
+      video = (await this.jobPath({ ...job, target: name })) ?? target;
     }
+    this.targetsInFlight.delete(name);
     throw new AppError("Could not find a free file name.", "err.noFreeName");
   }
 
@@ -4018,13 +4052,12 @@ export class DownloadQueue {
 
   /** The name beside the claimed video, or nothing when other subtitles hold it. The very same
    *  text is what a run that stopped between the two renames left: it stays as it is. */
-  private async claimSubtitle(job: DownloadJob, partial: string): Promise<SubtitleClaim | undefined> {
-    const target = (await this.subtitleFiles(job))!.target;
+  private async claimSubtitle(target: string, partial: string): Promise<SubtitleClaim | undefined> {
     if (await this.claimName(target)) return { target, present: false };
     const [held, own] = await Promise.all([lstat(target), lstat(partial)]);
     if (!held.isFile() || !own.isFile() || held.size !== own.size) return undefined;
-    const [theirs, ours] = await Promise.all([readFile(target), readFile(partial)]);
-    return theirs.equals(ours) ? { target, present: true } : undefined;
+    const [theirs, ours] = await Promise.all([readFile(target).catch(() => undefined), readFile(partial)]);
+    return theirs?.equals(ours) ? { target, present: true } : undefined;
   }
 
   /** The empty file `commit` made to claim the name. It goes only while nothing took its place. */
@@ -4116,43 +4149,55 @@ export class DownloadQueue {
       if (gate.status === "permission" && this.publicationLive(job, signal)) this.pauseForPermission(job);
       return false;
     };
-    if (!await continuePublication()) return false;
-    // The partial subtitle was written beside the name the episode had while it downloaded;
-    // the reservation may move the episode to "(2)", and the subtitle follows it there.
-    const written = await this.subtitleFiles(job);
-    const waiting = written && await exists(written.partial) ? written.partial : undefined;
-    const claimed = await this.reserveTarget(job, target, waiting);
-    reserved = claimed.video;
-    subtitleTarget = claimed.subtitle?.target;
-    const files = waiting && claimed.subtitle ? { partial: waiting, ...claimed.subtitle } : undefined;
-    const moveSubtitle = files !== undefined && !files.present;
-    if (!await continuePublication()) return false;
-    try {
-      if (moveSubtitle) {
-        const partial = await lstat(files.partial).catch(() => undefined);
-        if (!partial?.isFile()) throw new UnsafeDownloadTargetError();
-        await rename(files.partial, files.target);
-        subtitlePublished = true;
-        if (!await continuePublication()) return false;
-      }
+    const startedAs = job.target;
+    let written: SubtitleFiles | undefined;
+    const published = await this.publishAlone(async () => {
+      if (!await continuePublication()) return false;
+      // The partial subtitle was written beside the name the episode had while it downloaded;
+      // the reservation may move the episode to "(2)", and the subtitle follows it there.
+      written = await this.subtitleFiles(job);
+      const waiting = written && await exists(written.partial) ? written.partial : undefined;
+      const claimed = await this.reserveTarget(job, target, waiting);
+      reserved = claimed.video;
+      subtitleTarget = claimed.subtitle?.target;
+      const files = waiting && claimed.subtitle ? { partial: waiting, ...claimed.subtitle } : undefined;
+      const moveSubtitle = files !== undefined && !files.present;
+      if (!await continuePublication()) return false;
       try {
-        await this.renamePublication(partial, reserved);
-        videoPublished = true;
+        if (moveSubtitle) {
+          const partial = await lstat(files.partial).catch(() => undefined);
+          if (!partial?.isFile()) throw new UnsafeDownloadTargetError();
+          await rename(files.partial, files.target);
+          subtitlePublished = true;
+          if (!await continuePublication()) return false;
+        }
+        try {
+          await this.renamePublication(partial, reserved);
+          videoPublished = true;
+        } catch (error) {
+          if (moveSubtitle) await rename(files.target, files.partial).catch(() => undefined);
+          throw error;
+        }
+        if (!await continuePublication()) return false;
       } catch (error) {
-        if (moveSubtitle) await rename(files.target, files.partial).catch(() => undefined);
+        await this.dropPlaceholder(reserved);
+        if (subtitleTarget) await this.dropPlaceholder(subtitleTarget);
         throw error;
       }
-      if (!await continuePublication()) return false;
-    } catch (error) {
-      await this.dropPlaceholder(reserved);
-      if (subtitleTarget) await this.dropPlaceholder(subtitleTarget);
-      throw error;
+      job.target = claimed.name;
+      if (files?.present) await this.dropPartial(job, files.partial, "A finished download left a temporary file behind");
+      return true;
+    });
+    if (!published) return false;
+    if (job.target !== startedAs) {
+      log("INFO", "The download's name was taken meanwhile, it was published under another", { id: job.id, title: job.title, target: job.target });
     }
-    if (files?.present) await this.dropPartial(job, files.partial, "A finished download left a temporary file behind");
     await this.publishRemoteSubtitles(job, signal);
     job.status = "completed"; job.completedAt = new Date(this.now()).toISOString(); job.speed = 0; job.retryCount = 0; job.segments = undefined;
     delete job.sourceFallbackAttempts;
     this.setError(job);
+    const legacy = written && await this.legacySubtitle(job, written.target, startedAs);
+    if (legacy) await this.dropPartial(job, legacy, "A finished download left a temporary file behind");
     log("INFO", "Download finished", { id: job.id, received: job.received, target: job.target, audioLanguage: job.resolution?.audioLanguage, subtitleLanguage: job.resolution?.subtitleLanguage });
     try { await this.onCompleted?.(job); }
     catch (error) { log("WARN", "The library could not be refreshed after completion", { id: job.id, reason: error instanceof Error ? error.message : String(error) }); }
