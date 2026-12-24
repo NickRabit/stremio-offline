@@ -1135,3 +1135,35 @@ test("an update that finds nothing to change writes only a deferred change still
     assert.equal(saved.settings.logLevel, "DEBUG");
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
+
+test("stored accounts get roles on load, an older server's edit wins, and nothing is written for it", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "store-roles-"));
+  try {
+    const file = path.join(dir, "state.json");
+    const account = (id: string, over: Record<string, unknown>) => ({
+      id, username: id, passwordHash: "scrypt$aa$bb", secret: id, role: "user", createdAt: "2026-01-01T00:00:00.000Z",
+      permissions: { downloadToLibrary: false, downloadToDevice: true }, permissionsVersion: 4, ...over,
+    });
+    const first = new Store(dir);
+    await first.load();
+    await first.update((state) => {
+      state.users = [
+        account("usr_00000001", { role: "admin", permissions: { downloadToLibrary: true, downloadToDevice: true } }),
+        account("usr_00000002", {}),
+        account("usr_00000003", { roleId: "library-manager" }),
+        account("usr_00000004", { roleId: "library-manager", permissions: { downloadToLibrary: true, downloadToDevice: true } }),
+      ] as never;
+    });
+    const before = await readFile(file, "utf8");
+
+    const second = new Store(dir);
+    await second.load();
+    assert.deepEqual(second.users().map((user) => user.roleId), ["downloader", "viewer", "viewer", "library-manager"]);
+    assert.ok(second.users().every((user) => user.permissionsVersion === 4));
+    assert.equal(await readFile(file, "utf8"), before);
+
+    await second.update((state) => { state.settings.concurrentDownloads = 3; });
+    const stored = JSON.parse(await readFile(file, "utf8")) as { users: Array<{ roleId?: string }> };
+    assert.deepEqual(stored.users.map((user) => user.roleId), ["downloader", "viewer", "viewer", "library-manager"]);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

@@ -1,6 +1,7 @@
 # Roles, library rights and changes on media servers
 
-Status: proposed on 2026-12-24, nothing is implemented. The owner asked for the
+Status: accepted for building on 2026-12-24. Step A1 is implemented and changes
+nothing anybody can see; the rest is not. The owner asked for the
 direction: roles made of rights, the administrator decides who gets them, and
 remote libraries can be changed where their server supports it. The details
 below are recommendations until the owner accepts them; the choices worth a
@@ -67,9 +68,13 @@ without it the other rights mean nothing.
 | **Viewer** (default for a new account) | yes | no | no | no |
 | **Downloader** | yes | yes | no | no |
 | **Library manager** | yes | yes | yes | yes |
+| **Watch only** | no | no | no | no |
+| **Library downloads only** | no | yes | no | no |
 | **Administrator** | everything, in every library, by role | | | |
 
-- The four built-in roles cannot be edited or deleted.
+- The built-in roles cannot be edited or deleted. *Watch only* and *Library
+  downloads only* exist because an account can have those permissions today; the
+  interface offers them only where they are in use.
 - An administrator can add up to 20 custom roles: a name and the four ticks. A
   custom role can never be made equal to an administrator.
 - An account has exactly one role. No role stacking and no "deny" rules: the
@@ -115,7 +120,8 @@ may(user, right, library?):
   otherwise                           -> (library role ?? account role) has it
 ```
 
-An unknown role id gives no rights beyond watching. It is logged once.
+An unknown role id gives no rights in a library. When the server starts, an account
+with one gets the role for its two download permissions, which is logged.
 
 ### Storage and migration
 
@@ -130,15 +136,17 @@ An unknown role id gives no rights beyond watching. It is logged once.
   of attaching or patching a library, whose strict key lists would refuse it.
 - Custom roles and library roles are not in the settings backup, like the accounts
   and the visibility lists. The full backup has them, inside `state.json`.
-- Migration maps the two stored permissions, not the effective ones, to a role with
-  exactly the same effect. Nobody gains or loses anything:
+- Migration happens when the state is read and needs no write of its own, because it
+  depends on the record alone. It maps the two stored permissions, not the
+  effective ones, to a role with exactly the same effect. Nobody gains or loses
+  anything:
 
 | `downloadToLibrary` | `downloadToDevice` | Role after the update |
 | --- | --- | --- |
 | no | yes | Viewer |
 | yes | yes | Downloader |
-| no | no | a custom role made by the migration, "Watch only" |
-| yes | no | a custom role made by the migration, "Library downloads only" |
+| no | no | Watch only |
+| yes | no | Library downloads only |
 
 - `permissions` stays on the record and in the API as a copy derived from the
   role, written in the same update. An older server started on the new state
@@ -398,7 +406,7 @@ right back.
 
 | # | Question | Recommendation |
 | --- | --- | --- |
-| 1 | Are custom roles needed at once, or only the built-in ones? | At once. The migration needs them for two of the four combinations. |
+| 1 | Are custom roles needed at once, or only the built-in ones? | At once. They come with A2 and A3; the migration does not need them. |
 | 2 | Should deleting be a right of its own, apart from moving and renaming? | No. Moving a file away takes it from the library as well. It can be split later without changing roles. |
 | 3 | Should `downloadToLibrary` also follow the library role? | Later. The queue checks it for the whole account today. |
 | 4 | Should a deleted local file go to a trash first? | A separate item. It helps most once more people can delete. |

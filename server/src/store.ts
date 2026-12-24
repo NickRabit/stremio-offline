@@ -30,6 +30,7 @@ import {
 import { checkNewPassword, claimLegacyData, emptyUserData, type EnvReset, envResetApplied, envResetPending, findUser, findUserById, type MigratableState, migrateUsers, newUserId, type UserData, type UserRecord } from "./users.js";
 import type { AppDatabase, Statement } from "./storage/app-database.js";
 import type { DownloadWindow } from "./api-types.js";
+import { assignRoles } from "./account-roles.js";
 import { AppError } from "./errors.js";
 import { desktopRecoveryKeyMatches } from "./desktop-recovery.js";
 import { normalizeTwoFactor } from "./two-factor.js";
@@ -470,6 +471,11 @@ export class Store {
           const { twoFactor: _removed, ...rest } = user;
           return rest;
         });
+        const roles = assignRoles(this.state.users);
+        this.state.users = roles.users;
+        if (roles.replaced.length) {
+          log("WARN", "Account roles did not match the stored download permissions and were taken from them", { userIds: roles.replaced });
+        }
       }
       if (migration.migrated || sourceProfilesChanged) {
         if (migration.migrated) {
@@ -611,6 +617,7 @@ export class Store {
       role: "admin",
       createdAt: new Date().toISOString(),
       permissions: { downloadToLibrary: true, downloadToDevice: true },
+      roleId: "downloader",
       permissionsVersion: 0,
     };
     // Whatever the install already had is this account's: an install running on the variables
