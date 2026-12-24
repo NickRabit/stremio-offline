@@ -1,6 +1,7 @@
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AddonManager } from "./AddonManager";
 import { api } from "./api";
 import { HomeLayoutSettings } from "./HomeLayoutSettings";
 import { LibraryManager } from "./LibraryManager";
@@ -59,6 +60,20 @@ describe("a settings section without its data", () => {
       expect(onError).toHaveBeenCalledTimes(1);
     });
   }
+
+  it("Addons: says why the list is empty and reads it again", async () => {
+    const onChanged = vi.fn(async () => undefined);
+    const list = (missing: "loading" | "failed" | undefined) =>
+      <AddonManager embedded addons={[]} missing={missing} onChanged={onChanged} onNotify={() => undefined} onError={onError}/>;
+    await act(async () => root.render(list("loading")));
+    expect(host.textContent).toContain(en["common.loading"]);
+    await act(async () => root.render(list("failed")));
+    expect(host.textContent).toContain(en["settings.loadFailed"]);
+    await act(async () => retry()!.click());
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    await act(async () => root.render(list(undefined)));
+    expect(retry()).toBeUndefined();
+  });
 
   it("Trakt app: asks again once the removal is done, whatever the read before it said", async () => {
     vi.stubGlobal("confirm", () => true);
