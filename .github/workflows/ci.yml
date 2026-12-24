@@ -60,7 +60,7 @@ jobs:
       - run: node scripts/check-pinned-actions.mjs
       - run: node --test scripts/check-pinned-actions.test.mjs
       # What stands between a build and a published release; see SECURITY.md.
-      - run: node --test scripts/image-scan-gate.test.mjs scripts/apk-policy.test.mjs scripts/release-verification.test.mjs scripts/attach-release-assets.test.mjs scripts/release-workflows.test.mjs
+      - run: node --test scripts/image-scan-gate.test.mjs scripts/apk-policy.test.mjs scripts/release-verification.test.mjs scripts/attach-release-assets.test.mjs scripts/release-workflows.test.mjs scripts/mac-package-needed.test.mjs
       # The server suite drives a real FFmpeg where one is installed (the lead cap, the Dolby
       # Vision filter); without it those tests skip silently and never run anywhere.
       # The runner's Ubuntu mirror sometimes serves the 63 MB of packages at 60 kB/s, which once
