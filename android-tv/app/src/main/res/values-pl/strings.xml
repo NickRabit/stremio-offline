@@ -896,6 +896,12 @@
   <string name="err_person_unavailable">Nic nie wiadomo o tej osobie.</string>
   <string name="err_person_lookup_failed">Nie udało się wczytać filmografii. Spróbuj później.</string>
   <string name="search_all_people">Osoby</string>
+  <plurals name="search_all_status_failed">
+    <item quantity="one">%1$s źródło nie odpowiedziało</item>
+    <item quantity="few">%1$s źródła nie odpowiedziały</item>
+    <item quantity="many">%1$s źródeł nie odpowiedziało</item>
+    <item quantity="other">%1$s źródła nie odpowiedziało</item>
+  </plurals>
   <string name="home_child_empty_text">To, co obejrzysz, pojawi się tutaj.</string>
   <string name="library_child_empty_text">O tym, co jest w bibliotece, decyduje dorosły.</string>
   <string name="tv_err_second_factor">To konto używa logowania dwuetapowego. Zaloguj się telefonem.</string>

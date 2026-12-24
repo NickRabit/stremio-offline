@@ -242,6 +242,7 @@ internal fun GlobalSearchResults(
 
   fun openCluster(cluster: GlobalSearchClusterDto, anchor: String) {
     search.setFocusAnchor(anchor)
+    search.opened()
     scope.launch {
       val page = try { search.members(anchor, 0) } catch (_: Exception) { null }
       val canonical = page?.canonical
@@ -318,7 +319,7 @@ internal fun GlobalSearchResults(
           },
           onClearFocus = ::clearCardFocus,
           onOpen = ::openCluster,
-          onOpenPerson = onOpenPerson,
+          onOpenPerson = { search.opened(); onOpenPerson(it) },
           onFocusPerson = search::setFocusAnchor,
           imageUrl = imageUrl,
           firstRowUp = firstRowUp,

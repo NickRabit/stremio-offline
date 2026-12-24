@@ -860,6 +860,10 @@
   <string name="err_person_unavailable">Nada se sabe sobre esta pessoa.</string>
   <string name="err_person_lookup_failed">Não foi possível carregar a filmografia. Tente mais tarde.</string>
   <string name="search_all_people">Pessoas</string>
+  <plurals name="search_all_status_failed">
+    <item quantity="one">%1$s fonte não respondeu</item>
+    <item quantity="other">%1$s fontes não responderam</item>
+  </plurals>
   <string name="home_child_empty_text">O que você assistir aparece aqui.</string>
   <string name="library_child_empty_text">Um adulto escolhe o que fica na sua biblioteca.</string>
   <string name="tv_err_second_factor">Esta conta usa login em duas etapas. Entre com o celular.</string>

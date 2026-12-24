@@ -860,6 +860,10 @@
   <string name="err_person_unavailable">Nothing is known about this person.</string>
   <string name="err_person_lookup_failed">The filmography could not be loaded. Try again later.</string>
   <string name="search_all_people">People</string>
+  <plurals name="search_all_status_failed">
+    <item quantity="one">%1$s source did not answer</item>
+    <item quantity="other">%1$s sources did not answer</item>
+  </plurals>
   <string name="home_child_empty_text">Whatever you watch shows up here.</string>
   <string name="library_child_empty_text">A grown-up chooses what goes into your library.</string>
   <string name="tv_err_second_factor">This account uses two-factor sign-in. Sign in with your phone.</string>

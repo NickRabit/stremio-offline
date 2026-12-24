@@ -3144,7 +3144,7 @@ export const en = {
   "searchAll.kindSeries": "Series",
   "searchAll.statusLoading": { one: "Still searching 1 source", other: "Still searching {count} sources" },
   "searchAll.statusDone": "All sources answered",
-  "searchAll.statusFailed": { one: "1 source did not answer", other: "{count} sources did not answer" },
+  "searchAll.statusFailed": { one: "{count} source did not answer", other: "{count} sources did not answer" },
   "searchAll.sourcesToggle": "Sources",
   "searchAll.state.queued": "Waiting",
   "searchAll.state.loading": "Searching…",
