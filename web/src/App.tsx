@@ -2190,7 +2190,8 @@ export function App() {
       applySettings(seq, next);
       // An install with no catalogue yet keeps its first run on the catalogue's onboarding.
       const nextCatalogs = await loaded;
-      const hasCatalogs = Boolean(nextCatalogs?.length);
+      // A list that did not load says nothing about whether there is one.
+      const hasCatalogs = nextCatalogs === null || nextCatalogs.length > 0;
       const resolvedBuild = await loadBuildInfo();
       if (!saves.counts(seq)) return;
       // The chosen page is opened once, and only while nobody has gone anywhere yet.
