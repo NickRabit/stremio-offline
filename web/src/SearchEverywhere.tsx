@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, ChevronLeft, Film, FolderOpen, HardDrive, History, Search, X } from "lucide-react";
 import { api, describeError } from "./api";
@@ -98,11 +98,14 @@ export function SearchTile({ title, poster, background, caption, shape, local = 
   </button>;
 }
 
-function SearchCard({ cluster, shape, onInteract, onOpen }: {
+/** Memoised: a letter typed into the field must not draw hundreds of cards again. */
+const SearchCard = memo(function SearchCard({ cluster, shape, language: _language, onInteract, onOpen }: {
   cluster: SearchClusterView;
   shape: TileShape;
+  /** Only here to draw the captions again when the language changes. */
+  language: string;
   onInteract: () => void;
-  onOpen: (button: HTMLButtonElement) => void;
+  onOpen: (button: HTMLButtonElement, cluster: SearchClusterView) => void;
 }) {
   const caption = [
     cluster.year,
@@ -117,8 +120,8 @@ function SearchCard({ cluster, shape, onInteract, onOpen }: {
       "data-primary-member": cluster.primaryMemberKey,
       "data-member-keys": cluster.memberKeys.join(" "),
     }}
-    onFocus={onInteract} onClick={(button) => { onInteract(); onOpen(button); }}/>;
-}
+    onFocus={onInteract} onClick={(button) => { onInteract(); onOpen(button, cluster); }}/>;
+});
 
 /** One addon answers the same title from several of its catalogues; the chooser lists it once. */
 const distinctMembers = (members: SearchMember[]): SearchMember[] => {
@@ -307,7 +310,7 @@ export function SearchResults({ search, shape, onOpenMember, onOpenCanonical, on
   loadMoreRef.current = search.loadMore;
   const markInteractedRef = useRef(search.markInteracted);
   markInteractedRef.current = search.markInteracted;
-  const ready = canLoadMore && waiting === 0 && !search.previousQuery;
+  const ready = canLoadMore && waiting === 0 && !search.previousQuery && !search.pageFailed;
   useEffect(() => {
     if (!ready) return;
     const scrollParent = root.current?.closest<HTMLElement>(".browse-scroll") ?? null;
@@ -367,23 +370,32 @@ export function SearchResults({ search, shape, onOpenMember, onOpenCanonical, on
     setChooser(cluster);
   };
 
+  const openRef = useRef(openCluster);
+  openRef.current = openCluster;
+  const open = useCallback((button: HTMLButtonElement, cluster: SearchClusterView) => void openRef.current(button, cluster), []);
+  const interact = useCallback(() => markInteractedRef.current(), []);
+
   return <div className="search-results-panel" ref={root}>
     {search.error && <p className="search-error" role="alert">{search.error}</p>}
     {search.previousQuery && <p className="search-previous-label">{t("searchAll.previousQuery")}</p>}
     <div className={`browse-grid section-grid search-results tile-shape-${shape}${search.previousQuery ? " previous-query" : ""}`} aria-busy={busy || undefined}>
-      {mainCards.map((cluster) => <SearchCard key={cluster.key} cluster={cluster} shape={shape}
-        onInteract={search.markInteracted} onOpen={(button) => void openCluster(button, cluster)}/>)}
-      {search.snapshot && !busy && !mainCards.length && !unidentifiedCards.length && <Empty icon={<Search/>} title={t("catalog.emptySearchTitle")} text={t("searchAll.emptyText")}/>}
+      {mainCards.map((cluster) => <SearchCard key={cluster.key} cluster={cluster} shape={shape} language={locale()}
+        onInteract={interact} onOpen={open}/>)}
+      {search.snapshot && !busy && waiting === 0 && !canLoadMore && !mainCards.length && !unidentifiedCards.length && <Empty icon={<Search/>} title={t("catalog.emptySearchTitle")} text={t("searchAll.emptyText")}/>}
     </div>
     {(canLoadMore || waiting > 0) && search.snapshot && <div ref={tail} className="load-more" aria-hidden="true">
-      {waiting > 0 && <span>{t("common.loadingMore")}</span>}
+      {waiting > 0 && <span>{t(mainCards.length || unidentifiedCards.length ? "common.loadingMore" : "searchAll.state.loading")}</span>}
+    </div>}
+    {search.pageFailed && canLoadMore && <div className="load-more" role="alert">
+      <span>{search.pageFailed}</span>
+      <button type="button" onClick={search.loadMore}>{t("common.retry")}</button>
     </div>}
     {search.snapshot?.limitReached && <p className="search-limit">{t("searchAll.limitReached")}</p>}
     {unidentifiedCards.length > 0 && <details className="search-unidentified">
       <summary>{t("searchAll.unidentified", { count: unidentifiedCards.length })}</summary>
       <div className={`browse-grid section-grid search-results tile-shape-${shape}`}>
-        {unidentifiedCards.map((cluster) => <SearchCard key={cluster.key} cluster={cluster} shape={shape}
-          onInteract={search.markInteracted} onOpen={(button) => void openCluster(button, cluster)}/>)}
+        {unidentifiedCards.map((cluster) => <SearchCard key={cluster.key} cluster={cluster} shape={shape} language={locale()}
+          onInteract={interact} onOpen={open}/>)}
       </div>
     </details>}
     {chooser && <MemberChooser cluster={chooser} members={members} anchorKey={search.focusAnchor ?? chooser.primaryMemberKey}
@@ -423,18 +435,18 @@ export function SearchEverywhere({ search, shape, onToggleShape, searchable, rec
     ? search.snapshot?.sources.filter((source) => source.state === "queued" || source.state === "loading" || source.state === "indexing").length
       ?? (search.sources.length || 3)
     : 0;
+  const unanswered = (search.snapshot?.sources ?? []).filter((source) => source.state === "failed" || source.state === "timedOut" || source.state === "unavailable").length;
   // The strip earns its row only while sources still answer or one of them did not.
   const stripShown = !!search.committed && !(search.error && !search.snapshot) && (waiting > 0
     || (search.snapshot?.sources ?? []).some((source) => source.retryable || (source.state !== "ready" && source.state !== "exhausted")));
 
+  const markInteracted = useRef(search.markInteracted);
+  markInteracted.current = search.markInteracted;
   useEffect(() => {
-    const onScroll = () => {
-      search.setScrollTop(window.scrollY);
-      if (window.scrollY > 200) search.markInteracted();
-    };
+    const onScroll = () => { if (window.scrollY > 200) markInteracted.current(); };
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
-  }, [search.setScrollTop]);
+  }, []);
 
   useEffect(() => {
     const query = search.committed.trim();
@@ -607,7 +619,7 @@ export function SearchEverywhere({ search, shape, onToggleShape, searchable, rec
     </div>
     {stripShown && <div className="search-source-strip">
       <div className="search-source-summary" aria-live="polite" role="status">
-        {waiting > 0 ? t("searchAll.statusLoading", { count: waiting }) : t("searchAll.statusDone")}
+        {waiting > 0 ? t("searchAll.statusLoading", { count: waiting }) : unanswered > 0 ? t("searchAll.statusFailed", { count: unanswered }) : t("searchAll.statusDone")}
       </div>
       <details>
         <summary>{t("searchAll.sourcesToggle")}</summary>

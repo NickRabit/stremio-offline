@@ -47,8 +47,7 @@ const controller = (over: Partial<SearchEverywhereController> = {}): SearchEvery
   focusAnchor: null,
   setFocusAnchor: vi.fn(),
   markInteracted: vi.fn(),
-  scrollTop: 0,
-  setScrollTop: vi.fn(),
+  pageFailed: null,
   ...over,
 });
 

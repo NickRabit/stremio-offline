@@ -4049,7 +4049,6 @@ export function App() {
   const searchReturnTop = useRef(0);
   const openSearchMember = async (member: import("./types").SearchMember, anchorKey: string, libraryFirst = false) => {
     searchEverywhere.setFocusAnchor(anchorKey);
-    searchEverywhere.setScrollTop(window.scrollY);
     searchReturnTop.current = window.scrollY;
     setSearchReturn(null);
     if (member.locator.kind === "catalog") {
@@ -4075,7 +4074,6 @@ export function App() {
     libraryFirst = false,
   ) => {
     searchEverywhere.setFocusAnchor(anchorKey);
-    searchEverywhere.setScrollTop(window.scrollY);
     setSearchReturn(null);
     openCatalogueDetail(canonical, undefined, libraryFirst ? { libraryFirst } : undefined);
   };

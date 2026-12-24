@@ -3055,6 +3055,7 @@ export const ru: Catalog = {
     other: "Идёт поиск в {count} источниках",
   },
   "searchAll.statusDone": "Все источники ответили",
+  "searchAll.statusFailed": { one: "{count} источник не ответил", few: "{count} источника не ответили", many: "{count} источников не ответили", other: "{count} источника не ответили" },
   "searchAll.sourcesToggle": "Источники",
   "searchAll.state.queued": "В очереди",
   "searchAll.state.loading": "Поиск…",

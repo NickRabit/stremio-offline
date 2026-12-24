@@ -3048,6 +3048,7 @@ export const de: Catalog = {
   "searchAll.kindSeries": "Serien",
   "searchAll.statusLoading": { one: "Noch wird 1 Quelle durchsucht", other: "Noch werden {count} Quellen durchsucht" },
   "searchAll.statusDone": "Alle Quellen haben geantwortet",
+  "searchAll.statusFailed": { one: "1 Quelle hat nicht geantwortet", other: "{count} Quellen haben nicht geantwortet" },
   "searchAll.sourcesToggle": "Quellen",
   "searchAll.state.queued": "Wartet",
   "searchAll.state.loading": "Wird durchsucht…",
