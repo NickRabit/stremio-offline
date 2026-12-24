@@ -278,12 +278,19 @@ review yet, so an unconfigured or newly-added fuse cannot ship unnoticed.
 The **Desktop package** workflow (`.github/workflows/desktop-package.yml`) runs
 on pull requests that touch `desktop/**`, `server/**`, `web/**`, the root
 `package.json` / `package-lock.json`, or the workflow itself, and can also be
-started by hand with **Run workflow**. It runs
-`npm run package:mac:arm64 -w desktop`, which builds the web and server
-workspaces and stages them. It then
-smoke-tests the packaged app's local backend and checks the fuses before
-uploading the DMG and ZIP as separate artifacts kept for seven days. It does
-not publish a GitHub Release and does not touch the server image flow.
+started by hand with **Run workflow**. It packages the Windows and Linux apps.
+
+The **Desktop package macOS** workflow (`.github/workflows/desktop-package-mac.yml`)
+runs `npm run package:mac:arm64 -w desktop`. GitHub's macOS runners are scarce,
+so a pull request waits for one only when `desktop/**` or a dependency changes;
+a version bump or documentation does not count
+(`scripts/mac-package-needed.mjs`). Every other change is packaged on `main`
+after the merge, so look at the newest run there before tagging a release.
+
+Both build the web and server workspaces and stage them, smoke-test the packaged
+app's local backend and check the fuses before uploading the installers as
+artifacts kept for seven days. They do not publish a GitHub Release and do not
+touch the server image flow.
 
 ## Unsigned release (automatic)
 
