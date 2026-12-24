@@ -317,6 +317,9 @@ export function orphanedCatalogKeys(meta: Record<string, { type: string; id: str
   return removed;
 }
 
+/** Film 2 comes before Film 10. */
+const byName = new Intl.Collator("cs", { numeric: true });
+
 /** Subfolders of one folder. The destination picker lists these: unlike browsing, a folder
  *  holding no video is still somewhere an item can be moved to, so nothing is filtered out. */
 export async function listFolders(root: string, relative: string, exclude?: ReadonlySet<string>): Promise<{ path: string; name: string }[]> {
@@ -328,7 +331,7 @@ export async function listFolders(root: string, relative: string, exclude?: Read
     .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
     .map((entry) => ({ path: posixJoin(relative, entry.name), name: entry.name }))
     .filter((entry) => !exclude?.has(entry.path))
-    .sort((a, b) => a.name.localeCompare(b.name, "cs"));
+    .sort((a, b) => byName.compare(a.name, b.name));
 }
 
 export type MoveProblem = "sameFolder" | "intoItself";
@@ -519,7 +522,7 @@ export function buildLibrary(files: FoundFile[]): LibraryEntry[] {
         label: inSeason ? title : filename.replace(/\.[^.]+$/, ""),
         season, episode, size: file.size, modified: file.modified,
       };
-    }).sort((a, b) => (a.season ?? 0) - (b.season ?? 0) || (a.episode ?? 0) - (b.episode ?? 0) || a.label.localeCompare(b.label, "cs"));
+    }).sort((a, b) => (a.season ?? 0) - (b.season ?? 0) || (a.episode ?? 0) - (b.episode ?? 0) || byName.compare(a.label, b.label));
 
     return {
       key,
@@ -572,7 +575,7 @@ export function sortFiles<T extends { label: string; size: number; modified: str
     if (sort === "added") return (a.modified.localeCompare(b.modified)) * dir;
     if (sort === "size") return (a.size - b.size) * dir;
     // The default order keeps episodes of a series together, otherwise it sorts by name.
-    return ((a.season ?? 0) - (b.season ?? 0) || (a.episode ?? 0) - (b.episode ?? 0) || a.label.localeCompare(b.label, "cs")) * dir;
+    return ((a.season ?? 0) - (b.season ?? 0) || (a.episode ?? 0) - (b.episode ?? 0) || byName.compare(a.label, b.label)) * dir;
   });
   return list;
 }
@@ -883,7 +886,7 @@ export async function browseDirectory(root: string, relative: string, query = ""
       if (emitted.has(seriesId)) continue;
       emitted.add(seriesId);
       const parts = sortFiles(buckets.get(seriesId)!, sort, descending, seed);
-      const labels = parts.map((part) => part.label).sort((left, right) => left.localeCompare(right, "cs"));
+      const labels = parts.map((part) => part.label).sort((left, right) => byName.compare(left, right));
       listed.push({
         path: `series:${seriesId}`,
         // The series name is not stored here, and browsing must not ask TMDB for it.

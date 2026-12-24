@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
-import type { BrowseResult, LibrarySort, TitleStatus } from "./types";
+import type { BrowseItem, BrowseResult, LibrarySort, TitleStatus } from "./types";
 
 export interface LibraryBrowseOptions {
   ready: boolean;
@@ -28,8 +28,17 @@ export interface LibraryBrowse {
   location(): string;
 }
 
+const PAGE = 60;
 /** The most rows one answer carries; the server cuts a larger request down to it. */
 const MAX_PAGE = 120;
+/** How long typing in the filter has to rest before the listing is read. */
+const FILTER_REST_MS = 200;
+
+/** A folder that changed between two pages shifts its rows, and the seam then repeats one. */
+const withoutRepeats = (items: BrowseItem[]) => {
+  const seen = new Set<string>();
+  return items.filter((item) => !seen.has(item.path) && Boolean(seen.add(item.path)));
+};
 
 export function useLibraryBrowse(options: LibraryBrowseOptions): LibraryBrowse {
   const { ready, active, applied, path, query, sort, desc, unconfirmed, status, groupSeries, series, scanEpoch, fail } = options;
@@ -45,27 +54,50 @@ export function useLibraryBrowse(options: LibraryBrowseOptions): LibraryBrowse {
   const browseSeed = useRef(String(Date.now()));
   browseLocation.current = JSON.stringify([path, query, sort, desc, unconfirmed, status, groupSeries, series]);
 
+  /** The listing the rows on screen belong to; empty while there are none. */
+  const shown = useRef("");
+
+  const read = useCallback((target: string, skip: number, limit: number) => {
+    const options = { skip, limit, sort, order: desc ? "desc" as const : "asc" as const, seed: browseSeed.current };
+    // Favorites include entries from the entire library tree.
+    return target === ":favorites"
+      ? api.favorites(options)
+      : api.browse({ ...options, path: target, query, unconfirmed, ...(status ? { status } : {}), ...(groupSeries ? { groupSeries } : {}), ...(series === undefined ? {} : { series }) });
+  }, [query, sort, desc, unconfirmed, status, groupSeries, series]);
+
+  /** The first `count` rows, in as many answers as that takes. */
+  const readRows = useCallback(async (target: string, count: number): Promise<BrowseResult> => {
+    const first = await read(target, 0, Math.min(MAX_PAGE, count));
+    const end = Math.min(count, first.total);
+    const rest: Array<Promise<BrowseResult>> = [];
+    for (let skip = first.items.length; first.items.length && skip < end; skip += MAX_PAGE) rest.push(read(target, skip, Math.min(MAX_PAGE, end - skip)));
+    const pages = [first, ...await Promise.all(rest)];
+    return { ...first, items: withoutRepeats(pages.flatMap((page) => page.items)), pending: pages.some((page) => page.pending) };
+  }, [read]);
+
   const load = useCallback(async (target = path, skip = 0) => {
-    const request = ++browseRequest.current;
     const wanted = JSON.stringify([target, query, sort, desc, unconfirmed, status, groupSeries, series]);
+    const same = shown.current === wanted;
+    // The next page of a listing that is not on screen yet would land under another one's rows.
+    if (skip && !same) return;
+    const request = ++browseRequest.current;
     setBusy(true);
     setFailed(false);
     try {
-      const options = { skip, limit: 60, sort, order: desc ? "desc" : "asc", seed: browseSeed.current };
-      // Favorites include entries from the entire library tree.
-      const page = target === ":favorites"
-        ? await api.favorites(options)
-        : await api.browse({ ...options, path: target, query, unconfirmed, ...(status ? { status } : {}), ...(groupSeries ? { groupSeries } : {}), ...(series === undefined ? {} : { series }) });
+      // Reading the same listing again keeps its length, or the place in it would be lost.
+      const page = skip ? await read(target, skip, PAGE) : await readRows(target, same ? Math.max(PAGE, loaded.current) : PAGE);
       if (request !== browseRequest.current || wanted !== browseLocation.current) return;
       browseApplied.current += 1;
-      setBrowse((previous) => skip && previous ? { ...page, items: [...previous.items, ...page.items] } : page);
+      shown.current = wanted;
+      setBrowse((previous) => skip && previous ? { ...page, items: withoutRepeats([...previous.items, ...page.items]) } : page);
     } catch (error) {
       if (request !== browseRequest.current || wanted !== browseLocation.current) return;
       setFailed(true);
+      if (!same) { shown.current = ""; setBrowse(null); }
       fail(error);
     }
     finally { if (request === browseRequest.current) setBusy(false); }
-  }, [path, query, sort, desc, unconfirmed, status, groupSeries, series, fail]);
+  }, [path, query, sort, desc, unconfirmed, status, groupSeries, series, read, readRows, fail]);
 
   const refresh = useCallback(async (limit: number) => {
     const location = JSON.stringify([path, query, sort, desc, unconfirmed, status, groupSeries, series]);
@@ -73,35 +105,24 @@ export function useLibraryBrowse(options: LibraryBrowseOptions): LibraryBrowse {
     const request = browseRequest.current;
     const landed = browseApplied.current;
     try {
-      const wanted = Math.max(60, limit, loaded.current);
-      const read = (skip: number) => {
-        const options = { ...(skip ? { skip } : {}), limit: Math.min(MAX_PAGE, wanted - skip), sort, order: desc ? "desc" : "asc", seed: browseSeed.current };
-        return path === ":favorites"
-          ? api.favorites(options)
-          : api.browse({ ...options, path, query, unconfirmed, ...(status ? { status } : {}), ...(groupSeries ? { groupSeries } : {}), ...(series === undefined ? {} : { series }) });
-      };
-      const page = await read(0);
-      let items = page.items;
-      let pending = page.pending;
-      while (items.length < Math.min(wanted, page.total)) {
-        if (location !== browseLocation.current || request !== browseRequest.current || landed !== browseApplied.current) return;
-        const next = await read(items.length);
-        if (!next.items.length) break;
-        items = [...items, ...next.items];
-        pending ||= next.pending;
-      }
+      const page = await readRows(path, Math.max(PAGE, limit, loaded.current));
       if (location === browseLocation.current && request === browseRequest.current
-        && landed === browseApplied.current) { setBrowse({ ...page, items, pending }); setFailed(false); }
+        && landed === browseApplied.current) { shown.current = location; setBrowse(page); setFailed(false); }
     } catch { /* Artwork refresh is optional. */ }
-  }, [path, query, sort, desc, unconfirmed, status, groupSeries, series]);
+  }, [path, query, sort, desc, unconfirmed, status, groupSeries, series, readRows]);
 
   const location = useCallback(() => browseLocation.current, []);
 
+  const readQuery = useRef(query);
   // The first listing waits for that apply: an account that sorts by size must not see the
   // name order first and then watch it jump.
   useEffect(() => {
     if (!ready || !active || !applied) return;
-    void load(path);
+    const typing = query !== "" && query !== readQuery.current;
+    readQuery.current = query;
+    if (!typing) { void load(path); return; }
+    const timer = setTimeout(() => void load(path), FILTER_REST_MS);
+    return () => clearTimeout(timer);
   }, [ready, active, applied, path, query, sort, desc, unconfirmed, status, groupSeries, series, scanEpoch]);
 
   // Artwork is finished in the background; once it is ready the page refreshes itself.

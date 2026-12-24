@@ -175,6 +175,11 @@ const typeFilter = async (value: string) => {
     setValue.call(input, value);
     input!.dispatchEvent(new Event("input", { bubbles: true }));
   });
+  // The listing is read once the typing rests.
+  await act(async () => {
+    if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(250);
+    else await new Promise((resolve) => setTimeout(resolve, 250));
+  });
 };
 
 const labels = () => [...host.querySelectorAll(".browse-panel .browse-item .library-copy > strong")]
@@ -245,6 +250,36 @@ describe("library browsing", () => {
     const loadMore = browseUrls.find((url) => url.searchParams.get("skip") === "60");
     expect(loadMore?.searchParams.get("skip")).toBe("60");
     expect(labels()).toEqual(items.map((item) => item.kind === "folder" ? item.name : ""));
+  });
+
+  it("does not ask for a page that failed again until somebody does", async () => {
+    const items = named("Entry", 61);
+    let down = true;
+    const second = () => browseUrls.filter((url) => url.searchParams.get("skip") === "60").length;
+    browseReply = (url) => url.searchParams.get("skip") !== "60" ? json(page(items.slice(0, 60), 61))
+      : down ? json({ error: "down" }, 500) : json(page([items[60]!], 61));
+
+    await openLibrary();
+    await until(() => labels().length === 60 && host.querySelector(".browse-scroll") !== null, "first page");
+    const scroller = host.querySelector<HTMLElement>(".browse-scroll")!;
+    scroller.scrollTop = 600;
+    const rest = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 60)); });
+    // The page holds its scroll for a few frames after it opens.
+    for (let turn = 0; turn < 20 && !second(); turn += 1) {
+      await act(async () => { scroller.dispatchEvent(new Event("scroll")); });
+      await rest();
+    }
+    for (let turn = 0; turn < 4; turn += 1) {
+      await act(async () => { scroller.dispatchEvent(new Event("scroll")); });
+      await rest();
+    }
+    expect(second()).toBe(1);
+
+    down = false;
+    const button = host.querySelector<HTMLButtonElement>(".browse-panel .load-more button")!;
+    expect(button.textContent).toContain("Try again");
+    await act(async () => { button.click(); });
+    await until(() => labels().length === 61, "second page");
   });
 
   it("keeps the appended page when the artwork re-read lands after it", async () => {

@@ -2547,13 +2547,14 @@ export function App() {
     const nactenych = browse.items.length;
     if (nactenych >= browse.total) return;
     const onScroll = () => {
-      if (browseBusy || restoringScroll.current) return;
+      // A page that failed waits for the button, or a server that is down would be asked without end.
+      if (browseBusy || browseFailed || restoringScroll.current) return;
       if (element.scrollTop + element.clientHeight >= element.scrollHeight - 500) void loadBrowse(browsePath, nactenych);
     };
     element.addEventListener("scroll", onScroll, { passive: true });
     onScroll();
     return () => element.removeEventListener("scroll", onScroll);
-  }, [view, browse, browseBusy, browsePath]);
+  }, [view, browse, browseBusy, browseFailed, browsePath]);
 
   // The wanted entry need not be on the first page, so pages load until it turns up.
   // Scroll and the hide timer run once per jump; a later artwork refresh must not repeat them.
@@ -2566,7 +2567,7 @@ export function App() {
     if (view !== "library" || !browse || browse.path !== browsePath) return;
     if (!browse.items.some((item) => item.path === browseFocus)) {
       if (browseBusy) return;
-      if (browse.items.length < browse.total) void loadBrowse(browsePath, browse.items.length);
+      if (!browseFailed && browse.items.length < browse.total) void loadBrowse(browsePath, browse.items.length);
       else setBrowseFocus(null);
       return;
     }
@@ -2698,7 +2699,7 @@ export function App() {
     // it turns up or the listing ends, as a jump to one title does.
     if (!browse.items.some((item) => item.path === wanted)) {
       if (browseBusy) return;
-      if (browse.items.length < browse.total) void loadBrowse(browsePath, browse.items.length);
+      if (!browseFailed && browse.items.length < browse.total) void loadBrowse(browsePath, browse.items.length);
       else pendingSeriesFocus.current = null;
       return;
     }
@@ -5571,7 +5572,7 @@ export function App() {
             {(() => {
               const nactenych = listedBrowse.items.length;
               return !browseBusy && nactenych < listedBrowse.total && <div className="load-more">
-                <button onClick={() => void loadBrowse(browsePath, nactenych)}>{t("common.loadMore")} ({listedBrowse.total - nactenych})</button>
+                <button onClick={() => void loadBrowse(browsePath, nactenych)}>{t(browseFailed ? "common.retry" : "common.loadMore")} ({listedBrowse.total - nactenych})</button>
               </div>;
             })()}
           </>}
