@@ -203,6 +203,7 @@ export function TraktAccountCard(props: {
       await api.disconnectTrakt();
       if (!mounted.current) return;
       syncFrom.current = undefined;
+      setOverview(null);
       notifyRef.current(t("trakt.disconnected"));
       await loadOverview();
     } catch (error) {

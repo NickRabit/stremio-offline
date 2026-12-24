@@ -177,6 +177,9 @@ export function TraktSettings({ configured, onSave, onError, restricted = false,
     try {
       await onSave({ traktClientId: "" });
       setClientId("");
+      // The read that went out with the click may have come before the removal.
+      setShipped(null);
+      setAttempt((value) => value + 1);
     } catch (error) {
       onError(error);
     } finally {

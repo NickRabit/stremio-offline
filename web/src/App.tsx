@@ -2331,7 +2331,7 @@ export function App() {
       if (saved) { rememberChosenStartView(saved.startView); notify(t("settings.saved")); }
     } catch (e) {
       // The field a key was typed into reports the failure itself, and keeps the key.
-      if (TYPED_KEYS.some((key) => patch[key])) throw e;
+      if (TYPED_KEYS.some((key) => patch[key] !== undefined)) throw e;
       fail(e);
       if (patch.homeNetworks !== undefined) throw e;
     }

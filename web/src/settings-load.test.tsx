@@ -1,4 +1,4 @@
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "./api";
@@ -59,6 +59,26 @@ describe("a settings section without its data", () => {
       expect(onError).toHaveBeenCalledTimes(1);
     });
   }
+
+  it("Trakt app: asks again once the removal is done, whatever the read before it said", async () => {
+    vi.stubGlobal("confirm", () => true);
+    const read = vi.spyOn(api, "trackers").mockResolvedValue({ clientIdConfigured: true } as never);
+    let done!: () => void;
+    const App = () => {
+      const [configured, setConfigured] = useState(true);
+      return <TraktSettings configured={configured} onError={onError}
+        onSave={() => { setConfigured(false); return new Promise<void>((resolve) => { done = resolve; }); }}/>;
+    };
+    await act(async () => root.render(<App/>));
+    await act(async () => [...host.querySelectorAll("button")].find((button) => button.textContent === en["common.remove"])!.click());
+    await settle();
+    expect(host.textContent).toContain(en["traktAdmin.shipped"]);
+    read.mockResolvedValue({ clientIdConfigured: false } as never);
+    await act(async () => done());
+    await settle();
+    expect(host.textContent).toContain(en["traktAdmin.missing"]);
+    vi.unstubAllGlobals();
+  });
 
   it("Users: sign-in locks that fail once the section is gone are nobody's error", async () => {
     let refuse!: (error: Error) => void;
