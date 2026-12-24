@@ -729,6 +729,9 @@
   <string name="film_series_unreleased">Non ancora uscito</string>
   <string name="film_series_unknown">Impossibile verificare la disponibilità</string>
   <string name="film_series_missing">Non in libreria</string>
+  <string name="film_series_queued">Nella coda dei download</string>
+  <string name="film_series_downloading">In download</string>
+  <string name="film_series_no_id">Senza ID IMDb non si può aprire né scaricare</string>
   <string name="detail_role_director">Regia</string>
   <string name="detail_role_creator">Creato da</string>
   <string name="detail_role_writer">Sceneggiatura</string>

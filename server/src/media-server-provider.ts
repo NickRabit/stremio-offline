@@ -74,6 +74,7 @@ export const DIRECTORY_MEDIA_TYPES = "Movie,Series,Season,Episode,MusicVideo";
 export const DIRECTORY_FOLDER_TYPES = `Folder,${DIRECTORY_MEDIA_TYPES}`;
 export const DIRECTORY_TITLE_TYPES = "Movie,Series,MusicVideo";
 export const SHUFFLE_ITEM_TYPES = "Movie,Episode,MusicVideo";
+export const MOVIE_ITEM_TYPES = "Movie";
 
 export interface ProviderItem {
   id: string;
@@ -182,7 +183,7 @@ export interface MediaServerProvider {
   logout(token: string, signal?: AbortSignal): Promise<void>;
   currentAccount(token: string, accountId: string, signal?: AbortSignal): Promise<{ accountId: string; policy: RemoteAccountPolicy }>;
   listLibraries(token: string, accountId: string, signal?: AbortSignal): Promise<ProviderLibrary[]>;
-  pageItems(token: string, accountId: string, target: ProviderTarget, library: ProviderLibraryScope, options?: { cursor?: string; offset?: number; limit?: number; search?: string; includeItemTypes?: typeof SHUFFLE_ITEM_TYPES }, signal?: AbortSignal): Promise<ProviderPage>;
+  pageItems(token: string, accountId: string, target: ProviderTarget, library: ProviderLibraryScope, options?: { cursor?: string; offset?: number; limit?: number; search?: string; includeItemTypes?: typeof SHUFFLE_ITEM_TYPES | typeof MOVIE_ITEM_TYPES }, signal?: AbortSignal): Promise<ProviderPage>;
   /** One native browse page of `target`: a folder's children or a library's titles. The
    *  options map strictly onto the fixed transport operation; one page per request, no scan. */
   pageDirectory(token: string, accountId: string, target: ProviderTarget, library: ProviderLibraryScope, options: ProviderDirectoryOptions, signal?: AbortSignal): Promise<ProviderPage>;
@@ -836,7 +837,7 @@ function createJellyfinCompatibleProvider(kind: MediaServerKind, transport: Medi
     _library: ProviderLibraryScope,
     /** `offset` reads a page at a known position without a cursor, so a caller that already knows
      *  the total can read the remaining pages side by side. It never comes with a cursor. */
-    options: { cursor?: string; offset?: number; limit?: number; search?: string; includeItemTypes?: typeof SHUFFLE_ITEM_TYPES } = {},
+    options: { cursor?: string; offset?: number; limit?: number; search?: string; includeItemTypes?: typeof SHUFFLE_ITEM_TYPES | typeof MOVIE_ITEM_TYPES } = {},
     signal?: AbortSignal,
   ): Promise<ProviderPage> {
     targetId(target);
@@ -845,7 +846,7 @@ function createJellyfinCompatibleProvider(kind: MediaServerKind, transport: Medi
     const search = options.search;
     if (search !== undefined && (typeof search !== "string" || search.length === 0 || search.length > SEARCH_MAX)) throw invalid("The media-server search term is not allowed.");
     const itemTypes = options.includeItemTypes ?? "Movie,Series,Season,Episode,MusicVideo";
-    if (itemTypes !== "Movie,Series,Season,Episode,MusicVideo" && itemTypes !== SHUFFLE_ITEM_TYPES) {
+    if (itemTypes !== "Movie,Series,Season,Episode,MusicVideo" && itemTypes !== SHUFFLE_ITEM_TYPES && itemTypes !== MOVIE_ITEM_TYPES) {
       throw invalid("The media-server item types are not allowed.");
     }
     let offset = 0;

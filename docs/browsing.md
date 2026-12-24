@@ -103,7 +103,8 @@ server.
   [Status per title](users.md#status-per-title).
 - **More to watch.** Other parts of the same film series, similar titles, and
   rows an addon supplies, such as more from the same studio. **Show all** beside a
-  row opens the rest of it.
+  row opens the rest of it. The film series says which films you have, and
+  **Download missing films** [adds the rest to the queue](downloads.md#missing-films-of-a-series).
 - **To library** and **To device** save the title; see
   [Addons and downloads](downloads.md).
 - **On TV** and **Together** play it

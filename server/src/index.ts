@@ -2339,6 +2339,11 @@ registerCatalogRoutes(app, {
 });
 registerFilmSeriesRoutes(app, {
   ...routeContext,
+  queue,
+  posterOf,
+  nestedHidden,
+  cachedMeta,
+  defaultDownloadLibrary: downloadDefaultLibrary,
   prefsOf,
   dataOf,
   ownedTitles: (viewer) => {
@@ -2355,8 +2360,10 @@ registerFilmSeriesRoutes(app, {
   authorityOf,
   remote: {
     visibleLibraries: (authority, signal) => mediaServers.visibleLibraries(authority, signal),
-    matchingItems: (authority, libraryId, type, catalogId, signal) =>
-      mediaServers.matchingItems(authority, libraryId, type, catalogId, signal),
+    matchingItems: (authority, libraryId, type, catalogId, signal, nameHint) =>
+      mediaServers.matchingItems(authority, libraryId, type, catalogId, signal, nameHint),
+    movieIds: (authority, libraryId, signal) => mediaServers.movieIds(authority, libraryId, signal),
+    hasUnaskableFilms: (authority) => mediaServers.hasUnaskableFilms(authority),
   },
   imageProxy: images,
   members: filmSeriesMembers,

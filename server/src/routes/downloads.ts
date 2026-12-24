@@ -79,12 +79,12 @@ const bulkEpisodeNumber = (value: unknown): number | undefined => {
 
 /** The deps the body-validation of a lazy download selection needs, shared by the bulk route
  *  and the follow routes so both parse audio, subtitles and the pinned target the same way. */
-type SelectionDeps = Pick<DownloadsDeps, "store" | "currentUser" | "cachedMeta" | "nestedHidden" | "prefsOf" | "defaultDownloadLibrary">;
+export type SelectionDeps = Pick<DownloadsDeps, "store" | "currentUser" | "cachedMeta" | "nestedHidden" | "prefsOf" | "defaultDownloadLibrary">;
 
 /** The owner-bound check where a failure reaches the caller instead of pausing a job. The
  *  rights are asked before the body is read; the source and the library the rule names are
  *  asked again once they are known. */
-const mayQueueGuard = (deps: SelectionDeps) => (req: express.Request, job: { stream?: StreamItem; remoteDownload?: RemoteDownloadReference; libraryId?: string } = {}) => {
+export const mayQueueGuard = (deps: SelectionDeps) => (req: express.Request, job: { stream?: StreamItem; remoteDownload?: RemoteDownloadReference; libraryId?: string } = {}) => {
   const owner = deps.currentUser(req);
   const remoteAccess = {
     users: () => deps.store.users(),

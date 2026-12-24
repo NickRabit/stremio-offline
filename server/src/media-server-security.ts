@@ -961,6 +961,11 @@ function buildRequest(baseUrl: string, operation: MediaServerOperationName, args
       query.set("ParentId", pathSegment(args.parentId, "parentId"));
       query.set("StartIndex", String(boundedIndex(args.startIndex, "startIndex", 1_000_000_000) ?? 0));
       query.set("Limit", String(pageLimit(args.limit)));
+      if (args.includeItemTypes === "Movie") {
+        // Every film has to come back once across the pages, box sets left open.
+        query.set("SortBy", "SortName");
+        query.set("CollapseBoxSetItems", "false");
+      }
       const search = searchTerm(args.searchTerm);
       if (search !== undefined) query.set("SearchTerm", search);
       return { method: "GET", url: `${baseUrl}/Users/${userId}/Items?${query.toString()}` };

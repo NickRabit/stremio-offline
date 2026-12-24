@@ -4,8 +4,12 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 import express from "express";
 import type { FetchLike } from "../debrid.js";
+import type { PendingAdmissionOutcome, PendingAdmissionRequest } from "../downloads.js";
 import { clearFilmSeriesCache } from "../film-series.js";
 import { messageKeyOf } from "../errors.js";
+import type { LibraryRecord } from "../libraries.js";
+import { defaultDownloadSettings } from "../naming.js";
+import { RULE_PRESETS, SOURCE_PROFILE_IDS } from "../source-profiles.js";
 import { defaultPrefs, type Store } from "../store.js";
 import { MediaServerError } from "../media-server-types.js";
 import { clearTmdbCache } from "../tmdb.js";
@@ -15,6 +19,8 @@ import { registerFilmSeriesRoutes, type FilmSeriesRouteDeps } from "./film-serie
 interface Harness {
   base: string;
   data: UserData;
+  batches: PendingAdmissionRequest[][];
+  setViewer(viewer: UserRecord): void;
   close(): Promise<void>;
 }
 
@@ -22,7 +28,17 @@ const alice = {
   id: "usr_00000002",
   username: "alice",
   role: "user",
+  permissions: { downloadToLibrary: true, downloadToDevice: true },
 } as unknown as UserRecord;
+const denied = { ...alice, permissions: { downloadToLibrary: false, downloadToDevice: true } } as UserRecord;
+const child = { ...alice, child: true } as UserRecord;
+
+const films = {
+  id: "lib_films", name: "Films", type: "movie", root: "/films", enabled: true, order: 0,
+  addedAt: "2026-01-01T00:00:00.000Z", writeArtwork: true, visibleTo: [alice.id],
+} as unknown as LibraryRecord;
+const balanced = RULE_PRESETS.find((preset) => preset.id === SOURCE_PROFILE_IDS.balanced)!;
+const byRules = { profile: { profileId: balanced.id, revision: 1 } };
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -39,15 +55,46 @@ async function mount(options: {
   localBindings?: Array<{ tmdbId: number; grantedTo: string[] }>;
   visible?: FilmSeriesRouteDeps["remote"]["visibleLibraries"];
   matching?: FilmSeriesRouteDeps["remote"]["matchingItems"];
+  movieIds?: FilmSeriesRouteDeps["remote"]["movieIds"];
+  unaskable?: boolean;
   now?: () => number;
+  viewer?: UserRecord;
+  /** Read again on every call, so a test can let a film reach the queue meanwhile. */
+  active?: () => Map<string, "queued" | "downloading" | "landed">;
+  outcomeOf?: (request: PendingAdmissionRequest) => "queued" | "alreadyQueued" | "presentLocally" | "unresolved";
+  cachedMeta?: FilmSeriesRouteDeps["cachedMeta"];
 }): Promise<Harness> {
   const data = options.data ?? emptyUserData();
+  const held = { viewer: options.viewer ?? alice };
+  const batches: PendingAdmissionRequest[][] = [];
   const store = {
     settings: () => ({ tmdbApiKey: options.apiKey }),
+    addons: () => [{ key: "source-addon", enabled: true, role: "source", allowedUsers: [alice.id], manifest: { id: "source-addon", name: "Source", resources: [{ name: "stream" }] }, downloadSettings: defaultDownloadSettings() }],
+    libraries: () => [films],
+    users: () => [held.viewer],
+    mediaConnections: () => [],
+    remoteLibraries: () => [],
+    prefs: () => ({ ...defaultPrefs(), uiLanguage: "en", audioLanguage: "en", subtitleLanguage: "en" }),
+    userData: () => data,
+    sourceProfiles: () => [{ id: balanced.id, revision: 1, template: balanced.template, nameKey: balanced.nameKey, parameters: balanced.rules, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z" }],
   } as unknown as Store;
   const deps: FilmSeriesRouteDeps = {
     store,
-    currentUser: () => alice,
+    currentUser: () => held.viewer,
+    queue: {
+      activeFilms: () => options.active?.() ?? new Map(),
+      admitPendingBatch: async (requests) => {
+        batches.push(requests);
+        return requests.map((request) => {
+          const outcome = options.outcomeOf?.(request) ?? "queued";
+          return (outcome === "queued" ? { outcome, job: { id: "job-1" } } : { outcome }) as PendingAdmissionOutcome;
+        });
+      },
+    },
+    posterOf: (value) => value ? String(value) : undefined,
+    nestedHidden: () => false,
+    defaultDownloadLibrary: () => films,
+    cachedMeta: options.cachedMeta ?? (async () => null),
     requireAccess: () => undefined,
     prefsOf: () => defaultPrefs(),
     dataOf: () => data,
@@ -58,6 +105,8 @@ async function mount(options: {
     remote: {
       visibleLibraries: options.visible ?? (async () => []),
       matchingItems: options.matching ?? (async () => []),
+      movieIds: options.movieIds ?? (async () => undefined),
+      hasUnaskableFilms: () => options.unaskable ?? false,
     },
     imageProxy: { rewriteFilmSeries: (response) => response },
     fetchImpl: options.fetchImpl,
@@ -76,6 +125,8 @@ async function mount(options: {
   return {
     base: `http://127.0.0.1:${port}`,
     data,
+    batches,
+    setViewer: (viewer) => { held.viewer = viewer; },
     close: async () => {
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -320,4 +371,219 @@ test("a missing key, a series and a film without a collection answer series null
   t.after(harness.close);
   assert.deepEqual(await (await fetch(`${harness.base}/api/meta/series/tt1/film-series`)).json(), { series: null });
   assert.deepEqual(await (await fetch(`${harness.base}/api/meta/movie/tt2/film-series`)).json(), { series: null });
+});
+
+const post = (base: string, body: unknown) => fetch(`${base}/api/downloads/film-series`, {
+  method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+});
+const answerOf = async (response: Response) => {
+  const text = await response.text();
+  assert.equal(response.status, 201, text);
+  return JSON.parse(text) as { added: number; skipped: number; results: Array<{ tmdbId: number; outcome: string }> };
+};
+
+test("the confirmed missing films are queued by the rules in one write, named as their own detail names them", async (t) => {
+  clear();
+  t.after(clear);
+  const harness = await mount({
+    apiKey: "test-key",
+    fetchImpl: seriesFetch,
+    localBindings: [{ tmdbId: 105, grantedTo: [alice.id] }],
+    cachedMeta: async (_type, id) => id === "tt0096874"
+      ? { id, type: "movie", name: "Back to the Future Part II", releaseInfo: "1989", poster: "https://art.example/two.jpg", background: "https://art.example/two-wide.jpg", language: "English" }
+      : null,
+  });
+  t.after(harness.close);
+
+  const answer = await answerOf(await post(harness.base, { id: "tt0088763", parts: [165, 196, 165], selection: byRules }));
+  assert.deepEqual(answer, { added: 2, skipped: 0, results: [{ tmdbId: 165, outcome: "queued" }, { tmdbId: 196, outcome: "queued" }] });
+  assert.equal(harness.batches.length, 1);
+  const [second, third] = harness.batches[0]!;
+  assert.deepEqual(second?.media, {
+    kind: "movie", title: "Back to the Future Part II", id: "tt0096874", metaType: "movie",
+    poster: "https://art.example/two.jpg", background: "https://art.example/two-wide.jpg", year: 1989,
+  });
+  assert.equal(second?.source.type, "movie");
+  assert.equal(second?.source.videoId, "tt0096874");
+  assert.deepEqual(second?.source.selection?.addonKeys, ["source-addon"]);
+  assert.ok(second?.sourceAdmissionInput);
+  // Without catalogue metadata the series' own facts name the film.
+  assert.equal(third?.media?.title, "Part III");
+  assert.equal(third?.media?.year, 1990);
+});
+
+test("a film that is owned, unknown, unreleased, without an id, queued or not in the series is never queued", async (t) => {
+  clear();
+  t.after(clear);
+  const parts = [105, 201, 202, 203, 204, 205];
+  const fetchImpl: FetchLike = async (url) => {
+    if (url.includes("/collection/314")) {
+      return json({
+        id: 314,
+        name: "Collection",
+        parts: parts.map((id) => ({ id, media_type: "movie", title: `Film ${id}`, release_date: id === 202 ? "2999-01-01" : "2000-01-01" })),
+      });
+    }
+    const id = Number(/\/movie\/(\d+)\/external_ids/.exec(url)?.[1]);
+    if (id) return json({ imdb_id: id === 203 ? null : `tt9000${id}` });
+    return seriesFetch(url);
+  };
+  const harness = await mount({
+    apiKey: "test-key",
+    fetchImpl,
+    localBindings: [{ tmdbId: 105, grantedTo: [alice.id] }],
+    active: () => new Map([["tt9000204", "queued"]]),
+    visible: async () => [{
+      id: "rlib_films", connectionId: "conn", remoteId: "1", name: "Films", type: "movie",
+      enabled: true, order: 0, showOnHome: true, showInContinueWatching: true,
+      browseMode: "titles", mosaic: true, showInFavorites: true, showInSearch: true,
+      capabilities: { rename: false, move: false, delete: false, identify: false, writeArtwork: false, downloadToLibrary: false, downloadToDevice: false },
+      provider: "jellyfin",
+    }],
+    matching: async (_authority, _libraryId, _type, catalogId) => {
+      if (catalogId === "tt9000201" || catalogId === "tmdb:201") throw new MediaServerError("not-found", "gone");
+      return [];
+    },
+  });
+  t.after(harness.close);
+
+  const answer = await answerOf(await post(harness.base, { id: "tt0088763", parts: [...parts, 999], selection: byRules }));
+  assert.deepEqual(answer.results, [
+    { tmdbId: 105, outcome: "presentLocally" },
+    { tmdbId: 201, outcome: "unknown" },
+    { tmdbId: 202, outcome: "unreleased" },
+    { tmdbId: 203, outcome: "unidentified" },
+    { tmdbId: 204, outcome: "alreadyQueued" },
+    { tmdbId: 205, outcome: "queued" },
+    { tmdbId: 999, outcome: "invalid" },
+  ]);
+  assert.deepEqual(harness.batches.map((batch) => batch.map((request) => request.source.videoId)), [["tt9000205"]]);
+});
+
+test("a film queued while the request ran is not queued twice", async (t) => {
+  clear();
+  t.after(clear);
+  const active = new Map<string, "queued" | "downloading">();
+  const harness = await mount({
+    apiKey: "test-key",
+    fetchImpl: seriesFetch,
+    active: () => active,
+    cachedMeta: async (_type, id) => { if (id === "tt0096874") active.set(id, "queued"); return null; },
+    outcomeOf: (request) => request.source.videoId === "tt0099088" ? "unresolved" : "queued",
+  });
+  t.after(harness.close);
+  const answer = await answerOf(await post(harness.base, { id: "tt0088763", parts: [165, 196], selection: byRules }));
+  assert.deepEqual(answer, { added: 0, skipped: 2, results: [{ tmdbId: 165, outcome: "alreadyQueued" }, { tmdbId: 196, outcome: "unresolved" }] });
+});
+
+test("an account that may not download, a child and a right withdrawn meanwhile queue nothing", async (t) => {
+  clear();
+  t.after(clear);
+  const holder: { harness?: Harness } = {};
+  const harness = await mount({
+    apiKey: "test-key",
+    fetchImpl: seriesFetch,
+    cachedMeta: async () => { holder.harness?.setViewer(denied); return null; },
+  });
+  holder.harness = harness;
+  t.after(harness.close);
+  const body = { id: "tt0088763", parts: [165], selection: byRules };
+  for (const viewer of [denied, child, alice]) {
+    harness.setViewer(viewer);
+    assert.equal((await post(harness.base, body)).status, 403);
+  }
+  assert.deepEqual(harness.batches, []);
+});
+
+test("a film series download needs rules and a list of films, and says when the series cannot be read", async (t) => {
+  clear();
+  t.after(clear);
+  const harness = await mount({ apiKey: "test-key", fetchImpl: async () => json({}, 503) });
+  t.after(harness.close);
+  const refusal = async (body: unknown) => {
+    const response = await post(harness.base, body);
+    return [response.status, (await response.json() as { messageKey?: string }).messageKey];
+  };
+  assert.deepEqual(await refusal({ id: "tt0088763", parts: [], selection: byRules }), [400, "err.invalidRequest"]);
+  assert.deepEqual(await refusal({ id: "tt0088763", parts: ["165"], selection: byRules }), [400, "err.invalidRequest"]);
+  assert.deepEqual(await refusal({ id: "tt0088763", parts: [165], selection: { addonKeys: ["source-addon"] } }), [400, "err.invalidSourceProfileReference"]);
+  assert.deepEqual(await refusal({ id: "tt0088763", parts: [165], selection: byRules }), [503, "err.filmSeriesUnavailable"]);
+  assert.deepEqual(harness.batches, []);
+});
+
+const jellyfin: FilmSeriesRouteDeps["remote"]["visibleLibraries"] = async () => [{
+  id: "rlib_films", connectionId: "conn", remoteId: "1", name: "Films", type: "movie",
+  enabled: true, order: 0, showOnHome: true, showInContinueWatching: true,
+  browseMode: "titles", mosaic: true, showInFavorites: true, showInSearch: true,
+  capabilities: { rename: false, move: false, delete: false, identify: false, writeArtwork: false, downloadToLibrary: false, downloadToDevice: false },
+  provider: "jellyfin",
+}];
+type DownloadParts = Array<{ tmdbId: number; available: string[]; availabilityUnknown?: true; downloadable?: true; download?: string }>;
+const partsOf = async (base: string) =>
+  ((await (await fetch(`${base}/api/meta/movie/tt0088763/film-series`)).json()) as { series: { parts: DownloadParts } }).series.parts;
+
+test("a Jellyfin library is asked for all its film ids, because an empty match proves nothing there", async (t) => {
+  clear();
+  t.after(clear);
+  let reads = 0;
+  const harness = await mount({
+    apiKey: "test-key",
+    fetchImpl: seriesFetch,
+    visible: jellyfin,
+    movieIds: async () => { reads += 1; return new Set(["imdb:tt0088763", "tmdb:165"]); },
+  });
+  t.after(harness.close);
+  const parts = await partsOf(harness.base);
+  assert.deepEqual(parts.map((part) => [part.tmdbId, part.available, part.downloadable]), [
+    [105, ["jellyfin"], undefined],
+    [165, ["jellyfin"], undefined],
+    [196, [], true],
+  ]);
+  assert.equal(reads, 1, "one read of the library serves every part");
+  await partsOf(harness.base);
+  assert.equal(reads, 1, "and the next opening");
+});
+
+test("a film added to a media server since the detail was opened is not queued", async (t) => {
+  clear();
+  t.after(clear);
+  for (const kind of ["ids", "match", "plex"] as const) {
+    let added = false;
+    const harness = await mount({
+      apiKey: "test-key",
+      fetchImpl: seriesFetch,
+      visible: async (...args) => (await jellyfin(...args)).map((library) => ({ ...library, provider: kind === "plex" ? "plex" : "jellyfin" })),
+      ...(kind === "plex"
+        // Plex answers from its warm index unless it is given a name.
+        ? { matching: async (_authority, _library, _type, id, _signal, name) => added && name && id === "tt0096874" ? [{}] : [] }
+        : kind === "ids"
+        ? { movieIds: async () => new Set(added ? ["imdb:tt0096874"] : []) }
+        : { matching: async (_authority, _library, _type, id) => added && id === "tt0096874" ? [{}] : [] }),
+    });
+    t.after(harness.close);
+    assert.equal((await partsOf(harness.base))[1]!.downloadable, true);
+    added = true;
+    const answer = await answerOf(await post(harness.base, { id: "tt0088763", parts: [165, 196], selection: byRules }));
+    assert.deepEqual(answer.results, [{ tmdbId: 165, outcome: "presentLocally" }, { tmdbId: 196, outcome: "queued" }], kind);
+  }
+});
+
+test("a granted media-server library that cannot be asked leaves nothing to offer", async (t) => {
+  clear();
+  t.after(clear);
+  const harness = await mount({ apiKey: "test-key", fetchImpl: seriesFetch, unaskable: true });
+  t.after(harness.close);
+  const parts = await partsOf(harness.base);
+  assert.deepEqual(parts.map((part) => [part.availabilityUnknown, part.downloadable]), [[true, undefined], [true, undefined], [true, undefined]]);
+});
+
+test("a film whose file has just landed counts as in the library", async (t) => {
+  clear();
+  t.after(clear);
+  const harness = await mount({ apiKey: "test-key", fetchImpl: seriesFetch, active: () => new Map([["tt0096874", "landed"]]) });
+  t.after(harness.close);
+  const part = (await partsOf(harness.base))[1]!;
+  assert.deepEqual([part.available, part.download, part.downloadable], [["local"], undefined, undefined]);
+  const answer = await answerOf(await post(harness.base, { id: "tt0088763", parts: [165], selection: byRules }));
+  assert.deepEqual(answer.results, [{ tmdbId: 165, outcome: "presentLocally" }]);
 });

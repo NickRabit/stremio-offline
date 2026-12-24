@@ -168,6 +168,10 @@ export interface FilmSeriesPart {
   available: Array<"local" | "jellyfin" | "emby" | "plex">;
   availabilityUnknown?: true;
   watched: boolean;
+  /** This account's own unfinished download of the film. */
+  download?: "queued" | "downloading";
+  /** Confirmed missing and free to be queued; the server decides. */
+  downloadable?: true;
 }
 export interface FilmSeries {
   tmdbId: number;

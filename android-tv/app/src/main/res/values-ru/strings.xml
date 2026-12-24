@@ -763,6 +763,9 @@
   <string name="film_series_unreleased">Ещё не вышел</string>
   <string name="film_series_unknown">Не удалось проверить доступность</string>
   <string name="film_series_missing">Нет в библиотеке</string>
+  <string name="film_series_queued">В очереди загрузок</string>
+  <string name="film_series_downloading">Скачивается</string>
+  <string name="film_series_no_id">Без ID IMDb нельзя открыть или скачать</string>
   <string name="detail_role_director">Режиссёр</string>
   <string name="detail_role_creator">Создатель</string>
   <string name="detail_role_writer">Сценарий</string>
