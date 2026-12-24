@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.media3.common.PlaybackException
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.upstream.Loader
 import java.io.IOException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -51,6 +52,17 @@ class PlayerErrorDetailsTest {
     assertTrue(isContainerError(PlaybackException("broken", null, PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED)))
     assertFalse(isContainerError(PlaybackException("codec", null, PlaybackException.ERROR_CODE_DECODING_FAILED)))
     assertFalse(isDecoderError(httpError(502)))
+  }
+
+  // Seen on a Matroska file cut short: the extractor reaches a sample before the format it belongs to.
+  @Test
+  fun `a file the extractor trips over is repacked, a television out of memory is not`() {
+    fun load(cause: Throwable) =
+      PlaybackException("Source error", Loader.UnexpectedLoaderException(cause), PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
+    assertTrue(isContainerError(load(NullPointerException())))
+    assertTrue(isDecoderError(load(IllegalStateException("bad track"))))
+    assertFalse(isDecoderError(load(OutOfMemoryError())))
+    assertFalse(isDecoderError(PlaybackException("reset", IOException("reset"), PlaybackException.ERROR_CODE_IO_UNSPECIFIED)))
   }
 
   private fun httpError(code: Int) = PlaybackException(
