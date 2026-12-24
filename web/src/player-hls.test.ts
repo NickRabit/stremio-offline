@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { releaseMediaElement, HLS_PLAYER_CONFIG, canRecoverDecode, ignoreHlsErrorDuringRestart, planDecodeRecovery, planSeek, recordDecodeRecover, watchDirectStart, watchRemuxStart, waitForSeekable, DIRECT_START_TIMEOUT_MS } from "./player-hls";
+import { releaseMediaElement, HLS_PLAYER_CONFIG, canRecoverDecode, ignoreHlsErrorDuringRestart, planDecodeRecovery, planSeek, recordDecodeRecover, watchDirectStart, watchRemuxStart, waitForSeekable, DIRECT_START_TIMEOUT_MS, endedByJump, playlistSeconds, reloadOnceListed } from "./player-hls";
 
 describe("HLS_PLAYER_CONFIG", () => {
   it("keeps the forward buffer short enough that an 8x remux burst should not fill MSE", () => {
@@ -50,6 +50,59 @@ describe("waitForSeekable", () => {
   it("stops when a newer seek supersedes the wait", async () => {
     const ok = await waitForSeekable(() => 2, 10, 1000, () => true, Date.now, async () => undefined);
     expect(ok).toBe(false);
+  });
+});
+
+describe("reloadOnceListed", () => {
+  const list = (segments: number) => "#EXTM3U\n#EXT-X-TARGETDURATION:10\n" + "#EXTINF:10.416667,\nseg.m4s\n".repeat(segments);
+  const stream = (live = true) => {
+    const details = { url: "/index-0.m3u8", live, requestScheduled: 9_999 };
+    const starts: number[] = [];
+    return { details, starts, levels: [{ details }], loadLevel: 0, startLoad: (position: number) => { starts.push(position); } };
+  };
+
+  it("adds up what a playlist lists", () => {
+    expect(playlistSeconds(list(2))).toBeCloseTo(20.83, 2);
+    expect(playlistSeconds("")).toBe(0);
+  });
+
+  it("sends hls.js for the playlist once, as soon as the place is listed", async () => {
+    const hls = stream();
+    const answers = [list(1), "", list(3)];
+    await reloadOnceListed(hls, 21, () => 1.5, () => false, async () => answers.shift()!, async () => undefined);
+    expect(answers).toEqual([]);
+    expect(hls.details.requestScheduled).toBe(0);
+    expect(hls.starts).toEqual([1.5]);
+  });
+
+  it("goes on after a playlist it could not read", async () => {
+    const hls = stream();
+    let reads = 0;
+    await reloadOnceListed(hls, 5, () => 0, () => false, async () => { if (++reads === 1) throw new Error("offline"); return list(1); }, async () => undefined);
+    expect(hls.starts).toEqual([0]);
+  });
+
+  it("leaves hls.js alone once the wait is over or the playlist is complete", async () => {
+    const hls = stream();
+    let over = false;
+    await reloadOnceListed(hls, 5, () => 0, () => over, async () => { over = true; return list(1); }, async () => undefined);
+    expect(hls.starts).toEqual([]);
+    const complete = stream(false);
+    await reloadOnceListed(complete, 5, () => 0, () => false, async () => list(1), async () => undefined);
+    expect(complete.starts).toEqual([]);
+  });
+});
+
+describe("endedByJump", () => {
+  const end = { position: 3600, at: 10_250, duration: 3600, rate: 1 };
+  it("tells a file cut short from one that played out", () => {
+    expect(endedByJump({ position: 1200, at: 10_000 }, end)).toBe(true);
+    expect(endedByJump({ position: 3599.8, at: 10_000 }, end)).toBe(false);
+  });
+  it("lets a late tick, a faster speed and a length a little too long pass", () => {
+    expect(endedByJump({ position: 3000, at: 0 }, { ...end, at: 600_000 })).toBe(false);
+    expect(endedByJump({ position: 3000, at: 0 }, { ...end, at: 300_000, rate: 2 })).toBe(false);
+    expect(endedByJump({ position: 3300, at: 10_000 }, end)).toBe(false);
   });
 });
 

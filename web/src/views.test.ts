@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defaultCatalogView, emptyViews, prefsFor, pushRecentCatalog, scopeOf, withCatalog, withLibrary } from "./views";
+import { mergeEarlyCatalog, defaultCatalogView, emptyViews, prefsFor, pushRecentCatalog, scopeOf, withCatalog, withLibrary } from "./views";
 import type { CatalogRef, UserViews } from "./types";
 
 const empty = (over: Partial<UserViews> = {}): UserViews =>
@@ -93,5 +93,20 @@ describe("withCatalog", () => {
       recentCount: 0,
       recent: [],
     });
+  });
+});
+
+describe("mergeEarlyCatalog", () => {
+  const ref = (id: string) => ({ addonKey: "a", type: "movie", id });
+  const stored = { recentCount: 3 as const, recent: [ref("one"), ref("two"), ref("three")], hiddenAddons: ["x"], last: null };
+
+  it("lays what was chosen early over the stored lists instead of replacing them", () => {
+    expect(mergeEarlyCatalog(stored, { recent: [ref("new"), ref("two")], hiddenAddons: ["y"] })).toEqual({
+      recent: [ref("new"), ref("two"), ref("one")], hiddenAddons: ["x", "y"],
+    });
+  });
+
+  it("touches only what was chosen", () => {
+    expect(mergeEarlyCatalog(stored, { last: { ...ref("new"), genre: "" } })).toEqual({ last: { ...ref("new"), genre: "" } });
   });
 });

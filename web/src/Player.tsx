@@ -1,17 +1,19 @@
 import { enterPlayerFullscreen, exitPlayerFullscreen, playerIsFullscreen, supportsPlayerFullscreen } from "./player-fullscreen";
 import { exitPictureInPicture, inPictureInPicture, nativeVideoPresentation, pictureInPictureFacts, pictureInPictureSupported, togglePictureInPicture } from "./player-presentation";
 import type Hls from "hls.js";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { AudioLines, Captions, CaptionsOff, Check, ChevronDown, ChevronLeft, ChevronRight, Download, HardDrive, ListVideo, Star, Gauge, Maximize, Minimize, Pause, PictureInPicture2, Play, RectangleHorizontal, RotateCcw, RotateCw, Settings, SlidersHorizontal, SkipBack, SkipForward, Tv, Users, Volume2, X, ZoomIn } from "lucide-react";
 import { ApiError, api, describeError, guardChildRequest, subtitleUrl } from "./api";
 import { useChildMode } from "./child-mode";
+import { useDialogFocus } from "./dialog-focus";
 import { hlsIfLoaded, loadHls } from "./hls-loader";
 import { sidecarFrom, watchSidecar } from "./player-sidecar";
 import { label, languageCode, pickAddonSubtitle } from "./languages";
 import { hostOf, report } from "./diagnostics";
-import { releaseMediaElement, AHEAD_CATCHUP_MS, hlsPlayerConfig, ignoreHlsErrorDuringRestart, planDecodeRecovery, planSeek, recordDecodeRecover, watchDirectStart, watchRemuxStart, waitForSeekable } from "./player-hls";
+import { releaseMediaElement, AHEAD_CATCHUP_MS, hlsPlayerConfig, ignoreHlsErrorDuringRestart, planDecodeRecovery, planSeek, recordDecodeRecover, watchDirectStart, watchRemuxStart, waitForSeekable, reloadOnceListed, endedByJump } from "./player-hls";
 import { clampVolume, readVolume, writeVolume } from "./player-volume";
 import { formatZoom, parseZoom, readZoom, writeZoom, ZOOMS, type Zoom } from "./player-zoom";
+import { playerShortcut } from "./player-shortcuts";
 import { applySpeed, formatSpeed, parseSpeed, readSpeed, SPEEDS, stepSpeed, writeSpeed, type Speed } from "./player-speed";
 import { bindMediaSession, claimMediaSession, clearMediaSession, mediaPositionState, mediaSession, ownsMediaSession, releaseMediaSession, setMediaMetadata } from "./player-media-session";
 import { PlaybackWakeLock, screenWakeLock } from "./playback-wake-lock";
@@ -133,8 +135,6 @@ const MODE_KEY: Record<PlaybackMode, Key> = {
   transcode: "player.mode.transcode",
 };
 
-/** Keys the player claims for itself. Anything else (Escape) leaves focus alone. */
-const SHORTCUT_KEYS = new Set([" ", "k", "ArrowLeft", "ArrowRight", "c", "t", "f", "p", "<", ">"]);
 const SHORT_END_RESTARTS = 3;
 const SHORT_END_PROGRESS_S = 60;
 const PAUSED_REPORT_MS = 15_000;
@@ -206,6 +206,32 @@ const isSessionGone = (value: unknown): boolean =>
  *  never heard of it. Either way the row has to be found again in a fresh list. */
 const sourceIdGone = (value: unknown): boolean =>
   value instanceof ApiError && (value.code === "RESOURCE_EXPIRED" || value.code === "RESOURCE_NOT_FOUND");
+
+/** A proxy in front of a server that is starting answers for it with one of these. */
+const serverUnreachable = (value: unknown): boolean => value instanceof ApiError
+  && (value.code === "NETWORK_ERROR" || [408, 502, 503, 504].includes(value.status));
+
+/** A file of the library outlives its id: a server that restarted gives it a new one. */
+const startSource = async (stream: Stream, ...rest: Tail<Parameters<typeof api.startPlayback>>) => {
+  try {
+    return await api.startPlayback(stream, ...rest);
+  } catch (value) {
+    if (!stream.localPath || !sourceIdGone(value)) throw value;
+    return api.startPlayback(await api.librarySource(stream.localPath), ...rest);
+  }
+};
+type Tail<T extends unknown[]> = T extends [unknown, ...infer Rest] ? Rest : never;
+
+/** Keeps the keyboard in the player: Enter would press the tile behind it and start the film again. */
+function PlayerFocus({ overlay }: { overlay: RefObject<HTMLDivElement | null> }) {
+  useDialogFocus(overlay);
+  // On the player itself rather than its first button, which Enter would press just the same.
+  useEffect(() => { overlay.current?.focus({ preventScroll: true }); }, [overlay]);
+  return null;
+}
+
+const SERVER_RETRY_MS = 2_000;
+const SERVER_AWAY_LIMIT_MS = 180_000;
 
 const SKIP_KEY: Record<SegmentKind, Key> = {
   intro: "player.skipIntro",
@@ -478,6 +504,11 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   const catchupRef = useRef(0);
   const decodeRecoversRef = useRef<number[]>([]);
   const shortEndsRef = useRef(0);
+  const serverAwayRef = useRef(false);
+  const holdForServerRef = useRef(async (_failed: string, _resume: () => void) => {});
+  const lastTickRef = useRef({ position: 0, at: 0 });
+  /** Where a direct stream stopped having any film, once it jumped from there to its end. */
+  const cutShortAtRef = useRef<number | null>(null);
   const shortRestartFromRef = useRef<number | null>(null);
   const shortRestartRef = useRef(false);
   const recoverFromDecodeRef = useRef<(reason: string) => void>(() => undefined);
@@ -1079,7 +1110,11 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
             recoverFromDecodeRef.current(data.details);
             return;
           }
-          abandon(failed);
+          if (data.type !== Hls.ErrorTypes.NETWORK_ERROR) { abandon(failed); return; }
+          void holdForServerRef.current(failed, () => {
+            recoveries = 0;
+            hls.startLoad(video.currentTime);
+          });
         };
         const code = data.response?.code;
         // hls.js keeps retrying a missing segment for half a minute before it calls it fatal; a
@@ -1313,7 +1348,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     timeRef.current = 0; offsetRef.current = 0; startInsideRef.current = 0; probeDurationRef.current = 0; seekingRef.current = false; pendingSeekRef.current = null; seekBeganAtRef.current = null; seekResumedAtRef.current = null;
     reportRef.current = { position: 0, duration: 0 }; setResumedFrom(0);
     stallsRef.current = []; stallAdviceEpochRef.current += 1; setQualityHint(null); setSpeedHint(false); setDownloadState("idle");
-    decodeRecoversRef.current = []; shortEndsRef.current = 0; shortRestartFromRef.current = null; shortRestartRef.current = false; abandonedRef.current = false; lostRecoveredRef.current = handoff ? lostRecoveredRef.current : false; lostWhilePausedRef.current = false; escalateRef.current = false; escalateStalledRef.current = false; stalledCopyRef.current = false; directStartRef.current = 0; playedRef.current = false; directRefusedRef.current = false; setSidecarReady(false); setSidecarPass(0); sidecarHoldingRef.current = false; sidecarLastStateRef.current = null; sidecarCoverageRef.current = -Infinity; sidecarStartRef.current = -Infinity; cancelSidecarMove(); setSubtitleDelay(handoff?.subtitleDelay ?? 0);
+    decodeRecoversRef.current = []; shortEndsRef.current = 0; lastTickRef.current = { position: 0, at: Date.now() }; cutShortAtRef.current = null; shortRestartFromRef.current = null; shortRestartRef.current = false; abandonedRef.current = false; lostRecoveredRef.current = handoff ? lostRecoveredRef.current : false; lostWhilePausedRef.current = false; escalateRef.current = false; escalateStalledRef.current = false; stalledCopyRef.current = false; directStartRef.current = 0; playedRef.current = false; directRefusedRef.current = false; setSidecarReady(false); setSidecarPass(0); sidecarHoldingRef.current = false; sidecarLastStateRef.current = null; sidecarCoverageRef.current = -Infinity; sidecarStartRef.current = -Infinity; cancelSidecarMove(); setSubtitleDelay(handoff?.subtitleDelay ?? 0);
     setSubtitlesHidden(handoff?.subtitlesHidden ?? false); subtitlesHiddenRef.current = handoff?.subtitlesHidden ?? false; viewerSubtitlesHiddenRef.current = handoff?.subtitlesHidden ?? false;
     // Resuming: the server knows the position and starts playback right there. A start-over
     // never reads the store and never writes to it -- the saved position simply stays.
@@ -1334,7 +1369,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       intendedStartRef.current = from;
       startUnderstoodRef.current = audioPreferenceRef.current;
       const requested = playbackCapabilities();
-      return { created: await api.startPlayback(stream, requested.capabilities, from, addonSubtitles.map((item) => item.subtitleId), {
+      return { created: await startSource(stream, requested.capabilities, from, addonSubtitles.map((item) => item.subtitleId), {
         audioLanguage: audioPreferenceRef.current, subtitleLanguage: subtitlePreferenceRef.current, addonSubtitleLanguages,
         ...(handoff ? {
           audioTrack: handoff.audioTrack, subtitleTrack: handoff.subtitleTrack, quality: handoff.quality,
@@ -1490,11 +1525,16 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       const id = sessionRef.current;
       if (id) void api.pingPlayback(id, { waitingFor: bounded }).catch(() => undefined);
       catchingUpRef.current = true;
+      const superseded = () => token !== catchupRef.current || epoch !== seekEpochRef.current;
+      const hls = hlsRef.current;
+      let waiting = true;
+      if (hls) void reloadOnceListed(hls, relative, () => video.currentTime,
+        () => !waiting || superseded() || hlsRef.current !== hls);
       const covered = await waitForSeekable(
         () => video.seekable.length ? video.seekable.end(video.seekable.length - 1) : 0,
-        relative, AHEAD_CATCHUP_MS,
-        () => token !== catchupRef.current || epoch !== seekEpochRef.current,
+        relative, AHEAD_CATCHUP_MS, superseded,
       );
+      waiting = false;
       clearBuffering();
       if (token === catchupRef.current) catchingUpRef.current = false;
       if (token !== catchupRef.current || epoch !== seekEpochRef.current) return;
@@ -1546,7 +1586,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
           try {
             const start = playbackCapabilities();
             limited = start.limited;
-            next = await api.startPlayback(stream!, start.capabilities, requested, addonSubtitles.map((item) => item.subtitleId), {
+            next = await startSource(stream!, start.capabilities, requested, addonSubtitles.map((item) => item.subtitleId), {
               audioLanguage: audioPreferenceRef.current, subtitleLanguage: subtitlePreferenceRef.current, addonSubtitleLanguages,
               // The same file, so the same track numbers: what the viewer picked by hand comes along.
               ...(currentSessionRef.current ? {
@@ -1680,6 +1720,41 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       return isSessionGone(value);
     }
   };
+
+  /** A server being restarted or updated is back within a minute or two, and the film goes on from
+   *  where it stopped. Only a server that does not answer is waited for; any other failure ends. */
+  const holdForServer = async (failed: string, resume: () => void) => {
+    const id = sessionRef.current;
+    if (!id || serverAwayRef.current) return;
+    const attached = attachSeqRef.current;
+    const current = () => openRef.current && sessionRef.current === id && attachSeqRef.current === attached && !abandonedRef.current;
+    const moving = () => seekInFlightRef.current || recoveryInFlightRef.current;
+    const answer = () => api.pingPlayback(id, { paused: userPausedRef.current })
+      .then(() => "there" as const, (value: unknown) => isSessionGone(value) ? "gone" as const : serverUnreachable(value) ? "away" as const : "there" as const);
+    serverAwayRef.current = true;
+    try {
+      const until = Date.now() + SERVER_AWAY_LIMIT_MS;
+      let state = await answer();
+      if (!current() || moving()) return;
+      if (state === "there") { abandon(failed); return; }
+      if (state === "away") {
+        report("WARN", "The server stopped answering, waiting for it", context());
+        clearBuffering();
+        while (state === "away" || moving()) {
+          setError(t("api.unreachable"));
+          if (Date.now() >= until) { abandon(t("api.unreachable")); return; }
+          await new Promise((resolve) => setTimeout(resolve, SERVER_RETRY_MS));
+          if (!current()) return;
+          state = await answer();
+          if (!current()) return;
+        }
+        setError(""); setPlaybackFailed(false);
+      }
+      if (state === "there") { resume(); return; }
+    } finally { serverAwayRef.current = false; }
+    recoverLostSession("the server came back", failed);
+  };
+  holdForServerRef.current = holdForServer;
 
   const lostSessionFailed = () => t("player.playbackFailed", { details: t("err.playbackSessionGone"), type: "networkError" });
 
@@ -2648,6 +2723,14 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
 
   const playbackEnded = async () => {
     const id = sessionRef.current;
+    const cutAt = cutShortAtRef.current;
+    cutShortAtRef.current = null;
+    if (cutAt !== null) {
+      report("WARN", "The file ended before the film did", { ...context(), reached: Math.round(cutAt) });
+      showTime(cutAt);
+      abandon(t("player.sourceStoppedEarly"));
+      return;
+    }
     if (modeRef.current === "direct" || !id) {
       finishPlayback();
       return;
@@ -2713,7 +2796,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       // A mouse click leaves focus on the button. The browser draws no ring for it, but the
       // first shortcut switches it to keyboard modality and lights the ring on a control that
       // has nothing to do with that shortcut, so the player drops focus first.
-      if (SHORTCUT_KEYS.has(event.key)) {
+      const shortcut = playerShortcut(event);
+      if (shortcut) {
         const active = document.activeElement;
         if (active instanceof HTMLElement && active !== document.body && overlayRef.current?.contains(active)) active.blur();
       }
@@ -2728,16 +2812,16 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
         setSourcesOpen(false);
         return;
       }
-      if (event.key === " " || event.key === "k") { event.preventDefault(); toggle(); }
-      else if (event.key === "ArrowLeft") { event.preventDefault(); skipBackRef.current(10); }
-      else if (event.key === "ArrowRight") { event.preventDefault(); void goTo(steppedFrom() + 10); }
-      else if (event.key === "c" || event.key === "t") { event.preventDefault(); updateReplay(null); setSubtitlesHidden((value) => !value); }
-      else if (event.key === "<") { event.preventDefault(); setSpeed(stepSpeed(speedRef.current, -1)); }
-      else if (event.key === ">") { event.preventDefault(); setSpeed(stepSpeed(speedRef.current, 1)); }
-      else if (event.key === ",") { event.preventDefault(); nudgeSubtitlesRef.current(-SUBTITLE_DELAY_STEP_S); }
-      else if (event.key === ".") { event.preventDefault(); nudgeSubtitlesRef.current(SUBTITLE_DELAY_STEP_S); }
-      else if (event.key === "f") void toggleFullscreen();
-      else if (event.key === "p" && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      if (shortcut === "toggle") { event.preventDefault(); toggle(); }
+      else if (shortcut === "back") { event.preventDefault(); skipBackRef.current(10); }
+      else if (shortcut === "forward") { event.preventDefault(); void goTo(steppedFrom() + 10); }
+      else if (shortcut === "subtitles") { event.preventDefault(); updateReplay(null); setSubtitlesHidden((value) => !value); }
+      else if (shortcut === "slower") { event.preventDefault(); setSpeed(stepSpeed(speedRef.current, -1)); }
+      else if (shortcut === "faster") { event.preventDefault(); setSpeed(stepSpeed(speedRef.current, 1)); }
+      else if (shortcut === "subtitlesEarlier") { event.preventDefault(); nudgeSubtitlesRef.current(-SUBTITLE_DELAY_STEP_S); }
+      else if (shortcut === "subtitlesLater") { event.preventDefault(); nudgeSubtitlesRef.current(SUBTITLE_DELAY_STEP_S); }
+      else if (shortcut === "fullscreen") void toggleFullscreen();
+      else if (shortcut === "pip") {
         const video = videoRef.current;
         if (video && pictureInPictureSupported(video)) { event.preventDefault(); togglePip(); }
       }
@@ -2848,7 +2932,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   const soundConvertible = !!session && sound.supported && !soundEligible(session) && !seekInFlightRef.current
     && (soundPrefs.dialogue || soundPrefs.level || elementCaptured(videoRef.current));
 
-  return <div ref={overlayRef} className={`player-overlay${nativeSubtitles ? " native-subtitles" : ""}${mobileLandscape ? " mobile-landscape" : ""}${pictureFilled ? " picture-filled" : ""}${zoom === 100 ? "" : " picture-zoomed"}${controlsVisible ? "" : " controls-hidden"}${cursorHidden ? " cursor-hidden" : ""}${Object.keys(subtitleVars).length ? " custom-subtitles" : ""}`} style={zoom === 100 ? subtitleVars : { ...subtitleVars, "--picture-zoom": String(zoom / 100) } as CSSProperties} role="dialog" aria-modal="true" onPointerMove={(event) => { if (event.pointerType !== "touch") revealControls(); }} onPointerDown={(event) => { keyboardControlsRef.current = false; if (!(event.target as HTMLElement).closest(".player-host")) revealControls(); }} onFocusCapture={revealControls} onBlurCapture={revealControls}>
+  return <div ref={overlayRef} className={`player-overlay${nativeSubtitles ? " native-subtitles" : ""}${mobileLandscape ? " mobile-landscape" : ""}${pictureFilled ? " picture-filled" : ""}${zoom === 100 ? "" : " picture-zoomed"}${controlsVisible ? "" : " controls-hidden"}${cursorHidden ? " cursor-hidden" : ""}${Object.keys(subtitleVars).length ? " custom-subtitles" : ""}`} style={zoom === 100 ? subtitleVars : { ...subtitleVars, "--picture-zoom": String(zoom / 100) } as CSSProperties} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} onPointerMove={(event) => { if (event.pointerType !== "touch") revealControls(); }} onPointerDown={(event) => { keyboardControlsRef.current = false; if (!(event.target as HTMLElement).closest(".player-host")) revealControls(); }} onFocusCapture={revealControls} onBlurCapture={revealControls}>
+    <PlayerFocus overlay={overlayRef}/>
     <div className="player-head">
       <div><small>{session ? t(MODE_KEY[session.mode]) : !playbackFailed && t("player.mode.preparing")}{session?.mode === "transcode" ? ` · ${t(session.hardware ? "player.hardware" : "player.software")}` : ""}</small><strong>{title}</strong>{badges.length > 0 && <span className="player-badges">{badges.map((badge) => <i key={badge}>{badge}</i>)}</span>}</div>
       {onToggleFavorite && <button className={`player-star ${favorite ? "on" : ""}`} aria-label={favorite ? t("favorite.remove") : t("favorite.add")} aria-pressed={Boolean(favorite)} title={favorite ? t("favorite.remove") : t("favorite.add")} onClick={onToggleFavorite}>
@@ -2886,10 +2971,17 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
           // Playing the title again from behind the question answers it: nothing may count down
           // to the next title behind a dialog that is still on screen.
           if (stillAsk) { setStillAsk(false); thresholdDismissedRef.current = true; }
-        }} onPause={(event) => { setPaused(true); if (!event.currentTarget.ended && actedOutside(true)) toggle(); }} onSeeking={() => { seekBeganAtRef.current = Date.now(); seekResumedAtRef.current = null; cancelEarlyStall(); cancelNext(); }} onSeeked={reportSeek}
+        }} onPause={(event) => { setPaused(true); if (!event.currentTarget.ended && actedOutside(true)) toggle(); }} onSeeking={(event) => { lastTickRef.current = { position: filmTime(event.currentTarget), at: Date.now() }; seekBeganAtRef.current = Date.now(); seekResumedAtRef.current = null; cancelEarlyStall(); cancelNext(); }} onSeeked={reportSeek}
         onEnded={() => { void playbackEnded(); }}
         onTimeUpdate={(event) => {
           const absolute = filmTime(event.currentTarget);
+          const tick = { position: absolute, at: Date.now() };
+          if (modeRef.current === "direct" && event.currentTarget.ended
+            && endedByJump(lastTickRef.current, { ...tick, duration: event.currentTarget.duration, rate: event.currentTarget.playbackRate })) {
+            cutShortAtRef.current = lastTickRef.current.position;
+            return;
+          }
+          lastTickRef.current = tick;
           if (replayRef.current) updateReplay(replayAtPosition(replayRef.current, absolute));
           if (shortRestartFromRef.current !== null && absolute >= shortRestartFromRef.current + SHORT_END_PROGRESS_S) {
             shortEndsRef.current = 0;
@@ -2955,12 +3047,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
             abandon(failed);
             return;
           }
-          const checked = sessionRef.current;
-          void sessionGone().then((gone) => {
-            if (checked !== sessionRef.current || abandonedRef.current || seekInFlightRef.current || recoveryInFlightRef.current) return;
-            if (gone) recoverLostSession("element", failed);
-            else abandon(failed);
-          });
+          void holdForServer(failed, () => { void restartHere(!userPausedRef.current); });
         }}>
         {sidecarReady && session?.sidecarUrl
           ? <track key={`${session.sidecarUrl}:${sidecarEpoch}:${sidecarPass}:${subtitleDelay}`} kind="subtitles" src={`${sidecarFrom(session)}&pass=${sidecarPass}${subtitleDelay ? `&delay=${subtitleDelay.toFixed(2)}` : ""}`} srcLang={subtitleLanguage} label={t("player.subtitles")} default />

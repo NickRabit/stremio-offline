@@ -144,7 +144,7 @@ match history. There is no automatic reverse migration to JSON.
 
 A move or rename that a stop interrupted has to be finished by the version that
 started it: let the current image start and settle before going back. An older one
-may not know every file in its record (`.ass` and `.ssa` subtitles before 0.8.10),
+may not know every file in its record (`.ass` and `.ssa` subtitles before 0.8.14),
 and then refuses further changes in the library.
 
 An image from before two-factor sign-in ignores it: accounts that had the factor

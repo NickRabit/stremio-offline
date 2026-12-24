@@ -40,6 +40,17 @@ const cutRecent = (refs: CatalogRef[], count: RecentCatalogCount): CatalogRef[] 
   return out;
 };
 
+/** Choices made before the stored ones were known, laid over them: a list then began empty, so it
+ *  holds only what was added. */
+export const mergeEarlyCatalog = (stored: CatalogViewPrefs, early: Partial<CatalogViewPrefs>): Partial<CatalogViewPrefs> => {
+  const count = early.recentCount ?? stored.recentCount;
+  return {
+    ...early,
+    ...(early.recent ? { recent: early.recent.reduceRight((list, ref) => pushRecentCatalog(list, ref, count), stored.recent) } : {}),
+    ...(early.hiddenAddons ? { hiddenAddons: [...new Set([...stored.hiddenAddons, ...early.hiddenAddons])] } : {}),
+  };
+};
+
 export const withCatalog = (views: UserViews, patch: Partial<CatalogViewPrefs>): UserViews => {
   const recentCount = patch.recentCount ?? views.catalog.recentCount;
   const last = patch.last !== undefined ? patch.last : views.catalog.last;
