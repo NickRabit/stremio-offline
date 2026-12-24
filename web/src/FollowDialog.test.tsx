@@ -189,7 +189,7 @@ describe("FollowDialog", () => {
     expect(host.querySelectorAll(".follow-episode").length).toBeGreaterThan(0);
   });
 
-  it("shows the saved download setup even when it cannot be read back", async () => {
+  it("shows the saved download setup from the save itself, without reading an older one back", async () => {
     await render();
     const answers = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
     const saved = { ...follow, revision: follow.revision + 1, autoDownload: { ...follow.autoDownload!, startMode: "new" as const } };
@@ -199,7 +199,7 @@ describe("FollowDialog", () => {
         policy: { schemaVersion: 1, scope: { mode: "allAvailable" }, constraints: { sourceKinds: ["http"], audio: { mode: "preferred", preferred: { preference: "audio" } }, subtitles: { mode: "optional", preferred: { preference: "subtitle" } } }, criteria: [{ kind: "providerOrder", from: "viewer" }], nextEpisode: "profile", existingLocalCopy: "meetsRequirements" },
       }] }));
       if (init?.method === "PATCH") return Promise.resolve(json(saved));
-      if (String(url).includes("/by-meta/")) return Promise.resolve(json({ error: "offline" }, 502));
+      if (String(url).includes("/by-meta/")) return Promise.resolve(json(follow));
       if (String(url).includes("/preview")) return Promise.resolve(json({ count: 1 }));
       return answers(url, init);
     });
@@ -208,5 +208,6 @@ describe("FollowDialog", () => {
     await act(async () => { host.querySelector<HTMLButtonElement>(".follow-actions button")!.click(); await new Promise((done) => setTimeout(done, 0)); });
     await act(async () => { [...host.querySelectorAll<HTMLButtonElement>(".dialog-foot .primary")].at(-1)!.click(); await new Promise((done) => setTimeout(done, 0)); });
     expect(onChanged).toHaveBeenCalledWith(expect.objectContaining({ revision: saved.revision }));
+    expect(fetchMock.mock.calls.some((call) => String(call[0]).includes("/by-meta/"))).toBe(false);
   });
 });

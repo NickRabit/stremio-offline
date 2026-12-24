@@ -76,7 +76,7 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
   const cache = useRef(new Map<string, BulkPrepareResponse>());
   const forcePrepare = useRef(false);
   // What earlier attempts of the same request already queued, so a retry goes on from there.
-  const queued = useRef({ key: "", ids: new Set<string>(), added: 0, skipped: 0 });
+  const queued = useRef(new Map<string, { ids: Set<string>; added: number; skipped: number }>());
   const catalogueAttempt = useRef<string | null>(null);
   const profile = profiles?.find((candidate) => candidate.id === profileId);
   const catalogueId = remote ? resolvedCatalogueId : undefined;
@@ -231,12 +231,13 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
   const filtered = useMemo(() => (answer?.episodes ?? [])
     .filter((episode) => inScope(episode, scope, season, includeSpecials))
     .sort(episodeOrder), [answer, scope, season, includeSpecials]);
-  const ready = filtered.filter((episode) => episode.status === "ready");
+  const sent = queued.current.get(prepareKey)?.ids;
+  const ready = filtered.filter((episode) => episode.status === "ready" && !sent?.has(episode.id));
   const skipped = filtered.filter((episode) => episode.status !== "ready");
   const counts = {
     ready: ready.length,
     inTarget: filtered.filter((episode) => episode.status === "inTarget").length,
-    queued: filtered.filter((episode) => episode.status === "queued").length,
+    queued: filtered.filter((episode) => episode.status === "queued" || (episode.status === "ready" && sent?.has(episode.id))).length,
     unreleased: filtered.filter((episode) => episode.status === "unreleased").length,
     unnumbered: filtered.filter((episode) => episode.status === "unnumbered" || episode.status === "invalid").length,
   };
@@ -271,15 +272,13 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
     setCommitting(true);
     setCommitError("");
     setAddedBeforeError(0);
-    if (queued.current.key !== prepareKey) queued.current = { key: prepareKey, ids: new Set(), added: 0, skipped: 0 };
-    const kept = queued.current;
-    const waiting = ready.filter((episode) => !kept.ids.has(episode.id));
-    const before = ready.length - waiting.length;
-    setDone(before);
+    const kept = queued.current.get(prepareKey) ?? { ids: new Set<string>(), added: 0, skipped: 0 };
+    queued.current.set(prepareKey, kept);
+    setDone(0);
     setTotal(ready.length);
     try {
-      for (let offset = 0; offset < waiting.length; offset += 500) {
-        const batch = waiting.slice(offset, offset + 500).map((episode) => ({
+      for (let offset = 0; offset < ready.length; offset += 500) {
+        const batch = ready.slice(offset, offset + 500).map((episode) => ({
           id: episode.id,
           ...(episode.season !== undefined ? { season: episode.season } : {}),
           ...(episode.episode !== undefined ? { episode: episode.episode } : {}),
@@ -290,7 +289,7 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
         kept.added += result.added;
         kept.skipped += result.skipped;
         for (const episode of batch) kept.ids.add(episode.id);
-        setDone(before + offset + batch.length);
+        setDone(offset + batch.length);
       }
       rememberTarget("series", target);
       onQueued(kept.added, kept.skipped);

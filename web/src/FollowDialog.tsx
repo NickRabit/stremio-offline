@@ -64,6 +64,7 @@ export function FollowDialog({ follow, videos, libraries, canRetain = false, dow
   const [loadedVideos, setLoadedVideos] = useState<SetupEpisode[] | null>(null);
   // The setup dialog closes on Escape on its own, so the lower dialog must not also hear it.
   const setupOpenRef = useRef(setupOpen);
+  const setupSaved = useRef(false);
   setupOpenRef.current = setupOpen;
 
   const apply = (next: FollowView) => { setCurrent(next); onChanged(next); };
@@ -109,6 +110,8 @@ export function FollowDialog({ follow, videos, libraries, canRetain = false, dow
   };
   const closeSetup = () => {
     setSetupOpen(false);
+    // A saved setup came back with its own answer; another read could only bring an older one.
+    if (setupSaved.current) { setupSaved.current = false; return; }
     void api.followByMeta(current.type, current.metaId)
       .then((refreshed) => { if (refreshed) apply(refreshed); })
       .catch(() => undefined);
@@ -238,7 +241,7 @@ export function FollowDialog({ follow, videos, libraries, canRetain = false, dow
       followSourceProfileId={followSourceProfileId}
       onRememberDownloadSourceProfile={onRememberDownloadSourceProfile}
       onRememberFollowSourceProfile={onRememberFollowSourceProfile}
-      follow={{ followId: current.id, ...(current.autoDownload ? { initial: current.autoDownload } : {}), onFollowed: apply }}
+      follow={{ followId: current.id, ...(current.autoDownload ? { initial: current.autoDownload } : {}), onFollowed: (saved) => { setupSaved.current = true; apply(saved); } }}
       onClose={closeSetup}/>}
   </>;
 }

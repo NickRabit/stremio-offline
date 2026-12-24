@@ -35,7 +35,9 @@ export function MoveDialog({ path, paths, copy = false, label, itemType, librari
     return first ? first.id : parentOf(path);
   });
   const [busy, setBusy] = useState(false);
+  const pick = (next: string) => { setError(""); setFolder(next); };
   const [error, setError] = useState("");
+  const [folderError, setFolderError] = useState("");
   const chips = useRef<HTMLDivElement>(null);
   // The server may still refuse the move; closing now would hide the message that says so.
   const close = () => { if (!busy) onClose(); };
@@ -85,13 +87,13 @@ export function MoveDialog({ path, paths, copy = false, label, itemType, librari
       </div>
       {offered.length > 1 && <div className="move-libraries" inert={busy} ref={chips} role="group" aria-label={t("library.moveToLibrary")}>
         {offered.map((library) => <button type="button" key={library.id} aria-pressed={current?.id === library.id}
-          onClick={() => setFolder(qualified ? library.id : "")}>{library.name}</button>)}
+          onClick={() => pick(qualified ? library.id : "")}>{library.name}</button>)}
       </div>}
       <div className="dialog-body" inert={busy}>
-        <FolderBrowser libraries={libraries} folder={folder} onFolder={setFolder} onError={setError} disabledPaths={moving}/>
+        <FolderBrowser libraries={libraries} folder={folder} onFolder={pick} onError={setFolderError} disabledPaths={moving}/>
       </div>
       <footer className="dialog-foot">
-        {error && <p className="login-error" role="alert">{error}</p>}
+        {(error || folderError) && <p className="login-error" role="alert">{error || folderError}</p>}
         <p className="identify-hint">{readOnlyTarget
           ? t("library.moveReadOnlyTarget")
           : inItself

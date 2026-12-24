@@ -51,20 +51,21 @@ export function useDialogFocus(ref: RefObject<HTMLElement | null>, onEscape?: ()
       else if (!event.shiftKey && (outside || document.activeElement === last)) { event.preventDefault(); first.focus(); }
     };
     document.addEventListener("keydown", onKey, true);
-    // A form that saves disables its controls, and the browser drops the focus of a disabled one.
-    // Once it is enabled again it takes the focus back, unless something else has it by then.
+    // A form that saves disables its controls or makes its body inert, and the browser drops the
+    // focus of such a control. Once it is enabled again it takes the focus back, unless something else has it by then.
+    const blocked = (node: HTMLElement) => node.matches(":disabled") || Boolean(node.closest("[inert]"));
     let held: HTMLElement | null = null;
     let handBack = 0;
     const onDisabled = new MutationObserver(() => {
       const active = document.activeElement;
-      if (active instanceof HTMLElement && dialog.contains(active) && active.matches(":disabled")) { held = active; return; }
-      if (!held || (held.isConnected && held.matches(":disabled"))) return;
+      if (active instanceof HTMLElement && dialog.contains(active) && blocked(active)) { held = active; return; }
+      if (!held || (held.isConnected && blocked(held))) return;
       const back = held;
       held = null;
       // The dialog itself may place the focus after an answer; it goes first.
       handBack = window.setTimeout(() => { if (back.isConnected && document.activeElement === document.body) back.focus({ preventScroll: true }); });
     });
-    onDisabled.observe(dialog, { subtree: true, attributes: true, attributeFilter: ["disabled"] });
+    onDisabled.observe(dialog, { subtree: true, attributes: true, attributeFilter: ["disabled", "inert"] });
     return () => {
       document.removeEventListener("keydown", onKey, true);
       onDisabled.disconnect();

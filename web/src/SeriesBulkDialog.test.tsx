@@ -365,6 +365,8 @@ describe("SeriesBulkDialog", () => {
     const { onQueued } = await renderDialog();
     await click(primary());
     await flush();
+    expect(primary().textContent).toContain("200");
+    expect(summary().textContent).toContain("500");
     await click(primary());
     await flush();
     const batches = vi.mocked(api.downloadBulk).mock.calls.map((call) => call[2]);

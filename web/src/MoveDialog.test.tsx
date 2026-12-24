@@ -246,3 +246,18 @@ it("stays open until the server has taken the move, and shows a refusal", async 
   await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
   expect(onClose).toHaveBeenCalledOnce();
 });
+
+it("keeps a refusal on screen when the folder listing answers after it", async () => {
+  let listing = (_response: Response) => {};
+  fetchMock.mockImplementation((url: string, options?: RequestInit) =>
+    options?.method === "POST" ? Promise.resolve(json({ error: "The disk is full." }, 507))
+      : String(url).includes("Archive") ? new Promise<Response>((done) => { listing = done; }) : Promise.resolve(folders("Archive")));
+  await open("Friends/pilot.mkv", "pilot");
+  await click([...host.querySelectorAll(".move-list button")].find((button) => button.textContent?.includes("Archive"))!);
+  await click(confirmButton());
+  await settle();
+  await act(async () => { listing(folders("Old")); await new Promise((done) => setTimeout(done, 0)); });
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("The disk is full.");
+  await click(host.querySelector(".move-up")!);
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+});

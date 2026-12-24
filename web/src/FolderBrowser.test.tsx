@@ -37,7 +37,9 @@ const answer = (run: () => void) => act(async () => { run(); await new Promise((
 it("does not walk into a folder of the level before while the next one loads", async () => {
   await act(async () => { root.render(<Picker onError={() => undefined}/>); });
   await answer(() => answers[""]!.done(["Films", "Series"]));
+  row("Films")!.focus();
   await act(async () => { row("Films")!.click(); });
+  expect(host.querySelector(".move-list")!.contains(document.activeElement)).toBe(true);
   await act(async () => { row("Series")!.click(); });
   expect(host.querySelector("output")!.textContent).toBe("Films");
   await answer(() => answers.Films!.done(["Old"]));
