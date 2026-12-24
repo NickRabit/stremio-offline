@@ -204,6 +204,14 @@ describe("useLibraryBrowse keeps what is on screen", () => {
     expect(names()).toEqual(rows.map((item) => item.path));
   });
 
+  it("reads a folder that lost a row between two pages again, so that none is skipped", async () => {
+    rows = rows.slice(0, 100);
+    await render();
+    rows = rows.filter((item) => item.path !== "Row 10");
+    await act(async () => { await latest.load(undefined, 60); });
+    expect(names()).toEqual(rows.map((item) => item.path));
+  });
+
   it("ends a listing whose further pages bring nothing new", async () => {
     vi.mocked(api.browse).mockImplementation(async ({ skip = 0 }) => ({ ...emptyPage, items: skip ? [] : rows.slice(0, 60), total: 90 }));
     await render();

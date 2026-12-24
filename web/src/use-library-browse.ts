@@ -56,6 +56,8 @@ export function useLibraryBrowse(options: LibraryBrowseOptions): LibraryBrowse {
   loaded.current = browse?.items.length ?? 0;
   const rows = useRef<BrowseItem[]>([]);
   rows.current = browse?.items ?? [];
+  const total = useRef(0);
+  total.current = browse?.total ?? 0;
   const browseLocation = useRef("");
   const browseSeed = useRef(String(Date.now()));
   browseLocation.current = JSON.stringify([path, query, sort, desc, unconfirmed, status, groupSeries, series]);
@@ -86,8 +88,8 @@ export function useLibraryBrowse(options: LibraryBrowseOptions): LibraryBrowse {
     const before = rows.current;
     const next = await read(target, skip, PAGE);
     const joined = withoutRepeats([...before, ...next.items]);
-    // A repeated row means the folder shifted: rows above may be missing, so all are read again.
-    const page = joined.length < before.length + next.items.length
+    // A repeated row or another total means the folder changed: rows may be missing, so all are read again.
+    const page = joined.length < before.length + next.items.length || next.total !== total.current
       ? await readRows(target, before.length + PAGE)
       : { ...next, items: joined };
     // With nothing gained the listing ends here, or the same page would be asked for without end.
