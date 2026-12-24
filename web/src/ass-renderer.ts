@@ -5,6 +5,7 @@ import modernGlue from "jassub/dist/wasm/jassub-worker-modern.js?url";
 import modernWasm from "jassub/dist/wasm/jassub-worker-modern.wasm?url";
 import glue from "jassub/dist/wasm/jassub-worker.js?url";
 import wasm from "jassub/dist/wasm/jassub-worker.wasm?url";
+import { wholeWoff2 } from "./ass-script";
 import type { RendererAnswer, RendererRequest } from "./ass-canvas";
 
 // A module of one function that uses relaxed SIMD, which the faster build needs.
@@ -22,11 +23,11 @@ let renderer: ASSRenderer | undefined;
 let size = "";
 
 /** Loaded here because the renderer only logs a font it did not get, and then draws nothing.
- *  An address that is gone may be answered by the page, so the first bytes are looked at. */
+ *  An address that is gone may be answered by the page, and a connection may drop halfway. */
 async function ownFont(): Promise<Uint8Array> {
   const response = await fetch(fallbackFont);
   const bytes = response.ok ? new Uint8Array(await response.arrayBuffer()) : new Uint8Array();
-  if (String.fromCharCode(...bytes.subarray(0, 4)) !== "wOF2") throw new Error("the renderer's own font did not load");
+  if (!wholeWoff2(bytes)) throw new Error("the renderer's own font did not load");
   return bytes;
 }
 

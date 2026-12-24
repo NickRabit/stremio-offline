@@ -174,12 +174,17 @@ test("plain text stays where the renderer is not allowed to start", async ({ pag
   await expect(page.locator(".player-styled-subtitles canvas")).toHaveCount(0);
 });
 
-test("plain text stays where the renderer's own font does not arrive", async ({ page }) => {
-  let asked = 0;
-  await page.route(/\/assets\/default-[^/]*\.woff2$/, async (route) => { asked += 1; await route.fulfill({ status: 503 }); });
-  await play(page, beside);
-  await expect(plain(page)).toHaveText("Prostý text");
-  await expect.poll(() => asked, { timeout: 20_000 }).toBe(1);
-  await expect(page.locator(".player-styled-subtitles canvas")).toHaveCount(0);
-  await expect(plain(page)).toHaveText("Prostý text");
-});
+for (const [how, cut] of [["does not arrive", false], ["arrives in part", true]] as const) {
+  test(`plain text stays where the renderer's own font ${how}`, async ({ page }) => {
+    let asked = 0;
+    await page.route(/\/assets\/default-[^/]*\.woff2$/, async (route) => {
+      asked += 1;
+      if (!cut) return route.fulfill({ status: 503 });
+      await route.fulfill({ contentType: "font/woff2", body: (await (await route.fetch()).body()).subarray(0, 512) });
+    });
+    await play(page, beside);
+    await expect.poll(() => asked, { timeout: 20_000 }).toBe(1);
+    await expect(page.locator(".player-styled-subtitles canvas")).toHaveCount(0);
+    await expect(plain(page)).toHaveText("Prostý text");
+  });
+}

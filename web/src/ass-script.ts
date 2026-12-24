@@ -16,3 +16,9 @@ export function needsSystemFonts(track: string): boolean {
   }
   return false;
 }
+
+/** Whether these bytes are a WOFF2 font that arrived whole: its header says how long it is. */
+export function wholeWoff2(bytes: Uint8Array): boolean {
+  return bytes.length >= 12 && String.fromCharCode(...bytes.subarray(0, 4)) === "wOF2"
+    && new DataView(bytes.buffer, bytes.byteOffset).getUint32(8) === bytes.length;
+}
