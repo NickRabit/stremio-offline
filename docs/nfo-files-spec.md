@@ -1,6 +1,6 @@
 # NFO files
 
-Status: reading is implemented in 0.8.9; [writing](#writing-later) is not
+Status: reading is implemented in 0.8.13; [writing](#writing-later) is not
 designed. Approved by the owner on 2026-12-19, off by default; on 2026-12-23 the
 owner asked for the reading half first. For using it, see
 [library-metadata.md](library-metadata.md#nfo-files).

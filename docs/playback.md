@@ -184,7 +184,14 @@ without a probed duration, is a normal completion.
 The clients read `GET /api/playback/:id/status` when converted playback ends. A
 short result restarts conversion at the reached position, at most three times
 per opened source; the fourth short end is a network failure. Direct play never
-makes this call.
+makes this call. The web player tells a file cut short by the browser jumping to
+its end: it then says that the source stopped early and keeps the last position,
+instead of closing and marking the title watched.
+
+When the server stops answering during playback (it is restarted or updated),
+the web player says so and asks again every two seconds for up to three minutes.
+Once the server is back, playback goes on where it stopped; a library file is
+opened again by its path, because the restarted server gives it a new id.
 
 ## Player controls
 
@@ -303,6 +310,10 @@ A title IntroDB does not know, or an unavailable service, simply shows no button
 | <kbd>c</kbd> | hide / show subtitles |
 | <kbd>&lt;</kbd> / <kbd>&gt;</kbd> | slower / faster |
 | <kbd>,</kbd> / <kbd>.</kbd> | move subtitles earlier / later by 0.25 s |
+
+The letters work with Caps Lock on and on layouts without Latin letters, where
+the key in the same place counts. Combinations with Ctrl, Cmd or Alt stay with
+the browser. While the player is open, Tab moves only among its controls.
 
 ## Media keys and system controls
 

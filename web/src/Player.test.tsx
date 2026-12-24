@@ -3400,6 +3400,26 @@ describe("Player copied picture that starts on an earlier keyframe", () => {
   });
 });
 
+describe("Player keyboard focus", () => {
+  it("takes the focus from the page behind it, keeps Tab inside and gives it back", async () => {
+    const tile = document.createElement("button");
+    document.body.appendChild(tile);
+    tile.focus();
+    const boxes = vi.spyOn(Element.prototype, "getClientRects").mockReturnValue([new DOMRect(0, 0, 10, 10)] as unknown as DOMRectList);
+    try {
+      await render();
+      const player = host.querySelector<HTMLElement>(".player-overlay")!;
+      expect(document.activeElement).toBe(player);
+      expect(player.getAttribute("aria-label")).toBeTruthy();
+      await act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })); });
+      expect(player.contains(document.activeElement)).toBe(true);
+      expect(document.activeElement).not.toBe(player);
+      await rerender({ open: false });
+      expect(document.activeElement).toBe(tile);
+    } finally { boxes.mockRestore(); tile.remove(); }
+  });
+});
+
 describe("Player start of a growing playlist", () => {
   const converted = { mode: "transcode", url: "/api/playback/sess1/1/master.m3u8", playlist: true, offset: 607 };
   const retry = (hls: (typeof hlsMock.instances)[number]) =>
@@ -3534,6 +3554,19 @@ describe("Player refused direct stream", () => {
       await neverLoads(60);
       expect(escalations).toEqual([]);
     } finally { vi.useRealTimers(); }
+  });
+
+  it("hides the subtitles with Caps Lock on, and leaves copying alone", async () => {
+    await render();
+    const press = async (init: KeyboardEventInit) => {
+      const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+      await act(async () => { document.dispatchEvent(event); });
+      return event.defaultPrevented;
+    };
+    expect(await press({ key: "C" })).toBe(true);
+    expect(await press({ key: "c", metaKey: true })).toBe(false);
+    expect(await press({ key: "c", ctrlKey: true })).toBe(false);
+    expect(await press({ key: "ArrowLeft", altKey: true })).toBe(false);
   });
 
   it("a refusal and a stall together ask for one conversion", async () => {
@@ -3711,7 +3744,117 @@ describe("Player lost playback session", () => {
     }
   });
 
+  it("sends hls.js for the playlist as soon as the place waited for is listed", async () => {
+    pingStatus = 204;
+    seekGone = false;
+    await render();
+    const video = await at(5);
+    Object.defineProperty(video, "seekable", { configurable: true, get: () => ({ length: 1, start: () => 0, end: () => 10 }) });
+    const hls = hlsMock.instances.at(-1)!;
+    const details = { url: "/api/playback/sess1/1/index-0.m3u8", live: true, requestScheduled: 9_999_999 };
+    Object.assign(hls, { levels: [{ details }], loadLevel: 0 });
+    const answer = globalThis.fetch;
+    globalThis.fetch = async (input, init) => String(input) === details.url
+      ? new Response("#EXTINF:10,\na\n#EXTINF:10,\nb\n") : answer(input, init);
+    try {
+      await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })); });
+      await flushAll();
+      expect(details.requestScheduled).toBe(0);
+      expect(hls.startLoadPositions).toEqual([5]);
+    } finally { globalThis.fetch = answer; }
+  });
+
+  describe("while the server restarts", () => {
+    const failThrice = async () => {
+      const hls = hlsMock.instances.at(-1)!;
+      for (let i = 0; i < 3; i += 1) await act(async () => { hls.emit("error", { fatal: true, type: "networkError", details: "levelLoadError" }); await vi.advanceTimersByTimeAsync(0); });
+      return hls;
+    };
+    const pass = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+    let answer: typeof fetch;
+    let away: boolean;
+    beforeEach(async () => {
+      answer = globalThis.fetch;
+      away = false;
+      globalThis.fetch = (input, init) => away ? Promise.reject(new TypeError("Failed to fetch")) : answer(input, init);
+      await render();
+      await at(42);
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      away = true;
+    });
+    afterEach(() => { vi.useRealTimers(); globalThis.fetch = answer; });
+
+    it("waits for it, says so, and goes on where the film stopped", async () => {
+      await failThrice();
+      await pass(10_000);
+      expect(host.querySelector(".player-error")?.textContent).toContain("The server cannot be reached.");
+      expect(playbackPosts).toHaveLength(1);
+      away = false;
+      await pass(2_000);
+      expect(playbackPosts).toHaveLength(2);
+      expect(playbackPosts[1]!.time).toBeCloseTo(42, 1);
+      expect(host.querySelector(".player-error")).toBeNull();
+    });
+
+    it("waits as well while a proxy answers for the server", async () => {
+      away = false;
+      pingStatus = 503;
+      pingBody = null;
+      await failThrice();
+      expect(host.querySelector(".player-error")?.textContent).toContain("The server cannot be reached.");
+      pingStatus = 404;
+      pingBody = gone;
+      await pass(2_000);
+      expect(playbackPosts).toHaveLength(2);
+      expect(host.querySelector(".player-error")).toBeNull();
+    });
+
+    it("only loads on when the server still has the session", async () => {
+      pingStatus = 204;
+      const hls = await failThrice();
+      const before = hls.startLoadCalls;
+      away = false;
+      await pass(2_000);
+      expect(hls.startLoadPositions.slice(before)).toEqual([42]);
+      expect(playbackPosts).toHaveLength(1);
+      expect(host.querySelector(".player-error")).toBeNull();
+    });
+
+    it("stops asking once the player is closed or the server stays away", async () => {
+      await failThrice();
+      await pass(190_000);
+      expect(host.querySelector(".player-error")?.textContent).toContain("The server cannot be reached.");
+      away = false;
+      await pass(10_000);
+      expect(playbackPosts).toHaveLength(1);
+    });
+  });
+
+  it("opens a library file again when the restarted server no longer knows its id", async () => {
+    const answer = globalThis.fetch;
+    const opened: unknown[] = [];
+    globalThis.fetch = async (input, init) => {
+      const url = String(input);
+      if (url === "/api/library/source") { opened.push(JSON.parse(String(init!.body))); return new Response(JSON.stringify({ kind: "library", sourceId: "new-id" })); }
+      if (url === "/api/playback" && opened.length === 0 && playbackPosts.length === 1) {
+        playbackPosts.push(JSON.parse(String(init!.body)));
+        return new Response(JSON.stringify({ error: "Media resource expired.", code: "RESOURCE_NOT_FOUND" }), { status: 404 });
+      }
+      return answer(input, init);
+    };
+    try {
+      await render({ stream: { ...addonRow({ sourceId: "old-id" }), localPath: "Film (2020)/Film.mkv" } });
+      await at(42);
+      await fatalHlsError();
+      expect(opened).toEqual([{ path: "Film (2020)/Film.mkv" }]);
+      expect(playbackPosts.map((post) => post.sourceId)).toEqual(["old-id", "old-id", "new-id"]);
+      expect(playbackPosts.at(-1)!.time).toBeCloseTo(42, 1);
+      expect(host.querySelector(".player-error")).toBeNull();
+    } finally { globalThis.fetch = answer; }
+  });
+
   it("still handles an ordinary fatal network error", async () => {
+    pingStatus = 204;
     await render();
     await at(42);
     const hls = hlsMock.instances.at(-1)!;
@@ -4743,6 +4886,22 @@ describe("Player chapters, segments and next episode", () => {
     await endVideo();
     expect(value.onClose).toHaveBeenCalledTimes(1);
     expect(value.onNext).not.toHaveBeenCalled();
+  });
+
+  it("says a file is cut short instead of closing on it as watched", async () => {
+    const value = await render({ progressKey: "movie:tt0172495", onNext: vi.fn(async () => true), autoNext: true, upNextAt: "end" });
+    await startPlaying();
+    const video = await videoAt(120);
+    Object.defineProperty(video, "duration", { configurable: true, get: () => 3600 });
+    Object.defineProperty(video, "ended", { configurable: true, get: () => true });
+    await videoAt(3600);
+    await endVideo();
+    expect(value.onClose).not.toHaveBeenCalled();
+    expect(host.querySelector(".player-up-next")).toBeNull();
+    expect(host.querySelector(".player-error")?.textContent).toContain("The source stopped sending the film before its end.");
+    await rerender({ open: false, progressKey: "movie:tt0172495" });
+    expect(progressPosts.at(-1)).toMatchObject({ position: 120 });
+    expect(progressPosts.every((post) => (post as { position: number }).position < 3000)).toBe(true);
   });
 
   it("closes at the end when nothing follows", async () => {
