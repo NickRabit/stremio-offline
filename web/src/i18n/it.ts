@@ -2757,6 +2757,7 @@ export const it: Catalog = {
   "tv.chosenSource": "Fonte",
   "tv.searchHint": "Digita un titolo e premi Fine.",
   "tv.voiceSearch": "Ricerca vocale",
+  "tv.voicePreparing": "Attivazione del microfono…",
   "tv.voiceListening": "In ascolto… parla ora",
   "tv.voiceNothingHeard": "Non ho sentito nulla. Premi il microfono e riprova.",
   "tv.voiceDenied": "Il microfono non è consentito. Consentilo per questa app nelle impostazioni della TV.",

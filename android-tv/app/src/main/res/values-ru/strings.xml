@@ -88,6 +88,7 @@
   <string name="tv_chosen_source">Источник</string>
   <string name="tv_search_hint">Введите название и нажмите Готово.</string>
   <string name="tv_voice_search">Голосовой поиск</string>
+  <string name="tv_voice_preparing">Включаю микрофон…</string>
   <string name="tv_voice_listening">Слушаю… говорите</string>
   <string name="tv_voice_nothing_heard">Ничего не слышно. Нажмите на микрофон и попробуйте ещё раз.</string>
   <string name="tv_voice_denied">Микрофон не разрешён. Разрешите его этому приложению в настройках телевизора.</string>

@@ -2757,6 +2757,7 @@ export const es: Catalog = {
   "tv.chosenSource": "Fuente",
   "tv.searchHint": "Escriba un título y pulse Listo.",
   "tv.voiceSearch": "Búsqueda por voz",
+  "tv.voicePreparing": "Activando el micrófono…",
   "tv.voiceListening": "Escuchando… habla ahora",
   "tv.voiceNothingHeard": "No se ha oído nada. Pulsa el micrófono e inténtalo de nuevo.",
   "tv.voiceDenied": "El micrófono no está permitido. Permítelo para esta aplicación en los ajustes del televisor.",

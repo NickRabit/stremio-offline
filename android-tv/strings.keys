@@ -87,6 +87,7 @@ tv.default
 tv.chosenSource
 tv.searchHint
 tv.voiceSearch
+tv.voicePreparing
 tv.voiceListening
 tv.voiceNothingHeard
 tv.voiceDenied

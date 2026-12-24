@@ -2853,6 +2853,7 @@ export const en = {
   "tv.chosenSource": "Source",
   "tv.searchHint": "Type a title, then press Done.",
   "tv.voiceSearch": "Voice search",
+  "tv.voicePreparing": "Starting the microphone…",
   "tv.voiceListening": "Listening… speak now",
   "tv.voiceNothingHeard": "I didn't hear anything. Press the microphone and try again.",
   "tv.voiceDenied": "The microphone is not allowed. Allow it for this app in the TV settings.",

@@ -8,6 +8,7 @@ import android.content.ComponentName
 import android.content.IntentFilter
 import android.os.Bundle
 import android.os.Looper
+import android.provider.Settings
 import android.speech.RecognitionService
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -20,6 +21,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.test.core.app.ApplicationProvider
 import cz.stremiooffline.tv.data.SearchScope
@@ -57,6 +59,15 @@ class VoiceRecognitionTest {
     shadowOf(app.packageManager).addServiceIfNotPresent(service)
     shadowOf(app.packageManager)
       .addIntentFilterForService(service, IntentFilter(RecognitionService.SERVICE_INTERFACE))
+    setDefaultService(service.flattenToString())
+  }
+
+  private fun setDefaultService(service: String?) =
+    Settings.Secure.putString(app.contentResolver, "voice_recognition_service", service)
+
+  private fun letPass(millis: Long) {
+    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(millis + 1))
+    compose.waitForIdle()
   }
 
   private fun allowMicrophone() = shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
@@ -107,6 +118,8 @@ class VoiceRecognitionTest {
     pressMic()
 
     assertNull(shadowOf(compose.activity).nextStartedActivity)
+    assertStatus("Starting the microphone…")
+    recognizer { triggerOnReadyForSpeech(Bundle()) }
     assertStatus("Listening… speak now")
     val request = recognizer.lastRecognizerIntent
     assertEquals("en-US", request.getStringExtra(RecognizerIntent.EXTRA_LANGUAGE))
@@ -150,7 +163,7 @@ class VoiceRecognitionTest {
     assertStatus("I didn't hear anything. Press the microphone and try again.")
 
     press(Key.DirectionCenter)
-    assertStatus("Listening… speak now")
+    assertStatus("Starting the microphone…")
     recognizer { triggerOnResults(words("heat")) }
     assertEquals("heat", api.searchRequests.single().query)
   }
@@ -175,7 +188,7 @@ class VoiceRecognitionTest {
     pressMic()
     recognizer { triggerOnError(SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED) }
 
-    assertStatus("Listening… speak now")
+    assertStatus("Starting the microphone…")
     assertFalse(recognizer.lastRecognizerIntent.hasExtra(RecognizerIntent.EXTRA_LANGUAGE))
   }
 
@@ -188,7 +201,7 @@ class VoiceRecognitionTest {
     recognizer { triggerOnError(SpeechRecognizer.ERROR_CLIENT) }
 
     assertTrue(first !== ShadowSpeechRecognizer.getLatestSpeechRecognizer())
-    assertStatus("Listening… speak now")
+    assertStatus("Starting the microphone…")
     recognizer { triggerOnError(SpeechRecognizer.ERROR_CLIENT) }
     assertStatus("Voice search did not work. Try again, or type the title.")
   }
@@ -198,10 +211,7 @@ class VoiceRecognitionTest {
     allowMicrophone()
     mount()
     pressMic()
-    repeat(2) {
-      shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(VoiceRecognizer.READY_TIMEOUT_MS + 1))
-      compose.waitForIdle()
-    }
+    repeat(2) { letPass(VoiceRecognizer.READY_TIMEOUT_MS) }
 
     assertStatus("Voice search did not work. Try again, or type the title.")
   }
@@ -219,6 +229,58 @@ class VoiceRecognitionTest {
 
     compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
     assertTrue(left)
+  }
+
+  @Test
+  fun `without a default service Google's is asked at once`() {
+    setDefaultService(null)
+    allowMicrophone()
+    mount()
+    pressMic()
+    recognizer { triggerOnError(SpeechRecognizer.ERROR_CLIENT) }
+
+    assertStatus("Voice search did not work. Try again, or type the title.")
+  }
+
+  @Test
+  fun `a service that dies while listening still ends with what was heard`() {
+    allowMicrophone()
+    mount()
+    pressMic()
+    recognizer { triggerOnReadyForSpeech(Bundle()) }
+    recognizer { triggerOnPartialResults(words("heat")) }
+    letPass(VoiceRecognizer.LISTEN_TIMEOUT_MS)
+
+    assertEquals("heat", api.searchRequests.single().query)
+  }
+
+  @Test
+  fun `a second press ends the phrase even when the service stays silent`() {
+    allowMicrophone()
+    mount()
+    pressMic()
+    recognizer { triggerOnReadyForSpeech(Bundle()) }
+    press(Key.DirectionCenter)
+    letPass(VoiceRecognizer.FINISH_TIMEOUT_MS)
+
+    assertStatus("I didn't hear anything. Press the microphone and try again.")
+  }
+
+  @Test
+  fun `typing while listening drops the voice and keeps the typed text`() {
+    allowMicrophone()
+    mount()
+    pressMic()
+    recognizer { triggerOnPartialResults(words("heat")) }
+    val listening = recognizer
+    compose.onNodeWithTag(TagSearchInput).performTextReplacement("alien")
+    compose.waitForIdle()
+    compose.runOnUiThread { listening.triggerOnResults(words("heat")) }
+    compose.waitForIdle()
+
+    compose.onNodeWithTag(TagVoiceStatus).assertDoesNotExist()
+    compose.onNodeWithTag(TagSearchInput).assertTextContains("alien")
+    assertTrue(api.searchRequests.isEmpty())
   }
 
   @Test

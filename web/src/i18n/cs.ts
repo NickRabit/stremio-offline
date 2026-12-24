@@ -2851,6 +2851,7 @@ export const cs: Catalog = {
   "tv.chosenSource": "Zdroj",
   "tv.searchHint": "Napište název a stiskněte Hotovo.",
   "tv.voiceSearch": "Hlasové vyhledávání",
+  "tv.voicePreparing": "Zapínám mikrofon…",
   "tv.voiceListening": "Poslouchám… mluvte",
   "tv.voiceNothingHeard": "Nic jsem nezachytil. Stiskněte mikrofon a zkuste to znovu.",
   "tv.voiceDenied": "Mikrofon není povolený. Povolte ho této aplikaci v nastavení televize.",

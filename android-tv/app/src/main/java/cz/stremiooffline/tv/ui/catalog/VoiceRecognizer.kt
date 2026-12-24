@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognitionService
 import android.speech.RecognizerIntent
@@ -19,6 +20,9 @@ import cz.stremiooffline.tv.R
 
 sealed interface VoiceStatus {
   data object Idle : VoiceStatus
+
+  /** The service was asked and has not opened the microphone yet. */
+  data object Preparing : VoiceStatus
   data class Listening(val heard: String = "") : VoiceStatus
   data class Failed(@param:StringRes val message: Int) : VoiceStatus
 }
@@ -36,13 +40,15 @@ class VoiceRecognizer(private val context: Context, private val onResult: (Strin
   private var session: Session? = null
 
   fun start() {
-    // Some televisions have a service but no default one, so Google's is asked by name next.
-    begin(listOf(null) + googleServices(context), withLanguage = true)
+    begin(recognitionServices(context), withLanguage = true)
   }
 
   /** Ends the phrase early; what was heard so far still becomes the answer. */
   fun finish() {
-    session?.recognizer?.stopListening()
+    val current = session ?: return
+    if (status == VoiceStatus.Preparing) return cancel()
+    runCatching { current.recognizer.stopListening() }
+    current.answerWithin(FINISH_TIMEOUT_MS)
   }
 
   fun cancel() = end(VoiceStatus.Idle)
@@ -57,25 +63,35 @@ class VoiceRecognizer(private val context: Context, private val onResult: (Strin
     handler.removeCallbacksAndMessages(null)
     val ended = session
     session = null
-    ended?.recognizer?.destroy()
+    // Below API 31 this unbinds a service that was never bound when the television has no default.
+    ended?.let { runCatching { it.recognizer.destroy() } }
     status = next
   }
 
   private fun begin(services: List<ComponentName?>, withLanguage: Boolean) {
-    end(VoiceStatus.Listening())
+    end(VoiceStatus.Preparing)
     val service = services.first()
-    val recognizer = if (service == null) {
-      SpeechRecognizer.createSpeechRecognizer(context)
-    } else {
-      SpeechRecognizer.createSpeechRecognizer(context, service)
-    }
+    val recognizer = runCatching {
+      if (service == null) {
+        SpeechRecognizer.createSpeechRecognizer(context)
+      } else {
+        SpeechRecognizer.createSpeechRecognizer(context, service)
+      }
+    }.getOrElse { return tryNext(services, withLanguage) }
     val next = Session(recognizer, services, withLanguage)
     session = next
-    recognizer.setRecognitionListener(next)
     handler.postDelayed({ next.onError(SpeechRecognizer.ERROR_CLIENT) }, READY_TIMEOUT_MS)
     val intent = recognizerIntent(context).putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
     if (!withLanguage) intent.removeExtra(RecognizerIntent.EXTRA_LANGUAGE)
-    recognizer.startListening(intent)
+    // A vendor's service that is not open to other apps throws from the bind itself.
+    runCatching {
+      recognizer.setRecognitionListener(next)
+      recognizer.startListening(intent)
+    }.onFailure { next.onError(SpeechRecognizer.ERROR_CLIENT) }
+  }
+
+  private fun tryNext(services: List<ComponentName?>, withLanguage: Boolean) {
+    if (services.size > 1) begin(services.drop(1), withLanguage) else fail(R.string.tv_voice_failed)
   }
 
   private inner class Session(
@@ -94,7 +110,14 @@ class VoiceRecognizer(private val context: Context, private val onResult: (Strin
     private fun markReady() {
       if (!current || ready) return
       ready = true
+      status = VoiceStatus.Listening()
+      answerWithin(LISTEN_TIMEOUT_MS)
+    }
+
+    /** A service can die without a word, so every wait for one ends by itself. */
+    fun answerWithin(millis: Long) {
       handler.removeCallbacksAndMessages(null)
+      handler.postDelayed({ if (current) answer(heard) }, millis)
     }
 
     private fun answer(spoken: String) {
@@ -114,6 +137,7 @@ class VoiceRecognizer(private val context: Context, private val onResult: (Strin
       if (partial.isEmpty()) return
       heard = partial
       status = VoiceStatus.Listening(partial)
+      answerWithin(LISTEN_TIMEOUT_MS)
     }
 
     override fun onResults(results: Bundle?) {
@@ -130,7 +154,7 @@ class VoiceRecognizer(private val context: Context, private val onResult: (Strin
           if (withLanguage) begin(services, withLanguage = false) else fail(R.string.tv_voice_failed)
         SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> fail(R.string.tv_voice_failed)
         else ->
-          if (!ready && services.size > 1) begin(services.drop(1), withLanguage) else fail(R.string.tv_voice_failed)
+          if (ready) fail(R.string.tv_voice_failed) else tryNext(services, withLanguage)
       }
     }
 
@@ -142,7 +166,19 @@ class VoiceRecognizer(private val context: Context, private val onResult: (Strin
 
   companion object {
     const val READY_TIMEOUT_MS = 6_000L
+    const val LISTEN_TIMEOUT_MS = 20_000L
+    const val FINISH_TIMEOUT_MS = 5_000L
     const val MESSAGE_MS = 8_000L
+
+    /** The default service (null), then Google's by name. A television can have a service and no
+     *  default one, and below API 31 asking for the missing default never answers at all. */
+    private fun recognitionServices(context: Context): List<ComponentName?> {
+      val hasDefault = runCatching {
+        !Settings.Secure.getString(context.contentResolver, "voice_recognition_service").isNullOrEmpty()
+      }.getOrDefault(true)
+      val google = googleServices(context)
+      return if (hasDefault || google.isEmpty()) listOf(null) + google else google
+    }
 
     private fun googleServices(context: Context): List<ComponentName> =
       context.packageManager.queryIntentServices(Intent(RecognitionService.SERVICE_INTERFACE), 0)

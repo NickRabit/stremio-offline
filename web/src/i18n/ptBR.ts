@@ -2757,6 +2757,7 @@ export const ptBR: Catalog = {
   "tv.chosenSource": "Fonte",
   "tv.searchHint": "Digite um título e pressione Concluído.",
   "tv.voiceSearch": "Pesquisa por voz",
+  "tv.voicePreparing": "Ligando o microfone…",
   "tv.voiceListening": "Ouvindo… fale agora",
   "tv.voiceNothingHeard": "Nada foi ouvido. Pressione o microfone e tente de novo.",
   "tv.voiceDenied": "O microfone não está permitido. Permita-o para este app nas configurações da TV.",

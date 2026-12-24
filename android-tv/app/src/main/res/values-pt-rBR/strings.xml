@@ -88,6 +88,7 @@
   <string name="tv_chosen_source">Fonte</string>
   <string name="tv_search_hint">Digite um título e pressione Concluído.</string>
   <string name="tv_voice_search">Pesquisa por voz</string>
+  <string name="tv_voice_preparing">Ligando o microfone…</string>
   <string name="tv_voice_listening">Ouvindo… fale agora</string>
   <string name="tv_voice_nothing_heard">Nada foi ouvido. Pressione o microfone e tente de novo.</string>
   <string name="tv_voice_denied">O microfone não está permitido. Permita-o para este app nas configurações da TV.</string>

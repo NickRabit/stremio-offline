@@ -226,6 +226,7 @@ fun GlobalSearchScreen(
   LaunchedEffect(viewModel, overlayOpen, lifecycleStarted) {
     viewModel.setActive(!overlayOpen && lifecycleStarted)
     if (overlayOpen) {
+      voice.cancel()
       overlayWasOpen = true
     } else if (overlayWasOpen) {
       overlayWasOpen = false
@@ -282,12 +283,12 @@ fun GlobalSearchScreen(
       TvTextField(
         label = stringResource(R.string.tv_global_search_title),
         value = voice.heard.ifEmpty { draft },
-        onValueChange = { draft = it },
+        onValueChange = { voice.cancel(); draft = it },
         imeAction = ImeAction.Done,
         surfaceRequester = fieldFocus,
         testTag = TagGlobalSearchField,
         inputTestTag = TagGlobalSearchInput,
-        onSubmit = ::submit,
+        onSubmit = { voice.cancel(); submit() },
         modifier = Modifier
           .weight(1f)
           .focusDirections(down = if (state.people.isNotEmpty()) peopleFocus else firstSourceFocus)
@@ -310,6 +311,7 @@ fun GlobalSearchScreen(
       FocusButton(
         text = "",
         onClick = {
+          voice.cancel()
           draft = ""
           stripExpanded = false
           scopePanel = false
@@ -359,10 +361,12 @@ fun GlobalSearchScreen(
         }
       },
       onKindPanel = {
+        voice.cancel()
         kindPanelOpener = kindFocus
         kindPanel = true
       },
       onScope = {
+        voice.cancel()
         viewModel.loadSearchable()
         scopePanelOpener = scopeFocus
         scopePanel = true
@@ -400,6 +404,7 @@ fun GlobalSearchScreen(
           items = state.recent,
           fieldFocus = fieldFocus,
           onPick = { picked ->
+            voice.cancel()
             draft = picked
             viewModel.submit(picked)
           },

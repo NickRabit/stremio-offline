@@ -88,6 +88,7 @@
   <string name="tv_chosen_source">Źródło</string>
   <string name="tv_search_hint">Wpisz tytuł i naciśnij Gotowe.</string>
   <string name="tv_voice_search">Wyszukiwanie głosowe</string>
+  <string name="tv_voice_preparing">Włączam mikrofon…</string>
   <string name="tv_voice_listening">Słucham… mów teraz</string>
   <string name="tv_voice_nothing_heard">Nic nie usłyszano. Naciśnij mikrofon i spróbuj ponownie.</string>
   <string name="tv_voice_denied">Mikrofon nie jest dozwolony. Zezwól na niego tej aplikacji w ustawieniach telewizora.</string>

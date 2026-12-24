@@ -88,6 +88,7 @@
   <string name="tv_chosen_source">Zdroj</string>
   <string name="tv_search_hint">Napíšte názov a stlačte Hotovo.</string>
   <string name="tv_voice_search">Hlasové vyhľadávanie</string>
+  <string name="tv_voice_preparing">Zapínam mikrofón…</string>
   <string name="tv_voice_listening">Počúvam… hovorte</string>
   <string name="tv_voice_nothing_heard">Nič sa nepodarilo zachytiť. Stlačte mikrofón a skúste to znova.</string>
   <string name="tv_voice_denied">Mikrofón nie je povolený. Povoľte ho tejto aplikácii v nastaveniach televízora.</string>

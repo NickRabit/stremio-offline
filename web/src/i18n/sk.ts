@@ -2759,6 +2759,7 @@ export const sk: Catalog = {
   "tv.chosenSource": "Zdroj",
   "tv.searchHint": "Napíšte názov a stlačte Hotovo.",
   "tv.voiceSearch": "Hlasové vyhľadávanie",
+  "tv.voicePreparing": "Zapínam mikrofón…",
   "tv.voiceListening": "Počúvam… hovorte",
   "tv.voiceNothingHeard": "Nič sa nepodarilo zachytiť. Stlačte mikrofón a skúste to znova.",
   "tv.voiceDenied": "Mikrofón nie je povolený. Povoľte ho tejto aplikácii v nastaveniach televízora.",

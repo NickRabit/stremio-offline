@@ -2759,6 +2759,7 @@ export const ru: Catalog = {
   "tv.chosenSource": "Источник",
   "tv.searchHint": "Введите название и нажмите Готово.",
   "tv.voiceSearch": "Голосовой поиск",
+  "tv.voicePreparing": "Включаю микрофон…",
   "tv.voiceListening": "Слушаю… говорите",
   "tv.voiceNothingHeard": "Ничего не слышно. Нажмите на микрофон и попробуйте ещё раз.",
   "tv.voiceDenied": "Микрофон не разрешён. Разрешите его этому приложению в настройках телевизора.",

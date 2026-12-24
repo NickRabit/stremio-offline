@@ -45,7 +45,7 @@ class VoiceSearch(
   val cancel: () -> Unit = {},
   val press: () -> Unit,
 ) {
-  val listening get() = status is VoiceStatus.Listening
+  val active get() = status == VoiceStatus.Preparing || status is VoiceStatus.Listening
 
   /** The words recognized so far, for the field to show while the phrase is being said. */
   val heard get() = (status as? VoiceStatus.Listening)?.heard.orEmpty()
@@ -140,7 +140,7 @@ fun rememberVoiceSearch(
   return VoiceSearch(voiceAvailable, recognizer.status, recognizer::cancel) {
     when {
       launcher != null -> launcher.launch { answer.value(it) }
-      recognizer.status is VoiceStatus.Listening -> recognizer.finish()
+      recognizer.status == VoiceStatus.Preparing || recognizer.status is VoiceStatus.Listening -> recognizer.finish()
       !SpeechRecognizer.isRecognitionAvailable(context) ->
         runCatching { activity.launch(recognizerIntent(context)) }
           .onFailure { recognizer.fail(R.string.tv_voice_failed) }
@@ -156,14 +156,15 @@ fun rememberVoiceSearch(
 fun VoiceStatusLine(voice: VoiceSearch) {
   val text = when (val status = voice.status) {
     VoiceStatus.Idle -> return
+    VoiceStatus.Preparing -> R.string.tv_voice_preparing
     is VoiceStatus.Listening -> R.string.tv_voice_listening
     is VoiceStatus.Failed -> status.message
   }
   // Composed only now, so it is registered over the screen's own Back handlers.
-  if (voice.listening) BackHandler { voice.cancel() }
+  if (voice.active) BackHandler { voice.cancel() }
   Text(
     stringResource(text),
-    color = if (voice.listening) Tokens.Accent2 else Tokens.Text,
+    color = if (voice.active) Tokens.Accent2 else Tokens.Text,
     fontSize = 12.sp,
     fontWeight = FontWeight.Bold,
     modifier = Modifier.testTag(TagVoiceStatus).semantics { liveRegion = LiveRegionMode.Polite },

@@ -112,8 +112,11 @@ fun SearchScreen(
   var scopePanel by remember { mutableStateOf(false) }
   var panelOpener by remember { mutableStateOf<FocusRequester?>(null) }
 
+  lateinit var voice: VoiceSearch
+
   // Search is everywhere, so an item carries its own addon name for the detail's eyebrow.
   fun open(item: cz.stremiooffline.tv.data.MetaDto) {
+    voice.cancel()
     openedKey = posterKey(item)
     onOpenDetail(CatalogDetailArgs(item, item.addonName.orEmpty(), item.type ?: "movie"))
   }
@@ -128,7 +131,7 @@ fun SearchScreen(
     viewModel.submit(query)
   }
 
-  val voice = rememberVoiceSearch(voiceAvailable, onVoiceResult = ::onVoice, launcher = voiceLauncher)
+  voice = rememberVoiceSearch(voiceAvailable, onVoiceResult = ::onVoice, launcher = voiceLauncher)
 
   // Registered before the panel's own handler, so Back closes the panel first and
   // only returns to the catalogue when nothing is over the screen.
@@ -157,12 +160,12 @@ fun SearchScreen(
       TvTextField(
         label = stringResource(R.string.tv_nav_search),
         value = voice.heard.ifEmpty { text },
-        onValueChange = { text = it },
+        onValueChange = { voice.cancel(); text = it },
         imeAction = ImeAction.Done,
         surfaceRequester = fieldFocus,
         testTag = TagSearchField,
         inputTestTag = TagSearchInput,
-        onSubmit = { openedKey = null; viewModel.submit(text) },
+        onSubmit = { voice.cancel(); openedKey = null; viewModel.submit(text) },
         modifier = Modifier.width(520.dp),
       )
       Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -175,7 +178,7 @@ fun SearchScreen(
         )
         FocusButton(
           text = scopeLabel(state.scope, state.searchable),
-          onClick = { viewModel.refreshSearchable(); panelOpener = scopeFocus; scopePanel = true },
+          onClick = { voice.cancel(); viewModel.refreshSearchable(); panelOpener = scopeFocus; scopePanel = true },
           contentDescription = stringResource(R.string.catalog_search_scope),
           labelMaxWidth = 300.dp,
           modifier = Modifier
@@ -214,6 +217,7 @@ fun SearchScreen(
           items = state.recent,
           fieldFocus = fieldFocus,
           onPick = { picked ->
+            voice.cancel()
             text = picked
             openedKey = null
             viewModel.submit(picked)
