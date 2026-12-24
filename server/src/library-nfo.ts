@@ -466,24 +466,29 @@ const withoutPart = (title: string) =>
 
 /** What the episodes write before their number. Where nothing says it is an episode number, only
  *  words that most of those files share are the show's; the rest are names of episodes. A number
- *  there may also belong to the show ("Station 19 - 01"), which one of its `titles` tells when
- *  the number of the episode still follows. */
+ *  there may also belong to the show ("Station 19 - 01"): when one of its `titles` says so, the
+ *  number of an episode still follows, and most of the files have it. */
 function showNames(videos: string[], titles: string[]): string[] {
-  const numbered = titles.map((title) => ({ title, words: `${normalizeTitle(title)} ` })).filter(({ words }) => /\d/.test(words));
   const written = videos.flatMap((file) => {
     const entry = beforeEpisode(file);
-    if (!entry) return [];
-    const words = `${normalizeTitle(entry.name)} `;
-    if (!entry.loose || !numbered.length) return [{ ...entry, words }];
-    const whole = `${normalizeTitle(stemOf(file))} `;
-    const title = numbered.find((known) => known.words.startsWith(words) && whole.startsWith(known.words)
-      && startsWithEpisode(whole.slice(known.words.length).trim()));
-    return [title ? { name: title.title, loose: true, words: title.words } : { ...entry, words }];
+    return entry ? [{ ...entry, file, words: `${normalizeTitle(entry.name)} ` }] : [];
   });
-  const loose = new Map<string, number>();
-  let total = 0;
-  for (const entry of written) if (entry.loose) { loose.set(entry.words, (loose.get(entry.words) ?? 0) + 1); total += 1; }
-  return [...new Set(written.filter((entry) => !entry.loose || loose.get(entry.words)! * 2 > total).map((entry) => entry.name))];
+  const loose = written.filter((entry) => entry.loose);
+  const most = (count: number) => count * 2 > loose.length;
+  const names = new Set(written.filter((entry) => !entry.loose).map((entry) => entry.name));
+  for (const title of titles) {
+    const known = `${normalizeTitle(title)} `;
+    if (!/\d/.test(known)) continue;
+    const carries = ({ file, words }: { file: string; words: string }) => {
+      const whole = `${normalizeTitle(stemOf(file))} `;
+      return known.startsWith(words) && whole.startsWith(known) && startsWithEpisode(whole.slice(known.length).trim());
+    };
+    if (most(loose.filter(carries).length)) return [...names.add(title)];
+  }
+  const counts = new Map<string, number>();
+  for (const { words } of loose) counts.set(words, (counts.get(words) ?? 0) + 1);
+  for (const { name, words } of loose) if (most(counts.get(words)!)) names.add(name);
+  return [...names];
 }
 
 /** What the folder and its videos call the title, each name on its own. */
