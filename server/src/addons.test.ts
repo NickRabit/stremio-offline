@@ -329,6 +329,19 @@ test("a real provider failure still falls through to metadata addons", async () 
   assert.equal(calls.length, 1);
 });
 
+test("a catalogue without an answer is told from one that failed", async () => {
+  const lost = metaAddon("lost");
+  lost.manifest = { ...lost.manifest, resources: ["catalog"], catalogs: [{ type: "movie", id: "top", name: "Top", extra: [{ name: "search", isRequired: true }] }] };
+  for (const [status, notFoundIsAbsent, failed] of [[404, true, false], [404, false, true], [503, true, true]] as const) {
+    await withStubbedAddons(() => new Response("no", { status }), async () => {
+      const outcome = { failed: false, notFoundIsAbsent };
+      const { items } = await searchAll([lost], "Nobody knows", "movie", undefined, undefined, false, { outcome });
+      assert.deepEqual(items, []);
+      assert.equal(outcome.failed, failed, `${status}`);
+    });
+  }
+});
+
 test("metadata tells a clean empty answer from a failed addon", async () => {
   // `{"meta":null}` is the addon's answer: nothing failed, the caller may remember it.
   await withStubbedAddons(() => json({ meta: null }), async () => {
@@ -341,6 +354,14 @@ test("metadata tells a clean empty answer from a failed addon", async () => {
     const outcome = { failed: false };
     assert.equal(await metadata([metaAddon("down")], "movie", "tt4", "cs", undefined, false, false, undefined, outcome), null);
     assert.equal(outcome.failed, true);
+  });
+  // Many addons answer 404 for a title they do not know. A caller that would ask forever says so.
+  await withStubbedAddons(() => new Response("no such title", { status: 404 }), async () => {
+    for (const notFoundIsAbsent of [false, true]) {
+      const outcome = { failed: false, notFoundIsAbsent };
+      assert.equal(await metadata([metaAddon("unknown")], "movie", "tt4", "cs", undefined, false, false, undefined, outcome), null);
+      assert.equal(outcome.failed, !notFoundIsAbsent);
+    }
   });
   // So is a provider that throws, even when no addon is asked at all.
   const outcome = { failed: false };

@@ -69,6 +69,12 @@ class SubtitleLogicTest {
   }
 
   @Test
+  fun `the escapes of a webvtt document are read once`() {
+    val cues = parseVtt("WEBVTT\n\n00:01.000 --> 00:02.000\nTom &amp; Jerry &lt;3 &amp;lt; R&B &unknown;")
+    assertEquals("Tom & Jerry <3 &lt; R&B &unknown;", cues.single().text)
+  }
+
+  @Test
   fun `a minute-second timestamp without hours still parses`() {
     val cues = parseVtt("WEBVTT\n\n02:10.500 --> 02:12.000\nAhoj")
     assertEquals(1, cues.size)

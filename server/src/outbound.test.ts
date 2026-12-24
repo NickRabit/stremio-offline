@@ -89,6 +89,15 @@ test("the breaker opens after the threshold and stops calling the host", async (
   assert.equal(called, false);
 });
 
+test("a breaker whose cooldown is over is not reported as closed to requests", async () => {
+  const { guard, advance } = harness();
+  for (let attempt = 0; attempt < 3; attempt += 1) await assert.rejects(guard.run("addon.test", boom));
+  assert.equal(guard.diagnostics()[0]?.state, "open");
+  advance(60 * 60_000);
+  assert.equal(guard.diagnostics()[0]?.state, "half-open");
+  assert.equal(guard.diagnostics()[0]?.opensInSeconds, undefined);
+});
+
 test("a client error is an answer, not an outage", async () => {
   const { guard } = harness();
   for (let attempt = 0; attempt < 5; attempt += 1) {

@@ -1,10 +1,9 @@
 import type express from "express";
 import path from "node:path";
-import { readdir, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { AppError } from "../errors.js";
 import { statUnlessMissing } from "../folder-access.js";
 import { assertStillAdmin } from "../roles.js";
-import { normalizeLanguage } from "../language.js";
 import { libraryFor, libraryVisible, parseLibraryPath, posixBase, posixDir, resolveLibraryPath, type LibraryRecord, type Viewer } from "../libraries.js";
 import type { LibraryAutoScan } from "../library-autoscan.js";
 import type { LibraryCandidateSource } from "../library-candidates.js";
@@ -14,6 +13,7 @@ import type { LibraryOp, LibraryOps } from "../library-ops.js";
 import { parseMediaPath } from "../library-parse.js";
 import type { LibraryHealth } from "../library-probe.js";
 import { scanView, type LibraryScan } from "../library-scan.js";
+import { offeredSidecars, sidecarLanguageOf } from "../library-sidecars.js";
 import { isPathWithin, isVideo } from "../library.js";
 import { mediaResources, ResourceError, type ResourceOwner } from "../media-resources.js";
 import { adjacentFile } from "../next-file.js";
@@ -310,7 +310,11 @@ export function registerCurateRoutes(app: express.Application, deps: CurateDeps)
       const previous = file.suggestions[target.relative];
       // Kept as the memory of a searched unit, so the next scan walks past it -- and marked
       // as a person's decision, so a later rule change does not undo it.
-      file.suggestions[target.relative] = scanMiss(previous?.type === "series" ? "series" : "movie", undefined, true);
+      file.suggestions[target.relative] = {
+        ...scanMiss(previous?.type === "series" ? "series" : "movie", undefined, true),
+        // The same NFO file must not bring back what was just turned down.
+        ...(previous?.nfo ? { nfo: previous.nfo } : {}),
+      };
     });
     invalidateLibraryMeta();
     res.status(204).end();
@@ -336,8 +340,9 @@ export function registerCurateRoutes(app: express.Application, deps: CurateDeps)
     // starts rather than at any of the writes behind it.
     assertStillAdmin(store.users(), currentUser(req));
     const state = await libraryScan.start({ force: req.body?.force === true, path: resolved?.key ?? "", libraryId: library?.id, recheckScanBindings });
-    // A manual run covers the same ground, so the automatic one starts from here too.
-    void libraryAutoScan.remember();
+    // A manual run covers the same ground, so the automatic one starts from here too. A run of
+    // one title, a recheck, or another run that was under way already leaves news unseen.
+    if (!state.joined && !state.scope && !state.recheck && !state.automatic && state.libraryId === library?.id && !resolved) void libraryAutoScan.remember(library?.id);
     res.json(scanView(state));
   }));
   app.post("/api/library/scan/stop", asyncRoute(async (_req, res) => { await libraryScan.stop(); res.status(204).end(); }));
@@ -358,15 +363,10 @@ export function registerCurateRoutes(app: express.Application, deps: CurateDeps)
     if (!resolved || !target || !(await stat(target).catch(() => undefined))?.isFile()) throw new ResourceError(404, "RESOURCE_NOT_FOUND");
     const relative = resolved.relative;
     const key = resolved.key;
-    const directory = path.dirname(target);
-    const stem = posixBase(relative).replace(/\.[^.]+$/, "");
-    const escaped = stem.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const sidecars = (await readdir(directory, { withFileTypes: true })).flatMap((entry) => {
-      if (!entry.isFile()) return [];
-      const match = new RegExp(`^${escaped}(?:\\.([a-zA-Z]{2,3}))?\\.(?:srt|vtt)$`, "i").exec(entry.name);
-      if (!match) return [];
-      return [{ url: `file://${path.posix.join(path.posix.dirname(key), entry.name)}`, lang: normalizeLanguage(match[1]) }];
-    });
+    // Beside the path that was asked for, where they are read from: a link leads elsewhere.
+    const { stem, names } = await offeredSidecars(resolved.absolute);
+    const sidecars = names
+      .map((name) => ({ url: `file://${path.posix.join(path.posix.dirname(key), name)}`, lang: sidecarLanguageOf(name, stem) }));
     // The media resource and its sidecars are minted here, in one step with the check: the
     // library may have been switched off, or its grant withdrawn, while the tree was read.
     requireAccess(req, { libraryId: parseLibraryPath(key)?.libraryId });

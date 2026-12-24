@@ -562,13 +562,14 @@ export class OutboundGuard {
       .filter(([, entry]) => entry.state !== "closed" || entry.failures || entry.rejected || entry.active)
       .map(([host, entry]) => ({
         host,
-        state: entry.state,
+        // Once the cooldown is over the next request is the trial, whoever sends it.
+        state: entry.state === "open" && now >= entry.openUntil ? "half-open" as const : entry.state,
         active: entry.active,
         queued: entry.queue.length,
         failures: entry.failures,
         rejected: entry.rejected,
         opened: entry.opened,
-        opensInSeconds: entry.state === "open" ? seconds(entry.openUntil - now) : undefined,
+        opensInSeconds: entry.state === "open" && now < entry.openUntil ? seconds(entry.openUntil - now) : undefined,
       }));
   }
 

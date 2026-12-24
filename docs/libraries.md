@@ -79,6 +79,9 @@ Library view. The picker walks the folders this install is allowed to read.
 - **Automatically look up metadata** is on by default. Turn it off for a library
   whose titles are not in your catalogues; scheduled scans then skip it. You can
   still run **Scan this library** or find metadata for one item manually.
+- **Read NFO files** is off by default. Turn it on when Jellyfin, Emby or Kodi
+  already looks after the folder, and the first scan uses what they identified;
+  see [NFO files](library-metadata.md#nfo-files).
 - **Scan metadata now** is a separate, one-time choice and is on by default:
   the new library is matched against your catalogues straight away. Untick it
   and the scan waits for an automatic run only when automatic lookup is enabled
@@ -107,8 +110,9 @@ The dialog contains these controls:
 | Type | Change it at any time. A `mixed` library that becomes typed is re-read at the next scan, and titles that no longer fit keep their match but are flagged. |
 | Enabled | A switched-off library keeps its place, its metadata and its row. It is skipped by the scan, and it does not open. |
 | Automatically look up metadata | Whether startup, periodic and filesystem-triggered scans search this library. Off skips automatic lookups and metadata refreshes; manual scans and item identification still work. The instance-wide automatic scan setting and `LIBRARY_AUTO_SCAN=0` also apply. |
+| Read NFO files | Whether a scan uses the `.nfo` files Jellyfin, Emby or Kodi left beside the videos to identify titles. Off by default. They are only read, and artwork for a title that has one stays under `DATA_PATH`. See [NFO files](library-metadata.md#nfo-files). |
 | Default for movies / Default for series | Where that kind lands when a save rule says *Default*. One library holds each kind, so switching it on here takes it from whoever had it, and switching it off leaves the kind to the fallback: the first enabled library of that type, then the first `mixed` one. The switch is locked on a library the kind cannot land in, and a type change that narrows the library out of a kind gives that default up. |
-| Write artwork next to the media | Where a poster or thumbnail we generate goes: beside the video, or under `DATA_PATH/artwork/<library id>/`. Off by default — a new library often points at a tree somebody else keeps, and a `poster.jpg` written into it cannot be taken back. Turn it on per library, for instance so a media server scanning the same folder finds the posters. Forced off and locked where the root cannot be written. A `poster.jpg` that is already in the folder is never touched or overwritten. |
+| Write artwork next to the media | Where a poster or thumbnail we generate goes: beside the video, or under `DATA_PATH/artwork/<library id>/`. Off by default — a new library often points at a tree somebody else keeps, and a `poster.jpg` written into it cannot be taken back. Turn it on per library, for instance so a media server scanning the same folder finds the posters. Forced off and locked where the root cannot be written. A `poster.jpg` that is already in the folder is never touched or overwritten. A title with an NFO file keeps its artwork under `DATA_PATH` while **Read NFO files** is on. |
 | Name | The name in the app. Nothing on disk moves. |
 | Show a mosaic of covers | Uses up to five title covers for the library card. Off uses plain folder artwork. Individual titles or folders can also be kept out of the mosaic from their item menu or a bulk selection. |
 | Show in Continue watching | Hides or shows this library in resume lists; stored playback positions are kept. |
@@ -301,7 +305,7 @@ library holds both films and series and has no library inside it yet.
    film and series downloads can be pointed at the new libraries in the same
    step (the *Default for movies/series* switches); an addon whose storage rule
    names a library of its own keeps it. Libraries the wizard creates are
-   granted to the same accounts as the original.
+   granted to the same accounts as the original, and read NFO files if it does.
 2. **What goes where.** Identified titles go to their kind. A folder whose
    files carry episode numbers is guessed to be a series and marked as a guess.
    Anything else unidentified stays in the original library unless you choose a

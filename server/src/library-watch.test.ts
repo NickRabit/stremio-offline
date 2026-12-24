@@ -97,3 +97,32 @@ test("the folders a NAS keeps beside the films are recognised", () => {
   for (const name of ["@eaDir", "@Recycle", "#recycle", "#snapshot", ".DS_Store", ".stremio-offline-1-Probe.tmp"]) assert.equal(skippedFolder(name), true, name);
   for (const name of ["Reacher", "Season 1", "Jack Reacher (2012)"]) assert.equal(skippedFolder(name), false, name);
 });
+
+test("an NFO file is news only while the library reads them", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "stremio-watch-"));
+  const reported: string[] = [];
+  // The folder itself may be reported as well, so what counts is which name arrives.
+  const timer = ((fn: () => void) => { fn(); return { unref() {} }; }) as unknown as typeof setTimeout;
+  const clear = (() => undefined) as unknown as typeof clearTimeout;
+  let reads = false;
+  let asked = 0;
+  const watch = watchLibrary(dir, (file) => reported.push(file), { timer, clear, nfo: () => { asked += 1; return reads; } });
+  // The recursive watch of macOS takes a moment to arm, so the write is repeated until it is seen.
+  const seen = async (condition: () => boolean) => {
+    for (let round = 0; round < 60 && !condition(); round += 1) {
+      await writeFile(path.join(dir, `film-${reads}-${round}.nfo`), "x");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    return condition();
+  };
+  const news = () => reported.some((file) => file.endsWith(".nfo"));
+  try {
+    assert.equal(await seen(() => asked > 0), true, "the event arrived");
+    assert.equal(news(), false);
+    reads = true;
+    assert.equal(await seen(news), true, "the switch counts without a new watch");
+  } finally {
+    watch.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

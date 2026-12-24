@@ -122,6 +122,14 @@ describe("SuggestionsDialog review context", () => {
     expect(host.textContent).toContain("Title similarity 100%");
   });
 
+  it("says that an NFO file does not agree with the title it points to", async () => {
+    await render({
+      items: [{ key: "Film", label: "Film", suggestion: { type: "movie", id: "tt0848228", name: "Other", year: 2012, score: 20, titleSimilarity: 20, reason: "nfo" } }],
+      total: 1,
+    });
+    expect(host.textContent).toContain("An NFO file points to this title, but something about it does not agree.");
+  });
+
   it("shows the candidate's own poster", async () => {
     await render(rows);
     const image = host.querySelector<HTMLImageElement>(".suggestion-thumb img");

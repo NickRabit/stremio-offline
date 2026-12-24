@@ -6,7 +6,7 @@ import test from "node:test";
 import { AppError } from "./errors.js";
 import { flushLog, initLogger } from "./logger.js";
 import { outbound, OutboundError } from "./outbound.js";
-import { clearTmdbCache, clearTmdbSearchPause, tmdbCollection, tmdbCollectionName, tmdbExternalId, tmdbExternalIdResult, tmdbGallery, tmdbIdOf, tmdbImage, tmdbMeta, tmdbMovieCollection, tmdbMovieReleases, tmdbSearch, tmdbSeasonAirDates, tmdbSeasonRatings, tmdbSeriesFacts, tmdbTitleExtras, tmdbTrailer, verifyTmdbKey, type TmdbConfig } from "./tmdb.js";
+import { clearTmdbCache, clearTmdbSearchPause, tmdbCollection, tmdbCollectionName, tmdbExternalId, tmdbExternalIdResult, tmdbFindTvdb, tmdbGallery, tmdbIdOf, tmdbImage, tmdbMeta, tmdbMovieCollection, tmdbMovieReleases, tmdbSearch, tmdbSeasonAirDates, tmdbSeasonRatings, tmdbSeriesFacts, tmdbTitleExtras, tmdbTrailer, verifyTmdbKey, type TmdbConfig } from "./tmdb.js";
 import type { FetchLike } from "./debrid.js";
 
 const json = (body: unknown, status = 200) =>
@@ -714,6 +714,45 @@ test("an external id lookup answers the IMDb id, or nothing when there is none",
   assert.equal(await tmdbExternalId("series", 1397, config, async () => json({ id: 1397, imdb_id: "nm0001" })), null, "a non-IMDb id is not used");
   assert.equal(await tmdbExternalId("movie", 0, config, async () => json({ imdb_id: "tt1" })), null);
   assert.equal(await tmdbExternalId("movie", 31411, config, async () => json({}, 500)), null);
+});
+
+test("a TVDB id is looked up as the kind it belongs to, and a failure is not a miss", async () => {
+  const calls: string[] = [];
+  const both = async (url: string) => { calls.push(url); return json({ movie_results: [{ id: 7 }], tv_results: [{ id: 1396 }] }); };
+  assert.deepEqual(await tmdbFindTvdb("series", "81189", config, both), { status: "found", tmdbId: 1396 });
+  assert.deepEqual(await tmdbFindTvdb("movie", "81189", config, both), { status: "found", tmdbId: 7 });
+  assert.equal(new URL(calls[0]!).pathname, "/3/find/81189");
+  assert.equal(new URL(calls[0]!).searchParams.get("external_source"), "tvdb_id");
+  assert.deepEqual(await tmdbFindTvdb("series", "1", config, async () => json({ movie_results: [{ id: 7 }], tv_results: [] })), { status: "none" });
+  assert.deepEqual(await tmdbFindTvdb("series", "1", config, async () => json({}, 404)), { status: "none" });
+  assert.deepEqual(await tmdbFindTvdb("series", "1", config, async () => json({}, 503)), { status: "failed" });
+  assert.deepEqual(await tmdbFindTvdb("series", "1", config, async () => new Response("<html>")), { status: "failed" });
+  assert.deepEqual(await tmdbFindTvdb("series", "1", config, async () => { throw new Error("offline"); }), { status: "failed" });
+});
+
+test("the year and the original title come only when they are asked for", async () => {
+  clearTmdbCache();
+  const detail = async () => json({ id: 31410, title: "Počátek", original_title: "Inception", release_date: "2010-07-16" });
+  const plain = await tmdbMeta("movie", "tmdb:31410", config, detail);
+  assert.equal(plain?.releaseInfo, undefined);
+  assert.equal(plain?.originalTitle, undefined);
+  clearTmdbCache();
+  const identity = await tmdbMeta("movie", "tmdb:31410", { ...config, identity: true }, detail);
+  assert.equal(identity?.releaseInfo, "2010");
+  assert.equal(identity?.originalTitle, "Inception");
+});
+
+test("a title search that failed says so to a caller that asks", async () => {
+  clearTmdbSearchPause();
+  const ask = async (fetchImpl: Parameters<typeof tmdbSearch>[3]) => {
+    const outcome = { failed: false };
+    await tmdbSearch("movie", "Film", config, fetchImpl, { outcome });
+    return outcome.failed;
+  };
+  assert.equal(await ask(async () => json({ results: [] })), false);
+  assert.equal(await ask(async () => json({}, 500)), true);
+  assert.equal(await ask(async () => { throw new Error("offline"); }), true);
+  assert.equal(await ask(async () => new Response("<html>")), true);
 });
 
 test("movie collection membership distinguishes found, none, missing and failed", async () => {

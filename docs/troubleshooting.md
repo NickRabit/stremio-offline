@@ -142,6 +142,11 @@ and preferences and does not roll back the SQLite domains. Likewise, files in
 `migration-backup/` are snapshots from cutover, not current download, follow or
 match history. There is no automatic reverse migration to JSON.
 
+A move or rename that a stop interrupted has to be finished by the version that
+started it: let the current image start and settle before going back. An older one
+may not know every file in its record (`.ass` and `.ssa` subtitles before 0.8.14),
+and then refuses further changes in the library.
+
 An image from before two-factor sign-in ignores it: accounts that had the factor
 sign in with the password alone until the newer image is back, and then ask for
 codes again.

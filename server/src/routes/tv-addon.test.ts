@@ -3896,13 +3896,16 @@ test("only subtitle tickets with a .vtt suffix can be served as subtitles", asyn
   assert.equal((await fetch(`${harness.base}/tv-addon/media/${subtitleId}`)).status, 404);
 });
 
-test("a subtitle larger than two MiB is not served", async (t) => {
+test("a subtitle larger than two MiB is neither listed nor served", async (t) => {
   const harness = await mount();
   t.after(harness.close);
   await clearCompetingHeatVideos(harness);
-  await writeHeatSidecar(harness, "Heat.en.srt", Buffer.alloc(2 * 1024 * 1024 + 1));
+  await writeHeatSidecar(harness, "Heat.cs.srt", Buffer.alloc(2 * 1024 * 1024 + 1));
+  await writeHeatSidecar(harness, "Heat.en.srt", "1\n00:00:01,000 --> 00:00:02,000\nx\n");
   const stream = (await streamsOf(harness, await issue(harness, ADULT), "movie", "tt1")).streams[0]!;
 
+  assert.equal(stream.subtitles?.length, 1);
+  await writeHeatSidecar(harness, "Heat.en.srt", Buffer.alloc(2 * 1024 * 1024 + 1));
   assert.equal((await fetch(stream.subtitles![0]!.url)).status, 404);
 });
 

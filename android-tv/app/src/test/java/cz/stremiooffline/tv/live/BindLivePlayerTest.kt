@@ -227,10 +227,14 @@ class BindLivePlayerTest {
     assertTrue(offered.all { it.detail == "Addon" && "secret" !in it.id })
     assertEquals(LiveResult.Refused, send(LiveAction.Source("gone")))
 
+    // A slow machine plays on for seconds between two commands.
+    send(LiveAction.Pause)
+    val place = state()!!.position
+    assertTrue(place >= 500.0)
     val other = offered.single { it.label == "Harbour 1080p" }
     assertEquals(LiveResult.Accepted, send(LiveAction.Source(other.id)))
     until { api.startedSources.lastOrNull() == "secret1" }
-    assertEquals(500.0, api.startedTimes.last(), 1.0)
+    assertEquals(place, api.startedTimes.last(), 1.0)
     until { state()?.source == other.id }
   }
 

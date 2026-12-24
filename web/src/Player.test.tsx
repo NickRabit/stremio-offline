@@ -622,6 +622,12 @@ describe("Player subtitles after a skip back", () => {
     expect(subtitleSelect()!.value).toBe("off");
   });
 
+  it("offers a start no more subtitles than the server accepts", async () => {
+    const many = Array.from({ length: 120 }, (_, index) => ({ subtitleId: `sub-${index}`, lang: "en", addonName: "Many" }));
+    await render({ subtitles: many as never, subtitleLanguage: "en" });
+    expect(playbackPosts[0]!.subtitleIds).toEqual(many.slice(0, 100).map((item) => item.subtitleId));
+  });
+
   it("does not mount a replay subtitle when the setting is off", async () => {
     await render({ subtitles, subtitleLanguage: "en", skipBackSubtitles: false });
     await openSettings();
@@ -3657,6 +3663,15 @@ describe("Player lost playback session", () => {
     pingStatus = 404;
     pingBody = gone;
     seekGone = true;
+  });
+
+  it("offers the restart no more subtitles than the server accepts", async () => {
+    const many = Array.from({ length: 120 }, (_, index) => ({ subtitleId: `sub-${index}`, lang: "en", addonName: "Many" }));
+    await render({ subtitles: many as never, subtitleLanguage: "en" });
+    await at(42);
+    await fatalHlsError();
+    expect(playbackPosts).toHaveLength(2);
+    expect(playbackPosts[1]!.subtitleIds).toEqual(many.slice(0, 100).map((item) => item.subtitleId));
   });
 
   it("restarts once when hls.js finds the server closed the session", async () => {

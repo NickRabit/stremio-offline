@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { access, chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { access, chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -933,6 +933,38 @@ test("deleting a video deletes its subtitles, not another title's", async () => 
     assert.equal(await exists(path.join(root, "Films/Heat.srt")), false);
     assert.equal(await exists(path.join(root, "Films/Heat.cs.vtt")), false);
     assert.equal(await exists(path.join(root, "Films/Heat 2.srt")), true);
+  });
+});
+
+test("ASS and SSA subtitles follow their video when it is deleted or moved", async () => {
+  await withRoot(["Films/Heat.mkv", "Films/Heat.ass", "Films/Heat.cs.SSA", "Films/Heat 2.ass"], async (root, actions) => {
+    await actions.deleteLibraryItem(`${LIBRARY_ID}/Films/Heat.mkv`);
+    assert.deepEqual((await readdir(path.join(root, "Films"))).sort(), ["Heat 2.ass"]);
+  });
+  await withRoot(["Films/Heat.mkv", "Films/Heat.cs.ass"], async (root, actions) => {
+    await mkdir(path.join(root, "Drama"));
+    await actions.transferLibraryItem(`${LIBRARY_ID}/Films/Heat.mkv`, `${LIBRARY_ID}/Drama`);
+    assert.deepEqual((await readdir(path.join(root, "Drama"))).sort(), ["Heat.cs.ass", "Heat.mkv"]);
+  });
+});
+
+test("a subtitle two videos would both be offered survives the deletion of either", async () => {
+  const files = ["Films/Heat.mkv", "Films/Heat.en.mkv", "Films/Heat.en.srt", "Films/Heat.en.ass", "Films/Heat.cs.srt"];
+  await withRoot(files, async (root, actions) => {
+    await actions.deleteLibraryItem(`${LIBRARY_ID}/Films/Heat.mkv`);
+    assert.deepEqual((await readdir(path.join(root, "Films"))).sort(), ["Heat.en.ass", "Heat.en.mkv", "Heat.en.srt"]);
+  });
+  await withRoot(files, async (root, actions) => {
+    await actions.deleteLibraryItem(`${LIBRARY_ID}/Films/Heat.en.mkv`);
+    assert.deepEqual((await readdir(path.join(root, "Films"))).sort(), ["Heat.cs.srt", "Heat.en.ass", "Heat.en.srt", "Heat.mkv"]);
+  });
+});
+
+test("a subtitle shared with a link to a video survives too", async () => {
+  await withRoot(["Films/Heat.mkv", "Films/Other.mkv", "Films/Heat.en.ass"], async (root, actions) => {
+    await symlink(path.join(root, "Films/Other.mkv"), path.join(root, "Films/Heat.en.mkv"));
+    await actions.deleteLibraryItem(`${LIBRARY_ID}/Films/Heat.mkv`);
+    assert.equal(await exists(path.join(root, "Films/Heat.en.ass")), true);
   });
 });
 
