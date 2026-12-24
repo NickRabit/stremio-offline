@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { configureSecureMode, contentSecurityPolicy, secureMode } from "./secure.js";
+import { once } from "node:events";
+import { mkdtemp, rm } from "node:fs/promises";
+import type { AddressInfo } from "node:net";
+import os from "node:os";
+import path from "node:path";
+import express from "express";
+import { configureSecureMode, contentSecurityPolicy, secureMode, securityHeaders, subtitleRendererPolicy } from "./secure.js";
+import { spawnServer } from "./test-server.js";
 
 test("an instance nobody configured is already secure", () => {
   assert.equal(secureMode(), true);
@@ -23,4 +30,32 @@ test("turned off in settings, remote artwork is allowed again", () => {
     assert.match(contentSecurityPolicy(), /frame-src 'self' https:\/\/www\.youtube-nocookie\.com/);
   }
   finally { configureSecureMode(() => true); }
+});
+
+test("only the worker that draws subtitles may compile WebAssembly, and nothing may evaluate text", async (t) => {
+  const app = express();
+  app.use(securityHeaders());
+  app.use(subtitleRendererPolicy());
+  app.use((_req, res) => { res.end("x"); });
+  const server = app.listen(0, "127.0.0.1");
+  t.after(() => server.close());
+  await once(server, "listening");
+  const policy = async (target: string) => (await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}${target}`)).headers.get("content-security-policy")!;
+
+  const worker = await policy("/assets/ass-renderer-Ab_1-x.js");
+  assert.match(worker, /script-src 'self' 'wasm-unsafe-eval'(;|$)/);
+  assert.equal(worker.replace(" 'wasm-unsafe-eval'", ""), contentSecurityPolicy());
+  for (const target of ["/", "/index.html", "/assets/index-abc.js", "/assets/ass-renderer-a.js/x", "/x/assets/ass-renderer-a.js"]) {
+    assert.equal(await policy(target), contentSecurityPolicy(), target);
+  }
+});
+
+test("the page keeps its own policy also when it answers for a missing worker", async (t) => {
+  const workDir = await mkdtemp(path.join(os.tmpdir(), "page-policy-"));
+  const server = await spawnServer({ DATA_DIR: path.join(workDir, "data"), DOWNLOAD_DIR: path.join(workDir, "downloads"), LIBRARY_AUTO_SCAN: "0", ADDON_AUTO_REFRESH: "0" });
+  t.after(async () => { await server.stop(); await rm(workDir, { recursive: true, force: true }); });
+
+  const missing = await fetch(`${server.base}/assets/ass-renderer-missing.js`);
+  assert.match(missing.headers.get("content-type") ?? "", /html/);
+  assert.doesNotMatch(missing.headers.get("content-security-policy")!, /wasm/);
 });

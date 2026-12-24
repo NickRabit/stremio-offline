@@ -1559,6 +1559,39 @@ test("a playable mp4 with a preferred subtitle stays on direct play", async () =
   await manager.sidecars.stop(started.id);
 });
 
+test("an ASS track is read as it is only for a player that draws it", async () => {
+  const manager = new PlaybackManager(tmp("test-playback-styled")) as any;
+  const tracks = [{ index: 0, codec: "ass", language: "cs" }, { index: 1, codec: "subrip", language: "en" }];
+  manager.inspect = async () => ({
+    container: "mov,mp4,m4a,3gp,3g2,mj2",
+    video: { codec: "h264" }, audio: { codec: "aac" }, duration: 120,
+    audioTracks: [{ index: 0, codec: "aac", language: "en" }], subtitleTracks: tracks, fonts: [{ index: 0, size: 10 }],
+  });
+  const runs: string[][] = [];
+  manager.sidecars.run = async (args: string[], _file: string, _append: boolean, signal: AbortSignal) => { runs.push(args); await whenAborted(signal); };
+  const start = (caps: object, subtitleLanguage: string) => manager.start({ url: "https://cdn.example/movie.mp4" }, { ...playCaps, ...caps }, { subtitleLanguage });
+  const codecOf = (args: string[]) => args.slice(args.indexOf("-c:s"));
+
+  const plain = await start({}, "cs");
+  assert.equal(plain.styled, undefined);
+  while (runs.length < 1) await pause(5);
+  assert.deepEqual(codecOf(runs[0]!), ["-c:s", "webvtt", "-f", "webvtt", "pipe:1"]);
+  assert.equal(runs[0]!.some((arg) => arg.startsWith("-dump_attachment")), false);
+
+  const styled = await start({ styledSubtitles: true }, "cs");
+  assert.deepEqual(styled.styled, { fonts: 1 });
+  assert.match(styled.sidecarUrl, /sidecar\.vtt\?revision=/);
+  while (runs.length < 2) await pause(5);
+  assert.deepEqual(codecOf(runs[1]!), ["-c:s", "copy", "-f", "ass", "-ignore_readorder", "1", "pipe:1"]);
+  assert.ok(runs[1]!.indexOf("-dump_attachment:t:0") >= 0 && runs[1]!.indexOf("-dump_attachment:t:0") < runs[1]!.indexOf("-i"));
+
+  const other = await start({ styledSubtitles: true }, "en");
+  assert.equal(other.styled, undefined);
+  while (runs.length < 3) await pause(5);
+  assert.deepEqual(codecOf(runs[2]!), ["-c:s", "webvtt", "-f", "webvtt", "pipe:1"]);
+  for (const session of [plain, styled, other]) await manager.stop(session.id);
+});
+
 test("an MP4 split into many media boxes starts as a copy for a browser, at once", async () => {
   const manager = new PlaybackManager(tmp("test-playback-split")) as any;
   manager.inspect = async () => ({

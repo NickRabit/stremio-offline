@@ -409,7 +409,25 @@ to two videos in the folder (`Film.en.srt` beside `Film.mkv` and `Film.en.mkv`)
 is offered but never moved or deleted with either.
 
 ASS and SSA subtitles are read whatever they are named and shown as plain text,
-without their drawings, fonts and positions.
+without their fonts and positions.
+
+**Styled subtitles** (Settings → Playback and subtitles, off by default, per
+account) draws them as their author made them instead, with their fonts, colours,
+positions and effects. It works on the web and in the desktop app, for tracks
+inside a file, files beside a library video and files from addons.
+
+- The account's own subtitle appearance does not apply to such a track. A sign
+  belongs to a place in the picture, so it also moves with **Fill screen** and
+  **Zoom**, and the controls do not lift it.
+- Fonts attached to the file are used. A missing font is replaced by Liberation
+  Sans. A track without fonts of its own, in a script that font does not cover
+  (Japanese, Arabic, Thai), stays plain text.
+- Plain text also stays in picture in picture, in the iPhone's native fullscreen,
+  in a browser that cannot draw styled subtitles (the setting is not offered
+  there), and when the drawing fails. The log then says why.
+- After a jump to a part of the film whose subtitles were not read yet, a sign of
+  a track inside the file that began before that place is not drawn. Plain lines
+  have the same limit.
 
 Audio or quality changes restart conversion at the current position. Subtitle
 changes keep video playing; **Off** stops the subtitle reader. If an audio,

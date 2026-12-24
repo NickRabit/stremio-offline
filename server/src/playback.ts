@@ -71,9 +71,11 @@ export interface ClientCapabilities {
   deepColor?: string[];
   /** The player goes to the wanted place by itself when a copied picture has to start before it. */
   startsInside?: boolean;
+  /** The player draws ASS subtitles itself and its account wants them drawn. */
+  styledSubtitles?: boolean;
 }
 
-const CAPABILITY_BOOLEANS = ["h264", "hevc", "hevc10", "vp8", "vp9", "av1", "aac", "mp3", "opus", "vorbis", "ac3", "eac3", "flac", "startsInside"] as const;
+const CAPABILITY_BOOLEANS = ["h264", "hevc", "hevc10", "vp8", "vp9", "av1", "aac", "mp3", "opus", "vorbis", "ac3", "eac3", "flac", "startsInside", "styledSubtitles"] as const;
 const CAPABILITY_LISTS = ["containers", "audioDecode", "audioPassthrough", "subtitles", "deepColor"] as const;
 const CAPABILITY_ENTRY = /^[a-z0-9._-]{1,32}$/;
 const CAPABILITY_LIST_LIMIT = 32;
@@ -174,6 +176,9 @@ export interface PlaybackDescriptor {
   chapters?: PlaybackChapter[];
   playing?: PlaybackFacts;
   sidecarUrl?: string;
+  /** Present when the chosen track is also served as its author wrote it, at the address of the
+   *  sidecar with `sidecar.ass` for its last part. */
+  styled?: { fonts: number };
   /**
    * Whether `url` addresses a playlist rather than the media. The client cannot
    * tell: a proxied source has no extension to read it from, and in direct mode
@@ -1402,7 +1407,7 @@ export class PlaybackManager {
     }
     // The account's conversion is over once its process is gone, not when it was told to end.
     try {
-      await Promise.all([this.sidecars.stop(id), this.kill(session)]);
+      await Promise.all([this.sidecars.stop(id, true), this.kill(session)]);
       this.onStop(id);
       await session.operations.wait();
       await this.kill(session);
@@ -1644,6 +1649,7 @@ export class PlaybackManager {
           : { audioCodec: "aac", audioChannels: 2 }
         : {}),
     };
+    const styled = this.styledRead(session);
     const chapters = session.info?.chapters?.map((chapter) => {
       const title = safeSourceText(chapter.title, session.stream);
       return { start: chapter.start, end: chapter.end, ...(title ? { title } : {}) };
@@ -1658,6 +1664,7 @@ export class PlaybackManager {
       audioTrack: session.audioTrack, subtitleTrack: session.subtitleTrack, quality: session.requestedQuality,
       ...(session.limit !== null ? { limit: session.limit } : {}),
       sidecarUrl: session.subtitleTrack !== null && !this.clientRendersSubtitle(session) ? this.sidecarUrl(session) : undefined,
+      ...(styled ? { styled: { fonts: styled.fonts.length } } : {}),
       copy: copy ? { video: copy.copyVideo, audio: audioCopied } : undefined,
       ...(chapters?.length ? { chapters } : {}),
       ...(Object.values(playing).some((value) => value !== undefined) ? { playing } : {}),
@@ -1665,10 +1672,10 @@ export class PlaybackManager {
     };
   }
 
-  async sidecar(id: string, revision: string | undefined, offset: number, delay = 0, position: number | null = offset) {
+  async sidecar(id: string, revision: string | undefined, offset: number, delay = 0, position: number | null = offset, original = false) {
     const session = this.playing(id);
     if (!session || session.subtitleTrack === null) return undefined;
-    const result = await this.sidecars.readState(id, revision, offset, delay, position);
+    const result = await this.sidecars.readState(id, revision, offset, delay, position, original);
     if (result.state === "not-ready") return undefined;
     if (result.state === "retired") {
       const sidecarUrl = this.sidecarUrl(session);
@@ -1677,6 +1684,11 @@ export class PlaybackManager {
     session.claimed = true;
     session.lastAccess = Date.now();
     return result;
+  }
+
+  async subtitleFont(id: string, index: number) {
+    const session = this.playing(id);
+    return session ? this.sidecars.font(id, index) : undefined;
   }
 
   async sidecarProbe(id: string, revision: string | undefined, offset: number, _delay = 0, position: number | null = offset) {
@@ -1708,6 +1720,7 @@ export class PlaybackManager {
         index,
         Math.max(0, position),
         this.sidecarArgs(session, index),
+        this.styledRead(session),
       );
       return { sidecarUrl: this.sidecarUrl(session), seekId };
     });
@@ -1743,13 +1756,20 @@ export class PlaybackManager {
     const position = Number.isFinite(start)
       ? Math.max(0, Math.min(start, limit))
       : Number.isFinite(limit) ? limit : 0;
-    this.sidecars.ensure(session.id, path.join(this.root, session.id), index, position, this.sidecarArgs(session, index));
+    this.sidecars.ensure(session.id, path.join(this.root, session.id), index, position, this.sidecarArgs(session, index), this.styledRead(session));
+  }
+
+  /** The chosen track read as ASS, for a player that draws it. */
+  private styledRead(session: Session) {
+    if (session.capabilities.styledSubtitles !== true || session.subtitleTrack === null || this.clientRendersSubtitle(session)) return undefined;
+    const track = session.info?.subtitleTracks.find((item) => item.index === session.subtitleTrack);
+    return track?.codec === "ass" ? { fonts: session.info?.fonts ?? [] } : undefined;
   }
 
   private sidecarArgs(session: Session, index: number) {
     const source = this.localUrl(this.proxyPath(session.stream));
     const playlist = isPlaylistSource(session.stream, session.info);
-    return async (start: number) => [
+    return async (start: number, styled: boolean) => [
       "-hide_banner", "-loglevel", "error", "-nostdin",
       // The sidecar reads from the same remote host as the conversion and can lose the
       // connection the same way. Reconnecting keeps the cue timestamps coming without
@@ -1764,7 +1784,7 @@ export class PlaybackManager {
       // Source timestamps keep them aligned whatever the seek actually hit.
       "-copyts", "-start_at_zero",
       "-i", source,
-      "-map", `0:s:${index}`, "-c:s", "webvtt",
+      "-map", `0:s:${index}`, "-c:s", styled ? "copy" : "webvtt",
     ];
   }
 

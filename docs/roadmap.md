@@ -37,8 +37,9 @@ smaller sources away from home (0.7.283), automatic subtitle timing (0.7.287),
 a custom zoom (0.7.293), playing on the television from a phone (0.7.296) and
 watching together (0.8.0) have shipped. On 2026-12-23 the owner asked for the
 designs of the two approved features that remained, NFO files and styled ASS/SSA
-subtitles. Reading NFO files is implemented (0.8.13); writing them and styled
-subtitles are not. The other **Proposed** rows have no order.
+subtitles. Reading NFO files is implemented (0.8.13), and the web and desktop draw
+styled subtitles (0.8.15); writing NFO files and styled subtitles on Android TV are
+not. The other **Proposed** rows have no order.
 The rows marked **Proposed** come from a comparison with Plex, Jellyfin, Emby,
 Stremio and Nuvio on 2026-11-05, extended on 2026-11-18, 2026-11-29 and 2026-12-03 (see
 [Ideas from comparable apps](#ideas-from-comparable-apps)); they have no order
@@ -80,7 +81,7 @@ metadata store, or scheduler for each platform.
 | Proposed | Writing NFO files | Write an `.nfo` file after a match a person confirmed, so it survives a reinstall and Jellyfin or Emby on the same NAS agrees. Approved by the owner on 2026-12-19, off by default; not designed. See [NFO files](#nfo-files). |
 | Implemented | More ratings | Rotten Tomatoes, Metacritic and Letterboxd beside IMDb and TMDB, through MDBList (0.7.215). The key lives in Settings → Services, and the ratings show on web, desktop and Android TV detail. |
 | Implemented | Automatic subtitle timing | A per-account setting, off by default, that times a chosen subtitle to the speech of a library file: the server measures 4 × 5 minutes of the audio once per subtitle, file and audio track, keeps the answer, and serves the subtitle shifted and, for a frame-rate mismatch, stretched. The manual timing stays on top, with Undo for the automatic one. Web and Android TV, 0.7.287. Not yet: addon and media-server sources. See [Subtitles](#subtitles) and [the design](subtitle-sync-spec.md). |
-| In progress | Styled ASS/SSA subtitles | Styled ASS/SSA subtitles with their own fonts, colours and positions. Approved by the owner on 2026-12-19 and designed in three steps: [specification](styled-subtitles-spec.md). The first, ASS files from addons and beside library videos readable as plain text, is implemented; the styling itself follows on the web, then on Android TV. Styling of plain subtitles shipped on the web in 0.7.170 and on Android TV in 0.7.213. See [Subtitles](#subtitles). |
+| In progress | Styled ASS/SSA subtitles | Styled ASS/SSA subtitles with their own fonts, colours and positions. Approved by the owner on 2026-12-19 and designed in three steps: [specification](styled-subtitles-spec.md). ASS files from addons and beside library videos are readable as plain text (0.8.14), and the web and desktop draw them styled when an account turns that on (0.8.15). Android TV waits for a stable release of its library for Media3 1.11. Styling of plain subtitles shipped on the web in 0.7.170 and on Android TV in 0.7.213. See [Subtitles](#subtitles). |
 | Implemented | Night audio on the television | Compression, a dialogue lift and a lower bass channel inside the Android TV player, so a quiet evening needs no server transcode (0.7.213). Not on a track passed through to an amplifier; the row says so. See [Night audio on the television](#night-audio-on-the-television). |
 | Implemented | Home spotlight | A slow slideshow of large pictures at the top of Home from up to three rows the account picks in Settings → Home, a click opening the title, like Stremio's Board Spotlight; web and desktop, never for a child (0.7.229). See [Spotlight](home-spec.md#spotlight). |
 | Implemented | Media keys and lock-screen controls | Play, pause, seek and next/previous episode from the keyboard's media keys, the macOS and Windows media overlays, headphones and the phone's lock screen, with the title and poster shown, through the browser's Media Session API in the web and desktop player (0.7.210). See [Media keys and system controls](playback.md#media-keys-and-system-controls). |
@@ -1062,7 +1063,8 @@ subtitles on 2026-12-19.
   with its own Settings panel.
 - **Styled ASS/SSA subtitles** (Stremio's Smart TV app, November 2026): show
   anime and fansub subtitles with their original fonts, colours and positions
-  instead of flattening them to plain text. Design:
+  instead of flattening them to plain text. A per-account setting, off by
+  default, on the web and desktop since 0.8.15; Android TV is still to come. Design:
   [styled-subtitles-spec.md](styled-subtitles-spec.md).
 
 ### Night audio on the television
