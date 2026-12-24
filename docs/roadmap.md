@@ -111,6 +111,8 @@ metadata store, or scheduler for each platform.
 | Implemented | Android TV launcher and queue | Continue watching appears in the launcher's Play Next row (Android 8 and newer), and the download queue opens on the television. |
 | Implemented | API rate limiting and security scanning | Bursts of API requests are limited per client, and CodeQL with a triaged baseline runs in CI. |
 | In progress | Security assurance and release supply chain | Built, first used by the next release: a scan of the exact published digests on amd64 and arm64 as a release gate, SBOM, provenance, checksums and attestations, and a required certificate pin for the APK. Every workflow action is pinned by commit. Still open: CodeQL for Kotlin, signatures on images and desktop packages where credentials exist, a written threat model and an adversarial release review. No user-facing feature, but it closes the difference between strong application security and a verifiable release. See [Security assurance](#security-assurance-and-release-supply-chain). |
+| Proposed | Roles and library rights | Roles made of rights (Viewer, Downloader, Library manager, Administrator and custom ones), given to an account and changeable for one library, so somebody can look after a library without being an administrator. Changes on media servers build on it. [Specification](roles-permissions-spec.md), part A. |
+| Proposed | Delete, identify and ratings on media servers | Delete with files, identify and refresh on Jellyfin, Emby and Plex where the server and its account allow it, off by default for each connection, then personal ratings. Needs roles and library rights first. [Specification](roles-permissions-spec.md), part B. |
 | Proposed | Platform-enforced quality gates | Protect `main` and release tags, require CI and security checks, separate implementation access from release authority, and require the owner to review changes to the gates themselves. Add changed-code coverage and targeted mutation testing. See [Platform-enforced quality gates](#platform-enforced-quality-gates-and-test-effectiveness). |
 | Proposed | Architecture fitness checks | Enforce a small declared dependency model, important cycles, ownership of persistent-data writes, complexity ratchets for critical components and changes to public API contracts. These are architecture guards, not arbitrary file-size limits. See [Architecture fitness checks](#architecture-fitness-checks). |
 | Implemented | Library file fingerprint | Re-associates metadata, favourites, resume positions, artwork and first-seen dates when a file is moved outside the app, using size, modification time and a partial content hash. [Libraries](libraries.md#files-moved-outside-the-app). |
@@ -1761,7 +1763,7 @@ implements it too. Elsewhere a cheaper implementer with a clear task is enough.
 | Risk | Items | Why |
 | --- | --- | --- |
 | Strongest model throughout | Library bulk rename, guided library split, the system audit and refactoring, send to the television and watch together | Moving files on the NAS together with metadata, favourites and progress must survive a crash and never delete on uncertainty; real-time sync spans three clients. |
-| Strongest model for design and review | Trakt and Simkl, Plex as a media server, NFO files, the remote bitrate cap, notifications, automatic subtitle sync, two-factor sign-in, sign-in security | Tokens and two-way sync conflicts; writes on the NAS; telling LAN from remote; never revealing a title an account or a child may not see; audio alignment that must not make subtitles worse; a second factor or a ban that must never lock the only administrator out, and a client address that must not be taken from a header nobody vouches for. |
+| Strongest model for design and review | Roles and library rights, changes on media servers, Trakt and Simkl, Plex as a media server, NFO files, the remote bitrate cap, notifications, automatic subtitle sync, two-factor sign-in, sign-in security | Tokens and two-way sync conflicts; writes on the NAS; telling LAN from remote; never revealing a title an account or a child may not see; audio alignment that must not make subtitles worse; a second factor or a ban that must never lock the only administrator out, and a client address that must not be taken from a header nobody vouches for. |
 | Cheaper implementer | Finish time, progressive seeking, spoiler-safe Up next, interface scale, more ratings, subtitle styling on the TV, night audio, smarter Home rows, idle screen, collections, Home spotlight, media keys, addon order per resource, what Continue watching opens, subtitles after a skip back, still watching, a second subtitle and audio language, zoom and crop, the smaller player and library extras, episode ratings and season posters, list import |  Contained client or read-only server work with existing patterns to follow. |
 
 ## Engineering health
@@ -2104,6 +2106,9 @@ Recorded follow-ups, not part of this verification block:
 
 - Copying a hand-picked selection of remote items that is not one season or
   one show, and bounding the upstream transfers of a large batch.
+- Delete, identify and refresh on the media server, for accounts with the right.
+  This would replace the read-only rule above; see
+  [roles-permissions-spec.md](roles-permissions-spec.md).
 - App-local manual catalogue matching for unidentified remote items, without
   changing the provider metadata; use the match for enrichment and addon sources.
 

@@ -36,6 +36,7 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.Modifier
 import androidx.compose.runtime.mutableIntStateOf
+import cz.stremiooffline.tv.data.ApiFailure
 import cz.stremiooffline.tv.data.MetaDto
 import cz.stremiooffline.tv.data.LibraryDto
 import cz.stremiooffline.tv.data.DownloadTargetSettingsDto
@@ -1452,6 +1453,61 @@ class CatalogDetailTest {
     compose.mainClock.advanceTimeBy(30_000)
     compose.waitForIdle()
     compose.onNodeWithTag(TagCatalogSources).assertTextEquals("Sources · 1")
+  }
+
+  @Test
+  fun `a film whose only addon failed says so, and Play asks it again`() {
+    val api = FakeTvApi()
+    api.settingsValue = settings()
+    api.streamsValues["movie:tt1"] = listOf(stream("s1"))
+    api.streamFailures["movie:tt1"] = ApiFailure.Generic
+    mount(api, movieArgs())
+    compose.waitForIdle()
+    compose.onNodeWithTag(TagCatalogMessage).assertTextEquals("The sources could not be loaded.")
+
+    // The server is there, so nothing asks again on its own.
+    val asked = api.streamsRequests.size
+    compose.mainClock.advanceTimeBy(30_000)
+    compose.waitForIdle()
+    assertEquals(asked, api.streamsRequests.size)
+
+    api.streamFailures.clear()
+    compose.onNodeWithTag(TagCatalogPrimary).performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+    press(Key.DirectionCenter)
+    compose.waitForIdle()
+    compose.onNodeWithTag(TagCatalogSources).assertTextEquals("Sources · 1")
+  }
+
+  @Test
+  fun `a message from one addon does not hide that another one failed`() {
+    val api = FakeTvApi()
+    api.settingsValue = settings()
+    twoAddons("a1", "b1", api)
+    api.addonStreams["movie:tt1|alpha"] = listOf(stream("n1", playable = false, kind = "unsupported", title = "Sign in first"))
+    api.streamFailures["movie:tt1|beta"] = ApiFailure.Generic
+    mount(api, movieArgs())
+    compose.waitForIdle()
+    compose.onNodeWithTag(TagCatalogMessage).assertTextEquals("The sources could not be loaded.")
+  }
+
+  @Test
+  fun `a media server copy is renewed though every addon failed`() {
+    val api = FakeTvApi()
+    api.settingsValue = settings()
+    api.streamFailures["movie:tt1"] = ApiFailure.Generic
+    api.remoteLibrariesValue = listOf(RemoteLibraryDto(id = "rlibA", name = "Filmy", provider = "jellyfin"))
+    fun copy(id: String) = stream(id).copy(stableKey = "keyR", remoteItem = RemoteItemContext(libraryId = "rlibA", itemId = "i1"))
+    api.remoteMatchValues["rlibA|movie|tt1"] = listOf(copy("r1"))
+    mount(api, movieArgs())
+    compose.waitForIdle()
+
+    api.remoteMatchValues["rlibA|movie|tt1"] = listOf(copy("r2"))
+    standby(70)
+    compose.waitUntil(5_000) { api.remoteMatchRequests.size == 2 }
+    compose.waitForIdle()
+    focusOn(TagCatalogPrimary)
+    press(Key.DirectionCenter)
+    assertEquals("r2", played.single().sourceId)
   }
 
   @Test
