@@ -1094,6 +1094,7 @@ export const it: Catalog = {
   "onboarding.title": "Aggiungi il tuo primo componente aggiuntivo Stremio",
   "onboarding.text": "L'app necessita di almeno un manifest del catalogo. I manifest di origine possono essere aggiunti separatamente.",
   "onboarding.action": "Aggiungi un manifest",
+  "onboarding.noneTitle": "Ancora niente da sfogliare",
   "onboarding.noneGranted": "Nessun componente aggiuntivo è stato ancora reso disponibile per questo account. Un amministratore decide quali può utilizzare.",
   "library.eyebrow": "BIBLIOTECA",
   "library.title": "Le tue librerie",

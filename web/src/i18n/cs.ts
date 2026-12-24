@@ -1159,6 +1159,7 @@ export const cs: Catalog = {
   "onboarding.title": "Přidejte první Stremio doplněk",
   "onboarding.text": "Aplikace potřebuje aspoň jeden katalogový manifest. Zdrojové manifesty můžete přidat zvlášť.",
   "onboarding.action": "Přidat manifest",
+  "onboarding.noneTitle": "Zatím tu není co procházet",
   "onboarding.noneGranted": "Tomuhle účtu zatím nebyl zpřístupněn žádný doplněk. Které smí používat, určuje administrátor.",
 
   // Knihovna.

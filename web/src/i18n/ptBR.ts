@@ -1094,6 +1094,7 @@ export const ptBR: Catalog = {
   "onboarding.title": "Adicione seu primeiro complemento Stremio",
   "onboarding.text": "O aplicativo precisa de pelo menos um manifesto de catálogo. Os manifestos de origem podem ser adicionados separadamente.",
   "onboarding.action": "Adicionar um manifesto",
+  "onboarding.noneTitle": "Ainda não há nada para explorar",
   "onboarding.noneGranted": "Nenhum complemento foi disponibilizado para esta conta ainda. Um administrador decide quais pode usar.",
   "library.eyebrow": "BIBLIOTECA",
   "library.title": "Suas bibliotecas",

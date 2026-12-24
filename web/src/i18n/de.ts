@@ -1094,6 +1094,7 @@ export const de: Catalog = {
   "onboarding.title": "Fügen Sie Ihr erstes Stremio-Add-on hinzu",
   "onboarding.text": "Die App benötigt mindestens ein Katalogmanifest. Quellmanifeste können separat hinzugefügt werden.",
   "onboarding.action": "Fügen Sie ein Manifest hinzu",
+  "onboarding.noneTitle": "Noch nichts zum Stöbern",
   "onboarding.noneGranted": "Für dieses Konto wurde noch kein Add-on zur Verfügung gestellt. Ein Administrator entscheidet, welche er verwenden darf.",
   "library.eyebrow": "BIBLIOTHEK",
   "library.title": "Deine Bibliotheken",
