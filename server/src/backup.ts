@@ -381,9 +381,9 @@ function parseLibrary(raw: unknown): BackupLibrary {
  *  another machine restores instead of failing. The list of what had to move is returned for
  *  the response and the log. */
 export function remapBackupLibraries(
-  backup: Omit<SettingsBackup, "exportedAt">,
+  backup: Omit<SettingsBackup, "exportedAt"> & { exportedAt?: string },
   libraries: LibraryRecord[],
-): Omit<SettingsBackup, "exportedAt"> & { remaps: LibraryRemap[] } {
+): Omit<SettingsBackup, "exportedAt"> & { exportedAt?: string; remaps: LibraryRemap[] } {
   const local = new Map<string, LibraryRecord | undefined>();
   const resolve = (id: string) => {
     if (!local.has(id)) {

@@ -745,7 +745,16 @@ export interface SettingsBackup {
   mediaServers?: SettingsBackupMediaServers;
   addons: Array<{ manifestUrl: string; role: Addon["role"]; enabled: boolean; globalSearch: boolean; showOnHome?: boolean; homeCatalogs?: string[]; addedAt: string; downloadSettings: AddonDownloadSettings }>;
 }
-export type NotificationKind = "episode.released" | "episode.downloaded" | "download.completed" | "download.failed" | "follow.attention" | "queue.finished" | "queue.halted" | "queue.resumed"
+/** What importing a settings file would change; names only, never a value. */
+export interface SettingsImportPreview {
+  exportedAt?: string;
+  settings: string[];
+  addons: { added: string[]; removed: string[]; changed: string[]; reordered: boolean };
+  missing: string[];
+  newRules: number;
+  mediaServers?: { before: string[]; after: string[] };
+}
+export type NotificationKind = "episode.released" | "episode.downloaded" | "download.completed" | "download.failed" | "follow.attention" | "queue.finished" | "queue.halted" | "queue.resumed" | "backup.failed"
   | "security.admins" | "security.twoFactorWeakened" | "security.adminSignIn" | "security.passwordEnvReset"
   | "security.signInBan" | "security.signInBurst" | "security.newAdminAddress";
 export interface NotificationPrefs { events: Record<NotificationKind, boolean>; allAccounts: boolean; quiet: { from: string; to: string } | null }

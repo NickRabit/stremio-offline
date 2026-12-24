@@ -70,6 +70,7 @@ delivery, never stored rendered.
 | `follow.attention` — an automatic download of a follow needs the owner (rules below) | on | follow owner | as `episode.released` | yes |
 | `queue.finished` — the existing drain | off | as `drainFor` | — | counts only |
 | `queue.halted` / `queue.resumed` | on for administrators | administrators | role still admin | no |
+| `backup.failed` — a scheduled server backup failed; once per outage, which a good backup ends, so the repeated attempts stay quiet. Folded and held by quiet hours like the ordinary kinds | on for administrators | administrators | role still admin | no |
 | `security.admins`, `security.twoFactorWeakened`, `security.adminSignIn`, `security.passwordEnvReset` — a security change on an administrator account (see [Security alerts](#security-alerts-for-administrators)) | always on for administrators, cannot be switched off | every administrator | role still admin | no, and never an account name |
 | `security.signInBan` — an automatic source ban; `security.signInBurst` — ten verified failures from one source within ten minutes, at most once per source per hour; `security.newAdminAddress` — an administrator signed in from an address not seen for that account in 30 days (see [Sign-in security](users.md#sign-in-security)) | on for administrators, each can be switched off | every administrator | role still admin | no: a generic sentence with a count, never an address, name or device |
 

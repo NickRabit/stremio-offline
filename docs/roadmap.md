@@ -628,16 +628,13 @@ feature can now build on this storage.
 ### Backups
 
 The server backs itself up on a schedule while it runs, and the settings export can
-be locked with a password or made without secrets (0.8.8). What would make it better,
-in this order:
+be locked with a password or made without secrets (0.8.8). Administrators are told when
+a scheduled backup fails, and an import first shows what it would change (0.8.39). What
+would make it better, in this order:
 
-1. **Say when a backup failed.** The settings page shows it, but nobody opens that
-   page. Use the existing administrator notifications.
-2. **Restore from the app.** Pick a backup, check its version and database, take a
+1. **Restore from the app.** Pick a backup, check its version and database, take a
    safety copy of what is there, and restart into it. Restoring is a manual copy today.
-3. **Look before importing settings.** Show what an import would change before
-   anything is written.
-4. **Download a backup** as one encrypted file, for servers without another disk. It
+2. **Download a backup** as one encrypted file, for servers without another disk. It
    needs a streamed archive, because the export's format encrypts in memory.
 
 ### Major dependency updates
@@ -1930,7 +1927,7 @@ Deliver in these boundaries:
    replacement and cleanup; metadata binding after an external rename or a
    vanished file. Explicit preconditions, no swallowed errors, no success shown
    for a failure, and a domain-layer regression test for each case found.
-5. **Backup scope, written down.** *(Guide shipped as [backup.md](backup.md), online backups and the locked and secret-free export in 0.8.8; the settings import preview is still open, see [Backups](#backups).)* `backup.ts` exports settings and addons and
+5. **Backup scope, written down.** *(Guide shipped as [backup.md](backup.md), online backups and the locked and secret-free export in 0.8.8; the settings import preview in 0.8.39.)* `backup.ts` exports settings and addons and
    remaps library roots; it deliberately carries neither accounts nor media.
    Document which state must be preserved (favourites, resume state, metadata
    bindings, download settings), which is verified rebuildable cache, and how

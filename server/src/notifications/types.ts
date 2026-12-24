@@ -11,7 +11,7 @@ const SECURITY_NEW_ADMIN_ADDRESS = `security.newAdminAddress`;
 
 export const NOTIFICATION_KINDS = [
   "episode.released", "episode.downloaded", DOWNLOAD_COMPLETED, DOWNLOAD_FAILED,
-  "follow.attention", "queue.finished", "queue.halted", "queue.resumed",
+  "follow.attention", "queue.finished", "queue.halted", "queue.resumed", "backup.failed",
   SECURITY_ADMINS, SECURITY_TWO_FACTOR_WEAKENED, SECURITY_ADMIN_SIGN_IN, SECURITY_PASSWORD_ENV_RESET,
   SECURITY_SIGN_IN_BAN, SECURITY_SIGN_IN_BURST, SECURITY_NEW_ADMIN_ADDRESS,
 ] as const;
@@ -25,7 +25,7 @@ export const ALWAYS_ON_KINDS: ReadonlySet<NotificationKind> = new Set([
 ]);
 /** Kinds only an administrator may receive or switch on. */
 export const ADMIN_KINDS: ReadonlySet<NotificationKind> = new Set([
-  "queue.halted", "queue.resumed", SECURITY_SIGN_IN_BAN, SECURITY_SIGN_IN_BURST, SECURITY_NEW_ADMIN_ADDRESS,
+  "queue.halted", "queue.resumed", "backup.failed", SECURITY_SIGN_IN_BAN, SECURITY_SIGN_IN_BURST, SECURITY_NEW_ADMIN_ADDRESS,
   ...ALWAYS_ON_KINDS,
 ]);
 /** Kinds that bypass the folding delay and quiet hours. */
@@ -75,6 +75,7 @@ export function recipientsFor(
   if (
     kind === "queue.halted"
     || kind === "queue.resumed"
+    || kind === "backup.failed"
     || kind === SECURITY_SIGN_IN_BAN
     || kind === SECURITY_SIGN_IN_BURST
     || kind === SECURITY_NEW_ADMIN_ADDRESS
