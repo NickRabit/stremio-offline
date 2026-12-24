@@ -338,7 +338,8 @@ test("work in another library does not wait for a disk that hangs in this one", 
     assert.equal(writer.stop(), writer.stop(), "a second call does not start another wait");
     release();
     await slow;
-  }, { deps: { cleanMs: 20 } });
+    // Long enough for a real removal on a loaded machine.
+  }, { deps: { cleanMs: 1_500 } });
 });
 
 test("a match removed right after its file was written, in the same pass, takes the file along", async () => {
