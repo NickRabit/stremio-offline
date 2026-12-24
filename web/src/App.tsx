@@ -5007,7 +5007,7 @@ export function App() {
           or the tab that is open lives inside, and unmounting would land Back above it. */}
       <ViewBoundary resetKey={view}>{() => (!catalogueDetail || view === "library" || view === "lists" || view === "following") && <>
       {view === "home" && buildKnown && !restricted && <Home jobs={downloads} addons={addons} libraries={libraries} onShowDownloads={() => requestView("downloads")} onAction={homeAction} admin={admin} onOpenLibrary={() => requestView("library")}
-        rows={home.rows} order={home.order} shape={settings.homeTileShape} onToggleShape={() => void toggleShape("homeTileShape")}
+        rows={home.rows} order={home.order} visit={home.visit} shape={settings.homeTileShape} onToggleShape={() => void toggleShape("homeTileShape")}
         onRetry={(row) => home.refresh([row])} onShowAll={homeShowAll} onPlay={homePlay} onOpenCatalogue={homeOpen}
         onShuffle={(row, shuffle) => home.refresh([row], { shuffle })} onVisible={home.reveal} onOpenCatalog={(row) => { const pick = parseHomeCatalogRowId(row); if (pick) resetCatalog(pick); }}
         onReveal={revealInLibrary} onForgotten={refreshPersonal} onError={fail} resumePlays={settings.resumeOpen === "play"}

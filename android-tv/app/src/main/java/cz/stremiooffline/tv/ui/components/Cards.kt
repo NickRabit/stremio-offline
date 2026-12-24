@@ -85,6 +85,9 @@ const val TagCardPlaceholder = "card_placeholder"
  *  not clipped by the row or grid it lives in. */
 val CardRowInset = 24.dp
 
+val PosterCardWidth = 110.dp
+val WideCardWidth = 190.dp
+
 /** A 110x165 poster card: the image or a gradient, a title in the lower part, an optional bar. */
 @Composable
 fun PosterCard(
@@ -113,7 +116,7 @@ fun PosterCard(
       onClick = onClick,
       onLongClick = onLongClick,
       modifier = Modifier
-        .size(110.dp, 165.dp)
+        .size(PosterCardWidth, 165.dp)
         .then(if (cardTag != null) Modifier.testTag(cardTag) else Modifier)
         .onFocusChanged { focused = it.isFocused },
       shape = ClickableSurfaceDefaults.shape(shape = shape),
@@ -342,7 +345,7 @@ fun WideCard(
       onClick = onClick,
       onLongClick = onLongClick,
       modifier = Modifier
-        .size(190.dp, 107.dp)
+        .size(WideCardWidth, 107.dp)
         .then(if (cardTag != null) Modifier.testTag(cardTag) else Modifier)
         .then(if (completed) Modifier.semantics { this[WideCardCompletedKey] = true } else Modifier)
         .onFocusChanged { focused = it.isFocused },
