@@ -22,7 +22,7 @@ interface RenderState {
 
 let root: Root;
 let host: HTMLDivElement;
-let props: { filter: string; active: boolean };
+let props: { filter: string; active: boolean; keyOf?: (item: string) => string; incomplete?: (item: string) => boolean };
 let current: PagedList<string, string>;
 let pending: Pending[];
 let fetchPage: ReturnType<typeof vi.fn<(filter: string, skip: number) => Promise<Page<string>>>>;
@@ -35,6 +35,8 @@ function Harness() {
     active: props.active,
     fetchPage,
     onError,
+    keyOf: props.keyOf,
+    incomplete: props.incomplete,
   });
   renders.push({
     filter: props.filter,
@@ -122,6 +124,67 @@ describe("usePagedList", () => {
     expect([current.busy, current.failed]).toEqual([true, false]);
     await answer("A", 0, { items: [], total: 0 });
     expect([current.busy, current.failed]).toEqual([false, false]);
+  });
+
+  it("reads an incomplete list again a few times, quietly, and keeps its cards", async () => {
+    vi.useFakeTimers();
+    try {
+      props = { ...props, incomplete: (item) => item.endsWith("?") };
+      await mount();
+      await answer("A", 0, { items: ["a1?"], total: 1 });
+      await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+      expect(fetchPage).toHaveBeenCalledTimes(2);
+      await reject("A", 0, new Error("away"));
+      expect([current.items, current.failed, onError.mock.calls.length]).toEqual([["a1?"], false, 0]);
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+      await answer("A", 0, { items: ["a1"], total: 1 });
+      expect(current.items).toEqual(["a1"]);
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      expect(fetchPage).toHaveBeenCalledTimes(3);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("draws no card twice when the list moved before its next page", async () => {
+    props = { ...props, keyOf: (item) => item };
+    await mount();
+    await answer("A", 0, { items: ["a1", "a2"], total: 4 });
+    await act(async () => { void current.loadMore(); });
+    await answer("A", 2, { items: ["a2", "a3"], total: 5 });
+    expect(current.items).toEqual(["a1", "a2", "a3"]);
+    await answer("A", 0, { items: ["a0", "a1"], total: 5 });
+    await answer("A", 2, { items: ["a2", "a3"], total: 5 });
+    expect(current.items).toEqual(["a0", "a1", "a2", "a3"]);
+    await act(async () => { void current.loadMore(); });
+    await answer("A", 4, { items: ["a4"], total: 5 });
+    expect([current.items.length, current.hasMore, current.busy]).toEqual([5, false, false]);
+  });
+
+  it("brings back as many cards as were shown when the pages of a refresh overlap", async () => {
+    props = { ...props, keyOf: (item) => item };
+    await mount();
+    await answer("A", 0, { items: ["a1", "a2"], total: 4 });
+    await act(async () => { void current.loadMore(); });
+    await answer("A", 2, { items: ["a3", "a4"], total: 4 });
+    await act(async () => { void current.refresh(); });
+    await answer("A", 0, { items: ["a1", "a2"], total: 5 });
+    await answer("A", 2, { items: ["a2", "a3"], total: 5 });
+    await answer("A", 4, { items: ["a4"], total: 5 });
+    expect(current.items).toEqual(["a1", "a2", "a3", "a4"]);
+  });
+
+  it("lets the reader's next page go first when a re-read was planned", async () => {
+    vi.useFakeTimers();
+    try {
+      props = { ...props, incomplete: () => true };
+      await mount();
+      await answer("A", 0, { items: ["a1"], total: 2 });
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_999); });
+      await act(async () => { void current.loadMore(); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+      expect(fetchPage).toHaveBeenCalledTimes(2);
+      await answer("A", 1, { items: ["a2"], total: 2 });
+      expect(current.items).toEqual(["a1", "a2"]);
+    } finally { vi.useRealTimers(); }
   });
 
   it("keeps loading until the current filter answers", async () => {

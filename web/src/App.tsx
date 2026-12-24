@@ -71,7 +71,7 @@ import { emptyViews, mergeEarlyCatalog, prefsFor, pushRecentCatalog, scopeOf, wi
 import { StartReads } from "./start-reads";
 import { ArtworkProximity } from "./artwork-proximity";
 import { Empty, Nav, Onboarding } from "./app-chrome";
-import { FavoritesView } from "./FavoritesView";
+import { FavoritesView, favoriteKey } from "./FavoritesView";
 import { CatalogueTitleDetail, catalogueStreamId, type CatalogueDetailTarget } from "./CatalogueTitleDetail";
 import { AddonRowView } from "./AddonRowView";
 import { DetailRatings, ratingsFrom } from "./detail-copy";
@@ -208,6 +208,8 @@ const legacyLibraryView = (): LibraryViewPrefs | null => {
   } catch { return null; }
 };
 const forgetLegacy = () => { try { for (const key of LEGACY_KEYS) localStorage.removeItem(`library-${key}`); } catch { /* storage may be unavailable */ } };
+
+const withoutPictures = (item: { poster?: string; wide?: string }): boolean => !item.poster || !item.wide;
 
 export type View = "home" | "catalog" | "library" | "search" | "resume" | "favorites" | "following" | "lists" | "downloads" | "stats" | "settings";
 const KNOWN_VIEWS: readonly View[] = ["home", "catalog", "library", "search", "resume", "favorites", "following", "lists", "downloads", "stats", "settings"];
@@ -1352,12 +1354,16 @@ export function App() {
     filter: favoritesFilter,
     active: ready && view === "favorites",
     fetchPage: (filter, skip) => api.favoritesList({ filter, skip, limit: 60 }),
+    keyOf: favoriteKey,
+    incomplete: withoutPictures,
     onError: fail,
   });
   const resumeList = usePagedList({
     filter: resumeFilter,
     active: ready && view === "resume",
     fetchPage: (filter, skip) => api.resumeList({ filter, skip, limit: 60 }),
+    keyOf: (card) => card.key,
+    incomplete: withoutPictures,
     onError: fail,
   });
   const {
