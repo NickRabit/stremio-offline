@@ -151,7 +151,27 @@ describe("usePagedList", () => {
     await act(async () => { void current.loadMore(); });
     await answer("A", 2, { items: ["a2", "a3"], total: 5 });
     expect(current.items).toEqual(["a1", "a2", "a3"]);
-    expect(current.hasMore).toBe(true);
+    await answer("A", 0, { items: ["a0", "a1"], total: 5 });
+    await answer("A", 2, { items: ["a2", "a3"], total: 5 });
+    expect(current.items).toEqual(["a0", "a1", "a2", "a3"]);
+    await act(async () => { void current.loadMore(); });
+    await answer("A", 4, { items: ["a4"], total: 5 });
+    expect([current.items.length, current.hasMore, current.busy]).toEqual([5, false, false]);
+  });
+
+  it("lets the reader's next page go first when a re-read was planned", async () => {
+    vi.useFakeTimers();
+    try {
+      props = { ...props, incomplete: () => true };
+      await mount();
+      await answer("A", 0, { items: ["a1"], total: 2 });
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_999); });
+      await act(async () => { void current.loadMore(); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+      expect(fetchPage).toHaveBeenCalledTimes(2);
+      await answer("A", 1, { items: ["a2"], total: 2 });
+      expect(current.items).toEqual(["a1", "a2"]);
+    } finally { vi.useRealTimers(); }
   });
 
   it("keeps loading until the current filter answers", async () => {

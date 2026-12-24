@@ -68,6 +68,12 @@ export function usePagedList<T, F>(options: {
   const incompleteRef = useRef(options.incomplete);
   incompleteRef.current = options.incomplete;
   const completions = useRef(0);
+  const completionTimer = useRef<number>(undefined);
+  const unique = (items: T[]): T[] => {
+    const keyOf = keyOfRef.current;
+    return keyOf ? [...new Map(items.map((item) => [keyOf(item), item])).values()] : items;
+  };
+  const movedRef = useRef(false);
   const generationRef = useRef(0);
   const loadMoreGenerationRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
@@ -82,6 +88,8 @@ export function usePagedList<T, F>(options: {
 
   const firstPage = useCallback((wantedFilter: F, keepItems: boolean, quiet = false): Promise<void> => {
     if (!activeRef.current) return Promise.resolve();
+    // The reader's own reading takes the place of the one planned for the pictures.
+    clearTimeout(completionTimer.current);
     const generation = ++generationRef.current;
     loadMoreGenerationRef.current = null;
     const shown = storedRef.current;
@@ -98,7 +106,7 @@ export function usePagedList<T, F>(options: {
         items.push(...next.items);
         total = next.total;
       }
-      return { items, total };
+      return { items: unique(items), total };
     };
     setStored((current) => ({
       filter: wantedFilter,
@@ -154,12 +162,19 @@ export function usePagedList<T, F>(options: {
     const delay = COMPLETE_AFTER_MS[completions.current];
     if (!active || delay === undefined || stored.busy || stored.loadingMore) return;
     if (!incompleteRef.current || !stored.items.some(incompleteRef.current)) return;
-    const timer = window.setTimeout(() => {
+    clearTimeout(completionTimer.current);
+    const timer = completionTimer.current = window.setTimeout(() => {
       completions.current += 1;
       void firstPage(filterRef.current, true, true);
     }, delay);
     return () => window.clearTimeout(timer);
   }, [active, stored.busy, stored.loadingMore, stored.items, firstPage]);
+
+  useEffect(() => {
+    if (!movedRef.current || stored.busy || stored.loadingMore) return;
+    movedRef.current = false;
+    if (active) void firstPage(filterRef.current, true, true);
+  }, [active, stored, firstPage]);
 
   const refresh = useCallback(() => firstPage(filterRef.current, true), [firstPage]);
 
@@ -176,6 +191,7 @@ export function usePagedList<T, F>(options: {
       || loadMoreGenerationRef.current !== null
       || current.items.length >= current.total
     ) return Promise.resolve();
+    clearTimeout(completionTimer.current);
     loadMoreGenerationRef.current = generation;
     const skip = current.items.length;
     setStored((value) => ({ ...value, loadingMore: true }));
@@ -185,15 +201,19 @@ export function usePagedList<T, F>(options: {
         loadMoreGenerationRef.current = null;
         setStored((value) => {
           if (!mountedRef.current || generation !== generationRef.current) return value;
-          const keyOf = keyOfRef.current;
-          const known = new Set(keyOf ? value.items.map(keyOf) : []);
           return {
             ...value,
-            items: [...value.items, ...page.items.filter((item) => !keyOf || !known.has(keyOf(item)))],
+            items: unique([...value.items, ...page.items]),
             total: page.total,
             loadingMore: false,
           };
         });
+        // The list moved between the two pages: a card may be missing above, and the next page
+        // would be counted from the wrong place.
+        if (keyOfRef.current && (page.total !== current.total
+          || unique([...current.items, ...page.items]).length < current.items.length + page.items.length)) {
+          movedRef.current = true;
+        }
       },
       (error: unknown) => {
         if (!mountedRef.current || generation !== generationRef.current) return;

@@ -16,13 +16,15 @@ export function Onboarding({ onOpen }: { onOpen: () => void }) { return <div cla
  *  list, so a page that failed waits for the button instead of being asked for again and again. */
 export function LoadMore({ count, busy, loading, onLoad }: { count: number; busy: boolean; loading: boolean; onLoad: () => void }) {
   const end = useRef<HTMLDivElement>(null);
+  const asked = useRef(-1);
   const load = useRef(onLoad);
   load.current = onLoad;
   useEffect(() => {
-    if (busy || !end.current || typeof IntersectionObserver === "undefined") return;
+    if (busy || asked.current === count || !end.current || typeof IntersectionObserver === "undefined") return;
     const observer = new IntersectionObserver((entries) => {
       if (!entries.some((entry) => entry.isIntersecting)) return;
       observer.disconnect();
+      asked.current = count;
       load.current();
     }, { rootMargin: "600px" });
     observer.observe(end.current);

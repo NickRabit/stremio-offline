@@ -31,13 +31,14 @@ afterEach(() => {
 
 it("asks once for every length of the list and leaves a failed page to the button", async () => {
   const onLoad = vi.fn();
-  const render = (count: number, loading = false) => act(async () => {
-    root.render(<LoadMore count={count} busy={false} loading={loading} onLoad={onLoad}/>);
+  const render = (count: number, loading = false, busy = false) => act(async () => {
+    root.render(<LoadMore count={count} busy={busy} loading={loading} onLoad={onLoad}/>);
   });
   await render(60);
   near.at(-1)!();
   expect(onLoad).toHaveBeenCalledTimes(1);
   await render(60, true);
+  await render(60, false, true);
   await render(60);
   near.forEach((run) => run());
   expect(onLoad).toHaveBeenCalledTimes(1);
