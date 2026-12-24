@@ -1804,7 +1804,7 @@ export const es: Catalog = {
   "tvAddon.reveal": "Mostrar enlace",
   "tvAddon.revealTitle": "Mostrar el enlace para la TV",
   "tvAddon.revealHint": "Confirma con tu contraseña. El enlace sigue siendo el mismo, así que nada cambia en los dispositivos que lo usan.",
-  "tvAddon.synced": "Cualquiera que reciba esta URL, incluso mediante la sincronización de cuenta de Stremio o Nuvio, puede reproducir lo que ve este perfil. Crear o renovar el enlace no lo instala; cópialo en la aplicación tú mismo. Puedes volver a mostrarla más tarde con tu contraseña; mostrarla no la cambia.",
+  "tvAddon.synced": "Cualquiera que reciba esta URL, incluso mediante la sincronización de cuenta de Stremio o Nuvio, puede reproducir lo que ve este perfil. Lo que se reproduzca allí aparecerá en «Seguir viendo» de este perfil. Crear o renovar el enlace no lo instala; cópialo en la aplicación tú mismo. Puedes volver a mostrarla más tarde con tu contraseña; mostrarla no la cambia.",
   "settings.localLibrariesTitle": "Bibliotecas locales",
   "settings.autosave": "La mayoría de los cambios se guardan al instante",
   "settings.lead": "Almacenamiento, descargas, la biblioteca y cómo se inicia el reproductor.",

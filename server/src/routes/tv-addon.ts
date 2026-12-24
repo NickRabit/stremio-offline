@@ -59,6 +59,8 @@ import { clientAddress } from "../client-address.js";
 import type { VerifyAccount } from "./auth.js";
 import { asyncRoute, type RouteContext } from "./context.js";
 import type { HomeBuilder } from "./home.js";
+import type { StoredProgress, WatchedMarker } from "../store.js";
+import { PROGRESS_DONE, PROGRESS_MIN_SECONDS, type PersonalApi, type ProgressReport } from "./personal.js";
 
 const ADDON_MOVIE_ID = /^tt\d{1,10}$/;
 const ADDON_SERIES_ID = /^(tt\d{1,10}):(\d{1,4}):(\d{1,4})$/;
@@ -72,7 +74,7 @@ const ADDON_CATALOGUE_SOURCE = /^[A-Za-z0-9_.:%-]+$/;
 const ADDON_TICKET_ID = /^[A-Za-z0-9_-]{43}$/;
 const ADDON_BEARER = /^usr_[a-f0-9]{8}\.[A-Za-z0-9_-]{43}$/;
 /** The paths under a link that count as using it. */
-const ADDON_USE_PATH = /^\/(manifest\.json|catalog\/|meta\/|stream\/)/;
+const ADDON_USE_PATH = /^\/(manifest\.json|catalog\/|meta\/|stream\/|player\/)/;
 /** The only hash the protocol's subtitle addons know; anything else is not passed on. */
 const OPENSUBTITLES_HASH = /^[0-9a-f]{16}$/i;
 const ADDON_TICKET_TTL_MS = 12 * 60 * 60_000;
@@ -84,6 +86,13 @@ const ADDON_SOURCE_LOOKUP_LIMIT = 120;
 /** Rows, searches and details. A client may ask for every row again each time its board opens,
  *  and one search asks every searchable row at once. */
 const ADDON_LOOKUP_LIMIT = 300;
+/** Player events: a start, a pause, a stop or a settled seek. */
+const ADDON_PLAYER_EVENT_LIMIT = 120;
+/** Nuvio waits ten seconds for each event before it sends the next one. */
+const ADDON_PLAYER_TITLE_DEADLINE_MS = 8_000;
+/** A client opens a film where it remembers it, sometimes at zero first and then with a jump. */
+const ADDON_PLAYER_SETTLE_MS = 60_000;
+const ADDON_PLAY_LIMIT = 10_000;
 /** At most this many pages of one series' episodes (100 each) are read for one detail. */
 const REMOTE_EPISODE_PAGE_LIMIT = 50;
 /** Remote titles remembered by IMDb id for the source lookup that follows a row. */
@@ -519,6 +528,7 @@ export interface TvAddonDeps extends RouteContext {
   /** The account's password and code check with its failure record (`registerAuthRoutes`). */
   verifyAccount: VerifyAccount;
   home: HomeBuilder;
+  recordProgress: PersonalApi["recordProgress"];
   actAsInstallation(req: express.Request, bearer: string): UserRecord | undefined;
   libraryTarget(value: string, viewer: Viewer | undefined): Promise<string>;
   nestedHidden(library: LibraryRecord, relative: string, viewer: Viewer | undefined): boolean;
@@ -545,6 +555,8 @@ export interface TvAddonDeps extends RouteContext {
   lookups?: AddonLookupLimiter;
   /** Opening a title has its own budget: a search across many rows must not close the film. */
   sourceLookups?: AddonLookupLimiter;
+  playerEvents?: AddonLookupLimiter;
+  playerClock?: () => number;
   /** The remote poster budget, separate from `lookups` (tests pass their own). */
   remoteArtLookups?: AddonLookupLimiter;
   /** Titles a remote row showed under an IMDb id, so the source lookup for that id can ask
@@ -933,6 +945,8 @@ const manifestFor = (catalogs: TvManifestCatalog[], addons: AddonRecord[], base:
   const mirror = mirrorMetadata(addons);
   const metaIdPrefixes = [...new Set(["soff:", "soffr:", ...mirror.prefixes])];
   const idPrefixes = [...new Set(["tt", ...metaIdPrefixes])];
+  // A media-server title keeps its position on its own server, which the link does not write to.
+  const playerIdPrefixes = idPrefixes.filter((prefix) => prefix !== "soffr:");
   return {
     id: "community.stremio-offline.local",
     version: build.version,
@@ -943,6 +957,7 @@ const manifestFor = (catalogs: TvManifestCatalog[], addons: AddonRecord[], base:
       "catalog",
       { name: "meta", types: mirror.types, idPrefixes: metaIdPrefixes },
       { name: "stream", types: ["movie", "series"], idPrefixes: idPrefixes },
+      { name: "player", types: ["movie", "series"], idPrefixes: playerIdPrefixes },
     ],
     types: mirror.types,
     catalogs,
@@ -1092,6 +1107,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
   const orderSource = storeOrderSource(store);
   const lookups = deps.lookups ?? new AddonLookupLimiter();
   const sourceLookups = deps.sourceLookups ?? new AddonLookupLimiter(Date.now, ADDON_SOURCE_LOOKUP_LIMIT);
+  const playerEvents = deps.playerEvents ?? new AddonLookupLimiter(Date.now, ADDON_PLAYER_EVENT_LIMIT);
   const remoteArtLookups = deps.remoteArtLookups ?? new AddonLookupLimiter(Date.now, REMOTE_ART_LIMIT);
   const remotePageCursors = deps.remotePageCursors ?? new RemotePageCursors();
   const remoteTitleHints = deps.remoteTitleHints
@@ -1772,6 +1788,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     "/tv-addon/:bearer/catalog/:type/:catalog/:extra.json",
     "/tv-addon/:bearer/meta/:type/:file",
     "/tv-addon/:bearer/stream/:type/:file",
+    "/tv-addon/:bearer/player/:type/:id/:extra.json",
     "/tv-addon/art/:userId/:source/:imageId/:sig",
     "/tv-addon/rart/:userId/:library/:itemId/:role/:sig",
     "/tv-addon/image/:userId/:title/:role/:file",
@@ -2905,6 +2922,221 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     const found = streams.find((stream) => stream.kind === "remote" && stream.stableKey === ticket.stableKey);
     return found ? deps.mediaResources.get(found.sourceId, owner.sid, "source").stream : undefined;
   };
+
+  /** The library title a client's id stands for, as the account sees it now. */
+  const localTitleOf = async (viewer: Viewer, type: "movie" | "series", id: string): Promise<AddonLibraryTitle | undefined> => {
+    const titles = await titlesFor(viewer).catch((): AddonLibraryTitle[] => []);
+    const visible = visibility(viewer);
+    return prepared(titles).find((row) => row.id === id && row.title.kind === type && visible(row.title))?.title;
+  };
+
+  /** The library file a position is kept under, for a title only the library can answer for. */
+  const localPlay = async (
+    viewer: Viewer,
+    title: AddonLibraryTitle,
+    numbers: { season: number; episode: number } | undefined,
+  ): Promise<ProgressReport | undefined> => {
+    const files = await titleFiles(title.key, viewer).catch((): Awaited<ReturnType<typeof titleFiles>> => []);
+    const visible = visibility(viewer);
+    const file = files.find((copy) => visible(copy)
+      && (!numbers || (copy.season === numbers.season && copy.episode === numbers.episode)));
+    return file && {
+      key: `file:${file.key}`,
+      path: file.key,
+      title: playTitle(title.name, numbers),
+    };
+  };
+
+  const playTitle = (name: string, numbers: { season: number; episode: number } | undefined): string =>
+    numbers ? `${name} · S${numbers.season} · E${numbers.episode}` : name;
+
+  /** What the app keeps a client's video id under, or nothing when the title is not known well
+   *  enough to be shown again. */
+  const playedTitle = async (
+    install: UserRecord,
+    type: "movie" | "series",
+    id: string,
+  ): Promise<ProgressReport | undefined> => {
+    const viewer: Viewer = { id: install.id, role: install.role };
+    const soff = type === "movie" ? /^soff:([A-Za-z0-9_-]{22})$/.exec(id) : ADDON_SOFF_EPISODE.exec(id);
+    if (soff) {
+      const title = await resolveSoff(viewer, soff[1]!, type).catch(() => undefined);
+      return title && localPlay(viewer, title, type === "series"
+        ? { season: Number(soff[2]), episode: Number(soff[3]) } : undefined);
+    }
+    const imdb = type === "movie" ? (ADDON_MOVIE_ID.test(id) ? [id, id] : null) : ADDON_SERIES_ID.exec(id);
+    if (!imdb && !isAddonMetaId(id, metaPrefixes(install))) return undefined;
+    const numbers = imdb && type === "series" ? { season: Number(imdb[2]), episode: Number(imdb[3]) } : undefined;
+    if (imdb) {
+      const local = await localTitleOf(viewer, type, imdb[1]!);
+      // Also a title the library still knows by its TMDB id: its own rows are kept under that.
+      if (local && (!mirroredAddons(install).length || local.catalogId !== imdb[1])) {
+        const kept = await localPlay(viewer, local, numbers);
+        if (kept) return kept;
+      }
+      // A child without catalogue browsing keeps only what its libraries hold.
+      if (install.child && !install.catalogue) return undefined;
+    }
+    const signal = AbortSignal.timeout(ADDON_PLAYER_TITLE_DEADLINE_MS);
+    const metaOf = (titleId: string) =>
+      deps.titleMeta(type, titleId, deps.languageOf(install.id), viewer, signal).catch(() => null);
+    const key = `${type}:${id}`;
+    const previous = (store.userData(install.id).progress as Record<string, StoredProgress> | undefined)?.[key];
+    const addonKeyOf = (titleId: string) => {
+      // A title with an IMDb number belongs to no single addon.
+      const owner = imdb ? undefined : ownerOfId(mirroredAddons(install), type, titleId);
+      return owner ? { addonKey: owner.key } : {};
+    };
+    if (type === "movie" || numbers) {
+      const titleId = imdb?.[1] ?? id;
+      const meta = await metaOf(titleId);
+      const name = meta?.name ?? (await localTitleOf(viewer, type, titleId))?.name
+        ?? (type === "movie" ? previous?.title : previous?.series?.name);
+      if (!name) return undefined;
+      return {
+        key,
+        title: playTitle(name, numbers),
+        ...addonKeyOf(titleId),
+        ...(meta?.poster ? { poster: meta.poster } : {}),
+        ...(numbers ? { series: { id: titleId, name, ...numbers } } : {}),
+      };
+    }
+    // An addon numbers its episodes as it likes (`show:7`, `show:1:7`): only its own list says
+    // which show an id belongs to and which episode of it that is.
+    const parts = id.split(":");
+    for (const seriesId of [parts.slice(0, -2).join(":"), parts.slice(0, -1).join(":")]) {
+      if (!seriesId || !isAddonMetaId(seriesId, metaPrefixes(install))) continue;
+      const meta = await metaOf(seriesId);
+      const video = meta?.videos?.find((entry) => entry.id === id);
+      const season = Number(video?.season ?? Number.NaN);
+      const episode = Number(video?.episode ?? Number.NaN);
+      if (!meta || !Number.isInteger(season) || !Number.isInteger(episode)) continue;
+      return {
+        key,
+        title: playTitle(meta.name, { season, episode }),
+        ...addonKeyOf(seriesId),
+        ...(meta.poster ? { poster: meta.poster } : {}),
+        series: { id: seriesId, name: meta.name, season, episode },
+      };
+    }
+    return previous?.series && { key, title: previous.title, series: previous.series };
+  };
+
+  /** One playing of a title in a client. The client opens it at the position it remembers itself,
+   *  which may be older than the app's, so nothing is written until playback has moved from there. */
+  interface ClientPlay {
+    base: number;
+    last: number;
+    lastAt: number;
+    openedAt: number;
+    moved: boolean;
+    closed: boolean;
+    /** What the app kept about the title when this play last looked. */
+    kept?: string;
+  }
+  const playerClock = deps.playerClock ?? Date.now;
+  const clientPlays = new Map<string, ClientPlay>();
+  const openPlay = (playKey: string, base: number, moved: boolean, kept?: string, openedAt = playerClock()): ClientPlay => {
+    const play = { base, last: base, lastAt: openedAt, openedAt, moved, closed: false, kept };
+    clientPlays.delete(playKey);
+    clientPlays.set(playKey, play);
+    if (clientPlays.size > ADDON_PLAY_LIMIT) clientPlays.delete(clientPlays.keys().next().value!);
+    return play;
+  };
+  /** What the app keeps about a title now. A change this link did not make is another device
+   *  that went on with the title, finished it or forgot it. */
+  const keptPrint = (userId: string, played: ProgressReport): string => {
+    const data = store.userData(userId);
+    const markers = data.watchedSeries as Record<string, WatchedMarker> | undefined;
+    const finished = data.watchedTitles as Record<string, { finishedAt: string }> | undefined;
+    return JSON.stringify([
+      Object.entries((data.progress ?? {}) as Record<string, StoredProgress>)
+        .filter(([key, row]) => key === played.key || (played.path && row.path === played.path)
+          || (played.series && row.series?.id === played.series.id))
+        .map(([key, row]) => [key, row.updatedAt]).sort(),
+      markers?.[played.series?.id]?.updatedAt,
+      finished?.[played.key]?.finishedAt,
+    ]);
+  };
+
+  // One link's events are written in the order they came: a slow title lookup must not let the
+  // start of a film overwrite the position it was stopped at.
+  const eventQueues = new Map<string, Promise<unknown>>();
+  const inOrder = <T>(sid: string, run: () => Promise<T>): Promise<T> => {
+    const next = (eventQueues.get(sid) ?? Promise.resolve()).then(run, run);
+    eventQueues.set(sid, next);
+    const settled = () => { if (eventQueues.get(sid) === next) eventQueues.delete(sid); };
+    next.then(settled, settled);
+    return next;
+  };
+
+  app.get("/tv-addon/:bearer/player/:type/:id/:extra.json", asyncRoute(async (req, res) => {
+    addonHeaders(res);
+    const bearer = String(req.params.bearer);
+    const install = ADDON_BEARER.test(bearer) ? deps.actAsInstallation(req, bearer) : undefined;
+    const sid = install && addonInstallationSid(install);
+    if (!install || !sid) return notFound(res);
+    const done = (success: boolean) => res.json({ success });
+    // Express answers HEAD through this route too, and a check must not write.
+    if (req.method !== "GET") return done(false);
+    const type = String(req.params.type);
+    const id = String(req.params.id);
+    if ((type !== "movie" && type !== "series") || id.length > 300) return done(false);
+    const extra = new URLSearchParams(req.path.slice(req.path.lastIndexOf("/") + 1, -".json".length));
+    const action = extra.get("action");
+    const seconds = (name: string) => {
+      const value = extra.get(name) ?? "";
+      return /^\d{1,10}$/.test(value) ? Number(value) / 1000 : 0;
+    };
+    const position = seconds("currentTime");
+    const duration = seconds("duration");
+    if (action !== "start" && action !== "pause" && action !== "stop") return done(false);
+    if (!playerEvents.allow(sid)) {
+      res.setHeader("retry-after", String(Math.ceil(ADDON_LOOKUP_WINDOW_MS / 1000)));
+      return res.status(429).json({ success: false });
+    }
+    if (store.prefs(install.id).trackProgress === false) return done(false);
+    const recorded = await inOrder(sid, async () => {
+      // A TV and a phone signed in to one Stremio account share the link, not the playing.
+      const device = `${JSON.stringify(clientAddress(req))}\0${(req.get("user-agent") ?? "").slice(0, 300)}`;
+      const playKey = `${sid}\0${type}\0${id}\0${device}`;
+      const providers = providerSet(install);
+      const played = await playedTitle(install, type, id);
+      const current = readAddonInstallation(store, bearer);
+      if (!played || !current || current.id !== install.id || !readAddonInstallationAccount(store, current)
+        || providerSet(current) !== providers) {
+        if (action === "start") openPlay(playKey, position, false);
+        return false;
+      }
+      const kept = keptPrint(install.id, played);
+      let play = clientPlays.get(playKey);
+      if (action === "start" && (!play || play.closed || play.kept !== kept
+        || (!play.moved && playerClock() - play.openedAt < ADDON_PLAYER_SETTLE_MS))) {
+        openPlay(playKey, position, false, kept);
+        return false;
+      }
+      // A pause or a stop with no start before it belongs to a film running since before a restart.
+      if (!play) play = openPlay(playKey, position, true, kept);
+      // Another device went on meanwhile: only what the TV plays from here on counts.
+      else if (play.kept !== kept) play = openPlay(playKey, play.last, false, kept, play.lastAt);
+      const elapsed = (playerClock() - play.openedAt) / 1000;
+      // Right after opening, further than anybody could have watched is the client's own jump.
+      if (!play.moved && elapsed * 1000 < ADDON_PLAYER_SETTLE_MS && !play.closed
+        && Math.abs(position - play.base) > elapsed * 3 + PROGRESS_MIN_SECONDS) play.base = position;
+      play.last = position;
+      play.lastAt = playerClock();
+      play.moved ||= Math.abs(position - play.base) >= PROGRESS_MIN_SECONDS;
+      if (action === "stop") play.closed = true;
+      // The very beginning is not worth keeping, and a seek near the end is not a film watched
+      // to the end: only leaving it there is.
+      if (!play.moved || !(duration > 0) || position < PROGRESS_MIN_SECONDS) return false;
+      if (action !== "stop" && position / duration > PROGRESS_DONE) return false;
+      await deps.recordProgress(req, { ...played, position, duration, final: action === "stop" }, { trackers: false, inheritAddon: false });
+      play.kept = keptPrint(install.id, played);
+      return true;
+    });
+    done(recorded);
+  }));
 
   app.get("/tv-addon/media/:ticket", asyncRoute(async (req, res) => {
     addonHeaders(res);
