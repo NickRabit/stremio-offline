@@ -979,6 +979,8 @@ export class DownloadQueue {
   /** Jobs pushed but not yet written: the pump leaves them alone, so a job whose write fails
    *  is taken back out before anything started transferring it. */
   private admitting = new Set<string>();
+  /** Finished jobs whose file the library does not know yet. */
+  private landing = new Set<string>();
   private resolver?: StreamResolver;
   private travelResolver?: TravelProfileResolver;
   private providerPriorityResolver?: ProviderPriorityProfileResolver;
@@ -2266,15 +2268,18 @@ export class DownloadQueue {
   }
 
   /** The account's own unfinished film jobs by catalogue id, whether they were queued by rules
-   *  or as one chosen source. */
-  activeFilms(ownerUserId: string | undefined): Map<string, "queued" | "downloading"> {
-    const films = new Map<string, "queued" | "downloading">();
+   *  or as one chosen source. One whose file is in place but not yet recorded in the library
+   *  is "landed", so it is never taken for missing in between. */
+  activeFilms(ownerUserId: string | undefined): Map<string, "queued" | "downloading" | "landed"> {
+    const films = new Map<string, "queued" | "downloading" | "landed">();
     for (const job of this.jobs) {
-      if (job.status === "completed" || job.status === "failed" || !this.ownedBy(job, ownerUserId)) continue;
+      const landed = job.status === "completed" && this.landing.has(job.id);
+      if ((job.status === "completed" && !landed) || job.status === "failed" || !this.ownedBy(job, ownerUserId)) continue;
       const id = job.source?.type === "movie" ? job.source.videoId
         : job.media?.kind === "movie" ? job.media.id : undefined;
       if (!id) continue;
-      if (job.status === "downloading") films.set(id, "downloading");
+      if (landed) films.set(id, "landed");
+      else if (job.status === "downloading") films.set(id, "downloading");
       else if (!films.has(id)) films.set(id, "queued");
     }
     return films;
@@ -4207,14 +4212,19 @@ export class DownloadQueue {
       log("INFO", "The download's name was taken meanwhile, it was published under another", { id: job.id, title: job.title, target: job.target });
     }
     await this.publishRemoteSubtitles(job, signal);
-    job.status = "completed"; job.completedAt = new Date(this.now()).toISOString(); job.speed = 0; job.retryCount = 0; job.segments = undefined;
-    delete job.sourceFallbackAttempts;
-    this.setError(job);
-    const legacy = written && await this.legacySubtitle(job, written.target, startedAs);
-    if (legacy) await this.dropPartial(job, legacy, "A finished download left a temporary file behind");
-    log("INFO", "Download finished", { id: job.id, received: job.received, target: job.target, audioLanguage: job.resolution?.audioLanguage, subtitleLanguage: job.resolution?.subtitleLanguage });
-    try { await this.onCompleted?.(job); }
-    catch (error) { log("WARN", "The library could not be refreshed after completion", { id: job.id, reason: error instanceof Error ? error.message : String(error) }); }
+    this.landing.add(job.id);
+    try {
+      job.status = "completed"; job.completedAt = new Date(this.now()).toISOString(); job.speed = 0; job.retryCount = 0; job.segments = undefined;
+      delete job.sourceFallbackAttempts;
+      this.setError(job);
+      const legacy = written && await this.legacySubtitle(job, written.target, startedAs);
+      if (legacy) await this.dropPartial(job, legacy, "A finished download left a temporary file behind");
+      log("INFO", "Download finished", { id: job.id, received: job.received, target: job.target, audioLanguage: job.resolution?.audioLanguage, subtitleLanguage: job.resolution?.subtitleLanguage });
+      try { await this.onCompleted?.(job); }
+      catch (error) { log("WARN", "The library could not be refreshed after completion", { id: job.id, reason: error instanceof Error ? error.message : String(error) }); }
+    } finally {
+      this.landing.delete(job.id);
+    }
     return true;
   }
 

@@ -27,6 +27,9 @@ export interface FilmSeriesRouteDeps extends SelectionDeps {
   remote: {
     visibleLibraries(authority: MediaServerAuthority, signal?: AbortSignal): Promise<PublicRemoteLibrary[]>;
     matchingItems(authority: MediaServerAuthority, libraryId: string, type: "movie", catalogId: string, signal?: AbortSignal): Promise<unknown[]>;
+    /** Undefined when `matchingItems` alone proves that a film is not there. */
+    movieIds(authority: MediaServerAuthority, libraryId: string, signal?: AbortSignal): Promise<ReadonlySet<string> | undefined>;
+    hasUnaskableFilms(authority: MediaServerAuthority): boolean;
   };
   imageProxy: { rewriteFilmSeries(response: FilmSeriesResponse): FilmSeriesResponse };
   fetchImpl?: FetchLike;
@@ -37,6 +40,8 @@ export interface FilmSeriesRouteDeps extends SelectionDeps {
 const REMOTE_TTL_MS = 10 * 60_000;
 const REMOTE_CACHE_LIMIT = 500;
 const REMOTE_CONCURRENCY = 2;
+/** Libraries whose film ids are kept at once, per viewer. */
+const REMOTE_IDS_LIMIT = 32;
 /** A media server that just failed is not asked again for this long, by any opening. */
 const REMOTE_FAILURE_TTL_MS = 60_000;
 /** Failures of the server itself (connection, sign-in, overload). Only these pause the library
@@ -72,7 +77,8 @@ interface FilmSeriesDownloadResult {
 
 const refusalOf = (part: FilmSeriesPart | undefined): FilmSeriesDownloadResult["outcome"] =>
   !part ? "invalid"
-    : part.available.length ? "presentLocally"
+    : part.download ? "alreadyQueued"
+      : part.available.length ? "presentLocally"
       : !part.released ? "unreleased"
         : part.availabilityUnknown ? "unknown"
           : !part.id ? "unidentified"
@@ -84,6 +90,7 @@ export function registerFilmSeriesRoutes(app: express.Application, deps: FilmSer
   // viewer + library -> when it failed. Without it every opening of every film detail asked a
   // server that is down once per part, each waiting for the connection to fail.
   const remoteDown = new Map<string, number>();
+  const idsCache = new Map<string, { at: number; ids: ReadonlySet<string> }>();
   const nowOf = () => deps.now?.() ?? Date.now();
 
   const cachedRemote = (key: string, now: number): boolean | undefined => {
@@ -107,8 +114,9 @@ export function registerFilmSeriesRoutes(app: express.Application, deps: FilmSer
   };
 
   /** The series of one film as this account sees it. Null when there is none to show, undefined
-   *  once the caller has gone away. */
-  const viewerSeries = async (req: express.Request, id: string, language: string, signal: AbortSignal): Promise<FilmSeries | null | undefined> => {
+   *  once the caller has gone away. For the parts in `fresh` a remembered "not there" does not
+   *  count: the media servers are asked again. */
+  const viewerSeries = async (req: express.Request, id: string, language: string, signal: AbortSignal, fresh: ReadonlySet<unknown> = new Set()): Promise<FilmSeries | null | undefined> => {
     const apiKey = deps.store.settings().tmdbApiKey;
     if (!apiKey) return null;
     const tmdbId = await tmdbIdOf("movie", id, { apiKey, language }, deps.fetchImpl, signal);
@@ -134,11 +142,11 @@ export function registerFilmSeriesRoutes(app: express.Application, deps: FilmSer
     const unknown = new Set<number>();
     let libraries: Array<PublicRemoteLibrary & { provider: MediaServerKind }> = [];
     try {
-      const films = (await deps.remote.visibleLibraries(authority, signal))
-        .filter((library) => library.enabled && (library.type === "movie" || library.type === "mixed"));
-      libraries = films.filter((library): library is PublicRemoteLibrary & { provider: MediaServerKind } => isMediaServerKind(library.provider));
-      // A library this version cannot ask may well hold the film.
-      if (libraries.length < films.length) for (const part of lookup.series.parts) unknown.add(part.tmdbId);
+      libraries = (await deps.remote.visibleLibraries(authority, signal))
+        .filter((library): library is PublicRemoteLibrary & { provider: MediaServerKind } =>
+          library.enabled && (library.type === "movie" || library.type === "mixed") && isMediaServerKind(library.provider));
+      // A library that cannot be asked may well hold the film.
+      if (deps.remote.hasUnaskableFilms(authority)) for (const part of lookup.series.parts) unknown.add(part.tmdbId);
     } catch (error) {
       if (signal.aborted) return undefined;
       for (const part of lookup.series.parts) unknown.add(part.tmdbId);
@@ -158,10 +166,34 @@ export function registerFilmSeriesRoutes(app: express.Application, deps: FilmSer
       remoteDown.delete(downKey(libraryId));
       return false;
     };
-    const isAvailable = async (libraryId: string, target: string): Promise<boolean> => {
+    const idReads = new Map<string, Promise<ReadonlySet<string> | undefined>>();
+    const idsOf = (libraryId: string) => {
+      let read = idReads.get(libraryId);
+      if (!read) {
+        const cacheKey = downKey(libraryId);
+        const cached = idsCache.get(cacheKey);
+        read = !fresh.size && cached && now - cached.at < REMOTE_TTL_MS
+          ? Promise.resolve(cached.ids)
+          : deps.remote.movieIds(authority, libraryId, signal).then((ids) => {
+            idsCache.delete(cacheKey);
+            if (ids) idsCache.set(cacheKey, { at: now, ids });
+            if (idsCache.size > REMOTE_IDS_LIMIT) idsCache.delete(idsCache.keys().next().value!);
+            return ids;
+          });
+        idReads.set(libraryId, read);
+      }
+      return read;
+    };
+    const isAvailable = async (libraryId: string, target: string, again: boolean): Promise<boolean> => {
       const cacheKey = `${viewer.id}\0${libraryId}\0${target}`;
       const hit = cachedRemote(cacheKey, now);
-      if (hit !== undefined) return hit;
+      if (hit === true || (hit === false && !again)) return hit;
+      const ids = await idsOf(libraryId);
+      if (ids) {
+        const found = ids.has(target.startsWith("tmdb:") ? target : `imdb:${target}`);
+        rememberRemote(cacheKey, found, now);
+        return found;
+      }
       const items = await deps.remote.matchingItems(authority, libraryId, "movie", target, signal);
       const available = items.length > 0;
       rememberRemote(cacheKey, available, now);
@@ -188,7 +220,7 @@ export function registerFilmSeriesRoutes(app: express.Application, deps: FilmSer
           let serviceDown = false;
           for (const target of targets) {
             try {
-              available = await isAvailable(job.library.id, target);
+              available = await isAvailable(job.library.id, target, fresh.has(job.part.tmdbId));
             } catch (error) {
               if (signal.aborted) return;
               failed = true;
@@ -282,7 +314,7 @@ export function registerFilmSeriesRoutes(app: express.Application, deps: FilmSer
     const language = deps.prefsOf(req).uiLanguage;
     const disconnect = routeDisconnectSignal(req, res);
     try {
-      const series = await viewerSeries(req, id, language, disconnect.signal);
+      const series = await viewerSeries(req, id, language, disconnect.signal, new Set(wanted));
       if (series === undefined) return;
       if (series === null) throw new AppError("The film series could not be loaded. Try again later.", "err.filmSeriesUnavailable", 503);
       const parts = new Map(series.parts.map((part) => [part.tmdbId, part]));

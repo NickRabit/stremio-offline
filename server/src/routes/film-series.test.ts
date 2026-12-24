@@ -55,10 +55,12 @@ async function mount(options: {
   localBindings?: Array<{ tmdbId: number; grantedTo: string[] }>;
   visible?: FilmSeriesRouteDeps["remote"]["visibleLibraries"];
   matching?: FilmSeriesRouteDeps["remote"]["matchingItems"];
+  movieIds?: FilmSeriesRouteDeps["remote"]["movieIds"];
+  unaskable?: boolean;
   now?: () => number;
   viewer?: UserRecord;
   /** Read again on every call, so a test can let a film reach the queue meanwhile. */
-  active?: () => Map<string, "queued" | "downloading">;
+  active?: () => Map<string, "queued" | "downloading" | "landed">;
   outcomeOf?: (request: PendingAdmissionRequest) => "queued" | "alreadyQueued" | "presentLocally" | "unresolved";
   cachedMeta?: FilmSeriesRouteDeps["cachedMeta"];
 }): Promise<Harness> {
@@ -103,6 +105,8 @@ async function mount(options: {
     remote: {
       visibleLibraries: options.visible ?? (async () => []),
       matchingItems: options.matching ?? (async () => []),
+      movieIds: options.movieIds ?? (async () => undefined),
+      hasUnaskableFilms: () => options.unaskable ?? false,
     },
     imageProxy: { rewriteFilmSeries: (response) => response },
     fetchImpl: options.fetchImpl,
@@ -505,4 +509,78 @@ test("a film series download needs rules and a list of films, and says when the 
   assert.deepEqual(await refusal({ id: "tt0088763", parts: [165], selection: { addonKeys: ["source-addon"] } }), [400, "err.invalidSourceProfileReference"]);
   assert.deepEqual(await refusal({ id: "tt0088763", parts: [165], selection: byRules }), [503, "err.filmSeriesUnavailable"]);
   assert.deepEqual(harness.batches, []);
+});
+
+const jellyfin: FilmSeriesRouteDeps["remote"]["visibleLibraries"] = async () => [{
+  id: "rlib_films", connectionId: "conn", remoteId: "1", name: "Films", type: "movie",
+  enabled: true, order: 0, showOnHome: true, showInContinueWatching: true,
+  browseMode: "titles", mosaic: true, showInFavorites: true, showInSearch: true,
+  capabilities: { rename: false, move: false, delete: false, identify: false, writeArtwork: false, downloadToLibrary: false, downloadToDevice: false },
+  provider: "jellyfin",
+}];
+type DownloadParts = Array<{ tmdbId: number; available: string[]; availabilityUnknown?: true; downloadable?: true; download?: string }>;
+const partsOf = async (base: string) =>
+  ((await (await fetch(`${base}/api/meta/movie/tt0088763/film-series`)).json()) as { series: { parts: DownloadParts } }).series.parts;
+
+test("a Jellyfin library is asked for all its film ids, because an empty match proves nothing there", async (t) => {
+  clear();
+  t.after(clear);
+  let reads = 0;
+  const harness = await mount({
+    apiKey: "test-key",
+    fetchImpl: seriesFetch,
+    visible: jellyfin,
+    movieIds: async () => { reads += 1; return new Set(["imdb:tt0088763", "tmdb:165"]); },
+  });
+  t.after(harness.close);
+  const parts = await partsOf(harness.base);
+  assert.deepEqual(parts.map((part) => [part.tmdbId, part.available, part.downloadable]), [
+    [105, ["jellyfin"], undefined],
+    [165, ["jellyfin"], undefined],
+    [196, [], true],
+  ]);
+  assert.equal(reads, 1, "one read of the library serves every part");
+  await partsOf(harness.base);
+  assert.equal(reads, 1, "and the next opening");
+});
+
+test("a film added to a media server since the detail was opened is not queued", async (t) => {
+  clear();
+  t.after(clear);
+  for (const kind of ["ids", "match"] as const) {
+    let added = false;
+    const harness = await mount({
+      apiKey: "test-key",
+      fetchImpl: seriesFetch,
+      visible: jellyfin,
+      ...(kind === "ids"
+        ? { movieIds: async () => new Set(added ? ["imdb:tt0096874"] : []) }
+        : { matching: async (_authority, _library, _type, id) => added && id === "tt0096874" ? [{}] : [] }),
+    });
+    t.after(harness.close);
+    assert.equal((await partsOf(harness.base))[1]!.downloadable, true);
+    added = true;
+    const answer = await answerOf(await post(harness.base, { id: "tt0088763", parts: [165, 196], selection: byRules }));
+    assert.deepEqual(answer.results, [{ tmdbId: 165, outcome: "presentLocally" }, { tmdbId: 196, outcome: "queued" }], kind);
+  }
+});
+
+test("a granted media-server library that cannot be asked leaves nothing to offer", async (t) => {
+  clear();
+  t.after(clear);
+  const harness = await mount({ apiKey: "test-key", fetchImpl: seriesFetch, unaskable: true });
+  t.after(harness.close);
+  const parts = await partsOf(harness.base);
+  assert.deepEqual(parts.map((part) => [part.availabilityUnknown, part.downloadable]), [[true, undefined], [true, undefined], [true, undefined]]);
+});
+
+test("a film whose file has just landed counts as in the library", async (t) => {
+  clear();
+  t.after(clear);
+  const harness = await mount({ apiKey: "test-key", fetchImpl: seriesFetch, active: () => new Map([["tt0096874", "landed"]]) });
+  t.after(harness.close);
+  const part = (await partsOf(harness.base))[1]!;
+  assert.deepEqual([part.available, part.download, part.downloadable], [["local"], undefined, undefined]);
+  const answer = await answerOf(await post(harness.base, { id: "tt0088763", parts: [165], selection: byRules }));
+  assert.deepEqual(answer.results, [{ tmdbId: 165, outcome: "presentLocally" }]);
 });

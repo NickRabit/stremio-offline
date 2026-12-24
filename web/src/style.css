@@ -2768,7 +2768,7 @@ p.next-episode b{color:var(--accent2)}
 .film-series .film-series-get{gap:6px;padding-inline:10px}
 .film-series .film-series-get:is(:hover,:focus-visible) svg{transform:none}
 .film-series-others{display:grid;gap:6px}
-.film-series-part:disabled{opacity:.55}
+.film-series-part:disabled .related-art{opacity:.55}
 .extras-skeleton .person>i,.extras-skeleton .related>i,.extras-skeleton .detail-video>i{display:block;height:10px;margin-top:9px;border-radius:99px;background:#ffffff14;width:80%}.extras-skeleton .person>i{margin-inline:auto}.extras-skeleton .person>i+i,.extras-skeleton .related>i+i,.extras-skeleton .detail-video>i+i{margin-top:7px;width:50%}.extras-skeleton .person-face,.extras-skeleton .related-art,.extras-skeleton .detail-video .thumb{background:linear-gradient(90deg,#1b222d,#232b38,#1b222d);background-size:200% 100%;animation:extras-shimmer 1.4s infinite linear;border-color:transparent}
 @keyframes extras-shimmer{to{background-position:-200% 0}}
 @media(prefers-reduced-motion:reduce){.extras-skeleton .person-face,.extras-skeleton .related-art,.extras-skeleton .detail-video .thumb{animation:none}}

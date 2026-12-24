@@ -163,7 +163,8 @@ own detail, which already lists its local copies and media-server sources.
 - *Jellyfin and Emby:* for each enabled film or mixed remote library visible
   to the viewer, `matchingItems` per part with an IMDb id, at most two calls in
   flight per request, each answer kept in memory for ten minutes per viewer,
-  library and IMDb id. A call that throws marks the part `availabilityUnknown`
+  library and IMDb id (Jellyfin since 0.8.30 by the ids of the whole library, see
+  [1c](#1c-downloading-the-missing-films)). A call that throws marks the part `availabilityUnknown`
   and the series `partial`; it never fails the whole answer. No provider
   accepts a list of ids through the existing matching, so the lookup is one
   per part.
@@ -237,8 +238,16 @@ Implemented in 0.8.30 on the web and desktop.
 **What counts as missing.** A part is `downloadable` only when every library
 the account may see was asked and none has it, it is released, it has an IMDb
 id, and the account has no unfinished download of it. A part whose availability
-or IMDb id could not be checked is `availabilityUnknown` and is never offered. A
+or IMDb id could not be checked is `availabilityUnknown` and is never offered; so
+is every part while an enabled library granted to the account cannot be asked,
+because its server is signed out or of a kind this version does not know. A
 library file that has not been matched to a title cannot be recognised as a part.
+
+Jellyfin has no filter for one exact id, so an empty match there proves nothing.
+Its films are read in pages of 200 into a set of ids, at most 20,000 films, kept
+for ten minutes per viewer and library; a larger library leaves the parts
+unknown. A Plex library over the same size has no index either, so there only
+the server's own id filter decides.
 
 **Interface.** An account that may download sees **Download N missing films**
 beside the heading of the **Film series** row. It opens a confirmation that
@@ -251,8 +260,8 @@ Nothing is queued before **Add to queue**.
 `{ id, parts, selection, target? }`: the film whose detail is open, the TMDB ids
 of the chosen parts, and the rules and place as in `POST /api/downloads/bulk`.
 It is in `USER_ALLOWED`, in no child list, and refuses an account that may not
-download. The server works out again which parts are missing and trusts nothing
-else from the page, so a stale page cannot queue a film twice. It answers `201`
+download. The server works out again which parts are missing, asks the media
+servers afresh for the chosen ones and trusts nothing else from the page, so a stale page cannot queue a film twice. It answers `201`
 with `{ added, skipped, results }`, one outcome per chosen part. The films
 become ordinary jobs whose source is chosen when their turn comes, the same as
 [seasons and whole shows](downloads.md#seasons-and-whole-shows), and are saved

@@ -34,7 +34,7 @@ export function FilmSeriesDownloadDialog({ request, libraries, downloadSourcePro
   useDialogViewport(dialog);
   // The list stays as it was opened: what is confirmed is what was read.
   const [offered] = useState(() => request.series.parts.filter((part) => part.downloadable));
-  const [others] = useState(() => request.series.parts.filter((part) => !part.downloadable && !part.available.length));
+  const [others] = useState(() => request.series.parts.filter((part) => !part.downloadable && (part.download || !part.available.length)));
   const [chosen, setChosen] = useState<ReadonlySet<number>>(() => new Set(offered.map((part) => part.tmdbId)));
   const [profiles, setProfiles] = useState<SourceProfile[] | null>(null);
   const [profileId, setProfileId] = useState("");

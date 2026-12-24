@@ -323,7 +323,7 @@ export interface FilmSeriesFacts {
   availabilityUnknown: ReadonlySet<number>;
   watched: (imdb: string) => boolean;
   /** Unfinished film downloads of the viewer by catalogue id. */
-  downloads?: ReadonlyMap<string, FilmDownloadState>;
+  downloads?: ReadonlyMap<string, FilmDownloadState | "landed">;
 }
 
 export function composeFilmSeries(series: FilmSeriesSource, facts: FilmSeriesFacts): FilmSeries {
@@ -340,7 +340,9 @@ export function composeFilmSeries(series: FilmSeriesSource, facts: FilmSeriesFac
     })
     .map((part): FilmSeriesPart => {
       const available: FilmSeriesPart["available"] = [];
-      if (facts.owned.has(`movie:${part.tmdbId}`)) available.push("local");
+      const job = (part.id ? facts.downloads?.get(part.id) : undefined) ?? facts.downloads?.get(`tmdb:${part.tmdbId}`);
+      const download = job === "landed" ? undefined : job;
+      if (job === "landed" || facts.owned.has(`movie:${part.tmdbId}`)) available.push("local");
       for (const provider of facts.remoteAvailable.get(part.tmdbId) ?? []) {
         if (!available.includes(provider)) available.push(provider);
       }
@@ -349,7 +351,6 @@ export function composeFilmSeries(series: FilmSeriesSource, facts: FilmSeriesFac
       // A library film bound by an IMDb id is matched through the id pairing, so without the
       // part's own id a copy may be there and go unseen.
       const unknown = facts.availabilityUnknown.has(part.tmdbId) || (part.idUnknown === true && !available.length);
-      const download = (part.id ? facts.downloads?.get(part.id) : undefined) ?? facts.downloads?.get(`tmdb:${part.tmdbId}`);
       return {
         tmdbId: part.tmdbId,
         ...(part.id ? { id: part.id } : {}),

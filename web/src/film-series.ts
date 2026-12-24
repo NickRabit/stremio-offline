@@ -97,7 +97,10 @@ export function useFilmSeries(type?: string, id?: string): FilmSeries | null {
       if (mine === epoch.current) setState({ key, series });
     }).catch(() => {
       // A failed refresh keeps what is on screen rather than dropping the row.
-      if (mine === epoch.current) setState({ key, series: readCache(key)?.series ?? null });
+      if (mine === epoch.current) setState((current) => {
+        const known = readCache(key);
+        return known || current.key !== key ? { key, series: known?.series ?? null } : current;
+      });
     });
     return () => { if (epoch.current === mine) epoch.current += 1; };
   }, [key, type, id, locale, child, asked]);

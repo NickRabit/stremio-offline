@@ -120,6 +120,17 @@ describe("useFilmSeries", () => {
     expect(output()).toBe("Fresh");
   });
 
+  it("keeps the row when the cache was cleared and the refresh fails", async () => {
+    await render("movie", "tt1");
+    const gate = deferred<Response>();
+    pending.set("/api/meta/movie/tt1/film-series", gate);
+    clearFilmSeriesCache();
+    await act(async () => { refreshFilmSeries(); });
+    await act(async () => { gate.resolve(json({ error: "down" }, 503)); });
+    await flush();
+    expect(output()).toBe("tt1");
+  });
+
   it("drops an answer that was on its way before the queue changed", async () => {
     const early = deferred<Response>();
     pending.set("/api/meta/movie/tt1/film-series", early);

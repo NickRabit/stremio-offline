@@ -2810,6 +2810,19 @@ test("titlesWithPerson answers a Plex library with nothing and asks it nothing",
   });
 });
 
+test("movieIds reads every page of a Jellyfin library and leaves other providers to matchingItems", async () => {
+  await withHarness(async (harness) => {
+    const films: ProviderItem[] = Array.from({ length: 450 }, (_, index) => ({ id: `m${index}`, name: `Film ${index}`, type: "movie", providerIds: { imdb: `tt${1000 + index}`, tmdb: String(index + 1) } }));
+    const { library } = await seedMatchLibrary(harness, [...films, { id: "s1", name: "Show", type: "series", providerIds: { imdb: "tt9" } }]);
+    harness.server.calls.length = 0;
+    const ids = await harness.manager.movieIds(harness.admin, library.id);
+    assert.equal(ids?.size, 900);
+    assert.equal(ids?.has("imdb:tt1449"), true, "a film past the first page counts");
+    assert.equal(ids?.has("imdb:tt9"), false);
+    assert.equal(harness.server.calls.filter((call) => call === "items").length, 3);
+  });
+});
+
 test("matchingItems resolves an episode only through a proven series parent and a single range", async () => {
   await withHarness(async (harness) => {
     const show: ProviderItem = { id: "show", name: "Show", type: "series", providerIds: { imdb: "tt1" } };

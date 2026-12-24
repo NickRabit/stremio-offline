@@ -79,14 +79,15 @@ internal fun filmSeriesStateLine(part: FilmSeriesPartDto): StateLine {
     R.string.film_series_remote.takeIf { part.available.any { it != "local" && it != "jellyfin" && it != "emby" && it != "plex" } },
   )
   val labels = when {
-    confirmed.isNotEmpty() -> confirmed
+    // First, because the library lists a film from the moment one source of it is queued.
     part.download == "downloading" -> listOf(R.string.film_series_downloading)
     part.download != null -> listOf(R.string.film_series_queued)
+    confirmed.isNotEmpty() -> confirmed
     !part.released -> listOf(R.string.film_series_unreleased)
     part.availabilityUnknown == true -> listOf(R.string.film_series_unknown)
     else -> listOf(R.string.film_series_missing)
   }
-  return StateLine(labels, part.watched, noId = !part.current && part.id.isNullOrBlank())
+  return StateLine(labels, part.watched, noId = !part.current && part.id.isNullOrBlank() && part.availabilityUnknown != true)
 }
 
 internal fun FilmSeriesDto.hasFocusablePart(): Boolean = parts.any { it.isFocusable() }
@@ -252,7 +253,8 @@ internal fun FilmSeriesCard(
       stateLine.labels.map { stringResource(it) }.joinToString(", "),
       color = Tokens.Muted,
       fontSize = 9.5.sp,
-      maxLines = 1,
+      lineHeight = 12.sp,
+      maxLines = 2,
       overflow = TextOverflow.Ellipsis,
       modifier = Modifier.fillMaxWidth(),
     )

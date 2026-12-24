@@ -427,9 +427,10 @@ function FilmSeriesTile({ part, onOpen }: {
   onOpen: (title: TitleExtrasTarget) => void;
 }) {
   const available = filmSeriesAvailability(part.available);
-  // A confirmed copy always shows: one server that could not be asked must not hide the library.
-  const state = available ? { text: available, kind: "available" }
-    : part.download ? { text: filmSeriesReason(part), kind: "on-the-way" }
+  // A download comes first: the library lists a film from the moment one source of it is queued.
+  // Then a confirmed copy: one server that could not be asked must not hide the library.
+  const state = part.download ? { text: filmSeriesReason(part), kind: "on-the-way" }
+    : available ? { text: available, kind: "available" }
       : !part.released ? { text: t("filmSeries.unreleased"), kind: "" }
         : part.availabilityUnknown ? { text: t("filmSeries.unknown"), kind: "unknown" }
           : { text: t("filmSeries.missing"), kind: "missing" };
@@ -439,7 +440,7 @@ function FilmSeriesTile({ part, onOpen }: {
     <strong>{part.name}</strong>
     {meta ? <small className="film-series-meta">{meta}</small> : null}
     <small className={`state ${state.kind}`.trim()}>{state.text}</small>
-    {!part.id && !part.current ? <small className="state">{t("filmSeries.noId")}</small> : null}
+    {!part.id && !part.current && !part.availabilityUnknown ? <small className="state">{t("filmSeries.noId")}</small> : null}
     {part.watched ? <small className="state watched">{t("filmSeries.watched")}</small> : null}
   </>;
   const className = `related film-series-part${part.current ? " current" : ""}`;

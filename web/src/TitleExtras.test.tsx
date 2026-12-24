@@ -199,9 +199,10 @@ describe("TitleExtrasRows", () => {
   const missingParts: FilmSeries["parts"] = [
     { tmdbId: 1, id: "tt1", name: "Here", released: true, current: true, available: ["local"], watched: false },
     { tmdbId: 2, id: "tt2", name: "Missing", released: true, current: false, available: [], watched: false, downloadable: true },
-    { tmdbId: 3, id: "tt3", name: "Waiting", released: true, current: false, available: [], watched: false, download: "queued" },
+    { tmdbId: 3, id: "tt3", name: "Waiting", released: true, current: false, available: ["local"], watched: false, download: "queued" },
     { tmdbId: 4, id: "tt4", name: "Running", released: true, current: false, available: [], watched: false, download: "downloading" },
     { tmdbId: 5, name: "Nameless", released: true, current: false, available: [], watched: false },
+    { tmdbId: 6, name: "Lookup failed", released: true, current: false, available: [], availabilityUnknown: true, watched: false },
   ];
 
   it("says which films are on their way and which have no IMDb ID", () => {
@@ -213,6 +214,7 @@ describe("TitleExtrasRows", () => {
       [t("filmSeries.queued")],
       [t("filmSeries.downloading")],
       [t("filmSeries.missing"), t("filmSeries.noId")],
+      [t("filmSeries.unknown")],
     ]);
   });
 

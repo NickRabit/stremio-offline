@@ -2358,6 +2358,8 @@ registerFilmSeriesRoutes(app, {
     visibleLibraries: (authority, signal) => mediaServers.visibleLibraries(authority, signal),
     matchingItems: (authority, libraryId, type, catalogId, signal) =>
       mediaServers.matchingItems(authority, libraryId, type, catalogId, signal),
+    movieIds: (authority, libraryId, signal) => mediaServers.movieIds(authority, libraryId, signal),
+    hasUnaskableFilms: (authority) => mediaServers.hasUnaskableFilms(authority),
   },
   imageProxy: images,
   members: filmSeriesMembers,

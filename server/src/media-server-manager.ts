@@ -39,6 +39,7 @@ import {
   type RemoteAccountPolicy,
   PROVIDER_ORDERS,
   PROVIDER_SORTS,
+  MOVIE_ITEM_TYPES,
   SHUFFLE_ITEM_TYPES,
 } from "./media-server-provider.js";
 import {
@@ -789,6 +790,8 @@ export { remoteLibraryVisibleTo };
 const SHUFFLE_POOL = 5000;
 const SHUFFLE_PAGE = 200;
 const SHUFFLE_PAGE_READS = 4;
+/** Films read from one library to learn which ids it holds. */
+const MOVIE_IDS_MAX = 20_000;
 
 export class MediaServerManager {
   private readonly runtimes = new Map<string, CachedRuntime>();
@@ -2320,6 +2323,60 @@ export class MediaServerManager {
     if (!target) return this.unmatchable(authority, request, library, connection);
     const { items } = await this.matchUnder(authority, request, library, connection, target, undefined);
     return items;
+  }
+
+  /** Every catalogue id (`imdb:tt…`, `tmdb:…`) of the films in one visible Jellyfin library.
+   *  Jellyfin has no exact-id filter, so an empty `matchingItems` there may only mean the film is
+   *  past the one page it read; whoever has to know that a film is absent asks this instead.
+   *  Undefined for a provider whose `matchingItems` is already conclusive. */
+  async movieIds(authority: MediaServerAuthority, libraryId: unknown, signal?: AbortSignal): Promise<ReadonlySet<string> | undefined> {
+    const request = this.requestSignal(signal);
+    const user = this.currentActor(authority, request);
+    const library = this.requireVisibleLibrary(user, libraryId);
+    const connection = this.requireConnection(library.connectionId);
+    if (connection.provider !== "jellyfin") return undefined;
+    const session = await this.liveSession(authority, connection, { libraryRemoteId: library.remoteId, libraryRemoteUuid: library.remoteUuid }, request);
+    const ids = new Set<string>();
+    const readPage = async (offset: number) => {
+      const page = await this.upstream(connection, request, () => session.provider.pageItems(
+        session.token,
+        connection.accountId,
+        { kind: "library", id: library.remoteId },
+        providerLibraryScope(library),
+        { limit: SHUFFLE_PAGE, includeItemTypes: MOVIE_ITEM_TYPES, offset },
+        request,
+      ));
+      this.recheckContent(authority, request, library.id, connection);
+      for (const item of page.items) {
+        if (item.type !== "movie") continue;
+        if (item.providerIds.imdb) ids.add(`imdb:${item.providerIds.imdb}`);
+        if (item.providerIds.tmdb) ids.add(`tmdb:${item.providerIds.tmdb}`);
+      }
+      return page.total;
+    };
+    const total = await readPage(0);
+    if (total > MOVIE_IDS_MAX) throw new MediaServerError("response-too-large", "The media-server library has too many films.");
+    let next = SHUFFLE_PAGE;
+    await Promise.all(Array.from({ length: SHUFFLE_PAGE_READS }, async () => {
+      while (next < total) {
+        const offset = next;
+        next += SHUFFLE_PAGE;
+        await readPage(offset);
+      }
+    }));
+    return ids;
+  }
+
+  /** Whether an enabled film library granted to the account is missing from `visibleLibraries`
+   *  because its server cannot be asked: signed out, or of a kind this version does not know. */
+  hasUnaskableFilms(authority: MediaServerAuthority): boolean {
+    const user = this.currentActor(authority, this.requestSignal());
+    const connections = this.store.mediaConnections();
+    return this.store.remoteLibraries().some((library) =>
+      library.enabled && (library.type === "movie" || library.type === "mixed")
+      && connections.some((connection) => connection.id === library.connectionId && connection.enabled)
+      && (user.role === "admin" || library.allowedUsers.includes(user.id))
+      && !this.libraryVisibleTo(connections, library, user));
   }
 
   /** The movies and shows in one visible library that list a person of exactly this name, for

@@ -539,3 +539,34 @@ test("activeFilms names the owner's unfinished films however they were queued", 
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("activeFilms holds a finished film until the library has recorded it", async () => {
+  const bytes = Buffer.alloc(4096, 1);
+  const { server, port } = await listen((_req, res) => {
+    res.writeHead(200, { "content-length": String(bytes.length), "content-type": "video/mp4" });
+    res.end(bytes);
+  });
+  const { directory, queue } = await tempQueue();
+  let during: string | undefined;
+  let status: string | undefined;
+  const recorded = new Promise<void>((resolve) => {
+    queue.onCompleted = async (job) => {
+      status = job.status;
+      during = queue.activeFilms("usr_00000001").get("tt0000005");
+      resolve();
+    };
+  });
+  try {
+    await queue.add("Film", { url: `http://127.0.0.1:${port}/film.mp4` }, { kind: "movie", title: "Film", id: "tt0000005" }, undefined, "usr_00000001");
+    await recorded;
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(status, "completed");
+    assert.equal(during, "landed");
+    assert.equal(queue.activeFilms("usr_00000001").has("tt0000005"), false);
+  } finally {
+    await queue.stop();
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await rm(directory, { recursive: true, force: true });
+  }
+});

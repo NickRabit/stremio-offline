@@ -99,7 +99,7 @@ class FilmSeriesStateTest {
     assertEquals(listOf(R.string.film_series_queued), labels(FilmSeriesPartDto(released = true, download = "queued")))
     assertEquals(listOf(R.string.film_series_downloading), labels(FilmSeriesPartDto(released = true, download = "downloading")))
     assertEquals(
-      listOf(R.string.film_series_local),
+      listOf(R.string.film_series_queued),
       labels(FilmSeriesPartDto(released = true, available = listOf("local"), download = "queued")),
     )
   }
@@ -109,6 +109,8 @@ class FilmSeriesStateTest {
     assertEquals(true, filmSeriesStateLine(FilmSeriesPartDto(released = true)).noId)
     assertEquals(false, filmSeriesStateLine(FilmSeriesPartDto(id = "tt2", released = true)).noId)
     assertEquals(false, filmSeriesStateLine(FilmSeriesPartDto(released = true, current = true)).noId)
+    // A lookup that failed is not a film without an id.
+    assertEquals(false, filmSeriesStateLine(FilmSeriesPartDto(released = true, availabilityUnknown = true)).noId)
   }
 
   @Test
