@@ -662,6 +662,100 @@ test("a Plex index scan stops when the last caller waiting for it leaves", async
   assert.equal(made.calls.filter((call) => call.operation === "sectionAll" && call.args.guid === undefined).length, 2);
 });
 
+test("Plex names the titles a section holds from one shared index, without reading any of them", async () => {
+  const data = await fixture("films-all");
+  const made = transport(({ operation }) => {
+    if (operation === "sectionAll") return structuredClone(data);
+    throw new MediaServerError("not-found", `unexpected ${operation}`);
+  });
+  const wanted = [{ tmdb: "2002" }, { tmdb: "777", imdb: "tt0000002" }, { tmdb: "999" }];
+  assert.deepEqual(await made.provider.heldTitles!("token", "account", films, "movie", wanted), ["2002", "777"]);
+  assert.deepEqual(await made.provider.heldTitles!("token", "account", films, "movie", [{ tmdb: "999" }]), []);
+  assert.deepEqual(await made.provider.heldTitles!("token", "account", films, "movie", []), []);
+  assert.deepEqual(made.calls.map((call) => call.operation), ["sectionAll"]);
+});
+
+/** A film section of `count` titles whose TMDB ids are their rating keys. */
+const bigSection = (count: () => number, before?: (start: number, signal?: AbortSignal) => unknown) => transport(async ({ operation, args, signal }) => {
+  if (operation !== "sectionAll") throw new MediaServerError("not-found", `unexpected ${operation}`);
+  await before?.(args.start, signal);
+  const total = count();
+  const rows = Array.from({ length: Math.max(0, Math.min(args.size, total - args.start)) }, (_, offset) => {
+    const id = args.start + offset + 1;
+    return { ratingKey: String(id), type: "movie", title: `Film ${id}`, librarySectionID: 1, Guid: [{ id: `tmdb://${id}` }] };
+  });
+  return { MediaContainer: { size: rows.length, totalSize: total, offset: args.start, librarySectionID: 1, librarySectionUUID: films.uuid, Metadata: rows } };
+});
+const starts = (made: ReturnType<typeof transport>) => made.calls.map((call) => call.args.start);
+
+test("a Plex index scan nobody waits for stops, and the next one goes on from its page", async () => {
+  const leaving = new AbortController();
+  const made = bigSection(() => 700, (start, signal) => start === 400 && !leaving.signal.aborted
+    ? new Promise((_resolve, reject) => {
+      signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+      setImmediate(() => leaving.abort(new MediaServerError("cancelled", "left")));
+    })
+    : undefined);
+  await assert.rejects(made.provider.heldTitles!("token", "account", films, "movie", [{ tmdb: "1" }], leaving.signal), { code: "cancelled" });
+  assert.equal(made.calls.at(-1)!.signal?.aborted, true, "nothing goes on in the background");
+  assert.deepEqual(starts(made), [0, 200, 400]);
+  assert.deepEqual(await made.provider.heldTitles!("token", "account", films, "movie", [{ tmdb: "1" }, { tmdb: "700" }, { tmdb: "701" }]), ["1", "700"]);
+  assert.deepEqual(starts(made), [0, 200, 400, 400, 600]);
+});
+
+test("a page of a Plex section that keeps failing costs one request each time", async () => {
+  let broken = true;
+  const made = bigSection(() => 500, (start) => {
+    if (start === 200 && broken) throw new MediaServerError("unavailable", "down");
+  });
+  const ask = () => made.provider.heldTitles!("token", "account", films, "movie", [{ tmdb: "500" }]);
+  await assert.rejects(ask(), { code: "unavailable" });
+  await assert.rejects(ask(), { code: "unavailable" });
+  assert.deepEqual(starts(made), [0, 200, 200]);
+  broken = false;
+  assert.deepEqual(await ask(), ["500"]);
+  assert.deepEqual(starts(made), [0, 200, 200, 200, 400]);
+});
+
+test("an interrupted Plex scan is resumed while it makes progress, for an hour at most", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  let failAt = 200;
+  const made = bigSection(() => 2_000, (start) => {
+    if (start === failAt) throw new MediaServerError("unavailable", "down");
+  });
+  const ask = () => made.provider.heldTitles!("token", "account", films, "movie", [{ tmdb: "2000" }]);
+  // One page every nine minutes: long past ten minutes in all, never ten minutes idle.
+  for (failAt = 200; failAt <= 1_200; failAt += 200) {
+    await assert.rejects(ask(), { code: "unavailable" });
+    t.mock.timers.tick(9 * 60_000);
+  }
+  assert.equal(starts(made).filter((start) => start === 0).length, 1);
+  t.mock.timers.tick(7 * 60_000);
+  failAt = -1;
+  assert.deepEqual(await ask(), ["2000"]);
+  assert.equal(starts(made).filter((start) => start === 0).length, 2, "an hour after it began it starts over");
+});
+
+test("an interrupted Plex scan starts again when the section changed meanwhile", async () => {
+  let total = 500;
+  let broken = true;
+  const made = bigSection(() => total, (start) => {
+    if (start === 200 && broken) throw new MediaServerError("unavailable", "down");
+  });
+  await assert.rejects(made.provider.heldTitles!("token", "account", films, "movie", [{ tmdb: "500" }]), { code: "unavailable" });
+  broken = false;
+  total = 400;
+  assert.deepEqual(await made.provider.heldTitles!("token", "account", films, "movie", [{ tmdb: "400" }, { tmdb: "500" }]), ["400"]);
+  assert.deepEqual(starts(made), [0, 200, 200, 0, 200]);
+});
+
+test("a Plex section over the row cap holds nothing and is not asked again", async () => {
+  const made = bigSection(() => 20_001);
+  assert.deepEqual(await made.provider.heldTitles!("token", "account", films, "movie", [{ tmdb: "1" }]), []);
+  assert.deepEqual(await made.provider.heldTitles!("token", "account", films, "movie", [{ tmdb: "1" }]), []);
+  assert.deepEqual(starts(made), [0]);
+});
+
 test("Plex finds a season the server lists on a short second page", async () => {
   const seasons = [seasonRow("31", "3", 1), seasonRow("32", "3", 2)];
   const made = transport(({ operation, args }) => {

@@ -19,11 +19,12 @@ class NightAudioProcessorTest {
 
   private val rate = 48_000
 
-  private fun processor(channels: Int, encoding: Int = C.ENCODING_PCM_16BIT, on: Boolean = true) =
+  private fun processor(channels: Int, encoding: Int = C.ENCODING_PCM_16BIT, boost: Boolean = true, level: Boolean = true) =
     NightAudioProcessor().apply {
       configure(AudioFormat(rate, channels, encoding))
       flush()
-      enabled = on
+      dialogueBoost = boost
+      loudnessLevel = level
     }
 
   /** One channel layout of interleaved shorts, each channel its own sine at [amplitudes]. */
@@ -64,7 +65,7 @@ class NightAudioProcessorTest {
   @Test
   fun `while off the sound passes through bit for bit`() {
     val input = sine(2, 0.2, floatArrayOf(0.9f, -0.3f))
-    val output = run(processor(2, on = false), input)
+    val output = run(processor(2, boost = false, level = false), input)
     assertArrayEquals(input, output)
   }
 
@@ -113,6 +114,65 @@ class NightAudioProcessorTest {
     assertEquals(NightAudioProcessor.MID_GAIN.toDouble(), ratio, 0.03)
   }
 
+  // What Night audio, the single switch, did to these signals before it was split.
+  @Test
+  fun `both switches together sound as night audio did`() {
+    fun settled(channels: Int, amplitudes: FloatArray, channel: Int) =
+      rms(run(processor(channels), sine(channels, 1.0, amplitudes)), channels, channel, rate / 2)
+
+    val surround = FloatArray(6) { 0.01f }
+    val unit = 0.01 / sqrt(2.0)
+    val makeup = Math.pow(10.0, NightAudioProcessor.MAKEUP_DB / 20.0)
+    assertEquals(makeup, settled(6, surround, 0) / unit, 0.02)
+    assertEquals(makeup * 1.58, settled(6, surround, 2) / unit, 0.03)
+    assertEquals(makeup * 0.5, settled(6, surround, 3) / unit, 0.02)
+    assertEquals(makeup * 1.41, settled(2, floatArrayOf(0.01f, 0.01f), 0) / unit, 0.03)
+  }
+
+  @Test
+  fun `dialogue boost alone moves the balance and leaves loud and quiet apart`() {
+    fun settled(amplitude: Float, channel: Int) =
+      rms(run(processor(6, level = false), sine(6, 0.5, FloatArray(6) { amplitude })), 6, channel) / (amplitude / sqrt(2.0))
+
+    for (amplitude in listOf(0.05f, 0.9f)) {
+      assertEquals("centre at $amplitude", 1.0, settled(amplitude, 2), 0.01)
+      assertEquals("front at $amplitude", 1 / 1.58, settled(amplitude, 0), 0.01)
+      assertEquals("bass at $amplitude", 0.5 / 1.58, settled(amplitude, 3), 0.01)
+    }
+  }
+
+  @Test
+  fun `dialogue boost alone never makes a full scale sample louder`() {
+    val centre = run(processor(6, level = false), sine(6, 0.2, FloatArray(6) { 1f }))
+    assertTrue(centre.all { abs(it.toInt()) <= 32767 })
+    val input = sine(2, 0.2, floatArrayOf(1f, -0.4f))
+    val stereo = run(processor(2, level = false), input)
+    // The louder side of each frame bounds both sides of the result.
+    for (i in input.indices step 2) {
+      val peak = maxOf(abs(input[i].toInt()), abs(input[i + 1].toInt()))
+      assertTrue(maxOf(abs(stereo[i].toInt()), abs(stereo[i + 1].toInt())) <= peak + 1)
+    }
+  }
+
+  @Test
+  fun `dialogue boost alone lowers what the two sides of a stereo track do not share`() {
+    val mid = run(processor(2, level = false), sine(2, 0.2, floatArrayOf(0.3f, 0.3f)))
+    val side = run(processor(2, level = false), sine(2, 0.2, floatArrayOf(0.3f, -0.3f)))
+    assertEquals(1.0, rms(mid, 2, 0) / (0.3 / sqrt(2.0)), 0.01)
+    assertEquals(1 / 1.41, rms(side, 2, 0) / (0.3 / sqrt(2.0)), 0.01)
+  }
+
+  @Test
+  fun `even out loudness alone keeps the balance of the channels`() {
+    val output = run(processor(6, boost = false), sine(6, 1.0, FloatArray(6) { 0.05f }))
+    val front = rms(output, 6, 0, rate / 2)
+    assertEquals(1.0, rms(output, 6, 2, rate / 2) / front, 0.01)
+    assertEquals(1.0, rms(output, 6, 3, rate / 2) / front, 0.01)
+    val quiet = rms(run(processor(2, boost = false), sine(2, 1.0, floatArrayOf(0.01f, 0.01f))), 2, 0, rate / 2)
+    val loud = rms(run(processor(2, boost = false), sine(2, 1.0, floatArrayOf(0.9f, 0.9f))), 2, 0, rate / 2)
+    assertTrue("range ${loud / quiet}", loud / quiet < 90 / 4)
+  }
+
   @Test
   fun `nothing ever wraps round past full scale`() {
     val output = run(processor(6), sine(6, 0.5, FloatArray(6) { 1f }))
@@ -149,10 +209,10 @@ class NightAudioProcessorTest {
 
   @Test
   fun `switching on mid film needs no new configuration`() {
-    val processor = processor(2, on = false)
+    val processor = processor(2, boost = false, level = false)
     val input = sine(2, 0.2, floatArrayOf(0.01f, 0.01f))
     assertArrayEquals(input, run(processor, input))
-    processor.enabled = true
+    processor.loudnessLevel = true
     val lifted = run(processor, sine(2, 0.6, floatArrayOf(0.01f, 0.01f)))
     assertTrue(rms(lifted, 2, 0, rate / 4) > 0.01 / sqrt(2.0) * 2)
   }

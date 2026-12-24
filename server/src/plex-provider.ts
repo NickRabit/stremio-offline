@@ -37,6 +37,8 @@ const STREAM_PATH = /^\/library\/streams\/\d{1,20}$/;
 const PAGE_MAX = 200;
 const INDEX_MAX = 20_000;
 const INDEX_TTL_MS = 10 * 60_000;
+/** How long an interrupted index scan may be resumed, counted from its first page. */
+const INDEX_SCAN_MAX_MS = 60 * 60_000;
 const METADATA_TTL_MS = 2_000;
 const METADATA_CACHE_MAX = 32;
 const ITEM_TYPES_MAX = 4_096;
@@ -153,6 +155,14 @@ interface IndexEntry {
   at: number;
 }
 
+/** The pages an interrupted scan had read; `at` is when it read the last of them. */
+interface PartialIndex extends IndexEntry {
+  startedAt: number;
+  next: number;
+  read: number;
+  total: number;
+}
+
 interface SectionPage extends ProviderPage {
   rawCount: number;
 }
@@ -163,6 +173,7 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
   const metadataCache = new Map<string, { body: unknown; at: number }>();
   const indexes = new Map<string, IndexEntry>();
   const indexBuilds = new Map<string, { promise: Promise<IndexEntry | undefined>; controller: AbortController; waiters: number }>();
+  const partialIndexes = new Map<string, PartialIndex>();
   const indexWarnings = new Set<string>();
 
   const requestRoot = plex.requestJson as (
@@ -980,6 +991,9 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
     });
   }
 
+  /** Reads the section's ids page by page. A scan that is cancelled or fails leaves the pages it
+   *  has, and the next one goes on from there: a section too large for one caller's patience is
+   *  read over a few, and a page that keeps failing costs one request, not all those before it. */
   async function scanIndex(
     token: string,
     accountId: string,
@@ -989,10 +1003,14 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
     signal: AbortSignal,
   ): Promise<IndexEntry | undefined> {
     const target: ProviderTarget = { kind: "library", id: library.remoteId };
-    const ids = new Map<string, string[]>();
-    let read = 0;
-    let total: number | undefined;
-    for (let start = 0; total === undefined || start < total; start += PAGE_MAX) {
+    let partial = partialIndexes.get(key);
+    if (partial && (Date.now() - partial.at > INDEX_TTL_MS || Date.now() - partial.startedAt > INDEX_SCAN_MAX_MS)) partial = undefined;
+    let ids = partial?.ids ?? new Map<string, string[]>();
+    let startedAt = partial?.startedAt ?? Date.now();
+    let read = partial?.read ?? 0;
+    let total = partial?.total;
+    let start = partial?.next ?? 0;
+    while (total === undefined || start < total) {
       const page = await sectionPage(
         token,
         accountId,
@@ -1011,6 +1029,19 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
         "",
         signal,
       );
+      if (signal.aborted) throw signal.reason;
+      if (partial && page.total !== partial.total) {
+        // The section changed since the scan stopped, so the rows may have moved.
+        partial = undefined;
+        partialIndexes.delete(key);
+        ids = new Map();
+        startedAt = Date.now();
+        read = 0;
+        start = 0;
+        total = undefined;
+        continue;
+      }
+      partial = undefined;
       total = page.total;
       if (total > INDEX_MAX) {
         if (!indexWarnings.has(key)) {
@@ -1033,7 +1064,10 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
         }
       }
       if (page.rawCount === 0) break;
+      start += PAGE_MAX;
+      partialIndexes.set(key, { ids, at: Date.now(), startedAt, next: start, read, total });
     }
+    partialIndexes.delete(key);
     const entry: IndexEntry = { ids, at: Date.now() };
     indexes.set(key, entry);
     return entry;
@@ -1113,6 +1147,24 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
     return found;
   }
 
+  async function heldTitles(
+    token: string,
+    accountId: string,
+    rawLibrary: ProviderLibraryScope,
+    type: "movie" | "series",
+    titles: ReadonlyArray<{ tmdb: string; imdb?: string }>,
+    signal?: AbortSignal,
+  ): Promise<string[]> {
+    const library = libraryScope(rawLibrary);
+    if (type !== "movie" && type !== "series") throw invalid("The Plex match type is not supported.");
+    if (titles.length === 0) return [];
+    const index = await buildIndex(token, accountId, library, type, signal);
+    if (!index) return [];
+    return titles
+      .filter(({ tmdb, imdb }) => index.ids.has(`tmdb:${tmdb}`) || (imdb !== undefined && index.ids.has(`imdb:${imdb}`)))
+      .map(({ tmdb }) => tmdb);
+  }
+
   return {
     verifyIdentity,
     authenticate: async () => { throw invalid("Plex does not accept a password sign-in."); },
@@ -1128,5 +1180,6 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
     originalPath,
     subtitlePath,
     findByProviderIds,
+    heldTitles,
   };
 }

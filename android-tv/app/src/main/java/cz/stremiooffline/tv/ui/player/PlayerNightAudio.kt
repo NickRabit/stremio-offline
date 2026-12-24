@@ -13,33 +13,45 @@ import cz.stremiooffline.tv.playback.PlaybackMode
 import cz.stremiooffline.tv.playback.NightAudioProcessor
 
 /**
- * The Night audio switch: the processor the player was built with, and the choice, kept per
- * device like the speed -- a quiet evening is about this room, not the account.
+ * The Boost dialogue and Even out loudness switches: the processor the player was built with, and
+ * the choices, kept per device like the speed -- a quiet evening is about this room, not the
+ * account.
  */
 @Stable
-class NightAudio internal constructor(on: Boolean, private val store: (Boolean) -> Unit) {
-  var on by mutableStateOf(on)
+class NightAudio internal constructor(private val preferences: TvPreferences) {
+  var dialogueBoost by mutableStateOf(preferences.dialogueBoost)
     private set
 
-  var processor by mutableStateOf(NightAudioProcessor().apply { enabled = on })
+  var loudnessLevel by mutableStateOf(preferences.loudnessLevel)
     private set
 
-  fun toggle() {
-    on = !on
-    // A player keeps the processor it was built with. The screen rebuilds the player when this
-    // changes, so no old and new pipeline ever share one processor.
-    processor = NightAudioProcessor().apply { enabled = on }
-    store(on)
+  var processor by mutableStateOf(newProcessor())
+    private set
+
+  fun toggleDialogueBoost() {
+    dialogueBoost = !dialogueBoost
+    preferences.dialogueBoost = dialogueBoost
+    processor = newProcessor()
+  }
+
+  fun toggleLoudnessLevel() {
+    loudnessLevel = !loudnessLevel
+    preferences.loudnessLevel = loudnessLevel
+    processor = newProcessor()
+  }
+
+  // A player keeps the processor it was built with. The screen rebuilds the player when this
+  // changes, so no old and new pipeline ever share one processor.
+  private fun newProcessor() = NightAudioProcessor().also {
+    it.dialogueBoost = dialogueBoost
+    it.loudnessLevel = loudnessLevel
   }
 }
 
 @Composable
 fun rememberNightAudio(): NightAudio {
   val context = LocalContext.current
-  return remember(context) {
-    val preferences = TvPreferences(context)
-    NightAudio(preferences.nightAudio) { preferences.nightAudio = it }
-  }
+  return remember(context) { NightAudio(TvPreferences(context)) }
 }
 
 /**

@@ -69,12 +69,12 @@ metadata store, or scheduler for each platform.
 | Implemented | Player extras on the web | Playback speed, picture in picture and subtitle styling (size, colour, background, edge and position, with a separate HDR style) on the web and desktop (0.7.170). Since 0.7.171, picture in picture follows Safari's own answer, so an iPhone home-screen app hides the button it cannot use. Speed and subtitle styling followed on Android TV in 0.7.213, with night audio. Dialogue boost, loudness levelling and the bitrate cap outside the home network followed in 0.7.282. See [Player extras](#player-extras). |
 | Implemented | Queue controls: download window, speed limit, queue-finished notice | Runs only inside an administrator's window, shares one speed cap and reports one in-memory in-app notice per account when a run finishes. |
 | Implemented | Family home and kids mode | A child account: a flag on an ordinary account, enforced by a second server allow-list, with a small app on the web, the desktop apps and Android TV, Home fixed to three rows, no downloads or settings, addons only with *Catalogue browsing*, and the way out through another profile's PIN or password (0.7.108). No age filter and no locking of the device into the profile. [Child accounts](users.md#child-accounts), [specification](kids-mode-spec.md). |
-| Implemented | Search by cast and crew | A person in the title detail opens what that person made: the TMDB filmography in two sections, local copies first, on the web, desktop and Android TV (0.7.105). Without a TMDB id the name search stays and says so. Since 0.7.107 the person is shown as the Search page, Back returns to the title, and a search shows matching people in a People row. Jellyfin and Emby titles are marked as owned since 0.7.295. Still open: the same for Plex. [Specification](person-filmography-spec.md). |
+| Implemented | Search by cast and crew | A person in the title detail opens what that person made: the TMDB filmography in two sections, local copies first, on the web, desktop and Android TV (0.7.105). Without a TMDB id the name search stays and says so. Since 0.7.107 the person is shown as the Search page, Back returns to the title, and a search shows matching people in a People row. Jellyfin and Emby titles are marked as owned since 0.7.295. Plex titles are marked since 0.8.31. [Specification](person-filmography-spec.md). |
 | Implemented | Guided library split | **Settings → Libraries → Split…** turns a mixed library into a film library and a series library: it reuses nested libraries, leaves unidentified and busy titles alone unless chosen, can make the new libraries the download defaults, and moves through the operations queue. [Libraries](libraries.md#guided-split). |
 | Implemented | Library bulk rename | **Select items → Rename by pattern…**: a film pattern and an episode pattern from `{title}`, `{year}`, `{season}`, `{episode}`, a preview with the reason for every row left alone, never an overwrite, and each item through the journaled single rename. Swaps and chains are refused for now. [Libraries](libraries.md#renaming-by-pattern). |
 | Implemented | Sign-in by code on Android TV and the web | The TV, and since 0.7.175 a signed-out browser, shows a short code and a QR link to it; an account already signed in on a phone or computer inspects and confirms it. No password typed with the remote. Server discovery remains deferred. |
 | Implemented | Watch history per film and episode | Every account keeps a watched mark, play count and last play for each film and episode, with no limit. Check marks on episode cards and marking a film, an episode, a season, everything up to an episode or the whole series watched or unwatched on the web, desktop and Android TV (0.7.235), and in the library's own series and film details (0.7.237). The series pointer that drives Continue watching and follow downloads moves only past a closed run of watched episodes. See [watch-history-spec.md](watch-history-spec.md). |
-| Implemented | Dialogue boost and remote bitrate cap | Dialogue boost and loudness levelling in the web player, per device, through Web Audio in the browser, so the server transcodes nothing for them (a stream above six channels is converted only when the viewer asks); a bitrate limit for viewers outside the administrator's home networks, an instance default with a per-account override, shown on the TV's Quality button (0.7.282). Still open: splitting the TV's night audio into the same two switches. See [Player extras](#player-extras) and [the design](dialogue-boost-remote-cap-spec.md). |
+| Implemented | Dialogue boost and remote bitrate cap | Dialogue boost and loudness levelling in the web player, per device, through Web Audio in the browser, so the server transcodes nothing for them (a stream above six channels is converted only when the viewer asks); a bitrate limit for viewers outside the administrator's home networks, an instance default with a per-account override, shown on the TV's Quality button (0.7.282). The TV has the same two switches since 0.8.31. See [Player extras](#player-extras) and [the design](dialogue-boost-remote-cap-spec.md). |
 | Implemented | Player and interface polish | The finish time in the player on the web, desktop and Android TV; seeking on the TV that grows while a direction is held (taps stay 10 s); an account setting on the TV that blurs the stills of unwatched episodes; and a per-device interface size of 100 to 150 % on the web and desktop. See [Player and interface polish](#player-and-interface-polish). |
 | Implemented | Smaller sources outside the home network | Away from home, playback ranks and picks addon sources by a second order, "away from home", set for the account and overridable per device, with "the same as at home" as the default for both, so nothing changes until someone chooses one. When that order leaves nothing to start, Play takes what the home order would have picked, and the bitrate cap's conversion stays the fallback. Downloads and follows keep the account's rules. Web and Android TV; the server tells a client where it is. Shipped in 0.7.283. See [Player extras](#player-extras) and the [design](source-rule-away-spec.md). |
 | Implemented | Reading NFO files | **Read NFO files** per library, off by default: the scan identifies a title by the id in the `.nfo` file Jellyfin, Emby or Kodi left beside it, checked against the file and the video, and writes nothing to the media folders (0.8.13). See [NFO files](library-metadata.md#nfo-files) and the [specification](nfo-files-spec.md). |
@@ -82,7 +82,7 @@ metadata store, or scheduler for each platform.
 | Implemented | More ratings | Rotten Tomatoes, Metacritic and Letterboxd beside IMDb and TMDB, through MDBList (0.7.215). The key lives in Settings → Services, and the ratings show on web, desktop and Android TV detail. |
 | Implemented | Automatic subtitle timing | A per-account setting, off by default, that times a chosen subtitle to the speech of a library file: the server measures 4 × 5 minutes of the audio once per subtitle, file and audio track, keeps the answer, and serves the subtitle shifted and, for a frame-rate mismatch, stretched. The manual timing stays on top, with Undo for the automatic one. Web and Android TV, 0.7.287. Not yet: addon and media-server sources. See [Subtitles](#subtitles) and [the design](subtitle-sync-spec.md). |
 | In progress | Styled ASS/SSA subtitles | Styled ASS/SSA subtitles with their own fonts, colours and positions. Approved by the owner on 2026-12-19 and designed in three steps: [specification](styled-subtitles-spec.md). ASS files from addons and beside library videos are readable as plain text (0.8.14), and the web and desktop draw them styled when an account turns that on (0.8.15). Android TV waits for a stable release of its library for Media3 1.11. Styling of plain subtitles shipped on the web in 0.7.170 and on Android TV in 0.7.213. See [Subtitles](#subtitles). |
-| Implemented | Night audio on the television | Compression, a dialogue lift and a lower bass channel inside the Android TV player, so a quiet evening needs no server transcode (0.7.213). Not on a track passed through to an amplifier; the row says so. See [Night audio on the television](#night-audio-on-the-television). |
+| Implemented | Night audio on the television | Compression, a dialogue lift and a lower bass channel inside the Android TV player, so a quiet evening needs no server transcode (0.7.213); two separate switches since 0.8.31. Not on a track passed through to an amplifier; the row says so. See [Night audio on the television](#night-audio-on-the-television). |
 | Implemented | Home spotlight | A slow slideshow of large pictures at the top of Home from up to three rows the account picks in Settings → Home, a click opening the title, like Stremio's Board Spotlight; web and desktop, never for a child (0.7.229). See [Spotlight](home-spec.md#spotlight). |
 | Implemented | Media keys and lock-screen controls | Play, pause, seek and next/previous episode from the keyboard's media keys, the macOS and Windows media overlays, headphones and the phone's lock screen, with the title and poster shown, through the browser's Media Session API in the web and desktop player (0.7.210). See [Media keys and system controls](playback.md#media-keys-and-system-controls). |
 | Implemented | Private addon for Samsung TV | A private per-account addon for Stremio and Nuvio: the account's Home rows, its libraries, its addon catalogues and its Jellyfin and Emby libraries as rows, with detail, sources, artwork and subtitles all served through the NAS (PR #977). The owner confirmed it works on a real Samsung TV on 2026-12-10. See [Samsung TV addon](#samsung-tv-addon). |
@@ -522,7 +522,7 @@ describes, with its execution order in
 [person-filmography-agent-task.md](person-filmography-agent-task.md). It
 supersedes the proposal below where they differ: IMDb ids are resolved one
 title at a time, owned titles are marked for local libraries and, since
-0.7.295, for Jellyfin and Emby, and the way
+0.7.295, for Jellyfin and Emby (0.8.31 for Plex), and the way
 back to the cast row is deferred. The analysis below is kept as the record of
 how the name search behaves today.
 
@@ -963,11 +963,11 @@ Playback speed, picture in picture and subtitle styling are specified in
   whether the button is shown (0.7.171): an iPhone home-screen app claims the
   standard API and then refuses every request. Speed and subtitle styling
   followed on Android TV in 0.7.213; see
-  [Speed, subtitle appearance and night audio](playback.md#speed-subtitle-appearance-and-night-audio).
+  [Speed, subtitle appearance and sound](playback.md#speed-subtitle-appearance-and-sound).
 - **Dialogue boost and loudness levelling** (on Plex's roadmap): shipped in
   0.7.282 in the web player, per device, as a Web Audio graph in the browser
-  rather than an FFmpeg filter, so direct play stays direct. Splitting the
-  TV's night audio into the same two switches is a later, separate task.
+  rather than an FFmpeg filter, so direct play stays direct. The TV's
+  night audio became the same two switches in 0.8.31.
 - **A bitrate cap outside the home network** (Emby 4.9.3's automatic remote
   quality): shipped in 0.7.282. The administrator names the home networks and
   an instance default; an adult account may set its own limit, above the
@@ -1085,6 +1085,12 @@ playback.md); the owner confirmed it plays on the Shield on 2026-12-10. Switchin
 option reloads the stream at the same position. The row names passthrough from
 the codec in use and the TV's declared passthrough formats; checking that on
 the Philips set with a receiver is still to do.
+
+**Split in 0.8.31** into **Boost dialogue** and **Even out loudness**, the web
+player's two switches. Both on is the old night audio, and a TV that had it on
+starts that way. Boost dialogue alone lowers the rest instead of lifting speech,
+so loud lines cannot distort. How each switch sounds on its own has not been
+heard on a real television yet.
 
 ### Smarter Home rows
 
@@ -2082,8 +2088,6 @@ Recorded follow-ups, not part of this verification block:
   one show, and bounding the upstream transfers of a large batch.
 - App-local manual catalogue matching for unidentified remote items, without
   changing the provider metadata; use the match for enrichment and addon sources.
-- Marking titles held on a Plex library as owned in a person's filmography
-  (Jellyfin and Emby libraries are marked since 0.7.295).
 
 ### Unified source selection and administrator-managed profiles
 

@@ -382,10 +382,18 @@ test("a people search is asked once per query and remembers a failure briefly", 
   assert.equal(calls.length, 3);
 });
 
+const person = (name: string, id = 1, tmdbIds: number[] = []) => ({
+  id,
+  name,
+  acting: tmdbIds.map((tmdbId) => ({ type: "movie" as const, tmdbId, name: `Film ${tmdbId}`, popularity: 1 })),
+  crew: [{ type: "series" as const, tmdbId: 1396, name: "Show", popularity: 1 }],
+});
+const noPlex = async (): Promise<never> => { throw new Error("not a Plex library"); };
+
 test("remote ownership asks each library once per viewer and person for ten minutes", async () => {
   let at = 0;
   const asked: string[] = [];
-  const ownership = createRemoteOwnership({ tmdbOf: () => undefined, now: () => at });
+  const ownership = createRemoteOwnership({ tmdbOf: () => undefined, imdbOf: () => undefined, now: () => at });
   const viewer = (id: string, visible: string[]) => ({
     id,
     libraries: async () => visible.map((library) => ({ id: library, enabled: true, type: "series" })),
@@ -393,22 +401,23 @@ test("remote ownership asks each library once per viewer and person for ten minu
       asked.push(`${id}:${library}:${name}`);
       return [{ type: "series", providerIds: { tmdb: "1396" } }, { type: "episode", providerIds: { tmdb: "62085" } }];
     },
+    heldTitles: noPlex,
   });
   const signal = new AbortController().signal;
-  assert.deepEqual([...await ownership(viewer("alice", ["a"]), "Bryan Cranston", signal)], ["series:1396"]);
-  await ownership(viewer("alice", ["a"]), "Bryan Cranston", signal);
-  await ownership(viewer("bob", ["a"]), "Bryan Cranston", signal);
+  assert.deepEqual([...await ownership(viewer("alice", ["a"]), person("Bryan Cranston"), signal)], ["series:1396"]);
+  await ownership(viewer("alice", ["a"]), person("Bryan Cranston"), signal);
+  await ownership(viewer("bob", ["a"]), person("Bryan Cranston"), signal);
   assert.deepEqual(asked, ["alice:a:Bryan Cranston", "bob:a:Bryan Cranston"]);
-  assert.deepEqual([...await ownership(viewer("alice", []), "Bryan Cranston", signal)], [], "a library no longer visible stops counting at once");
+  assert.deepEqual([...await ownership(viewer("alice", []), person("Bryan Cranston"), signal)], [], "a library no longer visible stops counting at once");
   at = 10 * 60_000;
-  await ownership(viewer("alice", ["a"]), "Bryan Cranston", signal);
+  await ownership(viewer("alice", ["a"]), person("Bryan Cranston"), signal);
   assert.equal(asked.length, 3);
 });
 
 test("remote ownership forgets a failed library and marks nothing when the list fails", async () => {
   let fail = true;
   let calls = 0;
-  const ownership = createRemoteOwnership({ tmdbOf: () => undefined });
+  const ownership = createRemoteOwnership({ tmdbOf: () => undefined, imdbOf: () => undefined });
   const signal = new AbortController().signal;
   const viewer = {
     id: "alice",
@@ -418,17 +427,18 @@ test("remote ownership forgets a failed library and marks nothing when the list 
       if (fail) throw new Error("down");
       return [{ type: "movie", providerIds: { tmdb: "680" } }];
     },
+    heldTitles: noPlex,
   };
-  assert.deepEqual([...await ownership(viewer, "Quentin Tarantino", signal)], []);
+  assert.deepEqual([...await ownership(viewer, person("Quentin Tarantino"), signal)], []);
   fail = false;
-  assert.deepEqual([...await ownership(viewer, "Quentin Tarantino", signal)], ["movie:680"]);
+  assert.deepEqual([...await ownership(viewer, person("Quentin Tarantino"), signal)], ["movie:680"]);
   assert.equal(calls, 2);
   const broken = { ...viewer, libraries: async () => { throw new Error("no media servers"); } };
-  assert.deepEqual([...await ownership(broken, "Quentin Tarantino", signal)], []);
+  assert.deepEqual([...await ownership(broken, person("Quentin Tarantino"), signal)], []);
 });
 
 test("remote ownership waits for the media servers no longer than its budget", async () => {
-  const ownership = createRemoteOwnership({ tmdbOf: () => undefined, budgetMs: 50 });
+  const ownership = createRemoteOwnership({ tmdbOf: () => undefined, imdbOf: () => undefined, budgetMs: 50 });
   let hungAborted = false;
   const asked: string[] = [];
   const viewer = {
@@ -437,6 +447,7 @@ test("remote ownership waits for the media servers no longer than its budget", a
       { id: "fast", enabled: true, type: "movie", provider: "jellyfin" },
       { id: "hung", enabled: true, type: "movie", provider: "emby" },
       { id: "plex", enabled: true, type: "movie", provider: "plex" },
+      { id: "plex-hung", enabled: true, type: "movie", provider: "plex" },
     ],
     titlesWithPerson: (library: string, _name: string, signal: AbortSignal) => {
       asked.push(library);
@@ -445,10 +456,42 @@ test("remote ownership waits for the media servers no longer than its budget", a
       signal.addEventListener("abort", () => { hungAborted = true; });
       return new Promise<never>(() => undefined);
     },
+    heldTitles: (library: string) => library === "plex"
+      ? Promise.resolve([{ type: "movie", tmdb: "24" }])
+      : new Promise<never>(() => undefined),
   };
   const started = Date.now();
-  assert.deepEqual([...await ownership(viewer, "Quentin Tarantino", new AbortController().signal)], ["movie:680"]);
+  assert.deepEqual([...await ownership(viewer, person("Quentin Tarantino"), new AbortController().signal)].sort(), ["movie:24", "movie:680"]);
   assert.ok(Date.now() - started < 2_000, "the filmography is answered without the hung library");
   assert.equal(hungAborted, true, "the hung lookup is cancelled");
-  assert.deepEqual(asked.sort(), ["fast", "hung"], "a Plex library is never asked");
+  assert.deepEqual(asked.sort(), ["fast", "hung"], "a Plex library is not asked by the person's name");
+});
+
+test("a Plex library is asked which of the person's titles it holds, once per person", async () => {
+  const asked: Array<{ library: string; titles: unknown }> = [];
+  const ownership = createRemoteOwnership({
+    tmdbOf: () => undefined,
+    imdbOf: (type, tmdbId) => (type === "movie" && tmdbId === 680 ? "tt0110912" : null),
+  });
+  const signal = new AbortController().signal;
+  const viewer = (visible: string[]) => ({
+    id: "alice",
+    libraries: async () => visible.map((id) => ({ id, enabled: true, type: "movie", provider: "plex" })),
+    titlesWithPerson: async () => { throw new Error("Plex has no person lookup"); },
+    heldTitles: async (library: string, titles: ReadonlyArray<{ type: string; tmdb: string }>) => {
+      asked.push({ library, titles });
+      return titles.filter((title) => title.tmdb === "680" || title.tmdb === "24");
+    },
+  });
+  const first = person("John Smith", 7, [680, 500]);
+  assert.deepEqual([...await ownership(viewer(["plex"]), first, signal)], ["movie:680"]);
+  assert.deepEqual(asked, [{ library: "plex", titles: [
+    { type: "movie", tmdb: "680", imdb: "tt0110912" },
+    { type: "movie", tmdb: "500" },
+    { type: "series", tmdb: "1396" },
+  ] }]);
+  await ownership(viewer(["plex"]), first, signal);
+  assert.equal(asked.length, 1, "the answer is kept");
+  assert.deepEqual([...await ownership(viewer(["plex"]), person("John Smith", 8, [24]), signal)], ["movie:24"], "a namesake has an answer of their own");
+  assert.deepEqual([...await ownership(viewer([]), first, signal)], [], "a library taken away stops counting at once");
 });
