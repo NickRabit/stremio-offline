@@ -143,6 +143,23 @@ describe("PhoneSignIn", () => {
     expect(onSession).toHaveBeenCalledWith(me);
   });
 
+  it("a cancel that comes after the account was replaced enters as the new one instead of signing everybody out", async () => {
+    const poll = held();
+    answer("/api/auth/pair/start", () => json(started, 201));
+    answer("/api/auth/pair/poll", () => poll.promise);
+    answer("/api/auth/me", () => json(me), () => json(me));
+    const onSession = vi.fn();
+    const onCancel = vi.fn();
+    await act(async () => { root.render(<PhoneSignIn adding onSession={onSession} onCancel={onCancel}/>); });
+    await advance(5_000);
+    await click("Cancel");
+    await act(async () => { poll.release(json({ status: "approved", username: "owner", role: "user", language: "en" })); });
+    await advance(0);
+    expect(onSession).toHaveBeenCalledWith(me);
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(paths()).not.toContain("/api/auth/pair/cancel");
+  });
+
   it("starts pairing with the stored device name when there is one", async () => {
     rememberDeviceName("Living room TV");
     answer("/api/auth/pair/start", () => json(started, 201));

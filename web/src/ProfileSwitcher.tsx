@@ -60,6 +60,7 @@ export function ProfileSwitcher({ onClose, confirmStop, onSignOut, preselectId, 
   const [remaining, setRemaining] = useState(0);
   const [unread, setUnread] = useState(false);
   const waitUntil = useRef(0);
+  const reads = useRef(0);
   const [busy, setBusy] = useState(false);
   const preselected = useRef(false);
   useDialogFocus(overlay);
@@ -74,11 +75,12 @@ export function ProfileSwitcher({ onClose, confirmStop, onSignOut, preselectId, 
 
   useEffect(() => {
     let alive = true;
+    const read = ++reads.current;
     setError("");
     setUnread(false);
     api.profiles()
-      .then((answer) => { if (alive) applyProfiles(answer); })
-      .catch((value) => { if (alive) { setUnread(true); setError(describeError(value)); } });
+      .then((answer) => { if (alive && read === reads.current) applyProfiles(answer); })
+      .catch((value) => { if (alive && read === reads.current) { setUnread(true); setError(describeError(value)); } });
     return () => { alive = false; };
   }, [attempt]);
 
@@ -200,8 +202,10 @@ export function ProfileSwitcher({ onClose, confirmStop, onSignOut, preselectId, 
     setPurpose("switch");
     setSelected(null);
     setStep("choose");
+    reads.current += 1;
     try {
       applyProfiles(await api.profiles());
+      setUnread(false);
     } catch (value) {
       if (fullPage && value instanceof ApiError && value.status === 401) {
         clearHomeCache();

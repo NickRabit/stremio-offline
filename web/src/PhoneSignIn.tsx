@@ -80,7 +80,7 @@ export function PhoneSignIn({ adding = false, onSession, onCancel }: {
   const generation = useRef(0);
   const token = useRef<string | null>(null);
   const timer = useRef<number | undefined>(undefined);
-  const inFlight = useRef<Promise<unknown> | null>(null);
+  const inFlight = useRef<Promise<{ answer: Awaited<ReturnType<typeof api.pollPairing>>; me: Awaited<ReturnType<typeof api.me>> | null }> | null>(null);
   const interval = useRef(5);
   const [started, setStarted] = useState<(PairingStart & { deadline: number }) | null>(null);
   const [phase, setPhase] = useState<Phase>("starting");
@@ -98,13 +98,25 @@ export function PhoneSignIn({ adding = false, onSession, onCancel }: {
     timer.current = undefined;
   };
 
-  /** Stops this request and waits until nothing it started can still sign the browser in. */
-  const abandon = async () => {
+  /** Stops this request and waits until nothing it started can still sign the browser in.
+   *  True when an approval replaced the account that was here first: the session of that one is
+   *  over, so taking the new one back would leave nobody signed in. */
+  const abandon = async (): Promise<boolean> => {
     stop();
     const pending = token.current;
     token.current = null;
-    await inFlight.current?.catch(() => undefined);
+    const last = await inFlight.current?.catch(() => undefined);
+    if (adding && last && last.answer.status !== "pending") {
+      const me = await api.me().catch(() => null);
+      if (me && !("setup" in me)) {
+        announceAccountChange();
+        await reconcileViewer(viewerIdentity(me));
+        onSession(me);
+        return true;
+      }
+    }
     if (pending) await cancelFirmly(pending);
+    return false;
   };
 
   /** Enters as the session the browser holds now. When that is not the account that approved,
@@ -264,6 +276,7 @@ export function PhoneSignIn({ adding = false, onSession, onCancel }: {
       stop();
       const pending = token.current;
       token.current = null;
+      if (adding && inFlight.current) return;
       if (pending) void api.cancelPairing(pending).catch(() => undefined);
     };
     window.addEventListener("pagehide", leave);
@@ -275,13 +288,15 @@ export function PhoneSignIn({ adding = false, onSession, onCancel }: {
 
   const cancel = async () => {
     setLeaving(true);
-    try { await abandon(); } finally { onCancel(); }
+    if (await abandon().catch(() => false)) return;
+    onCancel();
   };
 
   const fresh = async () => {
     setLeaving(true);
-    try { await abandon(); } finally { setLeaving(false); }
-    await begin();
+    const entered = await abandon().catch(() => false);
+    setLeaving(false);
+    if (!entered) await begin();
   };
 
   const waiting = phase === "waiting" && started;
