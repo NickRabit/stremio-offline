@@ -27,6 +27,9 @@ let me: Record<string, unknown>;
 let librariesFail = 0;
 let librariesStatus = 502;
 let librariesAsked = 0;
+/** How many times a path still refuses, and how often it was asked. */
+let failing: Record<string, number>;
+let asked: Record<string, number>;
 let meStatus: number;
 
 beforeEach(() => {
@@ -38,6 +41,7 @@ beforeEach(() => {
   meStatus = 200;
   librariesFail = librariesAsked = 0;
   librariesStatus = 502;
+  failing = {}; asked = {};
   vi.stubGlobal("matchMedia", () => ({
     matches: false, media: "", onchange: null,
     addEventListener: vi.fn(), removeEventListener: vi.fn(),
@@ -52,6 +56,8 @@ beforeEach(() => {
       if (!meStatus) throw new TypeError("Failed to fetch");
       return json(me, meStatus);
     }
+    asked[path] = (asked[path] ?? 0) + 1;
+    if (asked[path]! <= (failing[path] ?? 0)) return json({ error: "x" }, 502);
     if (path === "/api/settings") return json(settings);
     if (path === "/api/status" && !meStatus) throw new TypeError("Failed to fetch");
     if (path === "/api/status") return json({ status: "ok", version: "test", searchEverywhere: false });
@@ -162,6 +168,25 @@ describe("App sign-in gates", () => {
       await until(() => librariesAsked >= 3);
       for (let step = 0; step < 10; step += 1) await flush();
       expect(librariesAsked).toBe(3);
+      expect(waits).toEqual(expect.arrayContaining([2_000, 4_000]));
+    } finally { spy.mockRestore(); }
+  });
+
+  it.each(["/api/settings", "/api/languages", "/api/source-profiles", "/api/views"])("asks for %s again when it did not come at the start", async (path) => {
+    me = { username: "ada", role: "admin" };
+    failing[path] = 2;
+    const { setTimeout: set } = window;
+    const waits: number[] = [];
+    const spy = vi.spyOn(window, "setTimeout").mockImplementation(((run: () => void, delay = 0) => {
+      if (delay !== 2_000 && delay !== 4_000) return set(run, delay);
+      waits.push(delay);
+      return set(run, 0);
+    }) as typeof window.setTimeout);
+    try {
+      await act(async () => { root.render(<App/>); });
+      await until(() => asked[path]! >= 3);
+      for (let step = 0; step < 10; step += 1) await flush();
+      expect(asked[path]).toBe(3);
       expect(waits).toEqual(expect.arrayContaining([2_000, 4_000]));
     } finally { spy.mockRestore(); }
   });
