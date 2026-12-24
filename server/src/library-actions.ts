@@ -15,6 +15,7 @@ import { log } from "./logger.js";
 import { captureTransferIdentity, hasEvidence, reconcileTransfer, recoveryConflict, type RecoveryEvidence } from "./library-recovery.js";
 import { isSidecarOf, renamedSidecar, subtitleSidecars } from "./library-sidecars.js";
 import type { LibraryOp, OpsJournal } from "./library-ops.js";
+import type { NfoWriter } from "./library-nfo-write.js";
 import type { LibrarySeenStore } from "./library-seen.js";
 import type { Store, StoredProgress, WatchlistEntry } from "./store.js";
 import type { UserData } from "./users.js";
@@ -41,6 +42,8 @@ export interface LibraryActionDeps {
   updateEveryData(mutate: (data: UserData) => void): Promise<void>;
   invalidateLibrary(): void;
   seen: Pick<LibrarySeenStore, "move">;
+  /** Our own NFO files: gone with the video they are about, and no reason to keep a folder. */
+  nfo: Pick<NfoWriter, "videoGone" | "emptyFolder" | "mark">;
   /** Keeps the thumbnail sweep off a library while an operation writes to it. */
   setLibraryOpsWriting(writing: boolean): void;
 }
@@ -93,7 +96,7 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
   const {
     store, metaStore, artworks, libraryFiles, libraryUnits, carveOutsOf, healthOf, libraryOfKey,
     wirePath, fileExists, isFileKey, removeGeneratedArt, ownRecord, progressOf, watchlistOf,
-    updateEveryData, invalidateLibrary, seen, setLibraryOpsWriting,
+    updateEveryData, invalidateLibrary, seen, nfo, setLibraryOpsWriting,
   } = deps;
 
   /** Everything the store remembers about a path, dropped in one go. Returns the catalogue
@@ -242,6 +245,7 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
       const folderKey = libraryPath(library.id, folder);
       const resolved = await resolveLibraryPath([library], folderKey);
       if (!resolved?.relative) break;
+      await nfo.emptyFolder(folderKey);
       try {
         await rmdir(resolved.absolute);
       } catch (error) {
@@ -298,10 +302,12 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
         log("WARN", "A subtitle of a deleted video could not be removed", { file: name, reason: error instanceof Error ? error.message : String(error) });
       });
     }
+    if (info.isFile()) await nfo.videoGone(resolved.key);
     await removeGeneratedArt(resolved.key);
     const orphans = await forgetLibraryPath(resolved.key);
     const pruned = await pruneEmptiedFolders(resolved.key);
     invalidateLibrary();
+    nfo.mark(resolved.library.id);
     log("INFO", "Deleted from the library", { path: relative, directory: info.isDirectory(), forgottenTitles: [...orphans], pruned });
   };
 
@@ -435,10 +441,12 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
     const sourceId = libraryOfKey(step.from).library.id;
     await metaStore.flushLibrary(targetId);
     if (!step.copy && sourceId !== targetId) await metaStore.flushLibrary(sourceId);
+    if (!step.copy) await nfo.videoGone(step.from);
     // Only the library the item left: the destination gained a folder, it did not lose one.
     const pruned = step.copy ? [] : await pruneEmptiedFolders(step.from);
     if (pruned.length) await metaStore.flushLibrary(sourceId);
     invalidateLibrary();
+    for (const id of new Set([sourceId, targetId])) nfo.mark(id);
     const moved = wirePath(step.to);
     log("INFO", step.copy ? "Copied in the library" : "Moved in the library",
       { from: step.from, to: moved, library: parseLibraryPath(step.from)?.libraryId, pruned, ...(sourceLeft ? { sourceLeft } : {}) });

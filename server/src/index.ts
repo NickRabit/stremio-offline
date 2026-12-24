@@ -86,7 +86,8 @@ import { saveHandover, takeHandover } from "./playback-handover.js";
 import { switchRerootedRoot } from "./library-admin.js";
 import { starredPath, titleOfPath } from "./favorite-identity.js";
 import { browseMeta, cacheFieldsFromMeta, dropAutomaticInside, episodeKey, episodeNumberOf, episodesFromMeta, dropKeyed, folderMosaicUnits, knownEntryForUnit, knownTitleEntry, knownTitleOf, knownTitleForUnit, matchKeyFor, mosaicIdentities, mosaicSkipped, needsBackfill, needsEpisodes, staleScanRecordKeys, staleSuggestionKeys, titleUnits, unitFor, unmatchAt, withSkipFlag, type GalleryEntry, type LibraryMetaRecord, type TitleKind, type TitleUnit } from "./library-match.js";
-import { besideNfo, NfoReader, resolveNfoIds, withNfoFiles } from "./library-nfo.js";
+import { besideNfo, NfoReader, resolveNfoIds, withNfoFiles, type NfoLocation } from "./library-nfo.js";
+import { NfoWriter } from "./library-nfo-write.js";
 import { LibraryScan, prefixedAddonId } from "./library-scan.js";
 import { probe } from "./probe.js";
 import { createLibraryFileFacts, type LibraryFileStamp } from "./library-file-facts.js";
@@ -117,7 +118,7 @@ import { defaultDownloadSettings } from "./naming.js";
 import { AppError, classifyError, explainedError, failureText, messageKeyOf } from "./errors.js";
 import { applyEnvPasswordReset } from "./env-reset.js";
 import { accessLost, contentOf, Revocations, type AccessClaim, type AccessNeed, type ActiveTransfer, type StopContentOptions } from "./revocation.js";
-import { automaticMetadataEnabled, carveOuts, queuedArtworkKey, isInside, libraryFor, libraryPath, libraryVisible, withProbedAccess, parseLibraryPath, playingUnder, posixBase, posixDir, posixJoin, readsNfo, realAncestor, realTarget, relativeWithin, resolveLibraryPath, toFs, toPosix, visibleLibraries, type LibraryRecord, type LibraryType, type RootGrant, type Viewer } from "./libraries.js";
+import { automaticMetadataEnabled, carveOuts, queuedArtworkKey, isInside, libraryFor, libraryPath, libraryVisible, withProbedAccess, parseLibraryPath, playingUnder, posixBase, posixDir, posixJoin, readsNfo, realAncestor, realTarget, relativeWithin, resolveLibraryPath, toFs, toPosix, visibleLibraries, type LibraryRecord, type LibraryType, type RootGrant, type Viewer, writesNfo, placed } from "./libraries.js";
 import { envGrants, grantView, mergeGrants } from "./library-grants.js";
 import { migrateStateFile } from "./library-migrate.js";
 import { LibraryMetaStore } from "./library-meta-store.js";
@@ -2771,6 +2772,7 @@ const libraryView = (library: LibraryRecord, health: LibraryHealth, stats: { tit
   showInSearch: library.showInSearch !== false,
   autoScanMetadata: automaticMetadataEnabled(library),
   readNfo: readsNfo(library),
+  writeNfo: writesNfo(library),
   visibleTo: library.visibleTo ?? [],
   unreachable: health.unreachable, readOnly: health.readOnly,
   // Whether a download may be saved here by the account that is asking: switched on, reachable,
@@ -3388,6 +3390,37 @@ registerFollowRoutes(app, { ...routeContext, follows: followService, followStore
 
 // The file operations on library items live in `library-actions.ts`; these bindings keep the
 // call sites and the route dependency objects unchanged.
+/** Where an NFO file named by a library path is, for the reader and for our own files. */
+const locateNfo = (key: string): NfoLocation | undefined => {
+  const target = parseLibraryPath(key);
+  const library = target && libraryFor(store.libraries(), target.libraryId);
+  if (!library) return undefined;
+  const root = path.resolve(library.root);
+  return {
+    root, absolute: path.join(root, toFs(target.relative)),
+    excluded: [...carveOutsOf(library)].map((relative) => path.join(root, toFs(relative))),
+  };
+};
+const nfoWriter = new NfoWriter({
+  // A test instance runs on a copy of another one's matches, over folders that may be the same:
+  // for it no library writes.
+  library: (id) => testInstance() ? undefined : libraryFor(store.libraries(), id),
+  units: () => libraryUnits(),
+  records: () => metaStore.qualifiedMeta(),
+  locate: locateNfo,
+  quiet: (library) => walkableLibraries().some((item) => item.id === library.id) && !healthOf(library).readOnly
+    && !libraryWritingNow() && !libraryOps.activeItems().length && !renameRecovery.hasUnresolved()
+    && !["running", "paused"].includes(libraryScan.snapshot().status)
+    && !queue.list().some((job) => (job.status === "checking" || job.status === "downloading")
+      && (parseLibraryPath(job.target ?? "")?.libraryId ?? job.libraryId) === library.id),
+  reserve: async (keys) => {
+    const resolved = await Promise.all(keys.map((key) => resolveLibraryPath(store.libraries(), key)));
+    return pathReservations.reserve(await Promise.all(resolved.filter((item) => item !== undefined).map(placed)));
+  },
+  written: () => invalidateLibrary(),
+});
+/** After an application start or a change of roots: any library may differ from its matches. */
+const markNfoLibraries = () => { for (const library of store.libraries()) nfoWriter.mark(library.id); };
 const libraryActions = createLibraryActions({
   store,
   metaStore,
@@ -3407,6 +3440,7 @@ const libraryActions = createLibraryActions({
   updateEveryData,
   invalidateLibrary,
   seen,
+  nfo: nfoWriter,
   setLibraryOpsWriting: (writing) => { libraryOpsWriting = writing; },
 });
 const { clearGeneratedArt, deleteLibraryItem, carryHandMove, transferLibraryItem, rerootItem } = libraryActions;
@@ -3423,6 +3457,10 @@ const renameRecovery = new LibraryRenameRecovery({
   artworks,
   store,
   invalidateLibrary,
+  renamed: async (from, to) => {
+    await nfoWriter.videoGone(from);
+    nfoWriter.mark(parseLibraryPath(to)?.libraryId);
+  },
 });
 // Recovery runs before scans and watchers can interpret the interrupted tree as an ordinary
 // external move. An unresolved record deliberately remains on disk and keeps mutations away.
@@ -3592,18 +3630,7 @@ const pruneStaleSuggestions = async () => {
     for (const key of staleScanRecordKeys(meta, units, here)) delete meta[key];
   });
 };
-const nfoReader = new NfoReader({
-  locate: (key) => {
-    const target = parseLibraryPath(key);
-    const library = target && libraryFor(store.libraries(), target.libraryId);
-    if (!library) return undefined;
-    const root = path.resolve(library.root);
-    return {
-      root, absolute: path.join(root, toFs(target.relative)),
-      excluded: [...carveOutsOf(library)].map((relative) => path.join(root, toFs(relative))),
-    };
-  },
-});
+const nfoReader = new NfoReader({ locate: locateNfo });
 /** An addon that answers 404 does not know the title. As a failure it would have the scan ask it
  *  about the same title for ever. */
 const answering = (outcome: { failed: boolean } = { failed: false }) => Object.assign(outcome, { notFoundIsAbsent: true });
@@ -3864,6 +3891,8 @@ const matchLibraryItem = async (body: LibraryMatchRequest, language = prefsOf().
   const episodeRow = type === "series" && episode != null
     ? episodeRows[episodeKey(type, boundId, season ?? 1, episode)] : undefined;
   const target = parseLibraryPath(bindKey);
+  // A copy: the store changes the object it hands out in place.
+  const before = boundId ? undefined : { ...metaStore.qualifiedMeta() };
   if (target) await metaStore.update(target.libraryId, (file, episodes) => {
     const request = relativeKeyIn(target.libraryId, requestKey);
     const unit = relativeKeyIn(target.libraryId, unitKey);
@@ -3888,6 +3917,7 @@ const matchLibraryItem = async (body: LibraryMatchRequest, language = prefsOf().
     Object.assign(episodes, episodeRows);
   });
   invalidateLibraryMeta();
+  if (before) await nfoWriter.unmatched(requestKey, before); else nfoWriter.mark(target?.libraryId);
   await clearGeneratedArt(bindKey);
   if (requestKey !== bindKey) await clearGeneratedArt(requestKey);
   if (id) {
@@ -4025,10 +4055,11 @@ const libraryOps = new LibraryOps({
   finished: switchRerootedRoot({
     libraries: () => store.libraries(),
     update: (mutate) => store.update(mutate),
-    switched: async () => { invalidateLibrary(); await refreshLibraryHealth(); },
+    switched: async () => { invalidateLibrary(); await refreshLibraryHealth(); markNfoLibraries(); },
   }),
 });
 await libraryOps.load();
+markNfoLibraries();
 artworks.protectFromEviction(file => {
   const id = path.basename(path.dirname(file));
   return renameRecovery.conflicts([id]) || libraryOps.holdsArtwork(id);
@@ -4041,6 +4072,7 @@ registerLibrariesRoutes(app, {
   grantRows,
   healthOf,
   invalidateAutoScan: (libraryId) => libraryAutoScan.invalidate(libraryId),
+  markNfo: (libraryId) => nfoWriter.mark(libraryId),
   invalidateLibrary,
   libraryGrants,
   libraryStats,
@@ -4431,7 +4463,7 @@ const shutdown = createShutdown({
       log("INFO", "Sources of running playback kept for the restart", { sessions: sids.size });
     }
   },
-  flushes: [() => instanceBackups.stop(), () => filmSeriesBackfill.stop(), () => notificationSender.stop(), () => trackerShutdown(), flushDatabaseStores, () => libraryOps.flush(), () => libraryScan.flush(), () => mediaServerGuard.close(), () => closePlaybackReporting(playbackReports, mediaServers)],
+  flushes: [() => nfoWriter.stop(), () => instanceBackups.stop(), () => filmSeriesBackfill.stop(), () => notificationSender.stop(), () => trackerShutdown(), flushDatabaseStores, () => libraryOps.flush(), () => libraryScan.flush(), () => mediaServerGuard.close(), () => closePlaybackReporting(playbackReports, mediaServers)],
   lateFlushes: [flushDatabaseStores],
   store,
   closeStorage: async () => {

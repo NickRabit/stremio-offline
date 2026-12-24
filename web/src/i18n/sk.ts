@@ -1147,6 +1147,8 @@ export const sk: Catalog = {
   "library.autoScanMetadataHint": "Naplánované kontroly túto knižnicu preskočia, keď sú vypnuté. Stále ho môžete naskenovať alebo identifikovať položku manuálne.",
   "library.readNfo": "Čítať súbory NFO",
   "library.readNfoHint": "Na rozpoznanie titulov použije súbory .nfo, ktoré vedľa videí nechal Jellyfin, Emby alebo Kodi. Do priečinkov sa nič nezapisuje, obrázky týchto titulov zostávajú v aplikácii.",
+  "library.writeNfo": "Zapisovať súbory NFO",
+  "library.writeNfoHint": "Každé priradenie, ktoré potvrdíte, uloží do malého súboru .nfo vedľa videa. Po preinštalovaní si ho aplikácia znova načíta. Súbory iných programov nikdy nemení.",
   "library.libraryCounts": "{titles} · {files} · {size}",
   "library.scanThis": "Naskenujte túto knižnicu",
   "library.scanStarted": "Skenovanie sa začalo.",

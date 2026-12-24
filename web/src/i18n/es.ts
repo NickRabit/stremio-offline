@@ -1145,6 +1145,8 @@ export const es: Catalog = {
   "library.autoScanMetadataHint": "Los análisis programados omiten esta biblioteca cuando están desactivados. Aún puedes escanearlo o identificar un elemento manualmente.",
   "library.readNfo": "Leer archivos NFO",
   "library.readNfoHint": "Usa los archivos .nfo que Jellyfin, Emby o Kodi dejaron junto a tus vídeos para identificar los títulos. No se escribe nada en las carpetas; las imágenes de estos títulos se quedan en la aplicación.",
+  "library.writeNfo": "Escribir archivos NFO",
+  "library.writeNfoHint": "Guarda cada identificación que confirmes en un pequeño archivo .nfo junto al vídeo. Una instalación posterior lo vuelve a leer. Los archivos de otros programas nunca se modifican.",
   "library.libraryCounts": "{titles} · {files} · {size}",
   "library.scanThis": "Escanea esta biblioteca",
   "library.scanStarted": "Se inició el escaneo.",

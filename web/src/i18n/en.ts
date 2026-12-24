@@ -1213,6 +1213,8 @@ export const en = {
   "library.autoScanMetadataHint": "Scheduled scans skip this library when off. You can still scan it or identify an item manually.",
   "library.readNfo": "Read NFO files",
   "library.readNfoHint": "Uses the .nfo files that Jellyfin, Emby or Kodi left beside your videos to identify titles. Nothing is written to the folders; artwork for these titles stays in the application.",
+  "library.writeNfo": "Write NFO files",
+  "library.writeNfoHint": "Keeps every match you confirm in a small .nfo file beside the video. A later installation reads it back. Files from other programs are never changed.",
   "library.libraryCounts": "{titles} · {files} · {size}",
   "library.scanThis": "Scan this library",
   "library.scanStarted": "Scan started.",

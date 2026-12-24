@@ -373,6 +373,29 @@ it("reads NFO files only once the library is told to", async () => {
   expect(patched).toEqual([{ readNfo: true }, { readNfo: false }]);
 });
 
+it("writes NFO files only where it is turned on, and never offers it for a read-only library", async () => {
+  const patched: Record<string, unknown>[] = [];
+  let readOnly = false;
+  fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+    if (init?.method === "PATCH") { patched.push(JSON.parse(String(init.body))); readOnly = true; return json(library({ writeNfo: true })); }
+    return json([library(readOnly ? { writeNfo: true, readOnly } : {})]);
+  });
+  await act(async () => { root.render(<LibraryManager onError={vi.fn()} onNotify={vi.fn()}/>); });
+  await act(async () => { await Promise.resolve(); });
+  const box = () => [...host.querySelectorAll<HTMLInputElement>("input[type=checkbox]")]
+    .find((input) => input.closest("label")?.textContent?.includes("Write NFO files"))!;
+
+  await openEditor();
+  expect(box().checked).toBe(false);
+  expect(box().disabled).toBe(false);
+  await act(async () => { box().click(); await Promise.resolve(); });
+  await clickIn(host, "Save changes");
+  expect(patched).toEqual([{ writeNfo: true }]);
+  await openEditor();
+  expect(box().checked).toBe(true);
+  expect(box().disabled).toBe(true);
+});
+
 it("can keep a library out of Continue watching from the library dialog", async () => {
   const patched: Record<string, unknown>[] = [];
   fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {

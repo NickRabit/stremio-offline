@@ -1,7 +1,6 @@
 # NFO files
 
-Status: reading is implemented in 0.8.13; [writing](#writing) is designed and not
-implemented. Approved by the owner on 2026-12-19, off by default; on 2026-12-23 the
+Status: reading is implemented in 0.8.13; [writing](#writing) in 0.8.22. Approved by the owner on 2026-12-19, off by default; on 2026-12-23 the
 owner asked for the reading half first. For using it, see
 [library-metadata.md](library-metadata.md#nfo-files).
 
@@ -331,7 +330,7 @@ Affected guides: [library-metadata.md](library-metadata.md),
 
 ## Writing
 
-Status: designed, not implemented.
+Status: implemented in 0.8.22.
 
 A match somebody made by hand is lost with the application's data. With **Write
 NFO files** on for a library, it is also kept in a small file beside the video, so
@@ -366,10 +365,12 @@ seconds after the last mark, one title at a time. It takes the title's paths the
 way a rename does and never waits for them. When they are held, or a library job,
 a scan or a download into the library runs, or the root is unreachable or not
 writable, it stops, the library stays marked, and the question is asked again a
-minute later without touching the disk.
+minute later without touching the disk. A full or failing disk ends the pass, and
+the library has its turn again half an hour later. A test instance, which runs on a
+copy of another one's matches, writes nothing.
 
 Holding the paths, it reads the match and the switch again right before it writes.
-The removals below go through the same line, one after another, so a match removed
+The removals below go through the same line, one per library, so a match removed
 meanwhile cannot get its file back.
 
 ### Which file
@@ -377,8 +378,8 @@ meanwhile cannot get its file back.
 | Match | File |
 | --- | --- |
 | A film | `<video name>.nfo` beside each of its videos that is not an extra |
-| A series folder | `tvshow.nfo` in it |
-| Anything else: one episode, a series on a loose video | none |
+| A series, matched on its folder | `tvshow.nfo` in it |
+| Anything else: one episode, a series on a loose video, a match of the other kind than the library gives the title | none |
 
 `movie.nfo` is never written: it is about a folder, and stops being true when
 another film joins it.
@@ -392,7 +393,8 @@ older one.
 - it is matched by an id that is neither IMDb nor TMDB;
 - an id in the name of its folder or of one of its videos is not the confirmed one.
   The reader takes such an id first, and in a video's name only when the title has
-  an NFO file at all, so ours would bring the wrong title to life;
+  an NFO file at all, so ours would bring the wrong title to life. An id of another
+  provider beside it counts as a different one, because nothing here can compare them;
 - another video in the folder has the same name with another extension, or the name
   would be `movie.nfo` or `tvshow.nfo` for a video;
 - a fresh listing of its folders shows any `.nfo` file the reader would use for it
@@ -434,7 +436,8 @@ too, keeps its new pictures in the application's store.
 
 For each title of a marked library:
 
-- **Confirmed by a person:** write our file, or rewrite it when its content differs.
+- **Confirmed by a person,** for a film on at least one of its videos: write our file,
+  or rewrite it when its content differs.
 - **Not matched, or matched by a scan or a download:** nothing. After a reinstall
   every title is in this state, and its file is the only thing that remembers the
   match.
@@ -490,7 +493,7 @@ One pull request, two commits that each pass on their own:
 
 1. **Our file.** `server/src/library-nfo-own.ts`: render, recognise, create, replace
    and remove one file.
-2. **Tidy-up and switch.** The marks, the comparison, the three removals, the library
+2. **Tidy-up and switch.** `server/src/library-nfo-write.ts`: the marks, the comparison, the three removals, the library
    editor.
 
 Tests that have to fail without the code:
@@ -531,7 +534,8 @@ as part of the match and carried it through the journals of renames and moves; i
 could wait for itself, lose an edit and replace somebody else's file. The tidy-up
 replaced it. The second form trusted our own file by the size of its video and
 removed files left without one; both could be wrong about a replaced or absent
-video and went. Not taken: refusing to move a video beside a foreign `.nfo` of its
+video and went. The implementation was reviewed as well; what it changed is in the
+text above. Not taken: refusing to move a video beside a foreign `.nfo` of its
 name, which reading alone allows today.
 
 ## Decisions

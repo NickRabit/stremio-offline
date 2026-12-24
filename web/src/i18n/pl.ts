@@ -1147,6 +1147,8 @@ export const pl: Catalog = {
   "library.autoScanMetadataHint": "Zaplanowane skanowania pomijają tę bibliotekę, gdy jest wyłączona. Nadal możesz go zeskanować lub zidentyfikować przedmiot ręcznie.",
   "library.readNfo": "Czytaj pliki NFO",
   "library.readNfoHint": "Do rozpoznawania tytułów używa plików .nfo, które Jellyfin, Emby lub Kodi zostawiły obok filmów. W folderach nic nie jest zapisywane; obrazy tych tytułów pozostają w aplikacji.",
+  "library.writeNfo": "Zapisuj pliki NFO",
+  "library.writeNfoHint": "Każde potwierdzone przez ciebie dopasowanie zapisuje w małym pliku .nfo obok filmu. Późniejsza instalacja odczyta je ponownie. Pliki innych programów nigdy nie są zmieniane.",
   "library.libraryCounts": "{titles} · {files} · {size}",
   "library.scanThis": "Przeskanuj tę bibliotekę",
   "library.scanStarted": "Skanowanie rozpoczęte.",

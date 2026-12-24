@@ -38,8 +38,8 @@ a custom zoom (0.7.293), playing on the television from a phone (0.7.296) and
 watching together (0.8.0) have shipped. On 2026-12-23 the owner asked for the
 designs of the two approved features that remained, NFO files and styled ASS/SSA
 subtitles. Reading NFO files is implemented (0.8.13), and the web and desktop draw
-styled subtitles (0.8.15); writing NFO files and styled subtitles on Android TV are
-not. The other **Proposed** rows have no order.
+styled subtitles (0.8.15). Writing NFO files is implemented too (0.8.22); styled
+subtitles on Android TV are not. The other **Proposed** rows have no order.
 The rows marked **Proposed** come from a comparison with Plex, Jellyfin, Emby,
 Stremio and Nuvio on 2026-11-05, extended on 2026-11-18, 2026-11-29 and 2026-12-03 (see
 [Ideas from comparable apps](#ideas-from-comparable-apps)); they have no order
@@ -78,7 +78,7 @@ metadata store, or scheduler for each platform.
 | Implemented | Player and interface polish | The finish time in the player on the web, desktop and Android TV; seeking on the TV that grows while a direction is held (taps stay 10 s); an account setting on the TV that blurs the stills of unwatched episodes; and a per-device interface size of 100 to 150 % on the web and desktop. See [Player and interface polish](#player-and-interface-polish). |
 | Implemented | Smaller sources outside the home network | Away from home, playback ranks and picks addon sources by a second order, "away from home", set for the account and overridable per device, with "the same as at home" as the default for both, so nothing changes until someone chooses one. When that order leaves nothing to start, Play takes what the home order would have picked, and the bitrate cap's conversion stays the fallback. Downloads and follows keep the account's rules. Web and Android TV; the server tells a client where it is. Shipped in 0.7.283. See [Player extras](#player-extras) and the [design](source-rule-away-spec.md). |
 | Implemented | Reading NFO files | **Read NFO files** per library, off by default: the scan identifies a title by the id in the `.nfo` file Jellyfin, Emby or Kodi left beside it, checked against the file and the video, and writes nothing to the media folders (0.8.13). See [NFO files](library-metadata.md#nfo-files) and the [specification](nfo-files-spec.md). |
-| Proposed | Writing NFO files | Write an `.nfo` file after a match a person confirmed, so it survives a reinstall and Jellyfin or Emby on the same NAS agrees. Approved by the owner on 2026-12-19, off by default; [designed](nfo-files-spec.md#writing), not implemented. |
+| Implemented | Writing NFO files | **Write NFO files** per library, off by default: a match a person confirmed is kept in a small `.nfo` file beside the video, so it survives a reinstall. Files of other programs are never changed (0.8.22). See [NFO files](nfo-files-spec.md#writing). |
 | Implemented | More ratings | Rotten Tomatoes, Metacritic and Letterboxd beside IMDb and TMDB, through MDBList (0.7.215). The key lives in Settings → Services, and the ratings show on web, desktop and Android TV detail. |
 | Implemented | Automatic subtitle timing | A per-account setting, off by default, that times a chosen subtitle to the speech of a library file: the server measures 4 × 5 minutes of the audio once per subtitle, file and audio track, keeps the answer, and serves the subtitle shifted and, for a frame-rate mismatch, stretched. The manual timing stays on top, with Undo for the automatic one. Web and Android TV, 0.7.287. Not yet: addon and media-server sources. See [Subtitles](#subtitles) and [the design](subtitle-sync-spec.md). |
 | In progress | Styled ASS/SSA subtitles | Styled ASS/SSA subtitles with their own fonts, colours and positions. Approved by the owner on 2026-12-19 and designed in three steps: [specification](styled-subtitles-spec.md). ASS files from addons and beside library videos are readable as plain text (0.8.14), and the web and desktop draw them styled when an account turns that on (0.8.15). Android TV waits for a stable release of its library for Media3 1.11. Styling of plain subtitles shipped on the web in 0.7.170 and on Android TV in 0.7.213. See [Subtitles](#subtitles). |
@@ -1031,9 +1031,9 @@ one after a confirmed match on 2026-12-19, both off by default.
 
 Reading is implemented; see [library-metadata.md](library-metadata.md#nfo-files)
 and [nfo-files-spec.md](nfo-files-spec.md). [Writing](nfo-files-spec.md#writing)
-is designed and not implemented. It is off by default and respects read-only libraries and the owner's wish to avoid
-needless writes on the NAS: write only when the file is missing or its content
-would change.
+is implemented as well. It respects read-only libraries and the owner's wish to
+avoid needless writes on the NAS: a file is written only when it is missing or its
+content would change.
 
 ### Rechecked on 2026-11-18
 

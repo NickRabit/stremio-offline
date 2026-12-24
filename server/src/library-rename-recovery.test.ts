@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import { ART_VARIANTS, artVariantKey } from "./artwork.js";
 import { ArtworkCache } from "./artwork-cache.js";
+import { renderOwnNfo } from "./library-nfo-own.js";
 import { captureTransferIdentity } from "./library-recovery.js";
 import { spawnServer, type SpawnedServer } from "./test-server.js";
 
@@ -335,6 +336,26 @@ test("a replaced target leaves data, artwork and the unresolved intent untouched
     assert.equal(blocked.status, 409);
     assert.equal((await blocked.json() as { messageKey?: string }).messageKey, "err.pathBusy");
     assert.equal(await readFile(path.join(env.root, TARGET), "utf8"), "replacement");
+  });
+});
+
+test("a rename finished after a restart leaves no NFO file of ours under the old name", async () => {
+  await withEnv(async (env) => {
+    await bootFresh(env);
+    await seedState(env);
+    const sourceIdentity = await captureTransferIdentity(path.join(env.root, SOURCE));
+    await env.server!.stop();
+    const nfo = (video: string) => path.join(env.root, video.replace(/\.[^.]+$/, ".nfo"));
+    await writeFile(nfo(SOURCE), renderOwnNfo({ kind: "movie", provider: "imdb", id: "tt0113277" }));
+    await writeIntent(env, {
+      version: 1, kind: "rename", operationId: "recover-own-nfo", actorUserId: env.adminId, itemKind: "file", caseOnly: false,
+      phase: "moving", from: sourceKey(env), to: targetKey(env), sourceIdentity, publishedIdentity: null, sidecars: [], artwork: [],
+    });
+
+    await bootAgain(env);
+    assert.equal(await exists(path.join(env.root, TARGET)), true);
+    assert.equal(await exists(nfo(SOURCE)), false);
+    assert.equal(await exists(path.join(env.dataDir, "library-rename-intents", "rename-recover-own-nfo.json")), false);
   });
 });
 
