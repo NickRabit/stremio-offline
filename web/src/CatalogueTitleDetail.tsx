@@ -347,10 +347,8 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
               if (completed !== providers.length) return;
               const firstFailure = failures.find((failure) => failure !== undefined);
               if (!firstFailure) return;
-              if (!failures.every((failure) => failure !== undefined)) { setMissedError(describeError(firstFailure.error)); return; }
-              // Every provider failing is not an empty title: the list keeps its retry and says why.
-              setRows([]);
-              setSourceError(describeError(firstFailure.error));
+              setRows((current) => current ?? []);
+              setMissedError(describeError(firstFailure.error));
             });
         });
       } catch (error) {
@@ -401,9 +399,10 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
   // who already read the title's catalogue record, so nothing here waits on a selected row.
   const resumeElsewhere = Boolean(resumeStableKey && ordered && pendingProviders === 0
     && !ordered.some((stream) => stream.stableKey === resumeStableKey));
+  const extraOpen = chooserOpen || libraryFirst || remoteFirst || resumeElsewhere;
   const extra = useLibrarySources({
     scope: `catalogue:${type}:${streamId}`,
-    open: chooserOpen || libraryFirst || remoteFirst || resumeElsewhere,
+    open: extraOpen,
     catalogue: waitingEpisode ? null : { type, id: streamId },
     nameHint: name,
     libraries: null,
@@ -451,8 +450,11 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
   // episode after the one it plays all belong to the title read here.
   const playable = (detailSources ?? rows ?? []).some((stream) => stream.playable);
   const pending = rows === null || pendingProviders > 0 || localReading;
-  // Nothing found while a provider did not answer is not an empty title either.
-  const nothingFound = !pending && !playable && !extra.groups.some((group) => group.streams.some((stream) => stream.playable));
+  // Nothing found while a provider did not answer is not an empty title: it says why and keeps the
+  // retry. A version that can be played from anywhere makes the silent provider unimportant.
+  const settling = pending || (extraOpen && extra.loading);
+  const nothingFound = !settling && !playable && !seed?.playable
+    && !extra.groups.some((group) => group.streams.some((stream) => stream.playable));
   const shownSourceError = sourceError || (nothingFound ? missedError : "");
   /** No episode will come: the metadata failed or lists none, so nothing is on its way. */
   const noEpisode = waitingEpisode && (Boolean(metaError) || (snapshot !== null && videos.length === 0));
@@ -725,7 +727,7 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
       {...(seed ? { initialSource: seed } : {})}
       episodes={episodePicker}
       {...(episodeCard ? { episodeCard } : {})}
-      {...(noEpisode ? { placeholder: false } : waitingEpisode || pendingProviders > 0 ? { placeholder: null } : {})}
+      {...(noEpisode ? { placeholder: false } : waitingEpisode || settling ? { placeholder: null } : {})}
       {...(waitingEpisode ? {} : { sourceGroups: { groups: showTorrents ? extra.groups : extra.groups.map((group) => ({ ...group, streams: group.streams.filter(offered) })), retry: extra.retry, renew: extra.renew, refind: extra.refind }, onOpenSources: () => setChooserOpen(true) })}
       nativeSourceLabel={t("sources.heading")}
       {...(preferredLanguage ? { preferredLanguage } : {})}

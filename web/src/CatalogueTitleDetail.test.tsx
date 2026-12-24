@@ -653,6 +653,30 @@ describe("CatalogueTitleDetail sources", () => {
     expect(onPlay).toHaveBeenCalledWith(expect.objectContaining({ sourceId: "a1" }), expect.anything(), false);
   });
 
+  it("shows no error for addons that failed while the viewer's own copy can be played", async () => {
+    streamReply = () => json({ error: "down" }, 500);
+    const own = deferred<Response>();
+    localReply = () => own.promise;
+    await render({ target: { type: "movie", id: "tt-film", name: "A film", initialMeta: film() } });
+    expect(host.querySelector(".remote-error")).toBeNull();
+    expect(host.textContent).not.toContain(t("mediaServer.noSources"));
+    await act(async () => { own.resolve(json([local("Films/A.mkv", "A.mkv", 500)])); });
+    await flush();
+    expect(host.querySelector(".remote-error")).toBeNull();
+    expect(playButton().disabled).toBe(false);
+  });
+
+  it("waits for the media server's copy before saying that an addon failed", async () => {
+    streamReply = () => json({ error: "down" }, 500);
+    const server = deferred<Response>();
+    remoteReply = () => server.promise;
+    await render({ target: { type: "movie", id: "tt-film", name: "A film", initialMeta: film() }, remoteFirst: true });
+    await until(() => calls.remoteStreams.length > 0);
+    expect(host.querySelector(".remote-error")).toBeNull();
+    await act(async () => { server.resolve(json({ streams: [] })); });
+    await until(() => host.querySelector(".remote-error") !== null);
+  });
+
   it("says a provider did not answer when the others found nothing, and asks again on retry", async () => {
     providerReply = () => json([{ key: "torrentio", name: "Torrentio" }, { key: "other", name: "Other" }]);
     streamReply = (url) => url.searchParams.get("addon") === "other" ? json({ error: "down" }, 500) : json([]);
