@@ -214,6 +214,22 @@ describe("Watching together", () => {
     expect(opened).toEqual([[{ title: other, name: "Second" }, undefined]]);
   });
 
+  it("opens what the party plays when the answer to this device's own change got lost", async () => {
+    await mount();
+    await start();
+    const serve = globalThis.fetch;
+    let lose!: () => void;
+    vi.stubGlobal("fetch", vi.fn((input: string, init?: RequestInit) => new URL(input, "http://localhost").pathname === "/api/parties/p1" && init?.method === "PATCH"
+      ? new Promise((_, reject) => { lose = () => reject(new TypeError("lost")); }) : serve(input, init)));
+    await act(async () => { void party.start({ title: other, position: 0 }); });
+    await flush();
+    await show({ own: { title: other, name: "Second" }, last: { seq: 5, by: "Ann", deed: "title" }, timeline: { revision: 9, state: "paused", position: 0, at: Date.now() } });
+    expect(opened).toEqual([]);
+    await act(async () => { lose(); });
+    await flush();
+    expect(opened).toEqual([[{ title: other, name: "Second" }, undefined]]);
+  });
+
   it("follows the next title after this device gave the party the one it already had", async () => {
     await mount();
     await start();

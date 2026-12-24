@@ -1809,6 +1809,29 @@ describe("Player source switching", () => {
     expect(trackRequests[1]).toMatchObject({ quality: 720 });
   });
 
+  it("keeps a paused film paused when its sound track changes", async () => {
+    sessionShape = { audioTracks: [{ index: 0, codec: "aac", channels: 2 }, { index: 1, codec: "aac", channels: 2 }] };
+    let playing = true;
+    vi.spyOn(HTMLMediaElement.prototype, "paused", "get").mockImplementation(() => !playing);
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => { playing = false; });
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(async () => { playing = true; });
+    await render();
+    await openSettings();
+    playing = true;
+    await act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "k", bubbles: true })); });
+    expect(playing).toBe(false);
+    play.mockClear();
+    const change = async (value: string) => {
+      const select = host.querySelector<HTMLSelectElement>('select[aria-label="Audio track"]')!;
+      await act(async () => { select.value = value; select.dispatchEvent(new Event("change", { bubbles: true })); });
+      await settle();
+      await act(async () => { const video = host.querySelector("video")!; for (const name of ["loadedmetadata", "canplay"]) video.dispatchEvent(new Event(name)); });
+    };
+    await change("1");
+    expect(trackRequests).toHaveLength(1);
+    expect(play).not.toHaveBeenCalled();
+  });
+
   it("makes the seek asked for while a track change was on its way", async () => {
     sessionShape = { mode: "transcode", url: "/api/playback/sess1/1/master.m3u8", audioTracks: [{ index: 0, codec: "aac", channels: 2 }, { index: 1, codec: "aac", channels: 2 }] };
     await render();

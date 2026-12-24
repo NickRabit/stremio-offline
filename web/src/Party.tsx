@@ -293,8 +293,10 @@ export function PartyProvider({ account, child, enabled, onOpen, onNotify, child
         setFollowing(true);
         return true;
       } catch (failure) {
-        // Without an answer the change may still have been made.
-        if (failure instanceof ApiError && failure.status >= 400 && failure.status < 500 && failure.status !== 408) changing.current = null;
+        const taken = changing.current === null;
+        changing.current = null;
+        // The party did move on, by a change whose answer got lost or by another device of this account.
+        if (taken && partyRef.current) open(partyRef.current);
         notifyRef.current(describeError(failure));
         return false;
       }
