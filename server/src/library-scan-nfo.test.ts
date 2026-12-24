@@ -487,6 +487,178 @@ test("a refresh is still a refresh after a restart", async () => {
   }, { browsed: () => new Set([LIB]), metaTtlMs: 1_000 });
 });
 
+test("a match removed while its refresh was asking is not made again after a restart", async () => {
+  const unit: TitleUnit = { key: `${LIB}/Breaking Bad`, kind: "series", relative: "Breaking Bad", sampleFiles: [`${LIB}/Breaking Bad/S01E01.mkv`] };
+  const show: MetaItem = { id: "tt0903747", type: "series", name: "Breaking Bad" };
+  let answer = () => {};
+  const asked = new Promise<void>((resolve) => { answer = resolve; });
+  let asking = false;
+  await using([unit], async ({ dataDir, scan, state }) => {
+    state.enabled = false;
+    state.meta[unit.key] = { type: "series", id: show.id, source: "scan", locked: false, refreshedAt: "2020-01-01T00:00:00.000Z", backfilledAt: "2020-01-01T00:00:00.000Z" };
+    await scan.start();
+    await waitFor(() => asking);
+    delete state.meta[unit.key];
+    // The save before shutdown catches the title half way through.
+    await (scan as unknown as { save(): Promise<void> }).save();
+    const saved = await readFile(path.join(dataDir, "library-scan.json"), "utf8");
+    answer();
+    await using([unit], async (next) => {
+      await writeFile(path.join(next.dataDir, "library-scan.json"), saved);
+      next.state.enabled = false;
+      next.state.titles.push(show);
+      await next.scan.load();
+      await waitFor(() => next.scan.snapshot().status === "completed");
+      assert.equal(next.state.meta[unit.key], undefined, "what somebody removed is not matched anew");
+    });
+  }, { browsed: () => new Set([LIB]), metaTtlMs: 1_000, metadata: async () => { asking = true; await asked; return show; } });
+});
+
+test("a proposal dismissed while its NFO file was being checked stays dismissed", async () => {
+  for (const found of [true, false]) {
+    let answer = () => {};
+    const asked = new Promise<void>((resolve) => { answer = resolve; });
+    let asking = false;
+    await using([OPAQUE], async ({ scan, state, run }) => {
+      state.files[OPAQUE_NFO] = found ? NFO : NFO.replace("2010", "1995");
+      state.suggestions[OPAQUE.key] = { ...scanMiss("movie"), id: "tt1375666", name: "Inception" };
+      await scan.start();
+      await waitFor(() => asking);
+      const dismissed = scanMiss("movie", undefined, true);
+      state.suggestions[OPAQUE.key] = dismissed;
+      answer();
+      await waitFor(() => scan.snapshot().status === "completed");
+      assert.equal(state.meta[OPAQUE.key], undefined);
+      assert.deepEqual(state.suggestions[OPAQUE.key], dismissed);
+
+      await run();
+      assert.equal(state.meta[OPAQUE.key], undefined, "the file nobody had seen may only propose");
+    }, { nfo: {
+      enabled: () => true, metadata: async () => INCEPTION,
+      read: async () => ({ status: "read", file: OPAQUE_NFO, facts: { ids: { imdb: "tt1375666" }, titles: ["Inception"], year: found ? 2010 : 1995 } }),
+      resolve: async () => { asking = true; await asked; return { status: "found", item: INCEPTION, by: "imdb" }; },
+    } });
+  }
+});
+
+test("a dismissal made during a forced scan is not one the scan was asked to reconsider", async () => {
+  const unit = film("Inception (2010)", "Inception (2010).mkv", "movie.nfo");
+  for (const enabled of [false, true]) {
+    let there = () => {};
+    const looked = new Promise<void>((resolve) => { there = resolve; });
+    let looking = false;
+    await using([unit], async ({ scan, state }) => {
+      state.enabled = enabled;
+      state.files[unit.nfoFiles![0]!] = NFO;
+      state.suggestions[unit.key] = { ...scanMiss("movie"), id: INCEPTION.id, name: "Inception", reopened: true };
+      await scan.start({ force: true });
+      await waitFor(() => looking);
+      const dismissed = scanMiss("movie", undefined, true);
+      state.suggestions[unit.key] = dismissed;
+      there();
+      await waitFor(() => scan.snapshot().status === "completed");
+      assert.equal(state.meta[unit.key], undefined);
+      assert.deepEqual(state.suggestions[unit.key], dismissed);
+    }, { pathExists: async () => { looking = true; await looked; return true; } });
+  }
+});
+
+test("a correction dismissed while the recheck was asking stays dismissed", async () => {
+  const unit = film("Inception (2010)", "Inception (2010).mkv");
+  let answer = () => {};
+  const asked = new Promise<void>((resolve) => { answer = resolve; });
+  let asking = false;
+  await using([unit], async ({ scan, state }) => {
+    state.meta[unit.key] = { type: "movie", id: HEAT.id, source: "scan", locked: false, name: "Heat" };
+    state.suggestions[unit.key] = { ...scanMiss("movie"), id: INCEPTION.id, name: "Inception", reason: "correction", replacesId: HEAT.id };
+    await scan.start({ libraryId: LIB, recheckScanBindings: true });
+    await waitFor(() => asking);
+    const dismissed = scanMiss("movie", undefined, true);
+    state.suggestions[unit.key] = dismissed;
+    answer();
+    await waitFor(() => scan.snapshot().status === "completed");
+    assert.deepEqual(state.suggestions[unit.key], dismissed);
+  }, { candidates: {
+    searchLibraryCandidates: async () => { asking = true; await asked; return [{ item: INCEPTION, provider: "cinemeta" }]; },
+    resolveSelected: async (candidate) => candidate.item, galleryOf: async () => [],
+  } });
+});
+
+test("the film left alone in a folder keeps its dismissal, and only gets proposals from files there", async () => {
+  const inFolder = (file: string): TitleUnit => ({ key: `${LIB}/Mix/${file}`, kind: "movie", relative: `Mix/${file}`, sampleFiles: [`${LIB}/Mix/${file}`] });
+  const loose = { ...inFolder("video.mkv"), nfoFiles: [`${LIB}/Mix/video.nfo`] };
+  // Dismissed while the folder held two films, then the other one was deleted.
+  await using([{ ...film("Mix", "video.mkv", "video.nfo") }], async ({ state, run }) => {
+    state.files[`${LIB}/Mix/video.nfo`] = NFO;
+    state.suggestions[loose.key] = { ...scanMiss("movie", undefined, true), nfo: nfoSignature(loose) };
+    await run();
+    assert.equal(state.meta[`${LIB}/Mix`], undefined);
+    assert.equal(state.suggestions[`${LIB}/Mix`]?.id || "", "", "nor is it proposed again");
+    assert.deepEqual(state.opened, []);
+    await run({ force: true });
+    assert.equal(state.meta[`${LIB}/Mix`], undefined, "asked again, the file still only proposes");
+    assert.equal(state.suggestions[`${LIB}/Mix`]?.id, INCEPTION.id);
+  });
+  // The same when the folder was searched meanwhile without its files.
+  for (const [name, dismissed] of [["video.nfo", true], ["movie.nfo", false]] as const) {
+    await using([film("Mix", "video.mkv", name)], async ({ state, run }) => {
+      state.files[`${LIB}/Mix/${name}`] = NFO;
+      state.suggestions[loose.key] = dismissed ? { ...scanMiss("movie", undefined, true), nfo: nfoSignature(loose) } : scanMiss("movie");
+      state.enabled = false;
+      await run();
+      assert.ok(state.suggestions[`${LIB}/Mix`], "the folder has a row of its own now");
+      state.enabled = true;
+      await run();
+      assert.equal(state.meta[`${LIB}/Mix`], undefined, name);
+      assert.equal(state.suggestions[`${LIB}/Mix`]?.id, dismissed ? "" : INCEPTION.id);
+    });
+  }
+  // Never proposed: the movie.nfo in the folder was about the film that is gone.
+  await using([inFolder("video.mkv"), inFolder("Inception (2010).mkv")], async ({ state, run }) => {
+    await run();
+    assert.equal(state.meta[`${LIB}/Mix/Inception (2010).mkv`]?.id, INCEPTION.id);
+    delete state.meta[`${LIB}/Mix/Inception (2010).mkv`];
+    state.units = [film("Mix", "video.mkv", "movie.nfo")];
+    state.files[`${LIB}/Mix/movie.nfo`] = NFO;
+    for (let round = 0; round < 2; round += 1) {
+      await run({ force: round === 1 });
+      assert.equal(state.meta[`${LIB}/Mix`], undefined);
+      assert.equal(state.suggestions[`${LIB}/Mix`]?.id, INCEPTION.id);
+    }
+  });
+});
+
+test("a dismissed file proposal does not return because the name was searched meanwhile", async () => {
+  const unit = film("Heat", "Heat.mkv", "movie.nfo");
+  await using([unit], async ({ state, run }) => {
+    state.titles = [{ ...HEAT, id: "tt0000001", releaseInfo: "1972" }, { ...HEAT, id: "tt0000002", releaseInfo: "1986" }];
+    state.suggestions[unit.key] = { ...scanMiss("movie", undefined, true), nfo: nfoSignature(unit) };
+    state.enabled = false;
+    await run({ force: true });
+    const proposed = state.suggestions[unit.key]!;
+    assert.ok(proposed.id, "the name alone still proposes");
+    assert.equal(proposed.nfo, nfoSignature(unit));
+    state.enabled = true;
+    assert.equal((await run()).total, 0, "the file is the one somebody turned down");
+    assert.deepEqual(state.opened, []);
+  });
+});
+
+test("a dismissed correction stays away while its file is gone or not read", async () => {
+  const unit = film("Inception (2010)", "Inception (2010).mkv", "movie.nfo");
+  for (const without of ["file", "switch"]) {
+    await using([unit], async ({ state, run }) => {
+      state.meta[unit.key] = { type: "movie", id: "tt0113277", source: "scan", locked: false, name: "Heat" };
+      const dismissed = { ...scanMiss("movie", undefined, true), nfo: nfoSignature(unit) };
+      state.suggestions[unit.key] = dismissed;
+      if (without === "file") state.units = [film("Inception (2010)", "Inception (2010).mkv")];
+      else state.enabled = false;
+      await run({ libraryId: LIB, recheckScanBindings: true });
+      assert.deepEqual(state.suggestions[unit.key], dismissed, without);
+    });
+  }
+});
+
 test("a new file with nothing to say leaves the dismissal standing", async () => {
   await using([OPAQUE], async ({ state, run }) => {
     state.files[OPAQUE_NFO] = "not an NFO file";

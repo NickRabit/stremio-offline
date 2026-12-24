@@ -235,6 +235,10 @@ Turning the switch on changes no binding.
   dismissal also outlives a scan made while the switch was off or the file was
   away. A dismissed correction of a recheck is remembered the same way: neither
   the file nor the name of the video brings it back, and a refresh leaves it.
+- **A film left alone in a folder it used to share** only gets proposals from the
+  NFO files there, and keeps its dismissal: `movie.nfo` may be about the film that
+  is gone. The scan knows it from what it remembered of the video while the folder
+  held more films, so a folder it never looked at before is not covered.
 - **Titles the scan matched** are only revisited by **Library tools → Recheck
   automatic matches**. The recheck asks the NFO file first. A different title the
   file proves becomes a correction to confirm, never a silent change. A file that

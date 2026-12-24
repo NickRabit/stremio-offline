@@ -392,6 +392,10 @@ test("everything a file states has to fit the record of its id", async () => {
   assert.equal(await judge({ titles: ["Toy Story 2", "Příběh hraček 3"] }, story), "disagrees", "two numbers are two films in any language");
   assert.equal(await judge({ titles: ["Toy Story 2", "Příběh hraček 2"] }, story), "agrees");
   assert.equal(await judge({ titles: ["Toy Story 2", "Příběh hraček"] }, story), "agrees");
+  const trolls = record({ name: "Trollové 3", originalTitle: "Trolls Band Together", releaseInfo: "2023" });
+  assert.equal(await judge({ titles: ["Trolls 2", "Trolls Band Together"] }, trolls), "disagrees", "the number of the record counts in any language too");
+  assert.equal(await judge({ titles: ["Trolls 3", "Trolls Band Together"] }, trolls), "agrees");
+  assert.equal(await judge({ titles: ["Trolls Band Together"] }, trolls), "agrees");
 });
 
 test("a name that says nothing never speaks against the file", async () => {
@@ -474,6 +478,30 @@ test("a show is judged by what its episodes write before their number", async ()
   const many = ["Aaa", "Bbb", "Ccc", "Ddd", "Eee"].map((name) => `lib/Lost/${name} S01E01.mkv`);
   assert.equal(await judgeNames(show("lib/Lost", ...many), facts, lost, async () => { asked += 1; return { found: [], failed: false }; }), "disagrees");
   assert.equal(asked, 0, "that many names are for a person to look at");
+});
+
+test("a number in the name of a show is not the number of an episode", async () => {
+  for (const [name, files] of [["Station 19", ["Station 19 - 01", "Station 19 - 02"]], ["Station 19", ["Station.19.101", "Station.19.102"]], ["Room 104", ["Room 104 01"]],
+    ["Station 19", ["Station 19 - Season 1 - 01", "Station 19 - Season 1 - 02"]], ["Station 19", ["Station 19 S01 - 01", "Station 19 S01 - 02"]], ["Station 19", ["Station 19 - 01 1080p"]],
+    ["Station 19", ["Station 19 - 1 1080p", "Station 19 - 2 1080p"]], ["Station 19", ["Station 19 - 01 WEB-DL 5.1", "Station 19 - 02 WEB-DL 5.1"]]] as const) {
+    const item = record({ type: "series", name, originalTitle: name, releaseInfo: "2018" });
+    const unit = show(`lib/${name}`, ...files.map((file) => `lib/${name}/${file}.mkv`));
+    assert.equal(await judgeNames(unit, { ids: { imdb: item.id }, titles: [name] }, item, never), "agrees", files[0]);
+  }
+  const nineteenth = record({ type: "series", name: "Station 19", originalTitle: "Station 19", releaseInfo: "2018" });
+  for (const rest of ["", " 1080p", ".2160p.WEB", " WEB-DL 5.1", " [5.1] [1080p]", ".2018"]) assert.equal(await judgeNames(show("lib/x7f3", `lib/x7f3/Station 18${rest}.mkv`, `lib/x7f3/Station 19${rest}.mkv`), { ids: { imdb: nineteenth.id }, titles: ["Station 19"] }, nineteenth,
+    knows({ id: "tmdb:1", type: "series", name: "Station" })), "disagrees", "the nineteenth episode of another show");
+  const station = record({ type: "series", name: "Station 19", originalTitle: "Station 19", releaseInfo: "2018" });
+  const other = { id: "tmdb:1", type: "series", name: "Station" };
+  assert.equal(await judgeNames(show("lib/x", "lib/x/Station 01.mkv", "lib/x/Station 02.mkv"), { ids: { imdb: station.id }, titles: [] }, station, knows(other)), "disagrees");
+});
+
+test("a show of thousands of loosely numbered episodes is judged without holding up the server", async () => {
+  const item = record({ type: "series", name: "General Hospital", originalTitle: "General Hospital", releaseInfo: "1963" });
+  const files = Array.from({ length: 4_000 }, (_, index) => `lib/General Hospital/Episode name ${index % 50} - ${String(index + 1).padStart(4, "0")}.mkv`);
+  const started = performance.now();
+  await judgeNames(show("lib/General Hospital", ...files), { ids: { imdb: item.id }, titles: ["General Hospital"] }, item, silent);
+  assert.ok(performance.now() - started < 1_000, `took ${Math.round(performance.now() - started)} ms`);
 });
 
 test("ids in the names of a film's own videos are found, and disagreement among them too", () => {

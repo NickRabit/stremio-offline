@@ -92,7 +92,8 @@ export class LibraryCandidates implements LibraryCandidateSource {
       return [];
     }
     const search = this.deps.searchCinemeta
-      ?? (async (addons, text, type, result) => (await searchAll(addons, text, type, undefined, { respectGlobalSearch: false }, false, { outcome: result })).items);
+      ?? (async (addons, text, type, result) => (await searchAll(addons, text, type, undefined, { respectGlobalSearch: false }, false,
+        { ...(result ? { outcome: Object.assign(result, { notFoundIsAbsent: true }) } : {}) })).items);
     try {
       const items = await search([addon], query, kind, outcome);
       return items.map((item) => ({ item: { ...item, type: item.type || kind }, provider: "cinemeta" as const }));

@@ -329,6 +329,19 @@ test("a real provider failure still falls through to metadata addons", async () 
   assert.equal(calls.length, 1);
 });
 
+test("a catalogue without an answer is told from one that failed", async () => {
+  const lost = metaAddon("lost");
+  lost.manifest = { ...lost.manifest, resources: ["catalog"], catalogs: [{ type: "movie", id: "top", name: "Top", extra: [{ name: "search", isRequired: true }] }] };
+  for (const [status, notFoundIsAbsent, failed] of [[404, true, false], [404, false, true], [503, true, true]] as const) {
+    await withStubbedAddons(() => new Response("no", { status }), async () => {
+      const outcome = { failed: false, notFoundIsAbsent };
+      const { items } = await searchAll([lost], "Nobody knows", "movie", undefined, undefined, false, { outcome });
+      assert.deepEqual(items, []);
+      assert.equal(outcome.failed, failed, `${status}`);
+    });
+  }
+});
+
 test("metadata tells a clean empty answer from a failed addon", async () => {
   // `{"meta":null}` is the addon's answer: nothing failed, the caller may remember it.
   await withStubbedAddons(() => json({ meta: null }), async () => {

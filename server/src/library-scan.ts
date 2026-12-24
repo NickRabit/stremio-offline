@@ -380,6 +380,7 @@ export class LibraryScan {
     this.eagerWide = pending.slice();
     // Asking for one item is a deliberate act, so it ignores the searched-in-vain memory.
     const again = force || Boolean(scope);
+    const startedAt = nowIso();
     // A recheck keeps the binding and the suggestion it already has: what it adds is a
     // correction beside them, never a proposal that replaced them before anybody looked.
     // What somebody turned down stays known, only no longer as something searched lately: a run
@@ -394,7 +395,7 @@ export class LibraryScan {
     });
     this.state = {
       status: "running",
-      startedAt: nowIso(),
+      startedAt,
       updatedAt: nowIso(),
       total: queued.length,
       done: 0, matched: 0, skipped: 0, failed: 0,
@@ -435,8 +436,8 @@ export class LibraryScan {
       if (scanSkipReason(records[unit.key]) || knownTitleForUnit(unit, records)?.id) return false;
       // A row the current rules have not seen is reconsidered once, so a rule change
       // does not need a full rescan on every startup.
-      return again || !scannedRecently(suggestions[unit.key]) || needsReevaluation(suggestions[unit.key])
-        || (this.readsNfo(unit) && suggestions[unit.key]?.nfo !== nfoSignature(unit));
+      const known = this.fromSharedFolder(unit, suggestions) ?? suggestions[unit.key];
+      return again || !scannedRecently(known) || needsReevaluation(known) || (this.readsNfo(unit) && known?.nfo !== nfoSignature(unit));
     });
     const refreshing = this.metaTtlMs > 0 && !run.scope && !run.recheck
       ? wanted.filter((unit) => {
@@ -621,17 +622,23 @@ export class LibraryScan {
       // loose film inside a collection is searched as the film, not as the collection.
       const parsed = parseUnit(unit);
       if (this.opts.busy()) { delete this.state.current; return; }
-      this.refreshing.delete(key);
       this.rechecking.delete(key);
 
       if (refresh && bound?.id) { addonCall = true; await this.refreshBinding(key, bound); return; }
       if (recheck && bound?.id) { addonCall = true; await this.recheckBinding(key, unit, bound, parsed); return; }
 
       const nfo = this.readsNfo(unit);
-      const previous = this.opts.librarySuggestions()[key];
+      const shared = this.fromSharedFolder(unit, this.opts.librarySuggestions());
+      const previous = shared ?? this.opts.librarySuggestions()[key];
       // A dismissed proposal is only reopened by an NFO file it had not seen, and only as
-      // another proposal.
-      const standing = turnedDown(previous) ? previous : undefined;
+      // another proposal. So does the file of a folder that lost its other film: `movie.nfo` may
+      // be about the one that is gone.
+      const standing = shared ?? (turnedDown(previous) ? previous : undefined);
+      if (this.turnedDownMeanwhile(previous)) {
+        this.note("excluded", key, { kind: unit.kind });
+        await this.finishUnit("skipped");
+        return;
+      }
       const cautious = nfo && Boolean(standing);
       const dismissed = cautious && previous?.dismissed === true && scannedRecently(previous) && !this.state.force && !this.state.scope;
       if (dismissed && previous.nfo === nfoSignature(unit)) {
@@ -671,6 +678,7 @@ export class LibraryScan {
         await this.opts.updateMeta((metaMap, suggestions, episodes) => {
           const known = metaMap[key];
           if (lookupSkipped(key, metaMap) || scanSkipReason(metaMap[key]) || knownTitleForUnit(key, metaMap)?.id) return;
+          if (this.turnedDownMeanwhile(suggestions[key])) return;
           metaMap[key] = {
             ...known,
             type: item.type, id: item.id, source: "scan", locked: false,
@@ -744,6 +752,8 @@ export class LibraryScan {
     if (this.state.remaining[0] === key) this.state.remaining.shift();
     else this.state.remaining = this.state.remaining.filter((item) => item !== key);
     delete this.state.current;
+    // Only now: a restart in the middle has to find the title still marked as a refresh.
+    if (key) this.refreshing.delete(key);
     return this.saveProgress();
   }
 
@@ -784,19 +794,31 @@ export class LibraryScan {
 
   /** Remembers what a unit's search came to, so a later scan walks past it. `standing` is what
    *  is left of a dismissal: it holds until a new proposal takes its place, also while its NFO
-   *  file is out of reach. */
+   *  file is out of reach. The proposal that takes its place keeps the mark of the file, so
+   *  that the file alone does not bring the dismissed one back. */
   private async rememberSuggestion(key: string, unit: TitleUnit, suggestion: LibrarySuggestion | undefined, diagnostic?: Partial<ScanDiagnostic>, standing?: LibrarySuggestion) {
-    const seen = (this.readsNfo(unit) ? nfoSignature(unit) : undefined) ?? (suggestion ? undefined : standing?.nfo);
+    const seen = (this.readsNfo(unit) ? nfoSignature(unit) : undefined) ?? standing?.nfo;
     const dismissed = !suggestion && Boolean(standing?.dismissed && seen);
     const outcome = {
       ...(suggestion ? { ...suggestion, scannedAt: nowIso() } : scanMiss(unit.kind, undefined, dismissed)),
       ...(standing && !dismissed ? { reopened: true } : {}),
       ...(seen ? { nfo: seen } : {}),
     };
-    await this.opts.updateMeta((_metaMap, suggestions) => { suggestions[key] = outcome; });
-    if (suggestion) this.note("proposed", key, { kind: unit.kind, ...diagnostic, reason: suggestion.reason });
+    let kept = false;
+    await this.opts.updateMeta((_metaMap, suggestions) => {
+      kept = this.turnedDownMeanwhile(suggestions[key]);
+      if (!kept) suggestions[key] = outcome;
+    });
+    if (kept) this.note("excluded", key, { kind: unit.kind });
+    else if (suggestion) this.note("proposed", key, { kind: unit.kind, ...diagnostic, reason: suggestion.reason });
     else this.note("missed", key, { kind: unit.kind, ...diagnostic });
     await this.finishUnit("skipped");
+  }
+
+  /** Somebody may turn a proposal down while a run is under way. That is newer than anything the
+   *  run was asked to look at again, and than anything it finds. */
+  private turnedDownMeanwhile(suggestion?: LibrarySuggestion): boolean {
+    return suggestion?.dismissed === true && Boolean(this.state.startedAt && suggestion.scannedAt && suggestion.scannedAt > this.state.startedAt);
   }
 
   private language(): string { return this.opts.language?.() ?? "en"; }
@@ -826,7 +848,8 @@ export class LibraryScan {
     // doubt a match, so only a proven one speaks up; the rest is the recheck as it always was.
     const nfo = this.readsNfo(unit) ? nfoSignature(unit) : undefined;
     const standing = this.opts.librarySuggestions()[key];
-    if (nfo && standing?.dismissed && standing.nfo === nfo) {
+    // Neither does one whose file is gone or no longer read: nothing new speaks for it.
+    if (standing?.dismissed && standing.nfo && (!nfo || standing.nfo === nfo)) {
       log("DEBUG", "A correction somebody dismissed is not proposed again", { key, id: bound.id });
       await this.finishUnit("skipped");
       return;
@@ -873,6 +896,7 @@ export class LibraryScan {
     await this.opts.updateMeta((metaMap, suggestions) => {
       // The binding may have been replaced, unmatched or excluded while the search was in flight.
       if (metaMap[key]?.id !== bound.id || !recheckable(metaMap[key]) || lookupSkipped(key, metaMap)) return;
+      if (this.turnedDownMeanwhile(suggestions[key])) return;
       suggestions[key] = {
         type: chosen.type, id: chosen.id, name: chosen.name, score: accepted.score,
         titleSimilarity: Math.round(accepted.titleSimilarity * 100), reason: "correction",
@@ -1008,6 +1032,15 @@ export class LibraryScan {
     const confirmed = confirmedByRuntime(seconds, runtimes, rivals.map((hit) => votesOf(hit.item)));
     if (confirmed == null) return undefined;
     return { hit: rivals[confirmed]!, candidate: candidates[confirmed]!, item: items[confirmed]! };
+  }
+
+  /** What was remembered of a film while another one shared its folder, when its own video was
+   *  the title. Alone it is the folder that is, and a dismissal must not get lost on the way. A
+   *  row of the folder takes over once it says itself that a file may only propose. */
+  private fromSharedFolder(unit: TitleUnit, suggestions: Record<string, LibrarySuggestion>): LibrarySuggestion | undefined {
+    if (unit.kind !== "movie" || !this.readsNfo(unit) || turnedDown(suggestions[unit.key])) return undefined;
+    const rows = unit.sampleFiles.flatMap((file) => (file === unit.key ? undefined : suggestions[file]) ?? []);
+    return rows.find(turnedDown) ?? rows[0];
   }
 
   /** Whether this unit has an NFO file its library wants read, as the switch is right now. */
