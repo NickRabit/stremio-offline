@@ -25,6 +25,8 @@ export interface LibraryBrowse {
   failed: boolean;
   load(target?: string, skip?: number): Promise<void>;
   refresh(limit: number): Promise<void>;
+  /** Repeats the read that failed: the next page, or the listing itself. */
+  retry(): Promise<void>;
   location(): string;
 }
 
@@ -45,6 +47,8 @@ export function useLibraryBrowse(options: LibraryBrowseOptions): LibraryBrowse {
   const [browse, setBrowse] = useState<BrowseResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  /** Which read `failed` speaks of. */
+  const failedRead = useRef<"listing" | "page">("listing");
   const browseRequest = useRef(0);
   // Bumped whenever a load lands; a refresh started before that would otherwise drop an appended page.
   const browseApplied = useRef(0);
@@ -92,6 +96,7 @@ export function useLibraryBrowse(options: LibraryBrowseOptions): LibraryBrowse {
       setBrowse((previous) => skip && previous ? { ...page, items: withoutRepeats([...previous.items, ...page.items]) } : page);
     } catch (error) {
       if (request !== browseRequest.current || wanted !== browseLocation.current) return;
+      failedRead.current = skip ? "page" : "listing";
       setFailed(true);
       if (!same) { shown.current = ""; setBrowse(null); }
       fail(error);
@@ -107,9 +112,14 @@ export function useLibraryBrowse(options: LibraryBrowseOptions): LibraryBrowse {
     try {
       const page = await readRows(path, Math.max(PAGE, limit, loaded.current));
       if (location === browseLocation.current && request === browseRequest.current
-        && landed === browseApplied.current) { shown.current = location; setBrowse(page); setFailed(false); }
+        && landed === browseApplied.current) { shown.current = location; setBrowse(page);
+        // The rows on screen say nothing about the page after them.
+        if (failedRead.current === "listing") setFailed(false);
+      }
     } catch { /* Artwork refresh is optional. */ }
   }, [path, query, sort, desc, unconfirmed, status, groupSeries, series, readRows]);
+
+  const retry = useCallback(() => load(path, failedRead.current === "page" ? loaded.current : 0), [load, path]);
 
   const location = useCallback(() => browseLocation.current, []);
 
@@ -150,5 +160,5 @@ export function useLibraryBrowse(options: LibraryBrowseOptions): LibraryBrowse {
     return () => clearTimeout(timer);
   }, [active, browse, path, query, sort, desc, unconfirmed, status, groupSeries, series]);
 
-  return { browse, busy, failed, load, refresh, location };
+  return { browse, busy, failed, load, refresh, retry, location };
 }

@@ -176,6 +176,26 @@ describe("useLibraryBrowse keeps what is on screen", () => {
     expect([names().length, latest.failed]).toEqual([60, true]);
   });
 
+  it("keeps a page's failure through an artwork re-read, and asks for that page on a retry", async () => {
+    await render();
+    vi.mocked(api.browse).mockRejectedValueOnce(new Error("down"));
+    await act(async () => { await latest.load(undefined, 60); });
+    await act(async () => { await latest.refresh(60); });
+    expect([names().length, latest.failed]).toEqual([60, true]);
+    await act(async () => { await latest.retry(); });
+    expect([names().length, latest.failed]).toEqual([120, false]);
+  });
+
+  it("reads the listing itself again on a retry when that was what failed", async () => {
+    await three();
+    rows = [row(-1), ...rows];
+    vi.mocked(api.browse).mockRejectedValueOnce(new Error("down"));
+    await act(async () => { await latest.load(); });
+    await act(async () => { await latest.retry(); });
+    expect(names()).toEqual(rows.slice(0, 180).map((item) => item.path));
+    expect(latest.failed).toBe(false);
+  });
+
   it("asks once for a filter typed in one go, and at once when it is cleared", async () => {
     vi.useFakeTimers();
     try {

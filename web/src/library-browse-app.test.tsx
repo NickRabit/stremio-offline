@@ -463,6 +463,38 @@ describe("library browsing", () => {
     expect(favoritesUrls[0]!.pathname).toBe("/api/library/favorites");
   });
 
+  it("finds the file it was sent to once a failed page is asked for again", async () => {
+    const jumped = vi.fn();
+    vi.stubGlobal("CSS", { ...globalThis.CSS, escape: (value: string) => value });
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: jumped });
+    const wanted = {
+      kind: "file", path: "Films/Wanted.mkv", name: "Wanted.mkv", label: "Wanted", size: 1, match: "unmatched", favorite: true,
+      progress: { position: 1, duration: 4 },
+    } as unknown as BrowseItem;
+    const items = named("Entry", 60);
+    let down = true;
+    browseReply = (url) => {
+      if (url.searchParams.get("path") !== "Films") return json(page([{ ...folder("Favourites"), path: ":favorites" }]));
+      if (url.searchParams.get("skip") !== "60") return json({ ...page(items, 61), path: "Films" });
+      return down ? json({ error: "down" }, 500) : json({ ...page([wanted], 61), path: "Films" });
+    };
+    favoritesReply = () => json(page([wanted]));
+
+    await openLibrary();
+    await until(() => host.querySelector('[data-path=":favorites"] .library-open') !== null, "favourites path");
+    await act(async () => { host.querySelector<HTMLButtonElement>('[data-path=":favorites"] .library-open')!.click(); });
+    await until(() => labels().includes("Wanted"), "favourites listing");
+    await act(async () => { host.querySelector<HTMLButtonElement>(".browse-item .browse-menu")!.click(); });
+    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>(".browse-actions button")].find((button) => button.textContent?.includes("Show in library"))!.click(); });
+    const again = () => host.querySelector<HTMLButtonElement>(".browse-panel .load-more button");
+    await until(() => again()?.textContent?.includes("Try again") === true, "failed second page");
+
+    down = false;
+    await act(async () => { again()!.click(); });
+    await until(() => labels().includes("Wanted"), "second page");
+    await until(() => jumped.mock.calls.length > 0, "the jump");
+  });
+
   it("shows rename by pattern in selection mode and posts a plan", async () => {
     await openLibrary();
     await until(() => host.querySelector(".browse-item") !== null, "library items");
