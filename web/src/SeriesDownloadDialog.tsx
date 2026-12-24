@@ -167,7 +167,11 @@ export function SeriesDownloadDialog({ type, label, title, episodes, libraries, 
   useEffect(() => {
     if (!following) return;
     if (startMode === "from" && (startSeason == null || startEpisode == null)) { setPreview(null); return; }
-    if (!followId) { setPreview(localPreview(counted ?? [], startMode, startSeason, startEpisode, aheadCount)); return; }
+    if (!followId) {
+      // Without the list of episodes nothing is known yet, and the server may well find some to download.
+      setPreview(startMode === "ahead" && !counted?.length ? "failed" : localPreview(counted ?? [], startMode, startSeason, startEpisode, aheadCount));
+      return;
+    }
     let stale = false;
     setPreview("loading");
     const timer = window.setTimeout(() => {
@@ -260,7 +264,7 @@ export function SeriesDownloadDialog({ type, label, title, episodes, libraries, 
           <p className={`identify-hint ${preview === "failed" ? "follow-warning" : ""}`} aria-live="polite">{preview === "loading" ? t("common.loading")
             : preview === "failed" ? t("follow.previewFailed")
             : preview && preview.count ? t("follow.previewCount", { count: preview.count }) : t("follow.previewNone")}</p>
-          {preview === "failed" && <button type="button" className="secondary" onClick={() => setPreviewTry((count) => count + 1)}>{t("common.retry")}</button>}
+          {preview === "failed" && followId && <button type="button" className="secondary" onClick={() => setPreviewTry((count) => count + 1)}>{t("common.retry")}</button>}
         </section>}
         {downloading && <>
           <section className="bulk-section"><div className="bulk-section-head"><ListFilter/><div><h3>{t("rules.title")}</h3></div></div>

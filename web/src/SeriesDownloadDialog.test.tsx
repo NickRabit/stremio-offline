@@ -280,6 +280,20 @@ describe("SeriesDownloadDialog", () => {
     }
   });
 
+  it("does not promise that nothing downloads before the episodes are known", async () => {
+    setupFetch([balanced]);
+    const draw = (episodes: Array<{ id: string; season: number; episode: number; released: string }>) => act(async () => {
+      root.render(<SeriesDownloadDialog type="series" label="Show" title="Show" libraries={[]} episodes={episodes}
+        follow={{}} onClose={() => undefined}/>);
+    });
+    await draw([]);
+    await act(async () => { host.querySelector<HTMLInputElement>('input[name="follow-start"][value="ahead"]')!.click(); });
+    expect(host.textContent).toContain(t("follow.previewFailed"));
+    expect(host.textContent).not.toContain(t("follow.previewNone"));
+    await draw([{ id: "tt1:1:1", season: 1, episode: 1, released: "2020-01-01T00:00:00Z" }]);
+    expect(host.textContent).toContain(t("follow.previewCount", { count: 1 }));
+  });
+
   it("sends an ahead start rule and administrator retention", async () => {
     setupFetch([myLanguage]);
     await renderDialog({ canRetain: true, follow: { followId: "f1" } });
