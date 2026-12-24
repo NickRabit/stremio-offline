@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
@@ -179,6 +179,37 @@ test("source does not mint a nested file through its parent", async () => {
 
   const open = await api("/api/library/source", { method: "POST", cookie: userCookie, body: { path: `${GRANTED}/Open/Visible.mkv` } });
   assert.equal(open.status, 200);
+});
+
+test("a subtitle too large to be read is not offered with its video", async () => {
+  const folder = path.join(grantedRoot, "Open");
+  await writeFile(path.join(folder, "Visible.en.srt"), "1\n00:00:01,000 --> 00:00:02,000\nHi\n");
+  await writeFile(path.join(folder, "Visible.cs.ass"), Buffer.alloc(2 * 1024 * 1024 + 1, "a"));
+  try {
+    const source = await api("/api/library/source", { method: "POST", cookie: userCookie, body: { path: `${GRANTED}/Open/Visible.mkv` } });
+    assert.deepEqual((await source.json() as { subtitles: Array<{ lang: string }> }).subtitles.map((subtitle) => subtitle.lang), ["en"]);
+  } finally {
+    await rm(path.join(folder, "Visible.en.srt"));
+    await rm(path.join(folder, "Visible.cs.ass"));
+  }
+});
+
+test("a linked video is offered the subtitles beside the link", { skip: process.platform === "win32" ? "making a link needs a privilege there" : false }, async () => {
+  const folder = path.join(grantedRoot, "Open");
+  const store = path.join(grantedRoot, "Store");
+  await mkdir(store);
+  await writeFile(path.join(store, "Linked.mkv"), "video");
+  await writeFile(path.join(store, "Linked.cs.srt"), "x");
+  await writeFile(path.join(folder, "Linked.en.srt"), "x");
+  await symlink(path.join(store, "Linked.mkv"), path.join(folder, "Linked.mkv"));
+  try {
+    const source = await api("/api/library/source", { method: "POST", cookie: userCookie, body: { path: `${GRANTED}/Open/Linked.mkv` } });
+    assert.deepEqual((await source.json() as { subtitles: Array<{ lang: string }> }).subtitles.map((subtitle) => subtitle.lang), ["en"]);
+  } finally {
+    await rm(store, { recursive: true });
+    await rm(path.join(folder, "Linked.mkv"));
+    await rm(path.join(folder, "Linked.en.srt"));
+  }
 });
 
 test("the same carve-out is refused when its spelling differs on a folding volume", async () => {

@@ -110,6 +110,21 @@ test("ArtworkQueue.has reports a key only while its job is queued or running", a
   assert.equal(queue.has("dir:Foo"), false);
 });
 
+test("ArtworkQueue.has reports a key until the last of its jobs is done", async () => {
+  const queue = new ArtworkQueue();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const first = queue.run("dir:Foo", async () => undefined);
+  const second = queue.run("dir:Foo", async () => { await gate; });
+  await first;
+  assert.equal(queue.has("dir:Foo"), true);
+  assert.equal(queue.size, 1);
+  release();
+  await second;
+  assert.equal(queue.has("dir:Foo"), false);
+  assert.equal(queue.size, 0);
+});
+
 test("a poster that does not arrive says why", async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "poster-"));
   const target = path.join(directory, "poster.jpg");

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { WalkCache } from "./walk-cache.js";
+import { perWalk, WalkCache } from "./walk-cache.js";
 
 const deferred = <T>() => {
   let resolve!: (value: T) => void;
@@ -79,4 +79,19 @@ test("a failed walk is not cached and the next caller tries again", async () => 
   const cache = new WalkCache(async () => { walks += 1; if (walks === 1) throw new Error("mount away"); return walks; }, 30_000);
   await assert.rejects(cache.get(), /mount away/);
   assert.equal(await cache.get(), 2);
+});
+
+test("what is derived from a walk is as old as the walk, never older", async () => {
+  let clock = 0;
+  let derived = 0;
+  const walks = new WalkCache(async () => [`walk at ${clock}`], 30_000, () => clock);
+  const units = perWalk(walks, (files) => { derived += 1; return files.map((file) => `units of ${file}`); });
+  await walks.get();
+  clock = 20_000;
+  assert.deepEqual(await units(), ["units of walk at 0"]);
+  await units();
+  assert.equal(derived, 1);
+  clock = 31_000;
+  await walks.get();
+  assert.deepEqual(await units(), ["units of walk at 31000"]);
 });

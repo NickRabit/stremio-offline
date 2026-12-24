@@ -10,6 +10,10 @@ import {
   type LibraryEpisodeRecord, type LibraryMetaRecord, type LibrarySuggestion, type SuggestionReason, type TitleKind, type TitleUnit,
   type ScoredHit,
 } from "./library-match.js";
+import {
+  judgeFacts, judgeNames, nfoSignature, videoHints,
+  type NfoIds, type NfoProvider, type NfoReading, type NfoResolution, type NfoSearch,
+} from "./library-nfo.js";
 import type { LibraryCandidate, LibraryCandidateSource } from "./library-candidates.js";
 import type { ParsedMedia } from "./library-parse.js";
 import { confirmedByEpisodes, diskEpisodes, episodeEvidence, type CatalogueEpisode, type EpisodeEvidence } from "./library-episodes.js";
@@ -66,8 +70,8 @@ export interface ScanState {
 
 export type ScanView = Omit<ScanState, "remaining"> & { remainingCount: number };
 
-export function scanView(state: ScanState): ScanView {
-  const { remaining, ...view } = state;
+export function scanView(state: ScanState & { joined?: boolean }): ScanView {
+  const { remaining, joined: _joined, ...view } = state;
   return { ...view, remainingCount: remaining.length };
 }
 
@@ -77,7 +81,9 @@ export interface ScanDiagnostic {
   kind: TitleKind;
   decision: "accepted" | "proposed" | "missed" | "excluded" | "failed";
   query: string;
-  querySource: "provider-hint" | "search";
+  querySource: "provider-hint" | "search" | "nfo";
+  /** What an NFO file contributed. Its name and the outcome only, never its contents. */
+  nfo?: { file: string; id?: NfoProvider; outcome: "matched" | "disagrees" | "no-title" | "no-answer" | Exclude<NfoReading["status"], "read"> };
   provider?: string;
   candidateId?: string;
   candidateName?: string;
@@ -93,6 +99,34 @@ export interface ScanDiagnostic {
  *  cannot grow with the library. */
 const DIAGNOSTIC_LIMIT = 50;
 
+/** The NFO files of the libraries that read them. */
+export interface NfoSource {
+  /** Asked before a file is opened, so a switch thrown mid-run counts. */
+  enabled: (libraryId: string) => boolean;
+  read: (unit: TitleUnit) => Promise<NfoReading>;
+  resolve: (kind: TitleKind, ids: NfoIds) => Promise<NfoResolution>;
+  /** The title behind an id with the year and original name an NFO file is checked against. */
+  metadata: (kind: TitleKind, id: string, outcome: { failed: boolean }) => Promise<MetaItem | null>;
+}
+
+/** A title the scan is ready to bind. `meta` is its full record when it was read already. */
+interface Acceptance {
+  item: MetaItem;
+  meta?: MetaItem;
+  candidate?: LibraryCandidate;
+  fromSearch: boolean;
+  evidence?: "episodes" | "runtime" | "nfo";
+}
+
+interface Identified {
+  called: boolean;
+  accept?: Acceptance;
+  suggestion?: LibrarySuggestion;
+  diagnostic?: Partial<ScanDiagnostic>;
+  /** Somebody who had to be asked did not answer, so nothing is known and nothing is remembered. */
+  unanswered?: boolean;
+}
+
 export interface LibraryScanOpts {
   dataDir: string;
   /** The walk is the host's: it spans libraries and knows each one's type, so the
@@ -100,7 +134,10 @@ export interface LibraryScanOpts {
   units: () => Promise<TitleUnit[]>;
   /** The trusted providers only: TMDB when it is configured, then the installed Cinemeta. */
   candidates: LibraryCandidateSource;
-  metadata: (addons: AddonRecord[], type: string, id: string) => Promise<MetaItem | null>;
+  metadata: (addons: AddonRecord[], type: string, id: string, outcome?: { failed: boolean }) => Promise<MetaItem | null>;
+  nfo?: NfoSource;
+  /** A title was left for a later run because a provider or the disk did not answer. */
+  onUnanswered?: (libraryId: string) => void;
   addons: () => AddonRecord[];
   /** The language the interface reads, which TMDB is asked in. */
   language?: () => string;
@@ -160,6 +197,9 @@ function addonPrefixes(addons: AddonRecord[]): string[] {
   return [...new Set(prefixes)];
 }
 
+export const prefixedAddonId = (addons: AddonRecord[], provider: "tmdb" | "tvdb", id: string): string | undefined =>
+  idForPrefix(id, addonPrefixes(addons), provider);
+
 function idForPrefix(raw: string, prefixes: string[], needle: string): string | undefined {
   const matching = prefixes.filter((prefix) => prefix.toLowerCase().includes(needle));
   if (!matching.length) return undefined;
@@ -167,6 +207,12 @@ function idForPrefix(raw: string, prefixes: string[], needle: string): string | 
   if (raw.startsWith(prefix)) return raw;
   return prefix.endsWith(":") ? `${prefix}${raw}` : `${prefix}:${raw}`;
 }
+
+/** Whether a person turned down a proposal for this title, so its NFO file may not bind it. */
+const turnedDown = (suggestion?: LibrarySuggestion): boolean => Boolean(suggestion?.dismissed || suggestion?.reopened);
+
+/** What the state file holds besides the state: a refresh has to stay one after a restart. */
+type SavedState = ScanState & { refreshing?: string[] };
 
 /** A binding a recheck may revisit: one the scan itself made, unlocked, and not an item
  *  somebody told the scanner to leave alone. */
@@ -191,6 +237,10 @@ function catalogueEpisodes(meta: MetaItem | null | undefined): CatalogueEpisode[
 /** How many people know a candidate, when the provider said. Nobody knows it otherwise. */
 function votesOf(item: MetaItem): number {
   return typeof item.voteCount === "number" && Number.isFinite(item.voteCount) ? item.voteCount : 0;
+}
+
+interface ScanStart {
+  force?: boolean; path?: string; libraryId?: string; automatic?: boolean; libraryIds?: string[]; recheckScanBindings?: boolean;
 }
 
 /** What a run covers, as `start` was asked. */
@@ -220,6 +270,8 @@ export class LibraryScan {
    *  never writes over them. */
   private stateProtected = false;
   private pumpScheduled = false;
+  /** The start that is still walking the libraries, before its run shows in the state. */
+  private starting: Promise<unknown> | undefined;
   private cancelled = false;
   private readonly pathExists: (relative: string) => Promise<boolean>;
 
@@ -253,7 +305,9 @@ export class LibraryScan {
       try { loaded = JSON.parse(state.raw); } catch { loaded = undefined; }
       const shaped = loaded !== null && typeof loaded === "object" && Array.isArray((loaded as ScanState).remaining);
       if (shaped) {
-        this.state = { ...idle(), ...(loaded as ScanState) };
+        const { refreshing, ...state } = loaded as SavedState;
+        this.state = { ...idle(), ...state };
+        if (Array.isArray(refreshing)) for (const key of refreshing) this.refreshing.add(key);
       } else {
         try {
           const preserved = await (this.opts.preserveDamaged ?? preserveDamaged)(this.stateFile, state.raw);
@@ -289,9 +343,15 @@ export class LibraryScan {
    *  catalogues about every unbound title again. */
   /** `force` throws away the memory of earlier fruitless searches; `path` narrows the
    *  run to one item, which the interface uses for "find metadata" on a single title. */
-  async start({ force = false, path: scope = "", libraryId, automatic = false, libraryIds = [], recheckScanBindings = false }: {
-    force?: boolean; path?: string; libraryId?: string; automatic?: boolean; libraryIds?: string[]; recheckScanBindings?: boolean;
-  } = {}): Promise<ScanState> {
+  async start(options: ScanStart = {}): Promise<ScanState & { joined?: boolean }> {
+    while (this.starting) await this.starting;
+    const run = this.begin(options);
+    const starting = run.then(() => undefined, () => undefined).then(() => { if (this.starting === starting) this.starting = undefined; });
+    this.starting = starting;
+    return run;
+  }
+
+  private async begin({ force = false, path: scope = "", libraryId, automatic = false, libraryIds = [], recheckScanBindings = false }: ScanStart): Promise<ScanState & { joined?: boolean }> {
     // An automatic call always names the libraries that changed. An empty list is a caller
     // mistake, and reading it as "every library" is the one thing it must never mean.
     if (automatic && !libraryIds.length) {
@@ -305,7 +365,7 @@ export class LibraryScan {
       log("WARN", "An automatic-match recheck named no library, so nothing was rechecked");
       return this.snapshot();
     }
-    if (this.state.status === "running" || this.state.status === "paused") return this.snapshot();
+    if (this.state.status === "running" || this.state.status === "paused") return { ...this.snapshot(), joined: true };
     const units = await this.opts.units();
     this.units = new Map(units.map((unit) => [unit.key, unit]));
     this.refreshing.clear();
@@ -320,12 +380,22 @@ export class LibraryScan {
     this.eagerWide = pending.slice();
     // Asking for one item is a deliberate act, so it ignores the searched-in-vain memory.
     const again = force || Boolean(scope);
+    const startedAt = nowIso();
     // A recheck keeps the binding and the suggestion it already has: what it adds is a
     // correction beside them, never a proposal that replaced them before anybody looked.
-    if (again && !recheck) await this.opts.updateMeta((_meta, current) => { for (const unit of wanted) delete current[unit.key]; });
+    // What somebody turned down stays known, only no longer as something searched lately: a run
+    // nobody answered leaves it due for the next one.
+    if (again && !recheck) await this.opts.updateMeta((_meta, current) => {
+      for (const { key } of wanted) {
+        const known = current[key];
+        if (!known) continue;
+        if (turnedDown(known)) current[key] = { ...known, scannedAt: undefined };
+        else delete current[key];
+      }
+    });
     this.state = {
       status: "running",
-      startedAt: nowIso(),
+      startedAt,
       updatedAt: nowIso(),
       total: queued.length,
       done: 0, matched: 0, skipped: 0, failed: 0,
@@ -366,7 +436,8 @@ export class LibraryScan {
       if (scanSkipReason(records[unit.key]) || knownTitleForUnit(unit, records)?.id) return false;
       // A row the current rules have not seen is reconsidered once, so a rule change
       // does not need a full rescan on every startup.
-      return again || !scannedRecently(suggestions[unit.key]) || needsReevaluation(suggestions[unit.key]);
+      const known = this.fromSharedFolder(unit, suggestions) ?? suggestions[unit.key];
+      return again || !scannedRecently(known) || needsReevaluation(known) || (this.readsNfo(unit) && known?.nfo !== nfoSignature(unit));
     });
     const refreshing = this.metaTtlMs > 0 && !run.scope && !run.recheck
       ? wanted.filter((unit) => {
@@ -441,7 +512,11 @@ export class LibraryScan {
   private schedulePump() {
     if (this.pumpScheduled) return;
     this.pumpScheduled = true;
-    void this.runLoop().finally(() => { this.pumpScheduled = false; });
+    void this.runLoop().finally(() => {
+      this.pumpScheduled = false;
+      // A run started while the last one was being closed has found this loop still here.
+      if (!this.cancelled && (this.state.status === "running" || this.state.status === "paused")) this.schedulePump();
+    });
   }
 
   private async runLoop() {
@@ -521,6 +596,21 @@ export class LibraryScan {
       const recheck = this.rechecking.has(key);
       const records = this.opts.libraryMeta();
       const bound = records[key];
+      // A recheck looks at automatic matches and nothing else. One that a person removed or
+      // replaced since the run listed it is their answer, not a title to identify anew.
+      if (this.state.recheck && (!recheck || !recheckable(bound) || lookupSkipped(key, records))) {
+        this.rechecking.delete(key);
+        this.note("excluded", key, { kind: unit.kind });
+        await this.finishUnit("skipped");
+        return;
+      }
+      // A refresh of a match somebody removed meanwhile has nothing left to refresh.
+      if (refresh && !bound?.id) {
+        this.refreshing.delete(key);
+        this.note("excluded", key, { kind: unit.kind });
+        await this.finishUnit("skipped");
+        return;
+      }
       // A refresh is the one turn allowed to ask about a binding that already exists.
       if (!refresh && !recheck && (lookupSkipped(key, records) || scanSkipReason(records[key]) || knownTitleForUnit(key, records)?.id)) {
         this.note("excluded", key, { kind: unit.kind });
@@ -532,25 +622,53 @@ export class LibraryScan {
       // loose film inside a collection is searched as the film, not as the collection.
       const parsed = parseUnit(unit);
       if (this.opts.busy()) { delete this.state.current; return; }
-      this.refreshing.delete(key);
       this.rechecking.delete(key);
 
       if (refresh && bound?.id) { addonCall = true; await this.refreshBinding(key, bound); return; }
       if (recheck && bound?.id) { addonCall = true; await this.recheckBinding(key, unit, bound, parsed); return; }
 
-      const identified = await this.identify(unit, parsed);
+      const nfo = this.readsNfo(unit);
+      const shared = this.fromSharedFolder(unit, this.opts.librarySuggestions());
+      const previous = shared ?? this.opts.librarySuggestions()[key];
+      // A dismissed proposal is only reopened by an NFO file it had not seen, and only as
+      // another proposal. So does the file of a folder that lost its other film: `movie.nfo` may
+      // be about the one that is gone.
+      const standing = shared ?? (turnedDown(previous) ? previous : undefined);
+      if (this.turnedDownMeanwhile(previous)) {
+        this.note("excluded", key, { kind: unit.kind });
+        await this.finishUnit("skipped");
+        return;
+      }
+      const cautious = nfo && Boolean(standing);
+      const dismissed = cautious && previous?.dismissed === true && scannedRecently(previous) && !this.state.force && !this.state.scope;
+      if (dismissed && previous.nfo === nfoSignature(unit)) {
+        this.note("excluded", key, { kind: unit.kind });
+        await this.finishUnit("skipped");
+        return;
+      }
+
+      const identified = dismissed ? await this.reconsider(unit, parsed) : await this.identify(unit, parsed, nfo, cautious);
       addonCall = identified.called;
+      const unanswered = async () => {
+        this.opts.onUnanswered?.(parseLibraryPath(key)?.libraryId ?? "");
+        this.note("failed", key, { kind: unit.kind, ...identified.diagnostic });
+        await this.finishUnit("failed");
+      };
+
+      if (identified.unanswered) { await unanswered(); return; }
 
       if (identified.accept) {
         const item = identified.accept.item;
-        const meta = await this.opts.metadata(this.opts.addons(), item.type, item.id);
+        const outcome = { failed: false };
+        const meta = identified.accept.meta ?? await this.opts.metadata(this.opts.addons(), item.type, item.id, outcome);
         addonCall = true;
         // A trusted candidate still has to resolve to a real record. A TMDB search hit is a
         // name and a picture, not a title the catalogue can describe, and binding it would
         // be exactly the "looks right" match this pass exists to stop making.
         if (identified.accept.fromSearch && !meta) {
+          if (nfo && outcome.failed) { await unanswered(); return; }
           log("DEBUG", "The chosen candidate resolved to no metadata record", { key, id: item.id });
-          await this.rememberSuggestion(key, unit, identified.suggestion);
+          await this.rememberSuggestion(key, unit, identified.suggestion, undefined, standing);
           return;
         }
         const record = meta ?? item;
@@ -560,6 +678,7 @@ export class LibraryScan {
         await this.opts.updateMeta((metaMap, suggestions, episodes) => {
           const known = metaMap[key];
           if (lookupSkipped(key, metaMap) || scanSkipReason(metaMap[key]) || knownTitleForUnit(key, metaMap)?.id) return;
+          if (this.turnedDownMeanwhile(suggestions[key])) return;
           metaMap[key] = {
             ...known,
             type: item.type, id: item.id, source: "scan", locked: false,
@@ -599,7 +718,7 @@ export class LibraryScan {
 
       // Either way the unit is remembered as searched, so a later scan can walk
       // past it instead of asking the catalogues the same question again.
-      await this.rememberSuggestion(key, unit, identified.suggestion, identified.diagnostic);
+      await this.rememberSuggestion(key, unit, identified.suggestion, identified.diagnostic, standing);
     } catch (error) {
       this.state.error = error instanceof Error ? error.message : String(error);
       log("WARN", "Library scan unit failed", { key, reason: this.state.error });
@@ -633,6 +752,8 @@ export class LibraryScan {
     if (this.state.remaining[0] === key) this.state.remaining.shift();
     else this.state.remaining = this.state.remaining.filter((item) => item !== key);
     delete this.state.current;
+    // Only now: a restart in the middle has to find the title still marked as a refresh.
+    if (key) this.refreshing.delete(key);
     return this.saveProgress();
   }
 
@@ -671,26 +792,48 @@ export class LibraryScan {
     log("DEBUG", "Library match decision", { ...diagnostic });
   }
 
-  /** Remembers what a unit's search came to, so a later scan walks past it. */
-  private async rememberSuggestion(key: string, unit: TitleUnit, suggestion: LibrarySuggestion | undefined, diagnostic?: Partial<ScanDiagnostic>) {
-    const outcome = suggestion ? { ...suggestion, scannedAt: nowIso() } : scanMiss(unit.kind);
-    await this.opts.updateMeta((_metaMap, suggestions) => { suggestions[key] = outcome; });
-    if (suggestion) this.note("proposed", key, { kind: unit.kind, ...diagnostic, reason: suggestion.reason });
+  /** Remembers what a unit's search came to, so a later scan walks past it. `standing` is what
+   *  is left of a dismissal: it holds until a new proposal takes its place, also while its NFO
+   *  file is out of reach. The proposal that takes its place keeps the mark of the file, so
+   *  that the file alone does not bring the dismissed one back. */
+  private async rememberSuggestion(key: string, unit: TitleUnit, suggestion: LibrarySuggestion | undefined, diagnostic?: Partial<ScanDiagnostic>, standing?: LibrarySuggestion) {
+    const seen = (this.readsNfo(unit) ? nfoSignature(unit) : undefined) ?? standing?.nfo;
+    const dismissed = !suggestion && Boolean(standing?.dismissed && seen);
+    const outcome = {
+      ...(suggestion ? { ...suggestion, scannedAt: nowIso() } : scanMiss(unit.kind, undefined, dismissed)),
+      ...(standing && !dismissed ? { reopened: true } : {}),
+      ...(seen ? { nfo: seen } : {}),
+    };
+    let kept = false;
+    await this.opts.updateMeta((_metaMap, suggestions) => {
+      kept = this.turnedDownMeanwhile(suggestions[key]);
+      if (!kept) suggestions[key] = outcome;
+    });
+    if (kept) this.note("excluded", key, { kind: unit.kind });
+    else if (suggestion) this.note("proposed", key, { kind: unit.kind, ...diagnostic, reason: suggestion.reason });
     else this.note("missed", key, { kind: unit.kind, ...diagnostic });
     await this.finishUnit("skipped");
+  }
+
+  /** Somebody may turn a proposal down while a run is under way. That is newer than anything the
+   *  run was asked to look at again, and than anything it finds. */
+  private turnedDownMeanwhile(suggestion?: LibrarySuggestion): boolean {
+    return suggestion?.dismissed === true && Boolean(this.state.startedAt && suggestion.scannedAt && suggestion.scannedAt > this.state.startedAt);
   }
 
   private language(): string { return this.opts.language?.() ?? "en"; }
 
   /** A provider that breaks is a title nobody could identify yet, not a run that failed. */
-  private async searchTrusted(unit: TitleUnit, parsed: ParsedMedia): Promise<LibraryCandidate[]> {
+  private async searchTrusted(unit: TitleUnit, parsed: ParsedMedia, outcome?: { failed: boolean }): Promise<LibraryCandidate[]> {
     try {
       // The whole title, not the shortened query: the service searches every form of it,
       // and the name the folder's single film carries, which the folder may have misspelled.
       return await this.opts.candidates.searchLibraryCandidates(
         parsed.title || parsed.query, unit.kind, parsed.year, this.language(), parsed.fileTitle ? [parsed.fileTitle] : [],
+        ...(outcome ? [{ outcome }] : []),
       );
     } catch (error) {
+      if (outcome) outcome.failed = true;
       log("WARN", "The trusted title search failed", { key: unit.key, reason: error instanceof Error ? error.message : String(error) });
       return [];
     }
@@ -701,6 +844,30 @@ export class LibraryScan {
    *  binding stays exactly as it was until somebody confirms the proposal, and a provider
    *  that fails changes nothing at all. */
   private async recheckBinding(key: string, unit: TitleUnit, bound: LibraryMetaRecord, parsed: ParsedMedia) {
+    // An id in a name outranks the file here as well. A file that fails a check is no reason to
+    // doubt a match, so only a proven one speaks up; the rest is the recheck as it always was.
+    const nfo = this.readsNfo(unit) ? nfoSignature(unit) : undefined;
+    const standing = this.opts.librarySuggestions()[key];
+    // Neither does one whose file is gone or no longer read: nothing new speaks for it.
+    if (standing?.dismissed && standing.nfo && (!nfo || standing.nfo === nfo)) {
+      log("DEBUG", "A correction somebody dismissed is not proposed again", { key, id: bound.id });
+      await this.finishUnit("skipped");
+      return;
+    }
+    if (nfo && !parsed.providerHints && !videoHints(unit).hints) {
+      const named = await this.identifyByNfo(unit, false);
+      if (named.unanswered) {
+        log("DEBUG", "An automatic binding survived its recheck", { key, id: bound.id });
+        await this.finishUnit("skipped");
+        return;
+      }
+      if (named.accept) {
+        const { item } = named.accept;
+        const hit = scoreHit(parsed, item, unit.kind);
+        await this.settleRecheck(key, bound, item.tmdbId === bound.id ? { ...item, id: bound.id } : item, hit, nfo);
+        return;
+      }
+    }
     const found = await this.searchTrusted(unit, parsed);
     const hits = found.filter((candidate) => candidate.item.name).map((candidate) => scoreHit(parsed, candidate.item, unit.kind));
     const accepted = autoAccept(hits, undefined, { country: parsed.country });
@@ -711,6 +878,11 @@ export class LibraryScan {
       await this.finishUnit("skipped");
       return;
     }
+    await this.settleRecheck(key, bound, chosen, accepted, nfo);
+  }
+
+  /** Writes down what a recheck came to: nothing when the match holds, a correction otherwise. */
+  private async settleRecheck(key: string, bound: LibraryMetaRecord, chosen: MetaItem, accepted: ScoredHit, nfo?: string) {
     if (chosen.id === bound.id) {
       await this.opts.updateMeta((metaMap, suggestions) => {
         if (metaMap[key]?.id === bound.id && suggestions[key]?.replacesId === bound.id) delete suggestions[key];
@@ -722,12 +894,13 @@ export class LibraryScan {
     const year = yearFromMeta(chosen);
     const previousYear = Number(bound.year);
     await this.opts.updateMeta((metaMap, suggestions) => {
-      // The binding may have been replaced or unmatchd while the search was in flight.
-      if (metaMap[key]?.id !== bound.id) return;
+      // The binding may have been replaced, unmatched or excluded while the search was in flight.
+      if (metaMap[key]?.id !== bound.id || !recheckable(metaMap[key]) || lookupSkipped(key, metaMap)) return;
+      if (this.turnedDownMeanwhile(suggestions[key])) return;
       suggestions[key] = {
         type: chosen.type, id: chosen.id, name: chosen.name, score: accepted.score,
         titleSimilarity: Math.round(accepted.titleSimilarity * 100), reason: "correction",
-        scannedAt: nowIso(), replacesId: bound.id, ...(year != null ? { year } : {}),
+        scannedAt: nowIso(), replacesId: bound.id, ...(nfo ? { nfo } : {}), ...(year != null ? { year } : {}),
         ...(chosen.poster ? { poster: chosen.poster } : {}),
         ...(bound.name ? { replacesName: bound.name } : {}),
         ...(Number.isFinite(previousYear) ? { replacesYear: previousYear } : {}),
@@ -756,11 +929,19 @@ export class LibraryScan {
       if (metaMap[key]?.id !== bound.id) return;
       metaMap[key] = { ...metaMap[key], ...fields, backfilledAt: nowIso(), refreshedAt: nowIso() };
       Object.assign(episodes, episodeRows);
-      delete suggestions[key];
+      if (!suggestions[key]?.dismissed) delete suggestions[key];
       wrote = true;
     });
     if (wrote) log("INFO", "Library binding refreshed", { key, type: bound.type, id: bound.id, source: "scan" });
     await this.finishUnit("skipped");
+  }
+
+  /** The detail a namesake is told by. One that did not come leaves the question open. */
+  private async detailOf(addons: AddonRecord[], kind: TitleKind, id: string, outcome: { failed: boolean }): Promise<MetaItem | null> {
+    const own = { failed: false };
+    const meta = await this.opts.metadata(addons, kind, id, own);
+    if (!meta && own.failed) outcome.failed = true;
+    return meta;
   }
 
   /** A namesake series is decided by the episodes on disk: ask the leading candidates for
@@ -770,6 +951,7 @@ export class LibraryScan {
     addons: AddonRecord[],
     hits: ScoredHit[],
     byId: Map<string, LibraryCandidate>,
+    outcome: { failed: boolean },
   ): Promise<{ hit: ScoredHit; candidate: LibraryCandidate; item: MetaItem } | undefined> {
     const ranked: ScoredHit[] = [];
     const seen = new Set<string>();
@@ -790,10 +972,10 @@ export class LibraryScan {
       let item = candidate.item;
       let meta: MetaItem | null = null;
       try {
-        item = await this.opts.candidates.resolveSelected(candidate, "series", this.language());
-        meta = await this.opts.metadata(addons, "series", item.id);
+        item = await this.opts.candidates.resolveSelected(candidate, "series", this.language(), outcome);
+        meta = await this.detailOf(addons, "series", item.id, outcome);
       } catch {
-        meta = null;
+        outcome.failed = true;
       }
       candidates.push(candidate);
       items.push(item);
@@ -812,6 +994,7 @@ export class LibraryScan {
     addons: AddonRecord[],
     hits: ScoredHit[],
     byId: Map<string, LibraryCandidate>,
+    outcome: { failed: boolean },
   ): Promise<{ hit: ScoredHit; candidate: LibraryCandidate; item: MetaItem } | undefined> {
     const durationOf = this.opts.durationOf;
     if (!durationOf) return undefined;
@@ -831,10 +1014,10 @@ export class LibraryScan {
       let item = candidate.item;
       let meta: MetaItem | null = null;
       try {
-        item = await this.opts.candidates.resolveSelected(candidate, "movie", this.language());
-        meta = await this.opts.metadata(addons, "movie", item.id);
+        item = await this.opts.candidates.resolveSelected(candidate, "movie", this.language(), outcome);
+        meta = await this.detailOf(addons, "movie", item.id, outcome);
       } catch {
-        meta = null;
+        outcome.failed = true;
       }
       candidates.push(candidate);
       items.push(item);
@@ -851,17 +1034,120 @@ export class LibraryScan {
     return { hit: rivals[confirmed]!, candidate: candidates[confirmed]!, item: items[confirmed]! };
   }
 
-  private async identify(unit: TitleUnit, parsed: ParsedMedia): Promise<{
-    called: boolean;
-    accept?: { item: MetaItem; candidate?: LibraryCandidate; fromSearch: boolean; evidence?: "episodes" | "runtime" };
-    suggestion?: LibrarySuggestion;
-    diagnostic?: Partial<ScanDiagnostic>;
-  }> {
+  /** What was remembered of a film while another one shared its folder, when its own video was
+   *  the title. Alone it is the folder that is, and a dismissal must not get lost on the way. A
+   *  row of the folder takes over once it says itself that a file may only propose. */
+  private fromSharedFolder(unit: TitleUnit, suggestions: Record<string, LibrarySuggestion>): LibrarySuggestion | undefined {
+    if (unit.kind !== "movie" || !this.readsNfo(unit) || turnedDown(suggestions[unit.key])) return undefined;
+    const rows = unit.sampleFiles.flatMap((file) => (file === unit.key ? undefined : suggestions[file]) ?? []);
+    return rows.find(turnedDown) ?? rows[0];
+  }
+
+  /** Whether this unit has an NFO file its library wants read, as the switch is right now. */
+  private readsNfo(unit: TitleUnit): boolean {
+    return Boolean(unit.nfoFiles?.length) && Boolean(this.opts.nfo?.enabled(parseLibraryPath(unit.key)?.libraryId ?? ""));
+  }
+
+  /** The trusted search as the NFO checks ask it: saying when it failed, and logging no query. */
+  private readonly nfoSearch = (kind: TitleKind): NfoSearch => async (parsed) => {
+    const outcome = { failed: false };
+    const found = await this.opts.candidates.searchLibraryCandidates(
+      parsed.title || parsed.query, kind, parsed.year, this.language(), [], { outcome, quiet: true },
+    ).catch(() => { outcome.failed = true; return [] as LibraryCandidate[]; });
+    return { found, failed: outcome.failed };
+  };
+
+  /** What the NFO files beside a title make of it: a match when everything agrees, a proposal
+   *  when something does not, and neither when the files are of no use. */
+  private async identifyByNfo(unit: TitleUnit, proposeOnly: boolean): Promise<Identified> {
+    const source = this.opts.nfo!;
+    const { kind } = unit;
+    const reading = await source.read(unit);
+    const file = posixBase(reading.file);
+    const about = (outcome: NonNullable<ScanDiagnostic["nfo"]>["outcome"], id?: NfoProvider): Partial<ScanDiagnostic> =>
+      ({ query: "", querySource: "nfo", nfo: { file, ...(id ? { id } : {}), outcome } });
+    if (reading.status !== "read") {
+      return { called: false, diagnostic: about(reading.status), ...(reading.status === "unread" ? { unanswered: true } : {}) };
+    }
+    const { facts } = reading;
+    const search = this.nfoSearch(kind);
+    let record: MetaItem | undefined;
+    let candidate: LibraryCandidate | undefined;
+    let by: NfoProvider | undefined;
+
+    const resolved = await source.resolve(kind, facts.ids);
+    if (resolved.status === "failed") return { called: true, unanswered: true, diagnostic: about("no-answer", resolved.by) };
+    if (resolved.status === "found") {
+      record = resolved.item;
+      by = resolved.by;
+      if (typeof record.tmdbId === "string") candidate = { item: { id: record.tmdbId, type: kind, name: record.name }, provider: "tmdb" };
+    } else if (facts.titles.length) {
+      for (const title of facts.titles) {
+        const parsed: ParsedMedia = { title, query: title, ...(facts.year ? { year: facts.year } : {}) };
+        const { found, failed } = await search(parsed);
+        // Half an answer cannot say that no other title has this name.
+        if (failed) return { called: true, unanswered: true, diagnostic: about("no-answer") };
+        const best = autoAccept(found.map((entry) => scoreHit(parsed, entry.item, kind)));
+        if (!best) continue;
+        candidate = found.find((entry) => entry.item.id === best.item.id)!;
+        const identity = { failed: false };
+        const chosen = await this.opts.candidates.resolveSelected(candidate, kind, this.language(), identity);
+        const outcome = { failed: false };
+        const meta = identity.failed ? null : await source.metadata(kind, chosen.id, outcome);
+        if (identity.failed || (!meta && outcome.failed)) return { called: true, unanswered: true, diagnostic: about("no-answer") };
+        if (!meta) continue;
+        record = {
+          ...meta, id: chosen.id, type: kind,
+          ...(candidate.provider === "tmdb" ? { tmdbId: candidate.item.id } : {}),
+        };
+        break;
+      }
+    }
+    if (!record) return { called: true, diagnostic: about("no-title") };
+
+    let verdict = await judgeFacts(facts, record, kind, search, resolved.status === "found" ? resolved.pair : undefined);
+    if (verdict === "agrees") verdict = await judgeNames(unit, facts, record, search);
+    if (verdict === "unanswered") return { called: true, unanswered: true, diagnostic: about("no-answer", by) };
+    const diagnostic = {
+      ...about(verdict === "agrees" ? "matched" : "disagrees", by), candidateId: record.id, candidateName: record.name,
+    };
+    if (verdict === "agrees" && !proposeOnly) {
+      return { called: true, accept: { item: record, meta: record, candidate, fromSearch: false, evidence: "nfo" }, diagnostic };
+    }
+    const hit = scoreHit(parseUnit(unit), record, kind);
+    const year = yearFromMeta(record);
+    return {
+      called: true, diagnostic,
+      suggestion: {
+        type: kind, id: record.id, name: record.name, score: hit.score,
+        titleSimilarity: Math.round(hit.titleSimilarity * 100), rule: MATCH_RULE_VERSION,
+        ...(year != null ? { year } : {}),
+        ...(verdict === "disagrees" ? { reason: "nfo" as const } : {}),
+        ...(record.poster ? { poster: record.poster } : {}),
+      },
+    };
+  }
+
+  /** A title somebody dismissed a proposal for, now that it has an NFO file nobody had seen. The
+   *  ids in its name and the title search had their turn, so only the file is asked. */
+  private async reconsider(unit: TitleUnit, parsed: ParsedMedia): Promise<Identified> {
+    if (parsed.providerHints || videoHints(unit).hints) return { called: false };
+    return this.identifyByNfo(unit, true);
+  }
+
+  private async identify(unit: TitleUnit, parsed: ParsedMedia, nfo: boolean, cautious: boolean): Promise<Identified> {
     const addons = this.opts.addons();
-    const imdb = parsed.providerHints?.imdb;
+    const written = nfo ? videoHints(unit) : { conflicting: false };
+    const hints = parsed.providerHints ?? written.hints;
+    const outcome = { failed: false };
+    const imdb = hints?.imdb;
     if (imdb) {
-      const meta = await this.opts.metadata(addons, unit.kind, imdb)
-        ?? await this.opts.metadata(addons, unit.kind === "movie" ? "series" : "movie", imdb);
+      const meta = await this.opts.metadata(addons, unit.kind, imdb, outcome)
+        ?? await this.opts.metadata(addons, unit.kind === "movie" ? "series" : "movie", imdb, outcome);
+      if (!meta && nfo) {
+        if (outcome.failed) return { called: true, unanswered: true, diagnostic: { query: imdb, querySource: "provider-hint" } };
+        return { ...await this.identifyByNfo(unit, written.conflicting || cautious), called: true };
+      }
       return {
         called: true,
         accept: meta ? { item: { ...meta, type: meta.type || unit.kind }, fromSearch: false } : undefined,
@@ -869,20 +1155,26 @@ export class LibraryScan {
       };
     }
     const prefixes = addonPrefixes(addons);
-    const tmdbId = parsed.providerHints?.tmdb ? idForPrefix(parsed.providerHints.tmdb, prefixes, "tmdb") : undefined;
-    const tvdbId = parsed.providerHints?.tvdb ? idForPrefix(parsed.providerHints.tvdb, prefixes, "tvdb") : undefined;
+    const tmdbId = hints?.tmdb ? idForPrefix(hints.tmdb, prefixes, "tmdb") : undefined;
+    const tvdbId = hints?.tvdb ? idForPrefix(hints.tvdb, prefixes, "tvdb") : undefined;
     const prefixed = tmdbId ?? tvdbId;
     if (prefixed) {
-      const meta = await this.opts.metadata(addons, unit.kind, prefixed);
+      const meta = await this.opts.metadata(addons, unit.kind, prefixed, outcome);
+      if (!meta && nfo && outcome.failed) return { called: true, unanswered: true, diagnostic: { query: prefixed, querySource: "provider-hint" } };
       if (meta) return {
         called: true,
         accept: { item: { ...meta, type: meta.type || unit.kind }, fromSearch: false },
         diagnostic: { query: prefixed, querySource: "provider-hint", candidateId: meta.id, titleSimilarity: 100 },
       };
     }
+    let byNfo: Identified | undefined;
+    if (nfo) {
+      byNfo = await this.identifyByNfo(unit, written.conflicting || cautious);
+      if (byNfo.accept || byNfo.suggestion || byNfo.unanswered) return byNfo;
+    }
     // Only the trusted providers are asked. Arbitrary catalogue addons, including ones
     // opted out of the global search, are what bound "Flashdance" to the wrong row.
-    const found = await this.searchTrusted(unit, parsed);
+    const found = await this.searchTrusted(unit, parsed, nfo ? outcome : undefined);
     const byId = new Map(found.map((candidate) => [candidate.item.id, candidate]));
     const hits = found.filter((candidate) => candidate.item.name).map((candidate) => scoreHit(parsed, candidate.item, unit.kind));
     let accepted = autoAccept(hits, undefined, { country: parsed.country });
@@ -890,7 +1182,7 @@ export class LibraryScan {
     let candidate = accepted ? byId.get(accepted.item.id) : undefined;
     let episodeAccept: { hit: ScoredHit; candidate: LibraryCandidate; item: MetaItem } | undefined;
     if (!accepted && unit.kind === "series" && suggestion) {
-      episodeAccept = await this.confirmByEpisodes(unit, addons, hits, byId);
+      episodeAccept = await this.confirmByEpisodes(unit, addons, hits, byId, outcome);
       if (episodeAccept) {
         accepted = episodeAccept.hit;
         candidate = episodeAccept.candidate;
@@ -900,7 +1192,7 @@ export class LibraryScan {
     // length does, so the file is measured once and the candidate it fits is bound.
     let runtimeAccept: { hit: ScoredHit; candidate: LibraryCandidate; item: MetaItem } | undefined;
     if (!accepted && unit.kind === "movie" && suggestion?.reason === "ambiguous") {
-      runtimeAccept = await this.confirmByRuntime(unit, addons, hits, byId);
+      runtimeAccept = await this.confirmByRuntime(unit, addons, hits, byId, outcome);
       if (runtimeAccept) {
         accepted = runtimeAccept.hit;
         candidate = runtimeAccept.candidate;
@@ -921,11 +1213,13 @@ export class LibraryScan {
         ? { alternatives: suggestion.alternatives.map((hit) => ({ id: hit.id, name: hit.name, score: hit.score })) }
         : {}),
       ...(suggestion?.reason ? { reason: suggestion.reason } : {}),
+      ...(byNfo?.diagnostic?.nfo ? { nfo: byNfo.diagnostic.nfo } : {}),
     };
     // The identity that gets bound is the resolved one: an IMDb id whenever the provider has
     // one, so the same title can be looked up by every addon that speaks it.
     const item = episodeAccept?.item ?? runtimeAccept?.item
       ?? (candidate ? await this.opts.candidates.resolveSelected(candidate, unit.kind, this.language()) : accepted?.item);
+    if (nfo && outcome.failed && !accepted) return { called: true, unanswered: true, diagnostic };
     // Why a title stayed unmatched is the question the scan gets asked most, and the scores
     // that decided it are gone the moment this returns. Debug level: one line per title.
     if (!accepted || !item) log("DEBUG", "No match was accepted for the title", {
@@ -955,7 +1249,7 @@ export class LibraryScan {
     this.progressSavedAt = Date.now();
     this.state.updatedAt = nowIso();
     if (this.stateProtected) return this.saveChain;
-    const snapshot = this.snapshot();
+    const snapshot: SavedState = { ...this.snapshot(), ...(this.refreshing.size ? { refreshing: [...this.refreshing] } : {}) };
     this.saveChain = this.saveChain.then(async () => {
       await mkdir(path.dirname(this.stateFile), { recursive: true });
       const temp = `${this.stateFile}.tmp`;

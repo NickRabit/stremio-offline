@@ -1,7 +1,6 @@
 import type express from "express";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { constants as fsConstants } from "node:fs";
-import { lstat, open, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
 import {
@@ -33,8 +32,8 @@ import {
   type Viewer,
 } from "../libraries.js";
 import { localCopySummary } from "../library-file-facts.js";
-import { subtitleSidecars } from "../library-sidecars.js";
-import { listedLocalCopyEvidence, sidecarLanguage } from "../local-copy-admission.js";
+import { offeredSidecars, sidecarLanguage } from "../library-sidecars.js";
+import { listedLocalCopyEvidence } from "../local-copy-admission.js";
 import { REMOTE_IMAGE_CACHE_CONTROL, requestItemId, remoteLibraryVisibleTo, type MediaServerAuthority, type MediaServerBrowsePage, type MediaServerDetail, type MediaServerManager } from "../media-server-manager.js";
 import type { MediaServerSources } from "../media-server-sources.js";
 import { openRemoteContent } from "../media-server-reference.js";
@@ -50,6 +49,7 @@ import { normalizeLanguage, stremioLanguage, UI_LANGUAGES } from "../language.js
 import { heightFromListing } from "../source-addon-evidence.js";
 import { sourceVideoFacts } from "../source-rule-verdict.js";
 import { acceptedEncodings } from "../static-assets.js";
+import { readSubtitleFile } from "../subtitle-file.js";
 import { subtitleVtt } from "../subtitle-text.js";
 import { matchFactor, spendFactor } from "../two-factor.js";
 import { audioLabel, heightLabel, rangeLabel, sourceFactsLine, sourceLanguagesLine, videoCodecLabel } from "../tv-source-label.js";
@@ -100,27 +100,6 @@ const TV_SOURCE_LIST_DEADLINE_MS = 50_000;
 /** How long a TV's source list waits for the descriptions of its library files. */
 const TV_SOURCE_FACTS_DEADLINE_MS = 1_000;
 const TV_SUBTITLE_LIMIT = 10;
-const TV_SUBTITLE_MAX_BYTES = 2 * 1024 * 1024;
-
-const readSubtitleFile = async (target: string): Promise<Buffer | undefined> => {
-  // Windows has no O_NOFOLLOW: the entry is looked at first, and the opened file must be it.
-  const entry = await lstat(target).catch(() => undefined);
-  if (!entry || entry.isSymbolicLink() || !entry.isFile()) return undefined;
-  const handle = await open(target, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0))
-    .catch(() => undefined);
-  if (!handle) return undefined;
-  try {
-    const info = await handle.stat();
-    if (!info.isFile() || info.size > TV_SUBTITLE_MAX_BYTES) return undefined;
-    if (info.dev !== entry.dev || (info.ino !== 0 && entry.ino !== 0 && info.ino !== entry.ino)) return undefined;
-    const bytes = await handle.readFile();
-    return bytes.length > TV_SUBTITLE_MAX_BYTES ? undefined : bytes;
-  } catch {
-    return undefined;
-  } finally {
-    await handle.close().catch(() => undefined);
-  }
-};
 const COMPRESS_FROM_BYTES = 8 * 1024;
 const ADDON_TRANSFER_CHECK_MS = 5_000;
 const REMOTE_PAGE_TTL_MS = 30 * 60_000;
@@ -2630,7 +2609,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
         : Promise.resolve(new Map<string, AddonLocalCopyFacts>());
       const sidecars = Promise.all(candidates.map(async ({ copy, target }) => [
         copy.key,
-        await subtitleSidecars(target).then(({ names }) => names.slice(0, TV_SUBTITLE_LIMIT)).catch((): string[] => []),
+        await offeredSidecars(target).then(({ names }) => names.slice(0, TV_SUBTITLE_LIMIT)).catch((): string[] => []),
       ] as const)).then((entries) => new Map<string, string[]>(entries));
       return { candidates, facts, sidecars };
     };

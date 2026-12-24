@@ -90,6 +90,18 @@ export const SERIES = {
   ],
 };
 
+// Known by its id alone, as a title an NFO file names. It is in no catalogue and no search
+// finds it, so nothing but that id can lead to it.
+const NFO_MOVIE = {
+  id: "tt9900001",
+  type: "movie",
+  name: "Film poznaný ze souboru",
+  poster: `http://127.0.0.1:${port}/poster.svg`,
+  description: "Film, který zná jen soubor NFO.",
+  releaseInfo: "2011",
+  genres: ["Drama"],
+};
+
 const MANIFEST = {
   // The library may bind a title automatically only from Cinemeta or from TMDB, and the
   // test stack has no TMDB key. The fixture names itself as Cinemeta so the scan and the
@@ -100,7 +112,7 @@ const MANIFEST = {
   description: "Zkušební doplněk pro automatické testy.",
   resources: ["catalog", "meta", "stream"],
   types: ["movie", "series"],
-  idPrefixes: ["tt-e2e"],
+  idPrefixes: ["tt-e2e", "tt99"],
   catalogs: [
     { type: "movie", id: "e2e-movies", name: "Filmy", extra: [{ name: "search" }, { name: "genre", options: ["Drama", "Akce"] }] },
     { type: "series", id: "e2e-series", name: "Seriály", extra: [{ name: "search" }] },
@@ -311,7 +323,7 @@ const server = createServer(async (req, res) => {
     return json(res, { metas });
   }
   if (resource === "meta") {
-    const meta = [MOVIE, SERIES].find((item) => item.id === id && item.type === type);
+    const meta = [MOVIE, SERIES, NFO_MOVIE].find((item) => item.id === id && item.type === type);
     return meta ? json(res, { meta }) : json(res, {});
   }
   if (resource === "stream") {

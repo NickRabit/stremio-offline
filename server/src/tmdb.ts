@@ -15,6 +15,9 @@ export interface TmdbConfig {
    *  pictures of the same title is churn the reader sees. The landscape artwork work turns
    *  this on; nothing else should. */
   artwork?: boolean;
+  /** Adds the year and the original title to the detail, for a caller that checks which title
+   *  it is. The catalogue owns both everywhere else. */
+  identity?: boolean;
 }
 
 const TMDB_API = "https://api.themoviedb.org/3";
@@ -183,11 +186,15 @@ export async function tmdbSearch(
   query: string,
   config: TmdbConfig,
   fetchImpl: FetchLike = guardedFetch,
-  options: { year?: number } = {},
+  options: { year?: number; outcome?: { failed: boolean } } = {},
 ): Promise<MetaItem[]> {
   const trimmed = query.trim();
   if (!trimmed || (type !== "movie" && type !== "series")) return [];
-  if (Date.now() < searchPausedUntil) return [];
+  const failed = (): MetaItem[] => {
+    if (options.outcome) options.outcome.failed = true;
+    return [];
+  };
+  if (Date.now() < searchPausedUntil) return failed();
   const yearParam: Record<string, string> = options.year != null
     ? (mediaType(type) === "movie" ? { year: String(options.year) } : { first_air_date_year: String(options.year) })
     : {};
@@ -203,7 +210,7 @@ export async function tmdbSearch(
     }, fetchImpl, SEARCH_TIMEOUT_MS);
   } catch (error) {
     log("WARN", "TMDB search failed", { operation: "search", type, reason: reasonOf(error, config.apiKey) });
-    return [];
+    return failed();
   }
   if (!response.ok) {
     if (response.status === 429 || response.status === 503) {
@@ -211,13 +218,13 @@ export async function tmdbSearch(
       if (asked > 0) searchPausedUntil = Date.now() + Math.min(asked, SEARCH_PAUSE_MAX_MS);
     }
     log("WARN", "TMDB search failed", { operation: "search", type, status: response.status, retryAfterMs: tmdbRetryAfterMs(response) });
-    return [];
+    return failed();
   }
   let body: TmdbSearchResponse;
   try { body = await readTmdbJson<TmdbSearchResponse>(response); }
   catch (error) {
     log("WARN", "TMDB answered with malformed JSON", { operation: "search", type, reason: reasonOf(error, config.apiKey) });
-    return [];
+    return failed();
   }
   return (body.results ?? []).flatMap((row) => {
     const id = typeof row.id === "number" ? row.id : undefined;
@@ -1182,6 +1189,7 @@ interface TmdbDetail {
   title?: string; original_title?: string;
   name?: string; original_name?: string;
   overview?: string;
+  release_date?: string; first_air_date?: string;
   poster_path?: string | null; backdrop_path?: string | null;
 }
 
@@ -1265,6 +1273,38 @@ async function resolveId(
     else tmdbIds.rememberPair(kind, imdb, resolved);
   }
   return resolved;
+}
+
+export type TmdbFindResult =
+  | { status: "found"; tmdbId: number }
+  | { status: "none" }
+  | { status: "failed" };
+
+/** The TMDB title behind a TVDB id. */
+export async function tmdbFindTvdb(
+  type: "movie" | "series",
+  tvdbId: string,
+  config: TmdbConfig,
+  fetchImpl?: FetchLike,
+): Promise<TmdbFindResult> {
+  const failed = (fields: Record<string, unknown>): TmdbFindResult => {
+    log("WARN", "TMDB id lookup failed", { operation: "find", source: "tvdb", type, ...fields });
+    return { status: "failed" };
+  };
+  try {
+    const { response, body, parseError } = await tmdbReply<TmdbFind>(
+      `/find/${encodeURIComponent(tvdbId)}`,
+      { api_key: config.apiKey, language: config.language, external_source: "tvdb_id" },
+      fetchImpl,
+    );
+    if (response.status === 404) return { status: "none" };
+    if (!response.ok) return failed({ status: response.status });
+    if (parseError) throw parseError;
+    const found = (type === "movie" ? body?.movie_results : body?.tv_results)?.[0]?.id;
+    return typeof found === "number" && Number.isInteger(found) && found > 0 ? { status: "found", tmdbId: found } : { status: "none" };
+  } catch (error) {
+    return failed({ reason: reasonOf(error, config.apiKey) });
+  }
 }
 
 /** The TMDB id a catalogue id resolves to, through the same cached /find as tmdbMeta. */
@@ -1608,6 +1648,16 @@ const toMetaItem = (type: string, id: string, detail: TmdbDetail, config: TmdbCo
     ...(detail.overview ? { description: detail.overview } : {}),
     ...(nameLanguage ? { nameLanguage } : {}),
     ...(config.artwork ? artworkOf(detail) : {}),
+    ...(config.identity ? identityOf(type, name, detail) : {}),
+  };
+};
+
+const identityOf = (type: string, name: string, detail: TmdbDetail): Pick<MetaItem, "originalTitle" | "releaseInfo"> => {
+  const original = type === "movie" ? detail.original_title : detail.original_name;
+  const year = releaseYear(type === "movie" ? detail.release_date : detail.first_air_date);
+  return {
+    ...(original && original !== name ? { originalTitle: original } : {}),
+    ...(year ? { releaseInfo: year } : {}),
   };
 };
 

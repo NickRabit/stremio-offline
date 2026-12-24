@@ -18,6 +18,7 @@ function reviewOf(suggestion: MatchSuggestion, fallbackLabel: string): string {
     const proposed = [suggestion.name, suggestion.year ? `(${suggestion.year})` : ""].filter(Boolean).join(" ");
     return t("library.reviewCorrection", { current, proposed });
   }
+  if (suggestion.reason === "nfo") return t("library.reviewNfo");
   if (suggestion.reason === "year") return t("library.reviewYear");
   return t("library.reviewNeutral");
 }

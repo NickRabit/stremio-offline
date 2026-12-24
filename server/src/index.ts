@@ -52,7 +52,7 @@ import { watchedItemKey, watchedItemsOf } from "./watch-history.js";
 import type { ProgressSeries } from "./progress-series.js";
 import { advanceTorrent } from "./debrid.js";
 import { DebridReadyStore } from "./debrid-ready.js";
-import { tmdbCollectionName, tmdbExternalIdResult, tmdbGallery, tmdbMeta, tmdbMovieCollection, tmdbMovieReleases, tmdbSeasonAirDates, tmdbSeriesFacts, type TmdbConfig } from "./tmdb.js";
+import { tmdbCollectionName, tmdbExternalIdResult, tmdbFindTvdb, tmdbGallery, tmdbIdOf, tmdbMeta, tmdbMovieCollection, tmdbMovieReleases, tmdbSeasonAirDates, tmdbSeriesFacts, type TmdbConfig } from "./tmdb.js";
 import { tmdbIds } from "./tmdb-ids.js";
 import type { StoredTitleStatus } from "./title-status.js";
 import { FilmSeriesBackfill } from "./film-series-backfill.js";
@@ -73,7 +73,7 @@ import { reportProgress, resolveListenTarget, startServer, utilityParentPort } f
 import { loopbackHostCheck } from "./host-check.js";
 import { InFlight } from "./in-flight.js";
 import { apiRequestLimiter, authRequestLimiter, isMediaTransferRequest, pageRequestLimiter } from "./request-limits.js";
-import { WalkCache } from "./walk-cache.js";
+import { perWalk, WalkCache } from "./walk-cache.js";
 import { FreshValueCache } from "./value-cache.js";
 import { killRunningMedia } from "./media-tools.js";
 import { browseDirectory, describePath, entryDirectory, heldTree, isPathWithin, isVideo, listVideos, listVideosChecked, walkLibrary, pageFiles, summarize, buildLibrary, withinLibraryRoot, type FoundFile, type HeldTree, type LibraryEntry } from "./library.js";
@@ -86,7 +86,8 @@ import { saveHandover, takeHandover } from "./playback-handover.js";
 import { switchRerootedRoot } from "./library-admin.js";
 import { starredPath, titleOfPath } from "./favorite-identity.js";
 import { browseMeta, cacheFieldsFromMeta, dropAutomaticInside, episodeKey, episodeNumberOf, episodesFromMeta, dropKeyed, folderMosaicUnits, knownEntryForUnit, knownTitleEntry, knownTitleOf, knownTitleForUnit, matchKeyFor, mosaicIdentities, mosaicSkipped, needsBackfill, needsEpisodes, staleScanRecordKeys, staleSuggestionKeys, titleUnits, unitFor, unmatchAt, withSkipFlag, type GalleryEntry, type LibraryMetaRecord, type TitleKind, type TitleUnit } from "./library-match.js";
-import { LibraryScan } from "./library-scan.js";
+import { besideNfo, NfoReader, resolveNfoIds, withNfoFiles } from "./library-nfo.js";
+import { LibraryScan, prefixedAddonId } from "./library-scan.js";
 import { probe } from "./probe.js";
 import { createLibraryFileFacts, type LibraryFileStamp } from "./library-file-facts.js";
 import { createLibraryProbe, type LibraryHealth } from "./library-probe.js";
@@ -116,7 +117,7 @@ import { defaultDownloadSettings } from "./naming.js";
 import { AppError, classifyError, explainedError, failureText, messageKeyOf } from "./errors.js";
 import { applyEnvPasswordReset } from "./env-reset.js";
 import { accessLost, contentOf, Revocations, type AccessClaim, type AccessNeed, type ActiveTransfer, type StopContentOptions } from "./revocation.js";
-import { automaticMetadataEnabled, carveOuts, queuedArtworkKey, isInside, libraryFor, libraryPath, libraryVisible, oncePerLibrary, withProbedAccess, parseLibraryPath, playingUnder, posixBase, posixDir, posixJoin, realAncestor, realTarget, relativeWithin, resolveLibraryPath, toFs, toPosix, visibleLibraries, type LibraryRecord, type LibraryType, type RootGrant, type Viewer } from "./libraries.js";
+import { automaticMetadataEnabled, carveOuts, queuedArtworkKey, isInside, libraryFor, libraryPath, libraryVisible, oncePerLibrary, withProbedAccess, parseLibraryPath, playingUnder, posixBase, posixDir, posixJoin, readsNfo, realAncestor, realTarget, relativeWithin, resolveLibraryPath, toFs, toPosix, visibleLibraries, type LibraryRecord, type LibraryType, type RootGrant, type Viewer } from "./libraries.js";
 import { envGrants, grantView, mergeGrants } from "./library-grants.js";
 import { migrateStateFile } from "./library-migrate.js";
 import { LibraryMetaStore } from "./library-meta-store.js";
@@ -125,10 +126,9 @@ import { carryMovePairs, LibraryFingerprints } from "./library-fingerprints.js";
 import { localCopies, localTitleIds } from "./local-sources.js";
 import {
   findAdequateExistingLocalCopy,
-  sidecarLanguage,
   type ExistingLocalCopyDeps,
 } from "./local-copy-admission.js";
-import { subtitleSidecars } from "./library-sidecars.js";
+import { offeredSidecars, sidecarLanguage } from "./library-sidecars.js";
 import { createRenameEntry } from "./library-rename-entry.js";
 import { artworks } from "./artwork-cache.js";
 import { resolveArtworkFile } from "./artwork-file.js";
@@ -1917,7 +1917,7 @@ const libraryFileFacts = createLibraryFileFacts({
 const localCopyFacts = async (copies: readonly LibraryFileStamp[], waitMs?: number) => {
   const read = await libraryFileFacts.read(copies, waitMs === undefined ? undefined : { waitMs });
   return new Map(await Promise.all([...read].map(async ([key, info]) => {
-    const sidecars = await Promise.resolve().then(() => subtitleSidecars(mediaPath(key)))
+    const sidecars = await Promise.resolve().then(() => offeredSidecars(mediaPath(key)))
       .catch(() => ({ names: [] as string[] }));
     return [key, { info, subtitleSidecars: sidecars.names.map(sidecarLanguage) }] as const;
   })));
@@ -1971,9 +1971,12 @@ type WalkRead = { stale?: boolean };
 const SLOW_WALK_MS = 5_000;
 /** Per walk, the folders its depth cap left unread (as library paths), for `heldTreeOf`. */
 const walkCuts = new WeakMap<FoundFile[], string[]>();
+/** The NFO files of the same walk by library, for the libraries that read them. */
+const walkNfo = new WeakMap<FoundFile[], Map<string, string[]>>();
 const videoCache = new WalkCache<FoundFile[]>(async () => {
   const files: FoundFile[] = [];
   const cuts: string[] = [];
+  const nfo = new Map<string, string[]>();
   const started = performance.now();
   const perLibrary: Record<string, number> = {};
   for (const library of walkableLibraries()) {
@@ -1983,24 +1986,27 @@ const videoCache = new WalkCache<FoundFile[]>(async () => {
       files.push({ ...file, relative: libraryPath(library.id, file.relative) });
     }
     for (const folder of walk.cut) cuts.push(libraryPath(library.id, folder));
+    if (readsNfo(library)) nfo.set(library.id, walk.nfo.map((file) => libraryPath(library.id, file)));
     perLibrary[library.id] = Math.round(performance.now() - libraryStarted);
   }
   const ms = Math.round(performance.now() - started);
   // Pages wait for this walk whenever it has expired, so a slow disk shows here first.
   if (ms >= SLOW_WALK_MS) log("WARN", "The library walk was slow", { ms, files: files.length, libraries: perLibrary });
   walkCuts.set(files, cuts);
+  walkNfo.set(files, nfo);
   return files;
 }, 30_000);
 const filesOf = (files: FoundFile[], library: LibraryRecord) =>
   files.filter((file) => relativeKeyIn(library.id, file.relative) !== undefined);
 /** Title units of every library, the type of each one applied. Cached with the walk
  *  it derives from, because a catalogue-sized tree is expensive to index. */
-const unitCache = new WalkCache<TitleUnit[]>(async () => {
-  const files = await videoCache.get();
-  return walkableLibraries().flatMap((library) => titleUnits(filesOf(files, library), library.type));
-}, 30_000);
+const libraryUnits = perWalk(videoCache, (files): TitleUnit[] => {
+  const nfo = walkNfo.get(files);
+  return walkableLibraries().flatMap((library) =>
+    withNfoFiles(titleUnits(filesOf(files, library), library.type), nfo?.get(library.id) ?? []));
+});
 const libraryCache = new WalkCache<LibraryEntry[]>(async () => {
-  const [files, units] = await Promise.all([videoCache.get(), unitCache.get()]);
+  const [files, units] = await Promise.all([videoCache.get(), libraryUnits()]);
   const known = metaStore.qualifiedMeta();
   const entries: LibraryEntry[] = [];
   for (const library of walkableLibraries()) {
@@ -2040,7 +2046,6 @@ let libraryEpoch = 0;
 const invalidateLibrary = () => {
   libraryEpoch += 1;
   videoCache.invalidate();
-  unitCache.invalidate();
   libraryCache.invalidate();
   targetArtworkCache.clear();
   localSearchIndex?.markDirty();
@@ -2117,6 +2122,7 @@ const instanceBackups = new InstanceBackups({
   flush: async () => {
     // All of it has to be on disk, or the copy would pass off old data as new.
     await Promise.all([...databaseFlushes(), libraryOps.flush(), store.flush()]);
+    await metaStore.flushAll();
   },
   betweenStateWrites: (work) => store.betweenWrites(work),
 });
@@ -2406,7 +2412,7 @@ registerListRoutes(app, {
  *  walk while the next one runs. Anything that acts on the tree asks for a current one. */
 const libraryFiles = (read?: WalkRead) => videoCache.get(read);
 const libraryFilesIn = async (library: LibraryRecord) => filesOf(await libraryFiles(), library);
-const libraryUnits = (read?: WalkRead) => unitCache.get(read);
+const libraryNfoIn = async (library: LibraryRecord) => walkNfo.get(await libraryFiles())?.get(library.id) ?? [];
 const libraryEntries = (read?: WalkRead) => libraryCache.get(read);
 /** The held walk of one library as a browse index, rebuilt only when the walk is. */
 const heldTrees = new WeakMap<FoundFile[], Map<string, HeldTree>>();
@@ -2670,7 +2676,7 @@ function scheduleArtwork(entry: LibraryEntry) {
   artworkQueue.run(entry.key, async () => {
     if (await locateArtwork(entry)) return;
     const directory = entryDirectory(entry);
-    const target = directory && artworkBesideMediaFor(entry.key) ? path.join(mediaPath(directory), POSTER_OUTPUT) : dataArtworkFile(libraryKey(entry.key));
+    const target = directory && await placesArtworkBesideMedia(entry.key) ? path.join(mediaPath(directory), POSTER_OUTPUT) : dataArtworkFile(libraryKey(entry.key));
     await mkdir(path.dirname(target), { recursive: true });
     if (await catalogPosterIfBound(libraryKey(entry.key), target)) return;
     if (await locateArtwork(entry)) return;
@@ -2747,6 +2753,13 @@ const artworkBesideMediaFor = (key: string) => {
   const { library } = libraryOfKey(key);
   return artworkBesideMedia(library, healthOf(library));
 };
+/** The same for a picture about to be made. A title identified by an NFO file belongs to a
+ *  folder another program looks after, and reading that file promises to leave it as it was. */
+const placesArtworkBesideMedia = async (key: string) => {
+  if (!artworkBesideMediaFor(key)) return false;
+  if (!readsNfo(libraryOfKey(key).library)) return true;
+  return !besideNfo(key, await libraryUnits());
+};
 
 /** The wire view of a library. `root` reaches only a caller who can act on it. Restricted
  *  mode withholds it because the picker discloses host layout to somebody at the keyboard and
@@ -2763,6 +2776,7 @@ const libraryView = (library: LibraryRecord, health: LibraryHealth, stats: { tit
   showInFavorites: library.showInFavorites !== false,
   showInSearch: library.showInSearch !== false,
   autoScanMetadata: automaticMetadataEnabled(library),
+  readNfo: readsNfo(library),
   visibleTo: library.visibleTo ?? [],
   unreachable: health.unreachable, readOnly: health.readOnly,
   // Whether a download may be saved here by the account that is asking: switched on, reachable,
@@ -2970,16 +2984,19 @@ const besideMediaTarget = (key: string, shape: ArtShape) =>
  *  title's picture only where the folder is the film's own -- the same gate the poster goes
  *  through -- so an episode keeps its wide variant in the store, where it is looked up again. */
 const wideBesideMedia = async (key: string) => {
-  if (!artworkBesideMediaFor(key)) return false;
+  if (!await placesArtworkBesideMedia(key)) return false;
   if (!isFileKey(key)) return true;
-  const unit = unitFor(key, await libraryUnits());
+  // The backdrop of a file is the folder's, and the folder may hold another title's NFO file.
+  const units = await libraryUnits();
+  if (readsNfo(libraryOfKey(key).library) && besideNfo(posixDir(key), units)) return false;
+  const unit = unitFor(key, units);
   const cover = knownEntryForUnit(unit, metaStore.qualifiedMeta(), key);
   return fileMayUseFolderArtwork(key, cover?.record.type, cover?.key);
 };
 /** Where one variant of an item's artwork is written: next to the media where the library allows
  *  it, in the generated store otherwise, and nowhere where the store cannot place it. */
 const artworkTarget = async (key: string, shape: ArtShape) =>
-  (shape === "wide" ? await wideBesideMedia(key) : artworkBesideMediaFor(key)) ? besideMediaTarget(key, shape) : hashedArt(key, shape);
+  (shape === "wide" ? await wideBesideMedia(key) : await placesArtworkBesideMedia(key)) ? besideMediaTarget(key, shape) : hashedArt(key, shape);
 /** The queue key of one shape's job for an item. The two shapes never share a key, so a
  *  backdrop is queued while the poster job for the same item is still running. */
 const artworkQueueKey = (key: string, shape: ArtShape) =>
@@ -3581,6 +3598,29 @@ const pruneStaleSuggestions = async () => {
     for (const key of staleScanRecordKeys(meta, units, here)) delete meta[key];
   });
 };
+const nfoReader = new NfoReader({
+  locate: (key) => {
+    const target = parseLibraryPath(key);
+    const library = target && libraryFor(store.libraries(), target.libraryId);
+    if (!library) return undefined;
+    const root = path.resolve(library.root);
+    return {
+      root, absolute: path.join(root, toFs(target.relative)),
+      excluded: [...carveOutsOf(library)].map((relative) => path.join(root, toFs(relative))),
+    };
+  },
+});
+/** An addon that answers 404 does not know the title. As a failure it would have the scan ask it
+ *  about the same title for ever. */
+const answering = (outcome: { failed: boolean } = { failed: false }) => Object.assign(outcome, { notFoundIsAbsent: true });
+/** A title with what an NFO file is checked against: the year and the original name. */
+const nfoMetadata = (kind: TitleKind, id: string, outcome: { failed: boolean }) => {
+  const language = prefsOf().uiLanguage;
+  const config = tmdbConfigOf(language);
+  const provider: MetaProvider | undefined = config && ((type, wanted, signal) =>
+    tmdbMeta(type, wanted, { ...config, artwork: true, identity: true }, undefined, signal, outcome));
+  return metadata(store.addons(), kind, id, language, provider, false, false, undefined, answering(outcome));
+};
 const libraryScan = new LibraryScan({
   dataDir: DATA_DIR,
   // The scan works on keys, so the walk it injects is the qualified one.
@@ -3606,7 +3646,25 @@ const libraryScan = new LibraryScan({
   candidates: libraryCandidates,
   // The scan's own lookups ask for the artwork as well: it is the pass that binds a title,
   // and the pictures it saves are the ones a tile shows from then on.
-  metadata: (addons, type, id) => metadata(addons, type, id, prefsOf().uiLanguage, tmdbArtworkProvider(prefsOf().uiLanguage)),
+  metadata: (addons, type, id, outcome) => metadata(addons, type, id, prefsOf().uiLanguage, tmdbArtworkProvider(prefsOf().uiLanguage, outcome), false, false, undefined, answering(outcome)),
+  nfo: {
+    enabled: (libraryId) => readsNfo(libraryFor(store.libraries(), libraryId)),
+    read: (unit) => nfoReader.read(unit),
+    resolve: (kind, ids) => {
+      const config = tmdbConfigOf(prefsOf().uiLanguage);
+      return resolveNfoIds(kind, ids, {
+        metadata: nfoMetadata,
+        ...(config ? { tmdb: {
+          imdbOf: (type, tmdbId) => tmdbExternalIdResult(type, tmdbId, config),
+          tmdbOf: (type, imdb) => tmdbIdOf(type, imdb, config),
+          fromTvdb: (type, tvdbId) => tmdbFindTvdb(type, tvdbId, config),
+        } } : {}),
+        prefixed: (provider, id) => prefixedAddonId(store.addons(), provider, id),
+      });
+    },
+    metadata: nfoMetadata,
+  },
+  onUnanswered: (libraryId) => libraryAutoScan.retry(libraryId),
   language: () => prefsOf().uiLanguage,
   addons: () => store.addons(),
   libraryMeta: () => metaStore.qualifiedMeta(),
@@ -3649,7 +3707,10 @@ const libraryAutoScan = new LibraryAutoScan({
     await refreshLibraryHealth();
     return walkableLibraries()
       .filter(automaticMetadataEnabled)
-      .map((library) => ({ id: library.id, files: () => libraryFilesIn(library) }));
+      .map((library) => ({
+        id: library.id, files: () => libraryFilesIn(library),
+        ...(readsNfo(library) ? { nfo: () => libraryNfoIn(library) } : {}),
+      }));
   },
   status: () => libraryScan.snapshot(),
   // Scoped to what changed: an automatic run never widens to a library nobody touched.
@@ -3657,7 +3718,8 @@ const libraryAutoScan = new LibraryAutoScan({
   busy: () => playbackBusy() || libraryWritingNow() || renameRecovery.hasUnresolved()
     || (store.settings().libraryScanPauseOnDownload && queue.list().some((job) => job.status === "checking" || job.status === "downloading")),
   watch: (onChange) => {
-    const watches = walkableLibraries().map((library) => watchLibrary(library.root, () => { invalidateLibrary(); onChange(); }));
+    const watches = walkableLibraries().map((library) => watchLibrary(library.root, () => { invalidateLibrary(); onChange(); },
+      { nfo: () => readsNfo(libraryFor(store.libraries(), library.id)) }));
     return { active: watches.some((watch) => watch.active), close: () => { for (const watch of watches) watch.close(); } };
   },
   ...(Number.isFinite(autoScanIntervalMs) ? { intervalMs: autoScanIntervalMs } : {}),
