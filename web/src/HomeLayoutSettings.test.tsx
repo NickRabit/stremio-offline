@@ -55,6 +55,19 @@ const flushSave = async () => { await act(async () => { await vi.advanceTimersBy
 const labels = () => [...host.querySelectorAll(".home-layout-row .home-layout-label")].map((element) => element.textContent);
 
 describe("HomeLayoutSettings", () => {
+  it("offers to read the layout again when it cannot be read back after a change", async () => {
+    vi.spyOn(api, "updateSettings").mockResolvedValue({} as never);
+    await render();
+    const before = labels();
+    homeLayout.mockRejectedValueOnce(new Error("offline"));
+    await act(async () => { host.querySelector<HTMLInputElement>(".home-layout-switch input")!.click(); });
+    await flushSave();
+    expect(host.textContent).toContain("could not be loaded");
+    expect(labels()).toEqual(before);
+    await act(async () => { [...host.querySelectorAll("button")].find((button) => button.textContent === "Try again")!.click(); });
+    expect(host.textContent).not.toContain("could not be loaded");
+  });
+
   it("shows the because row's built-in label", async () => {
     homeLayout.mockResolvedValueOnce({
       rows: [

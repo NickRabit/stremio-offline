@@ -363,6 +363,7 @@ fun CatalogDetailScreen(
     // Reading the same title again keeps what the viewer has opened and chosen meanwhile.
     if (pick.titleShown != args.meta.id) {
       pick.titleShown = args.meta.id
+      pick.episodeChosen = false
       // Back to an earlier title must not keep the one it left when its metadata cannot be read.
       meta = args.meta
       save.queuedSourceId = null
@@ -432,6 +433,11 @@ fun CatalogDetailScreen(
           else -> storedEpisode
         }
         val watched = Resume.resumeVideo(videos, wanted)
+        val chosen = pick.selectedVideo?.takeIf { pick.episodeChosen }
+        if (chosen != null) {
+          videos.firstOrNull { it.id == chosen.id }?.let { pick.selectedVideo = it }
+          return@coroutineScope
+        }
         pick.selectedVideo = watched
           ?: cardEpisode(meta.id, args.episode)
           // A pending row already names the episode after the finished one, and a row the server
@@ -494,6 +500,7 @@ fun CatalogDetailScreen(
     pick.sourcesLoaded = false
     pick.sourcesFailed = false
     pick.sourcesAway = false
+    pick.lookupLost = false
     save.queuedSourceId = null
     notice(null)
     val id = streamVideoId
@@ -539,13 +546,15 @@ fun CatalogDetailScreen(
         } catch (cancelled: CancellationException) {
           throw cancelled
         } catch (error: ApiError) {
-          emptyList()
+          if (error.serverAway) null else emptyList()
         }
         // A cancelled (stale) effect must not write state; the next run resets it anyway.
         currentCoroutineContext().ensureActive()
         if (request == pick.localRequest) {
-          pick.localStreams = found
+          if (found == null) pick.lookupLost = true
+          pick.localStreams = found.orEmpty()
           pick.localLoading = false
+          pick.settle()
         }
       }
       val sources = try {
@@ -560,10 +569,10 @@ fun CatalogDetailScreen(
       }
       pick.sourcesLoaded = true
       pick.pendingSources = sources.size
+      pick.settle()
       // Addon answers can resume on different threads, so their updates take a lock: a lost
       // decrement would leave the button spinning on "Finding sources…" forever.
       val updates = Mutex()
-      var lost = false
       coroutineScope {
         sources.forEach { source ->
           launch {
@@ -575,14 +584,10 @@ fun CatalogDetailScreen(
               if (error.serverAway) null else emptyList()
             }
             updates.withLock {
-              if (part == null) lost = true
+              if (part == null) pick.lookupLost = true
               if (!part.isNullOrEmpty()) pick.streams = pick.streams + part
               pick.pendingSources -= 1
-              // Rows that did arrive are worth more than a fresh start.
-              if (lost && pick.pendingSources == 0 && pick.streams.isEmpty()) {
-                pick.sourcesFailed = true
-                pick.sourcesAway = true
-              }
+              pick.settle()
             }
           }
         }
@@ -590,7 +595,7 @@ fun CatalogDetailScreen(
     }
   }
 
-  WhenServerReturns(api, args.meta.id, pick.titleAway || pick.sourcesAway) {
+  WhenServerReturns(api, args.meta.id to streamsKey, pick.titleAway || pick.sourcesAway) {
     if (pick.titleAway) {
       pick.titleRetry += 1
       titleStatus.reload()
@@ -1170,7 +1175,8 @@ fun CatalogDetailScreen(
       // A local copy needs no addon and no discovery, so a failed addon lookup must not block it.
       localActive && stream?.localPath != null -> play(stream)
       // The lookup failed, not the title: Play asks once more and starts when the sources are there.
-      pick.sourcesFailed -> {
+      // A copy from a media server that did arrive plays without them.
+      pick.sourcesFailed && stream?.playable != true -> {
         pick.sourcesFailed = false
         pick.sourcesLoaded = false
         pick.sourcesRetry += 1
@@ -1222,7 +1228,7 @@ fun CatalogDetailScreen(
           ),
         )
       }
-      pick.sourcesFailed -> notice(texts.sourcesFailed, CatalogNotice.Failure)
+      pick.sourcesFailed && stream?.playable != true -> notice(texts.sourcesFailed, CatalogNotice.Failure)
       stream?.playable == true -> {
         pick.pickedStream = true
         pick.selectedStream = stream
@@ -1327,6 +1333,7 @@ fun CatalogDetailScreen(
     if (video.id == pick.selectedVideo?.id) return
     cancelPendingPlay()
     pick.selectedVideo = video
+    pick.episodeChosen = true
     pick.selectedStream = null
     pick.pickedStream = false
     pick.chosenInPanel = false
@@ -2371,6 +2378,18 @@ private class SourcePickState {
   var sourcesAway by mutableStateOf(false)
   var titleAway by mutableStateOf(false)
   var titleShown: String? = null
+  /** The viewer picked this episode; reading the title again must not move them off it. */
+  var episodeChosen = false
+  /** A part of the lookup was lost with the server, rather than answered with nothing. */
+  var lookupLost = false
+
+  /** Rows that did arrive are worth more than a fresh start, so only an empty lookup has failed. */
+  fun settle() {
+    if (!lookupLost || !sourcesLoaded || pendingSources > 0 || localLoading) return
+    if (streams.isNotEmpty() || localStreams.isNotEmpty()) return
+    sourcesFailed = true
+    sourcesAway = true
+  }
   var titleRetry by mutableIntStateOf(0)
   var sourcesRetry by mutableIntStateOf(0)
   var selectedVideo by mutableStateOf<VideoDto?>(null)

@@ -54,6 +54,21 @@ describe("a settings section without its data", () => {
     });
   }
 
+  it("Users: sign-in locks that fail once the section is gone are nobody's error", async () => {
+    let refuse!: (error: Error) => void;
+    vi.spyOn(api, "users").mockResolvedValue([]);
+    vi.spyOn(api, "libraries").mockResolvedValue([]);
+    vi.spyOn(api, "addons").mockResolvedValue([]);
+    vi.spyOn(api, "adminRemoteLibraries").mockResolvedValue([]);
+    vi.spyOn(api, "mediaServers").mockResolvedValue({ connections: [], keyConfigured: true } as never);
+    vi.spyOn(api, "signInLocks").mockImplementation(() => new Promise((_, reject) => { refuse = reject; }));
+    await act(async () => root.render(<UserManager session={{ username: "boss", role: "admin" } as never} onNotify={() => undefined} onError={onError}/>));
+    await act(async () => root.render(null));
+    await act(async () => refuse(new Error("offline")));
+    await settle();
+    expect(onError).not.toHaveBeenCalled();
+  });
+
   it("Users: a list that came without its grants still says what is missing and asks again", async () => {
     vi.spyOn(api, "users").mockResolvedValue([{ id: "u1", username: "anna", role: "user" }] as never);
     const libraries = vi.spyOn(api, "libraries").mockRejectedValue(new Error("offline"));

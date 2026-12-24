@@ -74,6 +74,8 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
   const [creating, setCreating] = useState(false);
   const [busy, setBusy] = useState(false);
 
+  // A read that fails once its section is gone has nobody left to tell.
+  const shown = useRef(false);
   const load = async () => {
     setLoaded(false);
     setFailed(false);
@@ -101,12 +103,10 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
     setLoaded(true);
     // The locks only add a badge and an action: a failed read is reported, but it must not hold
     // back creating or editing accounts, which `loaded` gates on the grant lists alone.
-    if (nextLocks.status === "rejected") onError(nextLocks.reason);
+    if (nextLocks.status === "rejected" && shown.current) onError(nextLocks.reason);
     return rows.status === "fulfilled" ? rows.value : [];
 
   };
-  // A read that fails once its section is gone has nobody left to tell.
-  const shown = useRef(false);
   const read = () => void load().catch((error) => { if (shown.current) onError(error); });
   // An ordinary user is refused by every one of these reads, so the component asks for none of
   // them and renders nothing rather than a failure.

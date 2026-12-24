@@ -1283,6 +1283,53 @@ class CatalogDetailTest {
     compose.onNodeWithTag(TagCatalogSources).assertTextContains("Sources · 1")
   }
 
+  private fun chooseSecondEpisode() {
+    press(Key.DirectionDown)
+    press(Key.DirectionDown)
+    compose.onNodeWithTag(episodeCardTag(v1())).assertIsFocused()
+    press(Key.DirectionRight)
+    press(Key.DirectionCenter)
+  }
+
+  @Test
+  fun `a second outage on another episode is recovered from as well`() {
+    val api = seriesApi()
+    api.metaValues["series:tt1"] = seriesMeta(v1(), v2())
+    api.streamsValues["series:tt1:1:2"] = listOf(stream("s2", name = "Two's source"))
+    api.serverAway = true
+    mount(api, seriesArgs())
+    compose.waitForIdle()
+    api.serverAway = false
+    compose.mainClock.advanceTimeBy(10_000)
+    compose.waitForIdle()
+
+    api.streamsAway = true
+    chooseSecondEpisode()
+    compose.onNodeWithTag(TagCatalogSources).assertTextEquals("Sources")
+    api.streamsAway = false
+    compose.mainClock.advanceTimeBy(30_000)
+    compose.waitForIdle()
+    compose.onNodeWithTag(TagCatalogSources).assertTextEquals("Sources · 1")
+  }
+
+  @Test
+  fun `reading a series again keeps the episode the viewer moved to`() {
+    val api = seriesApi()
+    api.metaAway = true
+    api.metaValues["series:tt1"] = seriesMeta(v1(), v2())
+    api.streamsValues["series:tt1:1:1"] = listOf(stream("s1"), stream("s3"))
+    api.streamsValues["series:tt1:1:2"] = listOf(stream("s2", name = "Two's source"))
+    mount(api, CatalogDetailArgs(seriesMeta(v1(), v2()), "Cinemeta", "series"))
+    compose.waitForIdle()
+    chooseSecondEpisode()
+    api.metaAway = false
+    compose.mainClock.advanceTimeBy(10_000)
+    compose.waitForIdle()
+    assertEquals(2, api.metaRequests.size)
+    compose.onNodeWithTag(TagCatalogSources).assertTextEquals("Sources · 1")
+    assertEquals(1, api.streamsRequests.count { it.startsWith("series:tt1:1:2") })
+  }
+
   @Test
   fun `a torrent without a debrid token says it cannot be played`() {
     val api = FakeTvApi()

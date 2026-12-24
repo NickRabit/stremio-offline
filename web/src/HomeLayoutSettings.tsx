@@ -169,6 +169,7 @@ export function HomeLayoutSettings({ disabled = false, onError }: { disabled?: b
 
   return <section className="panel settings-section home-layout-section">
     <SettingsSectionHead icon={<LayoutList/>} title={t("settings.homeTitle")} text={t("settings.homeText")}/>
+    {failed && <SettingsLoad failed onRetry={() => void load(++sequence.current)}/>}
     <ul className="home-layout-list">
       {arranged.map((row, index) => {
         // `confirm` is a count in Home's heading, never a shelf, so its position cannot move.
