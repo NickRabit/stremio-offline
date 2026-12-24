@@ -26,6 +26,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
@@ -98,6 +99,7 @@ import cz.stremiooffline.tv.ui.detail.TitleExtraFacts
 import cz.stremiooffline.tv.ui.detail.TitleExtrasRows
 import cz.stremiooffline.tv.ui.detail.TitleExtrasState
 import cz.stremiooffline.tv.ui.detail.InspectedTitleTechBlock
+import cz.stremiooffline.tv.ui.player.sameSource
 import cz.stremiooffline.tv.ui.detail.CatalogueNextOfferEffect
 import cz.stremiooffline.tv.ui.detail.downIntoExtras
 import cz.stremiooffline.tv.ui.detail.rememberEpisodeRatings
@@ -790,6 +792,15 @@ fun CatalogDetailScreen(
     preferredStream,
     Streams.ruleIdOf(filters.sort),
   )
+  RenewSourcesEffect(
+    key = streamsKey,
+    origin = renewalOrigin(activeStream),
+    listed = streamVideoId != null && pick.sourcesRead,
+    busy = pick.sourcesOpen || save.libraryPanelOpen || ui.titleDownload,
+  ) {
+    streamVideoId == null || renewDetailSources(api, args, streamType, streamVideoId, meta.name, activeStream, access.catalogueCalls, pick, remote, save)
+  }
+
   val remoteAsking = remote.pending > 0
   val remoteStreams = remote.groups.flatMap { it.streams }
   val remoteFailedLabels = remote.groups.filter { it.failed }.map { it.label(unknownProviderLabel) }
@@ -2467,6 +2478,70 @@ private class SourcePickState {
       Streams.remoteFirst(rows, preferRemote)
     }
   }
+}
+
+/**
+ * Lists the source Play would start again, from the one addon or library it came from, and puts the
+ * answer in place of the rows it renews. Nothing on the screen says so. Another row chosen later is
+ * looked up by the player the same way. Returns false when no answer came.
+ */
+private suspend fun renewDetailSources(
+  api: TvApi,
+  args: CatalogDetailArgs,
+  type: String,
+  id: String,
+  name: String?,
+  active: StreamDto?,
+  addonsAllowed: Boolean,
+  pick: SourcePickState,
+  remote: RemoteSourcesState,
+  save: LibrarySaveState,
+): Boolean {
+  val video = pick.selectedVideo
+  val request = pick.localRequest
+  val remoteRequest = remote.request
+  suspend fun <T> read(call: suspend () -> T): T? = try {
+    call()
+  } catch (cancelled: CancellationException) {
+    throw cancelled
+  } catch (_: ApiError) {
+    null
+  }
+  fun take(fresh: List<StreamDto>, place: () -> Unit) {
+    if (fresh.isEmpty() || pick.selectedVideo !== video || pick.localRequest != request) return
+    // The rows and the pick made from them change together, or Play would lose its row in between.
+    Snapshot.withMutableSnapshot {
+      place()
+      val chosen = pick.selectedStream ?: return@withMutableSnapshot
+      val renewed = fresh.firstOrNull { sameSource(chosen, it) } ?: return@withMutableSnapshot
+      if (save.queuedSourceId == chosen.sourceId) save.queuedSourceId = renewed.sourceId
+      pick.selectedStream = renewed
+    }
+  }
+  if (!args.backend.catalogue) {
+    val own = read { args.backend.ownRows(api, id) } ?: return false
+    take(own) { pick.localStreams = renewedGroup(pick.localStreams, own) { true } }
+    return true
+  }
+  // A local copy is started by its path, so its row never grows old.
+  if (active == null || Streams.isLocalStream(active)) return true
+  val libraryId = active.remoteItem?.libraryId
+  val addonKey = active.addonKey?.takeIf { it.isNotBlank() }
+  if (libraryId != null) {
+    val matched = read {
+      withTimeoutOrNull(REMOTE_MATCH_TIMEOUT_MS) { api.remoteMatchedStreams(libraryId, type, id, nameHint = name) }
+    } ?: return false
+    val fresh = withOriginVersions(api, originFor(args, id), libraryId, matched).orEmpty()
+    take(fresh) {
+      if (remote.request == remoteRequest) {
+        remote.groups = remote.groups.map { if (it.libraryId == libraryId) it.copy(streams = fresh, failed = false) else it }
+      }
+    }
+  } else if (addonsAllowed && addonKey != null) {
+    val fresh = read { api.streams(type, id, addonKey) } ?: return false
+    take(fresh) { pick.streams = renewedGroup(pick.streams, fresh) { it.addonKey == addonKey } }
+  }
+  return true
 }
 
 /** The save-to-library flow a pick feeds: the libraries, the panel that chooses one, the stream a

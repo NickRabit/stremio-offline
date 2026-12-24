@@ -1357,6 +1357,55 @@ class PlaybackControllerTest {
   }
 
   @Test
+  fun `a resume refused as expired starts the renewed source at the stored position`() = runTest {
+    val api = object : FakeApi() {
+      override suspend fun startPlayback(
+        sourceId: String, capabilities: ClientCapabilitiesDto, time: Double, subtitleIds: List<String>,
+        audioLanguage: String?, subtitleLanguage: String?, subtitleOff: Boolean, quality: Int?,
+        addonSubtitleLanguages: List<String>,
+      ): PlaybackDescriptorDto {
+        val answer = super.startPlayback(
+          sourceId, capabilities, time, subtitleIds, audioLanguage, subtitleLanguage, subtitleOff, quality,
+          addonSubtitleLanguages,
+        )
+        if (sourceId == "old") throw ApiError(ApiFailure.NotFound, status = 410)
+        return answer
+      }
+    }
+    api.stored = ProgressDto(position = 1_190.0, duration = 5_217.0)
+    val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
+    controller.start("old", "movie:tt1", "It", path = null, resume = true)
+    runCurrent()
+    assertEquals(PlaybackError.Expired, controller.state.value.error)
+    // The empty player keeps reporting its zero while the source is looked up again.
+    controller.onPlayerPosition(0.0)
+
+    controller.retry(sourceId = "new")
+    runCurrent()
+
+    assertEquals(listOf("old", "new"), api.started.map { it.first })
+    assertEquals(1_190.0, api.started.last().third, 0.001)
+  }
+
+  @Test
+  fun `a resume that failed before its position was read still resumes on Try again`() = runTest {
+    val api = FakeApi()
+    api.stored = ProgressDto(position = 1_190.0, duration = 5_217.0)
+    val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
+    var reachable = false
+    controller.start(null, "file:a", "A", "a", resume = true, mint = { if (reachable) "src" else null })
+    runCurrent()
+    assertEquals(PlaybackError.Network, controller.state.value.error)
+    controller.onPlayerPosition(0.0)
+
+    reachable = true
+    controller.retry()
+    runCurrent()
+
+    assertEquals(1_190.0, api.started.single().third, 0.001)
+  }
+
+  @Test
   fun `a server still away while it restarts is waited for before anything is shown`() = runTest {
     val api = FakeApi()
     val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
@@ -2220,6 +2269,44 @@ class PlaybackControllerTest {
     controller.selectSubtitle(SubtitleChoice.Off)
     runCurrent()
     assertEquals(TrackPreferences("cs", null, subtitleOff = true), controller.trackPreferences())
+  }
+
+  @Test
+  fun `the language heard before a standby is still known when the wake is refused`() = runTest {
+    val api = object : FakeApi() {
+      var refuse = false
+
+      override suspend fun startPlayback(
+        sourceId: String, capabilities: ClientCapabilitiesDto, time: Double, subtitleIds: List<String>,
+        audioLanguage: String?, subtitleLanguage: String?, subtitleOff: Boolean, quality: Int?,
+        addonSubtitleLanguages: List<String>,
+      ): PlaybackDescriptorDto {
+        if (refuse) throw ApiError(ApiFailure.NotFound, status = 410)
+        return super.startPlayback(
+          sourceId, capabilities, time, subtitleIds, audioLanguage, subtitleLanguage, subtitleOff, quality,
+          addonSubtitleLanguages,
+        )
+      }
+    }
+    api.descriptor = PlaybackDescriptorDto(
+      id = "p1", mode = "direct", url = "direct.mp4", offset = 0.0, duration = 600.0,
+      audioTracks = trackList("""[{"index":0,"language":"cs","codec":"aac","channels":2},{"index":1,"language":"en","codec":"aac","channels":2}]"""),
+      audioTrack = 1,
+    )
+    val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
+    controller.start("src", "file:a", "A", "a", resume = false, audioPreference = "cs")
+    runCurrent()
+    controller.onPlayerReady()
+    controller.onPlayerPosition(30.0)
+    assertEquals("en", controller.heardLanguage)
+
+    controller.stop()
+    api.refuse = true
+    controller.retryAfterWake()
+    runCurrent()
+
+    assertEquals(PlaybackError.Expired, controller.state.value.error)
+    assertEquals("en", controller.heardLanguage)
   }
 
   @Test

@@ -89,6 +89,7 @@ import cz.stremiooffline.tv.ui.components.BrandMark
 import cz.stremiooffline.tv.ui.components.outlineIcon
 import cz.stremiooffline.tv.ui.catalog.CatalogDetailArgs
 import cz.stremiooffline.tv.ui.catalog.CatalogDetailScreen
+import cz.stremiooffline.tv.ui.catalog.LocalPlayerCovers
 import cz.stremiooffline.tv.ui.catalog.CatalogueNextBridge
 import cz.stremiooffline.tv.playback.CatalogueNext
 import cz.stremiooffline.tv.ui.catalog.CatalogScreen
@@ -929,6 +930,7 @@ fun Shell(
       LocalAddonRowOpener provides rowOpener,
       LocalAddonRowTitleOpener provides rowTitleOpener,
       LocalAddonRowRestoreKey provides openCatalogDetail.focusRowKey,
+      LocalPlayerCovers provides (player != null),
     ) {
       CatalogDetailScreen(
         api = api,

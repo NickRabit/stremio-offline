@@ -121,15 +121,16 @@ class PlayerExpiredSourcesTest {
     compose.waitForIdle()
   }
 
-  private fun mount(api: FakeTvApi) {
+  private fun mount(api: FakeTvApi, resume: Boolean = false, stableKey: String? = null) {
     compose.setContent {
       PlayerScreen(
         api = api,
         target = PlayTarget(
           key = "movie:tt1",
           title = "It",
-          resume = false,
+          resume = resume,
           sourceId = "srcB",
+          stableKey = stableKey,
           subtitleType = "movie",
           subtitleTarget = "tt1",
           catalogue = true,
@@ -168,6 +169,161 @@ class PlayerExpiredSourcesTest {
     press(Key.DirectionDown)
     compose.onNodeWithTag(sourceRowTag(1)).assertIsFocused()
     press(Key.DirectionCenter)
+  }
+
+  @Test
+  fun `a film started from a detail left open too long resumes under its new id`() {
+    val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+    val api = ExpiringApi(expired = mutableSetOf("srcB")).apply { relistBeta("srcB2") }
+    api.streamsGates["movie:tt1|beta"] = gate
+    api.progressValues["movie:tt1"] = cz.stremiooffline.tv.data.ProgressDto(position = 1_190.0, duration = 5_217.0)
+    mount(api, resume = true, stableKey = "keyB")
+    compose.waitUntil(5_000) { api.startedSources.isNotEmpty() }
+    // The addons take a while; the empty player reports its zero several times meanwhile.
+    compose.mainClock.advanceTimeBy(1_000)
+    compose.waitForIdle()
+    gate.complete(Unit)
+    compose.waitUntil(5_000) { api.startedSources.size == 2 }
+
+    assertEquals(listOf("srcB", "srcB2"), api.startedSources)
+    assertEquals(listOf(1_190.0, 1_190.0), api.startedTimes)
+  }
+
+  @Test
+  fun `the renewed source starts without waiting for a slow addon`() {
+    val api = ExpiringApi(expired = mutableSetOf("srcB")).apply { relist("srcA2"); relistBeta("srcB2") }
+    api.progressValues["movie:tt1"] = cz.stremiooffline.tv.data.ProgressDto(position = 1_190.0, duration = 5_217.0)
+    api.streamsGates["movie:tt1|alpha"] = kotlinx.coroutines.CompletableDeferred()
+
+    mount(api, resume = true, stableKey = "keyB")
+    compose.waitUntil(5_000) { api.startedSources.size == 2 }
+
+    assertEquals(listOf("srcB", "srcB2"), api.startedSources)
+    assertEquals(1_190.0, api.startedTimes.last(), 0.001)
+    assertEquals(listOf("movie:tt1|beta"), api.streamsCompleted)
+    assertEquals("Only the addon of the source is asked", listOf("movie:tt1|beta"), api.streamsRequests)
+  }
+
+  @Test
+  fun `a refused switch starts its renewed row without waiting for a slow addon`() {
+    val api = ExpiringApi(expired = mutableSetOf("srcA")).apply { relist("srcA2"); relistBeta("srcB2") }
+    api.streamsGates["movie:tt1|beta"] = kotlinx.coroutines.CompletableDeferred()
+    mount(api)
+
+    openSources()
+    chooseAlpha()
+    compose.waitUntil(5_000) { api.startedSources.size == 3 }
+
+    assertEquals(listOf("srcB", "srcA", "srcA2"), api.startedSources)
+    assertEquals(listOf("movie:tt1|alpha"), api.streamsCompleted)
+    // The new row is the playing one: it leads the panel, and beta is there to go back to.
+    compose.waitForIdle()
+    reopenSources()
+    compose.onNodeWithTag(sourceRowTag(0)).assertTextContains("Alpha")
+    press(Key.DirectionDown)
+    press(Key.DirectionCenter)
+    compose.waitUntil(5_000) { api.startedSources.size == 4 }
+    assertEquals("srcB", api.startedSources.last())
+  }
+
+  private fun release(id: String, key: String, title: String) = StreamDto(
+    sourceId = id, kind = "remote", playable = true, name = "1080p", title = title, addonKey = "beta", addonName = "Beta", stableKey = key,
+  )
+
+  /** Beta's own version is gone from the lists; [left] is what its addon names now. */
+  private fun mountGone(expired: MutableSet<String>, left: List<StreamDto>, chosen: MutableList<StreamDto> = mutableListOf(), api: ExpiringApi = ExpiringApi(expired)): ExpiringApi {
+    api.streamSourcesValues["movie:tt1"] = listOf(StreamSourceDto("beta", "Beta"))
+    api.addonStreams["movie:tt1|beta"] = left
+    api.progressValues["movie:tt1"] = cz.stremiooffline.tv.data.ProgressDto(position = 1_190.0, duration = 5_217.0)
+    compose.setContent {
+      PlayerScreen(
+        api = api,
+        target = PlayTarget(
+          key = "movie:tt1", title = "It", resume = true, sourceId = "gone", stableKey = "keyGone",
+          subtitleType = "movie", subtitleTarget = "tt1", catalogue = true,
+        ),
+        onExit = {},
+        sources = listOf(release("gone", "keyGone", "It Czech 8 GB")),
+        onSourceChosen = { chosen += it },
+        clock = { now },
+      )
+    }
+    compose.waitForIdle()
+    return api
+  }
+
+  @Test
+  fun `a source no list names any more gives way to a similar version at the same place, and says so`() {
+    val chosen = mutableListOf<StreamDto>()
+    val api = mountGone(mutableSetOf("gone"), listOf(release("en", "keyEn", "It English 8 GB"), release("cs", "keyCs", "It Czech 6 GB")), chosen)
+    compose.waitUntil(20_000) { api.startedSources.size == 2 }
+    compose.waitForIdle()
+
+    assertEquals(listOf("gone", "cs"), api.startedSources)
+    assertEquals(1_190.0, api.startedTimes.last(), 0.001)
+    assertEquals("not a pick by hand, so later episodes keep their own rule", emptyList<StreamDto>(), chosen)
+    compose.onNodeWithTag(TAG_OVERLAY_SOURCE_REPLACED).assertExists()
+  }
+
+  @Test
+  fun `a silent addon gets every try before another addon's version stands in`() {
+    val api = mountGone(mutableSetOf("gone"), emptyList())
+    api.streamSourcesValues["movie:tt1"] = listOf(StreamSourceDto("beta", "Beta"), StreamSourceDto("alpha", "Alpha"))
+    api.addonStreams["movie:tt1|alpha"] = listOf(release("other", "keyOther", "It Czech 8 GB").copy(addonKey = "alpha", addonName = "Alpha"))
+    compose.mainClock.advanceTimeBy(20_000)
+    compose.waitForIdle()
+    assertEquals(listOf("gone"), api.startedSources)
+
+    api.addonStreams["movie:tt1|beta"] = listOf(release("back", "keyGone", "It Czech 8 GB"))
+    compose.mainClock.advanceTimeBy(60_000)
+    compose.waitForIdle()
+    assertEquals(listOf("gone", "back"), api.startedSources)
+    compose.onNodeWithTag(TAG_OVERLAY_SOURCE_REPLACED).assertDoesNotExist()
+  }
+
+  @Test
+  fun `a TV put to sleep while the similar version is prepared plays it as its own version after the wake`() {
+    val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+    var held = false
+    val api = object : ExpiringApi(mutableSetOf("gone")) {
+      override suspend fun settings(): cz.stremiooffline.tv.data.SettingsResponse {
+        if (startedSources.isNotEmpty() && !held) {
+          held = true
+          gate.await()
+        }
+        return super.settings()
+      }
+    }
+    mountGone(mutableSetOf("gone"), listOf(release("cs", "keyCs", "It Czech 6 GB")), api = api)
+    compose.waitUntil(20_000) { held }
+    standbyAndBack()
+    gate.complete(Unit)
+    compose.waitUntil(20_000) { api.startedSources.size == 2 }
+    compose.waitForIdle()
+
+    assertEquals(listOf("gone", "cs"), api.startedSources)
+    compose.onNodeWithTag(TAG_OVERLAY_SOURCE_REPLACED).assertExists()
+  }
+
+  @Test
+  fun `a similar version that is refused too is not replaced again`() {
+    val api = mountGone(mutableSetOf("gone", "cs", "cs2"), listOf(release("cs", "keyCs", "It Czech 6 GB"), release("cs2", "keyCs2", "It Czech 5 GB")))
+    compose.waitUntil(20_000) { api.startedSources.size == 2 }
+    compose.mainClock.advanceTimeBy(90_000)
+    compose.waitForIdle()
+
+    assertEquals(listOf("gone", "cs"), api.startedSources)
+    assertEquals(1, compose.onAllNodesWithText("Try again").fetchSemanticsNodes().size)
+  }
+
+  @Test
+  fun `only a version in another language left starts nothing by itself`() {
+    val api = mountGone(mutableSetOf("gone"), listOf(release("en", "keyEn", "It English 8 GB")))
+    compose.mainClock.advanceTimeBy(90_000)
+    compose.waitForIdle()
+
+    assertEquals(listOf("gone"), api.startedSources)
+    assertEquals(1, compose.onAllNodesWithText("Try again").fetchSemanticsNodes().size)
   }
 
   @Test
@@ -218,7 +374,7 @@ class PlayerExpiredSourcesTest {
   }
 
   @Test
-  fun `a switch refused as expired reads the list again and starts the same row once more`() {
+  fun `a switch refused as expired asks its addon again and starts the same row once more`() {
     val api = ExpiringApi(expired = mutableSetOf("srcA")).apply { relist("srcA2") }
     mount(api)
 
@@ -228,7 +384,7 @@ class PlayerExpiredSourcesTest {
     compose.waitForIdle()
 
     assertEquals(listOf("srcB", "srcA", "srcA2"), api.startedSources)
-    assertEquals(listOf("movie:tt1"), api.streamSourcesRequests)
+    assertEquals("Only the row's own addon is asked", listOf("movie:tt1|alpha"), api.streamsRequests)
     assertEquals(0, compose.onAllNodesWithText("Try again").fetchSemanticsNodes().size)
   }
 
@@ -335,7 +491,7 @@ class PlayerExpiredSourcesTest {
     compose.waitForIdle()
 
     assertEquals(listOf("srcB", "srcB", "srcB2"), api.startedSources)
-    assertEquals(listOf("movie:tt1"), api.streamSourcesRequests)
+    assertEquals("Only the row's own addon is asked", listOf("movie:tt1|beta"), api.streamsRequests)
     assertEquals(0, compose.onAllNodesWithText("Try again").fetchSemanticsNodes().size)
   }
 

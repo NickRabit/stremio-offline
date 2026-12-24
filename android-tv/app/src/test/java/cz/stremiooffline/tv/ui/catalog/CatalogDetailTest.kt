@@ -26,7 +26,7 @@ import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.isFocused
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -85,7 +85,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34], qualifiers = "w960dp-h540dp-xhdpi")
 class CatalogDetailTest {
 
-  @get:Rule val compose = createComposeRule()
+  @get:Rule val compose = createAndroidComposeRule<androidx.activity.ComponentActivity>()
 
   private val played = mutableListOf<PlayTarget>()
 
@@ -184,6 +184,146 @@ class CatalogDetailTest {
     focusFromLeft(TagCatalogSources)
     press(Key.DirectionCenter)
     compose.onNodeWithTag(TagSourcesPanel).assertExists()
+  }
+
+  /** The TV off for [minutes], then back on the same detail. */
+  private fun standby(minutes: Long) {
+    compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+    org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMinutes(minutes))
+    compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+    compose.waitForIdle()
+  }
+
+  private fun twoAddons(alpha: String, beta: String, api: FakeTvApi) {
+    api.streamSourcesValues["movie:tt1"] = listOf(StreamSourceDto("alpha", "Alpha"), StreamSourceDto("beta", "Beta"))
+    api.addonStreams["movie:tt1|alpha"] = listOf(stream(alpha, name = "FullHD").copy(addonKey = "alpha", stableKey = "keyA"))
+    api.addonStreams["movie:tt1|beta"] = listOf(stream(beta, name = "4K").copy(addonKey = "beta", stableKey = "keyB"))
+  }
+
+  @Test
+  fun `a detail back from a long standby plays the same source under its new id at once`() {
+    val api = FakeTvApi()
+    api.settingsValue = settings()
+    twoAddons("a1", "b1", api)
+    api.progressValues["movie:tt1"] = ProgressDto(1_190.0, 5_217.0, stableKey = "keyA")
+    mount(api, movieArgs())
+    compose.waitForIdle()
+
+    twoAddons("a2", "b2", api)
+    standby(70)
+    compose.waitUntil(5_000) { api.streamsCompleted.size == 3 }
+    compose.waitForIdle()
+    compose.onNodeWithTag(TagCatalogPrimary).assertIsFocused()
+    press(Key.DirectionCenter)
+
+    assertEquals("a2", played.single().sourceId)
+    assertTrue(played.single().resume)
+    assertEquals("Only the addon of the chosen source is asked again", "movie:tt1|alpha", api.streamsRequests.last())
+    assertEquals(3, api.streamsRequests.size)
+  }
+
+  @Test
+  fun `a source chosen by hand stays chosen after the renewal`() {
+    val api = FakeTvApi()
+    api.settingsValue = settings()
+    twoAddons("a1", "b1", api)
+    mount(api, movieArgs())
+    compose.waitForIdle()
+    openSources()
+    press(Key.DirectionDown)
+    press(Key.DirectionCenter)
+    focusOn(TagCatalogPrimary)
+    press(Key.DirectionCenter)
+    val chosen = played.single().stableKey
+    played.clear()
+
+    twoAddons("a2", "b2", api)
+    standby(70)
+    compose.waitUntil(5_000) { api.streamsCompleted.size == 3 }
+    compose.waitForIdle()
+    focusOn(TagCatalogPrimary)
+    press(Key.DirectionCenter)
+
+    assertEquals(chosen, played.single().stableKey)
+    assertEquals(if (chosen == "keyA") "a2" else "b2", played.single().sourceId)
+  }
+
+  @Test
+  fun `a source watched after a switch in the player is the one renewed when it closes`() {
+    val api = FakeTvApi()
+    api.settingsValue = settings()
+    twoAddons("a1", "b1", api)
+    api.progressValues["movie:tt1"] = ProgressDto(1_190.0, 5_217.0, stableKey = "keyB")
+    val covered = androidx.compose.runtime.mutableStateOf(false)
+    val watched = androidx.compose.runtime.mutableStateOf<String?>(null)
+    compose.setContent {
+      androidx.compose.runtime.CompositionLocalProvider(LocalPlayerCovers provides covered.value) {
+        CatalogDetailScreen(api = api, args = movieArgs(), imageUrl = { null }, onPlay = { played += it }, onBack = {}, playedSourceId = watched.value)
+      }
+    }
+    compose.waitForIdle()
+    covered.value = true
+    compose.waitForIdle()
+    org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMinutes(70))
+    twoAddons("a2", "b2", api)
+    // Switched to alpha in the player, then closed: both land in one composition.
+    compose.runOnUiThread { watched.value = "a1"; covered.value = false }
+    compose.waitUntil(5_000) { "movie:tt1|alpha" in api.streamsRequests.drop(2) }
+    compose.waitForIdle()
+    focusOn(TagCatalogPrimary)
+    press(Key.DirectionCenter)
+
+    assertEquals("a2", played.single().sourceId)
+  }
+
+  @Test
+  fun `a short standby asks the addons nothing again`() {
+    val api = FakeTvApi()
+    api.settingsValue = settings()
+    twoAddons("a1", "b1", api)
+    mount(api, movieArgs())
+    compose.waitForIdle()
+
+    standby(15)
+
+    assertEquals(2, api.streamsRequests.size)
+  }
+
+  @Test
+  fun `an addon that answers nothing keeps the rows it had`() {
+    val api = FakeTvApi()
+    api.settingsValue = settings()
+    twoAddons("a1", "b1", api)
+    api.progressValues["movie:tt1"] = ProgressDto(1_190.0, 5_217.0, stableKey = "keyA")
+    mount(api, movieArgs())
+    compose.waitForIdle()
+
+    api.addonStreams["movie:tt1|alpha"] = emptyList()
+    standby(70)
+    compose.waitUntil(5_000) { api.streamsCompleted.size == 3 }
+    compose.waitForIdle()
+    press(Key.DirectionCenter)
+
+    assertEquals("a1", played.single().sourceId)
+  }
+
+  @Test
+  fun `nothing is listed again under an open player, and at once when it closes`() {
+    val api = FakeTvApi()
+    api.settingsValue = settings()
+    twoAddons("a1", "b1", api)
+    val covered = androidx.compose.runtime.mutableStateOf(true)
+    compose.setContent {
+      androidx.compose.runtime.CompositionLocalProvider(LocalPlayerCovers provides covered.value) {
+        CatalogDetailScreen(api = api, args = movieArgs(), imageUrl = { null }, onPlay = { played += it }, onBack = {})
+      }
+    }
+    compose.waitForIdle()
+    standby(90)
+    assertEquals(2, api.streamsRequests.size)
+
+    covered.value = false
+    compose.waitUntil(5_000) { api.streamsCompleted.size == 3 }
   }
 
   @Test

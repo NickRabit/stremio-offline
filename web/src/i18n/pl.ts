@@ -428,6 +428,7 @@ export const pl: Catalog = {
   "player.seekRestored": "Nie udało się przewinąć. Zachowano poprzednią pozycję.",
   "player.trackKept": "Nie udało się przełączyć ścieżki. Zachowano obecną.",
   "player.sourceKept": "Nie udało się uruchomić źródła. Nadal odtwarzane jest poprzednie.",
+  "player.sourceReplaced": "Pierwotne źródło nie jest już dostępne. Odtwarzana jest podobna wersja.",
   "player.playbackFailed": "Odtwarzanie nie powiodło się: {details} ({type})",
   "player.sourceStoppedEarly": "Źródło przestało wysyłać film przed jego końcem.",
   "player.slowSource": "Wczytywanie trwa dłużej niż zwykle.",

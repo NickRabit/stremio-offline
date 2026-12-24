@@ -428,6 +428,7 @@ export const de: Catalog = {
   "player.seekRestored": "Springen nicht möglich. Die vorherige Position wurde beibehalten.",
   "player.trackKept": "Die Spur konnte nicht gewechselt werden. Die bisherige wurde beibehalten.",
   "player.sourceKept": "Die Quelle konnte nicht gestartet werden. Die bisherige läuft weiter.",
+  "player.sourceReplaced": "Die ursprüngliche Quelle ist nicht mehr verfügbar. Eine ähnliche Version läuft.",
   "player.playbackFailed": "Wiedergabe fehlgeschlagen: {details} ({type})",
   "player.sourceStoppedEarly": "Die Quelle hat den Film vor seinem Ende nicht mehr gesendet.",
   "player.slowSource": "Das Laden dauert länger als gewöhnlich.",

@@ -2526,6 +2526,58 @@ test("the cap ignores a waiting position while it is off", { timeout: 20_000, sk
   await manager.stop(session.id);
 });
 
+test("an H.264 picture from AVI is cut into segments with its frames in order", {
+  timeout: 60_000,
+  skip: !hasFfmpeg || !hasX264 ? "real FFmpeg with libx264 is not available" : false,
+}, async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "playback-avi-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const source = path.join(directory, "source.avi");
+  await runFfmpeg("ffmpeg", [
+    "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=320x180:rate=25",
+    "-t", "12", "-c:v", "libx264", "-preset", "veryfast", "-bf", "2", "-g", "50", "-pix_fmt", "yuv420p", "-y", source,
+  ]);
+  const size = (await stat(source)).size;
+  const server = createServer((req, res) => {
+    const range = /bytes=(\d+)-(\d*)/.exec(req.headers.range ?? "");
+    const start = range ? Number(range[1]) : 0;
+    const end = range && range[2] ? Number(range[2]) : size - 1;
+    res.writeHead(range ? 206 : 200, {
+      "accept-ranges": "bytes", "content-type": "video/x-msvideo", "content-length": end - start + 1,
+      ...(range ? { "content-range": `bytes ${start}-${end}/${size}` } : {}),
+    });
+    createReadStream(source, { start, end }).pipe(res);
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  const { port } = server.address() as { port: number };
+  const manager = new PlaybackManager(directory) as any;
+  manager.proxyPath = () => "/source.avi";
+  manager.localUrl = () => `http://127.0.0.1:${port}/source.avi`;
+  const output = path.join(directory, "out");
+  await mkdir(output);
+  const session = {
+    stream: { url: "https://example.test/movie.avi" },
+    capabilities: { h264: true, aac: true },
+    info: { container: "avi", video: { codec: "h264" }, audioTracks: [], subtitleTracks: [] },
+    quality: null, audioTrack: 0, subtitleTrack: null,
+  };
+
+  await runFfmpeg("ffmpeg", manager.args(session, 0, output, false) as string[], { cwd: output });
+
+  const files = (await readdir(output)).sort();
+  const segments = files.filter((name) => name.endsWith(".m4s"));
+  assert.ok(segments.length >= 5, `the picture was cut into ${segments.length} segments`);
+  const { stdout } = await runFfmpeg("ffprobe", [
+    "-v", "error", "-select_streams", "v", "-show_entries", "frame=pts_time", "-of", "csv=p=0",
+    path.join(output, files.find((name) => name.endsWith(".m3u8"))!),
+  ]);
+  const times = String(stdout).split("\n").map(parseFloat).filter(Number.isFinite);
+  assert.equal(times.length, 300);
+  assert.ok(times.every((time, index) => index === 0 || time > times[index - 1]!), "a frame steps back in time");
+});
+
 test("real FFmpeg stops writing while suspended and resumes without a segment gap", {
   timeout: 120_000,
   skip: !hasFfmpeg || !hasX264 ? "real FFmpeg with libx264 is not available" : false,

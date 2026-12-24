@@ -428,6 +428,7 @@ export const es: Catalog = {
   "player.seekRestored": "No se pudo cambiar de posición. Se mantuvo la posición anterior.",
   "player.trackKept": "No se pudo cambiar de pista. Se mantuvo la actual.",
   "player.sourceKept": "No se pudo iniciar la fuente. Sigue la original.",
+  "player.sourceReplaced": "La fuente original ya no está disponible. Se reproduce una versión similar.",
   "player.playbackFailed": "Error de reproducción: {details} ({type})",
   "player.sourceStoppedEarly": "La fuente dejó de enviar la película antes del final.",
   "player.slowSource": "La carga tarda más de lo habitual.",

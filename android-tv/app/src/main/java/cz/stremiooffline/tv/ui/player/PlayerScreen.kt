@@ -31,6 +31,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -75,6 +76,7 @@ import cz.stremiooffline.tv.data.AddonSubtitleDto
 import cz.stremiooffline.tv.data.IntroSegmentsDto
 import cz.stremiooffline.tv.data.NetworkPlace
 import cz.stremiooffline.tv.data.SettingsResponse
+import cz.stremiooffline.tv.data.ApiError
 import cz.stremiooffline.tv.data.StreamDto
 import cz.stremiooffline.tv.data.TvApi
 import cz.stremiooffline.tv.data.UNKNOWN_MEDIA_SERVER_LABEL
@@ -87,6 +89,7 @@ import cz.stremiooffline.tv.playback.NextEpisode
 import cz.stremiooffline.tv.playback.PlaybackController
 import cz.stremiooffline.tv.playback.PlaybackDiagnostics
 import cz.stremiooffline.tv.playback.PlaybackError
+import cz.stremiooffline.tv.playback.SourceReplacement
 import cz.stremiooffline.tv.playback.PlaybackMode
 import cz.stremiooffline.tv.playback.PlaybackState
 import cz.stremiooffline.tv.playback.PlayerTrack
@@ -144,10 +147,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.android.awaitFrame
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withTimeoutOrNull
 
 const val TagRemoteSourcesRetry = "player_remote_sources_retry"
 
@@ -312,6 +320,10 @@ fun PlayerScreen(
   var switchAttempt by remember { mutableIntStateOf(0) }
   // Bumped when a switch could not start and the running source stayed; the OSD says so.
   var sourceKept by remember { mutableIntStateOf(0) }
+  // A similar version stands in for a lost source once per title; the OSD says so when it plays.
+  var replacedKey by remember { mutableStateOf<String?>(null) }
+  var replacementStarting by remember { mutableStateOf(false) }
+  var sourceReplaced by remember { mutableIntStateOf(0) }
   var resumeAfterSwitch by remember { mutableStateOf(false) }
   // The controller's token of the switch this screen is waiting on; -1 while it is still preparing.
   var pendingSwitch by remember { mutableIntStateOf(-1) }
@@ -459,6 +471,7 @@ fun PlayerScreen(
    *  card or the OSD button that started the next one goes away, so the remote is handed back. */
   fun forgetEpisode() {
     dropRenewal()
+    replacementStarting = false
     // A source chosen for the episode that ended never starts over the next one.
     switchAttempt++
     pendingSwitch = -1
@@ -766,6 +779,41 @@ fun PlayerScreen(
     }.also { renewal = it }
   }
 
+  /** The row [match] accepts in a fresh list. The addon [old] came from is asked alone first. Without
+   *  an answer there the whole title is read again, and the row is taken as soon as it is listed:
+   *  the slowest addon or library can take many seconds more. */
+  suspend fun renewedRow(old: StreamDto?, match: (StreamDto) -> Boolean): StreamDto? {
+    val addon = old?.addonKey?.takeIf { catalogue && old.remoteItem == null && it.isNotBlank() }
+    val type = currentTarget.subtitleType?.takeIf { it.isNotBlank() }
+    val id = currentTarget.subtitleTarget?.takeIf { it.isNotBlank() }
+    if (addon != null && type != null && id != null) {
+      val startedAt = clock()
+      val epoch = renewalEpoch
+      val listed = try {
+        withTimeoutOrNull(ADDON_RENEW_TIMEOUT_MS) { api.streams(type, id, addon) }.orEmpty()
+      } catch (_: ApiError) {
+        emptyList()
+      }
+      listed.forEach { if (it.sourceId.isNotBlank()) listedAt[it.sourceId] = startedAt }
+      // The panel offers the row under its new id too.
+      if (epoch == renewalEpoch && listed.isNotEmpty()) {
+        val known = renewedSources ?: OfferedSources()
+        renewedSources = known.copy(streams = renewedRows(known.streams, listed))
+      }
+      listed.firstOrNull(match)?.let { return it }
+    }
+    val reading = renewSources()
+    val found = scope.async { snapshotFlow { renewedSources?.streams?.firstOrNull(match) }.filterNotNull().first() }
+    return try {
+      select {
+        found.onAwait { it }
+        reading.onJoin { renewedSources?.streams?.firstOrNull(match) }
+      }
+    } finally {
+      found.cancel()
+    }
+  }
+
   fun openSources() {
     sourcesOpen = true
     val now = clock()
@@ -815,6 +863,7 @@ fun PlayerScreen(
    *  same-version restart, and a switch between two versions of one nameable title, keeps [at]. */
   fun startSwitch(target: PlayTarget, at: Double) {
     stopRenewing()
+    replacementStarting = false
     val attempt = ++switchAttempt
     pendingSwitch = -1
     // Whatever is still starting gives way to this choice, its refusal included.
@@ -919,9 +968,11 @@ fun PlayerScreen(
     val back = previousTarget ?: return
     val attempt = switchAttempt
     scope.launch {
-      renewSources().join()
+      // A list read earlier may still name the refused id, so another one is waited for.
+      val found = renewedRow(chosen) { sameSource(chosen, it) && it.sourceId != chosen.sourceId }
+        ?: renewedSources?.streams?.firstOrNull { sameSource(chosen, it) }
       if (switchStream !== chosen || attempt != switchAttempt) return@launch
-      val fresh = renewedSources?.streams?.firstOrNull { sameSource(chosen, it) } ?: run {
+      val fresh = found ?: run {
         // Nothing to start: the running session stays and the viewer is told; without one the
         // error stays for Try again or Back to source.
         if (controller.state.value.started) abandonSwitch()
@@ -935,12 +986,27 @@ fun PlayerScreen(
     }
   }
 
+  /** Another version of [from] to play when a fresh list no longer names [gone]. Only a version
+   *  watched under the same title keeps the place, so no other is taken. */
+  fun replacementFor(from: PlayTarget, gone: StreamDto?, since: Long, last: Boolean): StreamDto? {
+    if (gone == null || replacedKey == from.key) return null
+    val at = controller.restartPosition
+    val listed = renewedSources?.streams.orEmpty().filter { (listedAt[it.sourceId] ?: Long.MIN_VALUE) >= since }
+    if (!last && !originAnswered(gone, listed)) return null
+    val same = listed.filter { row ->
+      val target = switchedTarget(from, row)
+      target.key == from.key && sourceSwitchPosition(from.remoteItem, target.remoteItem, target.key, at) == at
+    }
+    return similarSource(gone, same, controller.heardLanguage ?: settings.audioLanguage)
+  }
+
   /** A restart of the playing row the server refused the same way: coming back from standby, or a
    *  recovery late in a long play, resends an id listed when the play began. The same version is
    *  found in a fresh list and resumed where the player left off. */
   fun renewPlaying() {
     val from = currentTarget
-    val played = playedStream
+    // A first start that was refused never played its row; it is still the one the target names.
+    val played = playedStream ?: offeredSources.firstOrNull { it.sourceId.isNotBlank() && it.sourceId == from.sourceId }
     val stableKey = from.stableKey?.takeIf { it.isNotBlank() }
     renewPlayingJob?.cancel()
     renewFailed = false
@@ -949,6 +1015,7 @@ fun PlayerScreen(
     renewPlayingJob = scope.launch {
       var freshRow: StreamDto? = null
       var sourceId: String? = null
+      var replacement: StreamDto? = null
       // A provider can be paused for a while right after a server restart, so an empty answer is
       // asked again for about a minute before the viewer is told; never a silent end.
       for (wait in RENEW_PLAYING_WAITS_MS) {
@@ -957,10 +1024,9 @@ fun PlayerScreen(
         // A library file is minted from its path; every other row is found in a fresh list.
         sourceId = from.path?.let { path -> runCatching { api.librarySource(path) }.getOrNull()?.sourceId } ?: run {
           if (played == null && stableKey == null) return@run null
-          renewSources().join()
           // A list read before the id died would hand the same dead id back: only rows listed since
           // the lookup began count.
-          val fresh = renewedSources?.streams?.firstOrNull { row ->
+          val fresh = renewedRow(played) { row ->
             (listedAt[row.sourceId] ?: Long.MIN_VALUE) >= since &&
               (played?.let { sameSource(it, row) } ?: (row.stableKey == stableKey))
           }
@@ -970,9 +1036,35 @@ fun PlayerScreen(
         }
         if (!sourceId.isNullOrBlank()) break
         if (from.path == null && played == null && stableKey == null) break
+        // An origin that answers without the version has lost it; a silent one gets every try.
+        if (wait > 0 && from.path == null) {
+          replacement = replacementFor(from, played, since, last = wait == RENEW_PLAYING_WAITS_MS.last())
+          if (replacement != null) break
+        }
       }
       renewingPlaying = false
       if (currentTarget !== from || switchTarget != null || parked) return@launch
+      val stand = replacement
+      if (stand != null) {
+        AppLog.info("Playing a similar source instead", mapOf("source" to stand.sourceId))
+        val target = switchedTarget(from, stand)
+        readAccount(target)
+        // Nothing has changed until here, so a wake after this looks the version up again.
+        if (currentTarget !== from || switchTarget != null || parked) return@launch
+        replacedKey = from.key
+        currentTarget = target
+        playedStream = stand
+        replacementStarting = true
+        controller.retry(
+          addonSubtitles,
+          settings.audioLanguage,
+          settings.subtitleLanguage,
+          settings.secondSubtitleLanguage ?: "en",
+          sourceId = stand.sourceId,
+          replacement = SourceReplacement(target.stableKey, target.remoteItem),
+        )
+        return@launch
+      }
       if (sourceId.isNullOrBlank()) {
         AppLog.warn("The playing source could not be found again")
         renewFailed = true
@@ -1063,6 +1155,10 @@ fun PlayerScreen(
   // switch can land without a frame ever seeing it unstarted, so the source it landed on counts too.
   LaunchedEffect(state.started, state.sourceId) {
     if (state.started) {
+      if (replacementStarting) {
+        replacementStarting = false
+        sourceReplaced++
+      }
       expiredRetried = false
       switchTarget = null
       previousTarget = null
@@ -1619,6 +1715,7 @@ fun PlayerScreen(
     overtaken = seat.overtaken,
     trackKept = state.trackKept,
     sourceKept = sourceKept,
+    sourceReplaced = sourceReplaced,
     modal = tracksOpen || diagnosticsOpen || sourcesOpen || qualityOpen || chaptersOpen || (nextCard && offeredNext != null) || stillAsk || seat.panelOpen || state.error != null,
     // The timeline takes the target at once: a press inside the next poll would otherwise be
     // counted from the old place.
@@ -2060,6 +2157,7 @@ internal fun isDecoderError(error: PlaybackException): Boolean = error.errorCode
 
 /** The waits before each lookup of the playing row under its new id: a provider the server has
  *  paused (30 s after a burst of refusals) is asked again once it is back, about 65 s in all. */
+private const val ADDON_RENEW_TIMEOUT_MS = 8_000L
 internal val RENEW_PLAYING_WAITS_MS = longArrayOf(0, 5_000, 10_000, 20_000, 30_000)
 
 /** The server forgot the media (a restart answers 404 or 410) or was not there for a moment. */

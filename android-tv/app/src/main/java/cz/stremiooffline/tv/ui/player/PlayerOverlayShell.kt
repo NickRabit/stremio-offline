@@ -70,10 +70,13 @@ const val TAG_OVERLAY_ROOT = "overlay_root"
 const val TAG_OVERLAY_SEEK_KEPT = "overlay_seek_kept"
 const val TAG_OVERLAY_TRACK_KEPT = "overlay_track_kept"
 const val TAG_OVERLAY_SOURCE_KEPT = "overlay_source_kept"
+const val TAG_OVERLAY_SOURCE_REPLACED = "overlay_source_replaced"
+/** Longer than the others: it comes while the picture is still loading. */
+const val SOURCE_REPLACED_MS = 8_000L
 const val TAG_OVERLAY_SLEPT = "overlay_slept"
 const val TAG_PLAYER_SKIP = "player_skip"
 
-private enum class KeptNotice { Seek, Track, Source, Slept }
+private enum class KeptNotice { Seek, Track, Source, Replaced, Slept }
 
 /**
  * The player overlay without an ExoPlayer: it owns the OSD visibility state, the 5 s auto-hide,
@@ -113,6 +116,8 @@ fun PlayerOverlayShell(
   overtaken: Int = 0,
   trackKept: Int = 0,
   sourceKept: Int = 0,
+  /** Bumped when a similar version plays in place of a source that is gone. */
+  sourceReplaced: Int = 0,
   /** A panel or the next-episode card is up: it owns the D-pad, Back and the auto-hide timer. */
   modal: Boolean = false,
   onTracks: () -> Unit = {},
@@ -280,6 +285,14 @@ fun PlayerOverlayShell(
       keptNotice = KeptNotice.Source
       delay(SEEK_KEPT_MS)
       if (keptNotice == KeptNotice.Source) keptNotice = null
+    }
+  }
+
+  LaunchedEffect(sourceReplaced) {
+    if (sourceReplaced > 0) {
+      keptNotice = KeptNotice.Replaced
+      delay(SOURCE_REPLACED_MS)
+      if (keptNotice == KeptNotice.Replaced) keptNotice = null
     }
   }
 
@@ -455,6 +468,7 @@ fun PlayerOverlayShell(
           when (notice) {
             KeptNotice.Track -> R.string.player_track_kept
             KeptNotice.Source -> R.string.player_source_kept
+            KeptNotice.Replaced -> R.string.player_source_replaced
             KeptNotice.Seek -> R.string.player_seek_restored
             KeptNotice.Slept -> R.string.player_slept
           },
@@ -468,6 +482,7 @@ fun PlayerOverlayShell(
             when (notice) {
               KeptNotice.Track -> TAG_OVERLAY_TRACK_KEPT
               KeptNotice.Source -> TAG_OVERLAY_SOURCE_KEPT
+              KeptNotice.Replaced -> TAG_OVERLAY_SOURCE_REPLACED
               KeptNotice.Seek -> TAG_OVERLAY_SEEK_KEPT
               KeptNotice.Slept -> TAG_OVERLAY_SLEPT
             },

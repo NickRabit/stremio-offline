@@ -428,6 +428,7 @@ export const sk: Catalog = {
   "player.seekRestored": "Nepodarilo sa preskočiť. Zostáva predchádzajúca pozícia.",
   "player.trackKept": "Stopu sa nepodarilo prepnúť. Zostáva pôvodná.",
   "player.sourceKept": "Zdroj sa nepodarilo spustiť. Pôvodný hrá ďalej.",
+  "player.sourceReplaced": "Pôvodný zdroj už nie je k dispozícii. Hrá podobná verzia.",
   "player.playbackFailed": "Prehrávanie zlyhalo: {details} ({type})",
   "player.sourceStoppedEarly": "Zdroj prestal posielať film pred jeho koncom.",
   "player.slowSource": "Načítanie trvá dlhšie ako zvyčajne.",

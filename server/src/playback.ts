@@ -2073,7 +2073,10 @@ export class PlaybackManager {
     // A refused copy says the probe and the capability list disagreed with the real decoder.
     // Which stream was to blame is unknowable from here, so both go through the encoder.
     const fits = session.quality === null || fitsQuality(session.info, session.quality);
-    const copyVideo = !session.copyRejected && fits && (native(caps)
+    // AVI stores no presentation times. A copied picture without them is never cut into segments, and
+    // times made up for it put the B-frames out of order, so it goes through the encoder.
+    const timed = !session.info?.container?.toLowerCase().split(",").includes("avi");
+    const copyVideo = !session.copyRejected && timed && fits && (native(caps)
       ? (video === "h264" || video === "hevc") && nativeVideoPlayable(session.info?.video, caps)
       : (video === "h264" && caps.h264 !== false) || (video === "hevc" && hevcPlayable(session.info?.video, caps)));
     const audioCapability = COPYABLE_AUDIO[audio];
