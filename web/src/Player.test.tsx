@@ -1746,6 +1746,69 @@ describe("Player source switching", () => {
     expect(host.querySelector(".player-error")).toBeNull();
   });
 
+  it("tries the same source again from the keyboard after a start that failed", async () => {
+    const serve = globalThis.fetch;
+    let starts = 0;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), "http://localhost").pathname;
+      if (path === "/api/playback" && init?.method === "POST" && (starts += 1) === 1) return Promise.resolve(json({ error: "x", messageKey: "err.sourceNotOpened" }, 400));
+      return serve(input, init);
+    }));
+    await render({ stream: addonRow({ sourceId: "addon-1", name: "4K" }) });
+    await settle();
+    expect(host.querySelector(".player-error")).not.toBeNull();
+    await act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "k", bubbles: true })); });
+    await settle();
+    expect(starts).toBe(2);
+    expect(host.querySelector(".player-error")).toBeNull();
+  });
+
+  it("leaves Space and the arrows to a control reached with Tab, and takes them back after a click", async () => {
+    await render();
+    const button = host.querySelector<HTMLButtonElement>(".player-settings-toggle")!;
+    const press = async (key: string, target: Element) => {
+      const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+      await act(async () => { target.dispatchEvent(event); });
+      return event.defaultPrevented;
+    };
+    await press("Tab", document.body);
+    button.focus();
+    expect(await press(" ", button)).toBe(false);
+    expect(document.activeElement).toBe(button);
+    expect(await press("k", button)).toBe(true);
+
+    await press("Tab", document.body);
+    const volume = host.querySelector<HTMLInputElement>('input[type="range"]')!;
+    volume.focus();
+    expect(await press("ArrowRight", volume)).toBe(false);
+
+    await act(async () => { button.dispatchEvent(new Event("pointerdown", { bubbles: true })); });
+    button.focus();
+    expect(await press(" ", button)).toBe(true);
+  });
+
+  it("sends a second track or quality choice only once the first one is answered", async () => {
+    sessionShape = { audioTracks: [{ index: 0, codec: "aac", channels: 2 }, { index: 1, codec: "aac", channels: 2 }] };
+    await render();
+    await openSettings();
+    let release!: () => void;
+    heldTrack = new Promise<void>((resolve) => { release = resolve; });
+    const choose = (label: string, value: string) => act(async () => {
+      const select = host.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!;
+      select.value = value;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await choose("Audio track", "1");
+    await choose("Quality", "720");
+    await flush();
+    expect(trackRequests).toHaveLength(1);
+    heldTrack = null;
+    await act(async () => { release(); });
+    await settle();
+    expect(trackRequests).toHaveLength(2);
+    expect(trackRequests[1]).toMatchObject({ quality: 720 });
+  });
+
   it("hands the asked-for position to the next source when the first never started", async () => {
     const playing = addonRow({ sourceId: "addon-1", name: "4K" });
     const other = addonRow({ sourceId: "addon-2", name: "1080p" });
@@ -4783,7 +4846,9 @@ describe("Player chapters, segments and next episode", () => {
     await render();
     await openSettings();
     await click(host.querySelector<HTMLButtonElement>(".player-settings-row")!);
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Back to playback settings");
     await click(host.querySelector<HTMLButtonElement>('button[aria-label="Back to playback settings"]')!);
+    expect(document.activeElement).toBe(host.querySelector(".player-settings-row"));
     expect(host.querySelector(".player-chapters")).toBeNull();
     expect(host.querySelector('select[aria-label="Speed"]')).not.toBeNull();
 

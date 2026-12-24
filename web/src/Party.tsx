@@ -144,6 +144,8 @@ export function PartyProvider({ account, child, enabled, onOpen, onNotify, child
   notifyRef.current = onNotify;
   /** The title a player here was opened for, or is about to be. */
   const opened = useRef<LiveTitle | null>(null);
+  /** The revision this device is changing the title from; the player here already has the new one. */
+  const changing = useRef<number | null>(null);
   const openedAt = useRef(-Infinity);
   const actedAt = useRef(-Infinity);
   const firstView = useRef<((here: boolean) => void) | null>(null);
@@ -158,6 +160,7 @@ export function PartyProvider({ account, child, enabled, onOpen, onNotify, child
     firstView.current?.(false);
     firstView.current = null;
     opened.current = null;
+    changing.current = null;
     setId(null); setParty(null); setFollowing(false); setCode(null); setNotice(""); setAliases([]);
   }, [account]);
 
@@ -230,6 +233,11 @@ export function PartyProvider({ account, child, enabled, onOpen, onNotify, child
         const first = firstView.current;
         firstView.current = null;
         if (first) { opened.current = next.own.title; first(true); return; }
+        if (changing.current !== null && next.timeline.revision > changing.current) {
+          changing.current = null;
+          opened.current = next.own.title;
+          return;
+        }
         if (followingRef.current && !sameTitle(opened.current, next.own.title)) open(next);
       },
       lost: () => setConnected(false),
@@ -271,17 +279,19 @@ export function PartyProvider({ account, child, enabled, onOpen, onNotify, child
   const start = async (request: PartyRequest): Promise<boolean> => {
     const now = partyRef.current;
     if (now?.host) {
+      changing.current = now.timeline.revision;
       try {
         await api.changeParty(now.id, { revision: now.timeline.revision, title: request.title, ...(request.source ? { source: request.source } : {}), position: request.position })
           .catch((failure: unknown) => {
             if (!request.fallback || !(failure instanceof ApiError) || failure.messageKey !== "err.partyTitle") throw failure;
             return api.changeParty(now.id, { revision: now.timeline.revision, title: request.fallback, position: request.position });
           });
-        opened.current = request.title;
+        // Only until the server has said what this account calls it.
+        if (changing.current !== null) opened.current = request.title;
         openedAt.current = performance.now();
         setFollowing(true);
         return true;
-      } catch (failure) { notifyRef.current(describeError(failure)); return false; }
+      } catch (failure) { changing.current = null; notifyRef.current(describeError(failure)); return false; }
     }
     // Another device of this account may already be in one; joining it is what is usually meant.
     const elsewhere = (await api.parties().catch(() => ({ parties: [] }))).parties.find((entry) => !entry.here);
