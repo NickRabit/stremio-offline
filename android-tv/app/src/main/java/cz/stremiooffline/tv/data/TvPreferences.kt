@@ -29,11 +29,20 @@ open class TvPreferences(context: Context) {
       prefs.edit().putFloat(KEY_PLAYBACK_SPEED, value).apply()
     }
 
-  /** Night audio: off until the viewer turns it on in the player, then kept on this device. */
-  open var nightAudio: Boolean
-    get() = prefs.getBoolean(KEY_NIGHT_AUDIO, false)
+  /**
+   * The player's two sound switches, kept on this device. Until 0.8.31 they were one, Night audio:
+   * a switch nobody has touched since takes its value, so a TV that had it on sounds the same.
+   */
+  open var dialogueBoost: Boolean
+    get() = prefs.getBoolean(KEY_DIALOGUE_BOOST, prefs.getBoolean(KEY_NIGHT_AUDIO, false))
     set(value) {
-      prefs.edit().putBoolean(KEY_NIGHT_AUDIO, value).apply()
+      prefs.edit().putBoolean(KEY_DIALOGUE_BOOST, value).apply()
+    }
+
+  open var loudnessLevel: Boolean
+    get() = prefs.getBoolean(KEY_LOUDNESS_LEVEL, prefs.getBoolean(KEY_NIGHT_AUDIO, false))
+    set(value) {
+      prefs.edit().putBoolean(KEY_LOUDNESS_LEVEL, value).apply()
     }
 
   open var pictureFill: Boolean
@@ -229,7 +238,10 @@ open class TvPreferences(context: Context) {
     const val FILE = "stremio_offline_tv_prefs"
     const val KEY_PREFER_CONVERSION = "prefer_conversion"
     const val KEY_PLAYBACK_SPEED = "playback_speed"
+    /** Only read, for the two switches that replaced it. */
     const val KEY_NIGHT_AUDIO = "night_audio"
+    const val KEY_DIALOGUE_BOOST = "dialogue_boost"
+    const val KEY_LOUDNESS_LEVEL = "loudness_level"
     const val KEY_PICTURE_FILL = "picture_fill"
     const val KEY_PICTURE_ZOOM = "picture_zoom"
     const val KEY_IDLE_SCREEN_MINUTES = "idle_screen_minutes"

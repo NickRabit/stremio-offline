@@ -15,7 +15,7 @@ import { localCopySummary } from "../library-file-facts.js";
 import type { LibraryMetaStore } from "../library-meta-store.js";
 import { mediaResources, ResourceError, safeSourceText, type ResourceOwner } from "../media-resources.js";
 import { readMediaBytes } from "../media-playlist.js";
-import { composePerson, personCredits, searchPeople } from "../person-filmography.js";
+import { composePerson, personCredits, searchPeople, type OwnershipPerson } from "../person-filmography.js";
 import type { MediaInfo } from "../probe.js";
 import { isRemoteMediaStream } from "../media-server-reference.js";
 import type { MediaServerSources } from "../media-server-sources.js";
@@ -59,7 +59,7 @@ export interface CatalogDeps extends RouteContext {
   ownedTitles(viewer: Viewer): ReadonlySet<string>;
   /** `${type}:${tmdbId}` of the titles on the media-server libraries this request may see that
    *  list the person by this name; a library that fails adds nothing. */
-  remoteOwnedTitles?(req: express.Request, name: string, signal: AbortSignal): Promise<ReadonlySet<string>>;
+  remoteOwnedTitles?(req: express.Request, person: OwnershipPerson, signal: AbortSignal): Promise<ReadonlySet<string>>;
   /** What ffprobe read out of each copy, and the languages of the subtitle files beside it. A
    *  copy not read yet is missing, and is read behind the answer for the next one. */
   localCopyFacts(copies: ReadonlyArray<{ key: string; size: number; modified: string }>): Promise<Map<string, { info: MediaInfo; subtitleSidecars: Array<string | undefined> }>>;
@@ -424,7 +424,7 @@ export function registerCatalogRoutes(app: express.Application, deps: CatalogDep
         throw new AppError("The filmography could not be loaded.", "err.personLookupFailed", 502);
       }
       const remote = deps.remoteOwnedTitles
-        ? await deps.remoteOwnedTitles(req, lookup.credits.name, disconnect.signal)
+        ? await deps.remoteOwnedTitles(req, lookup.credits, disconnect.signal)
         : undefined;
       if (disconnect.signal.aborted) return;
       requireAccess(req);

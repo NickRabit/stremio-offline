@@ -62,7 +62,8 @@ fun embeddedRowTag(index: Int) = "tracks_sub_e$index"
 fun addonRowTag(index: Int) = "tracks_sub_a$index"
 const val TagSubtitleOffRow = "tracks_sub_off"
 const val TagSubtitleMoreRow = "tracks_sub_more"
-const val TagNightAudioRow = "tracks_night_audio"
+const val TagDialogueBoostRow = "tracks_dialogue_boost"
+const val TagLoudnessLevelRow = "tracks_loudness_level"
 
 /** The panel's "no value" mark, drawn wherever a value could not be read. */
 const val DIAGNOSTIC_UNKNOWN = "—"
@@ -97,12 +98,12 @@ internal fun tracksEntry(
 
 /**
  * The row's place in the lazy list: the audio section (its rows, or the one dash row when there is
- * no audio, then Night audio), the subtitle section (Off, then embedded, then addon), then the
- * delay row.
+ * no audio, then the two sound switches), the subtitle section (Off, then embedded, then addon),
+ * then the delay row.
  */
 internal fun tracksRowIndex(entry: TracksEntry, audioCount: Int, embeddedCount: Int): Int {
   val audioRows = if (audioCount == 0) 1 else audioCount
-  val offIndex = 3 + audioRows
+  val offIndex = 4 + audioRows
   val embeddedStart = offIndex + 1
   val addonStart = embeddedStart + embeddedCount
   return when (entry) {
@@ -205,10 +206,12 @@ fun PlayerTracksPanel(
   onDelay: (Double) -> Unit,
   onClose: () -> Unit,
   initialFocus: FocusRequester? = null,
-  nightAudio: Boolean = false,
-  /** The sound goes to the amplifier untouched, so the switch would change nothing: the row says so. */
-  nightAudioHeld: Boolean = false,
-  onNightAudio: () -> Unit = {},
+  dialogueBoost: Boolean = false,
+  loudnessLevel: Boolean = false,
+  /** The sound goes to the amplifier untouched, so the switches would change nothing: their rows say so. */
+  soundHeld: Boolean = false,
+  onDialogueBoost: () -> Unit = {},
+  onLoudnessLevel: () -> Unit = {},
   preferredOnly: Boolean = false,
   preferred: String? = null,
   second: String? = null,
@@ -319,15 +322,24 @@ fun PlayerTracksPanel(
         }
       }
 
-      item(key = "night-audio") {
-        val value = stringResource(if (nightAudio) R.string.tv_on else R.string.tv_off)
-        val note = stringResource(if (nightAudioHeld) R.string.tv_night_audio_passthrough else R.string.tv_night_audio_note)
-        PanelOption(
-          text = stringResource(R.string.tv_night_audio),
-          supportingText = "$value · $note",
-          selected = nightAudio,
-          onClick = onNightAudio,
-          modifier = Modifier.testTag(TagNightAudioRow),
+      item(key = "dialogue-boost") {
+        SoundSwitchRow(
+          text = stringResource(R.string.player_dialogue_boost),
+          note = stringResource(R.string.tv_dialogue_boost_note),
+          on = dialogueBoost,
+          held = soundHeld,
+          onClick = onDialogueBoost,
+          modifier = Modifier.testTag(TagDialogueBoostRow),
+        )
+      }
+      item(key = "loudness-level") {
+        SoundSwitchRow(
+          text = stringResource(R.string.player_loudness_level),
+          note = stringResource(R.string.tv_loudness_level_note),
+          on = loudnessLevel,
+          held = soundHeld,
+          onClick = onLoudnessLevel,
+          modifier = Modifier.testTag(TagLoudnessLevelRow),
         )
       }
 
@@ -402,22 +414,37 @@ fun PlayerTracksPanel(
         }
       }
 
-      if (autoSyncLine != null) {
-        item(key = "autoSync") {
-          AutoSyncRow(
-            line = autoSyncLine,
-            onUndo = onUndoAutoSync?.let { undo ->
-              {
-                if (delayEnabled) runCatching { delayFocus.requestFocus() }
-                undo()
-              }
-            },
-          )
+      // One item, so the delay row is laid out whenever the row that hands focus to it is.
+      item(key = "timing") {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          if (autoSyncLine != null) {
+            AutoSyncRow(
+              line = autoSyncLine,
+              onUndo = onUndoAutoSync?.let { undo ->
+                {
+                  if (delayEnabled) runCatching { delayFocus.requestFocus() }
+                  undo()
+                }
+              },
+            )
+          }
+          DelayRow(delay = delay, enabled = delayEnabled, onDelay = onDelay, focusRequester = delayFocus)
         }
       }
-      item(key = "delay") { DelayRow(delay = delay, enabled = delayEnabled, onDelay = onDelay, focusRequester = delayFocus) }
     }
   }
+}
+
+@Composable
+private fun SoundSwitchRow(text: String, note: String, on: Boolean, held: Boolean, onClick: () -> Unit, modifier: Modifier) {
+  val value = stringResource(if (on) R.string.tv_on else R.string.tv_off)
+  PanelOption(
+    text = text,
+    supportingText = "$value · ${if (held) stringResource(R.string.tv_sound_passthrough) else note}",
+    selected = on,
+    onClick = onClick,
+    modifier = modifier,
+  )
 }
 
 @Composable

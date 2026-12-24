@@ -421,9 +421,11 @@ tv.forceConversionNote
 player.speed
 player.speedNormal
 tv.speedHeld
-tv.nightAudio
-tv.nightAudioNote
-tv.nightAudioPassthrough
+player.dialogueBoost
+tv.dialogueBoostNote
+player.loudnessLevel
+tv.loudnessLevelNote
+tv.soundPassthrough
 tv.fillScreenNote
 tv.preferConversion
 tv.preferConversionNote

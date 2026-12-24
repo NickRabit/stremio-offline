@@ -2299,7 +2299,10 @@ const tvAddonTitleArtwork = async (key: string, role: "poster" | "background") =
   return (await resolveArtworkFile(located, store.libraries(), artworks.directory))?.path;
 };
 const catalogPages = new CatalogPageCache();
-const remoteOwnership = createRemoteOwnership({ tmdbOf: (kind, imdb) => tmdbIds.tmdbOf(kind, imdb) });
+const remoteOwnership = createRemoteOwnership({
+  tmdbOf: (kind, imdb) => tmdbIds.tmdbOf(kind, imdb),
+  imdbOf: (kind, tmdbId) => tmdbIds.imdbOf(kind, tmdbId),
+});
 registerCatalogRoutes(app, {
   ...routeContext, tmdbProvider, cachedMeta, prefsOf, libraryTarget, ownerOf, trackMedia, libraryKey, nestedHidden, connectivity,
   catalogPages,
@@ -2317,13 +2320,14 @@ registerCatalogRoutes(app, {
       .map(([, record]) => record);
     return ownedTitleKeys(records, (kind, imdb) => tmdbIds.tmdbOf(kind, imdb));
   },
-  remoteOwnedTitles: (req, name, signal) => {
+  remoteOwnedTitles: (req, credits, signal) => {
     const authority = authorityOf(req);
     return remoteOwnership({
       id: authority.actor.id,
       libraries: (abort) => mediaServers.visibleLibraries(authority, abort),
       titlesWithPerson: (libraryId, person, abort) => mediaServers.titlesWithPerson(authority, libraryId, person, abort),
-    }, name, signal);
+      heldTitles: (libraryId, titles, abort) => mediaServers.heldTitles(authority, libraryId, titles, abort),
+    }, credits, signal);
   },
   localCopyFacts,
   // The same two reads, and for the same reason: only the last walk of a library is needed to

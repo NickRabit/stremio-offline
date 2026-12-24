@@ -37,8 +37,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * Night audio as the remote reaches it: a row under the audio tracks that switches the player's
- * own processor, is kept on this device, and says when the sound bypasses it.
+ * Boost dialogue and Even out loudness as the remote reaches them: two rows under the audio tracks
+ * that switch the player's own processor, are kept on this device, and say when the sound bypasses it.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w960dp-h540dp-xhdpi")
@@ -86,7 +86,7 @@ class PlayerNightAudioTest {
   }
 
   /** Play, then Right twice is Tracks; the panel opens on the audio in use, two rows above. */
-  private fun openNightAudioRow() {
+  private fun openDialogueRow() {
     press(Key.DirectionRight)
     press(Key.DirectionRight)
     compose.onNodeWithTag(TAG_OSD_TRACKS).assertIsFocused()
@@ -94,49 +94,81 @@ class PlayerNightAudioTest {
     compose.onNodeWithTag(audioRowTag(0)).assertIsFocused()
     press(Key.DirectionDown)
     press(Key.DirectionDown)
-    compose.onNodeWithTag(TagNightAudioRow).assertIsFocused()
+    compose.onNodeWithTag(TagDialogueBoostRow).assertIsFocused()
+  }
+
+  private fun assertSound(boost: Boolean, level: Boolean) {
+    assertEquals("dialogue boost in the player", boost, processor!!.dialogueBoost)
+    assertEquals("loudness in the player", level, processor!!.loudnessLevel)
+    val kept = TvPreferences(context)
+    assertEquals("dialogue boost kept", boost, kept.dialogueBoost)
+    assertEquals("loudness kept", level, kept.loudnessLevel)
+    compose.onNodeWithTag(TagDialogueBoostRow).assertTextContains(if (boost) "On · " else "Off · ", substring = true)
+    compose.onNodeWithTag(TagLoudnessLevelRow).assertTextContains(if (level) "On · " else "Off · ", substring = true)
   }
 
   @Test
-  fun `night audio is off on a new device and the player's processor passes sound unchanged`() {
+  fun `both switches are off on a new device and the processor stays out of the player`() {
     mount()
 
-    assertFalse(processor!!.enabled)
-    openNightAudioRow()
-    compose.onNodeWithTag(TagNightAudioRow).assertTextContains("Off", substring = true)
-    compose.onNodeWithTag(TagNightAudioRow).assertTextContains("Quieter loud scenes, clearer dialogue.", substring = true)
+    assertNull(enabledNightAudio(processor))
+    openDialogueRow()
+    assertSound(boost = false, level = false)
+    compose.onNodeWithTag(TagDialogueBoostRow).assertTextContains("Boost dialogue")
+    compose.onNodeWithTag(TagLoudnessLevelRow).assertTextContains("Even out loudness")
   }
 
   @Test
-  fun `OK turns night audio on in the running player and the device keeps it`() {
+  fun `OK turns each switch on and off by itself and focus stays on its row`() {
     mount()
-    val offProcessor = processor!!
-    openNightAudioRow()
+    val first = processor!!
+    openDialogueRow()
 
     press(Key.DirectionCenter)
+    assertSound(boost = true, level = false)
+    assertNotSame(first, processor)
+    compose.onNodeWithTag(TagDialogueBoostRow).assertIsFocused()
 
-    assertTrue(processor!!.enabled)
-    assertNotSame(offProcessor, processor)
-    assertEquals(2, processors.size)
-    assertTrue(TvPreferences(context).nightAudio)
-    compose.onNodeWithTag(TagNightAudioRow).assertTextContains("On", substring = true)
-    // The panel stays open on the row, so a second press can take it back at once.
-    compose.onNodeWithTag(TagNightAudioRow).assertIsFocused()
-
+    press(Key.DirectionDown)
+    compose.onNodeWithTag(TagLoudnessLevelRow).assertIsFocused()
     press(Key.DirectionCenter)
-    assertFalse(processor!!.enabled)
-    assertNotSame(offProcessor, processor)
-    assertEquals(3, processors.size)
-    assertFalse(TvPreferences(context).nightAudio)
+    assertSound(boost = true, level = true)
+    compose.onNodeWithTag(TagLoudnessLevelRow).assertIsFocused()
+
+    press(Key.DirectionUp)
+    compose.onNodeWithTag(TagDialogueBoostRow).assertIsFocused()
+    press(Key.DirectionCenter)
+    assertSound(boost = false, level = true)
+
+    press(Key.DirectionDown)
+    press(Key.DirectionCenter)
+    assertSound(boost = false, level = false)
+    // Every press builds a new player with a processor of its own.
+    assertEquals(5, processors.toSet().size)
   }
 
   @Test
-  fun `the night audio processor joins the sink only while night audio is enabled`() {
-    val off = NightAudioProcessor()
-    val on = NightAudioProcessor().apply { enabled = true }
+  fun `a device that had night audio on starts with both switches on`() {
+    context.getSharedPreferences(TvPreferences.FILE, Context.MODE_PRIVATE)
+      .edit().putBoolean(TvPreferences.KEY_NIGHT_AUDIO, true).commit()
 
-    assertNull(enabledNightAudio(off))
-    assertSame(on, enabledNightAudio(on))
+    mount()
+    openDialogueRow()
+    assertSound(boost = true, level = true)
+
+    // Turning one off leaves the other as night audio had it.
+    press(Key.DirectionCenter)
+    assertSound(boost = false, level = true)
+  }
+
+  @Test
+  fun `the processor joins the sink while either switch is on`() {
+    val boost = NightAudioProcessor().apply { dialogueBoost = true }
+    val level = NightAudioProcessor().apply { loudnessLevel = true }
+
+    assertNull(enabledNightAudio(NightAudioProcessor()))
+    assertSame(boost, enabledNightAudio(boost))
+    assertSame(level, enabledNightAudio(level))
     assertNull(enabledNightAudio(null))
   }
 
@@ -148,19 +180,21 @@ class PlayerNightAudioTest {
   }
 
   @Test
-  fun `the next film starts with night audio already on`() {
-    TvPreferences(context).nightAudio = true
+  fun `the next film starts with the switch the viewer left on`() {
+    TvPreferences(context).loudnessLevel = true
 
     mount()
 
-    assertTrue(processor!!.enabled)
+    assertTrue(processor!!.loudnessLevel)
+    assertFalse(processor!!.dialogueBoost)
   }
 
   @Test
-  fun `the subtitle rows are still reached below the new row`() {
+  fun `the subtitle rows are still reached below the switches`() {
     mount()
-    openNightAudioRow()
+    openDialogueRow()
 
+    press(Key.DirectionDown)
     press(Key.DirectionDown)
 
     compose.onNodeWithTag(TagSubtitleOffRow).assertIsFocused()
@@ -168,15 +202,15 @@ class PlayerNightAudioTest {
 
   @Test
   fun `a panel opened on a subtitle lands on that subtitle, not one row off`() {
-    // No audio tracks: the entry row is the embedded subtitle in use, below Night audio.
-    assertEquals(4, tracksRowIndex(TracksEntry.Off, audioCount = 0, embeddedCount = 1))
-    assertEquals(5, tracksRowIndex(TracksEntry.Embedded(0), audioCount = 0, embeddedCount = 1))
-    assertEquals(5, tracksRowIndex(TracksEntry.Off, audioCount = 2, embeddedCount = 1))
+    // No audio tracks: the entry row is the embedded subtitle in use, below the sound switches.
+    assertEquals(5, tracksRowIndex(TracksEntry.Off, audioCount = 0, embeddedCount = 1))
+    assertEquals(6, tracksRowIndex(TracksEntry.Embedded(0), audioCount = 0, embeddedCount = 1))
+    assertEquals(6, tracksRowIndex(TracksEntry.Off, audioCount = 2, embeddedCount = 1))
     assertEquals(1, tracksRowIndex(TracksEntry.Audio(0), audioCount = 2, embeddedCount = 1))
   }
 
   @Test
-  fun `passthrough sound says night audio cannot reach it`() {
+  fun `passthrough sound says neither switch can reach it`() {
     compose.setContent {
       PlayerTracksPanel(
         audioTracks = emptyList(),
@@ -191,13 +225,15 @@ class PlayerNightAudioTest {
         onSubtitle = {},
         onDelay = {},
         onClose = {},
-        nightAudio = true,
-        nightAudioHeld = true,
+        dialogueBoost = true,
+        soundHeld = true,
       )
     }
 
-    compose.onNodeWithTag(TagNightAudioRow)
-      .assertTextContains("The sound goes to the amplifier unchanged, so night audio cannot change it.", substring = true)
+    for ((row, value) in listOf(TagDialogueBoostRow to "On", TagLoudnessLevelRow to "Off")) {
+      compose.onNodeWithTag(row)
+        .assertTextContains("$value · The sound goes to the amplifier unchanged, so this cannot adjust it.")
+    }
   }
 
   @Test
@@ -206,7 +242,7 @@ class PlayerNightAudioTest {
     assertTrue(soundPassesThrough(PlaybackMode.Direct, copyAudio = true, codec = "eac3", capabilities = caps))
     // The server remuxes and copies the audio: the bitstream still goes out untouched.
     assertTrue(soundPassesThrough(PlaybackMode.Remux, copyAudio = true, codec = "ac3", capabilities = caps))
-    // The server converted the audio to AAC: the TV decodes it, so night audio works.
+    // The server converted the audio to AAC: the TV decodes it, so the switches work.
     assertFalse(soundPassesThrough(PlaybackMode.Transcode, copyAudio = false, codec = "eac3", capabilities = caps))
     assertFalse(soundPassesThrough(PlaybackMode.Direct, copyAudio = true, codec = "aac", capabilities = caps))
     assertFalse(soundPassesThrough(PlaybackMode.Direct, copyAudio = true, codec = null, capabilities = caps))

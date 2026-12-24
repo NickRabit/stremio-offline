@@ -77,7 +77,7 @@ class Eac3LayoutAudioSink(
 /**
  * Media3's own renderers on the sink [DefaultRenderersFactory.buildAudioSink] builds (Media3
  * 1.11.1), wrapped in [Eac3LayoutAudioSink], with [nightAudio] in front of the speed stage while
- * it is on.
+ * either of its switches is on.
  */
 @OptIn(UnstableApi::class)
 class TvRenderersFactory(
