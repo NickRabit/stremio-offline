@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api } from "./api";
+import { api, ApiError } from "./api";
 import {
   CatalogSearchStartNotFound,
   catalogSearchHasMore,
@@ -8,7 +8,7 @@ import {
   runCatalogSearch,
   type CatalogSearchCursor,
 } from "./catalog-search-session";
-import { browseMembers, catalogRefKey, effectiveGenre, genreOptions, refOf, type BrowseCatalog } from "./catalog-picker-model";
+import { browseMembers, catalogRefKey, declaresPaging, effectiveGenre, genreOptions, refOf, type BrowseCatalog } from "./catalog-picker-model";
 import type { SearchScope } from "./search-scope";
 import type { Meta } from "./types";
 
@@ -235,9 +235,18 @@ export function useCatalogLoader(options: CatalogLoaderOptions): CatalogLoader {
         if (stale()) return;
         const previous = reset ? [] : itemsRef.current;
         const seen = new Set(previous.map((item) => JSON.stringify([item.type, item.id])));
-        const fresh = pages.map((page, index) => {
-          if (page.status === "rejected") return [];
+        // An addon that never declared paging may refuse the second page; that is its end, not a fault.
+        const ends = pages.map((page, index) => {
           const member = pending[index]!;
+          return page.status === "rejected" && Boolean(browseOffsets.current.get(member.type)) && !declaresPaging(member)
+            && page.reason instanceof ApiError && page.reason.messageKey === "err.addonHttp";
+        });
+        const fresh = pages.map((page, index) => {
+          const member = pending[index]!;
+          if (page.status === "rejected") {
+            if (ends[index]) browseOffsets.current.set(member.type, null);
+            return [];
+          }
           const items = page.value.flatMap((meta) => {
             const item = meta.type ? meta : { ...meta, type: member.type };
             const key = JSON.stringify([item.type, item.id]);
@@ -256,7 +265,8 @@ export function useCatalogLoader(options: CatalogLoaderOptions): CatalogLoader {
         updateItems([...previous, ...appended]);
         optionsRef.current.onItems(appended, catalog!.addonKey);
         setHasMore(members.some((member) => browseOffsets.current.get(member.type) !== null));
-        const failure = pages.find((page) => page.status === "rejected");
+        const failure = pages.find((page, index): page is PromiseRejectedResult =>
+          page.status === "rejected" && !ends[index]);
         if (failure) {
           setPageFailed(true);
           optionsRef.current.onError(failure.reason);

@@ -130,6 +130,7 @@ import { AddonLogo } from "./AddonLogo";
 import { CatalogFilters, consumePickerFocusReturn } from "./CatalogFilters";
 import { FilterTabs } from "./FilterTabs";
 import { catalogTypeTag } from "./catalog-labels";
+import { CatalogTile, catalogTileKey, progressByTile, type CatalogTileActions } from "./CatalogTile";
 import { ScopePicker } from "./ScopePicker";
 import {
   browseMembers,
@@ -793,7 +794,8 @@ export function App() {
       await loadBrowse(browsePath);
     } catch (error) { fail(error); }
   };
-  const inWatchlist = (type?: string, id?: string) => Boolean(id && watchlist.some((item) => item.key === `${type ?? "movie"}:${id}`));
+  const watchlistKeys = useMemo(() => new Set(watchlist.map((item) => item.key)), [watchlist]);
+  const inWatchlist = (type?: string, id?: string) => Boolean(id && watchlistKeys.has(`${type ?? "movie"}:${id}`));
   /** `addonKey` is the add-on the title came from, picked as its playback position picks it, so
    *  that add-on's Home switch can hide the star. */
   const toggleWatchlist = async (item: Meta, addonKey?: string) => {
@@ -3228,9 +3230,7 @@ export function App() {
     if (orderChangedRef.current && streamSort === defaultStreamSort) orderChangedRef.current = false;
   }, [sourceRows, localStreams, pendingSources, localLoading, remoteLoading, playerOpen, watchedSourceKey, streamSort, defaultStreamSort, defaultRuleId, homeStreamSort]);
 
-  const catalogProgress = (item: Meta) => resume.find((entry) => item.type === "series"
-    ? entry.series?.id === item.id
-    : entry.key === `${item.type || "movie"}:${item.id}`);
+  const tileProgress = useMemo(() => progressByTile(resume), [resume]);
   const forgetCatalogWatched = async (entry: ProgressEntry) => {
     setMenuFor(null);
     try { await api.forgetProgress(entry.key, { unwatched: true }); setResume(await api.progressList()); }
@@ -3351,6 +3351,20 @@ export function App() {
     }
     void openMeta(item);
   };
+  const latestTileActions = useRef<CatalogTileActions>(undefined!);
+  latestTileActions.current = {
+    open: (item) => { if (submittedQuery) actOnSearch(submittedQuery); openCatalogItem(item); },
+    menu: setMenuFor,
+    favorite: (item) => void toggleWatchlist(item, panelAddonKey()),
+    forget: (entry) => void forgetCatalogWatched(entry),
+  };
+  // Stable, so typing in the search field does not draw every tile again.
+  const catalogTileActions = useRef<CatalogTileActions>({
+    open: (item) => latestTileActions.current.open(item),
+    menu: (key) => latestTileActions.current.menu(key),
+    favorite: (item) => latestTileActions.current.favorite(item),
+    forget: (entry) => latestTileActions.current.forget(entry),
+  }).current;
   const openMeta = async (item: Meta, resume?: ResumeTarget["episode"]) => {
     let request = beginSourcesRequest();
     dropTitleSourcesWork();
@@ -5111,27 +5125,11 @@ export function App() {
             }}>
               <ArtworkProximity scroller={gridRef}>
               {visibleItems.map((item) => {
-                const klic = `${item.type || "movie"}:${item.id}`;
-                const postup = catalogProgress(item);
-                const vSeznamu = inWatchlist(item.type, item.id);
+                const key = catalogTileKey(item);
                 const mixedType = !submittedQuery && currentCatalog?.[browseMembers] ? catalogTypeTag(item.type) : null;
                 const metadata = [item.releaseInfo || item.year, mixedType, submittedQuery ? (item.sources ?? [item.addonName]).filter(Boolean).join(", ") : null].filter(Boolean).join(" · ") || catalogTypeTag(item.type);
-                return <button key={klic} data-catalog-key={klic} className={`poster-card ${selected?.id === item.id ? "selected" : ""} ${menuFor === klic ? "menu-open" : ""}`} aria-haspopup="menu" aria-expanded={menuFor === klic} onClick={() => { if (submittedQuery) actOnSearch(submittedQuery); openCatalogItem(item); }}
-                  // The tile is the button, so its menu cannot be one; the keyboard opens it the way a desktop opens any context menu.
-                  onKeyDown={(event) => { if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) { event.preventDefault(); setMenuFor(menuFor === klic ? null : klic); } }}>
-                  <span className="poster-wrap">
-                    <TileArt shape={settings.catalogTileShape} poster={item.poster} wide={item.background} fallback={<div className="poster-fallback"><Film/></div>}/>
-                    {vSeznamu && <i className="fav-mark"><Star/></i>}
-                    {postup && !postup.pending && <i className="resume-bar"><i style={{ width: `${Math.min(100, Math.round(postup.position / (postup.duration || 1) * 100))}%` }}/></i>}
-                    <span className="browse-menu" onClick={(event) => { event.stopPropagation(); setMenuFor(menuFor === klic ? null : klic); }}><MoreVertical/></span>
-                  </span>
-                  <strong>{item.name}</strong>
-                  <small title={metadata}>{metadata}</small>
-                  {menuFor === klic && <TileMenu onClose={() => setMenuFor(null)}>
-                    <button onClick={() => { setMenuFor(null); void toggleWatchlist(item, panelAddonKey()); }}><Star/> {t(vSeznamu ? "favorite.remove" : "favorite.add")}</button>
-                    {postup && <button onClick={() => void forgetCatalogWatched(postup)}><RotateCcw/> {t("library.markUnwatched")}</button>}
-                  </TileMenu>}
-                </button>;
+                return <CatalogTile key={key} item={item} shape={settings.catalogTileShape} metadata={metadata} favorite={watchlistKeys.has(key)} progress={tileProgress.get(key)}
+                  selected={selected?.id === item.id} menuOpen={menuFor === key} actions={catalogTileActions}/>;
               })}
               {hasMore && !(pageFailed && !items.length) && <div className="load-more">{loadingMore ? <span>{t("common.loadingMore")}</span> : <button onClick={() => void loadPage(false)}>{t(pageFailed ? "common.retry" : "common.loadMore")}</button>}</div>}
               </ArtworkProximity>

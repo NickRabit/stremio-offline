@@ -179,7 +179,7 @@ beforeEach(() => {
     if (path.startsWith("/api/progress")) {
       if (method === "POST") progressBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
       if (method === "POST" || method === "DELETE") return new Response(null, { status: 204 });
-      return json(null);
+      return json(path === "/api/progress" ? [] : null);
     }
     if (path === "/api/playback" && method === "POST") {
       playbackBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
