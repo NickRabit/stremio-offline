@@ -2590,6 +2590,8 @@ export function App() {
     pendingSeriesFocus.current = null;
     setLocalDetail(null);
     setOpenSeries(null);
+    // The library mounts again: a media-server item opened earlier would open over this folder.
+    setRemoteTarget(null);
     const folder = parentFolder(target);
     if (folder !== browsePath) folderScroll.leave();
     setBrowsePath(folder);
