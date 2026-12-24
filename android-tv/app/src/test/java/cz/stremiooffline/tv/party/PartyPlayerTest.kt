@@ -223,6 +223,11 @@ class PartyPlayerTest {
 
   private fun pass(ms: Long) = repeat((ms / 50).toInt()) { step(50) }
   private fun place() = compose.runOnUiThread<Double> { player.currentPosition / 1000.0 }
+  /** A picture may start up to 0.4 s behind and catches up only once it has settled, by playing faster. */
+  private fun getsInStep() {
+    pass(3_000)
+    until("in step") { player.isPlaying && abs(player.currentPosition / 1000.0 - api.now()) <= 0.3 }
+  }
   private fun plays() = compose.runOnUiThread<Boolean> { player.isPlaying }
   private fun speed() = compose.runOnUiThread<Float> { player.playbackParameters.speed }
   private fun key(key: Key) { compose.onRoot().performKeyInput { pressKey(key) }; pass(100) }
@@ -323,8 +328,7 @@ class PartyPlayerTest {
     together()
     compose.runOnUiThread { api.change(state = "playing", position = 1200.0) }
     until("runs there") { player.isPlaying && player.currentPosition > 1_200_000 }
-    pass(3_000)
-    assertEquals(api.now(), place(), 0.3)
+    getsInStep()
     compose.runOnUiThread { api.change(state = "waiting", position = api.now()) ; api.party = api.party.copy(waitingFor = listOf("Ann")); api.change() }
     until("waits") { !player.playWhenReady }
     compose.onNodeWithTag(TagPartySays).assertExists()
@@ -372,8 +376,7 @@ class PartyPlayerTest {
     assertEquals(PartyStatus.Apart, api.statuses.last())
     key(Key.MediaPlayPause)
     until("is back") { player.isPlaying && abs(player.currentPosition / 1000.0 - api.now()) < 0.5 }
-    pass(3_000)
-    assertEquals(api.now(), place(), 0.3)
+    getsInStep()
     assertEquals(emptyList<PartyCommand>(), api.commands)
   }
 
@@ -402,8 +405,7 @@ class PartyPlayerTest {
     compose.runOnUiThread { api.commands.clear() }
     switchSource()
     until("is back") { player.isPlaying && abs(player.currentPosition / 1000.0 - api.now()) < 0.5 }
-    pass(3_000)
-    assertEquals(api.now(), place(), 0.3)
+    getsInStep()
     assertEquals(emptyList<PartyCommand>(), api.commands)
   }
 
