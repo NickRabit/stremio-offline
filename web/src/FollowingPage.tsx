@@ -26,7 +26,9 @@ interface FollowingPageProps {
   onRememberDownloadSourceProfile?: (profileId: string | null) => Promise<void>;
   onRememberFollowSourceProfile?: (profileId: string | null) => Promise<void>;
   onChanged: (id: string, follow: FollowView | null) => void;
-  onOpenSeries: (item: { type: string; id: string; name: string; poster?: string }) => void;
+  onOpenSeries: (item: { type: string; id: string; name: string; poster?: string; season?: number; episode?: number }) => void;
+  /** A title opened from here lies over the page. */
+  covered?: boolean;
   onNotify: (text: string) => void;
   /** Only an administrator may delete library files, so only they see retention. */
   canRetain?: boolean;
@@ -64,14 +66,27 @@ const stateLabel = (state: CalendarEpisodeState) => t(
   : state === "attention" ? "follow.stateAttention"
   : "follow.stateQueued");
 
+/** The title of a row, opened at the episode the row names. */
+const titleOf = (item: Pick<NewEpisode, "type" | "metaId" | "name" | "poster" | "season" | "episode">) => ({
+  type: item.type, id: item.metaId, name: item.name, poster: item.poster,
+  ...(item.type === "series" ? { season: item.season, episode: item.episode } : {}),
+});
+
 const LEGEND: CalendarEpisodeState[] = ["upcoming", "released", "queued", "waiting", "completed", "attention", "skipped"];
 
 const DAY_MS = 24 * 60 * 60_000;
 
-export function FollowingPage({ follows, newEpisodes, canRetain = false, read = "ready", onRetry, libraries, shape, onToggleShape, downloadSourceProfileId, followSourceProfileId, onRememberDownloadSourceProfile, onRememberFollowSourceProfile, onChanged, onOpenSeries, onNotify }: FollowingPageProps) {
+export function FollowingPage({ covered = false, follows, newEpisodes, canRetain = false, read = "ready", onRetry, libraries, shape, onToggleShape, downloadSourceProfileId, followSourceProfileId, onRememberDownloadSourceProfile, onRememberFollowSourceProfile, onChanged, onOpenSeries, onNotify }: FollowingPageProps) {
   useI18n();
   const [tab, setTab] = useState<Tab>("overview");
   const [openId, setOpenId] = useState<string | null>(null);
+  /** The title above may have queued or skipped an episode: the open tab reads its rows again. */
+  const [returns, setReturns] = useState(0);
+  const wasCovered = useRef(covered);
+  useEffect(() => {
+    if (wasCovered.current && !covered) setReturns((count) => count + 1);
+    wasCovered.current = covered;
+  }, [covered]);
   const pageRef = useRef<HTMLElement>(null);
   const open = follows.find((follow) => follow.id === openId) ?? null;
   const tabProps = useRovingTabs(TABS, tab, setTab);
@@ -90,7 +105,7 @@ export function FollowingPage({ follows, newEpisodes, canRetain = false, read = 
     </div>
     <div className="following-panel" role="tabpanel" id={`following-panel-${tab}`} aria-labelledby={`following-tab-${tab}`} tabIndex={0}>
       {tab === "overview" && <Overview read={read} onRetry={onRetry} follows={follows} newEpisodes={newEpisodes} shape={shape} onOpen={setOpenId} onOpenSeries={onOpenSeries}/>}
-      {tab === "calendar" && <CalendarTab onOpenSeries={onOpenSeries} onNotify={onNotify}/>}
+      {tab === "calendar" && <CalendarTab returns={returns} onOpenSeries={onOpenSeries} onNotify={onNotify}/>}
       {tab === "activity" && <ActivityTab onNotify={onNotify}/>}
     </div>
     {open && <FollowDialog follow={open} canRetain={canRetain} libraries={libraries}
@@ -141,7 +156,7 @@ function Overview({ read, onRetry, follows, newEpisodes, shape, onOpen, onOpenSe
   onOpenSeries: FollowingPageProps["onOpenSeries"];
 }) {
   useI18n();
-  const section = <NewEpisodesSection episodes={newEpisodes} onOpen={(episode) => onOpenSeries({ type: episode.type, id: episode.metaId, name: episode.name, poster: episode.poster })}/>;
+  const section = <NewEpisodesSection episodes={newEpisodes} onOpen={(episode) => onOpenSeries(titleOf(episode))}/>;
   if (!follows.length && read !== "ready") return read === "failed"
     ? <Empty icon={<BellRing/>} title={t("detail.row.failed")} onRetry={onRetry}/>
     : <div className="loading" role="status">{t("common.loading")}</div>;
@@ -241,7 +256,7 @@ function FeedRow({ onNotify }: { onNotify: (text: string) => void }) {
   </section>;
 }
 
-function CalendarTab({ onOpenSeries, onNotify }: { onOpenSeries: FollowingPageProps["onOpenSeries"]; onNotify: (text: string) => void }) {
+function CalendarTab({ returns, onOpenSeries, onNotify }: { returns: number; onOpenSeries: FollowingPageProps["onOpenSeries"]; onNotify: (text: string) => void }) {
   useI18n();
   const [cursor, setCursor] = useState(() => new Date());
   const [selected, setSelected] = useState(() => dayKey(new Date()));
@@ -271,7 +286,7 @@ function CalendarTab({ onOpenSeries, onNotify }: { onOpenSeries: FollowingPagePr
       .then((rows) => { if (!stale) { setItems(rows.items); setUndated(rows.undated); setLoaded(true); setFailed(false); } })
       .catch(() => { if (!stale) { setItems([]); setUndated([]); setLoaded(true); setFailed(true); } });
     return () => { stale = true; };
-  }, [rangeFrom, rangeTo, attempt]);
+  }, [rangeFrom, rangeTo, attempt, returns]);
 
   const byDay = useMemo(() => {
     const map = new Map<string, CalendarItem[]>();
@@ -312,7 +327,7 @@ function CalendarTab({ onOpenSeries, onNotify }: { onOpenSeries: FollowingPagePr
     const at = agendaDays.findIndex((entry) => entry.kind === "day" && entry.key > today);
     agendaDays.splice(at < 0 ? agendaDays.length : at, 0, { kind: "today" });
   }
-  const openOf = (item: { type: string; metaId: string; name: string; poster?: string }) => onOpenSeries({ type: item.type, id: item.metaId, name: item.name, poster: item.poster });
+  const openOf = (item: CalendarItem | UndatedCalendarItem) => onOpenSeries(titleOf(item));
   const monthLabel = sentence(new Intl.DateTimeFormat(localeTag(), { month: "long", year: "numeric" }).format(cursor));
   const selectedDate = new Date(`${selected}T12:00:00`);
   const longDay = new Intl.DateTimeFormat(localeTag(), { weekday: "long", day: "numeric", month: "long" }).format(selectedDate);

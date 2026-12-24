@@ -182,7 +182,7 @@ describe("FollowingPage", () => {
     const card = section.querySelector<HTMLButtonElement>(".browse-item")!;
     expect(card.textContent).toContain("S02E04 · Finale");
     await act(async () => { card.click(); });
-    expect(onOpenSeries).toHaveBeenCalledWith({ type: "series", id: "tt1", name: "Show", poster: undefined });
+    expect(onOpenSeries).toHaveBeenCalledWith({ type: "series", id: "tt1", name: "Show", poster: undefined, season: 2, episode: 4 });
   });
 
   it("observes a new episode picture inside the following page provider", async () => {
@@ -203,6 +203,20 @@ describe("FollowingPage", () => {
   it("hides the new-episodes section when nothing is new", async () => {
     await render([follow({})]);
     expect(host.querySelector(".following-new-episodes")).toBeNull();
+  });
+
+  it("keeps the calendar and its month under a title, and reads it again on the way back", async () => {
+    const asked = () => fetchMock.mock.calls.filter(([url]) => String(url).includes("/api/follows/calendar"));
+    await render([]);
+    await clickTab("Calendar");
+    await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Next month"]')!.click(); });
+    const month = host.querySelector('[aria-label="Next month"]')!.closest(".following-calendar-head, header, div")!.parentElement!.textContent;
+    const before = asked().length;
+    await render([], { covered: true });
+    expect(asked()).toHaveLength(before);
+    await render([]);
+    expect(asked()).toHaveLength(before + 1);
+    expect(host.querySelector('[aria-label="Next month"]')!.closest(".following-calendar-head, header, div")!.parentElement!.textContent).toBe(month);
   });
 
   it("places an episode on its day in the month grid and lists it for the chosen day", async () => {

@@ -826,12 +826,6 @@ export function App() {
   };
 
   /** Opens a catalogue title; the resume position then follows from the key on its own. */
-  const openFromCatalog = async (entry: { type: string; id: string; name: string; poster?: string }) => {
-    navigated.current = true;
-    setView("catalog");
-    await openMeta({ id: entry.id, type: entry.type, name: entry.name, poster: entry.poster } as Meta);
-  };
-
   /** Takes one card off Favourites. A library card that folds in a catalogue star clears that
    *  star too, or the title would keep the card on the page. */
   const removeFavorite = async (item: FavoriteItem) => {
@@ -4673,6 +4667,7 @@ export function App() {
   // The shared detail has no catalogue behind it: the source it has selected names the add-on.
   const detailAddonKey = detailSource?.addonKey || catalogueDetail?.initialSource?.addonKey || undefined;
   const detailWatchTitle = t(detailWatchlisted ? "favorite.remove" : "favorite.add");
+  const underTitle = { hidden: catalogueDetail ? true : undefined, ...(catalogueDetail || personLayer || rowLayer ? { "data-covered": "" } : {}) };
   const detailChips = catalogueDetail ? <TitleChips
     kind={t(catalogueDetail.type === "series" ? "catalog.oneSeries" : "catalog.oneMovie")}
     onTrailer={setTrailerOpen} secureMode={settings.secureMode}
@@ -4950,9 +4945,9 @@ export function App() {
           </ViewBoundary>
         </div>
       </section>}
-      {/* The library and the lists stay mounted under a catalogue detail opened from them: which
-          remote title or list is open lives inside, and unmounting would land Back above it. */}
-      <ViewBoundary resetKey={view}>{() => (!catalogueDetail || view === "library" || view === "lists") && <>
+      {/* These stay mounted under a catalogue detail opened from them: the remote title, the list
+          or the tab that is open lives inside, and unmounting would land Back above it. */}
+      <ViewBoundary resetKey={view}>{() => (!catalogueDetail || view === "library" || view === "lists" || view === "following") && <>
       {view === "home" && buildKnown && !restricted && <Home jobs={downloads} addons={addons} libraries={libraries} onShowDownloads={() => requestView("downloads")} onAction={homeAction} admin={admin} onOpenLibrary={() => requestView("library")}
         rows={home.rows} order={home.order} shape={settings.homeTileShape} onToggleShape={() => void toggleShape("homeTileShape")}
         onRetry={(row) => home.refresh([row])} onShowAll={homeShowAll} onPlay={homePlay} onOpenCatalogue={homeOpen}
@@ -5557,10 +5552,10 @@ export function App() {
         onRemove={(item) => void removeFavorite(item)}
         hasMore={favoritesList.hasMore} loadingMore={favoritesList.loadingMore}
         onLoadMore={() => void favoritesList.loadMore()} failed={favoritesList.failed} onRetry={() => void favoritesList.refresh()}/>}
-      {view === "lists" && <div hidden={catalogueDetail ? true : undefined} {...(catalogueDetail || personLayer || rowLayer ? { "data-covered": "" } : {})}><ListsPage covered={Boolean(catalogueDetail)} shape={settings.listsTileShape} onToggleShape={() => void toggleShape("listsTileShape")} onOpenTitle={(item) => openCatalogueDetail(item)} onPinned={(id) => home.refresh([homeListRowId(id)])}/></div>}
+      {view === "lists" && <div {...underTitle}><ListsPage covered={Boolean(catalogueDetail)} shape={settings.listsTileShape} onToggleShape={() => void toggleShape("listsTileShape")} onOpenTitle={(item) => openCatalogueDetail(item)} onPinned={(id) => home.refresh([homeListRowId(id)])}/></div>}
       {view === "downloads" && <Downloads jobs={downloads} known={downloadsKnown} failed={downloadsFailed} deviceTransfers={deviceTransfers} libraries={libraries} halt={queueHalt} queueWindow={queueWindow} speedLimitMbps={speedLimitMbps} admin={session!.role === "admin"} refresh={loadDownloads} onError={fail} onReveal={revealInLibrary} prefs={views.downloads} onPrefs={persistDownloadPrefs} onOpenSettings={() => { openSettingsSection("downloads"); requestView("settings"); }}/>}
       {view === "stats" && <LazyScreenBoundary><Suspense fallback={null}><StatsPanel.Screen key={statsReset} onError={fail}/></Suspense></LazyScreenBoundary>}
-      {view === "following" && <FollowingPage read={followsRead} onRetry={() => { setFollowsRead("pending"); void loadFollows(); }} canRetain={session!.role === "admin"} follows={follows} newEpisodes={newEpisodes} libraries={libraries} shape={settings.followingTileShape} onToggleShape={() => void toggleShape("followingTileShape")} downloadSourceProfileId={settings.downloadSourceProfile} followSourceProfileId={settings.followSourceProfile} onRememberDownloadSourceProfile={rememberSourceProfile} onRememberFollowSourceProfile={rememberFollowSourceProfile} onChanged={applyFollowChange} onOpenSeries={(item) => void openFromCatalog(item)} onNotify={notify}/>}
+      {view === "following" && <div {...underTitle}><FollowingPage covered={Boolean(catalogueDetail)} read={followsRead} onRetry={() => { setFollowsRead("pending"); void loadFollows(); }} canRetain={session!.role === "admin"} follows={follows} newEpisodes={newEpisodes} libraries={libraries} shape={settings.followingTileShape} onToggleShape={() => void toggleShape("followingTileShape")} downloadSourceProfileId={settings.downloadSourceProfile} followSourceProfileId={settings.followSourceProfile} onRememberDownloadSourceProfile={rememberSourceProfile} onRememberFollowSourceProfile={rememberFollowSourceProfile} onChanged={applyFollowChange} onOpenSeries={openCatalogueDetail} onNotify={notify}/></div>}
       {view === "settings" && <LazyScreenBoundary><Suspense fallback={null}><SettingsPage.Screen build={buildInfo} restricted={restricted} settings={settings} deviceStreamSort={deviceSort} onDeviceStreamSort={changeDeviceSort} deviceStreamSortAway={deviceSortAway} onDeviceStreamSortAway={changeDeviceSortAway} search={searchState} onSearch={(next) => { if (!next.saveHistory || !next.recent.length) clearPendingRecord(); setSearchState(next); }} languages={languages} libraries={libraries} addons={addons} onAddonsChanged={async () => { await refresh(); }} onSignInHere={(username) => setAddAccount({ username })} session={session!} onSession={setSession} sourceProfiles={sourceProfiles} onSourceProfilesChanged={reloadSourceRules} onAccountSettingsChanged={reloadSettings} onSave={saveSettings} onLibrariesChanged={refreshLibraries} onImported={async (backup, skipMissing) => {
         const restored = await api.importSettings(backup, skipMissing);
         setSettings(restored.settings);

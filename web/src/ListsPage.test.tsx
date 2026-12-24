@@ -395,18 +395,44 @@ describe("ListsPage", () => {
     await flush();
     expect(titleTile("Film 0")).toBeUndefined();
     expect(titleTile("Film 1")).toBeDefined();
+    await act(async () => { host.querySelector<HTMLButtonElement>(".lists-back")!.click(); });
+    expect(tile("Weekend")!.textContent).toContain("2 titles");
+  });
+
+  it("does not put an older failure over a list read again since", async () => {
+    vi.spyOn(api, "lists").mockResolvedValue({ available: true, mdblist: true, tmdb: true, lists: [list()] });
+    const read = vi.spyOn(api, "list").mockImplementation(pages(() => many(2)));
+    let sorted = () => undefined as void;
+    vi.mocked(api.updateList).mockImplementation(() => new Promise((resolve) => { sorted = () => resolve(list({ sort: "name" })); }));
+    await render();
+    await open("Weekend");
+    await act(async () => {
+      const select = host.querySelector<HTMLSelectElement>(".list-detail-view select")!;
+      select.value = "name";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await act(async () => { host.querySelector<HTMLButtonElement>(".lists-back")!.click(); });
+    let failLate = () => undefined as void;
+    read.mockImplementationOnce(() => new Promise((_done, fail) => { failLate = () => fail(new Error("gone")); }));
+    await open("Weekend");
+    await act(async () => { sorted(); });
+    await flush();
+    await act(async () => { failLate(); });
+    await flush();
+    expect(titleTile("Film 1")).toBeDefined();
   });
 
   it("counts two removals made at once", async () => {
     vi.spyOn(api, "lists").mockResolvedValue({ available: true, mdblist: true, tmdb: true, lists: [list()] });
-    vi.spyOn(api, "list").mockImplementation(pages(() => many(3)));
+    let held = many(3);
+    vi.spyOn(api, "list").mockImplementation(pages(() => held));
     const done: Array<() => void> = [];
     vi.mocked(api.removeFromList).mockImplementation(() => new Promise((resolve) => { done.push(resolve); }));
     await render();
     await open("Weekend");
     await menuAction("Film 0", "Remove");
     await menuAction("Film 1", "Remove");
-    await act(async () => { for (const resolve of done) resolve(); });
+    await act(async () => { held = held.slice(2); for (const resolve of done) resolve(); });
     await flush();
     expect(host.querySelector(".list-detail-view")!.textContent).toContain("1 title");
     await act(async () => { host.querySelector<HTMLButtonElement>(".lists-back")!.click(); });
@@ -467,7 +493,9 @@ describe("ListsPage", () => {
   it("removes a title and takes its tile away", async () => {
     const own = list({ count: 1 });
     vi.spyOn(api, "lists").mockResolvedValue({ available: true, mdblist: true, tmdb: true, lists: [own] });
-    vi.spyOn(api, "list").mockResolvedValue({ list: own, items: [item("movie", "tt1", "Heat")], total: 1 });
+    let held = [item("movie", "tt1", "Heat")];
+    vi.spyOn(api, "list").mockImplementation(pages(() => held));
+    vi.mocked(api.removeFromList).mockImplementation(async () => { held = []; });
     await render();
     await open("Weekend");
     await menuAction("Heat", "Remove from list");

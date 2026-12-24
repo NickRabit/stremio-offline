@@ -134,15 +134,17 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
       let held: ListItemView[] = [];
       let seen = changes.current;
       for (;;) {
-        const answer = await api.list(id, held.length, Math.min(MAX_PAGE, Math.max(FIRST_PAGE, count - held.length)));
+        const answer = await api.list(id, held.length, Math.min(MAX_PAGE, Math.max(FIRST_PAGE, count - held.length)))
+          .catch((failure: unknown) => { if (selected.current === id && mine === reads.current) throw failure; });
         if (selected.current !== id) return;
-        if (mine !== reads.current) return newest.current;
+        if (mine !== reads.current || !answer) return newest.current;
         if (seen !== changes.current) { held = []; seen = changes.current; continue; }
         held.push(...answer.items);
         if (answer.items.length && held.length < Math.min(count, answer.total)) continue;
         setCurrent(answer.list);
         setItems(held);
         setTotal(answer.total);
+        setOverview((shown) => shown ? { ...shown, lists: shown.lists.map((list) => list.id === id ? answer.list : list) } : shown);
         return;
       }
     };
@@ -214,6 +216,7 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
 
   const changeSummary = (id: string, change: (list: ListSummary) => ListSummary) => {
     overviewEdition.current += 1;
+    changes.current += 1;
     setCurrent((shown) => shown?.id === id ? change(shown) : shown);
     setOverview((shown) => shown ? { ...shown, lists: shown.lists.map((list) => list.id === id ? change(list) : list) } : shown);
   };
@@ -249,13 +252,12 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
     setError("");
     try {
       await api.removeFromList(current.id, item.type, item.id);
-      changes.current += 1;
-      // A reading that already came without the title brought the lower counts with it.
-      if (selected.current === current.id && !shown.current.some((held) => itemKey(held) === itemKey(item))) return;
       changeSummary(current.id, (list) => ({ ...list, count: Math.max(0, list.count - 1) }));
-      if (selected.current !== current.id) return;
+      if (selected.current !== current.id) { void loadOverview().catch(() => undefined); return; }
       setItems((shown) => shown.filter((held) => itemKey(held) !== itemKey(item)));
       setTotal((count) => Math.max(0, count - 1));
+      // A page read while the title was being removed may have counted it either way.
+      void reread(current.id, shown.current.length).catch(() => undefined);
     } catch (failure) {
       setError(describeError(failure));
     }
