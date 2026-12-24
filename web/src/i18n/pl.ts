@@ -1781,6 +1781,8 @@ export const pl: Catalog = {
   "tvAddon.install": "Utwórz link",
   "tvAddon.rotate": "Odśwież link",
   "tvAddon.revoke": "Usuń link",
+  "tvAddon.rotateConfirm": "Zastąpić ten link nowym? Obecny od razu przestanie działać na wszystkich telewizorach i telefonach, które go używają, i trzeba będzie zainstalować na nich nowy.",
+  "tvAddon.revokeConfirm": "Usunąć ten link? Wszystkie telewizory i telefony, które go używają, od razu stracą dodatek, a trwające odtwarzanie się zatrzyma.",
   "tvAddon.copied": "Skopiowano",
   "tvAddon.reveal": "Pokaż link",
   "tvAddon.revealTitle": "Pokaż link dla TV",

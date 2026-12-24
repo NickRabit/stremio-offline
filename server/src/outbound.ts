@@ -134,8 +134,11 @@ const isOwnTimeout = (error: unknown) =>
 const abortReason = (signal: AbortSignal): unknown =>
   signal.reason ?? Object.assign(new Error("Aborted"), { name: "AbortError" });
 
-const raceAbort = <T>(promise: Promise<T>, signal: AbortSignal): Promise<T> => {
-  if (signal.aborted) return Promise.reject(abortReason(signal));
+export const raceAbort = <T>(promise: Promise<T>, signal: AbortSignal): Promise<T> => {
+  if (signal.aborted) {
+    promise.catch(() => undefined);
+    return Promise.reject(abortReason(signal));
+  }
   return new Promise<T>((resolve, reject) => {
     const onAbort = () => { cleanup(); reject(abortReason(signal)); };
     const cleanup = () => signal.removeEventListener("abort", onAbort);

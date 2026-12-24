@@ -97,6 +97,7 @@ export interface StreamItem {
     filename?: string;
     videoSize?: number;
     bingeGroup?: string;
+    videoHash?: string;
     proxyHeaders?: { request?: Record<string, string>; response?: Record<string, string> };
   };
   addonKey?: string;

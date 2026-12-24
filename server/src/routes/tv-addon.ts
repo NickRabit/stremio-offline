@@ -2,6 +2,7 @@ import type express from "express";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { stat } from "node:fs/promises";
 import path from "node:path";
+import { gzipSync } from "node:zlib";
 import {
   addonInstallationActive,
   addonInstallationSid,
@@ -45,7 +46,9 @@ import { HOME_BUILTIN_LABELS, withEpisodeNaming, type HomeCard, type BuiltinHome
 import { homeCatalogExtras } from "../home-catalogs.js";
 import { uiText } from "../notifications/render.js";
 import { normalizeLanguage, stremioLanguage, UI_LANGUAGES } from "../language.js";
+import { heightFromListing } from "../source-addon-evidence.js";
 import { sourceVideoFacts } from "../source-rule-verdict.js";
+import { acceptedEncodings } from "../static-assets.js";
 import { readSubtitleFile } from "../subtitle-file.js";
 import { subtitleVtt } from "../subtitle-text.js";
 import { matchFactor, spendFactor } from "../two-factor.js";
@@ -70,11 +73,17 @@ const ADDON_TICKET_ID = /^[A-Za-z0-9_-]{43}$/;
 const ADDON_BEARER = /^usr_[a-f0-9]{8}\.[A-Za-z0-9_-]{43}$/;
 /** The paths under a link that count as using it. */
 const ADDON_USE_PATH = /^\/(manifest\.json|catalog\/|meta\/|stream\/)/;
+/** The only hash the protocol's subtitle addons know; anything else is not passed on. */
+const OPENSUBTITLES_HASH = /^[0-9a-f]{16}$/i;
 const ADDON_TICKET_TTL_MS = 12 * 60 * 60_000;
 const ADDON_TICKET_LIMIT = 10_000;
 const ADDON_TICKET_INSTALLATION_LIMIT = 1_000;
 const ADDON_LOOKUP_WINDOW_MS = 60_000;
-const ADDON_LOOKUP_LIMIT = 120;
+/** Opening titles: their sources and the subtitles that are read from a media server. */
+const ADDON_SOURCE_LOOKUP_LIMIT = 120;
+/** Rows, searches and details. A client may ask for every row again each time its board opens,
+ *  and one search asks every searchable row at once. */
+const ADDON_LOOKUP_LIMIT = 300;
 /** At most this many pages of one series' episodes (100 each) are read for one detail. */
 const REMOTE_EPISODE_PAGE_LIMIT = 50;
 /** Remote titles remembered by IMDb id for the source lookup that follows a row. */
@@ -85,9 +94,13 @@ const REMOTE_EPISODES_DEADLINE_MS = 20_000;
 /** Remote posters a TV may fetch per installation and minute: a board page is up to a hundred
  *  of them, and they must not spend the budget the rows and sources need. */
 const REMOTE_ART_LIMIT = 1_200;
+/** The Nuvio apps give an addon 60 seconds and then drop its whole answer, the library copies
+ *  included. Addons and media servers are waited for no longer than this. */
+const TV_SOURCE_LIST_DEADLINE_MS = 50_000;
 /** How long a TV's source list waits for the descriptions of its library files. */
 const TV_SOURCE_FACTS_DEADLINE_MS = 1_000;
 const TV_SUBTITLE_LIMIT = 10;
+const COMPRESS_FROM_BYTES = 8 * 1024;
 const ADDON_TRANSFER_CHECK_MS = 5_000;
 const REMOTE_PAGE_TTL_MS = 30 * 60_000;
 const REMOTE_PAGE_LIMIT = 2_000;
@@ -190,6 +203,46 @@ function ticketStream(item: StreamItem): StreamItem | undefined {
     if (Object.keys(behaviorHints).length) stream.behaviorHints = behaviorHints;
   }
   return stream;
+}
+
+/** What the client compares to go on with the next episode by itself. Opaque: an addon's own
+ *  group may name a service or an account. */
+const continuationGroup = (...parts: string[]): string =>
+  `so-${createHash("sha256").update(JSON.stringify(parts)).digest("base64url").slice(0, 22)}`;
+
+const lowestBy = <T>(items: readonly T[], keyOf: (item: T) => string, qualityOf: (item: T) => number): Map<string, number> => {
+  const lowest = new Map<string, number>();
+  for (const item of items) lowest.set(keyOf(item), Math.min(lowest.get(keyOf(item)) ?? Infinity, qualityOf(item)));
+  return lowest;
+};
+
+/** `title` is the older name of `description`; an addon may send either. */
+function addonSourceText(item: StreamItem, manifestUrl: string): { name: string; title: string | undefined; filename: string | undefined } {
+  // On its own: a part of the source's address may stand in its file name, the addon's key may not.
+  const addonAddress = { url: addonSecretsUrl(manifestUrl) } as StreamItem;
+  const addonKeys = { url: addonSecretsUrl(manifestUrl, "http://addon.invalid") } as StreamItem;
+  const clean = (value: unknown) => safeSourceText(safeSourceText(value, item), addonAddress)?.trim() || undefined;
+  const lines = (value: unknown) => typeof value === "string" ? value.split("\n").map((line) => line.trim()).filter(Boolean) : [];
+  // The addon's own name may be its host; it heads its rows too, so only a key is taken out.
+  const provider = safeSourceText(safeSourceText(item.addonName, item), addonKeys)?.trim() || "Stremio Offline";
+  const filename = clean(item.behaviorHints?.filename);
+  const text = clean(item.title) ?? clean(item.description);
+  const known = new Set([item.addonName ?? "", ...lines(text)].map((line) => line.toLowerCase()));
+  const own = lines(item.name).filter((line) => !known.has(line.toLowerCase())).flatMap((line) => clean(line) ?? []);
+  return text
+    ? { name: [provider, ...own].join("\n"), title: text, filename }
+    : { name: provider, title: clean(item.name), filename };
+}
+
+/** The addon's host and the parts of its address that look like a key. The rest are words such
+ *  as "stremio" or "1080p", which a description may use. */
+function addonSecretsUrl(manifestUrl: string, origin = URL.parse(manifestUrl)?.origin): string {
+  const url = URL.parse(manifestUrl);
+  if (!url) return "";
+  const key = (part: string) => part.length >= 8 || (part.length >= 6 && /\d/.test(part));
+  const parts = url.pathname.split("/").filter((part) => part !== "manifest.json");
+  const keys = [...parts, ...url.searchParams.values()].filter(key);
+  return `${origin}/?${new URLSearchParams(keys.map((value) => ["key", value]))}`;
 }
 
 export interface AddonLocalCopy {
@@ -486,10 +539,12 @@ export interface TvAddonDeps extends RouteContext {
     libraryId?: string;
   }): void;
   tickets: AddonMediaTickets;
-  remoteStreams?(addons: AddonRecord[], type: string, id: string, signal?: AbortSignal): Promise<StreamItem[]>;
+  remoteStreams?(addons: AddonRecord[], type: string, id: string, signal?: AbortSignal, withinMs?: number): Promise<StreamItem[]>;
   mediaResources: Pick<MediaResources, "mediaStream" | "get">;
   airplayAccess: Pick<AirPlayAccess, "create" | "keep" | "url">;
   lookups?: AddonLookupLimiter;
+  /** Opening a title has its own budget: a search across many rows must not close the film. */
+  sourceLookups?: AddonLookupLimiter;
   /** The remote poster budget, separate from `lookups` (tests pass their own). */
   remoteArtLookups?: AddonLookupLimiter;
   /** Titles a remote row showed under an IMDb id, so the source lookup for that id can ask
@@ -531,6 +586,19 @@ const notFound = (res: express.Response) => {
 const mediaNotFound = (res: express.Response) => {
   addonHeaders(res);
   res.status(404).setHeader("content-length", "0").end();
+};
+
+/** Rows and episode lists repeat themselves: a hundred films or a long series shrink to a
+ *  fraction, which a TV on Wi-Fi or away from home notices. Compressed in one go, about a
+ *  millisecond: a wait here would let access end between the last check and the answer. */
+const sendJson = (req: express.Request, res: express.Response, value: unknown): void => {
+  const body = Buffer.from(JSON.stringify(value));
+  res.type("json");
+  if (body.length < COMPRESS_FROM_BYTES) return void res.send(body);
+  res.vary("Accept-Encoding");
+  if (!acceptedEncodings(req.get("accept-encoding")).includes("gzip")) return void res.send(body);
+  res.setHeader("content-encoding", "gzip");
+  res.send(gzipSync(body, { level: 1 }));
 };
 
 const configuredBase = (value: string | undefined): string | undefined => {
@@ -933,6 +1001,16 @@ const ifNoneMatchMatches = (header: string | undefined, etag: string): boolean =
     return value === "*" || value === etag || value === `W/${etag}`;
   }) === true;
 
+type RemoteEpisodeVideo = {
+  id: string;
+  title: string;
+  season: number;
+  episode: number;
+  released?: string;
+  overview?: string;
+  thumbnail?: string;
+};
+
 interface RemoteItemId {
   libraryId: string;
   itemId: string;
@@ -1013,6 +1091,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
   } = deps;
   const orderSource = storeOrderSource(store);
   const lookups = deps.lookups ?? new AddonLookupLimiter();
+  const sourceLookups = deps.sourceLookups ?? new AddonLookupLimiter(Date.now, ADDON_SOURCE_LOOKUP_LIMIT);
   const remoteArtLookups = deps.remoteArtLookups ?? new AddonLookupLimiter(Date.now, REMOTE_ART_LIMIT);
   const remotePageCursors = deps.remotePageCursors ?? new RemotePageCursors();
   const remoteTitleHints = deps.remoteTitleHints
@@ -1021,7 +1100,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     `${sid}\0${libraryId}\0${type}\0${imdb}`;
   const mediaServerTv = deps.mediaServerTv;
   const loadRemoteStreams = deps.remoteStreams
-    ?? ((addons, type, id, signal) => addonStreams(addons, type, id, undefined, true, signal));
+    ?? ((addons, type, id, signal, withinMs) => addonStreams(addons, type, id, undefined, true, signal, withinMs));
   const titleCache = new Map<string, {
     expiresAt: number;
     titles: Promise<AddonLibraryTitle[]>;
@@ -1103,13 +1182,26 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
         if (!entry || typeof entry !== "object") return [];
         const video = entry as Record<string, unknown>;
         const reduced: Record<string, unknown> = {};
-        for (const key of ["id", "title", "season", "episode", "released", "overview"]) {
-          if (key in video && video[key] !== undefined) reduced[key] = video[key];
+        for (const [key, ...names] of [
+          ["id", "id"], ["title", "title", "name"], ["released", "released"], ["overview", "overview", "description"],
+        ] as const) {
+          const value = names.map((name) => video[name]).find((entry) => typeof entry === "string" || typeof entry === "number");
+          if (value !== undefined) reduced[key] = String(value);
+        }
+        for (const [key, ...names] of [["season", "season"], ["episode", "episode", "number"]] as const) {
+          const value = names.map((name) => video[name]).find((entry) => typeof entry === "number"
+            || (typeof entry === "string" && /^\d{1,6}$/.test(entry)));
+          if (value !== undefined) reduced[key] = Number(value);
         }
         const thumbnail = artwork(video.thumbnail);
         if (thumbnail) reduced.thumbnail = thumbnail;
         return [reduced];
       });
+    }
+    const defaultVideoId = (source.behaviorHints as { defaultVideoId?: unknown } | undefined)?.defaultVideoId;
+    if (typeof defaultVideoId === "string" && (defaultVideoId === source.id
+      || (result.videos as Array<{ id?: unknown }> | undefined)?.some((video) => video.id === defaultVideoId))) {
+      result.behaviorHints = { defaultVideoId };
     }
     return result as MetaItem;
   };
@@ -1279,7 +1371,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     library: RemoteLibraryRecord,
     item: PublicRemoteItem,
     type: "movie" | "series",
-    videos: Array<{ id: string; title: string; season: number; episode: number; released?: string }>,
+    videos: RemoteEpisodeVideo[],
   ): MetaItem => {
     const poster = remoteArtUrl(base, user, library.id, item.id, "poster");
     const background = remoteArtUrl(base, user, library.id, item.id, "background");
@@ -1790,7 +1882,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
         const library = parsed ? libraryFor(finalLibraries, parsed.libraryId) : undefined;
         return Boolean(parsed && library && !deps.nestedHidden(library, parsed.relative, finalViewer));
       };
-      return res.json({ metas: metas
+      return sendJson(req, res, { metas: metas
         .filter((entry) => (entry.libraryKey === undefined || stillVisible(entry.libraryKey))
           // A media-server title needs one of its libraries still visible.
           && (entry.remoteLibraryIds === undefined
@@ -1868,7 +1960,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
           );
         }
       }
-      return res.json({ metas });
+      return sendJson(req, res, { metas });
     }
 
     const addonCatalog = ADDON_CATALOGUE_ID.exec(targetCatalogId);
@@ -1918,7 +2010,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
         || !readAddonInstallationAccount(store, currentInstall, { addonKey })) {
         return res.json({ metas: [] });
       }
-      return res.json({ metas: items.map((item) => tvMeta(item, base, currentInstall, addonKey, false)) });
+      return sendJson(req, res, { metas: items.map((item) => tvMeta(item, base, currentInstall, addonKey, false)) });
     }
     const catalog = /^lib\.(lib_[0-9a-f]{8})\.(movie|series)$/.exec(targetCatalogId);
     if (!catalog || (type !== "movie" && type !== "series") || catalog[2] !== type) return res.json({ metas: [] });
@@ -1979,7 +2071,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
         ...(row.title.description ? { description: row.title.description } : {}),
       });
     }
-    return res.json({ metas });
+    return sendJson(req, res, { metas });
   });
   app.get("/tv-addon/:bearer/catalog/:type/:catalog.json", catalogRoute);
   app.get("/tv-addon/:bearer/catalog/:type/:catalog/:extra.json", catalogRoute);
@@ -2037,7 +2129,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       } catch {
         return res.json({ meta: null });
       }
-      const videos: Array<{ id: string; title: string; season: number; episode: number; released?: string }> = [];
+      const videos: RemoteEpisodeVideo[] = [];
       if (type === "series") {
         let cursor: string | undefined;
         const seen = new Set<string>();
@@ -2056,6 +2148,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
               remote.itemId,
               { limit: "100", ...(cursor === undefined ? {} : { cursor }) },
               episodesSignal,
+              { overviews: true },
             );
           } catch {
             if (disconnect.signal.aborted) return;
@@ -2081,12 +2174,16 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
             }
             if (seen.has(episodeId)) continue;
             seen.add(episodeId);
+            const overview = providerText(episode.overview, library);
+            const thumbnail = episode.poster ? remoteArtUrl(base, current, library.id, episodeId, "poster") : undefined;
             videos.push({
               id: remoteItemId(library.id, episodeId),
               title: providerText(episode.name, library) ?? "",
               season: episode.season,
               episode: episode.episode,
               ...(episode.premiereDate === undefined ? {} : { released: episode.premiereDate }),
+              ...(overview ? { overview } : {}),
+              ...(thumbnail ? { thumbnail } : {}),
             });
             if (videos.length >= 5_000) break;
           }
@@ -2098,7 +2195,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       }
       current = remoteAccessCurrent(deps, snapshot);
       if (!current) return res.json({ meta: null });
-      return res.json({ meta: remoteDetailMeta(base, current, library, detail.item, type as "movie" | "series", videos) });
+      return sendJson(req, res, { meta: remoteDetailMeta(base, current, library, detail.item, type as "movie" | "series", videos) });
     }
     if (addonMeta) {
       const viewer: Viewer = { id: install.id, role: install.role };
@@ -2118,7 +2215,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
         return res.json({ meta: null });
       }
       const owner = ownerOfId(mirroredAddons(currentInstall), type, id);
-      return res.json({ meta: meta ? tvMeta(meta, base, currentInstall, owner?.key, true) : null });
+      return sendJson(req, res, { meta: meta ? tvMeta(meta, base, currentInstall, owner?.key, true) : null });
     }
     const viewer: Viewer = { id: install.id, role: install.role };
     const title = await resolveSoff(viewer, id.slice(5), type as "movie" | "series").catch(() => undefined);
@@ -2156,7 +2253,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
         released: file.modified,
       });
     }
-    return res.json({ meta: {
+    return sendJson(req, res, { meta: {
       id,
       type,
       name: title.name,
@@ -2353,7 +2450,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     const abort = () => controller.abort();
     parentSignal.addEventListener("abort", abort, { once: true });
     if (parentSignal.aborted) controller.abort();
-    const deadlineMs = Math.max(0, deps.remoteLookupTimeoutMs ?? STREAM_TIMEOUT_MS);
+    const deadlineMs = Math.max(0, deps.remoteLookupTimeoutMs ?? Math.min(STREAM_TIMEOUT_MS, TV_SOURCE_LIST_DEADLINE_MS));
     const timer = setTimeout(abort, deadlineMs);
     timer.unref();
     const matched: MediaServerSourceEntry[] = [];
@@ -2493,7 +2590,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     }
     const installationSid = addonInstallationSid(install);
     if (!installationSid) return notFound(res);
-    if (!lookups.allow(installationSid)) {
+    if (!sourceLookups.allow(installationSid)) {
       res.setHeader("retry-after", String(Math.ceil(ADDON_LOOKUP_WINDOW_MS / 1000)));
       return res.status(429).json({ streams: [] });
     }
@@ -2560,11 +2657,12 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     // refreshed meanwhile is not the provider whose answer came back.
     const askedProviders = new Map(streamAddons.map((addon) => [addon.key, providerPrint(addon)]));
     const remoteLookup = streamAddons.length
-      ? loadRemoteStreams(streamAddons, type, id, disconnect.signal).catch((): StreamItem[] => [])
+      ? loadRemoteStreams(streamAddons, type, id, disconnect.signal, TV_SOURCE_LIST_DEADLINE_MS).catch((): StreamItem[] => [])
       : Promise.resolve([]);
     const mediaServerLookup = mediaServerTv
       ? remoteItem
-        ? mediaServerItemEntries(active, authorityOf(req), owner, type, remoteItem, disconnect.signal)
+        ? mediaServerItemEntries(active, authorityOf(req), owner, type, remoteItem,
+          AbortSignal.any([disconnect.signal, AbortSignal.timeout(TV_SOURCE_LIST_DEADLINE_MS)]))
         : (type === "movie" && ADDON_MOVIE_ID.test(id)) || (type === "series" && ADDON_SERIES_ID.test(id))
           ? mediaServerMatchEntries(active, authorityOf(req), owner, type, id, disconnect.signal)
           : Promise.resolve([])
@@ -2601,6 +2699,15 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     const listed = [];
     // Links already in this response must not be evicted to make room for the next one.
     const handedOut = new Set<string>();
+    // The only copy of an episode and the lowest quality of several share one group, so a season goes on
+    // where the number of copies changes. The better ones go on with their own quality.
+    // By the label and not by pixels: two crops of one quality are one quality.
+    const quality = (height: number | undefined) => Number.parseInt(heightLabel(height) ?? "0", 10);
+    const libraryGroup = (libraryId: string, height: number | undefined, lowest: Map<string, number>) => type === "series"
+      ? { bingeGroup: continuationGroup("library", libraryId, quality(height) > lowest.get(libraryId)! ? heightLabel(height)! : "") }
+      : {};
+    const heightInName = (key: string) => heightFromListing({ behaviorHints: { filename: posixBase(key) } });
+    const lowestCopy = lowestBy(candidates, ({ copy }) => copy.libraryId, ({ copy }) => quality(heightInName(copy.key)));
     for (const { copy, size } of candidates) {
       if (!readableCopy(deps, owner, copy.key, copy.libraryId)) continue;
       const issued = tickets.issue({ kind: "local", owner, libraryId: copy.libraryId, key: copy.key, scope: type }, handedOut);
@@ -2664,12 +2771,15 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
         behaviorHints: {
           filename,
           videoSize: size,
+          // The file name only: what the file itself says may not have been read yet.
+          ...libraryGroup(copy.libraryId, heightInName(copy.key), lowestCopy),
           ...(notWebReady ? { notWebReady: true } : {}),
         },
         ...(subtitles.length ? { subtitles } : {}),
       });
     }
     const seenMediaSources = new Set<string>();
+    const lowestVersion = lowestBy(mediaEntries, (entry) => entry.libraryId, (entry) => quality(entry.stream.videoFacts?.heightPixels));
     for (const entry of mediaEntries) {
       if (seenMediaSources.has(entry.stream.sourceId) || !remoteAccessCurrent(deps, entry.snapshot)) continue;
       seenMediaSources.add(entry.stream.sourceId);
@@ -2731,6 +2841,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
             },
           }) ?? text.filename,
           videoSize: entry.stream.behaviorHints.videoSize,
+          ...libraryGroup(entry.libraryId, entry.stream.videoFacts?.heightPixels, lowestVersion),
           notWebReady: true,
         },
         ...(subtitles.length ? { subtitles } : {}),
@@ -2747,19 +2858,26 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       const issued = tickets.issue({ kind: "remote", owner, addonKey: item.addonKey, stream, scope: type }, handedOut);
       if (!issued) continue;
       handedOut.add(issued.id);
-      const filename = safeSourceText(item.behaviorHints?.filename, item);
+      const text = addonSourceText(item, provider.manifestUrl);
+      const { filename } = text;
+      const title = text.title ?? filename ?? "Stream";
+      const bingeGroup = stream.behaviorHints?.bingeGroup;
+      const videoHash = item.behaviorHints?.videoHash;
       listed.push({
-        name: safeSourceText(item.addonName, item) ?? "Stremio Offline",
-        title: safeSourceText(item.title ?? item.name, item) ?? filename ?? "Stream",
+        name: text.name,
+        title,
+        description: title,
         url: `${base}/tv-addon/media/${issued.id}`,
         behaviorHints: {
           filename,
           videoSize: item.behaviorHints?.videoSize,
+          ...(typeof videoHash === "string" && OPENSUBTITLES_HASH.test(videoHash) ? { videoHash } : {}),
+          ...(bingeGroup ? { bingeGroup: continuationGroup("addon", item.addonKey, bingeGroup) } : {}),
           notWebReady: true,
         },
       });
     }
-    return res.json({ streams: listed });
+    return sendJson(req, res, { streams: listed });
   }));
 
   const relistedSource = async (
@@ -2942,7 +3060,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
 
     if (ticket.kind === "media-server-subtitle") {
       if (!mediaServerTv) return notFound(res);
-      if (!lookups.allow(ticket.owner.sid)) {
+      if (!sourceLookups.allow(ticket.owner.sid)) {
         res.setHeader("retry-after", String(Math.ceil(ADDON_LOOKUP_WINDOW_MS / 1000)));
         return res.status(429).end();
       }

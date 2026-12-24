@@ -1817,7 +1817,13 @@ export class MediaServerManager {
    *  re-proves the acting authority, the library grant and the connection identity after every
    *  await. A nested parent is proved to belong to the library, and only a folder, series or
    *  season may be browsed further. */
-  async browseDirectory(authority: MediaServerAuthority, libraryId: unknown, query: unknown, signal?: AbortSignal): Promise<MediaServerBrowsePage> {
+  async browseDirectory(
+    authority: MediaServerAuthority,
+    libraryId: unknown,
+    query: unknown,
+    signal?: AbortSignal,
+    options: { overviews?: boolean } = {},
+  ): Promise<MediaServerBrowsePage> {
     const request = this.requestSignal(signal);
     const user = this.currentActor(authority, request);
     const record = readQuery(query, DIRECTORY_QUERY_KEYS);
@@ -1862,6 +1868,7 @@ export class MediaServerManager {
       ...(cursor === undefined ? {} : { cursor: cursor.c }),
       ...(search === undefined ? {} : { search }),
       ...(type === undefined ? {} : { type }),
+      ...(options.overviews ? { overviews: true } : {}),
     }, request));
     this.recheckContent(authority, request, library.id, connection);
     // A page of a parent already proved to sit in this library is a set of members of this
@@ -2197,7 +2204,14 @@ export class MediaServerManager {
   /** The legacy one-page episode list. It is a thin wrapper over `browseDirectory`: one
    *  parent-scoped page of the parent's episodes, never a scan or a snapshot. It accepts only
    *  the old `limit`/`cursor` keys. */
-  async itemEpisodes(authority: MediaServerAuthority, libraryId: unknown, itemId: unknown, query: unknown, signal?: AbortSignal): Promise<MediaServerBrowsePage> {
+  async itemEpisodes(
+    authority: MediaServerAuthority,
+    libraryId: unknown,
+    itemId: unknown,
+    query: unknown,
+    signal?: AbortSignal,
+    options: { overviews?: boolean } = {},
+  ): Promise<MediaServerBrowsePage> {
     const record = readQuery(query, EPISODE_QUERY_KEYS);
     return this.browseDirectory(authority, libraryId, {
       parentId: String(itemId),
@@ -2205,7 +2219,7 @@ export class MediaServerManager {
       type: "episode",
       ...(record.limit === undefined ? {} : { limit: record.limit }),
       ...(record.cursor === undefined ? {} : { cursor: record.cursor }),
-    }, signal);
+    }, signal, options);
   }
 
   /** Every ordinary file version of one playable item, re-reading the acting account and the

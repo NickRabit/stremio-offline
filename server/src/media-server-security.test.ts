@@ -1948,6 +1948,8 @@ test("directory sends ParentIndexNumber and EnableTotalRecordCount only when ask
     assert.deepEqual(String(query.get("Fields")).split(","), ["ProviderIds", "ParentId", "SeriesInfo", "ImageTags", "ChildCount", "PremiereDate"]);
     await transport.requestJson("directory", { userId: "u", parentId: "lib-1", includeItemTypes: "Movie", recursive: false, sortBy: "SortName", sortOrder: "Ascending" }, "tok");
     const plain = new URL(captured[1]).searchParams;
+    await transport.requestJson("directory", { userId: "u", parentId: "series-1", includeItemTypes: "Episode", recursive: true, sortBy: "SortName", sortOrder: "Ascending", overviews: true }, "tok");
+    assert.ok(new URL(captured[2]!).searchParams.get("Fields")!.split(",").includes("Overview"), "an overview is asked for by name");
     assert.equal(plain.get("ParentIndexNumber"), null);
     assert.equal(plain.get("EnableTotalRecordCount"), null);
   } finally {
