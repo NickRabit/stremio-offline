@@ -1783,6 +1783,8 @@ export const ptBR: Catalog = {
   "tvAddon.install": "Criar link",
   "tvAddon.rotate": "Renovar link",
   "tvAddon.revoke": "Remover link",
+  "tvAddon.rotateConfirm": "Substituir este link? O atual para de funcionar na hora em todas as TVs e celulares que o usam, e será preciso instalar o novo neles.",
+  "tvAddon.revokeConfirm": "Remover este link? Todas as TVs e celulares que o usam perdem o complemento na hora, e o que estiver tocando para.",
   "tvAddon.copied": "Copiado",
   "tvAddon.reveal": "Mostrar link",
   "tvAddon.revealTitle": "Mostrar o link para a TV",

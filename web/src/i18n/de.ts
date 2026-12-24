@@ -1783,6 +1783,8 @@ export const de: Catalog = {
   "tvAddon.install": "Link erstellen",
   "tvAddon.rotate": "Link erneuern",
   "tvAddon.revoke": "Link entfernen",
+  "tvAddon.rotateConfirm": "Diesen Link ersetzen? Der bisherige funktioniert sofort auf keinem Fernseher und Telefon mehr, das ihn nutzt, und der neue muss dort installiert werden.",
+  "tvAddon.revokeConfirm": "Diesen Link entfernen? Alle Fernseher und Telefone, die ihn nutzen, verlieren das Add-on sofort, und die laufende Wiedergabe dort stoppt.",
   "tvAddon.copied": "Kopiert",
   "tvAddon.reveal": "Link anzeigen",
   "tvAddon.revealTitle": "TV-Link anzeigen",

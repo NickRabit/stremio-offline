@@ -1783,6 +1783,8 @@ export const fr: Catalog = {
   "tvAddon.install": "Créer le lien",
   "tvAddon.rotate": "Renouveler le lien",
   "tvAddon.revoke": "Retirer le lien",
+  "tvAddon.rotateConfirm": "Remplacer ce lien ? L’actuel cesse aussitôt de fonctionner sur tous les téléviseurs et téléphones qui l’utilisent, et il faudra y installer le nouveau.",
+  "tvAddon.revokeConfirm": "Retirer ce lien ? Tous les téléviseurs et téléphones qui l’utilisent perdent aussitôt l’extension, et la lecture en cours s’y arrête.",
   "tvAddon.copied": "Copié",
   "tvAddon.reveal": "Afficher le lien",
   "tvAddon.revealTitle": "Afficher le lien pour la TV",

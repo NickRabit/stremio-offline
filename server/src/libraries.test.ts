@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { activeDeparted, automaticMetadataEnabled, carveOuts, defaultLibrary, DEPARTED_MAX, departedIdFor, libraryFor, libraryPath, libraryVisible, parseLibraryPath, playingUnder, relativeWithin, resolveLibraryPath, sameFile, showsInContinueWatching, showsInFavorites, showsOnHome, toFs, toPosix, visibleLibraries, withProbedAccess, type DepartedLibrary, type LibraryRecord, queuedArtworkKey } from "./libraries.js";
+import { activeDeparted, automaticMetadataEnabled, carveOuts, defaultLibrary, DEPARTED_MAX, departedIdFor, libraryFor, libraryPath, libraryVisible, oncePerLibrary, parseLibraryPath, playingUnder, relativeWithin, resolveLibraryPath, sameFile, showsInContinueWatching, showsInFavorites, showsOnHome, toFs, toPosix, visibleLibraries, withProbedAccess, type DepartedLibrary, type LibraryRecord, queuedArtworkKey } from "./libraries.js";
 
 const library = (over: Partial<LibraryRecord> = {}): LibraryRecord => ({
   id: "lib_ab12cd34", name: "Filmy", type: "movie", root: "/media/filmy", enabled: true,
@@ -15,6 +15,19 @@ test("a qualified path splits into the library id and the relative path", () => 
   assert.deepEqual(parseLibraryPath("lib_ab12cd34"), { libraryId: "lib_ab12cd34", relative: "" });
   assert.deepEqual(parseLibraryPath("lib_ab12cd34/Show"), { libraryId: "lib_ab12cd34", relative: "Show" });
   assert.deepEqual(parseLibraryPath("/lib_ab12cd34/Show/"), { libraryId: "lib_ab12cd34", relative: "Show" });
+});
+
+test("a listing works its path test out once for each library", () => {
+  const asked: string[] = [];
+  const hidden = oncePerLibrary((entry) => {
+    asked.push(entry.id);
+    return (relative) => relative.startsWith(entry.name);
+  });
+  const films = library();
+  const shows = library({ id: "lib_00000002", name: "Serialy" });
+  assert.deepEqual(["Filmy/a", "Jine/b", "Filmy/c"].map((relative) => hidden(films, relative)), [true, false, true]);
+  assert.deepEqual([hidden(shows, "Filmy/a"), hidden(shows, "Serialy/a")], [false, true]);
+  assert.deepEqual(asked, [films.id, shows.id]);
 });
 
 test("an unqualified path is not a library path", () => {

@@ -57,6 +57,16 @@ export const libraryVisible = (library: LibraryRecord, viewer: Viewer): boolean 
 export const visibleLibraries = (libraries: LibraryRecord[], viewer: Viewer): LibraryRecord[] =>
   libraries.filter((library) => libraryVisible(library, viewer));
 
+/** One path test a library, however many of its paths a listing asks about. */
+export const oncePerLibrary = (testFor: (library: LibraryRecord) => (relative: string) => boolean) => {
+  const tests = new Map<string, (relative: string) => boolean>();
+  return (library: LibraryRecord, relative: string): boolean => {
+    let test = tests.get(library.id);
+    if (!test) tests.set(library.id, test = testFor(library));
+    return test(relative);
+  };
+};
+
 /** A stored key the viewer may still read. A path with no library id is the single-library
  *  pass-through; a path that names a missing library is not visible. */
 export function libraryPathVisible(
