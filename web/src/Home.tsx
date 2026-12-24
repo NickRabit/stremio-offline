@@ -5,7 +5,7 @@ import { Empty } from "./app-chrome";
 import { bytes, speed, statusLabel } from "./download-format";
 import { attentionCount, blocked, homeQueue, queueAction, queueGroup } from "./home-rows";
 import type { ShowAllTarget } from "./home-cards";
-import { homeAllRowsEmpty, homeCatalogShelves, homeFeedTitle, homeRowsFor, isHomeCatalogRow, type HomeRows } from "./home-state";
+import { homeAllRowsEmpty, homeCatalogShelves, homeFeedTitle, homeRowsFor, isHomeCatalogRow, failedWhileEmpty, type HomeRows } from "./home-state";
 import { HomeShelf } from "./HomeShelf";
 import type { HomeCardActions } from "./HomeCard";
 import { HomeSpotlight } from "./HomeSpotlight";
@@ -91,7 +91,10 @@ export function Home({ jobs, addons, admin, onShowDownloads, onAction, rows, ord
       if (card.kind === "remote") {
         if (!await askConfirm(t("home.forgetConfirm", { title: card.title }), t("home.forget"))) return;
         // Forgetting a remote card clears its position only; the favourite and watched flags stay.
-        void api.saveRemoteState(card.libraryId, card.itemId, { position: 0, duration: 0, final: true }).then(latest.current.onForgotten, latest.current.onError);
+        void api.saveRemoteState(card.libraryId, card.itemId, { position: 0, duration: 0, final: true })
+          // The library files and catalogue rows merged behind the card go with it, or they would come back in its place.
+          .then(() => card.forgetKeys?.length ? api.forgetManyProgress(card.forgetKeys) : undefined)
+          .then(latest.current.onForgotten, latest.current.onError);
         return;
       }
       if (card.kind !== "resume-file" && card.kind !== "resume-catalogue") return;
@@ -128,16 +131,20 @@ export function Home({ jobs, addons, admin, onShowDownloads, onAction, rows, ord
   // and its error line follow the order rather than a row the account no longer shows.
   const confirm = askedRows.includes("confirm") ? rows.confirm : undefined;
 
+  const confirmKnown = confirm?.status === "ok" || (confirm?.status === "error" && confirm.settled === true);
+  // A row that had nothing to show gets no error line of its own while other rows have cards.
+  const anyCards = askedRows.some((row) => (rows[row]?.items.length ?? 0) > 0);
+
   const heading = <div className="heading home-heading">
     <div className="home-heading-copy"><small>{t("home.eyebrow")}</small><h2>{t("home.title")}</h2></div>
     <div className="home-heading-actions">
-      {confirm?.status === "ok" && (confirm.total ?? 0) > 0 && <button className="home-confirm-chip" onClick={() => onShowAll("confirm")}>{t("home.confirmChip", { count: confirm.total ?? 0 })}</button>}
+      {confirmKnown && (confirm.total ?? 0) > 0 && <button className="home-confirm-chip" onClick={() => onShowAll("confirm")}>{t("home.confirmChip", { count: confirm.total ?? 0 })}</button>}
       {onOpenSearch && <button type="button" className="home-search-action" onClick={onOpenSearch}><Search/> {t("searchAll.homeAction")}</button>}
       {!child && <button className="shape-toggle" title={t(shape === "wide" ? "home.shapePoster" : "home.shapeWide")} aria-pressed={shape === "wide"} onClick={onToggleShape}>{shape === "wide" ? <RectangleVertical/> : <RectangleHorizontal/>}</button>}
     </div>
   </div>;
 
-  const confirmError = confirm?.status === "error"
+  const confirmError = confirm?.status === "error" && !confirmKnown
     ? <div className="home-note bad"><span>{t("home.rowFailed")}</span><button className="home-retry" onClick={() => onRetry("confirm")}>{t("home.retry")}</button></div>
     : null;
 
@@ -158,7 +165,7 @@ export function Home({ jobs, addons, admin, onShowDownloads, onAction, rows, ord
     {confirmError}
     {!child && spotlightRows.length > 0 && <HomeSpotlight rows={spotlightRows} states={rows} actions={actions}
       resumePlays={resumePlays} onVisible={onVisible}/>}
-    {askedRows.filter((row) => row !== "confirm").map((row) => <HomeShelf key={row} row={row} title={catalogTitles.get(row)} state={rows[row]} shape={shape} actions={actions} resumePlays={resumePlays && row === "resume"} onRetry={retry} onShowAll={showAll} onShuffle={row === "tonight" || isHomeCatalogRow(row) || shuffleRows.has(row) ? callbacksOf(row).shuffle : undefined} onVisible={onVisible && isHomeCatalogRow(row) ? callbacksOf(row).visible : undefined} onOpenCatalog={onOpenCatalog && isHomeCatalogRow(row) ? callbacksOf(row).open : undefined}/>)}
+    {askedRows.filter((row) => row !== "confirm" && !(anyCards && failedWhileEmpty(rows[row]))).map((row) => <HomeShelf key={row} row={row} title={catalogTitles.get(row)} state={rows[row]} shape={shape} actions={actions} resumePlays={resumePlays && row === "resume"} onRetry={retry} onShowAll={showAll} onShuffle={row === "tonight" || isHomeCatalogRow(row) || shuffleRows.has(row) ? callbacksOf(row).shuffle : undefined} onVisible={onVisible && isHomeCatalogRow(row) ? callbacksOf(row).visible : undefined} onOpenCatalog={onOpenCatalog && isHomeCatalogRow(row) ? callbacksOf(row).open : undefined}/>)}
     {items.length > 0 && <section className="home-row">
       <div className="subhead">
         <div className="home-head"><h3>{t("home.downloads")}</h3><span className="count">{summary}</span></div>

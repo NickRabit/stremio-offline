@@ -10,6 +10,8 @@ import type { HomeOrderEntry, HomeRowId } from "../../server/src/home";
 const PARTIAL_RETRY_MS = 2500;
 const PARTIAL_RETRIES = 3;
 const HOME_CACHE_WRITE_MS = 500;
+/** Home left open longer than this is asked for again when somebody comes back to it. */
+export const HOME_STALE_MS = 5 * 60_000;
 
 const shownCatalogueRows = (rows: HomeRows): Set<HomeRowId> => {
   const shown = new Set<HomeRowId>();
@@ -23,7 +25,7 @@ const shownCatalogueRows = (rows: HomeRows): Set<HomeRowId> => {
  *  only the row that failed; an answer only lands on the request still current for it. Addon
  *  shelves load once they come near the screen, in a request of their own, so a slow addon
  *  never holds up Continue watching. */
-export function useHome({ active, account, admin, playerOpen }: { active: boolean; account: string | null; admin: boolean; playerOpen: boolean }) {
+export function useHome({ active, account, admin, playerOpen, serverAway = false }: { active: boolean; account: string | null; admin: boolean; playerOpen: boolean; serverAway?: boolean }) {
   const [initial] = useState(() => account === null ? null : readHomeCache(account));
   const [rows, setRows] = useState<HomeRows>(() => initial?.rows ?? emptyHomeRows());
   /** The shelves the server says this account has, in its own order. A personal layout can
@@ -106,7 +108,9 @@ export function useHome({ active, account, admin, playerOpen }: { active: boolea
     pending.current.add(row);
   }, [later, refresh]);
 
+  const fullAt = useRef(0);
   const full = useCallback(() => {
+    fullAt.current = Date.now();
     retries.current.clear();
     if (builtinRows.includes("resume")) {
       refresh(["resume"]);
@@ -165,6 +169,25 @@ export function useHome({ active, account, admin, playerOpen }: { active: boolea
     if (wasOpen.current && !playerOpen && active && account !== null) full();
     wasOpen.current = playerOpen;
   }, [playerOpen, active, account, full]);
+
+  const failed = useRef(false);
+  failed.current = Object.values(appliedRows).some((row) => row?.status === "error");
+  // An installed application is often left on Home for days, so coming back to it is a visit too.
+  useEffect(() => {
+    if (!active || account === null || playerOpen) return;
+    const wake = () => {
+      if (document.visibilityState !== "visible") return;
+      if (failed.current || Date.now() - fullAt.current > HOME_STALE_MS) full();
+    };
+    document.addEventListener("visibilitychange", wake);
+    return () => document.removeEventListener("visibilitychange", wake);
+  }, [active, account, playerOpen, full]);
+
+  const wasAway = useRef(serverAway);
+  useEffect(() => {
+    if (wasAway.current && !serverAway && active && account !== null && !playerOpen) full();
+    wasAway.current = serverAway;
+  }, [serverAway, active, account, playerOpen, full]);
 
   return { rows: appliedRows, order: appliedOrder, refresh, reveal };
 }

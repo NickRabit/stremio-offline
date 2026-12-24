@@ -110,6 +110,16 @@ function redactCard(card: HomeCard): HomeCard | undefined {
   return withoutRemoteArtwork(card);
 }
 
+/** One row's cards without what only a media server's own answer may show; the same array when
+ *  nothing had to go. */
+export function redactCards(cards: HomeCard[]): HomeCard[] {
+  const items = cards.flatMap((item) => {
+    const redacted = redactCard(item);
+    return redacted === undefined ? [] : [redacted];
+  });
+  return items.length === cards.length && items.every((item, index) => item === cards[index]) ? cards : items;
+}
+
 /** The cached Home with every grant-dependent part removed. A media-server card, target or
  *  picture is drawn again only when that row's own answer brings it back. */
 export function redactCachedHome(home: CachedHome): CachedHome {
@@ -117,11 +127,8 @@ export function redactCachedHome(home: CachedHome): CachedHome {
   let changed = false;
   for (const [id, row] of Object.entries(home.rows)) {
     if (!row) continue;
-    const items = row.items.flatMap((item) => {
-      const redacted = redactCard(item);
-      return redacted === undefined ? [] : [redacted];
-    });
-    const same = items.length === row.items.length && items.every((item, index) => item === row.items[index]);
+    const items = redactCards(row.items);
+    const same = items === row.items;
     if (!same) changed = true;
     // A row the redaction emptied is left out, so it waits for its answer instead of reading as empty.
     if (items.length === 0 && row.items.length > 0) continue;

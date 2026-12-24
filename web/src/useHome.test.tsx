@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { api } from "./api";
 import { readHomeCache, writeHomeCache } from "./home-cache";
-import { useHome } from "./useHome";
+import { HOME_STALE_MS, useHome } from "./useHome";
 import { SCROLLING_MS } from "./home-omit";
 import { homeCatalogRowId, type HomeResponse, type HomeRowId } from "../../server/src/home";
 import type { HomeCard, HomeOrderEntry } from "../../server/src/home";
@@ -15,9 +15,10 @@ const series = homeCatalogRowId("cinemeta", "series", "top");
 let root: Root;
 let hook: ReturnType<typeof useHome>;
 let account: string | null;
+let serverAway = false;
 let renders: Array<{ account: string | null; rows: HomeRows; order: HomeOrderEntry[] }>;
 const Probe = () => {
-  hook = useHome({ active: true, account, admin: false, playerOpen: false });
+  hook = useHome({ active: true, account, admin: false, playerOpen: false, serverAway });
   renders.push({ account, rows: hook.rows, order: hook.order });
   return null;
 };
@@ -60,6 +61,7 @@ beforeEach(() => {
   localStorage.clear();
   vi.useFakeTimers();
   account = "alice";
+  serverAway = false;
   renders = [];
   root = createRoot(document.createElement("div"));
 });
@@ -244,5 +246,46 @@ describe("useHome", () => {
     expect(catalogCalls()).toBe(1);
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
     expect(catalogCalls()).toBe(4);
+  });
+});
+
+describe("useHome left open", () => {
+  const wake = () => act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+  const mount = async () => {
+    const home = vi.spyOn(api, "home").mockImplementation(async (rows) => answer(rows ?? []));
+    await act(async () => { root.render(<Probe/>); });
+    home.mockClear();
+    return home;
+  };
+
+  it("asks again when the page is looked at after a while, not after a glance away", async () => {
+    const home = await mount();
+    await wake();
+    expect(home).not.toHaveBeenCalled();
+    vi.setSystemTime(Date.now() + HOME_STALE_MS + 1);
+    await wake();
+    expect(home.mock.calls.flatMap(([rows]) => rows)).toEqual(expect.arrayContaining(["resume", "favorites"]));
+    home.mockClear();
+    await wake();
+    expect(home).not.toHaveBeenCalled();
+  });
+
+  it("asks again at once when the last refresh failed", async () => {
+    const home = await mount();
+    home.mockRejectedValueOnce(new Error("down"));
+    await act(async () => { hook.refresh(["resume"]); });
+    home.mockClear();
+    await wake();
+    expect(home).toHaveBeenCalled();
+  });
+
+  it("asks again when the server is back", async () => {
+    const home = await mount();
+    serverAway = true;
+    await act(async () => { root.render(<Probe/>); });
+    expect(home).not.toHaveBeenCalled();
+    serverAway = false;
+    await act(async () => { root.render(<Probe/>); });
+    expect(home.mock.calls.flatMap(([rows]) => rows)).toContain("resume");
   });
 });

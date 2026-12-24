@@ -190,3 +190,28 @@ describe("homeAllRowsEmpty", () => {
     expect(homeAllRowsEmpty(emptyHomeRows(), asked), "nothing answered yet").toBe(false);
   });
 });
+
+describe("a refresh that did not bring the row", () => {
+  const drawn = (items: HomeCard[]) => homeReducer(homeReducer(emptyHomeRows(), { type: "begin", rows: ["resume"], request: 1 }),
+    { type: "answer", rows: ["resume"], request: 1, response: answer({ resume: ok(items) }) });
+  const failed = (items: HomeCard[]) => homeReducer(homeReducer(drawn(items), { type: "begin", rows: ["resume"], request: 2 }),
+    { type: "fail", rows: ["resume"], request: 2 });
+  const remote: HomeCard = {
+    kind: "remote", key: "remote:1", title: "Remote", provider: "plex", libraryId: "rlib", libraryName: "Plex",
+    itemId: "i1", itemType: "movie", updatedAt: "2026-01-01T00:00:00.000Z",
+  };
+
+  it("hides what only a media server confirmed, as the stored Home does", () => {
+    expect(failed([card("a"), remote]).resume).toMatchObject({ status: "error", items: [card("a")], settled: true });
+    expect(failed([remote]).resume).toMatchObject({ status: "error", items: [], settled: false });
+  });
+
+  it("takes a row the server no longer lists for empty, not for failed", () => {
+    const state = homeReducer(homeReducer(emptyHomeRows(), { type: "begin", rows: ["list:lst_1"], request: 1 }),
+      { type: "answer", rows: ["list:lst_1"], request: 1, response: { ...response({}), order: [{ id: "resume" }] } });
+    expect(state["list:lst_1"]).toMatchObject({ status: "ok", items: [], settled: true });
+    const listed = homeReducer(homeReducer(emptyHomeRows(), { type: "begin", rows: ["list:lst_1"], request: 1 }),
+      { type: "answer", rows: ["list:lst_1"], request: 1, response: { ...response({}), order: [{ id: "list:lst_1" }] } });
+    expect(listed["list:lst_1"]?.status).toBe("error");
+  });
+});
