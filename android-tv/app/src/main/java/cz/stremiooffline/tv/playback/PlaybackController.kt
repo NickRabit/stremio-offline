@@ -9,6 +9,7 @@ import cz.stremiooffline.tv.data.PlaybackDescriptorDto
 import cz.stremiooffline.tv.data.PlaybackChapterDto
 import cz.stremiooffline.tv.data.PlaybackFactsDto
 import cz.stremiooffline.tv.data.PlaybackStatusDto
+import cz.stremiooffline.tv.data.PlayingTracks
 import cz.stremiooffline.tv.data.ProgressDto
 import cz.stremiooffline.tv.data.RemoteItemContext
 import cz.stremiooffline.tv.data.SidecarSeekDto
@@ -77,7 +78,7 @@ interface PlaybackApi {
 
   suspend fun trackPlayback(id: String, change: TrackChange): PlaybackDescriptorDto
 
-  suspend fun escalatePlayback(id: String, time: Double): PlaybackDescriptorDto
+  suspend fun escalatePlayback(id: String, time: Double, playing: PlayingTracks? = null): PlaybackDescriptorDto
 
   suspend fun pingPlayback(id: String, paused: Boolean? = null)
 
@@ -390,7 +391,7 @@ class PlaybackController(
    */
   fun trackPreferences(): TrackPreferences {
     val snapshot = _state.value
-    val audio = audioTracks.getOrNull(snapshot.audioTrackIndex)?.language ?: plan?.audioPreference
+    val audio = audioTracks.getOrNull(snapshot.audioTrackIndex)?.language ?: plan?.trackChoice?.audio ?: plan?.audioPreference
     val subtitle = when (val choice = snapshot.subtitle) {
       is SubtitleChoice.Embedded -> subtitleTracks.getOrNull(choice.index)?.language
       is SubtitleChoice.Addon -> snapshot.addonSubtitles.firstOrNull { it.subtitleId == choice.subtitleId }?.lang
@@ -578,7 +579,7 @@ class PlaybackController(
         subtitlePreference = subtitlePreference,
         secondSubtitlePreference = secondSubtitlePreference,
         carrySubtitle = if (running) _state.value.subtitle else current.carrySubtitle,
-        trackChoice = current.trackChoice ?: trackPreferences(),
+        trackChoice = if (running) trackPreferences() else current.trackChoice ?: trackPreferences(),
         quality = if (running) quality else current.quality,
       ),
     )
@@ -1158,10 +1159,17 @@ class PlaybackController(
       val current = plan ?: return
       val at = restartPosition
       restartAt = at
-      begin(current.copy(explicitTime = at, resume = false, carrySubtitle = _state.value.subtitle))
+      begin(current.copy(explicitTime = at, resume = false, carrySubtitle = _state.value.subtitle, trackChoice = trackPreferences()))
       return
     }
-    track(TrackChange.Quality(quality, position), addon = null)
+    track(TrackChange.Quality(quality, position, playingTracks()), addon = null)
+  }
+
+  /** What was picked inside the player, for a conversion that takes over from direct play. */
+  private fun playingTracks(): PlayingTracks? {
+    if (mode != PlaybackMode.Direct || (audioTracks.isEmpty() && subtitleTracks.isEmpty())) return null
+    val snapshot = _state.value
+    return PlayingTracks(snapshot.audioTrackIndex, (snapshot.subtitle as? SubtitleChoice.Embedded)?.index)
   }
 
   /** A chosen subtitle row. The four cases live in [subtitleRoute] and [subtitleNeedsServer]. */
@@ -1275,8 +1283,6 @@ class PlaybackController(
 
   fun onDecoderError(details: Map<String, String> = emptyMap()) {
     if (stopped || sessionId == null) return
-    val id = sessionId ?: return
-    val position = position
     val context = details + mapOf("source" to (sourceId ?: ""))
     if (escalated) {
       AppLog.error("Player decoder error", context + mapOf("fatal" to "true"))
@@ -1284,14 +1290,7 @@ class PlaybackController(
       return
     }
     AppLog.warn("Player decoder error, escalating", context)
-    escalated = true
-    val mine = generation
-    scope.launch {
-      val descriptor = runCatching { api.escalatePlayback(id, position) }.getOrNull()
-      if (stopped || mine != generation) return@launch
-      if (descriptor != null) apply(descriptor, target = position)
-      else _state.update { it.copy(error = PlaybackError.Decoder, lastErrorDetails = context) }
-    }
+    convert(context)
   }
 
   /**
@@ -1300,17 +1299,33 @@ class PlaybackController(
    */
   fun escalate() {
     if (stopped || sessionId == null) return
-    val id = sessionId ?: return
-    val at = position
-    val mine = generation
     AppLog.info("Escalated by viewer", mapOf("source" to (sourceId ?: "")))
-    escalated = true
     escalatedByViewer = true
-    scope.launch {
-      val descriptor = runCatching { api.escalatePlayback(id, at) }.getOrNull()
-      if (stopped || mine != generation) return@launch
-      if (descriptor != null) apply(descriptor, target = at)
-      else _state.update { it.copy(error = PlaybackError.Decoder) }
+    convert()
+  }
+
+  /** Starts at a seek still unanswered, which it replaces. */
+  private fun convert(context: Map<String, String> = emptyMap()) {
+    val id = sessionId ?: return
+    val at = shownPosition
+    val mine = generation
+    val stamp = ++sequence
+    escalated = true
+    seekJob?.cancel()
+    seekSending?.cancel()
+    pendingSeek = null
+    trackJob?.cancel()
+    // A move like a track change: a seek made meanwhile waits for it.
+    trackJob = scope.launch {
+      val descriptor = runCatching { api.escalatePlayback(id, at, playingTracks()) }.getOrElse { error ->
+        if (error is CancellationException) throw error
+        if (stopped || mine != generation) return@launch
+        if (isDead(error)) onDeadSession(pendingSeek ?: at)
+        else _state.update { it.copy(error = PlaybackError.Decoder, lastErrorDetails = context) }
+        return@launch
+      }
+      if (stopped || mine != generation || stamp != sequence) return@launch
+      apply(descriptor, target = at)
     }
   }
 

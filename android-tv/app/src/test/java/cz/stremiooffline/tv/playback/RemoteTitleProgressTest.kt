@@ -2,6 +2,7 @@ package cz.stremiooffline.tv.playback
 
 import cz.stremiooffline.tv.data.ClientCapabilitiesDto
 import cz.stremiooffline.tv.data.PlaybackDescriptorDto
+import cz.stremiooffline.tv.data.PlayingTracks
 import cz.stremiooffline.tv.data.ProgressDto
 import cz.stremiooffline.tv.data.RemoteItemContext
 import cz.stremiooffline.tv.data.RemoteItemStateDto
@@ -66,7 +67,7 @@ class RemoteTitleProgressTest {
     override suspend fun trackPlayback(id: String, change: TrackChange): PlaybackDescriptorDto =
       PlaybackDescriptorDto(id = id, url = "direct.mp4")
 
-    override suspend fun escalatePlayback(id: String, time: Double): PlaybackDescriptorDto =
+    override suspend fun escalatePlayback(id: String, time: Double, playing: PlayingTracks?): PlaybackDescriptorDto =
       PlaybackDescriptorDto(id = id, url = "direct.mp4")
 
     override suspend fun pingPlayback(id: String, paused: Boolean?) {}

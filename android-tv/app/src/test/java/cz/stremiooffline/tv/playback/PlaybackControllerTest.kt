@@ -7,6 +7,7 @@ import cz.stremiooffline.tv.data.PlaybackChapterDto
 import cz.stremiooffline.tv.data.PlaybackDescriptorDto
 import cz.stremiooffline.tv.data.PlaybackFactsDto
 import cz.stremiooffline.tv.data.PlaybackStatusDto
+import cz.stremiooffline.tv.data.PlayingTracks
 import cz.stremiooffline.tv.data.ProgressDto
 import cz.stremiooffline.tv.data.RemoteItemContext
 import cz.stremiooffline.tv.data.RemoteLibraryApi
@@ -154,8 +155,15 @@ class PlaybackControllerTest {
       return sidecarSeekAnswer ?: SidecarSeekDto(sidecarUrl = "sidecar-$seekId.vtt", seekId = seekId)
     }
 
-    override suspend fun escalatePlayback(id: String, time: Double): PlaybackDescriptorDto {
+    val escalatedWith = mutableListOf<PlayingTracks?>()
+    var escalateFailure: Throwable? = null
+    var escalateGate: CompletableDeferred<Unit>? = null
+
+    override suspend fun escalatePlayback(id: String, time: Double, playing: PlayingTracks?): PlaybackDescriptorDto {
       escalates += time
+      escalatedWith += playing
+      escalateGate?.await()
+      escalateFailure?.let { throw it }
       // The server never copies this session again once it is escalated.
       return descriptor.copy(
         mode = "transcode",
@@ -1115,6 +1123,155 @@ class PlaybackControllerTest {
 
     assertEquals(1, api.escalates.size)
     assertEquals(PlaybackError.Decoder, controller.state.value.error)
+  }
+
+  /** A film the TV plays itself, with the second audio and subtitle track picked in the player. */
+  private fun twoTracks() = PlaybackDescriptorDto(
+    id = "p1", mode = "direct", url = "direct.mp4", offset = 0.0, duration = 1_000.0,
+    audioTracks = trackList("""[{"index":0,"language":"en","codec":"ac3","channels":2},{"index":1,"language":"cs","codec":"ac3","channels":2}]"""),
+    audioTrack = 0,
+    subtitleTracks = trackList("""[{"index":0,"language":"en","codec":"subrip"},{"index":1,"language":"cs","codec":"subrip"}]"""),
+  )
+
+  private fun TestScope.pickedTracks(api: FakeApi): PlaybackController {
+    api.descriptor = twoTracks()
+    val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities.copy(subtitles = listOf("subrip")))
+    controller.start("src", "movie:tt1", "It", null, resume = false)
+    runCurrent()
+    playing(controller, 300.0)
+    controller.selectAudio(1)
+    controller.selectSubtitle(SubtitleChoice.Embedded(1))
+    runCurrent()
+    assertEquals("both are chosen inside the player", emptyList<TrackChange>(), api.tracks)
+    return controller
+  }
+
+  @Test
+  fun `a lower quality keeps the tracks picked during direct play`() = runTest {
+    val api = FakeApi()
+    val controller = pickedTracks(api)
+
+    controller.selectQuality(720)
+    runCurrent()
+
+    assertEquals(listOf(TrackChange.Quality(720, 300.0, PlayingTracks(1, 1))), api.tracks)
+  }
+
+  @Test
+  fun `a conversion after a decoder error keeps the tracks picked during direct play`() = runTest {
+    val api = FakeApi()
+    pickedTracks(api).onDecoderError()
+    runCurrent()
+
+    assertEquals(listOf(PlayingTracks(1, 1)), api.escalatedWith)
+  }
+
+  @Test
+  fun `a conversion the viewer asks for keeps the tracks picked during direct play`() = runTest {
+    val api = FakeApi()
+    pickedTracks(api).escalate()
+    runCurrent()
+
+    assertEquals(listOf(PlayingTracks(1, 1)), api.escalatedWith)
+  }
+
+  @Test
+  fun `Original after a forced conversion keeps the language being heard`() = runTest {
+    val api = FakeApi()
+    val controller = pickedTracks(api)
+    api.descriptor = twoTracks().copy(audioTrack = 1)
+    controller.escalate()
+    runCurrent()
+
+    controller.selectQuality(null)
+    runCurrent()
+
+    assertEquals("cs", api.languages.last().audio)
+  }
+
+  @Test
+  fun `a restart after a switch keeps the language chosen since the switch`() = runTest {
+    val api = FakeApi()
+    api.descriptor = twoTracks()
+    val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
+    controller.start("srcA", "movie:tt1", "It", null, resume = false)
+    runCurrent()
+    playing(controller, 300.0)
+    controller.switchSource("srcB")
+    runCurrent()
+    playing(controller, 300.0)
+    controller.selectAudio(1)
+
+    controller.onMediaLost()
+    runCurrent()
+
+    assertEquals(listOf("en", "cs"), api.languages.takeLast(2).map { it.audio })
+  }
+
+  @Test
+  fun `a decoder error during a seek converts from the place asked for`() = runTest {
+    val api = FakeApi()
+    api.descriptor = PlaybackDescriptorDto(
+      id = "p1", mode = "remux", url = "old.m3u8", offset = 0.0, duration = 1_000.0,
+      playlist = true, copy = CopyDto(video = true, audio = true),
+    )
+    val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
+    controller.start("src", "file:a", "A", "a", resume = false)
+    runCurrent()
+    playing(controller, 100.0)
+    api.seekGate = CompletableDeferred()
+    controller.seekTo(900.0)
+    advanceTimeBy(PlaybackController.SEEK_DEBOUNCE_MS + 1)
+    runCurrent()
+
+    controller.onDecoderError()
+    runCurrent()
+    assertEquals(listOf(900.0), api.escalates)
+    assertEquals(900.0, controller.position, 0.001)
+
+    // The answer of the seek the conversion replaced changes nothing any more.
+    api.seekGate!!.complete(Unit)
+    runCurrent()
+    assertEquals("transcode.m3u8", controller.state.value.url)
+    assertEquals(900.0, controller.shownPosition, 0.001)
+  }
+
+  @Test
+  fun `a seek made while a direct film is being converted follows the conversion`() = runTest {
+    val api = FakeApi()
+    val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
+    controller.start("src", "file:a", "A", "a", resume = false)
+    runCurrent()
+    playing(controller, 100.0)
+    api.escalateGate = CompletableDeferred()
+    controller.onDecoderError()
+    runCurrent()
+    controller.seekTo(700.0)
+    advanceTimeBy(PlaybackController.SEEK_DEBOUNCE_MS + 1)
+    runCurrent()
+    assertEquals(emptyList<Double>(), api.seeks)
+
+    api.escalateGate!!.complete(Unit)
+    runCurrent()
+
+    assertEquals(listOf(700.0), api.seeks)
+    assertEquals(700.0, controller.position, 0.001)
+  }
+
+  @Test
+  fun `a conversion asked of a session the server forgot starts the title again`() = runTest {
+    val api = FakeApi()
+    val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
+    controller.start("src", "file:a", "A", "a", resume = false)
+    runCurrent()
+    playing(controller, 300.0)
+    api.escalateFailure = ApiError(ApiFailure.NotFound)
+
+    controller.onDecoderError()
+    runCurrent()
+
+    assertNull(controller.state.value.error)
+    assertEquals(listOf(0.0, 300.0), api.started.map { it.third })
   }
 
   @Test

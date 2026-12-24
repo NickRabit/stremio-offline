@@ -96,8 +96,12 @@ sealed interface TrackChange {
   data class Subtitle(val index: Int?, override val time: Double) : TrackChange
   /** A chosen picture height; null is the server's own choice. A height always means a real
    *  transcode at that height, which is what a slow network needs. */
-  data class Quality(val quality: Int?, override val time: Double) : TrackChange
+  data class Quality(val quality: Int?, override val time: Double, val playing: PlayingTracks? = null) : TrackChange
 }
+
+/** The tracks chosen inside the player during direct play. The server hears of them only when a
+ *  conversion takes over; without them it would go back to the ones the play started with. */
+data class PlayingTracks(val audio: Int, val subtitle: Int?)
 
 /** One read of the progressively written sidecar: its WebVTT plus how far it reaches. */
 data class SidecarFetch(

@@ -1127,11 +1127,20 @@ export class PlaybackManager {
 
   /** The browser refused what the server sent. Repeating it is pointless: the copy is dropped
    * and the session starts again as a real transcode. */
-  async escalate(id: string, time: number, stalled = false, channelCap?: number | null) {
+  async escalate(id: string, time: number, stalled = false, channelCap?: number | null, playing: { audio?: number; subtitle?: number | null } = {}) {
     const session = this.require(id);
     session.pausedSince = undefined;
     return session.operations.run(() => {
-      const restore = this.takeChannelCap(session, channelCap);
+      const restoreCap = this.takeChannelCap(session, channelCap);
+      // A client that played the file itself may have changed its tracks without a word.
+      const { audioTrack, subtitleTrack } = session;
+      if (playing.audio !== undefined) session.audioTrack = Math.max(0, playing.audio);
+      if (playing.subtitle !== undefined) session.subtitleTrack = playing.subtitle;
+      const restore = () => {
+        restoreCap?.();
+        session.audioTrack = audioTrack;
+        session.subtitleTrack = subtitleTrack;
+      };
       // A direct start that never loaded says nothing against the codecs: the file is copied into
       // a stream the browser can take, and only a refusal of that copy costs a transcode.
       if (stalled && session.mode === "direct" && !session.copyRejected) {

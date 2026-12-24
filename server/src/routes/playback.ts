@@ -670,7 +670,11 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     const id = String(req.params.id);
     beforeConversion(id);
     const channelLimit = req.body.maxAudioChannels === undefined ? undefined : maxAudioChannels(req.body.maxAudioChannels);
-    const value = await playback.escalate(id, Number(req.body.time) || 0, req.body.stalled === true, channelLimit);
+    const { audio, subtitle } = req.body;
+    const value = await playback.escalate(id, Number(req.body.time) || 0, req.body.stalled === true, channelLimit, {
+      ...(Number.isInteger(audio) ? { audio } : {}),
+      ...(subtitle === null || Number.isInteger(subtitle) ? { subtitle } : {}),
+    });
     guardOwned(id);
     res.json(playbackResponse(value));
   }));

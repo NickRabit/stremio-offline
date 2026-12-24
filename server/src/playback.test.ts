@@ -3879,6 +3879,23 @@ test("escalate on a native direct session converts instead of handing the file o
   assert.deepEqual(spawned, [0]);
 });
 
+test("escalate from direct play takes the tracks the player was playing", async () => {
+  const manager = new PlaybackManager(tmp("test-escalate-tracks")) as any;
+  const tracks = [{ index: 0, language: "en", codec: "ac3" }, { index: 1, language: "cs", codec: "ac3" }];
+  const session = remuxSession(manager, { capabilities: nativeCaps, mode: "direct", audioTrack: 0, subtitleTrack: null });
+  session.info = { ...session.info, audioTracks: tracks, subtitleTracks: [{ index: 0, codec: "subrip" }, { index: 1, codec: "subrip" }] };
+  stubSpawn(manager, session);
+  manager.extractSidecar = () => undefined;
+
+  const restarted = await manager.escalate("escalated", 0, false, undefined, { audio: 1, subtitle: 1 });
+  assert.equal(restarted.audioTrack, 1);
+  assert.equal(restarted.subtitleTrack, 1);
+
+  manager.restartConversion = async () => { throw new Error("no conversion"); };
+  await assert.rejects(manager.escalate("escalated", 0, false, undefined, { audio: 0, subtitle: null }), /no conversion/);
+  assert.deepEqual([session.audioTrack, session.subtitleTrack], [1, 1], "a refused conversion leaves the tracks alone");
+});
+
 test("a session that already transcodes is not escalated twice, only restarted", async () => {
   const manager = new PlaybackManager(tmp("test-playback")) as any;
   const session = remuxSession(manager, { mode: "transcode", copyRejected: true });
