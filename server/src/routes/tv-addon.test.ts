@@ -657,11 +657,11 @@ const mount = async (options: {
         if (options.mediaServerDetail) return options.mediaServerDetail(authority, libraryId, itemId, signal);
         throw new ResourceError(404, "RESOURCE_NOT_FOUND");
       },
-      itemEpisodes: async (authority, libraryId, itemId, query, signal) => {
+      itemEpisodes: async (authority, libraryId, itemId, query, signal, episodeOptions) => {
         authority.assertCurrent();
         const record = query as Record<string, unknown>;
         mediaServerCalls.episodes.push({ libraryId: String(libraryId), itemId: String(itemId), query: record });
-        if (options.mediaServerEpisodes) return options.mediaServerEpisodes(authority, libraryId, itemId, query, signal);
+        if (options.mediaServerEpisodes) return options.mediaServerEpisodes(authority, libraryId, itemId, query, signal, episodeOptions);
         return { items: [], total: 0, asOf: "2026-01-01T00:00:00.000Z", stale: false, capabilities: READ_ONLY_MEDIA_CAPABILITIES };
       },
       readArtwork: async (authority, libraryId, itemId, imageType, signal, artworkOptions) => {
@@ -1688,6 +1688,43 @@ test("remote series metadata lists every bounded episode page with signed artwor
   const text = JSON.stringify(answer);
   assert.equal(text.includes("media.example"), false);
   assert.equal(text.includes("secret"), false);
+});
+
+test("a media server's episodes come with what they are about and their picture", async (t) => {
+  let asked: unknown;
+  const harness = await mount({
+    mediaServerDetail: async (): Promise<MediaServerDetail> => ({
+      item: publicRemoteItem({ id: "series.1", name: "Remote Show", type: "series", providerIds: {} }),
+      capabilities: READ_ONLY_MEDIA_CAPABILITIES,
+    }),
+    mediaServerEpisodes: async (_authority, _libraryId, _itemId, _query, _signal, options) => {
+      asked = options;
+      return {
+        items: [
+          publicRemoteItem({
+            id: "episode.1", name: "Pilot", type: "episode", season: 1, episode: 1, providerIds: {},
+            overview: "It starts at http://media.example/private.", poster: "http://media.example/still?token=secret",
+          }),
+          publicRemoteItem({ id: "episode.2", name: "Second", type: "episode", season: 1, episode: 2, providerIds: {} }),
+        ],
+        total: 2, asOf: "2026-01-01T00:00:00.000Z", stale: false, capabilities: READ_ONLY_MEDIA_CAPABILITIES,
+      };
+    },
+  });
+  t.after(harness.close);
+  harness.mediaConnections.push(mediaConnection(CONNECTION));
+  harness.remoteLibraries.push(remoteLibrary(REMOTE, CONNECTION, { type: "series" }));
+  harness.mediaServerArtwork.set(`${REMOTE}\0episode.1\0Primary`, { type: "image/jpeg", bytes: Buffer.from("still") });
+  const user = harness.users.find((entry) => entry.id === ADULT)!;
+  const { meta } = await metaOf(harness, await issue(harness, ADULT), "series", remoteItemIdFor(REMOTE, "series.1"));
+  const [pilot, second] = meta!.videos as unknown as Array<Record<string, string>>;
+  assert.deepEqual(asked, { overviews: true });
+  assert.match(pilot!.overview!, /^It starts at/);
+  assert.equal(pilot!.overview!.includes("media.example"), false);
+  assert.equal(pilot!.thumbnail, remoteArtUrlFor(harness, user, REMOTE, "episode.1", "poster"));
+  assert.equal(await (await fetch(pilot!.thumbnail!)).text(), "still");
+  assert.equal("thumbnail" in second!, false, "an episode without a picture names none");
+  assert.equal("overview" in second!, false);
 });
 
 test("media-server text never carries the server's address to the TV", async (t) => {

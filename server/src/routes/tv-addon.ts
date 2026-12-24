@@ -1022,6 +1022,16 @@ const ifNoneMatchMatches = (header: string | undefined, etag: string): boolean =
     return value === "*" || value === etag || value === `W/${etag}`;
   }) === true;
 
+type RemoteEpisodeVideo = {
+  id: string;
+  title: string;
+  season: number;
+  episode: number;
+  released?: string;
+  overview?: string;
+  thumbnail?: string;
+};
+
 interface RemoteItemId {
   libraryId: string;
   itemId: string;
@@ -1382,7 +1392,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     library: RemoteLibraryRecord,
     item: PublicRemoteItem,
     type: "movie" | "series",
-    videos: Array<{ id: string; title: string; season: number; episode: number; released?: string }>,
+    videos: RemoteEpisodeVideo[],
   ): MetaItem => {
     const poster = remoteArtUrl(base, user, library.id, item.id, "poster");
     const background = remoteArtUrl(base, user, library.id, item.id, "background");
@@ -2140,7 +2150,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       } catch {
         return res.json({ meta: null });
       }
-      const videos: Array<{ id: string; title: string; season: number; episode: number; released?: string }> = [];
+      const videos: RemoteEpisodeVideo[] = [];
       if (type === "series") {
         let cursor: string | undefined;
         const seen = new Set<string>();
@@ -2159,6 +2169,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
               remote.itemId,
               { limit: "100", ...(cursor === undefined ? {} : { cursor }) },
               episodesSignal,
+              { overviews: true },
             );
           } catch {
             if (disconnect.signal.aborted) return;
@@ -2184,12 +2195,16 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
             }
             if (seen.has(episodeId)) continue;
             seen.add(episodeId);
+            const overview = providerText(episode.overview, library);
+            const thumbnail = episode.poster ? remoteArtUrl(base, current, library.id, episodeId, "poster") : undefined;
             videos.push({
               id: remoteItemId(library.id, episodeId),
               title: providerText(episode.name, library) ?? "",
               season: episode.season,
               episode: episode.episode,
               ...(episode.premiereDate === undefined ? {} : { released: episode.premiereDate }),
+              ...(overview ? { overview } : {}),
+              ...(thumbnail ? { thumbnail } : {}),
             });
             if (videos.length >= 5_000) break;
           }

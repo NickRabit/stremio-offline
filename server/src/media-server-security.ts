@@ -28,7 +28,7 @@ export interface MediaServerOperationArgs {
   user: { userId: string };
   views: { userId: string };
   items: { userId: string; parentId: string; includeItemTypes: string; startIndex?: number; limit?: number; searchTerm?: string };
-  directory: { userId: string; parentId: string; includeItemTypes: string; recursive: boolean; sortBy: string; sortOrder: string; startIndex?: number; limit?: number; searchTerm?: string; parentIndexNumber?: number; enableTotalRecordCount?: boolean };
+  directory: { userId: string; parentId: string; includeItemTypes: string; recursive: boolean; sortBy: string; sortOrder: string; startIndex?: number; limit?: number; searchTerm?: string; parentIndexNumber?: number; enableTotalRecordCount?: boolean; overviews?: boolean };
   match: { userId: string; parentId: string; provider: MediaServerKind; providerName: "imdb" | "tmdb" | "tvdb"; providerId: string; includeItemTypes: "Movie" | "Series"; searchTerm?: string; limit?: number };
   persons: { userId: string; searchTerm: string; limit?: number };
   personItems: { userId: string; parentId: string; personIds: string[]; limit?: number };
@@ -816,7 +816,7 @@ const ARGUMENT_KEYS: Record<MediaServerOperationName, readonly string[]> = {
   user: ["userId"],
   views: ["userId"],
   items: ["userId", "parentId", "includeItemTypes", "startIndex", "limit", "searchTerm"],
-  directory: ["userId", "parentId", "includeItemTypes", "recursive", "sortBy", "sortOrder", "startIndex", "limit", "searchTerm", "parentIndexNumber", "enableTotalRecordCount"],
+  directory: ["userId", "parentId", "includeItemTypes", "recursive", "sortBy", "sortOrder", "startIndex", "limit", "searchTerm", "parentIndexNumber", "enableTotalRecordCount", "overviews"],
   match: ["userId", "parentId", "provider", "providerName", "providerId", "includeItemTypes", "searchTerm", "limit"],
   persons: ["userId", "searchTerm", "limit"],
   personItems: ["userId", "parentId", "personIds", "limit"],
@@ -971,8 +971,9 @@ function buildRequest(baseUrl: string, operation: MediaServerOperationName, args
       query.set("Recursive", directoryRecursive(args.recursive));
       query.set("IncludeItemTypes", directoryItemTypes(args.includeItemTypes));
       // A grid row carries only the facts the listing needs: identity, ancestry, image membership
-      // and a child count. Overview and genres are the detail read's job, so the grid stays small.
-      query.set("Fields", "ProviderIds,ParentId,SeriesInfo,ImageTags,ChildCount,PremiereDate");
+      // and a child count. Overview and genres are the detail read's job, so the grid stays small;
+      // only a reader that shows whole episodes at once asks for their overviews.
+      query.set("Fields", `ProviderIds,ParentId,SeriesInfo,ImageTags,ChildCount,PremiereDate${args.overviews === true ? ",Overview" : ""}`);
       query.set("EnableUserData", "false");
       query.set("ImageTypeLimit", "1");
       query.set("EnableImageTypes", "Primary,Backdrop,Thumb");

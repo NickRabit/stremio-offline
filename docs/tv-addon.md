@@ -56,7 +56,7 @@ What the TV asks for and what it gets back:
 | --- | --- |
 | The addon's manifest | The list of rows the account sees, in its Home order |
 | A row, a page, a genre or a search | Titles from that library or that addon catalogue, filtered by the account's access. A large answer is compressed for a client that asks for it |
-| A title's detail | Description, cast, seasons and episodes, with every image address pointing at the server |
+| A title's detail | Description, cast, seasons and episodes with their description and picture where the source has them, with every image address pointing at the server |
 | The sources of a film or an episode | Local copies first, then Jellyfin, Emby and Plex versions, then the account's addon sources, each as a short-lived link on the server |
 | A source's link | The video, with seeking. A remote stream is fetched by the server and passed through; an HLS playlist keeps its segments on the server too |
 | A subtitle | WebVTT converted to UTF-8, from a file beside the video or from Jellyfin, Emby or Plex |
