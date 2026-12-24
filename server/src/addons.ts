@@ -602,7 +602,10 @@ export async function streams(
   // Past its half of the time the lookup is asked again with an ended signal: it then answers
   // from what is known, without waiting for a name server.
   const candidates = (await (asked && withinMs !== undefined
-    ? raceAbort(named, asked).catch(() => streamCandidates(addons, type, id, interactive, asked))
+    ? raceAbort(named, asked).catch((error: unknown) => {
+      if (!asked.aborted) throw error;
+      return streamCandidates(addons, type, id, interactive, asked);
+    })
     : named)).filter((candidate) => !addonKey || candidate.addon.key === addonKey);
   const leftMs = Math.max(1, endsAt - Date.now());
   const cutOff = until(leftMs);

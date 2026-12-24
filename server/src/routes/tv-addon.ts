@@ -241,10 +241,11 @@ const lowestBy = <T>(items: readonly T[], keyOf: (item: T) => string, qualityOf:
 function addonSourceText(item: StreamItem, manifestUrl: string): { name: string; title: string | undefined; filename: string | undefined } {
   // On its own: a part of the source's address may stand in its file name, the addon's key may not.
   const addonAddress = { url: addonSecretsUrl(manifestUrl) } as StreamItem;
+  const addonKeys = { url: addonSecretsUrl(manifestUrl, "http://addon.invalid") } as StreamItem;
   const clean = (value: unknown) => safeSourceText(safeSourceText(value, item), addonAddress)?.trim() || undefined;
   const lines = (value: unknown) => typeof value === "string" ? value.split("\n").map((line) => line.trim()).filter(Boolean) : [];
-  // The addon's own name may be its host; it heads its rows too, so it stays as it is.
-  const provider = safeSourceText(item.addonName, item)?.trim() || "Stremio Offline";
+  // The addon's own name may be its host; it heads its rows too, so only a key is taken out.
+  const provider = safeSourceText(safeSourceText(item.addonName, item), addonKeys)?.trim() || "Stremio Offline";
   const filename = clean(item.behaviorHints?.filename);
   const text = clean(item.title) ?? clean(item.description);
   const known = new Set([item.addonName ?? "", ...lines(text)].map((line) => line.toLowerCase()));
@@ -256,12 +257,13 @@ function addonSourceText(item: StreamItem, manifestUrl: string): { name: string;
 
 /** The addon's host and the parts of its address that look like a key. The rest are words such
  *  as "stremio" or "1080p", which a description may use. */
-function addonSecretsUrl(manifestUrl: string): string {
+function addonSecretsUrl(manifestUrl: string, origin = URL.parse(manifestUrl)?.origin): string {
   const url = URL.parse(manifestUrl);
   if (!url) return "";
-  const key = (part: string) => part.length >= 20 || (part.length >= 8 && /\d/.test(part));
-  const values = [...url.searchParams.values()].filter(key).map(encodeURIComponent);
-  return `${url.origin}/${[...url.pathname.split("/").filter(key), ...values].join("/")}`;
+  const key = (part: string) => part.length >= 8 || (part.length >= 6 && /\d/.test(part));
+  const parts = url.pathname.split("/").filter((part) => part !== "manifest.json");
+  const keys = [...parts, ...url.searchParams.values()].filter(key);
+  return `${origin}/?${new URLSearchParams(keys.map((value) => ["key", value]))}`;
 }
 
 export interface AddonLocalCopy {
@@ -1191,11 +1193,16 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
         if (!entry || typeof entry !== "object") return [];
         const video = entry as Record<string, unknown>;
         const reduced: Record<string, unknown> = {};
-        for (const [key, alias] of [
-          ["id"], ["title", "name"], ["season"], ["episode", "number"], ["released"], ["overview", "description"],
+        for (const [key, ...names] of [
+          ["id", "id"], ["title", "title", "name"], ["released", "released"], ["overview", "overview", "description"],
         ] as const) {
-          const value = [video[key], alias && video[alias]].find((entry) => typeof entry === "string" || typeof entry === "number");
-          if (value !== undefined) reduced[key] = value;
+          const value = names.map((name) => video[name]).find((entry) => typeof entry === "string" || typeof entry === "number");
+          if (value !== undefined) reduced[key] = String(value);
+        }
+        for (const [key, ...names] of [["season", "season"], ["episode", "episode", "number"]] as const) {
+          const value = names.map((name) => video[name]).find((entry) => typeof entry === "number"
+            || (typeof entry === "string" && /^\d{1,6}$/.test(entry)));
+          if (value !== undefined) reduced[key] = Number(value);
         }
         const thumbnail = artwork(video.thumbnail);
         if (thumbnail) reduced.thumbnail = thumbnail;

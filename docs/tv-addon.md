@@ -99,8 +99,8 @@ description the addon wrote. A source also tells the client which one to take
 for the next episode, so Stremio and Nuvio can go on without asking. A library
 with one file per episode goes on through the whole season. When episodes have
 several, the one with the lowest resolution is followed by the next episode's
-lowest or only one. A better one is followed by the same resolution as long as
-the next episode has several too; otherwise the client asks. For files on the NAS the quality is the one in the file name. An addon's sources go on
+lowest or only one. A better one is followed by the same resolution where that
+is not the lowest there; otherwise the client asks. For files on the NAS the quality is the one in the file name. An addon's sources go on
 when the addon itself marks them as belonging together.
 
 ## What the TV shows
