@@ -85,6 +85,8 @@ import cz.stremiooffline.tv.playback.Progress
 import cz.stremiooffline.tv.playback.VersionProgress
 import cz.stremiooffline.tv.ui.components.CardRowInset
 import cz.stremiooffline.tv.ui.components.FocusButton
+import cz.stremiooffline.tv.ui.components.WhenServerReturns
+import cz.stremiooffline.tv.ui.components.serverAway
 import cz.stremiooffline.tv.ui.components.FocusButtonKind
 import cz.stremiooffline.tv.ui.components.TvSpinner
 import cz.stremiooffline.tv.ui.components.WideCard
@@ -356,7 +358,8 @@ fun CatalogDetailScreen(
 
   // The title's own requests do not depend on each other, so they all leave at once; only the
   // metadata waits for the settings it takes its language from.
-  LaunchedEffect(args.meta.id) {
+  LaunchedEffect(args.meta.id, pick.titleRetry) {
+    pick.titleAway = false
     // Back to an earlier title must not keep the one it left when its metadata cannot be read.
     meta = args.meta
     save.queuedSourceId = null
@@ -394,7 +397,11 @@ fun CatalogDetailScreen(
       if (access.extras) {
         launch { ui.extras.load(api, args.type, args.meta.id, loadedSettings.uiLanguage) }
       }
-      val metaJob = async { runCatching { api.meta(args.type, args.meta.id, loadedSettings.uiLanguage) }.getOrNull() }
+      val metaJob = async {
+        runCatching { api.meta(args.type, args.meta.id, loadedSettings.uiLanguage) }
+          .onFailure { pick.titleAway = it.serverAway }
+          .getOrNull()
+      }
       val detail = metaJob.await()
       if (detail != null) meta = mergeMeta(args.meta, detail)
       addons = addonsJob.await()
@@ -480,6 +487,7 @@ fun CatalogDetailScreen(
     pick.pendingSources = 0
     pick.sourcesLoaded = false
     pick.sourcesFailed = false
+    pick.sourcesAway = false
     save.queuedSourceId = null
     notice(null)
     val id = streamVideoId
@@ -537,6 +545,7 @@ fun CatalogDetailScreen(
         throw cancelled
       } catch (error: ApiError) {
         pick.sourcesFailed = true
+        pick.sourcesAway = error.serverAway
         pick.sourcesLoaded = true
         return@coroutineScope
       }
@@ -563,6 +572,15 @@ fun CatalogDetailScreen(
         }
       }
     }
+  }
+
+  WhenServerReturns(api, pick.titleAway || pick.sourcesAway) {
+    if (pick.titleAway) {
+      pick.titleRetry += 1
+      titleStatus.reload()
+      marks.reload()
+    }
+    if (pick.sourcesAway) pick.sourcesRetry += 1
   }
 
   // The remote groups load on their own: the authorized libraries are listed once, then each is
@@ -1503,7 +1521,9 @@ fun CatalogDetailScreen(
         ) { startOverPressed() } else null,
         sources = {
           FocusButton(
-            text = stringResource(R.string.tv_sources_count, rows.size.toString()),
+            // A lookup that failed counted nothing, so it must not read as "none".
+            text = if (pick.sourcesFailed && rows.isEmpty()) stringResource(R.string.sources_heading)
+            else stringResource(R.string.tv_sources_count, rows.size.toString()),
             onClick = {
               cancelPendingPlay()
               pick.sourcesOpen = true
@@ -1680,15 +1700,15 @@ fun CatalogDetailScreen(
           preferredLanguage = settings.audioLanguage,
         )
       }
-      val shown = message
+      val shown = message ?: texts.sourcesFailed.takeIf { pick.sourcesFailed && rows.isEmpty() && !pick.sourcesOpen }
       if (shown != null) {
         Text(
           shown,
-          color = catalogNoticeColour(noticeKind),
+          color = catalogNoticeColour(if (message == null) CatalogNotice.Failure else noticeKind),
           fontSize = 11.sp,
           modifier = Modifier
             .testTag(TagCatalogMessage)
-            .semantics { this[CatalogNoticeKind] = noticeKind },
+            .semantics { this[CatalogNoticeKind] = if (message == null) CatalogNotice.Failure else noticeKind },
         )
       }
       val videos = meta.videos.orEmpty()
@@ -2331,6 +2351,10 @@ private class SourcePickState {
   var pendingSources by mutableIntStateOf(0)
   var sourcesLoaded by mutableStateOf(false)
   var sourcesFailed by mutableStateOf(false)
+  /** The server itself did not answer, so the lookup is worth repeating once it does. */
+  var sourcesAway by mutableStateOf(false)
+  var titleAway by mutableStateOf(false)
+  var titleRetry by mutableIntStateOf(0)
   var sourcesRetry by mutableIntStateOf(0)
   var selectedVideo by mutableStateOf<VideoDto?>(null)
   var season by mutableStateOf<Int?>(null)

@@ -17,6 +17,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.assert
@@ -1159,6 +1160,34 @@ class CatalogDetailTest {
     press(Key.DirectionCenter)
     compose.waitForIdle()
     assertEquals("s1", played.single().sourceId)
+  }
+
+  @Test
+  fun `a title opened while the server is away says so and fills in when it returns`() {
+    val api = FakeTvApi()
+    api.settingsValue = settings()
+    api.serverAway = true
+    api.metaValues["movie:tt1"] = movieArgs().meta.copy(description = "The whole story")
+    api.streamsValues["movie:tt1"] = listOf(stream("s1", name = "FullHD"))
+    mount(api, movieArgs())
+    compose.waitForIdle()
+    compose.onNodeWithTag(TagCatalogMessage).assertTextContains("The sources could not be loaded.")
+    compose.onNodeWithTag(TagCatalogSources).assertTextEquals("Sources")
+
+    compose.mainClock.advanceTimeBy(60_000)
+    compose.waitForIdle()
+    compose.onNodeWithTag(TagCatalogMessage).assertExists()
+
+    api.serverAway = false
+    compose.mainClock.advanceTimeBy(60_000)
+    compose.waitForIdle()
+    compose.onNodeWithTag(TagCatalogMessage).assertDoesNotExist()
+    compose.onNodeWithTag(TagCatalogSources).assertTextEquals("Sources · 1")
+    compose.onNodeWithText("The whole story").assertExists()
+    val asked = api.metaRequests.size
+    compose.mainClock.advanceTimeBy(120_000)
+    compose.waitForIdle()
+    assertEquals(asked, api.metaRequests.size)
   }
 
   @Test
