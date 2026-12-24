@@ -2298,6 +2298,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     if (!lostWhilePausedRef.current) return;
     lostWhilePausedRef.current = false;
     userPausedRef.current = false;
+    sleepHeldRef.current = false;
     recoverLostSession("resume", lostSessionFailed());
   };
 
@@ -2772,9 +2773,11 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     const video = videoRef.current;
     if (upNext) dismissNext();
     if (video?.ended && !advancingRef.current && !stillAsk) { closePlayer(); return; }
-    // A film that already stands, or asks whether anybody is there, stays as it is.
-    if (userPausedRef.current || stillAsk || (playbackFailed && !serverAwayRef.current)) return;
+    // A film that asks whether anybody is there, or has failed, stays as it is.
+    if (stillAsk || (playbackFailed && !serverAwayRef.current)) return;
+    // Held even when it already stands: a change of track or quality may be about to start it.
     sleepHeldRef.current = true;
+    if (userPausedRef.current) return;
     setUserPaused(true);
     userPausedRef.current = true;
     video?.pause();

@@ -5079,21 +5079,56 @@ describe("Player chapters, segments and next episode", () => {
       expect(paused).toBe(true);
     });
 
-    it("keeps a start that was under way from playing on", async () => {
-      sessionShape = { mode: "remux", url: "/api/playback/sess1/index.m3u8", playlist: true };
-      const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
-      const common = { onNext: vi.fn(async () => true), autoNext: true, upNextAt: "end" as const };
-      await render(common);
-      await playing();
+    const converted = () => {
+      hlsMock.enabled = true;
+      sessionShape = {
+        mode: "remux", url: "/api/playback/sess1/index.m3u8", playlist: true,
+        audioTracks: [{ index: 0, codec: "aac", channels: 2, language: "cs" }, { index: 1, codec: "aac", channels: 2, language: "en" }],
+      };
+      return vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(async () => { paused = false; });
+    };
+    const manifestArrives = async () => {
+      await act(async () => { hlsMock.instances.at(-1)!.emit("manifestParsed", {}); });
+      await flush();
+    };
+
+    it("keeps a source that is only starting from playing on", async () => {
+      const play = converted();
+      await render();
       await setTimer("15");
       await pass(15 * 60_000 + 1_000);
-      expect(paused).toBe(true);
-      play.mockClear();
-      await rerender({ ...common, stream: addonRow({ sourceId: "addon-2" }) });
-      await flush();
+      await manifestArrives();
       expect(play).not.toHaveBeenCalled();
       await click(host.querySelector(".play-toggle")!);
+      expect(play).toHaveBeenCalledTimes(1);
+    });
+
+    it("lets a new source play once somebody has touched the player", async () => {
+      const play = converted();
+      await render();
+      await setTimer("15");
+      await pass(15 * 60_000 + 1_000);
+      await act(async () => { host.querySelector(".player-overlay")!.dispatchEvent(new Event("pointerdown", { bubbles: true })); });
+      await rerender({ stream: addonRow({ sourceId: "addon-2" }) });
+      await manifestArrives();
       expect(play).toHaveBeenCalled();
+    });
+
+    it("keeps a track change made on a pause from starting the film", async () => {
+      const play = converted();
+      await render();
+      await manifestArrives();
+      await setTimer("15");
+      await click(host.querySelector(".play-toggle")!);
+      expect(paused).toBe(true);
+      play.mockClear();
+      const audio = host.querySelector<HTMLSelectElement>('select[aria-label="Audio track"]')!;
+      await act(async () => { audio.value = "1"; audio.dispatchEvent(new Event("change", { bubbles: true })); });
+      await flush();
+      expect(hlsMock.instances.length).toBeGreaterThan(1);
+      await pass(15 * 60_000 + 1_000);
+      await manifestArrives();
+      expect(play).not.toHaveBeenCalled();
     });
 
     it("stops a countdown to the next episode, also over a paused film", async () => {
