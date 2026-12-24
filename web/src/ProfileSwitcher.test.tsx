@@ -107,6 +107,17 @@ const fill = async (value: string, selector = ".profile-pin") => {
 };
 
 describe("ProfileSwitcher", () => {
+  it("offers another try when the accounts could not be read", async () => {
+    profilesMock.mockRejectedValueOnce(new Error("offline"));
+    await mount();
+    const again = [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Try again")!;
+    await act(async () => { again.click(); });
+    expect(document.body.querySelector("[role=dialog]")!.contains(document.activeElement)).toBe(true);
+    expect(document.body.querySelector(".profile-row.current")).not.toBeNull();
+    expect(document.body.querySelector(".login-error")).toBeNull();
+    expect([...document.body.querySelectorAll("button")].some((button) => button.textContent === "Try again")).toBe(false);
+  });
+
   it("marks the current profile without making it selectable", async () => {
     await mount();
 

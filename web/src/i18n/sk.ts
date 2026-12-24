@@ -1096,6 +1096,7 @@ export const sk: Catalog = {
   "onboarding.title": "Pridajte svoj prvý doplnok Stremio",
   "onboarding.text": "Aplikácia potrebuje aspoň jeden katalógový manifest. Zdrojové manifesty je možné pridať samostatne.",
   "onboarding.action": "Pridajte manifest",
+  "onboarding.noneTitle": "Zatiaľ tu nie je čo prehľadávať",
   "onboarding.noneGranted": "Pre tento účet zatiaľ nebol sprístupnený žiadny doplnok. Správca rozhodne, ktoré z nich môže použiť.",
   "library.eyebrow": "KNIŽNICA",
   "library.title": "Vaše knižnice",

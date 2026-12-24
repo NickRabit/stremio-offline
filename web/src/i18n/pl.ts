@@ -1096,6 +1096,7 @@ export const pl: Catalog = {
   "onboarding.title": "Dodaj swój pierwszy dodatek Stremio",
   "onboarding.text": "Aplikacja potrzebuje co najmniej jednego manifestu katalogu. Manifesty źródłowe można dodawać osobno.",
   "onboarding.action": "Dodaj manifest",
+  "onboarding.noneTitle": "Na razie nie ma czego przeglądać",
   "onboarding.noneGranted": "Żaden dodatek nie został jeszcze udostępniony dla tego konta. Administrator decyduje, z których może skorzystać.",
   "library.eyebrow": "BIBLIOTEKA",
   "library.title": "Twoje biblioteki",

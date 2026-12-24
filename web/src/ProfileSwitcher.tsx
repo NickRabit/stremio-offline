@@ -45,6 +45,7 @@ export function ProfileSwitcher({ onClose, confirmStop, onSignOut, preselectId, 
   const [step, setStep] = useState<Step>(confirmStop && !fullPage ? "confirm" : "choose");
   const [purpose, setPurpose] = useState<Purpose>("switch");
   const [profiles, setProfiles] = useState<ProfileEntry[] | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [canAdd, setCanAdd] = useState(false);
   const [canSignOut, setCanSignOut] = useState(false);
   const [canRemove, setCanRemove] = useState(false);
@@ -71,17 +72,12 @@ export function ProfileSwitcher({ onClose, confirmStop, onSignOut, preselectId, 
 
   useEffect(() => {
     let alive = true;
+    setError("");
     api.profiles()
-      .then((answer) => {
-        if (!alive) return;
-        setProfiles(answer.profiles);
-        setCanAdd(answer.canAdd);
-        setCanSignOut(answer.canSignOut);
-        setCanRemove(answer.canRemove);
-      })
+      .then((answer) => { if (alive) applyProfiles(answer); })
       .catch((value) => { if (alive) setError(describeError(value)); });
     return () => { alive = false; };
-  }, []);
+  }, [attempt]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -381,6 +377,7 @@ export function ProfileSwitcher({ onClose, confirmStop, onSignOut, preselectId, 
         </div>
         {(error || !fullPage || canSignOut) && <footer className="dialog-foot">
           {error && <p className="login-error" role="alert">{error}</p>}
+          {error && profiles === null && <button type="button" onClick={() => { overlay.current?.focus({ preventScroll: true }); setAttempt((value) => value + 1); }}>{t("common.retry")}</button>}
           {fullPage
             ? canSignOut && <button type="button" className="profile-signout-device" disabled={busy} onClick={() => void signOutDevice()}>
                 {t("profiles.signOutDevice")}
