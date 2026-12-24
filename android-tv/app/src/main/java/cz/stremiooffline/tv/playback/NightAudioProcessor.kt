@@ -15,19 +15,23 @@ import kotlin.math.pow
 import kotlin.math.tanh
 
 /**
- * Night audio inside the player: dialogue lifted, the bass channel lowered and loud scenes
- * pressed towards quiet ones, so a late film needs neither the remote's volume nor a server
- * transcode. Only decoded sound passes through here; a bitstream sent to the amplifier as it is
+ * The player's two sound switches: [dialogueBoost] moves the balance towards speech and lowers the
+ * bass channel, [loudnessLevel] presses loud scenes towards quiet ones. Together they are what was
+ * once the single Night audio switch, so a late film needs neither the remote's volume nor a
+ * server transcode. Only decoded sound passes through here; a bitstream sent to the amplifier as it is
  * (passthrough) never reaches an audio processor, which is why the panel says so instead.
  *
- * The processor sits in every player but stays out of the way while [enabled] is off: the
- * samples are copied unchanged, so switching it on mid-film needs no restart of the sound.
+ * With both switches off it is left out of the player's audio sink; a buffer that reaches it
+ * anyway is copied unchanged.
  */
 @OptIn(UnstableApi::class)
 class NightAudioProcessor : BaseAudioProcessor() {
 
-  /** Read on the playback thread for every buffer, so a change applies within one buffer. */
-  @Volatile var enabled: Boolean = false
+  /** Both are read on the playback thread once per buffer. */
+  @Volatile var dialogueBoost: Boolean = false
+  @Volatile var loudnessLevel: Boolean = false
+
+  val enabled: Boolean get() = dialogueBoost || loudnessLevel
 
   private var channels = 0
   private var float = false
@@ -52,7 +56,9 @@ class NightAudioProcessor : BaseAudioProcessor() {
     val size = inputBuffer.remaining()
     if (size == 0) return
     val output = replaceOutputBuffer(size)
-    if (!enabled) {
+    val boost = dialogueBoost
+    val level = loudnessLevel
+    if (!boost && !level) {
       output.put(inputBuffer)
       output.flip()
       return
@@ -69,7 +75,8 @@ class NightAudioProcessor : BaseAudioProcessor() {
         }
         position += if (float) 4 else 2
       }
-      shape(frame, channels)
+      if (boost) balance(frame, channels, lift = level)
+      if (level) compress(frame, channels)
       for (channel in 0 until channels) {
         val sample = frame[channel]
         if (float) output.putFloat(sample) else output.putShort((sample * SHORT_MAX).toInt().toShort())
@@ -81,22 +88,34 @@ class NightAudioProcessor : BaseAudioProcessor() {
     output.flip()
   }
 
-  /** One frame, in place: channel balance first, then the compressor sees what will be heard. */
-  private fun shape(samples: FloatArray, count: Int) {
+  /**
+   * One frame, in place. With [lift] speech is made louder and the compressor that follows keeps
+   * it in range. On its own nothing would, and a loud line would distort, so the same balance is
+   * reached by lowering everything else: no sample can then leave the range it came in.
+   */
+  private fun balance(samples: FloatArray, count: Int, lift: Boolean) {
     when (count) {
       // 5.1 and 7.1 in Android's order: FL, FR, FC, LFE, then the surrounds.
       6, 8 -> {
-        samples[2] *= CENTRE_GAIN
-        samples[3] *= LFE_GAIN
+        val rest = if (lift) 1f else 1f / CENTRE_GAIN
+        for (channel in 0 until count) samples[channel] *= when (channel) {
+          2 -> if (lift) CENTRE_GAIN else 1f
+          3 -> LFE_GAIN * rest
+          else -> rest
+        }
       }
       // Stereo has no centre: the part common to both sides is where the dialogue sits.
       2 -> {
-        val mid = (samples[0] + samples[1]) * 0.5f * MID_GAIN
-        val side = (samples[0] - samples[1]) * 0.5f
+        val mid = (samples[0] + samples[1]) * 0.5f * (if (lift) MID_GAIN else 1f)
+        val side = (samples[0] - samples[1]) * 0.5f * (if (lift) 1f else 1f / MID_GAIN)
         samples[0] = mid + side
         samples[1] = mid - side
       }
     }
+  }
+
+  /** One frame, in place, after [balance], so the compressor sees what will be heard. */
+  private fun compress(samples: FloatArray, count: Int) {
     var peak = 0f
     for (channel in 0 until count) peak = max(peak, abs(samples[channel]))
     val coefficient = if (peak > envelope) attack else release

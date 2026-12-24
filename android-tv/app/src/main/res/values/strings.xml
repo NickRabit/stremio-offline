@@ -431,9 +431,11 @@
   <string name="player_speed">Speed</string>
   <string name="player_speed_normal">Normal</string>
   <string name="tv_speed_held">The sound goes to the amplifier unchanged, so the speed stays normal.</string>
-  <string name="tv_night_audio">Night audio</string>
-  <string name="tv_night_audio_note">Quieter loud scenes, clearer dialogue.</string>
-  <string name="tv_night_audio_passthrough">The sound goes to the amplifier unchanged, so night audio cannot change it.</string>
+  <string name="player_dialogue_boost">Boost dialogue</string>
+  <string name="tv_dialogue_boost_note">Quiets everything else so speech stands out.</string>
+  <string name="player_loudness_level">Even out loudness</string>
+  <string name="tv_loudness_level_note">Quiets loud scenes and lifts quiet ones.</string>
+  <string name="tv_sound_passthrough">The sound goes to the amplifier unchanged, so this cannot adjust it.</string>
   <string name="tv_fill_screen_note">Crops the edges so the picture fills the screen.</string>
   <string name="tv_prefer_conversion">Prefer server conversion</string>
   <string name="tv_prefer_conversion_note">Every playback starts like a browser, so the server converts what the TV cannot play. Slower to start and heavier on the server.</string>

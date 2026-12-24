@@ -1697,6 +1697,14 @@ fun PlayerScreen(
       }
 
       if (tracksOpen && state.error == null) {
+        // Either switch rebuilds the player, which then starts where this one stood.
+        val switchSound = { toggle: () -> Unit ->
+          val current = absolutePlayerPosition(exoPlayer.currentPosition, state.streamStart)
+          controller.onPlayerPosition(exoPlayer.currentPosition / 1000.0)
+          playerStartAt = current
+          startPaused = !wantsPlay
+          toggle()
+        }
         PlayerTracksPanel(
           audioTracks = state.audioTracks,
           audioTrackIndex = state.audioTrackIndex,
@@ -1717,15 +1725,11 @@ fun PlayerScreen(
             restoreFocus = tracksFocus
           },
           initialFocus = tracksEntry,
-          nightAudio = nightAudio.on,
-          nightAudioHeld = soundPassesThrough(state.mode, state.copyAudio, state.audioTrack?.codec, capabilities),
-          onNightAudio = {
-            val current = absolutePlayerPosition(exoPlayer.currentPosition, state.streamStart)
-            controller.onPlayerPosition(exoPlayer.currentPosition / 1000.0)
-            playerStartAt = current
-            startPaused = !wantsPlay
-            nightAudio.toggle()
-          },
+          dialogueBoost = nightAudio.dialogueBoost,
+          loudnessLevel = nightAudio.loudnessLevel,
+          soundHeld = soundPassesThrough(state.mode, state.copyAudio, state.audioTrack?.codec, capabilities),
+          onDialogueBoost = { switchSound(nightAudio::toggleDialogueBoost) },
+          onLoudnessLevel = { switchSound(nightAudio::toggleLoudnessLevel) },
           preferredOnly = settings.subtitleMenuPreferredOnly,
           preferred = settings.subtitleLanguage,
           second = settings.secondSubtitleLanguage ?: "en",

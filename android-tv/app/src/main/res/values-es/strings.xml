@@ -431,9 +431,11 @@
   <string name="player_speed">Velocidad</string>
   <string name="player_speed_normal">Normal</string>
   <string name="tv_speed_held">El sonido va al amplificador sin cambios, así que la velocidad sigue siendo normal.</string>
-  <string name="tv_night_audio">Modo nocturno</string>
-  <string name="tv_night_audio_note">Escenas ruidosas más suaves, diálogos más claros.</string>
-  <string name="tv_night_audio_passthrough">El sonido va al amplificador sin cambios, así que el modo nocturno no puede modificarlo.</string>
+  <string name="player_dialogue_boost">Realzar diálogos</string>
+  <string name="tv_dialogue_boost_note">Atenúa el resto para que destaque la voz.</string>
+  <string name="player_loudness_level">Igualar el volumen</string>
+  <string name="tv_loudness_level_note">Baja las escenas fuertes y sube las suaves.</string>
+  <string name="tv_sound_passthrough">El sonido va al amplificador sin cambios, así que aquí no se puede ajustar.</string>
   <string name="tv_fill_screen_note">Recorta los bordes para que la imagen llene la pantalla.</string>
   <string name="tv_prefer_conversion">Preferir conversión en el servidor</string>
   <string name="tv_prefer_conversion_note">Cada reproducción empieza como en un navegador, así que el servidor convierte lo que la TV no puede reproducir. Inicio más lento y más carga en el servidor.</string>

@@ -12,7 +12,8 @@ each other and ship as separate slices.
 
 ### What exists
 
-- Android TV has **night audio**, a single switch kept per device. It runs in
+- Android TV has **night audio**, a single switch kept per device (split into
+  the two switches below in 0.8.31). It runs in
   the TV's own player (`NightAudioProcessor.kt`), so direct play stays direct
   play. It does three things:
   - lifts the centre channel of 5.1 and 7.1 by 4 dB, and the mid (`(L+R)/2`)
@@ -22,7 +23,7 @@ each other and ship as separate slices.
     250 ms release, with a soft limiter above 0.9.
 
   It cannot touch a bitstream passed through to an amplifier, and its row says
-  so. See [playback.md](playback.md#speed-subtitle-appearance-and-night-audio).
+  so. See [playback.md](playback.md#speed-subtitle-appearance-and-sound).
 - The web player (`web/src/Player.tsx`) plays from a single `<video>`. With
   hls.js it uses Media Source Extensions. Where the browser plays HLS itself
   (Safari on iPhone and iPad, the `canPlayType("application/vnd.apple.mpegurl")`
@@ -63,8 +64,8 @@ output. TV equivalence is not a requirement.
     stereo) and lowers the bass channel.
   - **Even out loudness** compresses loud scenes towards quiet ones.
 
-  Night audio on the TV stays one switch for now; the owner wants it split into
-  the same two switches later, as its own task.
+  Night audio on the TV was one switch when this was written. Since 0.8.31 it is
+  the same two; see [playback.md](playback.md#speed-subtitle-appearance-and-sound).
 - **Where:** the player settings get an **Audio** group of their own. It is
   shown whether or not the audio-track picker is (`Player.tsx` draws that
   picker only when there is more than one track).

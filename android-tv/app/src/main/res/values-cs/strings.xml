@@ -437,9 +437,11 @@
   <string name="player_speed">Rychlost</string>
   <string name="player_speed_normal">Normální</string>
   <string name="tv_speed_held">Zvuk jde do zesilovače beze změny, proto rychlost zůstává normální.</string>
-  <string name="tv_night_audio">Noční zvuk</string>
-  <string name="tv_night_audio_note">Tišší hlučné scény, srozumitelnější dialogy.</string>
-  <string name="tv_night_audio_passthrough">Zvuk jde do zesilovače beze změny, proto ho noční zvuk nemůže upravit.</string>
+  <string name="player_dialogue_boost">Zvýraznit dialogy</string>
+  <string name="tv_dialogue_boost_note">Ztlumí ostatní zvuky, aby vynikla řeč.</string>
+  <string name="player_loudness_level">Vyrovnat hlasitost</string>
+  <string name="tv_loudness_level_note">Ztiší hlasité scény a zesílí tiché.</string>
+  <string name="tv_sound_passthrough">Zvuk jde do zesilovače beze změny, proto ho tady nejde upravit.</string>
   <string name="tv_fill_screen_note">Ořízne okraje, aby obraz vyplnil obrazovku.</string>
   <string name="tv_prefer_conversion">Preferovat převod na serveru</string>
   <string name="tv_prefer_conversion_note">Každé přehrávání začne jako v prohlížeči, takže server převede, co televize nezvládne. Pomalejší start a vyšší zátěž serveru.</string>
