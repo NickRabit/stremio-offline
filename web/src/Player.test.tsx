@@ -3205,6 +3205,37 @@ describe("Player sound adjustments", () => {
     expect(soundMock.holds.at(-1)).toBe(false);
   });
 
+  for (const mode of ["direct", "transcode"] as const) {
+    it(`goes where the viewer moved while the audio was being switched (${mode})`, async () => {
+      sessionShape = { mode, audioTracks: [{ index: 0, codec: "aac", channels: 2 }, { index: 1, codec: "aac", channels: 2 }] };
+      await render();
+      const video = host.querySelector<HTMLVideoElement>("video")!;
+      Object.defineProperty(video, "readyState", { configurable: true, get: () => 4 });
+      await act(async () => {
+        video.currentTime = 100;
+        video.dispatchEvent(new Event("timeupdate", { bubbles: true }));
+      });
+      await openSettings();
+      let release!: () => void;
+      heldTrack = new Promise<void>((resolve) => { release = resolve; });
+      const audio = host.querySelector<HTMLSelectElement>('select[aria-label="Audio track"]')!;
+      await act(async () => {
+        audio.value = "1";
+        audio.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      await waitUntil(() => trackRequests.length === 1);
+      await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })); });
+      await settle();
+      expect(seekRequests).toEqual([]);
+
+      heldTrack = null;
+      await act(async () => { release(); });
+      await settle();
+      if (mode === "direct") expect(video.currentTime).toBe(110);
+      else expect(seekRequests.map((request) => request.time)).toEqual([110]);
+    });
+  }
+
   it("never attaches what answers the channel note", async () => {
     trackShape = (body) => body.note ? { url: "/api/playback/sess1/9/master.m3u8", mode: "transcode" } : undefined;
     await render();

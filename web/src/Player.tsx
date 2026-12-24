@@ -1957,6 +1957,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     cancelEarlyStall();
     seekInFlightRef.current = true; seekingRef.current = true; setBuffering(true); setError(""); setPlaybackFailed(false);
     video?.pause();
+    let movedTo: number | null = null;
     try {
       // If the connection fails on the way, the server still performs the switch and the two
       // states drift apart; a second attempt returns what the session really holds.
@@ -1969,14 +1970,21 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
         });
       settleTrackSoundCapability(id, capability);
       if (overtaken()) return;
+      // A seek made meanwhile only left its target here.
+      movedTo = pendingSeekRef.current; pendingSeekRef.current = null;
       applySession(next, true, at);
       finishSidecarMove(sidecarEpoch, next.sidecarUrl, at, next.id);
       // Going back to the original may end as direct playback from zero; we move the position ourselves.
-      if (next.mode === "direct" && at > 0) moveDirectTo(at);
+      if (next.mode === "direct" && (movedTo ?? at) > 0) moveDirectTo(movedTo ?? at);
+      if (next.mode === "direct" && movedTo !== null) {
+        void moveSidecar(movedTo);
+        movedTo = null;
+      }
     }
     catch (value) {
       // The film changed while the switch was in flight. The new one has its own lock.
       if (overtaken()) return;
+      pendingSeekRef.current = null;
       if (sidecarEpoch === sidecarMoveEpochRef.current) {
         resumeSidecar();
       }
@@ -1985,7 +1993,10 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       setError(describeError(value));
       setPlaybackFailed(true);
     }
-    finally { seekInFlightRef.current = false; seekingRef.current = false; setBuffering(false); }
+    finally {
+      if (!overtaken()) { seekInFlightRef.current = false; seekingRef.current = false; setBuffering(false); }
+    }
+    if (movedTo !== null) void seekTo(movedTo, false, true);
   };
 
   /** A direct stream attached at a position: its descriptor starts at zero, so the element is
