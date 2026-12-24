@@ -568,7 +568,6 @@ async function streamListingCandidates(
     const asked = jsonFetch<unknown>(resourceUrl(addon.addon, "stream", type, addon.id), limit?.timeoutMs ?? STREAM_TIMEOUT_MS, interactive, limit?.until ?? signal);
     if (!limit) return mapStreams(await asked, addon.addon);
     // The request stops by itself; a name server that does not answer has to be left behind.
-    asked.catch(() => undefined);
     return mapStreams(await raceAbort(asked, limit.until), addon.addon);
   }));
   if (!signal?.aborted) {
@@ -598,8 +597,13 @@ export async function streams(
   const until = (ms: number) => withinMs === undefined
     ? signal
     : AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(ms)]);
-  const candidates = (await streamCandidates(addons, type, id, interactive, until((withinMs ?? 0) / 2)))
-    .filter((candidate) => !addonKey || candidate.addon.key === addonKey);
+  const asked = until((withinMs ?? 0) / 2);
+  const named = streamCandidates(addons, type, id, interactive, asked);
+  // Past its half of the time the lookup is asked again with an ended signal: it then answers
+  // from what is known, without waiting for a name server.
+  const candidates = (await (asked && withinMs !== undefined
+    ? raceAbort(named, asked).catch(() => streamCandidates(addons, type, id, interactive, asked))
+    : named)).filter((candidate) => !addonKey || candidate.addon.key === addonKey);
   const leftMs = Math.max(1, endsAt - Date.now());
   const cutOff = until(leftMs);
   const listings = await streamListingCandidates(candidates, type, interactive, signal, withinMs === undefined || !cutOff

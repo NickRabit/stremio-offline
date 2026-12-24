@@ -15,6 +15,7 @@ import {
   metadataConfigFromEnv,
   metadataOutbound,
   retryAfterMs,
+  raceAbort,
 } from "./outbound.js";
 import { readLimitedBody, ResponseTooLargeError } from "./response-body.js";
 
@@ -733,4 +734,18 @@ test("runBody keeps an explained validation error for the caller", async () => {
   }), (error: unknown) => error === failure);
 
   assert.equal(guard.diagnostics()[0]?.failures, 1);
+});
+
+test("raceAbort leaves no unhandled rejection behind when its signal has already ended", async () => {
+  const unhandled: unknown[] = [];
+  const note = (reason: unknown) => { unhandled.push(reason); };
+  process.on("unhandledRejection", note);
+  try {
+    await assert.rejects(raceAbort(Promise.reject(new Error("late")), AbortSignal.abort(new Error("ended"))), /ended/);
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+  } finally {
+    process.off("unhandledRejection", note);
+  }
+  assert.deepEqual(unhandled, []);
 });

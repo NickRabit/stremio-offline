@@ -135,7 +135,10 @@ const abortReason = (signal: AbortSignal): unknown =>
   signal.reason ?? Object.assign(new Error("Aborted"), { name: "AbortError" });
 
 export const raceAbort = <T>(promise: Promise<T>, signal: AbortSignal): Promise<T> => {
-  if (signal.aborted) return Promise.reject(abortReason(signal));
+  if (signal.aborted) {
+    promise.catch(() => undefined);
+    return Promise.reject(abortReason(signal));
+  }
   return new Promise<T>((resolve, reject) => {
     const onAbort = () => { cleanup(); reject(abortReason(signal)); };
     const cleanup = () => signal.removeEventListener("abort", onAbort);
