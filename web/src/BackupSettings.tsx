@@ -131,8 +131,8 @@ export function SettingsBackupSection({ onImported, onNotify, onError }: {
   const review = async (backup: unknown): Promise<SettingsImportPreview | null> => {
     setReading(true);
     const preview = await api.previewSettingsImport(backup).catch((error: unknown) => {
-      // A server older than the preview still gets the plain question.
-      if (error instanceof ApiError && error.status === 404) return undefined;
+      // A server older than the preview still gets the plain question; it answers a big file with 413.
+      if (error instanceof ApiError && (error.status === 404 || error.status === 413)) return undefined;
       throw error;
     }).finally(() => setReading(false));
     if (!here.current) return null;

@@ -223,8 +223,8 @@ describe("the settings file", () => {
     expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining("b.example"));
   });
 
-  it("falls back to the plain question on a server without the preview", async () => {
-    const { onImported } = await render(undefined, vi.fn(async () => json({ error: "Not found" }, 404)));
+  it.each([404, 413])("falls back to the plain question on a server without the preview (%i)", async (status) => {
+    const { onImported } = await render(undefined, vi.fn(async () => json({ error: "no" }, status)));
     await pick({});
     expect(window.confirm).toHaveBeenCalledWith(en["settings.importConfirm"]);
     expect(onImported).toHaveBeenCalledTimes(1);

@@ -23,7 +23,7 @@ import { HOME_FILTER_LIMIT, HOME_SPOTLIGHT_LIMIT, homeCatalogRowId, homeFeedSele
 import { RULE_PRESETS, SOURCE_PROFILE_IDS } from "../source-profiles.js";
 import { STREAM_SORTS } from "../stream-sort.js";
 import { DEFAULT_SUBTITLE_STYLE } from "../subtitle-style.js";
-import { registerSettingsRoutes, type SettingsDeps } from "./settings.js";
+import { isSettingsImportPath, registerSettingsRoutes, type SettingsDeps } from "./settings.js";
 
 const ADA = "usr_00000001";
 const BOB = "usr_00000002";
@@ -3042,4 +3042,9 @@ test("a preview is an administrator's, and a locked file needs its password ther
   assert.equal((await wrong.json() as { messageKey?: string }).messageKey, "err.backupPasswordWrong");
   assert.equal((await ask("ada", "correct horse")).status, 200);
   assert.equal((await ask("carol", "correct horse")).status, 403);
+});
+
+test("the import and its preview both take a large body", () => {
+  for (const path of ["/api/settings/import", "/api/settings/import/", "/api/settings/import/preview", "/API/settings/import/preview/"]) assert.ok(isSettingsImportPath(path), path);
+  for (const path of ["/api/settings", "/api/settings/import/other", "/api/lists/import"]) assert.ok(!isSettingsImportPath(path), path);
 });

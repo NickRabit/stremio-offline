@@ -47,6 +47,9 @@ import { DEFAULT_SUBTITLE_STYLE, canonicalSubtitleStyle, isDefaultSubtitleStyle,
 import type { PlaybackManager } from "../playback.js";
 import { isRemoteQualitySetting, isRemoteQualityTier, remoteQualityInvalid, type RemoteQualitySetting, type RemoteQualityTier } from "../remote-quality.js";
 
+/** Backups outgrow the general body limit, for the preview as much as for the import. */
+export const isSettingsImportPath = (path: string): boolean => /^\/api\/settings\/import(\/preview)?\/?$/i.test(path);
+
 /** The instance settings, one person's own preferences and the backup that carries both. */
 export interface SettingsDeps extends RouteContext {
   STREAM_SORTS: Set<string>;

@@ -31,13 +31,17 @@ test("a failing backup is told once to each administrator until another one succ
   const count = async (table: string) => Number((await database.get<{ n: number }>(`SELECT count(*) AS n FROM ${table}`))!.n);
 
   const first = await open();
-  await first.notify("2026-12-20_030000");
+  await first.notify.healthy();
+  await first.notify.failed();
   assert.deepEqual((await database.all<{ owner: string }>("SELECT owner FROM notification_events")).map(({ owner }) => owner), ["admin"]);
-  await first.notify("2026-12-20_030000");
-  await (await open()).notify("2026-12-20_030000");
+  await first.notify.failed();
+  await (await open()).notify.failed();
   assert.deepEqual([await count("notification_events"), await count("notification_deliveries")], [1, 1], "a repeated pass or a restart adds nothing");
-  await first.notify("2026-12-27_030000");
-  assert.equal(await count("notification_events"), 2);
+  for (const outage of [2, 3]) {
+    await (await open()).notify.healthy();
+    await first.notify.failed();
+    assert.equal(await count("notification_events"), outage, "each new outage is told");
+  }
 
   const access = { users: () => users, prefsFor: (id: string) => first.store.prefsFor(id), addons: () => [], libraries: () => [] };
   assert.equal(eventAllowed("admin", "backup.failed", {}, access), true);
@@ -47,5 +51,7 @@ test("a failing backup is told once to each administrator until another one succ
 
 test("without a database nothing is sent and nothing breaks", async () => {
   const store = new NotificationStore({ database: undefined, users: () => users, now: () => 0, timeZone: () => "UTC" });
-  await createBackupNotifier({ database: undefined, store, users: () => users })(undefined);
+  const notify = createBackupNotifier({ database: undefined, store, users: () => users });
+  await notify.failed();
+  await notify.healthy();
 });

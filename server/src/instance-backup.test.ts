@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { access, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -296,35 +296,41 @@ test("a disk that is nearly full is refused before anything is written", async (
   assert.deepEqual(await readdir(folder), []);
 });
 
-test("a scheduled failure is announced with the last good backup, a manual or stopped one is not", async (t) => {
-  let broken = false;
-  const told: Array<string | undefined> = [];
+test("scheduled failures and the backup that ends them are announced, a manual or stopped failure is not", async (t) => {
+  let broken = true;
+  const told: string[] = [];
   const { backups, clock } = await setup(t, {
     freeBytes: async () => broken ? 0 : Number.MAX_SAFE_INTEGER,
-    onScheduledFailure: async (after) => { told.push(after); throw new Error("the outbox is full too"); },
+    onScheduledFailure: async () => { told.push("failed"); throw new Error("the outbox is full too"); },
+    onHealthy: async () => { told.push("healthy"); throw new Error("the outbox is full too"); },
   });
-  broken = true;
   await assert.rejects(backups.create());
+  await assert.rejects(backups.runIfDue(AbortSignal.abort()));
   assert.deepEqual(told, []);
   await assert.rejects(backups.runIfDue(), /free space/);
-  assert.deepEqual(told, [undefined]);
-
   broken = false;
-  await backups.runIfDue();
-  const good = (await backups.list())[0]!.name;
+  await backups.create();
+  assert.deepEqual(told, ["failed", "healthy"]);
   clock.now += 8 * 24 * HOUR;
   broken = true;
   await assert.rejects(backups.runIfDue());
-  assert.deepEqual(told, [undefined, good]);
-  await assert.rejects(backups.runIfDue(AbortSignal.abort()));
-  assert.equal(told.length, 2);
+  assert.deepEqual(told, ["failed", "healthy", "failed"]);
 });
 
-test("a backup folder that cannot be read counts as a failed backup", async (t) => {
-  const told: Array<string | undefined> = [];
-  const { backups, folder } = await setup(t, { onScheduledFailure: async (after) => { told.push(after); } });
+test("an unreadable folder is a failure only until it can be read again", async (t) => {
+  const told: string[] = [];
+  const { backups, folder } = await setup(t, {
+    onScheduledFailure: async () => { told.push("failed"); },
+    onHealthy: async () => { told.push("healthy"); },
+  });
+  await backups.create();
+  await rename(folder, `${folder}-away`);
   await writeFile(folder, "not a folder");
   await assert.rejects(backups.runIfDue());
-  assert.equal(told.length, 1);
   assert.ok((await backups.status()).failedAt);
+  await rm(folder);
+  await rename(`${folder}-away`, folder);
+  await backups.runIfDue();
+  assert.equal((await backups.status()).failedAt, undefined);
+  assert.deepEqual(told, ["healthy", "failed", "healthy"]);
 });
