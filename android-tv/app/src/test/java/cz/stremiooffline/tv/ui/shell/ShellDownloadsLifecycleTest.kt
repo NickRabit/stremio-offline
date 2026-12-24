@@ -14,6 +14,7 @@ import cz.stremiooffline.tv.ui.FakeTvApi
 import java.time.Duration
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -41,6 +42,26 @@ class ShellDownloadsLifecycleTest {
   @After
   fun closeHost() {
     scenario.close()
+  }
+
+  @Test
+  fun `Home reads its rows again after a longer time away`() {
+    val api = FakeTvApi()
+    scenario.onActivity { activity ->
+      activity.setContent { Shell(start = Section.Home, api = api, username = "demo", onSignOut = {}) }
+    }
+    compose.waitForIdle()
+    fun away(seconds: Long): Int {
+      val before = api.homeRequests.size
+      scenario.moveToState(Lifecycle.State.CREATED)
+      compose.waitForIdle()
+      shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(seconds))
+      scenario.moveToState(Lifecycle.State.RESUMED)
+      compose.waitForIdle()
+      return api.homeRequests.size - before
+    }
+    assertEquals(0, away(5))
+    assertTrue(away(3_600) > 0)
   }
 
   @Test

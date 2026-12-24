@@ -22,6 +22,7 @@ import cz.stremiooffline.tv.data.TvApi
 import cz.stremiooffline.tv.diagnostics.AppLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -136,45 +137,55 @@ class SettingsViewModel(
   private var hasQueuedHomeLayout = false
   private var homeSaveJob: Job? = null
 
-  init {
-    viewModelScope.launch {
-      val settings = runCatching { api.settings() }.getOrNull()
-      // The looks are usable as soon as they are known, not after the slower reads below.
-      state = state.copy(subtitleStyles = subtitleStylesAfterRead(settings))
-      languages = runCatching { api.languages() }.getOrDefault(emptyList())
-      sourceProfiles = runCatching { api.sourceProfiles() }.getOrDefault(emptyList())
-      val version = runCatching { api.serverVersion() }.getOrNull()
-      state = SettingsState(
-        uiLanguage = settings?.uiLanguage,
-        audioLanguage = settings?.audioLanguage,
-        secondAudioLanguage = settings?.secondAudioLanguage,
-        subtitleLanguage = settings?.subtitleLanguage,
-        secondSubtitleLanguage = settings?.secondSubtitleLanguage,
-        subtitleMenuPreferredOnly = settings?.subtitleMenuPreferredOnly ?: false,
-        streamSort = settings?.streamSort,
-        streamSortAway = settings?.streamSortAway,
-        startView = settings?.startView,
-        upNextAt = settings?.upNextAt,
-        stillWatching = settings?.stillWatching,
-        skipSegmentsAuto = settings?.skipSegmentsAuto ?: false,
-        subtitleAutoSync = settings?.subtitleAutoSync ?: false,
-        hideSpoilers = (settings?.hideSpoilers ?: false).also { if (settings != null) SpoilerSetting.lastKnown = it },
-        skipBackSubtitles = settings?.skipBackSubtitles ?: true,
-        resumePlays = resumeAfterRead(settings),
-        subtitleStyles = subtitleStylesAfterRead(settings),
-        serverVersion = version,
-      )
-    }
-    viewModelScope.launch { loadHomeLayout() }
-    viewModelScope.launch {
-      searchState = try {
-        api.searchState()
-      } catch (cancelled: CancellationException) {
-        throw cancelled
-      } catch (_: ApiError) {
-        null
+  private var settingsRead = false
+  private var settingsJob: Job? = null
+
+  /** Reads what the account keeps. Until it answers the rows show defaults, so a failed read says
+   *  so and is tried again, a few times by itself and whenever the screen opens. */
+  fun readSettings() {
+    if (settingsRead || settingsJob?.isActive == true) return
+    settingsJob = viewModelScope.launch {
+      for (wait in SETTINGS_RETRIES_MS + 0L) {
+        try {
+          showSettings(api.settings())
+          settingsRead = true
+          return@launch
+        } catch (error: ApiError) {
+          state = state.copy(error = error.failure)
+        }
+        delay(wait)
       }
     }
+  }
+
+  private fun showSettings(settings: SettingsResponse) {
+    val shown = state
+    val kept = SettingsState(
+      uiLanguage = settings.uiLanguage,
+      audioLanguage = settings.audioLanguage,
+      secondAudioLanguage = settings.secondAudioLanguage,
+      subtitleLanguage = settings.subtitleLanguage,
+      secondSubtitleLanguage = settings.secondSubtitleLanguage,
+      subtitleMenuPreferredOnly = settings.subtitleMenuPreferredOnly,
+      streamSort = settings.streamSort,
+      streamSortAway = settings.streamSortAway,
+      startView = settings.startView,
+      upNextAt = settings.upNextAt,
+      stillWatching = settings.stillWatching,
+      skipSegmentsAuto = settings.skipSegmentsAuto,
+      subtitleAutoSync = settings.subtitleAutoSync,
+      hideSpoilers = settings.hideSpoilers,
+      skipBackSubtitles = settings.skipBackSubtitles,
+      resumePlays = resumeAfterRead(settings),
+      subtitleStyles = subtitleStylesAfterRead(settings),
+      serverVersion = shown.serverVersion,
+    )
+    // A choice made while this was on its way wins over it.
+    state = rowWrites.values.fold(kept) { next, row ->
+      if (!row.landed) row.confirmed = kept
+      if (row.landed || row.waiting > 0) row.take(next, shown) else next
+    }
+    if (state.hideSpoilers == settings.hideSpoilers) SpoilerSetting.lastKnown = settings.hideSpoilers
   }
 
   /** Empties the account's search history, shared with the web. */
@@ -326,206 +337,112 @@ class SettingsViewModel(
     }
   }
 
+  /** One row's writes: sent in the order they were pressed, and only the newest decides what the row shows. */
+  private class RowWrites(var confirmed: SettingsState, val take: SettingsState.(SettingsState) -> SettingsState) {
+    val lock = Mutex()
+    var presses = 0
+    var waiting = 0
+    var landed = false
+  }
+
+  private val rowWrites = mutableMapOf<String, RowWrites>()
+
+  /**
+   * Shows [shown] at once and writes the one field [take] copies. [send] answers with the settings
+   * the server keeps now; [settled] hears that state, or the one a refused press goes back to.
+   */
+  private fun write(
+    field: String,
+    shown: SettingsState,
+    take: SettingsState.(SettingsState) -> SettingsState,
+    settled: (SettingsState) -> Unit = {},
+    send: suspend () -> SettingsState,
+  ) {
+    val row = rowWrites.getOrPut(field) { RowWrites(state, take) }
+    if (row.waiting == 0) row.confirmed = state
+    val press = ++row.presses
+    row.waiting += 1
+    state = shown.copy(error = null)
+    viewModelScope.launch {
+      try {
+        row.confirmed = row.lock.withLock { send() }
+        row.landed = true
+        if (press == row.presses) state = state.take(row.confirmed)
+      } catch (error: ApiError) {
+        // An older press that failed still says so; only the newest decides the value shown.
+        state = (if (press == row.presses) state.take(row.confirmed) else state).copy(error = error.failure)
+      } finally {
+        row.waiting -= 1
+      }
+      if (press == row.presses) settled(row.confirmed)
+    }
+  }
+
+  private fun writeValue(field: String, value: String, shown: SettingsState, take: SettingsState.(SettingsState) -> SettingsState, answered: SettingsState.(SettingsResponse) -> SettingsState, settled: (SettingsState) -> Unit = {}) =
+    write(field, shown, take, settled) { shown.answered(api.updateSettings(field, value)) }
+
+  private fun writeFlag(field: String, value: Boolean, shown: SettingsState, take: SettingsState.(SettingsState) -> SettingsState, answered: SettingsState.(SettingsResponse) -> SettingsState, settled: (SettingsState) -> Unit = {}) =
+    write(field, shown, take, settled) { shown.answered(api.updateSettingFlag(field, value)) }
+
   fun setUiLanguage(code: String) {
-    val before = state.uiLanguage
-    state = state.copy(uiLanguage = code, error = null)
     onLocale(code)
-    viewModelScope.launch {
-      try {
-        val answer = api.updateSettings("uiLanguage", code)
-        answer.uiLanguage?.let { state = state.copy(uiLanguage = it) }
-      } catch (error: ApiError) {
-        state = state.copy(uiLanguage = before, error = error.failure)
-      }
-    }
+    writeValue("uiLanguage", code, state.copy(uiLanguage = code), { copy(uiLanguage = it.uiLanguage) },
+      { copy(uiLanguage = it.uiLanguage ?: uiLanguage) },
+      // The app already speaks the refused language.
+      settled = { kept -> kept.uiLanguage?.takeIf { it != code }?.let(onLocale) })
   }
 
-  fun setAudioLanguage(code: String) {
-    val before = state.audioLanguage
-    state = state.copy(audioLanguage = code, error = null)
-    viewModelScope.launch {
-      try {
-        val answer = api.updateSettings("audioLanguage", code)
-        answer.audioLanguage?.let { state = state.copy(audioLanguage = it) }
-      } catch (error: ApiError) {
-        state = state.copy(audioLanguage = before, error = error.failure)
-      }
-    }
-  }
+  fun setAudioLanguage(code: String) =
+    writeValue("audioLanguage", code, state.copy(audioLanguage = code), { copy(audioLanguage = it.audioLanguage) }, { copy(audioLanguage = it.audioLanguage ?: audioLanguage) })
 
-  fun setSecondAudioLanguage(code: String) {
-    val before = state.secondAudioLanguage
-    state = state.copy(secondAudioLanguage = code, error = null)
-    viewModelScope.launch {
-      try {
-        val answer = api.updateSettings("secondAudioLanguage", code)
-        answer.secondAudioLanguage?.let { state = state.copy(secondAudioLanguage = it) }
-      } catch (error: ApiError) {
-        state = state.copy(secondAudioLanguage = before, error = error.failure)
-      }
-    }
-  }
+  fun setSecondAudioLanguage(code: String) =
+    writeValue("secondAudioLanguage", code, state.copy(secondAudioLanguage = code), { copy(secondAudioLanguage = it.secondAudioLanguage) }, { copy(secondAudioLanguage = it.secondAudioLanguage ?: secondAudioLanguage) })
 
-  fun setSubtitleLanguage(code: String) {
-    val before = state.subtitleLanguage
-    state = state.copy(subtitleLanguage = code, error = null)
-    viewModelScope.launch {
-      try {
-        val answer = api.updateSettings("subtitleLanguage", code)
-        answer.subtitleLanguage?.let { state = state.copy(subtitleLanguage = it) }
-      } catch (error: ApiError) {
-        state = state.copy(subtitleLanguage = before, error = error.failure)
-      }
-    }
-  }
+  fun setSubtitleLanguage(code: String) =
+    writeValue("subtitleLanguage", code, state.copy(subtitleLanguage = code), { copy(subtitleLanguage = it.subtitleLanguage) }, { copy(subtitleLanguage = it.subtitleLanguage ?: subtitleLanguage) })
 
-  fun setSecondSubtitleLanguage(code: String) {
-    val before = state.secondSubtitleLanguage
-    state = state.copy(secondSubtitleLanguage = code, error = null)
-    viewModelScope.launch {
-      try {
-        val answer = api.updateSettings("secondSubtitleLanguage", code)
-        answer.secondSubtitleLanguage?.let { state = state.copy(secondSubtitleLanguage = it) }
-      } catch (error: ApiError) {
-        state = state.copy(secondSubtitleLanguage = before, error = error.failure)
-      }
-    }
-  }
+  fun setSecondSubtitleLanguage(code: String) =
+    writeValue("secondSubtitleLanguage", code, state.copy(secondSubtitleLanguage = code), { copy(secondSubtitleLanguage = it.secondSubtitleLanguage) }, { copy(secondSubtitleLanguage = it.secondSubtitleLanguage ?: secondSubtitleLanguage) })
 
-  fun setStreamSort(value: String) {
-    val before = state.streamSort
-    state = state.copy(streamSort = value, error = null)
-    viewModelScope.launch {
-      try {
-        val answer = api.updateSettings("streamSort", value)
-        answer.streamSort?.let { state = state.copy(streamSort = it) }
-      } catch (error: ApiError) {
-        state = state.copy(streamSort = before, error = error.failure)
-      }
-    }
-  }
+  fun setStreamSort(value: String) =
+    writeValue("streamSort", value, state.copy(streamSort = value), { copy(streamSort = it.streamSort) }, { copy(streamSort = it.streamSort ?: streamSort) })
 
-  fun setStreamSortAway(value: String) {
-    val before = state.streamSortAway
-    state = state.copy(streamSortAway = value, error = null)
-    viewModelScope.launch {
-      try {
-        val answer = api.updateSettings("streamSortAway", value)
-        state = state.copy(streamSortAway = answer.streamSortAway)
-      } catch (error: ApiError) {
-        state = state.copy(streamSortAway = before, error = error.failure)
-      }
-    }
-  }
+  fun setStreamSortAway(value: String) =
+    writeValue("streamSortAway", value, state.copy(streamSortAway = value), { copy(streamSortAway = it.streamSortAway) }, { copy(streamSortAway = it.streamSortAway) })
 
-  fun setStartView(view: String) {
-    val before = state.startView
-    state = state.copy(startView = view, error = null)
-    viewModelScope.launch {
-      try {
-        val answer = api.updateSettings("startView", view)
-        answer.startView?.let { state = state.copy(startView = it) }
-      } catch (error: ApiError) {
-        state = state.copy(startView = before, error = error.failure)
-      }
-    }
-  }
+  fun setStartView(view: String) =
+    writeValue("startView", view, state.copy(startView = view), { copy(startView = it.startView) }, { copy(startView = it.startView ?: startView) })
 
-  fun setUpNextAt(value: String) {
-    val before = state.upNextAt
-    state = state.copy(upNextAt = value, error = null)
-    viewModelScope.launch {
-      try {
-        val answer = api.updateSettings("upNextAt", value)
-        answer.upNextAt?.let { state = state.copy(upNextAt = it) }
-      } catch (error: ApiError) {
-        state = state.copy(upNextAt = before, error = error.failure)
-      }
-    }
-  }
+  fun setUpNextAt(value: String) =
+    writeValue("upNextAt", value, state.copy(upNextAt = value), { copy(upNextAt = it.upNextAt) }, { copy(upNextAt = it.upNextAt ?: upNextAt) })
 
-  fun setStillWatching(value: String) {
-    val before = state.stillWatching
-    state = state.copy(stillWatching = value, error = null)
-    viewModelScope.launch {
-      try {
-        val answer = api.updateSettings("stillWatching", value)
-        answer.stillWatching?.let { state = state.copy(stillWatching = it) }
-      } catch (error: ApiError) {
-        state = state.copy(stillWatching = before, error = error.failure)
-      }
-    }
-  }
+  fun setStillWatching(value: String) =
+    writeValue("stillWatching", value, state.copy(stillWatching = value), { copy(stillWatching = it.stillWatching) }, { copy(stillWatching = it.stillWatching ?: stillWatching) })
 
   fun toggleSkipSegmentsAuto() {
-    val before = state.skipSegmentsAuto
-    val next = !before
-    state = state.copy(skipSegmentsAuto = next, error = null)
-    viewModelScope.launch {
-      try {
-        val answer = api.updateSettingFlag("skipSegmentsAuto", next)
-        state = state.copy(skipSegmentsAuto = answer.skipSegmentsAuto)
-      } catch (error: ApiError) {
-        state = state.copy(skipSegmentsAuto = before, error = error.failure)
-      }
-    }
+    val next = !state.skipSegmentsAuto
+    writeFlag("skipSegmentsAuto", next, state.copy(skipSegmentsAuto = next), { copy(skipSegmentsAuto = it.skipSegmentsAuto) }, { copy(skipSegmentsAuto = it.skipSegmentsAuto) })
   }
 
   fun toggleSubtitleAutoSync() {
-    val before = state.subtitleAutoSync
-    val next = !before
-    state = state.copy(subtitleAutoSync = next, error = null)
-    viewModelScope.launch {
-      try {
-        val answer = api.updateSettingFlag("subtitleAutoSync", next)
-        state = state.copy(subtitleAutoSync = answer.subtitleAutoSync)
-      } catch (error: ApiError) {
-        state = state.copy(subtitleAutoSync = before, error = error.failure)
-      }
-    }
+    val next = !state.subtitleAutoSync
+    writeFlag("subtitleAutoSync", next, state.copy(subtitleAutoSync = next), { copy(subtitleAutoSync = it.subtitleAutoSync) }, { copy(subtitleAutoSync = it.subtitleAutoSync) })
   }
 
   fun toggleHideSpoilers() {
-    val before = state.hideSpoilers
-    val next = !before
-    state = state.copy(hideSpoilers = next, error = null)
-    viewModelScope.launch {
-      try {
-        val answer = api.updateSettingFlag("hideSpoilers", next)
-        state = state.copy(hideSpoilers = answer.hideSpoilers)
-        SpoilerSetting.lastKnown = answer.hideSpoilers
-      } catch (error: ApiError) {
-        state = state.copy(hideSpoilers = before, error = error.failure)
-      }
-    }
+    val next = !state.hideSpoilers
+    writeFlag("hideSpoilers", next, state.copy(hideSpoilers = next), { copy(hideSpoilers = it.hideSpoilers) }, { copy(hideSpoilers = it.hideSpoilers) },
+      settled = { SpoilerSetting.lastKnown = it.hideSpoilers })
   }
 
   fun toggleSkipBackSubtitles() {
-    val before = state.skipBackSubtitles
-    val next = !before
-    state = state.copy(skipBackSubtitles = next, error = null)
-    viewModelScope.launch {
-      try {
-        val answer = api.updateSettingFlag("skipBackSubtitles", next)
-        state = state.copy(skipBackSubtitles = answer.skipBackSubtitles)
-      } catch (error: ApiError) {
-        state = state.copy(skipBackSubtitles = before, error = error.failure)
-      }
-    }
+    val next = !state.skipBackSubtitles
+    writeFlag("skipBackSubtitles", next, state.copy(skipBackSubtitles = next), { copy(skipBackSubtitles = it.skipBackSubtitles) }, { copy(skipBackSubtitles = it.skipBackSubtitles) })
   }
 
   fun toggleSubtitleMenuPreferredOnly() {
-    val before = state.subtitleMenuPreferredOnly
-    val next = !before
-    state = state.copy(subtitleMenuPreferredOnly = next, error = null)
-    viewModelScope.launch {
-      try {
-        val answer = api.updateSettingFlag("subtitleMenuPreferredOnly", next)
-        state = state.copy(subtitleMenuPreferredOnly = answer.subtitleMenuPreferredOnly)
-      } catch (error: ApiError) {
-        state = state.copy(subtitleMenuPreferredOnly = before, error = error.failure)
-      }
-    }
+    val next = !state.subtitleMenuPreferredOnly
+    writeFlag("subtitleMenuPreferredOnly", next, state.copy(subtitleMenuPreferredOnly = next), { copy(subtitleMenuPreferredOnly = it.subtitleMenuPreferredOnly) }, { copy(subtitleMenuPreferredOnly = it.subtitleMenuPreferredOnly) })
   }
 
   /** Presses are written in order, so the server ends on the last one. */
@@ -537,13 +454,11 @@ class SettingsViewModel(
 
   /** The first read answers from before any press made while the rest of the screen loaded, so a
    *  press since then wins over it. */
-  private fun resumeAfterRead(settings: SettingsResponse?): Boolean {
+  private fun resumeAfterRead(settings: SettingsResponse): Boolean {
     if (resumePresses > 0) return state.resumePlays
-    val value = ResumeOpenSetting.of(settings?.resumeOpen)
-    if (settings != null) {
-      confirmedResumePlays = value
-      ResumeOpenSetting.lastKnown = value
-    }
+    val value = ResumeOpenSetting.of(settings.resumeOpen)
+    confirmedResumePlays = value
+    ResumeOpenSetting.lastKnown = value
     return value
   }
 
@@ -582,13 +497,11 @@ class SettingsViewModel(
   private var subtitleStylesLoaded = false
 
   /** A change made while the screen was still loading wins over the read that answers after it. */
-  private fun subtitleStylesAfterRead(settings: SettingsResponse?): SubtitleStyles {
+  private fun subtitleStylesAfterRead(settings: SettingsResponse): SubtitleStyles {
     if (subtitleStyleChanges > 0) return state.subtitleStyles
-    val value = SubtitleStyles(settings?.subtitleStyle, settings?.subtitleStyleHdr)
-    if (settings != null) {
-      confirmedSubtitleStyles = value
-      subtitleStylesLoaded = true
-    }
+    val value = SubtitleStyles(settings.subtitleStyle, settings.subtitleStyleHdr)
+    confirmedSubtitleStyles = value
+    subtitleStylesLoaded = true
     return value
   }
 
@@ -647,7 +560,30 @@ class SettingsViewModel(
     }
   }
 
+  // Last, so that everything the first answers touch is there.
+  init {
+    readSettings()
+    viewModelScope.launch {
+      languages = runCatching { api.languages() }.getOrDefault(emptyList())
+      sourceProfiles = runCatching { api.sourceProfiles() }.getOrDefault(emptyList())
+      val version = runCatching { api.serverVersion() }.getOrNull()
+      state = state.copy(serverVersion = version)
+    }
+    viewModelScope.launch { loadHomeLayout() }
+    viewModelScope.launch {
+      searchState = try {
+        api.searchState()
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: ApiError) {
+        null
+      }
+    }
+  }
+
   companion object {
+    private val SETTINGS_RETRIES_MS = listOf(3_000L, 10_000L, 30_000L)
+
     fun factory(api: TvApi, onLocale: (String) -> Unit) =
       viewModelFactory { initializer { SettingsViewModel(api, onLocale) } }
   }

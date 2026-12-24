@@ -56,6 +56,7 @@ import cz.stremiooffline.tv.data.RecentSearchDto
 import cz.stremiooffline.tv.data.SearchScope
 import cz.stremiooffline.tv.data.SearchableCatalogDto
 import cz.stremiooffline.tv.data.TvApi
+import cz.stremiooffline.tv.ui.components.AppendError
 import cz.stremiooffline.tv.ui.components.FocusButton
 import cz.stremiooffline.tv.ui.components.FocusButtonKind
 import cz.stremiooffline.tv.ui.components.ShimmerCards
@@ -248,6 +249,7 @@ fun SearchScreen(
           modifier = Modifier.fillMaxSize(),
         )
       }
+      if (state.submitted && state.appendFailed) AppendError(onRetry = { viewModel.loadMore() }, modifier = Modifier.align(Alignment.BottomCenter))
     }
   }
 

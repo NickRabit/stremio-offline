@@ -38,6 +38,8 @@ data class LibraryState(
   val loading: Boolean = false,
   val loadingMore: Boolean = false,
   val error: Boolean = false,
+  /** The next page of the level on screen failed; the rows stay and [LibraryViewModel.loadMore] asks again. */
+  val appendFailed: Boolean = false,
 ) {
   val current: LibraryPage? get() = pages.lastOrNull()
 }
@@ -188,7 +190,9 @@ class LibraryViewModel(
         val next = readPage(page.path.ifEmpty { null }, page.items.size, page.search)
         requireCurrent(mine)
         update(depth) { it.copy(items = it.items + next.items, total = next.total.coerceAtLeast(it.total)) }
+        state = state.copy(appendFailed = false)
       } catch (_: ApiError) {
+        if (mine == requestEpoch) state = state.copy(appendFailed = true)
       } finally {
         if (mine == requestEpoch) state = state.copy(loadingMore = false)
       }
@@ -304,6 +308,7 @@ class LibraryViewModel(
 
   private fun cancelRequests() {
     requestEpoch++
+    if (state.appendFailed) state = state.copy(appendFailed = false)
     job?.cancel()
     job = null
     pollJob?.cancel()

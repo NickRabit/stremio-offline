@@ -20,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -63,8 +64,10 @@ import kotlinx.coroutines.delay
 import kotlinx.serialization.json.jsonPrimitive
 
 private const val DownloadsRefreshMs = 3_000L
+private const val StaleAfterMisses = 2
 
 const val TagDownloadsScreen = "downloads_screen"
+const val TagDownloadsStale = "downloads_stale"
 const val TagDownloadRow = "download_row_"
 const val TagDownloadsFooter = "downloads_footer"
 
@@ -74,6 +77,7 @@ fun DownloadsScreen(api: TvApi, active: Boolean = true) {
   var allJobs by remember { mutableStateOf<List<DownloadDto>>(emptyList()) }
   var loaded by remember { mutableStateOf(false) }
   var loadFailed by remember { mutableStateOf(false) }
+  var misses by remember { mutableIntStateOf(0) }
   var libraryNames by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
   var focusedJobId by remember { mutableStateOf<String?>(null) }
   val requesters = remember { mutableMapOf<String, FocusRequester>() }
@@ -86,10 +90,12 @@ fun DownloadsScreen(api: TvApi, active: Boolean = true) {
           allJobs = api.downloads().jobs
           loaded = true
           loadFailed = false
+          misses = 0
         } catch (cancelled: CancellationException) {
           throw cancelled
         } catch (_: ApiError) {
           if (!loaded) loadFailed = true
+          misses += 1
         }
         delay(DownloadsRefreshMs)
       }
@@ -125,6 +131,15 @@ fun DownloadsScreen(api: TvApi, active: Boolean = true) {
       .padding(horizontal = Tokens.SafeX, vertical = Tokens.SafeY),
   ) {
     DownloadsHeader(running.size, speed)
+    // One lost answer is nothing; after that the rows no longer show what is going on.
+    if (loaded && misses >= StaleAfterMisses) {
+      Text(
+        stringResource(R.string.tv_downloads_load_error),
+        color = Tokens.Red,
+        fontSize = 12.sp,
+        modifier = Modifier.padding(bottom = 10.dp).testTag(TagDownloadsStale),
+      )
+    }
     Box(Modifier.weight(1f).fillMaxWidth()) {
       when {
         loadFailed -> Text(

@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,6 +57,7 @@ import cz.stremiooffline.tv.data.RemoteItemDto
 import cz.stremiooffline.tv.data.LibraryDto
 import cz.stremiooffline.tv.data.MediaDto
 import cz.stremiooffline.tv.data.TvApi
+import cz.stremiooffline.tv.ui.components.AppendError
 import cz.stremiooffline.tv.ui.components.FilmIcon
 import cz.stremiooffline.tv.ui.components.CardRowInset
 import cz.stremiooffline.tv.ui.components.FocusButton
@@ -367,6 +369,7 @@ fun LibraryRoute(
       }
       val result = runCatching { api.browse(folder.path, limit = LibraryViewModel.PAGE, skip = 0) }.getOrNull()
       if (result == null) {
+        openedBy.add(folder.path.ifEmpty { folder.title })
         viewModel.open(folder.path, folder.title)
         return@launch
       }
@@ -544,7 +547,11 @@ fun LibraryRoute(
             else -> BoxWithConstraints(Modifier.fillMaxSize()) {
               val wideRoots = items.any { it is BrowseItem.Library }
               val columns = (((maxWidth.value + 18f) / if (wideRoots) 378f else 128f).toInt()).coerceAtLeast(1)
-              val grid = rememberLazyGridState()
+              // Every level scrolls on its own, and a return starts at the card that opened the level left.
+              val grid = key(state.pages.size) {
+                val opener = items.indexOfFirst { item -> restoreKey.isNotEmpty() && item.path.ifEmpty { item.title } == restoreKey }
+                rememberLazyGridState(initialFirstVisibleItemIndex = opener.coerceAtLeast(0))
+              }
               SettleOnReturn(grid, restoreToken, selectedPath)
               LazyVerticalGrid(
                 state = grid,
@@ -566,7 +573,10 @@ fun LibraryRoute(
                     onMenu = { openShuffle(item) },
                     onClick = {
                       when (item) {
-                        is BrowseItem.Library -> viewModel.open(item.path, item.title)
+                        is BrowseItem.Library -> {
+                          openedBy.add(key)
+                          viewModel.open(item.path, item.title)
+                        }
                         is BrowseItem.Folder -> openFolder(item)
                         is BrowseItem.File -> onOpenDetail(DetailData.ofFile(item))
                       }
@@ -593,6 +603,7 @@ fun LibraryRoute(
               }
             }
           }
+          if (state.appendFailed) AppendError(onRetry = { viewModel.loadMore() }, modifier = Modifier.align(Alignment.BottomCenter))
         }
       } else {
         RemoteLibraryRoute(

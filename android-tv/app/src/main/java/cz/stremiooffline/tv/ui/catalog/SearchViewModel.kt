@@ -42,6 +42,8 @@ data class SearchState(
   val loading: Boolean = false,
   val loadingMore: Boolean = false,
   val error: Boolean = false,
+  /** The next page failed; the rows stay and [SearchViewModel.loadMore] asks again. */
+  val appendFailed: Boolean = false,
 ) {
   val submitted: Boolean get() = query.isNotEmpty()
 }
@@ -96,10 +98,10 @@ class SearchViewModel(
     job?.cancel()
     deleteCatalogSession()
     if (trimmed.isEmpty()) {
-      state = state.copy(query = "", items = emptyList(), cursor = null, hasMore = false, loading = false, loadingMore = false, error = false)
+      state = state.copy(query = "", items = emptyList(), cursor = null, hasMore = false, loading = false, loadingMore = false, error = false, appendFailed = false)
       return
     }
-    state = state.copy(query = trimmed, items = emptyList(), cursor = null, hasMore = false, loading = true, loadingMore = false, error = false)
+    state = state.copy(query = trimmed, items = emptyList(), cursor = null, hasMore = false, loading = true, loadingMore = false, error = false, appendFailed = false)
     job = viewModelScope.launch { load(reset = true) }
     noteQuery(trimmed)
   }
@@ -127,7 +129,7 @@ class SearchViewModel(
     if (state.query.isEmpty()) return
     job?.cancel()
     deleteCatalogSession()
-    state = state.copy(items = emptyList(), cursor = null, hasMore = false, loading = true, loadingMore = false, error = false)
+    state = state.copy(items = emptyList(), cursor = null, hasMore = false, loading = true, loadingMore = false, error = false, appendFailed = false)
     job = viewModelScope.launch { load(reset = true) }
   }
 
@@ -142,7 +144,7 @@ class SearchViewModel(
     if (state.query.isEmpty()) return
     job?.cancel()
     deleteCatalogSession()
-    state = state.copy(items = emptyList(), cursor = null, loading = true, loadingMore = false, error = false)
+    state = state.copy(items = emptyList(), cursor = null, loading = true, loadingMore = false, error = false, appendFailed = false)
     job = viewModelScope.launch { load(reset = true) }
   }
 
@@ -188,7 +190,7 @@ class SearchViewModel(
       throw cancelled
     } catch (_: ApiError) {
       state = if (reset) state.copy(items = emptyList(), loading = false, loadingMore = false, error = true, hasMore = false)
-      else state.copy(loadingMore = false)
+      else state.copy(loadingMore = false, appendFailed = true)
     }
   }
 
@@ -209,6 +211,7 @@ class SearchViewModel(
         loading = reset && !settled,
         loadingMore = !reset && !settled,
         error = false,
+        appendFailed = false,
       )
     }
 

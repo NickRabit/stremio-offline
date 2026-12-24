@@ -31,6 +31,7 @@ import cz.stremiooffline.tv.data.CatalogDto
 import cz.stremiooffline.tv.data.MetaDto
 import cz.stremiooffline.tv.data.SearchScope
 import cz.stremiooffline.tv.data.TvApi
+import cz.stremiooffline.tv.ui.components.AppendError
 import cz.stremiooffline.tv.ui.components.FocusButton
 import cz.stremiooffline.tv.ui.components.FocusButtonKind
 import cz.stremiooffline.tv.ui.components.ShimmerCards
@@ -216,6 +217,7 @@ fun CatalogScreen(
             modifier = Modifier.fillMaxSize(),
           )
         }
+        if (state.appendFailed) AppendError(onRetry = { viewModel.loadMore() }, modifier = Modifier.align(Alignment.BottomCenter))
       }
     }
 
