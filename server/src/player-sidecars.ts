@@ -1,14 +1,21 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createWriteStream } from "node:fs";
-import { mkdir, open, readFile, rm } from "node:fs/promises";
+import { mkdir, open, readFile, rm, truncate } from "node:fs/promises";
 import path from "node:path";
-import { Transform, Writable } from "node:stream";
+import { finished, Transform, Writable } from "node:stream";
+import { assLines, assReach, AssTooLarge, wholeLines } from "./ass-track.js";
 import { log } from "./logger.js";
 import { ffmpegPath, trackMedia } from "./media-tools.js";
+import { dumpFonts, fontsWritten, writtenFont, type FontAttachment } from "./subtitle-fonts.js";
+import { assToWebVtt } from "./subtitle-text.js";
 import { completeVttBlocks, shiftVtt, vttBlockCoverage, vttCoverage } from "./vtt.js";
 
-type Extract = (args: string[], file: string, append: boolean, signal: AbortSignal) => Promise<unknown>;
+type Extract = (args: string[], file: string, append: boolean, signal: AbortSignal, through?: () => Transform) => Promise<unknown>;
+type ReaderArgs = (start: number, styled: boolean) => Promise<string[]>;
+
+/** Asks for the ASS track as its author wrote it, and for the fonts beside it. */
+export interface StyledRead { fonts: readonly FontAttachment[] }
 
 export interface SidecarIO {
   readFull(file: string): Promise<string>;
@@ -61,8 +68,9 @@ export const withoutHeader = () => {
 /** Through a pipe, not "-y file": writing a file itself FFmpeg keeps the cues in its own
  *  buffer and the sidecar stays empty until the whole film has been read, which on a
  *  remote source is minutes. A pipe is written through, so the cues land as they come.
- *  `out` is a parameter so a test can hand in an output whose writes fail. */
-export const extractInto = (out: Writable, args: string[], append: boolean, signal: AbortSignal): Promise<void> => new Promise<void>((resolve, reject) => {
+ *  `out` is a parameter so a test can hand in an output whose writes fail. `through` stands
+ *  between the two, and an error of its own ends the reader. */
+export const extractInto = (out: Writable, args: string[], append: boolean, signal: AbortSignal, through = append ? withoutHeader : undefined): Promise<void> => new Promise<void>((resolve, reject) => {
   let tracked: ChildProcess | undefined;
   // A write error must take the child with it: rejecting alone would leave FFmpeg reading the
   // source, blocked on its stdout pipe, until the 30-minute backstop.
@@ -70,7 +78,10 @@ export const extractInto = (out: Writable, args: string[], append: boolean, sign
   out.once("open", () => {
     const child = trackMedia(spawn(ffmpegPath(), args, { stdio: ["ignore", "pipe", "pipe"] }));
     tracked = child;
-    const cues = append ? child.stdout.pipe(withoutHeader()) : child.stdout;
+    const filter = through?.();
+    let refused: Error | undefined;
+    filter?.once("error", (error) => { refused = error; child.kill("SIGKILL"); out.end(); });
+    const cues = filter ? child.stdout.pipe(filter) : child.stdout;
     cues.pipe(out);
     let stderr = "";
     child.stderr.on("data", (chunk: Buffer) => { stderr = (stderr + chunk.toString()).slice(-2000); });
@@ -85,14 +96,19 @@ export const extractInto = (out: Writable, args: string[], append: boolean, sign
     child.once("close", (code, killedBy) => {
       clearTimeout(backstop);
       signal.removeEventListener("abort", kill);
-      out.end();
-      if (signal.aborted || code === 0) resolve();
-      else reject(new Error(`ffmpeg exited with ${code ?? killedBy}: ${stderr.slice(-200)}`));
+      if (!child.stdout.readableEnded) out.end();
+      // Read is not written yet: until the last piece is in the file, whoever reads it would take
+      // an unfinished file for the whole track.
+      finished(out, { readable: false }, (error) => {
+        if (error ?? refused) reject(error ?? refused);
+        else if (signal.aborted || code === 0) resolve();
+        else reject(new Error(`ffmpeg exited with ${code ?? killedBy}: ${stderr.slice(-200)}`));
+      });
     });
   });
 });
 
-const extract: Extract = (args, file, append, signal) => extractInto(createWriteStream(file, append ? { flags: "a" } : {}), args, append, signal);
+const extract: Extract = (args, file, append, signal, through) => extractInto(createWriteStream(file, append ? { flags: "a" } : {}), args, append, signal, through);
 
 /** Cues only have to reach a little past the playhead to be worth attaching: on a slow
  *  source reading a couple of minutes ahead takes longer than the viewer's next seek, and
@@ -108,16 +124,25 @@ export const SIDECAR_RETRY_MAX_MS = 60_000;
 /** And this far before the reader lets go of the source: a seek needs a connection of
  *  its own, and the hosts behind these films rarely give out a second one. */
 export const SIDECAR_AHEAD_S = 900;
+/** How far before its last event a resumed ASS reader starts. Several events often share one
+ *  start, and the burst that stopped may have written only some of them. */
+const STYLED_OVERLAP_S = 1;
+
+interface Reach { start: number; end: number }
+/** WebVTT cues are measured by their end alone. */
+const upTo = (end: number): Reach => ({ start: end, end });
 
 interface Job {
   revision: string; track: number; start: number; file: string;
-  directory: string; args: (start: number) => Promise<string[]>;
+  directory: string; args: ReaderArgs; styled?: StyledRead;
   controller: AbortController; done: Promise<void>;
   running: boolean; started: boolean; complete: boolean; served: boolean;
   /** Consecutive failed bursts, and when the next one may be started. */
   failures: number; waitUntil: number;
-  /** How far the complete cues written so far reach. */
+  /** How far the track has been read, which is what the reader is steered by. */
   coverage: number;
+  /** How far the complete cues written so far reach. The same but for an ASS track. */
+  reach: number;
   observedBytes: number;
   pending: Buffer;
   observation: Promise<void>;
@@ -139,6 +164,11 @@ export type SidecarReadinessState =
 export class PlayerSidecars {
   private jobs = new Map<string, Job>();
   private released = new Set<string>();
+  /** Where a session's fonts are, one folder for all its readers; undefined after a reader that
+   *  had to write them failed. */
+  private fontFolders = new Map<string, string | undefined>();
+  /** The tracks of a session that turned out too large to be styled. */
+  private tooLarge = new Map<string, Set<number>>();
   constructor(
     private run: Extract = extract,
     private failed: (id: string, error: unknown) => void = () => {},
@@ -148,16 +178,17 @@ export class PlayerSidecars {
   /** One reader per track: a seek usually lands inside what this one has already written,
    *  and only a position it cannot serve -- another track, a jump back before its start, or
    *  one so far ahead that it would have to read the film to get there -- needs another. */
-  ensure(id: string, directory: string, track: number, offset: number, args: (start: number) => Promise<string[]>) {
-    this.place(id, directory, track, offset, args);
+  ensure(id: string, directory: string, track: number, offset: number, args: ReaderArgs, styled?: StyledRead) {
+    this.place(id, directory, track, offset, args, styled);
   }
 
   /** Moves the reader for an explicit player seek and answers the revision that owns the result. */
-  reposition(id: string, directory: string, track: number, position: number, args: (start: number) => Promise<string[]>) {
-    return this.place(id, directory, track, position, args);
+  reposition(id: string, directory: string, track: number, position: number, args: ReaderArgs, styled?: StyledRead) {
+    return this.place(id, directory, track, position, args, styled);
   }
 
-  private place(id: string, directory: string, track: number, offset: number, args: (start: number) => Promise<string[]>) {
+  private place(id: string, directory: string, track: number, offset: number, args: ReaderArgs, asked?: StyledRead) {
+    const styled = this.tooLarge.get(id)?.has(track) ? undefined : asked;
     this.released.delete(id);
     const current = this.jobs.get(id);
     // A reader started at this very position is the right one even before it has written a cue:
@@ -180,9 +211,9 @@ export class PlayerSidecars {
       ? previous.done.then(() => rm(previous.file, { force: true })).catch(() => undefined)
       : Promise.resolve();
     const job: Job = {
-      revision, track, start, file: path.join(directory, `sidecar-${revision}.vtt`),
-      directory, args, controller: new AbortController(), done: letGo,
-      running: false, started: false, complete: false, served: false, coverage: -Infinity, failures: 0, waitUntil: 0,
+      revision, track, start, file: path.join(directory, `sidecar-${revision}.${styled ? "ass" : "vtt"}`),
+      directory, args, styled, controller: new AbortController(), done: letGo,
+      running: false, started: false, complete: false, served: false, coverage: -Infinity, reach: -Infinity, failures: 0, waitUntil: 0,
       observedBytes: 0, pending: Buffer.alloc(0), observation: Promise.resolve(), fileGeneration: 0,
     };
     this.jobs.set(id, job);
@@ -205,25 +236,22 @@ export class PlayerSidecars {
     if (job.running || signal.aborted || this.jobs.get(id) !== job || this.released.has(id)) return;
     job.running = true;
     job.started = true;
-    if (!append) {
-      // The burst rewrites the file from scratch: what was observed of the old one no longer holds.
-      job.fileGeneration += 1;
-      job.coverage = -Infinity;
-      job.observedBytes = 0;
-      job.pending = Buffer.alloc(0);
-    }
+    if (!append) this.forgetFile(job);
     log("INFO", "Reading embedded subtitles", { id, track: job.track, from: Math.round(from), why });
     const startedAt = Date.now();
     job.done = (async () => {
       try {
         await mkdir(job.directory, { recursive: true });
-        const input = await job.args(from);
-        if (signal.aborted) return;
-        await this.run([...input, "-f", "webvtt", "pipe:1"], job.file, append, signal);
+        if (!job.styled) await this.readPlain(job, from, append, signal);
+        else if (await this.readStyled(id, job, job.styled, from, append, signal) === "too large") {
+          await this.leaveStyling(id, job);
+          await this.readPlain(job, job.start, false, signal);
+        }
         if (!signal.aborted) {
           job.failures = 0;
           job.complete = true;
           job.coverage = Infinity;
+          job.reach = Infinity;
           log("INFO", "Embedded subtitles read to the end", { id, track: job.track, seconds: Math.round((Date.now() - startedAt) / 1000) });
         }
       } catch (error) {
@@ -239,6 +267,84 @@ export class PlayerSidecars {
         if (!job.complete) log("DEBUG", "The subtitle reader stopped", { id, track: job.track, ended: signal.aborted ? "it was told to" : "the reader ended by itself", coverage: Math.round(job.coverage) });
       }
     })();
+  }
+
+  /** The burst writes the file from scratch: what was observed of the old one no longer holds. */
+  private forgetFile(job: Job) {
+    job.fileGeneration += 1;
+    job.coverage = -Infinity;
+    job.reach = -Infinity;
+    job.observedBytes = 0;
+    job.pending = Buffer.alloc(0);
+  }
+
+  private async readPlain(job: Job, from: number, append: boolean, signal: AbortSignal) {
+    const input = await job.args(from, false);
+    if (!signal.aborted) await this.run([...input, "-f", "webvtt", "pipe:1"], job.file, append, signal);
+  }
+
+  /** The same reader goes on with plain text, and so does every later one of this track. */
+  private async leaveStyling(id: string, job: Job) {
+    log("INFO", "The ASS track is too large to be styled, reading it as plain text", { id, track: job.track });
+    this.tooLarge.set(id, (this.tooLarge.get(id) ?? new Set()).add(job.track));
+    const styledFile = job.file;
+    job.styled = undefined;
+    job.file = path.join(job.directory, `sidecar-${job.revision}.vtt`);
+    this.forgetFile(job);
+    await rm(styledFile, { force: true }).catch(() => undefined);
+  }
+
+  private async readStyled(id: string, job: Job, styled: StyledRead, from: number, append: boolean, signal: AbortSignal): Promise<"read" | "too large"> {
+    const overlapped = append ? Math.max(job.start, from - STYLED_OVERLAP_S) : from;
+    const written = append ? await this.cutToWholeLines(job) : undefined;
+    const fonts = await this.fontOptions(id, job.directory, styled.fonts);
+    const input = await job.args(overlapped, true);
+    if (signal.aborted) return "read";
+    try {
+      await this.run([...fonts, ...input, "-f", "ass", "-ignore_readorder", "1", "pipe:1"], job.file, append, signal, () => assLines(written));
+      return "read";
+    } catch (error) {
+      if (error instanceof AssTooLarge && !signal.aborted) return "too large";
+      // FFmpeg that cannot write a font ends without a single subtitle; the next one goes without.
+      if (fonts.length && !signal.aborted && !(await this.fontsReady(id, styled.fonts))) this.fontFolders.set(id, undefined);
+      throw error;
+    }
+  }
+
+  /** A burst that was stopped can end inside a line, and the next one would continue it. */
+  private async cutToWholeLines(job: Job): Promise<Buffer> {
+    const bytes = await readFile(job.file).catch(() => Buffer.alloc(0));
+    const whole = wholeLines(bytes);
+    if (whole.length < bytes.length) await truncate(job.file, whole.length);
+    job.fileGeneration += 1;
+    job.observedBytes = whole.length;
+    job.pending = Buffer.alloc(0);
+    return whole;
+  }
+
+  /** FFmpeg refuses to write over an attachment and then ends without subtitles, so fonts are
+   *  asked for once, and into a new folder when a burst was stopped before it had them all. */
+  private async fontOptions(id: string, directory: string, fonts: readonly FontAttachment[]): Promise<string[]> {
+    if (!fonts.length || (this.fontFolders.has(id) && this.fontFolders.get(id) === undefined)) return [];
+    if (await this.fontsReady(id, fonts)) return [];
+    const unfinished = this.fontFolders.get(id);
+    if (unfinished) await rm(unfinished, { recursive: true, force: true }).catch(() => undefined);
+    const folder = path.join(directory, `fonts-${randomUUID()}`);
+    await mkdir(folder, { recursive: true });
+    this.fontFolders.set(id, folder);
+    return dumpFonts(folder, fonts);
+  }
+
+  private async fontsReady(id: string, fonts: readonly FontAttachment[]): Promise<boolean> {
+    const folder = this.fontFolders.get(id);
+    return folder !== undefined && await fontsWritten(folder, fonts);
+  }
+
+  /** One of the fonts written for a session, by its place in the list its reader was given. */
+  async font(id: string, index: number): Promise<{ file: string; size: number } | undefined> {
+    const font = this.jobs.get(id)?.styled?.fonts[index];
+    const folder = this.fontFolders.get(id);
+    return font && folder ? writtenFont(folder, font) : undefined;
   }
 
   /** The reader runs in bursts: it fills the cues a quarter of an hour ahead and then
@@ -264,6 +370,11 @@ export class PlayerSidecars {
 
   revision(id: string) { return this.jobs.get(id)?.revision; }
 
+  private advance(job: Job, reach: Reach) {
+    job.coverage = Math.max(job.coverage, reach.start);
+    job.reach = Math.max(job.reach, reach.end);
+  }
+
   /** Answers whether the file could be read; a missing or half-created one is not published yet. */
   private observe(job: Job): Promise<boolean> {
     const observing = job.observation.then(async () => {
@@ -275,17 +386,24 @@ export class PlayerSidecars {
           job.observedBytes = 0;
           job.pending = Buffer.alloc(0);
           job.coverage = -Infinity;
+          job.reach = -Infinity;
           appended = await this.io.readFrom(job.file, 0);
         }
         if (generation !== job.fileGeneration) return true;
         if (!appended.bytes.length) return true;
         job.observedBytes += appended.bytes.length;
         const buffered = Buffer.concat([job.pending, appended.bytes]);
+        if (job.styled) {
+          const lines = wholeLines(buffered);
+          this.advance(job, assReach(lines.toString("utf8")));
+          job.pending = Buffer.from(buffered.subarray(lines.length));
+          return true;
+        }
         let consumed = 0;
         for (;;) {
           const at = buffered.indexOf("\n\n", consumed);
           if (at < 0) break;
-          job.coverage = Math.max(job.coverage, this.io.vttBlockCoverage(buffered.subarray(consumed, at).toString("utf8")));
+          this.advance(job, upTo(this.io.vttBlockCoverage(buffered.subarray(consumed, at).toString("utf8"))));
           consumed = at + 2;
         }
         job.pending = Buffer.from(buffered.subarray(consumed));
@@ -307,16 +425,18 @@ export class PlayerSidecars {
     const observed = job.complete ? false : await this.observe(job);
     if (observed && !job.complete && position !== null) this.keepAhead(job, id, position);
     if (job.complete) return { state: "ready", complete: true, coverage: Infinity };
-    if (job.coverage < offset + SIDECAR_LEAD_S) {
-      log("DEBUG", "Embedded subtitles are still behind the picture", { id, wanted: Math.round(offset + SIDECAR_LEAD_S), reached: Math.round(job.coverage) });
+    if (job.reach < offset + SIDECAR_LEAD_S) {
+      log("DEBUG", "Embedded subtitles are still behind the picture", { id, wanted: Math.round(offset + SIDECAR_LEAD_S), reached: Math.round(job.reach) });
       return { state: "not-ready" };
     }
     return { state: "ready", complete: false, coverage: job.coverage };
   }
 
-  async readState(id: string, revision: string | undefined, offset: number, delay = 0, position: number | null = offset): Promise<SidecarReadState> {
+  /** `original` asks for the ASS text itself, with the source's own times; an ASS track is
+   *  otherwise turned into WebVTT here, so both forms always say the same. */
+  async readState(id: string, revision: string | undefined, offset: number, delay = 0, position: number | null = offset, original = false): Promise<SidecarReadState> {
     const job = this.jobs.get(id);
-    if (!job) return { state: "not-ready" };
+    if (!job || (original && !job.styled)) return { state: "not-ready" };
     if (revision !== undefined && job.revision !== revision) return { state: "retired" };
     // Taken before the file is read. A reader that finishes while this read is in flight
     // rewrites the file, and a file caught mid-rewrite is empty: read afterwards, that
@@ -325,28 +445,30 @@ export class PlayerSidecars {
     const generation = job.fileGeneration;
     let raw: string;
     try { raw = await this.io.readFull(job.file); } catch { return { state: "not-ready" }; }
-    const text = complete ? raw : this.io.completeVttBlocks(raw);
-    const coverage = complete ? Infinity : this.io.vttCoverage(text);
+    const text = complete ? raw : job.styled ? raw.slice(0, raw.lastIndexOf("\n") + 1) : this.io.completeVttBlocks(raw);
+    const reach = complete ? upTo(Infinity) : job.styled ? assReach(text) : upTo(this.io.vttCoverage(text));
     if (!complete) {
       // The file only grows within one generation, so a slow read that started before a probe
       // saw newer blocks must not pull the coverage back; a read of a rewritten file is stale.
-      if (generation === job.fileGeneration) job.coverage = Math.max(job.coverage, coverage);
+      if (generation === job.fileGeneration) this.advance(job, reach);
       if (position !== null) this.keepAhead(job, id, position);
-      if (coverage < offset + SIDECAR_LEAD_S) {
+      if (reach.end < offset + SIDECAR_LEAD_S) {
         // The one line that says why a film is playing without subtitles.
-        log("DEBUG", "Embedded subtitles are still behind the picture", { id, wanted: Math.round(offset + SIDECAR_LEAD_S), reached: Math.round(coverage) });
+        log("DEBUG", "Embedded subtitles are still behind the picture", { id, wanted: Math.round(offset + SIDECAR_LEAD_S), reached: Math.round(reach.end) });
         return { state: "not-ready" };
       }
     }
     if (!job.served) {
       job.served = true;
-      const first = text.split(/\n\n+/).find((block) => block.includes("-->"))?.split("\n")[0];
+      const first = job.styled ? undefined : text.split(/\n\n+/).find((block) => block.includes("-->"))?.split("\n")[0];
       log("INFO", "Embedded subtitles reached the player", { id, track: job.track, complete, from: Math.round(offset), delay, first });
     }
     // The delay is the viewer's own correction: a positive one holds the cues back.
+    if (original) return { state: "ready", text, complete, coverage: reach.start };
+    const plain = job.styled ? assToWebVtt(text) : text;
     const shift = offset - delay;
-    const shifted = shift !== 0 ? this.io.shiftVtt(text, shift) : text;
-    return { state: "ready", text: shifted, complete, coverage };
+    const shifted = shift !== 0 ? this.io.shiftVtt(plain, shift) : plain;
+    return { state: "ready", text: shifted, complete, coverage: reach.start };
   }
 
   /** The cues are written with source timestamps, so they are shifted to the playing
@@ -363,13 +485,20 @@ export class PlayerSidecars {
     if (job?.running) await this.pause(job);
   }
 
-  async stop(id: string) {
+  /** `closing` when the whole session ends; its fonts outlive a track switched off and on. */
+  async stop(id: string, closing = false) {
     this.released.delete(id);
     const job = this.jobs.get(id);
-    if (!job) return;
-    this.jobs.delete(id);
-    job.controller.abort();
-    await job.done;
-    await rm(job.file, { force: true }).catch(() => undefined);
+    if (job) {
+      this.jobs.delete(id);
+      job.controller.abort();
+      await job.done;
+      await rm(job.file, { force: true }).catch(() => undefined);
+    }
+    // Only now: a reader that was just starting has written its folder down.
+    if (closing && !this.jobs.has(id)) {
+      this.fontFolders.delete(id);
+      this.tooLarge.delete(id);
+    }
   }
 }

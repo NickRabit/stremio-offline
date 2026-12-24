@@ -70,7 +70,7 @@ export function localCopySummary(info: MediaInfo, subtitleSidecars: readonly (st
 
 /** The variant indexes only matter to a conversion running now; they are not kept. */
 const kept = (info: MediaInfo): MediaInfo => {
-  const { variant: _variant, ...rest } = info;
+  const { variant: _variant, fonts: _fonts, ...rest } = info;
   return rest;
 };
 

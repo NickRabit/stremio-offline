@@ -135,7 +135,8 @@ user's distribution rather than bundled with the app.
 ## Web interface
 
 The browser interface bundles React, React DOM and Scheduler (MIT),
-lucide-react (ISC) and hls.js (Apache-2.0). The build writes their full
+lucide-react (ISC), hls.js (Apache-2.0) and the worker of JASSUB, which draws
+styled subtitles. The build writes their full
 licence texts to `third-party-licenses.txt` next to `index.html`. It is served
 by every install at `/third-party-licenses.txt`, and it is inside the image and
 the desktop app.
@@ -144,6 +145,30 @@ the desktop app.
 dependencies as they are installed, following them transitively. It fails the
 build when a package ships no licence file, so a new dependency cannot slip in
 without one.
+
+### The styled subtitle renderer
+
+JASSUB 2.5.38 is MIT-licensed, but its two `.wasm` files contain other
+libraries: **libass** (ISC), **FriBidi** (LGPL-2.1-or-later), **FreeType** (used
+under the FreeType License), **HarfBuzz** (MIT-Modern-Variant), **Brotli** (MIT)
+and the Emscripten runtime. **Liberation Sans 2.00.5** (SIL OFL 1.1) comes with
+it as the fallback font. `web/licences/jassub.txt` holds all the texts, and the
+build copies it into `third-party-licenses.txt`.
+
+- The files are served unmodified, each on its own
+  (`assets/jassub-worker*.wasm` and the `.js` beside it), so a rebuilt FriBidi or
+  a whole other build can take their place.
+- **Corresponding source:** <https://github.com/ThaUnknown/jassub> at commit
+  `fe37d397b19d328d549844f892f40aed3e5a4a9e`. Its submodules name the exact
+  revisions of the libraries, and its Dockerfile and Makefile rebuild the files.
+  If that is no longer obtainable, open an issue and we will provide the source.
+- Only the worker is bundled. The package also depends on `rvfc-polyfill`
+  (GPL-3.0), `throughput` and `lfa-ponyfill`; none of them is part of the
+  interface, and importing `jassub` itself instead of its worker would add the
+  first. `lfa-ponyfill` asks Google for a list of fonts when it is installed, so
+  its install script is denied in `package.json`.
+- A new version of JASSUB needs its contents checked again: the build stops until
+  `web/scripts/third-party-licenses.mjs` names that version.
 
 ## Checking a release
 

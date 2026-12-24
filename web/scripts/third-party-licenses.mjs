@@ -23,6 +23,10 @@ const packageDirOf = (name, fromDir) => {
   }
 };
 
+// The package ships WebAssembly made of libraries its own licence file does not name, and only
+// its worker is bundled. The file kept here lists what is really in it.
+const BY_HAND = { jassub: "2.5.38" };
+
 const seen = new Map();
 const visit = (name, fromDir) => {
   // Workspace packages are first-party and covered by the repository licence.
@@ -31,6 +35,12 @@ const visit = (name, fromDir) => {
   const manifest = JSON.parse(readFileSync(path.join(dir, "package.json"), "utf8"));
   const key = `${manifest.name}@${manifest.version}`;
   if (seen.has(key)) return;
+  const byHand = BY_HAND[manifest.name];
+  if (byHand) {
+    if (byHand !== manifest.version) throw new Error(`${key} is described in web/licences for ${byHand}; check what the new version contains.`);
+    seen.set(key, { key, licence: manifest.license, texts: [readFileSync(path.join(webDir, "licences", `${manifest.name}.txt`), "utf8").trim()] });
+    return;
+  }
   const licenceFile = readdirSync(dir).find((file) => /^(licen[cs]e|copying|notice)(\.|$)/i.test(file));
   if (!licenceFile) throw new Error(`${key} ships no licence file; add its text by hand before releasing.`);
   const notices = readdirSync(dir).filter((file) => /^notice(\.|$)/i.test(file) && file !== licenceFile);

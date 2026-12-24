@@ -105,6 +105,7 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
       ...(active ? { lastActiveAt: active } : {}),
       ...(remoteQuality !== undefined ? { remoteQuality } : {}),
       ...(prefs.subtitleAutoSync !== undefined ? { subtitleAutoSync: prefs.subtitleAutoSync } : {}),
+      ...(prefs.styledSubtitles !== undefined ? { styledSubtitles: prefs.styledSubtitles } : {}),
     };
   };
 
@@ -255,8 +256,17 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
     if (subtitleAutoSync !== undefined && typeof subtitleAutoSync !== "boolean") {
       throw new AppError("The automatic subtitle timing setting is either true or false.", "err.invalidRequest", 400);
     }
-    const onlyPreferences = (remoteQuality !== undefined || subtitleAutoSync !== undefined)
-      && Object.keys(req.body ?? {}).every((key) => key === "remoteQuality" || key === "subtitleAutoSync");
+    const styledSubtitles = req.body?.styledSubtitles;
+    if (styledSubtitles !== undefined && typeof styledSubtitles !== "boolean") {
+      throw new AppError("The styled subtitles setting is either true or false.", "err.invalidRequest", 400);
+    }
+    const switches = {
+      ...(subtitleAutoSync === undefined ? {} : { subtitleAutoSync }),
+      ...(styledSubtitles === undefined ? {} : { styledSubtitles }),
+    } as { subtitleAutoSync?: boolean; styledSubtitles?: boolean };
+    const switched = Object.keys(switches) as Array<keyof typeof switches>;
+    const onlyPreferences = (remoteQuality !== undefined || switched.length > 0)
+      && Object.keys(req.body ?? {}).every((key) => key === "remoteQuality" || key in switches);
     // The body's rights are refused here; a key it leaves out keeps the value the record has
     // when the write lands, so the fallback is taken from the record inside the mutator.
     if (req.body?.permissions !== undefined) permissionsOf(req.body.permissions, newUserPermissions());
@@ -269,7 +279,7 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
     let cleanupDevices = false;
     let setChildLatch = false;
     let remoteQualityChanged = false;
-    let subtitleAutoSyncChanged = false;
+    let switchesChanged = false;
     const securityChange: SecurityChange | undefined =
       role === "admin" && targetBefore.role === "user"
         ? "adminPromoted"
@@ -283,7 +293,7 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
     await update(
       securityChange ? { change: securityChange, accountId: id } : undefined,
       () => store.update((state) => {
-      if (remoteQuality !== undefined || subtitleAutoSync !== undefined) assertStillAdmin(state.users ?? [], actor);
+      if (remoteQuality !== undefined || switched.length) assertStillAdmin(state.users ?? [], actor);
       const current = findUserById(state.users ?? [], id);
       if (!current) throw new AppError("That account does not exist.", "err.unknownUser", 404);
       before = current;
@@ -365,19 +375,16 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
           remoteQualityChanged = true;
         }
       }
-      if (subtitleAutoSync !== undefined) {
+      if (switched.length) {
         const data = state.userData?.[id] ?? emptyUserData();
-        if (data.prefs.subtitleAutoSync !== subtitleAutoSync) {
-          state.userData = {
-            ...(state.userData ?? {}),
-            [id]: { ...data, prefs: { ...data.prefs, subtitleAutoSync } },
-          };
-          subtitleAutoSyncChanged = true;
+        if (switched.some((key) => data.prefs[key] !== switches[key])) {
+          state.userData = { ...(state.userData ?? {}), [id]: { ...data, prefs: { ...data.prefs, ...switches } } };
+          switchesChanged = true;
         }
       }
       if (cleanupDevices) removeAccountFromDevices(state, id, Date.now());
       after = findUserById(state.users ?? [], id)!;
-      if (onlyPreferences && !remoteQualityChanged && !subtitleAutoSyncChanged) return false;
+      if (onlyPreferences && !remoteQualityChanged && !switchesChanged) return false;
     }));
     // The account that stops being an administrator is no longer reached by the alert itself.
     if (securityChange === "adminDemoted" || securityChange === "adminDisabled") {

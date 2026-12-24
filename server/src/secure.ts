@@ -32,6 +32,17 @@ const frameSrc = () => secureMode() ? undefined : "frame-src 'self' https://www.
 
 export const contentSecurityPolicy = (): string => [...POLICY, imgSrc(), frameSrc()].filter((value): value is string => Boolean(value)).join("; ");
 
+/** The one script that may compile WebAssembly: the worker that draws ASS subtitles. A worker
+ *  follows the policy of its own response, so the page itself never gets the permission. */
+const SUBTITLE_RENDERER = /^\/assets\/ass-renderer-[\w-]+\.js$/;
+
+export const subtitleRendererPolicy = (): RequestHandler => (req, res, next) => {
+  if (SUBTITLE_RENDERER.test(req.path)) {
+    res.setHeader("content-security-policy", contentSecurityPolicy().replace("script-src 'self'", "script-src 'self' 'wasm-unsafe-eval'"));
+  }
+  next();
+};
+
 /**
  * The policy is the enforcement half of secure mode: rewriting addresses stops the
  * known leaks, this stops the ones nobody thought of.

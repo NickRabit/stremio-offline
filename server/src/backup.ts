@@ -185,6 +185,7 @@ function parseSettings(value: unknown): Settings {
     upNextAt: UP_NEXT_AT.includes(upNextAt as UpNextAt) ? upNextAt as UpNextAt : fallback.upNextAt,
     skipSegmentsAuto: boolean("skipSegmentsAuto"),
     subtitleAutoSync: source.subtitleAutoSync === true,
+    styledSubtitles: source.styledSubtitles === true,
     hideSpoilers: boolean("hideSpoilers"),
     skipBackSubtitles: boolean("skipBackSubtitles"),
     subtitleMenuPreferredOnly: boolean("subtitleMenuPreferredOnly"),

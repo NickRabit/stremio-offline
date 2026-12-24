@@ -24,6 +24,8 @@ export function decodeSubtitle(bytes: Uint8Array, language?: string): string {
   }
 }
 
+export const ASS_TYPE = "text/x-ssa; charset=utf-8";
+
 const ASS_SECTION = /^\[(?:script info|v4\+? styles\+?|events)\]\s*$/i;
 /** Where the columns lie when `[Events]` names none, in ASS and SSA alike. */
 const ASS_COLUMNS = { start: 1, end: 2, text: 9 };
@@ -37,7 +39,12 @@ export function isAss(text: string): boolean {
   return false;
 }
 
-const assMillis = (value: string | undefined): number | undefined => {
+/** An ASS text as libass reads it: it knows the records by this spelling alone, at the start of
+ *  a line, while `assToWebVtt` and many players are more forgiving. */
+export const spelledForRenderer = (text: string): string =>
+  text.replace(/^[ \t]*(format|style|dialogue):/gim, (_whole, word: string) => `${word[0]!.toUpperCase()}${word.slice(1).toLowerCase()}:`);
+
+export const assMillis = (value: string | undefined): number | undefined => {
   const match = /^\s*(\d+):(\d{1,2}):(\d{1,2})(?:[.:,](\d{1,3}))?\s*$/.exec(value ?? "");
   if (!match) return undefined;
   return ((Number(match[1]) * 60 + Number(match[2])) * 60 + Number(match[3])) * 1000 + Number((match[4] ?? "").padEnd(3, "0"));
@@ -71,7 +78,7 @@ const vttText = (text: string): string =>
 
 /** The `[Events]` of an ASS or SSA file as WebVTT, in the order they are shown. Signs are often
  *  drawn as several identical layers, which read as one line. */
-function assToWebVtt(text: string): string {
+export function assToWebVtt(text: string): string {
   const cues: Array<{ start: number; end: number; text: string }> = [];
   const seen = new Set<string>();
   let events = false;
