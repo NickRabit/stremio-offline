@@ -1331,8 +1331,11 @@ class PlaybackController(
       val descriptor = runCatching { api.escalatePlayback(id, at, playingTracks(), copy) }.getOrElse { error ->
         if (error is CancellationException) throw error
         if (stopped || mine != generation) return@launch
-        if (isDead(error)) onDeadSession(pendingSeek ?: at)
-        else _state.update { it.copy(error = PlaybackError.Decoder, lastErrorDetails = context) }
+        when {
+          isDead(error) -> onDeadSession(pendingSeek ?: at)
+          copy && !escalated && answered(error) -> convert(context)
+          else -> _state.update { it.copy(error = PlaybackError.Decoder, lastErrorDetails = context) }
+        }
         return@launch
       }
       if (stopped || mine != generation || stamp != sequence) return@launch

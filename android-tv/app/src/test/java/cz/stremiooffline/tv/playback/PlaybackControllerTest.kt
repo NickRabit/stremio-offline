@@ -160,6 +160,7 @@ class PlaybackControllerTest {
     val escalatedCopies = mutableListOf<Boolean>()
     var startFailure: Throwable? = null
     var escalateFailure: Throwable? = null
+    var repackFailure: Throwable? = null
     var escalateGate: CompletableDeferred<Unit>? = null
 
     override suspend fun escalatePlayback(id: String, time: Double, playing: PlayingTracks?, copy: Boolean): PlaybackDescriptorDto {
@@ -168,6 +169,7 @@ class PlaybackControllerTest {
       escalatedCopies += copy
       escalateGate?.await()
       escalateFailure?.let { throw it }
+      if (copy) repackFailure?.let { throw it }
       // The server never copies this session again once it is escalated.
       return descriptor.copy(
         mode = "transcode",
@@ -1261,6 +1263,21 @@ class PlaybackControllerTest {
     runCurrent()
     assertEquals(2, api.escalates.size)
     assertEquals(PlaybackError.Decoder, controller.state.value.error)
+  }
+
+  @Test
+  fun `a repack the server cannot do is followed by a transcode, an answer that never came is not`() = runTest {
+    for ((failure, copies) in listOf(ApiError(ApiFailure.Generic, status = 400) to listOf(true, false), ApiError(ApiFailure.Unreachable) to listOf(true))) {
+      val api = FakeApi()
+      val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
+      controller.start("src", "file:a", "A", "a", resume = false)
+      runCurrent()
+      api.repackFailure = failure
+      controller.onDecoderError(container = true)
+      runCurrent()
+      assertEquals(copies, api.escalatedCopies)
+      assertEquals(if (copies.size == 2) null else PlaybackError.Decoder, controller.state.value.error)
+    }
   }
 
   @Test
