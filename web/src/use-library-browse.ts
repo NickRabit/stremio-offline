@@ -54,6 +54,8 @@ export function useLibraryBrowse(options: LibraryBrowseOptions): LibraryBrowse {
   const browseApplied = useRef(0);
   const loaded = useRef(0);
   loaded.current = browse?.items.length ?? 0;
+  const rows = useRef<BrowseItem[]>([]);
+  rows.current = browse?.items ?? [];
   const browseLocation = useRef("");
   const browseSeed = useRef(String(Date.now()));
   browseLocation.current = JSON.stringify([path, query, sort, desc, unconfirmed, status, groupSeries, series]);
@@ -79,8 +81,23 @@ export function useLibraryBrowse(options: LibraryBrowseOptions): LibraryBrowse {
     return { ...first, items: withoutRepeats(pages.flatMap((page) => page.items)), pending: pages.some((page) => page.pending) };
   }, [read]);
 
+  /** Everything on screen with the next page after it. */
+  const readNext = useCallback(async (target: string, skip: number): Promise<BrowseResult> => {
+    const before = rows.current;
+    const next = await read(target, skip, PAGE);
+    const joined = withoutRepeats([...before, ...next.items]);
+    // A repeated row means the folder shifted: rows above may be missing, so all are read again.
+    const page = joined.length < before.length + next.items.length
+      ? await readRows(target, before.length + PAGE)
+      : { ...next, items: joined };
+    // With nothing gained the listing ends here, or the same page would be asked for without end.
+    return page.items.length > before.length ? page : { ...page, total: page.items.length };
+  }, [read, readRows]);
+
   const load = useCallback(async (target = path, skip = 0) => {
     const wanted = JSON.stringify([target, query, sort, desc, unconfirmed, status, groupSeries, series]);
+    // An action that finished after the viewer moved on must not disturb what is open now.
+    if (wanted !== browseLocation.current) return;
     const same = shown.current === wanted;
     // The next page of a listing that is not on screen yet would land under another one's rows.
     if (skip && !same) return;
@@ -89,11 +106,11 @@ export function useLibraryBrowse(options: LibraryBrowseOptions): LibraryBrowse {
     setFailed(false);
     try {
       // Reading the same listing again keeps its length, or the place in it would be lost.
-      const page = skip ? await read(target, skip, PAGE) : await readRows(target, same ? Math.max(PAGE, loaded.current) : PAGE);
+      const page = skip ? await readNext(target, skip) : await readRows(target, same ? Math.max(PAGE, loaded.current) : PAGE);
       if (request !== browseRequest.current || wanted !== browseLocation.current) return;
       browseApplied.current += 1;
       shown.current = wanted;
-      setBrowse((previous) => skip && previous ? { ...page, items: withoutRepeats([...previous.items, ...page.items]) } : page);
+      setBrowse(page);
     } catch (error) {
       if (request !== browseRequest.current || wanted !== browseLocation.current) return;
       failedRead.current = skip ? "page" : "listing";
@@ -102,7 +119,7 @@ export function useLibraryBrowse(options: LibraryBrowseOptions): LibraryBrowse {
       fail(error);
     }
     finally { if (request === browseRequest.current) setBusy(false); }
-  }, [path, query, sort, desc, unconfirmed, status, groupSeries, series, read, readRows, fail]);
+  }, [path, query, sort, desc, unconfirmed, status, groupSeries, series, readNext, readRows, fail]);
 
   const refresh = useCallback(async (limit: number) => {
     const location = JSON.stringify([path, query, sort, desc, unconfirmed, status, groupSeries, series]);

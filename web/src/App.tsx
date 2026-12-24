@@ -5572,8 +5572,8 @@ export function App() {
             {browseBusy && <div className="loading">{t("common.loading")}</div>}
             {(() => {
               const nactenych = listedBrowse.items.length;
-              return !browseBusy && nactenych < listedBrowse.total && <div className="load-more">
-                <button onClick={() => void (browseFailed ? retryBrowse() : loadBrowse(browsePath, nactenych))}>{t(browseFailed ? "common.retry" : "common.loadMore")} ({listedBrowse.total - nactenych})</button>
+              return !browseBusy && (browseFailed || nactenych < listedBrowse.total) && <div className="load-more">
+                <button onClick={() => void (browseFailed ? retryBrowse() : loadBrowse(browsePath, nactenych))}>{t(browseFailed ? "common.retry" : "common.loadMore")}{nactenych < listedBrowse.total ? ` (${listedBrowse.total - nactenych})` : ""}</button>
               </div>;
             })()}
           </>}

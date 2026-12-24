@@ -196,6 +196,32 @@ describe("useLibraryBrowse keeps what is on screen", () => {
     expect(latest.failed).toBe(false);
   });
 
+  it("reads a folder that shifted between two pages again, so that every row is reached", async () => {
+    rows = rows.slice(0, 61);
+    await render();
+    rows = [row(-1), ...rows];
+    await act(async () => { await latest.load(undefined, 60); });
+    expect(names()).toEqual(rows.map((item) => item.path));
+  });
+
+  it("ends a listing whose further pages bring nothing new", async () => {
+    vi.mocked(api.browse).mockImplementation(async ({ skip = 0 }) => ({ ...emptyPage, items: skip ? [] : rows.slice(0, 60), total: 90 }));
+    await render();
+    await act(async () => { await latest.load(undefined, 60); });
+    expect([names().length, latest.browse!.total]).toEqual([60, 60]);
+  });
+
+  it("ignores a read asked for by a listing that is no longer open", async () => {
+    await render();
+    const late = latest.load;
+    vi.mocked(api.browse).mockRejectedValueOnce(new Error("down"));
+    await render({ status: "dropped" });
+    vi.mocked(api.browse).mockClear();
+    await act(async () => { await late(); });
+    expect(api.browse).not.toHaveBeenCalled();
+    expect([latest.browse, latest.failed]).toEqual([null, true]);
+  });
+
   it("asks once for a filter typed in one go, and at once when it is cleared", async () => {
     vi.useFakeTimers();
     try {

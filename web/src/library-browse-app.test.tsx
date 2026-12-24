@@ -495,6 +495,21 @@ describe("library browsing", () => {
     await until(() => jumped.mock.calls.length > 0, "the jump");
   });
 
+  it("offers to read a fully loaded listing again when a re-read failed", async () => {
+    browseReply = () => json(page([folder("One")]));
+    await openLibrary();
+    await until(() => labels().length === 1, "listing");
+    await act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label="Home"]')!.click(); });
+    browseReply = () => json({ error: "down" }, 500);
+    await act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label="Library"]')!.click(); });
+    const again = () => host.querySelector<HTMLButtonElement>(".browse-panel .load-more button");
+    await until(() => again() !== null, "try again");
+    expect(labels()).toEqual(["One"]);
+    browseReply = () => json(page([folder("One"), folder("Two")]));
+    await act(async () => { again()!.click(); });
+    await until(() => labels().length === 2 && again() === null, "the listing read again");
+  });
+
   it("shows rename by pattern in selection mode and posts a plan", async () => {
     await openLibrary();
     await until(() => host.querySelector(".browse-item") !== null, "library items");
