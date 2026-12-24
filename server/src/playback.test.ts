@@ -4959,6 +4959,19 @@ test("a timed-out hardware pass is dead before the retry purges its directory", 
   assert.equal(seen[1].playlist, false, "the retry purged it before the software pass started");
 });
 
+test("a start names its session before the conversion opens the source", async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "playback-named-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const manager = new PlaybackManager(directory) as any;
+  manager.inspect = async () => undefined;
+  manager.directAllowed = () => ({ ok: false, reason: "test" });
+  const order: string[] = [];
+  manager.spawnAt = async (session: { id: string }) => { order.push(`spawn ${session.id}`); return "u"; };
+  const started = await manager.start({ url: "https://example.test/film.mkv" }, {}, { onSession: (id: string) => order.push(`named ${id}`) });
+  t.after(() => manager.stop(started.id));
+  assert.deepEqual(order, [`named ${started.id}`, `spawn ${started.id}`]);
+});
+
 test("a hardware pass that only waited for its source is not the accelerator's failure", { timeout: 20_000 }, async (t) => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "playback-starved-"));
   t.after(() => rm(directory, { recursive: true, force: true }));

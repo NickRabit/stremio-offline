@@ -2288,6 +2288,37 @@ test("the wait for a source counts while it lasts, through its silence and the p
   assert.equal(sourcePace.read("pb_waits_on").sourceMs, after, "nobody waits once the reader has left");
 });
 
+for (const where of ["addon", "media server"] as const) {
+  test(`the first wait of a new conversion is its own before the start has answered (${where})`, async (t) => {
+    const id = `pb_new_${where.length}`;
+    const harness = await mount(new RemoteReadAhead(), { internalMediaRequest: () => true });
+    t.after(harness.close);
+    t.after(() => sourcePace.forget(id));
+    const file = filmBytes(256);
+    if (where === "addon") {
+      const host = await scriptedHost(t, (req, res) => { res.writeHead(206, partOf(file, String(req.headers.range)).headers); res.flushHeaders(); });
+      harness.useSource({ url: `${host.base}/film.avi` } as StreamItem);
+    } else {
+      const sources = harness.mediaSources as unknown as { open(...args: unknown[]): Promise<Response>; assertCurrent(): void; authorize(): Promise<void> };
+      sources.assertCurrent = () => undefined;
+      sources.authorize = async () => undefined;
+      sources.open = () => new Promise<Response>(() => undefined);
+      harness.useSource({ url: sealedRemote() } as StreamItem);
+    }
+    let waited = 0;
+    harness.playback.start = async (stream: StreamItem, _caps: unknown, options: { onSession?: (name: string) => void }) => {
+      options.onSession?.(id);
+      // What FFmpeg does while the start waits for its first segments.
+      await fetch(`${harness.base}${registry.path(stream)}`, { headers: { "x-user": "ada", range: "bytes=0-" }, signal: AbortSignal.timeout(250) }).catch(() => undefined);
+      waited = sourcePace.read(id).sourceMs;
+      return { id, url: `/api/playback/${id}/0/master.m3u8` };
+    };
+    const response = await api(harness.base, "/api/playback", { method: "POST", user: "ada", body: {} });
+    assert.equal(response.status, 201);
+    assert.ok(waited >= 200, `waited ${waited} ms`);
+  });
+}
+
 test("a conversion's source that sends only its headers is given up on", async (t) => {
   const harness = await mount(new RemoteReadAhead(), { internalMediaRequest: () => true, SOURCE_HEADER_MS: 150 });
   t.after(harness.close);

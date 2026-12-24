@@ -142,6 +142,8 @@ export interface PlaybackOptions {
   limit?: RemoteQualityTier;
   /** Whether the start request came from away; carried for the start log. */
   away?: boolean;
+  /** Told the session's id before a conversion opens the source, long before the start answers. */
+  onSession?: (id: string) => void;
 }
 
 export interface PlaybackChapter { start: number; end: number; title?: string }
@@ -1030,6 +1032,7 @@ export class PlaybackManager {
       accountUserId,
     };
     this.sessions.set(id, session);
+    options.onSession?.(id);
     const summary = {
       video: info?.video?.codec, audio: info?.audio?.codec, audioTracks: audioTracks.length, subtitleTracks: subtitleTracks.length,
       dolbyVisionEnhancementLayer: info?.video?.dolbyVisionEnhancementLayer,

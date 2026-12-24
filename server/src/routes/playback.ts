@@ -462,6 +462,8 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
   const seekIndexPatches = new SeekIndexPatches();
   const { airplayAccess, airplayRequest, answerHeaders, countBytes, currentSession, currentUser, httpSourceOf, internalMediaRequest, libraryTarget, mediaSources, noteSourceQuiet, ownerOf, playback, playbackMeta, playbackOwners, playbackResponse, prefsOf, quietSources, rangeCache, remoteReadAhead, requireAccess, sharedReads, safeInspection, sleep, sourceIsQuiet, stats, store, subtitleDelay, subtitleSync, trackMedia, SOURCE_ATTEMPTS, SOURCE_RETRY_MS, SOURCE_RESUMES, SOURCE_HEADER_MS, SOURCE_SILENT_MS, SOURCE_QUIET_HEADER_MS } = deps;
   const refusingSources = new Map<string, number>();
+  /** The session a resource is being started for, until the start answers and it gets its owner. */
+  const startingSessions = new Map<string, string>();
 
   /** The synchronous local guard on a playback session's own resource: a remote original whose
    *  owner proof is no longer current is refused before any body is written. */
@@ -562,6 +564,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     if (remote) await authorizeShared(stream, owner, controller.signal);
     requireAccess(req, need);
     const prepared = mediaResources.mediaStream(stream, owner);
+    options.onSession = (id) => { startingSessions.set(prepared.resourceId, id); };
     let started;
     const subtitleIds: Record<string, string> = {};
     try {
@@ -593,7 +596,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       finally { mediaResources.remove(prepared.resourceId); }
       if (controller.signal.aborted && res.destroyed) return;
       throw error;
-    }
+    } finally { startingSessions.delete(prepared.resourceId); }
     // Bytes are counted by the proxy or by the library; only the item itself is added here,
     // so that "how much there was" is not limited to downloads.
     void stats.complete(playbackMeta(prepared.stream));
@@ -919,6 +922,16 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     // layout check itself reads the file as it is.
     const mp4 = !headerRead && req.method === "GET" ? mp4Patches.get(mp4SourceKey(resource.stream)) : undefined;
     if (mp4) patchResponse(res, mp4);
+    /** FFmpeg waits from the request to the first byte, and through every pick-up, as much as
+     *  between two pieces. One wait at a time; whatever way the answer ends, it ends too. */
+    const sourceWaits = (owner: () => string | undefined) => {
+      let end: (() => void) | undefined;
+      const sourceArrived = () => { end?.(); end = undefined; };
+      const paced = () => owner() ?? startingSessions.get(resource.parent ?? resource.id);
+      const awaitSource = () => { if (internal && !res.destroyed) end ??= sourcePace.wait(paced); };
+      if (internal) res.once("close", sourceArrived);
+      return { awaitSource, sourceArrived };
+    };
     if (isRemoteMediaStream(resource.stream)) {
       // A media-server original is a single file, never a playlist, and it leaves only through
       // the scoped transport: the internal address is never resolved as a URL here.
@@ -933,6 +946,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
         res.once("close", () => clearInterval(heartbeat));
       }
       countBytes(res, playbackMeta(resource.stream), ownerNow);
+      const { awaitSource, sourceArrived } = sourceWaits(ownerNow);
       const controller = new AbortController();
       res.on("close", () => { if (!res.writableEnded) controller.abort(); });
       // The body is cancelled without waiting: a source may never settle the cancel promise.
@@ -958,6 +972,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
         const asked = wanted[2] ? Number(wanted[2]) : undefined;
         let first: ReadAheadBlock | undefined;
         let ordinary = false;
+        awaitSource();
         try {
           // A block already held was read under an earlier open; the owner is checked again here.
           if (remoteReadAhead.find(key, position)) mediaSources.assertCurrent(resource.stream, owner);
@@ -984,7 +999,10 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
             return void res.status(416).end();
           }
           try {
-            const progress: { position: number; identity?: SourceIdentity } = { position };
+            const progress = {
+              position, identity: undefined as SourceIdentity | undefined,
+              waits: (waiting: boolean) => { if (waiting) awaitSource(); else sourceArrived(); },
+            };
             let broke = false;
             // A block that broke off is picked up from the byte it reached by the transfer below.
             try { await writeBlocks(res, remoteReadAhead, key, first, position, last, open, controller.signal, progress); }
@@ -994,7 +1012,9 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
             if (!broke && position > last) return void res.end();
             // The rest is the film itself, as one ordinary transfer from where the blocks end.
             if (!broke && !await stillReading(res)) return;
+            awaitSource();
             const rest = await open(`bytes=${position}-${asked ?? ""}`, controller.signal);
+            sourceArrived();
             // The rest must start at the next byte of the same version and reach the promised end;
             // anything past it is not sent.
             const answered = parseContentRange(rest.headers.get("content-range"));
@@ -1006,6 +1026,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
         }
       }
       let upstream: Response;
+      awaitSource();
       try {
         upstream = await mediaSources.open(resource.stream, owner, {
           method: req.method === "HEAD" ? "HEAD" : "GET",
@@ -1014,6 +1035,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       } catch (error) {
         return openFailed(error);
       }
+      sourceArrived();
       if (res.destroyed || res.writableEnded || controller.signal.aborted) { discard(upstream.body); return; }
       try { mediaSources.assertCurrent(resource.stream, owner); }
       catch { discard(upstream.body); throw new ResourceError(404, "RESOURCE_NOT_FOUND"); }
@@ -1069,12 +1091,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     // and it lasts the whole film. Asked once up front, it would never be credited to anyone.
     let owner = ownedSession;
     const ownerNow = () => (owner ??= findOwner()) ?? addonPlayback;
-    /** FFmpeg waits from the request to the first byte, and through every pick-up, as much as
-     *  between two pieces. One wait at a time; whatever way the answer ends, it ends too. */
-    let endWait: (() => void) | undefined;
-    const sourceArrived = () => { endWait?.(); endWait = undefined; };
-    const awaitSource = () => { if (internal && !res.destroyed) endWait ??= sourcePace.wait(ownerNow); };
-    if (internal) res.once("close", sourceArrived);
+    const { awaitSource, sourceArrived } = sourceWaits(ownerNow);
     if (ownedSession && !opening) {
       playback.touch(ownedSession);
       const heartbeat = setInterval(() => playback.touch(ownedSession), 30_000);
