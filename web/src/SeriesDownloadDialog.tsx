@@ -98,7 +98,8 @@ export function SeriesDownloadDialog({ type, label, title, episodes, libraries, 
   const [startSeason, setStartSeason] = useState<number | undefined>(initial?.startSeason);
   const [startEpisode, setStartEpisode] = useState<number | undefined>(initial?.startEpisode);
   const [aheadCount, setAheadCount] = useState(initial?.aheadCount ?? 3);
-  const [preview, setPreview] = useState<FollowPreview | null>(null);
+  const [preview, setPreview] = useState<FollowPreview | "loading" | "failed" | null>(null);
+  const [previewTry, setPreviewTry] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const selectedProfile = profiles.find((profile) => profile.id === profileId);
@@ -168,13 +169,14 @@ export function SeriesDownloadDialog({ type, label, title, episodes, libraries, 
     if (startMode === "from" && (startSeason == null || startEpisode == null)) { setPreview(null); return; }
     if (!followId) { setPreview(localPreview(counted ?? [], startMode, startSeason, startEpisode, aheadCount)); return; }
     let stale = false;
+    setPreview("loading");
     const timer = window.setTimeout(() => {
       api.followPreview(followId, { startMode, startSeason, startEpisode, aheadCount })
         .then((answer) => { if (!stale) setPreview(answer); })
-        .catch(() => { if (!stale) setPreview(null); });
+        .catch(() => { if (!stale) setPreview("failed"); });
     }, 300);
     return () => { stale = true; window.clearTimeout(timer); };
-  }, [following, followId, counted, startMode, startSeason, startEpisode, aheadCount]);
+  }, [following, followId, counted, startMode, startSeason, startEpisode, aheadCount, previewTry]);
 
   const startSeasons = useMemo(() => [...new Set(episodes.map((episode) => episode.season)
     .filter((value): value is number => typeof value === "number"))].sort((a, b) => a - b), [episodes]);
@@ -255,7 +257,10 @@ export function SeriesDownloadDialog({ type, label, title, episodes, libraries, 
             <label className={startMode === "ahead" ? "selected" : ""}><input type="radio" name="follow-start" value="ahead" checked={startMode === "ahead"} onChange={() => setStartMode("ahead")}/><span><strong>{t("follow.startAhead")}</strong><select aria-label={t("follow.startAhead")} value={aheadCount} onChange={(event) => { setStartMode("ahead"); setAheadCount(Number(event.target.value)); }}>{Array.from({ length: 10 }, (_value, index) => index + 1).map((count) => <option key={count} value={count}>{t("follow.aheadCount", { count })}</option>)}</select></span></label>
           </div>
           {startMode === "from" && <div className="bulk-language-grid"><label><span>{t("episodes.season")}</span><select value={startSeason ?? ""} onChange={(event) => { const season = Number(event.target.value); setStartSeason(season); setStartEpisode(episodes.find((episode) => episode.season === season)?.episode); }}>{startSeasons.map((season) => <option key={season} value={season}>{t("episodes.seasonNumber", { season })}</option>)}</select></label><label><span>{t("episodes.heading")}</span><select value={startEpisode ?? ""} onChange={(event) => setStartEpisode(Number(event.target.value))}>{startSeasonEpisodes.map((episode) => <option key={episode.id} value={episode.episode}>{`S${pad2(episode.season ?? 1)}E${pad2(episode.episode ?? 1)}`}</option>)}</select></label></div>}
-          <p className="identify-hint" aria-live="polite">{preview && preview.count ? t("follow.previewCount", { count: preview.count }) : t("follow.previewNone")}</p>
+          <p className={`identify-hint ${preview === "failed" ? "follow-warning" : ""}`} aria-live="polite">{preview === "loading" ? t("common.loading")
+            : preview === "failed" ? t("follow.previewFailed")
+            : preview && preview.count ? t("follow.previewCount", { count: preview.count }) : t("follow.previewNone")}</p>
+          {preview === "failed" && <button type="button" className="secondary" onClick={() => setPreviewTry((count) => count + 1)}>{t("common.retry")}</button>}
         </section>}
         {downloading && <>
           <section className="bulk-section"><div className="bulk-section-head"><ListFilter/><div><h3>{t("rules.title")}</h3></div></div>

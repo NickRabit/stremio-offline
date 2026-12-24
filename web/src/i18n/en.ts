@@ -841,6 +841,7 @@ export const en = {
   "follow.aheadCount": { one: "{count} episode", other: "{count} episodes" },
   "follow.startAheadSummary": { one: "{count} episode ahead of viewing", other: "{count} episodes ahead of viewing" },
   "follow.previewNone": "Nothing downloads right away.",
+  "follow.previewFailed": "It could not be checked what would download now.",
   "follow.previewCount": "{count} already released episodes will download now.",
   "follow.graceSummary": { one: "waits {count} day for {language}", other: "waits {count} days for {language}" },
   "follow.graceWaiting": "waiting for {language} until {date}",

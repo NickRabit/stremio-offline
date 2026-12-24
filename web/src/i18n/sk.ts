@@ -784,6 +784,7 @@ export const sk: Catalog = {
   "follow.aheadCount": { one: "{count} diel", few: "{count} diely", many: "{count} dielu", other: "{count} dielov" },
   "follow.startAheadSummary": { one: "{count} diel napred podľa sledovania", few: "{count} diely napred podľa sledovania", many: "{count} dielu napred podľa sledovania", other: "{count} dielov napred podľa sledovania" },
   "follow.previewNone": "Hneď sa nič sťahovať nebude.",
+  "follow.previewFailed": "Nepodarilo sa zistiť, čo by sa hneď stiahlo.",
   "follow.previewCount": "Hneď sa stiahnu už vydané diely: {count}.",
   "follow.graceSummary": { one: "čaká {count} deň na {language}", few: "čaká {count} dni na {language}", many: "čaká {count} dňa na {language}", other: "čaká {count} dní na {language}" },
   "follow.graceWaiting": "čaká na {language} do {date}",

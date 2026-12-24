@@ -782,6 +782,7 @@ export const es: Catalog = {
   "follow.aheadCount": { one: "{count} episodio", other: "{count} episodios" },
   "follow.startAheadSummary": { one: "{count} episodio por delante de la visualización", other: "{count} episodios por delante de la visualización" },
   "follow.previewNone": "No se descargará nada de inmediato.",
+  "follow.previewFailed": "No se pudo comprobar qué se descargaría ahora.",
   "follow.previewCount": "Se descargarán ahora {count} episodios ya emitidos.",
   "follow.graceSummary": { one: "espera {count} día a {language}", other: "espera {count} días a {language}" },
   "follow.graceWaiting": "esperando {language} hasta {date}",

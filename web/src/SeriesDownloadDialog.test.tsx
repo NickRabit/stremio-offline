@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "./api";
 import { resolveSourceProfile, SeriesDownloadDialog } from "./SeriesDownloadDialog";
 import { ChildModeProvider } from "./child-mode";
-import { setLocale } from "./i18n";
+import { setLocale, t } from "./i18n";
 import type { FollowAutoDownload, LibraryView, SourceProfile, Stream } from "./types";
 
 const json = (body: unknown, status = 200) =>
@@ -251,6 +251,29 @@ describe("SeriesDownloadDialog", () => {
         await act(async () => { await vi.advanceTimersByTimeAsync(200); });
       }
       expect(preview).toHaveBeenCalledTimes(1);
+      preview.mockRestore();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says when the preview could not be read instead of promising that nothing downloads", async () => {
+    vi.useFakeTimers();
+    try {
+      setupFetch([balanced]);
+      const preview = vi.spyOn(api, "followPreview").mockRejectedValueOnce(new Error("offline")).mockResolvedValue({ count: 4, episodes: [] });
+      await act(async () => {
+        root.render(<SeriesDownloadDialog type="series" label="Show" title="Show" libraries={[]} episodes={[{ id: "tt1:1:1", season: 1, episode: 1 }]}
+          follow={{ followId: "f1" }} onClose={() => undefined}/>);
+      });
+      expect(host.textContent).not.toContain(t("follow.previewNone"));
+      await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+      expect(host.textContent).toContain(t("follow.previewFailed"));
+      expect(host.textContent).not.toContain(t("follow.previewNone"));
+      const retry = [...host.querySelectorAll("button")].find((button) => button.textContent === t("common.retry"))!;
+      await act(async () => { retry.click(); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+      expect(host.textContent).toContain(t("follow.previewCount", { count: 4 }));
       preview.mockRestore();
     } finally {
       vi.useRealTimers();

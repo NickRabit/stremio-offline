@@ -784,6 +784,7 @@ export const pl: Catalog = {
   "follow.aheadCount": { one: "{count} odcinek", few: "{count} odcinki", many: "{count} odcinków", other: "{count} odcinków" },
   "follow.startAheadSummary": { one: "{count} odcinek naprzód od oglądania", few: "{count} odcinki naprzód od oglądania", many: "{count} odcinków naprzód od oglądania", other: "{count} odcinków naprzód od oglądania" },
   "follow.previewNone": "Nic nie zostanie pobrane od razu.",
+  "follow.previewFailed": "Nie udało się sprawdzić, co zostałoby teraz pobrane.",
   "follow.previewCount": "Teraz pobrane zostaną {count} już wydane odcinki.",
   "follow.graceSummary": { one: "czeka {count} dzień na {language}", few: "czeka {count} dni na {language}", many: "czeka {count} dni na {language}", other: "czeka {count} dni na {language}" },
   "follow.graceWaiting": "czeka na {language} do {date}",

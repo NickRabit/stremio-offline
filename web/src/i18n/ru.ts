@@ -784,6 +784,7 @@ export const ru: Catalog = {
   "follow.aheadCount": { one: "{count} серия", few: "{count} серии", many: "{count} серий", other: "{count} серий" },
   "follow.startAheadSummary": { one: "{count} серия вперёд от просмотра", few: "{count} серии вперёд от просмотра", many: "{count} серий вперёд от просмотра", other: "{count} серий вперёд от просмотра" },
   "follow.previewNone": "Сразу ничего скачиваться не будет.",
+  "follow.previewFailed": "Не удалось проверить, что скачается сейчас.",
   "follow.previewCount": "Сейчас скачаются {count} уже вышедших эпизодов.",
   "follow.graceSummary": { one: "ждёт {count} день {language}", few: "ждёт {count} дня {language}", many: "ждёт {count} дней {language}", other: "ждёт {count} дней {language}" },
   "follow.graceWaiting": "ждёт {language} до {date}",

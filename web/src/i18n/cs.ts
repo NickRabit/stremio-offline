@@ -840,6 +840,7 @@ export const cs: Catalog = {
   "follow.aheadCount": { one: "{count} díl", few: "{count} díly", many: "{count} dílu", other: "{count} dílů" },
   "follow.startAheadSummary": { one: "{count} díl napřed podle sledování", few: "{count} díly napřed podle sledování", many: "{count} dílu napřed podle sledování", other: "{count} dílů napřed podle sledování" },
   "follow.previewNone": "Hned se nic stahovat nebude.",
+  "follow.previewFailed": "Nepodařilo se zjistit, co by se hned stáhlo.",
   "follow.previewCount": "Hned se stáhnou už vydané díly: {count}.",
   "follow.graceSummary": { one: "čeká {count} den na {language}", few: "čeká {count} dny na {language}", many: "čeká {count} dne na {language}", other: "čeká {count} dní na {language}" },
   "follow.graceWaiting": "čeká na {language} do {date}",

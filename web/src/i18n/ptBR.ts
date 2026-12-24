@@ -782,6 +782,7 @@ export const ptBR: Catalog = {
   "follow.aheadCount": { one: "{count} episódio", other: "{count} episódios" },
   "follow.startAheadSummary": { one: "{count} episódio à frente da visualização", other: "{count} episódios à frente da visualização" },
   "follow.previewNone": "Nada é baixado imediatamente.",
+  "follow.previewFailed": "Não foi possível verificar o que seria baixado agora.",
   "follow.previewCount": "{count} episódios já lançados serão baixados agora.",
   "follow.graceSummary": { one: "aguarda {count} dia por {language}", other: "aguarda {count} dias por {language}" },
   "follow.graceWaiting": "aguardando {language} até {date}",
