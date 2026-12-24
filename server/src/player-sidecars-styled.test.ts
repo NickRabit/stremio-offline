@@ -89,7 +89,8 @@ test("a reader far enough ahead by its starts lets go, and the next burst loses 
   const letter = Buffer.from(at("žluť") + at("cut in the middle") + at("later", 1100));
   second.write(letter.toString("utf8"));
   second.end();
-  await waitFor(async () => (await sidecars.readiness(ID, undefined, 0)).state === "ready" && (await sidecars.readState(ID, undefined, 0, 0, null, true) as { complete?: boolean }).complete === true, "the track did not finish");
+  // No position: asked as from the start, the reader is far enough ahead and may be let go before its end counts.
+  await waitFor(async () => (await sidecars.readiness(ID, undefined, 0, null)).state === "ready" && (await sidecars.readState(ID, undefined, 0, 0, null, true) as { complete?: boolean }).complete === true, "the track did not finish");
 
   const whole = await sidecars.readState(ID, undefined, 0, 0, null, true);
   assert.equal(whole.state, "ready");

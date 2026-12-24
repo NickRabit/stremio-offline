@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { BellRing, CalendarX, ChevronLeft, ChevronRight, Film } from "lucide-react";
+import { usePagePlace } from "./page-places";
 import { api, describeError } from "./api";
 import { Empty, ShapeToggle } from "./app-chrome";
 import { copyText } from "./clipboard";
@@ -26,7 +27,9 @@ interface FollowingPageProps {
   onRememberDownloadSourceProfile?: (profileId: string | null) => Promise<void>;
   onRememberFollowSourceProfile?: (profileId: string | null) => Promise<void>;
   onChanged: (id: string, follow: FollowView | null) => void;
-  onOpenSeries: (item: { type: string; id: string; name: string; poster?: string }) => void;
+  onOpenSeries: (item: { type: string; id: string; name: string; poster?: string; season?: number; episode?: number }) => void;
+  /** A title opened from here lies over the page. */
+  covered?: boolean;
   onNotify: (text: string) => void;
   /** Only an administrator may delete library files, so only they see retention. */
   canRetain?: boolean;
@@ -64,14 +67,37 @@ const stateLabel = (state: CalendarEpisodeState) => t(
   : state === "attention" ? "follow.stateAttention"
   : "follow.stateQueued");
 
+/** The title of a row, opened at the episode the row names. */
+const titleOf = (item: Pick<NewEpisode, "type" | "metaId" | "name" | "poster" | "season" | "episode">) => ({
+  type: item.type, id: item.metaId, name: item.name, poster: item.poster,
+  ...(item.type === "series" ? { season: item.season, episode: item.episode } : {}),
+});
+
 const LEGEND: CalendarEpisodeState[] = ["upcoming", "released", "queued", "waiting", "completed", "attention", "skipped"];
 
 const DAY_MS = 24 * 60 * 60_000;
 
-export function FollowingPage({ follows, newEpisodes, canRetain = false, read = "ready", onRetry, libraries, shape, onToggleShape, downloadSourceProfileId, followSourceProfileId, onRememberDownloadSourceProfile, onRememberFollowSourceProfile, onChanged, onOpenSeries, onNotify }: FollowingPageProps) {
+export function FollowingPage({ covered = false, follows, newEpisodes, canRetain = false, read = "ready", onRetry, libraries, shape, onToggleShape, downloadSourceProfileId, followSourceProfileId, onRememberDownloadSourceProfile, onRememberFollowSourceProfile, onChanged, onOpenSeries, onNotify }: FollowingPageProps) {
   useI18n();
   const [tab, setTab] = useState<Tab>("overview");
   const [openId, setOpenId] = useState<string | null>(null);
+  const [cursor, setCursor] = useState(() => new Date());
+  const [day, setDay] = useState(() => dayKey(new Date()));
+  /** The first day of a month just turned to, until the viewer or an episode chooses another. */
+  const unpicked = useRef<string | null>(null);
+  usePagePlace("following", "", () => ({ tab, month: cursor.getTime(), day }), (place) => {
+    setTab(place.tab);
+    setCursor(new Date(place.month));
+    setDay(place.day);
+    unpicked.current = null;
+  });
+  /** The title above may have queued or skipped an episode: the open tab reads its rows again. */
+  const [returns, setReturns] = useState(0);
+  const wasCovered = useRef(covered);
+  useEffect(() => {
+    if (wasCovered.current && !covered) setReturns((count) => count + 1);
+    wasCovered.current = covered;
+  }, [covered]);
   const pageRef = useRef<HTMLElement>(null);
   const open = follows.find((follow) => follow.id === openId) ?? null;
   const tabProps = useRovingTabs(TABS, tab, setTab);
@@ -79,15 +105,18 @@ export function FollowingPage({ follows, newEpisodes, canRetain = false, read = 
   return <section className="following-page" ref={pageRef}>
     <ArtworkProximity scroller={pageRef}>
     <Heading eyebrow={t("following.eyebrow")} title={t("following.title")}/>
-    <div className="filter-tabs following-tabs" role="tablist" aria-label={t("following.title")}>
-      {TABS.map((name) => <button key={name} role="tab" type="button" id={`following-tab-${name}`} aria-selected={tab === name}
-        aria-controls={`following-panel-${name}`} className={tab === name ? "active" : ""}
-        onClick={() => setTab(name)}
-        {...tabProps(name)}>{t(TAB_LABEL[name])}</button>)}
+    <div className="filterbar section-filter following-bar">
+      <div className="filter-tabs following-tabs" role="tablist" aria-label={t("following.title")}>
+        {TABS.map((name) => <button key={name} role="tab" type="button" id={`following-tab-${name}`} aria-selected={tab === name}
+          aria-controls={`following-panel-${name}`} className={tab === name ? "active" : ""}
+          onClick={() => setTab(name)}
+          {...tabProps(name)}>{t(TAB_LABEL[name])}</button>)}
+      </div>
+      {tab === "overview" && <ShapeToggle shape={shape} onToggle={onToggleShape}/>}
     </div>
     <div className="following-panel" role="tabpanel" id={`following-panel-${tab}`} aria-labelledby={`following-tab-${tab}`} tabIndex={0}>
-      {tab === "overview" && <Overview read={read} onRetry={onRetry} follows={follows} newEpisodes={newEpisodes} shape={shape} onToggleShape={onToggleShape} onOpen={setOpenId} onOpenSeries={onOpenSeries}/>}
-      {tab === "calendar" && <CalendarTab onOpenSeries={onOpenSeries} onNotify={onNotify}/>}
+      {tab === "overview" && <Overview read={read} onRetry={onRetry} follows={follows} newEpisodes={newEpisodes} shape={shape} onOpen={setOpenId} onOpenSeries={onOpenSeries}/>}
+      {tab === "calendar" && <CalendarTab returns={returns} cursor={cursor} setCursor={setCursor} selected={day} setSelected={setDay} unpicked={unpicked} onOpenSeries={onOpenSeries} onNotify={onNotify}/>}
       {tab === "activity" && <ActivityTab onNotify={onNotify}/>}
     </div>
     {open && <FollowDialog follow={open} canRetain={canRetain} libraries={libraries}
@@ -128,24 +157,22 @@ function NewEpisodesSection({ episodes, onOpen }: { episodes: NewEpisode[]; onOp
   </section>;
 }
 
-function Overview({ read, onRetry, follows, newEpisodes, shape, onToggleShape, onOpen, onOpenSeries }: {
+function Overview({ read, onRetry, follows, newEpisodes, shape, onOpen, onOpenSeries }: {
   read: NonNullable<FollowingPageProps["read"]>;
   onRetry?: () => void;
   follows: FollowView[];
   newEpisodes: NewEpisode[];
   shape: TileShape;
-  onToggleShape: () => void;
   onOpen: (id: string) => void;
   onOpenSeries: FollowingPageProps["onOpenSeries"];
 }) {
   useI18n();
-  const section = <NewEpisodesSection episodes={newEpisodes} onOpen={(episode) => onOpenSeries({ type: episode.type, id: episode.metaId, name: episode.name, poster: episode.poster })}/>;
-  const shapeToggle = <div className="following-tools"><ShapeToggle shape={shape} onToggle={onToggleShape}/></div>;
+  const section = <NewEpisodesSection episodes={newEpisodes} onOpen={(episode) => onOpenSeries(titleOf(episode))}/>;
   if (!follows.length && read !== "ready") return read === "failed"
     ? <Empty icon={<BellRing/>} title={t("detail.row.failed")} onRetry={onRetry}/>
     : <div className="loading" role="status">{t("common.loading")}</div>;
-  if (!follows.length) return <>{section}{shapeToggle}<div className="empty"><i><BellRing/></i><h3>{t("following.emptyTitle")}</h3><p>{t("following.emptyText")}</p></div></>;
-  return <>{section}{shapeToggle}<div className={`browse-grid following-grid tile-shape-${shape}`}>
+  if (!follows.length) return <>{section}<div className="empty"><i><BellRing/></i><h3>{t("following.emptyTitle")}</h3><p>{t("following.emptyText")}</p></div></>;
+  return <>{section}<div className={`browse-grid following-grid tile-shape-${shape}`}>
     {sortFollows(follows).map((follow) => {
       const line = follow.type === "movie"
         ? follow.movie?.released ? t("follow.movieRelease", { date: formatDay(follow.movie.released) })
@@ -240,10 +267,9 @@ function FeedRow({ onNotify }: { onNotify: (text: string) => void }) {
   </section>;
 }
 
-function CalendarTab({ onOpenSeries, onNotify }: { onOpenSeries: FollowingPageProps["onOpenSeries"]; onNotify: (text: string) => void }) {
+function CalendarTab({ returns, cursor, setCursor, selected, setSelected, unpicked, onOpenSeries, onNotify }: {
+  returns: number; cursor: Date; setCursor: (month: Date) => void; selected: string; setSelected: (day: string) => void; unpicked: { current: string | null }; onOpenSeries: FollowingPageProps["onOpenSeries"]; onNotify: (text: string) => void }) {
   useI18n();
-  const [cursor, setCursor] = useState(() => new Date());
-  const [selected, setSelected] = useState(() => dayKey(new Date()));
   const [mode, setMode] = useState<CalendarMode>(initialMode);
   const chooseMode = (next: CalendarMode) => {
     setMode(next);
@@ -270,7 +296,7 @@ function CalendarTab({ onOpenSeries, onNotify }: { onOpenSeries: FollowingPagePr
       .then((rows) => { if (!stale) { setItems(rows.items); setUndated(rows.undated); setLoaded(true); setFailed(false); } })
       .catch(() => { if (!stale) { setItems([]); setUndated([]); setLoaded(true); setFailed(true); } });
     return () => { stale = true; };
-  }, [rangeFrom, rangeTo, attempt]);
+  }, [rangeFrom, rangeTo, attempt, returns]);
 
   const byDay = useMemo(() => {
     const map = new Map<string, CalendarItem[]>();
@@ -290,12 +316,12 @@ function CalendarTab({ onOpenSeries, onNotify }: { onOpenSeries: FollowingPagePr
     // A month that holds today opens on today; any other on its first day with an episode.
     const holdsToday = next.getFullYear() === new Date().getFullYear() && next.getMonth() === new Date().getMonth();
     setSelected(holdsToday ? today : dayKey(next));
+    unpicked.current = holdsToday ? null : dayKey(next);
   };
+  const pick = (key: string) => { unpicked.current = null; setSelected(key); };
   const goToday = () => { setCursor(new Date()); setSelected(today); };
   useEffect(() => {
-    // Only another month's first day moves on: on the first of the current month that day is
-    // today, and the calendar keeps it.
-    if (selected === today || selected !== dayKey(monthStart) || byDay.has(selected)) return;
+    if (selected !== unpicked.current || byDay.has(selected)) return;
     const first = [...byDay.keys()].filter((key) => key.startsWith(selected.slice(0, 7))).sort()[0];
     if (first) setSelected(first);
   }, [byDay]);
@@ -311,7 +337,7 @@ function CalendarTab({ onOpenSeries, onNotify }: { onOpenSeries: FollowingPagePr
     const at = agendaDays.findIndex((entry) => entry.kind === "day" && entry.key > today);
     agendaDays.splice(at < 0 ? agendaDays.length : at, 0, { kind: "today" });
   }
-  const openOf = (item: { type: string; metaId: string; name: string; poster?: string }) => onOpenSeries({ type: item.type, id: item.metaId, name: item.name, poster: item.poster });
+  const openOf = (item: CalendarItem | UndatedCalendarItem) => onOpenSeries(titleOf(item));
   const monthLabel = sentence(new Intl.DateTimeFormat(localeTag(), { month: "long", year: "numeric" }).format(cursor));
   const selectedDate = new Date(`${selected}T12:00:00`);
   const longDay = new Intl.DateTimeFormat(localeTag(), { weekday: "long", day: "numeric", month: "long" }).format(selectedDate);
@@ -355,7 +381,7 @@ function CalendarTab({ onOpenSeries, onNotify }: { onOpenSeries: FollowingPagePr
           const classes = ["following-day", date.getMonth() !== cursor.getMonth() ? "outside" : "", key === today ? "today" : "", key === selected ? "selected" : "", dayItems.length ? "busy" : ""].filter(Boolean).join(" ");
           const label = `${new Intl.DateTimeFormat(localeTag(), { weekday: "long", day: "numeric", month: "long" }).format(date)}${dayItems.length ? `: ${dayItems.map((item) => `${item.name} ${codeOf(item)}`).join(", ")}` : ""}`;
           return <div key={key} className={classes}>
-            <button type="button" className="following-day-hit" aria-label={label} aria-pressed={key === selected} onClick={() => setSelected(key)}>
+            <button type="button" className="following-day-hit" aria-label={label} aria-pressed={key === selected} onClick={() => pick(key)}>
               <span className="following-day-num">{date.getDate()}</span>
               {dayItems.length > 0 && <span className="following-day-dots" aria-hidden="true">
                 {dayItems.slice(0, 4).map((item) => <i key={itemKey(item)} className={`state-${item.state}`}/>)}
@@ -367,7 +393,7 @@ function CalendarTab({ onOpenSeries, onNotify }: { onOpenSeries: FollowingPagePr
                 {item.poster ? <NearImage src={item.poster} alt=""/> : null}
                 <span><strong>{item.name}</strong><small>{`${item.dateUncertain ? "≈ " : ""}${codeOf(item)}`}</small></span>
               </button>)}
-              {dayItems.length > 3 && <button type="button" className="following-event-more" onClick={() => setSelected(key)}>{t("following.more", { count: dayItems.length - 3 })}</button>}
+              {dayItems.length > 3 && <button type="button" className="following-event-more" onClick={() => pick(key)}>{t("following.more", { count: dayItems.length - 3 })}</button>}
             </div>}
           </div>;
         })}

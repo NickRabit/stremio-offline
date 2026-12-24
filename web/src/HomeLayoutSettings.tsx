@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, LayoutList, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { api } from "./api";
 import { HomeFilterDialog } from "./HomeFilterDialog";
-import { normalizeSearchText, SettingsSectionHead } from "./settings-ui";
+import { normalizeSearchText, SettingsLoad, SettingsSectionHead } from "./settings-ui";
 import { t, useI18n, type Key } from "./i18n";
 import { homeFeedTitle } from "./home-state";
 import type { HomeFilterRow, HomeLayout, HomeLayoutEntry, HomeLayoutResponse } from "../../server/src/home";
@@ -39,6 +39,7 @@ export function HomeLayoutSettings({ disabled = false, onError }: { disabled?: b
   useI18n();
   const [view, setView] = useState<HomeLayoutResponse | null>(null);
   const [draft, setDraft] = useState<HomeLayoutDraft | null>(null);
+  const [failed, setFailed] = useState(false);
   const [dialog, setDialog] = useState<{ filter?: HomeFilterRow } | null>(null);
   const [addSearch, setAddSearch] = useState("");
   // Kept so the picker stays where it is after its last offer is added and the layout reloads.
@@ -50,16 +51,17 @@ export function HomeLayoutSettings({ disabled = false, onError }: { disabled?: b
   report.current = onError;
 
   const load = useCallback(async (token: number) => {
+    setFailed(false);
     try {
       const next = await api.homeLayout();
       // A newer edit bumps the sequence, so an answer that lands after it must not overwrite the draft.
       if (token !== sequence.current) return;
       setView(next); setDraft(next.layout);
     }
-    catch (error) { report.current(error); }
+    catch (error) { if (token !== sequence.current) return; setFailed(true); report.current(error); }
   }, []);
 
-  useEffect(() => { void load(++sequence.current); }, [load]);
+  useEffect(() => { void load(++sequence.current); return () => { sequence.current += 1; }; }, [load]);
   useEffect(() => () => {
     if (timer.current) { clearTimeout(timer.current); timer.current = undefined; }
     const next = pending.current;
@@ -72,6 +74,8 @@ export function HomeLayoutSettings({ disabled = false, onError }: { disabled?: b
    *  arrangement, hidden rows and feeds stay the server's canonical answer. */
   const save = (next: HomeLayoutDraft) => {
     setDraft(next);
+    // A retry now would read the arrangement from before this change; the save reads it back itself.
+    setFailed(false);
     pending.current = next;
     if (timer.current) clearTimeout(timer.current);
     const token = ++sequence.current;
@@ -89,6 +93,7 @@ export function HomeLayoutSettings({ disabled = false, onError }: { disabled?: b
     pending.current = null;
     const token = ++sequence.current;
     setDraft({ order: [], hidden: [], feeds: [] });
+    setFailed(false);
     api.updateSettings({ homeLayout: null })
       .then(() => { if (token === sequence.current) return load(token); }, (error) => report.current(error))
       .catch(() => undefined);
@@ -96,6 +101,7 @@ export function HomeLayoutSettings({ disabled = false, onError }: { disabled?: b
 
   if (!view || !draft) return <section className="panel settings-section home-layout-section">
     <SettingsSectionHead icon={<LayoutList/>} title={t("settings.homeTitle")} text={t("settings.homeText")}/>
+    <SettingsLoad failed={failed} onRetry={() => void load(++sequence.current)}/>
   </section>;
 
   const added = new Set(view.rows.filter((row) => row.added).map((row) => row.id));
@@ -166,6 +172,7 @@ export function HomeLayoutSettings({ disabled = false, onError }: { disabled?: b
 
   return <section className="panel settings-section home-layout-section">
     <SettingsSectionHead icon={<LayoutList/>} title={t("settings.homeTitle")} text={t("settings.homeText")}/>
+    {failed && <SettingsLoad failed onRetry={() => void load(++sequence.current)}/>}
     <ul className="home-layout-list">
       {arranged.map((row, index) => {
         // `confirm` is a count in Home's heading, never a shelf, so its position cannot move.

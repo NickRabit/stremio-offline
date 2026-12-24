@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { Ban, LogIn } from "lucide-react";
 import { t, useI18n } from "./i18n";
-import { SettingsSectionHead } from "./settings-ui";
+import { SettingsLoad, SettingsSectionHead } from "./settings-ui";
 import { FilterTabs } from "./FilterTabs";
 import { SETTINGS_SECTION_EVENT, openSettingsSection, takePendingBlockRange } from "./settings-sections";
 import { SignInSecurity } from "./SignInSecurity";
@@ -66,7 +66,9 @@ export function SignInRulesSettings({ onError, onNotify }: { onError(error: unkn
   if (rules?.available === false) return <section className="panel settings-section sign-in-rules-settings">
     <p className="stats-empty">{t("stats.signIns.unavailable")}</p>
   </section>;
-  if (rules?.available !== true) return null;
+  if (rules?.available !== true) return <section className="panel settings-section sign-in-rules-settings">
+    <SettingsLoad failed onRetry={() => setRevision((value) => value + 1)}/>
+  </section>;
 
   return <section className="panel settings-section sign-in-rules-settings">
     <SettingsSectionHead icon={<Ban/>} title={t("settings.blockingTitle")} text={t("settings.blockingText")}/>

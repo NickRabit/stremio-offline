@@ -294,6 +294,12 @@ open class FakeTvApi : TvApi, ProfileApi {
     preset?.let { AvatarDto(kind = "preset", id = it) }
   }
   var serverVersionValue: String = "0.5.36"
+  /** The server answers nothing a title is read with. */
+  var serverAway = false
+  /** The title's own reads time out although the server is up. */
+  var titleReadsTimeOut = false
+  var metaAway = false
+  var streamsAway = false
   var networkValue: Boolean = false
   var networkFailure: ApiError? = null
   var networkCalls = 0
@@ -803,6 +809,7 @@ open class FakeTvApi : TvApi, ProfileApi {
   override suspend fun meta(type: String, id: String, language: String?): MetaDto {
     metaRequests += Triple(type, id, language)
     metaGates["$type:$id"]?.await()
+    if (serverAway || titleReadsTimeOut || metaAway) throw ApiError(ApiFailure.Unreachable)
     return metaValues["$type:$id"] ?: throw ApiError(ApiFailure.NotFound)
   }
 
@@ -841,6 +848,7 @@ open class FakeTvApi : TvApi, ProfileApi {
   override suspend fun streamSources(type: String, id: String): List<StreamSourceDto> {
     val key = "$type:$id"
     streamSourcesRequests += key
+    if (serverAway || titleReadsTimeOut) throw ApiError(ApiFailure.Unreachable)
     streamSourcesFailures[key]?.let { throw ApiError(it) }
     return streamSourcesValues[key] ?: listOf(StreamSourceDto(key = "", name = ""))
   }
@@ -853,6 +861,7 @@ open class FakeTvApi : TvApi, ProfileApi {
     streamsPeakInFlight = maxOf(streamsPeakInFlight, streamsInFlight)
     try {
       (streamsGates[request] ?: streamsGates[key])?.await()
+      if (streamsAway) throw ApiError(ApiFailure.Unreachable)
       (streamFailures[request] ?: streamFailures[key])?.let { throw ApiError(it) }
       streamsCompleted += request
       return addonStreams[request] ?: streamsValues[key] ?: emptyList()
@@ -913,7 +922,10 @@ open class FakeTvApi : TvApi, ProfileApi {
     return sourceProfilesValue
   }
 
-  override suspend fun serverVersion(): String = serverVersionValue
+  override suspend fun serverVersion(): String {
+    if (serverAway) throw ApiError(ApiFailure.Unreachable)
+    return serverVersionValue
+  }
 
   override suspend fun network(): Boolean {
     networkCalls += 1

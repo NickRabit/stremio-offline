@@ -92,7 +92,7 @@
   <string name="tv_play_when_ready">Avvio quando le fonti saranno pronte…</string>
   <string name="catalog_title">Cosa vuoi guardare?</string>
   <string name="catalog_genre">Genere</string>
-  <string name="catalog_type">Digitare</string>
+  <string name="catalog_type">Tipo</string>
   <string name="catalog_all_genres">Tutto</string>
   <string name="catalog_all_addons">tutti i componenti aggiuntivi</string>
   <string name="catalog_all_catalogs">Tutti i cataloghi</string>
@@ -153,7 +153,7 @@
   <string name="episodes_mark_failed">Non è stato possibile salvare il segno di visione.</string>
   <string name="downloads_waiting_debrid">Aspettando Real-Debrid.</string>
   <string name="err_torrent_not_playable">Un torrent non può essere riprodotto direttamente. Aggiungilo con Alla libreria.</string>
-  <string name="err_download_library_not_allowed">Questo account potrebbe non essere scaricato nella libreria.</string>
+  <string name="err_download_library_not_allowed">Questo account non può scaricare nella libreria.</string>
   <string name="home_continue">Continua a guardare</string>
   <string name="home_favorites">Preferiti</string>
   <string name="home_because">Perché hai guardato %1$s</string>
@@ -280,7 +280,7 @@
   <string name="player_skip_intro">Salta introduzione</string>
   <string name="player_skip_recap">Salta riepilogo</string>
   <string name="player_skip_outro">Salta titoli di coda</string>
-  <string name="player_up_next">AVANTI AVANTI</string>
+  <string name="player_up_next">A SEGUIRE</string>
   <string name="player_up_next_countdown">Inizia tra %1$s secondi</string>
   <string name="player_still_watching_title">Stai ancora guardando?</string>
   <string name="player_still_watching_body">Diversi episodi sono stati riprodotti di seguito senza alcuna azione, quindi la riproduzione è in pausa.</string>
@@ -323,7 +323,7 @@
   <string name="settings_subtitle_auto_sync">Sincronizzazione automatica dei sottotitoli</string>
   <string name="settings_subtitle_auto_sync_hint">Confronta una volta i sottotitoli con l\'audio di un film della tua libreria e li sposta quando è sicuro. Il server impiega fino a un minuto per sottotitolo.</string>
   <string name="player_subtitles_more_languages">Altre lingue…</string>
-  <string name="settings_stream_sort">Ordine di origine predefinito</string>
+  <string name="settings_stream_sort">Ordine predefinito delle fonti</string>
   <string name="settings_default_rules_hint">«Consigliato» ordina le fonti secondo queste regole e Riproduci sceglie la prima che le rispetta.</string>
   <string name="settings_stream_sort_device">Su questo dispositivo</string>
   <string name="settings_stream_sort_device_hint">Solo per la riproduzione su questo dispositivo. I download seguono le impostazioni dell\'account.</string>
@@ -421,7 +421,7 @@
   <string name="player_zoom_note">Ingrandisce l\'immagine e ne ritaglia i bordi.</string>
   <string name="tv_now_playing">In riproduzione</string>
   <string name="tv_force_conversion">Converti sul server</string>
-  <string name="tv_force_conversion_note">Usalo quando immagine o audio si sentono male. Il server ricodifica il video.</string>
+  <string name="tv_force_conversion_note">Usalo quando l\'immagine si vede male o l\'audio si sente male. Il server ricodifica il video.</string>
   <string name="player_speed">Velocità</string>
   <string name="player_speed_normal">Normale</string>
   <string name="tv_speed_held">L’audio arriva all’amplificatore invariato, quindi la velocità resta normale.</string>
@@ -471,7 +471,7 @@
   <string name="follow_next_episode">Prossimo episodio: %1$s · %2$s</string>
   <string name="follow_no_next_episode">Nessun prossimo episodio annunciato</string>
   <string name="follow_paused_badge">In pausa</string>
-  <string name="follow_paused">Metti in pausa il seguito</string>
+  <string name="follow_paused">Metti in pausa il monitoraggio</string>
   <string name="follow_auto_summary">%1$s, in %2$s</string>
   <plurals name="follow_grace_summary">
     <item quantity="one">attende %1$s giorno %2$s</item>
@@ -731,7 +731,7 @@
   <string name="detail_age_rating">Classificazione per età %1$s</string>
   <string name="detail_rating_rotten_tomatoes">Rotten Tomatoes %1$s</string>
   <string name="detail_in_library">In una libreria</string>
-  <string name="detail_will_play">In riproduzione</string>
+  <string name="detail_will_play">Verrà riprodotto</string>
   <string name="detail_tech_video">Video</string>
   <string name="detail_tech_audio">Audio</string>
   <string name="detail_tech_subtitles">Sottotitoli</string>

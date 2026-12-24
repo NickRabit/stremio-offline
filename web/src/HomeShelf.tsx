@@ -26,6 +26,9 @@ const AHEAD = "800px 0px";
 export const EAGER_CARDS = 6;
 const NEAR_PX = 800;
 
+/** Where each shelf stood, because Home is taken down while a title is open over it. */
+const places = new Map<HomeRowId, { first: string; left: number }>();
+
 const skeleton = <div className="resume-strip skeleton" aria-hidden="true">{SKELETON.map((index) => <div className="browse-item" key={index}><span className="browse-art"/><span className="home-skeleton-line title"/><span className="home-skeleton-line caption"/></div>)}</div>;
 
 /** One media shelf: its heading, its Show all, and either its cards, a first-load skeleton or
@@ -60,6 +63,10 @@ export const HomeShelf = memo(function HomeShelf({ row, title, state, shape, act
   // Watched on the card strip, not on the section: the section has observers of its own, and a
   // shelf restored from the cache may sit far below the screen.
   const strip = useRef<HTMLDivElement>(null);
+  const first = state?.items[0]?.key;
+  // Another first card means the row was arranged anew, and its start is what there is to see.
+  const awaited = useRef(places.get(row));
+  const restored = useRef<{ first: string; left: number }>(undefined);
   const [near, setNear] = useState(false);
   const cards = state?.items.length ?? 0;
   // How many cards a far shelf mounts, and how many get their picture before the shelf is moved.
@@ -75,7 +82,30 @@ export const HomeShelf = memo(function HomeShelf({ row, title, state, shape, act
     const width = card?.getBoundingClientRect().width ?? 0;
     if (width > 0) setShown(Math.ceil(element.clientWidth / toCssPx(width)) + 2);
   }, [near, cards]);
+  useLayoutEffect(() => {
+    const element = strip.current;
+    if (!element || !first) return;
+    const place = awaited.current;
+    if (place?.first === first) {
+      // A far shelf draws its first cards only, too few to be moved that far.
+      if (!near) { setNear(true); setMoved(true); return; }
+      element.scrollLeft = place.left;
+      restored.current = { first, left: element.scrollLeft };
+    } else if (restored.current && restored.current.first !== first) {
+      if (Math.abs(element.scrollLeft - restored.current.left) < 2) element.scrollLeft = 0;
+      restored.current = undefined;
+    }
+    awaited.current = undefined;
+  }, [first, near]);
   const move = () => { if (!moved) setMoved(true); };
+  const scrolled = ({ scrollLeft: left, scrollWidth, clientWidth }: HTMLElement) => {
+    move();
+    // A window wide enough for the whole row moves it to its start by itself.
+    if (left === 0 && clientWidth > 0 && scrollWidth <= clientWidth) return;
+    if (restored.current && Math.abs(left - restored.current.left) >= 2) restored.current = undefined;
+    if (left > 0 && first) places.set(row, { first, left });
+    else places.delete(row);
+  };
   useEffect(() => {
     const element = strip.current;
     if (near || !element) return;
@@ -137,7 +167,7 @@ export const HomeShelf = memo(function HomeShelf({ row, title, state, shape, act
             ? skeleton
             : <Carousel strip={strip}>
                 <div ref={strip} className={`resume-strip${state.status === "loading" ? " refreshing" : ""}`} aria-busy={state.status === "loading" || undefined} data-shape={shape}
-                  onScroll={move} onPointerDown={move} onFocus={move}>
+                  onScroll={(event) => scrolled(event.currentTarget)} onPointerDown={move} onFocus={move}>
                   {(near ? state.items : state.items.slice(0, shown)).map((card, index) => <HomeCard key={card.key} card={card} shape={shape} actions={actions} resumePlays={resumePlays}
                     eager={near && index < EAGER_CARDS} art={near && (moved || index < shown)}/>)}
                 </div>

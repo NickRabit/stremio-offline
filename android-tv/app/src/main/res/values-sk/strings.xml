@@ -24,7 +24,7 @@
   <string name="nav_library">Knižnica</string>
   <string name="nav_favorites">Obľúbené</string>
   <string name="nav_lists">Zoznamy</string>
-  <string name="nav_downloads">Stiahnuté</string>
+  <string name="nav_downloads">Sťahovanie</string>
   <string name="nav_resume">Pokračujte v sledovaní</string>
   <string name="nav_settings">Nastavenia</string>
   <string name="tv_nav_search">Hľadať</string>
@@ -153,7 +153,7 @@
   <string name="episodes_mark_failed">Označenie pozretia sa nepodarilo uložiť.</string>
   <string name="downloads_waiting_debrid">Čakanie na Real-Debrid.</string>
   <string name="err_torrent_not_playable">Torrent nie je možné prehrať priamo. Pridajte ho do knižnice.</string>
-  <string name="err_download_library_not_allowed">Tento účet sa nemusí stiahnuť do knižnice.</string>
+  <string name="err_download_library_not_allowed">Tento účet nesmie sťahovať do knižnice.</string>
   <string name="home_continue">Pokračovať v sledovaní</string>
   <string name="home_favorites">Obľúbené</string>
   <string name="home_because">Pretože ste videli %1$s</string>
@@ -219,7 +219,7 @@
   <string name="tv_downloads_load_error">Sťahovania sa nepodarilo načítať.</string>
   <string name="tv_downloads_failed_other">Sťahovanie zlyhalo. Podrobnosti nájdete na webe.</string>
   <string name="catalog_type_movie">film</string>
-  <string name="catalog_type_series">séria</string>
+  <string name="catalog_type_series">seriál</string>
   <string name="favorites_title">Obľúbené</string>
   <string name="favorites_filter_all">Všetko</string>
   <string name="favorites_filter_movies">Filmy</string>
@@ -273,10 +273,10 @@
   <string name="player_subtitles">titulky</string>
   <string name="player_subtitles_off">Vypnuté</string>
   <string name="player_subtitle_delay">Časovanie titulkov</string>
-  <string name="player_subtitle_in_step">v kroku</string>
+  <string name="player_subtitle_in_step">zosynchronizované</string>
   <string name="player_subtitle_sync_measuring">Časujem titulky…</string>
   <string name="player_subtitle_sync_shifted">Načasované automaticky: %1$s</string>
-  <string name="player_subtitle_sync_in_step">Titulky už sedia</string>
+  <string name="player_subtitle_sync_in_step">Titulky už sú zosynchronizované</string>
   <string name="player_subtitle_sync_unsure">Automaticky načasovať sa nepodarilo</string>
   <string name="player_subtitle_load_failed">Tieto titulky sa nepodarilo načítať. Vyberte iné.</string>
   <string name="player_subtitle_sync_undo">Vrátiť</string>
@@ -286,7 +286,7 @@
   <string name="player_skip_intro">Preskočiť úvod</string>
   <string name="player_skip_recap">Preskočiť rekapituláciu</string>
   <string name="player_skip_outro">Preskočiť titulky</string>
-  <string name="player_up_next">ĎALEJ HORE</string>
+  <string name="player_up_next">NASLEDUJE</string>
   <string name="player_up_next_countdown">Začína o %1$s s</string>
   <string name="player_still_watching_title">Ešte pozeráte?</string>
   <string name="player_still_watching_body">Niekoľko dielov prebehlo za sebou bez ovládania, preto je prehrávanie pozastavené.</string>
@@ -534,18 +534,18 @@
   <string name="tv_download_from_episode">Od tejto časti ďalej</string>
   <string name="tv_download_all_episodes">Všetky časti</string>
   <string name="episodes_specials">Špeciálne epizódy</string>
-  <string name="bulk_title">Stiahnite si sériu</string>
+  <string name="bulk_title">Stiahnuť seriál</string>
   <string name="bulk_title_movie">Stiahnutie filmu</string>
   <string name="bulk_title_episode">Stiahnutie epizódy</string>
-  <string name="bulk_add">Pridať do poradia</string>
+  <string name="bulk_add">Pridať do fronty</string>
   <plurals name="bulk_episode_count">
     <item quantity="one">1 epizóda</item>
     <item quantity="few">%1$s epizódy</item>
     <item quantity="many">%1$s epizódy</item>
     <item quantity="other">%1$s epizód</item>
   </plurals>
-  <string name="series_bulk_title">Stiahnuť sériu</string>
-  <string name="series_bulk_whole_series">Celá séria</string>
+  <string name="series_bulk_title">Stiahnuť seriál</string>
+  <string name="series_bulk_whole_series">Celý seriál</string>
   <string name="series_bulk_this_source">Tento diel · vybraný zdroj</string>
   <string name="series_bulk_source">Zdroj</string>
   <string name="series_bulk_from_library">Z tejto knižnice — %1$s / %2$s</string>
@@ -560,21 +560,21 @@
     <item quantity="other">%1$s epizód pripravených</item>
   </plurals>
   <string name="series_bulk_in_target">%1$s už v knižnici</string>
-  <string name="series_bulk_queued">%1$s už v poradí</string>
+  <string name="series_bulk_queued">%1$s už vo fronte</string>
   <string name="series_bulk_unreleased">%1$s zatiaľ nevydané</string>
   <string name="series_bulk_unnumbered">%1$s bez čísla epizódy</string>
   <string name="series_bulk_nothing">Nie je čo stiahnuť.</string>
   <string name="series_bulk_sources_later">Zdroje sa vyberú pri sťahovaní každej epizódy.</string>
   <string name="series_bulk_reason_in_target">už v knižnici</string>
-  <string name="series_bulk_reason_queued">už v poradí</string>
+  <string name="series_bulk_reason_queued">už vo fronte</string>
   <string name="series_bulk_reason_unreleased">zatiaľ nevydané</string>
   <string name="series_bulk_reason_unnumbered">bez čísla sezóny alebo epizódy</string>
   <string name="series_bulk_incomplete">Zoznam epizód sa nepodarilo načítať celý.</string>
   <plurals name="series_bulk_add">
-    <item quantity="one">Pridať %1$s epizódu do poradia</item>
-    <item quantity="few">Pridať %1$s epizódy do poradia</item>
-    <item quantity="many">Pridať %1$s epizód do poradia</item>
-    <item quantity="other">Pridať %1$s epizód do poradia</item>
+    <item quantity="one">Pridať %1$s epizódu do fronty</item>
+    <item quantity="few">Pridať %1$s epizódy do fronty</item>
+    <item quantity="many">Pridať %1$s epizód do fronty</item>
+    <item quantity="other">Pridať %1$s epizód do fronty</item>
   </plurals>
   <string name="series_bulk_adding">Pridávam %1$s z %2$s…</string>
   <plurals name="series_bulk_partly_added">
@@ -612,18 +612,18 @@
   <string name="rules_summary_join">%1$s · %2$s</string>
   <string name="save_adding">Pridáva sa…</string>
   <string name="save_target_default_library">Predvolená knižnica</string>
-  <string name="save_target_no_library">Žiadna knižnica, do ktorej môžete písať, nemá tento druh titulov.</string>
+  <string name="save_target_no_library">Žiadna knižnica, do ktorej môžete zapisovať, neprijíma tento druh titulov.</string>
   <plurals name="episodes_bulk_added">
-    <item quantity="one">1 epizóda pridaná do poradia.</item>
-    <item quantity="few">%1$s epizódy pridané do poradia.</item>
-    <item quantity="many">%1$s epizódy pridané do poradia.</item>
-    <item quantity="other">Počet epizód pridaných do poradia: %1$s.</item>
+    <item quantity="one">1 epizóda pridaná do fronty.</item>
+    <item quantity="few">%1$s epizódy pridané do fronty.</item>
+    <item quantity="many">%1$s epizódy pridané do fronty.</item>
+    <item quantity="other">Počet epizód pridaných do fronty: %1$s.</item>
   </plurals>
   <plurals name="episodes_bulk_skipped">
-    <item quantity="one">1 preskočené, už v poradí.</item>
-    <item quantity="few">%1$s preskočené, už v poradí.</item>
-    <item quantity="many">%1$s preskočené, už v poradí.</item>
-    <item quantity="other">%1$s preskočených, už v poradí.</item>
+    <item quantity="one">1 preskočená, už vo fronte.</item>
+    <item quantity="few">%1$s preskočené, už vo fronte.</item>
+    <item quantity="many">%1$s preskočené, už vo fronte.</item>
+    <item quantity="other">%1$s preskočených, už vo fronte.</item>
   </plurals>
   <string name="catalog_suggest_recent">Nedávne hľadanie</string>
   <string name="common_remove">Odstrániť</string>

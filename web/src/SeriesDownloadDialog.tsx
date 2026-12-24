@@ -98,7 +98,8 @@ export function SeriesDownloadDialog({ type, label, title, episodes, libraries, 
   const [startSeason, setStartSeason] = useState<number | undefined>(initial?.startSeason);
   const [startEpisode, setStartEpisode] = useState<number | undefined>(initial?.startEpisode);
   const [aheadCount, setAheadCount] = useState(initial?.aheadCount ?? 3);
-  const [preview, setPreview] = useState<FollowPreview | null>(null);
+  const [preview, setPreview] = useState<FollowPreview | "loading" | "failed" | null>(null);
+  const [previewTry, setPreviewTry] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const selectedProfile = profiles.find((profile) => profile.id === profileId);
@@ -128,60 +129,71 @@ export function SeriesDownloadDialog({ type, label, title, episodes, libraries, 
     if (remembered) setTarget(remembered);
   }, [kind, libraries]);
 
+  const alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  // The page behind redraws all the time and hands over new objects, so the answer is measured
+  // against the newest of them instead of being thrown away.
+  const chooseProfile = useRef((_items: SourceProfile[]) => {});
+  chooseProfile.current = (items) => {
+    const offered = items.filter(usableProfile);
+    setProfiles(offered);
+    if (!offered.length) { setProfilesState("unavailable"); return; }
+    const initialId = initial?.sourceProfile?.profileId;
+    const modeDefault = follow ? followSourceProfileId : downloadSourceProfileId;
+    const legacy = Boolean(follow?.followId && initial && !initial.sourceProfile);
+    const remembered = exactSource && !exactSource.preferred && singleChoice && singleChoice !== EXACT_CHOICE
+      ? offered.find((profile) => profile.id === singleChoice)
+      : undefined;
+    // A remembered rules profile that no longer exists falls back to the selected source.
+    if (exactSource && !exactSource.preferred && singleChoice && singleChoice !== EXACT_CHOICE && !remembered) setExactSelected(true);
+    const chosen = legacy ? offered[0]! : remembered ?? offered.find((profile) => profile.id === initialId)
+      ?? resolveSourceProfile(offered, modeDefault, Boolean(follow))
+      ?? offered[0]!;
+    setProfileId(chosen.id);
+    setProfilesState("ready");
+  };
   useEffect(() => {
     if (!downloading || profilesRequested.current) return;
     profilesRequested.current = true;
     setProfilesState("loading");
-    let stale = false;
-    api.sourceProfiles().then((items) => {
-      if (stale) return;
-      const offered = items.filter(usableProfile);
-      setProfiles(offered);
-      if (!offered.length) { setProfilesState("unavailable"); return; }
-      const initialId = initial?.sourceProfile?.profileId;
-      const modeDefault = follow ? followSourceProfileId : downloadSourceProfileId;
-      const legacy = Boolean(follow?.followId && initial && !initial.sourceProfile);
-      const remembered = exactSource && !exactSource.preferred && singleChoice && singleChoice !== EXACT_CHOICE
-        ? offered.find((profile) => profile.id === singleChoice)
-        : undefined;
-      // A remembered rules profile that no longer exists falls back to the selected source.
-      if (exactSource && !exactSource.preferred && singleChoice && singleChoice !== EXACT_CHOICE && !remembered) setExactSelected(true);
-      const chosen = legacy ? offered[0]! : remembered ?? offered.find((profile) => profile.id === initialId)
-        ?? resolveSourceProfile(offered, modeDefault, Boolean(follow))
-        ?? offered[0]!;
-      setProfileId(chosen.id);
-      setProfilesState("ready");
-    }).catch(() => { if (!stale) setProfilesState("unavailable"); });
-    return () => { stale = true; };
-  }, [downloading, initial, follow, downloadSourceProfileId, followSourceProfileId]);
+    api.sourceProfiles().then((items) => { if (alive.current) chooseProfile.current(items); })
+      .catch(() => { if (alive.current) setProfilesState("unavailable"); });
+  }, [downloading]);
 
+  // The server is asked by the follow's id: the page behind hands over a new object with every redraw.
+  const following = Boolean(follow);
+  const followId = follow?.followId;
+  const counted = followId ? undefined : episodes;
   useEffect(() => {
-    if (!follow) return;
+    if (!following) return;
     if (startMode === "from" && (startSeason == null || startEpisode == null)) { setPreview(null); return; }
-    const followId = follow.followId;
-    if (!followId) { setPreview(localPreview(episodes, startMode, startSeason, startEpisode, aheadCount)); return; }
+    if (!followId) {
+      // Without the list of episodes nothing is known yet, and the server may well find some to download.
+      setPreview(startMode === "ahead" && !counted?.length ? "failed" : localPreview(counted ?? [], startMode, startSeason, startEpisode, aheadCount));
+      return;
+    }
     let stale = false;
+    setPreview("loading");
     const timer = window.setTimeout(() => {
       api.followPreview(followId, { startMode, startSeason, startEpisode, aheadCount })
         .then((answer) => { if (!stale) setPreview(answer); })
-        .catch(() => { if (!stale) setPreview(null); });
+        .catch(() => { if (!stale) setPreview("failed"); });
     }, 300);
     return () => { stale = true; window.clearTimeout(timer); };
-  }, [follow, episodes, startMode, startSeason, startEpisode, aheadCount]);
+  }, [following, followId, counted, startMode, startSeason, startEpisode, aheadCount, previewTry]);
 
   const startSeasons = useMemo(() => [...new Set(episodes.map((episode) => episode.season)
     .filter((value): value is number => typeof value === "number"))].sort((a, b) => a - b), [episodes]);
   const startSeasonEpisodes = episodes.filter((episode) => episode.season === startSeason && typeof episode.episode === "number")
     .sort((a, b) => (a.episode ?? 0) - (b.episode ?? 0));
   const startMissing = Boolean(follow && !isMovie && startMode === "from" && (startSeason == null || startEpisode == null));
-  const chooseFrom = () => {
-    setStartMode("from");
-    if (startSeason == null) {
-      const season = startSeasons[0];
-      setStartSeason(season);
-      setStartEpisode(episodes.find((episode) => episode.season === season)?.episode);
-    }
-  };
+  const chooseFrom = () => setStartMode("from");
+  // The episodes may arrive only after the choice was made.
+  useEffect(() => {
+    if (startMode !== "from" || startSeason != null || !startSeasons.length) return;
+    setStartSeason(startSeasons[0]);
+    setStartEpisode(episodes.find((episode) => episode.season === startSeasons[0])?.episode);
+  }, [startMode, startSeason, startSeasons]);
 
   const submit = async () => {
     if (downloading && !exactSelected && !selectedProfile) return;
@@ -249,7 +261,10 @@ export function SeriesDownloadDialog({ type, label, title, episodes, libraries, 
             <label className={startMode === "ahead" ? "selected" : ""}><input type="radio" name="follow-start" value="ahead" checked={startMode === "ahead"} onChange={() => setStartMode("ahead")}/><span><strong>{t("follow.startAhead")}</strong><select aria-label={t("follow.startAhead")} value={aheadCount} onChange={(event) => { setStartMode("ahead"); setAheadCount(Number(event.target.value)); }}>{Array.from({ length: 10 }, (_value, index) => index + 1).map((count) => <option key={count} value={count}>{t("follow.aheadCount", { count })}</option>)}</select></span></label>
           </div>
           {startMode === "from" && <div className="bulk-language-grid"><label><span>{t("episodes.season")}</span><select value={startSeason ?? ""} onChange={(event) => { const season = Number(event.target.value); setStartSeason(season); setStartEpisode(episodes.find((episode) => episode.season === season)?.episode); }}>{startSeasons.map((season) => <option key={season} value={season}>{t("episodes.seasonNumber", { season })}</option>)}</select></label><label><span>{t("episodes.heading")}</span><select value={startEpisode ?? ""} onChange={(event) => setStartEpisode(Number(event.target.value))}>{startSeasonEpisodes.map((episode) => <option key={episode.id} value={episode.episode}>{`S${pad2(episode.season ?? 1)}E${pad2(episode.episode ?? 1)}`}</option>)}</select></label></div>}
-          <p className="identify-hint" aria-live="polite">{preview && preview.count ? t("follow.previewCount", { count: preview.count }) : t("follow.previewNone")}</p>
+          <p className={`identify-hint ${preview === "failed" ? "follow-warning" : ""}`} aria-live="polite">{preview === "loading" ? t("common.loading")
+            : preview === "failed" ? t("follow.previewFailed")
+            : preview && preview.count ? t("follow.previewCount", { count: preview.count }) : t("follow.previewNone")}</p>
+          {preview === "failed" && followId && <button type="button" className="secondary" onClick={() => setPreviewTry((count) => count + 1)}>{t("common.retry")}</button>}
         </section>}
         {downloading && <>
           <section className="bulk-section"><div className="bulk-section-head"><ListFilter/><div><h3>{t("rules.title")}</h3></div></div>

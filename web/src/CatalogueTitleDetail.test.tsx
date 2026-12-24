@@ -444,6 +444,19 @@ describe("CatalogueTitleDetail sources", () => {
     expect(host.querySelector(".detail-tech")).toBeNull();
   });
 
+  it("stays pending until the library was asked too", async () => {
+    const library = deferred<Response>();
+    localReply = () => library.promise;
+    streamReply = () => json([]);
+    const onRead = vi.fn();
+    await render({ target: { type: "movie", id: "tt-film", name: "A film", initialMeta: film() }, onRead });
+    await flush();
+    expect(onRead.mock.calls.at(-1)?.[0]).toMatchObject({ pending: true, playable: false });
+    await act(async () => { library.resolve(json([])); });
+    await flush();
+    expect(onRead.mock.calls.at(-1)?.[0]).toMatchObject({ pending: false, playable: false });
+  });
+
   it("shows rows as providers answer and waits for all before the detail stops being pending", async () => {
     providerReply = () => json([{ key: "fast", name: "Fast" }, { key: "slow", name: "Slow" }]);
     const slow = deferred<Response>();

@@ -145,13 +145,20 @@ import {
   type CatalogRef,
 } from "./catalog-picker-model";
 
+/** The same jobs the server counts as an unfinished run of the queue. */
+export const jobInRun = (job: Pick<DownloadJob, "status" | "pauseReason">): boolean =>
+  ["queued", "waiting", "checking", "downloading"].includes(job.status)
+  || (job.status === "paused" && (job.pauseReason === "storage" || job.pauseReason === "schedule"));
+
 export const queueDrainNotice = (
   drain: DownloadDrainView | null,
   username: string,
   lastNotified: { current: string | null },
   storage?: Pick<Storage, "getItem" | "setItem">,
+  /** The queue runs again: that it finished before is news only for what did not download. */
+  running = false,
 ): string | null => {
-  if (!drain || lastNotified.current === drain.id) return null;
+  if (!drain || (running && !drain.failed) || lastNotified.current === drain.id) return null;
   const key = `downloads-drain-seen:${username}`;
   try {
     if ((storage ?? localStorage).getItem(key) === drain.id) {
@@ -161,7 +168,10 @@ export const queueDrainNotice = (
   } catch { /* storage may be unavailable */ }
   lastNotified.current = drain.id;
   try { (storage ?? localStorage).setItem(key, drain.id); } catch { /* storage may be unavailable */ }
-  return t(drain.paused > 0 ? "downloads.queueFinishedWithPaused" : "downloads.queueFinished", {
+  const text = drain.failed > 0
+    ? drain.paused > 0 ? "downloads.queueFinishedWithPaused" : "downloads.queueFinished"
+    : drain.paused > 0 ? "downloads.queueFinishedOnlyPaused" : "downloads.queueFinishedAll";
+  return t(text, {
     completed: drain.completed,
     failed: drain.failed,
     paused: drain.paused,
@@ -266,6 +276,17 @@ const orderedVideos = (videos: Video[]) => videos.map((video, index) => ({ video
   const season = (value: Video) => value.season === 0 ? Number.MAX_SAFE_INTEGER : value.season ?? Number.MAX_SAFE_INTEGER - 1;
   return season(a.video) - season(b.video) || (a.video.episode ?? a.index) - (b.video.episode ?? b.index) || a.index - b.index;
 }).map(({ video }) => video);
+/** Finds the control again by its name and its place among those of the same name. */
+const namedControl = (control: Element | null) => {
+  if (!control?.closest("main")) return null;
+  const nameOf = (node: Element) => node.getAttribute("aria-label") ?? node.textContent;
+  const name = nameOf(control);
+  const alike = () => [...document.querySelectorAll<HTMLElement>(`main ${control.localName}`)]
+    .filter((node) => nameOf(node) === name && !node.closest('[aria-hidden="true"]'));
+  const place = alike().indexOf(control as HTMLElement);
+  return () => alike()[place];
+};
+
 export function App() {
   useUiScale();
   const { t } = useI18n();
@@ -426,7 +447,7 @@ export function App() {
   const [season, setSeason] = useState<number | null>(null);
   const [bulkDownload, setBulkDownload] = useState<{ label: string; title: string; type: string; episodes: Array<{ id: string; season?: number; episode?: number; title?: string }>; media: Record<string, unknown>; exactSource?: { stream: Stream; label: string; preferred: boolean }; detail?: CatalogueDetailTarget } | null>(null);
   const [seriesBulk, setSeriesBulk] = useState<SeriesBulkRequest | null>(null);
-  const [downloads, setDownloads] = useState<DownloadJob[]>([]); const [queueHalt, setQueueHalt] = useState<QueueHalt | null>(null); const [queueWindow, setQueueWindow] = useState<DownloadWindowState | null>(null); const [speedLimitMbps, setSpeedLimitMbps] = useState<number | null>(null); const [busy, setBusy] = useState(false); const [message, setMessage] = useState(""); const [error, setError] = useState(""); const [playerOpen, setPlayerOpen] = useState(false);
+  const [downloads, setDownloads] = useState<DownloadJob[]>([]); const [queueHalt, setQueueHalt] = useState<QueueHalt | null>(null); const [queueWindow, setQueueWindow] = useState<DownloadWindowState | null>(null); const [speedLimitMbps, setSpeedLimitMbps] = useState<number | null>(null); const [busy, setBusy] = useState(false); const [message, setMessage] = useState(""); const [messageWarns, setMessageWarns] = useState(false); const [error, setError] = useState(""); const [playerOpen, setPlayerOpen] = useState(false);
   const [deviceTransfers, setDeviceTransfers] = useState<DeviceTransfer[]>([]);
   const [settings, setSettings] = useState<AppSettings>(() => ({ concurrentDownloads: 1, parallelPerProvider: 1, downloadSegments: 2, uiLanguage: locale(), audioLanguage: "en", secondAudioLanguage: "en", subtitleLanguage: "en", secondSubtitleLanguage: "en", downloadTitleLanguage: "ui", mergeByName: true, streamSort: "recommended", trackProgress: true, showResumeRow: true, upNextAt: "end", skipSegmentsAuto: false, skipBackSubtitles: true, subtitleMenuPreferredOnly: false, libraryAutoScan: true, libraryScanPauseOnDownload: false, secureMode: true, addonRefreshHours: 24, tileSize: "medium", catalogTileShape: "poster", libraryTileShape: "poster", favoritesTileShape: "poster", resumeTileShape: "poster", followingTileShape: "poster", listsTileShape: "poster", homeTileShape: "wide", searchTileShape: "poster", startView: "home", libraryShelf: "resume", realDebridConfigured: false, tmdbConfigured: false, mdblistConfigured: false, ...rememberedLayout() }));
   // Only what the server said is remembered: the guess above must not overwrite the last answer.
@@ -499,7 +520,7 @@ export function App() {
   // first few frames. A failed answer reads as unrestricted, as it always has.
   const [buildKnown, setBuildKnown] = useState(false);
   useEffect(() => {
-    if (!buildKnown || restricted || deviceCredentialRequested.current || session?.deviceCredential !== false) return;
+    if (!buildKnown || restricted || deviceCredentialRequested.current || session?.deviceCredential !== false || session.child) return;
     deviceCredentialRequested.current = true;
     void api.deviceCredential().catch(() => undefined);
   }, [buildKnown, restricted, session]);
@@ -639,12 +660,13 @@ export function App() {
   const [newEpisodes, setNewEpisodes] = useState<NewEpisode[]>([]);
   const [detailFollow, setDetailFollow] = useState<FollowView | null>(null);
   const [followDialogOpen, setFollowDialogOpen] = useState(false);
+  const [detailFollowOpen, setDetailFollowOpen] = useState(false);
   /** The series whose Follow chip was pressed: how to follow it is asked before anything is saved. */
   const [followStart, setFollowStart] = useState<(Meta & { addonKey?: string }) | null>(null);
   // A dialog that saves into a library reads the list again as it opens: the one read at sign-in
   // fails quietly on a slow or resumed connection, and a stale empty list offered no library at
   // all until the page was reloaded.
-  const savesToLibrary = Boolean(bulkDownload) || Boolean(seriesBulk) || Boolean(followStart) || followDialogOpen || Boolean(movePath);
+  const savesToLibrary = Boolean(bulkDownload) || Boolean(seriesBulk) || Boolean(followStart) || followDialogOpen || detailFollowOpen || Boolean(movePath);
   useEffect(() => { if (savesToLibrary) void refreshLibraries(); }, [savesToLibrary]);
   const [libraryFavorites, setLibraryFavorites] = useState<string[]>([]);
   const [localPoster, setLocalPoster] = useState<string | undefined>(undefined);
@@ -805,12 +827,6 @@ export function App() {
   };
 
   /** Opens a catalogue title; the resume position then follows from the key on its own. */
-  const openFromCatalog = async (entry: { type: string; id: string; name: string; poster?: string }) => {
-    navigated.current = true;
-    setView("catalog");
-    await openMeta({ id: entry.id, type: entry.type, name: entry.name, poster: entry.poster } as Meta);
-  };
-
   /** Takes one card off Favourites. A library card that folds in a catalogue star clears that
    *  star too, or the title would keep the card on the page. */
   const removeFavorite = async (item: FavoriteItem) => {
@@ -1269,7 +1285,7 @@ export function App() {
   };
   /** The last thing said wins: a success hidden under the error before it would read as another
    *  failure. News from the background leaves an error of the person's own doing in place. */
-  const notify = (text: string, background = false) => { if (!background) setError(""); setMessage(text); clearTimeout(messageTimer.current); messageTimer.current = window.setTimeout(() => setMessage(""), 3200); };
+  const notify = (text: string, background = false, warn = false) => { if (!background) setError(""); setMessage(text); setMessageWarns(warn); clearTimeout(messageTimer.current); messageTimer.current = window.setTimeout(() => setMessage(""), 3200); };
   useEffect(() => {
     if (!session || session.mustChangePassword || session.twoFactorSetupRequired) return;
     let text = "";
@@ -1875,8 +1891,9 @@ export function App() {
     }
     const drainNotice = Array.isArray(snapshot)
       ? null
-      : session ? queueDrainNotice(snapshot.drain ?? null, session.username, lastDrainNotified) : null;
-    if (drainNotice) notify(drainNotice, true);
+      : session ? queueDrainNotice(snapshot.drain ?? null, session.username, lastDrainNotified, undefined,
+        jobs.some(jobInRun)) : null;
+    if (drainNotice) notify(drainNotice, true, !Array.isArray(snapshot) && Boolean(snapshot.drain?.failed));
     downloadsSeen.current = true;
     setDownloadsKnown(true);
     jobStatus.current = new Map(jobs.map((job) => [job.id, job.status]));
@@ -1903,6 +1920,7 @@ export function App() {
     .catch(() => setFollowsRead((current) => current === "ready" ? current : "failed"));
   const applyFollowChange = (id: string, follow: FollowView | null) => {
     setDetailFollow((current) => current && current.id === id ? follow : current);
+    setCatalogueFollow((current) => current && current.id === id ? follow : current);
     setFollows((current) => follow
       ? (current.some((item) => item.id === id) ? current.map((item) => item.id === id ? follow : item) : [...current, follow])
       : current.filter((item) => item.id !== id));
@@ -1915,6 +1933,7 @@ export function App() {
     // The chip of the title on screen switches at once; `applyFollowChange` only replaces a
     // follow the detail already holds, and this one did not exist a moment ago.
     if (selectedIdRef.current === item.id) setDetailFollow(follow);
+    if (catalogueDetail?.id === item.id) setCatalogueFollow(follow);
     applyFollowChange(follow.id, follow);
     notify(t("follow.followed"));
     // The server checks a new follow straight away; its episodes land a moment later.
@@ -3866,12 +3885,13 @@ export function App() {
   const [detailSource, setDetailSource] = useState<Stream | null>(null);
   const [detailSourcePicked, setDetailSourcePicked] = useState(false);
   const [catalogueFollow, setCatalogueFollow] = useState<FollowView | null>(null);
-  const [detailFollowOpen, setDetailFollowOpen] = useState(false);
   const detailType = catalogueDetail?.type;
   const detailId = catalogueDetail?.id;
   useEffect(() => {
-    if (!detailType || !detailId) { setDetailLinks([]); setDetailTrailer(null); return; }
-    if (child) { setDetailLinks([]); setDetailTrailer(null); return; }
+    // Those of the previous title must not be offered while these are read.
+    setDetailLinks([]);
+    setDetailTrailer(null);
+    if (!detailType || !detailId || child) return;
     let live = true;
     void api.links(detailType, detailId, settings.uiLanguage)
       .then((answer) => { if (live) setDetailLinks(answer.links); })
@@ -3940,6 +3960,24 @@ export function App() {
     view, windowY: window.scrollY, pane: view === "catalog" ? "catalog" as const : null, paneY: gridRef.current?.scrollTop ?? 0,
     anchor: view === "catalog" && gridRef.current ? firstVisibleAnchor("catalog", gridRef.current) : null,
   });
+  const detailOpener = useRef<ReturnType<typeof namedControl>>(null);
+  // The page under the detail draws its cards anew, so the one that opened it is found by its name.
+  useEffect(() => {
+    const opener = detailOpener.current;
+    if (catalogueDetail || !opener) return;
+    detailOpener.current = null;
+    const frame = window.requestAnimationFrame(() => {
+      if (document.activeElement === document.body) opener()?.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [catalogueDetail]);
+  /** Drops what was read for the title on screen. The same title opened again, from its own cast say,
+   *  keeps it: nothing would read it a second time. */
+  const forgetTitleUnless = (next: { type: string; id: string }) => {
+    setDetailFollowOpen(false);
+    if (catalogueDetail?.type === next.type && catalogueDetail.id === next.id) return;
+    setDetailRead(null); setDetailSource(null); setDetailSourcePicked(false); setCatalogueFollow(null);
+  };
   const openCatalogueDetail = (
     target: Omit<CatalogueDetailTarget, "type"> & { type: string },
     initialSources?: Stream[],
@@ -3950,12 +3988,13 @@ export function App() {
     navigated.current = true;
     if (!catalogueDetail) {
       detailReturn.current = sectionPlace();
+      detailOpener.current = namedControl(document.activeElement);
       detailStack.current = [];
     } else if (!options?.keepStack) detailStack.current = [];
     pendingCatalogueScroll.current = 0;
     // Nothing the previous title read survives the next one: the episode it was on, the source it
     // selected, the follow it carried and the saved position drawn beside it all belong to it.
-    setDetailRead(null); setDetailSource(null); setDetailSourcePicked(false); setCatalogueFollow(null); setDetailFollowOpen(false);
+    forgetTitleUnless(target);
     setCatalogueDetail({
       ...target,
       type: target.type,
@@ -4093,7 +4132,7 @@ export function App() {
   };
   const showCatalogueFromStack = (entry: { target: CatalogueDetailState; scrollTop: number }) => {
     pendingCatalogueScroll.current = entry.scrollTop;
-    setDetailRead(null); setDetailSource(null); setDetailSourcePicked(false); setCatalogueFollow(null); setDetailFollowOpen(false);
+    forgetTitleUnless(entry.target);
     setCatalogueDetail(entry.target);
   };
   const backFromCatalogueDetail = () => {
@@ -4281,6 +4320,12 @@ export function App() {
     const handle = requestAnimationFrame(apply);
     return () => cancelAnimationFrame(handle);
   }, [rowLayer]);
+  // What was watched or followed on a title changes the page under it.
+  const detailOverFollowing = useRef(false);
+  useEffect(() => {
+    if (!catalogueDetail && detailOverFollowing.current) void loadFollows();
+    detailOverFollowing.current = catalogueDetail !== null && view === "following";
+  }, [catalogueDetail === null, view]);
   // Back on the section the detail covered, its position is given back. The listing is read again
   // as the section mounts, so the offset is chased for as long as it may still be filling.
   useEffect(() => {
@@ -4639,12 +4684,14 @@ export function App() {
   // The shared detail has no catalogue behind it: the source it has selected names the add-on.
   const detailAddonKey = detailSource?.addonKey || catalogueDetail?.initialSource?.addonKey || undefined;
   const detailWatchTitle = t(detailWatchlisted ? "favorite.remove" : "favorite.add");
+  const underTitle = { hidden: catalogueDetail ? true : undefined, ...(catalogueDetail || personLayer || rowLayer ? { "data-covered": "" } : {}) };
   const detailChips = catalogueDetail ? <TitleChips
     kind={t(catalogueDetail.type === "series" ? "catalog.oneSeries" : "catalog.oneMovie")}
     onTrailer={setTrailerOpen} secureMode={settings.secureMode}
-    trailing={(catalogueDetail.type === "series" || (detailRead !== null && !detailRead.pending && !detailRead.playable)) && (catalogueFollow
+    trailing={catalogueFollow
       ? <button className="follow-chip on" aria-label={t("follow.following")} title={t("follow.following")} onClick={() => setDetailFollowOpen(true)}><BellRing/><span className="follow-chip-label">{t("follow.following")}</span>{catalogueFollow.autoDownload && <span className="follow-chip-download" aria-hidden="true" title={t("follow.autoOnHint")}><Download/></span>}</button>
-      : <button className="follow-chip" onClick={() => setFollowStart({ type: catalogueDetail.type, id: catalogueDetail.id, name: catalogueDetail.name, ...(catalogueDetail.poster ? { poster: catalogueDetail.poster } : {}), ...(detailRead?.meta?.videos ? { videos: detailRead.meta.videos } : {}), ...(detailAddonKey ? { addonKey: detailAddonKey } : {}) })} aria-label={t("follow.follow")} title={t("follow.follow")}><Bell/><span className="follow-chip-label">{t("follow.follow")}</span></button>)}/> : undefined;
+      : (catalogueDetail.type === "series" || (detailRead !== null && !detailRead.pending && !detailRead.playable))
+        && <button className="follow-chip" onClick={() => setFollowStart({ type: catalogueDetail.type, id: catalogueDetail.id, name: catalogueDetail.name, ...(catalogueDetail.poster ? { poster: catalogueDetail.poster } : {}), ...(detailRead?.meta?.videos ? { videos: detailRead.meta.videos } : {}), ...(detailAddonKey ? { addonKey: detailAddonKey } : {}) })} aria-label={t("follow.follow")} title={t("follow.follow")}><Bell/><span className="follow-chip-label">{t("follow.follow")}</span></button>}/> : undefined;
   const panelExtras = useTitleExtras(child ? undefined : selected?.type, child ? undefined : selected?.id);
 
   const localLibraryDetailProps = (
@@ -4916,10 +4963,10 @@ export function App() {
           </ViewBoundary>
         </div>
       </section>}
-      {/* The library stays mounted under a catalogue detail opened from it: a remote title lives
-          in the browser, and unmounting it would land Back on the list instead of that title. */}
-      <ViewBoundary resetKey={view}>{() => (!catalogueDetail || view === "library") && <>
-      {view === "home" && buildKnown && !restricted && <Home jobs={downloads} addons={addons} libraries={libraries} onShowDownloads={() => requestView("downloads")} onAction={homeAction} admin={admin}
+      {/* These stay mounted under a catalogue detail opened from them: the remote title, the list
+          or the tab that is open lives inside, and unmounting would land Back above it. */}
+      <ViewBoundary resetKey={view}>{() => (!catalogueDetail || view === "library" || view === "lists" || view === "following") && <>
+      {view === "home" && buildKnown && !restricted && <Home jobs={downloads} addons={addons} libraries={libraries} onShowDownloads={() => requestView("downloads")} onAction={homeAction} admin={admin} onOpenLibrary={() => requestView("library")}
         rows={home.rows} order={home.order} shape={settings.homeTileShape} onToggleShape={() => void toggleShape("homeTileShape")}
         onRetry={(row) => home.refresh([row])} onShowAll={homeShowAll} onPlay={homePlay} onOpenCatalogue={homeOpen}
         onShuffle={(row, shuffle) => home.refresh([row], { shuffle })} onVisible={home.reveal} onOpenCatalog={(row) => { const pick = parseHomeCatalogRowId(row); if (pick) resetCatalog(pick); }}
@@ -5523,10 +5570,10 @@ export function App() {
         onRemove={(item) => void removeFavorite(item)}
         hasMore={favoritesList.hasMore} loadingMore={favoritesList.loadingMore}
         onLoadMore={() => void favoritesList.loadMore()} failed={favoritesList.failed} onRetry={() => void favoritesList.refresh()}/>}
-      {view === "lists" && <ListsPage shape={settings.listsTileShape} onToggleShape={() => void toggleShape("listsTileShape")} onOpenTitle={(item) => openCatalogueDetail(item)} onPinned={(id) => home.refresh([homeListRowId(id)])}/>}
+      {view === "lists" && <div {...underTitle}><ListsPage covered={Boolean(catalogueDetail)} shape={settings.listsTileShape} onToggleShape={() => void toggleShape("listsTileShape")} onOpenTitle={(item) => openCatalogueDetail(item)} onPinned={(id) => home.refresh([homeListRowId(id)])}/></div>}
       {view === "downloads" && <Downloads jobs={downloads} known={downloadsKnown} failed={downloadsFailed} deviceTransfers={deviceTransfers} libraries={libraries} halt={queueHalt} queueWindow={queueWindow} speedLimitMbps={speedLimitMbps} admin={session!.role === "admin"} refresh={loadDownloads} onError={fail} onReveal={revealInLibrary} prefs={views.downloads} onPrefs={persistDownloadPrefs} onOpenSettings={() => { openSettingsSection("downloads"); requestView("settings"); }}/>}
       {view === "stats" && <LazyScreenBoundary><Suspense fallback={null}><StatsPanel.Screen key={statsReset} onError={fail}/></Suspense></LazyScreenBoundary>}
-      {view === "following" && <FollowingPage read={followsRead} onRetry={() => { setFollowsRead("pending"); void loadFollows(); }} canRetain={session!.role === "admin"} follows={follows} newEpisodes={newEpisodes} libraries={libraries} shape={settings.followingTileShape} onToggleShape={() => void toggleShape("followingTileShape")} downloadSourceProfileId={settings.downloadSourceProfile} followSourceProfileId={settings.followSourceProfile} onRememberDownloadSourceProfile={rememberSourceProfile} onRememberFollowSourceProfile={rememberFollowSourceProfile} onChanged={applyFollowChange} onOpenSeries={(item) => void openFromCatalog(item)} onNotify={notify}/>}
+      {view === "following" && <div {...underTitle}><FollowingPage covered={Boolean(catalogueDetail)} read={followsRead} onRetry={() => { setFollowsRead("pending"); void loadFollows(); }} canRetain={session!.role === "admin"} follows={follows} newEpisodes={newEpisodes} libraries={libraries} shape={settings.followingTileShape} onToggleShape={() => void toggleShape("followingTileShape")} downloadSourceProfileId={settings.downloadSourceProfile} followSourceProfileId={settings.followSourceProfile} onRememberDownloadSourceProfile={rememberSourceProfile} onRememberFollowSourceProfile={rememberFollowSourceProfile} onChanged={applyFollowChange} onOpenSeries={openCatalogueDetail} onNotify={notify}/></div>}
       {view === "settings" && <LazyScreenBoundary><Suspense fallback={null}><SettingsPage.Screen build={buildInfo} restricted={restricted} settings={settings} deviceStreamSort={deviceSort} onDeviceStreamSort={changeDeviceSort} deviceStreamSortAway={deviceSortAway} onDeviceStreamSortAway={changeDeviceSortAway} search={searchState} onSearch={(next) => { if (!next.saveHistory || !next.recent.length) clearPendingRecord(); setSearchState(next); }} languages={languages} libraries={libraries} addons={addons} onAddonsChanged={async () => { await refresh(); }} onSignInHere={(username) => setAddAccount({ username })} session={session!} onSession={setSession} sourceProfiles={sourceProfiles} onSourceProfilesChanged={reloadSourceRules} onAccountSettingsChanged={reloadSettings} onSave={saveSettings} onLibrariesChanged={refreshLibraries} onImported={async (backup, skipMissing) => {
         const restored = await api.importSettings(backup, skipMissing);
         setSettings(restored.settings);
@@ -5686,7 +5733,9 @@ export function App() {
     {seriesBulk && <SeriesBulkDialog request={seriesBulk} libraries={libraries} {...(settings.downloadSourceProfile ? { downloadSourceProfileId: settings.downloadSourceProfile } : {})}
       onQueued={seriesBulkQueued} onClose={() => setSeriesBulk(null)}/>}
     {followDialogOpen && detailFollow && <FollowDialog follow={detailFollow} videos={selected?.videos} libraries={libraries} canRetain={session!.role === "admin"} downloadSourceProfileId={settings.downloadSourceProfile} followSourceProfileId={settings.followSourceProfile} onRememberDownloadSourceProfile={rememberSourceProfile} onRememberFollowSourceProfile={rememberFollowSourceProfile} onChanged={(updated) => applyFollowChange(detailFollow.id, updated)} onClose={() => setFollowDialogOpen(false)} onNotify={notify}/>}
-    {followStart && <SeriesDownloadDialog type={followStart.type || "series"} label={followStart.name} title={followStart.name} episodes={followStart.type === "movie" ? [{ id: followStart.id }] : toEpisodes(followStart.videos)} libraries={libraries}
+    {detailFollowOpen && catalogueFollow && catalogueDetail && <FollowDialog follow={catalogueFollow} videos={detailRead?.meta?.videos} libraries={libraries} canRetain={session!.role === "admin"} downloadSourceProfileId={settings.downloadSourceProfile} followSourceProfileId={settings.followSourceProfile} onRememberDownloadSourceProfile={rememberSourceProfile} onRememberFollowSourceProfile={rememberFollowSourceProfile} onChanged={(updated) => applyFollowChange(catalogueFollow.id, updated)} onClose={() => setDetailFollowOpen(false)} onNotify={notify}/>}
+    {followStart && <SeriesDownloadDialog type={followStart.type || "series"} label={followStart.name} title={followStart.name} episodes={followStart.type === "movie" ? [{ id: followStart.id }] : toEpisodes(followStart.videos
+      ?? (catalogueDetail?.id === followStart.id ? detailRead?.meta?.videos : selected?.id === followStart.id ? selected.videos : undefined))} libraries={libraries}
       canRetain={session!.role === "admin"}
       downloadSourceProfileId={settings.downloadSourceProfile}
       followSourceProfileId={settings.followSourceProfile}
@@ -5696,7 +5745,7 @@ export function App() {
     {galleryIndex !== null && shownGallery[galleryIndex] && <MediaGallery images={shownGallery} index={galleryIndex} onIndex={setGalleryIndex} onClose={closeGallery}/>}
     {pairLink && !restricted && <PairDeviceDialog session={session!} initialCode={pairLink} onClose={() => setPairLink(null)} onNotify={notify}/>}
     {addToListTitle && !child && <AddToListDialog title={addToListTitle} onClose={() => setAddToListTitle(null)}/>}
-    {(message || error) && <div role={error ? "alert" : "status"} className={`toast ${error ? "error" : ""}`}>{error || message}<button aria-label={t("common.close")} title={t("common.close")} onClick={() => {setError("");setMessage("");}}><X aria-hidden="true"/></button></div>}
+    {(message || error) && <div role={error ? "alert" : "status"} className={`toast ${error ? "error" : messageWarns ? "warn" : ""}`}>{error || message}<button aria-label={t("common.close")} title={t("common.close")} onClick={() => {setError("");setMessage("");}}><X aria-hidden="true"/></button></div>}
   </div>
   </TitleExtrasActions.Provider>
   </PartyProvider>
