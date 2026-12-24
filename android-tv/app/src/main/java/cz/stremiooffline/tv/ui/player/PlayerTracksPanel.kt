@@ -281,16 +281,25 @@ fun PlayerTracksPanel(
     }
   }
 
+  var placed by remember { mutableStateOf(false) }
+  var focusInside by remember { mutableStateOf(false) }
+
   // An addon can answer with hundreds of subtitles, so the rows are a lazy list: only what is on
   // screen is composed, and a focus move costs a row rather than hundreds. An off-screen row is
   // not laid out at all, so the entry row is scrolled to before the focus request lands.
   LaunchedEffect(audioTracks, subtitleTracks, addonSubtitles, preferredOnly, preferred, second) {
     val target = initialFocus ?: return@LaunchedEffect
+    // Subtitles that answer late must not take the remote away from the row it has reached.
+    if (placed) {
+      awaitFrame()
+      if (focusInside) return@LaunchedEffect
+    }
     val index = scrollIndex(entry)
     if (index < 0) return@LaunchedEffect
     runCatching { listState.scrollToItem(index) }
     awaitFrame()
     runCatching { target.requestFocus() }
+    placed = true
   }
   SidePanel(
     title = stringResource(R.string.tv_tracks_title),
@@ -301,7 +310,7 @@ fun PlayerTracksPanel(
   ) {
     LazyColumn(
       state = listState,
-      modifier = Modifier.fillMaxSize(),
+      modifier = Modifier.fillMaxSize().onFocusChanged { focusInside = it.hasFocus },
       verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       item(key = "audio-header") {
