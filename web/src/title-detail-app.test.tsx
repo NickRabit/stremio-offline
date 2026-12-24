@@ -1143,6 +1143,46 @@ describe("title detail from the catalogue", () => {
     expect(host.querySelector(".toast.error")).toBeNull();
   });
 
+  /** An addon whose list and whose title page name different pictures: the list has the cover, the
+   *  title page a larger copy of it and a contact sheet as the backdrop. */
+  const listedCover = { poster: "https://pictures.test/list-cover.webp" };
+  const useListedCover = () => {
+    catalogItems = [{ ...heat, ...listedCover }];
+    const answer = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
+      new URL(String(input), "http://test").pathname === "/api/meta/movie/tt1"
+        ? Promise.resolve(json({ ...heat, poster: "https://pictures.test/title-cover.webp", background: "https://pictures.test/contact-sheet.webp" }))
+        : answer(input, init)));
+    addonStreamReply = () => json([{
+      sourceId: "film", kind: "remote", playable: true, name: "Film", addonKey: "alpha", addonName: "Alpha",
+      capabilities: { ...remoteCapabilities, downloadToLibrary: true, downloadToDevice: true },
+      downloadTarget: { subfolder: "", layout: "structured", libraryId: "lib-target" },
+    }]);
+  };
+  const saveFromDetail = async () => {
+    const save = () => host.querySelector<HTMLButtonElement>(".view-title-detail .library-detail-save button");
+    await until(() => save() !== null && !save()!.disabled);
+    await act(async () => { save()!.click(); });
+    await until(() => downloadPosts.length === 1);
+    return downloadPosts[0]!.media;
+  };
+
+  it("sends the pictures the grid drew when a title opened straight in the full detail is saved", async () => {
+    useListedCover();
+    settings.catalogOpen = "detail";
+    try {
+      await openCatalog();
+      await act(async () => { host.querySelector<HTMLButtonElement>(".poster-card")!.click(); });
+      expect(await saveFromDetail()).toMatchObject({ id: "tt1", poster: listedCover.poster, background: listedCover.poster });
+    } finally { delete settings.catalogOpen; }
+  });
+
+  it("keeps the grid's pictures when the full detail is opened from the side panel", async () => {
+    useListedCover();
+    await openHeatDetail();
+    expect(await saveFromDetail()).toMatchObject({ id: "tt1", poster: listedCover.poster, background: listedCover.poster });
+  });
+
   it("asks for extras again after a download lands in a library", async () => {
     downloadMode = "downloading";
     await openCatalog();

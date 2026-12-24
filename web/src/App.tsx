@@ -64,7 +64,7 @@ import { parseSearchScope } from "./search-scope";
 import { createLiveSearch, type LiveSearch, type LiveSearchState } from "./live-search";
 import { rankByTitle } from "./title-match";
 import { CandidatePool, suggest, type Suggestion } from "./search-suggestions";
-import { galleryPayload, gridArt, localizedDownloadTitle, mergeMetaDetail } from "./meta";
+import { detailArt, galleryPayload, gridArt, listedArt, localizedDownloadTitle, mergeMetaDetail } from "./meta";
 import { resumeVideo, type ResumeTarget } from "./resume-target";
 import { emptyViews, mergeEarlyCatalog, prefsFor, pushRecentCatalog, scopeOf, withCatalog, withDownloads, withExtra, withLibrary } from "./views";
 import { StartReads } from "./start-reads";
@@ -3344,7 +3344,7 @@ export function App() {
   const openCatalogItem = (item: Meta) => {
     const type = item.type || currentCatalog?.type || "movie";
     if (catalogOpensDetail && (type === "movie" || type === "series")) {
-      openCatalogueDetail({ type, id: item.id, name: item.name, ...(item.poster ? { poster: item.poster } : {}) });
+      openCatalogueDetail({ type, id: item.id, name: item.name, ...listedArt(item) });
       return;
     }
     void openMeta(item);
@@ -3826,7 +3826,7 @@ export function App() {
       return;
     }
     if (card.kind === "episode") { openCatalogueDetail({ type: card.type, id: card.metaId, name: card.name, ...(card.poster ? { poster: card.poster } : {}), season: card.season, episode: card.episode }); return; }
-    if (card.kind === "discovery") { openCatalogueDetail({ type: card.type, id: card.id, name: card.name, ...(card.poster ? { poster: card.poster } : {}) }); return; }
+    if (card.kind === "discovery") { openCatalogueDetail({ type: card.type, id: card.id, name: card.name, ...(card.poster ? { poster: card.poster } : {}), ...(card.wide ? { background: card.wide } : {}) }); return; }
     if (card.kind === "confirm") { setSuggestionsOpen(true); return; }
     if (card.kind === "favorite-catalogue") { openCatalogueDetail({ type: card.type, id: card.id, name: card.name, ...(card.poster ? { poster: card.poster } : {}) }); return; }
     if (card.kind === "completed" || card.kind === "recent" || card.kind === "resume-file") {
@@ -4387,6 +4387,7 @@ export function App() {
     openCatalogueDetail({
       type: selected.type, id: selected.id, name: selected.name,
       ...(selected.poster ? { poster: selected.poster } : {}),
+      ...listedArt(selectedSummary),
       ...(selectedVideo?.season != null ? { season: selectedVideo.season } : {}),
       ...(selectedVideo?.episode != null ? { episode: selectedVideo.episode } : {}),
       ...(selectedVideo?.id != null ? { videoId: String(selectedVideo.id) } : {}),
@@ -4405,14 +4406,15 @@ export function App() {
     const read = detailRead && detailRead.target.type === detail.type && detailRead.target.id === detail.id ? detailRead.meta : null;
     const release = read ?? detail.initialMeta;
     const year = Number(String(release?.releaseInfo ?? release?.year ?? "").slice(0, 4)) || 0;
+    const art = detailArt(detail, release);
     return detail.type === "movie"
-      ? { kind: "movie", title: detail.name, ...(year ? { year } : {}), id: detail.id, metaType: detail.type }
-      : { kind: "episode", title: detail.name, id: detail.id, metaType: detail.type,
+      ? { kind: "movie", title: detail.name, ...(year ? { year } : {}), id: detail.id, metaType: detail.type, ...art }
+      : { kind: "episode", title: detail.name, id: detail.id, metaType: detail.type, ...art,
         ...(detail.season != null ? { season: detail.season } : {}), ...(detail.episode != null ? { episode: detail.episode } : {}) };
   };
   const openCatalogueDownload = (detail: CatalogueDetailTarget, stream: Stream, preferred: boolean) => {
     if (!catalogueSaveNamesTitle(detail)) return;
-    const media = { ...catalogueMedia(detail), ...(detail.poster ? { poster: detail.poster } : {}) };
+    const media = catalogueMedia(detail);
     setBulkDownload({
       label: detail.episodeTitle ? `${detail.name} · ${detail.episodeTitle}` : detail.name,
       title: detail.name,

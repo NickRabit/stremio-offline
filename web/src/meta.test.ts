@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { gridArt, localizedDownloadTitle, mergeMetaDetail } from "./meta";
+import { detailArt, gridArt, listedArt, localizedDownloadTitle, mergeMetaDetail } from "./meta";
 import type { Meta } from "./types";
 
 describe("mergeMetaDetail", () => {
@@ -61,5 +61,24 @@ describe("gridArt", () => {
       .toEqual({ poster: "meta.jpg", background: "meta.jpg" });
     expect(gridArt(null, { background: "meta-wide.jpg" } as Meta))
       .toEqual({ poster: undefined, background: "meta-wide.jpg" });
+  });
+});
+
+describe("detailArt", () => {
+  const meta = { poster: "meta.jpg", background: "meta-wide.jpg" } as Meta;
+
+  it("carries what the catalogue row drew into the full detail and out of it again", () => {
+    expect(detailArt(listedArt({ poster: "row.jpg" } as Meta), meta)).toEqual({ poster: "row.jpg", background: "row.jpg" });
+    expect(detailArt(listedArt({ poster: "row.jpg", background: "row-wide.jpg" } as Meta), meta))
+      .toEqual({ poster: "row.jpg", background: "row-wide.jpg" });
+  });
+
+  it("leaves the wide picture to the server when the listing knew only a poster", () => {
+    expect(detailArt({ poster: "card.jpg" }, meta)).toEqual({ poster: "card.jpg" });
+  });
+
+  it("takes the metadata's pictures when the listing had none", () => {
+    expect(listedArt(null)).toEqual({});
+    expect(detailArt({}, meta)).toEqual(meta);
   });
 });

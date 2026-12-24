@@ -1149,7 +1149,7 @@ test("a film queued by a rules profile becomes one lazy movie job with the movie
       title: "Heat",
       type: "movie",
       episodes: [{ id: "tt-film" }],
-      media: { id: "tt-film", metaType: "movie", poster: "heat.jpg", year: "1995" },
+      media: { id: "tt-film", metaType: "movie", poster: "heat.jpg", background: "heat-wide.jpg", year: "1995" },
       selection: profileSelection(balanced.id),
     },
   });
@@ -1160,7 +1160,7 @@ test("a film queued by a rules profile becomes one lazy movie job with the movie
   assert.equal(harness.pending[0]?.type, "movie");
   assert.equal(harness.pending[0]?.videoId, "tt-film");
   assert.deepEqual(harness.pending[0]?.media, {
-    kind: "movie", title: "Heat", id: "tt-film", metaType: "movie", poster: "heat.jpg", year: 1995,
+    kind: "movie", title: "Heat", id: "tt-film", metaType: "movie", poster: "heat.jpg", background: "heat-wide.jpg", year: 1995,
   });
   assert.deepEqual(harness.pending[0]?.sourceAdmission?.profile, {
     id: balanced.id, revision: 1, template: "rules",
