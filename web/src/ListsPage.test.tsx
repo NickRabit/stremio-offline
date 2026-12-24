@@ -489,6 +489,25 @@ describe("ListsPage", () => {
     expect(names).toEqual(held.map((entry) => entry.name));
   });
 
+  it("reads a list again when another device changed it between two pages", async () => {
+    let seen = () => undefined as void;
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(run: (entries: Array<{ isIntersecting: boolean }>) => void) { seen = () => run([{ isIntersecting: true }]); }
+      observe() { return undefined; }
+      disconnect() { return undefined; }
+    });
+    vi.spyOn(api, "lists").mockResolvedValue({ available: true, mdblist: true, tmdb: true, lists: [list()] });
+    let held = many(80);
+    vi.spyOn(api, "list").mockImplementation(pages(() => held));
+    await render();
+    await open("Weekend");
+    held = held.slice(1);
+    await act(async () => { seen(); });
+    await flush();
+    const names = [...host.querySelectorAll(".list-title-tile strong")].map((node) => node.textContent);
+    expect(names).toEqual(held.map((entry) => entry.name));
+  });
+
   it("does not put a refreshed Trakt list over another one opened meanwhile", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
