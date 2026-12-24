@@ -123,6 +123,15 @@ describe("Downloads before the queue is known", () => {
 });
 
 describe("Downloads origin", () => {
+  it("says that the queue on screen is no longer fresh once a read fails", async () => {
+    await renderDownloads([job()], { known: true });
+    expect(host.querySelector(".dl-banner")).toBeNull();
+    const refresh = await renderDownloads([job()], { known: true, failed: true });
+    expect(row("job-1")).not.toBeNull();
+    await click(host.querySelector(".dl-banner.stop button"));
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
   it("labels an unknown remote origin as a media server", async () => {
     await renderDownloads([job({ origin: { remote: "kodi" as "jellyfin" } })]);
     expect(row("job-1").textContent).toContain(t("downloads.source", { source: t("mediaServer.provider.unknown") }));
@@ -382,6 +391,14 @@ describe("Downloads page", () => {
     await changeInput(host.querySelector<HTMLInputElement>('input[aria-label="Search title or path"]')!, "other");
     expect(host.querySelector(".dl-selbar")).toBeNull();
     expect(host.textContent).toContain("No matching downloads");
+  });
+
+  it("draws one page of failed downloads, not hundreds of them above the queue", async () => {
+    await renderDownloads(Array.from({ length: 60 }, (_, index) => job({ id: `f${index}`, status: "failed", order: index })));
+    expect(host.querySelectorAll("#dl-attention .dl-row")).toHaveLength(prefs.pageSize);
+    Element.prototype.scrollIntoView ??= () => undefined;
+    await click([...host.querySelectorAll("#dl-attention .dl-pager button")].at(-1)!);
+    expect(row(`f${prefs.pageSize}`)).not.toBeNull();
   });
 
   it("selects every queued job when selecting all matching rows", async () => {
