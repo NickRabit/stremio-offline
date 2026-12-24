@@ -43,6 +43,46 @@ test("film series parts are ordered by release date and undated last", () => {
   assert.equal(result.backdrop, "https://image.tmdb.org/t/p/w1280/backdrop.jpg");
 });
 
+test("only a released part confirmed absent and not on its way may be offered for download", () => {
+  const part = (tmdbId: number, extra: object = {}) => ({ tmdbId, id: `tt000000${tmdbId}`, name: `Part ${tmdbId}`, releaseDate: "2020-01-01", ...extra });
+  const result = composeFilmSeries({
+    id: 1,
+    name: "Collection",
+    parts: [
+      part(1),
+      part(2),
+      part(3),
+      part(4),
+      part(5, { releaseDate: "2027-01-01" }),
+      part(6, { id: undefined }),
+      part(7, { id: undefined, idUnknown: true }),
+      part(8),
+      part(9, { id: undefined, idUnknown: true }),
+    ],
+  }, {
+    currentTmdbId: 1,
+    now: Date.UTC(2026, 11, 4, 12),
+    owned: new Set(["movie:2", "movie:9"]),
+    remoteAvailable: new Map([[3, ["jellyfin"]]]),
+    availabilityUnknown: new Set([4]),
+    watched: () => false,
+    downloads: new Map([["tt0000008", "downloading"]]),
+  });
+  assert.deepEqual(result.parts.map((entry) => [entry.tmdbId, entry.downloadable ?? false, entry.availabilityUnknown ?? false, entry.download]), [
+    [1, true, false, undefined],
+    [2, false, false, undefined],
+    [3, false, false, undefined],
+    [4, false, true, undefined],
+    [6, false, false, undefined],
+    // A failed id lookup may hide a copy bound by the IMDb id, so it is not called missing.
+    [7, false, true, undefined],
+    [8, false, false, "downloading"],
+    [9, false, false, undefined],
+    [5, false, false, undefined],
+  ]);
+  assert.equal(result.partial, true);
+});
+
 test("concurrent film series requests share the membership and collection reads", async () => {
   clearFilmSeriesCache();
   clearTmdbCache();

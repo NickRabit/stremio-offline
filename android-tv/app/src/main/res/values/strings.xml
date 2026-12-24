@@ -727,6 +727,9 @@
   <string name="film_series_unreleased">Not released yet</string>
   <string name="film_series_unknown">Availability could not be checked</string>
   <string name="film_series_missing">Not in library</string>
+  <string name="film_series_queued">In the download queue</string>
+  <string name="film_series_downloading">Downloading</string>
+  <string name="film_series_no_id">No IMDb ID, so it can\'t be opened or downloaded</string>
   <string name="detail_role_director">Director</string>
   <string name="detail_role_creator">Created by</string>
   <string name="detail_role_writer">Writer</string>

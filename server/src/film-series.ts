@@ -24,7 +24,14 @@ export interface FilmSeriesPart {
   available: Array<"local" | MediaServerKind>;
   availabilityUnknown?: true;
   watched: boolean;
+  /** This account's own unfinished download of the film. */
+  download?: FilmDownloadState;
+  /** Released, known by its IMDb id, confirmed absent and not in this account's queue: the only
+   *  parts a client may offer to download. */
+  downloadable?: true;
 }
+
+export type FilmDownloadState = "queued" | "downloading";
 
 export interface FilmSeries {
   tmdbId: number;
@@ -40,6 +47,8 @@ export interface FilmSeriesResponse { series: FilmSeries | null }
 interface FilmSeriesSourcePart {
   tmdbId: number;
   id?: string;
+  /** The IMDb id could not be looked up, which is not the same as the film having none. */
+  idUnknown?: true;
   name: string;
   releaseDate?: string;
   posterPath?: string;
@@ -192,7 +201,7 @@ function shared<T>(
 const resultTtl = (value: { status: string; incomplete?: true }) =>
   value.status === "failed" || value.incomplete ? FAILURE_TTL_MS : SUCCESS_TTL_MS;
 
-const mapLimit = async <T, R>(items: T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> => {
+export const mapLimit = async <T, R>(items: T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> => {
   const results = new Array<R>(items.length);
   let next = 0;
   const worker = async () => {
@@ -219,15 +228,20 @@ async function collectionLookup(
   const parts = await mapLimit(result.collection.parts, IMDB_LOOKUPS_IN_FLIGHT, async (part) => {
     throwIfCancelled(signal);
     let imdb = tmdbIds.imdbOf("movie", part.tmdbId);
+    let idUnknown = false;
     if (imdb === undefined) {
       const external = await tmdbExternalIdResult("movie", part.tmdbId, deps.tmdb, deps.fetchImpl, signal);
       throwIfCancelled(signal);
       if (external.status === "found") imdb = external.imdb;
-      if (external.status === "failed") incomplete = true;
+      if (external.status === "failed") {
+        incomplete = true;
+        idUnknown = true;
+      }
     }
     return {
       ...part,
       ...(typeof imdb === "string" ? { id: imdb } : {}),
+      ...(idUnknown ? { idUnknown: true as const } : {}),
     };
   });
   throwIfCancelled(signal);
@@ -308,6 +322,8 @@ export interface FilmSeriesFacts {
   remoteAvailable: ReadonlyMap<number, ReadonlyArray<MediaServerKind>>;
   availabilityUnknown: ReadonlySet<number>;
   watched: (imdb: string) => boolean;
+  /** Unfinished film downloads of the viewer by catalogue id. */
+  downloads?: ReadonlyMap<string, FilmDownloadState | "landed">;
 }
 
 export function composeFilmSeries(series: FilmSeriesSource, facts: FilmSeriesFacts): FilmSeries {
@@ -324,22 +340,30 @@ export function composeFilmSeries(series: FilmSeriesSource, facts: FilmSeriesFac
     })
     .map((part): FilmSeriesPart => {
       const available: FilmSeriesPart["available"] = [];
-      if (facts.owned.has(`movie:${part.tmdbId}`)) available.push("local");
+      const job = (part.id ? facts.downloads?.get(part.id) : undefined) ?? facts.downloads?.get(`tmdb:${part.tmdbId}`);
+      const download = job === "landed" ? undefined : job;
+      if (job === "landed" || facts.owned.has(`movie:${part.tmdbId}`)) available.push("local");
       for (const provider of facts.remoteAvailable.get(part.tmdbId) ?? []) {
         if (!available.includes(provider)) available.push(provider);
       }
       const poster = tmdbImage(part.posterPath, "w342");
+      const released = Boolean(part.releaseDate && part.releaseDate <= today);
+      // A library film bound by an IMDb id is matched through the id pairing, so without the
+      // part's own id a copy may be there and go unseen.
+      const unknown = facts.availabilityUnknown.has(part.tmdbId) || (part.idUnknown === true && !available.length);
       return {
         tmdbId: part.tmdbId,
         ...(part.id ? { id: part.id } : {}),
         name: part.name,
         ...(part.releaseDate ? { year: part.releaseDate.slice(0, 4) } : {}),
         ...(poster ? { poster } : {}),
-        released: Boolean(part.releaseDate && part.releaseDate <= today),
+        released,
         current: part.tmdbId === facts.currentTmdbId,
         available,
-        ...(facts.availabilityUnknown.has(part.tmdbId) ? { availabilityUnknown: true as const } : {}),
+        ...(unknown ? { availabilityUnknown: true as const } : {}),
         watched: Boolean(part.id && facts.watched(part.id)),
+        ...(download ? { download } : {}),
+        ...(released && part.id && !available.length && !unknown && !download ? { downloadable: true as const } : {}),
       };
     });
   const poster = tmdbImage(series.posterPath, "w342");

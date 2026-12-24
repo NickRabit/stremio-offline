@@ -78,7 +78,8 @@ import { episodeLine } from "./episode-code";
 import { TitleExtraFacts, TitleExtrasActions } from "./TitleExtras";
 import { clearTitleExtrasCache, useTitleExtras } from "./title-extras";
 import { clearSeasonRatingsCache } from "./episode-ratings";
-import { clearFilmSeriesCache } from "./film-series";
+import { clearFilmSeriesCache, refreshFilmSeries } from "./film-series";
+import { FilmSeriesDownloadDialog, type FilmSeriesDownloadRequest } from "./FilmSeriesDownloadDialog";
 import { Downloads } from "./DownloadsPage";
 import { Home } from "./Home";
 import { clearHomeCache } from "./home-cache";
@@ -448,6 +449,7 @@ export function App() {
   const [season, setSeason] = useState<number | null>(null);
   const [bulkDownload, setBulkDownload] = useState<{ label: string; title: string; type: string; episodes: Array<{ id: string; season?: number; episode?: number; title?: string }>; media: Record<string, unknown>; exactSource?: { stream: Stream; label: string; preferred: boolean }; detail?: CatalogueDetailTarget } | null>(null);
   const [seriesBulk, setSeriesBulk] = useState<SeriesBulkRequest | null>(null);
+  const [filmSeriesDownload, setFilmSeriesDownload] = useState<FilmSeriesDownloadRequest | null>(null);
   const [downloads, setDownloads] = useState<DownloadJob[]>([]); const [queueHalt, setQueueHalt] = useState<QueueHalt | null>(null); const [queueWindow, setQueueWindow] = useState<DownloadWindowState | null>(null); const [speedLimitMbps, setSpeedLimitMbps] = useState<number | null>(null); const [busy, setBusy] = useState(false); const [message, setMessage] = useState(""); const [messageWarns, setMessageWarns] = useState(false); const [error, setError] = useState(""); const [playerOpen, setPlayerOpen] = useState(false);
   const [deviceTransfers, setDeviceTransfers] = useState<DeviceTransfer[]>([]);
   const [settings, setSettings] = useState<AppSettings>(() => ({ concurrentDownloads: 1, parallelPerProvider: 1, downloadSegments: 2, uiLanguage: locale(), audioLanguage: "en", secondAudioLanguage: "en", subtitleLanguage: "en", secondSubtitleLanguage: "en", downloadTitleLanguage: "ui", mergeByName: true, streamSort: "recommended", trackProgress: true, showResumeRow: true, upNextAt: "end", skipSegmentsAuto: false, skipBackSubtitles: true, subtitleMenuPreferredOnly: false, libraryAutoScan: true, libraryScanPauseOnDownload: false, secureMode: true, addonRefreshHours: 24, tileSize: "medium", catalogTileShape: "poster", libraryTileShape: "poster", favoritesTileShape: "poster", resumeTileShape: "poster", followingTileShape: "poster", listsTileShape: "poster", homeTileShape: "wide", searchTileShape: "poster", startView: "home", libraryShelf: "resume", realDebridConfigured: false, tmdbConfigured: false, mdblistConfigured: false, ...rememberedLayout() }));
@@ -3756,6 +3758,22 @@ export function App() {
     void loadDownloads();
   };
 
+  const filmSeriesQueued = (added: number, skipped: number) => {
+    setScanEpoch((value) => value + 1);
+    notify([added ? t("filmSeries.added", { count: added }) : "", skipped ? t("filmSeries.skipped", { count: skipped }) : ""].filter(Boolean).join(" "));
+    refreshFilmSeries();
+    void loadDownloads();
+  };
+  // A film series on screen says which of its films are on their way, so it follows the queue.
+  const filmJobs = useMemo(() => downloads.filter((job) => job.mine !== false && job.media?.kind === "movie")
+    .map((job) => `${job.id}:${job.status}`).join("|"), [downloads]);
+  const filmJobsSeen = useRef<string | null>(null);
+  useEffect(() => {
+    if (!downloadsKnown) return;
+    if (filmJobsSeen.current !== null && filmJobsSeen.current !== filmJobs) refreshFilmSeries();
+    filmJobsSeen.current = filmJobs;
+  }, [filmJobs, downloadsKnown]);
+
   /** A Home media card's action, by kind: a file plays, a catalogue entry opens the remembered
    *  episode the way a catalogue Continue-watching tile does, a favourite or Tonight folder opens
    *  itself, a new episode opens its show the way the Library's row does, and a suggestion opens
@@ -4825,7 +4843,7 @@ export function App() {
   return <ChildModeProvider child={child} catalogue={childCatalogue}>
   <LiveTvProvider account={session!.username} enabled={!restricted}>
   <PartyProvider account={session!.username} child={child} enabled={!restricted} onNotify={notify} onOpen={(own, source) => void openForParty(own, source)}>
-  <TitleExtrasActions.Provider value={{ searchPerson, openTitle: openRelatedTitle, openRow }}>
+  <TitleExtrasActions.Provider value={{ searchPerson, openTitle: openRelatedTitle, openRow, ...(bulkDownloadAllowed && !child ? { downloadFilmSeries: setFilmSeriesDownload } : {}) }}>
   <div className={`app-shell${tilesKnown ? "" : " tiles-pending"} tile-size-${settings.tileSize} catalog-shape-${settings.catalogTileShape} library-shape-${settings.libraryTileShape} home-shape-${settings.homeTileShape}${sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
     <header className="topbar"><button className="brand brand-home" title={t(startHome ? "app.goToStart" : "app.goToCleanCatalog")} onClick={goToStart}><div className="brand-mark"><CirclePlay/></div><div><small>{t("auth.brandEyebrow")}</small><h1>Stremio <span>Offline</span></h1></div></button><div className="topbar-right">{restricted && <div className="restricted-chip">{t("restricted.chip")}</div>}{buildInfo?.searchEverywhere && <button className="topbar-search" aria-label={t("searchAll.open")} title={t("searchAll.open")} onClick={() => openSearch()}><Search/><span>{t("searchAll.open")}</span></button>}{serverAway
         ? <div className="online offline" role="status"><i/> {t("tv.offlineTitle")}</div>
@@ -5739,6 +5757,8 @@ export function App() {
     }} onClose={() => setBulkDownload(null)} onSubmit={submitBulkDownload}/>}
     {seriesBulk && <SeriesBulkDialog request={seriesBulk} libraries={libraries} {...(settings.downloadSourceProfile ? { downloadSourceProfileId: settings.downloadSourceProfile } : {})}
       onQueued={seriesBulkQueued} onClose={() => setSeriesBulk(null)}/>}
+    {filmSeriesDownload && <FilmSeriesDownloadDialog request={filmSeriesDownload} libraries={libraries} {...(settings.downloadSourceProfile ? { downloadSourceProfileId: settings.downloadSourceProfile } : {})}
+      onQueued={filmSeriesQueued} onClose={() => setFilmSeriesDownload(null)}/>}
     {followDialogOpen && detailFollow && <FollowDialog follow={detailFollow} videos={selected?.videos} libraries={libraries} canRetain={session!.role === "admin"} downloadSourceProfileId={settings.downloadSourceProfile} followSourceProfileId={settings.followSourceProfile} onRememberDownloadSourceProfile={rememberSourceProfile} onRememberFollowSourceProfile={rememberFollowSourceProfile} onChanged={(updated) => applyFollowChange(detailFollow.id, updated)} onClose={() => setFollowDialogOpen(false)} onNotify={notify}/>}
     {detailFollowOpen && catalogueFollow && catalogueDetail && <FollowDialog follow={catalogueFollow} videos={detailRead?.meta?.videos} libraries={libraries} canRetain={session!.role === "admin"} downloadSourceProfileId={settings.downloadSourceProfile} followSourceProfileId={settings.followSourceProfile} onRememberDownloadSourceProfile={rememberSourceProfile} onRememberFollowSourceProfile={rememberFollowSourceProfile} onChanged={(updated) => applyFollowChange(catalogueFollow.id, updated)} onClose={() => setDetailFollowOpen(false)} onNotify={notify}/>}
     {followStart && <SeriesDownloadDialog type={followStart.type || "series"} label={followStart.name} title={followStart.name} episodes={followStart.type === "movie" ? [{ id: followStart.id }] : toEpisodes(followStart.videos

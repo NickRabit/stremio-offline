@@ -93,6 +93,27 @@ class FilmSeriesStateTest {
   }
 
   @Test
+  fun `a film on its way says so instead of missing`() {
+    fun labels(part: FilmSeriesPartDto) = filmSeriesStateLine(part).labels
+
+    assertEquals(listOf(R.string.film_series_queued), labels(FilmSeriesPartDto(released = true, download = "queued")))
+    assertEquals(listOf(R.string.film_series_downloading), labels(FilmSeriesPartDto(released = true, download = "downloading")))
+    assertEquals(
+      listOf(R.string.film_series_queued),
+      labels(FilmSeriesPartDto(released = true, available = listOf("local"), download = "queued")),
+    )
+  }
+
+  @Test
+  fun `a part without an id says it cannot be opened`() {
+    assertEquals(true, filmSeriesStateLine(FilmSeriesPartDto(released = true)).noId)
+    assertEquals(false, filmSeriesStateLine(FilmSeriesPartDto(id = "tt2", released = true)).noId)
+    assertEquals(false, filmSeriesStateLine(FilmSeriesPartDto(released = true, current = true)).noId)
+    // A lookup that failed is not a film without an id.
+    assertEquals(false, filmSeriesStateLine(FilmSeriesPartDto(released = true, availabilityUnknown = true)).noId)
+  }
+
+  @Test
   fun `watched is independent from every availability line`() {
     val states = listOf(
       FilmSeriesPartDto(released = false) to R.string.film_series_unreleased,

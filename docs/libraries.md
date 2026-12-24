@@ -134,7 +134,9 @@ library and per account, so one person's choice does not follow another's.
 **Group film series** in the toolbar folds films of one TMDB series into a
 single tile in movie and mixed libraries. Opening the tile shows the parts in
 the current view, and **Whole series** opens the first part's detail. Leaving
-the group through the breadcrumb returns to the grouped listing.
+the group through the breadcrumb returns to the grouped listing. That detail
+also shows which films of the series are missing and offers to
+[download them](downloads.md#missing-films-of-a-series).
 
 Continue watching groups episodes into one tile per series. A catalogue series
 that finishes an episode can offer **Next episode** with that episode

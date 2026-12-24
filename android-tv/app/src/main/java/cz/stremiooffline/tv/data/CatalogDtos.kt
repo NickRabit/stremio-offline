@@ -157,6 +157,7 @@ data class FilmSeriesPartDto(
   val current: Boolean = false,
   val available: List<String> = emptyList(),
   val availabilityUnknown: Boolean? = null,
+  val download: String? = null,
   val watched: Boolean = false,
 )
 

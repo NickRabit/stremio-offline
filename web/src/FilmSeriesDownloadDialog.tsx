@@ -1,0 +1,135 @@
+import { useEffect, useRef, useState } from "react";
+import { Film, FolderOpen, ListFilter, X } from "lucide-react";
+import { api, describeError } from "./api";
+import { useDialogFocus } from "./dialog-focus";
+import { useDialogViewport } from "./dialog-viewport";
+import { filmSeriesReason } from "./film-series";
+import { t, useI18n } from "./i18n";
+import { SaveTargetFields } from "./SaveTargetFields";
+import { readRememberedTarget, rememberTarget, type SaveTarget } from "./save-target";
+import { resolveSourceProfile, usableProfile } from "./SeriesDownloadDialog";
+import { profileSummary, sourceProfileName } from "./source-profile-copy";
+import type { FilmSeries, FilmSeriesPart, LibraryView, SourceProfile } from "./types";
+
+export interface FilmSeriesDownloadRequest {
+  /** The film whose detail the series was opened from; the server finds the series by it. */
+  id: string;
+  series: FilmSeries;
+}
+
+const nameOf = (part: FilmSeriesPart) => part.year ? `${part.name} (${part.year})` : part.name;
+
+/** Lists the missing films of a series, all ticked, and queues the ones left ticked by one set of
+ *  download rules. Leaving a single one ticked downloads just that film. */
+export function FilmSeriesDownloadDialog({ request, libraries, downloadSourceProfileId, onQueued, onClose }: {
+  request: FilmSeriesDownloadRequest;
+  libraries: LibraryView[];
+  downloadSourceProfileId?: string;
+  onQueued: (added: number, skipped: number) => void;
+  onClose: () => void;
+}) {
+  useI18n();
+  const dialog = useRef<HTMLDivElement>(null);
+  useDialogFocus(dialog);
+  useDialogViewport(dialog);
+  // The list stays as it was opened: what is confirmed is what was read.
+  const [offered] = useState(() => request.series.parts.filter((part) => part.downloadable));
+  const [others] = useState(() => request.series.parts.filter((part) => !part.downloadable && (part.download || !part.available.length)));
+  const [chosen, setChosen] = useState<ReadonlySet<number>>(() => new Set(offered.map((part) => part.tmdbId)));
+  const [profiles, setProfiles] = useState<SourceProfile[] | null>(null);
+  const [profileId, setProfileId] = useState("");
+  const [target, setTarget] = useState<SaveTarget | null>(() => readRememberedTarget("movie", libraries));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const profile = profiles?.find((candidate) => candidate.id === profileId);
+  const wanted = offered.filter((part) => chosen.has(part.tmdbId));
+
+  useEffect(() => {
+    let live = true;
+    void api.sourceProfiles().then((items) => {
+      if (!live) return;
+      setProfiles(items.filter(usableProfile));
+      setProfileId(resolveSourceProfile(items, downloadSourceProfileId, false)?.id ?? "");
+    }).catch(() => { if (live) setProfiles([]); });
+    return () => { live = false; };
+  }, [downloadSourceProfileId]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || busy) return;
+      event.preventDefault();
+      onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [busy, onClose]);
+
+  const toggle = (part: FilmSeriesPart, on: boolean) => setChosen((current) => {
+    const next = new Set(current);
+    if (on) next.add(part.tmdbId); else next.delete(part.tmdbId);
+    return next;
+  });
+  const close = () => { if (!busy) onClose(); };
+  const submit = async () => {
+    if (!profile || !wanted.length || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await api.downloadFilmSeries(request.id, wanted.map((part) => part.tmdbId),
+        { profile: { profileId: profile.id, revision: profile.revision } }, target ?? undefined);
+      rememberTarget("movie", target);
+      onQueued(result.added, result.skipped);
+      onClose();
+    } catch (value) {
+      setError(describeError(value));
+      setBusy(false);
+    }
+  };
+
+  return <div ref={dialog} tabIndex={-1} className="identify-overlay" role="dialog" aria-modal="true" aria-labelledby="film-series-download-title"
+    onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
+    <div className="panel identify-card dialog-split bulk-card film-series-download">
+      <div className="identify-head bulk-head">
+        <div><span className="bulk-eyebrow">{request.series.name}</span><h2 id="film-series-download-title">{t("filmSeries.downloadTitle")}</h2></div>
+        <button type="button" className="icon-button" aria-label={t("common.close")} disabled={busy} onClick={close}><X/></button>
+      </div>
+      <div className="dialog-body bulk-body">
+        <section className="bulk-section">
+          <div className="bulk-section-head"><Film/><div><h3>{t("filmSeries.which")}</h3></div></div>
+          <div className="bulk-strategy" role="group" aria-label={t("filmSeries.which")}>
+            {offered.map((part) => <label key={part.tmdbId} className={chosen.has(part.tmdbId) ? "selected" : ""}>
+              <input type="checkbox" checked={chosen.has(part.tmdbId)} disabled={busy} onChange={(event) => toggle(part, event.target.checked)}/>
+              <span><strong>{nameOf(part)}</strong></span>
+            </label>)}
+          </div>
+          {others.length > 0 && <div className="film-series-others">
+            <p className="identify-hint">{t("filmSeries.notOffered")}</p>
+            <ul className="series-bulk-skipped">{others.map((part) => <li key={part.tmdbId}>{`${nameOf(part)} · ${filmSeriesReason(part)}`}</li>)}</ul>
+          </div>}
+        </section>
+        <section className="bulk-section">
+          <div className="bulk-section-head"><ListFilter/><div><h3>{t("rules.title")}</h3></div></div>
+          {profiles === null && <p className="identify-hint">{t("common.loading")}</p>}
+          {profiles?.length === 0 && <p className="identify-hint follow-warning">{t("rules.unavailable")}</p>}
+          {profiles && profiles.length > 0 && <div className="bulk-strategy rules-choice" role="radiogroup" aria-label={t("rules.title")}>
+            {profiles.map((candidate) => <label key={candidate.id} className={profileId === candidate.id ? "selected" : ""}>
+              <input type="radio" name="film-series-rules" value={candidate.id} checked={profileId === candidate.id} onChange={() => setProfileId(candidate.id)}/>
+              <span><strong>{sourceProfileName(candidate.nameKey, candidate.name)}</strong><small>{profileSummary(candidate, "movie")}</small></span>
+            </label>)}
+          </div>}
+        </section>
+        <section className="bulk-section">
+          <div className="bulk-section-head"><FolderOpen/><div><h3>{t("saveTarget.where")}</h3><p>{t("saveTarget.whereHint")}</p></div></div>
+          <SaveTargetFields kind="movie" title={(wanted[0] ?? offered[0])?.name ?? request.series.name} libraries={libraries} rule={undefined} value={target} onChange={setTarget}/>
+        </section>
+      </div>
+      <footer className="dialog-foot">
+        {error ? <p className="login-error" role="alert">{error}</p> : <p className="identify-hint">{t("filmSeries.sourcesLater")}</p>}
+        <button type="button" disabled={busy} onClick={close}>{t("common.cancel")}</button>
+        <button type="button" className="primary" disabled={busy || !profile || !wanted.length} onClick={() => void submit()}>
+          {busy ? t("save.adding") : t("filmSeries.add", { count: wanted.length })}
+        </button>
+      </footer>
+    </div>
+  </div>;
+}

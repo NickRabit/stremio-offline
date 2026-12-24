@@ -244,6 +244,31 @@ files, and each episode enters the queue as a small job that carries those rules
 Only when an episode reaches the front does the queue ask the addons for current
 sources and choose one.
 
+### Missing films of a series
+
+The detail of a film that belongs to a series shows every film of that series
+and where you can play it. When some are in none of the libraries you may see,
+**Download missing films** beside the heading of the row lists them, all ticked.
+Untick the ones you do not want, choose the [download rules](#download-rules) and
+the place to save, and confirm with **Add to queue**. Nothing is queued before
+that.
+
+The same window says why other films are not offered:
+
+- the film is not released yet,
+- it is already in your queue or downloading,
+- one of the libraries could not be checked, so the film may be there after all,
+- it has no IMDb ID, so no addon can be asked for it.
+
+Each film becomes one download whose source is chosen when its turn comes, as
+with a season. A library file the app has not matched to a title is not
+recognised as part of a series, so
+[match it](library-metadata.md) first or its film is offered as missing.
+
+The button is shown on the web and in the desktop app to accounts that may
+download. On Android TV the row shows the same states, and a missing film is
+downloaded from its own detail.
+
 ### Download rules
 
 Download rules describe which source counts as a good one. Six are ready on a

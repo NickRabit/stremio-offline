@@ -63,7 +63,7 @@ metadata store, or scheduler for each platform.
 | Implemented | Remembered accounts per device | A device remembers only the accounts that signed in there with their password and second factor or with a phone-approved pairing. Each opens with *Nothing* or a PIN; administrators and two-step accounts require a PIN once one is set and otherwise use the password. One live session per device, expiry, sign-out, removal and migration from the old switcher group are enforced by the server, on the web, desktop and Android TV (0.7.271). [Specification](remembered-accounts-spec.md), [accounts](users.md#switching-profiles). |
 | Implemented | Title detail poster and episode cards | The full detail of every catalogue, library and media-server title shows the poster beside the title; series episodes appear as cards with a frame, code, title, synopsis and facts, while the side panel stays unchanged. The chosen-episode card reserves its height while metadata loads, frames shimmer until their image arrives, and 780 px stills no longer need an unnecessary FFmpeg pass (0.7.272 and 0.7.273). [Specification](title-detail-poster-spec.md), [title detail](title-detail-spec.md). |
 | Implemented | Android TV self-updates | The TV app updates itself from the APK attached to the release matching the signed-in server's version. It verifies the package, version and signing certificate; on Android 12 and newer it installs automatically after the viewer leaves the app or the screen turns off outside playback, while Android 7 to 11 offers the update on Home and in Settings. Automatic updates can be switched off (0.7.274). [Updates](install-android-tv.md#updates), [Android TV](android-tv-spec.md#distribution-and-versions). |
-| Implemented | Collections, lists and smarter Home rows | Four steps in the order the owner set on 2026-12-04: film series in the title detail (shipped in 0.7.187 on the web and the Android TV catalogue detail) and then optionally grouped in the library (0.7.188, web); lists an adult shares read-only and pins to Home, with one list as a child's fourth Home row chosen by an administrator (0.7.189, web and Android TV); a "Because you watched" row from TMDB recommendations of a recently finished title, local copies first (0.7.190, web and Android TV); Home rows from a filter (0.7.191, edited on the web, drawn on both). Since 0.7.194, **To list** sits in the library menus as well. Still open: Jellyfin and Emby libraries in filter rows, an automatic MDBList Home row, and missing films of a series. Linked MDBList lists already reach Home by pinning. [Specification](collections-lists-spec.md); see also [Collections and lists](#collections-and-lists) and [Smarter Home rows](#smarter-home-rows). |
+| Implemented | Collections, lists and smarter Home rows | Four steps in the order the owner set on 2026-12-04: film series in the title detail (shipped in 0.7.187 on the web and the Android TV catalogue detail) and then optionally grouped in the library (0.7.188, web); lists an adult shares read-only and pins to Home, with one list as a child's fourth Home row chosen by an administrator (0.7.189, web and Android TV); a "Because you watched" row from TMDB recommendations of a recently finished title, local copies first (0.7.190, web and Android TV); Home rows from a filter (0.7.191, edited on the web, drawn on both). Since 0.7.194, **To list** sits in the library menus as well. Still open: Jellyfin and Emby libraries in filter rows and an automatic MDBList Home row. Missing films of a series can be downloaded from its row in the title detail since 0.8.30, on the web and desktop. Linked MDBList lists already reach Home by pinning. [Specification](collections-lists-spec.md); see also [Collections and lists](#collections-and-lists) and [Smarter Home rows](#smarter-home-rows). |
 | Implemented | Notifications | ntfy (0.7.177) and Web Push in desktop browsers, Android Chrome and the iPhone home-screen app (0.7.185). The owner closed this track on 2026-12-03: no Telegram or desktop system notifications are planned. See [Notifications](#notifications). |
 | Implemented | Following a series from the television | A bell on the Android TV catalogue detail follows a series, only to be told or with automatic downloads (start, rules, audio wait, library), and shows, changes, pauses or ends an existing follow (0.7.186). See [Android TV](#android-tv). |
 | Implemented | Player extras on the web | Playback speed, picture in picture and subtitle styling (size, colour, background, edge and position, with a separate HDR style) on the web and desktop (0.7.170). Since 0.7.171, picture in picture follows Safari's own answer, so an iPhone home-screen app hides the button it cannot use. Speed and subtitle styling followed on Android TV in 0.7.213, with night audio. Dialogue boost, loudness levelling and the bitrate cap outside the home network followed in 0.7.282. See [Player extras](#player-extras). |
@@ -629,7 +629,7 @@ feature can now build on this storage.
 
 The server backs itself up on a schedule while it runs, and the settings export can
 be locked with a password or made without secrets (0.8.8). Administrators are told when
-a scheduled backup fails, and an import first shows what it would change (0.8.29). What
+a scheduled backup fails, and an import first shows what it would change (0.8.32). What
 would make it better, in this order:
 
 1. **Restore from the app.** Pick a backup, check its version and database, take a
@@ -1101,9 +1101,12 @@ the Philips set with a receiver is still to do.
   watchlist and lists as automatically listed Home rows. Linked lists already
   reach Home when pinned, using the same MDBList key as
   [More ratings](#direction-and-delivery-order).
-- **Missing items in a collection** (Emby 4.10): once
-  [Collections and lists](#collections-and-lists) exist, show which films of a
-  series are not in the library and offer to download them.
+- **Missing items in a collection** — implemented in 0.8.30 (Emby 4.10): the
+  film series in the title detail says which films are in none of the libraries
+  the account may see, and an account that may download adds one or all of them
+  to the queue after confirming the list. Web and desktop; Android TV shows the
+  same states and downloads a missing film from its own detail.
+  [Downloading the missing films](collections-lists-spec.md#1c-downloading-the-missing-films).
 
 ### Idle screen on the television
 
@@ -1900,7 +1903,7 @@ Deliver in these boundaries:
    replacement and cleanup; metadata binding after an external rename or a
    vanished file. Explicit preconditions, no swallowed errors, no success shown
    for a failure, and a domain-layer regression test for each case found.
-5. **Backup scope, written down.** *(Guide shipped as [backup.md](backup.md), online backups and the locked and secret-free export in 0.8.8; the settings import preview in 0.8.29.)* `backup.ts` exports settings and addons and
+5. **Backup scope, written down.** *(Guide shipped as [backup.md](backup.md), online backups and the locked and secret-free export in 0.8.8; the settings import preview in 0.8.32.)* `backup.ts` exports settings and addons and
    remaps library roots; it deliberately carries neither accounts nor media.
    Document which state must be preserved (favourites, resume state, metadata
    bindings, download settings), which is verified rebuildable cache, and how
