@@ -121,15 +121,16 @@ class PlayerExpiredSourcesTest {
     compose.waitForIdle()
   }
 
-  private fun mount(api: FakeTvApi) {
+  private fun mount(api: FakeTvApi, resume: Boolean = false, stableKey: String? = null) {
     compose.setContent {
       PlayerScreen(
         api = api,
         target = PlayTarget(
           key = "movie:tt1",
           title = "It",
-          resume = false,
+          resume = resume,
           sourceId = "srcB",
+          stableKey = stableKey,
           subtitleType = "movie",
           subtitleTarget = "tt1",
           catalogue = true,
@@ -168,6 +169,36 @@ class PlayerExpiredSourcesTest {
     press(Key.DirectionDown)
     compose.onNodeWithTag(sourceRowTag(1)).assertIsFocused()
     press(Key.DirectionCenter)
+  }
+
+  @Test
+  fun `a film started from a detail left open too long resumes under its new id`() {
+    val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+    val api = object : ExpiringApi(expired = mutableSetOf("srcB")) {
+      override suspend fun startPlayback(
+        sourceId: String, capabilities: ClientCapabilitiesDto, time: Double, subtitleIds: List<String>,
+        audioLanguage: String?, subtitleLanguage: String?, subtitleOff: Boolean, quality: Int?,
+        addonSubtitleLanguages: List<String>,
+      ): PlaybackDescriptorDto {
+        // Only the lookup that follows the refusal waits, not the screen's own first read.
+        settingsReadGate = gate
+        return super.startPlayback(
+          sourceId, capabilities, time, subtitleIds, audioLanguage, subtitleLanguage, subtitleOff, quality,
+          addonSubtitleLanguages,
+        )
+      }
+    }.apply { relistBeta("srcB2") }
+    api.progressValues["movie:tt1"] = cz.stremiooffline.tv.data.ProgressDto(position = 1_190.0, duration = 5_217.0)
+    mount(api, resume = true, stableKey = "keyB")
+    compose.waitUntil(5_000) { api.startedSources.isNotEmpty() }
+    // The addons take a while; the empty player reports its zero several times meanwhile.
+    compose.mainClock.advanceTimeBy(1_000)
+    compose.waitForIdle()
+    gate.complete(Unit)
+    compose.waitUntil(5_000) { api.startedSources.size == 2 }
+
+    assertEquals(listOf("srcB", "srcB2"), api.startedSources)
+    assertEquals(listOf(1_190.0, 1_190.0), api.startedTimes)
   }
 
   @Test

@@ -557,11 +557,13 @@ class PlaybackController(
     // A start that never got its session has reset what the player showed, so the choices the
     // last start carried still stand.
     val running = _state.value.started
+    // The start failed before the stored position was read, so the next one still has to read it.
+    val resumeUnread = current.resume && !running && restartAt == null
     begin(
       current.copy(
         sourceId = sourceId ?: current.sourceId,
-        explicitTime = restartPosition,
-        resume = false,
+        explicitTime = if (resumeUnread) null else restartPosition,
+        resume = resumeUnread,
         subtitles = subtitles,
         audioPreference = audioPreference,
         subtitlePreference = subtitlePreference,
@@ -768,6 +770,8 @@ class PlaybackController(
         return@launch
       }
       if (resumeTime > 0) lastPosition = resumeTime
+      // The empty player reports 0 until it has a stream; a refused start must not restart from there.
+      restartAt = resumeTime
       val offered = next.subtitles.map { it.subtitleId }.take(MAX_SUBTITLE_IDS)
       // The viewer's own choice of track is named on the wire, so a switch lands on the languages
       // that were in effect rather than on the account's. A start without one names nothing.
