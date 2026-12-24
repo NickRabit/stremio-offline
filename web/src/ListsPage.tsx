@@ -193,6 +193,8 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
     try {
       const answer = await api.list(selectedId, items.length);
       if (late()) return;
+      // Changed on another device since: this page was counted from a place that moved.
+      if (answer.total !== total) return void await reread(selectedId, items.length + answer.items.length);
       setItems((shown) => [...shown, ...answer.items]);
       setTotal(answer.total);
       setCurrent(answer.list);
@@ -203,7 +205,7 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
       loadMoreBusy.current = false;
       if (late()) setThrownAway((count) => count + 1);
     }
-  }, [selectedId, current, items.length, total]);
+  }, [selectedId, current, items.length, total, reread]);
 
   useEffect(() => {
     const target = loadMoreRef.current;
