@@ -3049,6 +3049,7 @@ export const fr: Catalog = {
   "searchAll.kindSeries": "Séries",
   "searchAll.statusLoading": { one: "Recherche encore dans {count} source", other: "Recherche encore dans {count} sources" },
   "searchAll.statusDone": "Toutes les sources ont répondu",
+  "searchAll.statusFailed": { one: "{count} source n’a pas répondu", other: "{count} sources n’ont pas répondu" },
   "searchAll.sourcesToggle": "Sources",
   "searchAll.state.queued": "En attente",
   "searchAll.state.loading": "Recherche…",

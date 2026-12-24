@@ -17,6 +17,8 @@ const POLL_PARTIAL_MS = 250;
 const POLL_COMPLETE_MS = 1_000;
 const POLL_COMPLETE_SLOW_MS = 10_000;
 const POLL_COMPLETE_SLOW_AFTER_MS = 30_000;
+const POLL_FAILED_MS = 1_000;
+const POLL_FAILED_MAX_MS = 15_000;
 
 const slotId = (): string => {
   const uuid = globalThis.crypto?.randomUUID?.().replaceAll("-", "");
@@ -60,6 +62,24 @@ const mergeOrder = (
   return result;
 };
 
+const isCapacityLimit = (value: unknown): boolean =>
+  value instanceof ApiError
+  && (value.status === 429 || value.status === 503)
+  && (value.code === "search-session-limit"
+    || value.code === "search-capacity-limit"
+    || value.messageKey === "err.searchSessionLimit"
+    || value.messageKey === "err.searchCapacityLimit");
+
+/** A failure the next poll may not meet again: a dropped connection (status 0) or a server that
+ *  is not up. */
+const passing = (error: unknown): boolean =>
+  !(error instanceof ApiError) || error.status === 0 || error.status === 408
+  || (error.status >= 500 && !isCapacityLimit(error));
+
+/** A restarted server knows nothing of the session (404), an expired one is refused (410). */
+const sessionLost = (error: unknown): boolean =>
+  error instanceof ApiError && (error.status === 410 || error.code === "search-not-found");
+
 const isAbort = (error: unknown): boolean =>
   error instanceof DOMException && error.name === "AbortError";
 
@@ -92,7 +112,7 @@ export function useSearchEverywhere(options: {
   const [liveSearch, setLiveSearch] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [focusAnchor, setFocusAnchorState] = useState<string | null>(null);
-  const [scrollTop, setScrollTopState] = useState(0);
+  const [pageFailed, setPageFailed] = useState<string | null>(null);
   useUnsavedDraft(draft.trim() !== "" && draft.trim() !== committed.trim(), draft);
 
   const slotRef = useRef<string | null>(null);
@@ -103,6 +123,9 @@ export function useSearchEverywhere(options: {
    *  new session has answered in full, so the page never shrinks under the reader. */
   const holdingRef = useRef(false);
   const sessionIdRef = useRef<string | null>(null);
+  /** False from a start until its answer: the id still names the session of the results on screen,
+   *  which can be opened but must not be asked for more under the new query. */
+  const sessionCurrentRef = useRef(false);
   const revisionRef = useRef(0);
   const snapshotRef = useRef<SearchSnapshot | null>(null);
   const orderRef = useRef<string[]>([]);
@@ -122,6 +145,9 @@ export function useSearchEverywhere(options: {
   const pollControllerRef = useRef<AbortController | null>(null);
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pollInFlightRef = useRef(false);
+  const pollFailuresRef = useRef(0);
+  const pollErrorRef = useRef(false);
+  const pageInFlightRef = useRef(false);
   const pendingPollRef = useRef<{ delay: number; generation: number } | null>(null);
   const completeSinceRef = useRef<number | null>(null);
   const commitRef = useRef<(query: string) => void>(() => undefined);
@@ -159,6 +185,9 @@ export function useSearchEverywhere(options: {
     return POLL_COMPLETE_MS;
   };
 
+  const failureDelay = (): number =>
+    Math.min(POLL_FAILED_MS * 2 ** pollFailuresRef.current++, POLL_FAILED_MAX_MS);
+
   const applySnapshot = (next: SearchSnapshot, freshLayout: boolean) => {
     if (holdingRef.current && !freshLayout && next.state === "partial") {
       revisionRef.current = next.revision;
@@ -186,7 +215,7 @@ export function useSearchEverywhere(options: {
   };
 
   const schedulePoll = (delay: number, generation: number) => {
-    if (generation !== generationRef.current || !sessionIdRef.current || !canPoll()) return;
+    if (generation !== generationRef.current || !sessionIdRef.current || !sessionCurrentRef.current || !canPoll()) return;
     if (pollTimerRef.current !== null) return;
     if (pollInFlightRef.current) {
       pendingPollRef.current = { delay, generation };
@@ -200,7 +229,7 @@ export function useSearchEverywhere(options: {
 
   const handleRequestError = (value: unknown, generation: number, query: string) => {
     if (generation !== generationRef.current) return;
-    if (value instanceof ApiError && value.status === 410) {
+    if (sessionLost(value)) {
       if (restartDepthRef.current === 0) {
         restartDepthRef.current = 1;
         holdingRef.current = snapshotRef.current !== null;
@@ -212,14 +241,7 @@ export function useSearchEverywhere(options: {
       setError(t("searchAll.restartFailed"));
       return;
     }
-    if (
-      value instanceof ApiError
-      && (value.status === 429 || value.status === 503)
-      && (value.code === "search-session-limit"
-        || value.code === "search-capacity-limit"
-        || value.messageKey === "err.searchSessionLimit"
-        || value.messageKey === "err.searchCapacityLimit")
-    ) {
+    if (isCapacityLimit(value)) {
       pausePolling();
       setError(describeError(value));
       return;
@@ -237,10 +259,21 @@ export function useSearchEverywhere(options: {
     try {
       const answer = await api.searchEverywherePoll(id, revisionRef.current, controller.signal);
       if (generation !== generationRef.current || controller.signal.aborted) return;
+      if (pollErrorRef.current) setError(null);
+      pollErrorRef.current = false;
+      pollFailuresRef.current = 0;
       if (answer.changed) applySnapshot(answer.snapshot, false);
+      // The restarted session has answered, so a later loss may restart it once more.
+      restartDepthRef.current = 0;
       nextDelay = answer.changed ? 0 : pollDelay();
     } catch (value) {
-      if (!controller.signal.aborted && !isAbort(value)) handleRequestError(value, generation, committedRef.current);
+      if (!controller.signal.aborted && !isAbort(value)) {
+        pollErrorRef.current = true;
+        handleRequestError(value, generation, committedRef.current);
+        if (generation === generationRef.current && sessionIdRef.current === id && passing(value)) {
+          nextDelay = failureDelay();
+        }
+      }
     } finally {
       if (pollControllerRef.current === controller) pollControllerRef.current = null;
       pollInFlightRef.current = false;
@@ -288,7 +321,8 @@ export function useSearchEverywhere(options: {
     setPreviousQuery(false);
     setError(null);
     setFocusAnchorState(null);
-    setScrollTopState(0);
+    pollFailuresRef.current = 0;
+    setPageFailed(null);
   };
 
   function startSearch(value: string, freshLayout: boolean) {
@@ -308,9 +342,13 @@ export function useSearchEverywhere(options: {
       ? [chip.source]
       : (sourcesRef.current.length ? sourcesRef.current : ALL_SOURCES);
     abortRequests();
+    sessionCurrentRef.current = false;
     committedRef.current = query;
     setCommittedState(query);
     setError(null);
+    if (!holdingRef.current) pollFailuresRef.current = 0;
+    pageInFlightRef.current = false;
+    setPageFailed(null);
     setPreviousQuery(snapshotRef.current !== null && !holdingRef.current);
     setSnapshotState(snapshotRef.current);
     completeSinceRef.current = null;
@@ -326,11 +364,19 @@ export function useSearchEverywhere(options: {
     }, controller.signal).then((answer) => {
       if (generation !== generationRef.current || controller.signal.aborted) return;
       sessionIdRef.current = answer.id;
+      sessionCurrentRef.current = true;
       applySnapshot(answer.snapshot, freshLayout);
       schedulePoll(0, generation);
     }).catch((value: unknown) => {
       if (controller.signal.aborted) return;
       handleRequestError(value, generation, query);
+      // The server went away again while the lost session was being replaced. The next poll of the
+      // lost one finds out when it is back, and asks for the replacement anew.
+      if (generation === generationRef.current && holdingRef.current && passing(value)) {
+        restartDepthRef.current = 0;
+        sessionCurrentRef.current = true;
+        schedulePoll(failureDelay(), generation);
+      }
     }).finally(() => {
       if (startControllerRef.current === controller) startControllerRef.current = null;
     });
@@ -437,20 +483,45 @@ export function useSearchEverywhere(options: {
 
   const loadMore = () => {
     const id = sessionIdRef.current;
-    if (!id) return;
+    if (!id || !sessionCurrentRef.current || pageInFlightRef.current) return;
+    const generation = generationRef.current;
+    pageInFlightRef.current = true;
+    setPageFailed(null);
     void api.searchEverywherePage(id).then(() => {
+      if (generation !== generationRef.current) return;
       clearPollTimer();
-      schedulePoll(0, generationRef.current);
-    }).catch((value: unknown) => setError(describeError(value)));
+      schedulePoll(0, generation);
+    }).catch((value: unknown) => {
+      if (generation !== generationRef.current) return;
+      if (!sessionLost(value)) {
+        setPageFailed(describeError(value));
+        return;
+      }
+      // The poll meets the same loss and starts the session again.
+      clearPollTimer();
+      schedulePoll(0, generation);
+    }).finally(() => {
+      if (generation === generationRef.current) pageInFlightRef.current = false;
+    });
   };
 
   const retry = (sourceId: string) => {
     const id = sessionIdRef.current;
-    if (!id) return;
+    if (!id || !sessionCurrentRef.current) return;
+    const generation = generationRef.current;
     void api.searchEverywhereRetry(id, sourceId).then(() => {
+      if (generation !== generationRef.current) return;
       clearPollTimer();
-      schedulePoll(0, generationRef.current);
-    }).catch((value: unknown) => setError(describeError(value)));
+      schedulePoll(0, generation);
+    }).catch((value: unknown) => {
+      if (generation !== generationRef.current) return;
+      if (!sessionLost(value)) {
+        setError(describeError(value));
+        return;
+      }
+      clearPollTimer();
+      schedulePoll(0, generation);
+    });
   };
 
   const members = async (memberKey: string, from = 0): Promise<SearchMemberPage> => {
@@ -468,10 +539,6 @@ export function useSearchEverywhere(options: {
 
   const markInteracted = () => {
     interactedRef.current = true;
-  };
-
-  const setScrollTop = (value: number) => {
-    setScrollTopState(value);
   };
 
   commitRef.current = (value) => {
@@ -555,8 +622,7 @@ export function useSearchEverywhere(options: {
     focusAnchor,
     setFocusAnchor,
     markInteracted,
-    scrollTop,
-    setScrollTop,
+    pageFailed,
   };
 }
 

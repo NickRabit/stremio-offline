@@ -3049,6 +3049,7 @@ export const ptBR: Catalog = {
   "searchAll.kindSeries": "Séries",
   "searchAll.statusLoading": { one: "Ainda pesquisando em {count} fonte", other: "Ainda pesquisando em {count} fontes" },
   "searchAll.statusDone": "Todas as fontes responderam",
+  "searchAll.statusFailed": { one: "{count} fonte não respondeu", other: "{count} fontes não responderam" },
   "searchAll.sourcesToggle": "Fontes",
   "searchAll.state.queued": "Aguardando",
   "searchAll.state.loading": "Pesquisando…",
