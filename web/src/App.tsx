@@ -527,7 +527,8 @@ export function App() {
     deviceCredentialRequested.current = true;
     void api.deviceCredential().catch(() => undefined);
   }, [buildKnown, restricted, session]);
-  const home = useHome({ active: view === "home" && buildKnown && !restricted, account: session?.username ?? null, admin: session?.role === "admin", playerOpen });
+  const [serverAway, setServerAway] = useState(false);
+  const home = useHome({ active: view === "home" && buildKnown && !restricted, account: session?.username ?? null, admin: session?.role === "admin", playerOpen, serverAway });
   const [resumeFilter, setResumeFilter] = useState<ResumeFilter>("all");
   const [favoritesFilter, setFavoritesFilter] = useState<FavoriteFilter>("all");
   const [libraries, setLibraries] = useState<LibraryView[]>([]);
@@ -2014,7 +2015,6 @@ export function App() {
       return status === "offline" ? { status, ...(offlineSince ? { offlineSince } : {}) } : { status: "online" };
     });
   };
-  const [serverAway, setServerAway] = useState(false);
   const readBuildInfo = () => loadBuildInfo().then((info) => { setBuildInfo(info); setBuildKnown(true); if (info) applyInternet(info); });
   useEffect(() => { void readBuildInfo(); }, []);
   useEffect(() => {

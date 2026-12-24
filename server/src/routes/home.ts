@@ -34,6 +34,7 @@ import type { UserData, UserRecord } from "../users.js";
 import type { MetaItem } from "../types.js";
 import { asyncRoute, routeDisconnectSignal, viewerOf, type RouteContext } from "./context.js";
 import type { PersonalApi } from "./personal.js";
+import { startedTitles } from "../started-titles.js";
 import { titleStatusKey } from "../title-status.js";
 
 /** One finished job as `completedJobs()` hands it out; the rest of the queue record is not
@@ -992,8 +993,7 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): Ho
     const records = metaStore.qualifiedMeta();
     const progress = Object.entries(progressOf(dataOf(req)));
 
-    const started = (key: string, id: string): boolean => progress.some(([progressKey, value]) =>
-      value.series?.id === id || progressKey === `movie:${id}` || Boolean(value.path && isPathWithin(value.path, key)));
+    const started = startedTitles(progress);
 
     // Finished only when every position that covers the favourite is at the end. One
     // finished episode of a show that is still in progress must not hide the show.
@@ -1044,8 +1044,7 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): Ho
     const seenFilms = watchedFilmIds(data, filmAliases);
     const markers = markersOf(data);
 
-    const started = (key: string, id: string): boolean => progress.some(([progressKey, value]) =>
-      value.series?.id === id || progressKey === `movie:${id}` || Boolean(value.path && isPathWithin(value.path, key)));
+    const started = startedTitles(progress);
 
     // `key` is the first copy in path order and names the title for sorting; `keys` keeps every
     // copy, so one that is missing on disk does not hide the next.

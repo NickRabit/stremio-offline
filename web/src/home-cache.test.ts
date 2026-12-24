@@ -269,6 +269,14 @@ describe("home cache", () => {
     });
   });
 
+  it("remembers a row known to be empty when its last refresh failed, not one that never answered", () => {
+    const failed: HomeRowState = { status: "error", items: [], hasMore: false, partial: false, request: 2 };
+    writeHomeCache("alice", order, { ...rows([card]), completed: { ...failed, settled: true }, recent: failed });
+    const cached = readHomeCache("alice")!;
+    expect(cached.rows.completed).toMatchObject({ status: "ok", items: [] });
+    expect(cached.rows.recent).toBeUndefined();
+  });
+
   it("does not write a payload over the limit", () => {
     writeHomeCache("alice", order, rows([{ ...card, title: "x".repeat(HOME_CACHE_MAX_BYTES) } as HomeCard]));
     expect(stored()).toBeNull();

@@ -842,6 +842,65 @@ describe("Home", () => {
   });
 });
 
+describe("Home after a refresh that failed", () => {
+  it("keeps the cards, marks the row and retries it from the mark", async () => {
+    const { onRetry } = await render({ rows: allEmpty({ resume: rowState({ status: "error", settled: true, items: [resumeFile()] }) }) });
+    expect(row("resume")!.querySelectorAll(".home-card")).toHaveLength(1);
+    expect(row("resume")!.querySelector(".home-note")).toBeNull();
+    await click(row("resume")!.querySelector<HTMLButtonElement>(".home-partial")!);
+    expect(row("resume")!.querySelector(".home-note")!.textContent).toContain("This row could not load.");
+    await click(row("resume")!.querySelector<HTMLButtonElement>(".home-retry")!);
+    expect(onRetry).toHaveBeenCalledWith("resume");
+  });
+
+  it("adds no error line for a row that was empty before, unless Home has nothing else", async () => {
+    const lost = rowState({ status: "error", settled: true });
+    await render({ admin: true, rows: allEmpty({ resume: rowState({ items: [resumeFile()] }), completed: lost, recent: lost, confirm: lost }) });
+    expect(host.querySelectorAll(".home-note.bad")).toHaveLength(0);
+    await render({ admin: true, rows: { confirm: lost }, order: [{ id: "confirm" }] });
+    expect(host.querySelectorAll(".home-note.bad")).toHaveLength(1);
+    await render({ rows: allEmpty({ completed: lost }) });
+    expect(row("completed")!.querySelector(".home-note.bad")).not.toBeNull();
+  });
+
+  it("never draws an error for Because you watched", async () => {
+    await render({ rows: allEmpty({ because: rowState({ status: "error" }), resume: rowState({ items: [resumeFile()] }) }) });
+    expect(row("because")).toBeNull();
+    await render({ rows: allEmpty({ because: rowState({ status: "error", settled: true, items: [becauseCard()] }) }) });
+    expect(row("because")!.querySelectorAll(".home-card")).toHaveLength(1);
+    expect(row("because")!.querySelector(".home-partial")).toBeNull();
+  });
+
+  it("keeps the confirm chip on its last known count", async () => {
+    await render({ admin: true, rows: allEmpty({ confirm: rowState({ status: "error", settled: true, items: [confirmCard()], total: 3 }) }) });
+    expect(host.querySelector(".home-confirm-chip")!.textContent).toContain("3");
+    expect(host.querySelector(".home-note.bad")).toBeNull();
+  });
+});
+
+describe("Home forgetting a media-server card", () => {
+  it("forgets the library and catalogue rows merged behind it as well", async () => {
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: unknown, init?: RequestInit) => {
+      calls.push(`${String(input)} ${String(init?.body ?? "")}`);
+      return new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } });
+    }));
+    const card: HomeCard = {
+      kind: "remote", key: "remote:1", title: "Remote", provider: "plex", libraryId: "rlib", libraryName: "Plex",
+      itemId: "i1", itemType: "movie", updatedAt: at, forgetKeys: ["file:a", "movie:tt1"],
+    };
+    const { onForgotten } = await render({ rows: allEmpty({ resume: rowState({ items: [card] }) }) });
+    await openMenu("resume");
+    await click(menuItem("Forget progress")!);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    const forgotten = calls.find((call) => call.includes("/api/progress/forget"));
+    expect(forgotten).toContain("file:a");
+    expect(forgotten).toContain("movie:tt1");
+    expect(onForgotten).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("Home Continue watching choice", () => {
   const remote = (key: string) => ({ kind: "remote" as const, key, title: "Heat", provider: "jellyfin" as const, libraryId: "rl", libraryName: "Films",
     itemId: key, itemType: "movie" as const, updatedAt: "2026-01-01T00:00:00.000Z", progress: { position: 30, duration: 600 } });

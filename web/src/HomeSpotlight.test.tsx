@@ -196,3 +196,82 @@ describe("HomeSpotlight", () => {
     expect(activeTitle()).toBe("Y");
   });
 });
+
+describe("HomeSpotlight pictures", () => {
+  const many: HomeRowId[] = ["resume"];
+  const names = ["A", "B", "C", "D", "E", "F"];
+  const states: HomeRows = { resume: row(names.map((name) => card(name, `${name}.jpg`))) };
+  const drawn = () => [...host.querySelectorAll<HTMLImageElement>(".home-spotlight-slide img")].map((image) => image.getAttribute("src"));
+
+  it("asks only for the shown slide and its neighbours, and keeps the ones already seen", async () => {
+    await render(many, states);
+    expect(drawn()).toEqual(["A.jpg", "B.jpg", "F.jpg"]);
+    await act(async () => { vi.advanceTimersByTime(SPOTLIGHT_INTERVAL_MS); });
+    expect(drawn()).toEqual(["A.jpg", "B.jpg", "C.jpg", "F.jpg"]);
+  });
+
+  it("leaves out a slide whose picture did not load, and tries again when the row is answered anew", async () => {
+    await render(many, states);
+    await act(async () => { host.querySelector(".home-spotlight-slide.active img")!.dispatchEvent(new Event("error")); });
+    expect(activeTitle()).toBe("B");
+    expect(host.querySelectorAll(".home-spotlight-slide")).toHaveLength(5);
+    await render(many, { resume: { ...states.resume!, status: "loading", request: 2 } });
+    expect(host.querySelectorAll(".home-spotlight-slide")).toHaveLength(5);
+    await render(many, { resume: { ...states.resume!, status: "error", request: 2 } });
+    expect(host.querySelectorAll(".home-spotlight-slide")).toHaveLength(5);
+    await render(many, { resume: { ...states.resume!, request: 3 } });
+    expect(host.querySelectorAll(".home-spotlight-slide")).toHaveLength(6);
+  });
+
+  it("goes on after a tap on its controls, and waits only for the keyboard's focus", async () => {
+    await render(many, states);
+    const next = host.querySelector<HTMLButtonElement>(".home-spotlight-next")!;
+    let keyboard = false;
+    next.matches = ((selector: string) => selector === ":focus-visible" ? keyboard : Element.prototype.matches.call(next, selector)) as typeof next.matches;
+    await act(async () => { next.focus(); next.click(); });
+    expect(activeTitle()).toBe("B");
+    await act(async () => { vi.advanceTimersByTime(SPOTLIGHT_INTERVAL_MS); });
+    expect(activeTitle()).toBe("C");
+    keyboard = true;
+    // The first key press turns the focus a tap left behind into the keyboard's, with no focus event.
+    await act(async () => { vi.advanceTimersByTime(SPOTLIGHT_INTERVAL_MS); });
+    expect(activeTitle()).toBe("C");
+  });
+
+  it("turns the slide on a sideways swipe without opening the title, and leaves edge and downward swipes alone", async () => {
+    const cardActions = await render(many, states);
+    const swipe = async (from: [number, number], to: [number, number]) => {
+      const slide = host.querySelector<HTMLButtonElement>(".home-spotlight-slide.active")!;
+      const send = (type: string, [clientX, clientY]: [number, number]) => {
+        const event = new MouseEvent(type, { bubbles: true, clientX, clientY });
+        Object.assign(event, { pointerType: "touch", isPrimary: true });
+        slide.dispatchEvent(event);
+      };
+      await act(async () => { send("pointerdown", from); send("pointerup", to); slide.click(); });
+    };
+    await swipe([300, 100], [200, 110]);
+    expect(activeTitle()).toBe("B");
+    host.querySelector<HTMLButtonElement>(".home-spotlight-slide.active")!.focus();
+    await swipe([200, 100], [300, 110]);
+    expect(activeTitle()).toBe("A");
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("A");
+    expect(cardActions.open).not.toHaveBeenCalled();
+    // Chrome sends no click after a longer swipe, so the next one may be the keyboard's.
+    const key = new MouseEvent("click", { bubbles: true, detail: 0 });
+    await act(async () => {
+      const slide = host.querySelector<HTMLButtonElement>(".home-spotlight-slide.active")!;
+      for (const [type, clientX] of [["pointerdown", 300], ["pointerup", 200]] as const) {
+        slide.dispatchEvent(Object.assign(new MouseEvent(type, { bubbles: true, clientX, clientY: 100 }), { pointerType: "touch", isPrimary: true }));
+      }
+    });
+    await act(async () => { vi.advanceTimersByTime(1000); host.querySelector(".home-spotlight-slide.active")!.dispatchEvent(key); });
+    expect(cardActions.open).toHaveBeenCalledTimes(1);
+    await swipe([200, 100], [300, 110]);
+    expect(activeTitle()).toBe("A");
+    await swipe([5, 100], [200, 100]);
+    await swipe([200, 100], [250, 300]);
+    expect(activeTitle()).toBe("A");
+    await swipe([200, 100], [201, 100]);
+    expect(cardActions.open).toHaveBeenCalledTimes(4);
+  });
+});

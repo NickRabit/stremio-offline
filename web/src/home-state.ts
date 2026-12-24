@@ -2,6 +2,7 @@ import type { HomeCard, HomeResponse, HomeRowId } from "../../server/src/home";
 import { HOME_ROWS, homeCatalogRowId, homeCatalogSelectionKey, homeRowOrder, parseHomeCatalogRowId } from "../../server/src/home";
 import { catalogTypeTag } from "./catalog-labels";
 import { pinnedCatalog } from "./catalog-picker-model";
+import { redactCards } from "./home-cache";
 import type { Addon } from "./types";
 
 export { HOME_ROWS };
@@ -70,6 +71,17 @@ export type HomeAction =
   | { type: "fail"; rows: readonly HomeRowId[]; request: number }
   | { type: "reset" };
 
+/** A refresh that failed keeps the cards the row had, except those a media server has to confirm
+ *  each time: the stored Home hides the same ones. */
+const failedRow = (row: HomeRowState): HomeRowState => {
+  const items = redactCards(row.items);
+  return { ...row, status: "error", items, ...(row.items.length > 0 && items.length === 0 ? { settled: false } : {}) };
+};
+
+/** The row was empty when it last answered, and the refresh after that failed. */
+export const failedWhileEmpty = (row: HomeRowState | undefined): boolean =>
+  row?.status === "error" && row.settled === true && row.items.length === 0;
+
 export const emptyHomeRows = (): HomeRows => ({});
 
 /** Per-row state machine. A row keeps its cards while a refresh runs, an answer only lands on
@@ -98,12 +110,18 @@ export function homeReducer(state: HomeRows, action: HomeAction): HomeRows {
     const current = next[row];
     if (!current || current.request !== action.request) continue;
     if (action.type === "fail") {
-      next[row] = { ...current, status: "error" };
+      next[row] = failedRow(current);
       continue;
     }
     const answered = action.response.rows[row];
+    // The server no longer lists the row -- a child's list with nothing in it, a row hidden in the settings -- so there is
+    // nothing to draw and nothing went wrong.
+    if (!answered && !action.response.order.some((entry) => entry.id === row)) {
+      next[row] = { status: "ok", items: [], hasMore: false, partial: false, request: current.request, settled: true };
+      continue;
+    }
     if (!answered || answered.status === "error") {
-      next[row] = { ...current, status: "error" };
+      next[row] = failedRow(current);
       continue;
     }
     next[row] = {

@@ -74,9 +74,13 @@ not ask for it, and it is never drawn for a child account.
 - Slides take the cards with a `wide` picture from the flagged rows, one row
   after another, without repeated titles, twelve at most. A flagged add-on
   carousel loads at once instead of waiting to come near the screen.
+- Only the shown picture and its neighbours are fetched. A slide whose picture
+  does not load is left out until its row is answered again.
 - The picture changes every 8 s with a cross-fade. It stands still while the
-  pointer or the focus is on it, while the page is hidden, after Pause, and
+  pointer or the keyboard focus is on it, while the page is hidden, after Pause, and
   under reduced motion. Previous, Next, Pause and a dot per slide are buttons.
+  A phone draws a count instead of the dots, and a sideways swipe turns the slide;
+  a swipe from the edge of the screen stays the system's Back.
 - A click opens the title exactly as its Home card would (`openHomeCard`).
 - On a screen up to 700 px wide it is 190 px tall, so the first row stays in
   view; wider screens get `clamp(220px, 30vw, 420px)`.
@@ -330,6 +334,13 @@ tests when starting that slice, rather than treating it as a blocker.
   when the rows arrive. Continue watching is asked on its own, so a slow resume
   source does not hold back the other rows. Refresh: keep the cards on screen
   with a quiet loading state.
+- A refresh that fails keeps the cards too, with the warning icon and its Try
+  again; what only a media server can confirm is hidden, as in the stored Home. A
+  row that was empty before the failed refresh draws no error line while other
+  rows have cards. Because you watched never draws an error.
+- Home asks for its rows again when somebody comes back to a page left open for
+  more than five minutes, at once when a row had failed, and when a server that
+  stopped answering is back.
 - The start page and the tile size and shapes last seen in the settings are
   remembered in the browser, so a returning visitor sees that page at its final
   size at once instead of a loading screen while settings arrive. A browser
