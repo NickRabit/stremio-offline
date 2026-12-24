@@ -41,20 +41,28 @@ const width = async (page: Page, selector: string) => {
 };
 
 type Row = { width: number; columns: number; slack: number; count: number; half: number };
-/** The first row of a grid: its tile width, how many tiles it holds and the room left after it. */
+/** The first row of a grid: its tile width, how many tiles it holds and the room left after it.
+ *  Found and measured in one evaluation: a list redrawn between two would leave the first tile
+ *  outside the page. */
 const row = async (page: Page, selector: string): Promise<Row> => {
-  await width(page, selector);
-  return page.locator(selector).first().evaluate((first, selector) => {
-    const items = [...document.querySelectorAll(selector)] as HTMLElement[];
-    const top = first.getBoundingClientRect().top;
-    const inRow = items.filter((item) => Math.abs(item.getBoundingClientRect().top - top) < 2);
-    const grid = first.parentElement!;
-    const style = getComputedStyle(grid);
-    const right = grid.getBoundingClientRect().right - parseFloat(style.paddingRight) - parseFloat(style.borderRightWidth);
-    const left = grid.getBoundingClientRect().left + parseFloat(style.paddingLeft) + parseFloat(style.borderLeftWidth);
-    const half = (right - left - parseFloat(style.columnGap)) / 2;
-    return { width: first.getBoundingClientRect().width, columns: inRow.length, slack: right - inRow[inRow.length - 1].getBoundingClientRect().right, count: items.length, half };
-  }, selector);
+  const samples: Row[] = [];
+  await expect.poll(async () => {
+    const sample = await page.evaluate((selector) => {
+      const items = [...document.querySelectorAll<HTMLElement>(selector)];
+      const box = items[0]?.getBoundingClientRect();
+      if (!box?.width) return null;
+      const inRow = items.filter((item) => Math.abs(item.getBoundingClientRect().top - box.top) < 2);
+      const grid = items[0].parentElement!;
+      const style = getComputedStyle(grid);
+      const right = grid.getBoundingClientRect().right - parseFloat(style.paddingRight) - parseFloat(style.borderRightWidth);
+      const left = grid.getBoundingClientRect().left + parseFloat(style.paddingLeft) + parseFloat(style.borderLeftWidth);
+      const half = (right - left - parseFloat(style.columnGap)) / 2;
+      return { width: box.width, columns: inRow.length, slack: right - inRow[inRow.length - 1].getBoundingClientRect().right, count: items.length, half };
+    }, selector);
+    if (sample) samples.push(sample);
+    return samples.length;
+  }, { message: `${selector} is laid out` }).toBeGreaterThan(0);
+  return samples[0];
 };
 
 const expectNear = (grid: Row, step: number, label: string) => {
@@ -78,6 +86,9 @@ const home = async (page: Page) => {
 const catalog = async (page: Page) => {
   await open(page, "Katalog");
   await chooseCatalog(page, /Filmy/, "movie");
+  // The closed picker gives back its history entry a moment later, and that move would cancel the
+  // next navigation. The catalogue itself stands one entry above Home.
+  await expect.poll(() => page.evaluate(() => Number(history.state?.inside ?? 0))).toBe(1);
   return row(page, ".poster-grid .poster-card");
 };
 
