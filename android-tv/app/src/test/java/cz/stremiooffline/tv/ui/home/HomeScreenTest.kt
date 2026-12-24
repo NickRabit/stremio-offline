@@ -25,6 +25,7 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -34,6 +35,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import coil3.ImageLoader
 import coil3.asImage
@@ -803,6 +805,102 @@ class HomeScreenTest {
     token.value = 1
     compose.waitForIdle()
     compose.onNodeWithTag(homeCardTag("d")).assertIsFocused()
+  }
+
+  private fun assertAtRowStart(rowId: String, key: String) {
+    val row = compose.onNodeWithTag(homeRowTag(rowId)).getUnclippedBoundsInRoot()
+    val card = compose.onNodeWithTag(homeCardTag(key)).getUnclippedBoundsInRoot()
+    assertTrue("card $key at ${card.left} is not at the start of the row ${row.left}", card.left >= row.left && card.left - row.left < 40.dp)
+  }
+
+  @Test
+  fun `a film started from another row shows at the start of Continue watching`() {
+    val api = FakeTvApi()
+    val order = order("resume", "recent")
+    val watched = listOf("a", "b", "c", "d", "e", "f", "g", "h").map { resumeFile(it, it) }
+    val recent = row(discovery("film", "tt1"))
+    serve(api, order, mapOf("resume" to row(*watched.toTypedArray()), "recent" to recent))
+    val token = mutableIntStateOf(0)
+    mount(api, refreshToken = token)
+    compose.waitForIdle()
+    compose.onNodeWithTag(homeCardTag("a")).performKeyInput { pressKey(Key.DirectionDown) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(homeCardTag("film")).assertIsFocused()
+
+    serve(api, order, mapOf("resume" to row(resumeFile("new", "new"), *watched.toTypedArray()), "recent" to recent))
+    token.value = 1
+    compose.waitForIdle()
+
+    assertAtRowStart("resume", "new")
+    compose.onNodeWithTag(homeCardTag("film")).assertIsFocused().performKeyInput { pressKey(Key.DirectionUp) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(homeCardTag("new")).assertIsFocused()
+    assertAtRowStart("resume", "new")
+  }
+
+  @Test
+  fun `a row left scrolled starts over once another card comes first`() {
+    val api = FakeTvApi()
+    val order = order("resume", "recent")
+    val watched = listOf("a", "b", "c", "d", "e", "f", "g", "h").map { resumeFile(it, it) }
+    val recent = row(discovery("film", "tt1"))
+    serve(api, order, mapOf("resume" to row(*watched.toTypedArray()), "recent" to recent))
+    val token = mutableIntStateOf(0)
+    mount(api, refreshToken = token)
+    compose.waitForIdle()
+    listOf("a", "b", "c", "d").forEach { key ->
+      compose.onNodeWithTag(homeCardTag(key)).performKeyInput { pressKey(Key.DirectionRight) }
+      compose.waitForIdle()
+    }
+    compose.onNodeWithTag(homeCardTag("e")).performKeyInput { pressKey(Key.DirectionDown) }
+    compose.waitForIdle()
+
+    serve(api, order, mapOf("resume" to row(resumeFile("new", "new"), *watched.toTypedArray()), "recent" to recent))
+    token.value = 1
+    compose.waitForIdle()
+
+    assertAtRowStart("resume", "new")
+    compose.onNodeWithTag(homeCardTag("film")).performKeyInput { pressKey(Key.DirectionUp) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(homeCardTag("new")).assertIsFocused()
+  }
+
+  @Test
+  fun `a film added in front of the focused first card stays in view`() {
+    val api = FakeTvApi()
+    val watched = listOf("a", "b", "c", "d", "e", "f", "g", "h").map { resumeFile(it, it) }
+    serve(api, order("resume"), mapOf("resume" to row(*watched.toTypedArray())))
+    val token = mutableIntStateOf(0)
+    mount(api, refreshToken = token)
+    compose.waitForIdle()
+
+    serve(api, order("resume"), mapOf("resume" to row(resumeFile("new", "new"), *watched.toTypedArray())))
+    token.value = 1
+    compose.waitForIdle()
+
+    compose.onNodeWithTag(homeCardTag("a")).assertIsFocused()
+    assertAtRowStart("resume", "new")
+  }
+
+  @Test
+  fun `a card played from a scrolled row leads the row it moved to the front of`() {
+    val api = FakeTvApi()
+    val keys = listOf("a", "b", "c", "d", "e", "f", "g", "h")
+    serve(api, order("resume"), mapOf("resume" to row(*keys.map { resumeFile(it, it) }.toTypedArray())))
+    val token = mutableIntStateOf(0)
+    mount(api, refreshToken = token)
+    compose.waitForIdle()
+    listOf("a", "b", "c", "d").forEach { key ->
+      compose.onNodeWithTag(homeCardTag(key)).performKeyInput { pressKey(Key.DirectionRight) }
+      compose.waitForIdle()
+    }
+
+    serve(api, order("resume"), mapOf("resume" to row(*(listOf("e") + (keys - "e")).map { resumeFile(it, it) }.toTypedArray())))
+    token.value = 1
+    compose.waitForIdle()
+
+    compose.onNodeWithTag(homeCardTag("e")).assertIsFocused()
+    assertAtRowStart("resume", "e")
   }
 
   @Test

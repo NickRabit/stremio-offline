@@ -165,8 +165,9 @@ export function useHome({ active, account, admin, playerOpen, serverAway = false
 
   // Closing the player may have moved a title along, but only while Home is on screen.
   const wasOpen = useRef(playerOpen);
+  const [visit, setVisit] = useState(0);
   useEffect(() => {
-    if (wasOpen.current && !playerOpen && active && account !== null) full();
+    if (wasOpen.current && !playerOpen && active && account !== null) { setVisit((count) => count + 1); full(); }
     wasOpen.current = playerOpen;
   }, [playerOpen, active, account, full]);
 
@@ -193,5 +194,5 @@ export function useHome({ active, account, admin, playerOpen, serverAway = false
     if (active && account !== null && !playerOpen) full();
   }, [serverAway, active, account, playerOpen, full]);
 
-  return { rows: appliedRows, order: appliedOrder, refresh, reveal };
+  return { rows: appliedRows, order: appliedOrder, visit, refresh, reveal };
 }

@@ -33,13 +33,15 @@ const skeleton = <div className="resume-strip skeleton" aria-hidden="true">{SKEL
 
 /** One media shelf: its heading, its Show all, and either its cards, a first-load skeleton or
  *  its own error line with a retry. A row with nothing in it and no failure is not drawn. */
-export const HomeShelf = memo(function HomeShelf({ row, title, state, shape, actions, resumePlays, onRetry, onShowAll, onShuffle, onVisible, onOpenCatalog }: {
+export const HomeShelf = memo(function HomeShelf({ row, title, state, shape, actions, resumePlays, visit, onRetry, onShowAll, onShuffle, onVisible, onOpenCatalog }: {
   row: HomeRowId;
   title?: string;
   state: HomeRowState | undefined;
   shape: TileShape;
   actions: HomeCardActions;
   resumePlays?: boolean;
+  /** Changes when the player over Home closes, which is a return like the one from a title. */
+  visit?: number;
   onRetry: (row: HomeRowId) => void;
   onShowAll: (target: ShowAllTarget) => void;
   /** The rows the server allows to be reshuffled. */
@@ -67,6 +69,9 @@ export const HomeShelf = memo(function HomeShelf({ row, title, state, shape, act
   // Another first card means the row was arranged anew, and its start is what there is to see.
   const awaited = useRef(places.get(row));
   const restored = useRef<{ first: string; left: number }>(undefined);
+  // Where the strip last stood. The browser's scroll snapping holds on to the card it stood at,
+  // so once a card is put in front of it the element itself no longer tells.
+  const stood = useRef(0);
   const [near, setNear] = useState(false);
   const cards = state?.items.length ?? 0;
   // How many cards a far shelf mounts, and how many get their picture before the shelf is moved.
@@ -90,16 +95,22 @@ export const HomeShelf = memo(function HomeShelf({ row, title, state, shape, act
       // A far shelf draws its first cards only, too few to be moved that far.
       if (!near) { setNear(true); setMoved(true); return; }
       element.scrollLeft = place.left;
-      restored.current = { first, left: element.scrollLeft };
-    } else if (restored.current && restored.current.first !== first) {
-      if (Math.abs(element.scrollLeft - restored.current.left) < 2) element.scrollLeft = 0;
+      stood.current = element.scrollLeft;
+      restored.current = { first, left: stood.current };
+    } else if (restored.current ? restored.current.first !== first : stood.current < 2) {
+      element.scrollLeft = 0;
+      stood.current = 0;
       restored.current = undefined;
     }
     awaited.current = undefined;
   }, [first, near]);
+  useLayoutEffect(() => {
+    if (first && stood.current >= 2) restored.current = { first, left: stood.current };
+  }, [visit]);
   const move = () => { if (!moved) setMoved(true); };
   const scrolled = ({ scrollLeft: left, scrollWidth, clientWidth }: HTMLElement) => {
     move();
+    stood.current = left;
     // A window wide enough for the whole row moves it to its start by itself.
     if (left === 0 && clientWidth > 0 && scrollWidth <= clientWidth) return;
     if (restored.current && Math.abs(left - restored.current.left) >= 2) restored.current = undefined;

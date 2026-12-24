@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -36,6 +37,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -414,6 +416,7 @@ private fun HomeBody(
             },
             onRetry = { onRetry(slot.id) },
             onSize = { rowHeights[slot.id] = it },
+            onStartOver = { cardMemory.remove(slot.id) },
           )
         }
       }
@@ -589,6 +592,14 @@ private fun rowTitle(slot: HomeRowSlot): String {
   return "$title (${typeTag(type)})"
 }
 
+/** Whether the card at [index] is wholly in view while the row stands at its start. */
+private fun LazyListState.fitsFromStart(index: Int): Boolean {
+  val info = layoutInfo
+  val card = info.visibleItemsInfo.firstOrNull()?.size ?: return index == 0
+  val end = info.beforeContentPadding + index * (card + info.mainAxisItemSpacing) + card
+  return end <= info.viewportSize.width
+}
+
 @Composable
 private fun HomeRowView(
   slot: HomeRowSlot,
@@ -601,6 +612,7 @@ private fun HomeRowView(
   onCardClick: (HomeCard) -> Unit,
   onRetry: () -> Unit,
   onSize: (Int) -> Unit,
+  onStartOver: () -> Unit,
 ) {
   Column(
     modifier = Modifier
@@ -634,8 +646,21 @@ private fun HomeRowView(
           Spacer(Modifier.height(6.dp))
         }
         val listState = remember(slot.id) { LazyListState() }
+        // The list holds on to the card it stood at, which hides one put in front of it. Another
+        // first card means the row was arranged anew, and its start is what there is to see.
+        val firstKey = content.items.firstOrNull()?.key
+        val drawnFirst = remember(slot.id) { arrayOf(firstKey) }
+        val startOver = drawnFirst[0] != firstKey &&
+          (!isFocusedRow || Snapshot.withoutReadObservation { listState.fitsFromStart(focusedCardIndex) })
+        SideEffect {
+          if (startOver) {
+            listState.requestScrollToItem(0)
+            if (!isFocusedRow) onStartOver()
+          }
+          drawnFirst[0] = firstKey
+        }
         LaunchedEffect(isFocusedRow, focusedCardIndex) {
-          if (isFocusedRow) listState.animateScrollToItem(focusedCardIndex.coerceAtLeast(0))
+          if (isFocusedRow && !startOver) listState.animateScrollToItem(focusedCardIndex.coerceAtLeast(0))
         }
         LazyRow(
           state = listState,
