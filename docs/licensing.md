@@ -44,8 +44,9 @@ installs keep their Ubuntu licences:
   If a version you received from us is no longer obtainable there, open an
   issue and we will provide its source.
 
-The server's npm dependencies are MIT-licensed and carry their licence files in
-`/app/node_modules`. The web interface's bundled packages are listed
+The server's npm dependencies are MIT-licensed, except `saxes` (ISC), and carry
+their licence files in `/app/node_modules`. `saxes` ships none, so its text is
+kept in `web/licences/saxes.txt` and added to `third-party-licenses.txt`. The web interface's bundled packages are listed
 under [Web interface](#web-interface).
 
 ### Desktop app (macOS)

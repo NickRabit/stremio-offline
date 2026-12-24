@@ -256,6 +256,30 @@ test("one changed match writes exactly one upsert after the debounce", async (t)
   assert.deepEqual(batches[0]![0]!.params, [libA, "meta", "Film.mkv", JSON.stringify(changed)]);
 });
 
+test("a flush says when a change could not be written, and the next one writes it", async (t) => {
+  const fixtureState = await fixture(t);
+  let full = false;
+  const database = new Proxy(fixtureState.database, { get: (target, property) => {
+    if (property === "batch") return async (statements: Statement[]) => {
+      if (full) throw new Error("SQLITE_FULL: database or disk is full");
+      return target.batch(statements);
+    };
+    const value = Reflect.get(target, property, target) as unknown;
+    return typeof value === "function" ? value.bind(target) : value;
+  } });
+  const store = fixtureState.store(database);
+  await store.load();
+  full = true;
+  await store.update(libA, (file) => { file.meta["Film.mkv"] = record("tt1"); });
+  await store.flush();
+  await assert.rejects(store.flushAll(), /could not be committed/);
+  full = false;
+  await store.flushAll();
+  const restarted = fixtureState.store(await fixtureState.reopen());
+  await restarted.load();
+  assert.equal(restarted.meta(libA)["Film.mkv"]?.id, "tt1");
+});
+
 test("a debounced write with no changed rows executes nothing", async (t) => {
   const fixtureState = await fixture(t);
   const batches: Statement[][] = [];
