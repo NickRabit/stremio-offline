@@ -19,6 +19,7 @@ import androidx.tv.material3.Text
 import cz.stremiooffline.tv.R
 import cz.stremiooffline.tv.data.PictureZoomSteps
 import cz.stremiooffline.tv.playback.QualityChoice
+import cz.stremiooffline.tv.playback.Sleep
 import cz.stremiooffline.tv.ui.catalog.PanelOption
 import cz.stremiooffline.tv.ui.catalog.SidePanel
 import cz.stremiooffline.tv.ui.theme.Tokens
@@ -28,6 +29,7 @@ const val TagQualityForceNote = "quality_force_note"
 const val TagSpeedRow = "quality_speed"
 const val TagFillRow = "quality_fill"
 const val TagZoomRow = "quality_zoom"
+const val TagSleepRow = "quality_sleep"
 
 fun qualityRowTag(name: String): String = "quality_row_$name"
 
@@ -51,7 +53,7 @@ private fun originalLabel(limit: Int?): String =
   else stringResource(R.string.player_quality_auto_limited, limit.toString())
 
 /**
- * The Quality panel: the playback speed, Fill screen, the server's own choice, three real
+ * The Quality panel: the playback speed, Fill screen, zoom, the sleep timer, the server's own choice, three real
  * transcodes, and the forced conversion for when the picture or the sound plays badly. The ticked
  * row is re-derived from the answered descriptor by the caller.
  */
@@ -76,6 +78,10 @@ fun PlayerQualityPanel(
   zoom: Int = PictureZoomSteps.OFF,
   onZoomStep: (Int) -> Unit = {},
   onZoomCycle: () -> Unit = {},
+  sleep: Sleep? = null,
+  /** Null while the timer is not this viewer's to set. */
+  onSleepStep: ((Int) -> Unit)? = {},
+  onSleepCycle: () -> Unit = {},
   /** The server's away-from-home cap. Rows above it stay selectable, so focus never skips a row,
    *  but say that the server plays them at the cap. */
   limit: Int? = null,
@@ -145,6 +151,23 @@ fun PlayerQualityPanel(
             else -> return@onPreviewKeyEvent false
           }
           if (event.type == KeyEventType.KeyDown) onZoomStep(step)
+          true
+        },
+    )
+    if (onSleepStep != null) PanelOption(
+      text = stringResource(R.string.player_sleep),
+      supportingText = "${sleepText(sleep) ?: stringResource(R.string.player_sleep_off)} · ${stringResource(R.string.player_sleep_note)}",
+      selected = sleep != null,
+      onClick = onSleepCycle,
+      modifier = Modifier
+        .testTag(TagSleepRow)
+        .onPreviewKeyEvent { event ->
+          val step = when (event.key) {
+            Key.DirectionLeft -> -1
+            Key.DirectionRight -> 1
+            else -> return@onPreviewKeyEvent false
+          }
+          if (event.type == KeyEventType.KeyDown) onSleepStep(step)
           true
         },
     )

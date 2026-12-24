@@ -70,9 +70,10 @@ const val TAG_OVERLAY_ROOT = "overlay_root"
 const val TAG_OVERLAY_SEEK_KEPT = "overlay_seek_kept"
 const val TAG_OVERLAY_TRACK_KEPT = "overlay_track_kept"
 const val TAG_OVERLAY_SOURCE_KEPT = "overlay_source_kept"
+const val TAG_OVERLAY_SLEPT = "overlay_slept"
 const val TAG_PLAYER_SKIP = "player_skip"
 
-private enum class KeptNotice { Seek, Track, Source }
+private enum class KeptNotice { Seek, Track, Source, Slept }
 
 /**
  * The player overlay without an ExoPlayer: it owns the OSD visibility state, the 5 s auto-hide,
@@ -147,6 +148,9 @@ fun PlayerOverlayShell(
   subtitleLook: SubtitleLook = DEFAULT_SUBTITLE_LOOK,
   /** The speed the player really runs at, for the OSD's badge and Ends at. */
   speed: Float = 1f,
+  /** When the sleep timer stops the film, and whether it has: the reason stays with the pause. */
+  sleepsAt: String? = null,
+  slept: Boolean = false,
   /** Panels and the next-episode card: drawn above the OSD, over the picture they cover. */
   topLayer: @Composable () -> Unit = {},
   content: @Composable () -> Unit,
@@ -406,6 +410,7 @@ fun PlayerOverlayShell(
         diagnosticsFocus = diagnosticsFocus,
         party = party,
         speed = speed,
+        sleepsAt = sleepsAt,
       )
     }
 
@@ -444,13 +449,14 @@ fun PlayerOverlayShell(
     if (waiting && bubbleText == null) Box(Modifier.fillMaxSize().testTag(TAG_OVERLAY_WAITING), contentAlignment = Alignment.Center) { Spinner() }
     if ((stripShown || previewing) && !controls && !modal) SeekStrip(position = shownPosition, duration = duration)
 
-    keptNotice?.let { notice ->
+    (keptNotice ?: KeptNotice.Slept.takeIf { slept })?.let { notice ->
       Text(
         stringResource(
           when (notice) {
             KeptNotice.Track -> R.string.player_track_kept
             KeptNotice.Source -> R.string.player_source_kept
             KeptNotice.Seek -> R.string.player_seek_restored
+            KeptNotice.Slept -> R.string.player_slept
           },
         ),
         color = Tokens.Text,
@@ -463,6 +469,7 @@ fun PlayerOverlayShell(
               KeptNotice.Track -> TAG_OVERLAY_TRACK_KEPT
               KeptNotice.Source -> TAG_OVERLAY_SOURCE_KEPT
               KeptNotice.Seek -> TAG_OVERLAY_SEEK_KEPT
+              KeptNotice.Slept -> TAG_OVERLAY_SLEPT
             },
           )
           .background(Tokens.Bg.copy(alpha = 0.7f), RoundedCornerShape(999.dp))

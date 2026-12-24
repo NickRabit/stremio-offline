@@ -562,10 +562,31 @@ fun PlayerScreen(
     }
   }
 
+  val sleep = rememberPlayerSleep(together = seat.party != null, clock = clock) { timer ->
+    if (nextCard) {
+      nextCard = false
+      upNextTrigger.dismiss()
+      reclaimFocus++
+    }
+    when {
+      // The TV sleeps already, and comes back paused.
+      parked -> Unit
+      ended && !advancing && !stillAsk -> leave()
+      // A film that asks whether anybody is there, or has failed, stays as it is.
+      stillAsk || state.error != null -> Unit
+      else -> {
+        timer.hold(said = wantsPlay || resumeAfterSwitch || advancing)
+        wantsPlay = false
+        exoPlayer.pause()
+      }
+    }
+  }
+
   // The remote's play key answers the question, so the ten-minute wait never closes a title
   // someone is watching: at the end it means "go on" and starts the next title, before the end
   // it resumes this one.
   LaunchedEffect(wantsPlay) {
+    if (wantsPlay) sleep.played()
     if (!wantsPlay || !stillAsk) return@LaunchedEffect
     stillAsk = false
     if (ended && offeredNext != null) askNext() else upNextTrigger.dismiss()
@@ -1030,7 +1051,7 @@ fun PlayerScreen(
       if (resumeAfterSwitch) exoPlayer.pause()
     } else if (resumeAfterSwitch) {
       resumeAfterSwitch = false
-      if (state.started && state.error == null && !seat.holds) exoPlayer.play()
+      if (state.started && state.error == null && !seat.holds && !sleep.held) exoPlayer.play()
     }
   }
 
@@ -1095,7 +1116,10 @@ fun PlayerScreen(
     next = offeredNext?.title,
     waiting = advancing,
     ended = ended,
-    onInput = stillWatching::noteInput,
+    onInput = {
+      stillWatching.noteInput()
+      sleep.noteInput()
+    },
     onSeek = {
       steered = it
       timelinePosition = controller.shownPosition
@@ -1136,7 +1160,9 @@ fun PlayerScreen(
     val target = playerStartAt ?: state.target
     exoPlayer.seekTo(playerStartMs(target, state))
     playerStartAt = null
-    if (startPaused || !moved || seat.holds) exoPlayer.playWhenReady = !startPaused && !seat.holds
+    if (startPaused || !moved || seat.holds || sleep.held) {
+      exoPlayer.playWhenReady = !startPaused && !seat.holds && !sleep.held
+    }
     startPaused = false
     seat.applied = state.revision
     applyTracks()
@@ -1264,6 +1290,10 @@ fun PlayerScreen(
       reclaimFocus++
     }
     if (!ended || advancing || state.error != null || seat.waitsForHost) return@LaunchedEffect
+    if (sleep.atEnd) {
+      leave()
+      return@LaunchedEffect
+    }
     when (endAction(offeredNext != null, nextPending)) {
       EndAction.OfferNext -> offerNext()
       EndAction.Wait -> Unit
@@ -1295,7 +1325,7 @@ fun PlayerScreen(
       controller.seekTo(segment.range.end)
     }
     val nextPoint = upNextPoint(settings.upNextAt, state.duration, segments?.outro)
-    if (!stillAsk && upNextTrigger.observe(position, nextPoint, playing && offeredNext != null)) offerNext()
+    if (!stillAsk && upNextTrigger.observe(position, nextPoint, playing && offeredNext != null) && !sleep.atEnd) offerNext()
     previousPosition = position
   }
 
@@ -1648,9 +1678,13 @@ fun PlayerScreen(
     subtitleLook = subtitleLook ?: DEFAULT_SUBTITLE_LOOK,
     party = partyButton(seat, position, state.started),
     speed = if (seat.party == null) speed.effective else 1f,
+    sleepsAt = sleepText(sleep.timer),
+    slept = sleep.slept,
+    showControls = sleep.fired,
     modifier = Modifier.onPreviewKeyEvent { event ->
       if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
       stillWatching.noteInput()
+      sleep.noteInput()
       seat.mediaKey(event.key) ?: mediaKey(event.key, exoPlayer, playing, onExit) ?: false
     },
     topLayer = {
@@ -1804,6 +1838,9 @@ fun PlayerScreen(
           zoom = pictureZoom.percent,
           onZoomStep = pictureZoom::step,
           onZoomCycle = pictureZoom::cycle,
+          sleep = sleep.timer,
+          onSleepStep = if (seat.party == null) sleep::step else null,
+          onSleepCycle = sleep::cycle,
         )
       }
 
