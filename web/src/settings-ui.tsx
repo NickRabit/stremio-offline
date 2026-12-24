@@ -1,5 +1,5 @@
 import { createContext, useContext, type ReactNode, type SyntheticEvent } from "react";
-import { localeTag } from "./i18n";
+import { localeTag, t } from "./i18n";
 
 const DECIMALS = new Map<string, Intl.NumberFormat>();
 /** A number as the interface language writes it: 6.0 in English, 6,0 in Czech. */
@@ -30,6 +30,14 @@ export function SettingsSectionHead({ icon, title, text, keepLead = false }: { i
   const sectionTitle = useContext(SettingsSectionTitle);
   if (sectionTitle !== null && title === sectionTitle) return keepLead && text ? <p className="settings-card-lead">{text}</p> : null;
   return <div className="settings-section-head"><i>{icon}</i><span><strong>{title}</strong>{text && <small>{text}</small>}</span></div>;
+}
+
+/** Stands in for a section whose data are not here: without it a slow or failed read leaves an
+ *  empty card that says nothing and offers no way on. */
+export function SettingsLoad({ failed, onRetry }: { failed: boolean; onRetry: () => void }) {
+  if (!failed) return <p className="identify-hint" role="status">{t("common.loading")}</p>;
+  return <div className="settings-load"><p className="identify-hint" role="alert">{t("settings.loadFailed")}</p>
+    <button type="button" onClick={onRetry}>{t("common.retry")}</button></div>;
 }
 
 export function SettingControl({ title, text, children }: { title: string; text?: string; children: ReactNode }) {

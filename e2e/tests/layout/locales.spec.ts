@@ -6,7 +6,7 @@ test.afterEach(async ({ page }) => {
 });
 
 const locales = [
-  { code: "sk", tag: "sk-SK", home: "Domov", more: "Viac", nav: ["Katalóg", "Knižnica", "Sledované", "Stiahnuté", "Nastavenia", "Štatistiky"] },
+  { code: "sk", tag: "sk-SK", home: "Domov", more: "Viac", nav: ["Katalóg", "Knižnica", "Sledované", "Sťahovanie", "Nastavenia", "Štatistiky"] },
   { code: "de", tag: "de-DE", home: "Startseite", more: "Mehr", nav: ["Katalog", "Bibliothek", "Gefolgt", "Downloads", "Einstellungen", "Statistiken"] },
   { code: "es", tag: "es-ES", home: "Inicio", more: "Más", nav: ["Catálogo", "Biblioteca", "Siguiendo", "Descargas", "Configuración", "Estadísticas"] },
   { code: "fr", tag: "fr-FR", home: "Accueil", more: "Plus", nav: ["Catalogue", "Bibliothèque", "Suivis", "Téléch.", "Paramètres", "Statistiques"] },

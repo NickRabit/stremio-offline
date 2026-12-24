@@ -12,7 +12,7 @@ import {
   subscribeThisBrowser,
   unsubscribeThisBrowser,
 } from "./push-subscription";
-import { SettingControl, SettingsSectionHead } from "./settings-ui";
+import { SettingsLoad, SettingControl, SettingsSectionHead } from "./settings-ui";
 import type {
   NotificationAdminView,
   NotificationDestination,
@@ -54,6 +54,8 @@ function useLatest<T>(value: T) {
 
 export function NotificationSettings({ restricted = false, onNotify, onError }: AccountProps) {
   const [view, setView] = useState<NotificationSettingsView | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   const [browserEndpoint, setBrowserEndpoint] = useState<string | null>(null);
   const [browserSubscriptionEndpoint, setBrowserSubscriptionEndpoint] = useState<string | null>(null);
@@ -64,12 +66,13 @@ export function NotificationSettings({ restricted = false, onNotify, onError }: 
   useEffect(() => {
     if (restricted) return;
     let active = true;
+    setFailed(false);
     void api.notificationSettings().then(
       (next) => { if (active) setView(next); },
-      (error) => { if (active) reportError.current(error); },
+      (error) => { if (active) { setFailed(true); reportError.current(error); } },
     );
     return () => { active = false; };
-  }, [reportError, restricted]);
+  }, [attempt, reportError, restricted]);
 
   useEffect(() => {
     if (view?.prefs.quiet) setQuietTimes(view.prefs.quiet);
@@ -104,7 +107,10 @@ export function NotificationSettings({ restricted = false, onNotify, onError }: 
     return () => { active = false; };
   }, [view?.channels.push]);
 
-  if (restricted || !view) return null;
+  if (restricted) return null;
+  if (!view) return <section className="panel settings-section">
+    <SettingsLoad failed={failed} onRetry={() => setAttempt((count) => count + 1)}/>
+  </section>;
 
   const ntfy = view.destinations.find((destination) => destination.kind === "ntfy");
   const showNtfy = view.channels.ntfy || Boolean(ntfy);
@@ -373,6 +379,8 @@ export function NotificationSettings({ restricted = false, onNotify, onError }: 
 
 export function NotificationChannelSettings({ restricted = false, onNotify, onError }: AccountProps) {
   const [view, setView] = useState<NotificationAdminView | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   // null while nothing is typed: the field then shows the address the server confirmed.
   const [serverDraft, setServerDraft] = useState<string | null>(null);
@@ -390,14 +398,18 @@ export function NotificationChannelSettings({ restricted = false, onNotify, onEr
   useEffect(() => {
     if (restricted) return;
     let active = true;
+    setFailed(false);
     void api.notificationAdmin().then(
       (next) => { if (active) acceptView(next); },
-      (error) => { if (active) reportError.current(error); },
+      (error) => { if (active) { setFailed(true); reportError.current(error); } },
     );
     return () => { active = false; };
-  }, [acceptView, reportError, restricted]);
+  }, [acceptView, attempt, reportError, restricted]);
 
-  if (restricted || !view) return null;
+  if (restricted) return null;
+  if (!view) return <section className="panel settings-section">
+    <SettingsLoad failed={failed} onRetry={() => setAttempt((count) => count + 1)}/>
+  </section>;
 
   const server = serverDraft ?? view.ntfy.server;
   const save = async (patch: Parameters<typeof api.updateNotificationAdmin>[0]) => {

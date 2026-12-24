@@ -142,6 +142,28 @@ class CatalogRemoteSourcesTest {
   }
 
   @Test
+  fun `a media server's copy plays although an addon answer was lost`() {
+    val api = FakeTvApi()
+    api.settingsValue = settings()
+    api.remoteLibrariesValue = listOf(RemoteLibraryDto(id = "rlibA", name = "Filmy", provider = "jellyfin"))
+    api.remoteMatchValues["rlibA|movie|tt1"] = listOf(remoteStream("a1", "rlibA"))
+    api.streamSourcesValues["movie:tt1"] = listOf(StreamSourceDto("alpha", "Alpha"))
+    api.streamsAway = true
+    val played = mutableListOf<String?>()
+    compose.setContent {
+      CatalogDetailScreen(api = api, args = movieArgs(), imageUrl = { null }, onPlay = { played += it.sourceId }, onBack = {})
+    }
+    compose.waitUntil(5_000) { api.remoteMatchRequests.isNotEmpty() }
+    compose.waitForIdle()
+    openSources()
+    compose.onNodeWithTag(sourceRowTag(0)).performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+    press(Key.DirectionCenter)
+    compose.onNodeWithTag(TagCatalogPrimary).performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+    press(Key.DirectionCenter)
+    assertEquals(listOf<String?>("a1"), played)
+  }
+
+  @Test
   fun `the external retry re-reads the remote groups without re-running the addon list`() {
     val api = FakeTvApi()
     api.settingsValue = settings()

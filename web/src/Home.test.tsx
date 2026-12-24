@@ -165,6 +165,16 @@ describe("Home", () => {
     expect(row("confirm")).toBeNull();
   });
 
+  it("sends a child with an empty Home to the library, and offers the way to nobody else", async () => {
+    const props = await render({ onOpenLibrary: vi.fn() }, true);
+    const button = host.querySelector<HTMLButtonElement>(".empty button")!;
+    expect(button.textContent).toBe("Library");
+    await click(button);
+    expect(props.onOpenLibrary).toHaveBeenCalledOnce();
+    await render({ onOpenLibrary: vi.fn() });
+    expect(host.querySelector(".empty button")).toBeNull();
+  });
+
   it("draws the spotlight only for a flagged order entry and never for a child", async () => {
     const wide = { ...discoveryCard(), wide: "wide.jpg" };
     const rows = allEmpty({ [catalogRow]: rowState({ items: [wide] }) });

@@ -65,8 +65,8 @@
   <string name="tv_forget_progress">Забыть прогресс</string>
   <string name="tv_forget_title">Убрать из «Продолжить просмотр»?</string>
   <string name="tv_forget_remove">Убрать</string>
-  <string name="tv_back10">10 секунд назад</string>
-  <string name="tv_forward10">10 секунд вперёд</string>
+  <string name="tv_back10">Назад на 10 секунд</string>
+  <string name="tv_forward10">Вперёд на 10 секунд</string>
   <string name="tv_pause">Пауза</string>
   <string name="tv_path_direct">Прямое воспроизведение · сервер ничего не преобразует</string>
   <string name="tv_path_audio">Remux · сервер преобразует только звук</string>
@@ -94,13 +94,13 @@
   <string name="catalog_genre">Жанр</string>
   <string name="catalog_type">Тип</string>
   <string name="catalog_all_genres">Все</string>
-  <string name="catalog_all_addons">все дополнения</string>
+  <string name="catalog_all_addons">во всех дополнениях</string>
   <string name="catalog_all_catalogs">Все каталоги</string>
   <string name="catalog_only_when_picked">Поиск только при выборе</string>
   <string name="catalog_search_scope">Где искать</string>
   <string name="catalog_search_scope_in">в</string>
   <string name="sources_heading">Источники</string>
-  <string name="sources_none">Ни один активный исходный аддон не имеет потока для этого заголовка.</string>
+  <string name="sources_none">Ни один активный аддон-источник не предлагает поток для этого фильма или сериала.</string>
   <string name="sources_local_badge">Локальный</string>
   <string name="sources_local_hint">Уже в вашей библиотеке — воспроизводится с диска сервера</string>
   <string name="sources_addon">Аддон</string>
@@ -126,7 +126,7 @@
   <string name="sources_codec_av1">AV1</string>
   <string name="sources_range_hdr">HDR</string>
   <string name="sources_range_dolby_vision">Dolby Vision</string>
-  <string name="sources_sort_largest">Самый большой первый</string>
+  <string name="sources_sort_largest">Сначала самые большие</string>
   <string name="sources_sort_smallest">Сначала самый маленький</string>
   <string name="sources_sort_addon">По приоритету аддонов</string>
   <string name="auth_language">Язык</string>
@@ -219,7 +219,7 @@
   <string name="tv_downloads_load_error">Не удалось загрузить данные о загрузках.</string>
   <string name="tv_downloads_failed_other">Загрузка не удалась. Подробности — в веб-интерфейсе.</string>
   <string name="catalog_type_movie">фильм</string>
-  <string name="catalog_type_series">серия</string>
+  <string name="catalog_type_series">сериал</string>
   <string name="favorites_title">Избранное</string>
   <string name="favorites_filter_all">Все</string>
   <string name="favorites_filter_movies">Фильмы</string>
@@ -273,7 +273,7 @@
   <string name="player_subtitles">Субтитры</string>
   <string name="player_subtitles_off">Выкл.</string>
   <string name="player_subtitle_delay">Время субтитров</string>
-  <string name="player_subtitle_in_step">в шаге</string>
+  <string name="player_subtitle_in_step">синхронизированы</string>
   <string name="player_subtitle_sync_measuring">Синхронизация субтитров…</string>
   <string name="player_subtitle_sync_shifted">Синхронизировано автоматически: %1$s</string>
   <string name="player_subtitle_sync_in_step">Уже синхронизированы</string>
@@ -329,7 +329,7 @@
   <string name="settings_subtitle_auto_sync">Автоматическая синхронизация субтитров</string>
   <string name="settings_subtitle_auto_sync_hint">Один раз сравнивает субтитры со звуком фильма из вашей библиотеки и сдвигает их, когда уверен в результате. Серверу нужно до минуты на одни субтитры.</string>
   <string name="player_subtitles_more_languages">Другие языки…</string>
-  <string name="settings_stream_sort">Исходный порядок по умолчанию</string>
+  <string name="settings_stream_sort">Порядок источников по умолчанию</string>
   <string name="settings_default_rules_hint">«Рекомендуется» сортирует источники по этим правилам, а «Воспроизвести» выбирает первый подходящий.</string>
   <string name="settings_stream_sort_device">На этом устройстве</string>
   <string name="settings_stream_sort_device_hint">Только для воспроизведения на этом устройстве. Загрузки следуют настройкам аккаунта.</string>
@@ -534,7 +534,7 @@
   <string name="tv_download_from_episode">С этой серии</string>
   <string name="tv_download_all_episodes">Все серии</string>
   <string name="episodes_specials">Специальные эпизоды</string>
-  <string name="bulk_title">Скачать серию</string>
+  <string name="bulk_title">Скачать сериал</string>
   <string name="bulk_title_movie">Загрузка фильма</string>
   <string name="bulk_title_episode">Загрузка эпизода</string>
   <string name="bulk_add">Добавить в очередь</string>
@@ -612,7 +612,7 @@
   <string name="rules_summary_join">%1$s · %2$s</string>
   <string name="save_adding">Добавление…</string>
   <string name="save_target_default_library">Библиотека по умолчанию</string>
-  <string name="save_target_no_library">Ни одна библиотека, в которую вы можете писать, не имеет такого названия.</string>
+  <string name="save_target_no_library">Ни одна доступная для записи библиотека не принимает материалы такого типа.</string>
   <plurals name="episodes_bulk_added">
     <item quantity="one">В очередь добавлена %1$s серия.</item>
     <item quantity="few">В очередь добавлено %1$s серии.</item>
@@ -677,7 +677,7 @@
   <string name="err_media_server_format_unknown">Медиасервер не указал поддерживаемый формат исходного файла.</string>
   <string name="sources_load_addons">Источники из аддонов</string>
   <string name="sources_load_provider">Загрузить источники</string>
-  <string name="sources_no_addon_providers">Ни один аддон не предлагает источники для этого заголовка.</string>
+  <string name="sources_no_addon_providers">Ни один аддон не предлагает источники для этого фильма или сериала.</string>
   <string name="tv_global_search_title">Искать везде</string>
   <string name="tv_global_search_hint">Ищите в каталогах и библиотеках. Нажмите OK, чтобы начать поиск.</string>
   <string name="tv_global_search_library_hint">Ищите в этой библиотеке. Нажмите OK, чтобы начать поиск.</string>
