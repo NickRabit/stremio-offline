@@ -21,6 +21,8 @@ describe("queue drain notice", () => {
   it("counts only failures that happened", () => {
     expect(queueDrainNotice({ ...drain(), failed: 0 }, "alice", { current: null }, localStorage))
       .toBe("The download queue has finished: 2 downloaded.");
+    expect(queueDrainNotice({ ...drain(), id: "drain-2", failed: 0, paused: 3 }, "alice", { current: null }, localStorage))
+      .toBe("The download queue has finished: 2 downloaded, 3 still paused.");
   });
 
   it("notifies once for a drain and remembers it across a reload", () => {

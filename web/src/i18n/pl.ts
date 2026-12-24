@@ -1435,6 +1435,7 @@ export const pl: Catalog = {
   "downloads.queueFinishedAll": "Kolejka pobierania zakończyła pracę: pobrano {completed}.",
   "downloads.queueFinished": "Kolejka pobierania zakończyła pracę: pobrano {completed}, nie udało się {failed}.",
   "downloads.queueFinishedWithPaused": "Kolejka pobierania zakończyła pracę: pobrano {completed}, nie udało się {failed}, {paused} nadal wstrzymanych.",
+  "downloads.queueFinishedOnlyPaused": "Kolejka pobierania zakończyła pracę: pobrano {completed}, {paused} nadal wstrzymanych.",
   "downloads.waitingForWindow": "Czeka na okno czasowe pobierania.",
   "downloads.downloadNow": "Pobierz teraz",
   "download.pausedNoPermission": "Wstrzymano: pozwolenie na pobieranie zniknęło.",

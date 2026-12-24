@@ -1433,6 +1433,7 @@ export const it: Catalog = {
   "downloads.queueFinishedAll": "La coda dei download è terminata: {completed} scaricati.",
   "downloads.queueFinished": "La coda dei download è terminata: {completed} scaricati, {failed} non riusciti.",
   "downloads.queueFinishedWithPaused": "La coda dei download è terminata: {completed} scaricati, {failed} non riusciti, {paused} ancora in pausa.",
+  "downloads.queueFinishedOnlyPaused": "La coda dei download è terminata: {completed} scaricati, {paused} ancora in pausa.",
   "downloads.waitingForWindow": "In attesa della fascia oraria dei download.",
   "downloads.downloadNow": "Scarica ora",
   "download.pausedNoPermission": "In pausa: l'autorizzazione per questo download è scomparsa.",

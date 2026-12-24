@@ -1433,6 +1433,7 @@ export const es: Catalog = {
   "downloads.queueFinishedAll": "La cola de descargas ha terminado: {completed} descargadas.",
   "downloads.queueFinished": "La cola de descargas ha terminado: {completed} descargadas, {failed} fallidas.",
   "downloads.queueFinishedWithPaused": "La cola de descargas ha terminado: {completed} descargadas, {failed} fallidas, {paused} aún en pausa.",
+  "downloads.queueFinishedOnlyPaused": "La cola de descargas ha terminado: {completed} descargadas, {paused} aún en pausa.",
   "downloads.waitingForWindow": "Espera a la ventana de descargas.",
   "downloads.downloadNow": "Descargar ahora",
   "download.pausedNoPermission": "En pausa: el permiso para esta descarga ya no existe.",

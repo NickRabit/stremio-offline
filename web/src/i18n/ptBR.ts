@@ -1433,6 +1433,7 @@ export const ptBR: Catalog = {
   "downloads.queueFinishedAll": "A fila de downloads terminou: {completed} baixados.",
   "downloads.queueFinished": "A fila de downloads terminou: {completed} baixados, {failed} falharam.",
   "downloads.queueFinishedWithPaused": "A fila de downloads terminou: {completed} baixados, {failed} falharam, {paused} ainda pausados.",
+  "downloads.queueFinishedOnlyPaused": "A fila de downloads terminou: {completed} baixados, {paused} ainda pausados.",
   "downloads.waitingForWindow": "Aguarda a janela de downloads.",
   "downloads.downloadNow": "Baixar agora",
   "download.pausedNoPermission": "Pausado: a permissão para este download desapareceu.",

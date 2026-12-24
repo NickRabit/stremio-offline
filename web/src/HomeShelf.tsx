@@ -102,6 +102,7 @@ export const HomeShelf = memo(function HomeShelf({ row, title, state, shape, act
     move();
     // A window wide enough for the whole row moves it to its start by itself.
     if (left === 0 && clientWidth > 0 && scrollWidth <= clientWidth) return;
+    if (restored.current && Math.abs(left - restored.current.left) >= 2) restored.current = undefined;
     if (left > 0 && first) places.set(row, { first, left });
     else places.delete(row);
   };

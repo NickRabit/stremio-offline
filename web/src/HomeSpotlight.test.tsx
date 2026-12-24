@@ -82,9 +82,15 @@ describe("HomeSpotlight", () => {
     await act(async () => { host.querySelector<HTMLButtonElement>(".home-spotlight-next")!.click(); });
     await act(async () => { host.querySelector<HTMLButtonElement>(".home-spotlight-slide.active")!.click(); });
     await act(async () => { root.render(null); });
-    await render(rows, { ...states, "catalog:addon:movie:top": row([], "loading") });
+    const slow: HomeRowId[] = ["favorites", ...rows, "recent"];
+    const rest: HomeRows = { ...states, recent: row([card("Fourth", "fourth.jpg")]), "catalog:addon:movie:top": row([], "loading") };
+    await render(slow, { ...rest, favorites: row([], "loading") });
     expect(activeTitle()).toBe("First");
-    await render(rows, states);
+    await render(slow, { ...rest, favorites: row([card("Zero", "zero.jpg")]) });
+    expect(activeTitle(), "a slide that arrives before it must not replace the one shown").toBe("First");
+    await act(async () => { await vi.advanceTimersByTimeAsync(SPOTLIGHT_INTERVAL_MS); });
+    expect(activeTitle()).toBe("First");
+    await render(slow, { ...rest, ...states, favorites: row([card("Zero", "zero.jpg")]) });
     expect(activeTitle()).toBe("Second");
   });
 

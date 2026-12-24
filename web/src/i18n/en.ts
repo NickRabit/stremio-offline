@@ -1505,6 +1505,7 @@ export const en = {
   "downloads.queueFinishedAll": "The download queue has finished: {completed} downloaded.",
   "downloads.queueFinished": "The download queue has finished: {completed} downloaded, {failed} failed.",
   "downloads.queueFinishedWithPaused": "The download queue has finished: {completed} downloaded, {failed} failed, {paused} still paused.",
+  "downloads.queueFinishedOnlyPaused": "The download queue has finished: {completed} downloaded, {paused} still paused.",
   "downloads.waitingForWindow": "Waits for the download window.",
   "downloads.downloadNow": "Download now",
   "download.pausedNoPermission": "Paused: the permission for this download is gone.",

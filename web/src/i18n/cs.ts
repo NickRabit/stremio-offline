@@ -1504,6 +1504,7 @@ export const cs: Catalog = {
   "downloads.queueFinishedAll": "Fronta stahování doběhla: staženo {completed}.",
   "downloads.queueFinished": "Fronta stahování doběhla: staženo {completed}, nepovedlo se {failed}.",
   "downloads.queueFinishedWithPaused": "Fronta stahování doběhla: staženo {completed}, nepovedlo se {failed}, pozastaveno {paused}.",
+  "downloads.queueFinishedOnlyPaused": "Fronta stahování doběhla: staženo {completed}, pozastaveno {paused}.",
   "downloads.waitingForWindow": "Čeká na časové okno pro stahování.",
   "downloads.downloadNow": "Stáhnout hned",
   "download.pausedNoPermission": "Pozastaveno: oprávnění pro toto stahování zmizelo.",

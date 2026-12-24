@@ -76,8 +76,9 @@ describe("HomeShelf", () => {
     scrollTo(900);
     comeBack("completed", state(...films));
     scrollTo(400);
+    scrollTo(900);
     render("completed", anew);
-    expect(strip().scrollLeft).toBe(400);
+    expect(strip().scrollLeft).toBe(900);
   });
 
   it("forgets the place when the viewer returned to the start", () => {

@@ -1435,6 +1435,7 @@ export const ru: Catalog = {
   "downloads.queueFinishedAll": "Очередь загрузок завершена: загружено {completed}.",
   "downloads.queueFinished": "Очередь загрузок завершена: загружено {completed}, не удалось {failed}.",
   "downloads.queueFinishedWithPaused": "Очередь загрузок завершена: загружено {completed}, не удалось {failed}, {paused} всё ещё приостановлено.",
+  "downloads.queueFinishedOnlyPaused": "Очередь загрузок завершена: загружено {completed}, {paused} всё ещё приостановлено.",
   "downloads.waitingForWindow": "Ожидает окна времени для загрузок.",
   "downloads.downloadNow": "Скачать сейчас",
   "download.pausedNoPermission": "Приостановлено: разрешение на эту загрузку пропало.",

@@ -1435,6 +1435,7 @@ export const sk: Catalog = {
   "downloads.queueFinishedAll": "Fronta sťahovania skončila: stiahnuté {completed}.",
   "downloads.queueFinished": "Fronta sťahovania skončila: stiahnuté {completed}, neúspešné {failed}.",
   "downloads.queueFinishedWithPaused": "Fronta sťahovania skončila: stiahnuté {completed}, neúspešné {failed}, {paused} stále pozastavených.",
+  "downloads.queueFinishedOnlyPaused": "Fronta sťahovania skončila: stiahnuté {completed}, {paused} stále pozastavených.",
   "downloads.waitingForWindow": "Čaká na časové okno na sťahovanie.",
   "downloads.downloadNow": "Stiahnuť teraz",
   "download.pausedNoPermission": "Pozastavené: povolenie na toto sťahovanie je preč.",

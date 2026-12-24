@@ -1433,6 +1433,7 @@ export const de: Catalog = {
   "downloads.queueFinishedAll": "Die Download-Warteschlange ist fertig: {completed} heruntergeladen.",
   "downloads.queueFinished": "Die Download-Warteschlange ist fertig: {completed} heruntergeladen, {failed} fehlgeschlagen.",
   "downloads.queueFinishedWithPaused": "Die Download-Warteschlange ist fertig: {completed} heruntergeladen, {failed} fehlgeschlagen, {paused} weiterhin pausiert.",
+  "downloads.queueFinishedOnlyPaused": "Die Download-Warteschlange ist fertig: {completed} heruntergeladen, {paused} weiterhin pausiert.",
   "downloads.waitingForWindow": "Wartet auf das Download-Zeitfenster.",
   "downloads.downloadNow": "Jetzt herunterladen",
   "download.pausedNoPermission": "Angehalten: Die Berechtigung für diesen Download ist weg.",

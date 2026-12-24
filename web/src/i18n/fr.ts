@@ -1433,6 +1433,7 @@ export const fr: Catalog = {
   "downloads.queueFinishedAll": "La file de téléchargement est terminée : {completed} téléchargés.",
   "downloads.queueFinished": "La file de téléchargement est terminée : {completed} téléchargés, {failed} échoués.",
   "downloads.queueFinishedWithPaused": "La file de téléchargement est terminée : {completed} téléchargés, {failed} échoués, {paused} toujours en pause.",
+  "downloads.queueFinishedOnlyPaused": "La file de téléchargement est terminée : {completed} téléchargés, {paused} toujours en pause.",
   "downloads.waitingForWindow": "En attente de la plage horaire de téléchargement.",
   "downloads.downloadNow": "Télécharger maintenant",
   "download.pausedNoPermission": "En pause : l'autorisation pour ce téléchargement a disparu.",

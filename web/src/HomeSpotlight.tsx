@@ -31,11 +31,18 @@ export function HomeSpotlight({ rows, states, actions, resumePlays, onVisible }:
   visible.current = onVisible;
   const rowsKey = rows.join("\n");
   const found = activeKey ? slides.findIndex((slide) => slide.key === activeKey) : -1;
-  const activeIndex = found >= 0 ? found : Math.min(fallback, Math.max(0, slides.length - 1));
-  // Adjusting state while rendering: the first slide shown is pinned before a row above it loads.
-  // The slide a title was opened from may still be loading; its place is held until the rows settle.
+  // The slide a title was opened from may still be loading. Its place is held until the rows settle,
+  // and one other slide stands in for it without giving way to those that arrive meanwhile.
   const settled = rows.every((row) => states[row]?.status === "ok" || states[row]?.status === "error");
-  if (found < 0 && slides[activeIndex] && (settled || activeKey === undefined || activeKey !== returnTo)) setActiveKey(slides[activeIndex].key);
+  const awaiting = found < 0 && !settled && activeKey !== undefined && activeKey === returnTo;
+  const [standIn, setStandIn] = useState<string | undefined>();
+  const standing = awaiting ? slides.findIndex((slide) => slide.key === standIn) : -1;
+  const activeIndex = found >= 0 ? found : standing >= 0 ? standing : Math.min(fallback, Math.max(0, slides.length - 1));
+  // Adjusting state while rendering: the first slide shown is pinned before a row above it loads.
+  if (found < 0 && slides[activeIndex]) {
+    if (!awaiting) setActiveKey(slides[activeIndex].key);
+    else if (standing < 0) setStandIn(slides[activeIndex].key);
+  }
   const current = useRef({ slides, activeIndex });
   current.current = { slides, activeIndex };
 
@@ -54,7 +61,7 @@ export function HomeSpotlight({ rows, states, actions, resumePlays, onVisible }:
   }, [rowsKey]);
 
   useEffect(() => {
-    if (paused || slides.length < 2) return;
+    if (paused || awaiting || slides.length < 2) return;
     const timer = window.setInterval(() => {
       if (hovering.current || focused.current || document.hidden) return;
       const { slides: shown, activeIndex: at } = current.current;
@@ -63,7 +70,7 @@ export function HomeSpotlight({ rows, states, actions, resumePlays, onVisible }:
       setFallback(next);
     }, SPOTLIGHT_INTERVAL_MS);
     return () => window.clearInterval(timer);
-  }, [paused, slides.length]);
+  }, [paused, awaiting, slides.length]);
 
   if (!slides.length) {
     return settled ? null : <section className="home-spotlight home-spotlight-pending" aria-hidden="true"/>;
