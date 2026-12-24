@@ -88,6 +88,7 @@ import { captureScroll, restoreScroll, snapshotScrollTop, type ScrollSnapshot } 
 import { useSearchEverywhere } from "./useSearchEverywhere";
 import { usePagedList } from "./use-paged-list";
 import { useSystemBack } from "./use-system-back";
+import { folderLevels, foldersBelow, parentFolder } from "./library-levels";
 import { placesOutdated, usePagePlace } from "./page-places";
 import { useCatalogLoader } from "./use-catalog-loader";
 import { useLibraryBrowse } from "./use-library-browse";
@@ -590,7 +591,9 @@ export function App() {
     if (detailRidesPage()) window.scrollTo(0, top);
     if (catalogueDetailScroll.current) catalogueDetailScroll.current.scrollTop = top;
   };
-  const [searchReturn, setSearchReturn] = useState(false);
+  /** Set while the Library shows what a Search result opened. `folder` is the local folder it
+   *  opened, where the device's Back turns to the results instead of climbing further. */
+  const [searchReturn, setSearchReturn] = useState<{ folder?: string } | null>(null);
   /** The destination dialog the shared detail's save arrow opens, with the row it was clicked for. */
   const [catalogueSave, setCatalogueSave] = useState<{ title: string; kind: "movie" | "series"; stream: Stream; media: Record<string, unknown>; season?: number; rule?: AddonDownloadSettings; ruleUnavailable?: boolean } | null>(null);
   /** Where a freshly switched source starts; the player hands the position over. */
@@ -1720,7 +1723,7 @@ export function App() {
   const openViewNow = (target: View) => {
     if (child && !childViewAllowed(target, childCatalogue)) target = "home";
     navigated.current = true;
-    setSearchReturn(false);
+    setSearchReturn(null);
     dropPersonLayer();
     dropRowLayer();
     // A shared detail is drawn over the section that opened it, and the menu is a way out of it:
@@ -1942,7 +1945,7 @@ export function App() {
   const [setupNeeded, setSetupNeeded] = useState(false);
   const searchEverywhere = useSearchEverywhere({
     active: view === "search",
-    covered: (view === "library" && searchReturn) || (view === "search" && catalogueDetail !== null),
+    covered: (view === "library" && searchReturn !== null) || (view === "search" && catalogueDetail !== null),
   });
   useEffect(() => {
     if (!personNameSearch) return;
@@ -2582,13 +2585,12 @@ export function App() {
 
   const revealInLibrary = (target: string) => {
     navigated.current = true;
-    const slash = target.lastIndexOf("/");
     setMenuFor(null); setFromFavorites(false); setBrowseQuery("");
     pendingLocalFocus.current = null;
     pendingSeriesFocus.current = null;
     setLocalDetail(null);
     setOpenSeries(null);
-    const folder = slash > 0 ? target.slice(0, slash) : "";
+    const folder = parentFolder(target);
     if (folder !== browsePath) folderScroll.leave();
     setBrowsePath(folder);
     focusScrolled.current = null;
@@ -2648,9 +2650,10 @@ export function App() {
     if (browsePath.startsWith(":")) setFromFavorites(false);
     setBrowsePath(browsePath.startsWith(":") ? "" : browsePath.includes("/") ? browsePath.slice(0, browsePath.lastIndexOf("/")) : fromFavorites ? ":favorites" : "");
   };
-  /** How many times `libraryBack` can be pressed before the library's first page is reached. */
-  const libraryLevels = (localDetail ? 1 : 0) + (openSeries ? 1 : 0)
-    + (browsePath.startsWith(":") ? 1 : browsePath ? browsePath.split("/").length + (fromFavorites ? 1 : 0) : 0);
+  /** How many times the device's Back presses `libraryBack`: up to the library's first page, or to
+   *  the folder a search result opened, where it goes back to the results. */
+  const libraryLevels = (localDetail ? 1 : 0) + (openSeries ? 1 : 0) + (searchReturn?.folder === undefined
+    ? folderLevels(browsePath, fromFavorites) : foldersBelow(browsePath, searchReturn.folder) ?? folderLevels(browsePath, fromFavorites));
   /** A crumb that names an ancestor: the detail closes even when the crumb repeats the current
    *  folder, so clicking it always lands on the listing. */
   const goLocalFolder = (path: string) => {
@@ -4011,7 +4014,7 @@ export function App() {
     searchEverywhere.setFocusAnchor(anchorKey);
     searchEverywhere.setScrollTop(window.scrollY);
     searchReturnTop.current = window.scrollY;
-    setSearchReturn(false);
+    setSearchReturn(null);
     if (member.locator.kind === "catalog") {
       openCatalogueDetail({
         type: member.locator.type,
@@ -4022,11 +4025,11 @@ export function App() {
       return;
     }
     if (member.locator.kind === "remote") {
-      setSearchReturn(true);
+      setSearchReturn({});
       openRemoteCard({ libraryId: member.locator.libraryId, itemId: member.locator.itemId });
       return;
     }
-    setSearchReturn(true);
+    setSearchReturn({ folder: parentFolder(member.locator.key) });
     revealInLibrary(member.locator.key);
   };
   const openSearchCanonical = async (
@@ -4036,7 +4039,7 @@ export function App() {
   ) => {
     searchEverywhere.setFocusAnchor(anchorKey);
     searchEverywhere.setScrollTop(window.scrollY);
-    setSearchReturn(false);
+    setSearchReturn(null);
     openCatalogueDetail(canonical, undefined, libraryFirst ? { libraryFirst } : undefined);
   };
   const focusSearchAnchor = () => {
@@ -4050,7 +4053,7 @@ export function App() {
   // recorded the clamped top there; the position taken when the card was opened is the one meant.
   const returnToSearch = () => {
     scrollByView.current.search = searchReturnTop.current;
-    setSearchReturn(false);
+    setSearchReturn(null);
     setView("search");
     window.requestAnimationFrame(() => window.requestAnimationFrame(focusSearchAnchor));
   };
@@ -4175,7 +4178,7 @@ export function App() {
       if (catalogueDetail) closeCatalogueDetail();
       if (view !== "catalog") {
         setRemoteTarget(null);
-        setSearchReturn(false);
+        setSearchReturn(null);
         setView("catalog");
       }
       live.cancel();
@@ -4215,7 +4218,7 @@ export function App() {
     if (catalogueDetail) closeCatalogueDetail();
     if (view !== "catalog") {
       setRemoteTarget(null);
-      setSearchReturn(false);
+      setSearchReturn(null);
       setView("catalog");
     }
     live.cancel();
@@ -5191,7 +5194,7 @@ export function App() {
           views={views} onPersistPrefs={persistRemotePrefs}
           onOpenChange={(open) => { setRemoteOpen(open); if (!open) setRemoteCompact(false); }}
           compact={remoteCompact} onCompactChange={setRemoteCompact}
-          {...(remoteTarget ? { initialTarget: remoteTarget } : {})} onPersonalChange={refreshPersonal}
+          {...(remoteTarget ? { initialTarget: remoteTarget } : {})} fromSearch={searchReturn !== null} onPersonalChange={refreshPersonal}
           uiLanguage={settings.uiLanguage} secureMode={settings.secureMode} onTrailer={setTrailerOpen}
           onGallery={presentGallery} resetSignal={libraryReset}
           downloadLibraries={libraries} onDownloadQueued={() => { notify(t("downloads.queued")); void loadDownloads(); }}
@@ -5204,7 +5207,7 @@ export function App() {
         <div className="browse-head">
         <div className="browse-bar">
           <nav className="crumbs" ref={localCrumbsRef} aria-label={t("library.breadcrumbs")}>
-            {(browsePath || localDetail || openSeries) && <button data-back={libraryLevels} className="library-back" aria-label={localDetail ? t("mediaServer.back") : t("library.folderUp")} onClick={libraryBack}><ChevronLeft/></button>}
+            {(browsePath || localDetail || openSeries) && <button data-back={libraryLevels || undefined} className="library-back" aria-label={localDetail ? t("mediaServer.back") : t("library.folderUp")} onClick={libraryBack}><ChevronLeft/></button>}
             <button onClick={() => {
               setFromFavorites(false);
               // The root crumb is the group's own listing only while the group sits at the root.

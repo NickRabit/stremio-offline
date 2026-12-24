@@ -70,6 +70,8 @@ interface Props {
    *  a Continue watching card plays whatever wrote it. */
   /** `mediaSourceId` names the version a Play should start: the one the viewer stopped in. */
   initialTarget?: { libraryId: string; itemId: string; nonce: number; play?: boolean; mediaSourceId?: string };
+  /** A search result opened `initialTarget`: from there the device's Back goes to the results. */
+  fromSearch?: boolean;
   /** A favourite, a watched flag or a position changed here, so Home and the shelf re-read. */
   onPersonalChange?: () => void;
   /** The reader's interface language, so the catalogue is asked in it. */
@@ -258,7 +260,7 @@ const versionKey = (stream: Stream) => stream.name?.trim() ?? "";
 const episodeOrder = (left: RemoteItem, right: RemoteItem) =>
   (left.season ?? 0) - (right.season ?? 0) || (left.episode ?? 0) - (right.episode ?? 0) || left.name.localeCompare(right.name);
 
-export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLanguage, subtitleLanguage, secondSubtitleLanguage, subtitleMenuPreferredOnly, onError, libraryTileShape, onToggleLibraryShape, views, onPersistPrefs, onOpenChange, compact, onCompactChange, initialTarget, onPersonalChange, uiLanguage, secureMode, hideSpoilers, onTrailer, onGallery, resetSignal, downloadLibraries, onDownloadQueued, onCatalogueDownload, onSeriesBulk, onNotify, accountScope = "", addons = [], realDebridConfigured = false, sourceProfiles = null, defaultSort, homeSort }: Props) {
+export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLanguage, subtitleLanguage, secondSubtitleLanguage, subtitleMenuPreferredOnly, onError, libraryTileShape, onToggleLibraryShape, views, onPersistPrefs, onOpenChange, compact, onCompactChange, fromSearch = false, initialTarget, onPersonalChange, uiLanguage, secureMode, hideSpoilers, onTrailer, onGallery, resetSignal, downloadLibraries, onDownloadQueued, onCatalogueDownload, onSeriesBulk, onNotify, accountScope = "", addons = [], realDebridConfigured = false, sourceProfiles = null, defaultSort, homeSort }: Props) {
   useI18n();
   const { child } = useChildMode();
   // The listing effect must not restart when the shape changes. It still warms only the
@@ -855,9 +857,11 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
   }, [selected, detail?.type, detail?.id, listing.cursor, nonce]);
 
   // A remote card from Home or Favourites opens its item in the native browser.
+  const arrived = useRef<string[]>([]);
   useEffect(() => {
     const target = initialTarget;
     if (!target || !libraries) return;
+    arrived.current = [];
     const library = libraries.find((row) => row.id === target.libraryId);
     if (!library) { setTargetError(t("mediaServer.itemUnavailable")); return; }
     setTargetError("");
@@ -870,6 +874,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     void api.remoteItem(library.id, target.itemId, controller.signal)
       .then(({ item }) => {
         if (epoch !== targetEpoch.current) return;
+        arrived.current = [item.id, ...(item.seriesId ? [item.seriesId] : [])];
         // This path already read the full record, so the detail effect must not read it again.
         needsDetailMeta.current = false;
         if (item.type === "folder" || item.type === "season") {
@@ -977,6 +982,11 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     savedScroll.current = 0;
     onOpenChange(false);
   };
+  const levels = 1 + stack.length + (detail ? 1 : 0);
+  /** What stands right on the library's listing: the first folder, or the title open over it. */
+  const lowest = stack[0] ? [stack[0].id] : detail ? [detail.id, detail.seriesId, series?.id] : [];
+  const levelsHere = fromSearch && initialTarget?.libraryId === selected?.id
+    && (!lowest.length || lowest.some((id) => id !== undefined && arrived.current.includes(id))) ? Math.max(0, levels - 2) : levels;
   const stepBack = () => {
     closeMenu();
     if (detail) { returnToListing(); return; }
@@ -2076,7 +2086,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
       <div className="browse-head">
         <div className="browse-bar">
           <nav className="crumbs" ref={crumbsRef} aria-label={t("library.breadcrumbs")}>
-            <button data-back={1 + stack.length + (detail ? 1 : 0)} className="library-back" aria-label={detail || stack.length ? t("mediaServer.back") : t("mediaServer.backToLibraries")}
+            <button data-back={levelsHere || undefined} className="library-back" aria-label={detail || stack.length ? t("mediaServer.back") : t("mediaServer.backToLibraries")}
               title={detail || stack.length ? t("mediaServer.back") : t("mediaServer.backToLibraries")} onClick={stepBack}><ChevronLeft/></button>
             {/* The same first step the library's own listing keeps: whichever library is open, the
                 way back to the section is named the same way, and only that step wears the icon. It

@@ -503,6 +503,34 @@ describe("RemoteLibraryBrowser listing", () => {
     expect(host.querySelector('[data-remote-id="m1"]')).not.toBeNull();
   });
 
+  it("leaves the device's Back to the search results from what a search opened, and only from there", async () => {
+    const target = folder("f1", "Concerts");
+    const inner = folder("f2", "2024", "f1");
+    item = () => json({ item: target, capabilities });
+    browse = (url) => {
+      const parent = url.searchParams.get("parentId");
+      return json(page(!parent ? [target, folder("f9", "Elsewhere")] : parent === "f1" ? [inner] : [movie("m1", "One")]));
+    };
+    const back = () => host.querySelector(".library-back")!.getAttribute("data-back");
+    const initialTarget = { libraryId: "rlib_a", itemId: target.id, nonce: 1 };
+    await render({ initialTarget, fromSearch: true });
+    expect(back()).toBeNull();
+
+    await click(host.querySelector('[data-remote-id="f2"] .library-open')!);
+    expect(back()).toBe("1");
+    await click(host.querySelector(".library-back")!);
+    expect(back()).toBeNull();
+
+    // The library's own listing is above it, a folder beside it is a walk of its own.
+    await click(host.querySelector(".library-back")!);
+    expect(back()).toBeNull();
+    await click(host.querySelector('[data-remote-id="f9"] .library-open')!);
+    expect(back()).toBe("2");
+
+    await render({ initialTarget });
+    expect(back()).toBe("2");
+  });
+
   it("walks the provider hierarchy one page at a time and keeps breadcrumbs and Back", async () => {
     const f1 = folder("f1", "Concerts");
     const f2 = folder("f2", "2024", "f1");
