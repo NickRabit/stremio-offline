@@ -66,7 +66,7 @@ describe("a settings section without its data", () => {
     let done!: () => void;
     const App = () => {
       const [configured, setConfigured] = useState(true);
-      return <TraktSettings configured={configured} onError={onError}
+      return <TraktSettings admin configured={configured} onError={onError}
         onSave={() => { setConfigured(false); return new Promise<void>((resolve) => { done = resolve; }); }}/>;
     };
     await act(async () => root.render(<App/>));
