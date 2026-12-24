@@ -2103,7 +2103,10 @@ button,.button{transition:background-color .15s ease,border-color .15s ease,filt
 .following-event.state-skipped{--state:#5d6674}
 
 /* Overview: the same tile grid and shapes the Favourites section draws, so one setting fits both. */
-.following-card-line{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;font-size:12px;color:var(--text);opacity:.8;overflow:hidden}
+/* The whole card is a button here, so its second line would take over the button's bold. */
+.following-page .browse-item{font-weight:400}
+.following-page .browse-item>strong{font-weight:700}
+.following-card-line{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;margin-top:5px;font-size:11px;line-height:1.35;color:var(--muted);overflow:hidden}
 .following-counts{display:block;font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .following-chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:2px}
 .following-chip{font-size:10px;font-weight:800;border-radius:999px;padding:2px 8px;color:#a4adba;background:#a4adba1a;white-space:nowrap}

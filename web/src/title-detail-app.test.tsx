@@ -753,16 +753,28 @@ describe("title detail from the catalogue", () => {
     expect(host.querySelector("[data-search-input]")).not.toBeNull();
   });
 
-  it("gives the focus back to the card a title was opened from", async () => {
+  it("gives the focus back to the control a title was opened from, unless something else took it", async () => {
     await openCatalog();
     await act(async () => { host.querySelector<HTMLButtonElement>(".poster-card")!.click(); });
-    await until(() => host.querySelector(".detail-info") !== null);
-    const opener = host.querySelector<HTMLButtonElement>(".detail-info")!;
-    await act(async () => { opener.focus(); opener.click(); });
-    await until(() => host.querySelector(".view-title-detail .library-back") !== null);
-    await act(async () => { (document.activeElement as HTMLElement).blur(); });
-    await act(async () => { host.querySelector<HTMLButtonElement>(".view-title-detail .library-back")!.click(); });
-    await until(() => (document.activeElement as HTMLElement).classList.contains("detail-info"));
+    await until(() => host.querySelectorAll(".detail-info").length === 2);
+    // Two controls carry the same name here, so the name alone would find the first one.
+    const openers = () => [...host.querySelectorAll<HTMLButtonElement>(".detail-info")];
+    const openAndLeave = async () => {
+      await act(async () => { openers()[1]!.focus(); openers()[1]!.click(); });
+      await until(() => host.querySelector(".view-title-detail .library-back") !== null);
+      await act(async () => { (document.activeElement as HTMLElement).blur(); });
+      await act(async () => { host.querySelector<HTMLButtonElement>(".view-title-detail .library-back")!.click(); });
+    };
+    await openAndLeave();
+    await until(() => document.activeElement !== document.body);
+    expect(openers().indexOf(document.activeElement as HTMLButtonElement)).toBe(1);
+
+    const elsewhere = host.querySelector<HTMLButtonElement>("aside.sidebar nav button")!;
+    await openAndLeave();
+    elsewhere.focus();
+    await flush();
+    await flush();
+    expect(document.activeElement).toBe(elsewhere);
   });
 
   it("returns to the title a similar title was opened from, then searches a person", async () => {

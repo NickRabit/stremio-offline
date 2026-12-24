@@ -79,7 +79,7 @@ export function FollowingPage({ follows, newEpisodes, canRetain = false, read = 
   return <section className="following-page" ref={pageRef}>
     <ArtworkProximity scroller={pageRef}>
     <Heading eyebrow={t("following.eyebrow")} title={t("following.title")}/>
-    <div className="section-filter following-bar">
+    <div className="filterbar section-filter following-bar">
       <div className="filter-tabs following-tabs" role="tablist" aria-label={t("following.title")}>
         {TABS.map((name) => <button key={name} role="tab" type="button" id={`following-tab-${name}`} aria-selected={tab === name}
           aria-controls={`following-panel-${name}`} className={tab === name ? "active" : ""}

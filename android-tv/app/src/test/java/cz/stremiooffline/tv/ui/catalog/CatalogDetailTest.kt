@@ -1380,7 +1380,12 @@ class CatalogDetailTest {
     compose.runOnIdle { args.value = CatalogDetailArgs(MetaDto(id = "tt2", type = "series", name = "Other"), "Cinemeta", "series") }
     compose.waitForIdle()
     compose.onNodeWithTag(TagCatalogSources).assertTextEquals("Sources")
-    compose.onNodeWithTag(TagCatalogMessage).assertExists()
+    val unread = "The sources could not be loaded"
+    compose.onNodeWithTag(TagCatalogMessage).assertTextContains(unread, substring = true)
+    compose.onNodeWithTag(TagCatalogPrimary).performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+    press(Key.DirectionCenter)
+    compose.onNodeWithTag(TagCatalogMessage).assertTextContains(unread, substring = true)
+    assertEquals(3, api.metaRequests.size)
   }
 
   @Test

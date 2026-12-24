@@ -65,6 +65,18 @@ describe("HomeSpotlight", () => {
     expect(activeTitle()).toBe("Second");
   });
 
+  it("comes back on the slide a title was opened from, once", async () => {
+    await render(rows, states);
+    await act(async () => { host.querySelector<HTMLButtonElement>(".home-spotlight-next")!.click(); });
+    await act(async () => { host.querySelector<HTMLButtonElement>(".home-spotlight-slide.active")!.click(); });
+    await act(async () => { root.render(null); });
+    await render(rows, states);
+    expect(activeTitle()).toBe("Second");
+    await act(async () => { root.render(null); });
+    await render(rows, states);
+    expect(activeTitle()).toBe("First");
+  });
+
   it("does not advance after Pause", async () => {
     await render(rows, states);
     await act(async () => {

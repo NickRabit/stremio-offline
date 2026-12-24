@@ -8,6 +8,9 @@ import { t } from "./i18n";
 
 export const SPOTLIGHT_INTERVAL_MS = 8000;
 
+/** The slide a title was opened from; Home comes back on it rather than on the first one. */
+let opened: string | undefined;
+
 export function HomeSpotlight({ rows, states, actions, resumePlays, onVisible }: {
   rows: HomeRowId[];
   states: HomeRows;
@@ -18,7 +21,7 @@ export function HomeSpotlight({ rows, states, actions, resumePlays, onVisible }:
   const slides = spotlightSlides(rows, states);
   // The shown slide is kept by key, so rows that finish loading never move it; the index is
   // the fallback when its slide is gone.
-  const [activeKey, setActiveKey] = useState<string | undefined>();
+  const [activeKey, setActiveKey] = useState(opened);
   const [fallback, setFallback] = useState(0);
   const [paused, setPaused] = useState(false);
   const hovering = useRef(false);
@@ -32,6 +35,8 @@ export function HomeSpotlight({ rows, states, actions, resumePlays, onVisible }:
   if (found < 0 && slides[activeIndex]) setActiveKey(slides[activeIndex].key);
   const current = useRef({ slides, activeIndex });
   current.current = { slides, activeIndex };
+
+  useEffect(() => { opened = undefined; }, []);
 
   useEffect(() => {
     if (typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
@@ -83,7 +88,7 @@ export function HomeSpotlight({ rows, states, actions, resumePlays, onVisible }:
         const active = slideIndex === activeIndex;
         return <button key={slide.key} className={`home-spotlight-slide${active ? " active" : ""}`}
           aria-hidden={!active} tabIndex={active ? 0 : -1} aria-label={slide.title}
-          onClick={() => openHomeCard(slide.card, actions, resumePlays && slide.row === "resume")}>
+          onClick={() => { opened = slide.key; openHomeCard(slide.card, actions, resumePlays && slide.row === "resume"); }}>
           <img src={slide.image} alt="" loading={active || slideIndex === next ? "eager" : "lazy"}/>
           <span className="home-spotlight-copy">
             <strong>{slide.title}</strong>

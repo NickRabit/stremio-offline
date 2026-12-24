@@ -369,6 +369,7 @@ fun CatalogDetailScreen(
       pick.episodeChosen = false
       // The episode of the title before would keep its sources, and Play would start them.
       pick.selectedVideo = null
+      pick.season = null
       // Back to an earlier title must not keep the one it left when its metadata cannot be read.
       meta = args.meta
       save.queuedSourceId = null
@@ -442,6 +443,7 @@ fun CatalogDetailScreen(
         val chosen = pick.selectedVideo?.takeIf { pick.episodeChosen }
         if (chosen != null) {
           videos.firstOrNull { it.id == chosen.id }?.let { pick.selectedVideo = it }
+          pick.season = pick.season ?: chosen.season ?: defaultSeason(videos)
           return@coroutineScope
         }
         pick.selectedVideo = watched
@@ -1185,6 +1187,10 @@ fun CatalogDetailScreen(
       pendingPlay -> cancelPendingPlay()
       // A local copy needs no addon and no discovery, so a failed addon lookup must not block it.
       localActive && stream?.localPath != null -> play(stream)
+      pick.titleAway && streamVideoId == null -> {
+        notice(texts.sourcesFailed, CatalogNotice.Failure)
+        pick.titleRetry += 1
+      }
       // The lookup failed, not the title: Play asks once more and starts when the sources are there.
       // A copy from a media server that did arrive plays without them.
       pick.sourcesFailed && stream?.playable != true -> {
@@ -1239,7 +1245,7 @@ fun CatalogDetailScreen(
           ),
         )
       }
-      pick.sourcesFailed && stream?.playable != true -> notice(texts.sourcesFailed, CatalogNotice.Failure)
+      sourcesUnread && stream?.playable != true -> notice(texts.sourcesFailed, CatalogNotice.Failure)
       stream?.playable == true -> {
         pick.pickedStream = true
         pick.selectedStream = stream

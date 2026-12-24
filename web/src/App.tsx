@@ -271,7 +271,8 @@ const namedControl = (control: Element | null) => {
   if (!control?.closest("main")) return null;
   const nameOf = (node: Element) => node.getAttribute("aria-label") ?? node.textContent;
   const name = nameOf(control);
-  const alike = () => [...document.querySelectorAll<HTMLElement>(`main ${control.localName}`)].filter((node) => nameOf(node) === name);
+  const alike = () => [...document.querySelectorAll<HTMLElement>(`main ${control.localName}`)]
+    .filter((node) => nameOf(node) === name && !node.closest('[aria-hidden="true"]'));
   const place = alike().indexOf(control as HTMLElement);
   return () => alike()[place];
 };
