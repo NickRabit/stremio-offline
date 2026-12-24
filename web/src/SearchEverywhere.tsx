@@ -99,9 +99,11 @@ export function SearchTile({ title, poster, background, caption, shape, local = 
 }
 
 /** Memoised: a letter typed into the field must not draw hundreds of cards again. */
-const SearchCard = memo(function SearchCard({ cluster, shape, onInteract, onOpen }: {
+const SearchCard = memo(function SearchCard({ cluster, shape, language: _language, onInteract, onOpen }: {
   cluster: SearchClusterView;
   shape: TileShape;
+  /** Only here to draw the captions again when the language changes. */
+  language: string;
   onInteract: () => void;
   onOpen: (button: HTMLButtonElement, cluster: SearchClusterView) => void;
 }) {
@@ -377,7 +379,7 @@ export function SearchResults({ search, shape, onOpenMember, onOpenCanonical, on
     {search.error && <p className="search-error" role="alert">{search.error}</p>}
     {search.previousQuery && <p className="search-previous-label">{t("searchAll.previousQuery")}</p>}
     <div className={`browse-grid section-grid search-results tile-shape-${shape}${search.previousQuery ? " previous-query" : ""}`} aria-busy={busy || undefined}>
-      {mainCards.map((cluster) => <SearchCard key={cluster.key} cluster={cluster} shape={shape}
+      {mainCards.map((cluster) => <SearchCard key={cluster.key} cluster={cluster} shape={shape} language={locale()}
         onInteract={interact} onOpen={open}/>)}
       {search.snapshot && !busy && waiting === 0 && !canLoadMore && !mainCards.length && !unidentifiedCards.length && <Empty icon={<Search/>} title={t("catalog.emptySearchTitle")} text={t("searchAll.emptyText")}/>}
     </div>
@@ -392,7 +394,7 @@ export function SearchResults({ search, shape, onOpenMember, onOpenCanonical, on
     {unidentifiedCards.length > 0 && <details className="search-unidentified">
       <summary>{t("searchAll.unidentified", { count: unidentifiedCards.length })}</summary>
       <div className={`browse-grid section-grid search-results tile-shape-${shape}`}>
-        {unidentifiedCards.map((cluster) => <SearchCard key={cluster.key} cluster={cluster} shape={shape}
+        {unidentifiedCards.map((cluster) => <SearchCard key={cluster.key} cluster={cluster} shape={shape} language={locale()}
           onInteract={interact} onOpen={open}/>)}
       </div>
     </details>}

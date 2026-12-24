@@ -537,4 +537,13 @@ describe("SearchEverywhere", () => {
     await act(async () => { alert.querySelector("button")!.click(); });
     expect(search.loadMore).toHaveBeenCalledTimes(1);
   });
+
+  it("draws the captions again when the language changes", async () => {
+    const search = controller({ snapshot: snapshot({ clusters: [cluster("one")] }), order: ["one"] });
+    await render(search);
+    expect(host.querySelector("[data-search-card] small")!.textContent).toContain("Movie");
+    act(() => setLocale("cs"));
+    await render(search);
+    expect(host.querySelector("[data-search-card] small")!.textContent).toContain("Film");
+  });
 });

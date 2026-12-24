@@ -633,4 +633,27 @@ describe("useSearchEverywhere", () => {
     expect(current.pageFailed).toBeNull();
     expect(start).toHaveBeenCalledTimes(2);
   });
+
+  it("leaves the lost session alone while its replacement is being started", async () => {
+    let answer!: () => void;
+    vi.spyOn(api, "searchEverywhereStart")
+      .mockResolvedValueOnce({ id: "one", snapshot: oneCard })
+      .mockImplementationOnce(() => new Promise((resolve) => { answer = () => resolve({ id: "two", snapshot: oneCard }); }));
+    const poll = vi.spyOn(api, "searchEverywherePoll")
+      .mockRejectedValueOnce(lostSession())
+      .mockResolvedValue({ changed: false, revision: 1 } as never);
+    await render();
+    await submit("alpha");
+    await advance(10);
+    act(() => { current.retry("catalog-one"); current.loadMore(); visibility("hidden"); visibility("visible"); });
+    await advance(100);
+    expect(api.searchEverywhereRetry).not.toHaveBeenCalled();
+    expect(api.searchEverywherePage).not.toHaveBeenCalled();
+    expect(poll).toHaveBeenCalledTimes(1);
+    await act(async () => { answer(); });
+    await advance(10);
+    expect(poll).toHaveBeenCalledTimes(2);
+    expect(poll.mock.calls[1]![0]).toBe("two");
+    expect(current.error).toBeNull();
+  });
 });

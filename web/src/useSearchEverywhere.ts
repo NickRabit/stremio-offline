@@ -211,7 +211,8 @@ export function useSearchEverywhere(options: {
   };
 
   const schedulePoll = (delay: number, generation: number) => {
-    if (generation !== generationRef.current || !sessionIdRef.current || !canPoll()) return;
+    // While a start is under way the id still names the session it replaces.
+    if (generation !== generationRef.current || !sessionIdRef.current || startControllerRef.current || !canPoll()) return;
     if (pollTimerRef.current !== null) return;
     if (pollInFlightRef.current) {
       pendingPollRef.current = { delay, generation };
@@ -356,11 +357,13 @@ export function useSearchEverywhere(options: {
       ...(chip ? { library: { ...chip.scope } } : scopeRef.current ? { scope: { ...scopeRef.current } } : {}),
     }, controller.signal).then((answer) => {
       if (generation !== generationRef.current || controller.signal.aborted) return;
+      startControllerRef.current = null;
       sessionIdRef.current = answer.id;
       applySnapshot(answer.snapshot, freshLayout);
       schedulePoll(0, generation);
     }).catch((value: unknown) => {
       if (controller.signal.aborted) return;
+      startControllerRef.current = null;
       handleRequestError(value, generation, query);
       // The server went away again while the lost session was being replaced. The next poll of the
       // lost one finds out when it is back, and asks for the replacement anew.
@@ -474,7 +477,7 @@ export function useSearchEverywhere(options: {
 
   const loadMore = () => {
     const id = sessionIdRef.current;
-    if (!id || pageInFlightRef.current) return;
+    if (!id || startControllerRef.current || pageInFlightRef.current) return;
     const generation = generationRef.current;
     pageInFlightRef.current = true;
     setPageFailed(null);
@@ -498,13 +501,21 @@ export function useSearchEverywhere(options: {
 
   const retry = (sourceId: string) => {
     const id = sessionIdRef.current;
-    if (!id) return;
+    if (!id || startControllerRef.current) return;
     const generation = generationRef.current;
     void api.searchEverywhereRetry(id, sourceId).then(() => {
       if (generation !== generationRef.current) return;
       clearPollTimer();
       schedulePoll(0, generation);
-    }).catch((value: unknown) => handleRequestError(value, generation, committedRef.current));
+    }).catch((value: unknown) => {
+      if (generation !== generationRef.current) return;
+      if (!sessionLost(value)) {
+        setError(describeError(value));
+        return;
+      }
+      clearPollTimer();
+      schedulePoll(0, generation);
+    });
   };
 
   const members = async (memberKey: string, from = 0): Promise<SearchMemberPage> => {
