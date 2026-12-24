@@ -69,14 +69,19 @@ test("a badly named film is identified by its NFO file once the library reads th
 
     await page.getByRole("button", { name: "Nastavení", exact: true }).click();
     await openSettingsSection(page, "Knihovny");
+    const level = () => page.evaluate(() => Number(history.state?.inside ?? 0));
+    await expect.poll(level).toBe(1);
     await page.locator(".library-manager .library-admin-row", { hasText: "S popisky" }).getByRole("button", { name: "Upravit knihovnu" }).click();
     const editor = page.getByRole("dialog", { name: "Upravit knihovnu" });
+    await expect.poll(level).toBe(2);
     const readNfo = editor.getByRole("checkbox", { name: "Číst soubory NFO" });
     await expect(readNfo).not.toBeChecked();
     await editor.locator("label.library-check", { hasText: "Číst soubory NFO" }).click();
     await expect(readNfo).toBeChecked();
     await editor.getByRole("button", { name: "Uložit změny" }).click();
     await expect(editor).toHaveCount(0);
+    // The closed dialog gives back its history entry, and that move would cancel the next load.
+    await expect.poll(level).toBe(1);
 
     await openLibrary(page, "S popisky");
     await scanLibrary(page);
