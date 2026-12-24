@@ -499,7 +499,7 @@ export function App() {
   // first few frames. A failed answer reads as unrestricted, as it always has.
   const [buildKnown, setBuildKnown] = useState(false);
   useEffect(() => {
-    if (!buildKnown || restricted || deviceCredentialRequested.current || session?.deviceCredential !== false) return;
+    if (!buildKnown || restricted || deviceCredentialRequested.current || session?.deviceCredential !== false || session.child) return;
     deviceCredentialRequested.current = true;
     void api.deviceCredential().catch(() => undefined);
   }, [buildKnown, restricted, session]);
@@ -4919,7 +4919,7 @@ export function App() {
       {/* The library stays mounted under a catalogue detail opened from it: a remote title lives
           in the browser, and unmounting it would land Back on the list instead of that title. */}
       <ViewBoundary resetKey={view}>{() => (!catalogueDetail || view === "library") && <>
-      {view === "home" && buildKnown && !restricted && <Home jobs={downloads} addons={addons} libraries={libraries} onShowDownloads={() => requestView("downloads")} onAction={homeAction} admin={admin}
+      {view === "home" && buildKnown && !restricted && <Home jobs={downloads} addons={addons} libraries={libraries} onShowDownloads={() => requestView("downloads")} onAction={homeAction} admin={admin} onOpenLibrary={() => requestView("library")}
         rows={home.rows} order={home.order} shape={settings.homeTileShape} onToggleShape={() => void toggleShape("homeTileShape")}
         onRetry={(row) => home.refresh([row])} onShowAll={homeShowAll} onPlay={homePlay} onOpenCatalogue={homeOpen}
         onShuffle={(row, shuffle) => home.refresh([row], { shuffle })} onVisible={home.reveal} onOpenCatalog={(row) => { const pick = parseHomeCatalogRowId(row); if (pick) resetCatalog(pick); }}
