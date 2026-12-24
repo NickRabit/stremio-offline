@@ -15,6 +15,7 @@ import {
   type StoredSourceProfile,
 } from "./store.js";
 import { automaticMetadataEnabled } from "./libraries.js";
+import { openAppDatabase } from "./storage/app-database.js";
 import type { AddonRecord } from "./types.js";
 import { PERSONAL_SETTINGS } from "./users.js";
 import { verifyPassword } from "./auth.js";
@@ -1136,34 +1137,68 @@ test("an update that finds nothing to change writes only a deferred change still
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
-test("stored accounts get roles on load, an older server's edit wins, and nothing is written for it", async () => {
+const storedAccount = (id: string, over: Record<string, unknown> = {}) => ({
+  id, username: id, passwordHash: "scrypt$aa$bb", secret: id, role: "user", createdAt: "2026-01-01T00:00:00.000Z",
+  permissions: { downloadToLibrary: false, downloadToDevice: true }, permissionsVersion: 4, ...over,
+});
+const bothDownloads = { downloadToLibrary: true, downloadToDevice: true };
+
+test("stored accounts get their role on load without a write of its own", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "store-roles-"));
   try {
     const file = path.join(dir, "state.json");
-    const account = (id: string, over: Record<string, unknown>) => ({
-      id, username: id, passwordHash: "scrypt$aa$bb", secret: id, role: "user", createdAt: "2026-01-01T00:00:00.000Z",
-      permissions: { downloadToLibrary: false, downloadToDevice: true }, permissionsVersion: 4, ...over,
-    });
     const first = new Store(dir);
     await first.load();
     await first.update((state) => {
       state.users = [
-        account("usr_00000001", { role: "admin", permissions: { downloadToLibrary: true, downloadToDevice: true } }),
-        account("usr_00000002", {}),
-        account("usr_00000003", { roleId: "library-manager" }),
-        account("usr_00000004", { roleId: "library-manager", permissions: { downloadToLibrary: true, downloadToDevice: true } }),
+        storedAccount("usr_00000001", { role: "admin", permissions: bothDownloads }),
+        storedAccount("usr_00000002"),
+        storedAccount("usr_00000003", { roleId: "library-manager", permissions: bothDownloads }),
       ] as never;
     });
     const before = await readFile(file, "utf8");
-
     const second = new Store(dir);
     await second.load();
-    assert.deepEqual(second.users().map((user) => user.roleId), ["downloader", "viewer", "viewer", "library-manager"]);
+    assert.deepEqual(second.users().map((user) => user.roleId), ["downloader", "viewer", "library-manager"]);
     assert.ok(second.users().every((user) => user.permissionsVersion === 4));
     assert.equal(await readFile(file, "utf8"), before);
-
-    await second.update((state) => { state.settings.concurrentDownloads = 3; });
-    const stored = JSON.parse(await readFile(file, "utf8")) as { users: Array<{ roleId?: string }> };
-    assert.deepEqual(stored.users.map((user) => user.roleId), ["downloader", "viewer", "viewer", "library-manager"]);
   } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+for (const sqlite of [false, true]) test(`a replaced role is on disk before an older server can edit the account back${sqlite ? " (SQLite)" : ""}`, async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "store-roles-replaced-"));
+  const database = sqlite ? await openAppDatabase({ dataDir: dir }) : undefined;
+  try {
+    const file = path.join(dir, "state.json");
+    const open = async () => {
+      const store = new Store(dir);
+      if (database) store.attachDatabase(database);
+      await store.load();
+      return store;
+    };
+    // What an older server does: it edits the file it finds and keeps the fields it does not know.
+    const olderEdit = async (patch: Record<string, unknown>) => {
+      const state = JSON.parse(await readFile(file, "utf8")) as { users: Array<Record<string, unknown>> };
+      state.users[0] = { ...state.users[0], ...patch };
+      await writeFile(file, JSON.stringify(state), "utf8");
+    };
+    const first = await open();
+    await first.update((state) => {
+      state.users = [storedAccount("usr_00000001", { roleId: "library-manager", permissions: bothDownloads })] as never;
+    });
+    assert.equal((await open()).users()[0]!.roleId, "library-manager");
+
+    await olderEdit({ permissions: { downloadToLibrary: false, downloadToDevice: true } });
+    assert.equal((await open()).users()[0]!.roleId, "viewer");
+    await olderEdit({ permissions: bothDownloads });
+    assert.equal((await open()).users()[0]!.roleId, "downloader");
+
+    await olderEdit({ roleId: "library-manager", role: "admin" });
+    assert.equal((await open()).users()[0]!.roleId, "downloader");
+    await olderEdit({ role: "user" });
+    assert.equal((await open()).users()[0]!.roleId, "downloader");
+  } finally {
+    await database?.close();
+    await rm(dir, { recursive: true, force: true });
+  }
 });

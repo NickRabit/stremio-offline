@@ -434,6 +434,7 @@ export class Store {
     this.loaded = true;
     await mkdir(path.dirname(this.filename), { recursive: true });
     let sourceProfilesChanged = false;
+    let rolesReplaced = false;
     let raw: string | undefined;
     try {
       raw = await readFile(this.filename, "utf8");
@@ -473,11 +474,14 @@ export class Store {
         });
         const roles = assignRoles(this.state.users);
         this.state.users = roles.users;
-        if (roles.replaced.length) {
+        rolesReplaced = roles.replaced.length > 0;
+        if (rolesReplaced) {
           log("WARN", "Account roles did not match the stored download permissions and were taken from them", { userIds: roles.replaced });
         }
       }
-      if (migration.migrated || sourceProfilesChanged) {
+      // A replaced role is written at once: left on disk, an older server could edit the account
+      // back into the shape that matches it.
+      if (migration.migrated || sourceProfilesChanged || rolesReplaced) {
         if (migration.migrated) {
           log("INFO", "The account was moved into the list of users", { userId: migration.userId });
         }

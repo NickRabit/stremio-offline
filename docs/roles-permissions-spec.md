@@ -104,7 +104,9 @@ Becoming an administrator removes the account's library roles, and a role with
 `editMetadata` or `manageFiles` is replaced by the one with the same two download
 rights from the migration table. Taking the administrator role away therefore
 gives back what it does today, the ticked libraries and the download rights, and
-never quietly the right to delete. It has to be given again.
+never quietly the right to delete. It has to be given again. One case cannot be
+seen: an older server that promotes and demotes the same account between two starts
+of the new one leaves the record as it was, and the account keeps its role.
 
 ### Deciding a right
 
@@ -136,8 +138,8 @@ with one gets the role for its two download permissions, which is logged.
   of attaching or patching a library, whose strict key lists would refuse it.
 - Custom roles and library roles are not in the settings backup, like the accounts
   and the visibility lists. The full backup has them, inside `state.json`.
-- Migration happens when the state is read and needs no write of its own, because it
-  depends on the record alone. It maps the two stored permissions, not the
+- Migration happens when the state is read. Filling in a missing role depends on the
+  record alone and needs no write of its own. It maps the two stored permissions, not the
   effective ones, to a role with exactly the same effect. Nobody gains or loses
   anything:
 
@@ -154,7 +156,8 @@ with one gets the role for its two download permissions, which is logged.
   keeps working.
 - When the new server starts and `permissions` differs from what the role gives,
   an older server changed it. The new one takes the role for that pair from the
-  table and logs it. A Library manager can lose the library rights that way, but
+  table, logs it and writes it at once, so that the older server cannot bring the old
+  role back later. A Library manager can lose the library rights that way, but
   nobody gets back a right that was taken from them.
 - An API client that still sends `permissions` keeps today's meaning: a missing
   field keeps the stored value (or the default of a new account), and only the

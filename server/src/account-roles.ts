@@ -44,8 +44,10 @@ export const roleAfterEdit = (before: UserRecord, after: Pick<UserRecord, "role"
 
 /** Gives every stored account a role. `permissions` is the copy an older server reads and may
  *  have edited, so where the two disagree it wins: library rights can be lost that way, but
- *  nobody gets back a right that was taken from them. The result depends on the record alone,
- *  so it needs no write of its own. */
+ *  nobody gets back a right that was taken from them. A role filled in depends on the record
+ *  alone and needs no write; one that was `replaced` has to be written before anything is served.
+ *  An administrator switch turned on and off again by an older server in between two loads leaves
+ *  no trace, so such an account keeps its role. */
 export function assignRoles(users: UserRecord[]): { users: UserRecord[]; replaced: string[] } {
   const replaced: string[] = [];
   return {
