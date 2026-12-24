@@ -189,15 +189,17 @@ describe("TraktAccountCard", () => {
   it("shows queued and failed counts and disconnects only after confirmation", async () => {
     const confirmMock = vi.fn(() => false);
     vi.stubGlobal("confirm", confirmMock);
+    let gone = false;
     vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      if (url === "/api/trackers" && gone) return Promise.reject(new TypeError("offline"));
       if (url === "/api/trackers") return Promise.resolve(json(overview({
         links: [{
           provider: "trakt", serviceUserName: "ada", state: "ok",
           linkedAt: "2026-12-13T11:00:00.000Z", pending: 2, couldNotSend: 1,
         }],
       })));
-      if (url === "/api/trackers/trakt" && init?.method === "DELETE") return Promise.resolve(empty());
+      if (url === "/api/trackers/trakt" && init?.method === "DELETE") { gone = true; return Promise.resolve(empty()); }
       throw new Error(`unexpected ${url}`);
     }));
     const onNotify = vi.fn();
@@ -214,6 +216,9 @@ describe("TraktAccountCard", () => {
     expect(vi.mocked(fetch).mock.calls.some(([input, init]) =>
       String(input) === "/api/trackers/trakt" && init?.method === "DELETE")).toBe(true);
     expect(onNotify).toHaveBeenCalledWith(en["trakt.disconnected"]);
+    // The read after it failed: the account that is no longer linked must not stay on screen.
+    expect(host.textContent).not.toContain("2 waiting to be sent");
+    expect(host.textContent).toContain(en["settings.loadFailed"]);
   });
 
   it("syncs on request, re-reads while the server is reading and says when it is done", async () => {

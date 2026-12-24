@@ -3,7 +3,7 @@ import { Check, Copy, Eye, RefreshCw, Trash2, Tv } from "lucide-react";
 import { api } from "./api";
 import { copyText } from "./clipboard";
 import { askConfirm } from "./confirm-dialog";
-import { SettingsSectionHead } from "./settings-ui";
+import { SettingsLoad, SettingsSectionHead } from "./settings-ui";
 import { useI18n } from "./i18n";
 import { TvAddonRevealDialog } from "./TvAddonRevealDialog";
 import type { Session } from "./types";
@@ -23,6 +23,8 @@ export function TvAddonSettings({ session, restricted = false, child, onNotify, 
   const account = session.id ?? session.username;
   const [loaded, setLoaded] = useState<{ target: string; active: boolean } | null>(null);
   const [issued, setIssued] = useState<{ target: string; url: string } | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
   const [revealing, setRevealing] = useState<string | null>(null);
@@ -44,6 +46,7 @@ export function TvAddonSettings({ session, restricted = false, child, onNotify, 
   useEffect(() => {
     const request = ++generation.current;
     setLoaded(null);
+    setFailed(false);
     setIssued(null);
     setCopied(false);
     setBusy(false);
@@ -51,10 +54,12 @@ export function TvAddonSettings({ session, restricted = false, child, onNotify, 
     api.tvAddonInstallation(childId ?? undefined).then((state) => {
       if (request === generation.current && currentTarget.current === target) setLoaded({ target, active: state.active });
     }, (error) => {
-      if (request === generation.current && currentTarget.current === target) onError(error);
+      if (request !== generation.current || currentTarget.current !== target) return;
+      setFailed(true);
+      onError(error);
     });
     return () => { generation.current += 1; };
-  }, [account, childId]);
+  }, [account, childId, attempt]);
 
   const change = async () => {
     const request = ++generation.current;
@@ -116,9 +121,9 @@ export function TvAddonSettings({ session, restricted = false, child, onNotify, 
     {variant === "section"
       ? <SettingsSectionHead icon={<Tv/>} title={t("tvAddon.title")} text={t("tvAddon.hint")}/>
       : <><h3>{t("tvAddon.title")}</h3><p>{t("users.tvAddonHint")}</p></>}
-    <p className={`credentials-status ${active ? "" : "muted"}`} role="status">
-      {active === null ? t("common.loading") : active ? t("tvAddon.active", { account: child?.username ?? session.username }) : t("tvAddon.inactive")}
-    </p>
+    {active === null ? <SettingsLoad failed={failed} onRetry={() => setAttempt((value) => value + 1)}/> : <p className={`credentials-status ${active ? "" : "muted"}`} role="status">
+      {active ? t("tvAddon.active", { account: child?.username ?? session.username }) : t("tvAddon.inactive")}
+    </p>}
     {manifestUrl && <div className="credentials-row">
       <label className="credentials-field">
         <span>{t("tvAddon.manifestUrl")}</span>

@@ -283,6 +283,14 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   /** The panel's own pages: the settings, or the chapter list opened from them. */
   const [settingsView, setSettingsView] = useState<"main" | "chapters">("main");
   useEffect(() => { if (!settingsOpen) setSettingsView("main"); }, [settingsOpen]);
+  const settingsPageRef = useRef<HTMLButtonElement>(null);
+  const shownSettingsRef = useRef({ open: settingsOpen, view: settingsView });
+  // The button that turned the page is gone with it, and the focus would leave the panel.
+  useEffect(() => {
+    const before = shownSettingsRef.current;
+    shownSettingsRef.current = { open: settingsOpen, view: settingsView };
+    if (before.open && settingsOpen && before.view !== settingsView) settingsPageRef.current?.focus();
+  }, [settingsOpen, settingsView]);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [sourceFailure, setSourceFailure] = useState("");
   const [sourceBusy, setSourceBusy] = useState<string | null>(null);
@@ -744,6 +752,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   }, [open]);
   const controlsTimerRef = useRef<number | undefined>(undefined);
   const keyboardControlsRef = useRef(false);
+  const tabbedRef = useRef(false);
+  const trackTurnRef = useRef<{ id: string; done: Promise<void> } | null>(null);
   const automaticFullscreenRef = useRef(false);
   useEffect(() => {
     if (!open) { setSettingsOpen(false); setSourcesOpen(false); setSourceFailure(""); setBrowserFullscreen(false); setFullscreenUnavailable(false); setPictureFilled(false); return; }
@@ -1957,16 +1967,36 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     // once it is there, since the start itself went out without them.
   }, [open, session?.id, stream?.sourceId, stream?.subtitles, subtitles]);
 
-  /** Another track or quality means another FFmpeg mapping, so the conversion restarts at the current position. */
+  /** One change at a time: answers that overtake each other would attach the older stream last. */
   const changeTrack = async (changes: { audio?: number; subtitle?: number | null; quality?: number | null }) => {
     const id = sessionRef.current; if (!id) return;
+    const before = trackTurnRef.current?.id === id ? trackTurnRef.current.done : null;
+    const done = (async () => {
+      if (before) {
+        await before;
+        if (sessionRef.current !== id || abandonedRef.current) return;
+      }
+      await switchTrack(id, changes);
+    })();
+    const turn = { id, done };
+    trackTurnRef.current = turn;
+    await done;
+    if (trackTurnRef.current === turn) trackTurnRef.current = null;
+  };
+
+  /** Another track or quality means another FFmpeg mapping, so the conversion restarts at the current position. */
+  const switchTrack = async (id: string, changes: { audio?: number; subtitle?: number | null; quality?: number | null }) => {
     const overtaken = () => sessionRef.current !== id;
     const at = timeRef.current;
+    const epoch = seekEpochRef.current;
+    const askedBefore = pendingSeekRef.current;
+    // A seek already under way lets go of the lock itself, and makes the ones asked for after it.
+    const seekRuns = seekInFlightRef.current;
     const video = videoRef.current;
     const sidecarEpoch = beginSidecarMove();
     cancelEarlyStall();
     seekInFlightRef.current = true; seekingRef.current = true; setBuffering(true); setError(""); setPlaybackFailed(false);
-    movePlaysRef.current = true;
+    if (!seekRuns) movePlaysRef.current = !userPausedRef.current;
     video?.pause();
     let movedTo: number | null = null;
     try {
@@ -1981,8 +2011,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
         });
       settleTrackSoundCapability(id, capability);
       if (overtaken()) return;
-      // A seek made meanwhile only left its target here.
-      movedTo = pendingSeekRef.current; pendingSeekRef.current = null;
+      // A seek asked for meanwhile only left its target here.
+      if (!seekRuns && pendingSeekRef.current !== askedBefore) { movedTo = pendingSeekRef.current; pendingSeekRef.current = null; }
       applySession(next, movePlaysRef.current, at);
       finishSidecarMove(sidecarEpoch, next.sidecarUrl, at, next.id);
       // Going back to the original may end as direct playback from zero; we move the position ourselves.
@@ -1995,7 +2025,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     catch (value) {
       // The film changed while the switch was in flight. The new one has its own lock.
       if (overtaken()) return;
-      pendingSeekRef.current = null;
+      if (!seekRuns) pendingSeekRef.current = null;
       if (sidecarEpoch === sidecarMoveEpochRef.current) {
         resumeSidecar();
       }
@@ -2003,12 +2033,13 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       report("ERROR", `Track switch failed: ${message}`, { ...context(), phase: "track", changes });
       setError(describeError(value));
       setPlaybackFailed(true);
-      if (video) setPaused(video.paused);
+      if (video && !seekRuns) setPaused(video.paused);
     }
     finally {
-      if (!overtaken()) { seekInFlightRef.current = false; seekingRef.current = false; setBuffering(false); }
+      // A film opened meanwhile has its own lock.
+      if (epoch === seekEpochRef.current && !seekRuns) { seekInFlightRef.current = false; seekingRef.current = false; setBuffering(false); }
     }
-    if (movedTo !== null) void seekTo(movedTo, false, movePlaysRef.current);
+    if (movedTo !== null && epoch === seekEpochRef.current && !recoveryInFlightRef.current) await seekTo(movedTo, false, movePlaysRef.current);
   };
 
   /** A direct stream attached at a position: its descriptor starts at zero, so the element is
@@ -2939,6 +2970,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
         return;
       }
       keyboardControlsRef.current = true;
+      if (event.key === "Tab") tabbedRef.current = true;
       if (event.key === "Escape" && partyOpen) { event.preventDefault(); setPartyOpen(false); return; }
       const closesPanel = event.key === "Escape" && (settingsOpen || sourcesOpen);
       if (!closesPanel && event.target instanceof HTMLSelectElement) return;
@@ -2948,6 +2980,9 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       // first shortcut switches it to keyboard modality and lights the ring on a control that
       // has nothing to do with that shortcut, so the player drops focus first.
       const shortcut = playerShortcut(event);
+      // A control the viewer went to with Tab keeps the keys that work it.
+      if (tabbedRef.current && target instanceof Element && overlayRef.current?.contains(target)
+        && (event.key === " " ? target.closest("button, a, summary") : event.key.startsWith("Arrow") && target.matches('input[type="range"]'))) return;
       if (shortcut) {
         const active = document.activeElement;
         if (active instanceof HTMLElement && active !== document.body && overlayRef.current?.contains(active)) active.blur();
@@ -2981,7 +3016,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, time, duration, browserFullscreen, settingsOpen, settingsView, sourcesOpen, stillAsk, partyOpen, silent, volume, quiet, quietReveals, lends]);
+  }, [open, time, duration, browserFullscreen, settingsOpen, settingsView, sourcesOpen, stillAsk, partyOpen, silent, volume, quiet, quietReveals, lends, playbackFailed]);
 
   const [partyNotice, setPartyNotice] = useState("");
   useEffect(() => {
@@ -3084,7 +3119,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   const soundConvertible = !!session && sound.supported && !soundEligible(session) && !seekInFlightRef.current
     && (soundPrefs.dialogue || soundPrefs.level || elementCaptured(videoRef.current));
 
-  return <div ref={overlayRef} className={`player-overlay${nativeSubtitles ? " native-subtitles" : ""}${mobileLandscape ? " mobile-landscape" : ""}${pictureFilled ? " picture-filled" : ""}${zoom === 100 ? "" : " picture-zoomed"}${controlsVisible ? "" : " controls-hidden"}${cursorHidden ? " cursor-hidden" : ""}${Object.keys(subtitleVars).length ? " custom-subtitles" : ""}`} style={zoom === 100 ? subtitleVars : { ...subtitleVars, "--picture-zoom": String(zoom / 100) } as CSSProperties} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} onPointerMove={(event) => { if (event.pointerType !== "touch") revealControls(); }} onPointerDown={(event) => { keyboardControlsRef.current = false; if (!(event.target as HTMLElement).closest(".player-host")) revealControls(); }} onFocusCapture={revealControls} onBlurCapture={revealControls}>
+  return <div ref={overlayRef} className={`player-overlay${nativeSubtitles ? " native-subtitles" : ""}${mobileLandscape ? " mobile-landscape" : ""}${pictureFilled ? " picture-filled" : ""}${zoom === 100 ? "" : " picture-zoomed"}${controlsVisible ? "" : " controls-hidden"}${cursorHidden ? " cursor-hidden" : ""}${Object.keys(subtitleVars).length ? " custom-subtitles" : ""}`} style={zoom === 100 ? subtitleVars : { ...subtitleVars, "--picture-zoom": String(zoom / 100) } as CSSProperties} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} onPointerMove={(event) => { if (event.pointerType !== "touch") revealControls(); }} onPointerDown={(event) => { keyboardControlsRef.current = false; tabbedRef.current = false; if (!(event.target as HTMLElement).closest(".player-host")) revealControls(); }} onFocusCapture={revealControls} onBlurCapture={revealControls}>
     <PlayerFocus overlay={overlayRef}/>
     <div className="player-head">
       <div><small>{session ? t(MODE_KEY[session.mode]) : !playbackFailed && t("player.mode.preparing")}{session?.mode === "transcode" ? ` · ${t(session.hardware ? "player.hardware" : "player.software")}` : ""}</small><strong>{title}</strong>{badges.length > 0 && <span className="player-badges">{badges.map((badge) => <i key={badge}>{badge}</i>)}</span>}</div>
@@ -3331,7 +3366,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     {settingsOpen && <div id="player-settings" className={`player-settings${settingsView === "chapters" ? " player-settings-chapters" : ""}`} role="region" aria-label={t("player.settings")}>
       {settingsView === "chapters" && chapters ? <>
         <div className="player-settings-head">
-          <button className="player-settings-back" aria-label={t("player.settingsBack")} title={t("player.settingsBack")} onClick={() => setSettingsView("main")}><ChevronLeft /></button>
+          <button ref={settingsPageRef} className="player-settings-back" aria-label={t("player.settingsBack")} title={t("player.settingsBack")} onClick={() => setSettingsView("main")}><ChevronLeft /></button>
           <strong>{t("player.chapters")}</strong>
           <button aria-label={t("player.closeSettings")} onClick={() => setSettingsOpen(false)}><X /></button>
         </div>
@@ -3346,7 +3381,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       <div className="player-settings-head"><strong>{t("player.settings")}</strong><button aria-label={t("player.closeSettings")} onClick={() => setSettingsOpen(false)}><X /></button></div>
       <div className="player-settings-body">
         {pipAvailable && phonePortrait && <button className="player-pip-row" aria-label={pipLabel} title={pipLabel} aria-pressed={pip} onClick={togglePip}><PictureInPicture2 /> {t("player.pictureInPictureRow")}</button>}
-        {chapters && chapters.length >= 2 && <button className="player-settings-row" onClick={() => setSettingsView("chapters")}>
+        {chapters && chapters.length >= 2 && <button ref={settingsPageRef} className="player-settings-row" onClick={() => setSettingsView("chapters")}>
           <ListVideo />
           <span>{t("player.chapters")}</span>
           <small>{chapterIndex >= 0 ? chapterLabel(chapters, chapterIndex) : chapters.length}</small>

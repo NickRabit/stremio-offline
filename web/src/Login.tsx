@@ -165,7 +165,7 @@ export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true, tm
         <h2>{t("auth.addAccount")}</h2>
       </div>}
       {brand}
-      <PhoneSignIn onSession={(signedIn) => { if (adding) void finish(signedIn); else onSession(signedIn); }} onCancel={() => setPhone(false)}/>
+      <PhoneSignIn adding={adding} onSession={(signedIn) => { if (adding) void finish(signedIn); else onSession(signedIn); }} onCancel={() => setPhone(false)}/>
     </div>
   </div>;
 
@@ -177,7 +177,7 @@ export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true, tm
       <label><span>{t("tmdb.apiKey")}</span>
         <PasswordInput autoComplete="off" spellCheck={false} value={tmdbKey} onChange={(event) => setTmdbKey(event.target.value)}
           aria-label={t("tmdb.keyLabel")} placeholder={t("tmdb.keyPlaceholder")} autoFocus/></label>
-      {error && <p className="login-error">{error}</p>}
+      {error && <p className="login-error" role="alert">{error}</p>}
       <button className="primary" disabled={busy || !tmdbKey.trim()}><KeyRound/> {t("tmdb.saveKey")}</button>
       <button type="button" disabled={busy} onClick={() => void finish(created)}>{t("tmdb.setupSkip")}</button>
     </form>
@@ -224,9 +224,9 @@ export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true, tm
           <span>{t("auth.remember")}</span></label>}
       </>}
 
-      {error && <p className="login-error">{error}</p>}
+      {error && <p className="login-error" role="alert">{error}</p>}
       <button className="primary" disabled={busy}><KeyRound/> {firstRun ? t("auth.createAccount") : t("auth.signIn")}</button>
-      {challenge && <button type="button" onClick={back}>{t("auth.back")}</button>}
+      {challenge && <button type="button" disabled={busy} onClick={back}>{t("auth.back")}</button>}
       {phoneSignIn && !firstRun && !challenge && !pairCode && <button type="button" className="login-phone" disabled={busy} onClick={() => { setError(""); setPhone(true); }}>
         <Smartphone/> {t("pair.phone")}
       </button>}
@@ -295,7 +295,7 @@ export function PasswordChangeRequired({ session, onSession }: {
 
       {session.twoFactor && <TwoFactorCodeField value={factor} onChange={setFactor} recovery={recovery} onRecoveryChange={setRecovery}/>}
 
-      {error && <p className="login-error">{error}</p>}
+      {error && <p className="login-error" role="alert">{error}</p>}
       <button className="primary" disabled={busy}><KeyRound/> {t("auth.changeCredentials")}</button>
       <button type="button" onClick={() => void signOut()}><LogOut/> {t("auth.signOut")}</button>
     </form>

@@ -5,7 +5,7 @@ import { askConfirm } from "./confirm-dialog";
 import { useDialogFocus } from "./dialog-focus";
 import { useDialogViewport } from "./dialog-viewport";
 import { localeTag, t } from "./i18n";
-import { bytes, SettingControl, SettingsSectionHead } from "./settings-ui";
+import { bytes, SettingControl, SettingsLoad, SettingsSectionHead } from "./settings-ui";
 import { SettingsImportDialog } from "./SettingsImportDialog";
 import type { BackupSchedule, InstanceBackupStatus, SettingsImportPreview } from "./types";
 
@@ -57,9 +57,7 @@ export function ServerBackupSettings({ onError }: { onError(error: unknown): voi
     {status?.failedAt && !status.running && <p className="login-error" role="alert">{t("serverBackup.failed", { when: when(status.failedAt) })}</p>}
     {status && <p className="server-backup-folder">{t("serverBackup.folder", { folder: status.folder })}</p>}
     <p className="notice">{t("serverBackup.warning")}</p>
-    <div className="setting-actions">{lost
-      ? <button onClick={() => void act(api.backups)}>{t("common.retry")}</button>
-      : <button disabled={!status || busy || status.running} onClick={() => void act(api.createBackup)}><Database/> {t("serverBackup.now")}</button>}</div>
+    {lost ? <SettingsLoad failed onRetry={() => void act(api.backups)}/> : <div className="setting-actions"><button disabled={!status || busy || status.running} onClick={() => void act(api.createBackup)}><Database/> {t("serverBackup.now")}</button></div>}
   </section>;
 }
 

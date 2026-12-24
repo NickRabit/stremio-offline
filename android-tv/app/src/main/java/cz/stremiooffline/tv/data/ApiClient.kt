@@ -1227,8 +1227,13 @@ class ApiClient(
   /** One addon's streams; asking each addon on its own keeps the slowest from holding the rest. */
   override suspend fun streams(type: String, id: String, addon: String?): List<StreamDto> {
     val suffix = if (!addon.isNullOrEmpty()) "?addon=" + encode(addon) else ""
-    return request(Request.Builder().url(address.resolve("/api/streams/" + encode(type) + "/" + encode(id) + suffix)).get().build()).decode()
-      ?: emptyList()
+    val started = System.currentTimeMillis()
+    return call(Request.Builder().url(address.resolve("/api/streams/" + encode(type) + "/" + encode(id) + suffix)).get().build()).closing { response ->
+      val body = mappedBody(response, started)
+      // An empty list with this header is the addon's failure, not its answer.
+      if (response.header("x-source-failed") != null) throw ApiError(ApiFailure.Generic)
+      body.decode() ?: emptyList()
+    }
   }
 
   override suspend fun inspect(sourceId: String): InspectionDto {
