@@ -37,6 +37,7 @@ test("defaults distinguish administrators and ordinary accounts", () => {
   assert.equal(admin.events["queue.finished"], false);
   assert.equal(admin.events["queue.halted"], true);
   assert.equal(admin.events["queue.resumed"], true);
+  assert.equal(admin.events["backup.failed"], true);
   assert.equal(admin.events["security.admins"], true);
   assert.equal(admin.events["security.twoFactorWeakened"], true);
   assert.equal(admin.events["security.adminSignIn"], true);
@@ -46,6 +47,7 @@ test("defaults distinguish administrators and ordinary accounts", () => {
   assert.equal(admin.events["security.newAdminAddress"], true);
   assert.equal(user.events["queue.halted"], false);
   assert.equal(user.events["queue.resumed"], false);
+  assert.equal(user.events["backup.failed"], false);
   assert.equal(user.events["security.admins"], false);
   assert.equal(user.events["security.twoFactorWeakened"], false);
   assert.equal(user.events["security.adminSignIn"], false);

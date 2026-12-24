@@ -5,6 +5,7 @@ import { normalizeRefreshHours } from "../addon-refresh.js";
 import { allowedAddons, loadAddon } from "../addons.js";
 import { decryptSettingsBackup, encryptSettingsBackup, isEncryptedBackup, requireBackupPassword } from "../backup-encryption.js";
 import { redactSettingsBackup } from "../backup-redaction.js";
+import { changedAddons, changedSettings } from "../backup-preview.js";
 import { createSettingsBackup, parseSettingsBackup, remapBackupLibraries } from "../backup.js";
 import { normalizeToken, verifyRealDebridToken } from "../debrid.js";
 import type { DownloadQueue } from "../downloads.js";
@@ -15,6 +16,7 @@ import { ResourceError } from "../media-resources.js";
 import { homeCatalogOfferings } from "../home-catalogs.js";
 import { HOME_FILTER_LIMIT, HOME_LAYOUT_FEED_LIMIT, HOME_LAYOUT_ROW_LIMIT, HOME_SPOTLIGHT_LIMIT, homeCatalogRowId, homeFeedSelectionKey, homeFilterRowId, homeRowOrder, parseHomeLayout } from "../home.js";
 import { LANGUAGE_NAMES, isUiLanguage, normalizeLanguage } from "../language.js";
+import { DEFAULT_BACKUP_SCHEDULE } from "../instance-backup.js";
 import type { LibraryMetaStore } from "../library-meta-store.js";
 import { currentLevel, log, parseLevel, setLevel } from "../logger.js";
 import { verifyMdblistKey } from "../mdblist.js";
@@ -31,7 +33,7 @@ import {
   type TravelParameters,
 } from "../source-profiles.js";
 import type { DownloadRules } from "../download-rules.js";
-import { memberSettings, publicSettings, STILL_WATCHING, UP_NEXT_AT, type InstanceSettings, type Settings, type State, type StoredSourceProfile, type StillWatching, type UpNextAt, type UserPrefs } from "../store.js";
+import { defaultPrefs, memberSettings, publicSettings, STILL_WATCHING, UP_NEXT_AT, type InstanceSettings, type Settings, type State, type StoredSourceProfile, type StillWatching, type UpNextAt, type UserPrefs } from "../store.js";
 import { normalizeStreamSort, normalizeStreamSortAway } from "../stream-sort.js";
 import { verifyTmdbKey } from "../tmdb.js";
 import { clearTrailerCache } from "../trailers.js";
@@ -44,6 +46,9 @@ import { parseHomeNetworks } from "../home-network.js";
 import { DEFAULT_SUBTITLE_STYLE, canonicalSubtitleStyle, isDefaultSubtitleStyle, isSubtitleStyle, type SubtitleStyle } from "../subtitle-style.js";
 import type { PlaybackManager } from "../playback.js";
 import { isRemoteQualitySetting, isRemoteQualityTier, remoteQualityInvalid, type RemoteQualitySetting, type RemoteQualityTier } from "../remote-quality.js";
+
+/** Backups outgrow the general body limit, for the preview as much as for the import. */
+export const isSettingsImportPath = (path: string): boolean => /^\/api\/settings\/import(\/preview)?\/?$/i.test(path);
 
 /** The instance settings, one person's own preferences and the backup that carries both. */
 export interface SettingsDeps extends RouteContext {
@@ -315,28 +320,22 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
     const password = requireBackupPassword(req.body?.password);
     sendExport(res, await encryptSettingsBackup(await settingsBackup(req), password), "-encrypted");
   }));
-  app.post("/api/settings/import", asyncRoute(async (req, res) => {
-    // Captured before the manifests are fetched: read again inside the mutator it would
-    // answer `undefined` for an account switched off or signed out while this waited, and a
-    // record compared against itself proves nothing.
-    const actor = currentUser(req);
+  type ImportedBackup = ReturnType<typeof remapBackupLibraries>;
+  /** The file somebody picked, unlocked and checked, with its libraries turned into this
+   *  instance's: a rule that names one from somewhere else is remapped by root, then by name. */
+  const readImport = async (req: express.Request): Promise<ImportedBackup> => {
     const file: unknown = isEncryptedBackup(req.body?.backup) ? req.body.backup : req.body;
     const posted = isEncryptedBackup(file) ? await decryptSettingsBackup(file, req.body.password) : file;
-    // The libraries are this instance's, so a rule that names one from somewhere else is
-    // remapped before anything is written: by root first, then by name.
     const parsed = remapBackupLibraries(parseSettingsBackup(posted), store.libraries());
-    for (const remap of parsed.remaps) {
-      log("INFO", "A save rule named a library this instance does not have", { what: remap.what, addon: remap.addon, from: remap.from, to: remap.to ?? "default" });
-    }
-    const backup = { ...parsed, libraries: [] };
-    // The remote setup a version 3 backup carries rides in the same write as the settings; a
-    // file from before then leaves the current one exactly as it is. Its size is bounded like
-    // the media-server import's own, so a file can never smuggle an unbounded roster in.
-    const mediaServersToRestore = parsed.mediaServers;
-    if (mediaServersToRestore !== undefined
-      && Buffer.byteLength(JSON.stringify(mediaServersToRestore), "utf8") > MEDIA_SERVER_CONFIGURATION_MAX_BYTES) {
+    // Its size is bounded like the media-server import's own, so a file can never smuggle an
+    // unbounded roster in.
+    if (parsed.mediaServers !== undefined
+      && Buffer.byteLength(JSON.stringify(parsed.mediaServers), "utf8") > MEDIA_SERVER_CONFIGURATION_MAX_BYTES) {
       throw new AppError("The media server configuration in the backup is too large.", "err.invalidRequest", 413);
     }
+    return parsed;
+  };
+  const loadImportedAddons = async (backup: Pick<ImportedBackup, "addons">): Promise<{ loaded: AddonRecord[]; missing: string[] }> => {
     // Manifests are loaded before a single write, so a broken backup changes no part of the configuration.
     const answers = await Promise.allSettled(backup.addons.map(async (saved) => {
       const addon = await loadAddon(saved.manifestUrl, saved.role).catch((error: unknown) => {
@@ -358,20 +357,13 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
       return addon;
     }));
     const loaded = answers.flatMap((answer) => answer.status === "fulfilled" ? [answer.value] : []);
-    if (loaded.length < answers.length) {
-      // Only the host: an addon's address often carries the account's own keys.
-      const missing = answers.flatMap((answer, index) => {
-        if (answer.status === "fulfilled") return [];
-        const host = addonHost(backup.addons[index]!.manifestUrl);
-        log("WARN", "An addon in the backup could not be loaded", { host, error: answer.reason instanceof Error ? answer.reason.message : String(answer.reason) });
-        return [host];
-      });
-      const addons = [...new Set(missing)].join(", ");
-      // Left out only when the person restoring was told which ones and said so.
-      if (req.query.skipMissing !== "1") {
-        throw new AppError(`These addons from the backup could not be loaded: ${addons}. Nothing was changed.`, "err.backupAddonLoad", 502, { addons });
-      }
-    }
+    // Only the host: an addon's address often carries the account's own keys.
+    const missing = answers.flatMap((answer, index) => {
+      if (answer.status === "fulfilled") return [];
+      const host = addonHost(backup.addons[index]!.manifestUrl);
+      log("WARN", "An addon in the backup could not be loaded", { host, error: answer.reason instanceof Error ? answer.reason.message : String(answer.reason) });
+      return [host];
+    });
     const identities = new Set<string>();
     for (const addon of loaded) {
       const identity = `${addon.manifest.id}\n${addon.manifestUrl}`;
@@ -380,117 +372,191 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
       }
       identities.add(identity);
     }
+    return { loaded, missing: [...new Set(missing)] };
+  };
+  /** The whole change an import makes to the state, except the media servers. The preview runs
+   *  the same one on a copy, so the two cannot tell different stories. */
+  const applyImport = (state: State, req: express.Request, actor: UserRecord | undefined, backup: ImportedBackup, loaded: AddonRecord[]) => {
+    let sourceProfileSummary: SourceProfileImportSummary = { imported: 0, reused: 0, renamed: 0, dormant: [] };
+    // Every manifest was fetched before this point, which is ample time for the gate's
+    // answer to go stale.
+    assertStillAdmin(state.users ?? [], actor);
+    const before = state.addons.map((addon) => ({
+      key: addon.key,
+      enabled: addon.enabled,
+      identity: addonIdentity(addon),
+    }));
+    // A backup carries the instance's configuration, not its accounts: the ids in a grant
+    // list belong to this install and would mean nothing in a backup taken from another. So
+    // the grants are not read from the file -- they are kept from the record this state holds
+    // for the same manifest right now, which is what stops an import of one's own backup
+    // quietly taking every addon away from every ordinary account, and what keeps a grant an
+    // edit changed while the manifests were fetched. The key is kept for the same reason: it
+    // is what a grant and a personal order both point at.
+    const held = new Map(state.addons.map((addon) => [`${addon.manifest.id}\n${addon.manifestUrl}`, addon]));
+    for (const addon of loaded) {
+      const record = held.get(`${addon.manifest.id}\n${addon.manifestUrl}`);
+      if (!record) continue;
+      addon.key = record.key;
+      if (record.allowedUsers) addon.allowedUsers = record.allowedUsers;
+    }
+    const split = splitSettings(backup.settings);
+    // Who may sign in is not part of a settings backup, in either direction.
+    const requireAdminTwoFactor = state.settings.requireAdminTwoFactor;
+    state.settings = { ...split.instance, ...(requireAdminTwoFactor ? { requireAdminTwoFactor } : {}) };
+    state.addons = loaded;
+    state.defaultsInstalled = true;
+    let profileIdMap = new Map<string, string>();
+    if (backup.sourceProfiles !== undefined) {
+      const restored = restoreSourceProfiles(
+        state,
+        backup.sourceProfiles.profiles,
+        backup.sourceProfiles.deletedIds,
+      );
+      profileIdMap = restored.idMap;
+      sourceProfileSummary = restored.summary;
+      for (const key of ["downloadSourceProfile", "followSourceProfile"] as const) {
+        const requested = split.prefs[key];
+        if (requested !== undefined) {
+          const mapped = profileIdMap.get(requested);
+          if (mapped) split.prefs[key] = mapped;
+          else delete split.prefs[key];
+        }
+      }
+      const requestedRules = split.prefs.defaultRulesProfileId;
+      if (requestedRules !== undefined) {
+        const mapped = profileIdMap.get(requestedRules);
+        if (mapped) split.prefs.defaultRulesProfileId = mapped;
+        else delete split.prefs.defaultRulesProfileId;
+      }
+    }
+    const offered = new Set(offeredDownloadProfiles(state, actor).map((profile) => profile.id));
+    for (const key of ["downloadSourceProfile", "followSourceProfile"] as const) {
+      if (split.prefs[key] && !offered.has(split.prefs[key])) delete split.prefs[key];
+    }
+    const rulesProfiles = new Set((state.sourceProfiles ?? [])
+      .filter((profile) => profile.template === "rules")
+      .map((profile) => profile.id));
+    if (split.prefs.defaultRulesProfileId && !rulesProfiles.has(split.prefs.defaultRulesProfileId)) {
+      delete split.prefs.defaultRulesProfileId;
+    }
+    if (split.prefs.streamSort !== undefined) {
+      const requested = split.prefs.streamSort;
+      const requestedRule = requested.startsWith("rule:") ? requested.slice("rule:".length) : "";
+      const mappedRule = requestedRule ? profileIdMap.get(requestedRule) : undefined;
+      if (mappedRule) split.prefs.streamSort = `rule:${mappedRule}`;
+      split.prefs.streamSort = normalizeStreamSort(
+        split.prefs.streamSort,
+        state.sourceProfiles ?? [],
+        split.prefs.defaultRulesProfileId,
+      );
+    }
+    if (split.prefs.streamSortAway !== undefined) {
+      const requested = split.prefs.streamSortAway;
+      const requestedRule = requested.startsWith("rule:") ? requested.slice("rule:".length) : "";
+      const mappedRule = requestedRule ? profileIdMap.get(requestedRule) : undefined;
+      if (mappedRule) split.prefs.streamSortAway = `rule:${mappedRule}`;
+      const normalized = normalizeStreamSortAway(split.prefs.streamSortAway, state.sourceProfiles ?? []);
+      if (normalized === undefined) delete split.prefs.streamSortAway;
+      else split.prefs.streamSortAway = normalized;
+    }
+    const userId = accountIdOf(req);
+    if (userId) mutateData(state, userId, (data) => {
+      data.prefs = { ...data.prefs, ...split.prefs };
+      if (split.prefs.remoteQuality === undefined) delete data.prefs.remoteQuality;
+      if (split.prefs.streamSortAway === undefined) delete data.prefs.streamSortAway;
+      // A backup that carries one style speaks for both: the other one was the default there.
+      if (split.prefs.subtitleStyle !== undefined && split.prefs.subtitleStyleHdr === undefined) {
+        delete data.prefs.subtitleStyleHdr;
+      }
+      if (split.prefs.subtitleStyleHdr !== undefined && split.prefs.subtitleStyle === undefined) {
+        delete data.prefs.subtitleStyle;
+      }
+      if (split.prefs.subtitleStyle && isDefaultSubtitleStyle(split.prefs.subtitleStyle)) delete data.prefs.subtitleStyle;
+    });
+    if (backup.sourceProfiles !== undefined) {
+      const live = new Set((state.sourceProfiles ?? []).map((profile) => profile.id));
+      for (const data of state.userData ? Object.values(state.userData) : []) {
+        for (const key of ["downloadSourceProfile", "followSourceProfile", "defaultRulesProfileId"] as const) {
+          const selected = data.prefs[key];
+          if (typeof selected === "string" && selected && !live.has(selected)) delete data.prefs[key];
+        }
+      }
+    }
+    return { before, sourceProfiles: sourceProfileSummary };
+  };
+
+  /** One person's view of the state as flat settings, with what is only implied spelled out, so
+   *  a default written down is not reported as a change. */
+  const effectiveSettings = (state: State, userId: string | undefined): Record<string, unknown> => {
+    const prefs = { ...defaultPrefs(), ...(userId ? state.userData?.[userId]?.prefs as Partial<UserPrefs> : undefined) };
+    const profiles = state.sourceProfiles ?? [];
+    return {
+      ...state.settings,
+      ...prefs,
+      instanceBackup: state.settings.instanceBackup ?? DEFAULT_BACKUP_SCHEDULE,
+      subtitleAutoSync: prefs.subtitleAutoSync === true,
+      styledSubtitles: prefs.styledSubtitles === true,
+      subtitleStyle: prefs.subtitleStyle ?? DEFAULT_SUBTITLE_STYLE,
+      streamSort: normalizeStreamSort(prefs.streamSort, profiles, prefs.defaultRulesProfileId),
+      streamSortAway: normalizeStreamSortAway(prefs.streamSortAway, profiles),
+    };
+  };
+
+  /** What an import of this file would change, by name only: a value may be a secret. */
+  app.post("/api/settings/import/preview", asyncRoute(async (req, res) => {
+    const actor = currentUser(req);
+    const authority = authorityOf(req);
+    const backup = await readImport(req);
+    const { loaded, missing } = await loadImportedAddons(backup);
+    const servers = mediaServers.exportConfiguration(authority).connections;
+    const preview = store.rehearse((state) => {
+      const userId = accountIdOf(req);
+      const settingsBefore = effectiveSettings(state, userId);
+      const addonsBefore = structuredClone(state.addons);
+      const { sourceProfiles } = applyImport(state, req, actor, backup, loaded);
+      return {
+        ...(backup.exportedAt ? { exportedAt: backup.exportedAt } : {}),
+        settings: changedSettings(settingsBefore, effectiveSettings(state, userId)),
+        addons: changedAddons(addonsBefore, state.addons),
+        missing,
+        newRules: sourceProfiles.imported,
+        ...(backup.mediaServers === undefined ? {} : {
+          mediaServers: {
+            before: servers.map(({ name }) => name),
+            after: backup.mediaServers.connections.map(({ name }) => name),
+          },
+        }),
+      };
+    });
+    res.json(preview);
+  }));
+  app.post("/api/settings/import", asyncRoute(async (req, res) => {
+    // Captured before the manifests are fetched: read again inside the mutator it would
+    // answer `undefined` for an account switched off or signed out while this waited, and a
+    // record compared against itself proves nothing.
+    const actor = currentUser(req);
+    const backup = await readImport(req);
+    for (const remap of backup.remaps) {
+      log("INFO", "A save rule named a library this instance does not have", { what: remap.what, addon: remap.addon, from: remap.from, to: remap.to ?? "default" });
+    }
+    // Manifests are loaded before a single write, so a broken backup changes no part of the configuration.
+    const { loaded, missing } = await loadImportedAddons(backup);
+    // Left out only when the person restoring was told which ones and said so.
+    if (missing.length && req.query.skipMissing !== "1") {
+      const addons = missing.join(", ");
+      throw new AppError(`These addons from the backup could not be loaded: ${addons}. Nothing was changed.`, "err.backupAddonLoad", 502, { addons });
+    }
     // The list as it is on either side of the write, read from the state the write lands on:
     // the sweep below needs the transition that really happened, not an earlier read.
-    let before: Array<{ key: string; enabled: boolean; identity: string }> = [];
+    let before: ReturnType<typeof applyImport>["before"] = [];
     let sourceProfileSummary: SourceProfileImportSummary = { imported: 0, reused: 0, renamed: 0, dormant: [] };
     const applySettings = (state: State) => {
-      // Every manifest was fetched before this point, which is ample time for the gate's
-      // answer to go stale.
-      assertStillAdmin(state.users ?? [], actor);
-      before = state.addons.map((addon) => ({
-        key: addon.key,
-        enabled: addon.enabled,
-        identity: addonIdentity(addon),
-      }));
-      // A backup carries the instance's configuration, not its accounts: the ids in a grant
-      // list belong to this install and would mean nothing in a backup taken from another. So
-      // the grants are not read from the file -- they are kept from the record this state holds
-      // for the same manifest right now, which is what stops an import of one's own backup
-      // quietly taking every addon away from every ordinary account, and what keeps a grant an
-      // edit changed while the manifests were fetched. The key is kept for the same reason: it
-      // is what a grant and a personal order both point at.
-      const held = new Map(state.addons.map((addon) => [`${addon.manifest.id}\n${addon.manifestUrl}`, addon]));
-      for (const addon of loaded) {
-        const record = held.get(`${addon.manifest.id}\n${addon.manifestUrl}`);
-        if (!record) continue;
-        addon.key = record.key;
-        if (record.allowedUsers) addon.allowedUsers = record.allowedUsers;
-      }
-      const split = splitSettings(backup.settings);
-      // Who may sign in is not part of a settings backup, in either direction.
-      const requireAdminTwoFactor = state.settings.requireAdminTwoFactor;
-      state.settings = { ...split.instance, ...(requireAdminTwoFactor ? { requireAdminTwoFactor } : {}) };
-      state.addons = loaded;
-      state.defaultsInstalled = true;
-      let profileIdMap = new Map<string, string>();
-      if (backup.sourceProfiles !== undefined) {
-        const restored = restoreSourceProfiles(
-          state,
-          backup.sourceProfiles.profiles,
-          backup.sourceProfiles.deletedIds,
-        );
-        profileIdMap = restored.idMap;
-        sourceProfileSummary = restored.summary;
-        for (const key of ["downloadSourceProfile", "followSourceProfile"] as const) {
-          const requested = split.prefs[key];
-          if (requested !== undefined) {
-            const mapped = profileIdMap.get(requested);
-            if (mapped) split.prefs[key] = mapped;
-            else delete split.prefs[key];
-          }
-        }
-        const requestedRules = split.prefs.defaultRulesProfileId;
-        if (requestedRules !== undefined) {
-          const mapped = profileIdMap.get(requestedRules);
-          if (mapped) split.prefs.defaultRulesProfileId = mapped;
-          else delete split.prefs.defaultRulesProfileId;
-        }
-      }
-      const offered = new Set(offeredDownloadProfiles(state, actor).map((profile) => profile.id));
-      for (const key of ["downloadSourceProfile", "followSourceProfile"] as const) {
-        if (split.prefs[key] && !offered.has(split.prefs[key])) delete split.prefs[key];
-      }
-      const rulesProfiles = new Set((state.sourceProfiles ?? [])
-        .filter((profile) => profile.template === "rules")
-        .map((profile) => profile.id));
-      if (split.prefs.defaultRulesProfileId && !rulesProfiles.has(split.prefs.defaultRulesProfileId)) {
-        delete split.prefs.defaultRulesProfileId;
-      }
-      if (split.prefs.streamSort !== undefined) {
-        const requested = split.prefs.streamSort;
-        const requestedRule = requested.startsWith("rule:") ? requested.slice("rule:".length) : "";
-        const mappedRule = requestedRule ? profileIdMap.get(requestedRule) : undefined;
-        if (mappedRule) split.prefs.streamSort = `rule:${mappedRule}`;
-        split.prefs.streamSort = normalizeStreamSort(
-          split.prefs.streamSort,
-          state.sourceProfiles ?? [],
-          split.prefs.defaultRulesProfileId,
-        );
-      }
-      if (split.prefs.streamSortAway !== undefined) {
-        const requested = split.prefs.streamSortAway;
-        const requestedRule = requested.startsWith("rule:") ? requested.slice("rule:".length) : "";
-        const mappedRule = requestedRule ? profileIdMap.get(requestedRule) : undefined;
-        if (mappedRule) split.prefs.streamSortAway = `rule:${mappedRule}`;
-        const normalized = normalizeStreamSortAway(split.prefs.streamSortAway, state.sourceProfiles ?? []);
-        if (normalized === undefined) delete split.prefs.streamSortAway;
-        else split.prefs.streamSortAway = normalized;
-      }
-      const userId = accountIdOf(req);
-      if (userId) mutateData(state, userId, (data) => {
-        data.prefs = { ...data.prefs, ...split.prefs };
-        if (split.prefs.remoteQuality === undefined) delete data.prefs.remoteQuality;
-        if (split.prefs.streamSortAway === undefined) delete data.prefs.streamSortAway;
-        // A backup that carries one style speaks for both: the other one was the default there.
-        if (split.prefs.subtitleStyle !== undefined && split.prefs.subtitleStyleHdr === undefined) {
-          delete data.prefs.subtitleStyleHdr;
-        }
-        if (split.prefs.subtitleStyleHdr !== undefined && split.prefs.subtitleStyle === undefined) {
-          delete data.prefs.subtitleStyle;
-        }
-        if (split.prefs.subtitleStyle && isDefaultSubtitleStyle(split.prefs.subtitleStyle)) delete data.prefs.subtitleStyle;
-      });
-      if (backup.sourceProfiles !== undefined) {
-        const live = new Set((state.sourceProfiles ?? []).map((profile) => profile.id));
-        for (const data of state.userData ? Object.values(state.userData) : []) {
-          for (const key of ["downloadSourceProfile", "followSourceProfile", "defaultRulesProfileId"] as const) {
-            const selected = data.prefs[key];
-            if (typeof selected === "string" && selected && !live.has(selected)) delete data.prefs[key];
-          }
-        }
-      }
+      ({ before, sourceProfiles: sourceProfileSummary } = applyImport(state, req, actor, backup, loaded));
     };
+    // The remote setup a version 3 backup carries rides in the same write as the settings; a
+    // file from before then leaves the current one exactly as it is.
+    const mediaServersToRestore = backup.mediaServers;
     if (mediaServersToRestore === undefined) {
       await store.update(applySettings);
     } else {
@@ -512,13 +578,13 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
     log("INFO", "Settings backup imported", {
       addons: loaded.length,
       version: backup.version,
-      remapped: parsed.remaps.length,
+      remapped: backup.remaps.length,
       sourceProfiles: sourceProfileSummary,
     });
     res.json({
       settings: settingsView(req),
       addons: store.addons().map(publicAddonView),
-      remapped: parsed.remaps.length,
+      remapped: backup.remaps.length,
       sourceProfiles: sourceProfileSummary,
     });
   }));

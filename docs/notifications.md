@@ -71,6 +71,7 @@ Administrators also have:
 | Repeated failed sign-ins from one source | on |
 | An administrator signed in from a new address | on |
 | The download queue stopped or runs again | on |
+| A scheduled server backup failed | on |
 | Security changes on administrator accounts | always on |
 | Include downloads of other accounts | off |
 
