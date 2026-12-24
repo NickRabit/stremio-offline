@@ -22,7 +22,7 @@ interface RenderState {
 
 let root: Root;
 let host: HTMLDivElement;
-let props: { filter: string; active: boolean };
+let props: { filter: string; active: boolean; keyOf?: (item: string) => string; incomplete?: (item: string) => boolean };
 let current: PagedList<string, string>;
 let pending: Pending[];
 let fetchPage: ReturnType<typeof vi.fn<(filter: string, skip: number) => Promise<Page<string>>>>;
@@ -35,6 +35,8 @@ function Harness() {
     active: props.active,
     fetchPage,
     onError,
+    keyOf: props.keyOf,
+    incomplete: props.incomplete,
   });
   renders.push({
     filter: props.filter,
@@ -122,6 +124,34 @@ describe("usePagedList", () => {
     expect([current.busy, current.failed]).toEqual([true, false]);
     await answer("A", 0, { items: [], total: 0 });
     expect([current.busy, current.failed]).toEqual([false, false]);
+  });
+
+  it("reads an incomplete list again a few times, quietly, and keeps its cards", async () => {
+    vi.useFakeTimers();
+    try {
+      props = { ...props, incomplete: (item) => item.endsWith("?") };
+      await mount();
+      await answer("A", 0, { items: ["a1?"], total: 1 });
+      await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+      expect(fetchPage).toHaveBeenCalledTimes(2);
+      await reject("A", 0, new Error("away"));
+      expect([current.items, current.failed, onError.mock.calls.length]).toEqual([["a1?"], false, 0]);
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+      await answer("A", 0, { items: ["a1"], total: 1 });
+      expect(current.items).toEqual(["a1"]);
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      expect(fetchPage).toHaveBeenCalledTimes(3);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("draws no card twice when the list moved before its next page", async () => {
+    props = { ...props, keyOf: (item) => item };
+    await mount();
+    await answer("A", 0, { items: ["a1", "a2"], total: 4 });
+    await act(async () => { void current.loadMore(); });
+    await answer("A", 2, { items: ["a2", "a3"], total: 5 });
+    expect(current.items).toEqual(["a1", "a2", "a3"]);
+    expect(current.hasMore).toBe(true);
   });
 
   it("keeps loading until the current filter answers", async () => {

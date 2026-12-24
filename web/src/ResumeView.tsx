@@ -1,5 +1,5 @@
 import { History } from "lucide-react";
-import { Empty, ShapeToggle } from "./app-chrome";
+import { Empty, LoadMore, ShapeToggle } from "./app-chrome";
 import { FilterTabs } from "./FilterTabs";
 import { HomeCard, type HomeCardActions } from "./HomeCard";
 import { t } from "./i18n";
@@ -53,7 +53,7 @@ export function ResumeView({ filter, onFilter, items, busy, shape, onToggleShape
           <div className={`browse-grid section-grid favorites-grid tile-shape-${shape}`}>
             {items.map((card) => <HomeCard key={card.key} card={card} shape={shape} actions={actions} resumePlays={resumePlays}/>)}
           </div>
-          {hasMore && <div className="load-more">{loadingMore ? <span>{t("common.loadingMore")}</span> : <button onClick={onLoadMore}>{t("common.loadMore")}</button>}</div>}
+          {hasMore && <LoadMore count={items.length} busy={busy} loading={loadingMore} onLoad={onLoadMore}/>}
         </>}
   </div>;
 }

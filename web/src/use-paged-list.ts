@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 export interface Page<T> {
   items: T[];
@@ -20,6 +20,8 @@ export interface PagedList<T, F> {
 }
 
 const NO_ITEMS: never[] = [];
+/** When a list with incomplete cards is read again: the server looks the rest up meanwhile. */
+const COMPLETE_AFTER_MS = [2_000, 5_000, 12_000];
 
 interface StoredList<T, F> {
   filter: F;
@@ -36,6 +38,10 @@ export function usePagedList<T, F>(options: {
   active: boolean;
   fetchPage: (filter: F, skip: number) => Promise<Page<T>>;
   onError: (error: unknown) => void;
+  /** Names a card, so that a page read after the list moved draws none of them twice. */
+  keyOf?: (item: T) => string;
+  /** A card the server answered before it had everything, such as its pictures. */
+  incomplete?: (item: T) => boolean;
 }): PagedList<T, F> {
   const { filter, active } = options;
   const [stored, setStored] = useState<StoredList<T, F>>(() => ({
@@ -57,6 +63,11 @@ export function usePagedList<T, F>(options: {
   fetchPageRef.current = options.fetchPage;
   const onErrorRef = useRef(options.onError);
   onErrorRef.current = options.onError;
+  const keyOfRef = useRef(options.keyOf);
+  keyOfRef.current = options.keyOf;
+  const incompleteRef = useRef(options.incomplete);
+  incompleteRef.current = options.incomplete;
+  const completions = useRef(0);
   const generationRef = useRef(0);
   const loadMoreGenerationRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
@@ -69,7 +80,7 @@ export function usePagedList<T, F>(options: {
     };
   }, []);
 
-  const firstPage = useCallback((wantedFilter: F, keepItems: boolean): Promise<void> => {
+  const firstPage = useCallback((wantedFilter: F, keepItems: boolean, quiet = false): Promise<void> => {
     if (!activeRef.current) return Promise.resolve();
     const generation = ++generationRef.current;
     loadMoreGenerationRef.current = null;
@@ -116,10 +127,10 @@ export function usePagedList<T, F>(options: {
       },
       (error: unknown) => {
         if (!mountedRef.current || generation !== generationRef.current) return;
-        onErrorRef.current(error);
+        if (!quiet) onErrorRef.current(error);
         setStored((current) => {
           if (!mountedRef.current || generation !== generationRef.current) return current;
-          return { ...current, busy: false, loadingMore: false, active: true, failed: true };
+          return { ...current, busy: false, loadingMore: false, active: true, failed: !quiet };
         });
       },
     );
@@ -132,11 +143,23 @@ export function usePagedList<T, F>(options: {
       setStored((current) => ({ ...current, busy: false, loadingMore: false, active: false }));
       return;
     }
+    completions.current = 0;
     void firstPage(filter, false);
     return () => {
       if (generationRef.current === generation) generationRef.current += 1;
     };
   }, [filter, active, firstPage]);
+
+  useEffect(() => {
+    const delay = COMPLETE_AFTER_MS[completions.current];
+    if (!active || delay === undefined || stored.busy || stored.loadingMore) return;
+    if (!incompleteRef.current || !stored.items.some(incompleteRef.current)) return;
+    const timer = window.setTimeout(() => {
+      completions.current += 1;
+      void firstPage(filterRef.current, true, true);
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [active, stored.busy, stored.loadingMore, stored.items, firstPage]);
 
   const refresh = useCallback(() => firstPage(filterRef.current, true), [firstPage]);
 
@@ -162,9 +185,11 @@ export function usePagedList<T, F>(options: {
         loadMoreGenerationRef.current = null;
         setStored((value) => {
           if (!mountedRef.current || generation !== generationRef.current) return value;
+          const keyOf = keyOfRef.current;
+          const known = new Set(keyOf ? value.items.map(keyOf) : []);
           return {
             ...value,
-            items: [...value.items, ...page.items],
+            items: [...value.items, ...page.items.filter((item) => !keyOf || !known.has(keyOf(item)))],
             total: page.total,
             loadingMore: false,
           };
