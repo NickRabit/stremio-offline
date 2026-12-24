@@ -656,4 +656,36 @@ describe("useSearchEverywhere", () => {
     expect(poll.mock.calls[1]![0]).toBe("two");
     expect(current.error).toBeNull();
   });
+
+  it("never shows the previous query's session under a new query that failed to start", async () => {
+    vi.spyOn(api, "searchEverywhereStart")
+      .mockResolvedValueOnce({ id: "one", snapshot: oneCard })
+      .mockRejectedValueOnce(new ApiError("offline", 0, "NETWORK_ERROR"));
+    const poll = vi.spyOn(api, "searchEverywherePoll").mockResolvedValue({ changed: false, revision: 1 } as never);
+    await render();
+    await submit("alpha");
+    await advance(10);
+    await submit("beta");
+    poll.mockClear();
+    act(() => { current.retry("catalog-one"); current.loadMore(); visibility("hidden"); visibility("visible"); });
+    await advance(5_000);
+    expect(poll).not.toHaveBeenCalled();
+    expect(api.searchEverywhereRetry).not.toHaveBeenCalled();
+    expect(current.previousQuery).toBe(true);
+    expect(current.error).toBe("offline");
+  });
+
+  it("takes a refusal away once a later poll is answered", async () => {
+    vi.spyOn(api, "searchEverywhereStart").mockResolvedValue({ id: "one", snapshot: oneCard });
+    vi.spyOn(api, "searchEverywherePoll")
+      .mockRejectedValueOnce(new ApiError("no", 403))
+      .mockResolvedValue({ changed: false, revision: 1 } as never);
+    await render();
+    await submit("alpha");
+    await advance(10);
+    expect(current.error).toBe("no");
+    act(() => { visibility("hidden"); visibility("visible"); });
+    await advance(10);
+    expect(current.error).toBeNull();
+  });
 });
