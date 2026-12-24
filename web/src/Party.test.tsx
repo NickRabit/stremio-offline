@@ -179,6 +179,77 @@ describe("Watching together", () => {
     expect(notes).toEqual(["Your account cannot open what this party is playing."]);
   });
 
+  it("does not open again a title it has just given the party, whatever the account calls it", async () => {
+    await mount();
+    await start();
+    const file: LiveTitle = { kind: "file", path: "a.mkv" };
+    const own = { own: { title: file, name: "A" }, last: { seq: 5, by: "Ann", deed: "title" as const }, timeline: { revision: 9, state: "paused" as const, position: 0, at: Date.now() } };
+    const serve = globalThis.fetch;
+    let answer!: () => void;
+    vi.stubGlobal("fetch", vi.fn((input: string, init?: RequestInit) => new URL(input, "http://localhost").pathname === "/api/parties/p1" && init?.method === "PATCH"
+      ? new Promise((resolve) => { answer = () => resolve(new Response(null, { status: 204 })); }) : serve(input, init)));
+    await act(async () => { void party.start({ title: other, position: 0 }); });
+    await flush();
+    await show(own);
+    await act(async () => { answer(); });
+    await flush();
+    await show(own);
+    expect(opened).toEqual([]);
+    await show({ own: { title: other, name: "Second" }, timeline: { ...own.timeline, revision: 10 } });
+    expect(opened).toHaveLength(1);
+  });
+
+  it("opens what somebody else chose while this device's own choice was still on its way", async () => {
+    await mount();
+    await start();
+    const serve = globalThis.fetch;
+    let answer!: () => void;
+    vi.stubGlobal("fetch", vi.fn((input: string, init?: RequestInit) => new URL(input, "http://localhost").pathname === "/api/parties/p1" && init?.method === "PATCH"
+      ? new Promise((resolve) => { answer = () => resolve(json({ error: "late" }, 409)); }) : serve(input, init)));
+    await act(async () => { void party.start({ title: { kind: "file", path: "a.mkv" }, position: 0 }); });
+    await flush();
+    await show({ own: { title: other, name: "Second" }, last: { seq: 5, by: "Ben", deed: "title" }, timeline: { revision: 9, state: "paused", position: 0, at: Date.now() } });
+    await act(async () => { answer(); });
+    await flush();
+    expect(opened).toEqual([[{ title: other, name: "Second" }, undefined]]);
+  });
+
+  it("opens what the party plays when the answer to this device's own change got lost", async () => {
+    await mount();
+    await start();
+    const serve = globalThis.fetch;
+    let lose!: () => void;
+    vi.stubGlobal("fetch", vi.fn((input: string, init?: RequestInit) => new URL(input, "http://localhost").pathname === "/api/parties/p1" && init?.method === "PATCH"
+      ? new Promise((_, reject) => { lose = () => reject(new TypeError("lost")); }) : serve(input, init)));
+    await act(async () => { void party.start({ title: other, position: 0 }); });
+    await flush();
+    await show({ own: { title: other, name: "Second" }, last: { seq: 5, by: "Ann", deed: "title" }, timeline: { revision: 9, state: "paused", position: 0, at: Date.now() } });
+    expect(opened).toEqual([]);
+    await act(async () => { lose(); });
+    await flush();
+    expect(opened).toEqual([[{ title: other, name: "Second" }, undefined]]);
+
+    await act(async () => { void party.start({ title: film, position: 0 }); });
+    await flush();
+    await show({ last: { seq: 6, by: "Ann", deed: "title" }, timeline: { revision: 10, state: "paused", position: 0, at: Date.now() } });
+    await show({ own: { title: other, name: "Second" }, last: { seq: 7, by: "Ben", deed: "title" }, timeline: { revision: 11, state: "paused", position: 0, at: Date.now() } });
+    expect(opened).toHaveLength(2);
+    await act(async () => { lose(); });
+    await flush();
+    expect(opened).toHaveLength(2);
+  });
+
+  it("follows the next title after this device gave the party the one it already had", async () => {
+    await mount();
+    await start();
+    const timeline = { revision: 9, state: "paused" as const, position: 0, at: Date.now() };
+    await act(async () => { void party.start({ title: film, position: 0 }); });
+    await flush();
+    await show({ timeline, last: { seq: 5, by: "Ann", deed: "title" } });
+    await show({ own: { title: other, name: "Second" }, last: { seq: 6, by: "Ben", deed: "title" }, timeline: { ...timeline, revision: 10 } });
+    expect(opened).toEqual([[{ title: other, name: "Second" }, undefined]]);
+  });
+
   it("offers the party this account already watches elsewhere before starting another", async () => {
     listed = [{ id: "p1", own: { title: film, name: "Night Harbour" }, here: false, members: ["Ann"] }];
     await mount();
