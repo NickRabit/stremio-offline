@@ -192,8 +192,9 @@ it can see and play what that account can, so treat it like a password:
 
 ## Security and privacy
 
-- The addon can only read: rows, details, sources, images, subtitles and video.
-  It cannot sign in to the app, change settings, start downloads or make the
+- The addon reads rows, details, sources, images, subtitles and video. The one
+  thing it writes is how far you got in a film or an episode (see
+  [Continue watching](#continue-watching)). It cannot sign in to the app, change settings, start downloads or make the
   server fetch an address of the TV's choosing.
 - A video, subtitle or image link is bound to the account and to one item, and
   expires within 12 hours. The TV asks for fresh sources when it needs them.
@@ -219,6 +220,29 @@ The general advice in [Security](../README.md#security) applies: at home use
 the local address, away from home an HTTPS reverse proxy or a VPN. Clients may
 refuse a plain-HTTP addon address that is not on the local network.
 
+## Continue watching
+
+Pause or close a film in Stremio or Nuvio, and the app's **Continue watching**
+has it, at the same place. Finish an episode, and the app offers the next one.
+
+- The client reports a start, a pause, a seek and the end. If the TV loses power
+  in the middle of a film, the app knows only the last of those.
+- The client reports every film and episode with an IMDb number, also when it
+  played from another addon. To keep none of it, turn off **Remember where
+  you stopped** in the account's settings.
+- The first 30 seconds are ignored, so opening a film for a moment does not lose
+  the place you had in the app.
+- A film counts as watched when you leave it near the end. Moving to the end and
+  back does not count.
+- Titles that exist only in a Jellyfin, Emby or Plex library, without an IMDb
+  number, are not reported.
+- Nothing goes to Trakt from here. Stremio and Nuvio have a Trakt connection of
+  their own, and the film would be there twice.
+
+It needs a client from October 2026 or newer. A link you already installed has to
+learn about it: in Stremio open the addon and select **Update**, Nuvio does it by
+itself within a few hours.
+
 ## Limits
 
 - **The TV plays the original.** The server sends the file or the stream as it
@@ -227,10 +251,9 @@ refuse a plain-HTTP addon address that is not on the local network.
   convert it. See [Playback](playback.md).
 - **HTTP sources only.** Addon sources that are web addresses, such as debrid
   links, are offered. A raw torrent is not.
-- **Progress stays in the client.** Continue watching on the TV is Stremio's or
-  Nuvio's own, and the app's Continue watching reflects playback in the app
-  only. The addon protocol got a way to report playback in October 2026; the
-  server does not use it yet.
+- **Progress goes one way.** What you watch on the TV shows up in the app. What
+  you watch in the app does not show up in Stremio or Nuvio: their Continue
+  watching is their own.
 - **Row changes need a refresh.** The client stores the list of rows. A row the
   account lost is empty at once, but a new or moved row waits for the client.
   Nuvio looks for changes when it starts and every few hours. Stremio does not:

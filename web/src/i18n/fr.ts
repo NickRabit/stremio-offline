@@ -1803,7 +1803,7 @@ export const fr: Catalog = {
   "tvAddon.reveal": "Afficher le lien",
   "tvAddon.revealTitle": "Afficher le lien pour la TV",
   "tvAddon.revealHint": "Confirmez avec votre mot de passe. Le lien reste le même : rien ne change sur les appareils qui l’utilisent.",
-  "tvAddon.synced": "Toute personne qui reçoit cette URL, y compris par la synchronisation du compte Stremio ou Nuvio, peut lire ce que ce profil voit. Créer ou renouveler le lien ne l’installe pas ; copiez-le vous-même dans l’application. Vous pourrez l’afficher à nouveau plus tard avec votre mot de passe ; l’afficher ne le modifie pas.",
+  "tvAddon.synced": "Toute personne qui reçoit cette URL, y compris par la synchronisation du compte Stremio ou Nuvio, peut lire ce que ce profil voit. Ce qui y est lu apparaît dans « Continuer à regarder » de ce profil. Créer ou renouveler le lien ne l’installe pas ; copiez-le vous-même dans l’application. Vous pourrez l’afficher à nouveau plus tard avec votre mot de passe ; l’afficher ne le modifie pas.",
   "settings.localLibrariesTitle": "Bibliothèques locales",
   "settings.autosave": "La plupart des choix sont enregistrés aussitôt",
   "settings.lead": "Stockage, téléchargements, bibliothèque et démarrage du lecteur.",

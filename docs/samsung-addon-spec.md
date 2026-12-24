@@ -32,7 +32,8 @@ a narrowing preference. The owner must still have access to the actual content.
 | Child profile | Allow granted libraries. Upstream addon lookup additionally requires Catalogue browsing and a granted addon. Turning it off takes effect for direct IDs and issued resources too. |
 
 Keep external reads scoped to addon resources. The installation cannot create a
-browser session, write settings, enqueue downloads or request an arbitrary remote
+browser session, write settings, write personal data other than playback
+positions, enqueue downloads or request an arbitrary remote
 URL. Log routes without bearer credentials. Keep private responses out of shared
 HTTP caches. Shared internal image bytes may be reused after authorization.
 
@@ -46,9 +47,8 @@ catalogue per row; nothing is merged across sources.
   the TV client's Home, in the same order and with the same names, in the
   account's interface language: Favourites, Recently added, New episodes, Ready
   to play and every addon catalogue feed the account placed there. Hidden rows
-  stay off. Continue watching is the TV client's own; the app's row reflects
-  playback in the app only. The addon protocol had no way to report progress
-  back when this was built; since October 2026 it has one, not used here yet.
+  stay off. Continue watching is the TV client's own. The client's playback
+  reaches the app's row through [player events](#player-events).
 - **Libraries.** One film row and one series row per library the account sees,
   named after the library, as the app's library view separates them.
 - **Jellyfin and Emby.** Every remote library the account sees through a
@@ -86,6 +86,28 @@ catalogue per row; nothing is merged across sources.
 - **Size.** Every row, name and genre list counts toward the manifest budget
   (see the roadmap). If the account's rows exceed it, the Home rows win and
   the remaining Discover rows are chosen per installation in settings.
+
+## Player events
+
+The manifest declares the protocol's `player` resource for films and series. The
+client then calls `/player/{type}/{videoId}/action=…&currentTime=…&duration=….json`
+(milliseconds) on a start, a pause, a settled seek and a stop, and ignores the
+answer. `recordProgress` in [personal.ts](../server/src/routes/personal.ts) writes
+it by the rules of `POST /api/progress`, for the account the link belongs to.
+
+- **Which title.** An IMDb id becomes `movie:<id>` or `series:<id>:<s>:<e>`. A
+  `soff:` id, and any title of an account with no catalogue to ask, is kept under
+  its library file. An addon's own episode id is looked up in that addon's episode
+  list. A title nobody can name is not kept. `soffr:` ids are not declared: their
+  position belongs to the media server.
+- **What is ignored.** No duration, a position under 30 seconds, and a start or
+  pause past 94 %. Only a stop there finishes a title.
+- **Order.** Events of one link are written one after another. The link and the
+  account are checked again after the title lookup.
+- **Limits.** 120 events a minute per link. HEAD writes nothing. Trackers are not
+  told, because the clients have their own Trakt connection.
+- **Privacy.** The client sends every matching title, whichever addon it played
+  from. The account's position tracking switch turns the writing off.
 
 ## Delivery sequence
 

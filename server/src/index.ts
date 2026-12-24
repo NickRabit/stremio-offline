@@ -4300,6 +4300,7 @@ registerTvAddonRoutes(app, {
   languageOf: (id) => store.prefs(id).uiLanguage,
   images,
   home: homeBuilder,
+  recordProgress: personal.recordProgress,
   actAsInstallation,
   libraryKey,
   authorityOf,

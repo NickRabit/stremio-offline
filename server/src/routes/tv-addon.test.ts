@@ -158,6 +158,7 @@ interface Harness {
   mediaServerCalls: MediaServerCalls;
   mediaServerArtwork: Map<string, { type: string; bytes: Buffer }>;
   playbackCounts: Array<{ id: string; userId: string }>;
+  progress: Array<{ userId?: string; body: Record<string, unknown>; trackers?: boolean }>;
   addonUse: AddonUseRegistry;
   close(): Promise<void>;
 }
@@ -348,6 +349,7 @@ const mount = async (options: {
   transferCheckMs?: number;
   lookups?: AddonLookupLimiter;
   sourceLookups?: AddonLookupLimiter;
+  playerEvents?: AddonLookupLimiter;
   remoteArtLookups?: AddonLookupLimiter;
   remoteEpisodesDeadlineMs?: number;
   remoteStreams?: TvAddonDeps["remoteStreams"];
@@ -517,6 +519,7 @@ const mount = async (options: {
   };
   const mediaServerArtwork = new Map<string, { type: string; bytes: Buffer }>();
   const playbackCounts: Array<{ id: string; userId: string }> = [];
+  const progress: Harness["progress"] = [];
   const addonUse = new AddonUseRegistry({ now: options.addonUseClock ?? Date.now });
   const state: FakeState = {
     users,
@@ -626,6 +629,7 @@ const mount = async (options: {
     mediaServerCalls,
     mediaServerArtwork,
     playbackCounts,
+    progress,
     addonUse,
     close: async () => undefined,
   };
@@ -788,6 +792,10 @@ const mount = async (options: {
       playbackCounts.push({ id, userId: account.id });
     },
     addonUse,
+    recordProgress: async (req, body, recordOptions) => {
+      progress.push({ userId: currentUser(req)?.id, body, trackers: recordOptions?.trackers });
+    },
+    ...(options.playerEvents ? { playerEvents: options.playerEvents } : {}),
     addonCatalog: async (addon, type, id, extra, signal) => {
       addonCatalogCalls.push({ addon, type, id, extra, signal });
       return options.addonCatalog ? options.addonCatalog(addon, type, id, extra, signal) : [];
@@ -1394,6 +1402,7 @@ test("manifest, streams and media preflight are cookie-free and media URLs conta
     "catalog",
     { name: "meta", types: ["movie", "series"], idPrefixes: ["soff:", "soffr:"] },
     { name: "stream", types: ["movie", "series"], idPrefixes: ["tt", "soff:", "soffr:"] },
+    { name: "player", types: ["movie", "series"], idPrefixes: ["tt", "soff:"] },
   ]);
   const manifestHead = await fetch(manifestUrl, { method: "HEAD" });
   assert.equal(manifestHead.status, 200);
@@ -4768,4 +4777,120 @@ test("an unknown media ticket is a bare 404, with no body a player would read as
   assert.equal(response.status, 404);
   assert.equal(response.headers.get("content-length"), "0");
   assert.equal(await response.text(), "");
+});
+
+const playerUrl = (manifestUrl: string, type: string, id: string, action: string, seconds: number, duration = 6_000) =>
+  manifestUrl.replace(/manifest\.json$/, `player/${type}/${encodeURIComponent(id)}/action=${action}&currentTime=${seconds * 1000}&duration=${duration * 1000}.json`);
+const sendEvent = async (...args: Parameters<typeof playerUrl>) => {
+  const answer = await fetch(playerUrl(...args));
+  assert.equal(answer.status, 200);
+  assert.equal(answer.headers.get("access-control-allow-origin"), "*");
+  return ((await answer.json()) as { success: boolean }).success;
+};
+const named = (name: string, over: Partial<MetaItem> = {}) =>
+  ({ id: "x", type: "movie", name, poster: "https://img.example/p.jpg", ...over }) as MetaItem;
+
+test("a player event is kept for the link's account under the app's own key", async (t) => {
+  const harness = await mount({ titleMeta: async (type) => named(type === "movie" ? "Heat" : "The Show") });
+  t.after(harness.close);
+  harness.addons.push(catalogueAddon("cat", "Cat", [ADULT]));
+  const link = await issue(harness, ADULT);
+  assert.equal(await sendEvent(link, "movie", "tt1", "pause", 600), true);
+  assert.equal(await sendEvent(link, "series", "tt2:1:2", "stop", 700), true);
+  assert.deepEqual(harness.progress, [
+    { userId: ADULT, trackers: false, body: {
+      key: "movie:tt1", title: "Heat", poster: "https://img.example/p.jpg", position: 600, duration: 6_000, final: false,
+    } },
+    { userId: ADULT, trackers: false, body: {
+      key: "series:tt2:1:2", title: "The Show · S1 · E2", poster: "https://img.example/p.jpg",
+      series: { id: "tt2", name: "The Show", season: 1, episode: 2 }, position: 700, duration: 6_000, final: true,
+    } },
+  ]);
+});
+
+test("events that would erase or falsely finish a title are left out", async (t) => {
+  const harness = await mount({ titleMeta: async () => named("Heat") });
+  t.after(harness.close);
+  harness.addons.push(catalogueAddon("cat", "Cat", [ADULT]));
+  const link = await issue(harness, ADULT);
+  assert.equal(await sendEvent(link, "movie", "tt1", "start", 0), false);
+  assert.equal(await sendEvent(link, "movie", "tt1", "stop", 20), false);
+  assert.equal(await sendEvent(link, "movie", "tt1", "start", 5_900), false, "a seek to the end is not the end");
+  assert.equal(await sendEvent(link, "movie", "tt1", "pause", 600, 0), false);
+  assert.equal(await sendEvent(link, "movie", "tt1", "ended", 600), false);
+  assert.equal(await sendEvent(link, "tv", "tt1", "pause", 600), false);
+  assert.equal(await sendEvent(link, "movie", "other:1", "pause", 600), false);
+  await fetch(playerUrl(link, "movie", "tt1", "pause", 600), { method: "HEAD" });
+  assert.deepEqual(harness.progress, []);
+  assert.equal(await sendEvent(link, "movie", "tt1", "stop", 5_900), true);
+  assert.equal(harness.progress.length, 1);
+});
+
+test("a library title without a catalogue is kept under its file, and only while it is visible", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const kid = harness.users.find((entry) => entry.id === CHILD)!;
+  kid.catalogue = false;
+  const link = await issue(harness, ADMIN, CHILD);
+  assert.equal(await sendEvent(link, "movie", "tt1", "pause", 600), true);
+  assert.equal(await sendEvent(link, "series", "tt2:1:1", "pause", 600), true);
+  assert.equal(await sendEvent(link, "movie", "tt8", "pause", 600), false, "a film of a library the child does not see");
+  assert.deepEqual(harness.progress.map(({ userId, body }) => [userId, body.key, body.path, body.title]), [
+    [CHILD, `file:${LIBRARY}/Heat.mkv`, `${LIBRARY}/Heat.mkv`, "Heat"],
+    [CHILD, `file:${LIBRARY}/Show.S01E01.mkv`, `${LIBRARY}/Show.S01E01.mkv`, "The Show · S1 · E1"],
+  ]);
+  assert.equal(harness.titleMetaCalls.length, 0);
+});
+
+test("an addon's own episode id is looked up in its episode list", async (t) => {
+  const harness = await mount({
+    titleMeta: async (_type, id) => id === "cat:9"
+      ? named("Anime", { videos: [{ id: "cat:9:7", title: "Seven", season: 1, episode: 7 }] as MetaItem["videos"] })
+      : null,
+  });
+  t.after(harness.close);
+  harness.addons.push(catalogueAddon("cat", "Cat", [ADULT]));
+  const link = await issue(harness, ADULT);
+  assert.equal(await sendEvent(link, "series", "cat:9:7", "pause", 600), true);
+  assert.equal(await sendEvent(link, "series", "cat:9:8", "pause", 600), false);
+  assert.deepEqual(harness.progress.map(({ body }) => body.key), ["series:cat:9:1:7"]);
+});
+
+test("events of one link are written in the order they came", async (t) => {
+  const gate = deferred();
+  const asked = deferred();
+  let lookups = 0;
+  const harness = await mount({ titleMeta: async () => {
+    lookups += 1;
+    if (lookups === 1) { asked.resolve(); await gate.promise; }
+    return named("Heat");
+  } });
+  t.after(harness.close);
+  harness.addons.push(catalogueAddon("cat", "Cat", [ADULT]));
+  const link = await issue(harness, ADULT);
+  const start = sendEvent(link, "movie", "tt1", "start", 60);
+  await asked.promise;
+  const stop = sendEvent(link, "movie", "tt1", "stop", 900);
+  gate.resolve();
+  await Promise.all([start, stop]);
+  assert.deepEqual(harness.progress.map(({ body }) => body.position), [60, 900]);
+});
+
+test("a link revoked during the title lookup writes nothing, and a flood is refused", async (t) => {
+  let harness!: Harness;
+  harness = await mount({
+    playerEvents: new AddonLookupLimiter(Date.now, 1),
+    titleMeta: async () => {
+      harness.users.find((entry) => entry.id === ADULT)!.disabled = true;
+      return named("Heat");
+    },
+  });
+  t.after(harness.close);
+  harness.addons.push(catalogueAddon("cat", "Cat", [ADULT]));
+  const link = await issue(harness, ADULT);
+  assert.equal(await sendEvent(link, "movie", "tt1", "pause", 600), false);
+  assert.deepEqual(harness.progress, []);
+  assert.equal((await fetch(playerUrl(link, "movie", "tt1", "pause", 600))).status, 404);
+  harness.users.find((entry) => entry.id === ADULT)!.disabled = false;
+  assert.equal((await fetch(playerUrl(link, "movie", "tt1", "pause", 600))).status, 429);
 });
