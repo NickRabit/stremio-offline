@@ -3205,6 +3205,48 @@ describe("Player sound adjustments", () => {
     expect(soundMock.holds.at(-1)).toBe(false);
   });
 
+  // A move stands the element still by itself, so its own state says nothing about the viewer.
+  for (const [name, wasPlaying] of [["a pause pressed while a seek is on its way holds", true], ["play pressed while a paused film is being moved plays it", false]] as const) {
+    for (const by of ["seek", "audio"] as const) {
+      if (by === "audio" && !wasPlaying) continue;
+      it(`${name} (${by})`, async () => {
+        sessionShape = { mode: "transcode", audioTracks: [{ index: 0, codec: "aac", channels: 2 }, { index: 1, codec: "aac", channels: 2 }] };
+        let still = true;
+        const tell = (type: string) => host.querySelector("video")?.dispatchEvent(new Event(type, { bubbles: true }));
+        vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(async () => { if (still) { still = false; tell("play"); } });
+        vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => { if (!still) { still = true; tell("pause"); } });
+        vi.spyOn(HTMLMediaElement.prototype, "paused", "get").mockImplementation(() => still);
+        vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockImplementation((type: string) => /mpegurl/i.test(type) ? "maybe" : "");
+        const press = async (key: string) => { await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })); }); };
+        const button = () => host.querySelector(".play-toggle")!.getAttribute("aria-label");
+        await render();
+        await act(async () => { await host.querySelector("video")!.play(); });
+        if (!wasPlaying) await press("k");
+        expect(still).toBe(!wasPlaying);
+
+        let release!: () => void;
+        const held = new Promise<void>((resolve) => { release = resolve; });
+        if (by === "seek") { heldSeek = held; await pressArrow(989); await waitUntil(() => seekRequests.length === 1); }
+        else {
+          await openSettings();
+          heldTrack = held;
+          const audio = host.querySelector<HTMLSelectElement>('select[aria-label="Audio track"]')!;
+          await act(async () => { audio.value = "1"; audio.dispatchEvent(new Event("change", { bubbles: true })); });
+          await waitUntil(() => trackRequests.length === 1);
+        }
+        expect(button()).toBe(wasPlaying ? "Pause" : "Play");
+        await press("k");
+        expect(button()).toBe(wasPlaying ? "Play" : "Pause");
+        expect(still, "the frame of the old place stays").toBe(true);
+        heldSeek = null; heldTrack = null;
+        await act(async () => { release(); });
+        await settle();
+        await waitUntil(() => still === wasPlaying);
+        expect(button()).toBe(wasPlaying ? "Play" : "Pause");
+      });
+    }
+  }
+
   for (const mode of ["direct", "transcode"] as const) {
     it(`goes where the viewer moved while the audio was being switched (${mode})`, async () => {
       sessionShape = { mode, audioTracks: [{ index: 0, codec: "aac", channels: 2 }, { index: 1, codec: "aac", channels: 2 }] };

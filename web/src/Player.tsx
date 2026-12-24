@@ -303,7 +303,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
    *  recovery that was under way must not set it going again. */
   const sleepHeldRef = useRef(false);
   const autoPlay = (video: HTMLVideoElement) => {
-    if (!sleepHeldRef.current) void video.play().catch(() => undefined);
+    if (sleepHeldRef.current) return;
+    void video.play().catch(() => { if (video === videoRef.current && video.paused && !seekInFlightRef.current) setPaused(true); });
   };
   const [ownSpeed, setSpeedState] = useState<Speed>(() => readSpeed());
   const speed: Speed = party ? 1 : ownSpeed;
@@ -661,6 +662,9 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   const [offset, setOffset] = useState(0);
   const [paused, setPaused] = useState(true);
   const pausedRef = useRef(paused);
+  /** Whether the film plays once the move under way is done. The move stands the element still, so
+   *  until then this, not the element, is what the viewer sees and changes with pause and play. */
+  const movePlaysRef = useRef(false);
   pausedRef.current = paused;
   const [userPaused, setUserPaused] = useState(false);
   const userPausedRef = useRef(userPaused);
@@ -1622,7 +1626,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     const epoch = seekEpochRef.current;
     const sidecarEpoch = beginSidecarMove();
     let sidecarFinished = false;
-    const autoplay = autoplayOverride ?? !video.paused;
+    movePlaysRef.current = autoplayOverride ?? !video.paused;
+    let attached = false;
     // Keep the last frame. The previous HLS generation stays served for a few
     // seconds, so destroying it here only produced a black screen and bufferStalledError.
     seekInFlightRef.current = true; seekingRef.current = true; setBuffering(true); setError(""); setPlaybackFailed(false); setSeekKept(false);
@@ -1697,11 +1702,12 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
           sidecarFinished = finishSidecarMove(sidecarEpoch, next.sidecarUrl, requested, id);
           showTime(filmTime(video));
           hlsRef.current?.startLoad(Math.max(video.currentTime, startInsideRef.current));
-          if (autoplay && !seatRef.current.party) autoPlay(video);
+          if (movePlaysRef.current && !seatRef.current.party) autoPlay(video);
         } else {
-          applySession(next, autoplay, requested);
+          applySession(next, movePlaysRef.current, requested);
           sidecarFinished = finishSidecarMove(sidecarEpoch, next.sidecarUrl, requested, id);
         }
+        attached = true;
         if (next.seekRestored) {
           if (shortRestartRef.current) {
             abandon(t("player.sourceStoppedEarly"));
@@ -1743,7 +1749,10 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       if (!sidecarFinished && sidecarEpoch === sidecarMoveEpochRef.current) {
         resumeSidecar();
       }
-      if (epoch === seekEpochRef.current) { pendingSeekRef.current = null; seekInFlightRef.current = false; seekingRef.current = false; setBuffering(false); }
+      if (epoch === seekEpochRef.current) {
+        pendingSeekRef.current = null; seekInFlightRef.current = false; seekingRef.current = false; setBuffering(false);
+        if (!attached) setPaused(video.paused);
+      }
     }
   };
   const partyTargetRef = useRef<{ position: number; timer: number } | null>(null);
@@ -1957,6 +1966,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     const sidecarEpoch = beginSidecarMove();
     cancelEarlyStall();
     seekInFlightRef.current = true; seekingRef.current = true; setBuffering(true); setError(""); setPlaybackFailed(false);
+    movePlaysRef.current = true;
     video?.pause();
     let movedTo: number | null = null;
     try {
@@ -1973,7 +1983,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       if (overtaken()) return;
       // A seek made meanwhile only left its target here.
       movedTo = pendingSeekRef.current; pendingSeekRef.current = null;
-      applySession(next, true, at);
+      applySession(next, movePlaysRef.current, at);
       finishSidecarMove(sidecarEpoch, next.sidecarUrl, at, next.id);
       // Going back to the original may end as direct playback from zero; we move the position ourselves.
       if (next.mode === "direct" && (movedTo ?? at) > 0) moveDirectTo(movedTo ?? at);
@@ -1993,11 +2003,12 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       report("ERROR", `Track switch failed: ${message}`, { ...context(), phase: "track", changes });
       setError(describeError(value));
       setPlaybackFailed(true);
+      if (video) setPaused(video.paused);
     }
     finally {
       if (!overtaken()) { seekInFlightRef.current = false; seekingRef.current = false; setBuffering(false); }
     }
-    if (movedTo !== null) void seekTo(movedTo, false, true);
+    if (movedTo !== null) void seekTo(movedTo, false, movePlaysRef.current);
   };
 
   /** A direct stream attached at a position: its descriptor starts at zero, so the element is
@@ -2347,7 +2358,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       return;
     }
     if (seatRef.current.party) { seatRef.current.toggle(); return; }
-    if (video.paused) {
+    const moving = seekInFlightRef.current;
+    if (moving ? !movePlaysRef.current : video.paused) {
       if (soundPrefsRef.current.dialogue || soundPrefsRef.current.level) sound.activate();
       sleepHeldRef.current = false;
       setUserPaused(false);
@@ -2356,9 +2368,15 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
         resumeLostWhilePaused();
         return;
       }
+      if (moving) { movePlaysRef.current = true; setPaused(false); return; }
       void video.play().catch(() => undefined);
     }
-    else { setUserPaused(true); video.pause(); }
+    else {
+      setUserPaused(true);
+      userPausedRef.current = true;
+      if (moving) { movePlaysRef.current = false; setPaused(true); }
+      video.pause();
+    }
   };
   toggleRef.current = toggle;
 
@@ -2820,6 +2838,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     if (userPausedRef.current) return;
     setUserPaused(true);
     userPausedRef.current = true;
+    if (seekInFlightRef.current) { movePlaysRef.current = false; setPaused(true); }
     video?.pause();
     setSlept(true);
     revealControls();
@@ -3111,7 +3130,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
           // Playing the title again from behind the question answers it: nothing may count down
           // to the next title behind a dialog that is still on screen.
           if (stillAsk) { setStillAsk(false); thresholdDismissedRef.current = true; }
-        }} onPause={(event) => { setPaused(true); if (!event.currentTarget.ended && actedOutside(true)) toggle(); }} onSeeking={(event) => { lastTickRef.current = { position: filmTime(event.currentTarget), at: Date.now() }; seekBeganAtRef.current = Date.now(); seekResumedAtRef.current = null; cancelEarlyStall(); cancelNext(); }} onSeeked={reportSeek}
+        }} onPause={(event) => { if (!seekInFlightRef.current || !movePlaysRef.current) setPaused(true); if (!event.currentTarget.ended && actedOutside(true)) toggle(); }} onSeeking={(event) => { lastTickRef.current = { position: filmTime(event.currentTarget), at: Date.now() }; seekBeganAtRef.current = Date.now(); seekResumedAtRef.current = null; cancelEarlyStall(); cancelNext(); }} onSeeked={reportSeek}
         onEnded={() => { void playbackEnded(); }}
         onTimeUpdate={(event) => {
           const absolute = filmTime(event.currentTarget);
