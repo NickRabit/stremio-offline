@@ -277,6 +277,27 @@ it("still plots a grouped row when it is selected, and survives opening it", asy
 });
 
 
+it("keeps the history while another page loads, but not under another filter", async () => {
+  let held: Array<() => void> | undefined;
+  fetchMock.mockImplementation((input: RequestInfo | URL) => {
+    const url = new URL(String(input), "http://localhost");
+    if (url.pathname !== "/api/stats/activity") return Promise.resolve(json(url.pathname.endsWith("streams") ? [] : data));
+    const answer = json({ items: [{ id: 2, at: "2026-09-21T12:00:00Z", kind: "playback", title: "Recent.mkv", username: "Ada" }], users: [{ id: "ada", username: "Ada" }], total: 2, next: 2 });
+    return held ? new Promise((resolve) => { held!.push(() => resolve(answer)); }) : Promise.resolve(answer);
+  });
+  await render();
+  const history = hostElement.querySelector(".stats-history")!;
+  held = [];
+  await act(async () => { [...history.querySelectorAll("button")].find((button) => button.textContent === "Older")!.click(); });
+  expect(history.textContent).toContain("Recent.mkv");
+  const select = history.querySelector("select")!;
+  await act(async () => { select.value = "device"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+  expect(history.textContent).not.toContain("Recent.mkv");
+  expect(history.textContent).toContain(en["common.loading"]);
+  await act(async () => { held!.forEach((release) => release()); });
+  await vi.waitFor(() => expect(history.textContent).toContain("Recent.mkv"));
+});
+
 it("filters history on the server, pages by cursor and does not poll it with live streams", async () => {
   vi.useFakeTimers();
   fetchMock.mockImplementation((input: RequestInfo | URL) => {

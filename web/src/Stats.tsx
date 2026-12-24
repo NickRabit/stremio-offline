@@ -240,7 +240,10 @@ function ActivityHistory({ hours, user: chosenUser, onUser, sectionRef, onError 
   // select does: each pick is a new object.
   const [pagedUser, setPagedUser] = useState(chosenUser);
   if (pagedUser !== chosenUser) { setPagedUser(chosenUser); setBefore(undefined); setPrevious([]); }
-  const [page, setPage] = useState<StatsActivityPage>();
+  const [read, setRead] = useState<{ filter: string; page: StatsActivityPage }>();
+  const filter = [hours, kind, user].join("|");
+  // Another page of the same history keeps the rows until it is here; another filter does not.
+  const page = read?.filter === filter ? read.page : undefined;
   const [loading, setLoading] = useState(true);
   const [revision, setRevision] = useState(0);
   const reset = () => { setBefore(undefined); setPrevious([]); };
@@ -249,13 +252,13 @@ function ActivityHistory({ hours, user: chosenUser, onUser, sectionRef, onError 
     let alive = true;
     setLoading(true);
     api.activity(hours, kind, user, before)
-      .then((data) => { if (alive) setPage(data); })
-      .catch((error) => { if (alive) { setPage(undefined); onError(error); } })
+      .then((data) => { if (alive) setRead({ filter, page: data }); })
+      .catch((error) => { if (alive) { setRead(undefined); onError(error); } })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
   }, [hours, kind, user, before, revision]);
 
-  const known = page?.users ?? [];
+  const known = read?.page.users ?? [];
   const users = chosenUser && !known.some((item) => item.id === chosenUser.id)
     ? [...known, { id: chosenUser.id, username: chosenUser.username ?? chosenUser.id }] : known;
 
