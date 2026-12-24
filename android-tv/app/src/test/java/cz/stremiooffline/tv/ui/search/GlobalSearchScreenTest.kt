@@ -278,6 +278,35 @@ class GlobalSearchScreenTest {
   }
 
   @Test
+  fun `opening a person remembers the query that was only typed`() {
+    val api = FakeTvApi()
+    start(api, listOf(cluster("matrix", "m1")))
+    people(api, PersonHitDto(id = 138, name = "Quentin Tarantino"))
+    mount(api)
+    focus(TagGlobalSearchField)
+    press(Key.DirectionCenter)
+    compose.onNodeWithTag(TagGlobalSearchInput).performTextInput("tarantino")
+    advance(1_000)
+    assertEquals(emptyList<String>(), api.recordedSearches)
+    focus(globalSearchPersonTag(138))
+    press(Key.DirectionCenter)
+    assertEquals(listOf("tarantino"), api.recordedSearches)
+  }
+
+  @Test
+  fun `the microphone drops the search that was waiting for the typing to rest`() {
+    val api = FakeTvApi()
+    mount(api, voiceAvailable = true, voiceLauncher = {})
+    focus(TagGlobalSearchField)
+    press(Key.DirectionCenter)
+    compose.onNodeWithTag(TagGlobalSearchInput).performTextInput("matrix")
+    focus(TagGlobalSearchVoice)
+    press(Key.DirectionCenter)
+    advance(5_000)
+    assertEquals(emptyList<String>(), api.globalStartCalls.map { it.query })
+  }
+
+  @Test
   fun `the status row says how many sources did not answer`() {
     val api = FakeTvApi()
     api.globalStartHandler = {

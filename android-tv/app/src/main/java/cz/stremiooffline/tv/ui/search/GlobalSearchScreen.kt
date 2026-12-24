@@ -194,7 +194,7 @@ fun GlobalSearchScreen(
     else -> null
   }
 
-  val voice = rememberVoiceSearch(voiceAvailable, onVoiceResult = ::onVoice, launcher = voiceLauncher)
+  val voice = rememberVoiceSearch(voiceAvailable, onVoiceResult = ::onVoice, launcher = voiceLauncher, onPress = viewModel::dropTyped)
 
   DisposableEffect(viewModel) {
     onDispose {

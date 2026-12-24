@@ -319,7 +319,7 @@ internal fun GlobalSearchResults(
           },
           onClearFocus = ::clearCardFocus,
           onOpen = ::openCluster,
-          onOpenPerson = onOpenPerson,
+          onOpenPerson = { search.opened(); onOpenPerson(it) },
           onFocusPerson = search::setFocusAnchor,
           imageUrl = imageUrl,
           firstRowUp = firstRowUp,

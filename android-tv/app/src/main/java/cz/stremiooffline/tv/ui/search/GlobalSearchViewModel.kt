@@ -211,6 +211,11 @@ class GlobalSearchViewModel(
     scheduleLive()
   }
 
+  /** Speaking takes over from typing: what was typed is not searched behind it. */
+  fun dropTyped() {
+    liveJob?.cancel()
+  }
+
   private fun scheduleLive() {
     liveJob?.cancel()
     val query = draft
