@@ -548,7 +548,7 @@ fun LibraryRoute(
               val wideRoots = items.any { it is BrowseItem.Library }
               val columns = (((maxWidth.value + 18f) / if (wideRoots) 378f else 128f).toInt()).coerceAtLeast(1)
               // Every level scrolls on its own, and a return starts at the card that opened the level left.
-              val grid = key(state.pages.size) {
+              val grid = key(state.pages.size, state.current?.path) {
                 val opener = items.indexOfFirst { item -> restoreKey.isNotEmpty() && item.path.ifEmpty { item.title } == restoreKey }
                 rememberLazyGridState(initialFirstVisibleItemIndex = opener.coerceAtLeast(0))
               }

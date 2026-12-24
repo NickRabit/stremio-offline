@@ -122,6 +122,22 @@ class SettingsViewModelTest {
   }
 
   @Test
+  fun `a refused interface language goes back also when the account keeps none`() = runTest(dispatcher) {
+    val api = fake()
+    api.settingsValue = api.settingsValue.copy(uiLanguage = null)
+    api.settingsFailure = ApiFailure.Generic
+    val app = mutableListOf("cs")
+    val viewModel = SettingsViewModel(api, onLocale = { app += it }, spoken = { app.last() })
+    advanceUntilIdle()
+
+    viewModel.setUiLanguage("de")
+    advanceUntilIdle()
+
+    assertNull(viewModel.state.uiLanguage)
+    assertEquals("cs", app.last())
+  }
+
+  @Test
   fun `quick presses are written in order and the newest one stays`() = runTest(dispatcher) {
     val api = fake()
     val viewModel = SettingsViewModel(api, onLocale = {})

@@ -306,6 +306,7 @@ class SearchViewModel(
       loading = false,
       loadingMore = false,
       error = false,
+      appendFailed = false,
     )
   }
 

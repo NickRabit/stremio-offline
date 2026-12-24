@@ -167,4 +167,26 @@ class CatalogSearchViewModelTest {
 
     assertEquals(listOf("Heat"), api.recordedSearches)
   }
+
+  @Test
+  fun `a next page of an older server that failed is asked for again and then says nothing`() = runTest(dispatcher) {
+    val api = FakeTvApi()
+    api.searchPages[""] = SearchResultDto(items = listOf(MetaDto(id = "tt1", type = "movie", name = "One")), cursor = "two", hasMore = true)
+    api.searchPages["two"] = SearchResultDto(items = listOf(MetaDto(id = "tt2", type = "movie", name = "Two")))
+    val viewModel = SearchViewModel(api)
+    advanceUntilIdle()
+    viewModel.submit("matrix")
+    advanceUntilIdle()
+
+    api.failSearch = true
+    viewModel.loadMore()
+    advanceUntilIdle()
+    assertTrue(viewModel.state.appendFailed)
+
+    api.failSearch = false
+    viewModel.loadMore()
+    advanceUntilIdle()
+    assertFalse(viewModel.state.appendFailed)
+    assertEquals(listOf("tt1", "tt2"), viewModel.state.items.map { it.id })
+  }
 }

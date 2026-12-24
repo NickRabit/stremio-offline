@@ -2,6 +2,7 @@ package cz.stremiooffline.tv.ui.settings
 
 import cz.stremiooffline.tv.ui.detail.SpoilerSetting
 import cz.stremiooffline.tv.ui.home.ResumeOpenSetting
+import cz.stremiooffline.tv.ui.spokenAppLocale
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -101,6 +102,8 @@ sealed interface HomeLayoutState {
 class SettingsViewModel(
   private val api: TvApi,
   private val onLocale: (String) -> Unit,
+  /** What the app speaks before a choice, for an account that keeps no language. */
+  private val spoken: () -> String? = { null },
 ) : ViewModel() {
 
   var state by mutableStateOf(SettingsState())
@@ -365,8 +368,10 @@ class SettingsViewModel(
     state = shown.copy(error = null)
     viewModelScope.launch {
       try {
-        row.confirmed = row.lock.withLock { send() }
-        row.landed = true
+        row.lock.withLock {
+          row.confirmed = send()
+          row.landed = true
+        }
         if (press == row.presses) state = state.take(row.confirmed)
       } catch (error: ApiError) {
         // An older press that failed still says so; only the newest decides the value shown.
@@ -384,12 +389,15 @@ class SettingsViewModel(
   private fun writeFlag(field: String, value: Boolean, shown: SettingsState, take: SettingsState.(SettingsState) -> SettingsState, answered: SettingsState.(SettingsResponse) -> SettingsState, settled: (SettingsState) -> Unit = {}) =
     write(field, shown, take, settled) { shown.answered(api.updateSettingFlag(field, value)) }
 
+  private var spokenBefore: String? = null
+
   fun setUiLanguage(code: String) {
+    if (rowWrites["uiLanguage"].let { it == null || it.waiting == 0 }) spokenBefore = spoken()
     onLocale(code)
     writeValue("uiLanguage", code, state.copy(uiLanguage = code), { copy(uiLanguage = it.uiLanguage) },
       { copy(uiLanguage = it.uiLanguage ?: uiLanguage) },
       // The app already speaks the refused language.
-      settled = { kept -> kept.uiLanguage?.takeIf { it != code }?.let(onLocale) })
+      settled = { kept -> (kept.uiLanguage ?: spokenBefore)?.takeIf { it != code }?.let(onLocale) })
   }
 
   fun setAudioLanguage(code: String) =
@@ -585,6 +593,6 @@ class SettingsViewModel(
     private val SETTINGS_RETRIES_MS = listOf(3_000L, 10_000L, 30_000L)
 
     fun factory(api: TvApi, onLocale: (String) -> Unit) =
-      viewModelFactory { initializer { SettingsViewModel(api, onLocale) } }
+      viewModelFactory { initializer { SettingsViewModel(api, onLocale, ::spokenAppLocale) } }
   }
 }
