@@ -27,7 +27,7 @@ import { RangeCache } from "../range-cache.js";
 import { sourcePace } from "../conversion-pace.js";
 import { mp4Patches, mp4SourceKey } from "../mp4-layout.js";
 import { RemoteReadAhead, type OpenRange } from "../remote-read-ahead.js";
-import { SharedRemoteReads } from "../shared-remote-read.js";
+import { SHARED_READ_LIMITS, SharedRemoteReads } from "../shared-remote-read.js";
 import { isUserAllowed } from "../roles.js";
 import type { StatsLog } from "../stats.js";
 import { defaultInstanceSettings, defaultPrefs, type Store } from "../store.js";
@@ -2346,6 +2346,36 @@ test("a block that sends only its headers counts as waiting for the source", asy
 
   await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", range: "bytes=0-" }, signal: AbortSignal.timeout(250) }).catch(() => undefined);
   assert.ok(sourcePace.read("pb_block").sourceMs >= 200, `waited ${sourcePace.read("pb_block").sourceMs} ms`);
+});
+
+test("a television's open-ended read and its seek ride out a silent source", async (t) => {
+  const harness = await mount(new RemoteReadAhead(), { SOURCE_SILENT_MS: 60, sharedReads: new SharedRemoteReads({ ...SHARED_READ_LIMITS, silentMs: 60 }) });
+  t.after(harness.close);
+  const file = filmBytes(4 * 1024 * 1024);
+  const heard = new Set<number>();
+  // Every first read from a place goes silent halfway; the pick-up from the next byte runs through.
+  const host = await scriptedHost(t, (req, res) => {
+    const part = partOf(file, String(req.headers.range));
+    res.writeHead(206, part.headers);
+    if (heard.has(part.start) || heard.size >= 2) return void res.end(file.subarray(part.start, part.end + 1));
+    heard.add(part.start);
+    res.write(file.subarray(part.start, part.start + 1024 * 1024));
+  });
+  const resourceId = registry.mediaStream({ url: `${host.base}/film.mkv` } as StreamItem, ADA).resourceId;
+  const read = (from: number, signal: AbortSignal) => fetch(`${harness.base}/api/media/${resourceId}`, {
+    headers: { "x-user": "ada", "user-agent": "okhttp/5.1.0", range: `bytes=${from}-` }, signal,
+  });
+
+  const left = new AbortController();
+  const first = (await read(0, left.signal)).body!.getReader();
+  await first.read();
+  left.abort();
+  await first.read().catch(() => undefined);
+  const seek = 2 * 1024 * 1024 + 17;
+  const [start, moved] = await Promise.all([0, seek].map(async (from) =>
+    Buffer.from(await (await read(from, AbortSignal.timeout(5_000))).arrayBuffer())));
+  assert.ok(start!.equals(file), "the film from its beginning is whole");
+  assert.ok(moved!.equals(file.subarray(seek)), "so is the one from the place sought");
 });
 
 test("a player that stops reading is not taken for a silent source", async (t) => {
