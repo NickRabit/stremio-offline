@@ -3888,8 +3888,10 @@ export function App() {
   const detailType = catalogueDetail?.type;
   const detailId = catalogueDetail?.id;
   useEffect(() => {
-    if (!detailType || !detailId) { setDetailLinks([]); setDetailTrailer(null); return; }
-    if (child) { setDetailLinks([]); setDetailTrailer(null); return; }
+    // Those of the previous title must not be offered while these are read.
+    setDetailLinks([]);
+    setDetailTrailer(null);
+    if (!detailType || !detailId || child) return;
     let live = true;
     void api.links(detailType, detailId, settings.uiLanguage)
       .then((answer) => { if (live) setDetailLinks(answer.links); })
@@ -3969,6 +3971,10 @@ export function App() {
     });
     return () => window.cancelAnimationFrame(frame);
   }, [catalogueDetail]);
+  /** The follow is read per title, so the title opened again from its own cast keeps it. */
+  const forgetFollowUnless = (next: { type: string; id: string }) => {
+    if (catalogueDetail?.type !== next.type || catalogueDetail.id !== next.id) setCatalogueFollow(null);
+  };
   const openCatalogueDetail = (
     target: Omit<CatalogueDetailTarget, "type"> & { type: string },
     initialSources?: Stream[],
@@ -3985,7 +3991,7 @@ export function App() {
     pendingCatalogueScroll.current = 0;
     // Nothing the previous title read survives the next one: the episode it was on, the source it
     // selected, the follow it carried and the saved position drawn beside it all belong to it.
-    setDetailRead(null); setDetailSource(null); setDetailSourcePicked(false); setCatalogueFollow(null); setDetailFollowOpen(false);
+    setDetailRead(null); setDetailSource(null); setDetailSourcePicked(false); forgetFollowUnless(target); setDetailFollowOpen(false);
     setCatalogueDetail({
       ...target,
       type: target.type,
@@ -4123,7 +4129,7 @@ export function App() {
   };
   const showCatalogueFromStack = (entry: { target: CatalogueDetailState; scrollTop: number }) => {
     pendingCatalogueScroll.current = entry.scrollTop;
-    setDetailRead(null); setDetailSource(null); setDetailSourcePicked(false); setCatalogueFollow(null); setDetailFollowOpen(false);
+    setDetailRead(null); setDetailSource(null); setDetailSourcePicked(false); forgetFollowUnless(entry.target); setDetailFollowOpen(false);
     setCatalogueDetail(entry.target);
   };
   const backFromCatalogueDetail = () => {
@@ -4679,9 +4685,10 @@ export function App() {
   const detailChips = catalogueDetail ? <TitleChips
     kind={t(catalogueDetail.type === "series" ? "catalog.oneSeries" : "catalog.oneMovie")}
     onTrailer={setTrailerOpen} secureMode={settings.secureMode}
-    trailing={(catalogueDetail.type === "series" || (detailRead !== null && !detailRead.pending && !detailRead.playable)) && (catalogueFollow
+    trailing={catalogueFollow
       ? <button className="follow-chip on" aria-label={t("follow.following")} title={t("follow.following")} onClick={() => setDetailFollowOpen(true)}><BellRing/><span className="follow-chip-label">{t("follow.following")}</span>{catalogueFollow.autoDownload && <span className="follow-chip-download" aria-hidden="true" title={t("follow.autoOnHint")}><Download/></span>}</button>
-      : <button className="follow-chip" onClick={() => setFollowStart({ type: catalogueDetail.type, id: catalogueDetail.id, name: catalogueDetail.name, ...(catalogueDetail.poster ? { poster: catalogueDetail.poster } : {}), ...(detailRead?.meta?.videos ? { videos: detailRead.meta.videos } : {}), ...(detailAddonKey ? { addonKey: detailAddonKey } : {}) })} aria-label={t("follow.follow")} title={t("follow.follow")}><Bell/><span className="follow-chip-label">{t("follow.follow")}</span></button>)}/> : undefined;
+      : (catalogueDetail.type === "series" || (detailRead !== null && !detailRead.pending && !detailRead.playable))
+        && <button className="follow-chip" onClick={() => setFollowStart({ type: catalogueDetail.type, id: catalogueDetail.id, name: catalogueDetail.name, ...(catalogueDetail.poster ? { poster: catalogueDetail.poster } : {}), ...(detailRead?.meta?.videos ? { videos: detailRead.meta.videos } : {}), ...(detailAddonKey ? { addonKey: detailAddonKey } : {}) })} aria-label={t("follow.follow")} title={t("follow.follow")}><Bell/><span className="follow-chip-label">{t("follow.follow")}</span></button>}/> : undefined;
   const panelExtras = useTitleExtras(child ? undefined : selected?.type, child ? undefined : selected?.id);
 
   const localLibraryDetailProps = (
@@ -5724,7 +5731,7 @@ export function App() {
       onQueued={seriesBulkQueued} onClose={() => setSeriesBulk(null)}/>}
     {followDialogOpen && detailFollow && <FollowDialog follow={detailFollow} videos={selected?.videos} libraries={libraries} canRetain={session!.role === "admin"} downloadSourceProfileId={settings.downloadSourceProfile} followSourceProfileId={settings.followSourceProfile} onRememberDownloadSourceProfile={rememberSourceProfile} onRememberFollowSourceProfile={rememberFollowSourceProfile} onChanged={(updated) => applyFollowChange(detailFollow.id, updated)} onClose={() => setFollowDialogOpen(false)} onNotify={notify}/>}
     {detailFollowOpen && catalogueFollow && catalogueDetail && <FollowDialog follow={catalogueFollow} videos={detailRead?.meta?.videos} libraries={libraries} canRetain={session!.role === "admin"} downloadSourceProfileId={settings.downloadSourceProfile} followSourceProfileId={settings.followSourceProfile} onRememberDownloadSourceProfile={rememberSourceProfile} onRememberFollowSourceProfile={rememberFollowSourceProfile} onChanged={(updated) => applyFollowChange(catalogueFollow.id, updated)} onClose={() => setDetailFollowOpen(false)} onNotify={notify}/>}
-    {followStart && <SeriesDownloadDialog type={followStart.type || "series"} label={followStart.name} title={followStart.name} episodes={followStart.type === "movie" ? [{ id: followStart.id }] : toEpisodes(followStart.videos)} libraries={libraries}
+    {followStart && <SeriesDownloadDialog type={followStart.type || "series"} label={followStart.name} title={followStart.name} episodes={followStart.type === "movie" ? [{ id: followStart.id }] : toEpisodes(followStart.videos ?? (catalogueDetail?.id === followStart.id ? detailRead?.meta?.videos : undefined))} libraries={libraries}
       canRetain={session!.role === "admin"}
       downloadSourceProfileId={settings.downloadSourceProfile}
       followSourceProfileId={settings.followSourceProfile}

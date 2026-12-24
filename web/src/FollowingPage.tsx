@@ -307,18 +307,20 @@ function CalendarTab({ returns, cursor, setCursor, selected, setSelected, onOpen
 
   const today = dayKey(new Date());
   const tomorrow = dayKey(addDays(new Date(), 1));
+  /** The first day of a month just turned to, until the viewer or an episode chooses another. */
+  const unpicked = useRef<string | null>(null);
   const goMonth = (offset: number) => {
     const next = new Date(cursor.getFullYear(), cursor.getMonth() + offset, 1);
     setCursor(next);
     // A month that holds today opens on today; any other on its first day with an episode.
     const holdsToday = next.getFullYear() === new Date().getFullYear() && next.getMonth() === new Date().getMonth();
     setSelected(holdsToday ? today : dayKey(next));
+    unpicked.current = holdsToday ? null : dayKey(next);
   };
+  const pick = (key: string) => { unpicked.current = null; setSelected(key); };
   const goToday = () => { setCursor(new Date()); setSelected(today); };
   useEffect(() => {
-    // Only another month's first day moves on: on the first of the current month that day is
-    // today, and the calendar keeps it.
-    if (selected === today || selected !== dayKey(monthStart) || byDay.has(selected)) return;
+    if (selected !== unpicked.current || byDay.has(selected)) return;
     const first = [...byDay.keys()].filter((key) => key.startsWith(selected.slice(0, 7))).sort()[0];
     if (first) setSelected(first);
   }, [byDay]);
@@ -378,7 +380,7 @@ function CalendarTab({ returns, cursor, setCursor, selected, setSelected, onOpen
           const classes = ["following-day", date.getMonth() !== cursor.getMonth() ? "outside" : "", key === today ? "today" : "", key === selected ? "selected" : "", dayItems.length ? "busy" : ""].filter(Boolean).join(" ");
           const label = `${new Intl.DateTimeFormat(localeTag(), { weekday: "long", day: "numeric", month: "long" }).format(date)}${dayItems.length ? `: ${dayItems.map((item) => `${item.name} ${codeOf(item)}`).join(", ")}` : ""}`;
           return <div key={key} className={classes}>
-            <button type="button" className="following-day-hit" aria-label={label} aria-pressed={key === selected} onClick={() => setSelected(key)}>
+            <button type="button" className="following-day-hit" aria-label={label} aria-pressed={key === selected} onClick={() => pick(key)}>
               <span className="following-day-num">{date.getDate()}</span>
               {dayItems.length > 0 && <span className="following-day-dots" aria-hidden="true">
                 {dayItems.slice(0, 4).map((item) => <i key={itemKey(item)} className={`state-${item.state}`}/>)}
@@ -390,7 +392,7 @@ function CalendarTab({ returns, cursor, setCursor, selected, setSelected, onOpen
                 {item.poster ? <NearImage src={item.poster} alt=""/> : null}
                 <span><strong>{item.name}</strong><small>{`${item.dateUncertain ? "≈ " : ""}${codeOf(item)}`}</small></span>
               </button>)}
-              {dayItems.length > 3 && <button type="button" className="following-event-more" onClick={() => setSelected(key)}>{t("following.more", { count: dayItems.length - 3 })}</button>}
+              {dayItems.length > 3 && <button type="button" className="following-event-more" onClick={() => pick(key)}>{t("following.more", { count: dayItems.length - 3 })}</button>}
             </div>}
           </div>;
         })}

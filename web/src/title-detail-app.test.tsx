@@ -1251,6 +1251,18 @@ describe("person layer navigation", () => {
     expect(host.querySelector("main")!.classList.contains("person-open")).toBe(false);
   });
 
+  it("keeps the Following button on a followed film that can be played", async () => {
+    followsShow = true;
+    addonStreamReply = () => json([{
+      sourceId: "movie-a", kind: "remote", playable: true, name: "Movie source",
+      addonKey: "alpha", addonName: "Alpha",
+    }]);
+    await openHeatDetail();
+    await until(() => host.querySelector<HTMLButtonElement>(".view-title-detail .library-detail-play button.primary")?.disabled === false);
+    await until(() => host.querySelector(".view-title-detail .follow-chip.on") !== null);
+    expect(host.querySelector(".view-title-detail .follow-chip.on")).not.toBeNull();
+  });
+
   it("opens a followed title over Following, manages it there and comes back", async () => {
     followsShow = true;
     await openCatalog();

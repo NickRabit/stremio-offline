@@ -1,3 +1,4 @@
+import { catalogueSaveNamesTitle } from "./catalogue-save";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { genreLabel } from "./genres";
 import { api, describeError } from "./api";
@@ -726,7 +727,7 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
       onPlay={(stream, fromBeginning) => onPlay(stream, effective, fromBeginning ?? false)}
       {...(!child ? {
         onSaveToLibrary: (stream: Stream) => onSaveToLibrary(stream, effective),
-        onSaveElsewhere: (stream: Stream) => onSaveElsewhere(stream, effective),
+        ...(catalogueSaveNamesTitle(effective) ? { onSaveElsewhere: (stream: Stream) => onSaveElsewhere(stream, effective) } : {}),
       } : {})}
       saveSupported={saveSupported}
       tvRequest={(stream) => tvRequest(stream, targetTitle(effective))}

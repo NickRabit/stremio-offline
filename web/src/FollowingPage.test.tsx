@@ -232,6 +232,27 @@ describe("FollowingPage", () => {
     expect(host.querySelector(".following-panel")!.textContent).toBe(month);
   });
 
+  it("moves a month just turned to on its first episode, but keeps a day that was chosen", async () => {
+    const next = new Date(new Date().getFullYear(), new Date().getMonth() + 1, 1);
+    const later = localDay(new Date(next.getFullYear(), next.getMonth(), 9));
+    fetchMock.mockImplementation(async (url: string) => String(url).includes("/api/follows/calendar")
+      ? json({ items: [{ followId: "f1", type: "series", metaId: "tt1", name: "Show", videoId: "v1", season: 1, episode: 2, title: "Pilot", released: `${later}T12:00:00.000Z`, state: "released" }], undated: [] })
+      : json({ items: [] }));
+    const chosen = () => host.querySelector<HTMLButtonElement>('.following-day-hit[aria-pressed="true"]')!;
+    await render([]);
+    await clickTab("Calendar");
+    await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Next month"]')!.click(); });
+    const episodeDay = chosen().getAttribute("aria-label");
+    const place = readPlace();
+    const saved = { ...(place.get("following")!.value as { tab: string; month: number; day: string }), day: localDay(next) };
+    await act(async () => { root.render(null); });
+    await render([]);
+    await act(async () => { showPlace(new Map([["following", { key: "", value: saved }]])); });
+    await act(async () => { await new Promise((done) => setTimeout(done, 0)); });
+    expect(episodeDay).toContain("9");
+    expect(chosen().getAttribute("aria-label")).not.toBe(episodeDay);
+  });
+
   it("places an episode on its day in the month grid and lists it for the chosen day", async () => {
     fetchMock.mockImplementation(async (url: string) => String(url).includes("/api/follows/calendar")
       ? json({ items: [{ followId: "f1", type: "series", metaId: "tt1", name: "Show", videoId: "v1", season: 1, episode: 2, title: "Pilot", released: `${localDay(new Date())}T12:00:00.000Z`, state: "released" }], undated: [] })
