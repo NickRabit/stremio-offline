@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Check, Copy, Eye, RefreshCw, Trash2, Tv } from "lucide-react";
 import { api } from "./api";
 import { copyText } from "./clipboard";
+import { askConfirm } from "./confirm-dialog";
 import { SettingsSectionHead } from "./settings-ui";
 import { useI18n } from "./i18n";
 import { TvAddonRevealDialog } from "./TvAddonRevealDialog";
@@ -91,6 +92,13 @@ export function TvAddonSettings({ session, restricted = false, child, onNotify, 
     }
   };
 
+  /** Every TV that has the link feels the change, so it is asked first; the answer counts only
+   *  for the account it was asked about. */
+  const confirmed = async (text: string, action: string, act: () => Promise<void>) => {
+    const asked = generation.current;
+    if (await askConfirm(text, action) && asked === generation.current) await act();
+  };
+
   const manifestUrl = issued?.target === target ? issued.url : "";
   const active = loaded?.target === target ? loaded.active : null;
 
@@ -126,8 +134,8 @@ export function TvAddonSettings({ session, restricted = false, child, onNotify, 
     <div className="setting-actions">
       {!active && <button type="button" className="primary" disabled={restricted || busy || active === null} onClick={() => void change()}>{t("tvAddon.install")}</button>}
       {active && !manifestUrl && <button type="button" className="primary" disabled={restricted || busy} onClick={() => setRevealing(target)}><Eye/> {t("tvAddon.reveal")}</button>}
-      {active && <button type="button" className={manifestUrl ? "primary" : undefined} disabled={restricted || busy} onClick={() => void change()}><RefreshCw/> {t("tvAddon.rotate")}</button>}
-      {active && <button type="button" className="danger" disabled={restricted || busy} onClick={() => void revoke()}><Trash2/> {t("tvAddon.revoke")}</button>}
+      {active && <button type="button" className={manifestUrl ? "primary" : undefined} disabled={restricted || busy} onClick={() => void confirmed(t("tvAddon.rotateConfirm"), t("tvAddon.rotate"), change)}><RefreshCw/> {t("tvAddon.rotate")}</button>}
+      {active && <button type="button" className="danger" disabled={restricted || busy} onClick={() => void confirmed(t("tvAddon.revokeConfirm"), t("tvAddon.revoke"), revoke)}><Trash2/> {t("tvAddon.revoke")}</button>}
     </div>
     <small className="setting-note">{t("tvAddon.synced")}</small>
     {revealing === target && <TvAddonRevealDialog session={session} childId={childId ?? undefined}

@@ -1843,6 +1843,8 @@ export const en = {
   "tvAddon.install": "Create link",
   "tvAddon.rotate": "Rotate link",
   "tvAddon.revoke": "Remove link",
+  "tvAddon.rotateConfirm": "Replace this link? The current one stops working at once on every TV and phone that uses it, and you have to install the new one there.",
+  "tvAddon.revokeConfirm": "Remove this link? Every TV and phone that uses it loses the addon at once, and what is playing there stops.",
   "tvAddon.copied": "Copied",
   "tvAddon.reveal": "Show link",
   "tvAddon.revealTitle": "Show the TV add-on link",

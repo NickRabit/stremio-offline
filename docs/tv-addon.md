@@ -161,6 +161,8 @@ installed. Rotate it to get one that can be shown.
 
 ### Rotating and removing the link
 
+Both reach every TV and phone that has the link, so the app asks first.
+
 - **Rotate link** issues a new address. The old one stops working at once, on
   every device that installed it. Install the new one in the client.
 - **Remove link** turns the addon off. The client keeps showing its rows until
