@@ -48,6 +48,31 @@ test("Safari: Back to search from a library folder returns to the same place in 
   await expect(target).toBeFocused();
 });
 
+test("Safari: the device's Back from what Search opened goes to the results, not up the library", async ({ page }) => {
+  await searchFolders(page);
+  const target = page.locator("[data-search-card][title=\"Pozicovka 09\"]");
+  const level = () => page.evaluate(() => Number(history.state?.inside ?? 0));
+  const results = await level();
+  await target.click();
+  await expect(page.locator("main.view-library")).toBeVisible();
+  await expect.poll(level).toBe(results + 1);
+  await page.goBack();
+  await expect(page.locator("main.view-search")).toBeVisible();
+  await expect(target).toBeFocused();
+
+  await target.click();
+  await expect(page.locator("main.view-library")).toBeVisible();
+  const inside = page.locator("[data-path=\"Pozicovka 09/a.mp4\"]");
+  await page.locator("[data-path$=\"Pozicovka 09\"] .library-open").click();
+  await expect(inside).toBeVisible();
+  await expect.poll(level).toBe(results + 2);
+  await page.goBack();
+  await expect(inside).toHaveCount(0);
+  await expect(page.locator("main.view-library")).toBeVisible();
+  await page.goBack();
+  await expect(page.locator("main.view-search")).toBeVisible();
+});
+
 test("Safari: the top bar's Search goes back to the top with the query ready to replace", async ({ page }) => {
   await searchFolders(page);
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));

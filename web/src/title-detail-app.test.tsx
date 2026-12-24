@@ -33,7 +33,7 @@ vi.mock("./SettingsPage", async () => {
 import { setLocale } from "./i18n";
 import { clearSeasonRatingsCache } from "./episode-ratings";
 import { clearTitleExtras } from "./title-extras";
-import type { Meta, SearchSnapshot, Settings, TitleExtras } from "./types";
+import type { Meta, SearchLocator, SearchSnapshot, Settings, TitleExtras } from "./types";
 import { emptyViews } from "./views";
 
 const settings: Settings = {
@@ -108,11 +108,20 @@ const downloadJob = (status: "downloading" | "completed") => ({
   createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", pending: false, order: 0,
 });
 
+const found = (title: string, locator: SearchLocator) => ({
+  cluster: {
+    key: title, kind: "movie" as const, title, sourceLabels: ["Library"], hasLocal: locator.kind === "local", hasRemote: locator.kind === "remote",
+    memberCount: 1, primaryMemberKey: title, memberKeys: [title], rank: 1, score: 1,
+  },
+  member: { memberKey: title, sourceId: "s1", sourceClass: "local" as const, sourceLabel: "Library", kind: "movie" as const, title, locator },
+});
+let searchFound: Array<ReturnType<typeof found>>;
+
 const snapshot = (): SearchSnapshot => ({
   revision: 1,
   state: "complete",
   sources: [],
-  clusters: [],
+  clusters: searchFound.map((entry) => entry.cluster),
   unidentified: [],
   aliases: [],
   limitReached: false,
@@ -173,6 +182,7 @@ beforeEach(() => {
   settings.tileSize = "medium";
   followsShow = false; searchEverywhere = true;
   startBodies = [];
+  searchFound = [];
   searchQueries = [];
   nextLocalCopy = false;
   catalogItems = [heat];
@@ -400,6 +410,10 @@ beforeEach(() => {
       return json({ id: "search_one", snapshot: snapshot() });
     }
     if (path === "/api/search/everywhere/search_one/poll") return json({ changed: false, revision: 1 });
+    const memberKey = /^\/api\/search\/everywhere\/search_one\/members\/(.+)$/.exec(path)?.[1];
+    if (memberKey) {
+      return json({ clusterKey: "one", truncated: false, members: searchFound.filter((entry) => entry.member.memberKey === decodeURIComponent(memberKey)).map((entry) => entry.member) });
+    }
     if (path.startsWith("/api/search/everywhere/")) return json({});
     return json({});
   }));
@@ -1019,6 +1033,33 @@ describe("title detail from the catalogue", () => {
     await act(async () => { catalogueSection()!.querySelector<HTMLButtonElement>(".library-back")!.click(); });
     await until(() => catalogueSection() === null && host.querySelector(".remote-detail h2")?.textContent === "Jelly Movie");
     expect(host.querySelector(".library-page")?.hasAttribute("hidden")).toBe(false);
+  });
+
+  it("opens a local search result after a media-server one was left with the device's Back", async () => {
+    remoteLibraries = [jellyLibrary];
+    libraryItems = [heatFile];
+    searchFound = [
+      found("Jelly Movie", { kind: "remote", libraryId: "rlib_a", itemId: "mov1", itemType: "movie" }),
+      found("Heat", { kind: "local", key: "Films/Heat.mkv", libraryId: "lib", itemKind: "file" }),
+    ];
+    const open = async (title: string) => {
+      await until(() => host.querySelector(`[data-search-card][title="${title}"]`) !== null);
+      await act(async () => { host.querySelector<HTMLButtonElement>(`[data-search-card][title="${title}"]`)!.click(); });
+    };
+    await openCatalog();
+    await act(async () => { host.querySelector<HTMLButtonElement>(".topbar-search")!.click(); });
+    await until(() => host.querySelector("main.view-search input") !== null);
+    const box = host.querySelector<HTMLInputElement>("main.view-search input")!;
+    await typeInto(box, "e");
+    await act(async () => { box.form!.requestSubmit(); });
+    await open("Jelly Movie");
+    await until(() => host.querySelector(".remote-detail h2")?.textContent === "Jelly Movie");
+    await act(async () => { host.querySelector<HTMLButtonElement>(".search-return")!.click(); });
+    await open("Heat");
+    await until(() => host.querySelector("main.view-library") !== null);
+    for (let step = 0; step < 20; step += 1) await flush();
+    expect(host.querySelector(".remote-detail")).toBeNull();
+    expect(host.querySelector("[data-path='Films/Heat.mkv']")).not.toBeNull();
   });
 
   it("opens Show all from a local library detail and restores the grid and detail", async () => {

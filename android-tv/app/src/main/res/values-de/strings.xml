@@ -419,6 +419,12 @@
   <string name="player_zoom">Zoom</string>
   <string name="player_zoom_off">Aus</string>
   <string name="player_zoom_note">Vergrößert das Bild und schneidet die Ränder ab.</string>
+  <string name="player_sleep">Einschlaftimer</string>
+  <string name="player_sleep_note">Hält nach der gewählten Zeit an oder schließt den Player am Ende des Titels</string>
+  <string name="player_sleep_off">Aus</string>
+  <string name="player_sleeps_at">Hält um %1$s an</string>
+  <string name="player_sleeps_at_end">Endet mit dem Titel</string>
+  <string name="player_slept">Der Einschlaftimer hat die Wiedergabe angehalten.</string>
   <string name="tv_now_playing">Läuft</string>
   <string name="tv_force_conversion">Auf dem Server konvertieren</string>
   <string name="tv_force_conversion_note">Verwenden, wenn Bild oder Ton schlecht wiedergegeben wird. Der Server kodiert das Video neu.</string>

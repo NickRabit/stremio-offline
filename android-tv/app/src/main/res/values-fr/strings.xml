@@ -419,6 +419,12 @@
   <string name="player_zoom">Zoom</string>
   <string name="player_zoom_off">Désactivé</string>
   <string name="player_zoom_note">Agrandit l’image et en rogne les bords.</string>
+  <string name="player_sleep">Minuterie de veille</string>
+  <string name="player_sleep_note">Met en pause après la durée choisie ou ferme le lecteur à la fin du titre</string>
+  <string name="player_sleep_off">Désactivée</string>
+  <string name="player_sleeps_at">Pause à %1$s</string>
+  <string name="player_sleeps_at_end">Se ferme à la fin</string>
+  <string name="player_slept">La minuterie de veille a mis la lecture en pause.</string>
   <string name="tv_now_playing">En lecture</string>
   <string name="tv_force_conversion">Convertir sur le serveur</string>
   <string name="tv_force_conversion_note">À utiliser quand l’image ou le son passe mal. Le serveur ré-encode la vidéo.</string>

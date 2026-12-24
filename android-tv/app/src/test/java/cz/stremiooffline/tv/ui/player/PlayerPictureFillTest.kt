@@ -142,6 +142,8 @@ class PlayerPictureFillTest {
 
     compose.onNodeWithTag(qualityRowTag("original")).assertIsFocused()
     press(Key.DirectionUp)
+    compose.onNodeWithTag(TagSleepRow).assertIsFocused()
+    press(Key.DirectionUp)
     compose.onNodeWithTag(TagZoomRow).assertIsFocused().assertTextContains("Off", substring = true)
     press(Key.DirectionUp)
     compose.onNodeWithTag(TagFillRow).assertIsFocused().assertTextContains("Off", substring = true)
@@ -154,8 +156,7 @@ class PlayerPictureFillTest {
     val api = FakeTvApi()
     mount(api)
     openQuality()
-    press(Key.DirectionUp)
-    press(Key.DirectionUp)
+    repeat(3) { press(Key.DirectionUp) }
     val view = playerView()
     val player = view.player
     assertSame(AspectRatioFrameLayout.RESIZE_MODE_FIT, view.resizeMode)
@@ -186,8 +187,7 @@ class PlayerPictureFillTest {
   fun `a second OK restores Fit and forgets the device choice`() {
     mount(FakeTvApi())
     openQuality()
-    press(Key.DirectionUp)
-    press(Key.DirectionUp)
+    repeat(3) { press(Key.DirectionUp) }
     press(Key.DirectionCenter)
 
     press(Key.DirectionCenter)
@@ -217,7 +217,7 @@ class PlayerPictureFillTest {
   fun `RIGHT on Zoom enlarges the picture past the screen and keeps the subtitles on it`() {
     mount(FakeTvApi())
     openQuality()
-    press(Key.DirectionUp)
+    repeat(2) { press(Key.DirectionUp) }
     compose.onNodeWithTag(TagZoomRow).assertIsFocused()
 
     press(Key.DirectionRight)
@@ -244,7 +244,7 @@ class PlayerPictureFillTest {
   fun `LEFT stops at off, RIGHT stops at 150 % and OK goes round to off`() {
     mount(FakeTvApi())
     openQuality()
-    press(Key.DirectionUp)
+    repeat(2) { press(Key.DirectionUp) }
 
     press(Key.DirectionLeft)
     compose.onNodeWithTag(TagZoomRow).assertTextContains("Off", substring = true)

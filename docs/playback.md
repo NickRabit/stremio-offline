@@ -213,9 +213,11 @@ the row below **Fill screen**, where LEFT and RIGHT change it a step at a time
 and OK goes round the steps. Each browser and each television keeps its own
 zoom for every later playback; it is off until someone chooses one.
 
-**Sleep timer** (the web and the desktop app, the **Picture** group of the player
-settings) pauses playback after 15 minutes to 2 hours, or closes the player when
-this title ends instead of going on to the next episode. The bottom bar says when.
+**Sleep timer** pauses playback after 15 minutes to 2 hours, or closes the player when
+this title ends instead of going on to the next episode. On the web and the desktop app
+it is in the **Picture** group of the player settings and the bottom bar says when; on
+Android TV it is the row below **Zoom**, where LEFT and RIGHT change it and OK goes round
+the choices, and the time stands under the clock.
 A film the timer has paused stays paused until you touch something, even when a seek or
 a restarting server was just being dealt with.
 The paused screen may then go dark, and the place in the film is kept. The timer
