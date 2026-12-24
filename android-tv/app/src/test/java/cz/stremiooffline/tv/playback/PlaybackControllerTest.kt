@@ -123,6 +123,7 @@ class PlaybackControllerTest {
       this.languages += StartLanguages(audioLanguage, subtitleLanguage, subtitleOff)
       if (startDelayMs > 0) delay(startDelayMs)
       if (failStart) throw IllegalStateException("the server said no")
+      startFailure?.let { throw it }
       return descriptor
     }
 
@@ -156,12 +157,15 @@ class PlaybackControllerTest {
     }
 
     val escalatedWith = mutableListOf<PlayingTracks?>()
+    val escalatedCopies = mutableListOf<Boolean>()
+    var startFailure: Throwable? = null
     var escalateFailure: Throwable? = null
     var escalateGate: CompletableDeferred<Unit>? = null
 
-    override suspend fun escalatePlayback(id: String, time: Double, playing: PlayingTracks?): PlaybackDescriptorDto {
+    override suspend fun escalatePlayback(id: String, time: Double, playing: PlayingTracks?, copy: Boolean): PlaybackDescriptorDto {
       escalates += time
       escalatedWith += playing
+      escalatedCopies += copy
       escalateGate?.await()
       escalateFailure?.let { throw it }
       // The server never copies this session again once it is escalated.
@@ -1234,6 +1238,59 @@ class PlaybackControllerTest {
     runCurrent()
     assertEquals("transcode.m3u8", controller.state.value.url)
     assertEquals(900.0, controller.shownPosition, 0.001)
+  }
+
+  @Test
+  fun `a container the player cannot read is repacked first and transcoded only after that`() = runTest {
+    val api = FakeApi()
+    val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
+    controller.start("src", "file:a", "A", "a", resume = false)
+    runCurrent()
+
+    controller.onDecoderError(container = true)
+    runCurrent()
+    assertEquals(listOf(true), api.escalatedCopies)
+    assertNull(controller.state.value.error)
+
+    controller.onDecoderError(container = true)
+    runCurrent()
+    assertEquals(listOf(true, false), api.escalatedCopies)
+    assertNull(controller.state.value.error)
+
+    controller.onDecoderError(container = true)
+    runCurrent()
+    assertEquals(2, api.escalates.size)
+    assertEquals(PlaybackError.Decoder, controller.state.value.error)
+  }
+
+  @Test
+  fun `a source the server cannot open is shown at once, not waited for like a server that is away`() = runTest {
+    val api = FakeApi()
+    val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
+    controller.start("src", "file:a", "A", "a", resume = false)
+    runCurrent()
+    playing(controller, 60.0)
+
+    api.startFailure = ApiError(ApiFailure.Generic, status = 400)
+    controller.onMediaLost(mapOf("http" to "502"))
+    runCurrent()
+    assertEquals(PlaybackError.Network, controller.state.value.error)
+    assertEquals(2, api.started.size)
+
+    // A gateway in front of a server that is starting is waited for.
+    api.startFailure = null
+    controller.retry()
+    runCurrent()
+    playing(controller, 60.0)
+    api.startFailure = ApiError(ApiFailure.Generic, status = 502)
+    controller.onMediaLost(mapOf("http" to "502"))
+    runCurrent()
+    assertNull(controller.state.value.error)
+    api.startFailure = null
+    advanceTimeBy(2_001L)
+    runCurrent()
+    assertNull(controller.state.value.error)
+    assertEquals(false, controller.state.value.loading)
   }
 
   @Test

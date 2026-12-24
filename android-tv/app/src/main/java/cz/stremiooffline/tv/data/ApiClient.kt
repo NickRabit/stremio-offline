@@ -925,9 +925,15 @@ class ApiClient(
     request(Request.Builder().url(address.resolve("/api/playback/$id/status")).get().build(), statusClient)
       .decode<PlaybackStatusDto>()
 
-  override suspend fun escalatePlayback(id: String, time: Double, playing: PlayingTracks?): PlaybackDescriptorDto {
-    val payload = playing?.let { trackJson.encodeToString(EscalatePlayingRequest.serializer(), EscalatePlayingRequest(time, it.audio, it.subtitle)) }
-      ?: json.encodeToString(TimeRequest.serializer(), TimeRequest(time))
+  override suspend fun escalatePlayback(id: String, time: Double, playing: PlayingTracks?, copy: Boolean): PlaybackDescriptorDto {
+    val payload = buildJsonObject {
+      put("time", time)
+      if (copy) put("stalled", true)
+      if (playing != null) {
+        put("audio", playing.audio)
+        put("subtitle", playing.subtitle)
+      }
+    }.toString()
     return request(Request.Builder().url(address.resolve("/api/playback/$id/escalate")).post(payload.toRequestBody(mediaType)).build(), playbackClient)
       .decode<PlaybackDescriptorDto>() ?: throw ApiError(ApiFailure.Generic)
   }
@@ -1924,9 +1930,6 @@ private data class TrackQualityRequest(val quality: Int?, val time: Double)
 
 @Serializable
 private data class TrackQualityPlayingRequest(val quality: Int?, val time: Double, val audio: Int, val subtitle: Int?)
-
-@Serializable
-private data class EscalatePlayingRequest(val time: Double, val audio: Int, val subtitle: Int?)
 
 @Serializable
 private data class ProgressRequest(

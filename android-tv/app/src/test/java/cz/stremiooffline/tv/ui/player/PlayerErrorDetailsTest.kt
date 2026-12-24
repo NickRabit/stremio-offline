@@ -44,6 +44,15 @@ class PlayerErrorDetailsTest {
     assertEquals("42", details["position"])
   }
 
+  @Test
+  fun `a file that ends before its own index is repacked like one whose container is broken`() {
+    assertTrue(isDecoderError(httpError(416)))
+    assertTrue(isContainerError(httpError(416)))
+    assertTrue(isContainerError(PlaybackException("broken", null, PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED)))
+    assertFalse(isContainerError(PlaybackException("codec", null, PlaybackException.ERROR_CODE_DECODING_FAILED)))
+    assertFalse(isDecoderError(httpError(502)))
+  }
+
   private fun httpError(code: Int) = PlaybackException(
     "network failed",
     HttpDataSource.InvalidResponseCodeException(code, "", null as IOException?, emptyMap(), DataSpec(Uri.EMPTY), byteArrayOf()),
@@ -55,6 +64,7 @@ class PlayerErrorDetailsTest {
     assertTrue(isMediaLost(httpError(404)))
     assertTrue(isMediaLost(httpError(410)))
     assertTrue(isMediaLost(PlaybackException("refused", IOException(), PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED)))
+    for (gateway in listOf(502, 503, 504)) assertTrue(isMediaLost(httpError(gateway)))
     assertFalse(isMediaLost(httpError(500)))
     assertFalse(isMediaLost(httpError(403)))
     assertFalse(isMediaLost(PlaybackException("broken", null, PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED)))

@@ -61,6 +61,23 @@ class PlayerMediaKeysTest {
   }
 
   @Test
+  fun `a media key that plays says so first, as the button on the screen does`() {
+    val player = player()
+    try {
+      var asked = 0
+      mediaKey(keyOf(android.view.KeyEvent.KEYCODE_MEDIA_PLAY), player, playing = false, onPlay = { asked++ }) {}
+      assertEquals(1, asked)
+      player.pause()
+      mediaKey(keyOf(android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE), player, playing = false, onPlay = { asked++ }) {}
+      assertEquals(2, asked)
+      mediaKey(keyOf(android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE), player, playing = true, onPlay = { asked++ }) {}
+      assertEquals(2, asked)
+    } finally {
+      player.release()
+    }
+  }
+
+  @Test
   fun `the pad keys are none of the media key handler's business`() {
     val player = player()
     try {

@@ -1468,7 +1468,7 @@ open class FakeTvApi : TvApi, ProfileApi {
   val escalatedTimes: MutableList<Double> = mutableListOf()
 
   /** A forced conversion, as the server answers it: no copy left in the session. */
-  override suspend fun escalatePlayback(id: String, time: Double, playing: PlayingTracks?): PlaybackDescriptorDto {
+  override suspend fun escalatePlayback(id: String, time: Double, playing: PlayingTracks?, copy: Boolean): PlaybackDescriptorDto {
     escalatedTimes += time
     return PlaybackDescriptorDto(
       id = id,
