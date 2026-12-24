@@ -65,6 +65,8 @@ fun filmSeriesPartTag(tmdbId: Long): String = "film_series_part_$tmdbId"
 internal data class StateLine(
   val labels: List<Int>,
   val watched: Boolean,
+  /** The part has no IMDb ID, so it cannot be opened or downloaded. */
+  val noId: Boolean = false,
 )
 
 internal fun filmSeriesStateLine(part: FilmSeriesPartDto): StateLine {
@@ -78,11 +80,13 @@ internal fun filmSeriesStateLine(part: FilmSeriesPartDto): StateLine {
   )
   val labels = when {
     confirmed.isNotEmpty() -> confirmed
+    part.download == "downloading" -> listOf(R.string.film_series_downloading)
+    part.download != null -> listOf(R.string.film_series_queued)
     !part.released -> listOf(R.string.film_series_unreleased)
     part.availabilityUnknown == true -> listOf(R.string.film_series_unknown)
     else -> listOf(R.string.film_series_missing)
   }
-  return StateLine(labels, part.watched)
+  return StateLine(labels, part.watched, noId = !part.current && part.id.isNullOrBlank())
 }
 
 internal fun FilmSeriesDto.hasFocusablePart(): Boolean = parts.any { it.isFocusable() }
@@ -252,6 +256,17 @@ internal fun FilmSeriesCard(
       overflow = TextOverflow.Ellipsis,
       modifier = Modifier.fillMaxWidth(),
     )
+    if (stateLine.noId) {
+      Text(
+        stringResource(R.string.film_series_no_id),
+        color = Tokens.Muted,
+        fontSize = 9.5.sp,
+        lineHeight = 12.sp,
+        maxLines = 4,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.fillMaxWidth(),
+      )
+    }
     if (stateLine.watched) {
       Text(
         stringResource(R.string.film_series_watched),

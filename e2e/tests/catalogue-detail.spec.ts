@@ -308,6 +308,51 @@ test("the full detail shows every film series part and opens a part's detail", a
   await expect(main.locator(".library-title-detail h2")).toHaveText("Local Film");
 });
 
+test("missing films of a series are queued only after the list is confirmed", async ({ page }) => {
+  let queued: number[] = [];
+  const film = (tmdbId: number, name: string, more: Record<string, unknown> = {}) => ({
+    tmdbId, id: `tt-e2e-series-${tmdbId}`, name, year: "2020", released: true, current: false, available: [], watched: false, ...more,
+  });
+  await page.route("**/api/meta/movie/*/film-series*", (route) => route.fulfill({ json: { series: {
+    tmdbId: 100, name: "Test Series",
+    parts: [
+      film(101, "Current Film", { current: true, available: ["local"] }),
+      ...[film(102, "Second Film"), film(103, "Third Film")]
+        .map((part) => ({ ...part, ...(queued.includes(part.tmdbId) ? { download: "queued" } : { downloadable: true }) })),
+      film(104, "Unchecked Film", { availabilityUnknown: true }),
+      film(105, "Upcoming Film", { released: false }),
+    ],
+  } } }));
+  const sent: Array<Record<string, unknown>> = [];
+  await page.route("**/api/downloads/film-series", (route) => {
+    const body = route.request().postDataJSON() as { parts: number[] };
+    sent.push(body);
+    queued = body.parts;
+    return route.fulfill({ status: 201, json: { added: body.parts.length, skipped: 0, results: [] } });
+  });
+  await openCatalogue(page, /Filmy/);
+  await page.getByRole("button", { name: /Zkušební film/ }).click();
+  await info(page).click();
+  const row = page.locator("main.view-title-detail .film-series");
+  await row.locator(".film-series-get").click();
+
+  const dialog = page.getByRole("dialog", { name: "Stáhnout chybějící filmy" });
+  await expect(dialog.getByRole("checkbox")).toHaveCount(2);
+  await expect(dialog.locator(".film-series-others li")).toHaveCount(2);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  expect(sent).toEqual([]);
+
+  await row.locator(".film-series-get").click();
+  await dialog.getByRole("checkbox", { name: /Third Film/ }).uncheck();
+  await dialog.locator(".dialog-foot .primary").click();
+  await expect(dialog).toHaveCount(0);
+  expect(sent).toHaveLength(1);
+  expect(sent[0]!.parts).toEqual([102]);
+  await expect(row.locator(".film-series-part").nth(1).locator(".state")).toHaveText("Ve frontě stahování");
+  await expect(row.locator(".film-series-get")).toHaveText(/1/);
+});
+
 test("the browse panel's corner counts every picture its gallery opens with", async ({ page }) => {
   await page.route("**/api/meta/**", async (route) => {
     if (new URL(route.request().url()).searchParams.get("gallery") !== "1") return route.fallback();

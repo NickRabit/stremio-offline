@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { ChildModeProvider } from "./child-mode";
-import { clearFilmSeriesCache, setFilmSeriesClock, useFilmSeries } from "./film-series";
+import { clearFilmSeriesCache, refreshFilmSeries, setFilmSeriesClock, useFilmSeries } from "./film-series";
 import { setLocale } from "./i18n";
 import type { FilmSeries } from "./types";
 
@@ -105,6 +105,33 @@ describe("useFilmSeries", () => {
     await flush();
     expect(calls).toEqual([]);
     expect(output()).toBe("");
+  });
+
+  it("asks again when the queue changed and keeps the row drawn meanwhile", async () => {
+    await render("movie", "tt1");
+    expect(output()).toBe("tt1");
+    const gate = deferred<Response>();
+    pending.set("/api/meta/movie/tt1/film-series", gate);
+    await act(async () => { refreshFilmSeries(); });
+    expect(calls).toHaveLength(2);
+    expect(output()).toBe("tt1");
+    await act(async () => { gate.resolve(json(answer("Fresh"))); });
+    await flush();
+    expect(output()).toBe("Fresh");
+  });
+
+  it("drops an answer that was on its way before the queue changed", async () => {
+    const early = deferred<Response>();
+    pending.set("/api/meta/movie/tt1/film-series", early);
+    await act(async () => { root.render(createElement(Harness, { type: "movie", id: "tt1" })); });
+    const late = deferred<Response>();
+    pending.set("/api/meta/movie/tt1/film-series", late);
+    await act(async () => { refreshFilmSeries(); });
+    await act(async () => { late.resolve(json(answer("New"))); });
+    await flush();
+    await act(async () => { early.resolve(json(answer("Old"))); });
+    await flush();
+    expect(output()).toBe("New");
   });
 
   it("does not cache a failure", async () => {

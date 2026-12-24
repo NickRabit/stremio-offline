@@ -70,7 +70,9 @@ nothing about a series is stored as something a person could delete.
 4. **A missing part leads to To library** through its own detail, which is
    the existing source choice and offers To library only when the account may
    download to the library. Whether anything downloads depends on the sources
-   found. No new button kind on the tile.
+   found. No new button kind on the tile. Since 0.8.30 one button beside the
+   row's heading downloads several missing parts at once, see
+   [1c](#1c-downloading-the-missing-films).
 5. **Grouping library tiles is off by default**, a per-account view option.
    With it on, a tile appears only for at least two distinct films of one
    series that the account sees in the current view; two copies of the same
@@ -132,6 +134,8 @@ interface FilmSeriesPart {
   available: Array<"local" | "jellyfin" | "emby">;
   availabilityUnknown?: true;   // a granted remote library did not answer for this part
   watched: boolean;
+  download?: "queued" | "downloading";   // this account's own unfinished download
+  downloadable?: true;    // confirmed missing, released, with an IMDb id, not on its way
 }
 ```
 
@@ -181,8 +185,9 @@ checked, where it can be played (in library, in Jellyfin, in Emby), else not
 available; and "Watched" as a second line. The current film is outlined and
 not a button; a part without an IMDb id is disabled; any other part opens its
 detail, where the existing sources and **To library** are (a media-server
-detail opens it with that server's copy first). The catalogue side panel is
-unchanged. Android TV: the same row in the catalogue detail, in its own
+detail opens it with that server's copy first). Since 0.8.30 a part on its way
+says that it is queued or downloading, and a part without an IMDb id says why it
+cannot be opened. The catalogue side panel is unchanged. Android TV: the same row in the catalogue detail, in its own
 composable (`FilmSeriesRow.kt`), with the D-pad running cast, videos, film
 series, More like this, and focus returning to the part that was opened.
 
@@ -224,6 +229,39 @@ film and mixed libraries, stored in the account's views. When on:
   background for the next response;
 - opening it shows the parts present in this view, and a link to the full
   series in the detail of the first one.
+
+### 1c. Downloading the missing films
+
+Implemented in 0.8.30 on the web and desktop.
+
+**What counts as missing.** A part is `downloadable` only when every library
+the account may see was asked and none has it, it is released, it has an IMDb
+id, and the account has no unfinished download of it. A part whose availability
+or IMDb id could not be checked is `availabilityUnknown` and is never offered. A
+library file that has not been matched to a title cannot be recognised as a part.
+
+**Interface.** An account that may download sees **Download N missing films**
+beside the heading of the **Film series** row. It opens a confirmation that
+lists the films, all ticked, and the other parts that are in no library with the
+reason each is left out. Below are the [download rules](downloads.md#download-rules)
+and the place to save. Unticking films leaves the ones wanted, down to one.
+Nothing is queued before **Add to queue**.
+
+**Route.** `POST /api/downloads/film-series`, body
+`{ id, parts, selection, target? }`: the film whose detail is open, the TMDB ids
+of the chosen parts, and the rules and place as in `POST /api/downloads/bulk`.
+It is in `USER_ALLOWED`, in no child list, and refuses an account that may not
+download. The server works out again which parts are missing and trusts nothing
+else from the page, so a stale page cannot queue a film twice. It answers `201`
+with `{ added, skipped, results }`, one outcome per chosen part. The films
+become ordinary jobs whose source is chosen when their turn comes, the same as
+[seasons and whole shows](downloads.md#seasons-and-whole-shows), and are saved
+with one write.
+
+**Android TV.** The row shows the queued, downloading and no-IMDb-id states. The
+download itself is not there: the television's download panel serves the one
+title on screen, and nothing on it lets a person tick films in a list. A
+missing part downloads from its own detail.
 
 ## Step 2: lists
 

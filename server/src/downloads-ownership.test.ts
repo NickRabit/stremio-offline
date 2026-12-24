@@ -514,3 +514,28 @@ test("activeEpisodeIn matches an owner's video id or destination episode", async
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("activeFilms names the owner's unfinished films however they were queued", async () => {
+  let releaseResolver!: () => void;
+  const resolverGate = new Promise<void>((resolve) => { releaseResolver = resolve; });
+  const { directory, queue } = await tempQueue();
+  queue.setResolver(async () => {
+    await resolverGate;
+    return undefined;
+  });
+  try {
+    await queue.addPending("By rules", { type: "movie", videoId: "tt0000001" }, { kind: "movie", title: "By rules", id: "tt0000001" }, "usr_00000001");
+    const exact = await queue.add("One source", { url: "http://127.0.0.1:9/film.mkv" }, { kind: "movie", title: "One source", id: "tt0000002" }, undefined, "usr_00000001");
+    await queue.pause(exact.id);
+    await queue.addPending("Somebody else's", { type: "movie", videoId: "tt0000003" }, { kind: "movie", title: "Somebody else's", id: "tt0000003" }, "usr_00000002");
+    await queue.addPending("Show", { type: "series", videoId: "tt0000004:1:1" }, { kind: "episode", title: "Show", id: "tt0000004", season: 1, episode: 1 }, "usr_00000001");
+    assert.deepEqual([...queue.activeFilms("usr_00000001").keys()].sort(), ["tt0000001", "tt0000002"]);
+    assert.equal(queue.activeFilms("usr_00000001").get("tt0000002"), "queued", "a paused job is still on its way");
+    await queue.remove(exact.id);
+    assert.equal(queue.activeFilms("usr_00000001").has("tt0000002"), false);
+  } finally {
+    releaseResolver();
+    await queue.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});

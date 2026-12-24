@@ -1,9 +1,10 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronRight, Play } from "lucide-react";
+import { ChevronRight, Download, Play } from "lucide-react";
 import { api } from "./api";
 import { addonRowHeading, relatedTitleFromMeta, sharedPosterShape } from "./AddonRowView";
 import { ArtworkProximity, NearImage } from "./artwork-proximity";
 import { useChildMode } from "./child-mode";
+import { filmSeriesReason } from "./film-series";
 import { localeTag, t, useI18n, type Locale } from "./i18n";
 import { hideBroken } from "./settings-ui";
 import { trailerAction } from "./trailers";
@@ -22,6 +23,8 @@ export interface TitleExtrasActionsValue {
   /** `remoteFirst`: opened from a Jellyfin/Emby title, so that server's copy leads Play. */
   openTitle: (title: TitleExtrasTarget, options?: { remoteFirst?: boolean }) => void;
   openRow: (row: TitleRow, source?: Pick<RelatedTitle, "type" | "id">) => void;
+  /** Opens the confirmation for the missing films. Absent for an account that may not download. */
+  downloadFilmSeries?: (request: { id: string; series: FilmSeries }) => void;
 }
 
 export const TitleExtrasActions = createContext<TitleExtrasActionsValue>({
@@ -286,6 +289,7 @@ export function TitleExtrasRows({ extras, loading, filmSeries, secureMode = fals
     </div>}
     {filmSeries && seriesParts.length > 0 && <FilmSeriesRow
       series={filmSeries}
+      {...(actions.downloadFilmSeries && currentTitle ? { onDownload: () => actions.downloadFilmSeries!({ id: currentTitle.id, series: filmSeries }) } : {})}
       onOpen={(target) => remoteFirst ? actions.openTitle(target, { remoteFirst }) : actions.openTitle(target)}
     />}
     {related.length > 0 && <div className={`extras-row${extras?.relatedShape ? ` related-${extras.relatedShape}` : ""}`}>
@@ -386,12 +390,20 @@ function AddonRow({ row, currentTitle, remoteFirst }: {
   </div>;
 }
 
-function FilmSeriesRow({ series, onOpen }: {
+function FilmSeriesRow({ series, onOpen, onDownload }: {
   series: FilmSeries;
   onOpen: (title: TitleExtrasTarget) => void;
+  onDownload?: () => void;
 }) {
+  const missing = series.parts.filter((part) => part.downloadable).length;
+  const title = <h3>{t("filmSeries.title")} <small>{series.name}</small></h3>;
   return <div className="extras-row film-series">
-    <h3>{t("filmSeries.title")} <small>{series.name}</small></h3>
+    {onDownload && missing > 0 ? <div className="extras-row-head">
+      {title}
+      <button type="button" className="resume-show-all row-head-show-all film-series-get" onClick={onDownload}>
+        <Download aria-hidden="true"/>{t("filmSeries.downloadMissing", { count: missing })}
+      </button>
+    </div> : title}
     <ExtrasStrip>{series.parts.map((part) => <FilmSeriesTile key={part.tmdbId} part={part} onOpen={onOpen}/>)}</ExtrasStrip>
   </div>;
 }
@@ -417,15 +429,17 @@ function FilmSeriesTile({ part, onOpen }: {
   const available = filmSeriesAvailability(part.available);
   // A confirmed copy always shows: one server that could not be asked must not hide the library.
   const state = available ? { text: available, kind: "available" }
-    : !part.released ? { text: t("filmSeries.unreleased"), kind: "" }
-      : part.availabilityUnknown ? { text: t("filmSeries.unknown"), kind: "unknown" }
-        : { text: t("filmSeries.missing"), kind: "" };
+    : part.download ? { text: filmSeriesReason(part), kind: "on-the-way" }
+      : !part.released ? { text: t("filmSeries.unreleased"), kind: "" }
+        : part.availabilityUnknown ? { text: t("filmSeries.unknown"), kind: "unknown" }
+          : { text: t("filmSeries.missing"), kind: "missing" };
   const meta = [part.current ? t("filmSeries.current") : "", part.year ?? ""].filter(Boolean).join(" · ");
   const content = <>
     <span className="related-art">{part.poster ? <NearImage src={part.poster} alt="" onError={hideBroken}/> : part.name}</span>
     <strong>{part.name}</strong>
     {meta ? <small className="film-series-meta">{meta}</small> : null}
     <small className={`state ${state.kind}`.trim()}>{state.text}</small>
+    {!part.id && !part.current ? <small className="state">{t("filmSeries.noId")}</small> : null}
     {part.watched ? <small className="state watched">{t("filmSeries.watched")}</small> : null}
   </>;
   const className = `related film-series-part${part.current ? " current" : ""}`;

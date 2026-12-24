@@ -761,6 +761,9 @@
   <string name="film_series_unreleased">Ještě nevyšlo</string>
   <string name="film_series_unknown">Dostupnost se nepodařilo ověřit</string>
   <string name="film_series_missing">Není v knihovně</string>
+  <string name="film_series_queued">Ve frontě stahování</string>
+  <string name="film_series_downloading">Stahuje se</string>
+  <string name="film_series_no_id">Bez IMDb ID ho nejde otevřít ani stáhnout</string>
   <string name="detail_role_director">Režie</string>
   <string name="detail_role_creator">Tvůrce</string>
   <string name="detail_role_writer">Scénář</string>

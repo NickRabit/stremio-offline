@@ -400,7 +400,7 @@ export const api = {
   titleExtras: (type: string, id: string, language?: string) => request<TitleExtras>(`/api/meta/${encodeURIComponent(type)}/${encodeURIComponent(id)}/extras${language ? `?${q({ language })}` : ""}`),
   seasonRatings: (id: string, season: number, signal?: AbortSignal) =>
     request<SeasonRatings>(`/api/meta/series/${encodeURIComponent(id)}/seasons/${season}/ratings`, { signal }),
-  filmSeries: (type: string, id: string, language?: string) => request<FilmSeriesResponse>(`/api/meta/${encodeURIComponent(type)}/${encodeURIComponent(id)}/film-series${language ? `?${q({ language })}` : ""}`),
+  filmSeries: (type: string, id: string, language?: string, signal?: AbortSignal) => request<FilmSeriesResponse>(`/api/meta/${encodeURIComponent(type)}/${encodeURIComponent(id)}/film-series${language ? `?${q({ language })}` : ""}`, { signal }),
   lists: () => request<{ lists: ListSummary[]; available: boolean; mdblist: boolean; tmdb: boolean }>("/api/lists"),
   createList: (body: {
     name?: string;
@@ -505,6 +505,11 @@ export const api = {
     body: JSON.stringify({ title, type, episodes, selection, media, ...(target ? { target } : {}), ...(origin ? { origin } : {}) }),
   }),
   downloadAction: (id: string, action: "pause" | "resume" | "retry" | "now") => postOnce<void>(`/api/downloads/${id}/${action}`),
+  downloadFilmSeries: (id: string, parts: number[], selection: ProfileSelection, target?: SaveTarget) =>
+    request<{ added: number; skipped: number; results: Array<{ tmdbId: number; outcome: string }> }>("/api/downloads/film-series", {
+      method: "POST",
+      body: JSON.stringify({ id, parts, selection, ...(target ? { target } : {}) }),
+    }),
   downloadsBulkAction: (action: DownloadBulkAction, ids: string[], requestId?: string) =>
     request<DownloadBulkResponse>("/api/downloads/actions", { method: "POST", body: JSON.stringify({ action, ids, requestId }) }),
   reorderDownloads: (ids: string[], position: "top" | "bottom") =>

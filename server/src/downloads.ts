@@ -2265,6 +2265,21 @@ export class DownloadQueue {
     return job ? this.publicJob(job) : undefined;
   }
 
+  /** The account's own unfinished film jobs by catalogue id, whether they were queued by rules
+   *  or as one chosen source. */
+  activeFilms(ownerUserId: string | undefined): Map<string, "queued" | "downloading"> {
+    const films = new Map<string, "queued" | "downloading">();
+    for (const job of this.jobs) {
+      if (job.status === "completed" || job.status === "failed" || !this.ownedBy(job, ownerUserId)) continue;
+      const id = job.source?.type === "movie" ? job.source.videoId
+        : job.media?.kind === "movie" ? job.media.id : undefined;
+      if (!id) continue;
+      if (job.status === "downloading") films.set(id, "downloading");
+      else if (!films.has(id)) films.set(id, "queued");
+    }
+    return films;
+  }
+
   activeEpisodeIn(ownerUserId: string | undefined, input: {
     type: string;
     videoId: string;

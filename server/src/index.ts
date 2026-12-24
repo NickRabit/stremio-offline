@@ -2335,6 +2335,11 @@ registerCatalogRoutes(app, {
 });
 registerFilmSeriesRoutes(app, {
   ...routeContext,
+  queue,
+  posterOf,
+  nestedHidden,
+  cachedMeta,
+  defaultDownloadLibrary: downloadDefaultLibrary,
   prefsOf,
   dataOf,
   ownedTitles: (viewer) => {

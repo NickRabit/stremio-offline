@@ -196,6 +196,44 @@ describe("TitleExtrasRows", () => {
     expect(tiles[1]!.querySelector(".state.watched")).toBeNull();
   });
 
+  const missingParts: FilmSeries["parts"] = [
+    { tmdbId: 1, id: "tt1", name: "Here", released: true, current: true, available: ["local"], watched: false },
+    { tmdbId: 2, id: "tt2", name: "Missing", released: true, current: false, available: [], watched: false, downloadable: true },
+    { tmdbId: 3, id: "tt3", name: "Waiting", released: true, current: false, available: [], watched: false, download: "queued" },
+    { tmdbId: 4, id: "tt4", name: "Running", released: true, current: false, available: [], watched: false, download: "downloading" },
+    { tmdbId: 5, name: "Nameless", released: true, current: false, available: [], watched: false },
+  ];
+
+  it("says which films are on their way and which have no IMDb ID", () => {
+    mount(<TitleExtrasRows extras={cast} loading={false} filmSeries={series(missingParts)}/>);
+    const states = [...host.querySelectorAll(".film-series-part")].map((tile) => [...tile.querySelectorAll(".state")].map((line) => line.textContent));
+    expect(states).toEqual([
+      [t("filmSeries.local")],
+      [t("filmSeries.missing")],
+      [t("filmSeries.queued")],
+      [t("filmSeries.downloading")],
+      [t("filmSeries.missing"), t("filmSeries.noId")],
+    ]);
+  });
+
+  it("offers the missing films only to an account that may download", () => {
+    const downloadFilmSeries = vi.fn();
+    const base: TitleExtrasActionsValue = { searchPerson: vi.fn(), openTitle: vi.fn(), openRow: vi.fn() };
+    const row = (actions: TitleExtrasActionsValue, parts: FilmSeries["parts"]) => mount(<TitleExtrasActions.Provider value={actions}>
+      <TitleExtrasRows extras={cast} loading={false} filmSeries={series(parts)} currentTitle={{ type: "movie", id: "tt1" }}/>
+    </TitleExtrasActions.Provider>);
+    row(base, missingParts);
+    expect(host.querySelector(".film-series-get")).toBeNull();
+    const allowed = { ...base, downloadFilmSeries };
+    row(allowed, missingParts.filter((part) => !part.downloadable));
+    expect(host.querySelector(".film-series-get")).toBeNull();
+    row(allowed, missingParts);
+    const button = host.querySelector<HTMLButtonElement>(".film-series-get")!;
+    expect(button.textContent).toBe("Download 1 missing film");
+    act(() => button.click());
+    expect(downloadFilmSeries).toHaveBeenCalledWith({ id: "tt1", series: series(missingParts) });
+  });
+
   it("names plex itself and folds an unknown provider into one remote label", () => {
     const unknown = ["local", "kodi", "emby", "kodi"] as unknown as FilmSeriesPart["available"];
     mount(<TitleExtrasRows extras={cast} loading={false} filmSeries={series([

@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api } from "./api";
 import { useChildMode } from "./child-mode";
-import { useI18n } from "./i18n";
-import type { FilmSeries } from "./types";
+import { t, useI18n } from "./i18n";
+import type { FilmSeries, FilmSeriesPart } from "./types";
 
 const TTL_MS = 60 * 60 * 1000;
 
@@ -29,6 +29,30 @@ export const clearFilmSeriesCache = () => {
   inflight.clear();
 };
 
+let revision = 0;
+const watchers = new Set<() => void>();
+const watch = (changed: () => void) => {
+  watchers.add(changed);
+  return () => { watchers.delete(changed); };
+};
+
+/** Asks again for the series on screen, which stays drawn until the answer comes. */
+export const refreshFilmSeries = () => {
+  // An answer already on its way was made before the change.
+  generation += 1;
+  inflight.clear();
+  revision += 1;
+  for (const changed of watchers) changed();
+};
+
+/** Why a part that is in no library is as it is. */
+export function filmSeriesReason(part: FilmSeriesPart): string {
+  if (part.download) return t(part.download === "downloading" ? "filmSeries.downloading" : "filmSeries.queued");
+  if (!part.released) return t("filmSeries.unreleased");
+  if (part.availabilityUnknown) return t("filmSeries.unknown");
+  return part.id ? t("filmSeries.missing") : `${t("filmSeries.missing")}. ${t("filmSeries.noId")}`;
+}
+
 export function useFilmSeries(type?: string, id?: string): FilmSeries | null {
   const { locale } = useI18n();
   const { child } = useChildMode();
@@ -38,6 +62,7 @@ export function useFilmSeries(type?: string, id?: string): FilmSeries | null {
     series: key ? readCache(key)?.series ?? null : null,
   }));
   const epoch = useRef(0);
+  const asked = useSyncExternalStore(watch, () => revision);
 
   useEffect(() => {
     const mine = ++epoch.current;
@@ -49,11 +74,15 @@ export function useFilmSeries(type?: string, id?: string): FilmSeries | null {
     // availability belong to the viewer and change while the page stays open (a film
     // finished, history cleared, a copy added), and the server keeps TMDB and media-server
     // lookups cached, so the second request is cheap.
-    setState({ key, series: readCache(key)?.series ?? null });
+    setState((current) => {
+      const known = readCache(key);
+      return known || current.key !== key ? { key, series: known?.series ?? null } : current;
+    });
     let running = inflight.get(key);
     if (!running) {
       const seen = generation;
-      const request = api.filmSeries(type, id, locale).then((answer) => {
+      // A signal of its own keeps the read from joining one that left before a refresh.
+      const request = api.filmSeries(type, id, locale, new AbortController().signal).then((answer) => {
         if (seen === generation) {
           cache.set(key, { series: answer.series, at: now() });
           if (cache.size > 256) cache.delete(cache.keys().next().value!);
@@ -71,7 +100,7 @@ export function useFilmSeries(type?: string, id?: string): FilmSeries | null {
       if (mine === epoch.current) setState({ key, series: readCache(key)?.series ?? null });
     });
     return () => { if (epoch.current === mine) epoch.current += 1; };
-  }, [key, type, id, locale, child]);
+  }, [key, type, id, locale, child, asked]);
 
   if (!key) return null;
   if (state.key !== key) return readCache(key)?.series ?? null;
