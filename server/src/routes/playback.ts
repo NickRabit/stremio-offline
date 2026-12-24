@@ -34,7 +34,7 @@ import { requestIsAway } from "../home-network.js";
 import type { RangeCache } from "../range-cache.js";
 import { RangeNotSatisfiable, ReadAheadFull, Superseded, UnexpectedAnswer, type OpenRange, type ReadAheadBlock, type RemoteReadAhead } from "../remote-read-ahead.js";
 import { redirectedHeaders, safeFetch, validateRemoteUrl } from "../security.js";
-import { SharedReadUnusable, asAnswered, versionOf, type KeptStart, type SharedRead, type SharedReadAnswer, type SharedReader, type SharedRemoteReads } from "../shared-remote-read.js";
+import { SharedReadUnusable, asAnswered, breakCounter, versionOf, type KeptStart, type SharedRead, type SharedReadAnswer, type SharedReader, type SharedRemoteReads } from "../shared-remote-read.js";
 import { compatible, continues, identityOf, inherited, merged, parseContentRange, validated, type ContentRange, type SourceIdentity } from "../source-identity.js";
 import { SourceLanding } from "../source-landing.js";
 import type { StatsLog, TrafficMeta } from "../stats.js";
@@ -87,6 +87,7 @@ export interface PlaybackDeps extends RouteContext {
   SOURCE_RETRY_MS: number;
   SOURCE_RESUMES: number;
   SOURCE_HEADER_MS: number;
+  SOURCE_SILENT_MS: number;
   SOURCE_QUIET_HEADER_MS: number;
 }
 
@@ -455,7 +456,7 @@ async function sendPatched(req: express.Request, res: express.Response, target: 
 
 export function registerPlaybackRoutes(app: express.Application, deps: PlaybackDeps): void {
   const seekIndexPatches = new SeekIndexPatches();
-  const { airplayAccess, airplayRequest, answerHeaders, countBytes, currentSession, currentUser, httpSourceOf, internalMediaRequest, libraryTarget, mediaSources, noteSourceQuiet, ownerOf, playback, playbackMeta, playbackOwners, playbackResponse, prefsOf, quietSources, rangeCache, remoteReadAhead, requireAccess, sharedReads, safeInspection, sleep, sourceIsQuiet, stats, store, subtitleDelay, subtitleSync, trackMedia, SOURCE_ATTEMPTS, SOURCE_RETRY_MS, SOURCE_RESUMES, SOURCE_HEADER_MS, SOURCE_QUIET_HEADER_MS } = deps;
+  const { airplayAccess, airplayRequest, answerHeaders, countBytes, currentSession, currentUser, httpSourceOf, internalMediaRequest, libraryTarget, mediaSources, noteSourceQuiet, ownerOf, playback, playbackMeta, playbackOwners, playbackResponse, prefsOf, quietSources, rangeCache, remoteReadAhead, requireAccess, sharedReads, safeInspection, sleep, sourceIsQuiet, stats, store, subtitleDelay, subtitleSync, trackMedia, SOURCE_ATTEMPTS, SOURCE_RETRY_MS, SOURCE_RESUMES, SOURCE_HEADER_MS, SOURCE_SILENT_MS, SOURCE_QUIET_HEADER_MS } = deps;
   const refusingSources = new Map<string, number>();
 
   /** The synchronous local guard on a playback session's own resource: a remote original whose
@@ -1980,11 +1981,24 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     // Worth keeping only while it is still short: a longer read is the picture going by.
     let keep: Buffer[] | undefined = req.method === "GET" && !unplaced ? [] : undefined;
     let kept = 0;
-    for (let resumed = 0; ; ) {
+    const broken = breakCounter();
+    // A source may let a connection die without closing it, above all one nobody read from for a
+    // while. Only the wait for the source counts, never the time the player takes.
+    let silent: NodeJS.Timeout | undefined;
+    const unwatch = () => clearTimeout(silent);
+    const watch = () => {
+      unwatch();
+      const current = body as Partial<Readable>;
+      if (expected === undefined || unplaced || !current.destroy) return;
+      silent = setTimeout(() => current.destroy!(new Error("The source stopped sending.")), SOURCE_SILENT_MS);
+    };
+    for (;;) {
       let broke: unknown;
       let waitingSince = performance.now();
       try {
+        watch();
         for await (const chunk of body) {
+          unwatch();
           const arrived = performance.now();
           // Never more than was asked for: a source picking the transfer up runs to the end of the
           // file, and a body longer than the length already promised breaks the response itself.
@@ -2001,8 +2015,10 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
           if (paced) sourcePace.note(paced, arrived - waitingSince, taken - arrived, piece.length);
           waitingSince = taken;
           if (expected !== undefined && delivered >= expected) break;
+          watch();
         }
       } catch (error) { broke = error; }
+      finally { unwatch(); }
       if (res.destroyed || res.writableEnded || controller.signal.aborted) {
         // What it read before it left is what the next one will ask for first.
         if (keep && !alreadySent && delivered && expected !== undefined) {
@@ -2018,15 +2034,17 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
         }
         break;
       }
-      if (resumed >= SOURCE_RESUMES || expected === undefined || !short || unplaced) {
+      const waited = ownerNow();
+      if (waited) sourcePace.note(waited, performance.now() - waitingSince, 0, 0);
+      const resumed = broken(delivered);
+      if (resumed > SOURCE_RESUMES || expected === undefined || !short || unplaced) {
         noteQuiet(resource.parent ?? resource.id);
         log("WARN", "The transfer from the source broke off", {
-          req: req.id, url: raw, range: req.headers.range, delivered, expected, resumed,
+          req: req.id, url: raw, range: req.headers.range, delivered, expected, resumed: resumed - 1,
           reason: broke instanceof Error ? broke.message : broke === undefined ? "it ended early" : String(broke),
         });
         throw broke ?? new Error("The source ended the transfer early.");
       }
-      resumed += 1;
       log("WARN", "The transfer broke off, picking it up where it stopped", { req: req.id, url: raw, at: from + delivered, delivered, expected, resumed });
       // One break is a hiccup and is picked up at once; a host that keeps breaking waits.
       if (resumed > 1) await sleep(SOURCE_RETRY_MS * resumed);
