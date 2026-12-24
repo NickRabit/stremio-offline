@@ -89,6 +89,7 @@ import cz.stremiooffline.tv.playback.NextEpisode
 import cz.stremiooffline.tv.playback.PlaybackController
 import cz.stremiooffline.tv.playback.PlaybackDiagnostics
 import cz.stremiooffline.tv.playback.PlaybackError
+import cz.stremiooffline.tv.playback.SourceReplacement
 import cz.stremiooffline.tv.playback.PlaybackMode
 import cz.stremiooffline.tv.playback.PlaybackState
 import cz.stremiooffline.tv.playback.PlayerTrack
@@ -319,6 +320,10 @@ fun PlayerScreen(
   var switchAttempt by remember { mutableIntStateOf(0) }
   // Bumped when a switch could not start and the running source stayed; the OSD says so.
   var sourceKept by remember { mutableIntStateOf(0) }
+  // A similar version stands in for a lost source once per title; the OSD says so when it plays.
+  var replacedKey by remember { mutableStateOf<String?>(null) }
+  var replacementStarting by remember { mutableStateOf(false) }
+  var sourceReplaced by remember { mutableIntStateOf(0) }
   var resumeAfterSwitch by remember { mutableStateOf(false) }
   // The controller's token of the switch this screen is waiting on; -1 while it is still preparing.
   var pendingSwitch by remember { mutableIntStateOf(-1) }
@@ -466,6 +471,7 @@ fun PlayerScreen(
    *  card or the OSD button that started the next one goes away, so the remote is handed back. */
   fun forgetEpisode() {
     dropRenewal()
+    replacementStarting = false
     // A source chosen for the episode that ended never starts over the next one.
     switchAttempt++
     pendingSwitch = -1
@@ -857,6 +863,7 @@ fun PlayerScreen(
    *  same-version restart, and a switch between two versions of one nameable title, keeps [at]. */
   fun startSwitch(target: PlayTarget, at: Double) {
     stopRenewing()
+    replacementStarting = false
     val attempt = ++switchAttempt
     pendingSwitch = -1
     // Whatever is still starting gives way to this choice, its refusal included.
@@ -979,6 +986,20 @@ fun PlayerScreen(
     }
   }
 
+  /** Another version of [from] to play when a fresh list no longer names [gone]. Only a version
+   *  watched under the same title keeps the place, so no other is taken. */
+  fun replacementFor(from: PlayTarget, gone: StreamDto?, since: Long, last: Boolean): StreamDto? {
+    if (gone == null || replacedKey == from.key) return null
+    val at = controller.restartPosition
+    val listed = renewedSources?.streams.orEmpty().filter { (listedAt[it.sourceId] ?: Long.MIN_VALUE) >= since }
+    if (!last && !originAnswered(gone, listed)) return null
+    val same = listed.filter { row ->
+      val target = switchedTarget(from, row)
+      target.key == from.key && sourceSwitchPosition(from.remoteItem, target.remoteItem, target.key, at) == at
+    }
+    return similarSource(gone, same, controller.heardLanguage ?: settings.audioLanguage)
+  }
+
   /** A restart of the playing row the server refused the same way: coming back from standby, or a
    *  recovery late in a long play, resends an id listed when the play began. The same version is
    *  found in a fresh list and resumed where the player left off. */
@@ -994,6 +1015,7 @@ fun PlayerScreen(
     renewPlayingJob = scope.launch {
       var freshRow: StreamDto? = null
       var sourceId: String? = null
+      var replacement: StreamDto? = null
       // A provider can be paused for a while right after a server restart, so an empty answer is
       // asked again for about a minute before the viewer is told; never a silent end.
       for (wait in RENEW_PLAYING_WAITS_MS) {
@@ -1014,9 +1036,35 @@ fun PlayerScreen(
         }
         if (!sourceId.isNullOrBlank()) break
         if (from.path == null && played == null && stableKey == null) break
+        // An origin that answers without the version has lost it; a silent one gets every try.
+        if (wait > 0 && from.path == null) {
+          replacement = replacementFor(from, played, since, last = wait == RENEW_PLAYING_WAITS_MS.last())
+          if (replacement != null) break
+        }
       }
       renewingPlaying = false
       if (currentTarget !== from || switchTarget != null || parked) return@launch
+      val stand = replacement
+      if (stand != null) {
+        AppLog.info("Playing a similar source instead", mapOf("source" to stand.sourceId))
+        val target = switchedTarget(from, stand)
+        readAccount(target)
+        // Nothing has changed until here, so a wake after this looks the version up again.
+        if (currentTarget !== from || switchTarget != null || parked) return@launch
+        replacedKey = from.key
+        currentTarget = target
+        playedStream = stand
+        replacementStarting = true
+        controller.retry(
+          addonSubtitles,
+          settings.audioLanguage,
+          settings.subtitleLanguage,
+          settings.secondSubtitleLanguage ?: "en",
+          sourceId = stand.sourceId,
+          replacement = SourceReplacement(target.stableKey, target.remoteItem),
+        )
+        return@launch
+      }
       if (sourceId.isNullOrBlank()) {
         AppLog.warn("The playing source could not be found again")
         renewFailed = true
@@ -1107,6 +1155,10 @@ fun PlayerScreen(
   // switch can land without a frame ever seeing it unstarted, so the source it landed on counts too.
   LaunchedEffect(state.started, state.sourceId) {
     if (state.started) {
+      if (replacementStarting) {
+        replacementStarting = false
+        sourceReplaced++
+      }
       expiredRetried = false
       switchTarget = null
       previousTarget = null
@@ -1663,6 +1715,7 @@ fun PlayerScreen(
     overtaken = seat.overtaken,
     trackKept = state.trackKept,
     sourceKept = sourceKept,
+    sourceReplaced = sourceReplaced,
     modal = tracksOpen || diagnosticsOpen || sourcesOpen || qualityOpen || chaptersOpen || (nextCard && offeredNext != null) || stillAsk || seat.panelOpen || state.error != null,
     // The timeline takes the target at once: a press inside the next poll would otherwise be
     // counted from the old place.

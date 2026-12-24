@@ -226,6 +226,106 @@ class PlayerExpiredSourcesTest {
     assertEquals("srcB", api.startedSources.last())
   }
 
+  private fun release(id: String, key: String, title: String) = StreamDto(
+    sourceId = id, kind = "remote", playable = true, name = "1080p", title = title, addonKey = "beta", addonName = "Beta", stableKey = key,
+  )
+
+  /** Beta's own version is gone from the lists; [left] is what its addon names now. */
+  private fun mountGone(expired: MutableSet<String>, left: List<StreamDto>, chosen: MutableList<StreamDto> = mutableListOf(), api: ExpiringApi = ExpiringApi(expired)): ExpiringApi {
+    api.streamSourcesValues["movie:tt1"] = listOf(StreamSourceDto("beta", "Beta"))
+    api.addonStreams["movie:tt1|beta"] = left
+    api.progressValues["movie:tt1"] = cz.stremiooffline.tv.data.ProgressDto(position = 1_190.0, duration = 5_217.0)
+    compose.setContent {
+      PlayerScreen(
+        api = api,
+        target = PlayTarget(
+          key = "movie:tt1", title = "It", resume = true, sourceId = "gone", stableKey = "keyGone",
+          subtitleType = "movie", subtitleTarget = "tt1", catalogue = true,
+        ),
+        onExit = {},
+        sources = listOf(release("gone", "keyGone", "It Czech 8 GB")),
+        onSourceChosen = { chosen += it },
+        clock = { now },
+      )
+    }
+    compose.waitForIdle()
+    return api
+  }
+
+  @Test
+  fun `a source no list names any more gives way to a similar version at the same place, and says so`() {
+    val chosen = mutableListOf<StreamDto>()
+    val api = mountGone(mutableSetOf("gone"), listOf(release("en", "keyEn", "It English 8 GB"), release("cs", "keyCs", "It Czech 6 GB")), chosen)
+    compose.waitUntil(20_000) { api.startedSources.size == 2 }
+    compose.waitForIdle()
+
+    assertEquals(listOf("gone", "cs"), api.startedSources)
+    assertEquals(1_190.0, api.startedTimes.last(), 0.001)
+    assertEquals("not a pick by hand, so later episodes keep their own rule", emptyList<StreamDto>(), chosen)
+    compose.onNodeWithTag(TAG_OVERLAY_SOURCE_REPLACED).assertExists()
+  }
+
+  @Test
+  fun `a silent addon gets every try before another addon's version stands in`() {
+    val api = mountGone(mutableSetOf("gone"), emptyList())
+    api.streamSourcesValues["movie:tt1"] = listOf(StreamSourceDto("beta", "Beta"), StreamSourceDto("alpha", "Alpha"))
+    api.addonStreams["movie:tt1|alpha"] = listOf(release("other", "keyOther", "It Czech 8 GB").copy(addonKey = "alpha", addonName = "Alpha"))
+    compose.mainClock.advanceTimeBy(20_000)
+    compose.waitForIdle()
+    assertEquals(listOf("gone"), api.startedSources)
+
+    api.addonStreams["movie:tt1|beta"] = listOf(release("back", "keyGone", "It Czech 8 GB"))
+    compose.mainClock.advanceTimeBy(60_000)
+    compose.waitForIdle()
+    assertEquals(listOf("gone", "back"), api.startedSources)
+    compose.onNodeWithTag(TAG_OVERLAY_SOURCE_REPLACED).assertDoesNotExist()
+  }
+
+  @Test
+  fun `a TV put to sleep while the similar version is prepared plays it as its own version after the wake`() {
+    val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+    var held = false
+    val api = object : ExpiringApi(mutableSetOf("gone")) {
+      override suspend fun settings(): cz.stremiooffline.tv.data.SettingsResponse {
+        if (startedSources.isNotEmpty() && !held) {
+          held = true
+          gate.await()
+        }
+        return super.settings()
+      }
+    }
+    mountGone(mutableSetOf("gone"), listOf(release("cs", "keyCs", "It Czech 6 GB")), api = api)
+    compose.waitUntil(20_000) { held }
+    standbyAndBack()
+    gate.complete(Unit)
+    compose.waitUntil(20_000) { api.startedSources.size == 2 }
+    compose.waitForIdle()
+
+    assertEquals(listOf("gone", "cs"), api.startedSources)
+    compose.onNodeWithTag(TAG_OVERLAY_SOURCE_REPLACED).assertExists()
+  }
+
+  @Test
+  fun `a similar version that is refused too is not replaced again`() {
+    val api = mountGone(mutableSetOf("gone", "cs", "cs2"), listOf(release("cs", "keyCs", "It Czech 6 GB"), release("cs2", "keyCs2", "It Czech 5 GB")))
+    compose.waitUntil(20_000) { api.startedSources.size == 2 }
+    compose.mainClock.advanceTimeBy(90_000)
+    compose.waitForIdle()
+
+    assertEquals(listOf("gone", "cs"), api.startedSources)
+    assertEquals(1, compose.onAllNodesWithText("Try again").fetchSemanticsNodes().size)
+  }
+
+  @Test
+  fun `only a version in another language left starts nothing by itself`() {
+    val api = mountGone(mutableSetOf("gone"), listOf(release("en", "keyEn", "It English 8 GB")))
+    compose.mainClock.advanceTimeBy(90_000)
+    compose.waitForIdle()
+
+    assertEquals(listOf("gone"), api.startedSources)
+    assertEquals(1, compose.onAllNodesWithText("Try again").fetchSemanticsNodes().size)
+  }
+
   @Test
   fun `a panel opened while the list is fresh asks nothing again`() {
     val api = RelistingApi().apply { relist("srcA2") }

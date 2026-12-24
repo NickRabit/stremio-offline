@@ -428,6 +428,7 @@ export const ptBR: Catalog = {
   "player.seekRestored": "Não foi possível mudar de posição. A posição anterior foi mantida.",
   "player.trackKept": "Não foi possível trocar a faixa. A atual foi mantida.",
   "player.sourceKept": "Não foi possível iniciar a fonte. A original continua.",
+  "player.sourceReplaced": "A fonte original não está mais disponível. Uma versão semelhante está sendo reproduzida.",
   "player.playbackFailed": "Falha na reprodução: {details} ({type})",
   "player.sourceStoppedEarly": "A fonte parou de enviar o filme antes do fim.",
   "player.slowSource": "O carregamento está demorando mais que o normal.",

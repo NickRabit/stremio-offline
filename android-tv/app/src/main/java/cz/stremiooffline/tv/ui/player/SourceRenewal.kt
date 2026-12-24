@@ -2,6 +2,9 @@ package cz.stremiooffline.tv.ui.player
 
 import cz.stremiooffline.tv.catalog.Streams
 import cz.stremiooffline.tv.data.StreamDto
+import cz.stremiooffline.tv.ui.detail.videoResolution
+import kotlin.math.abs
+import kotlin.math.ln
 
 /**
  * The server keeps a listed source for 30 minutes and answers an older id with 410. A row is
@@ -41,4 +44,60 @@ internal fun renewedRows(old: List<StreamDto>, fresh: List<StreamDto>): List<Str
     fresh[index]
   }
   return kept + fresh.filterIndexed { index, row -> index !in taken && old.none { (it.sourceId.isNotBlank() && it.sourceId == row.sourceId) || sameSource(it, row) } }
+}
+
+private fun releaseText(row: StreamDto): String =
+  listOfNotNull(row.name, row.title, row.description, row.behaviorHints?.filename).joinToString(" ")
+
+private val RANGE_SEPARATORS = Regex("[^\\p{L}\\p{N}+]+")
+private val DOLBY_VISION = Regex(" (dv|dovi|dolby ?vision) ")
+private val HDR10_PLUS = Regex(" hdr10(\\+|p|plus| plus) ")
+private val HLG = Regex(" hlg ")
+private val HDR = Regex(" hdr(10)?\\+? ")
+
+/** The picture's range; null is SDR. The server calls every range but Dolby Vision `hdr`, so the
+ *  release name says which one it is. */
+private fun videoRange(row: StreamDto): String? {
+  val read = row.videoFacts?.range
+  if (read != null && read != "hdr") return read
+  val text = " " + releaseText(row).lowercase().replace(RANGE_SEPARATORS, " ") + " "
+  return when {
+    read == null && DOLBY_VISION.containsMatchIn(text) -> "dolbyVision"
+    HDR10_PLUS.containsMatchIn(text) -> "hdr10+"
+    HLG.containsMatchIn(text) -> "hlg"
+    read != null || HDR.containsMatchIn(text) -> "hdr"
+    else -> null
+  }
+}
+
+/** True when a list read since the lookup began names anything of the addon or library [gone] came
+ *  from. Without it the origin may only be paused, and the version still be there. */
+internal fun originAnswered(gone: StreamDto, fresh: List<StreamDto>): Boolean = fresh.any { row ->
+  val library = gone.remoteItem?.libraryId
+  if (library != null) row.remoteItem?.libraryId == library
+  else !gone.addonKey.isNullOrBlank() && row.remoteItem == null && row.addonKey == gone.addonKey
+}
+
+/**
+ * The version that may stand in for [gone] when no list names it any more: the same resolution and
+ * range, speaking the language in [heard] when [gone] did and all of its languages otherwise. A row
+ * whose language or resolution is not known is never taken, on either side. The same addon goes
+ * first, then the size closest to [gone]'s, then the order of [rows].
+ */
+internal fun similarSource(gone: StreamDto, rows: List<StreamDto>, heard: String?): StreamDto? {
+  val spoken = Streams.streamLanguages(gone)
+  val wanted = if (heard != null && heard in spoken) listOf(heard) else spoken
+  val resolution = videoResolution(gone.videoFacts?.heightPixels, releaseText(gone))
+  if (wanted.isEmpty() || resolution == null) return null
+  val size = Streams.streamSize(gone)
+  return rows.filter { row ->
+    row.playable && row.sourceId.isNotBlank() && row.sourceId != gone.sourceId && !sameSource(gone, row) &&
+      !Streams.isLocalStream(row) && !Streams.uncachedDebrid(row) &&
+      videoResolution(row.videoFacts?.heightPixels, releaseText(row)) == resolution &&
+      videoRange(row) == videoRange(gone) &&
+      Streams.streamLanguages(row).containsAll(wanted)
+  }.minWithOrNull(
+    compareBy<StreamDto> { it.addonKey != gone.addonKey || it.remoteItem?.libraryId != gone.remoteItem?.libraryId }
+      .thenBy { row -> Streams.streamSize(row)?.let { found -> size?.let { abs(ln(found / it)) } } ?: Double.MAX_VALUE },
+  )
 }

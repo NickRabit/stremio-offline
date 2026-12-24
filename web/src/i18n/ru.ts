@@ -428,6 +428,7 @@ export const ru: Catalog = {
   "player.seekRestored": "Не удалось перемотать. Сохранена предыдущая позиция.",
   "player.trackKept": "Не удалось переключить дорожку. Сохранена текущая.",
   "player.sourceKept": "Не удалось запустить источник. Продолжается исходный.",
+  "player.sourceReplaced": "Исходный источник больше недоступен. Воспроизводится похожая версия.",
   "player.playbackFailed": "Не удалось воспроизвести: {details} ({type})",
   "player.sourceStoppedEarly": "Источник перестал передавать фильм до его конца.",
   "player.slowSource": "Загрузка длится дольше обычного.",

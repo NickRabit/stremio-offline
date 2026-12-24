@@ -213,6 +213,9 @@ data class PlaybackState(
   val audioTrack: DescriptorTrack? get() = audioTracks.getOrNull(audioTrackIndex)
 }
 
+/** What tells one version of a title from another in the saved position. */
+data class SourceReplacement(val stableKey: String?, val remote: RemoteItemContext?)
+
 /**
  * The playback session of one title, free of Android types so the whole lifecycle can be
  * unit-tested. It owns the start, the seek debounce, the 30 s ping, the 10 s progress save, the
@@ -372,7 +375,11 @@ class PlaybackController(
   val movingOnServer: Boolean get() = seekingOnServer || trackJob?.isActive == true
 
   /** Where a restart goes: the place it began at, a seek still unanswered, or the player's position. */
-  private val restartPosition: Double get() = restartAt ?: shownPosition
+  val restartPosition: Double get() = restartAt ?: shownPosition
+
+  /** The language being heard, which a start that never got its session still knows. */
+  val heardLanguage: String?
+    get() = audioTracks.getOrNull(_state.value.audioTrackIndex)?.language ?: plan?.trackChoice?.audio ?: plan?.audioPreference
 
   /**
    * The track choices in effect right now, as a switch onto another source must carry them: the
@@ -551,9 +558,11 @@ class PlaybackController(
     secondSubtitlePreference: String? = plan?.secondSubtitlePreference,
     /** The id the same row has now, when the server no longer knows the one the plan was made with. */
     sourceId: String? = null,
+    /** Another version of the title that plays instead, under the same key. */
+    replacement: SourceReplacement? = null,
   ) {
     if (released) return
-    val current = plan ?: return
+    val current = plan?.let { if (replacement == null) it else it.copy(stableKey = replacement.stableKey, remote = replacement.remote) } ?: return
     // A start that never got its session has reset what the player showed, so the choices the
     // last start carried still stand.
     val running = _state.value.started

@@ -2272,6 +2272,44 @@ class PlaybackControllerTest {
   }
 
   @Test
+  fun `the language heard before a standby is still known when the wake is refused`() = runTest {
+    val api = object : FakeApi() {
+      var refuse = false
+
+      override suspend fun startPlayback(
+        sourceId: String, capabilities: ClientCapabilitiesDto, time: Double, subtitleIds: List<String>,
+        audioLanguage: String?, subtitleLanguage: String?, subtitleOff: Boolean, quality: Int?,
+        addonSubtitleLanguages: List<String>,
+      ): PlaybackDescriptorDto {
+        if (refuse) throw ApiError(ApiFailure.NotFound, status = 410)
+        return super.startPlayback(
+          sourceId, capabilities, time, subtitleIds, audioLanguage, subtitleLanguage, subtitleOff, quality,
+          addonSubtitleLanguages,
+        )
+      }
+    }
+    api.descriptor = PlaybackDescriptorDto(
+      id = "p1", mode = "direct", url = "direct.mp4", offset = 0.0, duration = 600.0,
+      audioTracks = trackList("""[{"index":0,"language":"cs","codec":"aac","channels":2},{"index":1,"language":"en","codec":"aac","channels":2}]"""),
+      audioTrack = 1,
+    )
+    val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
+    controller.start("src", "file:a", "A", "a", resume = false, audioPreference = "cs")
+    runCurrent()
+    controller.onPlayerReady()
+    controller.onPlayerPosition(30.0)
+    assertEquals("en", controller.heardLanguage)
+
+    controller.stop()
+    api.refuse = true
+    controller.retryAfterWake()
+    runCurrent()
+
+    assertEquals(PlaybackError.Expired, controller.state.value.error)
+    assertEquals("en", controller.heardLanguage)
+  }
+
+  @Test
   fun `trackPreferences names the language of the addon subtitle that is drawn`() = runTest {
     val api = FakeApi()
     val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)

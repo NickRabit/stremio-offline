@@ -479,6 +479,7 @@ export const en = {
   "player.seekRestored": "Could not seek. Kept the previous position.",
   "player.trackKept": "Could not switch the track. Kept the current one.",
   "player.sourceKept": "The source could not be started. The original keeps playing.",
+  "player.sourceReplaced": "The original source is gone. A similar version is playing.",
   "player.playbackFailed": "Playback failed: {details} ({type})",
   "player.sourceStoppedEarly": "The source stopped sending the film before its end.",
   "player.slowSource": "This is taking longer than usual.",
