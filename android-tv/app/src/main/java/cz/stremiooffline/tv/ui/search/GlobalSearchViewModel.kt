@@ -357,7 +357,8 @@ class GlobalSearchViewModel(
     val currentGeneration = generation
     actionJob = viewModelScope.launch {
       var attempt = 0
-      while (active) {
+      // Two sources can be retried at once, and only the later job is there to be cancelled.
+      while (active && currentGeneration == generation) {
         try {
           action(id)
         } catch (cancelled: CancellationException) {

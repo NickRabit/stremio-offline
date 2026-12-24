@@ -304,6 +304,21 @@ class GlobalSearchLiveTest {
   }
 
   @Test
+  fun `retries of two sources both end with a new search`() = searching {
+    open()
+    viewModel.submit("matrix")
+    runCurrent()
+    api.globalRetryHandler = { _, _ -> throw offline }
+    viewModel.retry("one")
+    viewModel.retry("two")
+    wait(1_000)
+    viewModel.submit("heat")
+    val before = api.globalRetryCalls.size
+    wait(60_000)
+    assertEquals(before, api.globalRetryCalls.size)
+  }
+
+  @Test
   fun `a source retry the server refuses leaves the results alone`() = searching {
     open()
     viewModel.submit("matrix")
