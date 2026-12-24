@@ -60,6 +60,15 @@ with no metadata the player asks for a conversion too. Since such a stall says
 nothing against the codecs, the server copies the streams first and transcodes
 only if the copy is refused as well. Time spent paused does not count.
 
+A copy can also be refused later. Safari resets its decoder at a place it cannot
+decode and starts again, over and over. After the second reset within ten seconds
+of film, or the fourth within a minute, the web player asks for a transcode.
+
+The TV does the same with a file its player cannot read, such as one cut short
+whose index lies past its end: the server first copies the streams into a new
+container, and transcodes only if that fails too. The audio and subtitle tracks
+chosen in the player, the position, and a seek still under way are kept.
+
 When playback stalls repeatedly, the player offers a lower quality; a smaller
 bitrate helps network drop-outs. The offer appears only when the server has
 hardware acceleration, because a software transcode on a weak CPU would make
@@ -192,6 +201,22 @@ When the server stops answering during playback (it is restarted or updated),
 the web player says so and asks again every two seconds for up to three minutes.
 Once the server is back, playback goes on where it stopped; a library file is
 opened again by its path, because the restarted server gives it a new id.
+
+The TV treats a 502, 503 or 504 the same way, because a proxy in front of the
+server answers with them while the server is away. When the server itself refuses
+to start the source, the TV says so at once.
+
+## A source that goes silent
+
+Some sources stop sending without closing the connection. After 15 seconds
+without a byte (10 for a read several requests share), the server drops the
+connection and asks again from the next byte. A player that is not reading, because
+it is paused or its buffer is full, is never taken for a silent source. A transfer
+is given up only when it breaks several times less than 30 seconds apart.
+
+A conversion has 40 seconds to deliver its first segments. If at least 20 of them
+were spent waiting for the source, the source is blamed: no software attempt
+follows, and the hardware encoder is not counted as failing.
 
 ## Player controls
 
