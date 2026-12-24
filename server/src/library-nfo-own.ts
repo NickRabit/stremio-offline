@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, open, realpath, rename, unlink } from "node:fs/promises";
+import { lstat, open, readFile, realpath, rename, unlink } from "node:fs/promises";
 import path from "node:path";
 import { isInside } from "./libraries.js";
 import type { TitleKind } from "./library-match.js";
@@ -63,6 +63,9 @@ async function readPlaced(file: string): Promise<{ own: OwnNfo; at: Identity } |
   try {
     if (!same(await handle.stat({ bigint: true }), info)) return undefined;
     const own = parseOwnNfo(await handle.readFile());
+    // An editor may have put another file under the name, or saved into this one, while it was read.
+    const now = await lstat(file, { bigint: true });
+    if (!same(now, info) || now.mtimeNs !== info.mtimeNs || now.size !== info.size) return undefined;
     return own && { own, at: { dev: info.dev, ino: info.ino } };
   } finally { await handle.close().catch(() => undefined); }
 }
@@ -79,8 +82,8 @@ const unlessMissing = (error: unknown): undefined => {
   throw error;
 };
 
-/** Writes a file nobody has yet. What a failed write leaves is taken back, unless the name
- *  leads to another file by then. */
+/** Writes a file nobody has yet. What a failed write leaves is taken back, unless the name leads
+ *  to another file by then or somebody wrote into this one. */
 async function create(file: string, content: string): Promise<void> {
   const handle = await open(file, "wx");
   let made: Identity | undefined;
@@ -91,7 +94,10 @@ async function create(file: string, content: string): Promise<void> {
   } catch (error) {
     await handle.close().catch(() => undefined);
     const now = await lstat(file, { bigint: true }).catch(() => undefined);
-    if (made && now && same(made, now)) await unlink(file).catch(() => undefined);
+    if (made && now && same(made, now)) {
+      const left = await readFile(file, "utf8").catch(() => undefined);
+      if (left !== undefined && content.startsWith(left)) await unlink(file).catch(() => undefined);
+    }
     throw error;
   }
   await handle.close();

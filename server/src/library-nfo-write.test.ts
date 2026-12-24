@@ -72,7 +72,7 @@ const harness = async (files: Record<string, string>, opts: Opts = {}) => {
     const info = await stat(path.join(roots[LIB]!, file), { bigint: true });
     return `${file} ${info.ino} ${info.mtimeNs} ${info.ctimeNs}`;
   }));
-  const tidy = async () => { writer.mark(LIB); await writer.run(); };
+  const tidy = async () => { writer.mark(LIB); await writer.run(Infinity); };
   return { roots, libraries, state, writer, put, read, nfo, stamps, tidy, units, locate, close: async () => { await writer.stop(); await rm(base, { recursive: true, force: true }); } };
 };
 const using = async (files: Record<string, string>, body: (h: Awaited<ReturnType<typeof harness>>) => Promise<void>, opts?: Opts) => {
@@ -269,7 +269,7 @@ test("names that differ in case only are one name for our file", async () => {
     if ((await readdir(roots[LIB]!)).length < 2) return;
     state.records = { [`${LIB}/abc.mkv`]: byHand(HEAT), [`${LIB}/ABC.mkv`]: byHand(DUNE) };
     writer.mark(LIB);
-    await writer.run();
+    await writer.run(Infinity);
     assert.deepEqual(await nfo(), []);
   });
 });
@@ -296,11 +296,33 @@ test("a full disk stops the pass and the library has its turn again later", asyn
     assert.deepEqual(await nfo(), []);
     assert.equal(state.reserved.length, 1, "the other titles are not tried on a disk like that");
     full = false;
-    await writer.run();
+    await writer.run(Infinity);
     assert.deepEqual(await nfo(), ["A/A.nfo", "B/B.nfo"]);
   }, { deps: { locate: (key) => located(key) } });
 });
 let located: NfoWriterDeps["locate"];
+
+test("a busy library does not hurry one whose disk failed, and a stopped writer writes nothing", async () => {
+  await using(one, async (h) => {
+    h.state.records = { [`${LIB}/Heat (1995)`]: byHand(HEAT) };
+    const due = (h.writer as unknown as { marked: Map<string, number> }).marked;
+    located = () => { throw Object.assign(new Error("input/output error"), { code: "EIO" }); };
+    await h.tidy();
+    assert.ok(due.get(LIB)! - Date.now() > 20 * 60_000, "a failing disk is left alone for a while");
+    h.state.quiet = false;
+    h.writer.mark(OTHER);
+    due.set(OTHER, 0);
+    await h.writer.run();
+    assert.ok(due.get(OTHER)! - Date.now() <= 60_000);
+    assert.ok(due.get(LIB)! - Date.now() > 20 * 60_000);
+
+    located = h.locate;
+    h.state.quiet = true;
+    h.state.beforeSettle = () => { void h.writer.stop(); };
+    await h.writer.run(Infinity);
+    assert.deepEqual(await h.nfo(), []);
+  }, { deps: { locate: (key) => located(key) } });
+});
 
 test("work in another library does not wait for a disk that hangs in this one", async () => {
   await using(one, async ({ roots, state, writer }) => {
@@ -386,18 +408,18 @@ test("a busy library is asked again later without a look at the disk", async () 
     // Work that starts after the first title stops the rest, which has its turn next time.
     state.quiet = true;
     state.beforeSettle = () => { state.quiet = false; };
-    await writer.run();
+    await writer.run(Infinity);
     assert.equal((await nfo()).length, 1);
     state.quiet = true;
     state.held = true;
-    await writer.run();
+    await writer.run(Infinity);
     assert.equal((await nfo()).length, 1);
     state.held = false;
     state.beforeSettle = undefined;
-    await writer.run();
+    await writer.run(Infinity);
     assert.equal((await nfo()).length, 2);
     const asked = state.asked;
-    await writer.run();
+    await writer.run(Infinity);
     assert.equal(state.asked, asked, "nothing is marked any more");
   });
 });

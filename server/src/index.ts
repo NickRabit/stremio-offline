@@ -3403,11 +3403,11 @@ const locateNfo = (key: string): NfoLocation | undefined => {
 };
 const nfoWriter = new NfoWriter({
   // A test instance runs on a copy of another one's matches, over folders that may be the same:
-  // for it no library writes.
+  // for it no library writes, and no file is found to be removed.
   library: (id) => testInstance() ? undefined : libraryFor(store.libraries(), id),
   units: () => libraryUnits(),
   records: () => metaStore.qualifiedMeta(),
-  locate: locateNfo,
+  locate: (key) => testInstance() ? undefined : locateNfo(key),
   quiet: (library) => walkableLibraries().some((item) => item.id === library.id) && !healthOf(library).readOnly
     && !libraryWritingNow() && !libraryOps.activeItems().length && !renameRecovery.hasUnresolved()
     && !["running", "paused"].includes(libraryScan.snapshot().status)
@@ -4476,6 +4476,7 @@ const shutdown = createShutdown({
   setTimer: (callback, ms) => setTimeout(callback, ms),
 });
 installSignalHandlers(async (signal) => {
+  void nfoWriter.stop();
   parties.close();
   liveHub.close();
   searchSessions?.close();

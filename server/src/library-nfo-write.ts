@@ -1,4 +1,3 @@
-import type { Dirent } from "node:fs";
 import { readdir } from "node:fs/promises";
 import path from "node:path";
 import { parseLibraryPath, posixBase, posixDir, posixJoin, readsNfo, writesNfo, type LibraryRecord } from "./libraries.js";
@@ -12,6 +11,7 @@ const DELAY_MS = 30_000;
 const RETRY_MS = 60_000;
 /** A disk that is full or failing is not asked again every minute. */
 const FAILED_MS = 30 * 60_000;
+const STOP_MS = 2_000;
 /** Names that speak about a folder, so a video called like that has no file of its own. */
 const FOLDER_NAMES = new Set(["movie.nfo", "tvshow.nfo"]);
 
@@ -64,37 +64,38 @@ export function wantedNfo(unit: TitleUnit, records: Records): { write: OwnNfo } 
 /** Keeps our own NFO files in step with the matches people confirmed. Nothing waits for it: a
  *  library is marked, and once it is quiet its folders are compared with the matches. */
 export class NfoWriter {
-  private readonly marked = new Set<string>();
+  /** When each library has its turn. */
+  private readonly marked = new Map<string, number>();
   private timer: NodeJS.Timeout | undefined;
-  private pending = false;
   private running = false;
   private stopped = false;
   /** Per library, so that a disk that hangs holds up nobody else's. */
   private readonly lines = new Map<string, Promise<unknown>>();
-  /** Folders listed in this pass: a flat one holds the videos of thousands of titles. Any change
-   *  the application makes meanwhile drops them. */
-  private listings: Map<string, Promise<Dirent[] | undefined>> | undefined;
 
   constructor(private readonly deps: NfoWriterDeps) {}
 
   mark(libraryId: string | undefined): void {
     if (this.stopped || !libraryId || !writesNfo(this.deps.library(libraryId))) return;
-    this.listings?.clear();
-    this.marked.add(libraryId);
-    this.schedule(this.deps.delayMs ?? DELAY_MS);
+    this.later(libraryId, this.deps.delayMs ?? DELAY_MS);
+    this.schedule();
   }
 
+  /** Starts nothing more and lets the file being written finish, unless its disk hangs. */
   async stop(): Promise<void> {
     this.stopped = true;
     clearTimeout(this.timer);
-    await Promise.all(this.lines.values());
+    let timer: NodeJS.Timeout | undefined;
+    const enough = new Promise<void>((resolve) => { timer = setTimeout(resolve, STOP_MS); });
+    await Promise.race([Promise.all(this.lines.values()), enough]);
+    clearTimeout(timer);
   }
 
-  private schedule(ms: number): void {
-    if (this.stopped) return;
+  private later(libraryId: string, ms: number): void { this.marked.set(libraryId, Date.now() + ms); }
+
+  private schedule(): void {
     clearTimeout(this.timer);
-    this.pending = true;
-    this.timer = setTimeout(() => { this.pending = false; void this.run(); }, ms);
+    if (this.stopped || this.running || !this.marked.size) return;
+    this.timer = setTimeout(() => { void this.run(); }, Math.max(0, Math.min(...this.marked.values()) - Date.now()));
     this.timer.unref?.();
   }
 
@@ -106,30 +107,26 @@ export class NfoWriter {
     return next;
   }
 
-  /** Goes through the marked libraries. A library that is not quiet stays marked. */
-  async run(): Promise<void> {
+  /** Goes through the libraries whose turn has come. One that is not quiet has another later. */
+  async run(until = Date.now()): Promise<void> {
     if (this.running || this.stopped) return;
     this.running = true;
-    const failed = new Set<string>();
-    for (const id of [...this.marked]) {
+    const retry = this.deps.retryMs ?? RETRY_MS;
+    for (const [id, due] of [...this.marked]) {
+      if (due > until) continue;
       const library = this.deps.library(id);
       if (!writesNfo(library)) { this.marked.delete(id); continue; }
-      if (!this.deps.quiet(library!)) continue;
+      if (!this.deps.quiet(library!)) { this.later(id, retry); continue; }
       // Taken off first: a mark made while the library is gone through counts again.
       this.marked.delete(id);
       const result = await this.tidy(library!).catch((error: unknown) => {
         log("WARN", "The NFO files could not be compared with the matches", { library: id, code: codeOf(error) });
         return "failed" as const;
       });
-      this.listings = undefined;
-      if (result !== "done") this.marked.add(id);
-      if (result === "failed") failed.add(id);
+      if (result !== "done" && !this.marked.has(id)) this.later(id, result === "busy" ? retry : this.deps.failedMs ?? FAILED_MS);
     }
     this.running = false;
-    // A mark made meanwhile has set its own time, unless that has passed already.
-    if (this.marked.size && !this.pending) {
-      this.schedule([...this.marked].every((id) => failed.has(id)) ? this.deps.failedMs ?? FAILED_MS : this.deps.retryMs ?? RETRY_MS);
-    }
+    this.schedule();
   }
 
   /** `busy` when something else began to work in the library before every title had its turn,
@@ -138,14 +135,13 @@ export class NfoWriter {
     const units = (await this.deps.units()).filter((unit) => parseLibraryPath(unit.key)?.libraryId === library.id);
     const count = { written: 0, removed: 0, failed: 0 };
     let result: "done" | "busy" | "failed" = "done";
-    this.listings = new Map();
     for (const unit of units) {
       if (!wantedNfo(unit, this.deps.records())) continue;
       const release = !this.stopped && this.deps.quiet(library)
         ? await this.deps.reserve(isVideo(posixBase(unit.key)) ? videosOf(unit) : [unit.key]) : undefined;
       if (!release) { result = "busy"; break; }
       try {
-        await this.inLine(unit.key, () => this.settle(unit, count));
+        await this.inLine(unit.key, async () => { if (!this.stopped) await this.settle(unit, count); });
       } catch (error) {
         count.failed += 1;
         const code = codeOf(error);
@@ -162,7 +158,7 @@ export class NfoWriter {
   }
 
   private async settle(unit: TitleUnit, count: { written: number; removed: number }): Promise<void> {
-    const found = await this.look(unit, (folder) => this.listed(folder));
+    const found = await this.look(unit);
     // The match and the switch as they are now: the folders took a while to list.
     const wanted = wantedNfo(unit, this.deps.records());
     const library = this.deps.library(parseLibraryPath(unit.key)?.libraryId ?? "");
@@ -179,14 +175,14 @@ export class NfoWriter {
 
   /** What lies beside the title right now, or nothing when a video of it is not there. `targets`
    *  is missing when a name would not belong to one video alone. */
-  private async look(unit: TitleUnit, list: (folder: string) => Promise<Dirent[] | undefined>): Promise<{ own: Map<string, OwnNfo>; foreign: boolean; targets?: string[] } | undefined> {
+  private async look(unit: TitleUnit): Promise<{ own: Map<string, OwnNfo>; foreign: boolean; targets?: string[] } | undefined> {
     const videos = unit.kind === "series" ? [] : videosOf(unit);
     const byFolder = !isVideo(posixBase(unit.key));
     const folders = new Set([...videos.map(posixDir), ...(byFolder ? [unit.key] : [])]);
     const files: string[] = [];
     const names = new Map<string, string[]>();
     for (const folder of folders) {
-      const listed = await list(folder);
+      const listed = await this.list(folder);
       if (!listed) return undefined;
       const inFolder: string[] = [];
       for (const entry of listed) {
@@ -200,7 +196,11 @@ export class NfoWriter {
     // Without the reader's limit: a file it would skip still belongs to somebody.
     for (const file of withNfoFiles([unit], files, Infinity)[0]!.nfoFiles ?? []) {
       const location = this.deps.locate(file);
-      const says = location && await readOwnNfo(location).catch(() => undefined);
+      const says = location && await readOwnNfo(location).catch((error: unknown) => {
+        // Refused to us is somebody else's. A disk that fails says nothing about whose it is.
+        if (["EACCES", "EPERM", "ELOOP"].includes(codeOf(error))) return undefined;
+        throw error;
+      });
       if (says) own.set(file, says); else foreign = true;
     }
     if (unit.kind === "series") return { own, foreign, ...(byFolder ? { targets: [[...own.keys()][0] ?? posixJoin(unit.key, "tvshow.nfo")] } : {}) };
@@ -218,15 +218,7 @@ export class NfoWriter {
     return { own, foreign, ...(shared ? {} : { targets }) };
   }
 
-  private listed(folder: string): Promise<Dirent[] | undefined> {
-    const known = this.listings?.get(folder);
-    if (known) return known;
-    const listed = this.read(folder);
-    this.listings?.set(folder, listed);
-    return listed;
-  }
-
-  private async read(folder: string): Promise<Dirent[] | undefined> {
+  private async list(folder: string) {
     const location = this.deps.locate(posixJoin(folder, "x"));
     if (!location) return undefined;
     return readdir(path.dirname(location.absolute), { withFileTypes: true }).catch((error: unknown) => {
@@ -264,7 +256,7 @@ export class NfoWriter {
         if (!isPathWithin(unit.key, key) && !isPathWithin(key, unit.key) && !unit.sampleFiles.includes(key)) continue;
         const lost = videosOf(unit).some((video) =>
           knownTitleForUnit(unit, before, video)?.id && !knownTitleForUnit(unit, records, video)?.id);
-        if (lost) await this.remove([...(await this.look(unit, (folder) => this.read(folder)))?.own.keys() ?? []]);
+        if (lost) await this.remove([...(await this.look(unit))?.own.keys() ?? []]);
       }
     });
   }
@@ -275,7 +267,7 @@ export class NfoWriter {
     const stem = foldName(stemOf(key));
     if (FOLDER_NAMES.has(`${stem}.nfo`)) return;
     await this.cleaning(key, async () => {
-      const names = (await this.read(posixDir(key)) ?? []).map((entry) => entry.name).filter((name) => foldName(stemOf(name)) === stem);
+      const names = (await this.list(posixDir(key)) ?? []).map((entry) => entry.name).filter((name) => foldName(stemOf(name)) === stem);
       if (!names.some(isVideo)) await this.remove(names.filter(isNfo).map((name) => posixJoin(posixDir(key), name)));
     });
   }
@@ -283,7 +275,7 @@ export class NfoWriter {
   /** Takes our files out of a folder that holds nothing else, so that it can go. */
   async emptyFolder(key: string): Promise<void> {
     await this.cleaning(key, async () => {
-      const entries = await this.read(key) ?? [];
+      const entries = await this.list(key) ?? [];
       if (!entries.length || !entries.every((entry) => entry.isFile() && isNfo(entry.name))) return;
       const files = entries.map((entry) => posixJoin(key, entry.name));
       for (const file of files) {
