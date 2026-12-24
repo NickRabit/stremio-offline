@@ -110,7 +110,7 @@ metadata store, or scheduler for each platform.
 | Implemented | Play random | Shuffle a local, Jellyfin or Emby library or folder on the web, desktop and Android TV; the player moves on to the next random title with its own sources and subtitles. |
 | Implemented | Android TV launcher and queue | Continue watching appears in the launcher's Play Next row (Android 8 and newer), and the download queue opens on the television. |
 | Implemented | API rate limiting and security scanning | Bursts of API requests are limited per client, and CodeQL with a triaged baseline runs in CI. |
-| Proposed | Security assurance and release supply chain | Scan the exact published digests on amd64 and arm64 as a release gate; add CodeQL for Kotlin (the workflow scanner shipped); attach SBOMs, provenance and checksums; sign and verify release images and desktop packages where credentials exist; require the certificate pin for every APK a production release publishes; pin every workflow action by commit; add a written threat model and adversarial release review. No user-facing feature, but it closes the difference between strong application security and a verifiable release. See [Security assurance](#security-assurance-and-release-supply-chain). |
+| In progress | Security assurance and release supply chain | Built, first used by the next release: a scan of the exact published digests on amd64 and arm64 as a release gate, SBOM, provenance, checksums and attestations, and a required certificate pin for the APK. Every workflow action is pinned by commit. Still open: CodeQL for Kotlin, signatures on images and desktop packages where credentials exist, a written threat model and an adversarial release review. No user-facing feature, but it closes the difference between strong application security and a verifiable release. See [Security assurance](#security-assurance-and-release-supply-chain). |
 | Proposed | Platform-enforced quality gates | Protect `main` and release tags, require CI and security checks, separate implementation access from release authority, and require the owner to review changes to the gates themselves. Add changed-code coverage and targeted mutation testing. See [Platform-enforced quality gates](#platform-enforced-quality-gates-and-test-effectiveness). |
 | Proposed | Architecture fitness checks | Enforce a small declared dependency model, important cycles, ownership of persistent-data writes, complexity ratchets for critical components and changes to public API contracts. These are architecture guards, not arbitrary file-size limits. See [Architecture fitness checks](#architecture-fitness-checks). |
 | Implemented | Library file fingerprint | Re-associates metadata, favourites, resume positions, artwork and first-seen dates when a file is moved outside the app, using size, modification time and a partial content hash. [Libraries](libraries.md#files-moved-outside-the-app). |
@@ -1469,6 +1469,17 @@ release as security-hardened or production-ready.
    source commit, workflow and digest, and every signature included in the
    release has a documented successful verification.
 
+   Started on 2026-12-24: the images carry an SBOM and maximum provenance, and
+   the release checks that both are there. `SHA256SUMS` covers every attached
+   file, GitHub attestations cover those files and the image index, and the
+   release notes show the index and platform digests with the command to check
+   them ([SECURITY.md](../SECURITY.md#checking-a-download)). The copy on Docker
+   Hub has to have the same digest as the one on GHCR. A release without the
+   signing key or the certificate pin fails before it publishes anything, unless
+   `RELEASE_WITHOUT_APK` names its tag. The next release is the first to run
+   this. Still open: an image signature separate from the attestation, and
+   signed desktop packages, which need certificates.
+
 3. **Scan the release candidates and make the result a release gate.**
    Scan each exact amd64 and arm64 manifest that a release will publish,
    before its tags or GitHub Release are published. Scan a freshly built
@@ -1494,6 +1505,13 @@ release as security-hardened or production-ready.
    certificate pin or differs from it, or a claimed signature cannot be
    verified. The evidence names which artifact or source tree was scanned and
    every deliberate exclusion.
+
+   Started on 2026-12-24: `image.yml` scans both platform images at the digests
+   it pushed and applies no tag unless `scripts/image-scan-gate.mjs` finds a
+   clean scan for each one; the run summary records the digests, the scanner and
+   the age of its database. The weekly scan uses the same version and policy.
+   `SECURITY.md` lists what no scan covers. Still open: Kotlin, Gradle
+   dependencies, and an arm64 build in the weekly scan.
 
 4. **Write the threat model and request an adversarial release review.**
    Document assets, actors and trust boundaries for the browser, server,
