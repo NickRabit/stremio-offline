@@ -43,7 +43,7 @@ const SECTIONS: ReadonlyArray<{ key: DownloadSection; heading: Parameters<typeof
   { key: "paused", heading: "downloads.group.paused" },
   { key: "completed", heading: "downloads.group.completed" },
 ];
-const PAGED_SECTIONS = ["queued", "paused", "completed"] as const;
+const PAGED_SECTIONS = ["attention", "queued", "paused", "completed"] as const;
 type PagedSection = (typeof PAGED_SECTIONS)[number];
 type MenuState = { kind: "row"; id: string } | { kind: "bar" } | null;
 
@@ -54,7 +54,7 @@ export function Downloads({ jobs, known = true, failed = false, deviceTransfers,
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [expandedJobs, setExpandedJobs] = useState<Set<string>>(() => new Set());
   const [completedOpen, setCompletedOpen] = useState(false);
-  const [sectionPages, setSectionPages] = useState<Record<PagedSection, number>>({ queued: 1, paused: 1, completed: 1 });
+  const [sectionPages, setSectionPages] = useState<Record<PagedSection, number>>({ attention: 1, queued: 1, paused: 1, completed: 1 });
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [phone, setPhone] = useState(() => typeof window.matchMedia === "function" && window.matchMedia("(max-width: 700px)").matches);
   const [selectMode, setSelectMode] = useState(false);
@@ -108,13 +108,13 @@ export function Downloads({ jobs, known = true, failed = false, deviceTransfers,
   const filterResetKey = [query, status, sort, direction, dateField, from, to, pageSize].join("\u0000");
   const selectionResetKey = [query, status, sort, direction, dateField, from, to].join("\u0000");
   const visibleFor = (key: DownloadSection): DownloadJob[] => {
-    if (key !== "queued" && key !== "paused" && key !== "completed") return grouped[key];
+    if (key === "active") return grouped[key];
     const pageCount = Math.max(1, Math.ceil(grouped[key].length / pageSize));
     const page = Math.min(sectionPages[key], pageCount);
     return grouped[key].slice((page - 1) * pageSize, page * pageSize);
   };
   const renderedIds = new Set([
-    ...grouped.attention.map((job) => job.id),
+    ...visibleFor("attention").map((job) => job.id),
     ...grouped.active.map((job) => job.id),
     ...visibleFor("queued").map((job) => job.id),
     ...visibleFor("paused").map((job) => job.id),
@@ -163,7 +163,7 @@ export function Downloads({ jobs, known = true, failed = false, deviceTransfers,
   useEffect(() => {
     if (previousPageFilters.current === filterResetKey) return;
     previousPageFilters.current = filterResetKey;
-    setSectionPages({ queued: 1, paused: 1, completed: 1 });
+    setSectionPages({ attention: 1, queued: 1, paused: 1, completed: 1 });
   }, [filterResetKey]);
 
   useEffect(() => {
@@ -179,7 +179,7 @@ export function Downloads({ jobs, known = true, failed = false, deviceTransfers,
       }
       return changed ? next : current;
     });
-  }, [grouped.queued.length, grouped.paused.length, grouped.completed.length, pageSize]);
+  }, [grouped.attention.length, grouped.queued.length, grouped.paused.length, grouped.completed.length, pageSize]);
 
   useEffect(() => {
     if (query.trim() || status === "completed" || from || to) setCompletedOpen(true);
@@ -565,6 +565,7 @@ export function Downloads({ jobs, known = true, failed = false, deviceTransfers,
           : <span className="dl-chip dl-limit" title={limitText}>{limitBody}</span>)}
       </div>
     </div>
+    {known && failed && <div className="dl-banner stop" role="status">{t("tv.downloads.loadError")} <button type="button" className="link-button dl-link" onClick={() => void refresh()}>{t("common.retry")}</button></div>}
     {halt && <div className="dl-banner stop" role="status">{serverText(halt.messageKey, halt.message)} {t("downloads.haltResumes")}</div>}
     {queueWindow && !queueWindow.open && <div className="dl-banner info" role="status">{t("downloads.windowClosed", { start: queueWindow.start, end: queueWindow.end, zone: queueWindow.timeZone })} {changeSettings}</div>}
     {(jobs.length > 0 || deviceTransfers.length > 0) && <>
@@ -623,7 +624,7 @@ export function Downloads({ jobs, known = true, failed = false, deviceTransfers,
         {SECTIONS.map(({ key, heading }) => {
           const items = grouped[key];
           if (!items.length) return null;
-          const visible = key === "queued" || key === "paused" || key === "completed" ? visibleFor(key) : items;
+          const visible = visibleFor(key);
           const selectedVisible = visible.filter((job) => selected.has(job.id)).length;
           const allVisible = visible.length > 0 && selectedVisible === visible.length;
           const someVisible = selectedVisible > 0;
@@ -632,7 +633,7 @@ export function Downloads({ jobs, known = true, failed = false, deviceTransfers,
           const paged = items.length > visible.length;
           const collapsed = key === "completed" && !completedOpen;
           const body = !collapsed && <>
-            {key !== "attention" && key !== "active" && allVisible && items.length > visible.length && <div className="dl-select-banner">
+            {key !== "active" && allVisible && items.length > visible.length && <div className="dl-select-banner">
               <span>{allSelected ? t("downloads.select.all", { count: items.length, section: sectionName }) : t("downloads.select.page", { count: visible.length })}</span>
               <button
                 type="button"
@@ -644,7 +645,7 @@ export function Downloads({ jobs, known = true, failed = false, deviceTransfers,
               >{allSelected ? t("downloads.select.clear") : t("downloads.select.allMatching", { count: items.length, section: sectionName })}</button>
             </div>}
             {visible.map((job) => renderRow(job, key))}
-            {key !== "attention" && key !== "active" && renderPager(key)}
+            {key !== "active" && renderPager(key)}
           </>;
           const failed = items.filter(eligible.retry).length;
           const manualPaused = items.filter((job) => job.pauseReason === "user").length;

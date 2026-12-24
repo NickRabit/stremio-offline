@@ -298,7 +298,7 @@ describe("the downloads poll outside Downloads", () => {
 
   const job = (id: string, status: string) => ({ id, title: id, status, received: 0, attempts: 0, createdAt: "2026-01-01T00:00:00.000Z" });
 
-  it("asks for running jobs alone while nothing runs and for the whole list once something does", async () => {
+  it("asks for unfinished jobs alone, and for the whole list once one of them is gone", async () => {
     vi.useFakeTimers();
     jobsBody = [job("old", "completed")];
     await act(async () => { root.render(<App/>); });
@@ -312,7 +312,30 @@ describe("the downloads poll outside Downloads", () => {
     jobsBody = [job("old", "completed"), job("new", "downloading")];
     downloadReads.length = 0;
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
-    expect(downloadReads).toEqual(["?active=1", "", ""]);
+    expect(downloadReads).toEqual(["?active=1", "?active=1"]);
+    expect(host.querySelector("button[aria-label='Downloads'] b")?.textContent).toBe("1");
+
+    jobsBody = [job("old", "completed"), job("new", "completed")];
+    downloadReads.length = 0;
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(downloadReads).toEqual(["?active=1", ""]);
+    expect(host.querySelector("button[aria-label='Downloads'] b")).toBeNull();
+  });
+
+  it("announces a download that came and finished between two reads", async () => {
+    vi.useFakeTimers();
+    jobsBody = [job("old", "completed")];
+    await act(async () => { root.render(<App/>); });
+    await waitForChip();
+    await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+    jobsBody = [job("old", "completed"), job("quick", "completed")];
+    let told = "";
+    for (let second = 0; second < 65; second += 1) {
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+      told += host.textContent;
+    }
+    expect(told).toContain("quick");
+    expect(told).not.toContain("old");
   });
 
   it("still re-reads the finished history once a minute", async () => {

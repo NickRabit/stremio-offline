@@ -42,6 +42,7 @@ import { FollowingPage } from "./FollowingPage";
 import { ListsPage } from "./ListsPage";
 import { AddToListDialog, type AddToListTitle } from "./AddToListDialog";
 import { ResumeView } from "./ResumeView";
+import { mergeUnfinished, sameJobs } from "./downloads-poll";
 import { report } from "./diagnostics";
 import { label, titleLanguage } from "./languages";
 import { askConfirm } from "./confirm-dialog";
@@ -209,8 +210,6 @@ const legacyLibraryView = (): LibraryViewPrefs | null => {
 const forgetLegacy = () => { try { for (const key of LEGACY_KEYS) localStorage.removeItem(`library-${key}`); } catch { /* storage may be unavailable */ } };
 
 export type View = "home" | "catalog" | "library" | "search" | "resume" | "favorites" | "following" | "lists" | "downloads" | "stats" | "settings";
-/** A job that will not move by itself. */
-const SETTLED_DOWNLOADS: ReadonlySet<DownloadJob["status"]> = new Set(["completed", "failed", "paused"]);
 const KNOWN_VIEWS: readonly View[] = ["home", "catalog", "library", "search", "resume", "favorites", "following", "lists", "downloads", "stats", "settings"];
 const legacyView = (value: string | undefined): string | undefined => value === "addons" ? "settings" : value;
 const isView = (value: string | undefined): value is View => KNOWN_VIEWS.includes(value as View);
@@ -1886,7 +1885,8 @@ export function App() {
         if (previous === "waiting" && job.status !== "waiting" && job.status !== "paused" && job.status !== "failed") {
           notify(t("downloads.debridReady", { title: job.title }), true);
         }
-        if (previous && previous !== "completed" && job.status === "completed") {
+        // Also a job that came and finished between two reads.
+        if (previous !== "completed" && job.status === "completed") {
           notify(t("downloads.inLibrary", { title: job.title }), true);
           clearTitleExtrasCache();
           clearSeasonRatingsCache();
@@ -1904,13 +1904,14 @@ export function App() {
     if (drainNotice) notify(drainNotice, true, !Array.isArray(snapshot) && Boolean(snapshot.drain?.failed));
     downloadsSeen.current = true;
     setDownloadsKnown(true);
+    setDownloadsFailed(false);
     jobStatus.current = new Map(jobs.map((job) => [job.id, job.status]));
     const halt = Array.isArray(snapshot) ? null : snapshot.halt ?? null;
     const queueWindowNext = Array.isArray(snapshot) ? null : snapshot.window ?? null;
     const speedLimit = Array.isArray(snapshot) ? null : snapshot.speedLimitMbps ?? null;
     const transfers = Array.isArray(snapshot) ? [] : snapshot.deviceTransfers ?? [];
     jobsRef.current = jobs;
-    setDownloads((previous) => sameJson(previous, jobs) ? previous : jobs);
+    setDownloads((previous) => sameJobs(previous, jobs) ? previous : jobs);
     setQueueHalt((previous) => sameJson(previous, halt) ? previous : halt);
     setQueueWindow((previous) => sameJson(previous, queueWindowNext) ? previous : queueWindowNext);
     setSpeedLimitMbps((previous) => sameJson(previous, speedLimit) ? previous : speedLimit);
@@ -3045,27 +3046,26 @@ export function App() {
     let delay = base;
     let timer: number | undefined;
     let stopped = false;
-    let quietReads = 0;
     const plan = (ms: number) => { if (!stopped) timer = window.setTimeout(tick, ms); };
-    // Elsewhere than on Downloads the finished history is only re-read when something runs, and
-    // once in a while for what another device removed.
+    // The finished history can be long and hardly changes, so a tick reads only what is unfinished.
+    // The whole list follows when a job left it, and once in a while for what another device removed.
+    const fullEvery = view === "downloads" ? 25 : 12;
+    let partialReads = view === "downloads" ? fullEvery : 0;
     const read = async () => {
-      const idle = downloadsSeen.current && view !== "downloads" && quietReads < 11
-        && ![...jobStatus.current.values()].some((status) => !SETTLED_DOWNLOADS.has(status));
-      if (idle) {
-        const running = await api.downloads(8000, true);
-        if ((running.jobs ?? []).filter((job) => job.status !== "paused").length === 0
-          && (running.jobs ?? []).length === jobsRef.current.filter((job) => job.status === "paused").length) {
-          quietReads += 1;
-          return { ...running, jobs: jobsRef.current };
+      if (downloadsSeen.current && partialReads < fullEvery - 1) {
+        const unfinished = await api.downloads(8000, true);
+        const jobs = mergeUnfinished(jobsRef.current, unfinished.jobs ?? []);
+        if (jobs) {
+          partialReads += 1;
+          return { ...unfinished, jobs };
         }
       }
-      quietReads = 0;
+      partialReads = 0;
       return api.downloads(8000);
     };
     const tick = async () => {
       if (document.hidden) return plan(base);
-      try { applyDownloads(await read()); setDownloadsFailed(false); delay = base; }
+      try { applyDownloads(await read()); delay = base; }
       catch (error) { if (error instanceof ApiError && error.status === 401) loseSession(); setDownloadsFailed(true); delay = Math.min(delay * 2, 30_000); }
       plan(delay);
     };
