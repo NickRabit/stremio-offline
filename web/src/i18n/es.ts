@@ -1430,6 +1430,7 @@ export const es: Catalog = {
   "downloads.pausedLibrary": "Esperando a la biblioteca a la que va esta descarga. Continúa por sí solo cuando vuelve la biblioteca.",
   "downloads.windowClosed": "Las descargas solo se ejecutan entre {start} y {end} ({zone}). El resto espera en la cola.",
   "downloads.speedLimited": "La velocidad de descarga está limitada a {limit} Mbit/s.",
+  "downloads.queueFinishedAll": "La cola de descargas ha terminado: {completed} descargadas.",
   "downloads.queueFinished": "La cola de descargas ha terminado: {completed} descargadas, {failed} fallidas.",
   "downloads.queueFinishedWithPaused": "La cola de descargas ha terminado: {completed} descargadas, {failed} fallidas, {paused} aún en pausa.",
   "downloads.waitingForWindow": "Espera a la ventana de descargas.",

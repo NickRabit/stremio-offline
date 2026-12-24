@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act } from "react";
+import { StrictMode, act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { HomeCard, HomeRowId } from "../../server/src/home";
 import { HomeShelf } from "./HomeShelf";
@@ -50,6 +50,34 @@ describe("HomeShelf", () => {
     scrollTo(900);
     comeBack("resume", state("Film 7", ...films.filter((name) => name !== "Film 7")));
     expect(strip().scrollLeft).toBe(0);
+  });
+
+  it("waits for cards that load after Home is back, also under StrictMode", () => {
+    render("tonight", state(...films));
+    scrollTo(900);
+    act(() => root.render(null));
+    const strict = (rowState: HomeRowState) => act(() => root.render(<StrictMode>
+      <HomeShelf row="tonight" state={rowState} shape="wide" actions={actions} onRetry={vi.fn()} onShowAll={vi.fn()}/></StrictMode>));
+    strict({ ...state(), status: "loading" });
+    strict(state(...films));
+    expect(strip().scrollLeft).toBe(900);
+    expect(strip().querySelectorAll(".browse-item")).toHaveLength(films.length);
+  });
+
+  it("goes to the start when a refresh puts another card first, unless the viewer moved it", () => {
+    const anew = state("Film 7", ...films.filter((name) => name !== "Film 7"));
+    render("completed", state(...films));
+    scrollTo(900);
+    comeBack("completed", state(...films));
+    render("completed", anew);
+    expect(strip().scrollLeft).toBe(0);
+
+    render("completed", state(...films));
+    scrollTo(900);
+    comeBack("completed", state(...films));
+    scrollTo(400);
+    render("completed", anew);
+    expect(strip().scrollLeft).toBe(400);
   });
 
   it("forgets the place when the viewer returned to the start", () => {

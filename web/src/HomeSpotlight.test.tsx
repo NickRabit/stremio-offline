@@ -77,6 +77,17 @@ describe("HomeSpotlight", () => {
     expect(activeTitle()).toBe("First");
   });
 
+  it("waits for the slide it came back for while that row is still loading", async () => {
+    await render(rows, states);
+    await act(async () => { host.querySelector<HTMLButtonElement>(".home-spotlight-next")!.click(); });
+    await act(async () => { host.querySelector<HTMLButtonElement>(".home-spotlight-slide.active")!.click(); });
+    await act(async () => { root.render(null); });
+    await render(rows, { ...states, "catalog:addon:movie:top": row([], "loading") });
+    expect(activeTitle()).toBe("First");
+    await render(rows, states);
+    expect(activeTitle()).toBe("Second");
+  });
+
   it("does not advance after Pause", async () => {
     await render(rows, states);
     await act(async () => {

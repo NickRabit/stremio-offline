@@ -4021,8 +4021,14 @@ main.view-catalog .catalog-view.catalog-compact .filterbar>:is(.catalog-trigger,
   .library-title-detail .library-detail-actions .split-button>.split-button-toggle{flex:0 0 44px;min-width:44px;padding:0}
   .library-title-detail .library-detail-actions .split-button>button:first-child{padding-inline:4px;font-size:13.5px;min-width:0}
   .library-title-detail .library-detail-actions .library-detail-play .split-button>button:first-child{padding-left:8px}
-  /* The narrowest phones have no room for both labels beside each other. */
-  @media(max-width:345px){.library-title-detail .library-detail-actions{grid-template-columns:1fr}}
+  /* Halves are too narrow for the longer label here: each takes what its label needs, and where both
+     do not fit beside each other they stand one under the other. */
+  @media(max-width:389px){
+    .library-title-detail .library-detail-actions{display:flex;flex-wrap:wrap}
+    .library-title-detail .library-detail-actions>.library-detail-play,.library-title-detail .library-detail-actions>.library-detail-save{flex:1 1 auto;width:auto;min-width:min-content}
+    .library-title-detail .library-detail-actions>.detail-secondary{flex:0 0 calc(100% + 24px)}
+    .library-title-detail .library-detail-actions .split-button>button:first-child,.library-title-detail .library-detail-actions .library-detail-play .split-button>button:first-child{flex:1 0 auto;padding-inline:9px}
+  }
   .library-title-detail .detail-icon{font-size:10px;gap:5px}
   .library-title-detail .detail-icon>span{width:40px;height:40px}
   .library-title-detail .detail-icon>span svg{width:18px;height:18px}

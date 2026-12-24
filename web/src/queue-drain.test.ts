@@ -18,6 +18,11 @@ describe("queue drain notice", () => {
     setLocale("en");
   });
 
+  it("counts only failures that happened", () => {
+    expect(queueDrainNotice({ ...drain(), failed: 0 }, "alice", { current: null }, localStorage))
+      .toBe("The download queue has finished: 2 downloaded.");
+  });
+
   it("notifies once for a drain and remembers it across a reload", () => {
     const firstRef = { current: null as string | null };
     expect(queueDrainNotice(drain(), "alice", firstRef, localStorage))

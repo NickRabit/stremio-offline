@@ -22,6 +22,7 @@ export function HomeSpotlight({ rows, states, actions, resumePlays, onVisible }:
   // The shown slide is kept by key, so rows that finish loading never move it; the index is
   // the fallback when its slide is gone.
   const [activeKey, setActiveKey] = useState(opened);
+  const [returnTo] = useState(opened);
   const [fallback, setFallback] = useState(0);
   const [paused, setPaused] = useState(false);
   const hovering = useRef(false);
@@ -32,7 +33,9 @@ export function HomeSpotlight({ rows, states, actions, resumePlays, onVisible }:
   const found = activeKey ? slides.findIndex((slide) => slide.key === activeKey) : -1;
   const activeIndex = found >= 0 ? found : Math.min(fallback, Math.max(0, slides.length - 1));
   // Adjusting state while rendering: the first slide shown is pinned before a row above it loads.
-  if (found < 0 && slides[activeIndex]) setActiveKey(slides[activeIndex].key);
+  // The slide a title was opened from may still be loading; its place is held until the rows settle.
+  const settled = rows.every((row) => states[row]?.status === "ok" || states[row]?.status === "error");
+  if (found < 0 && slides[activeIndex] && (settled || activeKey === undefined || activeKey !== returnTo)) setActiveKey(slides[activeIndex].key);
   const current = useRef({ slides, activeIndex });
   current.current = { slides, activeIndex };
 
@@ -62,7 +65,6 @@ export function HomeSpotlight({ rows, states, actions, resumePlays, onVisible }:
     return () => window.clearInterval(timer);
   }, [paused, slides.length]);
 
-  const settled = rows.every((row) => states[row]?.status === "ok" || states[row]?.status === "error");
   if (!slides.length) {
     return settled ? null : <section className="home-spotlight home-spotlight-pending" aria-hidden="true"/>;
   }

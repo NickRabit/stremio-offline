@@ -1501,6 +1501,7 @@ export const cs: Catalog = {
   "downloads.pausedLibrary": "Čeká se na knihovnu, do které se stahuje. Jakmile bude dostupná, stahování pokračuje samo.",
   "downloads.windowClosed": "Stahuje se jen mezi {start} a {end} ({zone}). Ostatní čeká ve frontě.",
   "downloads.speedLimited": "Rychlost stahování je omezena na {limit} Mbit/s.",
+  "downloads.queueFinishedAll": "Fronta stahování doběhla: staženo {completed}.",
   "downloads.queueFinished": "Fronta stahování doběhla: staženo {completed}, nepovedlo se {failed}.",
   "downloads.queueFinishedWithPaused": "Fronta stahování doběhla: staženo {completed}, nepovedlo se {failed}, pozastaveno {paused}.",
   "downloads.waitingForWindow": "Čeká na časové okno pro stahování.",

@@ -161,7 +161,7 @@ export const queueDrainNotice = (
   } catch { /* storage may be unavailable */ }
   lastNotified.current = drain.id;
   try { (storage ?? localStorage).setItem(key, drain.id); } catch { /* storage may be unavailable */ }
-  return t(drain.paused > 0 ? "downloads.queueFinishedWithPaused" : "downloads.queueFinished", {
+  return t(drain.paused > 0 ? "downloads.queueFinishedWithPaused" : drain.failed > 0 ? "downloads.queueFinished" : "downloads.queueFinishedAll", {
     completed: drain.completed,
     failed: drain.failed,
     paused: drain.paused,
