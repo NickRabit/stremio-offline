@@ -83,10 +83,13 @@ export function FollowingPage({ covered = false, follows, newEpisodes, canRetain
   const [openId, setOpenId] = useState<string | null>(null);
   const [cursor, setCursor] = useState(() => new Date());
   const [day, setDay] = useState(() => dayKey(new Date()));
+  /** The first day of a month just turned to, until the viewer or an episode chooses another. */
+  const unpicked = useRef<string | null>(null);
   usePagePlace("following", "", () => ({ tab, month: cursor.getTime(), day }), (place) => {
     setTab(place.tab);
     setCursor(new Date(place.month));
     setDay(place.day);
+    unpicked.current = null;
   });
   /** The title above may have queued or skipped an episode: the open tab reads its rows again. */
   const [returns, setReturns] = useState(0);
@@ -113,7 +116,7 @@ export function FollowingPage({ covered = false, follows, newEpisodes, canRetain
     </div>
     <div className="following-panel" role="tabpanel" id={`following-panel-${tab}`} aria-labelledby={`following-tab-${tab}`} tabIndex={0}>
       {tab === "overview" && <Overview read={read} onRetry={onRetry} follows={follows} newEpisodes={newEpisodes} shape={shape} onOpen={setOpenId} onOpenSeries={onOpenSeries}/>}
-      {tab === "calendar" && <CalendarTab returns={returns} cursor={cursor} setCursor={setCursor} selected={day} setSelected={setDay} onOpenSeries={onOpenSeries} onNotify={onNotify}/>}
+      {tab === "calendar" && <CalendarTab returns={returns} cursor={cursor} setCursor={setCursor} selected={day} setSelected={setDay} unpicked={unpicked} onOpenSeries={onOpenSeries} onNotify={onNotify}/>}
       {tab === "activity" && <ActivityTab onNotify={onNotify}/>}
     </div>
     {open && <FollowDialog follow={open} canRetain={canRetain} libraries={libraries}
@@ -264,8 +267,8 @@ function FeedRow({ onNotify }: { onNotify: (text: string) => void }) {
   </section>;
 }
 
-function CalendarTab({ returns, cursor, setCursor, selected, setSelected, onOpenSeries, onNotify }: {
-  returns: number; cursor: Date; setCursor: (month: Date) => void; selected: string; setSelected: (day: string) => void; onOpenSeries: FollowingPageProps["onOpenSeries"]; onNotify: (text: string) => void }) {
+function CalendarTab({ returns, cursor, setCursor, selected, setSelected, unpicked, onOpenSeries, onNotify }: {
+  returns: number; cursor: Date; setCursor: (month: Date) => void; selected: string; setSelected: (day: string) => void; unpicked: { current: string | null }; onOpenSeries: FollowingPageProps["onOpenSeries"]; onNotify: (text: string) => void }) {
   useI18n();
   const [mode, setMode] = useState<CalendarMode>(initialMode);
   const chooseMode = (next: CalendarMode) => {
@@ -307,8 +310,6 @@ function CalendarTab({ returns, cursor, setCursor, selected, setSelected, onOpen
 
   const today = dayKey(new Date());
   const tomorrow = dayKey(addDays(new Date(), 1));
-  /** The first day of a month just turned to, until the viewer or an episode chooses another. */
-  const unpicked = useRef<string | null>(null);
   const goMonth = (offset: number) => {
     const next = new Date(cursor.getFullYear(), cursor.getMonth() + offset, 1);
     setCursor(next);

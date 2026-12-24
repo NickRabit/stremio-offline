@@ -3971,9 +3971,12 @@ export function App() {
     });
     return () => window.cancelAnimationFrame(frame);
   }, [catalogueDetail]);
-  /** The follow is read per title, so the title opened again from its own cast keeps it. */
-  const forgetFollowUnless = (next: { type: string; id: string }) => {
-    if (catalogueDetail?.type !== next.type || catalogueDetail.id !== next.id) setCatalogueFollow(null);
+  /** Drops what was read for the title on screen. The same title opened again, from its own cast say,
+   *  keeps it: nothing would read it a second time. */
+  const forgetTitleUnless = (next: { type: string; id: string }) => {
+    setDetailFollowOpen(false);
+    if (catalogueDetail?.type === next.type && catalogueDetail.id === next.id) return;
+    setDetailRead(null); setDetailSource(null); setDetailSourcePicked(false); setCatalogueFollow(null);
   };
   const openCatalogueDetail = (
     target: Omit<CatalogueDetailTarget, "type"> & { type: string },
@@ -3991,7 +3994,7 @@ export function App() {
     pendingCatalogueScroll.current = 0;
     // Nothing the previous title read survives the next one: the episode it was on, the source it
     // selected, the follow it carried and the saved position drawn beside it all belong to it.
-    setDetailRead(null); setDetailSource(null); setDetailSourcePicked(false); forgetFollowUnless(target); setDetailFollowOpen(false);
+    forgetTitleUnless(target);
     setCatalogueDetail({
       ...target,
       type: target.type,
@@ -4129,7 +4132,7 @@ export function App() {
   };
   const showCatalogueFromStack = (entry: { target: CatalogueDetailState; scrollTop: number }) => {
     pendingCatalogueScroll.current = entry.scrollTop;
-    setDetailRead(null); setDetailSource(null); setDetailSourcePicked(false); forgetFollowUnless(entry.target); setDetailFollowOpen(false);
+    forgetTitleUnless(entry.target);
     setCatalogueDetail(entry.target);
   };
   const backFromCatalogueDetail = () => {

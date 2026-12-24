@@ -440,15 +440,16 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
   ) ?? null;
   // What this detail holds is the caller's business too: its chips, its saved position and the
   // episode after the one it plays all belong to the title read here.
-  const latest = useRef({ snapshot, rows, effective, pendingProviders });
-  latest.current = { snapshot, rows, effective, pendingProviders };
+  const playable = (detailSources ?? rows ?? []).some((stream) => stream.playable);
+  const latest = useRef({ snapshot, rows, effective, pendingProviders, playable });
+  latest.current = { snapshot, rows, effective, pendingProviders, playable };
   const report = useRef(onRead);
   report.current = onRead;
   const episodeKey = `${effective.type}:${catalogueStreamId(effective)}`;
   useEffect(() => {
     const read = latest.current;
-    report.current?.({ meta: read.snapshot, target: read.effective, pending: read.rows === null || read.pendingProviders > 0, playable: (read.rows ?? []).some((stream) => stream.playable) });
-  }, [episodeKey, snapshot, rows, pendingProviders]);
+    report.current?.({ meta: read.snapshot, target: read.effective, pending: read.rows === null || read.pendingProviders > 0, playable: read.playable });
+  }, [episodeKey, snapshot, rows, pendingProviders, playable]);
 
   // Continue watching plays once, the first time the rows are known: an addon that renames or
   // resizes the row it answered with must not leave the card that asked to play doing nothing.

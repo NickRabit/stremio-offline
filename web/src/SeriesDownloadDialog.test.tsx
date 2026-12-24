@@ -216,6 +216,27 @@ describe("SeriesDownloadDialog", () => {
     expect(selectedProfile()).toBe("balanced");
   });
 
+  it("gets its rules and episodes although the page behind redraws while they are read", async () => {
+    let answer = () => undefined as void;
+    fetchMock.mockImplementation((url: string) => String(url) === "/api/source-profiles"
+      ? new Promise((done) => { answer = () => done(json({ profiles: [balanced, best] })); })
+      : Promise.resolve(json({ path: "", folders: [] })));
+    const draw = (episodes: ComponentProps<typeof SeriesDownloadDialog>["episodes"]) => act(async () => {
+      root.render(<SeriesDownloadDialog type="series" label="Show" title="Show" libraries={[]} episodes={episodes}
+        follow={{ create: { metaId: "tt1", name: "Show" }, onFollowed: () => undefined }} onClose={() => undefined}/>);
+    });
+    const choose = (selector: string) => act(async () => { host.querySelector<HTMLInputElement>(selector)!.click(); });
+    await draw([]);
+    await choose('input[type="radio"][value="download"]');
+    await choose('input[name="follow-start"][value="from"]');
+    await draw([{ id: "tt1:1:1", season: 1, episode: 1 }, { id: "tt1:1:2", season: 1, episode: 2 }]);
+    await act(async () => { answer(); });
+    await flush();
+    expect(host.querySelectorAll('input[name="download-rules"]')).toHaveLength(2);
+    expect([...host.querySelector('input[name="follow-start"]')!.closest("section")!.querySelectorAll("select")].slice(-2).map((select) => select.value), "season and episode").toEqual(["1", "1"]);
+    expect(host.querySelector<HTMLButtonElement>(".dialog-foot button.primary")!.disabled).toBe(false);
+  });
+
   it("sends an ahead start rule and administrator retention", async () => {
     setupFetch([myLanguage]);
     await renderDialog({ canRetain: true, follow: { followId: "f1" } });

@@ -128,32 +128,36 @@ export function SeriesDownloadDialog({ type, label, title, episodes, libraries, 
     if (remembered) setTarget(remembered);
   }, [kind, libraries]);
 
+  const alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  // The page behind redraws all the time and hands over new objects, so the answer is measured
+  // against the newest of them instead of being thrown away.
+  const chooseProfile = useRef((_items: SourceProfile[]) => {});
+  chooseProfile.current = (items) => {
+    const offered = items.filter(usableProfile);
+    setProfiles(offered);
+    if (!offered.length) { setProfilesState("unavailable"); return; }
+    const initialId = initial?.sourceProfile?.profileId;
+    const modeDefault = follow ? followSourceProfileId : downloadSourceProfileId;
+    const legacy = Boolean(follow?.followId && initial && !initial.sourceProfile);
+    const remembered = exactSource && !exactSource.preferred && singleChoice && singleChoice !== EXACT_CHOICE
+      ? offered.find((profile) => profile.id === singleChoice)
+      : undefined;
+    // A remembered rules profile that no longer exists falls back to the selected source.
+    if (exactSource && !exactSource.preferred && singleChoice && singleChoice !== EXACT_CHOICE && !remembered) setExactSelected(true);
+    const chosen = legacy ? offered[0]! : remembered ?? offered.find((profile) => profile.id === initialId)
+      ?? resolveSourceProfile(offered, modeDefault, Boolean(follow))
+      ?? offered[0]!;
+    setProfileId(chosen.id);
+    setProfilesState("ready");
+  };
   useEffect(() => {
     if (!downloading || profilesRequested.current) return;
     profilesRequested.current = true;
     setProfilesState("loading");
-    let stale = false;
-    api.sourceProfiles().then((items) => {
-      if (stale) return;
-      const offered = items.filter(usableProfile);
-      setProfiles(offered);
-      if (!offered.length) { setProfilesState("unavailable"); return; }
-      const initialId = initial?.sourceProfile?.profileId;
-      const modeDefault = follow ? followSourceProfileId : downloadSourceProfileId;
-      const legacy = Boolean(follow?.followId && initial && !initial.sourceProfile);
-      const remembered = exactSource && !exactSource.preferred && singleChoice && singleChoice !== EXACT_CHOICE
-        ? offered.find((profile) => profile.id === singleChoice)
-        : undefined;
-      // A remembered rules profile that no longer exists falls back to the selected source.
-      if (exactSource && !exactSource.preferred && singleChoice && singleChoice !== EXACT_CHOICE && !remembered) setExactSelected(true);
-      const chosen = legacy ? offered[0]! : remembered ?? offered.find((profile) => profile.id === initialId)
-        ?? resolveSourceProfile(offered, modeDefault, Boolean(follow))
-        ?? offered[0]!;
-      setProfileId(chosen.id);
-      setProfilesState("ready");
-    }).catch(() => { if (!stale) setProfilesState("unavailable"); });
-    return () => { stale = true; };
-  }, [downloading, initial, follow, downloadSourceProfileId, followSourceProfileId]);
+    api.sourceProfiles().then((items) => { if (alive.current) chooseProfile.current(items); })
+      .catch(() => { if (alive.current) setProfilesState("unavailable"); });
+  }, [downloading]);
 
   useEffect(() => {
     if (!follow) return;
@@ -174,14 +178,13 @@ export function SeriesDownloadDialog({ type, label, title, episodes, libraries, 
   const startSeasonEpisodes = episodes.filter((episode) => episode.season === startSeason && typeof episode.episode === "number")
     .sort((a, b) => (a.episode ?? 0) - (b.episode ?? 0));
   const startMissing = Boolean(follow && !isMovie && startMode === "from" && (startSeason == null || startEpisode == null));
-  const chooseFrom = () => {
-    setStartMode("from");
-    if (startSeason == null) {
-      const season = startSeasons[0];
-      setStartSeason(season);
-      setStartEpisode(episodes.find((episode) => episode.season === season)?.episode);
-    }
-  };
+  const chooseFrom = () => setStartMode("from");
+  // The episodes may arrive only after the choice was made.
+  useEffect(() => {
+    if (startMode !== "from" || startSeason != null || !startSeasons.length) return;
+    setStartSeason(startSeasons[0]);
+    setStartEpisode(episodes.find((episode) => episode.season === startSeasons[0])?.episode);
+  }, [startMode, startSeason, startSeasons]);
 
   const submit = async () => {
     if (downloading && !exactSelected && !selectedProfile) return;
