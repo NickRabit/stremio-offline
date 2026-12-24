@@ -984,6 +984,14 @@ test("pageDirectory records a bounded child count and the exact image tags", asy
   assert.equal(page.items[3].hasPrimaryImage, false);
 });
 
+test("pageDirectory asks for overviews only when they are wanted, and gives them back", async () => {
+  const { provider, calls } = fixture(() => ({ Items: [{ Id: "e1", Name: "E1", Type: "Episode", Overview: "It starts." }], TotalRecordCount: 1 }));
+  await provider.pageDirectory("tok", "user-1", library("series-1"), scope, { mode: "titles", type: "episode" });
+  const told = await provider.pageDirectory("tok", "user-1", library("series-1"), scope, { mode: "titles", type: "episode", overviews: true });
+  assert.deepEqual(calls.map((call) => call.args.overviews), [undefined, true]);
+  assert.equal(told.items[0]!.overview, "It starts.");
+});
+
 test("pageDirectory sends EnableTotalRecordCount only on the first page and keeps the stored total", async () => {
   const seen: Array<Record<string, unknown>> = [];
   const { provider } = fixture((_operation, args) => {
