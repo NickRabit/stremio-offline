@@ -322,6 +322,22 @@ describe("the downloads poll outside Downloads", () => {
     expect(host.querySelector("button[aria-label='Downloads'] b")).toBeNull();
   });
 
+  it("announces a download that came and finished between two reads", async () => {
+    vi.useFakeTimers();
+    jobsBody = [job("old", "completed")];
+    await act(async () => { root.render(<App/>); });
+    await waitForChip();
+    await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+    jobsBody = [job("old", "completed"), job("quick", "completed")];
+    let told = "";
+    for (let second = 0; second < 65; second += 1) {
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+      told += host.textContent;
+    }
+    expect(told).toContain("quick");
+    expect(told).not.toContain("old");
+  });
+
   it("still re-reads the finished history once a minute", async () => {
     vi.useFakeTimers();
     await act(async () => { root.render(<App/>); });

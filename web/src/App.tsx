@@ -210,7 +210,6 @@ const legacyLibraryView = (): LibraryViewPrefs | null => {
 const forgetLegacy = () => { try { for (const key of LEGACY_KEYS) localStorage.removeItem(`library-${key}`); } catch { /* storage may be unavailable */ } };
 
 export type View = "home" | "catalog" | "library" | "search" | "resume" | "favorites" | "following" | "lists" | "downloads" | "stats" | "settings";
-/** A job that will not move by itself. */
 const KNOWN_VIEWS: readonly View[] = ["home", "catalog", "library", "search", "resume", "favorites", "following", "lists", "downloads", "stats", "settings"];
 const legacyView = (value: string | undefined): string | undefined => value === "addons" ? "settings" : value;
 const isView = (value: string | undefined): value is View => KNOWN_VIEWS.includes(value as View);
@@ -1886,7 +1885,8 @@ export function App() {
         if (previous === "waiting" && job.status !== "waiting" && job.status !== "paused" && job.status !== "failed") {
           notify(t("downloads.debridReady", { title: job.title }), true);
         }
-        if (previous && previous !== "completed" && job.status === "completed") {
+        // Also a job that came and finished between two reads.
+        if (previous !== "completed" && job.status === "completed") {
           notify(t("downloads.inLibrary", { title: job.title }), true);
           clearTitleExtrasCache();
           clearSeasonRatingsCache();
