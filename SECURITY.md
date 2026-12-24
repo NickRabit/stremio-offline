@@ -29,12 +29,16 @@ not be treated as a vulnerability will follow once the report is understood.
 
 - GitHub secret scanning checks for supported credential patterns and push
   protection can stop a detected secret before it enters the repository.
-- GitHub CodeQL scans the JavaScript and TypeScript workspaces through the
-  default code scanning setup.
+- GitHub CodeQL scans the JavaScript and TypeScript workspaces and the
+  workflows (`.github/workflows/codeql.yml`).
+- zizmor checks the workflows on every pull request.
 - A weekly workflow builds the final runtime image and scans its operating
   system packages and bundled libraries with Trivy. Fixable `HIGH` and
   `CRITICAL` findings fail the workflow after the SARIF report has been
   uploaded to code scanning.
+- A release scans the `linux/amd64` and `linux/arm64` images with the same
+  policy, at the digests it is about to publish. No tag and no GitHub Release
+  appears until both scans have passed.
 
 Review findings in **Security -> Code scanning**. Do not copy exploit details,
 secret values or sensitive source excerpts into public issues, workflow
@@ -42,20 +46,80 @@ summaries or ordinary artifacts. Suppress a finding only with a narrow scanner
 rule that records the reason, owner and review or expiry date. A scanner
 failure or an incomplete upload is not a clean result.
 
-The current baseline covers JavaScript and TypeScript in CodeQL and a freshly
-built `linux/amd64` runtime image in Trivy. It does not cover Kotlin, Swift,
-GitHub Actions, the arm64 image variant or the exact digest published by the
-release workflow. The Trivy policy excludes unfixed vulnerabilities and fails
-on every remaining `HIGH` or `CRITICAL` finding; it does not distinguish a new
-finding from one that already existed.
+What the checks do not cover: CodeQL does not read Kotlin or Swift. The weekly
+Trivy run builds a fresh `linux/amd64` image only; arm64 is scanned when a
+release is made. Trivy reads the image's Ubuntu packages and Node.js packages.
+It does not recognise the Node.js program itself, which is copied into the
+image, or the libraries bundled into the web interface. Nothing scans the
+desktop installers or the Android TV app. The Trivy policy leaves out
+vulnerabilities without a fix and fails on every remaining `HIGH` or
+`CRITICAL` finding, new or old.
 
 To update the scanner, review the Trivy action release and its pinned setup
 dependency, update the action commit and commented version, review the selected
 Trivy version and its release notes, then run **Security scan** manually before
-merging. The vulnerability database updates on every run. GitHub can delay a
+merging. `security.yml` and `image.yml` have to name the same version; a test
+in CI compares them. The vulnerability database updates on every run. GitHub can delay a
 scheduled run or disable schedules after a period without repository activity,
 so maintainers should also run the workflow manually after quiet periods and
 check the latest successful run.
+
+## Checking a download
+
+This applies to releases whose notes have a **Verify this release** section.
+Older releases have no checksums file and no attestations.
+
+`SHA256SUMS` on the release lists every other attached file. In the folder with your
+download:
+
+```bash
+sha256sum --check --ignore-missing SHA256SUMS
+```
+
+On a Mac use `shasum -a 256 --check --ignore-missing SHA256SUMS`. On Windows,
+compare the output of `Get-FileHash <file>` with the line in the file.
+
+A checksum shows that the download arrived whole. To check where it came from,
+install the [GitHub CLI](https://cli.github.com/), sign in with `gh auth login`
+and ask for the attestation, with the version you downloaded in place of
+`vX.Y.Z`:
+
+```bash
+gh attestation verify <file> \
+  --repo NickRabit/stremio-offline \
+  --signer-workflow NickRabit/stremio-offline/.github/workflows/release.yml \
+  --source-ref refs/tags/vX.Y.Z
+```
+
+It succeeds only when this repository's release workflow, running for that tag,
+published exactly those bytes. The same command checks the Docker image; the
+release notes give the digest, which is the same on GHCR and on Docker Hub:
+
+```bash
+gh attestation verify oci://ghcr.io/nickrabit/stremio-offline@sha256:<index digest> \
+  --repo NickRabit/stremio-offline \
+  --signer-workflow NickRabit/stremio-offline/.github/workflows/release.yml \
+  --source-ref refs/tags/vX.Y.Z
+```
+
+To run exactly the image you checked, put that digest in your compose file:
+`ghcr.io/nickrabit/stremio-offline@sha256:<index digest>`.
+
+The image also carries a list of what is in it (SBOM) and a record of how it
+was built:
+
+```bash
+docker buildx imagetools inspect ghcr.io/nickrabit/stremio-offline:X.Y.Z --format '{{json .SBOM}}'
+docker buildx imagetools inspect ghcr.io/nickrabit/stremio-offline:X.Y.Z --format '{{json .Provenance}}'
+```
+
+If a signed macOS build was added to a release later, its checksums are in
+`SHA256SUMS-macos-signed`, and the command names `desktop-release.yml` and
+`--source-ref refs/heads/main` instead.
+
+An attestation says which workflow, commit and digest belong together. It does
+not say the code is free of mistakes, and it is not a code signature: the
+desktop apps are unsigned, so macOS and Windows still warn about them.
 
 ## What this project is careful about
 

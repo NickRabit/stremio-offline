@@ -297,6 +297,8 @@ the pull-request package, so macOS refuses the first launch until the user
 allows it (right-click → **Open**, or **System Settings → Privacy & Security →
 Open Anyway**). The job refuses a tag that disagrees with
 `desktop/package.json` and never replaces an asset that is already attached.
+The checksums of the installers are in the release's `SHA256SUMS`;
+[SECURITY.md](../SECURITY.md#checking-a-download) shows how to check one.
 
 ## Windows
 
@@ -418,7 +420,8 @@ Before it packages anything the job checks that the tag matches
 agrees with the version in `desktop/package.json`, and already has a GitHub
 Release to attach to. It then signs with the Developer ID certificate and
 notarizes with an App Store Connect API key, and it fails before packaging if
-any required secret is missing.
+any required secret is missing. A second job, which has none of the Apple
+secrets, attests the files and attaches them with `SHA256SUMS-macos-signed`.
 
 ### Required repository secrets
 
