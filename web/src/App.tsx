@@ -660,12 +660,13 @@ export function App() {
   const [newEpisodes, setNewEpisodes] = useState<NewEpisode[]>([]);
   const [detailFollow, setDetailFollow] = useState<FollowView | null>(null);
   const [followDialogOpen, setFollowDialogOpen] = useState(false);
+  const [detailFollowOpen, setDetailFollowOpen] = useState(false);
   /** The series whose Follow chip was pressed: how to follow it is asked before anything is saved. */
   const [followStart, setFollowStart] = useState<(Meta & { addonKey?: string }) | null>(null);
   // A dialog that saves into a library reads the list again as it opens: the one read at sign-in
   // fails quietly on a slow or resumed connection, and a stale empty list offered no library at
   // all until the page was reloaded.
-  const savesToLibrary = Boolean(bulkDownload) || Boolean(seriesBulk) || Boolean(followStart) || followDialogOpen || Boolean(movePath);
+  const savesToLibrary = Boolean(bulkDownload) || Boolean(seriesBulk) || Boolean(followStart) || followDialogOpen || detailFollowOpen || Boolean(movePath);
   useEffect(() => { if (savesToLibrary) void refreshLibraries(); }, [savesToLibrary]);
   const [libraryFavorites, setLibraryFavorites] = useState<string[]>([]);
   const [localPoster, setLocalPoster] = useState<string | undefined>(undefined);
@@ -1919,6 +1920,7 @@ export function App() {
     .catch(() => setFollowsRead((current) => current === "ready" ? current : "failed"));
   const applyFollowChange = (id: string, follow: FollowView | null) => {
     setDetailFollow((current) => current && current.id === id ? follow : current);
+    setCatalogueFollow((current) => current && current.id === id ? follow : current);
     setFollows((current) => follow
       ? (current.some((item) => item.id === id) ? current.map((item) => item.id === id ? follow : item) : [...current, follow])
       : current.filter((item) => item.id !== id));
@@ -1931,6 +1933,7 @@ export function App() {
     // The chip of the title on screen switches at once; `applyFollowChange` only replaces a
     // follow the detail already holds, and this one did not exist a moment ago.
     if (selectedIdRef.current === item.id) setDetailFollow(follow);
+    if (catalogueDetail?.id === item.id) setCatalogueFollow(follow);
     applyFollowChange(follow.id, follow);
     notify(t("follow.followed"));
     // The server checks a new follow straight away; its episodes land a moment later.
@@ -3882,7 +3885,6 @@ export function App() {
   const [detailSource, setDetailSource] = useState<Stream | null>(null);
   const [detailSourcePicked, setDetailSourcePicked] = useState(false);
   const [catalogueFollow, setCatalogueFollow] = useState<FollowView | null>(null);
-  const [detailFollowOpen, setDetailFollowOpen] = useState(false);
   const detailType = catalogueDetail?.type;
   const detailId = catalogueDetail?.id;
   useEffect(() => {
@@ -4309,6 +4311,12 @@ export function App() {
     const handle = requestAnimationFrame(apply);
     return () => cancelAnimationFrame(handle);
   }, [rowLayer]);
+  // What was watched or followed on a title changes the page under it.
+  const detailOverFollowing = useRef(false);
+  useEffect(() => {
+    if (!catalogueDetail && detailOverFollowing.current) void loadFollows();
+    detailOverFollowing.current = catalogueDetail !== null && view === "following";
+  }, [catalogueDetail === null, view]);
   // Back on the section the detail covered, its position is given back. The listing is read again
   // as the section mounts, so the offset is chased for as long as it may still be filling.
   useEffect(() => {
@@ -5715,6 +5723,7 @@ export function App() {
     {seriesBulk && <SeriesBulkDialog request={seriesBulk} libraries={libraries} {...(settings.downloadSourceProfile ? { downloadSourceProfileId: settings.downloadSourceProfile } : {})}
       onQueued={seriesBulkQueued} onClose={() => setSeriesBulk(null)}/>}
     {followDialogOpen && detailFollow && <FollowDialog follow={detailFollow} videos={selected?.videos} libraries={libraries} canRetain={session!.role === "admin"} downloadSourceProfileId={settings.downloadSourceProfile} followSourceProfileId={settings.followSourceProfile} onRememberDownloadSourceProfile={rememberSourceProfile} onRememberFollowSourceProfile={rememberFollowSourceProfile} onChanged={(updated) => applyFollowChange(detailFollow.id, updated)} onClose={() => setFollowDialogOpen(false)} onNotify={notify}/>}
+    {detailFollowOpen && catalogueFollow && catalogueDetail && <FollowDialog follow={catalogueFollow} videos={detailRead?.meta?.videos} libraries={libraries} canRetain={session!.role === "admin"} downloadSourceProfileId={settings.downloadSourceProfile} followSourceProfileId={settings.followSourceProfile} onRememberDownloadSourceProfile={rememberSourceProfile} onRememberFollowSourceProfile={rememberFollowSourceProfile} onChanged={(updated) => applyFollowChange(catalogueFollow.id, updated)} onClose={() => setDetailFollowOpen(false)} onNotify={notify}/>}
     {followStart && <SeriesDownloadDialog type={followStart.type || "series"} label={followStart.name} title={followStart.name} episodes={followStart.type === "movie" ? [{ id: followStart.id }] : toEpisodes(followStart.videos)} libraries={libraries}
       canRetain={session!.role === "admin"}
       downloadSourceProfileId={settings.downloadSourceProfile}

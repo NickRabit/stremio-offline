@@ -432,11 +432,12 @@ describe("ListsPage", () => {
     await open("Weekend");
     await menuAction("Film 0", "Remove");
     await menuAction("Film 1", "Remove");
-    await act(async () => { held = held.slice(2); for (const resolve of done) resolve(); });
+    await act(async () => { held = [...held.slice(2), item("movie", "tt77", "Added elsewhere")]; for (const resolve of done) resolve(); });
     await flush();
-    expect(host.querySelector(".list-detail-view")!.textContent).toContain("1 title");
+    expect(titleTile("Added elsewhere"), "the server is asked again").toBeDefined();
+    expect(host.querySelector(".list-detail-view")!.textContent).toContain("2 titles");
     await act(async () => { host.querySelector<HTMLButtonElement>(".lists-back")!.click(); });
-    expect(tile("Weekend")!.textContent).toContain("1 title");
+    expect(tile("Weekend")!.textContent).toContain("2 titles");
   });
 
   it("gets the overview although a list was pinned before it arrived", async () => {

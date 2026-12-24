@@ -124,6 +124,13 @@ const json = (body: unknown, status = 200) =>
 let root: Root;
 let host: HTMLDivElement;
 let searchEverywhere = true;
+let followsShow = false;
+const showFollow = {
+  id: "f9", ownerUserId: "u1", type: "series", metaId: "tt9", name: "The Show", createdAt: "2024-01-01T00:00:00.000Z",
+  updatedAt: "2024-01-01T00:00:00.000Z", enabled: true, revision: 1, nextCheckAt: "2024-01-02T00:00:00.000Z", failures: 0, episodeCount: 0,
+  downloads: { queued: 0, waiting: 0, completed: 0, attention: 0 },
+};
+const newShowEpisode = { followId: "f9", type: "series", metaId: "tt9", name: "The Show", videoId: "tt9:1:2", season: 1, episode: 2, title: "Second", released: "2024-02-01T00:00:00.000Z" };
 let startBodies: Array<Record<string, unknown>>;
 let searchQueries: string[];
 let catalogItems: Meta[];
@@ -164,7 +171,7 @@ beforeEach(() => {
   localStorage.clear();
   settings.startView = "catalog";
   settings.tileSize = "medium";
-  searchEverywhere = true;
+  followsShow = false; searchEverywhere = true;
   startBodies = [];
   searchQueries = [];
   nextLocalCopy = false;
@@ -273,8 +280,8 @@ beforeEach(() => {
       return json({ audioTracks: [], subtitleTracks: [], container: "mkv" });
     }
     if (/^\/api\/playback\/[^/]+$/.test(path) && method === "DELETE") return new Response(null, { status: 204 });
-    if (path === "/api/follows") return json({ follows: [] });
-    if (path === "/api/follows/new-episodes") return json({ items: [] });
+    if (path === "/api/follows") return json({ follows: followsShow ? [showFollow] : [] });
+    if (path === "/api/follows/new-episodes") return json({ items: followsShow ? [newShowEpisode] : [] });
     if (path === "/api/search/state") return json({ saveHistory: false, liveSearch: false, defaultOrder: "source", recent: [] });
     if (path === "/api/search/preferences") return json({ liveSearch: false });
     if (path === "/api/source-profiles") return json({ profiles: [] });
@@ -354,7 +361,8 @@ beforeEach(() => {
     }
     if (path.startsWith("/api/links/")) return json({ links: [] });
     if (path.startsWith("/api/trailer/")) return json({ trailer: null });
-    if (path.startsWith("/api/follows/by-meta/")) return json({ follow: null });
+    if (path === "/api/follows/f9/episodes") return json({ episodes: [], items: [] });
+    if (path.startsWith("/api/follows/by-meta/")) return json({ follow: followsShow ? showFollow : null });
     if (path.startsWith("/api/stream-sources/")) {
       if (sourcesGate) await sourcesGate;
       return json([{ key: "alpha", name: "Alpha" }]);
@@ -1241,6 +1249,19 @@ describe("person layer navigation", () => {
     await until(() => host.querySelector("main.view-library") !== null);
     expect(host.querySelector(".person-view")).toBeNull();
     expect(host.querySelector("main")!.classList.contains("person-open")).toBe(false);
+  });
+
+  it("opens a followed title over Following, manages it there and comes back", async () => {
+    followsShow = true;
+    await openCatalog();
+    await clickNav("Following");
+    await until(() => host.querySelector(".following-new-episodes .browse-item") !== null);
+    await act(async () => { host.querySelector<HTMLButtonElement>(".following-new-episodes .browse-item")!.click(); });
+    await until(() => host.querySelector(".view-title-detail .follow-chip.on") !== null);
+    expect(host.querySelector("main.view-following")).not.toBeNull();
+    await act(async () => { host.querySelector<HTMLButtonElement>(".view-title-detail .follow-chip.on")!.click(); });
+    await until(() => document.querySelector("[role=dialog], dialog") !== null);
+    expect(document.querySelector("[role=dialog], dialog")!.textContent).toContain("The Show");
   });
 
   it("searches the text typed on the person layer and drops the layer", async () => {

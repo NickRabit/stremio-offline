@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { BellRing, CalendarX, ChevronLeft, ChevronRight, Film } from "lucide-react";
+import { usePagePlace } from "./page-places";
 import { api, describeError } from "./api";
 import { Empty, ShapeToggle } from "./app-chrome";
 import { copyText } from "./clipboard";
@@ -80,6 +81,13 @@ export function FollowingPage({ covered = false, follows, newEpisodes, canRetain
   useI18n();
   const [tab, setTab] = useState<Tab>("overview");
   const [openId, setOpenId] = useState<string | null>(null);
+  const [cursor, setCursor] = useState(() => new Date());
+  const [day, setDay] = useState(() => dayKey(new Date()));
+  usePagePlace("following", "", () => ({ tab, month: cursor.getTime(), day }), (place) => {
+    setTab(place.tab);
+    setCursor(new Date(place.month));
+    setDay(place.day);
+  });
   /** The title above may have queued or skipped an episode: the open tab reads its rows again. */
   const [returns, setReturns] = useState(0);
   const wasCovered = useRef(covered);
@@ -105,7 +113,7 @@ export function FollowingPage({ covered = false, follows, newEpisodes, canRetain
     </div>
     <div className="following-panel" role="tabpanel" id={`following-panel-${tab}`} aria-labelledby={`following-tab-${tab}`} tabIndex={0}>
       {tab === "overview" && <Overview read={read} onRetry={onRetry} follows={follows} newEpisodes={newEpisodes} shape={shape} onOpen={setOpenId} onOpenSeries={onOpenSeries}/>}
-      {tab === "calendar" && <CalendarTab returns={returns} onOpenSeries={onOpenSeries} onNotify={onNotify}/>}
+      {tab === "calendar" && <CalendarTab returns={returns} cursor={cursor} setCursor={setCursor} selected={day} setSelected={setDay} onOpenSeries={onOpenSeries} onNotify={onNotify}/>}
       {tab === "activity" && <ActivityTab onNotify={onNotify}/>}
     </div>
     {open && <FollowDialog follow={open} canRetain={canRetain} libraries={libraries}
@@ -256,10 +264,9 @@ function FeedRow({ onNotify }: { onNotify: (text: string) => void }) {
   </section>;
 }
 
-function CalendarTab({ returns, onOpenSeries, onNotify }: { returns: number; onOpenSeries: FollowingPageProps["onOpenSeries"]; onNotify: (text: string) => void }) {
+function CalendarTab({ returns, cursor, setCursor, selected, setSelected, onOpenSeries, onNotify }: {
+  returns: number; cursor: Date; setCursor: (month: Date) => void; selected: string; setSelected: (day: string) => void; onOpenSeries: FollowingPageProps["onOpenSeries"]; onNotify: (text: string) => void }) {
   useI18n();
-  const [cursor, setCursor] = useState(() => new Date());
-  const [selected, setSelected] = useState(() => dayKey(new Date()));
   const [mode, setMode] = useState<CalendarMode>(initialMode);
   const chooseMode = (next: CalendarMode) => {
     setMode(next);

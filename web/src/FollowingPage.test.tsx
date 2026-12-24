@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { FollowingPage } from "./FollowingPage";
+import { readPlace, showPlace } from "./page-places";
 import { setLocale } from "./i18n";
 import type { FollowView } from "./types";
 
@@ -217,6 +218,18 @@ describe("FollowingPage", () => {
     await render([]);
     expect(asked()).toHaveLength(before + 1);
     expect(host.querySelector('[aria-label="Next month"]')!.closest(".following-calendar-head, header, div")!.parentElement!.textContent).toBe(month);
+  });
+
+  it("takes the calendar and its month back when Forward returns to the page", async () => {
+    await render([]);
+    await clickTab("Calendar");
+    await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Next month"]')!.click(); });
+    const month = host.querySelector(".following-panel")!.textContent;
+    const place = readPlace();
+    await act(async () => { root.render(null); });
+    await render([]);
+    await act(async () => { showPlace(place); });
+    expect(host.querySelector(".following-panel")!.textContent).toBe(month);
   });
 
   it("places an episode on its day in the month grid and lists it for the chosen day", async () => {
