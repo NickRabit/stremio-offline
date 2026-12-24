@@ -2259,6 +2259,64 @@ test("the wait for a source's first answer counts as waiting for the source", as
   assert.ok(sourcePace.read("pb_waits").sourceMs >= 110, `waited ${sourcePace.read("pb_waits").sourceMs} ms`);
 });
 
+test("the wait for a source counts while it lasts, through its silence and the pick-up", async (t) => {
+  const harness = await mount(new RemoteReadAhead(), { internalMediaRequest: () => true, SOURCE_SILENT_MS: 60, SOURCE_HEADER_MS: 5_000 });
+  t.after(harness.close);
+  const file = filmBytes(256);
+  // Without ranges in its first answer it is read by the ordinary transfer, not in blocks.
+  const host = await scriptedHost(t, (req, res, index) => {
+    if (index > 1) return;
+    if (index === 0) return void res.writeHead(200, { "content-type": "video/x-msvideo", "content-length": 256 }).end(file);
+    res.writeHead(206, partOf(file, String(req.headers.range)).headers);
+    res.write(file.subarray(0, 100));
+  });
+  const resourceId = registry.mediaStream({ url: `${host.base}/film.avi` } as StreamItem, ADA).resourceId;
+  harness.playbackOwners.set("pb_waits_on", { owner: ADA, resourceId });
+  harness.playback.touch = () => undefined;
+  t.after(() => { harness.playbackOwners.delete("pb_waits_on"); sourcePace.forget("pb_waits_on"); });
+
+  const leave = new AbortController();
+  const response = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", range: "bytes=0-" }, signal: leave.signal });
+  void response.arrayBuffer().catch(() => undefined);
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  assert.equal(host.ranges.length, 3, "the pick-up is still waiting for its answer");
+  assert.ok(sourcePace.read("pb_waits_on").sourceMs >= 350, `waited ${sourcePace.read("pb_waits_on").sourceMs} ms`);
+  leave.abort();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const after = sourcePace.read("pb_waits_on").sourceMs;
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(sourcePace.read("pb_waits_on").sourceMs, after, "nobody waits once the reader has left");
+});
+
+test("a conversion's source that sends only its headers is given up on", async (t) => {
+  const harness = await mount(new RemoteReadAhead(), { internalMediaRequest: () => true, SOURCE_HEADER_MS: 150 });
+  t.after(harness.close);
+  const file = filmBytes(256);
+  const host = await scriptedHost(t, (req, res, index) => {
+    if (index === 0) return void res.writeHead(200, { "content-type": "video/x-msvideo", "content-length": 256 }).end(file);
+    res.writeHead(206, partOf(file, String(req.headers.range)).headers);
+    res.flushHeaders();
+  });
+  const resourceId = registry.mediaStream({ url: `${host.base}/film.avi` } as StreamItem, ADA).resourceId;
+
+  const response = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", range: "bytes=0-" }, signal: AbortSignal.timeout(3_000) });
+  assert.ok(response.status >= 500, `${response.status}`);
+});
+
+test("a block that sends only its headers counts as waiting for the source", async (t) => {
+  const harness = await mount(new RemoteReadAhead(), { internalMediaRequest: () => true });
+  t.after(harness.close);
+  const file = filmBytes(256);
+  const host = await scriptedHost(t, (req, res) => { res.writeHead(206, partOf(file, String(req.headers.range)).headers); res.flushHeaders(); });
+  const resourceId = registry.mediaStream({ url: `${host.base}/film.avi` } as StreamItem, ADA).resourceId;
+  harness.playbackOwners.set("pb_block", { owner: ADA, resourceId });
+  harness.playback.touch = () => undefined;
+  t.after(() => { harness.playbackOwners.delete("pb_block"); sourcePace.forget("pb_block"); });
+
+  await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", range: "bytes=0-" }, signal: AbortSignal.timeout(250) }).catch(() => undefined);
+  assert.ok(sourcePace.read("pb_block").sourceMs >= 200, `waited ${sourcePace.read("pb_block").sourceMs} ms`);
+});
+
 test("a player that stops reading is not taken for a silent source", async (t) => {
   const harness = await mount(new RemoteReadAhead(), { SOURCE_SILENT_MS: 60 });
   t.after(harness.close);

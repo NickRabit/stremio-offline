@@ -360,7 +360,9 @@ const readAheadPrefix = async (readAhead: RemoteReadAhead, first: ReadAheadBlock
  *  byte it reached. */
 async function writeBlocks(
   res: express.Response, readAhead: RemoteReadAhead, key: string, first: ReadAheadBlock,
-  position: number, last: number, open: OpenRange, signal: AbortSignal, progress: { position: number; identity?: SourceIdentity } = { position }, maxBlocks = READ_AHEAD_BLOCKS, user?: string,
+  position: number, last: number, open: OpenRange, signal: AbortSignal,
+  /** `waits` hears when the next bytes begin to be waited for and when they have come. */
+  progress: { position: number; identity?: SourceIdentity; waits?: (waiting: boolean) => void } = { position }, maxBlocks = READ_AHEAD_BLOCKS, user?: string,
   /** The blocks after the first reach to `last` in one. */
   restInOne = false,
 ): Promise<number> {
@@ -387,9 +389,11 @@ async function writeBlocks(
     const before = position;
     for await (const piece of readAhead.read(block, position, last + 1, signal)) {
       if (res.destroyed) return position;
+      progress.waits?.(false);
       position += piece.length;
       progress.position = position;
       if (!res.write(piece)) await once(res, "drain", { signal });
+      if (position <= last) progress.waits?.(true);
     }
     // A read that stopped because the client left ends here: taking the block again would loop
     // on it in microtasks and freeze the server (from the fresh Claude review).
@@ -1065,11 +1069,12 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     // and it lasts the whole film. Asked once up front, it would never be credited to anyone.
     let owner = ownedSession;
     const ownerNow = () => (owner ??= findOwner()) ?? addonPlayback;
-    /** A source slow to its first byte keeps FFmpeg waiting as much as one slow in between. */
-    const noteWaited = (since: number) => {
-      const paced = ownerNow();
-      if (paced) sourcePace.note(paced, performance.now() - since, 0, 0);
-    };
+    /** FFmpeg waits from the request to the first byte, and through every pick-up, as much as
+     *  between two pieces. One wait at a time; whatever way the answer ends, it ends too. */
+    let endWait: (() => void) | undefined;
+    const sourceArrived = () => { endWait?.(); endWait = undefined; };
+    const awaitSource = () => { if (internal && !res.destroyed) endWait ??= sourcePace.wait(ownerNow); };
+    if (internal) res.once("close", sourceArrived);
     if (ownedSession && !opening) {
       playback.touch(ownedSession);
       const heartbeat = setInterval(() => playback.touch(ownedSession), 30_000);
@@ -1255,7 +1260,6 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
         log("DEBUG", "Asking the source", { req: req.id, range, block: true });
         // A player's dropped reads of this film let go of the source before it is asked again.
         if (webkitProbe) sharedReads.letGo(cacheKey);
-        const asked = performance.now();
         const deadline = Date.now() + SOURCE_HEADER_MS;
         const waiting = new AbortController();
         const timer = setTimeout(() => { silent = true; waiting.abort(); }, SOURCE_HEADER_MS);
@@ -1276,10 +1280,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
           await sleep(REFUSAL_RETRY_MS);
           return await ask();
         }
-        finally {
-          clearTimeout(timer);
-          if (internal) noteWaited(asked);
-        }
+        finally { clearTimeout(timer); }
       };
       const start = Number(wanted[1]);
       const asked = wanted[2] ? Number(wanted[2]) : undefined;
@@ -1289,6 +1290,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       let first: ReadAheadBlock | undefined;
       // Only a source this request has asked itself says where it leads now.
       const askedHere = !remoteReadAhead.find(key, start, user);
+      awaitSource();
       try {
         // A demuxer's block starts at the 64 KiB boundary below what it asked for, which is where
         // a WebKit player asks for the same part of the film.
@@ -1337,7 +1339,9 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
           res.setHeader("content-range", `bytes */${first.size}`);
           return void res.status(416).end();
         }
-        const progress: { position: number; identity?: SourceIdentity } = { position: start };
+        const progress: { position: number; identity?: SourceIdentity; waits: (waiting: boolean) => void } = {
+          position: start, waits: (waiting) => { if (waiting) awaitSource(); else sourceArrived(); },
+        };
         let broke = false;
         // A media server's read near the end of the file is kept to its end (see READ_AHEAD_TAIL).
         const tail = internal && !heldRead && last === first.size - 1 && first.size - start <= READ_AHEAD_TAIL;
@@ -1574,7 +1578,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     /** Where the record of the source's versions stood when it was asked (see `superseded` below). */
     let askedAt = remoteReadAhead.mark();
     for (; ; attempt += 1) {
-      const asked = performance.now();
+      awaitSource();
       try {
         upstream = await fetchSource(
           { method: req.method === "HEAD" ? "HEAD" : "GET", headers },
@@ -1583,11 +1587,9 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
           Math.max(0, headerDeadline - Date.now()),
           false,
         );
-        noteWaited(asked);
         break;
       }
       catch (error) {
-        noteWaited(asked);
         if (res.destroyed || res.writableEnded) {
           clearTimeout(headerTimeout);
           log("DEBUG", "The client closed the transfer", { req: req.id, url: raw, range: req.headers.range });
@@ -1724,7 +1726,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       // A player's reads may already wait on a shared read this one opened: a body that never
       // comes holds them no longer than a source that stops sending would (see SharedRead).
       let sniffed: Awaited<ReturnType<typeof sniffPlaylist>>;
-      try { sniffed = await sniffPlaylist(upstream.body, controller.signal, shared ? sharedReads.limits.silentMs : undefined); }
+      try { sniffed = await sniffPlaylist(upstream.body, controller.signal, shared ? sharedReads.limits.silentMs : internal ? SOURCE_HEADER_MS : undefined); }
       catch (error) {
         shared?.read.refuse();
         if (res.destroyed || res.writableEnded) return;
@@ -2011,11 +2013,14 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     for (;;) {
       let broke: unknown;
       let waitingSince = performance.now();
+      awaitSource();
       try {
         watch();
         for await (const chunk of body) {
           unwatch();
           const arrived = performance.now();
+          const waited = internal ? 0 : arrived - waitingSince;
+          sourceArrived();
           // Never more than was asked for: a source picking the transfer up runs to the end of the
           // file, and a body longer than the length already promised breaks the response itself.
           const piece = expected === undefined ? chunk as Buffer : (chunk as Buffer).subarray(0, expected - delivered);
@@ -2028,9 +2033,10 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
           // Which side this transfer waits on tells a slow source from an FFmpeg that cannot keep up.
           const taken = performance.now();
           const paced = ownerNow();
-          if (paced) sourcePace.note(paced, arrived - waitingSince, taken - arrived, piece.length);
+          if (paced) sourcePace.note(paced, waited, taken - arrived, piece.length);
           waitingSince = taken;
           if (expected !== undefined && delivered >= expected) break;
+          awaitSource();
           watch();
         }
       } catch (error) { broke = error; }
@@ -2050,7 +2056,6 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
         }
         break;
       }
-      noteWaited(waitingSince);
       const resumed = broken(delivered);
       if (resumed > SOURCE_RESUMES || expected === undefined || !short || unplaced) {
         noteQuiet(resource.parent ?? resource.id);
