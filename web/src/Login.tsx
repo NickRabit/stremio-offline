@@ -165,7 +165,7 @@ export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true, tm
         <h2>{t("auth.addAccount")}</h2>
       </div>}
       {brand}
-      <PhoneSignIn onSession={(signedIn) => { if (adding) void finish(signedIn); else onSession(signedIn); }} onCancel={() => setPhone(false)}/>
+      <PhoneSignIn adding={adding} onSession={(signedIn) => { if (adding) void finish(signedIn); else onSession(signedIn); }} onCancel={() => setPhone(false)}/>
     </div>
   </div>;
 

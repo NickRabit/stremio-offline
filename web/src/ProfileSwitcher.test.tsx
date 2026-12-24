@@ -474,6 +474,19 @@ describe("ProfileSwitcher", () => {
     });
   });
 
+  it("drops a removed account from the list and offers another read when the list did not come back", async () => {
+    profilesMock
+      .mockResolvedValueOnce({ profiles: profiles(), canAdd: false, canSignOut: true, canRemove: true })
+      .mockRejectedValueOnce(new Error("offline"));
+    vi.spyOn(api, "forgetProfile").mockResolvedValue();
+    await mount();
+    await act(async () => { document.body.querySelector<HTMLButtonElement>('[aria-label="Remove Alice from this device"]')!.click(); });
+    await fill("2468");
+    await act(async () => { button("Remove")!.click(); await flush(); });
+    expect(document.body.querySelector(".profile-list")!.textContent).not.toContain("Alice");
+    expect(button("Try again")).toBeTruthy();
+  });
+
   it("removes an account after its PIN and refreshes the listed accounts", async () => {
     profilesMock
       .mockResolvedValueOnce({ profiles: profiles(), canAdd: false, canSignOut: true, canRemove: true })

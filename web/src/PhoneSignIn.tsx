@@ -4,7 +4,7 @@ import { announceAccountChange, api, ApiError, describeError } from "./api";
 import { deviceName } from "./device-name";
 import { useI18n } from "./i18n";
 import { viewerIdentity } from "./push-subscription";
-import { reconcileViewer } from "./push-viewer";
+import { changeViewer, reconcileViewer } from "./push-viewer";
 import { withSignInLock } from "./sign-in-lock";
 import type { PairingStart, Session } from "./types";
 
@@ -70,7 +70,9 @@ async function cancelFirmly(pollToken: string): Promise<void> {
   }
 }
 
-export function PhoneSignIn({ onSession, onCancel }: {
+export function PhoneSignIn({ adding = false, onSession, onCancel }: {
+  /** Another account is signed in and is to be replaced; otherwise its session wins. */
+  adding?: boolean;
   onSession: (session: Session) => void;
   onCancel: () => void;
 }) {
@@ -129,11 +131,18 @@ export function PhoneSignIn({ onSession, onCancel }: {
     if (!pollToken || current !== generation.current) return;
     // Under the sign-in lock, and /auth/me with it, so no other tab's sign-in lands in between.
     const request = withSignInLock(async () => {
-      const answer = await api.pollPairing(pollToken);
+      const answer = await api.pollPairing(pollToken, !adding);
       if (answer.status !== "pending" && current === generation.current) announceAccountChange();
       if (answer.status === "pending" || current !== generation.current) return { answer, me: null };
       setPhase("signingIn");
-      return { answer, me: await api.me().catch(() => null) };
+      if (!adding) return { answer, me: await api.me().catch(() => null) };
+      // Notifications of the account that was here until now stop before the new one is shown.
+      let me: Awaited<ReturnType<typeof api.me>> | null = null;
+      await changeViewer(async () => undefined, async () => {
+        me = await api.me().catch(() => null);
+        return viewerIdentity(me);
+      });
+      return { answer, me };
     });
     inFlight.current = request;
     let result: Awaited<typeof request>;
