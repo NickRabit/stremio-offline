@@ -5021,6 +5021,7 @@ describe("Player chapters, segments and next episode", () => {
       vi.setSystemTime(0);
       paused = false;
       vi.spyOn(HTMLMediaElement.prototype, "paused", "get").mockImplementation(() => paused);
+      vi.spyOn(HTMLMediaElement.prototype, "readyState", "get").mockReturnValue(4);
       vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => { paused = true; });
     });
     afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
@@ -5076,7 +5077,7 @@ describe("Player chapters, segments and next episode", () => {
     });
 
     it("closes at the end instead of offering the next episode", async () => {
-      const value = await render({ onNext: vi.fn(async () => true), autoNext: true, upNextAt: "30s" });
+      const value = await render({ onNext: vi.fn(async () => true), autoNext: true, upNextAt: "sec30" });
       await playing();
       await setTimer("end");
       await videoAt(3599);
