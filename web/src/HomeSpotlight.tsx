@@ -7,6 +7,8 @@ import { spotlightSlides } from "./home-spotlight";
 import { t } from "./i18n";
 
 export const SPOTLIGHT_INTERVAL_MS = 8000;
+/** How long the place of a slide that is still to come is held. */
+export const SPOTLIGHT_WAIT_MS = 20_000;
 
 /** The slide a title was opened from; Home comes back on it rather than on the first one. */
 let opened: string | undefined;
@@ -34,7 +36,9 @@ export function HomeSpotlight({ rows, states, actions, resumePlays, onVisible }:
   // The slide a title was opened from may still be loading. Its place is held until the rows settle,
   // and one other slide stands in for it without giving way to those that arrive meanwhile.
   const settled = rows.every((row) => states[row]?.status === "ok" || states[row]?.status === "error");
-  const awaiting = found < 0 && !settled && activeKey !== undefined && activeKey === returnTo;
+  const coming = !settled || rows.some((row) => states[row]?.partial);
+  const [givenUp, setGivenUp] = useState(false);
+  const awaiting = found < 0 && coming && !givenUp && activeKey !== undefined && activeKey === returnTo;
   const [standIn, setStandIn] = useState<string | undefined>();
   const standing = awaiting ? slides.findIndex((slide) => slide.key === standIn) : -1;
   const activeIndex = found >= 0 ? found : standing >= 0 ? standing : Math.min(fallback, Math.max(0, slides.length - 1));
@@ -47,6 +51,13 @@ export function HomeSpotlight({ rows, states, actions, resumePlays, onVisible }:
   current.current = { slides, activeIndex };
 
   useEffect(() => { opened = undefined; }, []);
+
+  // A row an addon never finishes stays partial for good.
+  useEffect(() => {
+    if (!awaiting) return;
+    const timer = window.setTimeout(() => setGivenUp(true), SPOTLIGHT_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [awaiting]);
 
   useEffect(() => {
     if (typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {

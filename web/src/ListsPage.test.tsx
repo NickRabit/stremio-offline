@@ -47,8 +47,8 @@ afterEach(() => {
 });
 
 const flush = async () => act(async () => { await new Promise((done) => setTimeout(done, 0)); });
-const render = async (onPinned = () => undefined) => {
-  await act(async () => { root.render(<ListsPage shape="poster" onToggleShape={() => undefined} onOpenTitle={() => undefined} onPinned={onPinned}/>); });
+const render = async (onPinned = () => undefined, covered = false) => {
+  await act(async () => { root.render(<ListsPage covered={covered} shape="poster" onToggleShape={() => undefined} onOpenTitle={() => undefined} onPinned={onPinned}/>); });
   await flush();
 };
 const tile = (name: string) => [...host.querySelectorAll<HTMLButtonElement>(".list-tile .browse-open")]
@@ -322,6 +322,22 @@ describe("ListsPage", () => {
     await flush();
     expect(titleTile("One")).toBeDefined();
     expect(scrolled).toHaveBeenLastCalledWith(0, 640);
+  });
+
+  it("keeps the list open under a title and reads it again on the way back", async () => {
+    vi.spyOn(api, "lists").mockResolvedValue({ available: true, mdblist: true, tmdb: true, lists: [list()] });
+    const read = vi.spyOn(api, "list").mockResolvedValue({ list: list({ count: 2 }), items: [item("movie", "tt1", "One"), item("movie", "tt2", "Two")], total: 2 });
+    vi.stubGlobal("scrollY", 640);
+    await render();
+    await open("Weekend");
+    await render(undefined, true);
+    expect(readPlace().get("lists")?.value, "the title's own scroll is not the list's").toEqual({ id: "lst_own", top: null });
+    expect(read).toHaveBeenCalledTimes(1);
+    read.mockResolvedValue({ list: list({ count: 1 }), items: [item("movie", "tt2", "Two")], total: 1 });
+    await render();
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(titleTile("One")).toBeUndefined();
+    expect(titleTile("Two")).toBeDefined();
   });
 
   it("moves a title down with the full reordered key list and updates the grid", async () => {

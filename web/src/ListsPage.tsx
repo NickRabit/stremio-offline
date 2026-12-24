@@ -29,12 +29,17 @@ import { TileMenu } from "./tile-menu";
 export const TRAKT_WAIT_MS = 60_000;
 export const TRAKT_POLL_MS = 1_500;
 
+/** The most titles one request for a list returns. */
+const MAX_PAGE = 200;
+
 interface ListsPageProps {
   /** The poster or landscape frame, kept per account like the other overview pages. */
   shape: TileShape;
   onToggleShape: () => void;
   onOpenTitle: (item: ListItemView) => void;
   onPinned?: (id: string) => void;
+  /** A title opened from here lies over the page. */
+  covered?: boolean;
 }
 
 const SORTS: Array<{ value: ListSort; label: "lists.sort.manual" | "lists.sort.added" | "lists.sort.year" | "lists.sort.name" }> = [
@@ -46,7 +51,7 @@ const SORTS: Array<{ value: ListSort; label: "lists.sort.manual" | "lists.sort.a
 
 const itemKey = (item: Pick<ListItemView, "type" | "id">) => `${item.type}:${item.id}`;
 
-export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: ListsPageProps) {
+export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered = false }: ListsPageProps) {
   const { locale } = useI18n();
   const [overview, setOverview] = useState<{
     lists: ListSummary[];
@@ -76,8 +81,8 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
   const [refreshing, setRefreshing] = useState(false);
   /** How far down a list was when it was left; applied once its titles are on the page again. */
   const arriveAt = useRef<{ id: string; top: number } | null>(null);
-  usePagePlace("lists", selectedId ?? "", () => ({ id: selectedId, top: window.scrollY }), (place) => {
-    arriveAt.current = place.id && place.id !== selectedId ? { id: place.id, top: place.top } : null;
+  usePagePlace("lists", selectedId ?? "", () => ({ id: selectedId, top: covered ? null : window.scrollY }), (place) => {
+    arriveAt.current = place.id && place.id !== selectedId && place.top !== null ? { id: place.id, top: place.top } : null;
     setSelectedId(place.id);
   });
   useEffect(() => {
@@ -127,6 +132,27 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
       .finally(() => { if (live) setBusy(false); });
     return () => { live = false; };
   }, [selectedId, openTry]);
+
+  // The title above may have changed what is in the lists: they are read again, and stay as they are meanwhile.
+  const wasCovered = useRef(covered);
+  const shownCount = useRef(0);
+  shownCount.current = items.length;
+  useEffect(() => {
+    const returned = wasCovered.current && !covered;
+    wasCovered.current = covered;
+    if (!returned) return;
+    void loadOverview().catch(() => undefined);
+    if (!selectedId || shownCount.current > MAX_PAGE) return;
+    const mine = epoch.current;
+    let live = true;
+    api.list(selectedId, 0, Math.max(60, shownCount.current)).then((answer) => {
+      if (!live || mine !== epoch.current) return;
+      setCurrent(answer.list);
+      setItems(answer.items);
+      setTotal(answer.total);
+    }).catch(() => undefined);
+    return () => { live = false; };
+  }, [covered, selectedId, loadOverview]);
 
   const loadMore = useCallback(async () => {
     if (!selectedId || !current || loadMoreBusy.current || items.length >= total) return;

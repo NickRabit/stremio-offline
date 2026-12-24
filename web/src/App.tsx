@@ -150,10 +150,10 @@ export const queueDrainNotice = (
   username: string,
   lastNotified: { current: string | null },
   storage?: Pick<Storage, "getItem" | "setItem">,
-  /** The queue runs again, so that it finished before is no longer news. */
+  /** The queue runs again: that it finished before is news only for what did not download. */
   running = false,
 ): string | null => {
-  if (!drain || running || lastNotified.current === drain.id) return null;
+  if (!drain || (running && !drain.failed) || lastNotified.current === drain.id) return null;
   const key = `downloads-drain-seen:${username}`;
   try {
     if ((storage ?? localStorage).getItem(key) === drain.id) {
@@ -1892,7 +1892,7 @@ export function App() {
     const drainNotice = Array.isArray(snapshot)
       ? null
       : session ? queueDrainNotice(snapshot.drain ?? null, session.username, lastDrainNotified, undefined,
-        jobs.some((job) => job.status === "downloading" || job.status === "queued")) : null;
+        jobs.some((job) => ["queued", "waiting", "checking", "downloading"].includes(job.status))) : null;
     if (drainNotice) notify(drainNotice, true);
     downloadsSeen.current = true;
     setDownloadsKnown(true);
@@ -4945,9 +4945,9 @@ export function App() {
           </ViewBoundary>
         </div>
       </section>}
-      {/* The library stays mounted under a catalogue detail opened from it: a remote title lives
-          in the browser, and unmounting it would land Back on the list instead of that title. */}
-      <ViewBoundary resetKey={view}>{() => (!catalogueDetail || view === "library") && <>
+      {/* The library and the lists stay mounted under a catalogue detail opened from them: which
+          remote title or list is open lives inside, and unmounting would land Back above it. */}
+      <ViewBoundary resetKey={view}>{() => (!catalogueDetail || view === "library" || view === "lists") && <>
       {view === "home" && buildKnown && !restricted && <Home jobs={downloads} addons={addons} libraries={libraries} onShowDownloads={() => requestView("downloads")} onAction={homeAction} admin={admin} onOpenLibrary={() => requestView("library")}
         rows={home.rows} order={home.order} shape={settings.homeTileShape} onToggleShape={() => void toggleShape("homeTileShape")}
         onRetry={(row) => home.refresh([row])} onShowAll={homeShowAll} onPlay={homePlay} onOpenCatalogue={homeOpen}
@@ -5552,7 +5552,7 @@ export function App() {
         onRemove={(item) => void removeFavorite(item)}
         hasMore={favoritesList.hasMore} loadingMore={favoritesList.loadingMore}
         onLoadMore={() => void favoritesList.loadMore()} failed={favoritesList.failed} onRetry={() => void favoritesList.refresh()}/>}
-      {view === "lists" && <ListsPage shape={settings.listsTileShape} onToggleShape={() => void toggleShape("listsTileShape")} onOpenTitle={(item) => openCatalogueDetail(item)} onPinned={(id) => home.refresh([homeListRowId(id)])}/>}
+      {view === "lists" && <div hidden={catalogueDetail ? true : undefined} {...(catalogueDetail || personLayer || rowLayer ? { "data-covered": "" } : {})}><ListsPage covered={Boolean(catalogueDetail)} shape={settings.listsTileShape} onToggleShape={() => void toggleShape("listsTileShape")} onOpenTitle={(item) => openCatalogueDetail(item)} onPinned={(id) => home.refresh([homeListRowId(id)])}/></div>}
       {view === "downloads" && <Downloads jobs={downloads} known={downloadsKnown} failed={downloadsFailed} deviceTransfers={deviceTransfers} libraries={libraries} halt={queueHalt} queueWindow={queueWindow} speedLimitMbps={speedLimitMbps} admin={session!.role === "admin"} refresh={loadDownloads} onError={fail} onReveal={revealInLibrary} prefs={views.downloads} onPrefs={persistDownloadPrefs} onOpenSettings={() => { openSettingsSection("downloads"); requestView("settings"); }}/>}
       {view === "stats" && <LazyScreenBoundary><Suspense fallback={null}><StatsPanel.Screen key={statsReset} onError={fail}/></Suspense></LazyScreenBoundary>}
       {view === "following" && <FollowingPage read={followsRead} onRetry={() => { setFollowsRead("pending"); void loadFollows(); }} canRetain={session!.role === "admin"} follows={follows} newEpisodes={newEpisodes} libraries={libraries} shape={settings.followingTileShape} onToggleShape={() => void toggleShape("followingTileShape")} downloadSourceProfileId={settings.downloadSourceProfile} followSourceProfileId={settings.followSourceProfile} onRememberDownloadSourceProfile={rememberSourceProfile} onRememberFollowSourceProfile={rememberFollowSourceProfile} onChanged={applyFollowChange} onOpenSeries={(item) => void openFromCatalog(item)} onNotify={notify}/>}

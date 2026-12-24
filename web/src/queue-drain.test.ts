@@ -39,8 +39,10 @@ describe("queue drain notice", () => {
 
   it("says nothing while the queue runs again", () => {
     const seen = { current: null as string | null };
-    expect(queueDrainNotice(drain(), "alice", seen, localStorage, true)).toBeNull();
-    expect(queueDrainNotice(drain(), "alice", seen, localStorage, false)).not.toBeNull();
+    const clean = { ...drain(), failed: 0 };
+    expect(queueDrainNotice(clean, "alice", seen, localStorage, true)).toBeNull();
+    expect(queueDrainNotice(clean, "alice", seen, localStorage, false)).not.toBeNull();
+    expect(queueDrainNotice({ ...drain(), id: "drain-3" }, "alice", seen, localStorage, true), "failures are news either way").not.toBeNull();
   });
 
   it("keeps the seen id per account", () => {

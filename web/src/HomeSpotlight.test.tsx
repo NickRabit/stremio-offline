@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { HomeCard, HomeRowId } from "../../server/src/home";
-import { HomeSpotlight, SPOTLIGHT_INTERVAL_MS } from "./HomeSpotlight";
+import { HomeSpotlight, SPOTLIGHT_INTERVAL_MS, SPOTLIGHT_WAIT_MS } from "./HomeSpotlight";
 import type { HomeCardActions } from "./HomeCard";
 import type { HomeRows } from "./home-state";
 import { setLocale } from "./i18n";
@@ -77,6 +77,18 @@ describe("HomeSpotlight", () => {
     expect(activeTitle()).toBe("First");
   });
 
+  it("stops waiting for a slide an addon never sends", async () => {
+    await render(rows, states);
+    await act(async () => { host.querySelector<HTMLButtonElement>(".home-spotlight-next")!.click(); });
+    await act(async () => { host.querySelector<HTMLButtonElement>(".home-spotlight-slide.active")!.click(); });
+    await act(async () => { root.render(null); });
+    await render([...rows, "recent"], { ...states, recent: row([card("Fourth", "fourth.jpg")]), "catalog:addon:movie:top": { ...row([]), partial: true } });
+    expect(activeTitle()).toBe("First");
+    await act(async () => { await vi.advanceTimersByTimeAsync(SPOTLIGHT_WAIT_MS); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(SPOTLIGHT_INTERVAL_MS); });
+    expect(activeTitle()).not.toBe("First");
+  });
+
   it("waits for the slide it came back for while that row is still loading", async () => {
     await render(rows, states);
     await act(async () => { host.querySelector<HTMLButtonElement>(".home-spotlight-next")!.click(); });
@@ -90,6 +102,10 @@ describe("HomeSpotlight", () => {
     expect(activeTitle(), "a slide that arrives before it must not replace the one shown").toBe("First");
     await act(async () => { await vi.advanceTimersByTimeAsync(SPOTLIGHT_INTERVAL_MS); });
     expect(activeTitle()).toBe("First");
+    const unfinished = { ...row([]), partial: true };
+    await render(slow, { ...rest, "catalog:addon:movie:top": unfinished, favorites: row([card("Zero", "zero.jpg")]) });
+    await act(async () => { await vi.advanceTimersByTimeAsync(SPOTLIGHT_INTERVAL_MS / 4); });
+    expect(activeTitle(), "a catalogue that is asked again is still to come").toBe("First");
     await render(slow, { ...rest, ...states, favorites: row([card("Zero", "zero.jpg")]) });
     expect(activeTitle()).toBe("Second");
   });
