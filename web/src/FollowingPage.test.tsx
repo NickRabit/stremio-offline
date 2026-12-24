@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { FollowingPage } from "./FollowingPage";
+import { readPlace, showPlace } from "./page-places";
 import { setLocale } from "./i18n";
 import type { FollowView } from "./types";
 
@@ -182,7 +183,7 @@ describe("FollowingPage", () => {
     const card = section.querySelector<HTMLButtonElement>(".browse-item")!;
     expect(card.textContent).toContain("S02E04 · Finale");
     await act(async () => { card.click(); });
-    expect(onOpenSeries).toHaveBeenCalledWith({ type: "series", id: "tt1", name: "Show", poster: undefined });
+    expect(onOpenSeries).toHaveBeenCalledWith({ type: "series", id: "tt1", name: "Show", poster: undefined, season: 2, episode: 4 });
   });
 
   it("observes a new episode picture inside the following page provider", async () => {
@@ -203,6 +204,53 @@ describe("FollowingPage", () => {
   it("hides the new-episodes section when nothing is new", async () => {
     await render([follow({})]);
     expect(host.querySelector(".following-new-episodes")).toBeNull();
+  });
+
+  it("keeps the calendar and its month under a title, and reads it again on the way back", async () => {
+    const asked = () => fetchMock.mock.calls.filter(([url]) => String(url).includes("/api/follows/calendar"));
+    await render([]);
+    await clickTab("Calendar");
+    await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Next month"]')!.click(); });
+    const month = host.querySelector('[aria-label="Next month"]')!.closest(".following-calendar-head, header, div")!.parentElement!.textContent;
+    const before = asked().length;
+    await render([], { covered: true });
+    expect(asked()).toHaveLength(before);
+    await render([]);
+    expect(asked()).toHaveLength(before + 1);
+    expect(host.querySelector('[aria-label="Next month"]')!.closest(".following-calendar-head, header, div")!.parentElement!.textContent).toBe(month);
+  });
+
+  it("takes the calendar and its month back when Forward returns to the page", async () => {
+    await render([]);
+    await clickTab("Calendar");
+    await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Next month"]')!.click(); });
+    const month = host.querySelector(".following-panel")!.textContent;
+    const place = readPlace();
+    await act(async () => { root.render(null); });
+    await render([]);
+    await act(async () => { showPlace(place); });
+    expect(host.querySelector(".following-panel")!.textContent).toBe(month);
+  });
+
+  it("moves a month just turned to on its first episode, but keeps a day that was chosen", async () => {
+    const next = new Date(new Date().getFullYear(), new Date().getMonth() + 1, 1);
+    const later = localDay(new Date(next.getFullYear(), next.getMonth(), 9));
+    fetchMock.mockImplementation(async (url: string) => String(url).includes("/api/follows/calendar")
+      ? json({ items: [{ followId: "f1", type: "series", metaId: "tt1", name: "Show", videoId: "v1", season: 1, episode: 2, title: "Pilot", released: `${later}T12:00:00.000Z`, state: "released" }], undated: [] })
+      : json({ items: [] }));
+    const chosen = () => host.querySelector<HTMLButtonElement>('.following-day-hit[aria-pressed="true"]')!;
+    await render([]);
+    await clickTab("Calendar");
+    await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Next month"]')!.click(); });
+    const episodeDay = chosen().getAttribute("aria-label");
+    const place = readPlace();
+    const saved = { ...(place.get("following")!.value as { tab: string; month: number; day: string }), day: localDay(next) };
+    await act(async () => { root.render(null); });
+    await render([]);
+    await act(async () => { showPlace(new Map([["following", { key: "", value: saved }]])); });
+    await act(async () => { await new Promise((done) => setTimeout(done, 0)); });
+    expect(episodeDay).toContain("9");
+    expect(chosen().getAttribute("aria-label")).not.toBe(episodeDay);
   });
 
   it("places an episode on its day in the month grid and lists it for the chosen day", async () => {

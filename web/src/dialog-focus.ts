@@ -3,8 +3,12 @@ import { useEffect, useRef, type RefObject } from "react";
 // Where the keyboard last stood outside a dialog, from the control up to the body. A dialog opened
 // from a menu outlives its opener, and then the nearest thing still there takes the focus back.
 let trail: Element[] = [];
+// The last move of the focus. A field with autoFocus takes it before the dialog's effect runs,
+// and only this still knows which control opened the dialog.
+let moved: { to: EventTarget | null; from: EventTarget | null } = { to: null, from: null };
 if (typeof document !== "undefined") {
-  document.addEventListener("focusin", ({ target }) => {
+  document.addEventListener("focusin", ({ target, relatedTarget }) => {
+    moved = { to: target, from: relatedTarget };
     if (!(target instanceof HTMLElement) || target.closest('[role="dialog"]')) return;
     trail = [];
     if (target.matches(":focus-visible")) for (let node: Element | null = target; node && node !== document.body; node = node.parentElement) trail.push(node);
@@ -27,7 +31,9 @@ export function useDialogFocus(ref: RefObject<HTMLElement | null>, onEscape?: ()
     const dialog = ref.current;
     if (!dialog) return;
     const opened = trail;
-    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const active = document.activeElement;
+    const before = active && dialog.contains(active) && moved.to === active ? moved.from : active;
+    const previous = before instanceof HTMLElement ? before : null;
     const controls = () => [...dialog.querySelectorAll<HTMLElement>(
       'button:not([disabled]),a[href],input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])',
     )].filter((node) => node.tabIndex >= 0 && !node.matches(":disabled") && node.getClientRects().length > 0 && !node.closest('[hidden],[inert]') && getComputedStyle(node).visibility !== "hidden");

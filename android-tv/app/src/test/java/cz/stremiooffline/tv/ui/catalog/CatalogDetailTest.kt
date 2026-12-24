@@ -4,6 +4,7 @@ package cz.stremiooffline.tv.ui.catalog
 
 import android.content.pm.ActivityInfo
 import android.content.pm.ResolveInfo
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -17,6 +18,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.assert
@@ -44,6 +46,7 @@ import cz.stremiooffline.tv.catalog.ResumeEpisode
 import cz.stremiooffline.tv.data.ProgressDto
 import cz.stremiooffline.tv.data.ProgressEntryDto
 import cz.stremiooffline.tv.data.RelatedTitleDto
+import cz.stremiooffline.tv.data.RemoteLibraryDto
 import cz.stremiooffline.tv.data.SettingsResponse
 import cz.stremiooffline.tv.data.StreamDto
 import cz.stremiooffline.tv.data.StreamSourceDto
@@ -1162,6 +1165,84 @@ class CatalogDetailTest {
   }
 
   @Test
+  fun `a title opened while the server is away says so and fills in when it returns`() {
+    val api = FakeTvApi()
+    api.settingsValue = settings()
+    api.serverAway = true
+    api.metaValues["movie:tt1"] = movieArgs().meta.copy(description = "The whole story")
+    api.streamsValues["movie:tt1"] = listOf(stream("s1", name = "FullHD"))
+    mount(api, movieArgs())
+    compose.waitForIdle()
+    compose.onNodeWithTag(TagCatalogMessage).assertTextContains("The sources could not be loaded.")
+    compose.onNodeWithTag(TagCatalogSources).assertTextEquals("Sources")
+
+    compose.mainClock.advanceTimeBy(60_000)
+    compose.waitForIdle()
+    compose.onNodeWithTag(TagCatalogMessage).assertExists()
+
+    api.serverAway = false
+    compose.mainClock.advanceTimeBy(60_000)
+    compose.waitForIdle()
+    compose.onNodeWithTag(TagCatalogMessage).assertDoesNotExist()
+    compose.onNodeWithTag(TagCatalogSources).assertTextEquals("Sources · 1")
+    compose.onNodeWithText("The whole story").assertExists()
+    val asked = api.metaRequests.size
+    compose.mainClock.advanceTimeBy(120_000)
+    compose.waitForIdle()
+    assertEquals(asked, api.metaRequests.size)
+  }
+
+  @Test
+  fun `a title that keeps timing out on a healthy server is read again once, not for ever`() {
+    val api = FakeTvApi()
+    api.settingsValue = settings()
+    api.titleReadsTimeOut = true
+    mount(api, movieArgs())
+    compose.waitForIdle()
+    repeat(20) {
+      compose.mainClock.advanceTimeBy(15_000)
+      compose.waitForIdle()
+    }
+    assertEquals(2, api.metaRequests.size)
+    compose.onNodeWithTag(TagCatalogMessage).assertTextContains("The sources could not be loaded.")
+  }
+
+  @Test
+  fun `an addon answer lost with the server is not a title without sources`() {
+    val api = FakeTvApi()
+    api.settingsValue = settings()
+    api.streamsValues["movie:tt1"] = listOf(stream("s1", name = "FullHD"))
+    api.streamsAway = true
+    mount(api, movieArgs())
+    compose.waitForIdle()
+    compose.onNodeWithTag(TagCatalogSources).assertTextEquals("Sources")
+
+    api.streamsAway = false
+    compose.mainClock.advanceTimeBy(10_000)
+    compose.waitForIdle()
+    compose.onNodeWithTag(TagCatalogSources).assertTextEquals("Sources · 1")
+  }
+
+  @Test
+  fun `reading a title again leaves the open sources panel alone`() {
+    val api = FakeTvApi()
+    api.settingsValue = settings()
+    api.metaAway = true
+    api.metaValues["movie:tt1"] = movieArgs().meta.copy(description = "The whole story")
+    api.streamsValues["movie:tt1"] = listOf(stream("s1", name = "FullHD"))
+    mount(api, movieArgs())
+    compose.waitForIdle()
+    openSources()
+    compose.onNodeWithTag(sourceRowTag(0)).assertExists()
+
+    api.metaAway = false
+    compose.mainClock.advanceTimeBy(10_000)
+    compose.waitForIdle()
+    assertEquals(2, api.metaRequests.size)
+    compose.onNodeWithTag(sourceRowTag(0)).assertExists()
+  }
+
+  @Test
   fun `a failed addon list shows the error and retries`() {
     val api = FakeTvApi()
     api.settingsValue = settings()
@@ -1202,6 +1283,127 @@ class CatalogDetailTest {
 
     compose.onNodeWithTag(TagCatalogMessage).assertDoesNotExist()
     compose.onNodeWithTag(TagCatalogSources).assertTextContains("Sources · 1")
+  }
+
+  private fun chooseSecondEpisode() {
+    press(Key.DirectionDown)
+    press(Key.DirectionDown)
+    compose.onNodeWithTag(episodeCardTag(v1())).assertIsFocused()
+    press(Key.DirectionRight)
+    press(Key.DirectionCenter)
+  }
+
+  @Test
+  fun `a second outage on another episode is recovered from as well`() {
+    val api = seriesApi()
+    api.metaValues["series:tt1"] = seriesMeta(v1(), v2())
+    api.streamsValues["series:tt1:1:2"] = listOf(stream("s2", name = "Two's source"))
+    api.serverAway = true
+    mount(api, seriesArgs())
+    compose.waitForIdle()
+    api.serverAway = false
+    compose.mainClock.advanceTimeBy(10_000)
+    compose.waitForIdle()
+
+    api.streamsAway = true
+    chooseSecondEpisode()
+    compose.onNodeWithTag(TagCatalogSources).assertTextEquals("Sources")
+    api.streamsAway = false
+    compose.mainClock.advanceTimeBy(30_000)
+    compose.waitForIdle()
+    compose.onNodeWithTag(TagCatalogSources).assertTextEquals("Sources · 1")
+  }
+
+  @Test
+  fun `a second outage on the same film is recovered from as well`() {
+    val api = FakeTvApi()
+    api.settingsValue = settings()
+    api.remoteLibrariesValue = listOf(RemoteLibraryDto(id = "rlibA", name = "Filmy", provider = "jellyfin"))
+    api.remoteMatchFailures += "rlibA|movie|tt1"
+    api.streamsValues["movie:tt1"] = listOf(stream("s1"))
+    api.serverAway = true
+    mount(api, movieArgs())
+    compose.waitForIdle()
+    api.serverAway = false
+    compose.mainClock.advanceTimeBy(10_000)
+    compose.waitForIdle()
+    compose.onNodeWithTag(TagCatalogSources).assertTextEquals("Sources · 1")
+
+    compose.onNodeWithTag(TagCatalogSources).performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+    press(Key.DirectionCenter)
+    api.streamsAway = true
+    compose.onNodeWithTag(TagCatalogRetry).performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+    press(Key.DirectionCenter)
+    val asked = api.streamsRequests.size
+    api.streamsAway = false
+    compose.mainClock.advanceTimeBy(30_000)
+    compose.waitForIdle()
+    assertTrue(api.streamsRequests.size > asked)
+    compose.onNodeWithTag(sourceRowTag(0)).assertExists()
+  }
+
+  @Test
+  fun `confirming the episode already open keeps it when the title is read again`() {
+    val api = seriesApi()
+    api.metaAway = true
+    api.metaValues["series:tt1"] = seriesMeta(v1(), v2())
+    api.streamsValues["series:tt1:1:1"] = listOf(stream("s1"))
+    api.streamsValues["series:tt1:1:2"] = listOf(stream("s2"), stream("s3"))
+    mount(api, CatalogDetailArgs(seriesMeta(v1(), v2()), "Cinemeta", "series"))
+    compose.waitForIdle()
+    press(Key.DirectionDown)
+    press(Key.DirectionDown)
+    compose.onNodeWithTag(episodeCardTag(v1())).assertIsFocused()
+    press(Key.DirectionCenter)
+    api.progressEntries = listOf(
+      ProgressEntryDto(key = "series:tt1:1:2", position = 300.0, duration = 600.0, title = "Show · Two", series = ProgressEntryDto.Series("tt1", "Show", 1, 2)),
+    )
+    api.metaAway = false
+    compose.mainClock.advanceTimeBy(10_000)
+    compose.waitForIdle()
+    assertEquals(2, api.metaRequests.size)
+    compose.onNodeWithTag(TagCatalogSources).assertTextEquals("Sources · 1")
+  }
+
+  @Test
+  fun `a related series drops the sources of the one before at once`() {
+    val api = seriesApi()
+    api.metaValues["series:tt1"] = seriesMeta(v1(), v2())
+    api.streamsValues["series:tt1:1:1"] = listOf(stream("s1"))
+    val args = mutableStateOf(seriesArgs())
+    compose.setContent {
+      CatalogDetailScreen(api = api, args = args.value, imageUrl = { null }, onPlay = {}, onBack = {})
+    }
+    compose.waitForIdle()
+    compose.onNodeWithTag(TagCatalogSources).assertTextEquals("Sources · 1")
+    api.metaAway = true
+    compose.runOnIdle { args.value = CatalogDetailArgs(MetaDto(id = "tt2", type = "series", name = "Other"), "Cinemeta", "series") }
+    compose.waitForIdle()
+    compose.onNodeWithTag(TagCatalogSources).assertTextEquals("Sources")
+    val unread = "The sources could not be loaded"
+    compose.onNodeWithTag(TagCatalogMessage).assertTextContains(unread, substring = true)
+    compose.onNodeWithTag(TagCatalogPrimary).performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+    press(Key.DirectionCenter)
+    compose.onNodeWithTag(TagCatalogMessage).assertTextContains(unread, substring = true)
+    assertEquals(3, api.metaRequests.size)
+  }
+
+  @Test
+  fun `reading a series again keeps the episode the viewer moved to`() {
+    val api = seriesApi()
+    api.metaAway = true
+    api.metaValues["series:tt1"] = seriesMeta(v1(), v2())
+    api.streamsValues["series:tt1:1:1"] = listOf(stream("s1"), stream("s3"))
+    api.streamsValues["series:tt1:1:2"] = listOf(stream("s2", name = "Two's source"))
+    mount(api, CatalogDetailArgs(seriesMeta(v1(), v2()), "Cinemeta", "series"))
+    compose.waitForIdle()
+    chooseSecondEpisode()
+    api.metaAway = false
+    compose.mainClock.advanceTimeBy(10_000)
+    compose.waitForIdle()
+    assertEquals(2, api.metaRequests.size)
+    compose.onNodeWithTag(TagCatalogSources).assertTextEquals("Sources · 1")
+    assertEquals(1, api.streamsRequests.count { it.startsWith("series:tt1:1:2") })
   }
 
   @Test

@@ -363,6 +363,15 @@ describe("remembered accounts at start-up", () => {
 
     expect(deviceCredentialCalls).toBe(1);
   });
+
+  it("asks for no device credential as a child, whom the server refuses it", async () => {
+    authMeReply = () => json({ username: "kid", role: "user", child: true, language: "en", canSwitch: true, deviceCredential: false });
+    await act(async () => { root.render(<App/>); });
+    await until(() => Boolean(host.querySelector("aside.sidebar nav")), "the child's menu");
+    await flush();
+
+    expect(deviceCredentialCalls).toBe(0);
+  });
 });
 
 describe("account changes in App", () => {

@@ -6,6 +6,7 @@ import { UserDevicesDialog } from "./DeviceList";
 import { api } from "./api";
 import { askConfirm } from "./confirm-dialog";
 import { t, localeTag, useI18n } from "./i18n";
+import { SettingsLoad } from "./settings-ui";
 import { mediaServerLabel } from "./media-server-kinds";
 import { useRovingTabs } from "./use-roving-tabs";
 import { libraryTypeLabel } from "./LibraryManager";
@@ -67,13 +68,17 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
   const [addons, setAddons] = useState<Addon[]>([]);
   const [signInLocks, setSignInLocks] = useState<Map<string, number>>(new Map());
   const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [devicesOf, setDevicesOf] = useState<UserAccount | null>(null);
   const [creating, setCreating] = useState(false);
   const [busy, setBusy] = useState(false);
 
+  // A read that fails once its section is gone has nobody left to tell.
+  const shown = useRef(false);
   const load = async () => {
     setLoaded(false);
+    setFailed(false);
     const [rows, nextLibraries, nextAddons, nextRemote, servers, nextLocks] = await Promise.allSettled([
       api.users(), api.libraries(), api.addons(),
       restricted ? Promise.resolve<AdminRemoteLibrary[]>([]) : api.adminRemoteLibraries(),
@@ -94,19 +99,22 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
     }
     const failure = [rows, nextLibraries, nextAddons, nextRemote, servers]
       .find((result) => result.status === "rejected");
-    if (failure?.status === "rejected") throw failure.reason;
+    if (failure?.status === "rejected") { setFailed(true); throw failure.reason; }
     setLoaded(true);
     // The locks only add a badge and an action: a failed read is reported, but it must not hold
     // back creating or editing accounts, which `loaded` gates on the grant lists alone.
-    if (nextLocks.status === "rejected") onError(nextLocks.reason);
+    if (nextLocks.status === "rejected" && shown.current) onError(nextLocks.reason);
     return rows.status === "fulfilled" ? rows.value : [];
 
   };
+  const read = () => void load().catch((error) => { if (shown.current) onError(error); });
   // An ordinary user is refused by every one of these reads, so the component asks for none of
   // them and renders nothing rather than a failure.
   useEffect(() => {
     if (session.role !== "admin") return;
-    void load().catch(onError);
+    shown.current = true;
+    read();
+    return () => { shown.current = false; };
   }, [session.role]);
 
   if (session.role !== "admin") return null;
@@ -150,7 +158,7 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
         {/* Every grant list has to be on hand before an account can be made: a create dialog
             missing a list would grant what it cannot show, or silently grant nothing. */}
         <button className="primary" disabled={!loaded || busy} onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); setCreating(true); }}><Plus/> {t("users.addAccount")}</button>
-        <button onClick={() => void load().catch(onError)} disabled={busy}><RefreshCw/> {t("common.refresh")}</button>
+        <button onClick={() => read()} disabled={busy}><RefreshCw/> {t("common.refresh")}</button>
       </div>}
     {accounts.map((account) => {
       const lockedUntil = signInLocks.get(account.id);
@@ -191,14 +199,15 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
               and what an addon's switch says is an administrator's to change from another page
               -- a badge that reports "off" for something switched on since is worse than no
               badge at all. */}
-          <button onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); setEditingId(account.id); void load().catch(onError); }} disabled={busy}>{t("users.edit")}</button>
+          <button onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); setEditingId(account.id); read(); }} disabled={busy}>{t("users.edit")}</button>
         </footer>}
       </article>;
     })}
+    {(failed || !loaded && !accounts.length) && <SettingsLoad failed={failed} onRetry={read}/>}
     {loaded && !accounts.length && <p className="identify-hint">{t("users.empty")}</p>}
     {devicesOf && <UserDevicesDialog account={devicesOf} session={session} onClose={() => setDevicesOf(null)} onNotify={onNotify} onError={onError}
       onChanged={() => void api.users().then(setAccounts).catch(onError)}/>}
-    {(creating || editing) && <UserEditDialog account={editing} accounts={accounts} libraries={libraries} remoteLibraries={remoteLibraries} addons={addons} grantsReady={loaded} onRetryGrants={() => void load().catch(onError)}
+    {(creating || editing) && <UserEditDialog account={editing} accounts={accounts} libraries={libraries} remoteLibraries={remoteLibraries} addons={addons} grantsReady={loaded} onRetryGrants={() => read()}
       session={session} restricted={restricted} onSignInHere={onSignInHere} onClose={() => { setCreating(false); setEditingId(null); }}
       onReloadAccounts={async () => { await load(); }}
       onCreated={async (created) => {
