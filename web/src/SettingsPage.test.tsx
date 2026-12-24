@@ -1481,6 +1481,29 @@ describe("SettingsPage playback options", () => {
     expect(onSave).toHaveBeenCalledWith({ subtitleAutoSync: true });
   });
 
+  it("offers styled subtitles only where the browser can draw them", async () => {
+    await render();
+    await selectTab("Playback and subtitles");
+    const find = () => host.querySelector<HTMLInputElement>(`input[aria-label="${en["settings.styledSubtitles"]}"]`);
+    expect(find()).toBeNull();
+
+    vi.stubGlobal("Worker", class {});
+    Object.defineProperty(HTMLCanvasElement.prototype, "transferControlToOffscreen", { configurable: true, value() {} });
+    Object.defineProperty(HTMLVideoElement.prototype, "requestVideoFrameCallback", { configurable: true, value() {} });
+    try {
+      const { onSave } = await render();
+      await selectTab("Playback and subtitles");
+      expect(find()!.checked).toBe(false);
+      expect(host.textContent).toContain(en["settings.styledSubtitlesHint"]);
+      await act(async () => { find()!.click(); });
+      expect(onSave).toHaveBeenCalledWith({ styledSubtitles: true });
+    } finally {
+      vi.unstubAllGlobals();
+      Reflect.deleteProperty(HTMLCanvasElement.prototype, "transferControlToOffscreen");
+      Reflect.deleteProperty(HTMLVideoElement.prototype, "requestVideoFrameCallback");
+    }
+  });
+
   it("renders and saves the second audio language", async () => {
     const { onSave } = await render({ secondAudioLanguage: "en" });
     await selectTab("Playback and subtitles");

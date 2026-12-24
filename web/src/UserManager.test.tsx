@@ -274,7 +274,10 @@ it("shows and patches each account's remote quality", async () => {
   expect(select.value).toBe("inherit");
 });
 
-it("shows and patches automatic subtitle timing for an account", async () => {
+it.each([
+  ["automatic subtitle timing", "subtitleAutoSync", "settings.subtitleAutoSync"],
+  ["styled subtitles", "styledSubtitles", "settings.styledSubtitles"],
+] as const)("shows and patches %s for an account", async (_name, setting, label) => {
   const bob = account({ id: "usr_00000002", username: "bob", role: "user" });
   const patched: Array<{ url: string; body: Record<string, unknown> }> = [];
   await mount({
@@ -282,16 +285,16 @@ it("shows and patches automatic subtitle timing for an account", async () => {
     users: [account(), bob],
     onWrite: (url, body) => {
       patched.push({ url, body });
-      return { ...bob, subtitleAutoSync: body.subtitleAutoSync };
+      return { ...bob, [setting]: body[setting] };
     },
   });
   await editAccount("bob");
-  const toggle = host.querySelector<HTMLInputElement>(`input[aria-label="${en["settings.subtitleAutoSync"]}"]`)!;
+  const toggle = host.querySelector<HTMLInputElement>(`input[aria-label="${en[label]}"]`)!;
   expect(toggle.checked).toBe(false);
-  expect(host.textContent).toContain(en["settings.subtitleAutoSyncHint"]);
+  expect(host.textContent).toContain(en[`${label}Hint`]);
 
-  await clickBox(en["settings.subtitleAutoSync"]);
-  expect(patched).toEqual([{ url: "/api/users/usr_00000002", body: { subtitleAutoSync: true } }]);
+  await clickBox(en[label]);
+  expect(patched).toEqual([{ url: "/api/users/usr_00000002", body: { [setting]: true } }]);
   expect(toggle.checked).toBe(true);
 });
 

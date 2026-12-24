@@ -32,6 +32,7 @@ import { registerCatalogRoutes, type CatalogDeps } from "./catalog.js";
 
 interface Harness {
   base: string;
+  prefs: UserPrefs;
   lookups: Array<{ type: string; id: string; language?: string; artwork?: boolean }>;
   signals: AbortSignal[];
   responseCloses(): number;
@@ -86,7 +87,7 @@ const mount = async (records: AddonRecord[] = [], meta: MetaItem | null = null, 
   internet?: "online" | "offline";
 } = {}): Promise<Harness> => {
   const viewer = options.viewer === undefined ? admin : options.viewer;
-  const prefs = { ...defaultPrefs(), uiLanguage: "cs" as const, ...options.prefs };
+  const prefs: UserPrefs = { ...defaultPrefs(), uiLanguage: "cs" as const, ...options.prefs };
   const lookups: Harness["lookups"] = [];
   const signals: AbortSignal[] = [];
   const store = {
@@ -155,6 +156,7 @@ const mount = async (records: AddonRecord[] = [], meta: MetaItem | null = null, 
   const { port } = server.address() as AddressInfo;
   return {
     base: `http://127.0.0.1:${port}`,
+    prefs,
     lookups,
     signals,
     responseCloses: () => responseCloses,
@@ -2573,6 +2575,54 @@ test("an oversized external subtitle is cancelled at the media text limit and ac
   });
 
   assert.equal(outbound.diagnostics().find((entry) => entry.host === host)?.failures, 1);
+});
+
+const ASS = "[Script Info]\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\pos(1,1)}Žluť\n";
+
+test("a styled subtitle and its plain form cost the addon one download, for an account that wants them", async (t) => {
+  const styledId = externalSubtitle("https://subtitle-styled.example/one.ass");
+  const plainId = externalSubtitle("https://subtitle-styled.example/two.srt");
+  t.after(() => { mediaResources.remove(styledId); mediaResources.remove(plainId); });
+  const harness = await mount();
+  t.after(harness.close);
+  let downloads = 0;
+  const addon = (url: string) => {
+    downloads += 1;
+    return new Response(url.endsWith(".ass") ? ASS : "1\n00:00:01,000 --> 00:00:02,000\nplain\n");
+  };
+  await withStubbedAddons(addon, async () => {
+    await api(harness.base, `/api/subtitle/${styledId}`);
+    await api(harness.base, `/api/subtitle/${styledId}`);
+    assert.equal(downloads, 2, "nothing is held for an account without the setting");
+    assert.equal((await api(harness.base, `/api/subtitle/${styledId}?format=ass`)).status, 406);
+    assert.equal(downloads, 2, "nor is it given the original");
+
+    downloads = 0;
+    harness.prefs.styledSubtitles = true;
+    const [plain, original] = await Promise.all([
+      api(harness.base, `/api/subtitle/${styledId}?offset=1`),
+      api(harness.base, `/api/subtitle/${styledId}?format=ass&offset=1`),
+    ]);
+    assert.equal(await plain.text(), "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nŽluť\n");
+    assert.equal(original.headers.get("content-type"), "text/x-ssa; charset=utf-8");
+    assert.equal(await original.text(), ASS);
+    assert.equal(downloads, 1);
+
+    assert.equal((await api(harness.base, `/api/subtitle/${plainId}?format=ass`)).status, 406);
+    assert.match(await (await api(harness.base, `/api/subtitle/${plainId}`)).text(), /plain/);
+    assert.equal(downloads, 2);
+  });
+});
+
+test("the original of a styled subtitle spells its records the way the renderer reads them", async (t) => {
+  const id = externalSubtitle("https://subtitle-spelling.example/one.ass");
+  t.after(() => mediaResources.remove(id));
+  const harness = await mount();
+  t.after(harness.close);
+  harness.prefs.styledSubtitles = true;
+  await withStubbedAddons(() => new Response(ASS.replace("Format:", " FORMAT:").replace("Dialogue:", "\tdialogue:")), async () => {
+    assert.equal(await (await api(harness.base, `/api/subtitle/${id}?format=ass`)).text(), ASS);
+  });
 });
 
 test("a truncated external subtitle body is accounted as a host failure", async (t) => {

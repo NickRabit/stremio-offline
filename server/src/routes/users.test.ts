@@ -517,6 +517,25 @@ test("automatic subtitle timing refuses non-boolean values before writing", asyn
   assert.equal(harness.store.prefs(BOB).subtitleAutoSync, undefined);
 });
 
+test("an administrator turns styled subtitles on for a child, alone or with the timing", async (t) => {
+  const harness = await mount({ users: [admin, { ...bob, child: true }] });
+  t.after(harness.close);
+
+  const enabled = await api(harness.base, `/api/users/${BOB}`, { method: "PATCH", body: { styledSubtitles: true } });
+  assert.equal(enabled.status, 200);
+  assert.equal((await enabled.json() as { styledSubtitles?: unknown }).styledSubtitles, true);
+  assert.equal(harness.store.prefs(BOB).styledSubtitles, true);
+  assert.equal(harness.store.prefs(BOB).subtitleAutoSync, undefined);
+
+  assert.equal((await api(harness.base, `/api/users/${BOB}`, { method: "PATCH", body: { styledSubtitles: false, subtitleAutoSync: true } })).status, 200);
+  assert.equal(harness.store.prefs(BOB).styledSubtitles, false);
+  assert.equal(harness.store.prefs(BOB).subtitleAutoSync, true);
+
+  const refused = await api(harness.base, `/api/users/${BOB}`, { method: "PATCH", body: { styledSubtitles: "yes" } });
+  assert.equal(refused.status, 400);
+  assert.equal(harness.store.prefs(BOB).styledSubtitles, false);
+});
+
 test("POST /api/users creates an account with the defaults of a new user", async (t) => {
   const harness = await mount();
   t.after(harness.close);

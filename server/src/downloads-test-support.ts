@@ -108,11 +108,11 @@ export const downloadLibrary = (root: string): LibraryRecord => ({
 
 export const queuedFile = (downloads: string, target: string) => path.join(downloads, relativeWithin(LIBRARY_ID, target));
 
-export const tempQueue = async (hooks: ConstructorParameters<typeof DownloadQueue>[4] = {}) => {
+export const tempQueue = async (hooks: ConstructorParameters<typeof DownloadQueue>[4] = {}, parallel = 1) => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "stremio-dl-"));
   const downloads = path.join(directory, "downloads");
   const library = downloadLibrary(downloads);
-  const queue = new DownloadQueue(() => 1, () => 1, path.join(directory, "data"), downloads, {
+  const queue = new DownloadQueue(() => parallel, () => parallel, path.join(directory, "data"), downloads, {
     retryDelay: () => 30,
     stallInitialMs: 5_000,
     stallTransferMs: 5_000,

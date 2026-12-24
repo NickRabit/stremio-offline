@@ -1,6 +1,7 @@
 import { detectLanguage, normalizeLanguage } from "./language.js";
 import { log } from "./logger.js";
 import { ffmpegPath, ffprobePath, runMedia } from "./media-tools.js";
+import { fontAttachments, type FontAttachment } from "./subtitle-fonts.js";
 
 const run = runMedia;
 
@@ -40,6 +41,8 @@ export interface MediaInfo {
   audioTracks: Track[];
   subtitleTracks: Track[];
   chapters?: MediaChapter[];
+  /** The fonts a file with ASS subtitles carries for them. */
+  fonts?: FontAttachment[];
   /** An HLS master offers the same film several times over; these are the absolute stream
    *  indexes of the one rendition the conversion reads. */
   variant?: { video: number; audio?: number };
@@ -56,6 +59,7 @@ interface ProbeStream {
   width?: number;
   height?: number;
   channels?: number;
+  extradata_size?: number;
   disposition?: Record<string, number>;
   tags?: Record<string, string>;
   side_data_list?: Array<Record<string, unknown>>;
@@ -225,6 +229,7 @@ async function inspect(input: string, limits: string[], timeout: number, stage: 
     const subtitleTracks = streams.filter((item) => item.codec_type === "subtitle").map(toTrack)
       .filter((track) => !BITMAP_SUBTITLES.has(track.codec));
     const audio = variant ? variant.audio : streams.find((item) => item.codec_type === "audio");
+    const fonts = subtitleTracks.some((track) => track.codec === "ass") ? fontAttachments(streams) : [];
     const duration = Number(data.format?.duration);
     const bitrate = Number(data.format?.bit_rate);
     return {
@@ -249,6 +254,7 @@ async function inspect(input: string, limits: string[], timeout: number, stage: 
         audio: audio?.codec_name ? { codec: audio.codec_name, channels: audio.channels } : undefined,
         audioTracks, subtitleTracks,
         chapters: chaptersFrom(data.chapters),
+        ...(fonts.length ? { fonts } : {}),
         variant: variant ? { video: variant.video.index!, audio: variant.audio?.index } : undefined,
       },
     };
