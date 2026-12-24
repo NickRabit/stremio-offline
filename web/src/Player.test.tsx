@@ -696,6 +696,79 @@ describe("Player subtitles after a skip back", () => {
   });
 });
 
+describe("Player sound off", () => {
+  const subtitles = [{ subtitleId: "sub-cs", lang: "cs" }, { subtitleId: "sub-en", lang: "en" }];
+  const video = () => host.querySelector<HTMLVideoElement>("video")!;
+  const subtitleSelect = () => host.querySelector<HTMLSelectElement>('select[aria-label="Subtitles"]')!;
+  const press = async (key: string) => {
+    await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })); });
+    await flush();
+  };
+  const turnSubtitlesOff = async () => {
+    await openSettings();
+    await act(async () => { subtitleSelect().value = "off"; subtitleSelect().dispatchEvent(new Event("change", { bubbles: true })); });
+    await flush();
+  };
+  const track = () => host.querySelector("track")?.getAttribute("src") ?? null;
+  beforeEach(() => localStorage.removeItem("player-volume"));
+  afterEach(() => localStorage.removeItem("player-volume"));
+
+  it("mutes with M and with the speaker, and keeps the volume", async () => {
+    await render();
+    await press("m");
+    expect(video().muted).toBe(true);
+    expect(host.querySelector<HTMLInputElement>("input.volume")!.value).toBe("0");
+    await click(host.querySelector('button[aria-label="Unmute"]')!);
+    expect(video().muted).toBe(false);
+    expect(host.querySelector<HTMLInputElement>("input.volume")!.value).toBe("100");
+  });
+
+  it("gives the sound back from a volume pulled down to nothing", async () => {
+    localStorage.setItem("player-volume", "0");
+    await render();
+    await press("m");
+    expect(video().volume).toBe(1);
+    expect(video().muted).toBe(false);
+  });
+
+  it("shows subtitles while muted without changing the choice", async () => {
+    await render({ subtitles, subtitleLanguage: "en" });
+    await turnSubtitlesOff();
+    expect(track()).toBeNull();
+    await press("m");
+    expect(track()).toContain("/api/subtitle/sub-en");
+    expect(subtitleSelect().value).toBe("off");
+    await press("m");
+    expect(track()).toBeNull();
+  });
+
+  it("lets C hide what muting brought up", async () => {
+    await render({ subtitles, subtitleLanguage: "en" });
+    await turnSubtitlesOff();
+    await press("m");
+    await press("c");
+    expect(track()).toBeNull();
+    expect(video().muted).toBe(true);
+  });
+
+  it("brings hidden subtitles back only while muted", async () => {
+    await render({ subtitles, subtitleLanguage: "en" });
+    await press("c");
+    expect(host.querySelector('.player-controls button[aria-label="Show subtitles"]')).not.toBeNull();
+    await press("m");
+    expect(host.querySelector('.player-controls button[aria-label="Hide subtitles"]')).not.toBeNull();
+    await press("m");
+    expect(host.querySelector('.player-controls button[aria-label="Show subtitles"]')).not.toBeNull();
+  });
+
+  it("leaves subtitles alone in a film opened with the volume down", async () => {
+    localStorage.setItem("player-volume", "0");
+    await render({ subtitles, subtitleLanguage: "en" });
+    await turnSubtitlesOff();
+    expect(track()).toBeNull();
+  });
+});
+
 describe("Player subtitle languages", () => {
   const subtitleSelect = () => host.querySelector<HTMLSelectElement>('select[aria-label="Subtitles"]');
   const choose = async (value: string) => {
@@ -2515,7 +2588,7 @@ describe("Player picture zoom", () => {
     await openSettings();
     const picture = host.querySelector("#player-settings-picture")!.closest("section")!;
     const selects = [...picture.querySelectorAll("select")].map((select) => select.getAttribute("aria-label"));
-    expect(selects).toEqual(["Speed", "Quality", "Zoom"]);
+    expect(selects).toEqual(["Speed", "Quality", "Zoom", "Sleep timer"]);
     expect(zoomSelect()!.value).toBe("100");
     expect([...zoomSelect()!.options].map((option) => option.textContent))
       .toEqual(["Zoom: Off", ...[105, 110, 115, 120, 125, 130, 135, 140, 145, 150].map((value) => `Zoom: ${value}%`)]);
@@ -4939,6 +5012,79 @@ describe("Player chapters, segments and next episode", () => {
     await startPlaying();
     await videoAt(3599);
     expect(host.querySelector(".player-up-next")).toBeNull();
+  });
+
+  describe("Sleep timer", () => {
+    let paused = false;
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+      vi.setSystemTime(0);
+      paused = false;
+      vi.spyOn(HTMLMediaElement.prototype, "paused", "get").mockImplementation(() => paused);
+      vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => { paused = true; });
+    });
+    afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
+    /** Starting a source stops the element first, so it plays only from here on. */
+    const playing = async () => { paused = false; await startPlaying(); };
+    const setTimer = async (value: string) => {
+      await openSettings();
+      const select = host.querySelector<HTMLSelectElement>('select[aria-label="Sleep timer"]')!;
+      await act(async () => { select.value = value; select.dispatchEvent(new Event("change", { bubbles: true })); });
+      await flush();
+    };
+    const pass = async (ms: number) => { await act(async () => { vi.advanceTimersByTime(ms); }); await flush(); };
+
+    it("pauses at its time, says so and is over", async () => {
+      await render();
+      await playing();
+      await setTimer("15");
+      expect(host.querySelector(".player-sleep")?.textContent).toContain("Pauses at");
+      await pass(15 * 60_000 - 1_000);
+      expect(paused).toBe(false);
+      await pass(2_000);
+      expect(paused).toBe(true);
+      expect(host.textContent).toContain("The sleep timer paused playback.");
+      expect(host.querySelector(".player-sleep")).toBeNull();
+      await playing();
+      await pass(60_000);
+      expect(paused).toBe(false);
+      expect(host.textContent).not.toContain("The sleep timer paused playback.");
+    });
+
+    it("does not stop a film resumed long after the time ran out on a pause", async () => {
+      await render();
+      await playing();
+      await setTimer("15");
+      expect(paused).toBe(false);
+      await click(host.querySelector(".play-toggle")!);
+      expect(paused).toBe(true);
+      await pass(16 * 60_000);
+      expect(host.querySelector(".player-sleep")).toBeNull();
+      expect(host.textContent).not.toContain("The sleep timer paused playback.");
+    });
+
+    it("stays on for the next episode", async () => {
+      const common = { onNext: vi.fn(async () => true), autoNext: true, upNextAt: "end" as const };
+      await render(common);
+      await playing();
+      await setTimer("15");
+      await rerender({ ...common, stream: addonRow({ sourceId: "addon-2" }) });
+      await playing();
+      expect(paused).toBe(false);
+      await pass(16 * 60_000);
+      expect(paused).toBe(true);
+    });
+
+    it("closes at the end instead of offering the next episode", async () => {
+      const value = await render({ onNext: vi.fn(async () => true), autoNext: true, upNextAt: "30s" });
+      await playing();
+      await setTimer("end");
+      await videoAt(3599);
+      expect(host.querySelector(".player-up-next")).toBeNull();
+      await endVideo();
+      expect(value.onNext).not.toHaveBeenCalled();
+      expect(value.onClose).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe("Still watching", () => {

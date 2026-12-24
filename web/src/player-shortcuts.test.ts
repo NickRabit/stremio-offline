@@ -9,6 +9,7 @@ describe("playerShortcut", () => {
     expect(press("K")).toBe("toggle");
     expect(press("C")).toBe("subtitles");
     expect(press("F")).toBe("fullscreen");
+    expect(press("M")).toBe("mute");
   });
 
   it("reads a Cyrillic or Greek keyboard by the place of the key", () => {

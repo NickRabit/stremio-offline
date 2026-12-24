@@ -213,6 +213,13 @@ the row below **Fill screen**, where LEFT and RIGHT change it a step at a time
 and OK goes round the steps. Each browser and each television keeps its own
 zoom for every later playback; it is off until someone chooses one.
 
+**Sleep timer** (the web and the desktop app, the **Picture** group of the player
+settings) pauses playback after 15 minutes to 2 hours, or closes the player when
+this title ends instead of going on to the next episode. The bottom bar says when.
+The paused screen may then go dark, and the place in the film is kept. The timer
+follows you to the next episode and ends when the player closes; watching
+together has none, because everybody plays by one clock.
+
 **Picture in picture** keeps the film in a small window above other windows while
 you do something else. On the web and the desktop app it is a button in the
 player, shown when the browser supports it.
@@ -305,6 +312,7 @@ A title IntroDB does not know, or an unavailable service, simply shows no button
 | --- | --- |
 | <kbd>Space</kbd> or <kbd>k</kbd> | play / pause |
 | <kbd>←</kbd> <kbd>→</kbd> | ±10 s |
+| <kbd>m</kbd> | sound off / on |
 | <kbd>f</kbd> | fullscreen |
 | <kbd>p</kbd> | picture in picture |
 | <kbd>c</kbd> | hide / show subtitles |
@@ -410,6 +418,13 @@ because they cannot become WebVTT.
 The subtitle icon in the controls (or <kbd>c</kbd>) does not change the track: it
 only stops drawing the text. Playback and conversion keep going, and turning
 subtitles back on is instant, even mid-line.
+
+**Subtitles while the sound is off**: muting the web player with the speaker or
+<kbd>m</kbd>, or pulling its volume down to nothing, shows subtitles that are hidden
+or off until the sound is back; <kbd>c</kbd> hides them again. Hidden subtitles come
+back as they were. With subtitles off it uses one from an addon in your subtitle
+language, your second one or the spoken one; tracks inside the file are not started,
+because that would interrupt the film. Your own choice of subtitles does not change.
 
 **Subtitles after a skip back** (Settings, on by default, per account): with
 subtitles off or hidden, a skip back of up to 30 seconds shows subtitles for

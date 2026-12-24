@@ -2,7 +2,7 @@ import { enterPlayerFullscreen, exitPlayerFullscreen, playerIsFullscreen, suppor
 import { exitPictureInPicture, inPictureInPicture, nativeVideoPresentation, pictureInPictureFacts, pictureInPictureSupported, togglePictureInPicture } from "./player-presentation";
 import type Hls from "hls.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
-import { AudioLines, Captions, CaptionsOff, Check, ChevronDown, ChevronLeft, ChevronRight, Download, HardDrive, ListVideo, Star, Gauge, Maximize, Minimize, Pause, PictureInPicture2, Play, RectangleHorizontal, RotateCcw, RotateCw, Settings, SlidersHorizontal, SkipBack, SkipForward, Tv, Users, Volume2, X, ZoomIn } from "lucide-react";
+import { AudioLines, Captions, CaptionsOff, Check, ChevronDown, ChevronLeft, ChevronRight, Download, HardDrive, ListVideo, Star, Gauge, Maximize, Minimize, Pause, PictureInPicture2, Play, RectangleHorizontal, RotateCcw, RotateCw, Settings, SlidersHorizontal, SkipBack, SkipForward, Tv, Users, Volume2, Moon, VolumeX, X, ZoomIn } from "lucide-react";
 import { ApiError, api, describeError, guardChildRequest, subtitleUrl } from "./api";
 import { useChildMode } from "./child-mode";
 import { useDialogFocus } from "./dialog-focus";
@@ -14,6 +14,7 @@ import { releaseMediaElement, AHEAD_CATCHUP_MS, hlsPlayerConfig, ignoreHlsErrorD
 import { clampVolume, readVolume, writeVolume } from "./player-volume";
 import { formatZoom, parseZoom, readZoom, writeZoom, ZOOMS, type Zoom } from "./player-zoom";
 import { playerShortcut } from "./player-shortcuts";
+import { parseSleep, SLEEP_MINUTES, sleepValue, type Sleep } from "./player-sleep";
 import { applySpeed, formatSpeed, parseSpeed, readSpeed, SPEEDS, stepSpeed, writeSpeed, type Speed } from "./player-speed";
 import { bindMediaSession, claimMediaSession, clearMediaSession, mediaPositionState, mediaSession, ownsMediaSession, releaseMediaSession, setMediaMetadata } from "./player-media-session";
 import { PlaybackWakeLock, screenWakeLock } from "./playback-wake-lock";
@@ -286,6 +287,14 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   const [pictureFilled, setPictureFilled] = useState(false);
   const [browserFullscreen, setBrowserFullscreen] = useState(false);
   const [volume, setVolume] = useState(readVolume);
+  const [muted, setMuted] = useState(false);
+  const loudVolumeRef = useRef(volume || 1);
+  if (volume > 0) loudVolumeRef.current = volume;
+  const silent = muted || volume === 0;
+  /** The sound went off during this film: subtitles that are off or hidden show until it is back. */
+  const [quiet, setQuiet] = useState(false);
+  const [sleep, setSleep] = useState<Sleep>(null);
+  const [slept, setSlept] = useState(false);
   const [ownSpeed, setSpeedState] = useState<Speed>(() => readSpeed());
   const speed: Speed = party ? 1 : ownSpeed;
   const [soundPrefs, setSoundPrefs] = useState<SoundPrefs>(() => readSound());
@@ -452,7 +461,9 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     const video = videoRef.current;
     if (!video) return;
     video.volume = volume;
+    video.muted = muted;
     const remember = () => {
+      setMuted(video.muted);
       setVolume((current) => {
         const next = clampVolume(video.volume);
         if (Math.abs(next - current) < 0.001) return current;
@@ -462,7 +473,26 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     };
     video.addEventListener("volumechange", remember);
     return () => video.removeEventListener("volumechange", remember);
-  }, [open, volume]);
+  }, [open, volume, muted]);
+
+  // A film opened with the volume already down says nothing about subtitles; turning it down does.
+  const wasSilentRef = useRef<boolean | null>(null);
+  useEffect(() => {
+    if (!open) {
+      wasSilentRef.current = null;
+      setMuted(false);
+      setQuiet(false);
+      return;
+    }
+    if (!silent) setQuiet(false);
+    else if (wasSilentRef.current === false) setQuiet(true);
+    wasSilentRef.current = silent;
+  }, [open, silent]);
+  const toggleMuted = () => {
+    if (!silent) { setMuted(true); return; }
+    setMuted(false);
+    if (volume === 0) { setVolume(loudVolumeRef.current); writeVolume(loudVolumeRef.current); }
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -786,7 +816,9 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     if (subtitleValue === "off" && !session?.sidecarUrl && replaySubtitle) return "addon";
     return "none";
   };
-  const replayAddonSubtitle = replay !== null && replaySource() === "addon" ? replaySubtitle : null;
+  const quietReveals = quiet && replaySource() !== "none";
+  const subtitlesOut = subtitlesHidden && !quietReveals;
+  const replayAddonSubtitle = (replay !== null || quiet) && replaySource() === "addon" ? replaySubtitle : null;
   const shownAddonSubtitle = replayAddonSubtitle ?? addonSubtitle;
   const [failedSubtitle, setFailedSubtitle] = useState<string | null>(null);
   const autoSyncIdentity = session && shownAddonSubtitle && stream?.localPath
@@ -960,7 +992,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
 
   // A replay's own addon track loads as soon as it is armed, but shows only for the replayed part.
   viewerSubtitlesHiddenRef.current = subtitlesHidden;
-  const effectiveHidden = (subtitlesHidden || replayAddonSubtitle !== null) && !replayShowing(replay, time);
+  const effectiveHidden = (subtitlesHidden || replayAddonSubtitle !== null) && !quiet && !replayShowing(replay, time);
   useEffect(() => {
     subtitlesHiddenRef.current = effectiveHidden;
     applySubtitleVisibilityRef.current?.();
@@ -2060,6 +2092,12 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
 
   nudgeSubtitlesRef.current = nudgeSubtitles;
 
+  const toggleSubtitles = () => {
+    updateReplay(null);
+    setQuiet(false);
+    if (!quietReveals) setSubtitlesHidden((value) => !value);
+  };
+
   const chooseSubtitle = async (value: string) => {
     if (value === "more") return;
     autoSubtitleRef.current = false;
@@ -2067,6 +2105,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     // the chosen track shows up right away and turning subtitles off clears the crossed icon.
     pendingSubtitleRef.current = null;
     updateReplay(null);
+    setQuiet(false);
     setSubtitlesHidden(false);
     if (value.startsWith("embedded:")) { setAddonSubtitle(null); await changeSubtitle(Number(value.slice(9))); return; }
     if (session?.subtitleTrack !== null && session !== null) await changeSubtitle(null);
@@ -2714,13 +2753,47 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     void video.play().catch(() => undefined);
   };
 
+  /** The timer's moment. A film that is just starting or moving elsewhere would play on after the
+   *  pause, so it is let to settle first; one that is already standing needs nothing. */
+  const sleepNow = () => {
+    const video = videoRef.current;
+    if (!video || advancingRef.current || !sessionRef.current || seekInFlightRef.current || recoveryInFlightRef.current) {
+      if (playbackFailed) setSleep(null);
+      return;
+    }
+    if (video.ended) { setSleep(null); closePlayer(); return; }
+    if (video.paused) {
+      if (!buffering || userPausedRef.current || stillAsk || playbackFailed) setSleep(null);
+      return;
+    }
+    setSleep(null);
+    if (upNext) dismissNext();
+    setUserPaused(true);
+    userPausedRef.current = true;
+    video.pause();
+    setSlept(true);
+    revealControls();
+  };
+  const sleepNowRef = useRef(sleepNow);
+  sleepNowRef.current = sleepNow;
+  const sleepAt = sleep !== null && sleep !== "end" ? sleep.at : null;
+  useEffect(() => {
+    if (!open || sleepAt === null) return;
+    const check = () => { if (Date.now() >= sleepAt) sleepNowRef.current(); };
+    const timer = window.setInterval(check, 1_000);
+    return () => window.clearInterval(timer);
+  }, [open, sleepAt]);
+  // Everybody in a party plays by one clock, so one member's timer has no say in it.
+  const together = Boolean(party);
+  useEffect(() => { if (!open || together) { setSleep(null); setSlept(false); } }, [open, together]);
+
   const finishPlayback = () => {
     if (party) {
       if (onNext) offerNext();
       else if (!party.next) leaveParty(true);
       return;
     }
-    if (!onNext || !autoNext) return closePlayer();
+    if (sleep === "end" || !onNext || !autoNext) return closePlayer();
     offerNext();
   };
 
@@ -2818,7 +2891,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       if (shortcut === "toggle") { event.preventDefault(); toggle(); }
       else if (shortcut === "back") { event.preventDefault(); skipBackRef.current(10); }
       else if (shortcut === "forward") { event.preventDefault(); void goTo(steppedFrom() + 10); }
-      else if (shortcut === "subtitles") { event.preventDefault(); updateReplay(null); setSubtitlesHidden((value) => !value); }
+      else if (shortcut === "subtitles") { event.preventDefault(); toggleSubtitles(); }
+      else if (shortcut === "mute") { event.preventDefault(); if (!event.repeat) toggleMuted(); }
       else if (shortcut === "slower") { event.preventDefault(); setSpeed(stepSpeed(speedRef.current, -1)); }
       else if (shortcut === "faster") { event.preventDefault(); setSpeed(stepSpeed(speedRef.current, 1)); }
       else if (shortcut === "subtitlesEarlier") { event.preventDefault(); nudgeSubtitlesRef.current(-SUBTITLE_DELAY_STEP_S); }
@@ -2832,7 +2906,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, time, duration, browserFullscreen, settingsOpen, settingsView, sourcesOpen, stillAsk, partyOpen]);
+  }, [open, time, duration, browserFullscreen, settingsOpen, settingsView, sourcesOpen, stillAsk, partyOpen, silent, volume, quietReveals]);
 
   const [partyNotice, setPartyNotice] = useState("");
   useEffect(() => {
@@ -2967,6 +3041,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
             return;
           }
           setPaused(false);
+          setSlept(false);
           if (actedOutside(false)) toggle();
           // A failed seek or track change leaves the lock off. Playing again means it recovered.
           setPlaybackFailed(false);
@@ -2999,7 +3074,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
             autoSkippedRef.current.add(currentSegment.kind);
             void seekTo(currentSegment.range.end);
           }
-          if (nextPoint !== undefined && onNext && (autoNext || party)
+          if (nextPoint !== undefined && onNext && (autoNext || party) && sleep !== "end"
             && previousPosition < nextPoint && absolute >= nextPoint
             && !pausedRef.current && !upNext && !stillAsk && !thresholdDismissedRef.current) {
             offerNext();
@@ -3105,9 +3180,10 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       }}>{t(SKIP_KEY[segment.kind])}</button>}
     </div>
     <div ref={bottomRef} className="player-bottom">
-      {((chapterIndex >= 0 && chapters) || endAt !== null || speed !== 1) && <div className="player-meta" aria-live="off">
+      {((chapterIndex >= 0 && chapters) || endAt !== null || speed !== 1 || sleep !== null) && <div className="player-meta" aria-live="off">
         {chapterIndex >= 0 && chapters && <div className="player-chapter">{chapterLabel(chapters, chapterIndex)}</div>}
         {speed !== 1 && <span className="player-speed">{formatSpeed(speed)}</span>}
+        {sleep !== null && <span className="player-sleep"><Moon /> {sleep === "end" ? t("player.sleepsAtEnd") : t("player.sleepsAt", { time: formatTimeOfDay(sleep.at) })}</span>}
         {endAt !== null && <span className="player-ends-at">{t("player.endsAt", { time: formatTimeOfDay(endAt) })}</span>}
       </div>}
       <div className="timeline">
@@ -3128,11 +3204,11 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
           <button className="seek-step" onClick={() => void goTo(steppedFrom() + 10)}>10 <RotateCw /></button>
         </div>
         {onNext && <button className="next-episode" disabled={nextBusy} aria-label={t("player.nextEpisode")} title={t("player.nextEpisodeTitle", { title: nextTitle ?? "" })} onClick={() => void onNext()}><SkipForward /></button>}
-        <Volume2 />
-        <input aria-label={t("player.volume")} className="volume" type="range" min="0" max="100" value={Math.round(volume * 100)}
-          onChange={(event) => { const next = clampVolume(Number(event.target.value) / 100); setVolume(next); writeVolume(next); }} />
+        <button className="player-mute" aria-label={t(silent ? "player.unmute" : "player.mute")} title={`${t(silent ? "player.unmute" : "player.mute")} (M)`} aria-pressed={silent} onClick={toggleMuted}>{silent ? <VolumeX /> : <Volume2 />}</button>
+        <input aria-label={t("player.volume")} className="volume" type="range" min="0" max="100" value={muted ? 0 : Math.round(volume * 100)}
+          onChange={(event) => { const next = clampVolume(Number(event.target.value) / 100); setMuted(false); setVolume(next); writeVolume(next); }} />
 
-        {((session?.subtitleTracks.length ?? 0) > 0 || addonSubtitles.length > 0 || session?.sidecarUrl) && <button disabled={subtitleValue === "off" && !session?.sidecarUrl} aria-label={subtitlesHidden ? t("player.showSubtitles") : t("player.hideSubtitles")} title={subtitlesHidden ? t("player.showSubtitlesKey") : t("player.hideSubtitlesKey")} aria-pressed={!subtitlesHidden} onClick={() => { updateReplay(null); setSubtitlesHidden(!subtitlesHidden); }}>{subtitlesHidden ? <CaptionsOff /> : <Captions />}</button>}
+        {((session?.subtitleTracks.length ?? 0) > 0 || addonSubtitles.length > 0 || session?.sidecarUrl) && <button disabled={subtitleValue === "off" && !session?.sidecarUrl && !quietReveals} aria-label={subtitlesOut ? t("player.showSubtitles") : t("player.hideSubtitles")} title={subtitlesOut ? t("player.showSubtitlesKey") : t("player.hideSubtitlesKey")} aria-pressed={!subtitlesOut} onClick={toggleSubtitles}>{subtitlesOut ? <CaptionsOff /> : <Captions />}</button>}
         <div className="player-view-controls">
           <button className="player-fill-toggle" aria-label={t("player.fillScreen")} title={t("player.fillScreen")} aria-pressed={pictureFilled} onClick={() => setPictureFilled(!pictureFilled)}><RectangleHorizontal /></button>
           {sources && <button className="player-action player-sources-toggle" aria-label={t("sources.heading")} title={t("sources.heading")} aria-expanded={sourcesOpen} aria-controls="player-sources" onClick={() => sourcesOpen ? setSourcesOpen(false) : openSources()}><ListVideo /> <span>{t("sources.heading")}</span></button>}
@@ -3151,6 +3227,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     {party && seat.touchNeeded && <button type="button" className="player-party-touch primary" onClick={seat.touched}><Play/> {t("party.touch")}</button>}
     {partyOpen && party && <PartyPanel otherCut={Boolean(seat.otherCut)} onClose={() => setPartyOpen(false)} onLeave={() => leaveParty(false)}/>}
     {fullscreenUnavailable && <div className="fullscreen-notice" role="status">{t("player.fullscreenUnavailable")}</div>}
+    {slept && <div className="fullscreen-notice" role="status">{t("player.slept")}</div>}
     {sound.waiting && <div className="fullscreen-notice player-sound-notice" role="status">
       <span>{t("player.soundWaiting")}</span>
       <button type="button" onClick={sound.activate}>{t("player.soundWaitingAction")}</button>
@@ -3218,6 +3295,14 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
               {ZOOMS.map((value) => <option key={value} value={value}>{value === 100 ? `${t("player.zoom")}: ${t("player.zoomOff")}` : `${t("player.zoom")}: ${formatZoom(value)}`}</option>)}
             </select>
           </label>
+          <label className="track-picker" title={t("player.sleepNote")}>
+            <Moon />
+            <select aria-label={t("player.sleep")} value={sleepValue(sleep)} disabled={Boolean(party)} onChange={(event) => setSleep(parseSleep(event.target.value, Date.now()))}>
+              <option value="off">{`${t("player.sleep")}: ${t("player.sleepOff")}`}</option>
+              {SLEEP_MINUTES.map((minutes) => <option key={minutes} value={minutes}>{`${t("player.sleep")}: ${t("player.sleepMinutes", { minutes })}`}</option>)}
+              <option value="end">{`${t("player.sleep")}: ${t("player.sleepEnd")}`}</option>
+            </select>
+          </label>
         </section>
         <section className="player-settings-group player-sound" aria-labelledby="player-sound-heading">
           <strong id="player-sound-heading">{t("player.sound")}</strong>
@@ -3256,11 +3341,11 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
         {((session?.subtitleTracks.length ?? 0) > 0 || addonSubtitles.length > 0 || subtitleValue !== "off" || Boolean(session?.sidecarUrl)) && <section className="player-settings-group" aria-labelledby="player-settings-subtitles">
           <strong id="player-settings-subtitles">{t("player.subtitles")}</strong>
           {((session?.subtitleTracks.length ?? 0) > 0 || addonSubtitles.length > 0) && <div className="track-picker">
-            <button className={`picker-toggle${subtitlesHidden ? " off" : ""}`} disabled={subtitleValue === "off"}
-              onClick={() => { updateReplay(null); setSubtitlesHidden(!subtitlesHidden); }}
-              title={subtitleValue === "off" ? t("player.subtitles") : subtitlesHidden ? t("player.showSubtitlesKey") : t("player.hideSubtitlesKey")}
-              aria-pressed={!subtitlesHidden} aria-label={subtitlesHidden ? t("player.showSubtitles") : t("player.hideSubtitles")}>
-              {subtitlesHidden ? <CaptionsOff /> : <Captions />}
+            <button className={`picker-toggle${subtitlesOut ? " off" : ""}`} disabled={subtitleValue === "off" && !quietReveals}
+              onClick={toggleSubtitles}
+              title={subtitleValue === "off" && !quietReveals ? t("player.subtitles") : subtitlesOut ? t("player.showSubtitlesKey") : t("player.hideSubtitlesKey")}
+              aria-pressed={!subtitlesOut} aria-label={subtitlesOut ? t("player.showSubtitles") : t("player.hideSubtitles")}>
+              {subtitlesOut ? <CaptionsOff /> : <Captions />}
             </button>
             <select aria-label={t("player.subtitles")} value={subtitleValue} onChange={(event) => {
               if (event.target.value === "more") setAllSubtitleLanguages(true);
