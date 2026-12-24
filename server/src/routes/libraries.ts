@@ -6,7 +6,7 @@ import { artworks } from "../artwork-cache.js";
 import { mayDownloadToLibrary } from "../downloads.js";
 import { AppError } from "../errors.js";
 import { existingFolder, folderEntries } from "../folder-access.js";
-import { activeDeparted, automaticMetadataEnabled, carveOuts, DEPARTED_MAX, departedIdIn, isInside, rootForms, libraryPath, newLibraryId, parseLibraryPath, posixBase, readsNfo, sameFile, toPosix, visibleLibraries, type LibraryRecord, type RootGrant } from "../libraries.js";
+import { activeDeparted, automaticMetadataEnabled, carveOuts, DEPARTED_MAX, departedIdIn, isInside, rootForms, libraryPath, newLibraryId, parseLibraryPath, posixBase, readsNfo, writesNfo, sameFile, toPosix, visibleLibraries, type LibraryRecord, type RootGrant } from "../libraries.js";
 import { asLibraryType, checkLibraryRemoval, checkLibraryRoot, checkRerootItems, checkRerootPaths, libraryFlag, libraryRootTaken, withLibraryRootLock } from "../library-admin.js";
 import { grantingRoot, insideGrant } from "../library-grants.js";
 import { listVideos, type WalkBudget } from "../library.js";
@@ -29,6 +29,8 @@ export interface LibrariesDeps extends RouteContext {
   /** Drops the automatic scanner's fingerprint for one library, so its next eligible check
    *  runs even when its files did not change. */
   invalidateAutoScan(libraryId: string): void;
+  /** Has the library's own NFO files compared with its matches soon. */
+  markNfo(libraryId: string): void;
   invalidateLibrary(): void;
   libraryGrants(): RootGrant[];
   libraryStats(read?: { stale?: boolean }): Promise<Map<string, { titles: number; files: number; bytes: number }>>;
@@ -53,7 +55,7 @@ export interface LibrariesDeps extends RouteContext {
 const runUnlocked = <T,>(work: () => Promise<T>): Promise<T> => work();
 
 export function registerLibrariesRoutes(app: express.Application, deps: LibrariesDeps): void {
-  const { store, currentUser, grantRows, healthOf, invalidateAutoScan, invalidateLibrary, libraryGrants, libraryStats, libraryView, pauseIncompatibleLibraryJobs, progressOf, refreshLibraryHealth, libraryProbe, metaStore, seen, fingerprints, libraryOps, libraryUnits, activeDownloadTargets, libraryItemsBusy, stopContentAccess } = deps;
+  const { store, currentUser, grantRows, healthOf, invalidateAutoScan, invalidateLibrary, libraryGrants, libraryStats, libraryView, markNfo, pauseIncompatibleLibraryJobs, progressOf, refreshLibraryHealth, libraryProbe, metaStore, seen, fingerprints, libraryOps, libraryUnits, activeDownloadTargets, libraryItemsBusy, stopContentAccess } = deps;
 
   /** The same check the module makes, raised as the failure the interface renders. */
   async function requireLibraryRoot(value: unknown, opts: { create?: boolean; fresh?: boolean; exceptId?: string } = {}): Promise<string> {
@@ -100,6 +102,9 @@ export function registerLibrariesRoutes(app: express.Application, deps: Librarie
     if (req.body?.readNfo !== undefined && typeof req.body.readNfo !== "boolean") {
       throw new AppError("The NFO switch has to be true or false.", "err.invalidRequest", 400);
     }
+    if (req.body?.writeNfo !== undefined && typeof req.body.writeNfo !== "boolean") {
+      throw new AppError("The NFO switch has to be true or false.", "err.invalidRequest", 400);
+    }
     // The accounts of another library, copied in the same write that creates this one: read
     // from the state the write lands on, so a grant removed from the source meanwhile is not
     // handed back, and the source's dormant entries travel with it like any other.
@@ -144,6 +149,7 @@ export function registerLibrariesRoutes(app: express.Application, deps: Librarie
       // On unless the request says otherwise, which is also what an absent field means.
       autoScanMetadata: req.body?.autoScanMetadata !== false,
       ...(req.body?.readNfo === true ? { readNfo: true } : {}),
+      ...(req.body?.writeNfo === true ? { writeNfo: true } : {}),
     };
     // Probing the folder takes long enough for the gate's answer to go stale.
     // The folder is checked afresh under the root lock, right before the write: every create,
@@ -180,6 +186,7 @@ export function registerLibrariesRoutes(app: express.Application, deps: Librarie
     // this folder must not decide that its first automatic check has nothing to do.
     invalidateAutoScan(library.id);
     await refreshLibraryHealth();
+    markNfo(library.id);
     if (resumedId) log("INFO", "Library added again, it keeps what it remembered", { library: library.id, root: library.root, type });
     else log("INFO", "Library created", { library: library.id, root: library.root, type });
     // Creating a library is administrator-only, so the caller is one by the time this answers.
@@ -357,6 +364,10 @@ export function registerLibrariesRoutes(app: express.Application, deps: Librarie
       if (typeof req.body.readNfo !== "boolean") throw new AppError("The NFO switch has to be true or false.", "err.invalidRequest", 400);
       patch.readNfo = req.body.readNfo;
     }
+    if (req.body?.writeNfo !== undefined) {
+      if (typeof req.body.writeNfo !== "boolean") throw new AppError("The NFO switch has to be true or false.", "err.invalidRequest", 400);
+      patch.writeNfo = req.body.writeNfo;
+    }
     if (req.body?.mosaic !== undefined) patch.mosaic = req.body.mosaic !== false;
     if (req.body?.showInContinueWatching !== undefined) patch.showInContinueWatching = req.body.showInContinueWatching !== false;
     if (req.body?.showOnHome !== undefined) patch.showOnHome = req.body.showOnHome !== false;
@@ -486,6 +497,7 @@ export function registerLibrariesRoutes(app: express.Application, deps: Librarie
       invalidateAutoScan(after.id);
     }
     await refreshLibraryHealth();
+    if (walkChanged || !writesNfo(before)) markNfo(after.id);
     const stats = await libraryStats({ stale: true });
     log("INFO", "Library updated", { library: after.id, root: after.root, type: after.type, enabled: after.enabled });
     // As with the create above: only an administrator reaches this route.

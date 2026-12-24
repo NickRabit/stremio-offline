@@ -12,6 +12,8 @@ import { LibraryMetaStore } from "./library-meta-store.js";
 import { titleUnits, type LibraryMetaRecord, type TitleUnit } from "./library-match.js";
 import { buildSplitPlan } from "./library-split.js";
 import { LibrarySeenStore } from "./library-seen.js";
+import { NfoWriter } from "./library-nfo-write.js";
+import { renderOwnNfo } from "./library-nfo-own.js";
 import { parseLibraryPath, type LibraryRecord } from "./libraries.js";
 import type { UserData } from "./users.js";
 
@@ -36,6 +38,7 @@ const harness = (options: {
   progressOf?: LibraryActionDeps["progressOf"];
   carveOuts?: ReadonlySet<string>;
   units?: TitleUnit[] | (() => TitleUnit[]);
+  nfo?: LibraryActionDeps["nfo"];
 } = {}) => {
   const calls = {
     relocate: [] as Array<{ from: string; to: string; pin: boolean; unit?: string }>,
@@ -89,6 +92,7 @@ const harness = (options: {
         calls.seenMoves.push({ libraryId, from, toLibraryId, to });
       },
     },
+    nfo: options.nfo ?? { videoGone: async () => undefined, emptyFolder: async () => undefined, mark: () => undefined },
     setLibraryOpsWriting: () => undefined,
   };
   return { actions: createLibraryActions(deps), calls };
@@ -977,6 +981,44 @@ test("deleting a video prunes its empty parents and keeps a custom poster", asyn
     assert.equal(await exists(path.join(root, "Films/Show")), true);
     assert.deepEqual(await readFile(path.join(root, "Films/Show/poster.jpg")), poster);
     assert.equal(await exists(root), true);
+  });
+});
+
+test("our own NFO files go with a deleted or moved video and do not keep its folder", async () => {
+  const film = renderOwnNfo({ kind: "movie", provider: "imdb", id: "tt0113277" });
+  const show = renderOwnNfo({ kind: "series", provider: "imdb", id: "tt5753856" });
+  const marked: string[] = [];
+  const withNfo = (files: string[], run: Parameters<typeof withRoot>[1]) => withRoot(files, async (root, _actions, calls) => {
+    for (const file of files) {
+      if (file.endsWith("own.nfo") || file.endsWith("tvshow.nfo")) await writeFile(path.join(root, file), file.endsWith("tvshow.nfo") ? show : film);
+    }
+    const writer = new NfoWriter({
+      library: () => ({ ...library, root }), units: async () => [], records: () => ({}), quiet: () => true,
+      reserve: async () => () => undefined, written: () => undefined,
+      locate: (key) => ({ root, absolute: path.join(root, parseLibraryPath(key)!.relative), excluded: [] }),
+    });
+    const { actions } = harness({ libraries: () => [{ ...library, root }], nfo: {
+      videoGone: (key) => writer.videoGone(key), emptyFolder: (key) => writer.emptyFolder(key), mark: (id) => { marked.push(id!); },
+    } });
+    await run(root, actions, calls);
+  });
+
+  await withNfo(["Dark/Season 1/S01E01.mkv", "Dark/tvshow.nfo", "Other/film.mkv"], async (root, actions) => {
+    await actions.deleteLibraryItem(`${LIBRARY_ID}/Dark/Season 1/S01E01.mkv`);
+    assert.deepEqual(await readdir(root), ["Other"]);
+    assert.deepEqual(marked.splice(0), [LIBRARY_ID]);
+  });
+  await withNfo(["Heat/own.mkv", "Heat/own.nfo", "Drama/film.mkv"], async (root, actions) => {
+    await actions.transferLibraryItem(`${LIBRARY_ID}/Heat/own.mkv`, `${LIBRARY_ID}/Drama`, true);
+    assert.deepEqual((await readdir(path.join(root, "Heat"))).sort(), ["own.mkv", "own.nfo"], "a copy leaves the original as it was");
+    await rm(path.join(root, "Drama/own.mkv"));
+    await actions.transferLibraryItem(`${LIBRARY_ID}/Heat/own.mkv`, `${LIBRARY_ID}/Drama`);
+    assert.deepEqual(await readdir(root), ["Drama"]);
+    assert.deepEqual((await readdir(path.join(root, "Drama"))).sort(), ["film.mkv", "own.mkv"]);
+  });
+  await withNfo(["Heat/Heat.mkv", "Heat/Heat.nfo"], async (root, actions) => {
+    await actions.deleteLibraryItem(`${LIBRARY_ID}/Heat/Heat.mkv`);
+    assert.deepEqual(await readdir(path.join(root, "Heat")), ["Heat.nfo"], "somebody else's file keeps its folder");
   });
 });
 

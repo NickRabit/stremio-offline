@@ -74,6 +74,8 @@ interface RenameRecoveryDeps {
   artworks: Pick<ArtworkCache, "dirOf" | "file" | "written" | "flush">;
   store: { flush(): Promise<void> };
   invalidateLibrary(): void;
+  /** Called once a rename has landed, also one finished after a restart. It must not fail. */
+  renamed?(from: string, to: string): Promise<void>;
 }
 
 interface StoredIntent {
@@ -276,6 +278,7 @@ export class LibraryRenameRecovery {
         }
         try {
           await this.recover(record);
+          await this.deps.renamed?.(record.intent.from, record.intent.to);
           await this.remove(record.intent.operationId);
         } catch (error) {
           log("ERROR", "A rename intent is left unresolved for inspection", {
@@ -334,6 +337,7 @@ export class LibraryRenameRecovery {
       await this.persist(intent, [this.fileFor(intent.operationId)]);
       this.records.set(intent.operationId, { intent, files: [this.fileFor(intent.operationId)] });
       await this.recover(this.records.get(intent.operationId)!);
+      await this.deps.renamed?.(intent.from, intent.to);
       await this.remove(intent.operationId);
     });
   }

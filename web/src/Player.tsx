@@ -2636,8 +2636,11 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     setSourceFailure("");
     sources.onOpen();
     setPartyOpen(false);
+    sourceOpeningsRef.current += 1;
     setSourcesOpen(true);
   };
+  /** How many times the panel was opened: a switch closes only the panel it was chosen in. */
+  const sourceOpeningsRef = useRef(0);
   const canSwitchSource = Boolean(sources);
   useEffect(() => {
     if (!buffering || !canSwitchSource) return;
@@ -2659,9 +2662,10 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     setSourceBusy(next.sourceId);
     setSourceFailure("");
     switchedRef.current = { row: next, at, renewed: false };
+    const opening = sourceOpeningsRef.current;
     try {
       await sources.onSwitch(next, at);
-      setSourcesOpen(false);
+      if (sourceOpeningsRef.current === opening) setSourcesOpen(false);
     } catch (error) {
       setSourceFailure(describeError(error));
     } finally { setSourceBusy(null); }

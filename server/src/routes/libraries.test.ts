@@ -28,6 +28,7 @@ interface Harness {
   viewed: Array<{ id: string; health: LibraryHealth; stats: { titles: number; files: number; bytes: number }; admin: boolean; canDownload: boolean }>;
   enqueued: unknown[];
   invalidated: string[];
+  marked: string[];
   walkInvalidations: () => number;
   /** Whether each stats read accepted a held walk. */
   statReads: boolean[];
@@ -77,6 +78,7 @@ const mount = async (
   const viewed: Harness["viewed"] = [];
   const enqueued: unknown[] = [];
   const invalidated: string[] = [];
+  const marked: string[] = [];
   let walkInvalidations = 0;
   const statReads: boolean[] = [];
   const seenForgotten: string[] = [];
@@ -125,6 +127,7 @@ const mount = async (
     grantRows: async () => mergeGrants(env, state.grants).map((grant) => ({ ...grant, writable: true })),
     healthOf: (record) => ({ unreachable: record.id === "alpha", readOnly: record.id === "beta", realRoot: record.root, caseInsensitive: false }),
     invalidateAutoScan: (libraryId) => { invalidated.push(libraryId); },
+    markNfo: (libraryId) => { marked.push(libraryId); },
     invalidateLibrary: () => { walkInvalidations += 1; },
     libraryGrants: () => mergeGrants(env, state.grants),
     libraryStats: async (read) => { statReads.push(read?.stale === true); return stats; },
@@ -170,6 +173,7 @@ const mount = async (
     viewed,
     enqueued,
     invalidated,
+    marked,
     walkInvalidations: () => walkInvalidations,
     statReads,
     queuePauses,
@@ -707,6 +711,27 @@ test("the NFO switch is off until asked for, and moving it makes the library be 
   assert.equal((await api(harness.base, "/api/libraries", { method: "POST", body: { name: "Shows", type: "series", root: shows } })).status, 201);
   assert.equal(harness.stored().at(-1)!.readNfo, undefined);
   assert.equal((await api(harness.base, "/api/libraries", { method: "POST", body: { name: "Bad", type: "series", root: shows, readNfo: 1 } })).status, 400);
+});
+
+test("the switch that writes NFO files is a boolean of its own and has the library looked at once it is on", async (t) => {
+  const { root, films } = await grantedRoot("nfo-write");
+  const harness = await mount([library("alpha", 0)], [{ path: root, source: "env", grantedAt: "2024-01-01T00:00:00.000Z" }]);
+  t.after(async () => { await harness.close(); await rm(root, { recursive: true, force: true }); });
+  const patch = async (body: Record<string, unknown>) => (await api(harness.base, "/api/libraries/alpha", { method: "PATCH", body })).status;
+
+  assert.equal(await patch({ writeNfo: "yes" }), 400);
+  assert.equal(harness.stored()[0]!.writeNfo, undefined);
+  assert.equal(await patch({ writeNfo: true }), 200);
+  assert.equal(harness.stored()[0]!.writeNfo, true);
+  assert.equal(harness.stored()[0]!.readNfo, undefined, "reading is another decision");
+  assert.deepEqual(harness.marked, ["alpha"]);
+  assert.equal(harness.walkInvalidations(), 0);
+  assert.equal(await patch({ name: "Renamed" }), 200);
+  assert.deepEqual(harness.marked, ["alpha"], "a new name is no reason to look");
+
+  assert.equal((await api(harness.base, "/api/libraries", { method: "POST", body: { name: "Bad", type: "movie", root: films, writeNfo: 1 } })).status, 400);
+  assert.equal((await api(harness.base, "/api/libraries", { method: "POST", body: { name: "Films", type: "movie", root: films, writeNfo: true } })).status, 201);
+  assert.equal(harness.stored().at(-1)!.writeNfo, true);
 });
 
 test("PATCH /api/libraries/:id persists the automatic metadata switch and invalidates it when it moves", async (t) => {

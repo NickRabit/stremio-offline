@@ -225,8 +225,8 @@ it("creates a new films folder fresh with its grants in one request, then defaul
   ]);
 });
 
-it("hands the reading of NFO files down to a library it creates", async () => {
-  await open(planOf({ children: [seriesChild], items: [item({ key: "mov", label: "Movie", kind: "movie" })] }), parent({ readNfo: true }), (url, init) => {
+it("hands the reading and writing of NFO files down to a library it creates", async () => {
+  await open(planOf({ children: [seriesChild], items: [item({ key: "mov", label: "Movie", kind: "movie" })] }), parent({ readNfo: true, writeNfo: true }), (url, init) => {
     if (url === "/api/libraries" && init?.method === "POST") return json(createdLibrary("lib_created", "Films"), 201);
     if (String(url).startsWith("/api/libraries/") && init?.method === "PATCH") return json(parent());
     if (url === "/api/library/ops" && init?.method === "POST") return json({ id: "job_1" });
@@ -237,7 +237,7 @@ it("hands the reading of NFO files down to a library it creates", async () => {
   await click(t("split.next"));
   await click(t("split.start"));
   await flushUntil(() => mutating().some((call) => call.url === "/api/libraries"));
-  expect(mutating()[0]?.body).toMatchObject({ readNfo: true });
+  expect(mutating()[0]?.body).toMatchObject({ readNfo: true, writeNfo: true });
 });
 
 it("chunks 1201 movable items of one kind into three move requests", async () => {
