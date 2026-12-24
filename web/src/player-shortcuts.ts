@@ -1,12 +1,12 @@
 export type PlayerShortcut =
   | "toggle" | "back" | "forward" | "subtitles" | "slower" | "faster"
-  | "subtitlesEarlier" | "subtitlesLater" | "fullscreen" | "pip";
+  | "subtitlesEarlier" | "subtitlesLater" | "fullscreen" | "pip" | "mute";
 
 type Press = Pick<KeyboardEvent, "key" | "code" | "shiftKey" | "ctrlKey" | "metaKey" | "altKey" | "isComposing">;
 
 const KEYS: Record<string, PlayerShortcut> = {
   " ": "toggle", k: "toggle", ArrowLeft: "back", ArrowRight: "forward", c: "subtitles", t: "subtitles",
-  f: "fullscreen", p: "pip", "<": "slower", ">": "faster", ",": "subtitlesEarlier", ".": "subtitlesLater",
+  f: "fullscreen", p: "pip", m: "mute", "<": "slower", ">": "faster", ",": "subtitlesEarlier", ".": "subtitlesLater",
 };
 
 /** A layout without Latin letters (Cyrillic, Greek) is read by the place of the key. */
