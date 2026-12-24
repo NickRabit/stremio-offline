@@ -75,6 +75,19 @@ describe("HomeLayoutSettings", () => {
     expect(labels()).toHaveLength(2);
   });
 
+  it("puts a switch back when the server refused the change", async () => {
+    vi.spyOn(api, "updateSettings").mockRejectedValue(new Error("disk full"));
+    await render();
+    const first = () => host.querySelector<HTMLInputElement>(".home-layout-switch input")!;
+    expect(first().checked).toBe(true);
+    homeLayout.mockRejectedValue(new Error("offline"));
+    await act(async () => { first().click(); });
+    expect(first().checked).toBe(false);
+    await flushSave();
+    expect(first().checked).toBe(true);
+    expect(host.textContent).not.toContain("could not be loaded");
+  });
+
   it("shows the because row's built-in label", async () => {
     homeLayout.mockResolvedValueOnce({
       rows: [
