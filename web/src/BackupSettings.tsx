@@ -6,7 +6,8 @@ import { useDialogFocus } from "./dialog-focus";
 import { useDialogViewport } from "./dialog-viewport";
 import { localeTag, t } from "./i18n";
 import { bytes, SettingControl, SettingsSectionHead } from "./settings-ui";
-import type { BackupSchedule, InstanceBackupStatus } from "./types";
+import { SettingsImportDialog } from "./SettingsImportDialog";
+import type { BackupSchedule, InstanceBackupStatus, SettingsImportPreview } from "./types";
 
 const RUNNING_POLL_MS = 2_000;
 const PASSWORD_MIN = 8;
@@ -100,6 +101,8 @@ export function SettingsBackupSection({ onImported, onNotify, onError }: {
   const [kind, setKind] = useState<ExportKind>("plain");
   const [password, setPassword] = useState("");
   const [asked, setAsked] = useState<{ error: string; answer(password?: string): void } | null>(null);
+  const [reviewed, setReviewed] = useState<{ preview: SettingsImportPreview; answer(go: boolean): void } | null>(null);
+  const [reading, setReading] = useState(false);
   const here = useRef(true);
   useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
 
@@ -125,12 +128,35 @@ export function SettingsBackupSection({ onImported, onNotify, onError }: {
     finally { setBusy(false); }
   };
 
-  const restore = (backup: unknown) => onImported(backup).catch(async (error: unknown) => {
+  const review = async (backup: unknown): Promise<SettingsImportPreview | null> => {
+    setReading(true);
+    const preview = await api.previewSettingsImport(backup).catch((error: unknown) => {
+      // A server older than the preview still gets the plain question.
+      if (error instanceof ApiError && error.status === 404) return undefined;
+      throw error;
+    }).finally(() => setReading(false));
+    if (!here.current) return null;
+    if (!preview) {
+      return await askConfirm(t("settings.importConfirm"), t("settings.import"))
+        ? { settings: [], addons: { added: [], removed: [], changed: [], reordered: false }, missing: [], newRules: 0 } : null;
+    }
+    return new Promise((resolve) => {
+      setReviewed({ preview, answer: (go) => { setReviewed(null); resolve(go ? preview : null); } });
+    });
+  };
+  /** `null` means the person looked and left it. */
+  const restore = async (backup: unknown) => {
+    const preview = await review(backup);
+    return preview && apply(backup, preview.missing.join(", "));
+  };
+  const apply = (backup: unknown, leftOut: string) => onImported(backup).catch(async (error: unknown) => {
     // One dead addon must not hold everything else back; without it is still the person's call.
     if (!(error instanceof ApiError) || error.messageKey !== "err.backupAddonLoad") throw error;
+    const addons = String(error.vars?.addons ?? "");
+    if (addons && addons === leftOut) return onImported(backup, true);
     // Somebody who has gone elsewhere is told, not asked over another page.
     if (!here.current) throw error;
-    if (!await askConfirm(t("settings.importWithoutConfirm", { addons: String(error.vars?.addons ?? "") }), t("settings.import"), false)) throw error;
+    if (!await askConfirm(t("settings.importWithoutConfirm", { addons }), t("settings.import"), false)) throw error;
     return onImported(backup, true);
   });
   const askPassword = (error: string) => new Promise<string | undefined>((resolve) => {
@@ -153,7 +179,6 @@ export function SettingsBackupSection({ onImported, onNotify, onError }: {
   const importSettings = async (file?: File) => {
     if (!file) return;
     if (importInput.current) importInput.current.value = "";
-    if (!await askConfirm(t("settings.importConfirm"), t("settings.import"))) return;
     setBusy(true);
     try {
       let backup: unknown;
@@ -185,6 +210,8 @@ export function SettingsBackupSection({ onImported, onNotify, onError }: {
       <button disabled={busy} onClick={() => importInput.current?.click()}><Upload/> {t("settings.import")}</button>
       <input ref={importInput} className="file-input" type="file" accept="application/json,.json" aria-label={t("settings.pickBackup")} onChange={(event) => void importSettings(event.target.files?.[0])}/>
     </div>
+    {reading && <p role="status">{t("settings.importPreviewReading")}</p>}
+    {reviewed && <SettingsImportDialog preview={reviewed.preview} onClose={() => reviewed.answer(false)} onImport={() => reviewed.answer(true)}/>}
     {asked && <BackupPasswordDialog key={asked.error} error={asked.error} onClose={() => asked.answer()} onSubmit={(given) => asked.answer(given)}/>}
   </section>;
 }

@@ -863,7 +863,7 @@ const ADMIN_ONLY = new Set([
   "POST /security/bans", "DELETE /security/bans/:id",
   "POST /security/exceptions", "DELETE /security/exceptions/:id",
   "DELETE /security/locks/:userId",
-  "GET /settings/export", "POST /settings/export", "POST /settings/import",
+  "GET /settings/export", "POST /settings/export", "POST /settings/import", "POST /settings/import/preview",
   "GET /backups", "PATCH /backups", "POST /backups",
   "GET /notifications/admin", "PATCH /notifications/admin",
   // Libraries and their curation.

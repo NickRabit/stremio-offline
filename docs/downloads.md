@@ -567,8 +567,13 @@ your libraries, names of lists and filters, and the names and addresses of media
 servers are left out as well. The domain of each addon stays, because that is usually
 what the question is about. Look through the file before you post it anyway.
 
-Import replaces the current configuration and re-checks every manifest before
-saving.
+**Import settings** first shows what the file would change here: which settings, which
+addons come, go or get another setup, and what happens to your media servers. It names
+the settings but not their values, because some of them are secrets. Nothing is written
+until you confirm. An addon that doesn't answer is listed there and left out if you go on.
+
+The import then replaces the current configuration, and checks every manifest again
+before saving.
 
 ## Queue browsing
 

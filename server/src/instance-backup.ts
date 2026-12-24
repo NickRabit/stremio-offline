@@ -54,6 +54,8 @@ export interface InstanceBackupsOptions {
   flush(): Promise<unknown>;
   /** Runs between two writes of the state file, so the secrets it names are the ones copied. */
   betweenStateWrites(work: () => Promise<void>): Promise<void>;
+  /** A scheduled backup failed; `after` is the newest good one this server knows of. */
+  onScheduledFailure?(after: string | undefined): Promise<void>;
   now?: () => number;
   copyDatabase?: typeof backupDatabase;
   freeBytes?: (folder: string) => Promise<number>;
@@ -131,6 +133,7 @@ async function copyOne(from: string, to: string): Promise<number> {
 export class InstanceBackups {
   private current: Promise<InstanceBackup> | undefined;
   private failedAt: string | undefined;
+  private newest: string | undefined;
   private readonly stopping = new AbortController();
   private readonly now: () => number;
 
@@ -186,9 +189,20 @@ export class InstanceBackups {
     const schedule = this.options.schedule();
     if (schedule === "off") return;
     // A clock set back leaves backups from the future; they say nothing about the last one.
-    const newest = (await this.list()).find((backup) => !this.fromFuture(backup));
-    if (newest && this.now() - Date.parse(newest.createdAt) < EVERY[schedule] - SLACK_MS) return;
-    await this.create(signal);
+    try {
+      const newest = (await this.list()).find((backup) => !this.fromFuture(backup));
+      this.newest = newest?.name;
+      if (newest && this.now() - Date.parse(newest.createdAt) < EVERY[schedule] - SLACK_MS) return;
+      this.newest = (await this.create(signal)).name;
+    } catch (error) {
+      if (!signal?.aborted && !this.stopping.signal.aborted) {
+        this.failedAt = new Date(this.now()).toISOString();
+        await this.options.onScheduledFailure?.(this.newest).catch((reason: unknown) => {
+          log("WARN", "The failed backup could not be announced", { reason: reasonOf(reason) });
+        });
+      }
+      throw error;
+    }
   }
 
   /** Takes a backup now. One already running is joined rather than doubled. */

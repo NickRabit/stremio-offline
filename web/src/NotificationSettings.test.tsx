@@ -42,6 +42,7 @@ const defaultEvents = (): Record<NotificationKind, boolean> => ({
   "follow.attention": false,
   "queue.finished": false,
   "queue.halted": false,
+  "backup.failed": false,
   "queue.resumed": false,
   "security.admins": false,
   "security.twoFactorWeakened": false,

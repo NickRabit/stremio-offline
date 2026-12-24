@@ -1393,6 +1393,8 @@ export class Store {
     this.chain = write.catch(() => undefined);
     return write;
   }
+  /** What a change would do, tried on a copy: nothing is kept and nothing is written. */
+  rehearse<T>(work: (state: State) => T): T { return work(structuredClone(this.state)); }
   /** Applies a change in memory after the writes already queued and writes it once within
    *  `maxDelayMs`. A crash can lose up to that delay for a position whose playback has not ended. */
   async updateLater(mutator: (state: State) => void, maxDelayMs = 60_000): Promise<void> {

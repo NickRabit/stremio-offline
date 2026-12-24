@@ -706,17 +706,25 @@ describe("SettingsPage search and external opens", () => {
       await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); await new Promise((done) => setTimeout(done, 20)); });
     };
     const onImported = vi.fn(async (_backup: unknown, skipMissing?: boolean) => { if (!skipMissing) throw refusal; return undefined; });
+    const base = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => String(input).includes("/api/settings/import/preview")
+      ? Promise.resolve(json({ settings: [], addons: { added: [], removed: [], changed: [], reordered: false }, missing: [], newRules: 0 }))
+      : base(input)));
+    const pickAndImport = async () => {
+      await pick();
+      await act(async () => { document.querySelector<HTMLButtonElement>('.import-preview footer .primary')!.click(); await new Promise((done) => setTimeout(done, 20)); });
+    };
     const confirmMock = vi.fn(() => true);
     vi.stubGlobal("confirm", confirmMock);
     await render({}, false, "admin", sourceProfiles, null, {}, null, onImported);
     await selectTab(en["settings.section.backup"]);
-    await pick();
+    await pickAndImport();
     expect(confirmMock).toHaveBeenLastCalledWith(expect.stringContaining("addon.example"));
     expect(onImported.mock.calls.map((call) => call[1])).toEqual([undefined, true]);
 
     onImported.mockClear();
-    confirmMock.mockImplementationOnce(() => true).mockImplementationOnce(() => false);
-    await pick();
+    confirmMock.mockImplementationOnce(() => false);
+    await pickAndImport();
     expect(onImported.mock.calls.map((call) => call[1])).toEqual([undefined]);
 
     // The answer comes after the page was left: nothing is asked over the next one.
@@ -724,10 +732,10 @@ describe("SettingsPage search and external opens", () => {
     confirmMock.mockClear();
     let refuse!: (error: unknown) => void;
     onImported.mockImplementationOnce(() => new Promise((_, reject) => { refuse = reject; }));
-    await pick();
+    await pickAndImport();
     await act(async () => { root.render(null); });
     await act(async () => { refuse(refusal); await Promise.resolve(); });
-    expect(confirmMock).toHaveBeenCalledTimes(1);
+    expect(confirmMock).not.toHaveBeenCalled();
     expect(onImported).toHaveBeenCalledTimes(1);
   });
 

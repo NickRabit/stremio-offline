@@ -3712,6 +3712,9 @@ button.dl-chip.dl-limit:hover{border-color:var(--accent)}
 :where(.two-factor-card,.two-factor-inline) label:not(.login-remember){display:grid;gap:6px}
 .desktop-recovery-card{width:min(520px,100%)}
 .device-dialog{width:min(520px,100%)}
+.import-preview .dialog-body p{margin:0;line-height:1.5;overflow-wrap:anywhere}
+.import-preview .dialog-body h3{margin:0 0 4px;font-size:1rem}
+.import-preview .dialog-body ul{margin:0;padding-left:20px;line-height:1.55;color:var(--muted);overflow-wrap:anywhere}
 .device-list-dialog{width:min(680px,100%)}
 .device-section{scroll-margin-top:100px}
 .device-load-failed{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}

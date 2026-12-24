@@ -224,6 +224,7 @@ import { connectivity } from "./connectivity.js";
 import { PathReservations, queuedItemPaths, reservationPause } from "./path-reservations.js";
 import { createLibraryPathBusy, createLibraryPathsBusy, libraryWriting, type LibraryBusyDeps } from "./library-busy.js";
 import { NotificationStore } from "./notifications/store.js";
+import { createBackupNotifier } from "./notifications/backup-events.js";
 import { createQueueNotifier } from "./notifications/queue-events.js";
 import { createFollowNotifier } from "./notifications/follow-events.js";
 import { SecurityNotifier } from "./notifications/security-events.js";
@@ -2126,6 +2127,7 @@ const instanceBackups = new InstanceBackups({
     await metaStore.flushAll();
   },
   betweenStateWrites: (work) => store.betweenWrites(work),
+  onScheduledFailure: createBackupNotifier({ database, store: notifications, users: () => store.users() }),
 });
 const maintenance = createMaintenance({
   tasks: [

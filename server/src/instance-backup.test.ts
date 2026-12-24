@@ -295,3 +295,36 @@ test("a disk that is nearly full is refused before anything is written", async (
   await assert.rejects(backups.create(), (error) => messageKeyOf(error) === "err.backupSpace");
   assert.deepEqual(await readdir(folder), []);
 });
+
+test("a scheduled failure is announced with the last good backup, a manual or stopped one is not", async (t) => {
+  let broken = false;
+  const told: Array<string | undefined> = [];
+  const { backups, clock } = await setup(t, {
+    freeBytes: async () => broken ? 0 : Number.MAX_SAFE_INTEGER,
+    onScheduledFailure: async (after) => { told.push(after); throw new Error("the outbox is full too"); },
+  });
+  broken = true;
+  await assert.rejects(backups.create());
+  assert.deepEqual(told, []);
+  await assert.rejects(backups.runIfDue(), /free space/);
+  assert.deepEqual(told, [undefined]);
+
+  broken = false;
+  await backups.runIfDue();
+  const good = (await backups.list())[0]!.name;
+  clock.now += 8 * 24 * HOUR;
+  broken = true;
+  await assert.rejects(backups.runIfDue());
+  assert.deepEqual(told, [undefined, good]);
+  await assert.rejects(backups.runIfDue(AbortSignal.abort()));
+  assert.equal(told.length, 2);
+});
+
+test("a backup folder that cannot be read counts as a failed backup", async (t) => {
+  const told: Array<string | undefined> = [];
+  const { backups, folder } = await setup(t, { onScheduledFailure: async (after) => { told.push(after); } });
+  await writeFile(folder, "not a folder");
+  await assert.rejects(backups.runIfDue());
+  assert.equal(told.length, 1);
+  assert.ok((await backups.status()).failedAt);
+});
