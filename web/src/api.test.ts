@@ -56,6 +56,11 @@ describe("request", () => {
     expect(networkAway()).toBe(true);
   });
 
+  it("rejects a source list whose addon did not answer", async () => {
+    fetchMock.mockResolvedValue(new Response("[]", { status: 200, headers: { "content-type": "application/json", "x-source-failed": "1" } }));
+    await expect(api.streams("movie", "tt1", "down")).rejects.toMatchObject({ code: "SOURCE_FAILED" });
+  });
+
   it("tolerates a response mock whose headers have no get method", async () => {
     fetchMock.mockResolvedValue({ ok: true, status: 204, headers: {}, json: async () => ({}) } as Response);
     await expect(api.addons()).resolves.toBeUndefined();

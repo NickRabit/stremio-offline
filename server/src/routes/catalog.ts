@@ -643,7 +643,9 @@ export function registerCatalogRoutes(app: express.Application, deps: CatalogDep
             { signal: disconnect.signal },
           ).catch(() => null)
         : Promise.resolve(null);
-      const items = await streams(inOrder(req, "streams"), type, id, req.query.addon ? String(req.query.addon) : undefined, true, disconnect.signal);
+      const addonKey = req.query.addon ? String(req.query.addon) : undefined;
+      let addonFailed = false;
+      const items = await streams(inOrder(req, "streams"), type, id, addonKey, true, disconnect.signal, undefined, () => { addonFailed = true; });
       if (disconnect.signal.aborted) return;
       const metaLanguage = titleLanguage((await titleMeta)?.language);
       if (disconnect.signal.aborted) return;
@@ -672,6 +674,8 @@ export function registerCatalogRoutes(app: express.Application, deps: CatalogDep
         return facts === undefined ? [] : [[candidate.sourceId, facts] as const];
       }));
       const listed = mediaResources.listing(items, owner);
+      // A header, not an error status: TV apps already installed read the empty list.
+      if (addonKey && addonFailed) res.setHeader("x-source-failed", "1");
       res.setHeader("x-network", requestIsAway(req, store) ? "away" : "home");
       res.setHeader("cache-control", "private, no-store").json(listed.map((stream, index) => {
         const candidate = candidates[index];

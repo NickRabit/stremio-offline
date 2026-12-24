@@ -1188,6 +1188,15 @@ describe("title detail from the catalogue", () => {
     } finally { delete settings.catalogOpen; }
   });
 
+  it("says in the full detail that an addon failed, not only in the side panel", async () => {
+    addonStreamReply = () => new Response("[]", { status: 200, headers: { "content-type": "application/json", "x-source-failed": "1" } });
+    await openCatalog();
+    await act(async () => { host.querySelector<HTMLButtonElement>(".poster-card")!.click(); });
+    await until(() => host.querySelector(".detail-panel .no-sources button") !== null);
+    await openHeatDetail();
+    await until(() => host.querySelector(".view-title-detail .remote-error button") !== null);
+  });
+
   it("keeps the grid's pictures when the full detail is opened from the side panel", async () => {
     useListedCover();
     await openHeatDetail();
