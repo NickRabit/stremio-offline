@@ -221,15 +221,53 @@ describe("FollowingPage", () => {
   });
 
   it("takes the calendar and its month back when Forward returns to the page", async () => {
+    fetchMock.mockImplementation(async (url: string) => json(String(url).includes("calendar-feed") ? { token: null } : { items: [], undated: [] }));
     await render([]);
     await clickTab("Calendar");
     await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Next month"]')!.click(); });
+    await vi.waitFor(() => expect(host.querySelector(".following-panel")!.textContent).not.toContain("Loading"));
     const month = host.querySelector(".following-panel")!.textContent;
     const place = readPlace();
     await act(async () => { root.render(null); });
     await render([]);
     await act(async () => { showPlace(place); });
-    expect(host.querySelector(".following-panel")!.textContent).toBe(month);
+    await vi.waitFor(() => expect(host.querySelector(".following-panel")!.textContent).toBe(month));
+  });
+
+  it("does not call another month empty before it was read, and keeps the rows of this one when a re-read fails", async () => {
+    const today = localDay(new Date());
+    const rows = { items: [{ followId: "f1", type: "series", metaId: "tt1", name: "Show", videoId: "v1", season: 1, episode: 2, title: "Pilot", released: `${today}T12:00:00.000Z`, state: "released" }], undated: [] };
+    let calendar: () => Promise<Response> = async () => json(rows);
+    fetchMock.mockImplementation((url: string) => /follows\/calendar\?/.test(String(url)) ? calendar() : Promise.resolve(json({ token: null })));
+    const panel = () => host.querySelector(".following-day-panel")!.textContent!;
+    await render([]);
+    await clickTab("Calendar");
+    await vi.waitFor(() => expect(panel()).toContain("Show"));
+
+    calendar = async () => json({ error: "away" }, 500);
+    await render([], { covered: true });
+    await render([], { covered: false });
+    await act(async () => { await Promise.resolve(); });
+    expect(panel()).toContain("Show");
+    expect(host.querySelector(".empty")).toBeNull();
+
+    let land = (_: Response) => undefined as void;
+    calendar = () => new Promise<Response>((resolve) => { land = resolve; });
+    await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Next month"]')!.click(); });
+    expect(panel()).toContain("Loading");
+    await act(async () => { land(json({ items: [], undated: [] })); });
+    await vi.waitFor(() => expect(panel()).not.toContain("Loading"));
+  });
+
+  it("never offers a new calendar link while it is not known whether one exists", async () => {
+    fetchMock.mockImplementation(async (url: string) => String(url).includes("calendar-feed") ? json({ error: "away" }, 500) : json({ items: [], undated: [] }));
+    await render([]);
+    await clickTab("Calendar");
+    const button = () => host.querySelector<HTMLButtonElement>(".following-feed button")!;
+    await vi.waitFor(() => expect(button().textContent).toBe("Try again"));
+    fetchMock.mockImplementation(async (url: string) => json(String(url).includes("calendar-feed") ? { token: "tok" } : { items: [], undated: [] }));
+    await act(async () => { button().click(); });
+    await vi.waitFor(() => expect(host.querySelector<HTMLInputElement>(".following-feed-url")?.value).toContain("tok"));
   });
 
   it("moves a month just turned to on its first episode, but keeps a day that was chosen", async () => {
