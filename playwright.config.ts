@@ -66,7 +66,7 @@ export default defineConfig({
     },
     {
       name: "safari-seek",
-      testMatch: /player-seek-(resume|cancel|keyframe)\.spec\.ts/,
+      testMatch: /player-(seek-(resume|cancel|keyframe)|styled-subtitles)\.spec\.ts/,
       dependencies: ["setup"],
       use: { ...devices["Desktop Safari"], storageState },
     },

@@ -105,6 +105,25 @@ vi.mock("./hls-loader", async (importOriginal) => {
   };
 });
 
+const assMock = vi.hoisted(() => {
+  interface Options { host: HTMLElement; track: string; fonts: Uint8Array[]; sourceTime: (time: number) => number; onDrawn: () => void; onFailed: (reason: string) => void }
+  class FakeAssCanvas {
+    tracks: string[];
+    hidden = false;
+    destroyed = false;
+    retired = 0;
+    constructor(readonly options: Options) { this.tracks = [options.track]; mock.layers.push(this); }
+    setTrack(track: string) { this.tracks.push(track); }
+    setHidden(hidden: boolean) { this.hidden = hidden; }
+    redraw() {}
+    retire() { this.retired += 1; }
+    destroy() { this.destroyed = true; }
+  }
+  const mock = { FakeAssCanvas, layers: [] as FakeAssCanvas[], supported: false };
+  return mock;
+});
+vi.mock("./ass-canvas", () => ({ AssCanvas: assMock.FakeAssCanvas, styledSubtitlesSupported: () => assMock.supported }));
+
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const rights = (over: Partial<RemoteCapabilities> = {}): RemoteCapabilities => ({
@@ -5773,5 +5792,209 @@ describe("Player media session", () => {
 
     expect(host.querySelector("video")).not.toBeNull();
     expect(host.querySelector(".player-error")).toBeNull();
+  });
+});
+
+describe("Player styled subtitles", () => {
+  const CUE = "A plain line";
+  let asked: string[];
+  let original: string | null;
+  let broken: boolean;
+  let fontsHeld: Promise<void> | undefined;
+  let pipElement: Element | null;
+
+  beforeEach(() => {
+    assMock.layers.length = 0;
+    assMock.supported = true;
+    asked = [];
+    broken = false;
+    fontsHeld = undefined;
+    original = "[Script Info]\n[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Sign\n";
+    pipElement = null;
+    const plain = fetch;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (!/sidecar\.ass|format=ass|\/font\//.test(url)) return plain(input, init);
+      asked.push(url);
+      if (fontsHeld && url.includes("/font/")) return fontsHeld.then(() => new Response(new Uint8Array([0, 1, 0, 0])));
+      if (broken) return Promise.resolve(new Response(null, { status: 500 }));
+      if (url.includes("/font/1")) return Promise.resolve(new Response(null, { status: 404 }));
+      if (url.includes("/font/")) return Promise.resolve(new Response(new Uint8Array([0, 1, 0, 0])));
+      return Promise.resolve(original === null ? new Response(null, { status: 406 }) : new Response(original));
+    }));
+    const track = { mode: "showing", activeCues: [{ text: CUE }], addEventListener() {}, removeEventListener() {} };
+    Object.defineProperty(HTMLTrackElement.prototype, "track", { configurable: true, get: () => track });
+    Object.defineProperty(HTMLMediaElement.prototype, "textTracks", {
+      configurable: true, get: () => Object.assign([track], { addEventListener() {}, removeEventListener() {} }),
+    });
+    Object.defineProperty(document, "pictureInPictureElement", { configurable: true, get: () => pipElement });
+  });
+  afterEach(() => {
+    assMock.supported = false;
+    Reflect.deleteProperty(document, "pictureInPictureElement");
+  });
+
+  const inside = (over: Record<string, unknown> = {}) => sidecarSession({ styled: { fonts: 2 }, ...over });
+  const beside: Subtitle = { subtitleId: "sub-1", lang: "en" } as Subtitle;
+  const layer = () => assMock.layers.at(-1)!;
+  const plainText = () => host.querySelector(".player-subtitles")?.textContent ?? null;
+  const drawn = async () => { await act(async () => { layer().options.onDrawn(); }); await flush(); };
+  const tellPresentation = async (event: string) => {
+    await act(async () => { host.querySelector("video")!.dispatchEvent(new Event(event)); });
+    await flush();
+  };
+
+  it("asks for nothing new while the setting is off or the browser cannot draw", async () => {
+    sessionShape = inside();
+    await render();
+    await settle();
+    expect(playbackPosts[0]!.capabilities).not.toHaveProperty("styledSubtitles");
+    assMock.supported = false;
+    await act(async () => { root.unmount(); });
+    root = createRoot(host);
+    await render({ styledSubtitles: true });
+    await settle();
+    expect(playbackPosts[1]!.capabilities).not.toHaveProperty("styledSubtitles");
+    expect(asked).toEqual([]);
+    expect(assMock.layers).toEqual([]);
+    expect(plainText()).toBe(CUE);
+  });
+
+  it("keeps the plain text until the styled track is drawn, with the fonts that could be had", async () => {
+    sessionShape = inside();
+    await render({ styledSubtitles: true });
+    await settle();
+    expect(playbackPosts[0]!.capabilities).toMatchObject({ styledSubtitles: true });
+    expect(asked).toEqual([
+      "/api/playback/sess1/sidecar.ass?revision=old&offset=0.000",
+      "/api/playback/sess1/font/0", "/api/playback/sess1/font/1",
+    ]);
+    expect(layer().tracks).toEqual([original]);
+    expect(layer().options.fonts).toEqual([new Uint8Array([0, 1, 0, 0])]);
+    expect(plainText()).toBe(CUE);
+    await drawn();
+    expect(plainText()).toBeNull();
+    expect(host.querySelector("track")).not.toBeNull();
+  });
+
+  it("draws against the clock of the film where a copied picture starts early", async () => {
+    sessionShape = inside({
+      mode: "remux", url: "/api/playback/sess1/1/master.m3u8", playlist: true, offset: 607, streamStart: 600,
+      sidecarUrl: "/api/playback/sess1/sidecar.vtt?revision=old&offset=607.000",
+    });
+    await render({ styledSubtitles: true });
+    await settle();
+    expect(layer().options.sourceTime(10)).toBeCloseTo(610, 3);
+    await openSettings();
+    const later = [...host.querySelectorAll<HTMLButtonElement>(".subtitle-delay button")][1]!;
+    await click(later);
+    await click(later);
+    expect(layer().options.sourceTime(10)).toBeCloseTo(609.5, 3);
+    expect(assMock.layers).toHaveLength(1);
+  });
+
+  it("gives way to the browser's own text in picture in picture and comes back", async () => {
+    sessionShape = inside();
+    await render({ styledSubtitles: true });
+    await settle();
+    await drawn();
+    pipElement = host.querySelector("video");
+    await tellPresentation("enterpictureinpicture");
+    expect(layer().hidden).toBe(true);
+    expect(host.querySelector("track")!.track.mode).toBe("showing");
+    pipElement = null;
+    await tellPresentation("leavepictureinpicture");
+    expect(layer().hidden).toBe(false);
+    expect(plainText()).toBeNull();
+    expect(assMock.layers).toHaveLength(1);
+  });
+
+  it("stays with plain text and says so once when the renderer fails", async () => {
+    sessionShape = inside();
+    await render({ styledSubtitles: true });
+    await settle();
+    await drawn();
+    await act(async () => { layer().options.onFailed("blocked"); });
+    await settle();
+    expect(plainText()).toBe(CUE);
+    expect(clientLogs.filter((entry) => entry.message?.includes("gave way"))).toHaveLength(1);
+    expect(assMock.layers).toHaveLength(1);
+    expect(layer().destroyed).toBe(true);
+  });
+
+  const later = async (condition: () => boolean) => {
+    for (let pass = 0; pass < 80 && !condition(); pass += 1) await act(async () => { await new Promise((done) => setTimeout(done, 50)); });
+    expect(condition()).toBe(true);
+  };
+  it("goes back to the plain text while a longer track cannot be had, and to styling once it can", async () => {
+    sidecarCoverage = 10;
+    sessionShape = inside();
+    await render({ styledSubtitles: true });
+    await settle();
+    await drawn();
+    expect(plainText()).toBeNull();
+    broken = true;
+    sidecarDone = true;
+    await later(() => layer().retired === 1);
+    expect(plainText()).toBe(CUE);
+
+    broken = false;
+    await later(() => layer().tracks.length === 2);
+    await drawn();
+    expect(plainText()).toBeNull();
+    expect(assMock.layers).toHaveLength(1);
+    expect(clientLogs.filter((entry) => entry.message?.includes("gave way"))).toEqual([]);
+  });
+
+  it("does not start with a track that was outdated while its fonts were loading", async () => {
+    sidecarCoverage = 10;
+    sessionShape = inside();
+    let release!: () => void;
+    fontsHeld = new Promise((done) => { release = done; });
+    await render({ styledSubtitles: true });
+    await settle();
+    broken = true;
+    sidecarDone = true;
+    await later(() => asked.filter((url) => url.includes("sidecar.ass")).length === 2);
+    release();
+    await settle();
+    expect(assMock.layers).toEqual([]);
+    expect(plainText()).toBe(CUE);
+
+    broken = false;
+    await later(() => assMock.layers.length === 1);
+    expect(layer().options.fonts).toHaveLength(2);
+  });
+
+  it("asks a subtitle beside the film once whether it is ASS and leaves the rest alone", async () => {
+    original = null;
+    await render({ styledSubtitles: true, subtitles: [beside] });
+    await settle();
+    expect(asked).toEqual(["/api/subtitle/sub-1?format=ass&lang=en"]);
+    expect(assMock.layers).toEqual([]);
+    expect(clientLogs.filter((entry) => entry.message?.includes("gave way"))).toEqual([]);
+    expect(plainText()).toBe(CUE);
+  });
+
+  it("draws an ASS file beside the film, hides it with the subtitles and lets go on close", async () => {
+    await render({ styledSubtitles: true, subtitles: [beside] });
+    await settle();
+    await drawn();
+    expect(plainText()).toBeNull();
+    await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "c", bubbles: true })); });
+    expect(layer().hidden).toBe(true);
+    await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "c", bubbles: true })); });
+    expect(layer().hidden).toBe(false);
+    expect(asked).toHaveLength(1);
+    await rerender({ open: false, styledSubtitles: true, subtitles: [beside] });
+    expect(layer().destroyed).toBe(true);
+  });
+
+  it("leaves a script without a font to the system's own", async () => {
+    original = "[Script Info]\n[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,看板\n";
+    await render({ styledSubtitles: true, subtitles: [beside] });
+    await settle();
+    expect(assMock.layers).toEqual([]);
+    expect(plainText()).toBe(CUE);
   });
 });

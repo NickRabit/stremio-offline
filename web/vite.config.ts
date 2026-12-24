@@ -82,6 +82,9 @@ export default defineConfig({
   // it, and these targets also keep the -webkit-/-moz- prefixes the stylesheet writes on purpose.
   // The desktop renderer runs in Electron's current Chromium and keeps the default.
   build: { outDir: "dist", emptyOutDir: true, target: ["es2020", "chrome87", "firefox78", "safari14"] },
+  // The renderer of ASS subtitles brings a lookup in Google Fonts; nothing here may reach it.
+  resolve: { alias: { "lfa-ponyfill": fileURLToPath(new URL("./src/no-remote-fonts.ts", import.meta.url)) } },
+  worker: { format: "es" },
   server: { proxy: { "/api": "http://localhost:8080" } },
   define: { "process.env": "{}", global: "globalThis", __APP_VERSION__: JSON.stringify(appVersion) },
   test: {

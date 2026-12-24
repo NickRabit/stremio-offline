@@ -115,7 +115,7 @@ test("a legacy lazy source stays selected when its partial cleanup is denied", a
       const video = queuedFile(downloads, `${job.target}.part`);
       const subtitle = path.join(
         path.dirname(queuedFile(downloads, job.target)),
-        `${path.basename(job.target, path.extname(job.target))}.cs.vtt.part`,
+        `${path.basename(job.target)}.cs.part`,
       );
       return existsSync(video) && statSync(video).size === partialSize && existsSync(subtitle);
     });
@@ -124,7 +124,7 @@ test("a legacy lazy source stays selected when its partial cleanup is denied", a
     const videoPart = `${originalFile}.part`;
     const subtitlePart = path.join(
       path.dirname(originalFile),
-      `${path.basename(originalFile, path.extname(originalFile))}.cs.vtt.part`,
+      `${path.basename(originalFile)}.cs.part`,
     );
     await writeFile(originalFile, "foreign destination");
     firstBody.release();
@@ -192,7 +192,7 @@ test("a subtitle-only cleanup failure prevents legacy source failover", async ()
   const { directory, queue, downloads } = await tempQueue({
     unlinkFile: async (file) => {
       cleanupAttempts.push(file);
-      if (file.endsWith(".vtt.part")) throw Object.assign(new Error("denied"), { code: "EACCES" });
+      if (file.endsWith(".cs.part")) throw Object.assign(new Error("denied"), { code: "EACCES" });
       await unlink(file);
     },
   });
@@ -272,7 +272,7 @@ test("legacy lazy failover treats missing partials as already cleaned up", async
       const target = queuedFile(downloads, job.target);
       subtitlePart = path.join(
         path.dirname(target),
-        `${path.basename(target, path.extname(target))}.cs.vtt.part`,
+        `${path.basename(target)}.cs.part`,
       );
       return existsSync(subtitlePart);
     });
@@ -501,7 +501,7 @@ test("profile failover treats missing partials as already cleaned up", async () 
       const target = queuedFile(downloads, job.target);
       subtitlePart = path.join(
         path.dirname(target),
-        `${path.basename(target, path.extname(target))}.cs.vtt.part`,
+        `${path.basename(target)}.cs.part`,
       );
       return existsSync(subtitlePart);
     });
@@ -551,7 +551,7 @@ test("a failed partial removal does not reject removing a download", async () =>
     const videoPart = `${target}.part`;
     const subtitlePart = path.join(
       path.dirname(target),
-      `${path.basename(target, path.extname(target))}.cs.vtt.part`,
+      `${path.basename(target)}.cs.part`,
     );
     await mkdir(path.dirname(videoPart), { recursive: true });
     await writeFile(videoPart, "video");
@@ -615,7 +615,7 @@ test("a failed partial removal does not throw from a non-failover discard", asyn
     const videoPart = `${target}.part`;
     const subtitlePart = path.join(
       path.dirname(target),
-      `${path.basename(target, path.extname(target))}.cs.vtt.part`,
+      `${path.basename(target)}.cs.part`,
     );
     await mkdir(path.dirname(videoPart), { recursive: true });
     await writeFile(videoPart, "video");
