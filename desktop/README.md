@@ -284,8 +284,8 @@ The **Desktop package macOS** workflow (`.github/workflows/desktop-package-mac.y
 runs `npm run package:mac:arm64 -w desktop`. GitHub's macOS runners are scarce,
 so a pull request waits for one only when `desktop/**` or a dependency changes;
 a version bump or documentation does not count
-(`scripts/mac-package-needed.mjs`). Every other change is packaged on `main`
-after the merge, so look at the newest run there before tagging a release.
+(`scripts/mac-package-needed.mjs`). Every other change is first packaged for
+macOS by the release; **Run workflow** packages it sooner.
 
 Both build the web and server workspaces and stage them, smoke-test the packaged
 app's local backend and check the fuses before uploading the installers as

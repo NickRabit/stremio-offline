@@ -29,13 +29,10 @@ test("the desktop app and its dependencies do", () => {
   assert.equal(needed({ ".github/workflows/desktop-package-mac.yml": ["a", "b"] }), true);
 });
 
-test("what a pull request skips is packaged on main, and a release always packages", () => {
+test("what a pull request skips is packaged and tried by the release", () => {
   const workflow = (name) => parse(readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), "utf8"));
-  const mac = workflow("desktop-package-mac.yml");
-  for (const path of ["desktop/**", "server/**", "web/**", "packages/**", "package-lock.json"]) {
-    assert.ok(mac.on.push.paths.includes(path), path);
-  }
-  assert.equal(mac.jobs.package["runs-on"], "macos-15");
   const release = Object.values(workflow("release.yml").jobs).find((job) => job["runs-on"] === "macos-15");
-  assert.ok(release.steps.some((step) => step.run?.includes("package:mac:arm64")));
+  for (const command of ["package:mac:arm64", "smoke:packaged"]) {
+    assert.ok(release.steps.some((step) => step.run?.includes(command)), command);
+  }
 });

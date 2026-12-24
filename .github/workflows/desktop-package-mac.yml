@@ -2,19 +2,13 @@ name: Desktop package macOS
 
 # Packages the macOS arm64 app, unsigned like "Desktop package". GitHub's macOS runners are scarce,
 # and a pull request could wait an hour for one, so a pull request asks for it only when the desktop
-# app or a dependency changes. Everything else is packaged after the merge, on main.
+# app or a dependency changes. Everything else is packaged by the release itself.
 on:
-  # Also rebuilds a changed FFmpeg there, so main's cache is what every new pull request starts from.
+  # A changed FFmpeg script is rebuilt on main, so its cache is what new pull requests start from.
   push:
     branches: [main]
     paths:
-      - "desktop/**"
-      - "server/**"
-      - "web/**"
-      - "packages/**"
-      - "package.json"
-      - "package-lock.json"
-      - ".github/workflows/desktop-package-mac.yml"
+      - "desktop/scripts/build-ffmpeg.sh"
   pull_request:
     paths:
       - "desktop/**"
