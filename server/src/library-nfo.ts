@@ -476,7 +476,8 @@ function showNames(videos: string[], titles: string[]): string[] {
     const words = `${normalizeTitle(entry.name)} `;
     if (!entry.loose || !numbered.length) return [{ ...entry, words }];
     const whole = `${normalizeTitle(stemOf(file))} `;
-    const title = numbered.find((known) => known.words.startsWith(words) && whole.startsWith(known.words) && /^\d/.test(whole.slice(known.words.length)));
+    const numberFollows = (known: string) => Boolean(beforeEpisode(`x ${whole.slice(known.length)}.mkv`.replace(" .mkv", ".mkv")));
+    const title = numbered.find((known) => known.words.startsWith(words) && whole.startsWith(known.words) && numberFollows(known.words));
     return [title ? { name: title.title, loose: true, words: title.words } : { ...entry, words }];
   });
   const loose = new Map<string, number>();

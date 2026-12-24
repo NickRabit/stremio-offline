@@ -436,8 +436,8 @@ export class LibraryScan {
       if (scanSkipReason(records[unit.key]) || knownTitleForUnit(unit, records)?.id) return false;
       // A row the current rules have not seen is reconsidered once, so a rule change
       // does not need a full rescan on every startup.
-      return again || !scannedRecently(suggestions[unit.key]) || needsReevaluation(suggestions[unit.key])
-        || (this.readsNfo(unit) && suggestions[unit.key]?.nfo !== nfoSignature(unit));
+      const known = suggestions[unit.key] ?? this.fromSharedFolder(unit, suggestions);
+      return again || !scannedRecently(known) || needsReevaluation(known) || (this.readsNfo(unit) && known?.nfo !== nfoSignature(unit));
     });
     const refreshing = this.metaTtlMs > 0 && !run.scope && !run.recheck
       ? wanted.filter((unit) => {
@@ -628,10 +628,13 @@ export class LibraryScan {
       if (recheck && bound?.id) { addonCall = true; await this.recheckBinding(key, unit, bound, parsed); return; }
 
       const nfo = this.readsNfo(unit);
-      const previous = this.opts.librarySuggestions()[key];
+      const own = this.opts.librarySuggestions()[key];
+      const shared = own ? undefined : this.fromSharedFolder(unit, this.opts.librarySuggestions());
+      const previous = own ?? shared;
       // A dismissed proposal is only reopened by an NFO file it had not seen, and only as
-      // another proposal.
-      const standing = turnedDown(previous) ? previous : undefined;
+      // another proposal. So does the file of a folder that lost its other film: `movie.nfo` may
+      // be about the one that is gone.
+      const standing = shared ?? (turnedDown(previous) ? previous : undefined);
       if (this.turnedDownMeanwhile(previous)) {
         this.note("excluded", key, { kind: unit.kind });
         await this.finishUnit("skipped");
@@ -1030,6 +1033,14 @@ export class LibraryScan {
     const confirmed = confirmedByRuntime(seconds, runtimes, rivals.map((hit) => votesOf(hit.item)));
     if (confirmed == null) return undefined;
     return { hit: rivals[confirmed]!, candidate: candidates[confirmed]!, item: items[confirmed]! };
+  }
+
+  /** What was remembered of a film while another one shared its folder, when its own video was
+   *  the title. Alone it is the folder that is, and a dismissal must not get lost on the way. */
+  private fromSharedFolder(unit: TitleUnit, suggestions: Record<string, LibrarySuggestion>): LibrarySuggestion | undefined {
+    if (unit.kind !== "movie" || !this.readsNfo(unit)) return undefined;
+    const rows = unit.sampleFiles.flatMap((file) => suggestions[file] ?? []);
+    return rows.find(turnedDown) ?? rows[0];
   }
 
   /** Whether this unit has an NFO file its library wants read, as the switch is right now. */

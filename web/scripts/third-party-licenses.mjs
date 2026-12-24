@@ -42,6 +42,11 @@ const visit = (name, fromDir) => {
 const root = JSON.parse(readFileSync(path.join(webDir, "package.json"), "utf8"));
 for (const dependency of Object.keys(root.dependencies ?? {})) visit(dependency, webDir);
 
+// Not in the bundle: a package of the server that ships no licence file of its own. The image and
+// the desktop app carry both, so its notice travels in the same file.
+const saxes = JSON.parse(readFileSync(path.join(packageDirOf("saxes", path.join(webDir, "..", "server")), "package.json"), "utf8"));
+const serverNotice = readFileSync(path.join(webDir, "licences", "saxes.txt"), "utf8").trim();
+
 const entries = [...seen.values()].sort((a, b) => a.key.localeCompare(b.key));
 const rule = "-".repeat(78);
 const body = [
@@ -51,6 +56,7 @@ const body = [
   "Stremio Offline itself is MIT-licensed; see LICENSE and docs/licensing.md in the repository.",
   "",
   ...entries.flatMap((entry) => [rule, `${entry.key} (${entry.licence})`, rule, "", ...entry.texts.flatMap((text) => [text, ""])]),
+  rule, `${saxes.name}@${saxes.version} (${saxes.license}), used by the server`, rule, "", serverNotice, "",
 ].join("\n");
 writeFileSync(output, body);
 console.log(`third-party-licenses: ${entries.length} packages -> ${path.relative(process.cwd(), output)}`);

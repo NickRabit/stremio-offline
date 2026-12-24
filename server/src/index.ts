@@ -2120,6 +2120,7 @@ const instanceBackups = new InstanceBackups({
   flush: async () => {
     // All of it has to be on disk, or the copy would pass off old data as new.
     await Promise.all([...databaseFlushes(), libraryOps.flush(), store.flush()]);
+    await metaStore.flushAll();
   },
   betweenStateWrites: (work) => store.betweenWrites(work),
 });

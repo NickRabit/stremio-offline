@@ -635,7 +635,7 @@ export class LibraryMetaStore {
     await this.write(libraryId, true);
   }
 
-  /** Called on shutdown and before an export, so nothing is lost to the debounce. */
+  /** Called on shutdown and before a backup, so nothing is lost to the debounce. */
   async flush() {
     for (const timer of this.timers.values()) clearTimeout(timer);
     this.timers.clear();
@@ -643,5 +643,12 @@ export class LibraryMetaStore {
     for (const name of [...this.dirty]) await this.write(name);
     await Promise.all(this.writes.values());
     for (const name of [...this.dirty]) await this.write(name);
+  }
+
+  /** A flush that says so when something still could not be written: a backup would pass off old
+   *  data as new. */
+  async flushAll() {
+    await this.flush();
+    if (this.dirty.size) throw metadataWriteError();
   }
 }

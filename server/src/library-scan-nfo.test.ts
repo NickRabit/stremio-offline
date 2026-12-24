@@ -584,6 +584,36 @@ test("a correction dismissed while the recheck was asking stays dismissed", asyn
   } });
 });
 
+test("the film left alone in a folder keeps its dismissal, and only gets proposals from files there", async () => {
+  const inFolder = (file: string): TitleUnit => ({ key: `${LIB}/Mix/${file}`, kind: "movie", relative: `Mix/${file}`, sampleFiles: [`${LIB}/Mix/${file}`] });
+  const loose = { ...inFolder("video.mkv"), nfoFiles: [`${LIB}/Mix/video.nfo`] };
+  // Dismissed while the folder held two films, then the other one was deleted.
+  await using([{ ...film("Mix", "video.mkv", "video.nfo") }], async ({ state, run }) => {
+    state.files[`${LIB}/Mix/video.nfo`] = NFO;
+    state.suggestions[loose.key] = { ...scanMiss("movie", undefined, true), nfo: nfoSignature(loose) };
+    await run();
+    assert.equal(state.meta[`${LIB}/Mix`], undefined);
+    assert.equal(state.suggestions[`${LIB}/Mix`]?.id || "", "", "nor is it proposed again");
+    assert.deepEqual(state.opened, []);
+    await run({ force: true });
+    assert.equal(state.meta[`${LIB}/Mix`], undefined, "asked again, the file still only proposes");
+    assert.equal(state.suggestions[`${LIB}/Mix`]?.id, INCEPTION.id);
+  });
+  // Never proposed: the movie.nfo in the folder was about the film that is gone.
+  await using([inFolder("video.mkv"), inFolder("Inception (2010).mkv")], async ({ state, run }) => {
+    await run();
+    assert.equal(state.meta[`${LIB}/Mix/Inception (2010).mkv`]?.id, INCEPTION.id);
+    delete state.meta[`${LIB}/Mix/Inception (2010).mkv`];
+    state.units = [film("Mix", "video.mkv", "movie.nfo")];
+    state.files[`${LIB}/Mix/movie.nfo`] = NFO;
+    for (let round = 0; round < 2; round += 1) {
+      await run({ force: round === 1 });
+      assert.equal(state.meta[`${LIB}/Mix`], undefined);
+      assert.equal(state.suggestions[`${LIB}/Mix`]?.id, INCEPTION.id);
+    }
+  });
+});
+
 test("a dismissed file proposal does not return because the name was searched meanwhile", async () => {
   const unit = film("Heat", "Heat.mkv", "movie.nfo");
   await using([unit], async ({ state, run }) => {
