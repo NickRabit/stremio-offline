@@ -12,7 +12,7 @@ import { MediaServerManager } from "./MediaServerManager";
 import { SearchSettings } from "./SearchSettings";
 import { HomeLayoutSettings } from "./HomeLayoutSettings";
 import { NotificationChannelSettings, NotificationSettings } from "./NotificationSettings";
-import { Heading, normalizeSearchText, SettingControl, SettingsSectionHead, SettingsSectionTitle } from "./settings-ui";
+import { Heading, normalizeSearchText, SettingControl, SettingsLoad, SettingsSectionHead, SettingsSectionTitle } from "./settings-ui";
 import { ServerBackupSettings, SettingsBackupSection } from "./BackupSettings";
 import { askConfirm } from "./confirm-dialog";
 import { LOCALES, LOCALE_NAMES, languageName, localeTag, t, useI18n, type Key, type Locale } from "./i18n";
@@ -141,18 +141,21 @@ export function TraktSettings({ configured, onSave, onError, restricted = false,
 }) {
   const [clientId, setClientId] = useState("");
   const [shipped, setShipped] = useState<boolean | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   useUnsavedDraft(clientId.trim() !== "", clientId);
 
   useEffect(() => {
     if (configured) return;
     let live = true;
+    setFailed(false);
     api.trackers().then(
       (answer) => { if (live) setShipped(answer.clientIdConfigured); },
-      (error) => { if (live) onError(error); },
+      (error) => { if (live) { setFailed(true); onError(error); } },
     );
     return () => { live = false; };
-  }, [configured]);
+  }, [configured, attempt]);
 
   const submit = async () => {
     const value = clientId.trim();
@@ -183,13 +186,11 @@ export function TraktSettings({ configured, onSave, onError, restricted = false,
 
   return <section className="panel settings-section credentials-section trakt-admin-section">
     <SettingsSectionHead icon={<Link2/>} title={t("traktAdmin.title")} text={t("traktAdmin.sectionText")}/>
-    <p className={`credentials-status${configured || shipped ? "" : " muted"}`} role="status">
-      {configured
-        ? t("traktAdmin.own")
-        : shipped === null
-          ? t("common.loading")
-          : shipped ? t("traktAdmin.shipped") : t("traktAdmin.missing")}
-    </p>
+    {!configured && shipped === null
+      ? <SettingsLoad failed={failed} onRetry={() => setAttempt((value) => value + 1)}/>
+      : <p className={`credentials-status${configured || shipped ? "" : " muted"}`} role="status">
+        {configured ? t("traktAdmin.own") : shipped ? t("traktAdmin.shipped") : t("traktAdmin.missing")}
+      </p>}
     {(configured || shipped) && <div className="trakt-admin-connect">
       <p className="setting-note">{t("traktAdmin.connectHere")}</p>
       {onOpenAccount && <button type="button" onClick={onOpenAccount}>{t("traktAdmin.openAccount")}</button>}

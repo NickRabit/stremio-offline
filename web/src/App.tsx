@@ -209,6 +209,8 @@ const legacyLibraryView = (): LibraryViewPrefs | null => {
 };
 const forgetLegacy = () => { try { for (const key of LEGACY_KEYS) localStorage.removeItem(`library-${key}`); } catch { /* storage may be unavailable */ } };
 
+const TYPED_KEYS = ["tmdbApiKey", "mdblistApiKey", "traktClientId", "realDebridToken"] as const satisfies ReadonlyArray<keyof SettingsPatch>;
+
 const withoutPictures = (item: { poster?: string; wide?: string }): boolean => !item.poster || !item.wide;
 
 export type View = "home" | "catalog" | "library" | "search" | "resume" | "favorites" | "following" | "lists" | "downloads" | "stats" | "settings";
@@ -2328,6 +2330,8 @@ export function App() {
       const saved = await persistSettings(patch);
       if (saved) { rememberChosenStartView(saved.startView); notify(t("settings.saved")); }
     } catch (e) {
+      // The field a key was typed into reports the failure itself, and keeps the key.
+      if (TYPED_KEYS.some((key) => patch[key])) throw e;
       fail(e);
       if (patch.homeNetworks !== undefined) throw e;
     }

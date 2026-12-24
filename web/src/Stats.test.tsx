@@ -95,6 +95,33 @@ it("names who plays each running stream, and shows nothing for a stream no accou
   expect(rows[1]!.querySelector(".stats-live-user")).toBeNull();
 });
 
+it("says nothing plays only once the server said so, and names a picked kind the way its row does", async () => {
+  const kinds = { ...data, sources: [bucket("download", 4 * GB)].map((item) => ({ ...item, label: "server word" })), bySource: [{ key: "download", label: "server word", points: [4 * GB, 0] }] };
+  let answer = (_: Response) => undefined as void;
+  let live: () => Promise<Response> = () => new Promise((resolve) => { answer = resolve; });
+  fetchMock.mockImplementation((input: RequestInfo | URL) => {
+    const url = new URL(String(input), "http://localhost");
+    if (url.pathname.endsWith("/api/stats/streams")) return live();
+    if (url.pathname.includes("/api/stats/activity")) return Promise.resolve(json({ items: [], users: [], total: 0 }));
+    return Promise.resolve(json(kinds));
+  });
+  await render();
+  const panel = () => hostElement.querySelector(".stats-live .stats-empty")!.textContent;
+  expect(panel()).toBe(en["common.loading"]);
+  const row = [...hostElement.querySelectorAll<HTMLButtonElement>(".stats-pick")].at(-1)!;
+  await act(async () => { row.click(); });
+  expect(hostElement.querySelector(".stats-legend span")!.textContent).toBe(row.querySelector(".stats-name")!.textContent);
+  expect(hostElement.querySelector(".stats-legend span")!.textContent).not.toBe("server word");
+
+  await act(async () => { answer(json([])); });
+  await vi.waitFor(() => expect(panel()).toBe(en["stats.live.none"]));
+
+  await act(async () => { root.render(null); });
+  live = () => Promise.resolve(json({ error: "away" }, 500));
+  await render();
+  await vi.waitFor(() => expect(panel()).toBe(en["stats.loadFailed"]));
+});
+
 it("narrows Recent activity to the account whose name is clicked under Running now", async () => {
   const stream = (id: string, extra: Record<string, string>) => ({
     id, title: `Film ${id}`, source: "catalog", provider: "example", mode: "direct", hardware: false, quality: null,

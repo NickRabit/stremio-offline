@@ -4,7 +4,7 @@ import { renderSVG } from "uqr";
 import { api, ApiError } from "./api";
 import { askConfirm } from "./confirm-dialog";
 import { localeTag, useI18n } from "./i18n";
-import { SettingsSectionHead } from "./settings-ui";
+import { SettingsLoad, SettingsSectionHead } from "./settings-ui";
 import type { TrackerConnectStatus, TrackerOverview } from "./types";
 
 const POLL_MS = 3_000;
@@ -27,6 +27,7 @@ export function TraktAccountCard(props: {
   const [connectStatus, setConnectStatus] = useState<TrackerConnectStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const mounted = useRef(false);
+  const [failed, setFailed] = useState(false);
   const overviewGeneration = useRef(0);
   const pollGeneration = useRef(0);
   const pollTimer = useRef<number | undefined>(undefined);
@@ -46,6 +47,7 @@ export function TraktAccountCard(props: {
 
   const loadOverview = async (): Promise<boolean> => {
     const request = ++overviewGeneration.current;
+    setFailed(false);
     try {
       const next = await api.trackers();
       if (!mounted.current || request !== overviewGeneration.current) return false;
@@ -58,6 +60,7 @@ export function TraktAccountCard(props: {
         setOverview(null);
         setUnavailable(true);
       } else {
+        setFailed(true);
         errorRef.current(error);
       }
       return false;
@@ -229,7 +232,7 @@ export function TraktAccountCard(props: {
     {unavailable
       ? <p>{t("trakt.unavailable")}</p>
       : !overview
-        ? <p className="credentials-status muted" role="status">{t("common.loading")}</p>
+        ? <SettingsLoad failed={failed} onRetry={() => void loadOverview()}/>
         : pending
           ? <>
             <p>{t("trakt.codeLead")}</p>

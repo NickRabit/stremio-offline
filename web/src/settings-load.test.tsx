@@ -6,6 +6,9 @@ import { HomeLayoutSettings } from "./HomeLayoutSettings";
 import { LibraryManager } from "./LibraryManager";
 import { NotificationChannelSettings, NotificationSettings } from "./NotificationSettings";
 import { setLocale } from "./i18n";
+import { TraktAccountCard } from "./ConnectedServices";
+import { TraktSettings } from "./SettingsPage";
+import { TvAddonSettings } from "./TvAddonSettings";
 import { UserManager } from "./UserManager";
 import { en } from "./i18n/en";
 
@@ -27,6 +30,9 @@ const sections = [
   { name: "Home rows", method: "homeLayout", node: <HomeLayoutSettings onError={onError}/> },
   { name: "Notifications", method: "notificationSettings", node: <NotificationSettings onNotify={() => undefined} onError={onError}/> },
   { name: "Notification channels", method: "notificationAdmin", node: <NotificationChannelSettings onNotify={() => undefined} onError={onError}/> },
+  { name: "Trakt of the account", method: "trackers", node: <TraktAccountCard restricted trackProgress admin={false} onOpenServices={() => undefined} onNotify={() => undefined} onError={onError}/> },
+  { name: "Trakt app", method: "trackers", node: <TraktSettings configured={false} onSave={async () => undefined} onError={onError}/> },
+  { name: "TV addon", method: "tvAddonInstallation", node: <TvAddonSettings session={{ username: "alice", role: "admin" } as never} onNotify={() => undefined} onError={onError}/> },
   { name: "Libraries", method: "libraries", node: <LibraryManager onNotify={() => undefined} onError={onError}/> },
 ] as const;
 

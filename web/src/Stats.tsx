@@ -182,14 +182,15 @@ function Breakdown({ title, kind, items, chosen, onToggle, colors, cap }: {
  *  own list of accounts does not, as when it has no activity in the period yet. */
 type HistoryUser = { id: string; username?: string };
 
-function Live({ streams, now, onUser }: { streams: ActiveStream[]; now: number; onUser: (user: HistoryUser) => void }) {
-  const rate = streams.reduce((sum, stream) => sum + stream.rate, 0);
+function Live({ streams, failed, now, onUser }: { streams: ActiveStream[] | null; failed: boolean; now: number; onUser: (user: HistoryUser) => void }) {
+  const rate = (streams ?? []).reduce((sum, stream) => sum + stream.rate, 0);
   return <section className="panel stats-live">
     <div className="stats-live-head">
       <h3>{t("stats.live.title")}</h3>
-      {streams.length > 0 && <span>{t("stats.live.count", { count: streams.length })} · {t("stats.live.rate", { rate: size(rate) })}</span>}
+      {streams && streams.length > 0 && <span>{t("stats.live.count", { count: streams.length })} · {t("stats.live.rate", { rate: size(rate) })}</span>}
     </div>
-    {!streams.length ? <p className="stats-empty">{t("stats.live.none")}</p> : <ul>
+    {!streams ? <p className="stats-empty">{t(failed ? "stats.loadFailed" : "common.loading")}</p>
+    : !streams.length ? <p className="stats-empty">{t("stats.live.none")}</p> : <ul>
       {streams.map((stream) => {
         const stalled = !stream.rate && stream.idleSeconds >= SILENT_SECONDS;
         return <li key={stream.id}>
@@ -274,7 +275,7 @@ function ActivityHistory({ hours, user: chosenUser, onUser, sectionRef, onError 
       </div>
     </div>
     <p className="stats-hint">{t("stats.history.hint")}</p>
-    {loading ? <p>{t("common.loading")}</p> : !page?.items.length ? <p className="stats-empty">{t(page ? "stats.history.empty" : "stats.loadFailed")}</p> : <>
+    {loading && !page ? <p>{t("common.loading")}</p> : !page?.items.length ? <p className="stats-empty">{t(page ? "stats.history.empty" : "stats.loadFailed")}</p> : <>
       <ul className="stats-history-list" tabIndex={0} aria-label={t("stats.history.title")}>{page.items.map((item) => <li key={item.id}>
         <div><strong>{item.title}</strong>{item.filename && item.filename !== item.title && <small>{item.filename}</small>}</div>
         <div><span>{t(`stats.history.${item.kind}`)}{item.partial ? ` · ${t("stats.history.partial")}` : ""}</span><small>{item.username ?? t("stats.history.unknownUser")}</small></div>
@@ -282,8 +283,8 @@ function ActivityHistory({ hours, user: chosenUser, onUser, sectionRef, onError 
       </li>)}</ul>
       <div className="stats-history-pages">
         <span>{t("stats.items", { count: page.total })}</span>
-        <button disabled={!previous.length} onClick={() => { setBefore(previous.at(-1)); setPrevious((values) => values.slice(0, -1)); }}>{t("stats.history.previous")}</button>
-        <button disabled={!page.next} onClick={() => { setPrevious((values) => [...values, before]); setBefore(page.next); }}>{t("stats.history.next")}</button>
+        <button disabled={loading || !previous.length} onClick={() => { setBefore(previous.at(-1)); setPrevious((values) => values.slice(0, -1)); }}>{t("stats.history.previous")}</button>
+        <button disabled={loading || !page.next} onClick={() => { setPrevious((values) => [...values, before]); setBefore(page.next); }}>{t("stats.history.next")}</button>
       </div>
     </>}
   </section>;
@@ -299,7 +300,8 @@ export function StatsPanel({ onError }: { onError: (error: unknown) => void }) {
   const [loading, setLoading] = useState(true);
   const [attempt, setAttempt] = useState(0);
   const [chosen, setChosen] = useState<Set<string>>(new Set());
-  const [streams, setStreams] = useState<ActiveStream[]>([]);
+  const [streams, setStreams] = useState<ActiveStream[] | null>(null);
+  const [liveFailed, setLiveFailed] = useState(false);
   const [historyUser, setHistoryUser] = useState<HistoryUser>();
   const historyRef = useRef<HTMLElement>(null);
   // The history mounts with the first summary: a name clicked before then scrolls once it is there.
@@ -311,7 +313,7 @@ export function StatsPanel({ onError }: { onError: (error: unknown) => void }) {
   const [now, setNow] = useState(() => Date.now());
 
   // Polled rather than pushed: the page is open for a moment and a socket for this alone
-  // would outweigh a request every five seconds. A failure only empties the panel -- the
+  // would outweigh a request every five seconds. A failure only takes the panel's rows -- the
   // statistics behind it are still worth showing. A repeat in a hidden tab is skipped, like
   // the library polls; the first read never is.
   useEffect(() => {
@@ -319,8 +321,8 @@ export function StatsPanel({ onError }: { onError: (error: unknown) => void }) {
     const tick = (repeat = false) => {
       if (repeat && document.hidden) return;
       void api.activeStreams()
-        .then((data) => { if (alive) { setStreams(data); setNow(Date.now()); } })
-        .catch(() => { if (alive) setStreams([]); });
+        .then((data) => { if (alive) { setStreams(data); setNow(Date.now()); setLiveFailed(false); } })
+        .catch(() => { if (alive) { setStreams(null); setLiveFailed(true); } });
     };
     tick();
     const timer = setInterval(() => tick(true), LIVE_MS);
@@ -366,7 +368,7 @@ export function StatsPanel({ onError }: { onError: (error: unknown) => void }) {
     const pool = [
       ...summary.byProvider.map((line) => ({ ...line, id: `provider:${line.key}` })),
       ...summary.byAddon.map((line) => ({ ...line, id: `addon:${line.key}` })),
-      ...summary.bySource.map((line) => ({ ...line, id: `source:${line.key}`, dashed: line.key === "library" })),
+      ...summary.bySource.map((line) => ({ ...line, label: seriesLabel("source", line.key, line.label), id: `source:${line.key}`, dashed: line.key === "library" })),
     ].filter((line) => chosen.has(line.id));
     const lines = pool.map((line, index) => {
       const color = COLORS[index % COLORS.length];
@@ -397,7 +399,7 @@ export function StatsPanel({ onError }: { onError: (error: unknown) => void }) {
     </div>
 
     <>
-      <Live streams={streams} now={now} onUser={showUser}/>
+      <Live streams={streams} failed={liveFailed} now={now} onUser={showUser}/>
 
       {!summary ? (loading ? <p className="stats-empty">{t("common.loading")}</p>
         : <Empty icon={<BarChart3/>} title={t("stats.loadFailed")} onRetry={() => setAttempt((current) => current + 1)}/>) : <div
