@@ -31,6 +31,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -75,6 +76,7 @@ import cz.stremiooffline.tv.data.AddonSubtitleDto
 import cz.stremiooffline.tv.data.IntroSegmentsDto
 import cz.stremiooffline.tv.data.NetworkPlace
 import cz.stremiooffline.tv.data.SettingsResponse
+import cz.stremiooffline.tv.data.ApiError
 import cz.stremiooffline.tv.data.StreamDto
 import cz.stremiooffline.tv.data.TvApi
 import cz.stremiooffline.tv.data.UNKNOWN_MEDIA_SERVER_LABEL
@@ -144,10 +146,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.android.awaitFrame
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withTimeoutOrNull
 
 const val TagRemoteSourcesRetry = "player_remote_sources_retry"
 
@@ -766,6 +773,41 @@ fun PlayerScreen(
     }.also { renewal = it }
   }
 
+  /** The row [match] accepts in a fresh list. The addon [old] came from is asked alone first. Without
+   *  an answer there the whole title is read again, and the row is taken as soon as it is listed:
+   *  the slowest addon or library can take many seconds more. */
+  suspend fun renewedRow(old: StreamDto?, match: (StreamDto) -> Boolean): StreamDto? {
+    val addon = old?.addonKey?.takeIf { catalogue && old.remoteItem == null && it.isNotBlank() }
+    val type = currentTarget.subtitleType?.takeIf { it.isNotBlank() }
+    val id = currentTarget.subtitleTarget?.takeIf { it.isNotBlank() }
+    if (addon != null && type != null && id != null) {
+      val startedAt = clock()
+      val epoch = renewalEpoch
+      val listed = try {
+        withTimeoutOrNull(ADDON_RENEW_TIMEOUT_MS) { api.streams(type, id, addon) }.orEmpty()
+      } catch (_: ApiError) {
+        emptyList()
+      }
+      listed.forEach { if (it.sourceId.isNotBlank()) listedAt[it.sourceId] = startedAt }
+      // The panel offers the row under its new id too.
+      if (epoch == renewalEpoch && listed.isNotEmpty()) {
+        val known = renewedSources ?: OfferedSources()
+        renewedSources = known.copy(streams = renewedRows(known.streams, listed))
+      }
+      listed.firstOrNull(match)?.let { return it }
+    }
+    val reading = renewSources()
+    val found = scope.async { snapshotFlow { renewedSources?.streams?.firstOrNull(match) }.filterNotNull().first() }
+    return try {
+      select {
+        found.onAwait { it }
+        reading.onJoin { renewedSources?.streams?.firstOrNull(match) }
+      }
+    } finally {
+      found.cancel()
+    }
+  }
+
   fun openSources() {
     sourcesOpen = true
     val now = clock()
@@ -919,9 +961,11 @@ fun PlayerScreen(
     val back = previousTarget ?: return
     val attempt = switchAttempt
     scope.launch {
-      renewSources().join()
+      // A list read earlier may still name the refused id, so another one is waited for.
+      val found = renewedRow(chosen) { sameSource(chosen, it) && it.sourceId != chosen.sourceId }
+        ?: renewedSources?.streams?.firstOrNull { sameSource(chosen, it) }
       if (switchStream !== chosen || attempt != switchAttempt) return@launch
-      val fresh = renewedSources?.streams?.firstOrNull { sameSource(chosen, it) } ?: run {
+      val fresh = found ?: run {
         // Nothing to start: the running session stays and the viewer is told; without one the
         // error stays for Try again or Back to source.
         if (controller.state.value.started) abandonSwitch()
@@ -940,7 +984,8 @@ fun PlayerScreen(
    *  found in a fresh list and resumed where the player left off. */
   fun renewPlaying() {
     val from = currentTarget
-    val played = playedStream
+    // A first start that was refused never played its row; it is still the one the target names.
+    val played = playedStream ?: offeredSources.firstOrNull { it.sourceId.isNotBlank() && it.sourceId == from.sourceId }
     val stableKey = from.stableKey?.takeIf { it.isNotBlank() }
     renewPlayingJob?.cancel()
     renewFailed = false
@@ -957,10 +1002,9 @@ fun PlayerScreen(
         // A library file is minted from its path; every other row is found in a fresh list.
         sourceId = from.path?.let { path -> runCatching { api.librarySource(path) }.getOrNull()?.sourceId } ?: run {
           if (played == null && stableKey == null) return@run null
-          renewSources().join()
           // A list read before the id died would hand the same dead id back: only rows listed since
           // the lookup began count.
-          val fresh = renewedSources?.streams?.firstOrNull { row ->
+          val fresh = renewedRow(played) { row ->
             (listedAt[row.sourceId] ?: Long.MIN_VALUE) >= since &&
               (played?.let { sameSource(it, row) } ?: (row.stableKey == stableKey))
           }
@@ -2060,6 +2104,7 @@ internal fun isDecoderError(error: PlaybackException): Boolean = error.errorCode
 
 /** The waits before each lookup of the playing row under its new id: a provider the server has
  *  paused (30 s after a burst of refusals) is asked again once it is back, about 65 s in all. */
+private const val ADDON_RENEW_TIMEOUT_MS = 8_000L
 internal val RENEW_PLAYING_WAITS_MS = longArrayOf(0, 5_000, 10_000, 20_000, 30_000)
 
 /** The server forgot the media (a restart answers 404 or 410) or was not there for a moment. */

@@ -174,20 +174,8 @@ class PlayerExpiredSourcesTest {
   @Test
   fun `a film started from a detail left open too long resumes under its new id`() {
     val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
-    val api = object : ExpiringApi(expired = mutableSetOf("srcB")) {
-      override suspend fun startPlayback(
-        sourceId: String, capabilities: ClientCapabilitiesDto, time: Double, subtitleIds: List<String>,
-        audioLanguage: String?, subtitleLanguage: String?, subtitleOff: Boolean, quality: Int?,
-        addonSubtitleLanguages: List<String>,
-      ): PlaybackDescriptorDto {
-        // Only the lookup that follows the refusal waits, not the screen's own first read.
-        settingsReadGate = gate
-        return super.startPlayback(
-          sourceId, capabilities, time, subtitleIds, audioLanguage, subtitleLanguage, subtitleOff, quality,
-          addonSubtitleLanguages,
-        )
-      }
-    }.apply { relistBeta("srcB2") }
+    val api = ExpiringApi(expired = mutableSetOf("srcB")).apply { relistBeta("srcB2") }
+    api.streamsGates["movie:tt1|beta"] = gate
     api.progressValues["movie:tt1"] = cz.stremiooffline.tv.data.ProgressDto(position = 1_190.0, duration = 5_217.0)
     mount(api, resume = true, stableKey = "keyB")
     compose.waitUntil(5_000) { api.startedSources.isNotEmpty() }
@@ -199,6 +187,43 @@ class PlayerExpiredSourcesTest {
 
     assertEquals(listOf("srcB", "srcB2"), api.startedSources)
     assertEquals(listOf(1_190.0, 1_190.0), api.startedTimes)
+  }
+
+  @Test
+  fun `the renewed source starts without waiting for a slow addon`() {
+    val api = ExpiringApi(expired = mutableSetOf("srcB")).apply { relist("srcA2"); relistBeta("srcB2") }
+    api.progressValues["movie:tt1"] = cz.stremiooffline.tv.data.ProgressDto(position = 1_190.0, duration = 5_217.0)
+    api.streamsGates["movie:tt1|alpha"] = kotlinx.coroutines.CompletableDeferred()
+
+    mount(api, resume = true, stableKey = "keyB")
+    compose.waitUntil(5_000) { api.startedSources.size == 2 }
+
+    assertEquals(listOf("srcB", "srcB2"), api.startedSources)
+    assertEquals(1_190.0, api.startedTimes.last(), 0.001)
+    assertEquals(listOf("movie:tt1|beta"), api.streamsCompleted)
+    assertEquals("Only the addon of the source is asked", listOf("movie:tt1|beta"), api.streamsRequests)
+  }
+
+  @Test
+  fun `a refused switch starts its renewed row without waiting for a slow addon`() {
+    val api = ExpiringApi(expired = mutableSetOf("srcA")).apply { relist("srcA2"); relistBeta("srcB2") }
+    api.streamsGates["movie:tt1|beta"] = kotlinx.coroutines.CompletableDeferred()
+    mount(api)
+
+    openSources()
+    chooseAlpha()
+    compose.waitUntil(5_000) { api.startedSources.size == 3 }
+
+    assertEquals(listOf("srcB", "srcA", "srcA2"), api.startedSources)
+    assertEquals(listOf("movie:tt1|alpha"), api.streamsCompleted)
+    // The new row is the playing one: it leads the panel, and beta is there to go back to.
+    compose.waitForIdle()
+    reopenSources()
+    compose.onNodeWithTag(sourceRowTag(0)).assertTextContains("Alpha")
+    press(Key.DirectionDown)
+    press(Key.DirectionCenter)
+    compose.waitUntil(5_000) { api.startedSources.size == 4 }
+    assertEquals("srcB", api.startedSources.last())
   }
 
   @Test
@@ -249,7 +274,7 @@ class PlayerExpiredSourcesTest {
   }
 
   @Test
-  fun `a switch refused as expired reads the list again and starts the same row once more`() {
+  fun `a switch refused as expired asks its addon again and starts the same row once more`() {
     val api = ExpiringApi(expired = mutableSetOf("srcA")).apply { relist("srcA2") }
     mount(api)
 
@@ -259,7 +284,7 @@ class PlayerExpiredSourcesTest {
     compose.waitForIdle()
 
     assertEquals(listOf("srcB", "srcA", "srcA2"), api.startedSources)
-    assertEquals(listOf("movie:tt1"), api.streamSourcesRequests)
+    assertEquals("Only the row's own addon is asked", listOf("movie:tt1|alpha"), api.streamsRequests)
     assertEquals(0, compose.onAllNodesWithText("Try again").fetchSemanticsNodes().size)
   }
 
@@ -366,7 +391,7 @@ class PlayerExpiredSourcesTest {
     compose.waitForIdle()
 
     assertEquals(listOf("srcB", "srcB", "srcB2"), api.startedSources)
-    assertEquals(listOf("movie:tt1"), api.streamSourcesRequests)
+    assertEquals("Only the row's own addon is asked", listOf("movie:tt1|beta"), api.streamsRequests)
     assertEquals(0, compose.onAllNodesWithText("Try again").fetchSemanticsNodes().size)
   }
 
