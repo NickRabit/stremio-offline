@@ -3,6 +3,7 @@
 
   <uses-permission android:name="android.permission.INTERNET" />
   <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+  <uses-permission android:name="android.permission.RECORD_AUDIO" />
   <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
   <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 
@@ -12,9 +13,16 @@
   <uses-feature
       android:name="android.hardware.touchscreen"
       android:required="false" />
+  <!-- RECORD_AUDIO implies a built-in microphone; on a television it is in the remote. -->
+  <uses-feature
+      android:name="android.hardware.microphone"
+      android:required="false" />
 
-  <!-- Android 11 up cannot see the speech recognizer without this declaration. -->
+  <!-- Android 11 up cannot see the speech recognizer without these declarations. -->
   <queries>
+    <intent>
+      <action android:name="android.speech.RecognitionService" />
+    </intent>
     <intent>
       <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
     </intent>

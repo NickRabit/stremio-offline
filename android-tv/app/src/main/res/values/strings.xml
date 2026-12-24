@@ -88,6 +88,11 @@
   <string name="tv_chosen_source">Source</string>
   <string name="tv_search_hint">Type a title, then press Done.</string>
   <string name="tv_voice_search">Voice search</string>
+  <string name="tv_voice_preparing">Starting the microphone…</string>
+  <string name="tv_voice_listening">Listening… speak now</string>
+  <string name="tv_voice_nothing_heard">I didn\'t hear anything. Press the microphone and try again.</string>
+  <string name="tv_voice_denied">The microphone is not allowed. Allow it for this app in the TV settings.</string>
+  <string name="tv_voice_failed">Voice search did not work. Try again, or type the title.</string>
   <string name="tv_finding_sources">Finding sources…</string>
   <string name="tv_play_when_ready">Starting when sources are ready…</string>
   <string name="catalog_title">What do you want to watch?</string>
