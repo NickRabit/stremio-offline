@@ -20,6 +20,8 @@ export function FolderBrowser({ libraries, folder, onFolder, onError, disabledPa
 }) {
   const [folders, setFolders] = useState<LibraryFolder[]>([]);
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   // Which libraries this walk may cross decides what a bare path means, so a picker that
   // switches between them has to load again even when the spelling of the path did not change.
   const scope = libraries.map((library) => library.id).join(",");
@@ -27,12 +29,13 @@ export function FolderBrowser({ libraries, folder, onFolder, onError, disabledPa
   useEffect(() => {
     let cancelled = false;
     setBusy(true);
+    setFailed(false);
     void api.libraryFolders(folder)
       .then((result) => { if (!cancelled) { setFolders(result.folders); onError(""); } })
-      .catch((value) => { if (!cancelled) onError(describeError(value)); })
+      .catch((value) => { if (!cancelled) { setFolders([]); setFailed(true); onError(describeError(value)); } })
       .finally(() => { if (!cancelled) setBusy(false); });
     return () => { cancelled = true; };
-  }, [folder, scope, onError]);
+  }, [folder, scope, onError, attempt]);
 
   // One library speaks bare paths on the wire, several name the library first.
   const qualified = libraries.length > 1;
@@ -57,10 +60,12 @@ export function FolderBrowser({ libraries, folder, onFolder, onError, disabledPa
       {relative && <button type="button" className="move-up" onClick={() => open(parentOf(relative))}>
         <CornerLeftUp/> {t("library.moveUp")}
       </button>}
-      {folders.map((item) => <button type="button" key={item.path} disabled={disabledPaths.includes(item.path)} onClick={() => onFolder(item.path)}>
+      {/* Until the open folder answers, the rows still belong to the one before it. */}
+      {folders.map((item) => <button type="button" key={item.path} disabled={busy || disabledPaths.includes(item.path)} onClick={() => onFolder(item.path)}>
         <FolderOpen/> <span>{item.name}</span> <ChevronRight/>
       </button>)}
-      {!busy && !folders.length && <p className="identify-hint">{t("library.moveNoSubfolders")}</p>}
+      {failed && <button type="button" onClick={() => setAttempt((count) => count + 1)}>{t("common.retry")}</button>}
+      {!busy && !failed && !folders.length && <p className="identify-hint">{t("library.moveNoSubfolders")}</p>}
     </div>
   </>;
 }

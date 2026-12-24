@@ -26,6 +26,8 @@ export function AddToListDialog({ title, onClose }: { title: AddToListTitle; onC
   const [name, setName] = useState("");
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState("");
+  const [readFailed, setReadFailed] = useState(false);
+  const [readTry, setReadTry] = useState(0);
   // A write still in flight can fail; closing now would hide the error that says so.
   const saving = busy.size > 0 || creating;
   const close = () => { if (!saving) onClose(); };
@@ -33,6 +35,8 @@ export function AddToListDialog({ title, onClose }: { title: AddToListTitle; onC
 
   useEffect(() => {
     let live = true;
+    setReadFailed(false);
+    setError("");
     Promise.all([api.lists(), api.listsContaining(title.type, title.id)])
       .then(([answer, held]) => {
         if (!live) return;
@@ -40,9 +44,9 @@ export function AddToListDialog({ title, onClose }: { title: AddToListTitle; onC
         setLists(answer.lists.filter((list) => list.own && list.editable));
         setContaining(new Set(held));
       })
-      .catch((failure) => { if (live) { setAvailable(false); setError(describeError(failure)); } });
+      .catch((failure) => { if (live) { setReadFailed(true); setError(describeError(failure)); } });
     return () => { live = false; };
-  }, [title.type, title.id]);
+  }, [title.type, title.id, readTry]);
 
   const setWorking = (id: string, working: boolean) => setBusy((current) => {
     const next = new Set(current);
@@ -112,7 +116,7 @@ export function AddToListDialog({ title, onClose }: { title: AddToListTitle; onC
       <div className="dialog-body">
         {available === false ? <p className="identify-hint">{t("lists.unavailable")}</p>
           : <>
-            {available === null && <p className="identify-hint">{t("common.loading")}</p>}
+            {available === null && !readFailed && <p className="identify-hint">{t("common.loading")}</p>}
             {available && <div className="check-list">
               {lists.map((list) => <label key={list.id}>
                 <input type="checkbox" checked={containing.has(list.id)} disabled={busy.has(list.id)}
@@ -127,6 +131,7 @@ export function AddToListDialog({ title, onClose }: { title: AddToListTitle; onC
             </form>}
           </>}
         {error && <p className="login-error" role="alert">{error}</p>}
+        {readFailed && <button type="button" className="secondary" onClick={() => setReadTry((count) => count + 1)}>{t("common.retry")}</button>}
       </div>
       <footer className="dialog-foot"><button type="button" disabled={saving} onClick={close}>{t("common.close")}</button></footer>
     </div>

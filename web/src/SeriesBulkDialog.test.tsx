@@ -343,6 +343,45 @@ describe("SeriesBulkDialog", () => {
       { kind: "remote", libraryId: "rlib_a", seriesItemId: "ser1" },
     );
   });
+
+  it("reads the download rules again after a failure", async () => {
+    vi.mocked(api.sourceProfiles).mockRejectedValueOnce(new Error("The server is not answering."));
+    await renderDialog();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("The server is not answering.");
+    expect(api.prepareBulk).not.toHaveBeenCalled();
+    await act(async () => { [...host.querySelectorAll("button")].find((item) => item.textContent === "Try again")!.click(); });
+    await settlePrepare();
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(api.prepareBulk).toHaveBeenCalledOnce();
+  });
+
+  it("goes on after a failed batch instead of sending the queued episodes again", async () => {
+    const episodes = Array.from({ length: 700 }, (_value, index) => preparedEpisode(`e${index + 1}`, 1, index + 1, "ready"));
+    vi.mocked(api.prepareBulk).mockResolvedValue(response(episodes));
+    vi.mocked(api.downloadBulk)
+      .mockResolvedValueOnce({ added: 500, skipped: 0, results: [] })
+      .mockRejectedValueOnce(new ApiError("Batch failed", 500))
+      .mockResolvedValueOnce({ added: 199, skipped: 1, results: [] });
+    const { onQueued } = await renderDialog();
+    await click(primary());
+    await flush();
+    await click(primary());
+    await flush();
+    const batches = vi.mocked(api.downloadBulk).mock.calls.map((call) => call[2]);
+    expect(batches.map((batch) => [batch.length, batch[0]!.id])).toEqual([[500, "e1"], [200, "e501"], [200, "e501"]]);
+    expect(onQueued).toHaveBeenCalledWith(699, 1);
+  });
+
+  it("takes no change while the episodes are being added", async () => {
+    let finish = (_value: Awaited<ReturnType<typeof api.downloadBulk>>) => {};
+    vi.mocked(api.prepareBulk).mockResolvedValue(response([preparedEpisode("e1", 1, 1, "ready")]));
+    vi.mocked(api.downloadBulk).mockReturnValueOnce(new Promise((done) => { finish = done; }));
+    await renderDialog();
+    expect(host.querySelector(".dialog-body")!.hasAttribute("inert")).toBe(false);
+    await click(primary());
+    expect(host.querySelector(".dialog-body")!.hasAttribute("inert")).toBe(true);
+    await act(async () => { finish({ added: 1, skipped: 0, results: [] }); });
+  });
 });
 
 const byText = (selector: string, text: string) =>

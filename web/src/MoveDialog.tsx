@@ -37,12 +37,14 @@ export function MoveDialog({ path, paths, copy = false, label, itemType, librari
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const chips = useRef<HTMLDivElement>(null);
+  // The server may still refuse the move; closing now would hide the message that says so.
+  const close = () => { if (!busy) onClose(); };
 
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape" && !busy) onClose(); };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [busy, onClose]);
 
   // The row is capped at a couple of lines, so the library being browsed can sit below the fold
   // -- the one chip that has to be visible is the one that says where the listing comes from.
@@ -64,6 +66,7 @@ export function MoveDialog({ path, paths, copy = false, label, itemType, librari
 
   const move = async () => {
     setBusy(true);
+    setError("");
     try {
       // One item and many take the same road: the move itself runs in the queue, and the
       // dialog is out of the way the moment the job is accepted rather than when it is done.
@@ -74,21 +77,21 @@ export function MoveDialog({ path, paths, copy = false, label, itemType, librari
   };
 
   return <div ref={dialog} tabIndex={-1} className="identify-overlay" role="dialog" aria-modal="true" aria-label={t("library.move")}
-    onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
     <div className="panel identify-card dialog-split move-card">
       <div className="identify-head">
         <h2>{paths ? `${t(copy ? "library.copy" : "library.move")} · ${label}` : t(copy ? "library.copyTitle" : "library.moveTitle", { name: label })}</h2>
-        <button type="button" className="icon-button" aria-label={t("common.close")} onClick={onClose}><X/></button>
+        <button type="button" className="icon-button" aria-label={t("common.close")} disabled={busy} onClick={close}><X/></button>
       </div>
-      {offered.length > 1 && <div className="move-libraries" ref={chips} role="group" aria-label={t("library.moveToLibrary")}>
+      {offered.length > 1 && <div className="move-libraries" inert={busy} ref={chips} role="group" aria-label={t("library.moveToLibrary")}>
         {offered.map((library) => <button type="button" key={library.id} aria-pressed={current?.id === library.id}
           onClick={() => setFolder(qualified ? library.id : "")}>{library.name}</button>)}
       </div>}
-      <div className="dialog-body">
+      <div className="dialog-body" inert={busy}>
         <FolderBrowser libraries={libraries} folder={folder} onFolder={setFolder} onError={setError} disabledPaths={moving}/>
       </div>
       <footer className="dialog-foot">
-        {error && <p className="login-error">{error}</p>}
+        {error && <p className="login-error" role="alert">{error}</p>}
         <p className="identify-hint">{readOnlyTarget
           ? t("library.moveReadOnlyTarget")
           : inItself
