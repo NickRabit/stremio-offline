@@ -54,6 +54,10 @@ export interface InstanceBackupsOptions {
   flush(): Promise<unknown>;
   /** Runs between two writes of the state file, so the secrets it names are the ones copied. */
   betweenStateWrites(work: () => Promise<void>): Promise<void>;
+  /** A scheduled pass could not back the server up. Called for every failed pass. */
+  onScheduledFailure?(): Promise<void>;
+  /** A backup succeeded, or the scheduled pass found a recent one in place. */
+  onHealthy?(): Promise<void>;
   now?: () => number;
   copyDatabase?: typeof backupDatabase;
   freeBytes?: (folder: string) => Promise<number>;
@@ -131,6 +135,8 @@ async function copyOne(from: string, to: string): Promise<number> {
 export class InstanceBackups {
   private current: Promise<InstanceBackup> | undefined;
   private failedAt: string | undefined;
+  /** `failedAt` only means that the folder could not be read, so reading it again clears it. */
+  private unreadable = false;
   private readonly stopping = new AbortController();
   private readonly now: () => number;
 
@@ -154,6 +160,33 @@ export class InstanceBackups {
     return found.flat().sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt));
   }
 
+  private async listNow(): Promise<InstanceBackup[]> {
+    try {
+      const backups = await this.list();
+      if (this.unreadable) this.settle();
+      return backups;
+    } catch (error) {
+      if (!this.failedAt) {
+        this.failedAt = new Date(this.now()).toISOString();
+        this.unreadable = true;
+      }
+      throw error;
+    }
+  }
+
+  private settle(failedAt?: string): void {
+    this.failedAt = failedAt;
+    this.unreadable = false;
+  }
+
+  private async tell(hook: (() => Promise<void>) | undefined): Promise<void> {
+    try {
+      await hook?.();
+    } catch (error) {
+      log("WARN", "The state of the backups could not be announced", { reason: reasonOf(error) });
+    }
+  }
+
   /** Ends a backup in progress, so shutting down never waits for a slow disk. */
   async stop(): Promise<void> {
     this.stopping.abort(new Error("The server is shutting down."));
@@ -166,8 +199,7 @@ export class InstanceBackups {
 
   async status(): Promise<InstanceBackupStatus> {
     // The schedule has to stay changeable when the folder itself cannot be read.
-    const backups = await this.list().catch((error: unknown) => {
-      this.failedAt ??= new Date(this.now()).toISOString();
+    const backups = await this.listNow().catch((error: unknown) => {
       log("WARN", "The backup folder could not be read", { reason: reasonOf(error) });
       return [];
     });
@@ -186,20 +218,29 @@ export class InstanceBackups {
     const schedule = this.options.schedule();
     if (schedule === "off") return;
     // A clock set back leaves backups from the future; they say nothing about the last one.
-    const newest = (await this.list()).find((backup) => !this.fromFuture(backup));
-    if (newest && this.now() - Date.parse(newest.createdAt) < EVERY[schedule] - SLACK_MS) return;
-    await this.create(signal);
+    try {
+      const newest = (await this.listNow()).find((backup) => !this.fromFuture(backup));
+      if (newest && this.now() - Date.parse(newest.createdAt) < EVERY[schedule] - SLACK_MS) {
+        await this.tell(this.options.onHealthy);
+        return;
+      }
+      await this.create(signal);
+    } catch (error) {
+      if (!signal?.aborted && !this.stopping.signal.aborted) await this.tell(this.options.onScheduledFailure);
+      throw error;
+    }
   }
 
   /** Takes a backup now. One already running is joined rather than doubled. */
   create(signal?: AbortSignal): Promise<InstanceBackup> {
     const either = AbortSignal.any([this.stopping.signal, ...(signal ? [signal] : [])]);
-    this.current ??= this.take(either).then((backup) => {
-      this.failedAt = undefined;
+    this.current ??= this.take(either).then(async (backup) => {
+      this.settle();
+      await this.tell(this.options.onHealthy);
       return backup;
     }, (error: unknown) => {
       if (!either.aborted) {
-        this.failedAt = new Date(this.now()).toISOString();
+        this.settle(new Date(this.now()).toISOString());
         log("WARN", "The server's data could not be backed up", { reason: reasonOf(error) });
       }
       throw error;

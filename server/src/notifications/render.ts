@@ -147,6 +147,7 @@ export function renderMessage(
       sum + (Number.isInteger(subject.failed) ? subject.failed as number : 0), 0);
     return { title, body: translate("notify.queueFinished", { completed, failed }, language) };
   }
+  if (kind === "backup.failed") return { title, body: translate("notify.backupFailed", {}, language) };
   const key = kind === "queue.halted" ? "notify.queueHalted" : "notify.queueResumed";
   return { title, body: translate(key, {}, language) };
 }
