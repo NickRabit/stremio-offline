@@ -98,12 +98,16 @@ it by the rules of `POST /api/progress`, for the account the link belongs to.
 - **Which title.** An IMDb id becomes `movie:<id>` or `series:<id>:<s>:<e>`. A
   `soff:` id, and any title of an account with no catalogue to ask, is kept under
   its library file. An addon's own episode id is looked up in that addon's episode
-  list. A title nobody can name is not kept. `soffr:` ids are not declared: their
+  list and kept under `series:<videoId>`, as the web does. A title nobody can name is not kept. `soffr:` ids are not declared: their
   position belongs to the media server.
+- **An older position.** A client opens a title where it remembers it itself, which
+  may be behind the app. A start that opens a title only marks that place, and
+  nothing is written until an event is at least 30 seconds away from it. If the app
+  moved on since the link's last event, the next start opens the title again.
 - **What is ignored.** No duration, a position under 30 seconds, and a start or
   pause past 94 %. Only a stop there finishes a title.
-- **Order.** Events of one link are written one after another. The link and the
-  account are checked again after the title lookup.
+- **Order.** Events of one link are written one after another. The link, the
+  account and its addons are checked again after the title lookup.
 - **Limits.** 120 events a minute per link. HEAD writes nothing. Trackers are not
   told, because the clients have their own Trakt connection.
 - **Privacy.** The client sends every matching title, whichever addon it played

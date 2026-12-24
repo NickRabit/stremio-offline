@@ -159,6 +159,7 @@ interface Harness {
   mediaServerArtwork: Map<string, { type: string; bytes: Buffer }>;
   playbackCounts: Array<{ id: string; userId: string }>;
   progress: Array<{ userId?: string; body: Record<string, unknown>; trackers?: boolean }>;
+  personalData: Map<string, Record<string, unknown>>;
   addonUse: AddonUseRegistry;
   close(): Promise<void>;
 }
@@ -520,6 +521,7 @@ const mount = async (options: {
   const mediaServerArtwork = new Map<string, { type: string; bytes: Buffer }>();
   const playbackCounts: Array<{ id: string; userId: string }> = [];
   const progress: Harness["progress"] = [];
+  const personalData: Harness["personalData"] = new Map();
   const addonUse = new AddonUseRegistry({ now: options.addonUseClock ?? Date.now });
   const state: FakeState = {
     users,
@@ -540,7 +542,7 @@ const mount = async (options: {
     addonOrders: () => state.addonOrders,
     libraries: () => state.libraries,
     settings: () => state.settings,
-    userData: (id: string) => ({ addonOrder: addonOrder.get(id), addonOrders: addonOrders.get(id) }),
+    userData: (id: string) => ({ ...personalData.get(id), addonOrder: addonOrder.get(id), addonOrders: addonOrders.get(id) }),
     prefs: (id: string) => ({ uiLanguage: uiLanguages.get(id) ?? "en" }),
     mediaConnections: () => state.mediaConnections,
     remoteLibraries: () => state.remoteLibraries,
@@ -630,6 +632,7 @@ const mount = async (options: {
     mediaServerArtwork,
     playbackCounts,
     progress,
+    personalData,
     addonUse,
     close: async () => undefined,
   };
@@ -4793,16 +4796,18 @@ const named = (name: string, over: Partial<MetaItem> = {}) =>
 test("a player event is kept for the link's account under the app's own key", async (t) => {
   const harness = await mount({ titleMeta: async (type) => named(type === "movie" ? "Heat" : "The Show") });
   t.after(harness.close);
-  harness.addons.push(catalogueAddon("cat", "Cat", [ADULT]));
+  const cat = catalogueAddon("cat", "Cat", [ADULT]);
+  cat.manifest.resources = ["catalog", { name: "meta", types: ["movie", "series"], idPrefixes: ["tt"] }];
+  harness.addons.push(cat);
   const link = await issue(harness, ADULT);
   assert.equal(await sendEvent(link, "movie", "tt1", "pause", 600), true);
   assert.equal(await sendEvent(link, "series", "tt2:1:2", "stop", 700), true);
   assert.deepEqual(harness.progress, [
     { userId: ADULT, trackers: false, body: {
-      key: "movie:tt1", title: "Heat", poster: "https://img.example/p.jpg", position: 600, duration: 6_000, final: false,
+      key: "movie:tt1", title: "Heat", addonKey: "cat", poster: "https://img.example/p.jpg", position: 600, duration: 6_000, final: false,
     } },
     { userId: ADULT, trackers: false, body: {
-      key: "series:tt2:1:2", title: "The Show · S1 · E2", poster: "https://img.example/p.jpg",
+      key: "series:tt2:1:2", title: "The Show · S1 · E2", addonKey: "cat", poster: "https://img.example/p.jpg",
       series: { id: "tt2", name: "The Show", season: 1, episode: 2 }, position: 700, duration: 6_000, final: true,
     } },
   ]);
@@ -4822,6 +4827,8 @@ test("events that would erase or falsely finish a title are left out", async (t)
   assert.equal(await sendEvent(link, "movie", "other:1", "pause", 600), false);
   await fetch(playerUrl(link, "movie", "tt1", "pause", 600), { method: "HEAD" });
   assert.deepEqual(harness.progress, []);
+  await sendEvent(link, "movie", "tt1", "stop", 20);
+  await sendEvent(link, "movie", "tt1", "start", 3_000);
   assert.equal(await sendEvent(link, "movie", "tt1", "stop", 5_900), true);
   assert.equal(harness.progress.length, 1);
 });
@@ -4853,7 +4860,7 @@ test("an addon's own episode id is looked up in its episode list", async (t) => 
   const link = await issue(harness, ADULT);
   assert.equal(await sendEvent(link, "series", "cat:9:7", "pause", 600), true);
   assert.equal(await sendEvent(link, "series", "cat:9:8", "pause", 600), false);
-  assert.deepEqual(harness.progress.map(({ body }) => body.key), ["series:cat:9:1:7"]);
+  assert.deepEqual(harness.progress.map(({ body }) => body.key), ["series:cat:9:7"], "the key the web and Android TV read");
 });
 
 test("events of one link are written in the order they came", async (t) => {
@@ -4868,7 +4875,7 @@ test("events of one link are written in the order they came", async (t) => {
   t.after(harness.close);
   harness.addons.push(catalogueAddon("cat", "Cat", [ADULT]));
   const link = await issue(harness, ADULT);
-  const start = sendEvent(link, "movie", "tt1", "start", 60);
+  const start = sendEvent(link, "movie", "tt1", "pause", 60);
   await asked.promise;
   const stop = sendEvent(link, "movie", "tt1", "stop", 900);
   gate.resolve();
@@ -4893,4 +4900,69 @@ test("a link revoked during the title lookup writes nothing, and a flood is refu
   assert.equal((await fetch(playerUrl(link, "movie", "tt1", "pause", 600))).status, 404);
   harness.users.find((entry) => entry.id === ADULT)!.disabled = false;
   assert.equal((await fetch(playerUrl(link, "movie", "tt1", "pause", 600))).status, 429);
+});
+
+test("opening a film at the client's own older position writes nothing until it plays on", async (t) => {
+  const harness = await mount({ titleMeta: async () => named("Heat") });
+  t.after(harness.close);
+  harness.addons.push(catalogueAddon("cat", "Cat", [ADULT]));
+  const link = await issue(harness, ADULT);
+  const event = (action: string, seconds: number) => sendEvent(link, "movie", "tt1", action, seconds);
+  assert.equal(await event("start", 0), false);
+  assert.equal(await event("start", 1_200), false, "the jump to the remembered place");
+  assert.equal(await event("pause", 1_205), false);
+  assert.equal(await event("stop", 1_205), false);
+  assert.equal(await event("stop", 1_205), false, "a repeated stop");
+  assert.equal(harness.progress.length, 0);
+  assert.equal(await event("start", 1_200), false);
+  assert.equal(await event("pause", 1_800), true);
+  assert.equal(await event("start", 1_190), true, "a seek back in a film that plays");
+  assert.equal(await event("stop", 1_200), true);
+  assert.deepEqual(harness.progress.map(({ body }) => body.position), [1_800, 1_190, 1_200]);
+});
+
+test("a film continued elsewhere after the TV was switched off is opened anew", async (t) => {
+  const harness = await mount({ titleMeta: async () => named("Heat") });
+  t.after(harness.close);
+  harness.addons.push(catalogueAddon("cat", "Cat", [ADULT]));
+  const link = await issue(harness, ADULT);
+  assert.equal(await sendEvent(link, "movie", "tt1", "pause", 1_200), true);
+  harness.personalData.set(ADULT, { progress: { "movie:tt1": {
+    position: 3_600, duration: 6_000, title: "Heat", updatedAt: new Date(Date.now() + 5_000).toISOString(),
+  } } });
+  assert.equal(await sendEvent(link, "movie", "tt1", "start", 1_200), false);
+  assert.equal(await sendEvent(link, "movie", "tt1", "stop", 1_205), false);
+  assert.equal(harness.progress.length, 1);
+});
+
+test("a metadata outage keeps the known title, and an addon lost meanwhile writes nothing", async (t) => {
+  let lose = false;
+  let harness!: Harness;
+  harness = await mount({ titleMeta: async () => {
+    if (!lose) return null;
+    harness.addons.length = 0;
+    return named("Heat");
+  } });
+  t.after(harness.close);
+  harness.addons.push(catalogueAddon("cat", "Cat", [ADULT]));
+  harness.personalData.set(ADULT, { progress: { "movie:tt77": {
+    position: 60, duration: 6_000, title: "Known", updatedAt: "2026-01-01T00:00:00.000Z",
+  } } });
+  const link = await issue(harness, ADULT);
+  assert.equal(await sendEvent(link, "movie", "tt77", "pause", 600), true);
+  assert.equal(harness.progress[0]!.body.title, "Known");
+  lose = true;
+  assert.equal(await sendEvent(link, "movie", "tt78", "pause", 600), false);
+  assert.equal(harness.progress.length, 1);
+});
+
+test("an episode the library lacks and a title bound to TMDB each keep the right key", async (t) => {
+  const harness = await mount({ titleMeta: async () => named("The Show") });
+  t.after(harness.close);
+  harness.titleFiles.set(`${LIBRARY}/Mapped`, [{ key: `${LIBRARY}/Mapped.mkv`, libraryId: LIBRARY, size: 1, modified: "2026-01-01" }]);
+  const link = await issue(harness, ADULT);
+  assert.equal(await sendEvent(link, "series", "tt2:9:9", "pause", 600), true);
+  harness.addons.push(catalogueAddon("cat", "Cat", [ADULT]));
+  assert.equal(await sendEvent(link, "movie", "tt42", "pause", 600), true);
+  assert.deepEqual(harness.progress.map(({ body }) => body.key), ["series:tt2:9:9", `file:${LIBRARY}/Mapped.mkv`]);
 });

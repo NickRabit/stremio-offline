@@ -227,11 +227,12 @@ has it, at the same place. Finish an episode, and the app offers the next one.
 
 - The client reports a start, a pause, a seek and the end. If the TV loses power
   in the middle of a film, the app knows only the last of those.
-- The client reports every film and episode with an IMDb number, also when it
+- The client reports the films and episodes with an IMDb number, also when one
   played from another addon. To keep none of it, turn off **Remember where
   you stopped** in the account's settings.
-- The first 30 seconds are ignored, so opening a film for a moment does not lose
-  the place you had in the app.
+- Nothing is kept until about 30 seconds have played, so opening a film on the TV
+  for a moment does not lose the place you had in the app.
+- A film neither your addons nor your library can name is left out.
 - A film counts as watched when you leave it near the end. Moving to the end and
   back does not count.
 - Titles that exist only in a Jellyfin, Emby or Plex library, without an IMDb

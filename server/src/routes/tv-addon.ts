@@ -59,6 +59,7 @@ import { clientAddress } from "../client-address.js";
 import type { VerifyAccount } from "./auth.js";
 import { asyncRoute, type RouteContext } from "./context.js";
 import type { HomeBuilder } from "./home.js";
+import type { StoredProgress, WatchedMarker } from "../store.js";
 import { PROGRESS_DONE, PROGRESS_MIN_SECONDS, type PersonalApi, type ProgressReport } from "./personal.js";
 
 const ADDON_MOVIE_ID = /^tt\d{1,10}$/;
@@ -89,6 +90,9 @@ const ADDON_LOOKUP_LIMIT = 300;
 const ADDON_PLAYER_EVENT_LIMIT = 120;
 /** Nuvio waits ten seconds for each event before it sends the next one. */
 const ADDON_PLAYER_TITLE_DEADLINE_MS = 8_000;
+/** A client opens a film where it remembers it, sometimes at zero first and then with a jump. */
+const ADDON_PLAYER_SETTLE_MS = 60_000;
+const ADDON_PLAY_LIMIT = 10_000;
 /** At most this many pages of one series' episodes (100 each) are read for one detail. */
 const REMOTE_EPISODE_PAGE_LIMIT = 50;
 /** Remote titles remembered by IMDb id for the source lookup that follows a row. */
@@ -2964,21 +2968,34 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     const numbers = imdb && type === "series" ? { season: Number(imdb[2]), episode: Number(imdb[3]) } : undefined;
     if (imdb) {
       const local = await localTitleOf(viewer, type, imdb[1]!);
-      if (local && !mirroredAddons(install).length) return localPlay(viewer, local, numbers);
+      // Also a title the library still knows by its TMDB id: its own rows are kept under that.
+      if (local && (!mirroredAddons(install).length || local.catalogId !== imdb[1])) {
+        const kept = await localPlay(viewer, local, numbers);
+        if (kept) return kept;
+      }
       // A child without catalogue browsing keeps only what its libraries hold.
       if (install.child && !install.catalogue) return undefined;
     }
     const signal = AbortSignal.timeout(ADDON_PLAYER_TITLE_DEADLINE_MS);
     const metaOf = (titleId: string) =>
       deps.titleMeta(type, titleId, deps.languageOf(install.id), viewer, signal).catch(() => null);
+    const key = `${type}:${id}`;
+    const previous = (store.userData(install.id).progress as Record<string, StoredProgress> | undefined)?.[key];
+    const addonKeyOf = (titleId: string) => {
+      const addons = mirroredAddons(install);
+      const owner = imdb ? addons.find((addon) => supports(addon, "meta", type, titleId)) : ownerOfId(addons, type, titleId);
+      return owner ? { addonKey: owner.key } : {};
+    };
     if (type === "movie" || numbers) {
       const titleId = imdb?.[1] ?? id;
       const meta = await metaOf(titleId);
-      const name = meta?.name ?? (await localTitleOf(viewer, type, titleId))?.name;
+      const name = meta?.name ?? (await localTitleOf(viewer, type, titleId))?.name
+        ?? (type === "movie" ? previous?.title : previous?.series?.name);
       if (!name) return undefined;
       return {
-        key: `${type}:${id}`,
+        key,
         title: playTitle(name, numbers),
+        ...addonKeyOf(titleId),
         ...(meta?.poster ? { poster: meta.poster } : {}),
         ...(numbers ? { series: { id: titleId, name, ...numbers } } : {}),
       };
@@ -2994,13 +3011,39 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       const episode = Number(video?.episode ?? Number.NaN);
       if (!meta || !Number.isInteger(season) || !Number.isInteger(episode)) continue;
       return {
-        key: `series:${seriesId}:${season}:${episode}`,
+        key,
         title: playTitle(meta.name, { season, episode }),
+        ...addonKeyOf(seriesId),
         ...(meta.poster ? { poster: meta.poster } : {}),
         series: { id: seriesId, name: meta.name, season, episode },
       };
     }
-    return undefined;
+    return previous?.series && { key, title: previous.title, series: previous.series };
+  };
+
+  /** One playing of a title in a client. The client opens it at the position it remembers itself,
+   *  which may be older than the app's, so nothing is written until playback has moved from there. */
+  interface ClientPlay { base: number; openedAt: number; seenAt: number; moved: boolean; closed: boolean }
+  const clientPlays = new Map<string, ClientPlay>();
+  const openPlay = (playKey: string, base: number, moved: boolean): ClientPlay => {
+    const now = Date.now();
+    const play = { base, openedAt: now, seenAt: now, moved, closed: false };
+    clientPlays.delete(playKey);
+    clientPlays.set(playKey, play);
+    if (clientPlays.size > ADDON_PLAY_LIMIT) clientPlays.delete(clientPlays.keys().next().value!);
+    return play;
+  };
+  /** Whether the app kept something about the title after `since`: another device went on with it. */
+  const keptSince = (userId: string, played: ProgressReport, since: number): boolean => {
+    const data = store.userData(userId);
+    const times = Object.entries((data.progress ?? {}) as Record<string, StoredProgress>)
+      .filter(([key, row]) => key === played.key || (played.path && row.path === played.path)
+        || (played.series && row.series?.id === played.series.id))
+      .map(([, row]) => row.updatedAt);
+    const markers = data.watchedSeries as Record<string, WatchedMarker> | undefined;
+    const finished = data.watchedTitles as Record<string, { finishedAt: string }> | undefined;
+    times.push(markers?.[played.series?.id]?.updatedAt ?? "", finished?.[played.key]?.finishedAt ?? "");
+    return times.some((time) => Date.parse(time) > since);
   };
 
   // One link's events are written in the order they came: a slow title lookup must not let the
@@ -3039,16 +3082,37 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       res.setHeader("retry-after", String(Math.ceil(ADDON_LOOKUP_WINDOW_MS / 1000)));
       return res.status(429).json({ success: false });
     }
-    // A film opened for a moment must not erase the position another device left, and a seek
-    // near the end is not a film watched to the end: only leaving it there is.
-    if (!(duration > 0) || position < PROGRESS_MIN_SECONDS) return done(false);
-    if (action !== "stop" && position / duration > PROGRESS_DONE) return done(false);
     if (store.prefs(install.id).trackProgress === false) return done(false);
     const recorded = await inOrder(sid, async () => {
+      const playKey = `${sid}\0${type}\0${id}`;
+      let play = clientPlays.get(playKey);
+      if (action === "start" && (!play || play.closed || (!play.moved && Date.now() - play.openedAt < ADDON_PLAYER_SETTLE_MS))) {
+        openPlay(playKey, position, false);
+        return false;
+      }
+      // A pause or a stop with no start before it belongs to a film running since before a restart.
+      play ??= openPlay(playKey, position, true);
+      const lastSeen = play.seenAt;
+      play.seenAt = Date.now();
+      play.moved ||= Math.abs(position - play.base) >= PROGRESS_MIN_SECONDS;
+      if (action === "stop") play.closed = true;
+      // The very beginning is not worth keeping, and a seek near the end is not a film watched
+      // to the end: only leaving it there is.
+      if (!play.moved || !(duration > 0) || position < PROGRESS_MIN_SECONDS) return false;
+      if (action !== "stop" && position / duration > PROGRESS_DONE) return false;
+      const providers = providerSet(install);
       const played = await playedTitle(install, type, id);
       const current = readAddonInstallation(store, bearer);
-      if (!played || !current || current.id !== install.id || !readAddonInstallationAccount(store, current)) return false;
+      if (!played || !current || current.id !== install.id || !readAddonInstallationAccount(store, current)
+        || providerSet(current) !== providers) return false;
+      // A TV switched off in the middle of a film never said stop. When another device went on
+      // with it since, this start opens it anew.
+      if (action === "start" && keptSince(install.id, played, lastSeen)) {
+        openPlay(playKey, position, false);
+        return false;
+      }
       await deps.recordProgress(req, { ...played, position, duration, final: action === "stop" }, { trackers: false });
+      play.seenAt = Date.now();
       return true;
     });
     done(recorded);
