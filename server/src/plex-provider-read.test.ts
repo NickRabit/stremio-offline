@@ -662,6 +662,42 @@ test("a Plex index scan stops when the last caller waiting for it leaves", async
   assert.equal(made.calls.filter((call) => call.operation === "sectionAll" && call.args.guid === undefined).length, 2);
 });
 
+test("Plex names the titles a section holds from one shared index, without reading any of them", async () => {
+  const data = await fixture("films-all");
+  const made = transport(({ operation }) => {
+    if (operation === "sectionAll") return structuredClone(data);
+    throw new MediaServerError("not-found", `unexpected ${operation}`);
+  });
+  const wanted = [{ tmdb: "2002" }, { tmdb: "777", imdb: "tt0000002" }, { tmdb: "999" }];
+  assert.deepEqual(await made.provider.heldTitles!("token", "account", films, "movie", wanted), ["2002", "777"]);
+  assert.deepEqual(await made.provider.heldTitles!("token", "account", films, "movie", [{ tmdb: "999" }]), []);
+  assert.deepEqual(await made.provider.heldTitles!("token", "account", films, "movie", []), []);
+  assert.deepEqual(made.calls.map((call) => call.operation), ["sectionAll"]);
+});
+
+test("a Plex index scan an ownership mark gave up waiting for finishes for the next request", async () => {
+  const data = await fixture("films-all");
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const made = transport(({ operation, signal }) => {
+    if (operation !== "sectionAll") throw new MediaServerError("not-found", `unexpected ${operation}`);
+    return new Promise((resolve, reject) => {
+      signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+      void gate.then(() => resolve(structuredClone(data)));
+    });
+  });
+  const leaving = new AbortController();
+  const first = made.provider.heldTitles!("token", "account", films, "movie", [{ tmdb: "2002" }], leaving.signal);
+  await new Promise((resolve) => setImmediate(resolve));
+  leaving.abort(new MediaServerError("cancelled", "left"));
+  await assert.rejects(first, { code: "cancelled" });
+  assert.equal(made.calls[0]!.signal?.aborted, false, "the scan is not thrown away");
+  const second = made.provider.heldTitles!("token", "account", films, "movie", [{ tmdb: "2002" }]);
+  release();
+  assert.deepEqual(await second, ["2002"]);
+  assert.equal(made.calls.length, 1, "both requests cost one scan");
+});
+
 test("Plex finds a season the server lists on a short second page", async () => {
   const seasons = [seasonRow("31", "3", 1), seasonRow("32", "3", 2)];
   const made = transport(({ operation, args }) => {

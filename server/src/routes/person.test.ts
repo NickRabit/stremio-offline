@@ -199,11 +199,14 @@ test("titles on the viewer's media-server libraries are marked owned beside the 
   fresh();
   t.after(fresh);
   const asked: Array<[string, string]> = [];
-  const remoteOwnership = createRemoteOwnership({ tmdbOf: (type, imdb) => (type === "movie" && imdb === "tt0110912" ? 680 : undefined) });
+  const remoteOwnership = createRemoteOwnership({
+    tmdbOf: (type, imdb) => (type === "movie" && imdb === "tt0110912" ? 680 : undefined),
+    imdbOf: () => undefined,
+  });
   const harness = await mount({
     apiKey: "route-key",
     owned: new Set(["movie:500"]),
-    remoteOwnedTitles: (_req, name, signal) => remoteOwnership({
+    remoteOwnedTitles: (_req, credits, signal) => remoteOwnership({
       id: alice.id,
       libraries: async () => [
         { id: "jf-movies", enabled: true, type: "movie" },
@@ -211,6 +214,7 @@ test("titles on the viewer's media-server libraries are marked owned beside the 
         { id: "down", enabled: true, type: "movie" },
         { id: "off", enabled: false, type: "movie" },
         { id: "music", enabled: true, type: "music" },
+        { id: "plex", enabled: true, type: "movie", provider: "plex" },
       ],
       titlesWithPerson: async (libraryId, person) => {
         asked.push([libraryId, person]);
@@ -219,7 +223,8 @@ test("titles on the viewer's media-server libraries are marked owned beside the 
           ? [{ type: "movie", providerIds: { imdb: "tt0110912" } }]
           : [{ type: "movie", providerIds: { tmdb: "24" } }, { type: "movie", providerIds: { tmdb: "999999" } }];
       },
-    }, name, signal),
+      heldTitles: async (_libraryId, titles) => titles.filter((title) => title.type === "movie" && title.tmdb === "68718"),
+    }, credits, signal),
   });
   t.after(harness.close);
 
@@ -229,7 +234,7 @@ test("titles on the viewer's media-server libraries are marked owned beside the 
     const body = await response.json() as { sections: Array<{ titles: Array<{ tmdbId: number; inLibrary?: boolean }> }> };
     const titles = body.sections.flatMap((section) => section.titles);
     const marked = new Set(titles.filter((title) => title.inLibrary).map((title) => title.tmdbId));
-    assert.deepEqual([...marked].sort((a, b) => a - b), [24, 500, 680], "local Reservoir Dogs, Pulp Fiction by its IMDb id, Kill Bill by its TMDB id");
+    assert.deepEqual([...marked].sort((a, b) => a - b), [24, 500, 680, 68718], "local Reservoir Dogs, Pulp Fiction by its IMDb id, Kill Bill by its TMDB id, Django Unchained on Plex");
     assert.equal(titles.find((title) => title.tmdbId === 16869)?.inLibrary, undefined);
   });
   assert.deepEqual(asked.sort(), [["down", "Quentin Tarantino"], ["emby-mixed", "Quentin Tarantino"], ["jf-movies", "Quentin Tarantino"]],

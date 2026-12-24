@@ -162,7 +162,7 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
   const itemTypes = new Map<string, ProviderItemType>();
   const metadataCache = new Map<string, { body: unknown; at: number }>();
   const indexes = new Map<string, IndexEntry>();
-  const indexBuilds = new Map<string, { promise: Promise<IndexEntry | undefined>; controller: AbortController; waiters: number }>();
+  const indexBuilds = new Map<string, { promise: Promise<IndexEntry | undefined>; controller: AbortController; waiters: number; finish: boolean }>();
   const indexWarnings = new Set<string>();
 
   const requestRoot = plex.requestJson as (
@@ -930,13 +930,15 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
 
   /** The section's provider-id index. Callers that miss at the same time share one scan of the
    *  section instead of each paging through it; each caller can stop waiting on its own, and the
-   *  scan is cancelled only when the last one has gone. */
+   *  scan is cancelled only when the last one has gone -- unless one of them asked for it with
+   *  `finish`, which lets it run to its end for the next request to use. */
   function buildIndex(
     token: string,
     accountId: string,
     library: ProviderLibraryScope,
     type: "movie" | "series",
     signal?: AbortSignal,
+    finish = false,
   ): Promise<IndexEntry | undefined> {
     const key = indexKey(library, type);
     const cached = indexes.get(key);
@@ -945,7 +947,7 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
     let build = indexBuilds.get(key);
     if (!build) {
       const controller = new AbortController();
-      const shared = { controller, waiters: 0 } as { promise: Promise<IndexEntry | undefined>; controller: AbortController; waiters: number };
+      const shared = { controller, waiters: 0, finish: false } as { promise: Promise<IndexEntry | undefined>; controller: AbortController; waiters: number; finish: boolean };
       shared.promise = scanIndex(token, accountId, library, type, key, controller.signal)
         .finally(() => { if (indexBuilds.get(key) === shared) indexBuilds.delete(key); });
       // A scan nobody waits for any more must not surface as an unhandled rejection.
@@ -955,6 +957,7 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
     }
     const joined = build;
     joined.waiters += 1;
+    if (finish) joined.finish = true;
     return new Promise<IndexEntry | undefined>((resolve, reject) => {
       let done = false;
       const leave = () => {
@@ -966,7 +969,7 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
       };
       const onAbort = () => {
         if (!leave()) return;
-        if (joined.waiters === 0) {
+        if (joined.waiters === 0 && !joined.finish) {
           if (indexBuilds.get(key) === joined) indexBuilds.delete(key);
           joined.controller.abort(signal!.reason);
         }
@@ -1113,6 +1116,24 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
     return found;
   }
 
+  async function heldTitles(
+    token: string,
+    accountId: string,
+    rawLibrary: ProviderLibraryScope,
+    type: "movie" | "series",
+    titles: ReadonlyArray<{ tmdb: string; imdb?: string }>,
+    signal?: AbortSignal,
+  ): Promise<string[]> {
+    const library = libraryScope(rawLibrary);
+    if (type !== "movie" && type !== "series") throw invalid("The Plex match type is not supported.");
+    if (titles.length === 0) return [];
+    const index = await buildIndex(token, accountId, library, type, signal, true);
+    if (!index) return [];
+    return titles
+      .filter(({ tmdb, imdb }) => index.ids.has(`tmdb:${tmdb}`) || (imdb !== undefined && index.ids.has(`imdb:${imdb}`)))
+      .map(({ tmdb }) => tmdb);
+  }
+
   return {
     verifyIdentity,
     authenticate: async () => { throw invalid("Plex does not accept a password sign-in."); },
@@ -1128,5 +1149,6 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
     originalPath,
     subtitlePath,
     findByProviderIds,
+    heldTitles,
   };
 }

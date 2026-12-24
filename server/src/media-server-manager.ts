@@ -2324,7 +2324,7 @@ export class MediaServerManager {
 
   /** The movies and shows in one visible library that list a person of exactly this name, for
    *  the ownership marks of a filmography. One person search and one bounded list; nothing is
-   *  minted from them. A provider without the lookup (Plex) answers nothing. */
+   *  minted from them. Plex has no such lookup; its libraries answer `heldTitles` instead. */
   async titlesWithPerson(authority: MediaServerAuthority, libraryId: unknown, name: unknown, signal?: AbortSignal): Promise<ProviderItem[]> {
     const request = this.requestSignal(signal);
     const user = this.currentActor(authority, request);
@@ -2343,6 +2343,37 @@ export class MediaServerManager {
       lookup(session.token, connection.accountId, { kind: "library", id: library.remoteId }, name, request));
     this.recheckContent(authority, request, library.id, connection);
     return items;
+  }
+
+  /** Which of these titles one visible Plex library holds, for the ownership marks of a
+   *  filmography. Answered from the section's index of external ids, which is read at most once
+   *  in ten minutes; nothing is minted from the answer, so no title is read again to prove it. */
+  async heldTitles(
+    authority: MediaServerAuthority,
+    libraryId: unknown,
+    titles: ReadonlyArray<{ type: "movie" | "series"; tmdb: string; imdb?: string }>,
+    signal?: AbortSignal,
+  ): Promise<Array<{ type: "movie" | "series"; tmdb: string }>> {
+    const request = this.requestSignal(signal);
+    const user = this.currentActor(authority, request);
+    const library = this.requireVisibleLibrary(user, libraryId);
+    const connection = this.requireConnection(library.connectionId);
+    const kinds = (["movie", "series"] as const).filter((type) =>
+      (library.type === type || library.type === "mixed") && titles.some((title) => title.type === type));
+    if (connection.provider !== "plex" || kinds.length === 0) return this.unmatchable(authority, request, library, connection);
+    const session = await this.liveSession(authority, connection, { libraryRemoteId: library.remoteId, libraryRemoteUuid: library.remoteUuid }, request);
+    this.recheckContent(authority, request, library.id, connection);
+    const lookup = session.provider.heldTitles;
+    if (!lookup) return [];
+    const held: Array<{ type: "movie" | "series"; tmdb: string }> = [];
+    for (const type of kinds) {
+      const wanted = titles.filter((title) => title.type === type);
+      const found = await this.upstream(connection, request, () =>
+        lookup(session.token, connection.accountId, providerLibraryScope(library), type, wanted, request));
+      this.recheckContent(authority, request, library.id, connection);
+      held.push(...found.map((tmdb) => ({ type, tmdb })));
+    }
+    return held;
   }
 
   /** The verified original versions behind one exact external id, each re-read after the match

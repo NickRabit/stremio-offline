@@ -102,6 +102,9 @@ class FakeServer {
   /** The people each catalogue item lists, and the person lookups asked, by library and name. */
   peopleOf: Record<string, string[]> = {};
   personCalls: Array<{ library: string; name: string }> = [];
+  /** The TMDB ids a Plex section index holds, and the lookups made in it. */
+  heldIds: string[] = [];
+  heldCalls: Array<{ library: string; type: string; tmdb: string[] }> = [];
   calls: string[] = [];
   /** The wall-clock time of each provider operation start, for the pacing assertions. */
   startTimes: number[] = [];
@@ -185,6 +188,11 @@ const stubProvider = (server: FakeServer): MediaServerProvider => ({
     server.matchCalls.push({ ids: clone(ids), type, ...(nameHint === undefined ? {} : { nameHint }) });
     if (server.findOverride) return clone(server.findOverride(ids, type, nameHint));
     return clone(server.catalogue.filter((item) => item.type === type && remoteIdsMatch(ids, item.providerIds)));
+  },
+  heldTitles: async (_token, _account, target, type, titles) => {
+    await server.run("held");
+    server.heldCalls.push({ library: target.remoteId, type, tmdb: titles.map((title) => title.tmdb) });
+    return titles.map((title) => title.tmdb).filter((id) => server.heldIds.includes(id));
   },
   titlesWithPerson: async (_token, _account, target, name) => {
     await server.run("person");
@@ -2794,6 +2802,31 @@ test("titlesWithPerson asks only a library the account may see, under its grant"
     await assert.rejects(harness.manager.titlesWithPerson(harness.bob, library.id, ""), { code: "invalid-input" });
     assert.equal(harness.server.personCalls.length, 1, "a refused lookup never reaches the server");
     assert.deepEqual((await harness.manager.titlesWithPerson(harness.bob, library.id, "Ada Example")).map((item) => item.id), ["m1"]);
+  });
+});
+
+test("heldTitles asks a Plex library for its own kind of title, under its grant", async () => {
+  await withHarness(async (harness) => {
+    const connection = await connect(harness, { provider: "plex" });
+    harness.server.libraries.push({ id: "lib-1", name: "Library lib-1", type: "movie", uuid: "11111111-1111-4111-8111-111111111111" });
+    const library = await harness.manager.attachLibrary(harness.admin, connection.id, { remoteId: "lib-1" });
+    harness.server.heldIds = ["680", "1396"];
+    const wanted = [
+      { type: "movie" as const, tmdb: "680", imdb: "tt0110912" },
+      { type: "movie" as const, tmdb: "500" },
+      { type: "series" as const, tmdb: "1396" },
+    ];
+    assert.deepEqual(await harness.manager.heldTitles(harness.admin, library.id, wanted), [{ type: "movie", tmdb: "680" }]);
+    assert.deepEqual(harness.server.heldCalls, [{ library: "lib-1", type: "movie", tmdb: ["680", "500"] }]);
+
+    const before = harness.server.calls.length;
+    assert.deepEqual(await harness.manager.heldTitles(harness.admin, library.id, [wanted[2]!]), []);
+    assert.equal(harness.server.calls.length, before, "no film to look for, so not even a session check");
+
+    await harness.manager.patchLibrary(harness.admin, library.id, { allowedUsers: [BOB] });
+    await assert.rejects(harness.manager.heldTitles(harness.carol, library.id, wanted), { code: "not-found" });
+    assert.equal(harness.server.heldCalls.length, 1, "a refused lookup never reaches the server");
+    assert.deepEqual(await harness.manager.heldTitles(harness.bob, library.id, wanted), [{ type: "movie", tmdb: "680" }]);
   });
 });
 

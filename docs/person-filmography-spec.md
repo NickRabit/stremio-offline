@@ -26,7 +26,7 @@ person returns to the title it was opened from, on the web and the television.
 | What a person opens | A person view of its own, on the web, the desktop apps and Android TV. |
 | How the filmography is divided | Two sections: acting, and directing or writing. Films and series together, each tile labelled with its type. |
 | IMDb ids | Not resolved for the whole filmography. One title is resolved when it is opened. |
-| Titles already owned | Marked and listed first, for **local libraries only**. |
+| Titles already owned | Marked and listed first, on local libraries, on Jellyfin and Emby since 0.7.295 and on Plex since 0.8.31. |
 | Leaving the title detail | The person opens over the detail, which stays as it was. Back from the person returns to that title (0.7.107; the first version left the detail). |
 
 ## What already exists
@@ -206,8 +206,25 @@ Titles on a Jellyfin or Emby library the viewer may see count too:
    answering then is cancelled and adds nothing, so a hanging server never
    holds the filmography.
 
-Plex libraries are not consulted yet, and cost no request: they are left out
-before any session is checked.
+A Plex library is asked differently (0.8.31), because Plex has no cheap way to
+look a person up by name. The app already keeps an index of the TMDB and IMDb
+ids in a Plex section for catalogue matching, so it looks the person's TMDB
+credits up there:
+
+1. The index is read in pages of 200 titles, at most once in ten minutes for a
+   section, and shared with catalogue matching. While it is warm, a filmography
+   costs no title request at all. A section of more than 20,000 titles has no
+   index and nothing in it is marked.
+2. A film library is asked about films only, and a show library about shows. With
+   nothing to ask about, not even the session is checked.
+3. The same grants, ten-minute memory and four-second budget apply. The memory is
+   kept by TMDB person id, as the answer covers that person's credits only.
+4. A large section may take longer than four seconds to read. The filmography is
+   then answered without it, the reading goes on, and the titles are marked the
+   next time.
+
+An index row is not read again to prove it, so a title added to or removed from
+Plex can take up to twenty minutes to show.
 
 ### Cache
 
@@ -316,9 +333,6 @@ edit the generated resources.
 
 ## Not in this version
 
-- **Owned marks for Jellyfin and Emby.** Their items carry TMDB ids, but no
-  inventory of them is kept, so marking would cost one provider request per
-  title and library. Deferred until an index of provider ids exists.
 - A biography.
 - A filter for guest appearances.
 - Any persisted cache of people.
