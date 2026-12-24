@@ -108,7 +108,13 @@ export interface LibraryMetaRecord {
    *  generated-artwork store under the item's key; this says what each one is, so the interface
    *  can name them without keeping a translated label on disk. */
   gallery?: GalleryEntry[];
+  /** The addresses of the pictures the list showed when the title was downloaded. An addon often
+   *  names other ones on the title's own page, so a stored copy that was dropped is made again
+   *  from these. */
+  listedArt?: ListedArt;
 }
+
+export interface ListedArt { poster?: string; background?: string }
 
 /** The path whose title artwork belongs to an identity. Folder bindings serve either kind;
  *  a video binding serves only a matching movie, never an episode-specific series file. */

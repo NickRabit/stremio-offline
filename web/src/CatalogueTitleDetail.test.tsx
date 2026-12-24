@@ -1109,6 +1109,19 @@ describe("CatalogueTitleDetail series", () => {
     });
   });
 
+  it("sends the listing's pictures with a bulk download, not the ones of the title's own page", async () => {
+    const onBulkDownload = vi.fn();
+    await render({
+      target: {
+        type: "series", id: "tt-series", name: "A show", poster: "/listed.jpg", background: "/listed-wide.jpg",
+        initialMeta: { ...series([episode("tt-series:1:1", 1, 1, "The first one")]), background: "/sheet.jpg" },
+      },
+      onBulkDownload,
+    });
+    await click(host.querySelector<HTMLButtonElement>(".catalogue-episodes .episode-tools button.episode-bulk")!);
+    expect(onBulkDownload.mock.calls[0]![0].media).toMatchObject({ poster: "/listed.jpg", background: "/listed-wide.jpg" });
+  });
+
   it("offers no bulk download without the app's handler", async () => {
     await render({
       target: { type: "series", id: "tt-series", name: "A show", initialMeta: series([episode("tt-series:1:1", 1, 1, "One")]) },

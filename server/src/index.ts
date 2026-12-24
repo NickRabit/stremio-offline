@@ -85,7 +85,7 @@ import { createShutdown, installSignalHandlers } from "./server-shutdown.js";
 import { saveHandover, takeHandover } from "./playback-handover.js";
 import { switchRerootedRoot } from "./library-admin.js";
 import { starredPath, titleOfPath } from "./favorite-identity.js";
-import { browseMeta, cacheFieldsFromMeta, dropAutomaticInside, episodeKey, episodeNumberOf, episodesFromMeta, dropKeyed, folderMosaicUnits, knownEntryForUnit, knownTitleEntry, knownTitleOf, knownTitleForUnit, matchKeyFor, mosaicIdentities, mosaicSkipped, needsBackfill, needsEpisodes, staleScanRecordKeys, staleSuggestionKeys, titleUnits, unitFor, unmatchAt, withSkipFlag, type GalleryEntry, type LibraryMetaRecord, type TitleKind, type TitleUnit } from "./library-match.js";
+import { browseMeta, cacheFieldsFromMeta, dropAutomaticInside, episodeKey, episodeNumberOf, episodesFromMeta, dropKeyed, folderMosaicUnits, knownEntryForUnit, knownTitleEntry, knownTitleOf, knownTitleForUnit, matchKeyFor, mosaicIdentities, mosaicSkipped, needsBackfill, needsEpisodes, staleScanRecordKeys, staleSuggestionKeys, titleUnits, unitFor, unmatchAt, withSkipFlag, type GalleryEntry, type LibraryMetaRecord, type ListedArt, type TitleKind, type TitleUnit } from "./library-match.js";
 import { besideNfo, NfoReader, resolveNfoIds, withNfoFiles } from "./library-nfo.js";
 import { LibraryScan, prefixedAddonId } from "./library-scan.js";
 import { probe } from "./probe.js";
@@ -3039,15 +3039,28 @@ const writeCatalogArt = async (key: string, taken: PictureOutcome | undefined, s
     : savePosterReport(key, target, taken, "The catalogue poster");
 };
 
+/** The wide picture of a title the list drew: its own background, or the listed poster where that
+ *  is a landscape one. A portrait poster answers nothing, so the metadata's backdrop takes over. */
+const listedBackdrop = async (art: ListedArt | undefined) => {
+  if (art?.background) return takePicture(art.background);
+  if (!art?.poster) return undefined;
+  const poster = await takePicture(art.poster);
+  return poster.ok && pictureShape(poster.picture.data) === "wide" ? poster : undefined;
+};
+
 /** Both variants in one pass, from the two addresses the caller has settled on. Every match
- *  writes through here, so a newly matched title has both pictures at once. */
-const writeCatalogPoster = async (key: string, url?: string, backdrop?: string) => {
+ *  writes through here, so a newly matched title has both pictures at once. `drewPoster` says the
+ *  list had the poster alone: a landscape one was its wide picture too, so it goes before `backdrop`. */
+const writeCatalogPoster = async (key: string, url?: string, backdrop?: string, drewPoster = false) => {
   if (!key || key === ".") return false;
-  const poster = await writeCatalogArt(key, url ? await takePicture(url) : undefined, "poster");
+  const taken = url ? await takePicture(url) : undefined;
+  const poster = await writeCatalogArt(key, taken, "poster");
   // The same address for both is not a mistake: a catalogue row without a background drew its
   // poster in the landscape tiles, and the wide variant has to hold that same picture or the
   // scheduler fills the empty slot with one the grid never showed.
-  await writeCatalogArt(key, backdrop ? await takePicture(backdrop) : undefined, "wide");
+  const wide = drewPoster && taken?.ok && pictureShape(taken.picture.data) === "wide" ? taken
+    : backdrop ? await takePicture(backdrop) : undefined;
+  await writeCatalogArt(key, wide, "wide");
   return poster;
 };
 
@@ -3107,6 +3120,15 @@ async function catalogPosterIfBound(key: string, target: string) {
     }
     return false;
   }
+  const listed = known.listedArt?.poster;
+  if (listed && !missingPictures.has(listed)) {
+    const taken = await takePicture(listed);
+    notePicture(taken);
+    if (await savePosterReport(key, target, taken, "The listed poster")) {
+      log("INFO", "Poster filled in from the list the title was downloaded from", { path: key });
+      return true;
+    }
+  }
   const meta = await cachedMeta(known.type, known.id);
   if (!meta?.poster || missingPictures.has(meta.poster)) return false;
   const poster = await catalogArt("poster", meta.poster, meta.background);
@@ -3139,6 +3161,11 @@ const backdropWanted = (queueKey: string) => backdropDue(queueKey) && !playbackB
 async function catalogBackdropIfBound(key: string, target: string) {
   const known = knownTitleOf(key, metaStore.qualifiedMeta());
   if (!known) return false;
+  const listed = await listedBackdrop(known.listedArt);
+  if (listed && await saveBackdropReport(key, target, listed)) {
+    log("INFO", "Backdrop filled in from the list the title was downloaded from", { path: key });
+    return true;
+  }
   const meta = await cachedMeta(known.type, known.id);
   const fromCatalog = meta?.background === undefined ? undefined : await catalogArt("wide", meta.poster, meta.background);
   const wide = fromCatalog ?? await tmdbBackdropIfBound(known);
@@ -3449,11 +3476,11 @@ const titleKey = (target: string, media: MediaInfo | undefined, flat: boolean) =
  *  is. `fallback` is the catalogue's own answer, tried only when the first address fails: the
  *  poster the client handed over is the one the viewer expects, but it may be a dead link.
  *  `backdrop` rides along, so both variants of a newly matched title arrive together. */
-const saveCatalogPoster = (key: string, url?: string, fallback?: string, backdrop?: string) => {
+const saveCatalogPoster = (key: string, url?: string, fallback?: string, backdrop?: string, drewPoster = false) => {
   if (!key || key === "." || (!url && !fallback && !backdrop)) return;
   const queueKey = isFileKey(key) ? `file:${key}` : `dir:${key}`;
   artworkQueue.run(queueKey, async () => {
-    if (url && await writeCatalogPoster(key, url, backdrop)) {
+    if (url && await writeCatalogPoster(key, url, backdrop, drewPoster)) {
       log("INFO", "Poster from the catalog saved", { key });
       return;
     }
@@ -3725,6 +3752,15 @@ const libraryAutoScan = new LibraryAutoScan({
   ...(Number.isFinite(autoScanIntervalMs) ? { intervalMs: autoScanIntervalMs } : {}),
 });
 
+/** The pictures a download brought along, as far as an addon named them. The interface may also hold
+ *  the address of a library tile, which is a copy of a picture and not where one comes from. */
+const listedArtOf = (media: MediaInfo): ListedArt | undefined => {
+  const remote = (value?: string) => value && /^https?:\/\//i.test(value) ? value : undefined;
+  const poster = remote(media.poster);
+  const background = remote(media.background);
+  return poster || background ? { ...(poster ? { poster } : {}), ...(background ? { background } : {}) } : undefined;
+};
+
 const rememberTitle = async (target: string, media: MediaInfo | undefined, flat: boolean) => {
   if (!media?.id) return;
   const relative = titleKey(target, media, flat);
@@ -3736,8 +3772,16 @@ const rememberTitle = async (target: string, media: MediaInfo | undefined, flat:
   const episodeRows = episodesFromMeta(meta);
   const at = new Date().toISOString();
   const destination = parseLibraryPath(key);
+  const sent = listedArtOf(media);
+  // A version saved from the library carries no picture an addon named. The ones the title was
+  // first downloaded with still stand.
+  const before = metaStore.qualifiedMeta()[key];
+  const art = sent ?? (before?.type === type && before.id === media.id ? before.listedArt : undefined);
   if (destination) await metaStore.update(destination.libraryId, (file, episodes) => {
-    file.meta[destination.relative] = { type, id: media.id!, source: "download", locked: true, matchedAt: at, backfilledAt: at, ...fields };
+    file.meta[destination.relative] = {
+      type, id: media.id!, source: "download", locked: true, matchedAt: at, backfilledAt: at, ...fields,
+      ...(art ? { listedArt: art } : {}),
+    };
     delete file.suggestions[destination.relative];
     Object.assign(episodes, episodeRows);
   });
@@ -3747,7 +3791,7 @@ const rememberTitle = async (target: string, media: MediaInfo | undefined, flat:
   // the metadata again answers with a different picture often enough that the library tile
   // stopped matching the catalogue tile beside it. Metadata is the second chance, not the
   // first, for both variants.
-  saveCatalogPoster(key, media.poster, meta?.poster, media.background ?? meta?.background);
+  saveCatalogPoster(key, art?.poster, meta?.poster, art?.background ?? meta?.background, Boolean(art?.poster && !art.background));
   if (media.gallery?.length) saveCatalogGallery(key, media.gallery);
 };
 

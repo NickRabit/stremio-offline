@@ -11,7 +11,7 @@ import { localeTag, t, useI18n } from "./i18n";
 import { runtimeLabel } from "./runtime-format";
 import { LibraryTitleDetail } from "./LibraryTitleDetail";
 import { targetTitle, tvRequest } from "./live-tv";
-import { galleryPayload, gridArt } from "./meta";
+import { detailArt, galleryPayload } from "./meta";
 import { synopsisOf, TitleExtraFacts, TitleExtrasRows, trailerFromExtras } from "./TitleExtras";
 import { useTitleExtras } from "./title-extras";
 import { useFilmSeries } from "./film-series";
@@ -32,6 +32,9 @@ export interface CatalogueDetailTarget {
   id: string;
   name: string;
   poster?: string;
+  /** The wide picture the listing drew, carried for a download. The page itself shows the
+   *  metadata's own backdrop. */
+  background?: string;
   /** The episode the catalogue had selected, and the exact video id it was listed under. */
   season?: number;
   episode?: number;
@@ -301,6 +304,7 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
   const effective: CatalogueDetailTarget = {
     type, id, name,
     ...(target.poster ? { poster: target.poster } : {}),
+    ...(target.background ? { background: target.background } : {}),
     ...(episode ? {
       ...(episode.season != null ? { season: episode.season } : {}),
       ...(episode.episode != null ? { episode: episode.episode } : {}),
@@ -529,7 +533,7 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
     scope,
     ...(scope === "season" && season !== undefined ? { season } : {}),
     title: name,
-    media: { id, metaType: type, ...gridArt(snapshot, snapshot), gallery: galleryPayload(gallery) },
+    media: { id, metaType: type, ...detailArt(target, snapshot), gallery: galleryPayload(gallery) },
     episodes: videos.flatMap((video) => {
       const videoId = video.id == null ? "" : String(video.id).trim();
       return videoId ? [{

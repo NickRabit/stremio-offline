@@ -18,6 +18,22 @@ export function gridArt(summary?: Meta | null, detail?: Meta | null) {
   return { poster, background: summary?.background || poster || detail?.background };
 }
 
+/** The pictures a catalogue row hands to the title's full detail, which is opened over the grid
+ *  and downloads from there. */
+export function listedArt(row?: Meta | null): { poster?: string; background?: string } {
+  const { poster, background } = gridArt(row);
+  return { ...(poster ? { poster } : {}), ...(background ? { background } : {}) };
+}
+
+/** The pictures a download from the full detail carries. The listing it was opened from wins over
+ *  the title's own metadata. A listing that knew only a poster leaves the wide picture out: the
+ *  server can tell a landscape poster, which is the wide picture too, from a portrait one. */
+export function detailArt(target: { poster?: string; background?: string }, detail?: Meta | null): { poster?: string; background?: string } {
+  const poster = target.poster || detail?.poster;
+  const background = target.background || (target.poster ? undefined : detail?.background);
+  return { ...(poster ? { poster } : {}), ...(background ? { background } : {}) };
+}
+
 /** The whole gallery as the download carries it: the addresses and what each picture is, so
  *  the server can store them without a second opinion on their order. */
 export function galleryPayload(images: Array<{ url: string; kind: "poster" | "background" | "logo" | "still" }>) {
