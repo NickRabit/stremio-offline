@@ -513,4 +513,69 @@ describe("useSearchEverywhere", () => {
     expect(api.searchState).not.toHaveBeenCalled();
     expect(api.recordSearch).not.toHaveBeenCalled();
   });
+
+  it("goes on after a failed poll and takes the error away once the server answers", async () => {
+    vi.spyOn(api, "searchEverywhereStart").mockResolvedValue({ id: "session-one", snapshot: snapshot() });
+    const poll = vi.spyOn(api, "searchEverywherePoll")
+      .mockRejectedValueOnce(new ApiError("HTTP 502", 502))
+      .mockRejectedValueOnce(new ApiError("HTTP 502", 502))
+      .mockResolvedValue({ changed: true, snapshot: snapshot({ revision: 2, state: "complete", clusters: [cluster("a")] }) });
+    await render();
+    await submit("alpha");
+    await advance(1);
+    expect(current.error).not.toBeNull();
+    await advance(950);
+    expect(poll).toHaveBeenCalledTimes(1);
+    await advance(100);
+    expect(poll).toHaveBeenCalledTimes(2);
+    await advance(1_900);
+    expect(poll).toHaveBeenCalledTimes(2);
+    await advance(100);
+    expect(current.error).toBeNull();
+    expect(current.order).toEqual(["a"]);
+  });
+
+  it("does not repeat a poll the server refused for good", async () => {
+    vi.spyOn(api, "searchEverywhereStart").mockResolvedValue({ id: "session-one", snapshot: snapshot() });
+    const poll = vi.spyOn(api, "searchEverywherePoll").mockRejectedValue(new ApiError("no", 403));
+    await render();
+    await submit("alpha");
+    await advance(20_000);
+    expect(poll).toHaveBeenCalledTimes(1);
+    expect(current.error).toBe("no");
+  });
+
+  it.each([[410, "search-restart-required"], [404, "search-not-found"]])("starts a lost session again every time it is lost (%i)", async (status, code) => {
+    const start = vi.spyOn(api, "searchEverywhereStart").mockResolvedValue({ id: "session", snapshot: snapshot({ state: "complete", clusters: [cluster("a")] }) });
+    const lost = new ApiError("lost", status, code);
+    vi.spyOn(api, "searchEverywherePoll")
+      .mockRejectedValueOnce(lost)
+      .mockResolvedValueOnce({ changed: false, revision: 1 } as never)
+      .mockRejectedValueOnce(lost)
+      .mockResolvedValue({ changed: false, revision: 1 } as never);
+    await render();
+    await submit("alpha");
+    await advance(5_000);
+    expect(start).toHaveBeenCalledTimes(3);
+    expect(current.error).toBeNull();
+    expect(current.order).toEqual(["a"]);
+  });
+
+  it("asks for one page at a time and keeps a failed one for Try again", async () => {
+    vi.spyOn(api, "searchEverywhereStart").mockResolvedValue({ id: "session-one", snapshot: snapshot({ state: "complete" }) });
+    vi.spyOn(api, "searchEverywherePoll").mockResolvedValue({ changed: false, revision: 1 } as never);
+    let fail!: () => void;
+    const page = vi.spyOn(api, "searchEverywherePage").mockImplementationOnce(() => new Promise((_, reject) => { fail = () => reject(new ApiError("page broke", 500)); }));
+    await render();
+    await submit("alpha");
+    act(() => { current.loadMore(); current.loadMore(); });
+    expect(page).toHaveBeenCalledTimes(1);
+    await act(async () => { fail(); });
+    expect(current.pageFailed).toBe("page broke");
+    await advance(1_500);
+    expect(current.pageFailed).toBe("page broke");
+    await act(async () => { current.loadMore(); });
+    expect(page).toHaveBeenCalledTimes(2);
+    expect(current.pageFailed).toBeNull();
+  });
 });

@@ -78,8 +78,7 @@ const controller = (over: Partial<SearchEverywhereController> = {}): SearchEvery
   focusAnchor: null,
   setFocusAnchor: vi.fn(),
   markInteracted: vi.fn(),
-  scrollTop: 0,
-  setScrollTop: vi.fn(),
+  pageFailed: null,
   ...over,
 });
 
@@ -511,5 +510,30 @@ describe("SearchEverywhere", () => {
     await render(busy);
     await act(async () => { window.dispatchEvent(new Event("scroll")); });
     expect(busy.loadMore).not.toHaveBeenCalled();
+  });
+
+  const sourceIn = (state: "ready" | "loading" | "failed", hasMore = false) => ({ id: `s-${state}`, sourceClass: "catalog" as const, label: "Catalog", state, loaded: 0, hasMore, continuation: "supported" as const, retryable: state === "failed" });
+
+  it("says nothing was found only once every source has answered", async () => {
+    await render(controller({ snapshot: snapshot({ state: "partial", sources: [sourceIn("ready"), sourceIn("loading")] }) }));
+    expect(host.querySelector(".empty")).toBeNull();
+    await render(controller({ snapshot: snapshot({ sources: [sourceIn("ready")] }) }));
+    expect(host.querySelector(".empty")).not.toBeNull();
+  });
+
+  it("does not claim that every source answered when one failed", async () => {
+    await render(controller({ snapshot: snapshot({ sources: [sourceIn("ready"), sourceIn("failed")] }) }));
+    expect(host.querySelector(".search-source-summary")!.textContent).toBe("1 source did not answer");
+  });
+
+  it("stops asking for a page that failed until Try again is pressed", async () => {
+    const search = controller({ snapshot: snapshot({ sources: [sourceIn("ready", true)], clusters: [cluster("one")] }), order: ["one"], loadMore: vi.fn(), pageFailed: "page broke" });
+    await render(search);
+    await act(async () => { window.dispatchEvent(new Event("scroll")); });
+    expect(search.loadMore).not.toHaveBeenCalled();
+    const alert = host.querySelector("[role=alert]")!;
+    expect(alert.textContent).toContain("page broke");
+    await act(async () => { alert.querySelector("button")!.click(); });
+    expect(search.loadMore).toHaveBeenCalledTimes(1);
   });
 });
