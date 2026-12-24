@@ -672,6 +672,7 @@ export function registerDownloadRoutes(app: express.Application, deps: Downloads
     const parent = req.body.media && typeof req.body.media === "object" ? req.body.media as Record<string, unknown> : {};
     const parentId = String(parent.id ?? "").trim() || undefined;
     const poster = posterOf(parent.poster);
+    const background = posterOf(parent.background);
     const metaType = String(parent.metaType ?? type).trim() || type;
     const episodes = Array.isArray(req.body.episodes) ? req.body.episodes as Array<Record<string, unknown>> : [];
     if (!episodes.length) throw new AppError("Missing episode list.", "err.missingEpisodes");
@@ -803,6 +804,7 @@ export function registerDownloadRoutes(app: express.Application, deps: Downloads
       const year = Number.isFinite(rawYear) && rawYear >= 1900 && rawYear <= 2100 ? Math.trunc(rawYear) : undefined;
       const media: MediaInfo = {
         kind: "movie", title, id: parentId, metaType, poster,
+        ...(background ? { background } : {}),
         ...(year === undefined ? {} : { year }),
       };
       const admitted = await queue.admitPending(
@@ -847,7 +849,7 @@ export function registerDownloadRoutes(app: express.Application, deps: Downloads
       const number = episode.episode == null ? undefined : Number(episode.episode);
       const episodeTitle = episode.title ? String(episode.title) : undefined;
       const jobTitle = `${title} · ${episodeTitle ?? (season != null ? `S${String(season).padStart(2, "0")}E${String(number ?? 0).padStart(2, "0")}` : `Episode ${number ?? "?"}`)}`;
-      const media: MediaInfo = { kind: "episode", title, season, episode: number, episodeTitle, id: parentId, metaType, poster };
+      const media: MediaInfo = { kind: "episode", title, season, episode: number, episodeTitle, id: parentId, metaType, poster, ...(background ? { background } : {}) };
       let jobSelection = validatedSelection;
       let jobAdmission = sourceAdmission;
       if (profileReference.present) {

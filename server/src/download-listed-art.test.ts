@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -12,6 +12,8 @@ import { spawnServer, type SpawnedServer } from "./test-server.js";
  *  the one the list drew, also when the stored copy has to be made again. */
 
 const libraryId = "lib_12345678";
+/** Its folders are never written to, so its pictures go to the generated store. */
+const storedLibraryId = "lib_87654321";
 const size = { listed: [640, 360], cover: [1920, 1080], sheet: [1600, 900], tall: [400, 600] } as const;
 
 /** Enough of a PNG for its size to be read; the label tells the pictures apart. */
@@ -26,6 +28,7 @@ const picture = (name: keyof typeof size) => {
 let base = "";
 let workDir = "";
 let root = "";
+let storedRoot = "";
 let cookie = "";
 let server: SpawnedServer;
 let addon: Server;
@@ -50,21 +53,22 @@ const waitFor = async <T>(what: string, read: () => Promise<T | undefined>, time
 const pictureOf = async (file: string) => (await readFile(file)).subarray(24).toString("utf8");
 const isPicture = (file: string, name: string) => async () => (await pictureOf(file)) === name ? true : undefined;
 
-const save = async (id: string, title: string, art: Record<string, string>) => {
+const save = async (id: string, title: string, art: Record<string, string>, target?: { root: string; libraryId: string }) => {
   const streams = await (await api(`/api/streams/movie/${id}`)).json() as Array<{ sourceId: string }>;
   assert.ok(streams[0]?.sourceId, server.log());
   const answer = await api("/api/downloads", {
     title, sourceId: streams[0].sourceId, media: { kind: "movie", title, year: 2026, id, metaType: "movie", ...art },
+    ...(target ? { target: { libraryId: target.libraryId, subfolder: "", layout: "structured" } } : {}),
   });
   assert.equal(answer.status, 201, `${await answer.clone().text()}\n${server.log()}`);
-  const folder = path.join(root, `${title} (2026)`);
+  const folder = path.join(target?.root ?? root, `${title} (2026)`);
   await waitFor(`${title} in the library`, async () => (await stat(path.join(folder, `${title} (2026).mp4`))).isFile() ? true : undefined);
   return { folder, poster: path.join(folder, "poster.jpg"), backdrop: path.join(folder, "backdrop.jpg") };
 };
 
 /** The listing asks for a missing picture, which is what makes the server draw it again. */
 const redraw = (file: string, name: string) => waitFor(`${path.basename(file)} drawn again as ${name}`, async () => {
-  await api("/api/library/browse?path=");
+  await api(`/api/library/browse?path=${libraryId}`);
   return isPicture(file, name)();
 });
 
@@ -88,11 +92,14 @@ before(async () => {
   workDir = await mkdtemp(path.join(tmpdir(), "stremio-listed-art-"));
   const dataDir = path.join(workDir, "data");
   root = path.join(workDir, "roots", "Films");
+  storedRoot = path.join(workDir, "roots", "Stored");
   await mkdir(root, { recursive: true });
+  await mkdir(storedRoot, { recursive: true });
   await mkdir(dataDir, { recursive: true });
   await writeFile(path.join(dataDir, "state.json"), JSON.stringify({
     schemaVersion: SCHEMA_VERSION,
-    libraries: [{ id: libraryId, name: "Films", type: "movie", root, enabled: true, order: 0, addedAt: "2026-01-01T00:00:00.000Z", writeArtwork: true }],
+    libraries: [{ id: libraryId, name: "Films", type: "movie", root, enabled: true, order: 0, addedAt: "2026-01-01T00:00:00.000Z", writeArtwork: true },
+      { id: storedLibraryId, name: "Stored", type: "movie", root: storedRoot, enabled: true, order: 1, addedAt: "2026-01-01T00:00:00.000Z", writeArtwork: false }],
     addons: [{
       key: "fake", manifestUrl: `${base}/manifest.json`, role: "both", enabled: true, globalSearch: true, addedAt: "2026-01-01T00:00:00.000Z",
       manifest: { id: "fake", name: "Fake", version: "1", resources: ["meta", "stream"], types: ["movie"], idPrefixes: ["tt"] },
@@ -148,4 +155,17 @@ test("another version saved without the list's pictures keeps the ones the title
   // A library tile's own address is not a picture an addon named.
   await save("tt4", "Twice", { poster: "/api/library/thumb?dir=Twice" });
   await waitFor("the listed poster again", isPicture(saved.poster, "listed"));
+});
+
+test("a poster the folder already has does not cost the title the list's wide picture", async () => {
+  const folder = path.join(storedRoot, "Owned (2026)");
+  await mkdir(folder, { recursive: true });
+  await writeFile(path.join(folder, "poster.jpg"), "THE USER'S OWN POSTER");
+  await save("tt5", "Owned", { poster: `${base}/listed.png` }, { root: storedRoot, libraryId: storedLibraryId });
+  const store = path.join(workDir, "data", "artwork", storedLibraryId);
+  const stored = async () => Promise.all((await readdir(store)).filter((file) => file.endsWith(".jpg")).map((file) => pictureOf(path.join(store, file))));
+  await waitFor("the wide picture in the store", async () => (await stored()).length === 1 ? true : undefined);
+  // The metadata's backdrop used to follow on its heels.
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  assert.deepEqual(await stored(), ["listed"]);
 });

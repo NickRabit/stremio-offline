@@ -3052,16 +3052,16 @@ const listedBackdrop = async (art: ListedArt | undefined) => {
  *  writes through here, so a newly matched title has both pictures at once. `drewPoster` says the
  *  list had the poster alone: a landscape one was its wide picture too, so it goes before `backdrop`. */
 const writeCatalogPoster = async (key: string, url?: string, backdrop?: string, drewPoster = false) => {
-  if (!key || key === ".") return false;
+  if (!key || key === ".") return { fetched: false, saved: false };
   const taken = url ? await takePicture(url) : undefined;
-  const poster = await writeCatalogArt(key, taken, "poster");
+  const saved = await writeCatalogArt(key, taken, "poster");
   // The same address for both is not a mistake: a catalogue row without a background drew its
   // poster in the landscape tiles, and the wide variant has to hold that same picture or the
   // scheduler fills the empty slot with one the grid never showed.
   const wide = drewPoster && taken?.ok && pictureShape(taken.picture.data) === "wide" ? taken
     : backdrop ? await takePicture(backdrop) : undefined;
   await writeCatalogArt(key, wide, "wide");
-  return poster;
+  return { fetched: Boolean(taken?.ok), saved };
 };
 
 /** The binding on this exact path, ignoring one inherited from a parent folder. */
@@ -3480,11 +3480,13 @@ const saveCatalogPoster = (key: string, url?: string, fallback?: string, backdro
   if (!key || key === "." || (!url && !fallback && !backdrop)) return;
   const queueKey = isFileKey(key) ? `file:${key}` : `dir:${key}`;
   artworkQueue.run(queueKey, async () => {
-    if (url && await writeCatalogPoster(key, url, backdrop, drewPoster)) {
-      log("INFO", "Poster from the catalog saved", { key });
-      return;
+    if (url) {
+      const { fetched, saved } = await writeCatalogPoster(key, url, backdrop, drewPoster);
+      if (saved) log("INFO", "Poster from the catalog saved", { key });
+      // A folder's own poster keeps this one out, and the wide picture was written all the same.
+      if (fetched) return;
     }
-    if (fallback && fallback !== url && await writeCatalogPoster(key, fallback, backdrop)) {
+    if (fallback && fallback !== url && (await writeCatalogPoster(key, fallback, backdrop)).saved) {
       log("INFO", "Poster from the catalog saved", { key, source: "metadata" });
       return;
     }
