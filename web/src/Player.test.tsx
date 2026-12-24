@@ -47,6 +47,7 @@ const hlsMock = vi.hoisted(() => {
   class FakeHls {
     static Events = { MANIFEST_PARSED: "manifestParsed", ERROR: "error", FRAG_BUFFERED: "fragBuffered", DESTROYING: "destroying" };
     static ErrorTypes = { NETWORK_ERROR: "networkError", MEDIA_ERROR: "mediaError" };
+    static ErrorDetails = { MEDIA_SOURCE_REQUIRES_RESET: "mediaSourceRequiresReset", INTERNAL_ABORTED: "aborted" };
     static isSupported = () => mock.supported;
     listeners = new Map<string, Listener[]>();
     startLoadCalls = 0;
@@ -3738,6 +3739,55 @@ describe("Player refused direct stream", () => {
     await refuse();
     expect(escalations).toEqual([]);
     expect(host.querySelector(".player-error")?.textContent).toBe("The browser could not play this stream.");
+  });
+
+  describe("a decoder that refuses the copy through hls.js", () => {
+    const at = async (seconds: number) => {
+      await act(async () => {
+        const video = host.querySelector<HTMLVideoElement>("video")!;
+        video.currentTime = seconds;
+        video.dispatchEvent(new Event("timeupdate", { bubbles: true }));
+      });
+    };
+    // An iPhone fails like this every few seconds: hls.js resets the element by itself, mostly
+    // without calling it fatal, and buffers fine in between.
+    const fail = async (fatal: boolean, details = "mediaSourceRequiresReset") => {
+      const hls = hlsMock.instances.at(-1)!;
+      await act(async () => {
+        hls.emit("fragBuffered", {});
+        hls.emit("error", { fatal, type: "mediaError", details });
+      });
+      for (let i = 0; i < 4; i += 1) await flush();
+    };
+    beforeEach(() => {
+      hlsMock.enabled = true;
+      sessionShape = { mode: "remux", url: "/api/playback/sess1/master.m3u8", playlist: true };
+    });
+
+    for (const [name, fatal, details] of [
+      ["resets it quietly", false, "mediaSourceRequiresReset"],
+      ["calls the reset fatal", true, "mediaSourceRequiresReset"],
+      ["cannot append", true, "bufferAppendError"],
+    ] as const) {
+      it(`transcodes once it fails twice at one place (hls.js ${name})`, async () => {
+        await render();
+        await at(12);
+        await fail(fatal, details);
+        expect(escalations).toEqual([]);
+        await fail(fatal, details);
+        expect(escalationBodies).toHaveLength(1);
+        expect(escalationBodies[0]!.time).toBeCloseTo(12, 1);
+      });
+    }
+
+    it("leaves single failures far apart to hls.js", async () => {
+      await render();
+      for (const place of [12, 90, 300]) {
+        await at(place);
+        await fail(false);
+      }
+      expect(escalations).toEqual([]);
+    });
   });
 
   it("gives up instead of starting the refused stream again when the server forgot the session", async () => {

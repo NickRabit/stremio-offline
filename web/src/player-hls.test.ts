@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { releaseMediaElement, HLS_PLAYER_CONFIG, canRecoverDecode, ignoreHlsErrorDuringRestart, planDecodeRecovery, planSeek, recordDecodeRecover, watchDirectStart, watchRemuxStart, waitForSeekable, DIRECT_START_TIMEOUT_MS, endedByJump, playlistSeconds, reloadOnceListed } from "./player-hls";
+import { releaseMediaElement, HLS_PLAYER_CONFIG, canRecoverDecode, ignoreHlsErrorDuringRestart, planDecodeRecovery, planSeek, recordDecodeRecover, recordMediaReset, watchDirectStart, watchRemuxStart, waitForSeekable, DIRECT_START_TIMEOUT_MS, endedByJump, playlistSeconds, reloadOnceListed } from "./player-hls";
 
 describe("HLS_PLAYER_CONFIG", () => {
   it("keeps the forward buffer short enough that an 8x remux burst should not fill MSE", () => {
@@ -115,6 +115,21 @@ describe("canRecoverDecode", () => {
     expect(canRecoverDecode(twice, t + 2000)).toBe(false);
     expect(canRecoverDecode(twice, t + 61_000)).toBe(true);
   });
+});
+
+describe("recordMediaReset", () => {
+  const t = 1_000_000;
+  const after = (...resets: [position: number, seconds: number][]) => {
+    let noted: ReturnType<typeof recordMediaReset> = { resets: [], stuck: false };
+    for (const [position, seconds] of resets) noted = recordMediaReset(noted.resets, { position, at: t + seconds * 1000 });
+    return noted.stuck;
+  };
+
+  it("lets one reset pass", () => expect(after([12, 0])).toBe(false));
+  it("finds a second one at the same place", () => expect(after([12, 0], [13, 5])).toBe(true));
+  it("lets a place that failed long ago fail again", () => expect(after([12, 0], [12, 90])).toBe(false));
+  it("lets resets pass while playback gets further", () => expect(after([12, 0], [60, 50], [110, 100])).toBe(false));
+  it("gives up on a stream that fails wherever it is", () => expect(after([12, 0], [40, 10], [80, 20], [120, 30])).toBe(true));
 });
 
 describe("planDecodeRecovery", () => {

@@ -12,7 +12,7 @@ import { styledSubtitlesSupported } from "./ass-canvas";
 import { StyledSubtitles } from "./StyledSubtitles";
 import { label, languageCode, pickAddonSubtitle } from "./languages";
 import { hostOf, report } from "./diagnostics";
-import { releaseMediaElement, AHEAD_CATCHUP_MS, hlsPlayerConfig, ignoreHlsErrorDuringRestart, planDecodeRecovery, planSeek, recordDecodeRecover, watchDirectStart, watchRemuxStart, waitForSeekable, reloadOnceListed, endedByJump } from "./player-hls";
+import { releaseMediaElement, AHEAD_CATCHUP_MS, hlsPlayerConfig, ignoreHlsErrorDuringRestart, planDecodeRecovery, planSeek, recordDecodeRecover, recordMediaReset, type MediaReset, watchDirectStart, watchRemuxStart, waitForSeekable, reloadOnceListed, endedByJump } from "./player-hls";
 import { clampVolume, readVolume, writeVolume } from "./player-volume";
 import { formatZoom, parseZoom, readZoom, writeZoom, ZOOMS, type Zoom } from "./player-zoom";
 import { playerShortcut } from "./player-shortcuts";
@@ -1139,6 +1139,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       hlsRef.current = hls;
       hls.on(Hls.Events.MANIFEST_PARSED, () => { if (autoplay) autoPlay(video); });
       let recoveries = 0;
+      let mediaResets: MediaReset[] = [];
       let checkingSession = false;
       let failureWhileChecking: (() => void) | undefined;
       const cancelStartNudge = mode === "remux" ? watchRemuxStart(video,
@@ -1149,6 +1150,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       hls.on(Hls.Events.ERROR, (_event, data) => {
         if (hlsRef.current !== hls || abandonedRef.current || recoveryInFlightRef.current) return;
         if (ignoreHlsErrorDuringRestart(seekInFlightRef.current)) return;
+        // A request hls.js dropped itself, on a seek for one.
+        if (!data.fatal && data.details === Hls.ErrorDetails.INTERNAL_ABORTED) return;
         report(data.fatal ? "ERROR" : "WARN", `hls.js: ${data.details}`, {
           ...context(), type: data.type, fatal: data.fatal,
           httpStatus: data.response?.code, responseText: typeof data.response?.text === "string" ? data.response.text.slice(0, 120) : undefined,
@@ -1161,6 +1164,14 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
         });
         const failed = t("player.playbackFailed", { details: data.details, type: data.type });
         const handleFailure = () => {
+          const reset = data.details === Hls.ErrorDetails.MEDIA_SOURCE_REQUIRES_RESET;
+          if (data.type === Hls.ErrorTypes.MEDIA_ERROR && (data.fatal || reset)) {
+            const noted = recordMediaReset(mediaResets, { position: timeRef.current, at: Date.now() });
+            mediaResets = noted.resets;
+            if (noted.stuck) recoverFromDecodeRef.current(data.details);
+            else if (data.fatal) hls.recoverMediaError();
+            return;
+          }
           if (!data.fatal) return;
           if (recoveries < 2) {
             recoveries += 1;
@@ -1169,11 +1180,6 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
               hls.startLoad(startInside === undefined || (video.currentTime > 0 && !startInsideRef.current) ? -1 : startInsideRef.current);
               return;
             }
-            if (data.type === Hls.ErrorTypes.MEDIA_ERROR) { hls.recoverMediaError(); return; }
-          }
-          if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-            recoverFromDecodeRef.current(data.details);
-            return;
           }
           if (data.type !== Hls.ErrorTypes.NETWORK_ERROR) { abandon(failed); return; }
           void holdForServerRef.current(failed, () => {

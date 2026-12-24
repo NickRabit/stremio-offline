@@ -221,6 +221,21 @@ export function recordDecodeRecover(stamps: number[], now = Date.now()) {
   return [...stamps.filter((at) => now - at < DECODE_RECOVER_WINDOW_MS), now];
 }
 
+export type MediaReset = { position: number; at: number };
+
+const RESET_SAME_PLACE_S = 10;
+const RESET_LIMIT = 4;
+
+/** hls.js answers a decoder failure by giving the element a new MediaSource, as often as it takes,
+ *  and a segment buffered in between says nothing: a phone that cannot decode the copy fails again
+ *  a few seconds later, forever. Only playback that got past the place does. */
+export function recordMediaReset(resets: MediaReset[], reset: MediaReset): { resets: MediaReset[]; stuck: boolean } {
+  const recent = resets.filter((one) => reset.at - one.at < DECODE_RECOVER_WINDOW_MS);
+  const stuck = recent.length + 1 >= RESET_LIMIT
+    || recent.some((one) => Math.abs(reset.position - one.position) < RESET_SAME_PLACE_S);
+  return { resets: [...recent, reset], stuck };
+}
+
 export type DecodeAction = "escalate" | "restart" | "give-up";
 
 /** What to do about a decoder failure. Repeating the same conversion is pointless: the
