@@ -543,7 +543,11 @@ export function SearchEverywhere({ search, shape, onToggleShape, searchable, rec
           aria-autocomplete="list" aria-expanded={suggestions.length > 0} aria-controls="search-all-suggestions"
           aria-activedescendant={activeOption >= 0 ? `search-all-suggestion-${activeOption}` : undefined}
           placeholder={t("searchAll.placeholder")} value={search.draft}
-          onFocus={() => { setSuggestOpen(true); onRefreshRecent(); }} onBlur={closeSuggestions}
+          onFocus={() => {
+            // The query being answered has nothing to be offered, and the list would cover the results.
+            setSuggestOpen(!search.committed || search.draft.trim() !== search.committed);
+            onRefreshRecent();
+          }} onBlur={closeSuggestions}
           onChange={(event) => { search.setDraft(event.target.value); setSuggestOpen(true); setActiveSuggestion(-1); }}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing) return;

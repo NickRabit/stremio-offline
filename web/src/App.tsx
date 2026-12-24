@@ -1972,20 +1972,18 @@ export function App() {
     dropRowLayer();
     scrollByView.current.search = 0;
     // The top-bar button passes its click through; only a real query string starts a search.
-    const started = typeof query === "string" && Boolean(query.trim());
-    if (started) {
+    if (typeof query === "string" && query.trim()) {
       searchEverywhere.setDraft(query);
       searchEverywhere.submit();
     }
     if (view === "search" && !catalogueDetail) {
       window.scrollTo({ top: 0, behavior: "smooth" });
-      if (!started) focusSearchInput();
+      focusSearchInput();
       return;
     }
     if (view === "search") detailReturn.current = null;
     requestView("search");
-    // Focus would drop the recent searches over the answers that are coming.
-    if (!started) focusSearchInput();
+    focusSearchInput();
   };
   /** The logo leads to the account's own start page: Home or the Library when chosen (a restricted
    *  build has no Home), otherwise a clean catalogue as it always has. */

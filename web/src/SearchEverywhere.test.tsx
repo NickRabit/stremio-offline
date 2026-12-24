@@ -241,6 +241,16 @@ describe("SearchEverywhere", () => {
     expect(host.querySelector("#search-all-suggestions")).toBeNull();
   });
 
+  it("keeps the list closed over the answers of the query in the focused field", async () => {
+    await render(controller({ draft: "beta", committed: "beta" }), { recent: ["alpha", "beta"] });
+    await act(async () => host.querySelector<HTMLInputElement>("input")!.focus());
+    expect(host.querySelector("#search-all-suggestions")).toBeNull();
+    await render(controller({ draft: "", committed: "beta" }), { recent: ["alpha", "beta"] });
+    await act(async () => { host.querySelector<HTMLInputElement>("input")!.blur(); });
+    await act(async () => host.querySelector<HTMLInputElement>("input")!.focus());
+    expect(rows()).toHaveLength(2);
+  });
+
   it("narrows the list to recent searches that match what is typed", async () => {
     await render(controller({ draft: "alp", committed: "" }), { recent: ["alpha", "beta", "alpine"] });
     await openList();

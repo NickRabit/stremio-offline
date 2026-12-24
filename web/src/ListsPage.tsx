@@ -96,16 +96,24 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
     if (arrive.id === selectedId && !covered) window.scrollTo(0, arrive.top);
   }, [selectedId, busy, items]);
   const loadMoreRef = useRef<HTMLDivElement>(null);
-  const epoch = useRef(0);
+  /** The newest reading of the open list, and how many changes were made to it here. */
+  const reads = useRef(0);
+  const newest = useRef<Promise<void>>(Promise.resolve());
+  const changes = useRef(0);
+  const shown = useRef(items);
+  shown.current = items;
   const loadMoreBusy = useRef(false);
   /** A page that came too late was thrown away, so the end of the list has to be watched anew. */
   const [thrownAway, setThrownAway] = useState(0);
 
   const overviewEdition = useRef(0);
   const loadOverview = useCallback(async () => {
-    const mine = overviewEdition.current;
-    const answer = await api.lists();
-    if (mine !== overviewEdition.current) return;
+    let mine: number;
+    let answer: Awaited<ReturnType<typeof api.lists>>;
+    do {
+      mine = overviewEdition.current;
+      answer = await api.lists();
+    } while (mine !== overviewEdition.current);
     setOverview(answer);
     setOverviewFailure("");
   }, []);
@@ -117,22 +125,28 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
 
   useEffect(openOverview, [openOverview]);
 
-  /** Reads the first `count` titles of the open list and shows them together. Tells false when the
-   *  list changed or was left meanwhile, and what was read is thrown away. */
-  const reread = useCallback(async (id: string, count = FIRST_PAGE): Promise<boolean> => {
-    if (selected.current !== id) return false;
-    const mine = ++epoch.current;
-    const held: ListItemView[] = [];
-    for (;;) {
-      const answer = await api.list(id, held.length, Math.min(MAX_PAGE, Math.max(FIRST_PAGE, count - held.length)));
-      if (mine !== epoch.current || selected.current !== id) return false;
-      held.push(...answer.items);
-      if (answer.items.length && held.length < Math.min(count, answer.total)) continue;
-      setCurrent(answer.list);
-      setItems(held);
-      setTotal(answer.total);
-      return true;
-    }
+  /** Reads the first `count` titles of the open list and shows them together. A change made here
+   *  meanwhile has it read once more; a newer reading takes over, and this one ends with it. */
+  const reread = useCallback((id: string, count = FIRST_PAGE): Promise<void> => {
+    if (selected.current !== id) return Promise.resolve();
+    const mine = ++reads.current;
+    const run = async (): Promise<void> => {
+      let held: ListItemView[] = [];
+      let seen = changes.current;
+      for (;;) {
+        const answer = await api.list(id, held.length, Math.min(MAX_PAGE, Math.max(FIRST_PAGE, count - held.length)));
+        if (selected.current !== id) return;
+        if (mine !== reads.current) return newest.current;
+        if (seen !== changes.current) { held = []; seen = changes.current; continue; }
+        held.push(...answer.items);
+        if (answer.items.length && held.length < Math.min(count, answer.total)) continue;
+        setCurrent(answer.list);
+        setItems(held);
+        setTotal(answer.total);
+        return;
+      }
+    };
+    return newest.current = run();
   }, []);
 
   useEffect(() => {
@@ -156,8 +170,6 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
 
   // The title above may have changed what is in the lists: they are read again, and stay as they are meanwhile.
   const wasCovered = useRef(covered);
-  const shownCount = useRef(0);
-  shownCount.current = items.length;
   useEffect(() => {
     const returned = wasCovered.current && !covered;
     wasCovered.current = covered;
@@ -165,30 +177,27 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
     if (!returned) return;
     void loadOverview().catch(() => undefined);
     if (!selectedId) return;
-    let live = true;
-    void (async () => {
-      // A change made while it is being read wins, and the list is read once more.
-      for (let tries = 0; live && tries < 5; tries += 1) if (await reread(selectedId, shownCount.current)) return;
-    })().catch(() => undefined);
-    return () => { live = false; };
+    void reread(selectedId, shown.current.length).catch(() => undefined);
   }, [covered, selectedId, loadOverview, reread]);
 
   const loadMore = useCallback(async () => {
     if (!selectedId || !current || loadMoreBusy.current || items.length >= total) return;
     loadMoreBusy.current = true;
-    const mine = epoch.current;
+    const mine = reads.current + changes.current;
+    const late = () => mine !== reads.current + changes.current;
     setLoadingMore(true);
     try {
       const answer = await api.list(selectedId, items.length);
-      if (mine !== epoch.current) { setThrownAway((count) => count + 1); return; }
+      if (late()) return;
       setItems((shown) => [...shown, ...answer.items]);
       setTotal(answer.total);
       setCurrent(answer.list);
     } catch (failure) {
-      if (mine === epoch.current) setError(describeError(failure));
+      if (!late()) setError(describeError(failure));
     } finally {
       setLoadingMore(false);
       loadMoreBusy.current = false;
+      if (late()) setThrownAway((count) => count + 1);
     }
   }, [selectedId, current, items.length, total]);
 
@@ -203,18 +212,19 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
     return () => observer.disconnect();
   }, [selectedId, busy, items.length, total, loadMore, thrownAway]);
 
-  const replaceSummary = (next: ListSummary) => {
+  const changeSummary = (id: string, change: (list: ListSummary) => ListSummary) => {
     overviewEdition.current += 1;
-    setCurrent((shown) => shown?.id === next.id ? next : shown);
-    setOverview((shown) => shown ? { ...shown, lists: shown.lists.map((list) => list.id === next.id ? next : list) } : shown);
+    setCurrent((shown) => shown?.id === id ? change(shown) : shown);
+    setOverview((shown) => shown ? { ...shown, lists: shown.lists.map((list) => list.id === id ? change(list) : list) } : shown);
   };
+  const replaceSummary = (next: ListSummary) => changeSummary(next.id, () => next);
 
   const pin = async () => {
     if (!current) return;
     setError("");
     try {
       const answer = await api.pinList(current.id, !current.pinned);
-      replaceSummary({ ...current, pinned: answer.pinned });
+      changeSummary(current.id, (list) => ({ ...list, pinned: answer.pinned }));
       onPinned?.(current.id);
     } catch (failure) {
       setError(describeError(failure));
@@ -237,12 +247,13 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
     if (!current) return;
     setMenuFor(null);
     setError("");
-    epoch.current += 1;
     try {
       await api.removeFromList(current.id, item.type, item.id);
-      replaceSummary({ ...current, count: Math.max(0, current.count - 1) });
+      changes.current += 1;
+      // A reading that already came without the title brought the lower counts with it.
+      if (selected.current === current.id && !shown.current.some((held) => itemKey(held) === itemKey(item))) return;
+      changeSummary(current.id, (list) => ({ ...list, count: Math.max(0, list.count - 1) }));
       if (selected.current !== current.id) return;
-      epoch.current += 1;
       setItems((shown) => shown.filter((held) => itemKey(held) !== itemKey(item)));
       setTotal((count) => Math.max(0, count - 1));
     } catch (failure) {
@@ -276,7 +287,7 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
       [keys[index], keys[next]] = [keys[next]!, keys[index]!];
       await api.reorderList(current.id, keys);
       if (selected.current !== current.id) return;
-      epoch.current += 1;
+      changes.current += 1;
       const byKey = new Map(all.map((entry) => [itemKey(entry), entry]));
       setItems(keys.map((key) => byKey.get(key)!));
       setTotal(keys.length);
@@ -371,7 +382,7 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
   // A note about the list just brought in from outside belongs to that list only: opening any
   // other list, or going back, clears it.
   const open = (list: ListSummary, notice = "") => {
-    epoch.current += 1;
+    changes.current += 1;
     setOutsideNotice(notice);
     setSelectedId(list.id);
   };
@@ -455,7 +466,7 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
   }
 
   return <div className="favorites-view lists-view list-detail-view">
-    <button type="button" data-back="" className="lists-back" onClick={() => { epoch.current += 1; setOutsideNotice(""); setSelectedId(null); }}><ChevronLeft/> {t("lists.back")}</button>
+    <button type="button" data-back="" className="lists-back" onClick={() => { changes.current += 1; setOutsideNotice(""); setSelectedId(null); }}><ChevronLeft/> {t("lists.back")}</button>
     {outsideNotice && <p className="notice" role="status">{outsideNotice}</p>}
     {error && <div className="remote-error" role="alert"><span>{error}</span></div>}
     {busy && !current ? <div className="loading" role="status">{t("common.loading")}</div>

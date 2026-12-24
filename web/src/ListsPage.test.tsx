@@ -376,6 +376,59 @@ describe("ListsPage", () => {
     expect(titleTile("Film 2")).toBeDefined();
   });
 
+  it("shows a list opened again while a removal from it is still under way", async () => {
+    vi.spyOn(api, "lists").mockResolvedValue({ available: true, mdblist: true, tmdb: true, lists: [list()] });
+    let held = many(3);
+    const read = vi.spyOn(api, "list").mockImplementation(pages(() => held));
+    await render();
+    await open("Weekend");
+    let removed = () => undefined as void;
+    vi.mocked(api.removeFromList).mockImplementation(() => new Promise((done) => { removed = () => { held = held.slice(1); done(); }; }));
+    await menuAction("Film 0", "Remove");
+    await act(async () => { host.querySelector<HTMLButtonElement>(".lists-back")!.click(); });
+    let answerLate = () => undefined as void;
+    const before = { list: list(), items: held, total: 3 };
+    read.mockImplementationOnce(() => new Promise((done) => { answerLate = () => done(before); }));
+    await open("Weekend");
+    await act(async () => { removed(); });
+    await act(async () => { answerLate(); });
+    await flush();
+    expect(titleTile("Film 0")).toBeUndefined();
+    expect(titleTile("Film 1")).toBeDefined();
+  });
+
+  it("counts two removals made at once", async () => {
+    vi.spyOn(api, "lists").mockResolvedValue({ available: true, mdblist: true, tmdb: true, lists: [list()] });
+    vi.spyOn(api, "list").mockImplementation(pages(() => many(3)));
+    const done: Array<() => void> = [];
+    vi.mocked(api.removeFromList).mockImplementation(() => new Promise((resolve) => { done.push(resolve); }));
+    await render();
+    await open("Weekend");
+    await menuAction("Film 0", "Remove");
+    await menuAction("Film 1", "Remove");
+    await act(async () => { for (const resolve of done) resolve(); });
+    await flush();
+    expect(host.querySelector(".list-detail-view")!.textContent).toContain("1 title");
+    await act(async () => { host.querySelector<HTMLButtonElement>(".lists-back")!.click(); });
+    expect(tile("Weekend")!.textContent).toContain("1 title");
+  });
+
+  it("gets the overview although a list was pinned before it arrived", async () => {
+    let answerLate = () => undefined as void;
+    const overview = { available: true, mdblist: true, tmdb: true, lists: [list({ pinned: true })] };
+    vi.spyOn(api, "lists").mockResolvedValue(overview).mockImplementationOnce(() => new Promise((resolve) => { answerLate = () => resolve(overview); }));
+    vi.spyOn(api, "list").mockImplementation(pages(() => many(1)));
+    vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
+    await render();
+    await act(async () => { showPlace(new Map([["lists", { key: "lst_own", value: { id: "lst_own", top: 0, count: 1 } }]])); });
+    await flush();
+    await act(async () => { [...host.querySelectorAll("button")].find((button) => /pin/i.test(`${button.textContent}${button.title}`))!.click(); });
+    await act(async () => { answerLate(); });
+    await flush();
+    await act(async () => { host.querySelector<HTMLButtonElement>(".lists-back")!.click(); });
+    expect(tile("Weekend")).toBeDefined();
+  });
+
   it("does not put a refreshed Trakt list over another one opened meanwhile", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
