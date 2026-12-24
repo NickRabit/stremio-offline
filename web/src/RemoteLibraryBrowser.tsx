@@ -857,11 +857,12 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
   }, [selected, detail?.type, detail?.id, listing.cursor, nonce]);
 
   // A remote card from Home or Favourites opens its item in the native browser.
-  const arrived = useRef<string[]>([]);
+  /** What it opened: the library and the items the target landed on. */
+  const arrived = useRef<{ libraryId: string; ids: string[] } | null>(null);
   useEffect(() => {
     const target = initialTarget;
     if (!target || !libraries) return;
-    arrived.current = [];
+    arrived.current = { libraryId: target.libraryId, ids: [] };
     const library = libraries.find((row) => row.id === target.libraryId);
     if (!library) { setTargetError(t("mediaServer.itemUnavailable")); return; }
     setTargetError("");
@@ -874,7 +875,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     void api.remoteItem(library.id, target.itemId, controller.signal)
       .then(({ item }) => {
         if (epoch !== targetEpoch.current) return;
-        arrived.current = [item.id, ...(item.seriesId ? [item.seriesId] : [])];
+        arrived.current = { libraryId: library.id, ids: [item.id, ...(item.seriesId ? [item.seriesId] : [])] };
         // This path already read the full record, so the detail effect must not read it again.
         needsDetailMeta.current = false;
         if (item.type === "folder" || item.type === "season") {
@@ -985,8 +986,8 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
   const levels = 1 + stack.length + (detail ? 1 : 0);
   /** What stands right on the library's listing: the first folder, or the title open over it. */
   const lowest = stack[0] ? [stack[0].id] : detail ? [detail.id, detail.seriesId, series?.id] : [];
-  const levelsHere = fromSearch && initialTarget?.libraryId === selected?.id
-    && (!lowest.length || lowest.some((id) => id !== undefined && arrived.current.includes(id))) ? Math.max(0, levels - 2) : levels;
+  const levelsHere = fromSearch && selected && arrived.current?.libraryId === selected.id
+    && (!lowest.length || lowest.some((id) => id !== undefined && arrived.current?.ids.includes(id))) ? Math.max(0, levels - 2) : levels;
   const stepBack = () => {
     closeMenu();
     if (detail) { returnToListing(); return; }
@@ -1035,7 +1036,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
   };
   // Another episode of the open series is the same place: it is picked on the page, not entered.
   usePagePlace("remote", `${navKey}:${(series ?? detail)?.id ?? ""}`, () => (selected ? {
-    library: selected, stack, detail, series, snapshots: snapshots.current,
+    library: selected, stack, detail, series, snapshots: snapshots.current, arrived: arrived.current,
     listing: {
       libraryId: selected.id, parentId, mode, searchInput, query, sort, desc,
       status: { ...listing, loading: false }, scrollTop: detail ? savedScroll.current : scrollRef.current?.scrollTop ?? 0, focusId: "",
@@ -1048,6 +1049,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     cancelEpisodesMore();
     cancelHandoff();
     const same = navKey === `${place.library.id}:${place.stack.map((folder) => folder.id).join("/")}`;
+    arrived.current = place.arrived;
     if (selected?.id !== place.library.id) openLibrary(place.library);
     if (!same) {
       snapshots.current = place.snapshots;
