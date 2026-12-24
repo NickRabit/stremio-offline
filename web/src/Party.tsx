@@ -233,7 +233,8 @@ export function PartyProvider({ account, child, enabled, onOpen, onNotify, child
         const first = firstView.current;
         firstView.current = null;
         if (first) { opened.current = next.own.title; first(true); return; }
-        if (changing.current !== null && next.timeline.revision > changing.current) {
+        const byMe = next.last?.by === next.members.find((member) => member.you)?.name;
+        if (changing.current !== null && next.timeline.revision > changing.current && next.last?.deed === "title" && byMe) {
           changing.current = null;
           opened.current = next.own.title;
           return;
@@ -291,7 +292,12 @@ export function PartyProvider({ account, child, enabled, onOpen, onNotify, child
         openedAt.current = performance.now();
         setFollowing(true);
         return true;
-      } catch (failure) { changing.current = null; notifyRef.current(describeError(failure)); return false; }
+      } catch (failure) {
+        // Without an answer the change may still have been made.
+        if (failure instanceof ApiError && failure.status >= 400 && failure.status < 500 && failure.status !== 408) changing.current = null;
+        notifyRef.current(describeError(failure));
+        return false;
+      }
     }
     // Another device of this account may already be in one; joining it is what is usually meant.
     const elsewhere = (await api.parties().catch(() => ({ parties: [] }))).parties.find((entry) => !entry.here);

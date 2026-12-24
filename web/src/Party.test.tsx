@@ -183,7 +183,7 @@ describe("Watching together", () => {
     await mount();
     await start();
     const file: LiveTitle = { kind: "file", path: "a.mkv" };
-    const own = { own: { title: file, name: "A" }, timeline: { revision: 9, state: "paused" as const, position: 0, at: Date.now() } };
+    const own = { own: { title: file, name: "A" }, last: { seq: 5, by: "Ann", deed: "title" as const }, timeline: { revision: 9, state: "paused" as const, position: 0, at: Date.now() } };
     const serve = globalThis.fetch;
     let answer!: () => void;
     vi.stubGlobal("fetch", vi.fn((input: string, init?: RequestInit) => new URL(input, "http://localhost").pathname === "/api/parties/p1" && init?.method === "PATCH"
@@ -199,14 +199,29 @@ describe("Watching together", () => {
     expect(opened).toHaveLength(1);
   });
 
+  it("opens what somebody else chose while this device's own choice was still on its way", async () => {
+    await mount();
+    await start();
+    const serve = globalThis.fetch;
+    let answer!: () => void;
+    vi.stubGlobal("fetch", vi.fn((input: string, init?: RequestInit) => new URL(input, "http://localhost").pathname === "/api/parties/p1" && init?.method === "PATCH"
+      ? new Promise((resolve) => { answer = () => resolve(json({ error: "late" }, 409)); }) : serve(input, init)));
+    await act(async () => { void party.start({ title: { kind: "file", path: "a.mkv" }, position: 0 }); });
+    await flush();
+    await show({ own: { title: other, name: "Second" }, last: { seq: 5, by: "Ben", deed: "title" }, timeline: { revision: 9, state: "paused", position: 0, at: Date.now() } });
+    await act(async () => { answer(); });
+    await flush();
+    expect(opened).toEqual([[{ title: other, name: "Second" }, undefined]]);
+  });
+
   it("follows the next title after this device gave the party the one it already had", async () => {
     await mount();
     await start();
     const timeline = { revision: 9, state: "paused" as const, position: 0, at: Date.now() };
     await act(async () => { void party.start({ title: film, position: 0 }); });
     await flush();
-    await show({ timeline });
-    await show({ own: { title: other, name: "Second" }, timeline: { ...timeline, revision: 10 } });
+    await show({ timeline, last: { seq: 5, by: "Ann", deed: "title" } });
+    await show({ own: { title: other, name: "Second" }, last: { seq: 6, by: "Ben", deed: "title" }, timeline: { ...timeline, revision: 10 } });
     expect(opened).toEqual([[{ title: other, name: "Second" }, undefined]]);
   });
 

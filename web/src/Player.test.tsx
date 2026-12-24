@@ -1809,6 +1809,25 @@ describe("Player source switching", () => {
     expect(trackRequests[1]).toMatchObject({ quality: 720 });
   });
 
+  it("makes the seek asked for while a track change was on its way", async () => {
+    sessionShape = { mode: "transcode", url: "/api/playback/sess1/1/master.m3u8", audioTracks: [{ index: 0, codec: "aac", channels: 2 }, { index: 1, codec: "aac", channels: 2 }] };
+    await render();
+    await openSettings();
+    const video = host.querySelector<HTMLVideoElement>("video")!;
+    await act(async () => { video.currentTime = 989; video.dispatchEvent(new Event("timeupdate", { bubbles: true })); });
+    let release!: () => void;
+    heldTrack = new Promise<void>((resolve) => { release = resolve; });
+    const select = host.querySelector<HTMLSelectElement>('select[aria-label="Audio track"]')!;
+    await act(async () => { select.value = "1"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+    await flush();
+    await seekByArrow(989);
+    expect(seekRequests).toHaveLength(0);
+    heldTrack = null;
+    await act(async () => { release(); });
+    await settle();
+    expect(seekRequests.map((entry) => entry.time)).toEqual([999]);
+  });
+
   it("hands the asked-for position to the next source when the first never started", async () => {
     const playing = addonRow({ sourceId: "addon-1", name: "4K" });
     const other = addonRow({ sourceId: "addon-2", name: "1080p" });
