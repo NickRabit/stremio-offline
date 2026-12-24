@@ -1315,6 +1315,9 @@ test("itemEpisodes is one parent-scoped page of the proven parent's episodes", a
     assert.deepEqual(bySeason.items.map((item) => item.id), ["e1", "e2"], "a season lists its own episode page");
     const bySeries = await harness.manager.itemEpisodes(harness.admin, library.id, "series-1", {});
     assert.deepEqual(bySeries.items.map((item) => item.id), ["e1"], "a series lists its own episode page");
+    assert.equal(harness.server.directoryCalls.at(-1)?.options.overviews, undefined, "a grid stays small");
+    await harness.manager.itemEpisodes(harness.admin, library.id, "series-1", {}, undefined, { overviews: true });
+    assert.equal(harness.server.directoryCalls.at(-1)?.options.overviews, true);
     await assert.rejects(harness.manager.itemEpisodes(harness.admin, library.id, "unknown", {}), { code: "not-found" });
   });
 });

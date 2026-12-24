@@ -1855,6 +1855,8 @@ export const cs: Catalog = {
   "tvAddon.install": "Vytvořit odkaz",
   "tvAddon.rotate": "Obnovit odkaz",
   "tvAddon.revoke": "Odebrat odkaz",
+  "tvAddon.rotateConfirm": "Vyměnit odkaz za nový? Ten současný hned přestane fungovat na všech televizích a telefonech, které ho používají, a nový na nich budete muset nainstalovat.",
+  "tvAddon.revokeConfirm": "Odebrat odkaz? Všechny televize a telefony, které ho používají, hned přijdou o addon a co na nich hraje, se zastaví.",
   "tvAddon.copied": "Zkopírováno",
   "tvAddon.reveal": "Zobrazit odkaz",
   "tvAddon.revealTitle": "Zobrazit odkaz pro TV",
