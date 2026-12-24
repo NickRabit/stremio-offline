@@ -547,13 +547,16 @@ test("a Jellyfin library is asked for all its film ids, because an empty match p
 test("a film added to a media server since the detail was opened is not queued", async (t) => {
   clear();
   t.after(clear);
-  for (const kind of ["ids", "match"] as const) {
+  for (const kind of ["ids", "match", "plex"] as const) {
     let added = false;
     const harness = await mount({
       apiKey: "test-key",
       fetchImpl: seriesFetch,
-      visible: jellyfin,
-      ...(kind === "ids"
+      visible: async (...args) => (await jellyfin(...args)).map((library) => ({ ...library, provider: kind === "plex" ? "plex" : "jellyfin" })),
+      ...(kind === "plex"
+        // Plex answers from its warm index unless it is given a name.
+        ? { matching: async (_authority, _library, _type, id, _signal, name) => added && name && id === "tt0096874" ? [{}] : [] }
+        : kind === "ids"
         ? { movieIds: async () => new Set(added ? ["imdb:tt0096874"] : []) }
         : { matching: async (_authority, _library, _type, id) => added && id === "tt0096874" ? [{}] : [] }),
     });

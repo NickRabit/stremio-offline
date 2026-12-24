@@ -2313,15 +2313,16 @@ export class MediaServerManager {
    *  one bounded provider-id query and a fresh detail read for every candidate, so a drifted
    *  title is dropped. An id this app does not match exactly is an empty answer, produced
    *  without a single upstream call. Only an exact namespaced id is matched; there is no fuzzy
-   *  title or path lookup and no external network conversion. */
-  async matchingItems(authority: MediaServerAuthority, libraryId: unknown, type: unknown, catalogId: unknown, signal?: AbortSignal): Promise<ProviderItem[]> {
+   *  title or path lookup and no external network conversion. With a name hint Plex answers from
+   *  the server rather than from its warm index of ids. */
+  async matchingItems(authority: MediaServerAuthority, libraryId: unknown, type: unknown, catalogId: unknown, signal?: AbortSignal, nameHint?: string): Promise<ProviderItem[]> {
     const request = this.requestSignal(signal);
     const user = this.currentActor(authority, request);
     const library = this.requireVisibleLibrary(user, libraryId);
     const connection = this.requireConnection(library.connectionId);
     const target = remoteMatchTarget(String(type), String(catalogId));
     if (!target) return this.unmatchable(authority, request, library, connection);
-    const { items } = await this.matchUnder(authority, request, library, connection, target, undefined);
+    const { items } = await this.matchUnder(authority, request, library, connection, target, nameHint);
     return items;
   }
 
@@ -2337,6 +2338,7 @@ export class MediaServerManager {
     if (connection.provider !== "jellyfin") return undefined;
     const session = await this.liveSession(authority, connection, { libraryRemoteId: library.remoteId, libraryRemoteUuid: library.remoteUuid }, request);
     const ids = new Set<string>();
+    const seen = new Set<string>();
     const readPage = async (offset: number) => {
       const page = await this.upstream(connection, request, () => session.provider.pageItems(
         session.token,
@@ -2348,6 +2350,7 @@ export class MediaServerManager {
       ));
       this.recheckContent(authority, request, library.id, connection);
       for (const item of page.items) {
+        seen.add(item.id);
         if (item.type !== "movie") continue;
         if (item.providerIds.imdb) ids.add(`imdb:${item.providerIds.imdb}`);
         if (item.providerIds.tmdb) ids.add(`tmdb:${item.providerIds.tmdb}`);
@@ -2364,6 +2367,8 @@ export class MediaServerManager {
         await readPage(offset);
       }
     }));
+    // The library changed while it was read, or a page came back short: a film may be left out.
+    if (seen.size !== total) throw new MediaServerError("invalid-response", "The media-server library changed while it was read.");
     return ids;
   }
 

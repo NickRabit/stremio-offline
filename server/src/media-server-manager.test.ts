@@ -112,7 +112,7 @@ class FakeServer {
   logoutErrorFor: ((token: string) => unknown) | undefined;
   logoutWait: Promise<void> | undefined;
   nudge: Nudge | undefined;
-  pageOverride: ((options: { cursor?: string; offset?: number; limit?: number }) => FakePage | Promise<FakePage>) | undefined;
+  pageOverride: ((options: { cursor?: string; offset?: number; limit?: number; includeItemTypes?: string }) => FakePage | Promise<FakePage>) | undefined;
   closed = 0;
   /** Provider operations live at once, and the high-water mark across a test. */
   activeOps = 0;
@@ -2814,12 +2814,20 @@ test("movieIds reads every page of a Jellyfin library and leaves other providers
   await withHarness(async (harness) => {
     const films: ProviderItem[] = Array.from({ length: 450 }, (_, index) => ({ id: `m${index}`, name: `Film ${index}`, type: "movie", providerIds: { imdb: `tt${1000 + index}`, tmdb: String(index + 1) } }));
     const { library } = await seedMatchLibrary(harness, [...films, { id: "s1", name: "Show", type: "series", providerIds: { imdb: "tt9" } }]);
+    harness.server.pageOverride = async (options) => {
+      const all = harness.server.items["lib-1"]!.filter((item) => options.includeItemTypes !== "Movie" || item.type === "movie");
+      const offset = options.offset ?? 0;
+      return { items: all.slice(offset, offset + (options.limit ?? 100)), total: all.length };
+    };
     harness.server.calls.length = 0;
     const ids = await harness.manager.movieIds(harness.admin, library.id);
     assert.equal(ids?.size, 900);
     assert.equal(ids?.has("imdb:tt1449"), true, "a film past the first page counts");
     assert.equal(ids?.has("imdb:tt9"), false);
     assert.equal(harness.server.calls.filter((call) => call === "items").length, 3);
+
+    harness.server.pageOverride = async (options) => ({ items: films.slice(options.offset ?? 0, (options.offset ?? 0) + (options.offset ? 199 : 200)), total: films.length });
+    await assert.rejects(() => harness.manager.movieIds(harness.admin, library.id), /changed while it was read/, "a short page never passes for the whole library");
   });
 });
 

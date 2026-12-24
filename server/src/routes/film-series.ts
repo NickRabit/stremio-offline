@@ -26,7 +26,7 @@ export interface FilmSeriesRouteDeps extends SelectionDeps {
   authorityOf(req: express.Request): MediaServerAuthority;
   remote: {
     visibleLibraries(authority: MediaServerAuthority, signal?: AbortSignal): Promise<PublicRemoteLibrary[]>;
-    matchingItems(authority: MediaServerAuthority, libraryId: string, type: "movie", catalogId: string, signal?: AbortSignal): Promise<unknown[]>;
+    matchingItems(authority: MediaServerAuthority, libraryId: string, type: "movie", catalogId: string, signal?: AbortSignal, nameHint?: string): Promise<unknown[]>;
     /** Undefined when `matchingItems` alone proves that a film is not there. */
     movieIds(authority: MediaServerAuthority, libraryId: string, signal?: AbortSignal): Promise<ReadonlySet<string> | undefined>;
     hasUnaskableFilms(authority: MediaServerAuthority): boolean;
@@ -184,7 +184,8 @@ export function registerFilmSeriesRoutes(app: express.Application, deps: FilmSer
       }
       return read;
     };
-    const isAvailable = async (libraryId: string, target: string, again: boolean): Promise<boolean> => {
+    const isAvailable = async ({ library: { id: libraryId, provider }, part }: (typeof jobs)[number], target: string): Promise<boolean> => {
+      const again = fresh.has(part.tmdbId);
       const cacheKey = `${viewer.id}\0${libraryId}\0${target}`;
       const hit = cachedRemote(cacheKey, now);
       if (hit === true || (hit === false && !again)) return hit;
@@ -194,7 +195,11 @@ export function registerFilmSeriesRoutes(app: express.Application, deps: FilmSer
         rememberRemote(cacheKey, found, now);
         return found;
       }
-      const items = await deps.remote.matchingItems(authority, libraryId, "movie", target, signal);
+      let items = await deps.remote.matchingItems(authority, libraryId, "movie", target, signal);
+      // Plex may have answered from ids it read minutes ago; a name makes it ask the server.
+      if (again && !items.length && provider === "plex" && part.name) {
+        items = await deps.remote.matchingItems(authority, libraryId, "movie", target, signal, part.name.slice(0, 200));
+      }
       const available = items.length > 0;
       rememberRemote(cacheKey, available, now);
       return available;
@@ -220,7 +225,7 @@ export function registerFilmSeriesRoutes(app: express.Application, deps: FilmSer
           let serviceDown = false;
           for (const target of targets) {
             try {
-              available = await isAvailable(job.library.id, target, fresh.has(job.part.tmdbId));
+              available = await isAvailable(job, target);
             } catch (error) {
               if (signal.aborted) return;
               failed = true;
