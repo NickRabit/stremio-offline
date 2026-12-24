@@ -37,6 +37,12 @@ describe("queue drain notice", () => {
     expect(queueDrainNotice(null, "alice", { current: null }, localStorage)).toBeNull();
   });
 
+  it("says nothing while the queue runs again", () => {
+    const seen = { current: null as string | null };
+    expect(queueDrainNotice(drain(), "alice", seen, localStorage, true)).toBeNull();
+    expect(queueDrainNotice(drain(), "alice", seen, localStorage, false)).not.toBeNull();
+  });
+
   it("keeps the seen id per account", () => {
     const aliceRef = { current: null as string | null };
     const bobRef = { current: null as string | null };

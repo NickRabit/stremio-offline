@@ -150,8 +150,10 @@ export const queueDrainNotice = (
   username: string,
   lastNotified: { current: string | null },
   storage?: Pick<Storage, "getItem" | "setItem">,
+  /** The queue runs again, so that it finished before is no longer news. */
+  running = false,
 ): string | null => {
-  if (!drain || lastNotified.current === drain.id) return null;
+  if (!drain || running || lastNotified.current === drain.id) return null;
   const key = `downloads-drain-seen:${username}`;
   try {
     if ((storage ?? localStorage).getItem(key) === drain.id) {
@@ -1889,7 +1891,8 @@ export function App() {
     }
     const drainNotice = Array.isArray(snapshot)
       ? null
-      : session ? queueDrainNotice(snapshot.drain ?? null, session.username, lastDrainNotified) : null;
+      : session ? queueDrainNotice(snapshot.drain ?? null, session.username, lastDrainNotified, undefined,
+        jobs.some((job) => job.status === "downloading" || job.status === "queued")) : null;
     if (drainNotice) notify(drainNotice, true);
     downloadsSeen.current = true;
     setDownloadsKnown(true);
