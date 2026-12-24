@@ -112,8 +112,11 @@ fun SearchScreen(
   var scopePanel by remember { mutableStateOf(false) }
   var panelOpener by remember { mutableStateOf<FocusRequester?>(null) }
 
+  lateinit var voice: VoiceSearch
+
   // Search is everywhere, so an item carries its own addon name for the detail's eyebrow.
   fun open(item: cz.stremiooffline.tv.data.MetaDto) {
+    voice.cancel()
     openedKey = posterKey(item)
     onOpenDetail(CatalogDetailArgs(item, item.addonName.orEmpty(), item.type ?: "movie"))
   }
@@ -128,7 +131,7 @@ fun SearchScreen(
     viewModel.submit(query)
   }
 
-  val voice = rememberVoiceSearch(voiceAvailable, onVoiceResult = ::onVoice, launcher = voiceLauncher)
+  voice = rememberVoiceSearch(voiceAvailable, onVoiceResult = ::onVoice, launcher = voiceLauncher)
 
   // Registered before the panel's own handler, so Back closes the panel first and
   // only returns to the catalogue when nothing is over the screen.
@@ -156,13 +159,13 @@ fun SearchScreen(
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Bottom) {
       TvTextField(
         label = stringResource(R.string.tv_nav_search),
-        value = text,
-        onValueChange = { text = it },
+        value = voice.heard.ifEmpty { text },
+        onValueChange = { voice.cancel(); text = it },
         imeAction = ImeAction.Done,
         surfaceRequester = fieldFocus,
         testTag = TagSearchField,
         inputTestTag = TagSearchInput,
-        onSubmit = { openedKey = null; viewModel.submit(text) },
+        onSubmit = { voice.cancel(); openedKey = null; viewModel.submit(text) },
         modifier = Modifier.width(520.dp),
       )
       Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -175,7 +178,7 @@ fun SearchScreen(
         )
         FocusButton(
           text = scopeLabel(state.scope, state.searchable),
-          onClick = { viewModel.refreshSearchable(); panelOpener = scopeFocus; scopePanel = true },
+          onClick = { voice.cancel(); viewModel.refreshSearchable(); panelOpener = scopeFocus; scopePanel = true },
           contentDescription = stringResource(R.string.catalog_search_scope),
           labelMaxWidth = 300.dp,
           modifier = Modifier
@@ -190,7 +193,7 @@ fun SearchScreen(
       if (voice.available) {
         FocusButton(
           text = "",
-          onClick = voice.start,
+          onClick = voice.press,
           kind = FocusButtonKind.Icon,
           leading = { Icon(MicIcon, contentDescription = null, modifier = Modifier.size(18.dp)) },
           contentDescription = stringResource(R.string.tv_voice_search),
@@ -201,7 +204,8 @@ fun SearchScreen(
         )
       }
     }
-    if (!state.submitted) {
+    VoiceStatusLine(voice)
+    if (!state.submitted && voice.status == VoiceStatus.Idle) {
       Text(stringResource(R.string.tv_search_hint), color = Tokens.Muted, fontSize = 12.sp)
     }
 
@@ -213,6 +217,7 @@ fun SearchScreen(
           items = state.recent,
           fieldFocus = fieldFocus,
           onPick = { picked ->
+            voice.cancel()
             text = picked
             openedKey = null
             viewModel.submit(picked)
