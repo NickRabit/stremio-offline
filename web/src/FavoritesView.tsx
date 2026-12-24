@@ -1,6 +1,6 @@
 import { Film, FolderOpen, HardDrive, Star, StarOff } from "lucide-react";
 import { useState, type JSX } from "react";
-import { Empty, ShapeToggle } from "./app-chrome";
+import { Empty, LoadMore, ShapeToggle } from "./app-chrome";
 import { OverviewCard } from "./OverviewCard";
 import { FilterTabs } from "./FilterTabs";
 import { t } from "./i18n";
@@ -29,7 +29,7 @@ const percent = (item: FavoriteLibraryItem): number | null =>
  *  a title opens that title's detail, whatever kind of copy it is; an unbound one opens the folder
  *  or plays the file the way the library does; a catalogue entry opens the shared detail, and a
  *  media-server entry opens that server's own detail. */
-const itemKey = (item: FavoriteItem): string =>
+export const favoriteKey = (item: FavoriteItem): string =>
   item.kind === "library" ? `library:${item.path}` : item.kind === "catalog" ? `catalog:${item.type}:${item.id}` : `remote:${item.libraryId}:${item.itemId}`;
 
 const itemTitle = (item: FavoriteItem): string =>
@@ -59,7 +59,7 @@ export function FavoritesView({ filter, onFilter, items, busy, shape, onToggleSh
   const [menuFor, setMenuFor] = useState<string | null>(null);
   /** The card's open button plus the menu the Continue watching cards draw on the artwork. */
   const card = (item: FavoriteItem, open: JSX.Element) => {
-    const key = itemKey(item);
+    const key = favoriteKey(item);
     const menuOpen = menuFor === key;
     return <OverviewCard key={key} open={open} menu={{
       label: t("home.menu", { title: itemTitle(item) }),
@@ -110,7 +110,7 @@ export function FavoritesView({ filter, onFilter, items, busy, shape, onToggleSh
                     <small>{""}</small>
                   </button>))}
           </div>
-          {hasMore && <div className="load-more">{loadingMore ? <span>{t("common.loadingMore")}</span> : <button onClick={onLoadMore}>{t("common.loadMore")}</button>}</div>}
+          {hasMore && <LoadMore count={items.length} busy={busy} loading={loadingMore} onLoad={onLoadMore}/>}
         </>}
   </div>;
 }

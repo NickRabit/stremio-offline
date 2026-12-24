@@ -68,6 +68,7 @@ describe("the server backup card", () => {
     const onError = vi.fn();
     await act(async () => { root.render(<ServerBackupSettings onError={onError}/>); });
     expect(onError).toHaveBeenCalledTimes(1);
+    expect(host.textContent).toContain(en["settings.loadFailed"]);
     await act(async () => { button(en["common.retry"]).click(); });
     expect(button(en["serverBackup.now"]).disabled).toBe(false);
   });

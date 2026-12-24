@@ -71,7 +71,7 @@ import { emptyViews, mergeEarlyCatalog, prefsFor, pushRecentCatalog, scopeOf, wi
 import { StartReads } from "./start-reads";
 import { ArtworkProximity } from "./artwork-proximity";
 import { Empty, Nav, Onboarding } from "./app-chrome";
-import { FavoritesView } from "./FavoritesView";
+import { FavoritesView, favoriteKey } from "./FavoritesView";
 import { CatalogueTitleDetail, catalogueStreamId, type CatalogueDetailTarget } from "./CatalogueTitleDetail";
 import { AddonRowView } from "./AddonRowView";
 import { DetailRatings, ratingsFrom } from "./detail-copy";
@@ -208,6 +208,10 @@ const legacyLibraryView = (): LibraryViewPrefs | null => {
   } catch { return null; }
 };
 const forgetLegacy = () => { try { for (const key of LEGACY_KEYS) localStorage.removeItem(`library-${key}`); } catch { /* storage may be unavailable */ } };
+
+const TYPED_KEYS = ["tmdbApiKey", "mdblistApiKey", "traktClientId", "realDebridToken"] as const satisfies ReadonlyArray<keyof SettingsPatch>;
+
+const withoutPictures = (item: { poster?: string; wide?: string }): boolean => !item.poster || !item.wide;
 
 export type View = "home" | "catalog" | "library" | "search" | "resume" | "favorites" | "following" | "lists" | "downloads" | "stats" | "settings";
 const KNOWN_VIEWS: readonly View[] = ["home", "catalog", "library", "search", "resume", "favorites", "following", "lists", "downloads", "stats", "settings"];
@@ -1352,12 +1356,16 @@ export function App() {
     filter: favoritesFilter,
     active: ready && view === "favorites",
     fetchPage: (filter, skip) => api.favoritesList({ filter, skip, limit: 60 }),
+    keyOf: favoriteKey,
+    incomplete: withoutPictures,
     onError: fail,
   });
   const resumeList = usePagedList({
     filter: resumeFilter,
     active: ready && view === "resume",
     fetchPage: (filter, skip) => api.resumeList({ filter, skip, limit: 60 }),
+    keyOf: (card) => card.key,
+    incomplete: withoutPictures,
     onError: fail,
   });
   const {
@@ -2322,6 +2330,10 @@ export function App() {
       const saved = await persistSettings(patch);
       if (saved) { rememberChosenStartView(saved.startView); notify(t("settings.saved")); }
     } catch (e) {
+      // The page switched its language with the choice, before the server had its say.
+      if (patch.uiLanguage !== undefined) setLocale(settings.uiLanguage);
+      // The field a key was typed into reports the failure itself, and keeps the key.
+      if (TYPED_KEYS.some((key) => patch[key] !== undefined)) throw e;
       fail(e);
       if (patch.homeNetworks !== undefined) throw e;
     }
@@ -5599,7 +5611,7 @@ export function App() {
       {view === "downloads" && <Downloads jobs={downloads} known={downloadsKnown} failed={downloadsFailed} deviceTransfers={deviceTransfers} libraries={libraries} halt={queueHalt} queueWindow={queueWindow} speedLimitMbps={speedLimitMbps} admin={session!.role === "admin"} refresh={loadDownloads} onError={fail} onReveal={revealInLibrary} prefs={views.downloads} onPrefs={persistDownloadPrefs} onOpenSettings={() => { openSettingsSection("downloads"); requestView("settings"); }}/>}
       {view === "stats" && <LazyScreenBoundary><Suspense fallback={null}><StatsPanel.Screen key={statsReset} onError={fail}/></Suspense></LazyScreenBoundary>}
       {view === "following" && <div {...underTitle}><FollowingPage covered={Boolean(catalogueDetail)} read={followsRead} onRetry={() => { setFollowsRead("pending"); void loadFollows(); }} canRetain={session!.role === "admin"} follows={follows} newEpisodes={newEpisodes} libraries={libraries} shape={settings.followingTileShape} onToggleShape={() => void toggleShape("followingTileShape")} downloadSourceProfileId={settings.downloadSourceProfile} followSourceProfileId={settings.followSourceProfile} onRememberDownloadSourceProfile={rememberSourceProfile} onRememberFollowSourceProfile={rememberFollowSourceProfile} onChanged={applyFollowChange} onOpenSeries={openCatalogueDetail} onNotify={notify}/></div>}
-      {view === "settings" && <LazyScreenBoundary><Suspense fallback={null}><SettingsPage.Screen build={buildInfo} restricted={restricted} settings={settings} deviceStreamSort={deviceSort} onDeviceStreamSort={changeDeviceSort} deviceStreamSortAway={deviceSortAway} onDeviceStreamSortAway={changeDeviceSortAway} search={searchState} onSearch={(next) => { if (!next.saveHistory || !next.recent.length) clearPendingRecord(); setSearchState(next); }} languages={languages} libraries={libraries} addons={addons} onAddonsChanged={async () => { await refresh(); }} onSignInHere={(username) => setAddAccount({ username })} session={session!} onSession={setSession} sourceProfiles={sourceProfiles} onSourceProfilesChanged={reloadSourceRules} onAccountSettingsChanged={reloadSettings} onSave={saveSettings} onLibrariesChanged={refreshLibraries} onImported={async (backup, skipMissing) => {
+      {view === "settings" && <LazyScreenBoundary><Suspense fallback={null}><SettingsPage.Screen build={buildInfo} restricted={restricted} settings={settings} deviceStreamSort={deviceSort} onDeviceStreamSort={changeDeviceSort} deviceStreamSortAway={deviceSortAway} onDeviceStreamSortAway={changeDeviceSortAway} search={searchState} onSearch={(next) => { if (!next.saveHistory || !next.recent.length) clearPendingRecord(); setSearchState(next); }} languages={languages} libraries={libraries} addons={addons} addonsMissing={catalogsKnown ? undefined : catalogsFailed ? "failed" : "loading"} onAddonsChanged={async () => { await refresh(); }} onSignInHere={(username) => setAddAccount({ username })} session={session!} onSession={setSession} sourceProfiles={sourceProfiles} onSourceProfilesChanged={reloadSourceRules} onAccountSettingsChanged={reloadSettings} onSave={saveSettings} onLibrariesChanged={refreshLibraries} onImported={async (backup, skipMissing) => {
         const restored = await api.importSettings(backup, skipMissing);
         setSettings(restored.settings);
         rememberChosenStartView(restored.settings.startView);

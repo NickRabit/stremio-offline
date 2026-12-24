@@ -1,0 +1,92 @@
+name: Desktop package macOS
+
+# Packages the macOS arm64 app, unsigned like "Desktop package". GitHub's macOS runners are scarce,
+# and a pull request could wait an hour for one, so a pull request asks for it only when the desktop
+# app or a dependency changes. Everything else is packaged by the release itself.
+on:
+  # A changed FFmpeg script is rebuilt on main, so its cache is what new pull requests start from.
+  push:
+    branches: [main]
+    paths:
+      - "desktop/scripts/build-ffmpeg.sh"
+  pull_request:
+    paths:
+      - "desktop/**"
+      - "package-lock.json"
+      - "scripts/mac-package-needed.mjs"
+      - ".github/workflows/desktop-package-mac.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # A version bump touches desktop/package.json and the lockfile in nearly every pull request, so
+  # the paths above are not enough to tell.
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      mac: ${{ steps.decide.outputs.mac }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # A pull request is checked out as its merge commit; the first parent is the base.
+          fetch-depth: 2
+      - id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          mac=true
+          if [ "$EVENT" = pull_request ]; then mac="$(node scripts/mac-package-needed.mjs HEAD^1 HEAD)"; fi
+          echo "mac=$mac" | tee -a "$GITHUB_OUTPUT"
+
+  package:
+    needs: changes
+    if: needs.changes.outputs.mac == 'true'
+    # macos-15 is an Apple Silicon runner, so the arm64 Electron build runs
+    # natively and can be handed to hdiutil for the DMG.
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      # Discovery is off, so this check is always unsigned and never needs an
+      # Apple certificate or notarization credentials.
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+          cache: npm
+      # The LGPL FFmpeg takes minutes to build; the result only changes with the script.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: desktop/ffmpeg
+          key: desktop-ffmpeg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/scripts/build-ffmpeg.sh') }}
+      - run: npm ci
+      - run: npm run package:mac:arm64 -w desktop
+      # Read the fuses back from the packaged .app, so a build with an
+      # unconfigured fuse fails here instead of being uploaded.
+      - run: npm run verify:fuses -w desktop
+      # The packaged app runs the staged server from inside the archive and proves the
+      # production dependencies came along, before anything is uploaded.
+      - run: npm run smoke:packaged -w desktop
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: stremio-offline-macos-arm64-dmg
+          path: desktop/release/*.dmg
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: stremio-offline-macos-arm64-zip
+          path: desktop/release/*.zip
+          if-no-files-found: error
+          retention-days: 7

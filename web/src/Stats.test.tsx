@@ -95,6 +95,33 @@ it("names who plays each running stream, and shows nothing for a stream no accou
   expect(rows[1]!.querySelector(".stats-live-user")).toBeNull();
 });
 
+it("says nothing plays only once the server said so, and names a picked kind the way its row does", async () => {
+  const kinds = { ...data, sources: [bucket("download", 4 * GB)].map((item) => ({ ...item, label: "server word" })), bySource: [{ key: "download", label: "server word", points: [4 * GB, 0] }] };
+  let answer = (_: Response) => undefined as void;
+  let live: () => Promise<Response> = () => new Promise((resolve) => { answer = resolve; });
+  fetchMock.mockImplementation((input: RequestInfo | URL) => {
+    const url = new URL(String(input), "http://localhost");
+    if (url.pathname.endsWith("/api/stats/streams")) return live();
+    if (url.pathname.includes("/api/stats/activity")) return Promise.resolve(json({ items: [], users: [], total: 0 }));
+    return Promise.resolve(json(kinds));
+  });
+  await render();
+  const panel = () => hostElement.querySelector(".stats-live .stats-empty")!.textContent;
+  expect(panel()).toBe(en["common.loading"]);
+  const row = [...hostElement.querySelectorAll<HTMLButtonElement>(".stats-pick")].at(-1)!;
+  await act(async () => { row.click(); });
+  expect(hostElement.querySelector(".stats-legend span")!.textContent).toBe(row.querySelector(".stats-name")!.textContent);
+  expect(hostElement.querySelector(".stats-legend span")!.textContent).not.toBe("server word");
+
+  await act(async () => { answer(json([])); });
+  await vi.waitFor(() => expect(panel()).toBe(en["stats.live.none"]));
+
+  await act(async () => { root.render(null); });
+  live = () => Promise.resolve(json({ error: "away" }, 500));
+  await render();
+  await vi.waitFor(() => expect(panel()).toBe(en["stats.loadFailed"]));
+});
+
 it("narrows Recent activity to the account whose name is clicked under Running now", async () => {
   const stream = (id: string, extra: Record<string, string>) => ({
     id, title: `Film ${id}`, source: "catalog", provider: "example", mode: "direct", hardware: false, quality: null,
@@ -249,6 +276,27 @@ it("still plots a grouped row when it is selected, and survives opening it", asy
   expect(pick().getAttribute("aria-pressed")).toBe("false");
 });
 
+
+it("keeps the history while another page loads, but not under another filter", async () => {
+  let held: Array<() => void> | undefined;
+  fetchMock.mockImplementation((input: RequestInfo | URL) => {
+    const url = new URL(String(input), "http://localhost");
+    if (url.pathname !== "/api/stats/activity") return Promise.resolve(json(url.pathname.endsWith("streams") ? [] : data));
+    const answer = json({ items: [{ id: 2, at: "2026-09-21T12:00:00Z", kind: "playback", title: "Recent.mkv", username: "Ada" }], users: [{ id: "ada", username: "Ada" }], total: 2, next: 2 });
+    return held ? new Promise((resolve) => { held!.push(() => resolve(answer)); }) : Promise.resolve(answer);
+  });
+  await render();
+  const history = hostElement.querySelector(".stats-history")!;
+  held = [];
+  await act(async () => { [...history.querySelectorAll("button")].find((button) => button.textContent === "Older")!.click(); });
+  expect(history.textContent).toContain("Recent.mkv");
+  const select = history.querySelector("select")!;
+  await act(async () => { select.value = "device"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+  expect(history.textContent).not.toContain("Recent.mkv");
+  expect(history.textContent).toContain(en["common.loading"]);
+  await act(async () => { held!.forEach((release) => release()); });
+  await vi.waitFor(() => expect(history.textContent).toContain("Recent.mkv"));
+});
 
 it("filters history on the server, pages by cursor and does not poll it with live streams", async () => {
   vi.useFakeTimers();

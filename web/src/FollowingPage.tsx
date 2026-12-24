@@ -235,13 +235,16 @@ function FeedRow({ onNotify }: { onNotify: (text: string) => void }) {
   useI18n();
   const [token, setToken] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let stale = false;
+    setFailed(false);
     api.followCalendarFeed()
       .then((value) => { if (!stale) { setToken(value); setReady(true); } })
-      .catch(() => { if (!stale) setReady(true); });
+      .catch(() => { if (!stale) setFailed(true); });
     return () => { stale = true; };
-  }, []);
+  }, [attempt]);
   const create = async () => {
     try { setToken(await api.createFollowCalendarFeed()); }
     catch (error) { onNotify(describeError(error)); }
@@ -263,6 +266,8 @@ function FeedRow({ onNotify }: { onNotify: (text: string) => void }) {
           <a className="button" href={webcal}>{t("following.feedOpen")}</a>
           <button type="button" className="danger" onClick={() => void revoke()}>{t("following.feedRevoke")}</button>
         </div>
+      // A new link would end the one calendars already read, so it is not offered on a guess.
+      : failed ? <button type="button" className="following-feed-create" onClick={() => setAttempt((value) => value + 1)}>{t("common.retry")}</button>
       : <button type="button" className="following-feed-create" disabled={!ready} onClick={() => void create()}>{t("following.feedCreate")}</button>}
   </section>;
 }
@@ -277,7 +282,8 @@ function CalendarTab({ returns, cursor, setCursor, selected, setSelected, unpick
   };
   const [items, setItems] = useState<CalendarItem[]>([]);
   const [undated, setUndated] = useState<UndatedCalendarItem[]>([]);
-  const [loaded, setLoaded] = useState(false);
+  /** The range the rows belong to: another month has none of its own until it was read. */
+  const [loadedFrom, setLoadedFrom] = useState<number | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
@@ -287,26 +293,32 @@ function CalendarTab({ returns, cursor, setCursor, selected, setSelected, unpick
   const cells = Math.ceil((mondayIndex(monthStart) + daysInMonth) / 7) * 7;
   const rangeFrom = gridStart.getTime();
   const rangeTo = addDays(gridStart, cells).getTime();
+  const loaded = loadedFrom === rangeFrom;
+  const loadedRef = useRef(loadedFrom);
+  loadedRef.current = loadedFrom;
 
   useEffect(() => {
     let stale = false;
+    setFailed(false);
     // The server windows in UTC and the days here are local, so a day either side keeps an
     // episode near midnight from falling between the two; the buckets drop what is off-screen.
     api.followCalendar(rangeFrom - DAY_MS, rangeTo + DAY_MS)
-      .then((rows) => { if (!stale) { setItems(rows.items); setUndated(rows.undated); setLoaded(true); setFailed(false); } })
-      .catch(() => { if (!stale) { setItems([]); setUndated([]); setLoaded(true); setFailed(true); } });
+      .then((rows) => { if (!stale) { setItems(rows.items); setUndated(rows.undated); setLoadedFrom(rangeFrom); } })
+      // Rows of this very month stay when only their re-read failed.
+      .catch(() => { if (!stale && loadedRef.current !== rangeFrom) setFailed(true); });
     return () => { stale = true; };
   }, [rangeFrom, rangeTo, attempt, returns]);
 
   const byDay = useMemo(() => {
     const map = new Map<string, CalendarItem[]>();
-    for (const item of items) {
+    // The weeks two months share would show a part of the next one before it was read.
+    for (const item of loaded ? items : []) {
       const key = releaseDayKey(item.released);
       const list = map.get(key);
       if (list) list.push(item); else map.set(key, [item]);
     }
     return map;
-  }, [items]);
+  }, [items, loaded]);
 
   const today = dayKey(new Date());
   const tomorrow = dayKey(addDays(new Date(), 1));
@@ -369,7 +381,7 @@ function CalendarTab({ returns, cursor, setCursor, selected, setSelected, unpick
             {entry.items.map((item) => <EpisodeRow key={itemKey(item)} item={item} onOpen={() => openOf(item)}/>)}
           </div>
         </section>)
-        : loaded && <p className="following-empty">{t("following.calendarEmpty")}</p>}
+        : <p className="following-empty">{t(loaded ? "following.calendarEmpty" : "common.loading")}</p>}
     </div> : <>
     <div className="following-month">
       <div className="following-calendar">
@@ -406,7 +418,7 @@ function CalendarTab({ returns, cursor, setCursor, selected, setSelected, unpick
       <h4>{dayHeading}</h4>
       {selectedItems.length
         ? selectedItems.map((item) => <EpisodeRow key={itemKey(item)} item={item} onOpen={() => openOf(item)}/>)
-        : <p className="following-empty">{loaded && !items.some((item) => releaseDayKey(item.released).startsWith(dayKey(monthStart).slice(0, 7))) ? t("following.calendarEmpty") : t("following.dayEmpty")}</p>}
+        : <p className="following-empty">{!loaded ? t("common.loading") : !items.some((item) => releaseDayKey(item.released).startsWith(dayKey(monthStart).slice(0, 7))) ? t("following.calendarEmpty") : t("following.dayEmpty")}</p>}
     </section>
     </>}
     <FeedRow onNotify={onNotify}/>
@@ -428,7 +440,7 @@ function ActivityTab({ onNotify }: { onNotify: (text: string) => void }) {
     let stale = false;
     api.followActivity()
       .then((rows) => { if (!stale) { setItems(rows); setLoaded(true); setFailed(false); } })
-      .catch(() => { if (!stale) { setItems([]); setLoaded(true); setFailed(true); } });
+      .catch(() => { if (!stale) setFailed(true); });
     return () => { stale = true; };
   }, [reload]);
 
@@ -437,8 +449,9 @@ function ActivityTab({ onNotify }: { onNotify: (text: string) => void }) {
     catch (error) { onNotify(describeError(error)); }
   };
 
-  if (failed) return <Empty icon={<BellRing/>} title={t("detail.row.failed")} onRetry={() => setReload((value) => value + 1)}/>;
-  if (loaded && !items.length) return <p className="following-empty">{t("following.activityEmpty")}</p>;
+  if (failed && !loaded) return <Empty icon={<BellRing/>} title={t("detail.row.failed")} onRetry={() => setReload((value) => value + 1)}/>;
+  if (!loaded) return <div className="loading" role="status">{t("common.loading")}</div>;
+  if (!items.length) return <p className="following-empty">{t("following.activityEmpty")}</p>;
   return <div className="following-activity">
     {items.map((item) => {
       // An activity row carries no episode key; the store names a slot `${season}:${episode}`.

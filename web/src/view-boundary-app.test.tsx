@@ -67,6 +67,7 @@ let jobsBody: Array<Record<string, unknown>>;
 let statusBody: Record<string, unknown>;
 let statusLost: false | "gone" | "silent" = false;
 let catalogsLost = false;
+let settingsRefused = false;
 let authMeReply: () => Response | Promise<Response>;
 let profilesReply: () => Response | Promise<Response>;
 let deviceCredentialCalls: number;
@@ -83,6 +84,7 @@ beforeEach(() => {
   statusBody = { status: "ok", version: "test", searchEverywhere: false };
   statusLost = false;
   catalogsLost = false;
+  settingsRefused = false;
   downloadReads = [];
   jobsBody = [];
   authMeReply = () => json({ username: "alice", role: "admin", language: "en", canSwitch: true });
@@ -126,7 +128,7 @@ beforeEach(() => {
     if (url.pathname === "/api/catalog") return json([film]);
     if (url.pathname === "/api/search/state") return json({ saveHistory: false, liveSearch: false, defaultOrder: "source", recent: [] });
     if (url.pathname === "/api/search/preferences") return json({ liveSearch: false });
-    if (url.pathname === "/api/settings") return json(settings);
+    if (url.pathname === "/api/settings") return settingsRefused && init?.method && init.method !== "GET" ? json({ error: "disk full" }, 500) : json(settings);
     if (url.pathname === "/api/libraries") return json([]);
     if (url.pathname === "/api/views") return json(emptyViews());
     if (url.pathname === "/api/languages") return json([]);
@@ -291,6 +293,39 @@ it("offers another try when the catalogues could not be read, and shows them onc
   catalogsLost = false;
   await act(async () => { host.querySelector<HTMLButtonElement>(".catalog-view .empty button")!.click(); });
   await vi.waitFor(() => expect(host.querySelector(".catalog-view .filterbar")).not.toBeNull());
+});
+
+describe("saving a key in Settings", () => {
+  it("goes back to the stored language when the server refused another one", async () => {
+    settingsRefused = true;
+    sessionStorage.setItem("stremio-offline-settings-tab", "general");
+    await act(async () => { root.render(<App/>); });
+    await until(() => navButton("Settings") !== undefined, "menu");
+    await act(async () => { navButton("Settings")!.click(); });
+    const select = () => host.querySelector<HTMLSelectElement>(".language-section select");
+    await until(() => select() !== null, "language");
+    await act(async () => { select()!.value = "sk"; select()!.dispatchEvent(new Event("change", { bubbles: true })); });
+    await until(() => host.textContent!.includes("disk full"), "the refusal");
+    expect(select()!.value).toBe("en");
+    expect(navButton("Settings")).toBeDefined();
+  });
+
+  it("keeps the typed key when the server refused it", async () => {
+    settingsRefused = true;
+    sessionStorage.setItem("stremio-offline-settings-tab", "services");
+    await act(async () => { root.render(<App/>); });
+    await until(() => navButton("Settings") !== undefined, "menu");
+    await act(async () => { navButton("Settings")!.click(); });
+    const field = () => host.querySelector<HTMLInputElement>('input[aria-label="TMDB key"], .credentials-section input');
+    await until(() => field() !== null, "TMDB field");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field(), "abc123");
+      field()!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => { host.querySelector<HTMLButtonElement>(".credentials-section button.primary")!.click(); });
+    await until(() => host.textContent!.includes("disk full"), "the refusal");
+    expect(field()!.value).toBe("abc123");
+  });
 });
 
 describe("the downloads poll outside Downloads", () => {
