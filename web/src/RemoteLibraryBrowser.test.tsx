@@ -10,6 +10,7 @@ import { clearTitleEnrichment } from "./title-enrichment";
 import { clearTitleExtras } from "./title-extras";
 import { emptyViews } from "./views";
 import type { Addon, LibraryView, RemoteCapabilities, RemoteItem, RemoteItemPage, RemoteLibrary, Stream } from "./types";
+import { readPlace, showPlace } from "./page-places";
 
 const capabilities: RemoteCapabilities = { rename: false, move: false, delete: false, identify: false, writeArtwork: false, downloadToLibrary: false, downloadToDevice: false };
 const json = (body: unknown, status = 200) =>
@@ -501,6 +502,51 @@ describe("RemoteLibraryBrowser listing", () => {
     expect(host.querySelector(".remote-detail")).toBeNull();
     expect([...host.querySelectorAll(".crumbs button")].map((node) => node.textContent?.trim())).toContain(target.name);
     expect(host.querySelector('[data-remote-id="m1"]')).not.toBeNull();
+  });
+
+  it("leaves the device's Back to the search results from what a search opened, and only from there", async () => {
+    const target = folder("f1", "Concerts");
+    const inner = folder("f2", "2024", "f1");
+    item = () => json({ item: target, capabilities });
+    browse = (url) => {
+      const parent = url.searchParams.get("parentId");
+      return json(page(!parent ? [target, folder("f9", "Elsewhere")] : parent === "f1" ? [inner] : [movie("m1", "One")]));
+    };
+    const back = () => host.querySelector(".library-back")!.getAttribute("data-back");
+    const initialTarget = { libraryId: "rlib_a", itemId: target.id, nonce: 1 };
+    await render({ initialTarget, fromSearch: true });
+    expect(back()).toBeNull();
+
+    await click(host.querySelector('[data-remote-id="f2"] .library-open')!);
+    expect(back()).toBe("1");
+    await click(host.querySelector(".library-back")!);
+    expect(back()).toBeNull();
+
+    // The library's own listing is above it, a folder beside it is a walk of its own.
+    await click(host.querySelector(".library-back")!);
+    expect(back()).toBeNull();
+    await click(host.querySelector('[data-remote-id="f9"] .library-open')!);
+    expect(back()).toBe("2");
+
+    await render({ initialTarget });
+    expect(back()).toBe("2");
+  });
+
+  it("still leads back to the search results after the device's Forward brought the page back", async () => {
+    const target = movie("m1", "One");
+    item = () => json({ item: target, capabilities });
+    browse = () => json(page([target]));
+    const back = () => host.querySelector(".library-back")!.getAttribute("data-back");
+    await render({ initialTarget: { libraryId: "rlib_a", itemId: target.id, nonce: 1 }, fromSearch: true });
+    expect(host.querySelector(".remote-detail")).not.toBeNull();
+    expect(back()).toBeNull();
+
+    const place = readPlace();
+    await act(async () => { root.render(null); });
+    showPlace(place);
+    await render({ fromSearch: true });
+    expect(host.querySelector(".remote-detail")).not.toBeNull();
+    expect(back()).toBeNull();
   });
 
   it("walks the provider hierarchy one page at a time and keeps breadcrumbs and Back", async () => {

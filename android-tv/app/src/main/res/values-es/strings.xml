@@ -419,6 +419,12 @@
   <string name="player_zoom">Zoom</string>
   <string name="player_zoom_off">Desactivado</string>
   <string name="player_zoom_note">Amplía la imagen y recorta sus bordes.</string>
+  <string name="player_sleep">Temporizador de apagado</string>
+  <string name="player_sleep_note">Pausa tras el tiempo elegido o cierra el reproductor al terminar el título</string>
+  <string name="player_sleep_off">Desactivado</string>
+  <string name="player_sleeps_at">Se pausa a las %1$s</string>
+  <string name="player_sleeps_at_end">Se cierra al final</string>
+  <string name="player_slept">El temporizador de apagado ha pausado la reproducción.</string>
   <string name="tv_now_playing">Reproduciendo</string>
   <string name="tv_force_conversion">Convertir en el servidor</string>
   <string name="tv_force_conversion_note">Úsalo cuando la imagen o el sonido se reproduzcan mal. El servidor recodifica el vídeo.</string>

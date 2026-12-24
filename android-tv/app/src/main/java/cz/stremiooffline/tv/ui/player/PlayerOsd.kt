@@ -87,6 +87,7 @@ const val TAG_OSD_BADGES = "osd_badges"
 const val TAG_OSD_CHAPTER_MARK = "osd_chapter_mark"
 const val TAG_OSD_SEGMENT_MARK = "osd_segment_mark"
 const val TAG_OSD_CHAPTER = "osd_chapter"
+const val TAG_OSD_SLEEP = "osd_sleep"
 const val TAG_OSD_CHAPTERS = "osd_chapters"
 const val TAG_OSD_SKIP = "osd_skip"
 const val TAG_ERROR_PANEL = "error_panel"
@@ -216,6 +217,8 @@ fun Osd(
   party: PartyButton? = null,
   /** The speed the player really runs at: a badge beside the stream facts and the Ends at time. */
   speed: Float = 1f,
+  /** When the sleep timer stops the film, under the finish time. */
+  sleepsAt: String? = null,
 ) {
   val locale = LocalConfiguration.current.locales[0]
   // A forgotten speed stays visible, as on the web.
@@ -265,6 +268,7 @@ fun Osd(
       ) {
         PlayerClock()
         PlayerEndsAt(position, duration, speed = speed)
+        if (sleepsAt != null) Text(sleepsAt, color = Tokens.Accent, fontSize = 12.sp, modifier = Modifier.testTag(TAG_OSD_SLEEP))
       }
     }
 
