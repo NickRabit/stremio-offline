@@ -26,6 +26,10 @@ import androidx.media3.test.utils.TestExoPlayerBuilder
 import cz.stremiooffline.tv.data.NextFileDto
 import cz.stremiooffline.tv.data.PlaybackDescriptorDto
 import cz.stremiooffline.tv.data.SettingsResponse
+import cz.stremiooffline.tv.data.ApiError
+import cz.stremiooffline.tv.data.ApiFailure
+import cz.stremiooffline.tv.data.SourceDto
+import androidx.compose.ui.test.onAllNodesWithText
 import cz.stremiooffline.tv.playback.Progress
 import cz.stremiooffline.tv.ui.FakeTvApi
 import cz.stremiooffline.tv.ui.detail.PlayTarget
@@ -72,6 +76,12 @@ class PlayerSleepTest {
     override suspend fun libraryNext(sourceId: String): NextFileDto? {
       libraryNextRequests += sourceId
       return nextPaths[sourceId]
+    }
+
+    var lookupGate: CompletableDeferred<Unit>? = null
+    override suspend fun librarySource(path: String): SourceDto {
+      if (path.endsWith("E2.mkv") && startedSources.contains("src:$path")) lookupGate?.await()
+      return super.librarySource(path)
     }
   }
 
@@ -261,5 +271,44 @@ class PlayerSleepTest {
     playUntil { assertFalse(there(TagNextCard)); exits > 0 }
     assertEquals(1, exits)
     assertEquals(1, api.startedSources.size)
+  }
+
+  @Test
+  fun `a source looked up again when the timer fires comes back paused`() {
+    val api = series(2)
+    api.startFailures["src:Show/E2.mkv"] = ApiError(ApiFailure.NotFound, serverMessage = "Media resource expired", status = 410)
+    val gate = CompletableDeferred<Unit>()
+    val player = mount(api)
+    choose(1)
+    api.lookupGate = gate
+    playUntil { compose.onAllNodesWithText("Looking for the source again…").fetchSemanticsNodes().isNotEmpty() }
+    now += 15 * 60_000
+    playUntil { compose.mainClock.advanceTimeBy(2_000); true }
+
+    gate.complete(Unit)
+    playUntil { api.startedSources.count { it == "src:Show/E2.mkv" } == 2 }
+    playUntil { compose.mainClock.advanceTimeBy(2_000); true }
+    playUntil { player.duration == 3_600_000L }
+    assertFalse(player.playWhenReady)
+    compose.onNodeWithTag(TAG_OVERLAY_SLEPT).assertExists()
+
+    press(Key.MediaPlay)
+    playUntil { player.playWhenReady }
+    compose.onNodeWithTag(TAG_OVERLAY_SLEPT).assertDoesNotExist()
+  }
+
+  @Test
+  fun `choosing the end of a title that has ended closes the player`() {
+    val api = series(2)
+    mount(api)
+    playUntil { there(TagNextCard) }
+    compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+    playUntil { !there(TagNextCard) }
+    playUntil { compose.mainClock.advanceTimeBy(20_000); true }
+    assertEquals(0, exits)
+    if (!there(TAG_OSD_PLAY)) press(Key.DirectionCenter)
+    openTimer()
+    repeat(7) { press(Key.DirectionRight) }
+    playUntil { exits == 1 }
   }
 }

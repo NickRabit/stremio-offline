@@ -51,7 +51,7 @@ the queue.
 | **Back** | Hides the controls, then leaves the player |
 
 The bottom row has audio and subtitles, **Sources**, quality with speed, **Fill
-screen** and **Zoom**, the chapters, **Together** and information about the
+screen**, **Zoom** and the **Sleep timer**, the chapters, **Together** and information about the
 stream.
 
 The television plays the file as it is whenever it can. If the picture stutters or

@@ -572,14 +572,18 @@ fun PlayerScreen(
       // The TV sleeps already, and comes back paused.
       parked -> Unit
       ended && !advancing && !stillAsk -> leave()
-      // A film that asks whether anybody is there, or has failed, stays as it is.
-      stillAsk || state.error != null -> Unit
+      // A film that asks whether anybody is there stays as it is.
+      stillAsk -> Unit
       else -> {
+        // Held behind an error too: its source may be on the way again.
         timer.hold(said = wantsPlay || resumeAfterSwitch || advancing)
         wantsPlay = false
         exoPlayer.pause()
       }
     }
+  }
+  LaunchedEffect(sleep.atEnd) {
+    if (sleep.atEnd && ended && !advancing && !stillAsk && state.error == null) leave()
   }
 
   // The remote's play key answers the question, so the ten-minute wait never closes a title
@@ -1679,7 +1683,7 @@ fun PlayerScreen(
     party = partyButton(seat, position, state.started),
     speed = if (seat.party == null) speed.effective else 1f,
     sleepsAt = sleepText(sleep.timer),
-    slept = sleep.slept,
+    slept = sleep.slept && state.error == null,
     showControls = sleep.fired,
     modifier = Modifier.onPreviewKeyEvent { event ->
       if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false

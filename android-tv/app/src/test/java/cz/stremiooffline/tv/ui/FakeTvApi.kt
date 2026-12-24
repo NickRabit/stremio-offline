@@ -1318,11 +1318,14 @@ open class FakeTvApi : TvApi, ProfileApi {
     startedSubtitleIds += subtitleIds
     startedLanguages += StartLanguages(audioLanguage, subtitleLanguage, subtitleOff)
     startGates[sourceId]?.await()
+    startFailures.remove(sourceId)?.let { throw it }
     return startAnswers[sourceId] ?: startAnswer
   }
 
   /** Holds the answer to one source's start back until it is completed. */
   val startGates: MutableMap<String, CompletableDeferred<Unit>> = mutableMapOf()
+  /** The next start of a source answers with this error, once. */
+  val startFailures: MutableMap<String, ApiError> = mutableMapOf()
 
   var startAnswer: PlaybackDescriptorDto = PlaybackDescriptorDto(id = "p1", url = "stream.mp4")
   /** A session of its own for a source, so two episodes are two different streams. */
