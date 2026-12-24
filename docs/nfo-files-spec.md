@@ -1,6 +1,6 @@
 # NFO files
 
-Status: reading is implemented in 0.8.13; [writing](#writing) in 0.8.22. Approved by the owner on 2026-12-19, off by default; on 2026-12-23 the
+Status: reading is implemented in 0.8.13; [writing](#writing) in 0.8.24. Approved by the owner on 2026-12-19, off by default; on 2026-12-23 the
 owner asked for the reading half first. For using it, see
 [library-metadata.md](library-metadata.md#nfo-files).
 
@@ -330,7 +330,7 @@ Affected guides: [library-metadata.md](library-metadata.md),
 
 ## Writing
 
-Status: implemented in 0.8.22.
+Status: implemented in 0.8.24.
 
 A match somebody made by hand is lost with the application's data. With **Write
 NFO files** on for a library, it is also kept in a small file beside the video, so
