@@ -3871,8 +3871,8 @@ export class DownloadQueue {
     return { target, partial: `${video}.${job.resolution.subtitleLanguage}.part`, legacy: await this.legacySubtitle(job, target) };
   }
 
-  /** Earlier versions let the subtitles wait under their final name. Such a file is this
-   *  download's only while no other unfinished one could have written it. */
+  /** Earlier versions let the subtitles wait under their final name, which two downloads could
+   *  share. Such a file is never used, only cleared away once no other unfinished one may own it. */
   private async legacySubtitle(job: DownloadJob, target: string, name = job.target): Promise<string | undefined> {
     const stem = foldPath(withoutExtension(name));
     const shared = this.jobs.some((other) => other !== job && other.status !== "completed" && foldPath(withoutExtension(other.target)) === stem);
@@ -3954,7 +3954,6 @@ export class DownloadQueue {
   private async prepareSubtitle(job: DownloadJob, controller: AbortController) {
     const files = await this.subtitleFiles(job);
     if (!files || !job.subtitle?.url) return;
-    if (files.legacy && !await exists(files.partial)) await rename(files.legacy, files.partial);
     if (await exists(files.partial)) {
       const info = await lstat(files.partial).catch(() => undefined);
       if (!info?.isFile()) throw new UnsafeDownloadTargetError();

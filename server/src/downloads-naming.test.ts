@@ -473,7 +473,7 @@ test("a publication that fails leaves the download its name and its partial file
   } finally { await films.close(); }
 });
 
-test("subtitles an earlier version left waiting are taken over, unless two films could mean them", async () => {
+test("subtitles an earlier version left waiting are fetched again and cleared away", async () => {
   for (const shared of [false, true]) {
     const films = await filmQueue();
     try {
@@ -481,10 +481,9 @@ test("subtitles an earlier version left waiting are taken over, unless two films
       for (const id of ids) await films.queue.pause(id);
       await rename(path.join(films.folder, "Film.mkv.cs.part"), path.join(films.folder, "Film.cs.vtt.part"));
       if (shared) await rm(path.join(films.folder, "Film.mp4.cs.part"));
-      films.served.subtitles = shared;
       films.release();
-      for (const id of ids) await films.queue.resume(id);
-      await films.settled(ids);
+      // One after the other: the first is no longer unfinished when the second looks.
+      for (const id of ids) { await films.queue.resume(id); await films.settled([id]); }
       for (const [index, id] of ids.entries()) {
         const { status, target, error } = films.find(id);
         assert.equal(status, "completed", error);
