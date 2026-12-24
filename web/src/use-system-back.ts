@@ -8,6 +8,8 @@ const SETTLE_MS = 120;
 const ANSWER_MS = 500;
 /** How long a place brought back by Forward may take to show all of its levels. */
 const ARRIVE_MS = 1500;
+/** How long the page's frame stands still after a step; longer than any of its transitions. */
+const STILL_MS = 500;
 
 const visible = (node: Element) => node.checkVisibility ? node.checkVisibility() : node.getClientRects().length > 0;
 const topmost = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)].filter(visible).at(-1);
@@ -146,6 +148,16 @@ export function useSystemBack({ view, root, enabled, account, goRoot }: {
       tapped = true;
       timer ??= setTimeout(settle, SETTLE_MS);
     };
+    let still: ReturnType<typeof setTimeout> | undefined;
+    const release = () => { clearTimeout(still); delete document.documentElement.dataset.historyStep; };
+    /** A swipe has already shown the page it leads to in its final shape: a bar that slides into
+     *  place once more after it reads as a flash. */
+    const standStill = (change: () => void) => {
+      release();
+      document.documentElement.dataset.historyStep = "";
+      change();
+      still = setTimeout(release, STILL_MS);
+    };
     const step = () => {
       const modal = topmost(MODALS);
       const menu = topmost(MENUS);
@@ -168,7 +180,7 @@ export function useSystemBack({ view, root, enabled, account, goRoot }: {
         keep(from);
         tapped = false;
         stepping = true;
-        step();
+        standStill(step);
         stepping = false;
         // When there is more to close than was counted, or a window stayed open, the entry is needed
         // at once: a second Back pressed right after the first must not leave the application.
@@ -179,7 +191,7 @@ export function useSystemBack({ view, root, enabled, account, goRoot }: {
           keep(from);
           tapped = false;
           arriving = performance.now() + ARRIVE_MS;
-          showPlace(place);
+          standStill(() => showPlace(place));
         }
       }
       later();
@@ -196,6 +208,7 @@ export function useSystemBack({ view, root, enabled, account, goRoot }: {
     return () => {
       clearTimeout(timer);
       clearTimeout(unanswered);
+      release();
       history.scrollRestoration = restoration;
       observer.disconnect();
       for (const type of ["keydown", "click"]) document.removeEventListener(type, onTap, true);
