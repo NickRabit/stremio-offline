@@ -70,9 +70,15 @@ const isCapacityLimit = (value: unknown): boolean =>
     || value.messageKey === "err.searchSessionLimit"
     || value.messageKey === "err.searchCapacityLimit");
 
-/** A failure the next poll may not meet again: a dropped connection or a server that is not up. */
+/** A failure the next poll may not meet again: a dropped connection (status 0) or a server that
+ *  is not up. */
 const passing = (error: unknown): boolean =>
-  !(error instanceof ApiError) || (error.status >= 500 && !isCapacityLimit(error)) || error.status === 408;
+  !(error instanceof ApiError) || error.status === 0 || error.status === 408
+  || (error.status >= 500 && !isCapacityLimit(error));
+
+/** A restarted server knows nothing of the session (404), an expired one is refused (410). */
+const sessionLost = (error: unknown): boolean =>
+  error instanceof ApiError && (error.status === 410 || error.code === "search-not-found");
 
 const isAbort = (error: unknown): boolean =>
   error instanceof DOMException && error.name === "AbortError";
@@ -175,6 +181,9 @@ export function useSearchEverywhere(options: {
     return POLL_COMPLETE_MS;
   };
 
+  const failureDelay = (): number =>
+    Math.min(POLL_FAILED_MS * 2 ** pollFailuresRef.current++, POLL_FAILED_MAX_MS);
+
   const applySnapshot = (next: SearchSnapshot, freshLayout: boolean) => {
     if (holdingRef.current && !freshLayout && next.state === "partial") {
       revisionRef.current = next.revision;
@@ -216,8 +225,7 @@ export function useSearchEverywhere(options: {
 
   const handleRequestError = (value: unknown, generation: number, query: string) => {
     if (generation !== generationRef.current) return;
-    // A restarted server knows nothing of the session (404), an expired one is refused (410).
-    if (value instanceof ApiError && (value.status === 410 || value.code === "search-not-found")) {
+    if (sessionLost(value)) {
       if (restartDepthRef.current === 0) {
         restartDepthRef.current = 1;
         holdingRef.current = snapshotRef.current !== null;
@@ -250,15 +258,14 @@ export function useSearchEverywhere(options: {
       if (pollFailuresRef.current > 0) setError(null);
       pollFailuresRef.current = 0;
       if (answer.changed) applySnapshot(answer.snapshot, false);
-      // The restarted session has answered, so a later expiry may restart it once more.
-      if (!holdingRef.current) restartDepthRef.current = 0;
+      // The restarted session has answered, so a later loss may restart it once more.
+      restartDepthRef.current = 0;
       nextDelay = answer.changed ? 0 : pollDelay();
     } catch (value) {
       if (!controller.signal.aborted && !isAbort(value)) {
         handleRequestError(value, generation, committedRef.current);
         if (generation === generationRef.current && sessionIdRef.current === id && passing(value)) {
-          nextDelay = Math.min(POLL_FAILED_MS * 2 ** pollFailuresRef.current, POLL_FAILED_MAX_MS);
-          pollFailuresRef.current += 1;
+          nextDelay = failureDelay();
         }
       }
     } finally {
@@ -332,7 +339,7 @@ export function useSearchEverywhere(options: {
     committedRef.current = query;
     setCommittedState(query);
     setError(null);
-    pollFailuresRef.current = 0;
+    if (!holdingRef.current) pollFailuresRef.current = 0;
     pageInFlightRef.current = false;
     setPageFailed(null);
     setPreviousQuery(snapshotRef.current !== null && !holdingRef.current);
@@ -355,6 +362,12 @@ export function useSearchEverywhere(options: {
     }).catch((value: unknown) => {
       if (controller.signal.aborted) return;
       handleRequestError(value, generation, query);
+      // The server went away again while the lost session was being replaced. The next poll of the
+      // lost one finds out when it is back, and asks for the replacement anew.
+      if (generation === generationRef.current && holdingRef.current && passing(value)) {
+        restartDepthRef.current = 0;
+        schedulePoll(failureDelay(), generation);
+      }
     }).finally(() => {
       if (startControllerRef.current === controller) startControllerRef.current = null;
     });
@@ -470,7 +483,14 @@ export function useSearchEverywhere(options: {
       clearPollTimer();
       schedulePoll(0, generation);
     }).catch((value: unknown) => {
-      if (generation === generationRef.current) setPageFailed(describeError(value));
+      if (generation !== generationRef.current) return;
+      if (!sessionLost(value)) {
+        setPageFailed(describeError(value));
+        return;
+      }
+      // The poll meets the same loss and starts the session again.
+      clearPollTimer();
+      schedulePoll(0, generation);
     }).finally(() => {
       if (generation === generationRef.current) pageInFlightRef.current = false;
     });

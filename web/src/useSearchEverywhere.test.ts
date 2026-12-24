@@ -514,11 +514,11 @@ describe("useSearchEverywhere", () => {
     expect(api.recordSearch).not.toHaveBeenCalled();
   });
 
-  it("goes on after a failed poll and takes the error away once the server answers", async () => {
+  it.each([["HTTP 502", 502, undefined], ["offline", 0, "NETWORK_ERROR"]])("goes on after a failed poll and takes the error away once the server answers (%s)", async (message, status, code) => {
     vi.spyOn(api, "searchEverywhereStart").mockResolvedValue({ id: "session-one", snapshot: snapshot() });
     const poll = vi.spyOn(api, "searchEverywherePoll")
-      .mockRejectedValueOnce(new ApiError("HTTP 502", 502))
-      .mockRejectedValueOnce(new ApiError("HTTP 502", 502))
+      .mockRejectedValueOnce(new ApiError(message, status, code))
+      .mockRejectedValueOnce(new ApiError(message, status, code))
       .mockResolvedValue({ changed: true, snapshot: snapshot({ revision: 2, state: "complete", clusters: [cluster("a")] }) });
     await render();
     await submit("alpha");
@@ -577,5 +577,60 @@ describe("useSearchEverywhere", () => {
     await act(async () => { current.loadMore(); });
     expect(page).toHaveBeenCalledTimes(2);
     expect(current.pageFailed).toBeNull();
+  });
+
+  const lostSession = () => new ApiError("lost", 404, "search-not-found");
+  const oneCard = snapshot({ state: "complete", clusters: [cluster("a")] });
+
+  it("replaces a session lost again while its replacement was still answering", async () => {
+    const start = vi.spyOn(api, "searchEverywhereStart")
+      .mockResolvedValueOnce({ id: "one", snapshot: oneCard })
+      .mockResolvedValueOnce({ id: "two", snapshot: snapshot() })
+      .mockResolvedValueOnce({ id: "three", snapshot: snapshot({ state: "complete", clusters: [cluster("b")] }) });
+    vi.spyOn(api, "searchEverywherePoll")
+      .mockRejectedValueOnce(lostSession())
+      .mockResolvedValueOnce({ changed: false, revision: 1 } as never)
+      .mockRejectedValueOnce(lostSession())
+      .mockResolvedValue({ changed: false, revision: 1 } as never);
+    await render();
+    await submit("alpha");
+    await advance(3_000);
+    expect(start).toHaveBeenCalledTimes(3);
+    expect(current.error).toBeNull();
+    expect(current.order).toEqual(["b"]);
+  });
+
+  it("keeps trying when the replacement cannot be started", async () => {
+    const start = vi.spyOn(api, "searchEverywhereStart")
+      .mockResolvedValueOnce({ id: "one", snapshot: oneCard })
+      .mockRejectedValueOnce(new ApiError("offline", 0, "NETWORK_ERROR"))
+      .mockResolvedValueOnce({ id: "two", snapshot: snapshot({ state: "complete", clusters: [cluster("b")] }) });
+    vi.spyOn(api, "searchEverywherePoll")
+      .mockRejectedValueOnce(lostSession())
+      .mockRejectedValueOnce(lostSession())
+      .mockResolvedValue({ changed: false, revision: 1 } as never);
+    await render();
+    await submit("alpha");
+    await advance(500);
+    expect(current.error).not.toBeNull();
+    expect(current.order).toEqual(["a"]);
+    await advance(1_500);
+    expect(start).toHaveBeenCalledTimes(3);
+    expect(current.error).toBeNull();
+    expect(current.order).toEqual(["b"]);
+  });
+
+  it("starts the session again when a further page finds it lost", async () => {
+    const start = vi.spyOn(api, "searchEverywhereStart").mockResolvedValue({ id: "one", snapshot: oneCard });
+    const poll = vi.spyOn(api, "searchEverywherePoll").mockResolvedValue({ changed: false, revision: 1 } as never);
+    await render();
+    await submit("alpha");
+    await advance(100);
+    vi.spyOn(api, "searchEverywherePage").mockRejectedValueOnce(lostSession());
+    poll.mockRejectedValueOnce(lostSession());
+    await act(async () => { current.loadMore(); });
+    await advance(10);
+    expect(current.pageFailed).toBeNull();
+    expect(start).toHaveBeenCalledTimes(2);
   });
 });

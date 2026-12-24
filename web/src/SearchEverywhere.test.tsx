@@ -517,6 +517,7 @@ describe("SearchEverywhere", () => {
   it("says nothing was found only once every source has answered", async () => {
     await render(controller({ snapshot: snapshot({ state: "partial", sources: [sourceIn("ready"), sourceIn("loading")] }) }));
     expect(host.querySelector(".empty")).toBeNull();
+    expect(host.querySelector(".load-more")!.textContent).toBe("Searching…");
     await render(controller({ snapshot: snapshot({ sources: [sourceIn("ready")] }) }));
     expect(host.querySelector(".empty")).not.toBeNull();
   });

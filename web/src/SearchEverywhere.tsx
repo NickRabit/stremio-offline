@@ -382,7 +382,7 @@ export function SearchResults({ search, shape, onOpenMember, onOpenCanonical, on
       {search.snapshot && !busy && waiting === 0 && !canLoadMore && !mainCards.length && !unidentifiedCards.length && <Empty icon={<Search/>} title={t("catalog.emptySearchTitle")} text={t("searchAll.emptyText")}/>}
     </div>
     {(canLoadMore || waiting > 0) && search.snapshot && <div ref={tail} className="load-more" aria-hidden="true">
-      {waiting > 0 && <span>{t("common.loadingMore")}</span>}
+      {waiting > 0 && <span>{t(mainCards.length || unidentifiedCards.length ? "common.loadingMore" : "searchAll.state.loading")}</span>}
     </div>}
     {search.pageFailed && canLoadMore && <div className="load-more" role="alert">
       <span>{search.pageFailed}</span>
