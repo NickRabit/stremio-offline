@@ -3,8 +3,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 import { constants as fsConstants } from "node:fs";
 import { lstat, open, stat } from "node:fs/promises";
 import path from "node:path";
-import { promisify } from "node:util";
-import { gzip } from "node:zlib";
+import { gzipSync } from "node:zlib";
 import {
   addonInstallationActive,
   addonInstallationSid,
@@ -122,7 +121,6 @@ const readSubtitleFile = async (target: string): Promise<Buffer | undefined> => 
     await handle.close().catch(() => undefined);
   }
 };
-const gzipAsync = promisify(gzip);
 const COMPRESS_FROM_BYTES = 8 * 1024;
 const ADDON_TRANSFER_CHECK_MS = 5_000;
 const REMOTE_PAGE_TTL_MS = 30 * 60_000;
@@ -233,22 +231,37 @@ function ticketStream(item: StreamItem): StreamItem | undefined {
 const continuationGroup = (...parts: string[]): string =>
   `so-${createHash("sha256").update(JSON.stringify(parts)).digest("base64url").slice(0, 22)}`;
 
-const smallestBy = <T>(items: readonly T[], keyOf: (item: T) => string, sizeOf: (item: T) => number): Map<string, number> => {
-  const smallest = new Map<string, number>();
-  for (const item of items) smallest.set(keyOf(item), Math.min(smallest.get(keyOf(item)) ?? Infinity, sizeOf(item)));
-  return smallest;
+const lowestBy = <T>(items: readonly T[], keyOf: (item: T) => string, qualityOf: (item: T) => number): Map<string, number> => {
+  const lowest = new Map<string, number>();
+  for (const item of items) lowest.set(keyOf(item), Math.min(lowest.get(keyOf(item)) ?? Infinity, qualityOf(item)));
+  return lowest;
 };
 
 /** `title` is the older name of `description`; an addon may send either. */
-function addonSourceText(item: StreamItem): { name: string; title: string | undefined } {
-  const clean = (value: unknown) => safeSourceText(value, item)?.trim() || undefined;
-  const provider = clean(item.addonName) ?? "Stremio Offline";
-  const label = clean(item.name);
+function addonSourceText(item: StreamItem, manifestUrl: string): { name: string; title: string | undefined; filename: string | undefined } {
+  // On its own: a part of the source's address may stand in its file name, the addon's key may not.
+  const addonAddress = { url: addonSecretsUrl(manifestUrl) } as StreamItem;
+  const clean = (value: unknown) => safeSourceText(safeSourceText(value, item), addonAddress)?.trim() || undefined;
+  const lines = (value: unknown) => typeof value === "string" ? value.split("\n").map((line) => line.trim()).filter(Boolean) : [];
+  // The addon's own name may be its host; it heads its rows too, so it stays as it is.
+  const provider = safeSourceText(item.addonName, item)?.trim() || "Stremio Offline";
+  const filename = clean(item.behaviorHints?.filename);
   const text = clean(item.title) ?? clean(item.description);
-  if (!text) return { name: provider, title: label };
-  const known = new Set([provider, ...text.split("\n")].map((line) => line.trim().toLowerCase()));
-  const own = (label ?? "").split("\n").map((line) => line.trim()).filter((line) => line && !known.has(line.toLowerCase()));
-  return { name: [provider, ...own].join("\n"), title: text };
+  const known = new Set([item.addonName ?? "", ...lines(text)].map((line) => line.toLowerCase()));
+  const own = lines(item.name).filter((line) => !known.has(line.toLowerCase())).flatMap((line) => clean(line) ?? []);
+  return text
+    ? { name: [provider, ...own].join("\n"), title: text, filename }
+    : { name: provider, title: clean(item.name), filename };
+}
+
+/** The addon's host and the parts of its address that look like a key. The rest are words such
+ *  as "stremio" or "1080p", which a description may use. */
+function addonSecretsUrl(manifestUrl: string): string {
+  const url = URL.parse(manifestUrl);
+  if (!url) return "";
+  const key = (part: string) => part.length >= 20 || (part.length >= 8 && /\d/.test(part));
+  const values = [...url.searchParams.values()].filter(key).map(encodeURIComponent);
+  return `${url.origin}/${[...url.pathname.split("/").filter(key), ...values].join("/")}`;
 }
 
 export interface AddonLocalCopy {
@@ -595,16 +608,16 @@ const mediaNotFound = (res: express.Response) => {
 };
 
 /** Rows and episode lists repeat themselves: a hundred films or a long series shrink to a
- *  fraction, which a TV on Wi-Fi or away from home notices. */
-const sendJson = async (req: express.Request, res: express.Response, value: unknown): Promise<void> => {
+ *  fraction, which a TV on Wi-Fi or away from home notices. Compressed in one go, about a
+ *  millisecond: a wait here would let access end between the last check and the answer. */
+const sendJson = (req: express.Request, res: express.Response, value: unknown): void => {
   const body = Buffer.from(JSON.stringify(value));
   res.type("json");
   if (body.length < COMPRESS_FROM_BYTES) return void res.send(body);
   res.vary("Accept-Encoding");
   if (!acceptedEncodings(req.get("accept-encoding")).includes("gzip")) return void res.send(body);
-  const packed = await gzipAsync(body, { level: 1 });
   res.setHeader("content-encoding", "gzip");
-  res.send(packed);
+  res.send(gzipSync(body, { level: 1 }));
 };
 
 const configuredBase = (value: string | undefined): string | undefined => {
@@ -1181,7 +1194,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
         for (const [key, alias] of [
           ["id"], ["title", "name"], ["season"], ["episode", "number"], ["released"], ["overview", "description"],
         ] as const) {
-          const value = video[key] ?? (alias === undefined ? undefined : video[alias]);
+          const value = [video[key], alias && video[alias]].find((entry) => typeof entry === "string" || typeof entry === "number");
           if (value !== undefined) reduced[key] = value;
         }
         const thumbnail = artwork(video.thumbnail);
@@ -1190,7 +1203,10 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       });
     }
     const defaultVideoId = (source.behaviorHints as { defaultVideoId?: unknown } | undefined)?.defaultVideoId;
-    if (typeof defaultVideoId === "string") result.behaviorHints = { defaultVideoId };
+    if (typeof defaultVideoId === "string" && (defaultVideoId === source.id
+      || (result.videos as Array<{ id?: unknown }> | undefined)?.some((video) => video.id === defaultVideoId))) {
+      result.behaviorHints = { defaultVideoId };
+    }
     return result as MetaItem;
   };
 
@@ -2682,15 +2698,15 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     const listed = [];
     // Links already in this response must not be evicted to make room for the next one.
     const handedOut = new Set<string>();
-    // The only copy of an episode and the smallest of several share one group, so a season goes on
+    // The only copy of an episode and the lowest quality of several share one group, so a season goes on
     // where the number of copies changes. The better ones go on with their own quality.
     // By the label and not by pixels: two crops of one quality are one quality.
     const quality = (height: number | undefined) => Number.parseInt(heightLabel(height) ?? "0", 10);
-    const libraryGroup = (libraryId: string, height: number | undefined, smallest: Map<string, number>) => type === "series"
-      ? { bingeGroup: continuationGroup("library", libraryId, quality(height) > smallest.get(libraryId)! ? heightLabel(height)! : "") }
+    const libraryGroup = (libraryId: string, height: number | undefined, lowest: Map<string, number>) => type === "series"
+      ? { bingeGroup: continuationGroup("library", libraryId, quality(height) > lowest.get(libraryId)! ? heightLabel(height)! : "") }
       : {};
     const heightInName = (key: string) => heightFromListing({ behaviorHints: { filename: posixBase(key) } });
-    const smallestCopy = smallestBy(candidates, ({ copy }) => copy.libraryId, ({ copy }) => quality(heightInName(copy.key)));
+    const lowestCopy = lowestBy(candidates, ({ copy }) => copy.libraryId, ({ copy }) => quality(heightInName(copy.key)));
     for (const { copy, size } of candidates) {
       if (!readableCopy(deps, owner, copy.key, copy.libraryId)) continue;
       const issued = tickets.issue({ kind: "local", owner, libraryId: copy.libraryId, key: copy.key, scope: type }, handedOut);
@@ -2755,14 +2771,14 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
           filename,
           videoSize: size,
           // The file name only: what the file itself says may not have been read yet.
-          ...libraryGroup(copy.libraryId, heightInName(copy.key), smallestCopy),
+          ...libraryGroup(copy.libraryId, heightInName(copy.key), lowestCopy),
           ...(notWebReady ? { notWebReady: true } : {}),
         },
         ...(subtitles.length ? { subtitles } : {}),
       });
     }
     const seenMediaSources = new Set<string>();
-    const smallestVersion = smallestBy(mediaEntries, (entry) => entry.libraryId, (entry) => quality(entry.stream.videoFacts?.heightPixels));
+    const lowestVersion = lowestBy(mediaEntries, (entry) => entry.libraryId, (entry) => quality(entry.stream.videoFacts?.heightPixels));
     for (const entry of mediaEntries) {
       if (seenMediaSources.has(entry.stream.sourceId) || !remoteAccessCurrent(deps, entry.snapshot)) continue;
       seenMediaSources.add(entry.stream.sourceId);
@@ -2824,7 +2840,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
             },
           }) ?? text.filename,
           videoSize: entry.stream.behaviorHints.videoSize,
-          ...libraryGroup(entry.libraryId, entry.stream.videoFacts?.heightPixels, smallestVersion),
+          ...libraryGroup(entry.libraryId, entry.stream.videoFacts?.heightPixels, lowestVersion),
           notWebReady: true,
         },
         ...(subtitles.length ? { subtitles } : {}),
@@ -2841,8 +2857,8 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       const issued = tickets.issue({ kind: "remote", owner, addonKey: item.addonKey, stream, scope: type }, handedOut);
       if (!issued) continue;
       handedOut.add(issued.id);
-      const filename = safeSourceText(item.behaviorHints?.filename, item);
-      const text = addonSourceText(item);
+      const text = addonSourceText(item, provider.manifestUrl);
+      const { filename } = text;
       const title = text.title ?? filename ?? "Stream";
       const bingeGroup = stream.behaviorHints?.bingeGroup;
       const videoHash = item.behaviorHints?.videoHash;

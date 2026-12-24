@@ -3308,6 +3308,38 @@ test("addon details read the protocol's current field names", async (t) => {
   assert.deepEqual(meta.behaviorHints, { defaultVideoId: "example:1:1:1" });
 });
 
+test("addon details pass on text and the id of a video they list, and nothing else in their place", async (t) => {
+  const harness = await mount({
+    titleMeta: async (type, id) => ({
+      id, type, name: "Show",
+      behaviorHints: { defaultVideoId: "https://source.example/play?token=private" },
+      videos: [{ id: "example:1:1:1", title: { url: "https://source.example/title" }, name: "Named", season: 1, number: { deep: "https://source.example/number" }, description: ["https://source.example/told"] }],
+    }),
+  });
+  t.after(harness.close);
+  harness.addons.push(catalogueAddon("example", "Example", [ADULT]));
+  const { meta } = await metaOf(harness, await issue(harness, ADULT), "movie", "example:1") as unknown as { meta: Record<string, unknown> };
+  assert.deepEqual(meta.videos, [{ id: "example:1:1:1", title: "Named", season: 1 }]);
+  assert.equal(JSON.stringify(meta).includes("source.example"), false);
+});
+
+test("an addon source's text never carries the addon's own address or key", async (t) => {
+  const key = "k3yk3yk3yk3yk3yk3yk3yk3y";
+  const harness = await mount({
+    remoteStreams: async () => [{
+      url: "https://cdn.example/film.mkv", addonKey: "debrid", addonName: "private-addon.example",
+      name: "private-addon.example\n4K", description: `Film from private-addon.example\nkey ${key} pass4567\nstremio 1080p`,
+      behaviorHints: { filename: `Film.${key}.mkv` },
+    }],
+  });
+  t.after(harness.close);
+  harness.addons.push({ ...addon("debrid", "private-addon.example", [ADULT]), manifestUrl: `https://private-addon.example/stremio/${key}/manifest.json?quality=1080p&pass=pass4567` });
+  const { streams } = await streamsOf(harness, await issue(harness, ADULT), "movie", "tt9");
+  assert.equal(streams[0]!.name, "private-addon.example\n4K", "the name the addon goes by stays");
+  assert.equal(streams[0]!.description, "Film from [redacted]\nkey [redacted] [redacted]\nstremio 1080p");
+  assert.equal(JSON.stringify(streams).includes(key), false);
+});
+
 test("addon catalogue and meta requests share one installation budget, and a title still opens when it is spent", async (t) => {
   const harness = await mount({ lookups: new AddonLookupLimiter(Date.now, 2) });
   t.after(harness.close);
