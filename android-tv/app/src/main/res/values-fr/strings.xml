@@ -861,6 +861,10 @@
   <string name="err_person_unavailable">Rien n\'est connu sur cette personne.</string>
   <string name="err_person_lookup_failed">Impossible de charger la filmographie. Réessayez plus tard.</string>
   <string name="search_all_people">Personnes</string>
+  <plurals name="search_all_status_failed">
+    <item quantity="one">%1$s source n’a pas répondu</item>
+    <item quantity="other">%1$s sources n’ont pas répondu</item>
+  </plurals>
   <string name="home_child_empty_text">Ce que tu regardes apparaîtra ici.</string>
   <string name="library_child_empty_text">Un adulte choisit ce qu\'il y a dans ta bibliothèque.</string>
   <string name="tv_err_second_factor">Ce compte utilise la connexion en deux étapes. Connectez-vous avec votre téléphone.</string>

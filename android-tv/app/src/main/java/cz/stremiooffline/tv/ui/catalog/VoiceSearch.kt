@@ -122,6 +122,7 @@ fun rememberVoiceSearch(
   voiceAvailable: Boolean,
   onVoiceResult: (String) -> Unit,
   launcher: VoiceLauncher? = null,
+  onPress: () -> Unit = {},
 ): VoiceSearch {
   val context = LocalContext.current
   val answer = rememberUpdatedState(onVoiceResult)
@@ -138,6 +139,7 @@ fun rememberVoiceSearch(
     onStopOrDispose { recognizer.cancel() }
   }
   return VoiceSearch(voiceAvailable, recognizer.status, recognizer::cancel) {
+    onPress()
     when {
       launcher != null -> launcher.launch { answer.value(it) }
       recognizer.status == VoiceStatus.Preparing || recognizer.status is VoiceStatus.Listening -> recognizer.finish()

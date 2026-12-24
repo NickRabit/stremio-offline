@@ -3147,7 +3147,7 @@ export const cs: Catalog = {
     other: "Stále se hledá {count} zdrojů",
   },
   "searchAll.statusDone": "Všechny zdroje odpověděly",
-  "searchAll.statusFailed": { one: "1 zdroj neodpověděl", few: "{count} zdroje neodpověděly", other: "{count} zdrojů neodpovědělo" },
+  "searchAll.statusFailed": { one: "{count} zdroj neodpověděl", few: "{count} zdroje neodpověděly", many: "{count} zdroje neodpovědělo", other: "{count} zdrojů neodpovědělo" },
   "searchAll.sourcesToggle": "Zdroje",
   "searchAll.state.queued": "Čeká",
   "searchAll.state.loading": "Hledá se…",

@@ -816,6 +816,7 @@ person.searchAsText
 err.personUnavailable
 err.personLookupFailed
 searchAll.people
+searchAll.statusFailed
 home.childEmptyText
 library.childEmptyText
 tv.errSecondFactor
