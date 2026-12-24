@@ -1683,6 +1683,7 @@ export const ptBR: Catalog = {
   "settings.scope.server": "Gerenciado por um administrador",
   "settings.search": "Pesquisar nas configurações",
   "settings.searchEmpty": "Nenhuma configuração corresponde a esta pesquisa.",
+  "settings.loadFailed": "Não foi possível carregar esta parte das configurações.",
   "settings.back": "Todas as configurações",
   "stats.card.period": "No período escolhido",
   "stats.rules.blockInSettings": "Bloquear…",

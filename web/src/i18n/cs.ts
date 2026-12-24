@@ -1759,6 +1759,7 @@ export const cs: Catalog = {
   "settings.scope.server": "Spravuje správce",
   "settings.search": "Hledat v nastavení",
   "settings.searchEmpty": "Hledání neodpovídá žádné nastavení.",
+  "settings.loadFailed": "Tuto část nastavení se nepodařilo načíst.",
   "settings.back": "Všechna nastavení",
   "stats.card.period": "Za zvolené období",
   "stats.rules.blockInSettings": "Zablokovat…",

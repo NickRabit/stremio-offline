@@ -6,6 +6,7 @@ import { UserDevicesDialog } from "./DeviceList";
 import { api } from "./api";
 import { askConfirm } from "./confirm-dialog";
 import { t, localeTag, useI18n } from "./i18n";
+import { SettingsLoad } from "./settings-ui";
 import { mediaServerLabel } from "./media-server-kinds";
 import { useRovingTabs } from "./use-roving-tabs";
 import { libraryTypeLabel } from "./LibraryManager";
@@ -67,6 +68,7 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
   const [addons, setAddons] = useState<Addon[]>([]);
   const [signInLocks, setSignInLocks] = useState<Map<string, number>>(new Map());
   const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [devicesOf, setDevicesOf] = useState<UserAccount | null>(null);
   const [creating, setCreating] = useState(false);
@@ -74,6 +76,7 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
 
   const load = async () => {
     setLoaded(false);
+    setFailed(false);
     const [rows, nextLibraries, nextAddons, nextRemote, servers, nextLocks] = await Promise.allSettled([
       api.users(), api.libraries(), api.addons(),
       restricted ? Promise.resolve<AdminRemoteLibrary[]>([]) : api.adminRemoteLibraries(),
@@ -94,7 +97,7 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
     }
     const failure = [rows, nextLibraries, nextAddons, nextRemote, servers]
       .find((result) => result.status === "rejected");
-    if (failure?.status === "rejected") throw failure.reason;
+    if (failure?.status === "rejected") { setFailed(true); throw failure.reason; }
     setLoaded(true);
     // The locks only add a badge and an action: a failed read is reported, but it must not hold
     // back creating or editing accounts, which `loaded` gates on the grant lists alone.
@@ -195,6 +198,7 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
         </footer>}
       </article>;
     })}
+    {!loaded && !accounts.length && <SettingsLoad failed={failed} onRetry={() => void load().catch(onError)}/>}
     {loaded && !accounts.length && <p className="identify-hint">{t("users.empty")}</p>}
     {devicesOf && <UserDevicesDialog account={devicesOf} session={session} onClose={() => setDevicesOf(null)} onNotify={onNotify} onError={onError}
       onChanged={() => void api.users().then(setAccounts).catch(onError)}/>}

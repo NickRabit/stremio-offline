@@ -1760,6 +1760,7 @@ export const en = {
   "settings.scope.server": "Managed by an administrator",
   "settings.search": "Search settings",
   "settings.searchEmpty": "No setting matches this search.",
+  "settings.loadFailed": "This part of the settings could not be loaded.",
   "settings.back": "All settings",
   "stats.card.period": "In the selected period",
   "stats.rules.blockInSettings": "Block…",

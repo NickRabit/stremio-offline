@@ -8,7 +8,7 @@ import { askConfirm } from "./confirm-dialog";
 import { t, useI18n } from "./i18n";
 import { LibrarySplitDialog } from "./LibrarySplitDialog";
 import { canSplitLibrary, offerCandidates, readDismissedIds, writeDismissedIds } from "./library-split";
-import { bytes, SettingControl, SettingsSectionHead } from "./settings-ui";
+import { bytes, SettingControl, SettingsLoad, SettingsSectionHead } from "./settings-ui";
 import type { GrantBrowse, LibraryEstimate, LibraryGrant, LibraryType, LibraryView, SplitPlan } from "./types";
 
 export const libraryTypeLabel = (type: LibraryType) =>
@@ -23,6 +23,7 @@ export function LibraryManager({ restricted = false, onChanged, onError, onNotif
   { restricted?: boolean; onChanged?: () => void; onError: (error: unknown) => void; onNotify: (message: string) => void }) {
   useI18n();
   const [libraries, setLibraries] = useState<LibraryView[]>([]);
+  const [read, setRead] = useState<"pending" | "ready" | "failed">("pending");
   const [picker, setPicker] = useState<{ reroot?: LibraryView } | null>(null);
   const [editing, setEditing] = useState<LibraryView | null>(null);
   const [splitting, setSplitting] = useState<LibraryView | null>(null);
@@ -31,9 +32,16 @@ export function LibraryManager({ restricted = false, onChanged, onError, onNotif
   const [busy, setBusy] = useState(false);
 
   const load = async () => {
-    const rows = await api.libraries();
-    setLibraries(rows);
-    return rows;
+    setRead((state) => state === "ready" ? state : "pending");
+    try {
+      const rows = await api.libraries();
+      setLibraries(rows);
+      setRead("ready");
+      return rows;
+    } catch (error) {
+      setRead((state) => state === "ready" ? state : "failed");
+      throw error;
+    }
   };
   useEffect(() => { void load().catch(onError); }, []);
   useEffect(() => {
@@ -150,7 +158,9 @@ export function LibraryManager({ restricted = false, onChanged, onError, onNotif
           : <button onClick={() => setEditing(library)} disabled={busy}><SlidersHorizontal/> {t("library.editLibrary")}</button>}
       </footer>}
     </article>)}
-    {!libraries.length && <p className="identify-hint">{t("library.emptyText")}</p>}
+    {!libraries.length && (read === "ready"
+      ? <p className="identify-hint">{t("library.emptyText")}</p>
+      : <SettingsLoad failed={read === "failed"} onRetry={() => void load().catch(onError)}/>)}
     {editing && <LibraryEditDialog key={`${editing.id}:${editing.root}`} library={editing} libraryCount={libraries.length} onClose={() => setEditing(null)}
       onSave={async (body) => { if (await patch(editing, body)) setEditing(null); }}
       onScan={() => scan(editing)} onReroot={() => setPicker({ reroot: editing })}

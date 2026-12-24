@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, LayoutList, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { api } from "./api";
 import { HomeFilterDialog } from "./HomeFilterDialog";
-import { normalizeSearchText, SettingsSectionHead } from "./settings-ui";
+import { normalizeSearchText, SettingsLoad, SettingsSectionHead } from "./settings-ui";
 import { t, useI18n, type Key } from "./i18n";
 import { homeFeedTitle } from "./home-state";
 import type { HomeFilterRow, HomeLayout, HomeLayoutEntry, HomeLayoutResponse } from "../../server/src/home";
@@ -39,6 +39,7 @@ export function HomeLayoutSettings({ disabled = false, onError }: { disabled?: b
   useI18n();
   const [view, setView] = useState<HomeLayoutResponse | null>(null);
   const [draft, setDraft] = useState<HomeLayoutDraft | null>(null);
+  const [failed, setFailed] = useState(false);
   const [dialog, setDialog] = useState<{ filter?: HomeFilterRow } | null>(null);
   const [addSearch, setAddSearch] = useState("");
   // Kept so the picker stays where it is after its last offer is added and the layout reloads.
@@ -50,13 +51,14 @@ export function HomeLayoutSettings({ disabled = false, onError }: { disabled?: b
   report.current = onError;
 
   const load = useCallback(async (token: number) => {
+    setFailed(false);
     try {
       const next = await api.homeLayout();
       // A newer edit bumps the sequence, so an answer that lands after it must not overwrite the draft.
       if (token !== sequence.current) return;
       setView(next); setDraft(next.layout);
     }
-    catch (error) { report.current(error); }
+    catch (error) { if (token === sequence.current) setFailed(true); report.current(error); }
   }, []);
 
   useEffect(() => { void load(++sequence.current); }, [load]);
@@ -96,6 +98,7 @@ export function HomeLayoutSettings({ disabled = false, onError }: { disabled?: b
 
   if (!view || !draft) return <section className="panel settings-section home-layout-section">
     <SettingsSectionHead icon={<LayoutList/>} title={t("settings.homeTitle")} text={t("settings.homeText")}/>
+    <SettingsLoad failed={failed} onRetry={() => void load(++sequence.current)}/>
   </section>;
 
   const added = new Set(view.rows.filter((row) => row.added).map((row) => row.id));

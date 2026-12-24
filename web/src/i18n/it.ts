@@ -1683,6 +1683,7 @@ export const it: Catalog = {
   "settings.scope.server": "Gestito da un amministratore",
   "settings.search": "Cerca nelle impostazioni",
   "settings.searchEmpty": "Nessuna impostazione corrisponde a questa ricerca.",
+  "settings.loadFailed": "Impossibile caricare questa parte delle impostazioni.",
   "settings.back": "Tutte le impostazioni",
   "stats.card.period": "Nel periodo scelto",
   "stats.rules.blockInSettings": "Blocca…",

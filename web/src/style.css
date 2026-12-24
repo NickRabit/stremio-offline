@@ -1115,6 +1115,7 @@ html.dialog-locked,html.dialog-locked body{overflow:hidden;overscroll-behavior-y
 .settings-section-header h2{margin:0;font-size:22px}
 .settings-section-header p{margin:4px 0 0;color:var(--muted);font-size:12px;line-height:1.5}
 .settings-section-header .scope-badge{margin-left:auto;white-space:nowrap}
+.settings-load{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 16px}
 .settings-back{min-height:44px;padding:0 4px;border:0;background:transparent;color:var(--accent2);font-weight:600}
 .settings-back svg{width:18px;height:18px}
 .settings-reveal{animation:settings-reveal 1.6s ease-out;scroll-margin-top:100px}

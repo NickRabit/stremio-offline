@@ -1685,6 +1685,7 @@ export const ru: Catalog = {
   "settings.scope.server": "Управляет администратор",
   "settings.search": "Поиск по настройкам",
   "settings.searchEmpty": "Ни одна настройка не соответствует поиску.",
+  "settings.loadFailed": "Не удалось загрузить эту часть настроек.",
   "settings.back": "Все настройки",
   "stats.card.period": "За выбранный период",
   "stats.rules.blockInSettings": "Заблокировать…",
