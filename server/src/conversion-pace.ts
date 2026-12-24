@@ -41,7 +41,11 @@ export class SourcePace {
     return totals;
   }
 
-  forget(key: string) { this.totals.delete(key); }
+  forget(key: string) {
+    this.totals.delete(key);
+    // Its readers are only now closing; their waits would bring the entry back for good.
+    for (const open of this.waits) if (open.key() === key) this.waits.delete(open);
+  }
 }
 
 export const sourcePace = new SourcePace();
