@@ -228,6 +228,15 @@ describe("Watching together", () => {
     await act(async () => { lose(); });
     await flush();
     expect(opened).toEqual([[{ title: other, name: "Second" }, undefined]]);
+
+    await act(async () => { void party.start({ title: film, position: 0 }); });
+    await flush();
+    await show({ last: { seq: 6, by: "Ann", deed: "title" }, timeline: { revision: 10, state: "paused", position: 0, at: Date.now() } });
+    await show({ own: { title: other, name: "Second" }, last: { seq: 7, by: "Ben", deed: "title" }, timeline: { revision: 11, state: "paused", position: 0, at: Date.now() } });
+    expect(opened).toHaveLength(2);
+    await act(async () => { lose(); });
+    await flush();
+    expect(opened).toHaveLength(2);
   });
 
   it("follows the next title after this device gave the party the one it already had", async () => {

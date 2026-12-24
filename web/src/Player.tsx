@@ -1975,7 +1975,6 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     const epoch = seekEpochRef.current;
     const askedBefore = pendingSeekRef.current;
     let switched = false;
-    const playing = !userPausedRef.current;
     // A seek already under way lets go of the lock itself, and makes the ones asked for after it.
     const seekRuns = seekInFlightRef.current;
     const video = videoRef.current;
@@ -1995,7 +1994,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
         });
       settleTrackSoundCapability(id, capability);
       if (overtaken()) return;
-      applySession(next, playing, at);
+      applySession(next, !userPausedRef.current, at);
       switched = true;
       finishSidecarMove(sidecarEpoch, next.sidecarUrl, at, next.id);
       // Going back to the original may end as direct playback from zero; we move the position ourselves.
@@ -2020,7 +2019,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     const asked = pendingSeekRef.current;
     if (seekRuns || epoch !== seekEpochRef.current || recoveryInFlightRef.current || asked === null || asked === askedBefore) return;
     pendingSeekRef.current = null;
-    if (switched) await seekTo(asked, false, playing);
+    if (switched) await seekTo(asked, false, !userPausedRef.current);
   };
 
   /** A direct stream attached at a position: its descriptor starts at zero, so the element is

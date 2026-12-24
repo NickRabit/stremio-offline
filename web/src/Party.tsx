@@ -146,6 +146,8 @@ export function PartyProvider({ account, child, enabled, onOpen, onNotify, child
   const opened = useRef<LiveTitle | null>(null);
   /** The revision this device is changing the title from; the player here already has the new one. */
   const changing = useRef<number | null>(null);
+  /** The title taken for already open here because this device asked for it. */
+  const taken = useRef<LiveTitle | null>(null);
   const openedAt = useRef(-Infinity);
   const actedAt = useRef(-Infinity);
   const firstView = useRef<((here: boolean) => void) | null>(null);
@@ -236,7 +238,7 @@ export function PartyProvider({ account, child, enabled, onOpen, onNotify, child
         const byMe = next.last?.by === next.members.find((member) => member.you)?.name;
         if (changing.current !== null && next.timeline.revision > changing.current && next.last?.deed === "title" && byMe) {
           changing.current = null;
-          opened.current = next.own.title;
+          opened.current = taken.current = next.own.title;
           return;
         }
         if (followingRef.current && !sameTitle(opened.current, next.own.title)) open(next);
@@ -281,6 +283,7 @@ export function PartyProvider({ account, child, enabled, onOpen, onNotify, child
     const now = partyRef.current;
     if (now?.host) {
       changing.current = now.timeline.revision;
+      taken.current = null;
       try {
         await api.changeParty(now.id, { revision: now.timeline.revision, title: request.title, ...(request.source ? { source: request.source } : {}), position: request.position })
           .catch((failure: unknown) => {
@@ -293,10 +296,9 @@ export function PartyProvider({ account, child, enabled, onOpen, onNotify, child
         setFollowing(true);
         return true;
       } catch (failure) {
-        const taken = changing.current === null;
         changing.current = null;
         // The party did move on, by a change whose answer got lost or by another device of this account.
-        if (taken && partyRef.current) open(partyRef.current);
+        if (partyRef.current && taken.current && opened.current === taken.current) open(partyRef.current);
         notifyRef.current(describeError(failure));
         return false;
       }
