@@ -1340,7 +1340,8 @@ fun PlayerScreen(
 
   LaunchedEffect(exoPlayer) {
     while (isActive) {
-      controller.onPlayerPosition(exoPlayer.currentPosition / 1000.0)
+      // Until the film is in the player, its zero would replace the place the film starts at.
+      if (seat.applied == controller.state.value.revision) controller.onPlayerPosition(exoPlayer.currentPosition / 1000.0)
       position = controller.position
       subtitleReplay.onTick(position)
       timelinePosition = controller.shownPosition
