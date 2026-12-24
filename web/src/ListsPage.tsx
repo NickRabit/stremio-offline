@@ -194,7 +194,11 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
       const answer = await api.list(selectedId, items.length);
       if (late()) return;
       // Changed on another device since: this page was counted from a place that moved.
-      if (answer.total !== total) return void await reread(selectedId, items.length + answer.items.length);
+      if (answer.total !== total) {
+        await reread(selectedId, items.length + answer.items.length)
+          .catch((failure) => { if (selected.current === selectedId) setError(describeError(failure)); });
+        return;
+      }
       setItems((shown) => [...shown, ...answer.items]);
       setTotal(answer.total);
       setCurrent(answer.list);

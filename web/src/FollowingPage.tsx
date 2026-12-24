@@ -311,13 +311,14 @@ function CalendarTab({ returns, cursor, setCursor, selected, setSelected, unpick
 
   const byDay = useMemo(() => {
     const map = new Map<string, CalendarItem[]>();
-    for (const item of items) {
+    // The weeks two months share would show a part of the next one before it was read.
+    for (const item of loaded ? items : []) {
       const key = releaseDayKey(item.released);
       const list = map.get(key);
       if (list) list.push(item); else map.set(key, [item]);
     }
     return map;
-  }, [items]);
+  }, [items, loaded]);
 
   const today = dayKey(new Date());
   const tomorrow = dayKey(addDays(new Date(), 1));
