@@ -105,7 +105,7 @@
   <string name="sources_local_hint">Bereits in deiner Bibliothek — wird von der Festplatte des Servers abgespielt</string>
   <string name="sources_addon">Addon</string>
   <string name="sources_all_addons">Alle</string>
-  <string name="sources_any_language">Irgendein</string>
+  <string name="sources_any_language">Beliebig</string>
   <string name="sources_probing">Spuren werden gelesen…</string>
   <string name="sources_of_total">%1$s von %2$s</string>
   <string name="sources_sort_recommended">Empfohlen</string>
@@ -267,7 +267,7 @@
   <string name="player_subtitles">Untertitel</string>
   <string name="player_subtitles_off">Aus</string>
   <string name="player_subtitle_delay">Untertitel-Timing</string>
-  <string name="player_subtitle_in_step">im Schritt</string>
+  <string name="player_subtitle_in_step">synchron</string>
   <string name="player_subtitle_sync_measuring">Untertitel werden synchronisiert…</string>
   <string name="player_subtitle_sync_shifted">Automatisch synchronisiert: %1$s</string>
   <string name="player_subtitle_sync_in_step">Bereits synchron</string>
@@ -290,7 +290,7 @@
   <string name="player_play_now">Jetzt abspielen</string>
   <string name="player_next_episode">Nächste Folge</string>
   <string name="diag_title">Diagnose</string>
-  <string name="diag_just_now">gerade jetzt</string>
+  <string name="diag_just_now">gerade eben</string>
   <string name="tv_tracks_title">Audio und Untertitel</string>
   <string name="tv_audio_section">Audio</string>
   <string name="tv_audio_passthrough">Durchleitung zum Receiver</string>

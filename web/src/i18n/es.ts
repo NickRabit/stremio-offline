@@ -3018,7 +3018,7 @@ export const es: Catalog = {
   "searchAll.episodeLabel": "S{season}E{episode}",
   "searchAll.episodeRange": "S{season}E{episode}–E{end}",
   "searchAll.previousQuery": "Resultados de la búsqueda anterior",
-  "searchAll.empty": "No se encontró nada.",
+  "searchAll.emptyText": "Prueba con otro título o solo con una parte.",
   "searchAll.chooserTitle": "Dónde abrir {title}",
   "searchAll.openMember": "Abrir",
   "searchAll.openTitlePage": "Abrir página del título",

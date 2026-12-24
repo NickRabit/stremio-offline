@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { ChevronDown, ChevronLeft, Film, FolderOpen, HardDrive, History, Search, X } from "lucide-react";
 import { api, describeError } from "./api";
 import { useChildMode } from "./child-mode";
-import { ShapeToggle } from "./app-chrome";
+import { Empty, ShapeToggle } from "./app-chrome";
 import { TileArt } from "./TileArt";
 import { useDialogFocus } from "./dialog-focus";
 import { useDialogViewport } from "./dialog-viewport";
@@ -373,7 +373,7 @@ export function SearchResults({ search, shape, onOpenMember, onOpenCanonical, on
     <div className={`browse-grid section-grid search-results tile-shape-${shape}${search.previousQuery ? " previous-query" : ""}`} aria-busy={busy || undefined}>
       {mainCards.map((cluster) => <SearchCard key={cluster.key} cluster={cluster} shape={shape}
         onInteract={search.markInteracted} onOpen={(button) => void openCluster(button, cluster)}/>)}
-      {search.snapshot && !busy && !mainCards.length && !unidentifiedCards.length && <p className="search-empty">{t("searchAll.empty")}</p>}
+      {search.snapshot && !busy && !mainCards.length && !unidentifiedCards.length && <Empty icon={<Search/>} title={t("catalog.emptySearchTitle")} text={t("searchAll.emptyText")}/>}
     </div>
     {(canLoadMore || waiting > 0) && search.snapshot && <div ref={tail} className="load-more" aria-hidden="true">
       {waiting > 0 && <span>{t("common.loadingMore")}</span>}

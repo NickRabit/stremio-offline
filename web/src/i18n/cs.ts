@@ -3124,7 +3124,7 @@ export const cs: Catalog = {
   "searchAll.episodeLabel": "S{season}E{episode}",
   "searchAll.episodeRange": "S{season}E{episode}–E{end}",
   "searchAll.previousQuery": "Výsledky předchozího hledání",
-  "searchAll.empty": "Nic se nenašlo.",
+  "searchAll.emptyText": "Zkuste jiný název nebo jen jeho část.",
   "searchAll.chooserTitle": "Kde otevřít {title}",
   "searchAll.openMember": "Otevřít",
   "searchAll.openTitlePage": "Otevřít stránku titulu",

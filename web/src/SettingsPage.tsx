@@ -694,7 +694,7 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
     setDetail(false);
   };
 
-  return <section className="settings-page"><div className="settings-title"><Heading eyebrow={t("settings.eyebrow")} title={t("settings.title")}/><span><Check/> {t("settings.autosave")}</span></div>
+  return <section className="settings-page">{!(narrow && detail) && <div className="settings-title"><Heading eyebrow={t("settings.eyebrow")} title={t("settings.title")}/><span><Check/> {t("settings.autosave")}</span></div>}
     {restricted && <p className="notice">{t("restricted.notice")}</p>}
     <div className={`settings-layout${narrow ? " is-narrow" : ""}${detail ? " is-detail" : ""}`}>
       <nav className="settings-index" hidden={narrow && detail}>

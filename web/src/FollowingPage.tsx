@@ -79,14 +79,17 @@ export function FollowingPage({ follows, newEpisodes, canRetain = false, read = 
   return <section className="following-page" ref={pageRef}>
     <ArtworkProximity scroller={pageRef}>
     <Heading eyebrow={t("following.eyebrow")} title={t("following.title")}/>
-    <div className="filter-tabs following-tabs" role="tablist" aria-label={t("following.title")}>
-      {TABS.map((name) => <button key={name} role="tab" type="button" id={`following-tab-${name}`} aria-selected={tab === name}
-        aria-controls={`following-panel-${name}`} className={tab === name ? "active" : ""}
-        onClick={() => setTab(name)}
-        {...tabProps(name)}>{t(TAB_LABEL[name])}</button>)}
+    <div className="section-filter following-bar">
+      <div className="filter-tabs following-tabs" role="tablist" aria-label={t("following.title")}>
+        {TABS.map((name) => <button key={name} role="tab" type="button" id={`following-tab-${name}`} aria-selected={tab === name}
+          aria-controls={`following-panel-${name}`} className={tab === name ? "active" : ""}
+          onClick={() => setTab(name)}
+          {...tabProps(name)}>{t(TAB_LABEL[name])}</button>)}
+      </div>
+      {tab === "overview" && <ShapeToggle shape={shape} onToggle={onToggleShape}/>}
     </div>
     <div className="following-panel" role="tabpanel" id={`following-panel-${tab}`} aria-labelledby={`following-tab-${tab}`} tabIndex={0}>
-      {tab === "overview" && <Overview read={read} onRetry={onRetry} follows={follows} newEpisodes={newEpisodes} shape={shape} onToggleShape={onToggleShape} onOpen={setOpenId} onOpenSeries={onOpenSeries}/>}
+      {tab === "overview" && <Overview read={read} onRetry={onRetry} follows={follows} newEpisodes={newEpisodes} shape={shape} onOpen={setOpenId} onOpenSeries={onOpenSeries}/>}
       {tab === "calendar" && <CalendarTab onOpenSeries={onOpenSeries} onNotify={onNotify}/>}
       {tab === "activity" && <ActivityTab onNotify={onNotify}/>}
     </div>
@@ -128,24 +131,22 @@ function NewEpisodesSection({ episodes, onOpen }: { episodes: NewEpisode[]; onOp
   </section>;
 }
 
-function Overview({ read, onRetry, follows, newEpisodes, shape, onToggleShape, onOpen, onOpenSeries }: {
+function Overview({ read, onRetry, follows, newEpisodes, shape, onOpen, onOpenSeries }: {
   read: NonNullable<FollowingPageProps["read"]>;
   onRetry?: () => void;
   follows: FollowView[];
   newEpisodes: NewEpisode[];
   shape: TileShape;
-  onToggleShape: () => void;
   onOpen: (id: string) => void;
   onOpenSeries: FollowingPageProps["onOpenSeries"];
 }) {
   useI18n();
   const section = <NewEpisodesSection episodes={newEpisodes} onOpen={(episode) => onOpenSeries({ type: episode.type, id: episode.metaId, name: episode.name, poster: episode.poster })}/>;
-  const shapeToggle = <div className="following-tools"><ShapeToggle shape={shape} onToggle={onToggleShape}/></div>;
   if (!follows.length && read !== "ready") return read === "failed"
     ? <Empty icon={<BellRing/>} title={t("detail.row.failed")} onRetry={onRetry}/>
     : <div className="loading" role="status">{t("common.loading")}</div>;
-  if (!follows.length) return <>{section}{shapeToggle}<div className="empty"><i><BellRing/></i><h3>{t("following.emptyTitle")}</h3><p>{t("following.emptyText")}</p></div></>;
-  return <>{section}{shapeToggle}<div className={`browse-grid following-grid tile-shape-${shape}`}>
+  if (!follows.length) return <>{section}<div className="empty"><i><BellRing/></i><h3>{t("following.emptyTitle")}</h3><p>{t("following.emptyText")}</p></div></>;
+  return <>{section}<div className={`browse-grid following-grid tile-shape-${shape}`}>
     {sortFollows(follows).map((follow) => {
       const line = follow.type === "movie"
         ? follow.movie?.released ? t("follow.movieRelease", { date: formatDay(follow.movie.released) })

@@ -3018,7 +3018,7 @@ export const ptBR: Catalog = {
   "searchAll.episodeLabel": "S{season}E{episode}",
   "searchAll.episodeRange": "S{season}E{episode}–E{end}",
   "searchAll.previousQuery": "Resultados da pesquisa anterior",
-  "searchAll.empty": "Nada encontrado.",
+  "searchAll.emptyText": "Tente outro título ou apenas parte dele.",
   "searchAll.chooserTitle": "Onde abrir {title}",
   "searchAll.openMember": "Abrir",
   "searchAll.openTitlePage": "Abrir página do título",

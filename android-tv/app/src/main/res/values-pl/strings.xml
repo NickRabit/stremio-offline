@@ -92,7 +92,7 @@
   <string name="tv_play_when_ready">Uruchomię, gdy źródła będą gotowe…</string>
   <string name="catalog_title">Co chcesz obejrzeć?</string>
   <string name="catalog_genre">Gatunek</string>
-  <string name="catalog_type">Wpisz</string>
+  <string name="catalog_type">Typ</string>
   <string name="catalog_all_genres">Wszystko</string>
   <string name="catalog_all_addons">wszystkie dodatki</string>
   <string name="catalog_all_catalogs">Wszystkie katalogi</string>
@@ -148,8 +148,8 @@
   <string name="episodes_mark_specials_watched">Oznacz odcinki specjalne jako obejrzane</string>
   <string name="episodes_mark_specials_unwatched">Oznacz odcinki specjalne jako nieobejrzane</string>
   <string name="episodes_mark_up_to_watched">Oznacz jako obejrzane do %1$s</string>
-  <string name="episodes_mark_show_watched">Oznacz całą serię jako obejrzaną</string>
-  <string name="episodes_mark_show_unwatched">Oznacz całą serię jako nieobejrzaną</string>
+  <string name="episodes_mark_show_watched">Oznacz cały serial jako obejrzany</string>
+  <string name="episodes_mark_show_unwatched">Oznacz cały serial jako nieobejrzany</string>
   <string name="episodes_mark_failed">Nie udało się zapisać oznaczenia obejrzenia.</string>
   <string name="downloads_waiting_debrid">Czekam na Real-Debrid.</string>
   <string name="err_torrent_not_playable">Torrentu nie można odtwarzać bezpośrednio. Dodaj go za pomocą Do biblioteki.</string>
@@ -196,7 +196,7 @@
   <string name="err_chosen_library_gone">Biblioteka wybrana do tego pobrania zniknęła.</string>
   <string name="err_debrid_timeout">Real-Debrid nie ukończył torrenta na czas.</string>
   <string name="err_media_server_unavailable">Serwer multimediów jest niedostępny.</string>
-  <string name="err_storage_unresponsive">Magazyn nie odpowiada.</string>
+  <string name="err_storage_unresponsive">Pamięć masowa nie odpowiada.</string>
   <string name="err_download_cleanup_failed">Nie udało się usunąć plików tymczasowych poprzedniego pobierania. Sprawdź dostęp do pamięci i spróbuj ponownie.</string>
   <string name="err_debrid_token_missing">Brak tokena Real-Debrid.</string>
   <string name="err_debrid_wrong_episode">Real-Debrid rozwiązał inny odcinek.</string>
@@ -219,7 +219,7 @@
   <string name="tv_downloads_load_error">Nie udało się wczytać pobrań.</string>
   <string name="tv_downloads_failed_other">Pobieranie nie powiodło się. Szczegóły są w interfejsie webowym.</string>
   <string name="catalog_type_movie">film</string>
-  <string name="catalog_type_series">seria</string>
+  <string name="catalog_type_series">serial</string>
   <string name="favorites_title">Ulubione</string>
   <string name="favorites_filter_all">Wszystko</string>
   <string name="favorites_filter_movies">Filmy</string>
@@ -273,7 +273,7 @@
   <string name="player_subtitles">Napisy</string>
   <string name="player_subtitles_off">Wyłączone</string>
   <string name="player_subtitle_delay">Czas napisów</string>
-  <string name="player_subtitle_in_step">w kroku</string>
+  <string name="player_subtitle_in_step">zsynchronizowane</string>
   <string name="player_subtitle_sync_measuring">Synchronizowanie napisów…</string>
   <string name="player_subtitle_sync_shifted">Zsynchronizowano automatycznie: %1$s</string>
   <string name="player_subtitle_sync_in_step">Napisy są już zsynchronizowane</string>
@@ -534,7 +534,7 @@
   <string name="tv_download_from_episode">Od tego odcinka</string>
   <string name="tv_download_all_episodes">Wszystkie odcinki</string>
   <string name="episodes_specials">Odcinki specjalne</string>
-  <string name="bulk_title">Pobierz serię</string>
+  <string name="bulk_title">Pobierz serial</string>
   <string name="bulk_title_movie">Pobieranie filmu</string>
   <string name="bulk_title_episode">Pobieranie odcinka</string>
   <string name="bulk_add">Dodaj do kolejki</string>
@@ -544,8 +544,8 @@
     <item quantity="many">%1$s odcinków</item>
     <item quantity="other">Liczba odcinków: %1$s</item>
   </plurals>
-  <string name="series_bulk_title">Pobierz serię</string>
-  <string name="series_bulk_whole_series">Cała seria</string>
+  <string name="series_bulk_title">Pobierz serial</string>
+  <string name="series_bulk_whole_series">Cały serial</string>
   <string name="series_bulk_this_source">Ten odcinek · wybrane źródło</string>
   <string name="series_bulk_source">Źródło</string>
   <string name="series_bulk_from_library">Z tej biblioteki — %1$s / %2$s</string>

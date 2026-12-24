@@ -3114,7 +3114,7 @@ export const en = {
   "searchAll.episodeLabel": "S{season}E{episode}",
   "searchAll.episodeRange": "S{season}E{episode}–E{end}",
   "searchAll.previousQuery": "Results for the previous search",
-  "searchAll.empty": "Nothing found.",
+  "searchAll.emptyText": "Try another title, or only a part of it.",
   "searchAll.chooserTitle": "Where to open {title}",
   "searchAll.openMember": "Open",
   "searchAll.openTitlePage": "Open title page",

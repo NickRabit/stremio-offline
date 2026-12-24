@@ -1067,7 +1067,7 @@ html.dialog-locked,html.dialog-locked body{overflow:hidden;overscroll-behavior-y
 .settings-page .setting-control strong{font-size:13px}
 .settings-page .setting-control select,.settings-page .setting-control button{font-size:13px;min-height:42px}
 .settings-page .setting-control input{min-height:42px}
-.tile-shapes-heading{display:grid;gap:5px;padding-top:15px;border-top:1px solid var(--line)}
+.tile-shapes-heading{display:grid;gap:5px;padding-block:15px;border-top:1px solid var(--line)}
 .tile-shapes-heading strong{font-size:13px}
 .tile-shapes-heading small{color:var(--muted);font-size:12px;line-height:1.5}
 .download-window-setting{display:grid;gap:8px}.download-window-times{display:grid;grid-template-columns:1fr 1fr;gap:8px}
@@ -2075,7 +2075,7 @@ button,.button{transition:background-color .15s ease,border-color .15s ease,filt
 .following-page{max-width:1240px;display:flex;flex-direction:column;gap:16px}
 .following-page .heading{margin-bottom:0}
 /* A segmented control rather than page-sized tab headings: three short views of one thing. */
-.following-tabs{align-self:flex-start}
+.following-bar{min-height:44px}
 .following-panel{outline:none;min-width:0;container-type:inline-size;container-name:following}
 
 /* One pill per state, shared by the calendar, the day panel, the activity and the follow dialog.
@@ -2102,7 +2102,6 @@ button,.button{transition:background-color .15s ease,border-color .15s ease,filt
 .following-event.state-skipped{--state:#5d6674}
 
 /* Overview: the same tile grid and shapes the Favourites section draws, so one setting fits both. */
-.following-tools{display:flex;justify-content:flex-end;margin:-2px 0 8px}
 .following-card-line{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;font-size:12px;color:var(--text);opacity:.8;overflow:hidden}
 .following-counts{display:block;font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .following-chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:2px}
@@ -2219,7 +2218,7 @@ button,.button{transition:background-color .15s ease,border-color .15s ease,filt
 
 @media(max-width:700px){
   .following-page{gap:12px}
-  .following-tabs{align-self:stretch}
+  .following-bar>.following-tabs{flex:1 1 auto}
   .following-tabs [role=tab]{flex:1 1 0}
   .following-cal-title{font-size:16px}
   .following-activity-row{grid-template-columns:40px minmax(0,1fr);grid-template-areas:"art copy" "art time" "actions actions"}
@@ -2666,6 +2665,7 @@ main.view-title-detail .catalogue-title-detail{display:flex;flex-direction:colum
 .search-error{margin:0 0 14px;padding:10px 12px;border:1px solid #5a2a32;border-radius:8px;background:#29191d;color:var(--red);font-size:11px}
 .search-previous-label{margin:0 0 10px;color:#e7b867;font-size:11px}
 .search-results.previous-query{opacity:.5}
+.search-results>.empty{grid-column:1/-1}
 .search-empty{margin:20px 0;color:var(--muted);font-size:12px}
 .search-limit{margin:4px 0 14px;color:#e7b867;font-size:11px}
 .search-unidentified{margin-top:20px;padding:13px;border:1px solid var(--line);border-radius:11px;background:#10151d99}
@@ -2791,6 +2791,12 @@ a.detail-rate:hover,a.detail-rate:focus-visible{border-color:#ff5b3880;backgroun
 /* MC gives way only where that keeps the row on one line; a phone wraps anyway, and a touch never shows the tooltip. */
 .library-detail-synopsis.is-clamped{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .detail-more{border:0;background:none;padding:0;color:var(--accent2);font-weight:700;font-size:13px;justify-self:start;min-height:0}
+/* A finger needs more than the height of one line of text; the padding is taken back outside. */
+@media(pointer:coarse){
+  .detail-more{padding:11px 14px;margin:-11px -14px}
+  .browse-bar:not(.library-page .browse-bar)>nav.crumbs{margin-block:-9px}
+  .browse-bar:not(.library-page .browse-bar)>nav.crumbs button{min-height:42px}
+}
 .detail-crew{margin:0;font-size:13px;color:#aab4c2}
 .detail-crew b{color:var(--text);font-weight:600}
 .detail-crew button{display:inline;border:0;background:none;padding:0;min-height:0;color:inherit;font:inherit}
@@ -3657,7 +3663,7 @@ button.dl-chip.dl-limit:hover{border-color:var(--accent)}
 .list-sort{width:auto;min-width:170px}
 @media(max-width:700px){
   .lists-toolbar>.primary,.lists-toolbar>.list-sort{flex:1 1 0;min-width:0}
-  .lists-outside{flex:1 1 100%}
+  .lists-outside{order:1;flex:1 1 100%}
   .lists-outside>button{width:100%}
   .lists-outside-menu{width:100%;min-width:0;max-width:none}
   .lists-toolbar>.list-detail-actions{display:grid;grid-template-columns:1fr 1fr}
