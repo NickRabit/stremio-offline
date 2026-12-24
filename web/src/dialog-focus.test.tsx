@@ -35,6 +35,19 @@ it("focuses the first control and wraps Tab in both directions", () => {
 it("returns focus to the opening control on close", () => {
   act(() => root.render(null)); expect(document.activeElement).toBe(trigger);
 });
+it("returns focus to the opening control when a field took it with autoFocus", () => {
+  function Prefocused() {
+    const ref = useRef<HTMLDivElement>(null);
+    useDialogFocus(ref);
+    return <div ref={ref} role="dialog" aria-modal="true" tabIndex={-1}><button>First</button><input autoFocus/></div>;
+  }
+  act(() => root.render(null));
+  trigger.focus();
+  act(() => root.render(<Prefocused/>));
+  expect(document.activeElement).toBe(host.querySelector("input"));
+  act(() => root.render(null));
+  expect(document.activeElement).toBe(trigger);
+});
 it("recovers focus that was moved outside the modal", () => {
   trigger.focus(); tab(); expect(document.activeElement).toBe(host.querySelector("button"));
 });

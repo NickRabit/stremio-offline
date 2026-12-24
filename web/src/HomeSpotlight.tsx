@@ -7,6 +7,11 @@ import { spotlightSlides } from "./home-spotlight";
 import { t } from "./i18n";
 
 export const SPOTLIGHT_INTERVAL_MS = 8000;
+/** How long the place of a slide that is still to come is held. */
+export const SPOTLIGHT_WAIT_MS = 20_000;
+
+/** The slide a title was opened from; Home comes back on it rather than on the first one. */
+let opened: string | undefined;
 
 export function HomeSpotlight({ rows, states, actions, resumePlays, onVisible }: {
   rows: HomeRowId[];
@@ -18,7 +23,8 @@ export function HomeSpotlight({ rows, states, actions, resumePlays, onVisible }:
   const slides = spotlightSlides(rows, states);
   // The shown slide is kept by key, so rows that finish loading never move it; the index is
   // the fallback when its slide is gone.
-  const [activeKey, setActiveKey] = useState<string | undefined>();
+  const [activeKey, setActiveKey] = useState(opened);
+  const [returnTo] = useState(opened);
   const [fallback, setFallback] = useState(0);
   const [paused, setPaused] = useState(false);
   const hovering = useRef(false);
@@ -27,11 +33,31 @@ export function HomeSpotlight({ rows, states, actions, resumePlays, onVisible }:
   visible.current = onVisible;
   const rowsKey = rows.join("\n");
   const found = activeKey ? slides.findIndex((slide) => slide.key === activeKey) : -1;
-  const activeIndex = found >= 0 ? found : Math.min(fallback, Math.max(0, slides.length - 1));
+  // The slide a title was opened from may still be loading. Its place is held until the rows settle,
+  // and one other slide stands in for it without giving way to those that arrive meanwhile.
+  const settled = rows.every((row) => states[row]?.status === "ok" || states[row]?.status === "error");
+  const coming = !settled || rows.some((row) => states[row]?.partial);
+  const [givenUp, setGivenUp] = useState(false);
+  const awaiting = found < 0 && coming && !givenUp && activeKey !== undefined && activeKey === returnTo;
+  const [standIn, setStandIn] = useState<string | undefined>();
+  const standing = awaiting ? slides.findIndex((slide) => slide.key === standIn) : -1;
+  const activeIndex = found >= 0 ? found : standing >= 0 ? standing : Math.min(fallback, Math.max(0, slides.length - 1));
   // Adjusting state while rendering: the first slide shown is pinned before a row above it loads.
-  if (found < 0 && slides[activeIndex]) setActiveKey(slides[activeIndex].key);
+  if (found < 0 && slides[activeIndex]) {
+    if (!awaiting) setActiveKey(slides[activeIndex].key);
+    else if (standing < 0) setStandIn(slides[activeIndex].key);
+  }
   const current = useRef({ slides, activeIndex });
   current.current = { slides, activeIndex };
+
+  useEffect(() => { opened = undefined; }, []);
+
+  // A row an addon never finishes stays partial for good.
+  useEffect(() => {
+    if (!awaiting) return;
+    const timer = window.setTimeout(() => setGivenUp(true), SPOTLIGHT_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [awaiting]);
 
   useEffect(() => {
     if (typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
@@ -46,7 +72,7 @@ export function HomeSpotlight({ rows, states, actions, resumePlays, onVisible }:
   }, [rowsKey]);
 
   useEffect(() => {
-    if (paused || slides.length < 2) return;
+    if (paused || awaiting || slides.length < 2) return;
     const timer = window.setInterval(() => {
       if (hovering.current || focused.current || document.hidden) return;
       const { slides: shown, activeIndex: at } = current.current;
@@ -55,9 +81,8 @@ export function HomeSpotlight({ rows, states, actions, resumePlays, onVisible }:
       setFallback(next);
     }, SPOTLIGHT_INTERVAL_MS);
     return () => window.clearInterval(timer);
-  }, [paused, slides.length]);
+  }, [paused, awaiting, slides.length]);
 
-  const settled = rows.every((row) => states[row]?.status === "ok" || states[row]?.status === "error");
   if (!slides.length) {
     return settled ? null : <section className="home-spotlight home-spotlight-pending" aria-hidden="true"/>;
   }
@@ -83,7 +108,7 @@ export function HomeSpotlight({ rows, states, actions, resumePlays, onVisible }:
         const active = slideIndex === activeIndex;
         return <button key={slide.key} className={`home-spotlight-slide${active ? " active" : ""}`}
           aria-hidden={!active} tabIndex={active ? 0 : -1} aria-label={slide.title}
-          onClick={() => openHomeCard(slide.card, actions, resumePlays && slide.row === "resume")}>
+          onClick={() => { opened = slide.key; openHomeCard(slide.card, actions, resumePlays && slide.row === "resume"); }}>
           <img src={slide.image} alt="" loading={active || slideIndex === next ? "eager" : "lazy"}/>
           <span className="home-spotlight-copy">
             <strong>{slide.title}</strong>

@@ -92,7 +92,7 @@
   <string name="tv_play_when_ready">Démarrage dès que les sources sont prêtes…</string>
   <string name="catalog_title">Que souhaitez-vous regarder ?</string>
   <string name="catalog_genre">Genre</string>
-  <string name="catalog_type">Tapez</string>
+  <string name="catalog_type">Type</string>
   <string name="catalog_all_genres">Tout</string>
   <string name="catalog_all_addons">tous les modules complémentaires</string>
   <string name="catalog_all_catalogs">Tous les catalogues</string>
@@ -153,7 +153,7 @@
   <string name="episodes_mark_failed">La marque de visionnage n\'a pas pu être enregistrée.</string>
   <string name="downloads_waiting_debrid">En attendant Real-Debrid.</string>
   <string name="err_torrent_not_playable">Un torrent ne peut pas être lu directement. Ajoutez-le avec À la bibliothèque.</string>
-  <string name="err_download_library_not_allowed">Ce compte ne peut pas être téléchargé vers la bibliothèque.</string>
+  <string name="err_download_library_not_allowed">Ce compte n’est pas autorisé à télécharger vers la bibliothèque.</string>
   <string name="home_continue">Reprendre</string>
   <string name="home_favorites">Favoris</string>
   <string name="home_because">Parce que vous avez regardé %1$s</string>
@@ -267,7 +267,7 @@
   <string name="player_subtitles">Sous-titres</string>
   <string name="player_subtitles_off">Désactivé</string>
   <string name="player_subtitle_delay">Synchronisation des sous-titres</string>
-  <string name="player_subtitle_in_step">au pas</string>
+  <string name="player_subtitle_in_step">synchronisés</string>
   <string name="player_subtitle_sync_measuring">Synchronisation des sous-titres…</string>
   <string name="player_subtitle_sync_shifted">Synchronisés automatiquement : %1$s</string>
   <string name="player_subtitle_sync_in_step">Déjà synchronisés</string>
@@ -290,10 +290,10 @@
   <string name="player_play_now">Lire maintenant</string>
   <string name="player_next_episode">Épisode suivant</string>
   <string name="diag_title">Diagnostic</string>
-  <string name="diag_just_now">juste maintenant</string>
+  <string name="diag_just_now">à l\'instant</string>
   <string name="tv_tracks_title">Audio et sous-titres</string>
   <string name="tv_audio_section">Audio</string>
-  <string name="tv_audio_passthrough">passthrough vers le récepteur</string>
+  <string name="tv_audio_passthrough">transmission directe vers le récepteur</string>
   <string name="tv_audio_decoded">décodé sur le téléviseur</string>
   <string name="tv_audio_converted">converti par le serveur</string>
   <string name="tv_subtitle_embedded">dans le fichier</string>

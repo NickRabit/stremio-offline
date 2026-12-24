@@ -5,7 +5,7 @@ import { api } from "./api";
 import type { StatsActivityPage, ActiveStream, StatsBucket, StatsSeries, StatsSummary } from "./types";
 import { FilterTabs } from "./FilterTabs";
 import { localeTag, serverText, t, useI18n } from "./i18n";
-import { decimal } from "./settings-ui";
+import { Heading, decimal } from "./settings-ui";
 
 const size = (value: number) => !value ? "0\u00a0B"
   : value >= 1e12 ? `${decimal(value / 1e12, 2)}\u00a0TB`
@@ -385,7 +385,7 @@ export function StatsPanel({ onError }: { onError: (error: unknown) => void }) {
   return <section className="stats-page">
     <div className="stats-head">
       <div>
-        <h2>{t("stats.title")}</h2>
+        <Heading eyebrow={t("home.eyebrow")} title={t("stats.title")}/>
         <p>{summary?.since
           ? t("stats.lead", { since: new Date(summary.since).toLocaleDateString(localeTag()) })
           : summary ? t("stats.leadEmpty") : "\u00a0"}</p>

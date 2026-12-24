@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "./api";
 import { resolveSourceProfile, SeriesDownloadDialog } from "./SeriesDownloadDialog";
 import { ChildModeProvider } from "./child-mode";
-import { setLocale } from "./i18n";
+import { setLocale, t } from "./i18n";
 import type { FollowAutoDownload, LibraryView, SourceProfile, Stream } from "./types";
 
 const json = (body: unknown, status = 200) =>
@@ -214,6 +214,84 @@ describe("SeriesDownloadDialog", () => {
     setupFetch([balanced, best, myLanguage]);
     await renderDialog({ followSourceProfileId: "best", follow: { followId: "f1", initial } });
     expect(selectedProfile()).toBe("balanced");
+  });
+
+  it("gets its rules and episodes although the page behind redraws while they are read", async () => {
+    let answer = () => undefined as void;
+    fetchMock.mockImplementation((url: string) => String(url) === "/api/source-profiles"
+      ? new Promise((done) => { answer = () => done(json({ profiles: [balanced, best] })); })
+      : Promise.resolve(json({ path: "", folders: [] })));
+    const draw = (episodes: ComponentProps<typeof SeriesDownloadDialog>["episodes"]) => act(async () => {
+      root.render(<SeriesDownloadDialog type="series" label="Show" title="Show" libraries={[]} episodes={episodes}
+        follow={{ create: { metaId: "tt1", name: "Show" }, onFollowed: () => undefined }} onClose={() => undefined}/>);
+    });
+    const choose = (selector: string) => act(async () => { host.querySelector<HTMLInputElement>(selector)!.click(); });
+    await draw([]);
+    await choose('input[type="radio"][value="download"]');
+    await choose('input[name="follow-start"][value="from"]');
+    await draw([{ id: "tt1:1:1", season: 1, episode: 1 }, { id: "tt1:1:2", season: 1, episode: 2 }]);
+    await act(async () => { answer(); });
+    await flush();
+    expect(host.querySelectorAll('input[name="download-rules"]')).toHaveLength(2);
+    expect([...host.querySelector('input[name="follow-start"]')!.closest("section")!.querySelectorAll("select")].slice(-2).map((select) => select.value), "season and episode").toEqual(["1", "1"]);
+    expect(host.querySelector<HTMLButtonElement>(".dialog-foot button.primary")!.disabled).toBe(false);
+  });
+
+  it("asks for the preview of a follow once, however often the page behind redraws", async () => {
+    vi.useFakeTimers();
+    try {
+      setupFetch([balanced]);
+      const preview = vi.spyOn(api, "followPreview").mockResolvedValue({ count: 4, episodes: [] });
+      const draw = () => act(async () => {
+        root.render(<SeriesDownloadDialog type="series" label="Show" title="Show" libraries={[]} episodes={[{ id: "tt1:1:1", season: 1, episode: 1 }]}
+          follow={{ followId: "f1" }} onClose={() => undefined}/>);
+      });
+      for (let turn = 0; turn < 4; turn += 1) {
+        await draw();
+        await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+      }
+      expect(preview).toHaveBeenCalledTimes(1);
+      preview.mockRestore();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says when the preview could not be read instead of promising that nothing downloads", async () => {
+    vi.useFakeTimers();
+    try {
+      setupFetch([balanced]);
+      const preview = vi.spyOn(api, "followPreview").mockRejectedValueOnce(new Error("offline")).mockResolvedValue({ count: 4, episodes: [] });
+      await act(async () => {
+        root.render(<SeriesDownloadDialog type="series" label="Show" title="Show" libraries={[]} episodes={[{ id: "tt1:1:1", season: 1, episode: 1 }]}
+          follow={{ followId: "f1" }} onClose={() => undefined}/>);
+      });
+      expect(host.textContent).not.toContain(t("follow.previewNone"));
+      await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+      expect(host.textContent).toContain(t("follow.previewFailed"));
+      expect(host.textContent).not.toContain(t("follow.previewNone"));
+      const retry = [...host.querySelectorAll("button")].find((button) => button.textContent === t("common.retry"))!;
+      await act(async () => { retry.click(); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+      expect(host.textContent).toContain(t("follow.previewCount", { count: 4 }));
+      preview.mockRestore();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not promise that nothing downloads before the episodes are known", async () => {
+    setupFetch([balanced]);
+    const draw = (episodes: Array<{ id: string; season: number; episode: number; released: string }>) => act(async () => {
+      root.render(<SeriesDownloadDialog type="series" label="Show" title="Show" libraries={[]} episodes={episodes}
+        follow={{}} onClose={() => undefined}/>);
+    });
+    await draw([]);
+    await act(async () => { host.querySelector<HTMLInputElement>('input[name="follow-start"][value="ahead"]')!.click(); });
+    expect(host.textContent).toContain(t("follow.previewFailed"));
+    expect(host.textContent).not.toContain(t("follow.previewNone"));
+    await draw([{ id: "tt1:1:1", season: 1, episode: 1, released: "2020-01-01T00:00:00Z" }]);
+    expect(host.textContent).toContain(t("follow.previewCount", { count: 1 }));
   });
 
   it("sends an ahead start rule and administrator retention", async () => {

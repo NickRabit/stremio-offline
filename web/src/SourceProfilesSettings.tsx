@@ -131,6 +131,7 @@ export function SourceProfilesSettings({ languages, titleKey = "rules.title", hi
   const [remoteLibraries, setRemoteLibraries] = useState<AdminRemoteLibrary[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
+  const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   const [dialogError, setDialogError] = useState("");
   const [canReload, setCanReload] = useState(false);
@@ -160,6 +161,7 @@ export function SourceProfilesSettings({ languages, titleKey = "rules.title", hi
   const changed = async () => { await refresh(); onChanged?.(); };
   useEffect(() => {
     let stale = false;
+    setLoading(true); setLoadError("");
     readCatalogue().then((loaded) => {
       if (!stale) {
         setProfiles(loaded.profiles); setAddons(loaded.addons); setRemoteLibraries(loaded.remoteLibraries); setLoadError("");
@@ -167,7 +169,7 @@ export function SourceProfilesSettings({ languages, titleKey = "rules.title", hi
     }).catch((error) => { if (!stale) setLoadError(describeError(error)); })
       .finally(() => { if (!stale) setLoading(false); });
     return () => { stale = true; };
-  }, []);
+  }, [attempt]);
 
   const closeEditor = () => { if (!busy) { setSession(null); setDialogError(""); setCanReload(false); setAdvanced(false); } };
   const updateDraft = (draft: Draft) => setSession((current) => current ? { ...current, draft } : current);
@@ -354,7 +356,8 @@ export function SourceProfilesSettings({ languages, titleKey = "rules.title", hi
   return <section className="panel settings-section source-profiles-section">
     <SettingsSectionHead icon={<ListFilter/>} title={t(titleKey)} text={t(hintKey)} keepLead/>
     {loading && <p className="identify-hint">{t("common.loading")}</p>}
-    {loadError && <p className="login-error" role="alert">{loadError}</p>}
+    {loadError && <div className="settings-load"><p className="login-error" role="alert">{loadError}</p>
+      <button type="button" onClick={() => setAttempt((count) => count + 1)}>{t("common.retry")}</button></div>}
     {!loading && <ul className="source-profile-list">{profiles.map((profile) => {
       return <li key={profile.id} className="source-profile-row" data-profile-id={profile.id}>
         <span><strong>{profileName(profile)}</strong>{profile.parameters && <small>{rulesSummary(profile.parameters)}</small>}</span>

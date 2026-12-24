@@ -8,7 +8,7 @@ import { askConfirm } from "./confirm-dialog";
 import { t, useI18n } from "./i18n";
 import { LibrarySplitDialog } from "./LibrarySplitDialog";
 import { canSplitLibrary, offerCandidates, readDismissedIds, writeDismissedIds } from "./library-split";
-import { bytes, SettingControl, SettingsSectionHead } from "./settings-ui";
+import { bytes, SettingControl, SettingsLoad, SettingsSectionHead } from "./settings-ui";
 import type { GrantBrowse, LibraryEstimate, LibraryGrant, LibraryType, LibraryView, SplitPlan } from "./types";
 
 export const libraryTypeLabel = (type: LibraryType) =>
@@ -23,6 +23,7 @@ export function LibraryManager({ restricted = false, onChanged, onError, onNotif
   { restricted?: boolean; onChanged?: () => void; onError: (error: unknown) => void; onNotify: (message: string) => void }) {
   useI18n();
   const [libraries, setLibraries] = useState<LibraryView[]>([]);
+  const [read, setRead] = useState<"pending" | "ready" | "failed">("pending");
   const [picker, setPicker] = useState<{ reroot?: LibraryView } | null>(null);
   const [editing, setEditing] = useState<LibraryView | null>(null);
   const [splitting, setSplitting] = useState<LibraryView | null>(null);
@@ -31,11 +32,21 @@ export function LibraryManager({ restricted = false, onChanged, onError, onNotif
   const [busy, setBusy] = useState(false);
 
   const load = async () => {
-    const rows = await api.libraries();
-    setLibraries(rows);
-    return rows;
+    setRead((state) => state === "ready" ? state : "pending");
+    try {
+      const rows = await api.libraries();
+      setLibraries(rows);
+      setRead("ready");
+      return rows;
+    } catch (error) {
+      setRead((state) => state === "ready" ? state : "failed");
+      throw error;
+    }
   };
-  useEffect(() => { void load().catch(onError); }, []);
+  // A read that fails once its section is gone has nobody left to tell.
+  const shown = useRef(false);
+  const readAll = () => void load().catch((error) => { if (shown.current) onError(error); });
+  useEffect(() => { shown.current = true; readAll(); return () => { shown.current = false; }; }, []);
   useEffect(() => {
     if (restricted) { setOffer(null); return; }
     const candidates = offerCandidates(libraries).filter((library) => !dismissed.includes(library.id));
@@ -103,7 +114,7 @@ export function LibraryManager({ restricted = false, onChanged, onError, onNotif
       ? <p className="identify-hint">{t("library.restrictedHint")}</p>
       : <div className="library-manager-actions">
         <button className="primary" onClick={() => setPicker({})}><Plus/> {t("library.addLibrary")}</button>
-        <button onClick={() => void load().catch(onError)} disabled={busy}><RefreshCw/> {t("common.refresh")}</button>
+        <button onClick={() => readAll()} disabled={busy}><RefreshCw/> {t("common.refresh")}</button>
       </div>}
     {offer && <aside className="library-split-offer">
       <h3>{t("split.offerTitle")}</h3>
@@ -150,7 +161,9 @@ export function LibraryManager({ restricted = false, onChanged, onError, onNotif
           : <button onClick={() => setEditing(library)} disabled={busy}><SlidersHorizontal/> {t("library.editLibrary")}</button>}
       </footer>}
     </article>)}
-    {!libraries.length && <p className="identify-hint">{t("library.emptyText")}</p>}
+    {!libraries.length && (read === "ready"
+      ? <p className="identify-hint">{t("library.emptyText")}</p>
+      : <SettingsLoad failed={read === "failed"} onRetry={readAll}/>)}
     {editing && <LibraryEditDialog key={`${editing.id}:${editing.root}`} library={editing} libraryCount={libraries.length} onClose={() => setEditing(null)}
       onSave={async (body) => { if (await patch(editing, body)) setEditing(null); }}
       onScan={() => scan(editing)} onReroot={() => setPicker({ reroot: editing })}
@@ -160,7 +173,7 @@ export function LibraryManager({ restricted = false, onChanged, onError, onNotif
       onDone={async (message) => { setPicker(null); const rows = await load(); const updated = rows.find((row) => row.id === picker.reroot?.id); if (updated) setEditing(updated); onChanged?.(); onNotify(message); }}/>
     }
     {splitting && <LibrarySplitDialog library={splitting} onClose={() => setSplitting(null)}
-      onApplied={() => { void load().catch(onError); onChanged?.(); }}/>}
+      onApplied={() => { readAll(); onChanged?.(); }}/>}
   </div>;
 }
 

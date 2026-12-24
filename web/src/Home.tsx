@@ -39,7 +39,7 @@ function metaOf(job: Download): string {
 
 const percentOf = (job: Download) => job.total != null && job.total > 0 ? Math.min(100, (job.received / job.total) * 100) : null;
 
-export function Home({ jobs, addons, admin, onShowDownloads, onAction, rows, order, shape, onToggleShape, onRetry, onShowAll, onPlay, onOpenCatalogue, onShuffle, onVisible, onOpenCatalog, onReveal, onForgotten, onError, onOpenSearch, resumePlays = false }: {
+export function Home({ jobs, addons, admin, onShowDownloads, onAction, rows, order, shape, onToggleShape, onRetry, onShowAll, onPlay, onOpenCatalogue, onShuffle, onVisible, onOpenCatalog, onReveal, onOpenLibrary, onForgotten, onError, onOpenSearch, resumePlays = false }: {
   jobs: Download[];
   libraries: LibraryView[];
   addons: import("./types").Addon[];
@@ -65,6 +65,7 @@ export function Home({ jobs, addons, admin, onShowDownloads, onAction, rows, ord
   onForgotten: () => void;
   onError: (error: unknown) => void;
   onOpenSearch?: () => void;
+  onOpenLibrary?: () => void;
   /** A Continue watching card plays at once instead of opening its detail. */
   resumePlays?: boolean;
 }) {
@@ -140,7 +141,8 @@ export function Home({ jobs, addons, admin, onShowDownloads, onAction, rows, ord
     ? <div className="home-note bad"><span>{t("home.rowFailed")}</span><button className="home-retry" onClick={() => onRetry("confirm")}>{t("home.retry")}</button></div>
     : null;
 
-  if (!items.length && homeAllRowsEmpty(rows, askedRows)) return <>{heading}{confirmError}<Empty icon={child ? <Play/> : <DownloadIcon/>} title={t("home.emptyTitle")} text={t(child ? "home.childEmptyText" : "home.emptyText")}/></>;
+  if (!items.length && homeAllRowsEmpty(rows, askedRows)) return <>{heading}{confirmError}<Empty icon={child ? <Play/> : <DownloadIcon/>} title={t("home.emptyTitle")} text={t(child ? "home.childEmptyText" : "home.emptyText")}
+    {...(child && onOpenLibrary ? { action: { label: t("nav.library"), run: onOpenLibrary } } : {})}/></>;
 
   const run = (job: Download, action: ReturnType<typeof queueAction>) => {
     if (action === "open") { latest.current.onShowDownloads(); return; }

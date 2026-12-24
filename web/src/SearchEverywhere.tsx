@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { ChevronDown, ChevronLeft, Film, FolderOpen, HardDrive, History, Search, X } from "lucide-react";
 import { api, describeError } from "./api";
 import { useChildMode } from "./child-mode";
-import { ShapeToggle } from "./app-chrome";
+import { Empty, ShapeToggle } from "./app-chrome";
 import { TileArt } from "./TileArt";
 import { useDialogFocus } from "./dialog-focus";
 import { useDialogViewport } from "./dialog-viewport";
@@ -373,7 +373,7 @@ export function SearchResults({ search, shape, onOpenMember, onOpenCanonical, on
     <div className={`browse-grid section-grid search-results tile-shape-${shape}${search.previousQuery ? " previous-query" : ""}`} aria-busy={busy || undefined}>
       {mainCards.map((cluster) => <SearchCard key={cluster.key} cluster={cluster} shape={shape}
         onInteract={search.markInteracted} onOpen={(button) => void openCluster(button, cluster)}/>)}
-      {search.snapshot && !busy && !mainCards.length && !unidentifiedCards.length && <p className="search-empty">{t("searchAll.empty")}</p>}
+      {search.snapshot && !busy && !mainCards.length && !unidentifiedCards.length && <Empty icon={<Search/>} title={t("catalog.emptySearchTitle")} text={t("searchAll.emptyText")}/>}
     </div>
     {(canLoadMore || waiting > 0) && search.snapshot && <div ref={tail} className="load-more" aria-hidden="true">
       {waiting > 0 && <span>{t("common.loadingMore")}</span>}
@@ -543,7 +543,11 @@ export function SearchEverywhere({ search, shape, onToggleShape, searchable, rec
           aria-autocomplete="list" aria-expanded={suggestions.length > 0} aria-controls="search-all-suggestions"
           aria-activedescendant={activeOption >= 0 ? `search-all-suggestion-${activeOption}` : undefined}
           placeholder={t("searchAll.placeholder")} value={search.draft}
-          onFocus={() => { setSuggestOpen(true); onRefreshRecent(); }} onBlur={closeSuggestions}
+          onFocus={() => {
+            // The query being answered has nothing to be offered, and the list would cover the results.
+            setSuggestOpen(!search.committed || search.draft.trim() !== search.committed);
+            onRefreshRecent();
+          }} onBlur={closeSuggestions}
           onChange={(event) => { search.setDraft(event.target.value); setSuggestOpen(true); setActiveSuggestion(-1); }}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing) return;

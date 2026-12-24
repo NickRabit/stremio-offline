@@ -230,7 +230,9 @@ const flush = async () => {
 };
 
 const until = async (ready: () => boolean) => {
-  for (let step = 0; step < 30 && !ready(); step += 1) await flush();
+  // By the clock: the player arrives in a file of its own, and a busy machine takes many turns to read it.
+  const end = performance.now() + 4000;
+  while (!ready() && performance.now() < end) await flush();
   expect(ready()).toBe(true);
 };
 
