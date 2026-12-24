@@ -3976,6 +3976,28 @@ describe("Player refused direct stream", () => {
       });
     }
 
+    // Safari can stop for good after a single reset: it buffers on and never shows another frame.
+    for (const [name, stands] of [["transcodes when one reset leaves the element standing on its data", true], ["leaves a reset the element plays on after to hls.js", false]] as const) {
+      it(name, async () => {
+        await render();
+        await at(12);
+        const video = host.querySelector<HTMLVideoElement>("video")!;
+        Object.defineProperty(video, "paused", { configurable: true, get: () => false });
+        Object.defineProperty(video, "readyState", { configurable: true, get: () => stands ? 1 : 4 });
+        Object.defineProperty(video, "buffered", { configurable: true, get: () => ({ length: 1, start: () => 12.1, end: () => 60 }) });
+        vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+        try {
+          await fail(false);
+          await act(async () => { vi.advanceTimersByTime(4_000); });
+          expect(escalations).toEqual([]);
+          if (!stands) video.currentTime = 16;
+          await act(async () => { vi.advanceTimersByTime(20_000); });
+        } finally { vi.useRealTimers(); }
+        for (let i = 0; i < 4; i += 1) await flush();
+        expect(escalations).toHaveLength(stands ? 1 : 0);
+      });
+    }
+
     it("leaves single failures far apart to hls.js", async () => {
       await render();
       for (const place of [12, 90, 300]) {

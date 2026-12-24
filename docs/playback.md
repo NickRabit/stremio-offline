@@ -62,7 +62,9 @@ only if the copy is refused as well. Time spent paused does not count.
 
 A copy can also be refused later. Safari resets its decoder at a place it cannot
 decode and starts again, over and over. After the second reset within ten seconds
-of film, or the fourth within a minute, the web player asks for a transcode.
+of film, or the fourth within a minute, the web player asks for a transcode. It
+does so after a single reset too when the picture then stands for five seconds
+on data the browser already holds.
 
 The TV does the same with a file its player cannot read, such as one cut short
 whose index lies past its end: the server first copies the streams into a new

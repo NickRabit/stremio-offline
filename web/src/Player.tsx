@@ -12,7 +12,7 @@ import { styledSubtitlesSupported } from "./ass-canvas";
 import { StyledSubtitles } from "./StyledSubtitles";
 import { label, languageCode, pickAddonSubtitle } from "./languages";
 import { hostOf, report } from "./diagnostics";
-import { releaseMediaElement, AHEAD_CATCHUP_MS, hlsPlayerConfig, ignoreHlsErrorDuringRestart, planDecodeRecovery, planSeek, recordDecodeRecover, recordMediaReset, type MediaReset, watchDirectStart, watchRemuxStart, waitForSeekable, reloadOnceListed, endedByJump } from "./player-hls";
+import { releaseMediaElement, AHEAD_CATCHUP_MS, hlsPlayerConfig, ignoreHlsErrorDuringRestart, planDecodeRecovery, planSeek, recordDecodeRecover, recordMediaReset, type MediaReset, watchDirectStart, watchAfterReset, watchRemuxStart, waitForSeekable, reloadOnceListed, endedByJump } from "./player-hls";
 import { clampVolume, readVolume, writeVolume } from "./player-volume";
 import { formatZoom, parseZoom, readZoom, writeZoom, ZOOMS, type Zoom } from "./player-zoom";
 import { playerShortcut } from "./player-shortcuts";
@@ -1159,7 +1159,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       const cancelStartNudge = mode === "remux" ? watchRemuxStart(video,
         () => hlsRef.current === hls && !abandonedRef.current && !seekInFlightRef.current,
         () => report("INFO", "Nudged a stalled remux start", context())) : undefined;
-      hls.on(Hls.Events.DESTROYING, () => cancelStartNudge?.());
+      let cancelResetWatch: (() => void) | undefined;
+      hls.on(Hls.Events.DESTROYING, () => { cancelStartNudge?.(); cancelResetWatch?.(); });
       hls.on(Hls.Events.FRAG_BUFFERED, () => { recoveries = 0; });
       hls.on(Hls.Events.ERROR, (_event, data) => {
         if (hlsRef.current !== hls || abandonedRef.current || recoveryInFlightRef.current) return;
@@ -1182,8 +1183,12 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
           if (data.type === Hls.ErrorTypes.MEDIA_ERROR && (data.fatal || reset)) {
             const noted = recordMediaReset(mediaResets, { position: timeRef.current, at: Date.now() });
             mediaResets = noted.resets;
-            if (noted.stuck) recoverFromDecodeRef.current(data.details);
-            else if (data.fatal) hls.recoverMediaError();
+            cancelResetWatch?.();
+            if (noted.stuck) { recoverFromDecodeRef.current(data.details); return; }
+            if (data.fatal) hls.recoverMediaError();
+            cancelResetWatch = watchAfterReset(video,
+              () => hlsRef.current === hls && !abandonedRef.current && !seekInFlightRef.current && !recoveryInFlightRef.current,
+              () => recoverFromDecodeRef.current(`${data.details}, then standing`));
             return;
           }
           if (!data.fatal) return;

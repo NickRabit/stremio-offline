@@ -236,6 +236,32 @@ export function recordMediaReset(resets: MediaReset[], reset: MediaReset): { res
   return { resets: [...recent, reset], stuck };
 }
 
+const RESET_STANDS_S = 5;
+
+type ResetVideo = Pick<HTMLVideoElement, "buffered" | "currentTime" | "ended" | "paused" | "readyState">;
+
+/** Safari can also stop for good after one reset: it takes the new data and never shows a frame,
+ *  and moving the element does not wake it. Only seconds spent standing on data it holds count,
+ *  so neither a slow source nor a paused film is taken for that. */
+export function watchAfterReset(video: ResetVideo, isCurrent: () => boolean, onStuck: () => void) {
+  let last = video.currentTime;
+  let stood = 0;
+  const timer = setInterval(() => {
+    const at = video.currentTime;
+    const plays = video.readyState >= 3 && at > last;
+    if (!isCurrent() || video.ended || plays) { clearInterval(timer); return; }
+    last = at;
+    const { buffered } = video;
+    const holds = Array.from({ length: buffered.length }, (_, i) => i).some((i) => buffered.start(i) <= at + 0.5 && buffered.end(i) > at + 2);
+    if (video.paused || video.readyState >= 3 || !holds) { stood = 0; return; }
+    stood += 1;
+    if (stood < RESET_STANDS_S) return;
+    clearInterval(timer);
+    onStuck();
+  }, 1000);
+  return () => clearInterval(timer);
+}
+
 export type DecodeAction = "escalate" | "restart" | "give-up";
 
 /** What to do about a decoder failure. Repeating the same conversion is pointless: the
