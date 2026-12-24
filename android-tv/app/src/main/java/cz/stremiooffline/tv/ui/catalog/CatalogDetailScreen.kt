@@ -511,6 +511,7 @@ fun CatalogDetailScreen(
     pick.sourcesFailed = false
     pick.sourcesAway = false
     pick.lookupLost = false
+    pick.addonFailed = false
     save.queuedSourceId = null
     notice(null)
     val id = streamVideoId
@@ -591,11 +592,11 @@ fun CatalogDetailScreen(
             } catch (cancelled: CancellationException) {
               throw cancelled
             } catch (error: ApiError) {
-              if (error.serverAway) null else emptyList()
+              if (error.serverAway) pick.lookupLost = true else pick.addonFailed = true
+              emptyList()
             }
             updates.withLock {
-              if (part == null) pick.lookupLost = true
-              if (!part.isNullOrEmpty()) pick.streams = pick.streams + part
+              if (part.isNotEmpty()) pick.streams = pick.streams + part
               pick.pendingSources -= 1
               pick.settle()
             }
@@ -795,7 +796,7 @@ fun CatalogDetailScreen(
   RenewSourcesEffect(
     key = streamsKey,
     origin = renewalOrigin(activeStream),
-    listed = streamVideoId != null && pick.sourcesRead,
+    listed = streamVideoId != null && pick.sourcesSettled,
     busy = pick.sourcesOpen || save.libraryPanelOpen || ui.titleDownload,
   ) {
     streamVideoId == null || renewDetailSources(api, args, streamType, streamVideoId, meta.name, activeStream, access.catalogueCalls, pick, remote, save)
@@ -1204,7 +1205,7 @@ fun CatalogDetailScreen(
       }
       // The lookup failed, not the title: Play asks once more and starts when the sources are there.
       // A copy from a media server that did arrive plays without them.
-      pick.sourcesFailed && stream?.playable != true -> {
+      pick.sourcesFailed && !findingSources && stream?.playable != true -> {
         pick.sourcesFailed = false
         pick.sourcesLoaded = false
         pick.sourcesRetry += 1
@@ -2411,18 +2412,22 @@ private class SourcePickState {
   var titleShown: String? = null
   var titleReading by mutableStateOf(false)
   val titleRead get() = !titleReading && !titleAway
-  val sourcesRead get() = sourcesLoaded && pendingSources == 0 && !localLoading && !sourcesFailed
+  val sourcesRead get() = sourcesSettled && !sourcesFailed
+  /** Everybody answered, if only with a failure: a copy from a media server still needs renewing. */
+  val sourcesSettled get() = sourcesLoaded && pendingSources == 0 && !localLoading && !sourcesAway
   /** The viewer picked this episode; reading the title again must not move them off it. */
   var episodeChosen = false
   /** A part of the lookup was lost with the server, rather than answered with nothing. */
   var lookupLost = false
+  /** An addon failed while the server was there, so asking again is up to the viewer. */
+  var addonFailed = false
 
   /** Rows that did arrive are worth more than a fresh start, so only an empty lookup has failed. */
   fun settle() {
-    if (!lookupLost || !sourcesLoaded || pendingSources > 0 || localLoading) return
-    if (streams.isNotEmpty() || localStreams.isNotEmpty()) return
+    if (!(lookupLost || addonFailed) || !sourcesLoaded || pendingSources > 0 || localLoading) return
+    if (Streams.offeredStreams(streams).isNotEmpty() || localStreams.isNotEmpty()) return
     sourcesFailed = true
-    sourcesAway = true
+    sourcesAway = lookupLost
   }
   var titleRetry by mutableIntStateOf(0)
   var sourcesRetry by mutableIntStateOf(0)

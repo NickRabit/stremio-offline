@@ -12,7 +12,7 @@ import { MediaServerManager } from "./MediaServerManager";
 import { SearchSettings } from "./SearchSettings";
 import { HomeLayoutSettings } from "./HomeLayoutSettings";
 import { NotificationChannelSettings, NotificationSettings } from "./NotificationSettings";
-import { Heading, normalizeSearchText, SettingControl, SettingsSectionHead, SettingsSectionTitle } from "./settings-ui";
+import { Heading, normalizeSearchText, SettingControl, SettingsLoad, SettingsSectionHead, SettingsSectionTitle } from "./settings-ui";
 import { ServerBackupSettings, SettingsBackupSection } from "./BackupSettings";
 import { askConfirm } from "./confirm-dialog";
 import { LOCALES, LOCALE_NAMES, languageName, localeTag, t, useI18n, type Key, type Locale } from "./i18n";
@@ -141,18 +141,21 @@ export function TraktSettings({ configured, onSave, onError, restricted = false,
 }) {
   const [clientId, setClientId] = useState("");
   const [shipped, setShipped] = useState<boolean | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   useUnsavedDraft(clientId.trim() !== "", clientId);
 
   useEffect(() => {
     if (configured) return;
     let live = true;
+    setFailed(false);
     api.trackers().then(
       (answer) => { if (live) setShipped(answer.clientIdConfigured); },
-      (error) => { if (live) onError(error); },
+      (error) => { if (live) { setFailed(true); onError(error); } },
     );
     return () => { live = false; };
-  }, [configured]);
+  }, [configured, attempt]);
 
   const submit = async () => {
     const value = clientId.trim();
@@ -174,6 +177,9 @@ export function TraktSettings({ configured, onSave, onError, restricted = false,
     try {
       await onSave({ traktClientId: "" });
       setClientId("");
+      // The read that went out with the click may have come before the removal.
+      setShipped(null);
+      setAttempt((value) => value + 1);
     } catch (error) {
       onError(error);
     } finally {
@@ -183,13 +189,11 @@ export function TraktSettings({ configured, onSave, onError, restricted = false,
 
   return <section className="panel settings-section credentials-section trakt-admin-section">
     <SettingsSectionHead icon={<Link2/>} title={t("traktAdmin.title")} text={t("traktAdmin.sectionText")}/>
-    <p className={`credentials-status${configured || shipped ? "" : " muted"}`} role="status">
-      {configured
-        ? t("traktAdmin.own")
-        : shipped === null
-          ? t("common.loading")
-          : shipped ? t("traktAdmin.shipped") : t("traktAdmin.missing")}
-    </p>
+    {!configured && shipped === null
+      ? <SettingsLoad failed={failed} onRetry={() => setAttempt((value) => value + 1)}/>
+      : <p className={`credentials-status${configured || shipped ? "" : " muted"}`} role="status">
+        {configured ? t("traktAdmin.own") : shipped ? t("traktAdmin.shipped") : t("traktAdmin.missing")}
+      </p>}
     {(configured || shipped) && <div className="trakt-admin-connect">
       <p className="setting-note">{t("traktAdmin.connectHere")}</p>
       {onOpenAccount && <button type="button" onClick={onOpenAccount}>{t("traktAdmin.openAccount")}</button>}
@@ -520,7 +524,7 @@ function HomeNetworkSettings({ settings, restricted, onSave }: { settings: AppSe
  *  held upright keeps the app's sidebar, and the two columns left beside it are too narrow. */
 const SETTINGS_NARROW_QUERY = "(max-width: 900px)";
 
-export function SettingsPage({ build, restricted = false, settings, deviceStreamSort, onDeviceStreamSort, deviceStreamSortAway, onDeviceStreamSortAway, search, onSearch, languages, libraries = [], addons, session, onSession, onSave, onImported, onLibrariesChanged, onAddonsChanged, onSignInHere, onNotify, onError, sourceProfiles, onSourceProfilesChanged, onAccountSettingsChanged }: { onSourceProfilesChanged?: () => void; onAccountSettingsChanged?: () => void; build: BuildInfo | null; restricted?: boolean; settings: AppSettings; deviceStreamSort?: string | null; onDeviceStreamSort?: (value: string | null) => void; deviceStreamSortAway?: string | null; onDeviceStreamSortAway?: (value: string | null) => void; search: SearchState | null; onSearch: (state: SearchState) => void; languages: Array<{ code: string; name: string }>; libraries?: LibraryView[]; addons: Addon[]; session: Session; onSession: (session: Session) => void; onSave: (patch: SettingsPatch) => Promise<void>; onImported: (backup: unknown, skipMissing?: boolean) => Promise<string | undefined>; onLibrariesChanged: () => void; onAddonsChanged: () => Promise<void>; onSignInHere?: (username: string) => void; onNotify: (message: string) => void; onError: (error: unknown) => void; sourceProfiles: SourceProfile[] | null }) {
+export function SettingsPage({ build, restricted = false, settings, deviceStreamSort, onDeviceStreamSort, deviceStreamSortAway, onDeviceStreamSortAway, search, onSearch, languages, libraries = [], addons, addonsMissing, session, onSession, onSave, onImported, onLibrariesChanged, onAddonsChanged, onSignInHere, onNotify, onError, sourceProfiles, onSourceProfilesChanged, onAccountSettingsChanged }: { onSourceProfilesChanged?: () => void; onAccountSettingsChanged?: () => void; build: BuildInfo | null; restricted?: boolean; settings: AppSettings; deviceStreamSort?: string | null; onDeviceStreamSort?: (value: string | null) => void; deviceStreamSortAway?: string | null; onDeviceStreamSortAway?: (value: string | null) => void; search: SearchState | null; onSearch: (state: SearchState) => void; languages: Array<{ code: string; name: string }>; libraries?: LibraryView[]; addons: Addon[]; addonsMissing?: "loading" | "failed" | undefined; session: Session; onSession: (session: Session) => void; onSave: (patch: SettingsPatch) => Promise<void>; onImported: (backup: unknown, skipMissing?: boolean) => Promise<string | undefined>; onLibrariesChanged: () => void; onAddonsChanged: () => Promise<void>; onSignInHere?: (username: string) => void; onNotify: (message: string) => void; onError: (error: unknown) => void; sourceProfiles: SourceProfile[] | null }) {
   const { t, locale, setLocale } = useI18n();
   const away = useNetworkAway();
   const { chosen: chosenUiScale, effective: effectiveUiScaleValue } = useUiScale();
@@ -933,7 +937,7 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
       </section>
       {!admin && <section className="panel settings-section my-addons-section">
         <SettingsSectionHead icon={<PackagePlus/>} title={t("settings.myAddonsTitle")} text={t("settings.myAddonsText")}/>
-        <AddonManager embedded addons={addons} libraries={libraries} restricted={restricted} admin={false} child={session.child}
+        <AddonManager embedded addons={addons} missing={addonsMissing} libraries={libraries} restricted={restricted} admin={false} child={session.child}
           onChanged={onAddonsChanged} onOrderChanged={onAddonsChanged} onNotify={onNotify} onError={onError}/>
       </section>}
       {admin && <section className="panel settings-section admin-addon-order-section">
@@ -976,7 +980,7 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
         </section>
       </>}
       {section === "addons" && <section className="panel settings-section addons-section">
-        <AddonManager embedded addons={addons} libraries={libraries} restricted={restricted} admin={admin} child={session.child}
+        <AddonManager embedded addons={addons} missing={addonsMissing} libraries={libraries} restricted={restricted} admin={admin} child={session.child}
           onChanged={onAddonsChanged} onOrderChanged={onAddonsChanged} onNotify={onNotify} onError={onError}
           {...(!restricted ? { refreshSetting: <SettingControl title={t("settings.addonRefresh")} text={t("settings.addonRefreshHint")}>
             <select aria-label={t("settings.addonRefreshLabel")} value={settings.addonRefreshHours ?? 24} onChange={(event) => void onSave({ addonRefreshHours: Number(event.target.value) })}>

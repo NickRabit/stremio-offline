@@ -6,7 +6,7 @@ import { api } from "./api";
 import { copyText } from "./clipboard";
 import { pinnedCatalog } from "./catalog-picker-model";
 import { DownloadRuleEditor } from "./DownloadRuleEditor";
-import { Heading, hideBroken } from "./settings-ui";
+import { Heading, hideBroken, SettingsLoad } from "./settings-ui";
 import { FilterTabs } from "./FilterTabs";
 import { askConfirm } from "./confirm-dialog";
 import { t, useI18n } from "./i18n";
@@ -42,8 +42,8 @@ const cloneDownloadSettings = (value: AddonDownloadSettings): AddonDownloadSetti
 /** The addon page: a summary card per addon and one dialog that owns its settings.
  *  Only the two list actions -- the on/off switch and the priority arrows -- write
  *  straight away; everything else is staged in the dialog and saved in one PATCH. */
-export function AddonManager({ addons, libraries = [], restricted = false, admin = true, child = false, embedded = false, refreshSetting, onChanged, onOrderChanged, onNotify, onError }:
-  { addons: Addon[]; libraries?: LibraryView[]; restricted?: boolean; admin?: boolean; child?: boolean; embedded?: boolean; refreshSetting?: ReactNode; onChanged: () => Promise<void>; onOrderChanged?: () => void; onNotify: (message: string) => void; onError: (error: unknown) => void }) {
+export function AddonManager({ addons, libraries = [], restricted = false, admin = true, child = false, embedded = false, missing, refreshSetting, onChanged, onOrderChanged, onNotify, onError }:
+  { addons: Addon[]; libraries?: LibraryView[]; restricted?: boolean; admin?: boolean; child?: boolean; embedded?: boolean; missing?: "loading" | "failed" | undefined; refreshSetting?: ReactNode; onChanged: () => Promise<void>; onOrderChanged?: () => void; onNotify: (message: string) => void; onError: (error: unknown) => void }) {
   useI18n();
   const [url, setUrl] = useState(""); const [role, setRole] = useState<Addon["role"]>("both");
   const [adding, setAdding] = useState(false);
@@ -53,6 +53,7 @@ export function AddonManager({ addons, libraries = [], restricted = false, admin
   const [editingKey, setEditingKey] = useState<string | null>(null);
   const [orderView, setOrderView] = useState<"streams" | "catalogs" | "search">("streams");
   const [orderData, setOrderData] = useState<AddonOrdersView | null>(null);
+  const [orderFailed, setOrderFailed] = useState(false);
   const [orderRevision, setOrderRevision] = useState(0);
   const [orderBusy, setOrderBusy] = useState(false);
   useUnsavedDraft(url.trim() !== "", url);
@@ -67,10 +68,13 @@ export function AddonManager({ addons, libraries = [], restricted = false, admin
   useEffect(() => {
     if (!showOrderTabs) return;
     let alive = true;
+    setOrderFailed(false);
     api.addonOrders().then((next) => {
       if (alive) setOrderData(next);
     }, (error) => {
-      if (alive) onError(error);
+      if (!alive) return;
+      setOrderFailed(true);
+      onError(error);
     });
     return () => { alive = false; };
   }, [addons, showOrderTabs, orderRevision]);
@@ -176,7 +180,7 @@ export function AddonManager({ addons, libraries = [], restricted = false, admin
   const anyMatch = customResource
     ? customVisible.length > 0
     : groups.some((group) => group.list.some(matches));
-  const customView = customResource && (!customOrder ? <p className="identify-hint">{t("common.loading")}</p> : <div className="addon-group">
+  const customView = customResource && (!customOrder ? <SettingsLoad failed={orderFailed} onRetry={() => setOrderRevision((revision) => revision + 1)}/> : <div className="addon-group">
     <div className="subhead">
       <h3>{t(customResource === "catalogs" ? "addons.orderCatalogs" : "addons.orderSearch")}</h3>
       <span>{t(customResource === "catalogs" ? "addons.orderCatalogsText" : "addons.orderSearchText")}</span>
@@ -209,6 +213,7 @@ export function AddonManager({ addons, libraries = [], restricted = false, admin
     {refreshSetting}
     {manages && adding && form}
     {orderTabs}
+    {missing && !addons.length && <SettingsLoad failed={missing === "failed"} onRetry={() => void onChanged().catch(onError)}/>}
     {contentView}
     {needle && !anyMatch && <p className="identify-hint">{t("addons.filterNoMatch")}</p>}
     {editDialog}
