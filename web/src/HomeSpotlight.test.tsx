@@ -215,6 +215,8 @@ describe("HomeSpotlight pictures", () => {
     await act(async () => { host.querySelector(".home-spotlight-slide.active img")!.dispatchEvent(new Event("error")); });
     expect(activeTitle()).toBe("B");
     expect(host.querySelectorAll(".home-spotlight-slide")).toHaveLength(5);
+    await render(many, { resume: { ...states.resume!, status: "loading", request: 2 } });
+    expect(host.querySelectorAll(".home-spotlight-slide")).toHaveLength(5);
     await render(many, { resume: { ...states.resume!, request: 2 } });
     expect(host.querySelectorAll(".home-spotlight-slide")).toHaveLength(6);
   });
@@ -229,7 +231,8 @@ describe("HomeSpotlight pictures", () => {
     await act(async () => { vi.advanceTimersByTime(SPOTLIGHT_INTERVAL_MS); });
     expect(activeTitle()).toBe("C");
     keyboard = true;
-    await act(async () => { next.blur(); next.focus(); vi.advanceTimersByTime(SPOTLIGHT_INTERVAL_MS); });
+    // The first key press turns the focus a tap left behind into the keyboard's, with no focus event.
+    await act(async () => { vi.advanceTimersByTime(SPOTLIGHT_INTERVAL_MS); });
     expect(activeTitle()).toBe("C");
   });
 
@@ -249,10 +252,22 @@ describe("HomeSpotlight pictures", () => {
     await swipe([200, 100], [300, 110]);
     expect(activeTitle()).toBe("A");
     expect(cardActions.open).not.toHaveBeenCalled();
+    // Chrome sends no click after a longer swipe, so the next one may be the keyboard's.
+    const key = new MouseEvent("click", { bubbles: true, detail: 0 });
+    await act(async () => {
+      const slide = host.querySelector<HTMLButtonElement>(".home-spotlight-slide.active")!;
+      for (const [type, clientX] of [["pointerdown", 300], ["pointerup", 200]] as const) {
+        slide.dispatchEvent(Object.assign(new MouseEvent(type, { bubbles: true, clientX, clientY: 100 }), { pointerType: "touch", isPrimary: true }));
+      }
+    });
+    await act(async () => { vi.advanceTimersByTime(1000); host.querySelector(".home-spotlight-slide.active")!.dispatchEvent(key); });
+    expect(cardActions.open).toHaveBeenCalledTimes(1);
+    await swipe([200, 100], [300, 110]);
+    expect(activeTitle()).toBe("A");
     await swipe([5, 100], [200, 100]);
     await swipe([200, 100], [250, 300]);
     expect(activeTitle()).toBe("A");
     await swipe([200, 100], [201, 100]);
-    expect(cardActions.open).toHaveBeenCalled();
+    expect(cardActions.open).toHaveBeenCalledTimes(4);
   });
 });

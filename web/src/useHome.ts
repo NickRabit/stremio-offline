@@ -183,10 +183,14 @@ export function useHome({ active, account, admin, playerOpen, serverAway = false
     return () => document.removeEventListener("visibilitychange", wake);
   }, [active, account, playerOpen, full]);
 
-  const wasAway = useRef(serverAway);
+  const awaySince = useRef<number | undefined>(undefined);
   useEffect(() => {
-    if (wasAway.current && !serverAway && active && account !== null && !playerOpen) full();
-    wasAway.current = serverAway;
+    if (serverAway) { awaySince.current ??= Date.now(); return; }
+    const since = awaySince.current;
+    awaySince.current = undefined;
+    // Coming back to the page may have asked again before the status check noticed the server.
+    if (since === undefined || (fullAt.current > since && !failed.current)) return;
+    if (active && account !== null && !playerOpen) full();
   }, [serverAway, active, account, playerOpen, full]);
 
   return { rows: appliedRows, order: appliedOrder, refresh, reveal };

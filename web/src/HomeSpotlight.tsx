@@ -12,6 +12,8 @@ export const SPOTLIGHT_WAIT_MS = 20_000;
 
 /** How far a finger has to travel sideways to turn the slide. */
 const SWIPE_PX = 40;
+/** A click this soon after a swipe belongs to it. */
+const SWIPE_CLICK_MS = 400;
 /** A swipe that starts this close to the screen's edge is the system's Back. */
 const EDGE_PX = 24;
 
@@ -26,7 +28,12 @@ export function HomeSpotlight({ rows, states, actions, resumePlays, onVisible }:
   onVisible?: (row: HomeRowId) => void;
 }): JSX.Element | null {
   // Pictures that did not load. Each new answer gives them another chance.
-  const answers = rows.map((row) => states[row]?.request ?? 0).join(",");
+  const answered = useRef(new Map<HomeRowId, number>());
+  for (const row of rows) {
+    const state = states[row];
+    if (state && state.status !== "loading") answered.current.set(row, state.request);
+  }
+  const answers = rows.map((row) => answered.current.get(row) ?? 0).join(",");
   const [failure, setFailure] = useState({ answers, urls: [] as string[] });
   const failed = failure.answers === answers ? failure.urls : [];
   const slides = spotlightSlides(rows, states).filter((slide) => !failed.includes(slide.image));
@@ -38,9 +45,9 @@ export function HomeSpotlight({ rows, states, actions, resumePlays, onVisible }:
   const [paused, setPaused] = useState(false);
   const drawn = useRef(new Set<string>());
   const hovering = useRef(false);
-  const focused = useRef(false);
+  const section = useRef<HTMLElement>(null);
   const touch = useRef<{ x: number; y: number } | undefined>(undefined);
-  const swiped = useRef(false);
+  const swipedAt = useRef(Number.NEGATIVE_INFINITY);
   const visible = useRef(onVisible);
   visible.current = onVisible;
   const rowsKey = rows.join("\n");
@@ -86,7 +93,10 @@ export function HomeSpotlight({ rows, states, actions, resumePlays, onVisible }:
   useEffect(() => {
     if (paused || awaiting || slides.length < 2) return;
     const timer = window.setInterval(() => {
-      if (hovering.current || focused.current || document.hidden) return;
+      // A tap leaves the focus on the button it hit; only the keyboard's focus holds the picture still.
+      const focus = document.activeElement;
+      const keyboard = section.current?.contains(focus) && focus!.matches(":focus-visible");
+      if (hovering.current || keyboard || document.hidden) return;
       const { slides: shown, activeIndex: at } = current.current;
       const next = (at + 1) % shown.length;
       setActiveKey(shown[next]?.key);
@@ -112,19 +122,12 @@ export function HomeSpotlight({ rows, states, actions, resumePlays, onVisible }:
     goTo((activeIndex + direction + slides.length) % slides.length);
   };
 
-  return <section className="home-spotlight" aria-roledescription="carousel" aria-label={t("home.spotlight")}
+  return <section ref={section} className="home-spotlight" aria-roledescription="carousel" aria-label={t("home.spotlight")}
     onPointerEnter={() => { hovering.current = true; }}
-    onPointerLeave={() => { hovering.current = false; }}
-    onFocus={(event) => {
-      // A tap leaves the focus on the button it hit; only the keyboard's focus holds the picture still.
-      focused.current = event.target.matches(":focus-visible");
-    }}
-    onBlur={(event) => {
-      if (!event.currentTarget.contains(event.relatedTarget as Node | null)) focused.current = false;
-    }}>
+    onPointerLeave={() => { hovering.current = false; }}>
     <div className="home-spotlight-slides"
       onPointerDown={(event) => {
-        swiped.current = false;
+        swipedAt.current = Number.NEGATIVE_INFINITY;
         const inside = event.clientX > EDGE_PX && event.clientX < window.innerWidth - EDGE_PX;
         touch.current = event.pointerType === "touch" && event.isPrimary && inside ? { x: event.clientX, y: event.clientY } : undefined;
       }}
@@ -135,13 +138,14 @@ export function HomeSpotlight({ rows, states, actions, resumePlays, onVisible }:
         if (!from || slides.length < 2) return;
         const x = event.clientX - from.x;
         if (Math.abs(x) < SWIPE_PX || Math.abs(x) < 1.5 * Math.abs(event.clientY - from.y)) return;
-        swiped.current = true;
+        swipedAt.current = Date.now();
         move(x < 0 ? 1 : -1);
       }}
       onClickCapture={(event) => {
-        // The click that ends a swipe must not open the title.
-        if (swiped.current) { event.preventDefault(); event.stopPropagation(); }
-        swiped.current = false;
+        // The click that ends a swipe must not open the title. Some browsers send none, and a later
+        // one is meant.
+        if (Date.now() - swipedAt.current < SWIPE_CLICK_MS) { event.preventDefault(); event.stopPropagation(); }
+        swipedAt.current = Number.NEGATIVE_INFINITY;
       }}>
       {slides.map((slide, slideIndex) => {
         const active = slideIndex === activeIndex;

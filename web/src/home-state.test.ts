@@ -210,6 +210,9 @@ describe("a refresh that did not bring the row", () => {
     const state = homeReducer(homeReducer(emptyHomeRows(), { type: "begin", rows: ["list:lst_1"], request: 1 }),
       { type: "answer", rows: ["list:lst_1"], request: 1, response: { ...response({}), order: [{ id: "resume" }] } });
     expect(state["list:lst_1"]).toMatchObject({ status: "ok", items: [], settled: true });
+    const allHidden = homeReducer(drawn([card("a")]), { type: "begin", rows: ["resume"], request: 2 });
+    expect(homeReducer(allHidden, { type: "answer", rows: ["resume"], request: 2, response: response({}) }).resume)
+      .toMatchObject({ status: "ok", items: [] });
     const listed = homeReducer(homeReducer(emptyHomeRows(), { type: "begin", rows: ["list:lst_1"], request: 1 }),
       { type: "answer", rows: ["list:lst_1"], request: 1, response: { ...response({}), order: [{ id: "list:lst_1" }] } });
     expect(listed["list:lst_1"]?.status).toBe("error");

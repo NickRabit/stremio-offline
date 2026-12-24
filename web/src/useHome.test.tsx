@@ -288,4 +288,17 @@ describe("useHome left open", () => {
     await act(async () => { root.render(<Probe/>); });
     expect(home.mock.calls.flatMap(([rows]) => rows)).toContain("resume");
   });
+
+  it("does not ask twice when looking at the page already brought Home back", async () => {
+    const home = await mount();
+    serverAway = true;
+    await act(async () => { root.render(<Probe/>); });
+    vi.setSystemTime(Date.now() + HOME_STALE_MS + 1);
+    await wake();
+    expect(home).toHaveBeenCalled();
+    home.mockClear();
+    serverAway = false;
+    await act(async () => { root.render(<Probe/>); });
+    expect(home).not.toHaveBeenCalled();
+  });
 });

@@ -144,7 +144,7 @@ export function Home({ jobs, addons, admin, onShowDownloads, onAction, rows, ord
     </div>
   </div>;
 
-  const confirmError = confirm?.status === "error" && !confirmKnown
+  const confirmError = confirm?.status === "error" && !(confirmKnown && anyCards)
     ? <div className="home-note bad"><span>{t("home.rowFailed")}</span><button className="home-retry" onClick={() => onRetry("confirm")}>{t("home.retry")}</button></div>
     : null;
 

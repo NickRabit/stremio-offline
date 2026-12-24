@@ -114,9 +114,9 @@ export function homeReducer(state: HomeRows, action: HomeAction): HomeRows {
       continue;
     }
     const answered = action.response.rows[row];
-    // The server no longer lists the row -- a child's list with nothing in it -- so there is
+    // The server no longer lists the row -- a child's list with nothing in it, a row hidden in the settings -- so there is
     // nothing to draw and nothing went wrong.
-    if (!answered && action.response.order.length > 0 && !action.response.order.some((entry) => entry.id === row)) {
+    if (!answered && !action.response.order.some((entry) => entry.id === row)) {
       next[row] = { status: "ok", items: [], hasMore: false, partial: false, request: current.request, settled: true };
       continue;
     }

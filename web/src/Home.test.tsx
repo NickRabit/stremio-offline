@@ -857,6 +857,8 @@ describe("Home after a refresh that failed", () => {
     const lost = rowState({ status: "error", settled: true });
     await render({ admin: true, rows: allEmpty({ resume: rowState({ items: [resumeFile()] }), completed: lost, recent: lost, confirm: lost }) });
     expect(host.querySelectorAll(".home-note.bad")).toHaveLength(0);
+    await render({ admin: true, rows: { confirm: lost }, order: [{ id: "confirm" }] });
+    expect(host.querySelectorAll(".home-note.bad")).toHaveLength(1);
     await render({ rows: allEmpty({ completed: lost }) });
     expect(row("completed")!.querySelector(".home-note.bad")).not.toBeNull();
   });
