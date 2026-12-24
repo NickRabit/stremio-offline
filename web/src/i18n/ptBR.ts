@@ -160,7 +160,7 @@ export const ptBR: Catalog = {
   "stats.source.library": "Reprodução da biblioteca",
   "stats.live.title": "Reproduzindo agora",
   "stats.live.none": "Nada está tocando agora.",
-  "stats.live.count": { one: "{count} fluxo", other: "{count} transmissões" },
+  "stats.live.count": { one: "{count} transmissão", other: "{count} transmissões" },
   "stats.live.rate": "{rate}/s",
   "stats.live.transferred": "{bytes} transferidos",
   "stats.live.elapsed": "reproduzindo há {time}",

@@ -153,7 +153,7 @@
   <string name="episodes_mark_failed">Die Gesehen-Markierung konnte nicht gespeichert werden.</string>
   <string name="downloads_waiting_debrid">Warten auf Real-Debrid.</string>
   <string name="err_torrent_not_playable">Ein Torrent kann nicht direkt abgespielt werden. Fügen Sie es mit „Zur Bibliothek“ hinzu.</string>
-  <string name="err_download_library_not_allowed">Dieses Konto darf nicht in die Bibliothek heruntergeladen werden.</string>
+  <string name="err_download_library_not_allowed">Dieses Konto darf nicht in die Bibliothek herunterladen.</string>
   <string name="home_continue">Weiterschauen</string>
   <string name="home_favorites">Favoriten</string>
   <string name="home_because">Weil du %1$s gesehen hast</string>
@@ -312,7 +312,7 @@
   <string name="tv_diag_device">Gerät</string>
   <string name="tv_diag_ping">vor %1$s s</string>
   <string name="common_cancel">Abbrechen</string>
-  <string name="settings_ui_language">Schnittstellensprache</string>
+  <string name="settings_ui_language">Sprache der Oberfläche</string>
   <string name="settings_audio_language">Audiosprache</string>
   <string name="settings_audio_fallback">Zweite Audiosprache</string>
   <string name="settings_audio_fallback_none">Keine</string>
@@ -883,7 +883,7 @@
   <string name="trakt_disconnect">Trennen</string>
   <string name="trakt_disconnect_confirm">Trakt trennen? Bereits Gesendetes bleibt auf Trakt.</string>
   <string name="trakt_disconnected">Trakt getrennt.</string>
-  <string name="trakt_attribution">Verwendet Trakt, wird von Trakt jedoch nicht empfohlen oder zertifiziert.</string>
+  <string name="trakt_attribution">Verwendet Trakt, wird von Trakt jedoch weder unterstützt noch zertifiziert.</string>
   <string name="trakt_sync_now">Jetzt synchronisieren</string>
   <string name="trakt_syncing">Ihr Trakt-Verlauf wird gelesen…</string>
   <string name="trakt_last_sync">Zuletzt synchronisiert %1$s.</string>

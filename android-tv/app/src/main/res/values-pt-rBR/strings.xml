@@ -128,7 +128,7 @@
   <string name="sources_range_dolby_vision">Dolby Vision</string>
   <string name="sources_sort_largest">Maior primeiro</string>
   <string name="sources_sort_smallest">O menor primeiro</string>
-  <string name="sources_sort_addon">Por prioridade adicional</string>
+  <string name="sources_sort_addon">Por prioridade do complemento</string>
   <string name="auth_language">Idioma</string>
   <string name="common_sorting">Classificando</string>
   <string name="save_to_library">Salvar na biblioteca</string>
@@ -267,7 +267,7 @@
   <string name="player_subtitles">Legendas</string>
   <string name="player_subtitles_off">Desligado</string>
   <string name="player_subtitle_delay">Tempo de legenda</string>
-  <string name="player_subtitle_in_step">no passo</string>
+  <string name="player_subtitle_in_step">em sincronia</string>
   <string name="player_subtitle_sync_measuring">Sincronizando as legendas…</string>
   <string name="player_subtitle_sync_shifted">Sincronizadas automaticamente: %1$s</string>
   <string name="player_subtitle_sync_in_step">Já estão sincronizadas</string>
@@ -412,7 +412,7 @@
   <string name="tv_update_offer_install">Atualizar</string>
   <string name="tv_update_offer_later">Mais tarde</string>
   <string name="player_quality">Qualidade</string>
-  <string name="player_quality_original">Originais</string>
+  <string name="player_quality_original">Original</string>
   <string name="player_quality_auto_limited">Automática (fora de casa até %1$sp)</string>
   <string name="player_quality_above_limit">Acima do limite fora de casa</string>
   <string name="player_fill_screen">Preencher tela</string>
@@ -911,7 +911,7 @@
   <string name="party_did_pause">%1$s: pausa</string>
   <string name="party_did_resume">%1$s: reprodução</string>
   <string name="party_did_seek">%1$s: salto para %2$s</string>
-  <string name="party_did_title">%1$s: coloca %2$s</string>
+  <string name="party_did_title">%1$s: reproduz %2$s</string>
   <string name="party_did_joined">%1$s chegou</string>
   <string name="party_did_left">%1$s saiu</string>
   <string name="party_did_refused">%1$s não pode reproduzir este título</string>

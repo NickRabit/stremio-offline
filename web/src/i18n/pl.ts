@@ -2190,7 +2190,7 @@ export const pl: Catalog = {
   "diag.hostOpen": "wstrzymane, następna próba za {seconds} s",
   "diag.hostHalfOpen": "ponowienie próby po przerwie",
   "diag.hostFailures": { one: "1 błąd z rzędu", other: "{count} błędów z rzędu", few: "{count} błędy z rzędu", many: "{count} błędów z rzędu" },
-  "diag.hostRejected": { one: "1 odrzucona prośba", other: "{count} odrzuconych żądań", few: "{count} odrzucone wnioski", many: "{count} odrzuconych wniosków" },
+  "diag.hostRejected": { one: "1 odrzucone żądanie", other: "{count} odrzuconych żądań", few: "{count} odrzucone żądania", many: "{count} odrzuconych żądań" },
   "diag.searchMessages": "Wyszukaj wiadomości",
   "diag.searchPlaceholder": "np. ffmpeg, hls.js, dodatek",
   "diag.recentIssues": "Ostatnie kłopoty",

@@ -197,9 +197,9 @@
   <string name="err_debrid_timeout">Real-Debrid nie ukończył torrenta na czas.</string>
   <string name="err_media_server_unavailable">Serwer multimediów jest niedostępny.</string>
   <string name="err_storage_unresponsive">Pamięć masowa nie odpowiada.</string>
-  <string name="err_download_cleanup_failed">Nie udało się usunąć plików tymczasowych poprzedniego pobierania. Sprawdź dostęp do pamięci i spróbuj ponownie.</string>
+  <string name="err_download_cleanup_failed">Nie udało się usunąć plików tymczasowych poprzedniego pobierania. Sprawdź dostęp do pamięci masowej i spróbuj ponownie.</string>
   <string name="err_debrid_token_missing">Brak tokena Real-Debrid.</string>
-  <string name="err_debrid_wrong_episode">Real-Debrid rozwiązał inny odcinek.</string>
+  <string name="err_debrid_wrong_episode">Real-Debrid wskazał inny odcinek.</string>
   <string name="downloads_empty_active">W tej chwili nie są pobierane żadne pliki do pobrania.</string>
   <plurals name="tv_downloads_running">
     <item quantity="one">%1$s pobieranie w toku</item>
@@ -612,7 +612,7 @@
   <string name="rules_summary_join">%1$s · %2$s</string>
   <string name="save_adding">Dodawanie…</string>
   <string name="save_target_default_library">Domyślna biblioteka</string>
-  <string name="save_target_no_library">Żadna biblioteka, w której można pisać, nie ma takiego tytułu.</string>
+  <string name="save_target_no_library">Żadna biblioteka, do której można zapisywać, nie obsługuje takiego rodzaju tytułów.</string>
   <plurals name="episodes_bulk_added">
     <item quantity="one">Do kolejki dodano 1 odcinek.</item>
     <item quantity="few">Do kolejki dodane %1$s odcinki.</item>
@@ -894,7 +894,7 @@
   <string name="tv_settings_device_name_save">Zapisz</string>
   <string name="tv_settings_device_name_clear">Usuń nazwę</string>
   <string name="trakt_title">Trakt</string>
-  <string name="trakt_unavailable">Trakt wymaga pamięci bazy danych tego serwera.</string>
+  <string name="trakt_unavailable">Trakt wymaga bazy danych tego serwera.</string>
   <string name="trakt_no_client_id">Na tym serwerze nie skonfigurowano jeszcze aplikacji Trakt.</string>
   <string name="trakt_no_key">Tajny klucz serwera jest niedostępny, więc nie można połączyć Trakt.</string>
   <string name="trakt_not_linked">Nie połączono.</string>

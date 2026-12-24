@@ -65,8 +65,8 @@
   <string name="tv_forget_progress">Olvidar progreso</string>
   <string name="tv_forget_title">¿Quitar de Seguir viendo?</string>
   <string name="tv_forget_remove">Quitar</string>
-  <string name="tv_back10">10 segundos atrás</string>
-  <string name="tv_forward10">10 segundos adelante</string>
+  <string name="tv_back10">Retroceder 10 segundos</string>
+  <string name="tv_forward10">Avanzar 10 segundos</string>
   <string name="tv_pause">Pausa</string>
   <string name="tv_path_direct">Reproducción directa · el servidor no convierte nada</string>
   <string name="tv_path_audio">Remux · el servidor solo convierte el audio</string>
@@ -128,9 +128,9 @@
   <string name="sources_range_dolby_vision">Dolby Vision</string>
   <string name="sources_sort_largest">El más grande primero</string>
   <string name="sources_sort_smallest">Lo más pequeño primero</string>
-  <string name="sources_sort_addon">Por prioridad adicional</string>
+  <string name="sources_sort_addon">Por prioridad del complemento</string>
   <string name="auth_language">Idioma</string>
-  <string name="common_sorting">Clasificación</string>
+  <string name="common_sorting">Ordenación</string>
   <string name="save_to_library">A la biblioteca</string>
   <string name="save_target_automatic">Automático</string>
   <string name="save_queued">En cola</string>
@@ -153,7 +153,7 @@
   <string name="episodes_mark_failed">No se pudo guardar la marca de visto.</string>
   <string name="downloads_waiting_debrid">Esperando a Real-Debrid.</string>
   <string name="err_torrent_not_playable">Un torrent no se puede reproducir directamente. Agréguelo con A la biblioteca.</string>
-  <string name="err_download_library_not_allowed">Es posible que esta cuenta no se descargue en la biblioteca.</string>
+  <string name="err_download_library_not_allowed">Esta cuenta no tiene permiso para descargar en la biblioteca.</string>
   <string name="home_continue">Seguir viendo</string>
   <string name="home_favorites">Favoritos</string>
   <string name="home_because">Porque viste %1$s</string>
@@ -267,7 +267,7 @@
   <string name="player_subtitles">Subtítulos</string>
   <string name="player_subtitles_off">Apagado</string>
   <string name="player_subtitle_delay">Tiempo de subtítulos</string>
-  <string name="player_subtitle_in_step">al paso</string>
+  <string name="player_subtitle_in_step">sincronizados</string>
   <string name="player_subtitle_sync_measuring">Sincronizando los subtítulos…</string>
   <string name="player_subtitle_sync_shifted">Sincronizados automáticamente: %1$s</string>
   <string name="player_subtitle_sync_in_step">Ya están sincronizados</string>
@@ -280,7 +280,7 @@
   <string name="player_skip_intro">Saltar introducción</string>
   <string name="player_skip_recap">Saltar resumen</string>
   <string name="player_skip_outro">Saltar créditos</string>
-  <string name="player_up_next">ARRIBA SIGUIENTE</string>
+  <string name="player_up_next">A CONTINUACIÓN</string>
   <string name="player_up_next_countdown">Comienza en %1$s s</string>
   <string name="player_still_watching_title">¿Sigues viendo?</string>
   <string name="player_still_watching_body">Se reprodujeron varios episodios seguidos sin ninguna acción, así que la reproducción está en pausa.</string>
@@ -412,7 +412,7 @@
   <string name="tv_update_offer_install">Actualizar</string>
   <string name="tv_update_offer_later">Más tarde</string>
   <string name="player_quality">Calidad</string>
-  <string name="player_quality_original">Originales</string>
+  <string name="player_quality_original">Original</string>
   <string name="player_quality_auto_limited">Automática (fuera de casa hasta %1$sp)</string>
   <string name="player_quality_above_limit">Por encima del límite fuera de casa</string>
   <string name="player_fill_screen">Rellenar pantalla</string>
