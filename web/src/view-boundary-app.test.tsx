@@ -296,6 +296,20 @@ it("offers another try when the catalogues could not be read, and shows them onc
 });
 
 describe("saving a key in Settings", () => {
+  it("goes back to the stored language when the server refused another one", async () => {
+    settingsRefused = true;
+    sessionStorage.setItem("stremio-offline-settings-tab", "general");
+    await act(async () => { root.render(<App/>); });
+    await until(() => navButton("Settings") !== undefined, "menu");
+    await act(async () => { navButton("Settings")!.click(); });
+    const select = () => host.querySelector<HTMLSelectElement>(".language-section select");
+    await until(() => select() !== null, "language");
+    await act(async () => { select()!.value = "sk"; select()!.dispatchEvent(new Event("change", { bubbles: true })); });
+    await until(() => host.textContent!.includes("disk full"), "the refusal");
+    expect(select()!.value).toBe("en");
+    expect(navButton("Settings")).toBeDefined();
+  });
+
   it("keeps the typed key when the server refused it", async () => {
     settingsRefused = true;
     sessionStorage.setItem("stremio-offline-settings-tab", "services");

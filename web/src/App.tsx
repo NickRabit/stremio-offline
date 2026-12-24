@@ -2330,6 +2330,8 @@ export function App() {
       const saved = await persistSettings(patch);
       if (saved) { rememberChosenStartView(saved.startView); notify(t("settings.saved")); }
     } catch (e) {
+      // The page switched its language with the choice, before the server had its say.
+      if (patch.uiLanguage !== undefined) setLocale(settings.uiLanguage);
       // The field a key was typed into reports the failure itself, and keeps the key.
       if (TYPED_KEYS.some((key) => patch[key] !== undefined)) throw e;
       fail(e);
