@@ -84,7 +84,7 @@ const unlessMissing = (error: unknown): undefined => {
 
 /** Writes a file nobody has yet. What a failed write leaves is taken back, unless the name leads
  *  to another file by then or somebody wrote into this one. */
-async function create(file: string, content: string): Promise<void> {
+async function create(file: string, content: string): Promise<Identity> {
   const handle = await open(file, "wx");
   let made: Identity | undefined;
   try {
@@ -93,15 +93,22 @@ async function create(file: string, content: string): Promise<void> {
     await handle.sync();
   } catch (error) {
     await handle.close().catch(() => undefined);
-    const now = await lstat(file, { bigint: true }).catch(() => undefined);
-    if (made && now && same(made, now)) {
-      const left = await readFile(file, "utf8").catch(() => undefined);
-      if (left !== undefined && content.startsWith(left)) await unlink(file).catch(() => undefined);
-    }
+    const left = await readFile(file, "utf8").catch(() => undefined);
+    if (made && left !== undefined && content.startsWith(left)) await discard(file, made);
     throw error;
   }
   await handle.close();
+  return made;
 }
+
+const isStill = async (file: string, made: Identity) => {
+  const now = await lstat(file, { bigint: true }).catch(() => undefined);
+  return now !== undefined && same(made, now);
+};
+
+const discard = async (file: string, made: Identity) => {
+  if (await isStill(file, made)) await unlink(file).catch(() => undefined);
+};
 
 /** Makes our file say this. A missing one is created and never replaces anything; one of ours
  *  is swapped for a whole new file. False when it already says it or is not ours. */
@@ -117,19 +124,19 @@ export async function writeOwnNfo(location: NfoLocation, wanted: OwnNfo): Promis
   const standing = await readPlaced(file);
   if (!standing || renderOwnNfo(standing.own) === content) return false;
   const staged = `${file}.${randomBytes(8).toString("hex")}.part`;
-  await create(staged, content);
+  const made = await create(staged, content);
   try {
     // Looked at again at the last moment: somebody may have edited it while the new one was written.
     const now = await readPlaced(file).catch(unlessMissing);
-    if (!now || !same(now.at, standing.at)) {
-      await unlink(staged);
+    if (!now || !same(now.at, standing.at) || !await isStill(staged, made)) {
+      await discard(staged, made);
       return false;
     }
     // Once, without the usual retries on Windows: whoever holds the file may be saving a change.
     await rename(staged, file);
     return true;
   } catch (error) {
-    await unlink(staged).catch(() => undefined);
+    await discard(staged, made);
     throw error;
   }
 }

@@ -333,9 +333,12 @@ test("work in another library does not wait for a disk that hangs in this one", 
     await writeFile(path.join(roots[OTHER]!, "Dune.nfo"), ours(DUNE));
     await writer.videoGone(`${OTHER}/Dune.mkv`);
     assert.deepEqual(await readdir(roots[OTHER]!), []);
+    // A request in the same library waits a moment only.
+    await writer.videoGone(`${LIB}/Heat (1995)/Heat.mkv`);
+    assert.equal(writer.stop(), writer.stop(), "a second call does not start another wait");
     release();
     await slow;
-  });
+  }, { deps: { cleanMs: 20 } });
 });
 
 test("a match removed right after its file was written, in the same pass, takes the file along", async () => {

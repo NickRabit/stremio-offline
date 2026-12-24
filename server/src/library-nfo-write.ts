@@ -12,6 +12,8 @@ const RETRY_MS = 60_000;
 /** A disk that is full or failing is not asked again every minute. */
 const FAILED_MS = 30 * 60_000;
 const STOP_MS = 2_000;
+/** How long a request waits for what is only a clean-up. The work itself goes on. */
+const CLEAN_MS = 5_000;
 /** Names that speak about a folder, so a video called like that has no file of its own. */
 const FOLDER_NAMES = new Set(["movie.nfo", "tvshow.nfo"]);
 
@@ -32,6 +34,7 @@ export interface NfoWriterDeps {
   delayMs?: number;
   retryMs?: number;
   failedMs?: number;
+  cleanMs?: number;
 }
 
 const videosOf = (unit: TitleUnit) => unit.sampleFiles.filter((file) => !isExtraName(posixBase(file)));
@@ -68,7 +71,7 @@ export class NfoWriter {
   private readonly marked = new Map<string, number>();
   private timer: NodeJS.Timeout | undefined;
   private running = false;
-  private stopped = false;
+  private stopping: Promise<void> | undefined;
   /** Per library, so that a disk that hangs holds up nobody else's. */
   private readonly lines = new Map<string, Promise<unknown>>();
 
@@ -81,14 +84,12 @@ export class NfoWriter {
   }
 
   /** Starts nothing more and lets the file being written finish, unless its disk hangs. */
-  async stop(): Promise<void> {
-    this.stopped = true;
+  stop(): Promise<void> {
     clearTimeout(this.timer);
-    let timer: NodeJS.Timeout | undefined;
-    const enough = new Promise<void>((resolve) => { timer = setTimeout(resolve, STOP_MS); });
-    await Promise.race([Promise.all(this.lines.values()), enough]);
-    clearTimeout(timer);
+    return this.stopping ??= atMost(STOP_MS, Promise.all(this.lines.values()));
   }
+
+  private get stopped() { return this.stopping !== undefined; }
 
   private later(libraryId: string, ms: number): void { this.marked.set(libraryId, Date.now() + ms); }
 
@@ -239,11 +240,10 @@ export class NfoWriter {
   /** What the application leaves behind is cleaned up on a best effort: nothing waits for it to
    *  succeed. */
   private async cleaning(key: string, work: () => Promise<unknown>): Promise<void> {
-    try { await this.inLine(key, work); }
-    catch (error) {
+    await atMost(this.deps.cleanMs ?? CLEAN_MS, this.inLine(key, work).catch((error: unknown) => {
       const code = codeOf(error);
       if (code !== "ENOENT") log("WARN", "An NFO file of ours could not be removed", { code });
-    }
+    }));
   }
 
   /** A match was removed: without this the next installation would bring it back. `before` are
@@ -285,6 +285,12 @@ export class NfoWriter {
       await this.remove(files);
     });
   }
+}
+
+async function atMost(ms: number, work: Promise<unknown>): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  try { await Promise.race([work, new Promise((resolve) => { timer = setTimeout(resolve, ms); })]); }
+  finally { clearTimeout(timer); }
 }
 
 /** What one folder or file can answer with, while the rest of the library is fine. */
