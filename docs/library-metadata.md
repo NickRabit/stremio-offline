@@ -117,6 +117,31 @@ independently of **Automatically look up metadata**.
 - A new NFO file is noticed like a new video. After editing one under the same
   name, use **Find metadata** on the title.
 
+#### Keeping matches in NFO files
+
+With **Write NFO files** on for a library, a match somebody confirmed by hand is
+also kept beside the video. An installation that starts from nothing finds it
+there once **Read NFO files** is on.
+
+- A film gets `<video name>.nfo` beside each of its videos, a show `tvshow.nfo` in
+  its folder. The file holds one IMDb or TMDB id and nothing else. A match the scan
+  or a download made is not written.
+- The files appear about half a minute after the last change, when no scan,
+  download or other work is going on in the library. Turning the switch on also
+  covers matches confirmed before. A file is written only when it is missing or
+  its content would change.
+- A title that already has an `.nfo` file from another program gets none, and that
+  file is never changed. Neither is one of ours that somebody edited.
+- There is no file either when the versions of a film are matched to different
+  titles, when two videos share a name, for a single episode, and when the name of
+  the folder or the video carries an id that is not the confirmed one.
+- Renaming, moving or deleting a video in the application takes our file along or
+  away, and so does removing the match. Files of other programs stay where they
+  are. Turning the switch off leaves the files in place.
+- After a reinstall a title whose name fits the file, or says nothing, is matched
+  by itself. Where the name says another title, the match comes back as a
+  suggestion.
+
 The rules in full are in [nfo-files-spec.md](nfo-files-spec.md).
 
 ### How a candidate is judged

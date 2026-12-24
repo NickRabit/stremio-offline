@@ -205,7 +205,7 @@ function LibraryEditDialog({ library, libraryCount, onClose, onSave, onScan, onR
   useI18n();
   const [draft, setDraft] = useState(() => ({
     name: library.name, type: library.type, enabled: library.enabled, writeArtwork: library.writeArtwork,
-    autoScanMetadata: library.autoScanMetadata !== false, readNfo: library.readNfo === true,
+    autoScanMetadata: library.autoScanMetadata !== false, readNfo: library.readNfo === true, writeNfo: library.writeNfo === true,
     mosaic: library.mosaic !== false, showInContinueWatching: library.showInContinueWatching !== false,
     showOnHome: library.showOnHome !== false,
     showInFavorites: library.showInFavorites !== false,
@@ -217,6 +217,7 @@ function LibraryEditDialog({ library, libraryCount, onClose, onSave, onScan, onR
   const dirty = draft.name.trim() !== library.name || draft.type !== library.type || draft.enabled !== library.enabled
     || draft.writeArtwork !== library.writeArtwork || draft.mosaic !== (library.mosaic !== false)
     || draft.autoScanMetadata !== (library.autoScanMetadata !== false) || draft.readNfo !== (library.readNfo === true)
+    || draft.writeNfo !== (library.writeNfo === true)
     || draft.showInContinueWatching !== (library.showInContinueWatching !== false)
     || draft.showOnHome !== (library.showOnHome !== false)
     || draft.showInFavorites !== (library.showInFavorites !== false)
@@ -244,6 +245,7 @@ function LibraryEditDialog({ library, libraryCount, onClose, onSave, onScan, onR
     if (draft.writeArtwork !== library.writeArtwork) patch.writeArtwork = draft.writeArtwork;
     if (draft.autoScanMetadata !== (library.autoScanMetadata !== false)) patch.autoScanMetadata = draft.autoScanMetadata;
     if (draft.readNfo !== (library.readNfo === true)) patch.readNfo = draft.readNfo;
+    if (draft.writeNfo !== (library.writeNfo === true)) patch.writeNfo = draft.writeNfo;
     if (draft.mosaic !== (library.mosaic !== false)) patch.mosaic = draft.mosaic;
     if (draft.showInContinueWatching !== (library.showInContinueWatching !== false)) patch.showInContinueWatching = draft.showInContinueWatching;
     if (draft.showOnHome !== (library.showOnHome !== false)) patch.showOnHome = draft.showOnHome;
@@ -253,7 +255,7 @@ function LibraryEditDialog({ library, libraryCount, onClose, onSave, onScan, onR
     if (draft.defaultSeries !== library.defaultSeries) patch.defaultSeries = draft.defaultSeries;
     await run(() => onSave(patch));
   };
-  const toggle = (key: "enabled" | "writeArtwork" | "autoScanMetadata" | "readNfo" | "mosaic" | "showInContinueWatching" | "showOnHome" | "showInFavorites" | "showInSearch" | "defaultMovie" | "defaultSeries", label: string, disabled = false, title?: string) =>
+  const toggle = (key: "enabled" | "writeArtwork" | "autoScanMetadata" | "readNfo" | "writeNfo" | "mosaic" | "showInContinueWatching" | "showOnHome" | "showInFavorites" | "showInSearch" | "defaultMovie" | "defaultSeries", label: string, disabled = false, title?: string) =>
     <label className="library-check" title={title}>
       <span className="switch"><input type="checkbox" checked={draft[key]} disabled={busy || disabled}
         onChange={(event) => update({ [key]: event.target.checked } as Partial<typeof draft>)}/><span/></span>
@@ -308,6 +310,8 @@ function LibraryEditDialog({ library, libraryCount, onClose, onSave, onScan, onR
             <p className="identify-hint">{t("library.autoScanMetadataHint")}</p>
             {toggle("readNfo", t("library.readNfo"))}
             <p className="identify-hint">{t("library.readNfoHint")}</p>
+            {toggle("writeNfo", t("library.writeNfo"), library.readOnly)}
+            <p className="identify-hint">{t("library.writeNfoHint")}</p>
           </div>
           <button type="button" className="library-admin-scan" disabled={busy || draft.readNfo !== (library.readNfo === true)} onClick={() => void run(onScan)}><Sparkles/> {t("library.scanThis")}</button>
           <details className="library-admin-danger">

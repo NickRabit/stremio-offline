@@ -1815,6 +1815,23 @@ describe("Player source switching", () => {
     expect(host.querySelector(".player-error button")).toBeNull();
   });
 
+  it("leaves the panel open when it was opened again before the switch finished", async () => {
+    const playing = addonRow({ sourceId: "addon-1", name: "4K" });
+    const other = addonRow({ sourceId: "addon-2", name: "1080p" });
+    const groups = [addonGroup("cinema", "Cinema", [other])];
+    let finish = () => {};
+    const onSwitch = vi.fn(() => new Promise<void>((resolve) => { finish = resolve; }));
+    await render({ stream: playing, sources: sourcesOf(playing, groups, { onSwitch }) });
+    await click(sourceButton()!);
+    await click(sourceRows()[1]!);
+    // The new source is on screen while the parent still finishes the switch.
+    await rerender({ stream: other, sources: sourcesOf(playing, groups, { onSwitch }) });
+    expect(host.querySelector("#player-sources")).toBeNull();
+    await click(sourceButton()!);
+    await act(async () => { finish(); });
+    expect(host.querySelector("#player-sources")).not.toBeNull();
+  });
+
   it("reads the list on open, marks the playing row and hands another one over with the time", async () => {
     const playing = addonRow({ sourceId: "addon-1", name: "4K", behaviorHints: { videoSize: 8_000_000_000 } });
     const other = addonRow({ sourceId: "addon-2", name: "1080p" });

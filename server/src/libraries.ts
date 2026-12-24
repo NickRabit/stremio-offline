@@ -37,6 +37,8 @@ export interface LibraryRecord {
   autoScanMetadata?: boolean;
   /** On lets the scan identify titles by the NFO files beside them. Absent means off. */
   readNfo?: boolean;
+  /** On keeps every match a person confirmed in a small NFO file beside the video. Absent means off. */
+  writeNfo?: boolean;
   /** The root could not be reached at the last check. Metadata and artwork stay. */
   unreachable?: boolean;
   /** The users who may see this library. Absent or empty means administrators
@@ -98,6 +100,9 @@ export const automaticMetadataEnabled = (library: LibraryRecord): boolean => lib
 
 /** Only an explicit on reads the files somebody else's server left in the folders. */
 export const readsNfo = (library: LibraryRecord | undefined): boolean => library?.readNfo === true;
+
+/** Only an explicit on puts NFO files of our own into the folders. */
+export const writesNfo = (library: LibraryRecord | undefined): boolean => library?.writeNfo === true;
 
 /** A library that was removed without forgetting. Its id is kept so that adding the same
  *  folder again picks up its match history, its artwork and its favourite and resume rows

@@ -105,3 +105,40 @@ test("reading an NFO file writes nothing beside it, where other titles get their
     expect([await inventory(named), await inventory(nested)]).toEqual(before);
   });
 });
+
+test("a match confirmed by hand is written beside the video, follows a rename and survives a reinstall", async ({ page }) => {
+  // The file is written half a minute after the last change, so that nobody waits for it.
+  test.setTimeout(180_000);
+  const folder = path.join(root, "w4z8 batch");
+  await mkdir(folder, { recursive: true });
+  await copyFile("e2e/fixtures/media/sample.mp4", path.join(folder, "w4z8.mp4"));
+  const others = [await inventory(named), await inventory(plain), await inventory(nested)];
+  const written = { timeout: 75_000, intervals: [1_000] };
+  await withLibrary(page.request, { name: "Se zápisem" }, async (id) => {
+    await page.goto("/");
+    await page.getByRole("button", { name: "Nastavení", exact: true }).click();
+    await openSettingsSection(page, "Knihovny");
+    await page.locator(".library-manager .library-admin-row", { hasText: "Se zápisem" }).getByRole("button", { name: "Upravit knihovnu" }).click();
+    const editor = page.getByRole("dialog", { name: "Upravit knihovnu" });
+    await expect(editor.getByRole("checkbox", { name: "Zapisovat soubory NFO" })).not.toBeChecked();
+    await editor.locator("label.library-check", { hasText: "Zapisovat soubory NFO" }).click();
+    await editor.getByRole("button", { name: "Uložit změny" }).click();
+    await expect(editor).toHaveCount(0);
+
+    expect((await page.request.post("/api/library/match", { data: { path: `${id}/w4z8 batch`, type: "movie", id: "tt9900001", scope: "unit" } })).status()).toBe(200);
+    await expect.poll(async () => (await readdir(folder)).sort(), written).toEqual(["w4z8.mp4", "w4z8.nfo"]);
+    expect(await readFile(path.join(folder, "w4z8.nfo"), "utf8")).toContain('<uniqueid type="imdb" default="true">tt9900001</uniqueid>');
+
+    expect((await page.request.post("/api/library/rename", { data: { path: `${id}/w4z8 batch/w4z8.mp4`, name: "w4z8 remux" } })).ok()).toBe(true);
+    expect(await readdir(folder), "the old name takes our file with it at once").toEqual(["w4z8 remux.mp4"]);
+    await expect.poll(async () => (await readdir(folder)).sort(), written).toEqual(["w4z8 remux.mp4", "w4z8 remux.nfo"]);
+  });
+  expect([await inventory(named), await inventory(plain), await inventory(nested)], "nothing else in the library was touched").toEqual(others);
+
+  await withLibrary(page.request, { name: "Po přeinstalaci", readNfo: true }, async () => {
+    await openLibrary(page, "Po přeinstalaci");
+    await scanLibrary(page);
+    await expect(page.locator(".browse-item", { hasText: "w4z8 batch" }).locator(".library-desc")).toContainText("Film, který zná jen soubor NFO.");
+  });
+  await rm(folder, { recursive: true, force: true });
+});

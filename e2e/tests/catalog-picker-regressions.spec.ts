@@ -60,6 +60,9 @@ test("a reload starts the catalogue over on the default choices", async ({ page 
   await dialog.getByRole("combobox").fill("Seriály");
   await dialog.getByRole("option", { name: /Seriály/ }).click();
   await expect(catalogTrigger(page)).toContainText("Seriály");
+  // Closing the picker steps back to the catalogue's own history entry, which would cancel a reload
+  // under way.
+  await expect.poll(() => page.evaluate(() => Number(history.state?.inside ?? 0))).toBe(1);
   await page.reload();
   await expect(catalogTrigger(page)).toHaveText(first!);
   await expect(scopeTrigger(page)).toContainText(/Společné hledání|Shared search/);

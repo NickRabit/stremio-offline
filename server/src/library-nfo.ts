@@ -40,12 +40,12 @@ export type NfoReading =
 
 // ---- Which files belong to a unit
 
-const stemOf = (file: string) => posixBase(file).replace(/\.[^.]+$/, "");
-const foldName = (name: string) => name.normalize("NFC").toLowerCase();
+export const stemOf = (file: string) => posixBase(file).replace(/\.[^.]+$/, "");
+export const foldName = (name: string) => name.normalize("NFC").toLowerCase();
 
 /** Adds the NFO files the walk passed to the units they belong to, so nothing later has to
  *  list a folder again. A unit without one stays exactly as it was. */
-export function withNfoFiles(units: TitleUnit[], paths: Iterable<string>): TitleUnit[] {
+export function withNfoFiles(units: TitleUnit[], paths: Iterable<string>, limit = MAX_FILES): TitleUnit[] {
   const folders = new Map<string, Map<string, string[]>>();
   for (const file of paths) {
     const folder = posixDir(file);
@@ -58,14 +58,14 @@ export function withNfoFiles(units: TitleUnit[], paths: Iterable<string>): Title
   if (!folders.size) return units;
   const find = (folder: string, name: string) => folders.get(folder)?.get(foldName(name)) ?? [];
   return units.map((unit) => {
-    const nfoFiles = nfoFilesOf(unit, find);
+    const nfoFiles = nfoFilesOf(unit, find).slice(0, limit);
     return nfoFiles.length ? { ...unit, nfoFiles } : unit;
   });
 }
 
 function nfoFilesOf(unit: TitleUnit, find: (folder: string, name: string) => string[]): string[] {
   const byFolder = !isVideo(posixBase(unit.key));
-  if (unit.kind === "series") return byFolder ? find(unit.key, "tvshow.nfo").slice(0, MAX_FILES) : [];
+  if (unit.kind === "series") return byFolder ? find(unit.key, "tvshow.nfo") : [];
   const videos = unit.sampleFiles.filter((file) => !isExtraName(posixBase(file)));
   const found = new Set<string>();
   const add = (files: string[]) => { for (const file of files) found.add(file); };
@@ -75,7 +75,7 @@ function nfoFilesOf(unit: TitleUnit, find: (folder: string, name: string) => str
     if (byFolder || foldName(name) !== "movie.nfo") add(find(posixDir(video), name));
   }
   if (byFolder) for (const folder of new Set([unit.key, ...videos.map(posixDir)])) add(find(folder, "movie.nfo"));
-  return [...found].slice(0, MAX_FILES);
+  return [...found];
 }
 
 /** Which files a remembered search has seen, by name alone. It survives a renamed folder. */

@@ -1146,6 +1146,8 @@ export const ptBR: Catalog = {
   "library.autoScanMetadataHint": "As verificações agendadas ignoram esta biblioteca quando desativada. Você ainda pode verificá-la ou identificar um item manualmente.",
   "library.readNfo": "Ler arquivos NFO",
   "library.readNfoHint": "Usa os arquivos .nfo que o Jellyfin, o Emby ou o Kodi deixaram ao lado dos seus vídeos para identificar os títulos. Nada é gravado nas pastas; as imagens desses títulos ficam no aplicativo.",
+  "library.writeNfo": "Gravar arquivos NFO",
+  "library.writeNfoHint": "Guarda cada identificação que você confirma em um pequeno arquivo .nfo ao lado do vídeo. Uma instalação futura o lê de volta. Arquivos de outros programas nunca são alterados.",
   "library.libraryCounts": "{titles} · {files} · {size}",
   "library.scanThis": "Verifique esta biblioteca",
   "library.scanStarted": "A verificação foi iniciada.",
