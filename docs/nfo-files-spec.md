@@ -1,7 +1,7 @@
 # NFO files
 
-Status: reading is implemented in 0.8.13; [writing](#writing-later) is not
-designed. Approved by the owner on 2026-12-19, off by default; on 2026-12-23 the
+Status: reading is implemented in 0.8.13; [writing](#writing) is designed and not
+implemented. Approved by the owner on 2026-12-19, off by default; on 2026-12-23 the
 owner asked for the reading half first. For using it, see
 [library-metadata.md](library-metadata.md#nfo-files).
 
@@ -21,7 +21,7 @@ on for a library, the scan uses that id instead of guessing from the file name.
   changes, and no `.nfo` file is opened.
 
 What version 1 does not promise: a match somebody made here by hand survives a
-reinstall only if an NFO file says the same. That needs [writing](#writing-later).
+reinstall only if an NFO file says the same. That needs [writing](#writing).
 
 ## What the code did before
 
@@ -329,21 +329,210 @@ Affected guides: [library-metadata.md](library-metadata.md),
 - **End to end:** turn the switch on in the library editor, scan, and see a badly
   named film identified.
 
-## Writing (later)
+## Writing
 
-Not designed here. What reading must not make harder, and what the owner has
-already decided:
+Status: designed, not implemented.
 
-- off by default, separately from reading, and never in a read-only library;
-- written only after a match a person confirmed, and only when the file is
-  missing or would change;
-- never over a file this application did not write: merging into Jellyfin's own
-  file is a decision of its own;
-- the file has to follow its video through rename, move and delete
-  (`library-sidecars.ts` and its journals), which is the larger half of the work.
+A match somebody made by hand is lost with the application's data. With **Write
+NFO files** on for a library, it is also kept in a small file beside the video, so
+a reinstalled application can read it back.
 
-Also later: a title and plot from the file for videos no catalogue knows, and
-links in plain-text files.
+- **Off by default, per library, separate from reading.** With it off no `.nfo`
+  file is created or changed, and a match leaves the folders alone.
+- **Only a match a person confirmed** is written: picked in the match dialog or
+  confirmed from a proposal. Automatic matches and downloads are not.
+- **Only our own files are ever touched.** A file from Jellyfin, Emby, Kodi or a
+  person stays as it is, and so does one of ours that somebody edited.
+- **No needless writes.** A file is written when it is missing or its content
+  would change.
+
+### A tidy-up, not a step of the match
+
+The file is not written by the match, a rename or a move. After any of them the
+library is marked, and once it is quiet a **tidy-up** compares what the matches say
+with what lies in the folders and puts our own files right. This is the whole
+mechanism:
+
+- Nothing waits for it, nothing fails because of it, and there is no queue or
+  journal of its own. A tidy-up that is interrupted is finished by the next one.
+- After a rename or a move the next tidy-up writes the file at the new place. The
+  journals stay as they are.
+
+A library is marked when the application starts, when the switch is turned on, when
+a match in it is confirmed, and when a rename or a library job that touched it
+ends. A scan marks nothing: it makes no match this feature writes, and our own new
+file would otherwise come back as a reason to look again. The tidy-up runs 30
+seconds after the last mark, one title at a time. It takes the title's paths the
+way a rename does and never waits for them. When they are held, or a library job,
+a scan or a download into the library runs, or the root is unreachable or not
+writable, it stops, the library stays marked, and the question is asked again a
+minute later without touching the disk.
+
+Holding the paths, it reads the match and the switch again right before it writes.
+The removals below go through the same line, one after another, so a match removed
+meanwhile cannot get its file back.
+
+### Which file
+
+| Match | File |
+| --- | --- |
+| A film | `<video name>.nfo` beside each of its videos that is not an extra |
+| A series folder | `tvshow.nfo` in it |
+| Anything else: one episode, a series on a loose video | none |
+
+`movie.nfo` is never written: it is about a folder, and stops being true when
+another film joins it.
+
+A title gets no file at all in the cases below. When a person has confirmed a match
+in it, the files of ours it still has are removed as well, because they state an
+older one.
+
+- its videos do not all carry the same match, because the reader takes one answer
+  for the whole title;
+- it is matched by an id that is neither IMDb nor TMDB;
+- an id in the name of its folder or of one of its videos is not the confirmed one.
+  The reader takes such an id first, and in a video's name only when the title has
+  an NFO file at all, so ours would bring the wrong title to life;
+- another video in the folder has the same name with another extension, or the name
+  would be `movie.nfo` or `tvshow.nfo` for a video;
+- a fresh listing of its folders shows any `.nfo` file the reader would use for it
+  that is not ours, or cannot be read. Two programs' files about one title could
+  contradict each other, and the reader would then use neither.
+
+### What is in it
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Stremio Offline 1; check 4f0c1a2b9d3e. An edited file is left alone. -->
+<movie>
+  <uniqueid type="imdb" default="true">tt1160419</uniqueid>
+</movie>
+```
+
+- One id, the one the title is matched by: IMDb, or TMDB when it has no IMDb id.
+- `check` is the start of a SHA-256 over the rest of the file. **A file is ours when
+  it is exactly this text with a check that fits.** That needs no record, so it
+  survives a reinstall, and a file somebody corrected, even in the id alone, is
+  theirs from then on.
+- **No title, year, plot or picture.** Other programs prefer a local file over their
+  provider, so a title in this account's language would replace theirs. Jellyfin
+  and Emby document the typed id; that they fill in the rest from an id alone has to
+  be tried on a real server before the interface promises anything about them.
+
+### Reading our own file
+
+As any other NFO file: the reader does not change. After a reinstall a title whose
+file name fits, or says nothing, is matched at once. **Where the name says another
+title, the match comes back as a proposal**, to be confirmed with one click. The
+name is the only thing that notices a film replaced by its remake with the old file
+still beside it, so our file is not trusted over it.
+
+Artwork does not change either: while reading is on, a title with an NFO file, ours
+too, keeps its new pictures in the application's store.
+
+### What the tidy-up does
+
+For each title of a marked library:
+
+- **Confirmed by a person:** write our file, or rewrite it when its content differs.
+- **Not matched, or matched by a scan or a download:** nothing. After a reinstall
+  every title is in this state, and its file is the only thing that remembers the
+  match.
+
+A file without its video is never searched for or removed: the video may only be
+away. What the application itself leaves behind it knows at that moment, so it
+removes our file right away in three places, best effort, logging a failure:
+
+- **a match is removed:** our file for the title, or the next installation would
+  bring the match back;
+- **a single video is renamed, moved away or deleted:** our file under its old name;
+- **a folder is left with nothing but our files:** they go, and the folder with
+  them. Today `tvshow.nfo` would keep it in place.
+
+The last two happen with the switch off too: such a file is ours and about a video
+that is no longer there. Moving, copying, renaming or deleting a
+whole folder takes everything in it along, as today, also into a library that
+writes no NFO files. Files of other programs beside a single video stay where they
+are, as today.
+
+### Writing safely
+
+- The folder's real path has to lie inside this library's root and outside every
+  library nested in it, as for reading.
+- A new file is opened for exclusive creation and written in one call, so it can
+  replace nothing. If the write fails, what it created is removed, after a look
+  that the name still leads to that very file. A cut-off file left by a crash is not
+  ours by its check, is ignored by the reader, and is logged.
+- A changed file is written in full beside the old one, which is read once more
+  right before the rename and left alone when it is no longer ours. In the instant
+  between the two an edit could still be lost; no portable call closes that gap.
+- Every removal reads the file first and leaves it when it is not ours.
+- A symbolic link or anything that is not a regular file is never written to,
+  replaced or removed.
+- A log line names the kind of failure and never the title.
+
+### Interface
+
+`LibraryRecord.writeNfo?: boolean`, absent means off, under **Read NFO files** in
+the library editor and disabled for a read-only library:
+
+> **Write NFO files**
+> Keeps every match you confirm in a small .nfo file beside the video. A later
+> installation reads it back. Files from other programs are never changed.
+
+Turning it on also covers the matches confirmed before. Administrators only, local
+libraries only, all ten web catalogues. A library split off another one is created
+with the same value.
+
+### Delivery
+
+One pull request, two commits that each pass on their own:
+
+1. **Our file.** `server/src/library-nfo-own.ts`: render, recognise, create, replace
+   and remove one file.
+2. **Tidy-up and switch.** The marks, the comparison, the three removals, the library
+   editor.
+
+Tests that have to fail without the code:
+
+- a foreign, an edited and a linked file survive a match, a change of match, a
+  removed match, a deleted video and a tidy-up, byte for byte;
+- a second tidy-up writes nothing (asserted on the file system calls);
+- with the switch off, a match leaves the tree as it was;
+- match by hand under a name that says nothing, drop the application's data, scan
+  with reading on: the same title is bound. Under a name of another film it is
+  proposed;
+- drop the application's data and run a tidy-up: no file is removed;
+- rename, and move into another library with the switch on and off: one file, at the
+  new place, or none;
+- a video whose name carries another id than the confirmed one: no file;
+- a match corrected to an id of another provider: the old file is gone;
+- two copies of one film, one of them away: both files stay;
+- both versions matched together, then one of them to another film: no file of ours
+  is left;
+- a match removed while the tidy-up is at that title: no file;
+- a restart: the tidy-up looks once and writes nothing;
+- a library job that starts during a tidy-up; an unreachable root; a full disk; a
+  folder without write permission.
+
+### Later
+
+- Downloads: the title was picked from a catalogue, so its identity is as certain as
+  a match by hand. The owner's decision names matches a person confirmed only.
+- Carrying other programs' `<video name>.nfo` along on a rename, as subtitles are.
+- Adding an id to another program's file.
+- A title and plot from the file for videos no catalogue knows, and links in
+  plain-text files.
+
+### What the review changed
+
+Reviewed three times by a second model on 2026-12-24. The first form wrote the file
+as part of the match and carried it through the journals of renames and moves; it
+could wait for itself, lose an edit and replace somebody else's file. The tidy-up
+replaced it. The second form trusted our own file by the size of its video and
+removed files left without one; both could be wrong about a replaced or absent
+video and went. Not taken: refusing to move a video beside a foreign `.nfo` of its
+name, which reading alone allows today.
 
 ## Decisions
 
