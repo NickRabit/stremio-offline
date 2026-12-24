@@ -72,7 +72,8 @@ jobs:
           exit-code: "0"
           hide-progress: true
           timeout: 15m
-          version: v0.70.0
+          # Keep equal to the release scan in image.yml.
+          version: v0.77.0
 
       - name: Record scanner and database metadata
         run: trivy --cache-dir "$GITHUB_WORKSPACE/.cache/trivy" version >> "$GITHUB_STEP_SUMMARY"

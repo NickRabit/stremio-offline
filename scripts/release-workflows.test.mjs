@@ -1,0 +1,152 @@
+// The scripts only protect a release while the workflows keep calling them in the right place.
+// The publishing step itself runs here, with a stand-in `docker`.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { parse } from "yaml";
+
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
+const workflow = (name) => parse(readFileSync(join(ROOT, ".github/workflows", name), "utf8"));
+const image = workflow("image.yml").jobs;
+const release = workflow("release.yml").jobs;
+const step = (job, name) => {
+  const found = job.steps.find((item) => item.name === name);
+  assert.ok(found, `no step "${name}"`);
+  return found;
+};
+const scanStep = (job) => job.steps.find((item) => item.uses?.startsWith("aquasecurity/trivy-action@"));
+const digest = (letter) => `sha256:${letter.repeat(64)}`;
+
+test("no tag is applied unless both scans succeeded", () => {
+  assert.deepEqual(image.scan.strategy.matrix.platform, ["linux/amd64", "linux/arm64"]);
+  assert.ok(image.manifest.needs.includes("scan"));
+  assert.match(image.manifest.if, /&& needs\.scan\.result == 'success' &&/);
+  assert.match(image["docker-hub"].if, /needs\.manifest\.result == 'success'/);
+  for (const job of [image.scan, image.manifest]) {
+    for (const item of [job, ...job.steps]) assert.equal(item["continue-on-error"], undefined);
+  }
+  for (const item of image.scan.steps) assert.equal(item.if, undefined);
+});
+
+test("a GitHub release waits for the image and the attestations", () => {
+  assert.equal(release.image.uses, "./.github/workflows/image.yml");
+  for (const job of ["attest", "release"]) {
+    assert.ok(release[job].needs.includes("image"));
+    assert.equal(release[job].if, undefined);
+  }
+  assert.ok(release.release.needs.includes("attest"));
+});
+
+test("the release scan keeps the policy and the scanner of the weekly scan", () => {
+  const weekly = scanStep(workflow("security.yml").jobs["runtime-image"]).with;
+  const gate = scanStep(image.scan).with;
+  for (const key of ["scanners", "vuln-type", "severity", "ignore-unfixed", "version"]) assert.equal(gate[key], weekly[key], key);
+  assert.equal(gate["image-ref"], "${{ env.IMAGE }}@${{ steps.pushed.outputs.digest }}");
+});
+
+test("the scanner cannot write packages, and only the attesting jobs can sign", () => {
+  assert.deepEqual(image.scan.permissions, { contents: "read", packages: "read" });
+  const signing = (jobs) => Object.keys(jobs).filter((name) => jobs[name].permissions?.["id-token"]);
+  assert.deepEqual(signing(release), ["attest"]);
+  assert.deepEqual(signing(image), []);
+  assert.deepEqual(signing(workflow("desktop-release.yml").jobs), ["publish"]);
+  assert.equal(release.attest.permissions.contents, "read");
+});
+
+test("the TV certificate is decided on before anything is built, and checked on the APK", () => {
+  assert.equal(release.image.needs, "version");
+  assert.match(step(release.version, "Decide on the TV APK").run, /apk-policy\.mjs plan/);
+  const build = step(release.android, "Build and verify the signed APK").run;
+  assert.ok(build.indexOf("apk-policy.mjs certificate") > 0);
+  assert.ok(build.indexOf("apk-policy.mjs certificate") < build.indexOf("release-assets"));
+});
+
+test("the checksums artifact is not one of the packages it describes", () => {
+  const uses = (job, action) => job.steps.filter((item) => item.uses?.startsWith(`actions/${action}@`)).map((item) => item.with);
+  const [{ name }] = uses(release.attest, "upload-artifact");
+  assert.equal(uses(release.attest, "download-artifact")[0].pattern, "release-*");
+  assert.ok(!name.startsWith("release-"));
+  assert.ok(uses(release.release, "download-artifact").some((item) => item.name === name));
+});
+
+test("a published release is not built again", { skip: process.platform === "win32" }, () => {
+  const { run } = step(release.version, "Refuse to build a published release again");
+  const status = (answer, code) => {
+    const root = mkdtempSync(join(tmpdir(), "published-"));
+    writeFileSync(join(root, "gh"), `#!/usr/bin/env bash\necho "${answer}"\nexit ${code}\n`);
+    chmodSync(join(root, "gh"), 0o755);
+    return spawnSync("bash", ["-e", "-c", run], { env: { ...process.env, PATH: `${root}:${process.env.PATH}`, GITHUB_REF_NAME: "v1.2.3" } }).status;
+  };
+  assert.equal(status("release not found", 1), 0);
+  assert.equal(status("0", 0), 0);
+  assert.equal(status("12", 0), 1);
+  assert.equal(status("HTTP 502", 1), 1);
+});
+
+/** Runs the manifest job's two publishing steps the way GitHub does: the second only after the first. */
+function publish(scans) {
+  const root = mkdtempSync(join(tmpdir(), "publish-"));
+  const platforms = { amd64: digest("a"), arm64: digest("b") };
+  const manifests = Object.entries(platforms).flatMap(([architecture, value]) => [
+    { digest: value, platform: { os: "linux", architecture } },
+    { digest: digest("f"), annotations: { "vnd.docker.reference.type": "attestation-manifest", "vnd.docker.reference.digest": value } },
+  ]);
+  writeFileSync(join(root, "registry.json"), JSON.stringify({ manifests }));
+  mkdirSync(join(root, "digests"));
+  for (const letter of ["c", "d"]) writeFileSync(join(root, "digests", letter.repeat(64)), "");
+  mkdirSync(join(root, "evidence"));
+  for (const [name, scan] of Object.entries(scans(platforms))) writeFileSync(join(root, "evidence", `${name}.json`), JSON.stringify(scan));
+  writeFileSync(join(root, "docker"), `#!/usr/bin/env bash
+if [[ " $* " == *" --dry-run "* ]]; then cat "$RUNNER_TEMP/registry.json"; echo; exit 0; fi
+if [ "$3" = inspect ]; then cat "$RUNNER_TEMP/registry.json"; exit 0; fi
+echo "$*" >> "$RUNNER_TEMP/tagged"
+`);
+  chmodSync(join(root, "docker"), 0o755);
+  const output = join(root, "output");
+  writeFileSync(output, "");
+  const run = (name, env = {}) => spawnSync("bash", ["-e", "-c", step(image.manifest, name).run.replaceAll("/tmp/digests", join(root, "digests"))], {
+    cwd: ROOT,
+    encoding: "utf8",
+    env: { ...process.env, PATH: `${root}:${process.env.PATH}`, RUNNER_TEMP: root, GITHUB_OUTPUT: output, GITHUB_SHA: "abc", IMAGE: "ghcr.io/x/y", TAGS: "1.2.3 1.2", ...env },
+  });
+  const check = run("Check that both images were scanned");
+  if (check.status === 0) {
+    const index = readFileSync(output, "utf8").match(/^index=(.*)$/m)[1];
+    const push = run("Create and push the image index", { INDEX_DIGEST: index });
+    assert.equal(push.status, 0, push.stderr);
+  }
+  const tagged = join(root, "tagged");
+  return { status: check.status, stderr: check.stderr, tagged: existsSync(tagged) ? readFileSync(tagged, "utf8") : "" };
+}
+
+const clean = (platforms) => ({
+  amd64: { platform: "linux/amd64", digest: platforms.amd64, blocking: 0 },
+  arm64: { platform: "linux/arm64", digest: platforms.arm64, blocking: 0 },
+});
+// The steps are bash for the Linux runner that publishes.
+const posix = { skip: process.platform === "win32" };
+
+test("the publishing step tags an image both of whose scans passed", posix, () => {
+  const { status, tagged } = publish(clean);
+  assert.equal(status, 0);
+  assert.match(tagged, /-t ghcr\.io\/x\/y:latest -t ghcr\.io\/x\/y:abc -t ghcr\.io\/x\/y:1\.2\.3 -t ghcr\.io\/x\/y:1\.2 /);
+});
+
+test("a missing, failed or foreign scan leaves no tag behind", posix, () => {
+  const refused = [
+    () => ({}),
+    (platforms) => ({ amd64: clean(platforms).amd64 }),
+    (platforms) => ({ ...clean(platforms), arm64: { ...clean(platforms).arm64, blocking: 2 } }),
+    (platforms) => ({ ...clean(platforms), arm64: { ...clean(platforms).arm64, digest: digest("e") } }),
+  ];
+  for (const scans of refused) {
+    const { status, stderr, tagged } = publish(scans);
+    assert.equal(status, 1);
+    assert.match(stderr, /was not scanned|did not pass/);
+    assert.equal(tagged, "");
+  }
+});
