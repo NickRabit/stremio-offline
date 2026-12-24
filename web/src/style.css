@@ -1954,7 +1954,7 @@ img.broken{visibility:hidden}
 }
 @media(prefers-reduced-motion:reduce){.topbar,.sidebar,main.view-catalog,main.view-library{transition:none}}
 /* The device's Back or Forward: a swipe has already shown this page as it ends up (use-system-back.ts). */
-:root[data-history-step] :is(.topbar,.sidebar,main,.heading,.fold,.fold>*){transition:none!important}
+:root[data-history-step] :is(.topbar,.sidebar,main,.heading,.fold,.fold>*,.poster-wrap>*){transition:none!important}
 /* An app added to the home screen draws under the status bar (viewport-fit=cover, translucent
    status bar), so everything pinned to the top edge has to start below the notch. In a browser the
    inset is zero and none of this changes anything. Landscape phones have no inset on top. */
