@@ -904,6 +904,32 @@ class HomeScreenTest {
   }
 
   @Test
+  fun `a focused poster behind wide cards stays in view when another card comes first`() {
+    val api = FakeTvApi()
+    fun episode(key: String) = HomeCard.Remote(key = key, title = key, itemType = "episode")
+    val cards = listOf(episode("a"), episode("b"), episode("c"), discovery("poster", "tt1")) +
+      (1..8).map { discovery("p$it", "tt-$it") }
+    serve(api, order("favorites"), mapOf("favorites" to row(*cards.toTypedArray())))
+    val token = mutableIntStateOf(0)
+    mount(api, refreshToken = token)
+    compose.waitForIdle()
+    listOf("a", "b", "c").forEach { key ->
+      compose.onNodeWithTag(homeCardTag(key)).performKeyInput { pressKey(Key.DirectionRight) }
+      compose.waitForIdle()
+    }
+    compose.onNodeWithTag(homeCardTag("poster")).assertIsFocused()
+
+    serve(api, order("favorites"), mapOf("favorites" to row(episode("new"), *cards.toTypedArray())))
+    token.value = 1
+    compose.waitForIdle()
+
+    compose.onNodeWithTag(homeCardTag("poster")).assertIsFocused()
+    val row = compose.onNodeWithTag(homeRowTag("favorites")).getUnclippedBoundsInRoot()
+    val card = compose.onNodeWithTag(homeCardTag("poster")).getUnclippedBoundsInRoot()
+    assertTrue("the focused card ${card.left}..${card.right} left the row ${row.left}..${row.right}", card.left >= row.left && card.right <= row.right)
+  }
+
+  @Test
   fun `home never loads the downloads queue`() {
     val api = FakeTvApi()
     serve(api, order("resume"), mapOf("resume" to row(resumeFile("a", "First"))))

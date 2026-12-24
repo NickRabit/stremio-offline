@@ -110,4 +110,15 @@ describe("HomeShelf", () => {
     render("recent", state("New film", ...films));
     expect(strip().scrollLeft).toBe(0);
   });
+
+  it("forgets where the old strip stood when an error note took its place", () => {
+    render("recent", state(...films));
+    scrollTo(900);
+    render("recent", { ...state(), status: "error" });
+    expect(strip()).toBeNull();
+    render("recent", state(...films));
+    strip().scrollLeft = 276;
+    render("recent", state("New film", ...films));
+    expect(strip().scrollLeft).toBe(0);
+  });
 });

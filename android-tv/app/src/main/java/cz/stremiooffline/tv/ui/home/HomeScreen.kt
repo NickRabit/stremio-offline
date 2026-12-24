@@ -62,6 +62,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -83,6 +84,8 @@ import cz.stremiooffline.tv.data.progressFraction
 import cz.stremiooffline.tv.data.wideImage
 import cz.stremiooffline.tv.data.yearText
 import cz.stremiooffline.tv.ui.components.CardRowInset
+import cz.stremiooffline.tv.ui.components.PosterCardWidth
+import cz.stremiooffline.tv.ui.components.WideCardWidth
 import cz.stremiooffline.tv.ui.components.PosterCard
 import cz.stremiooffline.tv.ui.components.ShimmerCard
 import cz.stremiooffline.tv.ui.components.ShimmerCards
@@ -593,11 +596,10 @@ private fun rowTitle(slot: HomeRowSlot): String {
 }
 
 /** Whether the card at [index] is wholly in view while the row stands at its start. */
-private fun LazyListState.fitsFromStart(index: Int): Boolean {
-  val info = layoutInfo
-  val card = info.visibleItemsInfo.firstOrNull()?.size ?: return index == 0
-  val end = info.beforeContentPadding + index * (card + info.mainAxisItemSpacing) + card
-  return end <= info.viewportSize.width
+private fun fitsFromStart(rowId: String, items: List<HomeCard>, index: Int, room: Dp): Boolean {
+  var end = CardRowInset + RowGap * index
+  for (card in items.take(index + 1)) end += if (card.drawnWide(rowId)) WideCardWidth else PosterCardWidth
+  return end <= room
 }
 
 @Composable
@@ -650,8 +652,13 @@ private fun HomeRowView(
         // first card means the row was arranged anew, and its start is what there is to see.
         val firstKey = content.items.firstOrNull()?.key
         val drawnFirst = remember(slot.id) { arrayOf(firstKey) }
-        val startOver = drawnFirst[0] != firstKey &&
-          (!isFocusedRow || Snapshot.withoutReadObservation { listState.fitsFromStart(focusedCardIndex) })
+        val density = LocalDensity.current
+        val startOver = drawnFirst[0] != firstKey && (
+          !isFocusedRow || fitsFromStart(
+            slot.id, content.items, focusedCardIndex,
+            Snapshot.withoutReadObservation { with(density) { listState.layoutInfo.viewportSize.width.toDp() } },
+          )
+        )
         SideEffect {
           if (startOver) {
             listState.requestScrollToItem(0)

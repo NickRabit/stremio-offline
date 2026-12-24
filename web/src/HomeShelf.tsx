@@ -72,6 +72,7 @@ export const HomeShelf = memo(function HomeShelf({ row, title, state, shape, act
   // Where the strip last stood. The browser's scroll snapping holds on to the card it stood at,
   // so once a card is put in front of it the element itself no longer tells.
   const stood = useRef(0);
+  const stoodIn = useRef<HTMLElement>(undefined);
   const [near, setNear] = useState(false);
   const cards = state?.items.length ?? 0;
   // How many cards a far shelf mounts, and how many get their picture before the shelf is moved.
@@ -90,6 +91,12 @@ export const HomeShelf = memo(function HomeShelf({ row, title, state, shape, act
   useLayoutEffect(() => {
     const element = strip.current;
     if (!element || !first) return;
+    // An error note or a skeleton in between brings a new strip, which starts from its first card.
+    if (stoodIn.current !== element) {
+      stoodIn.current = element;
+      stood.current = element.scrollLeft;
+      restored.current = undefined;
+    }
     const place = awaited.current;
     if (place?.first === first) {
       // A far shelf draws its first cards only, too few to be moved that far.
