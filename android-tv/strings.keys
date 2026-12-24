@@ -87,6 +87,10 @@ tv.default
 tv.chosenSource
 tv.searchHint
 tv.voiceSearch
+tv.voiceListening
+tv.voiceNothingHeard
+tv.voiceDenied
+tv.voiceFailed
 tv.findingSources
 tv.playWhenReady
 catalog.title

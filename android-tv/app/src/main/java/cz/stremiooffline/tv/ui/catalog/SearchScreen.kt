@@ -156,7 +156,7 @@ fun SearchScreen(
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Bottom) {
       TvTextField(
         label = stringResource(R.string.tv_nav_search),
-        value = text,
+        value = voice.heard.ifEmpty { text },
         onValueChange = { text = it },
         imeAction = ImeAction.Done,
         surfaceRequester = fieldFocus,
@@ -190,7 +190,7 @@ fun SearchScreen(
       if (voice.available) {
         FocusButton(
           text = "",
-          onClick = voice.start,
+          onClick = voice.press,
           kind = FocusButtonKind.Icon,
           leading = { Icon(MicIcon, contentDescription = null, modifier = Modifier.size(18.dp)) },
           contentDescription = stringResource(R.string.tv_voice_search),
@@ -201,7 +201,8 @@ fun SearchScreen(
         )
       }
     }
-    if (!state.submitted) {
+    VoiceStatusLine(voice)
+    if (!state.submitted && voice.status == VoiceStatus.Idle) {
       Text(stringResource(R.string.tv_search_hint), color = Tokens.Muted, fontSize = 12.sp)
     }
 
