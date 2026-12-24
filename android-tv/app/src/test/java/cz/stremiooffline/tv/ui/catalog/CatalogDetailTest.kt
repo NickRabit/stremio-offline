@@ -1191,6 +1191,56 @@ class CatalogDetailTest {
   }
 
   @Test
+  fun `a title that keeps timing out on a healthy server is read again once, not for ever`() {
+    val api = FakeTvApi()
+    api.settingsValue = settings()
+    api.titleReadsTimeOut = true
+    mount(api, movieArgs())
+    compose.waitForIdle()
+    repeat(20) {
+      compose.mainClock.advanceTimeBy(15_000)
+      compose.waitForIdle()
+    }
+    assertEquals(2, api.metaRequests.size)
+    compose.onNodeWithTag(TagCatalogMessage).assertTextContains("The sources could not be loaded.")
+  }
+
+  @Test
+  fun `an addon answer lost with the server is not a title without sources`() {
+    val api = FakeTvApi()
+    api.settingsValue = settings()
+    api.streamsValues["movie:tt1"] = listOf(stream("s1", name = "FullHD"))
+    api.streamsAway = true
+    mount(api, movieArgs())
+    compose.waitForIdle()
+    compose.onNodeWithTag(TagCatalogSources).assertTextEquals("Sources")
+
+    api.streamsAway = false
+    compose.mainClock.advanceTimeBy(10_000)
+    compose.waitForIdle()
+    compose.onNodeWithTag(TagCatalogSources).assertTextEquals("Sources · 1")
+  }
+
+  @Test
+  fun `reading a title again leaves the open sources panel alone`() {
+    val api = FakeTvApi()
+    api.settingsValue = settings()
+    api.metaAway = true
+    api.metaValues["movie:tt1"] = movieArgs().meta.copy(description = "The whole story")
+    api.streamsValues["movie:tt1"] = listOf(stream("s1", name = "FullHD"))
+    mount(api, movieArgs())
+    compose.waitForIdle()
+    openSources()
+    compose.onNodeWithTag(sourceRowTag(0)).assertExists()
+
+    api.metaAway = false
+    compose.mainClock.advanceTimeBy(10_000)
+    compose.waitForIdle()
+    assertEquals(2, api.metaRequests.size)
+    compose.onNodeWithTag(sourceRowTag(0)).assertExists()
+  }
+
+  @Test
   fun `a failed addon list shows the error and retries`() {
     val api = FakeTvApi()
     api.settingsValue = settings()

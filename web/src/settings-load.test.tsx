@@ -6,6 +6,7 @@ import { HomeLayoutSettings } from "./HomeLayoutSettings";
 import { LibraryManager } from "./LibraryManager";
 import { NotificationChannelSettings, NotificationSettings } from "./NotificationSettings";
 import { setLocale } from "./i18n";
+import { UserManager } from "./UserManager";
 import { en } from "./i18n/en";
 
 let host: HTMLDivElement;
@@ -46,6 +47,27 @@ describe("a settings section without its data", () => {
       await act(async () => retry()!.click());
       expect(read.mock.calls.length).toBe(asked + 1);
       expect(host.textContent).toContain(en["common.loading"]);
+      await act(async () => root.render(null));
+      await act(async () => refuse(new Error("offline")));
+      await settle();
+      expect(onError).toHaveBeenCalledTimes(1);
     });
   }
+
+  it("Users: a list that came without its grants still says what is missing and asks again", async () => {
+    vi.spyOn(api, "users").mockResolvedValue([{ id: "u1", username: "anna", role: "user" }] as never);
+    const libraries = vi.spyOn(api, "libraries").mockRejectedValue(new Error("offline"));
+    vi.spyOn(api, "addons").mockResolvedValue([]);
+    vi.spyOn(api, "adminRemoteLibraries").mockResolvedValue([]);
+    vi.spyOn(api, "mediaServers").mockResolvedValue({ connections: [], keyConfigured: true } as never);
+    vi.spyOn(api, "signInLocks").mockResolvedValue({ available: false } as never);
+    await act(async () => root.render(<UserManager session={{ username: "boss", role: "admin" } as never} onNotify={() => undefined} onError={onError}/>));
+    await settle();
+    expect(host.textContent).toContain("anna");
+    expect(host.textContent).toContain(en["settings.loadFailed"]);
+    libraries.mockResolvedValue([]);
+    await act(async () => retry()!.click());
+    await settle();
+    expect(host.textContent).not.toContain(en["settings.loadFailed"]);
+  });
 });

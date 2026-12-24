@@ -360,17 +360,21 @@ fun CatalogDetailScreen(
   // metadata waits for the settings it takes its language from.
   LaunchedEffect(args.meta.id, pick.titleRetry) {
     pick.titleAway = false
-    // Back to an earlier title must not keep the one it left when its metadata cannot be read.
-    meta = args.meta
-    save.queuedSourceId = null
-    notice(null)
-    save.libraryPanelOpen = false
-    ui.series.open = false
-    ui.titleDownload = false
-    save.pendingLibraryStream = null
-    sourceFilters.reset()
-    ui.extras.clear()
-    remoteProgress.preferred = null
+    // Reading the same title again keeps what the viewer has opened and chosen meanwhile.
+    if (pick.titleShown != args.meta.id) {
+      pick.titleShown = args.meta.id
+      // Back to an earlier title must not keep the one it left when its metadata cannot be read.
+      meta = args.meta
+      save.queuedSourceId = null
+      notice(null)
+      save.libraryPanelOpen = false
+      ui.series.open = false
+      ui.titleDownload = false
+      save.pendingLibraryStream = null
+      sourceFilters.reset()
+      ui.extras.clear()
+      remoteProgress.preferred = null
+    }
     favourite = if (access.favourite) args.backend.favourite(api) ?: false else false
     ui.episodeProgress = args.backend.initialEpisodeProgress(api)
     if (!args.backend.catalogue) {
@@ -446,6 +450,7 @@ fun CatalogDetailScreen(
     remote.episodes = null
     pick.sourcesLoaded = false
     pick.sourcesFailed = false
+    pick.sourcesAway = false
     try {
       remote.episodes = args.backend.loadEpisodes(api)
       if (remote.episodes?.videos.orEmpty().isEmpty()) {
@@ -461,6 +466,7 @@ fun CatalogDetailScreen(
       throw cancelled
     } catch (error: ApiError) {
       pick.sourcesFailed = true
+      pick.sourcesAway = error.serverAway
       pick.sourcesLoaded = true
       notice(error.serverMessage ?: texts.loadError, CatalogNotice.Failure)
     }
@@ -499,8 +505,9 @@ fun CatalogDetailScreen(
       args.backend.ownRows(api, id)
     } catch (cancelled: CancellationException) {
       throw cancelled
-    } catch (_: ApiError) {
+    } catch (error: ApiError) {
       pick.sourcesFailed = true
+      pick.sourcesAway = error.serverAway
       pick.sourcesLoaded = true
       return@LaunchedEffect
     }
@@ -514,7 +521,9 @@ fun CatalogDetailScreen(
         api.localStreams(streamType, id)
       } catch (cancelled: CancellationException) {
         throw cancelled
-      } catch (_: ApiError) {
+      } catch (error: ApiError) {
+        pick.sourcesFailed = error.serverAway
+        pick.sourcesAway = error.serverAway
         emptyList()
       }
       pick.sourcesLoaded = true
@@ -554,6 +563,7 @@ fun CatalogDetailScreen(
       // Addon answers can resume on different threads, so their updates take a lock: a lost
       // decrement would leave the button spinning on "Finding sources…" forever.
       val updates = Mutex()
+      var lost = false
       coroutineScope {
         sources.forEach { source ->
           launch {
@@ -562,11 +572,17 @@ fun CatalogDetailScreen(
             } catch (cancelled: CancellationException) {
               throw cancelled
             } catch (error: ApiError) {
-              emptyList()
+              if (error.serverAway) null else emptyList()
             }
             updates.withLock {
-              if (part.isNotEmpty()) pick.streams = pick.streams + part
+              if (part == null) lost = true
+              if (!part.isNullOrEmpty()) pick.streams = pick.streams + part
               pick.pendingSources -= 1
+              // Rows that did arrive are worth more than a fresh start.
+              if (lost && pick.pendingSources == 0 && pick.streams.isEmpty()) {
+                pick.sourcesFailed = true
+                pick.sourcesAway = true
+              }
             }
           }
         }
@@ -574,13 +590,13 @@ fun CatalogDetailScreen(
     }
   }
 
-  WhenServerReturns(api, pick.titleAway || pick.sourcesAway) {
+  WhenServerReturns(api, args.meta.id, pick.titleAway || pick.sourcesAway) {
     if (pick.titleAway) {
       pick.titleRetry += 1
       titleStatus.reload()
       marks.reload()
     }
-    if (pick.sourcesAway) pick.sourcesRetry += 1
+    if (pick.sourcesAway && !pick.pickedStream) pick.sourcesRetry += 1
   }
 
   // The remote groups load on their own: the authorized libraries are listed once, then each is
@@ -2354,6 +2370,7 @@ private class SourcePickState {
   /** The server itself did not answer, so the lookup is worth repeating once it does. */
   var sourcesAway by mutableStateOf(false)
   var titleAway by mutableStateOf(false)
+  var titleShown: String? = null
   var titleRetry by mutableIntStateOf(0)
   var sourcesRetry by mutableIntStateOf(0)
   var selectedVideo by mutableStateOf<VideoDto?>(null)

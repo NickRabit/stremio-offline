@@ -58,10 +58,10 @@ export function HomeLayoutSettings({ disabled = false, onError }: { disabled?: b
       if (token !== sequence.current) return;
       setView(next); setDraft(next.layout);
     }
-    catch (error) { if (token === sequence.current) setFailed(true); report.current(error); }
+    catch (error) { if (token !== sequence.current) return; setFailed(true); report.current(error); }
   }, []);
 
-  useEffect(() => { void load(++sequence.current); }, [load]);
+  useEffect(() => { void load(++sequence.current); return () => { sequence.current += 1; }; }, [load]);
   useEffect(() => () => {
     if (timer.current) { clearTimeout(timer.current); timer.current = undefined; }
     const next = pending.current;
