@@ -66,6 +66,8 @@ import cz.stremiooffline.tv.ui.catalog.RecentSearches
 import cz.stremiooffline.tv.ui.catalog.SearchScopePanel
 import cz.stremiooffline.tv.ui.catalog.SidePanel
 import cz.stremiooffline.tv.ui.catalog.VoiceLauncher
+import cz.stremiooffline.tv.ui.catalog.VoiceStatus
+import cz.stremiooffline.tv.ui.catalog.VoiceStatusLine
 import cz.stremiooffline.tv.ui.catalog.rememberVoiceSearch
 import cz.stremiooffline.tv.ui.catalog.scopeLabel
 import cz.stremiooffline.tv.ui.catalog.scopeRows
@@ -224,6 +226,7 @@ fun GlobalSearchScreen(
   LaunchedEffect(viewModel, overlayOpen, lifecycleStarted) {
     viewModel.setActive(!overlayOpen && lifecycleStarted)
     if (overlayOpen) {
+      voice.cancel()
       overlayWasOpen = true
     } else if (overlayWasOpen) {
       overlayWasOpen = false
@@ -279,13 +282,13 @@ fun GlobalSearchScreen(
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Bottom) {
       TvTextField(
         label = stringResource(R.string.tv_global_search_title),
-        value = draft,
-        onValueChange = { draft = it },
+        value = voice.heard.ifEmpty { draft },
+        onValueChange = { voice.cancel(); draft = it },
         imeAction = ImeAction.Done,
         surfaceRequester = fieldFocus,
         testTag = TagGlobalSearchField,
         inputTestTag = TagGlobalSearchInput,
-        onSubmit = ::submit,
+        onSubmit = { voice.cancel(); submit() },
         modifier = Modifier
           .weight(1f)
           .focusDirections(down = if (state.people.isNotEmpty()) peopleFocus else firstSourceFocus)
@@ -294,7 +297,7 @@ fun GlobalSearchScreen(
       if (voice.available) {
         FocusButton(
           text = "",
-          onClick = voice.start,
+          onClick = voice.press,
           kind = FocusButtonKind.Icon,
           leading = { Icon(MicIcon, contentDescription = null, modifier = Modifier.size(18.dp)) },
           contentDescription = stringResource(R.string.tv_voice_search),
@@ -308,6 +311,7 @@ fun GlobalSearchScreen(
       FocusButton(
         text = "",
         onClick = {
+          voice.cancel()
           draft = ""
           stripExpanded = false
           scopePanel = false
@@ -325,7 +329,8 @@ fun GlobalSearchScreen(
           .onFocusChanged { if (it.isFocused) clearCardFocus() },
       )
     }
-    if (!state.submitted) {
+    VoiceStatusLine(voice)
+    if (!state.submitted && voice.status == VoiceStatus.Idle) {
       Text(
         stringResource(if (state.library != null) R.string.tv_global_search_library_hint else R.string.tv_global_search_hint),
         color = Tokens.Muted,
@@ -356,10 +361,12 @@ fun GlobalSearchScreen(
         }
       },
       onKindPanel = {
+        voice.cancel()
         kindPanelOpener = kindFocus
         kindPanel = true
       },
       onScope = {
+        voice.cancel()
         viewModel.loadSearchable()
         scopePanelOpener = scopeFocus
         scopePanel = true
@@ -397,6 +404,7 @@ fun GlobalSearchScreen(
           items = state.recent,
           fieldFocus = fieldFocus,
           onPick = { picked ->
+            voice.cancel()
             draft = picked
             viewModel.submit(picked)
           },
