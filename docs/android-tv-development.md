@@ -109,9 +109,8 @@ without them it still runs and produces an unsigned one.
 
 Then pin the certificate the release job checks the APK against, as the
 repository variable `ANDROID_CERT_SHA256`. Read it off once, either from a
-signed build, where `apksigner` prints it as `Signer #1 certificate SHA-256
-digest:`, or from the keystore, where `keytool` prints the same value with
-colons that are dropped and in lowercase:
+signed build, where `apksigner` prints it as `certificate SHA-256 digest:`, or from the keystore, where `keytool` prints the same value with
+colons and in uppercase; either form works:
 
 ```bash
 apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk | grep "SHA-256"
@@ -119,10 +118,19 @@ apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk | g
 gh variable set ANDROID_CERT_SHA256
 ```
 
-With the variable set, a mismatch fails the release's `android` job before it
-uploads anything -- the APK would be refused by every installed television
-anyway. Without it the job still publishes the APK but writes a
-`::warning::` that the certificate is not pinned.
+A release needs both the key and the variable. Without either it fails at the
+start, before an image or an APK is published. A certificate that does not match
+fails the `android` job, and no GitHub Release appears -- the APK would be
+refused by every installed television anyway.
+
+To make a release without the APK on purpose, name its tag before pushing it:
+
+```bash
+gh variable set RELEASE_WITHOUT_APK --body vX.Y.Z
+```
+
+The release notes then say it has none. The variable counts only for that tag,
+so one left behind does not affect the next release.
 
 The owner creates the keystore and sets the secrets; an agent never does.
 
