@@ -653,6 +653,19 @@ describe("CatalogueTitleDetail sources", () => {
     expect(onPlay).toHaveBeenCalledWith(expect.objectContaining({ sourceId: "a1" }), expect.anything(), false);
   });
 
+  it("says a provider did not answer when the others found nothing, and asks again on retry", async () => {
+    providerReply = () => json([{ key: "torrentio", name: "Torrentio" }, { key: "other", name: "Other" }]);
+    streamReply = (url) => url.searchParams.get("addon") === "other" ? json({ error: "down" }, 500) : json([]);
+    await render({ target: { type: "movie", id: "tt-film", name: "A film", initialMeta: film() } });
+    const error = host.querySelector(".remote-error")!;
+    expect(error.textContent).toContain("down");
+    expect(host.textContent).not.toContain(t("mediaServer.noSources"));
+    streamReply = () => json([addon("a1", "1080p", 1_000)]);
+    await click(error.querySelector("button"));
+    expect(host.querySelector(".remote-error")).toBeNull();
+    expect(playButton().disabled).toBe(false);
+  });
+
   it("keeps the rows that answered when another provider failed", async () => {
     providerReply = () => json([{ key: "torrentio", name: "Torrentio" }, { key: "other", name: "Other" }]);
     streamReply = (url) => url.searchParams.get("addon") === "other" ? json({ error: "down" }, 500) : json([addon("a1", "1080p", 1_000)]);
@@ -844,6 +857,33 @@ describe("CatalogueTitleDetail series", () => {
   it("asks for no watched answer when watch history is not enabled", async () => {
     await render({ target: { type: "series", id: "tt-series", name: "A show", initialMeta: series(videos) } });
     expect(calls.watched).toEqual([]);
+  });
+
+  it("neither waits for a source nor claims there are no episodes when the metadata failed", async () => {
+    metaReply = () => json({ error: "metadata is down" }, 500);
+    await render({ target: { type: "series", id: "tt-series", name: "A show" } });
+    await until(() => host.querySelector(".remote-error") !== null);
+    expect(host.querySelector(".detail-tech-skeleton")).toBeNull();
+    expect(host.textContent).not.toContain(t("mediaServer.noEpisodes"));
+    metaReply = () => json(series(videos));
+    await click(host.querySelector(".remote-error button"));
+    await until(() => !playButton().disabled);
+    expect(episodeRows()).toHaveLength(2);
+  });
+
+  it("does not keep waiting for a source of a series without episodes", async () => {
+    await render({ target: { type: "series", id: "tt-series", name: "A show", initialMeta: series([]) } });
+    expect(host.querySelector(".detail-tech-skeleton")).toBeNull();
+    expect(host.textContent).toContain(t("mediaServer.noEpisodes"));
+  });
+
+  it("opens the very episode clicked when the one on screen is missing from the list", async () => {
+    await render({ target: { type: "series", id: "tt-series", name: "A show", initialMeta: series(videos) }, continueEpisode: { season: 1, episode: 9 } });
+    const row = () => episodeRows().find((candidate) => candidate.textContent?.includes("The second one"))!;
+    await until(() => Boolean(row()));
+    await click(row());
+    expect(host.querySelector(".episode-card")!.textContent).toContain("The second one");
+    expect(row().classList.contains("selected")).toBe(true);
   });
 
   it("opens a started series on the episode the viewer is on, and reads only that one", async () => {

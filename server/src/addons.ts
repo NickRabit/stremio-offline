@@ -596,6 +596,7 @@ export async function streams(
   interactive = false,
   signal?: AbortSignal,
   withinMs?: number,
+  onFailure?: () => void,
 ): Promise<StreamItem[]> {
   const endsAt = Date.now() + (withinMs ?? 0);
   const until = (ms: number) => withinMs === undefined
@@ -617,6 +618,7 @@ export async function streams(
     ? undefined
     : { timeoutMs: Math.min(STREAM_TIMEOUT_MS, Math.ceil(leftMs * 0.9)), until: cutOff });
   if (signal?.aborted) return [];
+  if (listings.some((listing) => listing.status === "failure")) onFailure?.();
   return listings.flatMap((listing) => listing.status === "success" ? listing.items : []);
 }
 

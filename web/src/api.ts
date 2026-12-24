@@ -243,6 +243,7 @@ async function performRequest<T>(url: string, options?: RequestInit & { timeoutM
       throw new ApiError(body.error ?? `HTTP ${response.status}`, response.status, body.code, body.messageKey, vars, body.category, body.retry, body.reference,
         parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : undefined);
     }
+    if (header("x-source-failed")) throw new ApiError(t("player.sourcesFailed"), 502, "SOURCE_FAILED");
     if (response.status === 204) return undefined as T;
     try {
       return await response.json();

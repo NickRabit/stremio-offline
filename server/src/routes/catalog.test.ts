@@ -2003,6 +2003,23 @@ test("a healthy addon request still answers and its ordinary response close does
   for (const signal of signals.values()) assert.equal(signal.aborted, false);
 });
 
+test("GET /api/streams/:type/:id tells an addon that failed from one that found nothing", async (t) => {
+  const harness = await mount([
+    addon("stream-down", [], { role: "source", resources: ["stream"] }),
+    addon("stream-empty", [], { role: "source", resources: ["stream"] }),
+  ]);
+  t.after(harness.close);
+  await withStubbedAddons((url) => new URL(url).hostname === "stream-down.example" ? new Response("no", { status: 500 }) : json({ streams: [] }), async () => {
+    const ask = async (query: string) => {
+      const answer = await api(harness.base, `/api/streams/movie/tt1${query}`);
+      return [answer.status, await answer.json(), answer.headers.get("x-source-failed")];
+    };
+    assert.deepEqual(await ask("?addon=stream-down"), [200, [], "1"]);
+    assert.deepEqual(await ask("?addon=stream-empty"), [200, [], null]);
+    assert.deepEqual(await ask(""), [200, [], null]);
+  });
+});
+
 test("GET /api/streams/:type/:id returns no source from an addon the caller may not use", async (t) => {
   const records = [
     addon("open", [], { role: "source", allowedUsers: [alice.id], resources: ["stream"] }),

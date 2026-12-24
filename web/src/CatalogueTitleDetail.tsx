@@ -202,6 +202,7 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
   const [rows, setRows] = useState<Stream[] | null>(null);
   const [pendingProviders, setPendingProviders] = useState(0);
   const [sourceError, setSourceError] = useState("");
+  const [missedError, setMissedError] = useState("");
   const [nonce, setNonce] = useState(0);
   const [chooserOpen, setChooserOpen] = useState(false);
   const [local, setLocal] = useState<Stream[]>([]);
@@ -320,11 +321,11 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
   const seed = streamId === incomingId ? target.initialSource : undefined;
 
   useEffect(() => {
-    if (waitingEpisode) { setRows(null); setPendingProviders(0); setSourceError(""); return; }
-    if (handed !== undefined) { setRows(handed); setPendingProviders(0); setSourceError(""); return; }
+    if (waitingEpisode) { setRows(null); setPendingProviders(0); setSourceError(""); setMissedError(""); return; }
+    if (handed !== undefined) { setRows(handed); setPendingProviders(0); setSourceError(""); setMissedError(""); return; }
     const controller = new AbortController();
     let live = true;
-    setRows(null); setPendingProviders(0); setSourceError("");
+    setRows(null); setPendingProviders(0); setSourceError(""); setMissedError("");
     void (async () => {
       try {
         const providers = await api.streamSources(type, streamId, controller.signal);
@@ -343,10 +344,11 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
               if (!live) return;
               completed += 1;
               setPendingProviders((count) => Math.max(0, count - 1));
-              if (completed !== providers.length || !failures.every((failure) => failure !== undefined)) return;
-              // Every provider failing is not an empty title: the list keeps its retry and says why.
+              if (completed !== providers.length) return;
               const firstFailure = failures.find((failure) => failure !== undefined);
               if (!firstFailure) return;
+              if (!failures.every((failure) => failure !== undefined)) { setMissedError(describeError(firstFailure.error)); return; }
+              // Every provider failing is not an empty title: the list keeps its retry and says why.
               setRows([]);
               setSourceError(describeError(firstFailure.error));
             });
@@ -449,6 +451,11 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
   // episode after the one it plays all belong to the title read here.
   const playable = (detailSources ?? rows ?? []).some((stream) => stream.playable);
   const pending = rows === null || pendingProviders > 0 || localReading;
+  // Nothing found while a provider did not answer is not an empty title either.
+  const nothingFound = !pending && !playable && !extra.groups.some((group) => group.streams.some((stream) => stream.playable));
+  const shownSourceError = sourceError || (nothingFound ? missedError : "");
+  /** No episode will come: the metadata failed or lists none, so nothing is on its way. */
+  const noEpisode = waitingEpisode && (Boolean(metaError) || (snapshot !== null && videos.length === 0));
   const latest = useRef({ snapshot, effective, pending, playable });
   latest.current = { snapshot, effective, pending, playable };
   const report = useRef(onRead);
@@ -601,7 +608,8 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
     {...(!spoilerHidden && shownOverview ? { overview: shownOverview } : {})}
     {...(shownRating ? { rating: new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(shownRating.rating) } : {})}
     {...(progress && progress.duration > 0 && progress.position > 0 ? { remainingMinutes: (progress.duration - progress.position) / 60 } : {})}/> : undefined;
-  const episodePicker = type !== "series" ? undefined : <EpisodePicker
+  // Failed metadata says so above, with its retry; an empty list here would claim there are no episodes.
+  const episodePicker = type !== "series" || (metaError && !pickerEpisodes.length) ? undefined : <EpisodePicker
     episodes={episodeTexts?.size ? pickerEpisodes.map((row) => {
       const text = episodeTexts.get(row.key);
       return {
@@ -613,8 +621,9 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
     cards
     selectedKey={selectedKey}
     onPick={(key) => {
-      const index = pickerEpisodes.findIndex((candidate) => candidate.key === key);
-      if (index >= 0) setPickedEpisode(videos[index] ?? null);
+      // The picker may lead with an episode the metadata does not list, so its positions are not the videos'.
+      const index = catalogueEpisodes.findIndex((candidate) => candidate.key === key);
+      if (index >= 0) setPickedEpisode(videos[index]!);
     }}
     loading={snapshot === null && !metaError}
     season={pickerSeason}
@@ -716,7 +725,7 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
       {...(seed ? { initialSource: seed } : {})}
       episodes={episodePicker}
       {...(episodeCard ? { episodeCard } : {})}
-      {...(waitingEpisode || pendingProviders > 0 ? { placeholder: null } : {})}
+      {...(noEpisode ? { placeholder: false } : waitingEpisode || pendingProviders > 0 ? { placeholder: null } : {})}
       {...(waitingEpisode ? {} : { sourceGroups: { groups: showTorrents ? extra.groups : extra.groups.map((group) => ({ ...group, streams: group.streams.filter(offered) })), retry: extra.retry, renew: extra.renew, refind: extra.refind }, onOpenSources: () => setChooserOpen(true) })}
       nativeSourceLabel={t("sources.heading")}
       {...(preferredLanguage ? { preferredLanguage } : {})}
@@ -731,7 +740,7 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
       {...(toggleWatched ? { watched: currentWatched ?? false, onToggleWatched: () => void toggleWatched() } : {})}
       {...(overrideWatched ? { watchedLabel: t(currentWatched ? "mediaServer.markUnwatched" : "mediaServer.markWatched") }
         : appWatchedLabel ? { watchedLabel: appWatchedLabel } : {})}
-      {...(sourceError ? { sourceError } : {})}
+      {...(shownSourceError ? { sourceError: shownSourceError } : {})}
       onRetry={() => setNonce((value) => value + 1)}
       onPlay={(stream, fromBeginning) => onPlay(stream, effective, fromBeginning ?? false)}
       {...(!child ? {
