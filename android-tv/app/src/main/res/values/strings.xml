@@ -419,6 +419,12 @@
   <string name="player_zoom">Zoom</string>
   <string name="player_zoom_off">Off</string>
   <string name="player_zoom_note">Enlarges the picture and crops its edges.</string>
+  <string name="player_sleep">Sleep timer</string>
+  <string name="player_sleep_note">Pauses after a set time, or closes the player when this title ends</string>
+  <string name="player_sleep_off">Off</string>
+  <string name="player_sleeps_at">Pauses at %1$s</string>
+  <string name="player_sleeps_at_end">Closes at the end</string>
+  <string name="player_slept">The sleep timer paused playback.</string>
   <string name="tv_now_playing">Playing</string>
   <string name="tv_force_conversion">Convert on the server</string>
   <string name="tv_force_conversion_note">Use when the picture or sound plays badly. The server re-encodes the video.</string>

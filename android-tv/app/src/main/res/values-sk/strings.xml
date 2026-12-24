@@ -425,6 +425,12 @@
   <string name="player_zoom">Priblíženie</string>
   <string name="player_zoom_off">Vypnuté</string>
   <string name="player_zoom_note">Zväčší obraz a oreže jeho okraje.</string>
+  <string name="player_sleep">Časovač vypnutia</string>
+  <string name="player_sleep_note">Po nastavenom čase pozastaví prehrávanie, alebo na konci titulu zavrie prehrávač</string>
+  <string name="player_sleep_off">Vypnuté</string>
+  <string name="player_sleeps_at">Pozastaví sa o %1$s</string>
+  <string name="player_sleeps_at_end">Vypne sa na konci</string>
+  <string name="player_slept">Prehrávanie pozastavil časovač vypnutia.</string>
   <string name="tv_now_playing">Prehráva sa</string>
   <string name="tv_force_conversion">Prevádzať na serveri</string>
   <string name="tv_force_conversion_note">Použite, keď sa obraz alebo zvuk prehráva zle. Server video prekóduje.</string>
