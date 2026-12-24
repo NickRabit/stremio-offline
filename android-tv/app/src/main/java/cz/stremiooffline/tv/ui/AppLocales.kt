@@ -2,7 +2,6 @@ package cz.stremiooffline.tv.ui
 
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
-import java.util.Locale
 
 /** The ten interface languages the web ships, in the `LOCALE_NAMES` order. */
 val UI_LOCALE_TAGS = listOf("en", "cs", "sk", "de", "es", "fr", "it", "pl", "pt-BR", "ru")
@@ -18,7 +17,3 @@ fun applyAppLocale(code: String?) {
   if (AppCompatDelegate.getApplicationLocales().toLanguageTags() == code) return
   AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(code))
 }
-
-/** The language the app speaks now: the chosen one, else the television's when there is a translation. */
-fun spokenAppLocale(): String = listOf(AppCompatDelegate.getApplicationLocales().toLanguageTags(), Locale.getDefault().language)
-  .firstOrNull { it in UI_LOCALE_TAGS } ?: "en"

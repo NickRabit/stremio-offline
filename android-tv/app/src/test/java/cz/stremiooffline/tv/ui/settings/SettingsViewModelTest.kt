@@ -107,7 +107,7 @@ class SettingsViewModelTest {
   }
 
   @Test
-  fun `a refused interface language gives the app its old one back`() = runTest(dispatcher) {
+  fun `the app takes a new interface language only once the server has it`() = runTest(dispatcher) {
     val api = fake()
     api.settingsFailure = ApiFailure.Generic
     val spoken = mutableListOf<String>()
@@ -118,23 +118,13 @@ class SettingsViewModelTest {
     advanceUntilIdle()
 
     assertEquals("en", viewModel.state.uiLanguage)
-    assertEquals(listOf("de", "en"), spoken)
-  }
+    assertFalse("a refused language never reaches the app", "de" in spoken)
 
-  @Test
-  fun `a refused interface language goes back also when the account keeps none`() = runTest(dispatcher) {
-    val api = fake()
-    api.settingsValue = api.settingsValue.copy(uiLanguage = null)
-    api.settingsFailure = ApiFailure.Generic
-    val app = mutableListOf("cs")
-    val viewModel = SettingsViewModel(api, onLocale = { app += it }, spoken = { app.last() })
-    advanceUntilIdle()
-
+    api.settingsFailure = null
     viewModel.setUiLanguage("de")
+    assertFalse("de" in spoken)
     advanceUntilIdle()
-
-    assertNull(viewModel.state.uiLanguage)
-    assertEquals("cs", app.last())
+    assertEquals("de", spoken.last())
   }
 
   @Test
