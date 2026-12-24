@@ -1806,7 +1806,7 @@ export const sk: Catalog = {
   "tvAddon.reveal": "Zobraziť odkaz",
   "tvAddon.revealTitle": "Zobraziť odkaz pre TV",
   "tvAddon.revealHint": "Potvrďte heslom. Odkaz zostane rovnaký, takže sa na zariadeniach, ktoré ho používajú, nič nezmení.",
-  "tvAddon.synced": "Každý, kto tento odkaz získa, vrátane synchronizácie účtu Stremio alebo Nuvio, môže prehrať všetko, čo tento profil vidí. Vytvorenie ani obnovenie odkazu ho nenainštaluje; skopírujte ho do aplikácie sami. Neskôr ho môžete znova zobraziť po zadaní hesla; zobrazenie ho nemení.",
+  "tvAddon.synced": "Každý, kto tento odkaz získa, vrátane synchronizácie účtu Stremio alebo Nuvio, môže prehrať všetko, čo tento profil vidí. Čo sa tam prehrá, sa ukáže v časti „Pokračujte v sledovaní“ tohto profilu. Vytvorenie ani obnovenie odkazu ho nenainštaluje; skopírujte ho do aplikácie sami. Neskôr ho môžete znova zobraziť po zadaní hesla; zobrazenie ho nemení.",
   "settings.localLibrariesTitle": "Miestne knižnice",
   "settings.autosave": "Väčšina volieb sa uloží hneď",
   "settings.lead": "Úložisko, sťahovanie, knižnica a spôsob spustenia prehrávača.",

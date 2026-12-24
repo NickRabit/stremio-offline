@@ -1804,7 +1804,7 @@ export const ptBR: Catalog = {
   "tvAddon.reveal": "Mostrar link",
   "tvAddon.revealTitle": "Mostrar o link para a TV",
   "tvAddon.revealHint": "Confirme com sua senha. O link continua o mesmo, então nada muda nos dispositivos que o usam.",
-  "tvAddon.synced": "Qualquer pessoa que receber esta URL, inclusive pela sincronização da conta Stremio ou Nuvio, pode reproduzir o que este perfil vê. Criar ou renovar o link não o instala; copie-o para o aplicativo. Você pode exibi-la novamente depois com sua senha; exibi-la não a altera.",
+  "tvAddon.synced": "Qualquer pessoa que receber esta URL, inclusive pela sincronização da conta Stremio ou Nuvio, pode reproduzir o que este perfil vê. O que for reproduzido lá aparece em “Continuar assistindo” deste perfil. Criar ou renovar o link não o instala; copie-o para o aplicativo. Você pode exibi-la novamente depois com sua senha; exibi-la não a altera.",
   "settings.localLibrariesTitle": "Bibliotecas locais",
   "settings.autosave": "A maioria das escolhas é salva na hora",
   "settings.lead": "Armazenamento, downloads, biblioteca e como o player inicia.",

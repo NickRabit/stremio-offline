@@ -1881,7 +1881,7 @@ export const en = {
   "tvAddon.reveal": "Show link",
   "tvAddon.revealTitle": "Show the TV add-on link",
   "tvAddon.revealHint": "Confirm with your password. The link stays the same, so nothing changes on the devices that use it.",
-  "tvAddon.synced": "Anyone who receives this URL, including through Stremio or Nuvio account sync, can play what this profile can see. Creating or rotating the link does not install it; copy it into the app yourself. You can show it again later with your password; showing it does not change it.",
+  "tvAddon.synced": "Anyone who receives this URL, including through Stremio or Nuvio account sync, can play what this profile can see. What is played there shows in this profile's Continue watching. Creating or rotating the link does not install it; copy it into the app yourself. You can show it again later with your password; showing it does not change it.",
   "settings.localLibrariesTitle": "Local libraries",
   "settings.autosave": "Most choices save at once",
   "settings.lead": "Storage, downloads, the library and how the player starts.",
