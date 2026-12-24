@@ -25,7 +25,10 @@ made without secrets; see
 
 **Settings → Backup → Server backup** lets you choose **Every week** (the default),
 **Every day** or **Never**, shows the last backup, and has a **Back up now** button.
-If the last one failed, it says so there and the log has the reason.
+If the last one failed, it says so there and the log has the reason. Administrators who
+have [notifications](notifications.md) set up also get a message when a scheduled backup
+fails: one message, not one for every new attempt, until a backup succeeds again. If it
+keeps failing, a reminder comes after about a month.
 
 Each backup is a folder named after the date and time, such as
 `2026-12-23_030000`, in `DATA_PATH/backups`. The newest four are kept. One is about

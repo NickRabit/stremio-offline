@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { access, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -294,4 +294,43 @@ test("a disk that is nearly full is refused before anything is written", async (
   const { backups, folder } = await setup(t, { freeBytes: async () => 10 });
   await assert.rejects(backups.create(), (error) => messageKeyOf(error) === "err.backupSpace");
   assert.deepEqual(await readdir(folder), []);
+});
+
+test("scheduled failures and the backup that ends them are announced, a manual or stopped failure is not", async (t) => {
+  let broken = true;
+  const told: string[] = [];
+  const { backups, clock } = await setup(t, {
+    freeBytes: async () => broken ? 0 : Number.MAX_SAFE_INTEGER,
+    onScheduledFailure: async () => { told.push("failed"); throw new Error("the outbox is full too"); },
+    onHealthy: async () => { told.push("healthy"); throw new Error("the outbox is full too"); },
+  });
+  await assert.rejects(backups.create());
+  await assert.rejects(backups.runIfDue(AbortSignal.abort()));
+  assert.deepEqual(told, []);
+  await assert.rejects(backups.runIfDue(), /free space/);
+  broken = false;
+  await backups.create();
+  assert.deepEqual(told, ["failed", "healthy"]);
+  clock.now += 8 * 24 * HOUR;
+  broken = true;
+  await assert.rejects(backups.runIfDue());
+  assert.deepEqual(told, ["failed", "healthy", "failed"]);
+});
+
+test("an unreadable folder is a failure only until it can be read again", async (t) => {
+  const told: string[] = [];
+  const { backups, folder } = await setup(t, {
+    onScheduledFailure: async () => { told.push("failed"); },
+    onHealthy: async () => { told.push("healthy"); },
+  });
+  await backups.create();
+  await rename(folder, `${folder}-away`);
+  await writeFile(folder, "not a folder");
+  await assert.rejects(backups.runIfDue());
+  assert.ok((await backups.status()).failedAt);
+  await rm(folder);
+  await rename(`${folder}-away`, folder);
+  await backups.runIfDue();
+  assert.equal((await backups.status()).failedAt, undefined);
+  assert.deepEqual(told, ["healthy", "failed", "healthy"]);
 });

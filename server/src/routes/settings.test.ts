@@ -23,7 +23,7 @@ import { HOME_FILTER_LIMIT, HOME_SPOTLIGHT_LIMIT, homeCatalogRowId, homeFeedSele
 import { RULE_PRESETS, SOURCE_PROFILE_IDS } from "../source-profiles.js";
 import { STREAM_SORTS } from "../stream-sort.js";
 import { DEFAULT_SUBTITLE_STYLE } from "../subtitle-style.js";
-import { registerSettingsRoutes, type SettingsDeps } from "./settings.js";
+import { isSettingsImportPath, registerSettingsRoutes, type SettingsDeps } from "./settings.js";
 
 const ADA = "usr_00000001";
 const BOB = "usr_00000002";
@@ -148,6 +148,7 @@ const mount = async (options: MountOptions = {}): Promise<Harness> => {
       libraries: () => state.libraries,
       sourceProfiles: () => state.sourceProfiles ?? [],
       deletedSourceProfileIds: () => state.deletedSourceProfileIds ?? [],
+      rehearse: <T>(work: (value: State) => T): T => work(structuredClone(state)),
       update: async (mutate: (value: State) => unknown) => {
         writes += 1;
         if (holding) {
@@ -2977,4 +2978,73 @@ test("the backup schedule travels in the settings backup", async (t) => {
   delete harness.state.settings.instanceBackup;
   assert.equal((await api(harness.base, "/api/settings/import", { method: "POST", user: "ada", body: backup })).status, 200);
   assert.equal(harness.state.settings.instanceBackup, "daily");
+});
+
+interface Preview {
+  settings: string[]; missing: string[]; newRules: number;
+  addons: { added: string[]; removed: string[]; changed: string[]; reordered: boolean };
+  mediaServers?: { before: string[]; after: string[] };
+}
+
+test("a preview of one's own export finds nothing to change", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.state.addons.push(sourceAddon("http://127.0.0.1:1/secret/manifest.json"));
+  const backup = await (await api(harness.base, "/api/settings/export", { user: "ada" })).json();
+  const response = await api(harness.base, "/api/settings/import/preview", { method: "POST", user: "ada", body: backup });
+  assert.equal(response.status, 200, await response.clone().text());
+  const preview = await response.json() as Preview;
+  assert.deepEqual(preview.settings, []);
+  assert.deepEqual(preview.addons, { added: [], removed: [], changed: [], reordered: false });
+  assert.deepEqual([preview.missing, preview.newRules], [[], 0]);
+});
+
+test("a preview names what the import then changes, writes nothing and repeats no secret", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const kept = sourceAddon("http://127.0.0.1:1/kept-secret/manifest.json");
+  harness.state.addons.push(kept, { ...sourceAddon("http://127.0.0.1:1/gone-secret/manifest.json"), key: "gone", manifest: { ...kept.manifest, id: "gone", name: "Gone" } });
+  const backup = await (await api(harness.base, "/api/settings/export", { user: "ada" })).json() as { settings: Record<string, unknown>; addons: Array<Record<string, unknown>> };
+  backup.settings.concurrentDownloads = 7;
+  backup.settings.uiLanguage = "de";
+  backup.settings.realDebridToken = "another-token";
+  backup.addons = [
+    { ...backup.addons[0], enabled: false },
+    { ...backup.addons[0], manifestUrl: "http://127.0.0.1:1/new-secret/manifest.json" },
+  ];
+  const before = JSON.stringify(harness.state);
+
+  const response = await api(harness.base, "/api/settings/import/preview", { method: "POST", user: "ada", body: backup });
+  assert.equal(response.status, 200, await response.clone().text());
+  const text = await response.text();
+  const preview = JSON.parse(text) as Preview;
+  assert.deepEqual(preview.settings.sort(), ["concurrentDownloads", "realDebridToken", "uiLanguage"]);
+  assert.deepEqual(preview.addons, { added: [], removed: ["Gone"], changed: ["Source"], reordered: false });
+  assert.deepEqual(preview.missing, ["127.0.0.1:1"]);
+  assert.deepEqual(preview.mediaServers, { before: ["Home"], after: ["Home"] });
+  assert.doesNotMatch(text, /secret|token"?:|another-token|rd-token/);
+  assert.equal(JSON.stringify(harness.state), before);
+  assert.equal(harness.writes(), 0);
+  assert.equal(harness.queueChanges(), 0);
+
+  assert.equal((await api(harness.base, "/api/settings/import?skipMissing=1", { method: "POST", user: "ada", body: backup })).status, 200);
+  assert.equal(harness.state.settings.concurrentDownloads, 7);
+  assert.deepEqual(harness.state.addons.map(({ key, enabled }) => ({ key, enabled })), [{ key: kept.key, enabled: false }]);
+});
+
+test("a preview is an administrator's, and a locked file needs its password there too", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const locked = await (await api(harness.base, "/api/settings/export", { method: "POST", user: "ada", body: { password: "correct horse" } })).json();
+  const ask = (user: "ada" | "carol", password: string) =>
+    api(harness.base, "/api/settings/import/preview", { method: "POST", user, body: { backup: locked, password } });
+  const wrong = await ask("ada", "wrong horse");
+  assert.equal((await wrong.json() as { messageKey?: string }).messageKey, "err.backupPasswordWrong");
+  assert.equal((await ask("ada", "correct horse")).status, 200);
+  assert.equal((await ask("carol", "correct horse")).status, 403);
+});
+
+test("the import and its preview both take a large body", () => {
+  for (const path of ["/api/settings/import", "/api/settings/import/", "/api/settings/import/preview", "/API/settings/import/preview/"]) assert.ok(isSettingsImportPath(path), path);
+  for (const path of ["/api/settings", "/api/settings/import/other", "/api/lists/import"]) assert.ok(!isSettingsImportPath(path), path);
 });

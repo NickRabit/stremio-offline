@@ -170,7 +170,7 @@ import { HomeCatalogCache, homeCatalogTargets } from "./home-catalogs.js";
 import { registerPairingRoutes } from "./routes/pairing.js";
 import { registerPlaybackRoutes } from "./routes/playback.js";
 import { registerBackupRoutes } from "./routes/backups.js";
-import { registerSettingsRoutes } from "./routes/settings.js";
+import { isSettingsImportPath, registerSettingsRoutes } from "./routes/settings.js";
 import { registerTrackerRoutes } from "./routes/trackers.js";
 import { AddonMediaTickets, registerTvAddonRoutes } from "./routes/tv-addon.js";
 import { registerUsersRoutes } from "./routes/users.js";
@@ -224,6 +224,7 @@ import { connectivity } from "./connectivity.js";
 import { PathReservations, queuedItemPaths, reservationPause } from "./path-reservations.js";
 import { createLibraryPathBusy, createLibraryPathsBusy, libraryWriting, type LibraryBusyDeps } from "./library-busy.js";
 import { NotificationStore } from "./notifications/store.js";
+import { createBackupNotifier } from "./notifications/backup-events.js";
 import { createQueueNotifier } from "./notifications/queue-events.js";
 import { createFollowNotifier } from "./notifications/follow-events.js";
 import { SecurityNotifier } from "./notifications/security-events.js";
@@ -1335,7 +1336,7 @@ const isListImportPath = (path: string): boolean => {
   return trimmed.toLowerCase() === "/api/lists/import";
 };
 app.use((req, res, next) => req.method === "POST" && isListImportPath(req.path) ? listImportBody(req, res, next) : next());
-app.use((req, res, next) => req.method === "POST" && /^\/api\/settings\/import\/?$/i.test(req.path) ? settingsImportBody(req, res, next) : next());
+app.use((req, res, next) => req.method === "POST" && isSettingsImportPath(req.path) ? settingsImportBody(req, res, next) : next());
 app.use(express.json({ limit: "256kb" }));
 /** Measures how much the response actually sends and reports it to the statistics.
  * It counts at write time, so what the client asked for and then abandoned by closing
@@ -2114,6 +2115,7 @@ const sweepDeps: SweepDeps = {
   signal: new AbortController().signal,
 };
 const artworkSweep = createArtworkSweep(sweepDeps);
+const backupNotifier = createBackupNotifier({ database, store: notifications, users: () => store.users() });
 const instanceBackups = new InstanceBackups({
   dataDir: DATA_DIR,
   folder: path.resolve(process.env.BACKUP_DIR?.trim() || path.join(DATA_DIR, "backups")),
@@ -2126,6 +2128,8 @@ const instanceBackups = new InstanceBackups({
     await metaStore.flushAll();
   },
   betweenStateWrites: (work) => store.betweenWrites(work),
+  onScheduledFailure: backupNotifier.failed,
+  onHealthy: backupNotifier.healthy,
 });
 const maintenance = createMaintenance({
   tasks: [

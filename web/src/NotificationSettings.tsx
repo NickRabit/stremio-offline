@@ -243,6 +243,7 @@ export function NotificationSettings({ restricted = false, onNotify, onError }: 
           </label>}
           {view.admin && <>
             {([
+              { kind: "backup.failed", key: "backupFailed" },
               { kind: "security.signInBan", key: "signInBan" },
               { kind: "security.signInBurst", key: "signInBurst" },
               { kind: "security.newAdminAddress", key: "newAdminAddress" },
