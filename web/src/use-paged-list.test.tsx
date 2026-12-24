@@ -159,6 +159,19 @@ describe("usePagedList", () => {
     expect([current.items.length, current.hasMore, current.busy]).toEqual([5, false, false]);
   });
 
+  it("brings back as many cards as were shown when the pages of a refresh overlap", async () => {
+    props = { ...props, keyOf: (item) => item };
+    await mount();
+    await answer("A", 0, { items: ["a1", "a2"], total: 4 });
+    await act(async () => { void current.loadMore(); });
+    await answer("A", 2, { items: ["a3", "a4"], total: 4 });
+    await act(async () => { void current.refresh(); });
+    await answer("A", 0, { items: ["a1", "a2"], total: 5 });
+    await answer("A", 2, { items: ["a2", "a3"], total: 5 });
+    await answer("A", 4, { items: ["a4"], total: 5 });
+    expect(current.items).toEqual(["a1", "a2", "a3", "a4"]);
+  });
+
   it("lets the reader's next page go first when a re-read was planned", async () => {
     vi.useFakeTimers();
     try {

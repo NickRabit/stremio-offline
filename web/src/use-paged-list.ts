@@ -98,15 +98,17 @@ export function usePagedList<T, F>(options: {
     const target = keepItems && Object.is(shown.filter, wantedFilter) ? shown.items.length : 0;
     const read = async (): Promise<Page<T>> => {
       const first = await fetchPageRef.current(wantedFilter, 0);
-      const items = [...first.items];
+      let items = unique(first.items);
       let total = first.total;
-      while (items.length < target && items.length < total && generation === generationRef.current) {
-        const next = await fetchPageRef.current(wantedFilter, items.length);
+      let consumed = first.items.length;
+      while (items.length < target && consumed < total && generation === generationRef.current) {
+        const next = await fetchPageRef.current(wantedFilter, consumed);
         if (!next.items.length) break;
-        items.push(...next.items);
+        consumed += next.items.length;
+        items = unique([...items, ...next.items]);
         total = next.total;
       }
-      return { items: unique(items), total };
+      return { items, total };
     };
     setStored((current) => ({
       filter: wantedFilter,
