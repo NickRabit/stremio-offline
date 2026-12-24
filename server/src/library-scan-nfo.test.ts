@@ -23,6 +23,11 @@ const waitFor = async (pred: () => boolean, ms = 2_000) => {
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
 };
+/** What a dismissal leaves, made a moment after the scan began. */
+const dismissedNow = async () => {
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  return scanMiss("movie", undefined, true);
+};
 /** A film in a folder of its own, with the NFO files named after `nfo`. */
 const film = (name: string, video: string, ...nfo: string[]): TitleUnit => ({
   key: `${LIB}/${name}`, kind: "movie", relative: name, sampleFiles: [`${LIB}/${name}/${video}`],
@@ -524,7 +529,7 @@ test("a proposal dismissed while its NFO file was being checked stays dismissed"
       state.suggestions[OPAQUE.key] = { ...scanMiss("movie"), id: "tt1375666", name: "Inception" };
       await scan.start();
       await waitFor(() => asking);
-      const dismissed = scanMiss("movie", undefined, true);
+      const dismissed = await dismissedNow();
       state.suggestions[OPAQUE.key] = dismissed;
       answer();
       await waitFor(() => scan.snapshot().status === "completed");
@@ -553,7 +558,7 @@ test("a dismissal made during a forced scan is not one the scan was asked to rec
       state.suggestions[unit.key] = { ...scanMiss("movie"), id: INCEPTION.id, name: "Inception", reopened: true };
       await scan.start({ force: true });
       await waitFor(() => looking);
-      const dismissed = scanMiss("movie", undefined, true);
+      const dismissed = await dismissedNow();
       state.suggestions[unit.key] = dismissed;
       there();
       await waitFor(() => scan.snapshot().status === "completed");
@@ -573,7 +578,7 @@ test("a correction dismissed while the recheck was asking stays dismissed", asyn
     state.suggestions[unit.key] = { ...scanMiss("movie"), id: INCEPTION.id, name: "Inception", reason: "correction", replacesId: HEAT.id };
     await scan.start({ libraryId: LIB, recheckScanBindings: true });
     await waitFor(() => asking);
-    const dismissed = scanMiss("movie", undefined, true);
+    const dismissed = await dismissedNow();
     state.suggestions[unit.key] = dismissed;
     answer();
     await waitFor(() => scan.snapshot().status === "completed");
