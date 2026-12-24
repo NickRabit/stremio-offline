@@ -148,6 +148,11 @@ export function beforeEpisode(relative: string): { name: string; loose: boolean 
   return name ? { name, loose: !tag } : undefined;
 }
 
+const LEADING_EPISODE = new RegExp(`^[\\s._-]*(?:(?:(?:${SEASON_PREFIX})[\\s._-]*\\d{1,3}|\\d{1,3}[\\s._-]*(?:${SEASON_SUFFIX}))[\\s._-]+)?(?!(?:19|20)\\d{2}(?!\\d)|(?:480|576|720|1080|2160)(?!\\d))\\d{1,4}(?=$|[\\s._-])`, "iu");
+/** Whether what follows the name of a show starts with the number of an episode, possibly behind
+ *  its season: "- 01", ".101", "- Season 1 - 01", but not "1080p", "2018" or "WEB-DL 5.1". */
+export const startsWithEpisode = (rest: string): boolean => LEADING_EPISODE.test(rest);
+
 /** A folder named for the one episode it holds: "1x01 - Strange Love", "Show.S02E03", "Ep 5". */
 function isEpisodeFolderName(name: string): boolean {
   return episodeTag(name) !== undefined;

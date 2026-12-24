@@ -10,7 +10,7 @@ import {
   type TitleKind, type TitleUnit,
 } from "./library-match.js";
 import { parseMediaName, parseMediaPath, partSignature, type ParsedMedia } from "./library-parse.js";
-import { beforeEpisode, isPathWithin, isVideo } from "./library.js";
+import { beforeEpisode, startsWithEpisode, isPathWithin, isVideo } from "./library.js";
 import type { TmdbExternalIdResult, TmdbFindResult } from "./tmdb.js";
 import type { MetaItem } from "./types.js";
 
@@ -476,8 +476,8 @@ function showNames(videos: string[], titles: string[]): string[] {
     const words = `${normalizeTitle(entry.name)} `;
     if (!entry.loose || !numbered.length) return [{ ...entry, words }];
     const whole = `${normalizeTitle(stemOf(file))} `;
-    const numberFollows = (known: string) => Boolean(beforeEpisode(`x ${whole.slice(known.length)}.mkv`.replace(" .mkv", ".mkv")));
-    const title = numbered.find((known) => known.words.startsWith(words) && whole.startsWith(known.words) && numberFollows(known.words));
+    const title = numbered.find((known) => known.words.startsWith(words) && whole.startsWith(known.words)
+      && startsWithEpisode(whole.slice(known.words.length).trim()));
     return [title ? { name: title.title, loose: true, words: title.words } : { ...entry, words }];
   });
   const loose = new Map<string, number>();

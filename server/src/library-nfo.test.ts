@@ -482,13 +482,14 @@ test("a show is judged by what its episodes write before their number", async ()
 
 test("a number in the name of a show is not the number of an episode", async () => {
   for (const [name, files] of [["Station 19", ["Station 19 - 01", "Station 19 - 02"]], ["Station 19", ["Station.19.101", "Station.19.102"]], ["Room 104", ["Room 104 01"]],
-    ["Station 19", ["Station 19 - Season 1 - 01", "Station 19 - Season 1 - 02"]], ["Station 19", ["Station 19 S01 - 01", "Station 19 S01 - 02"]], ["Station 19", ["Station 19 - 01 1080p"]]] as const) {
+    ["Station 19", ["Station 19 - Season 1 - 01", "Station 19 - Season 1 - 02"]], ["Station 19", ["Station 19 S01 - 01", "Station 19 S01 - 02"]], ["Station 19", ["Station 19 - 01 1080p"]],
+    ["Station 19", ["Station 19 - 1 1080p", "Station 19 - 2 1080p"]], ["Station 19", ["Station 19 - 01 WEB-DL 5.1", "Station 19 - 02 WEB-DL 5.1"]]] as const) {
     const item = record({ type: "series", name, originalTitle: name, releaseInfo: "2018" });
     const unit = show(`lib/${name}`, ...files.map((file) => `lib/${name}/${file}.mkv`));
     assert.equal(await judgeNames(unit, { ids: { imdb: item.id }, titles: [name] }, item, never), "agrees", files[0]);
   }
   const nineteenth = record({ type: "series", name: "Station 19", originalTitle: "Station 19", releaseInfo: "2018" });
-  for (const rest of ["", " 1080p", ".2160p.WEB"]) assert.equal(await judgeNames(show("lib/x7f3", `lib/x7f3/Station 18${rest}.mkv`, `lib/x7f3/Station 19${rest}.mkv`), { ids: { imdb: nineteenth.id }, titles: ["Station 19"] }, nineteenth,
+  for (const rest of ["", " 1080p", ".2160p.WEB", " WEB-DL 5.1", ".2018"]) assert.equal(await judgeNames(show("lib/x7f3", `lib/x7f3/Station 18${rest}.mkv`, `lib/x7f3/Station 19${rest}.mkv`), { ids: { imdb: nineteenth.id }, titles: ["Station 19"] }, nineteenth,
     knows({ id: "tmdb:1", type: "series", name: "Station" })), "disagrees", "the nineteenth episode of another show");
   const station = record({ type: "series", name: "Station 19", originalTitle: "Station 19", releaseInfo: "2018" });
   const other = { id: "tmdb:1", type: "series", name: "Station" };

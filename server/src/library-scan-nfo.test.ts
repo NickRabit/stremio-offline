@@ -599,6 +599,20 @@ test("the film left alone in a folder keeps its dismissal, and only gets proposa
     assert.equal(state.meta[`${LIB}/Mix`], undefined, "asked again, the file still only proposes");
     assert.equal(state.suggestions[`${LIB}/Mix`]?.id, INCEPTION.id);
   });
+  // The same when the folder was searched meanwhile without its files.
+  for (const [name, dismissed] of [["video.nfo", true], ["movie.nfo", false]] as const) {
+    await using([film("Mix", "video.mkv", name)], async ({ state, run }) => {
+      state.files[`${LIB}/Mix/${name}`] = NFO;
+      state.suggestions[loose.key] = dismissed ? { ...scanMiss("movie", undefined, true), nfo: nfoSignature(loose) } : scanMiss("movie");
+      state.enabled = false;
+      await run();
+      assert.ok(state.suggestions[`${LIB}/Mix`], "the folder has a row of its own now");
+      state.enabled = true;
+      await run();
+      assert.equal(state.meta[`${LIB}/Mix`], undefined, name);
+      assert.equal(state.suggestions[`${LIB}/Mix`]?.id, dismissed ? "" : INCEPTION.id);
+    });
+  }
   // Never proposed: the movie.nfo in the folder was about the film that is gone.
   await using([inFolder("video.mkv"), inFolder("Inception (2010).mkv")], async ({ state, run }) => {
     await run();

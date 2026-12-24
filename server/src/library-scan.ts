@@ -436,7 +436,7 @@ export class LibraryScan {
       if (scanSkipReason(records[unit.key]) || knownTitleForUnit(unit, records)?.id) return false;
       // A row the current rules have not seen is reconsidered once, so a rule change
       // does not need a full rescan on every startup.
-      const known = suggestions[unit.key] ?? this.fromSharedFolder(unit, suggestions);
+      const known = this.fromSharedFolder(unit, suggestions) ?? suggestions[unit.key];
       return again || !scannedRecently(known) || needsReevaluation(known) || (this.readsNfo(unit) && known?.nfo !== nfoSignature(unit));
     });
     const refreshing = this.metaTtlMs > 0 && !run.scope && !run.recheck
@@ -628,9 +628,8 @@ export class LibraryScan {
       if (recheck && bound?.id) { addonCall = true; await this.recheckBinding(key, unit, bound, parsed); return; }
 
       const nfo = this.readsNfo(unit);
-      const own = this.opts.librarySuggestions()[key];
-      const shared = own ? undefined : this.fromSharedFolder(unit, this.opts.librarySuggestions());
-      const previous = own ?? shared;
+      const shared = this.fromSharedFolder(unit, this.opts.librarySuggestions());
+      const previous = shared ?? this.opts.librarySuggestions()[key];
       // A dismissed proposal is only reopened by an NFO file it had not seen, and only as
       // another proposal. So does the file of a folder that lost its other film: `movie.nfo` may
       // be about the one that is gone.
@@ -1036,10 +1035,11 @@ export class LibraryScan {
   }
 
   /** What was remembered of a film while another one shared its folder, when its own video was
-   *  the title. Alone it is the folder that is, and a dismissal must not get lost on the way. */
+   *  the title. Alone it is the folder that is, and a dismissal must not get lost on the way. A
+   *  row of the folder takes over once it says itself that a file may only propose. */
   private fromSharedFolder(unit: TitleUnit, suggestions: Record<string, LibrarySuggestion>): LibrarySuggestion | undefined {
-    if (unit.kind !== "movie" || !this.readsNfo(unit)) return undefined;
-    const rows = unit.sampleFiles.flatMap((file) => suggestions[file] ?? []);
+    if (unit.kind !== "movie" || !this.readsNfo(unit) || turnedDown(suggestions[unit.key])) return undefined;
+    const rows = unit.sampleFiles.flatMap((file) => (file === unit.key ? undefined : suggestions[file]) ?? []);
     return rows.find(turnedDown) ?? rows[0];
   }
 
