@@ -629,7 +629,7 @@ feature can now build on this storage.
 
 The server backs itself up on a schedule while it runs, and the settings export can
 be locked with a password or made without secrets (0.8.8). Administrators are told when
-a scheduled backup fails, and an import first shows what it would change (0.8.32). What
+a scheduled backup fails, and an import first shows what it would change (0.8.39). What
 would make it better, in this order:
 
 1. **Restore from the app.** Pick a backup, check its version and database, take a
@@ -1909,7 +1909,7 @@ Deliver in these boundaries:
    replacement and cleanup; metadata binding after an external rename or a
    vanished file. Explicit preconditions, no swallowed errors, no success shown
    for a failure, and a domain-layer regression test for each case found.
-5. **Backup scope, written down.** *(Guide shipped as [backup.md](backup.md), online backups and the locked and secret-free export in 0.8.8; the settings import preview in 0.8.32.)* `backup.ts` exports settings and addons and
+5. **Backup scope, written down.** *(Guide shipped as [backup.md](backup.md), online backups and the locked and secret-free export in 0.8.8; the settings import preview in 0.8.39.)* `backup.ts` exports settings and addons and
    remaps library roots; it deliberately carries neither accounts nor media.
    Document which state must be preserved (favourites, resume state, metadata
    bindings, download settings), which is verified rebuildable cache, and how
